@@ -2,6 +2,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 
 import { POWER_ACTIONS_DIR } from '../../lib/power-actions-dir.js';
+import { prisma } from '../../lib/prisma.js';
 
 import { deliverSystemNotice } from './system-notice.service.js';
 
@@ -11,6 +12,8 @@ export const POWER_REQUEST_STUCK_MS = 15 * 60 * 1000;
 export const POWER_REQUEST_FAILED_RECENT_MS = 60 * 60 * 1000;
 // One thread for the queue; maintenance-facing (system-notice-audience.ts), so it never counts as unread on terminals.
 export const POWER_NOTICE_KEY = 'pi5-power:queue';
+// While open, a change such as a new backlog after a failure reaches the thread within an hour instead of the default 24h.
+const POWER_NOTICE_REPEAT_MS = 60 * 60 * 1000;
 
 // File names carry device and request ids, so only counts leave this function.
 async function fileAges(dir: string, now: Date, accept: (name: string) => boolean): Promise<number[]> {
@@ -38,6 +41,12 @@ export async function evaluatePowerDispatcherNotices(now = new Date(), queueDir 
     ...(stuck > 0 ? [`端末の再起動・電源断の依頼が ${stuck} 件、15分以上処理されていません。`] : []),
     ...(failed > 0 ? [`直近1時間に ${failed} 件が失敗または期限切れになりました。`] : []),
   ].join('\n');
-  await deliverSystemNotice({ key: POWER_NOTICE_KEY, title: 'Pi5 電源の受付', body: body || '復旧しました。',
-    state: body ? 'open' : 'recovered' }, now);
+  if (body) {
+    await deliverSystemNotice({ key: POWER_NOTICE_KEY, title: 'Pi5 電源の受付', body, state: 'open', repeatMs: POWER_NOTICE_REPEAT_MS }, now);
+    return;
+  }
+  // A failure ageing out is not a recovery, so the thread closes without a message or a new unread mark.
+  await prisma.kioskInquiryThread.updateMany({
+    where: { kind: 'SYSTEM_NOTICE', noticeKey: POWER_NOTICE_KEY, noticeResolvedAt: null }, data: { noticeResolvedAt: now }
+  });
 }
