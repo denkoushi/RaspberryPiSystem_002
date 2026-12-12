@@ -482,8 +482,9 @@ class StagedCiWorkflowTests(unittest.TestCase):
         self.assertIn("TRIVY_PLATFORM: linux/arm/v7", adoption)
         self.assertIn("torque_component_adoption.py", adoption)
         self.assertIn("torque-agent-component-adoption/v1", adoption)
-        self.assertIn("predicate-path: torque-agent-adoption.json", adoption)
-        self.assertIn("--bundle-from-oci", adoption)
+        self.assertIn("--predicate-file torque-agent-adoption.json", adoption)
+        self.assertIn("release_signature.py verify", adoption)
+        self.assertIn("validate_adoption_predicate", adoption)
         self.assertNotIn("docker/build-push-action", adoption)
         self.assertNotIn("docker image tag", adoption)
 
@@ -529,9 +530,23 @@ class StagedCiWorkflowTests(unittest.TestCase):
         self.assertIn("verify-torque-reuse", torque_release_set)
         self.assertIn("steps.existing.outputs.exists != 'true'", torque_release_set)
         self.assertIn("-torque-v2", torque_release_set)
-        self.assertIn("attestations: write", torque_release_set)
-        self.assertIn("id-token: write", torque_release_set)
-        self.assertIn("push-to-registry: true", torque_release_set)
+        signing_adoption = job_block(TORQUE_RELEASE, "torque-component-adoption")
+        for job in (signing_adoption, torque_release_set):
+            # Signing uses the project key from a main-only Environment, not Sigstore.
+            self.assertIn("environment: torque-release-signing", job)
+            self.assertIn("    runs-on: ubuntu-latest\n", job)
+            self.assertIn("secrets.TORQUE_RELEASE_SIGNING_KEY", job)
+            self.assertNotIn("attestations: write", job)
+            self.assertNotIn("id-token: write", job)
+            self.assertNotIn("actions/attest@", job)
+            self.assertIn("Dockerfile.release-signature", job)
+        self.assertEqual(TORQUE_RELEASE.count("environment: torque-release-signing"), 2)
+        self.assertEqual(TORQUE_RELEASE.count("secrets.TORQUE_RELEASE_SIGNING_KEY"), 2)
+        self.assertNotIn("TORQUE_RELEASE_SIGNING_KEY", CI)
+        signing = torque_release_set.split("Sign the torque release set with the project key", 1)[1]
+        self.assertNotIn("if: ${{ steps.existing", signing.split("\n      - name:", 1)[0])
+        self.assertIn("steps.publish.outputs.digest || steps.existing.outputs.digest", signing)
+        self.assertIn("validate_release_set_predicate", signing)
         self.assertIn("github.event_name == 'push'", torque_release_set)
         self.assertNotIn("Attest exact ARM64 API image", torque_release_set)
         self.assertNotIn("Attest exact ARM64 Web image", torque_release_set)
@@ -699,9 +714,9 @@ class StagedCiWorkflowTests(unittest.TestCase):
             references,
             [("TORQUE_REFERENCE", reference), ("image-ref", reference), ("image-ref", reference)],
         )
-        self.assertIn(f"subject-name: {repository}\n", attest)
-        self.assertIn(f"subject-digest: {identity_digest}\n", attest)
-        self.assertIn(f"EXACT_REFERENCE: {repository}@{identity_digest}\n", verify)
+        for step in (attest, verify):
+            self.assertIn(f"SUBJECT_NAME: {repository}\n", step)
+            self.assertIn(f"SUBJECT_DIGEST: {identity_digest}\n", step)
 
         resolved = identity.replace(
             "ghcr.io/${{ steps.ghcr.outputs.owner }}/", release_contract.GHCR_NAMESPACE + "/"

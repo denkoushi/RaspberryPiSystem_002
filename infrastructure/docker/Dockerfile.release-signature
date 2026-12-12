@@ -1,0 +1,5 @@
+# syntax=docker/dockerfile:1
+# Carries one project-key DSSE envelope (scripts/deploy/release_signature.py).
+FROM scratch
+COPY signature.json /signature.json
+LABEL org.opencontainers.image.title="RaspberryPiSystem torque release signature"

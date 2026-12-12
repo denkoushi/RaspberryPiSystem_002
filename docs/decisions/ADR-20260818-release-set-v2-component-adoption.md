@@ -91,3 +91,7 @@ Production proceeds only from the exact merged main SHA whose required CI publis
 - Extends `ADR-20260728` from an API/Web-only signed pair to a backward-compatible component-aware release set.
 - Applies `ADR-20260818-torque-wrench-global-ownership` to release compatibility and atomic cutover.
 - Superseded by: none.
+
+## 追記(2026-12-12)
+
+torque の採用の記録と torque の v2 release set の署名は、Sigstore の公開の台帳をやめ、自分たちの鍵での署名に替えた。理由と形は `docs/plans/deploy-pipeline-hardening-execplan.md` の決定11。
