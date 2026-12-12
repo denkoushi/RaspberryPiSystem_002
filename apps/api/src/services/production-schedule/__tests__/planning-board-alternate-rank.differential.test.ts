@@ -1,6 +1,7 @@
 import * as fc from 'fast-check';
 import { afterAll, beforeAll, expect, it, vi } from 'vitest';
-import type { GrindingPlanningBoardDueRequest, GrindingPlanningBoardItem } from '@raspi-system/shared-types';
+import type { GrindingPlanningBoardDueRequest, GrindingPlanningBoardItem, GrindingPlanningBoardOverrideItemRequest } from '@raspi-system/shared-types';
+import { ApiError } from '../../../lib/errors.js';
 import { normalizeProductionScheduleResourceCd } from '../policies/resource-category-policy.service.js';
 import { resolvePlanningBoardDueRequest, ymd } from '../grinding-planning-board/shared.js';
 import { applyOptimisticOverride } from './legacy/planning-board-optimistic-override.web.js';
@@ -31,19 +32,23 @@ function apiAlternateRank(f: Fixture, request: Req) {
 function webAlternateRank(f: Fixture, request: Req) {
   const item = { originalResourceCd: f.original, effectiveResourceCd: f.override ?? f.original, originalDueDate: f.originalDue,
     effectiveDueDate: f.effectiveDue, entered: f.entered, alternateRank: f.rank } as GrindingPlanningBoardItem;
-  const next = applyOptimisticOverride(item, request);
+  const next = applyOptimisticOverride(item, { itemId: 'item', itemRevision: 'rev', ...request } satisfies GrindingPlanningBoardOverrideItemRequest);
   return { resourceChanged: next.effectiveResourceCd !== item.effectiveResourceCd, dueChanged: next.effectiveDueDate !== item.effectiveDueDate, rank: next.alternateRank };
 }
 
-const tryApi = (f: Fixture, r: Req) => { try { return apiAlternateRank(f, r); } catch { return undefined; } };
+// Only a due date before today is skipped: the API refuses it while the screen applies it.
+const tryApi = (f: Fixture, r: Req) => {
+  try { return apiAlternateRank(f, r); } catch (error) { if (error instanceof ApiError && error.code === 'PAST_DUE_DATE') return undefined; throw error; }
+};
 const resources = ['021', '022', 'LS1'];
-const dates = Array.from({ length: 12 }, (_, i) => `2026-06-${String(10 + i * 2).padStart(2, '0')}`);
+const dates = Array.from({ length: 11 }, (_, i) => `2026-06-${String(10 + i * 2).padStart(2, '0')}`);
 const fixture = fc.record({ original: fc.constantFrom(...resources), override: fc.option(fc.constantFrom(...resources), { nil: null }),
   originalDue: fc.option(fc.constantFrom(...dates), { nil: null }), effectiveDue: fc.option(fc.constantFrom(...dates), { nil: null }),
   entered: fc.boolean(), rank: fc.option(fc.nat(5), { nil: null }) });
-const due = fc.option(fc.oneof<GrindingPlanningBoardDueRequest>(
-  fc.constantFrom(...dates).map((date) => ({ kind: 'date', date })), fc.integer({ min: 1, max: 40 }).map((days) => ({ kind: 'offsetDays', days })),
-  fc.constant({ kind: 'restore' })), { nil: undefined });
+const due = fc.option(fc.oneof(
+  fc.constantFrom(...dates).map((date): GrindingPlanningBoardDueRequest => ({ kind: 'date', date })),
+  fc.integer({ min: 1, max: 40 }).map((days): GrindingPlanningBoardDueRequest => ({ kind: 'offsetDays', days })),
+  fc.constant<GrindingPlanningBoardDueRequest>({ kind: 'restore' })), { nil: undefined });
 const request = (resource: fc.Arbitrary<string | null | undefined>) => fc.record({ resourceCd: resource, due,
   entered: fc.option(fc.boolean(), { nil: undefined }), alternateRank: fc.option(fc.option(fc.nat(5), { nil: null }), { nil: undefined }) }, { requiredKeys: [] });
 const base: Fixture = { original: '021', override: null, originalDue: '2026-06-10', effectiveDue: '2026-06-10', entered: false, rank: 3 };
@@ -52,10 +57,14 @@ beforeAll(() => { vi.useFakeTimers(); vi.setSystemTime(new Date('2026-06-15T03:0
 afterAll(() => vi.useRealTimers());
 
 it('keeps resourceChanged, dueChanged and the final rank equal on screen and API for normalized resources', () => {
-  fc.assert(fc.property(fixture, request(fc.option(fc.constantFrom(...resources), { nil: undefined })), (f, r) => {
+  let compared = 0;
+  fc.assert(fc.property(fixture, request(fc.option(fc.option(fc.constantFrom(...resources), { nil: null }), { nil: undefined })), (f, r) => {
     const api = tryApi(f, r);
-    if (api) expect(webAlternateRank(f, r)).toEqual(api);
+    if (!api) return;
+    compared += 1;
+    expect(webAlternateRank(f, r)).toEqual(api);
   }), { numRuns: 2000 });
+  expect(compared).toBeGreaterThan(1000);
 });
 
 // 画面は資源CDを正規化せず比べ、API は trim と大文字化をしてから比べるため、'021' に ' 021' を送ると画面だけ「変更」になる。
