@@ -1310,6 +1310,30 @@ test('does not convert an invalid judgment response into a negative classificati
   assert.equal(persisted.pendingRecordIds.length, 2);
 });
 
+test('does not classify a record when JEV returns a Choice outside the offered options', async () => {
+  const directory = await mkdtemp(path.join(os.tmpdir(), 'hermes-unsupported-choice-'));
+  const snapshotPath = path.join(directory, 'snapshot.json');
+  const storePath = path.join(directory, 'classifications.json');
+  await writeFile(snapshotPath, JSON.stringify(snapshot));
+  const classifier = new AuthorizedRecordClassifier({
+    snapshotPath,
+    storePath,
+    evaluateImplementation: async (input) => {
+      const result = await evaluator(input);
+      // Probabilities and confidence stay valid for every real option; only the chosen id is unknown.
+      result.answers.process = { ...result.answers.process, choice: 'not_an_offered_option' };
+      return result;
+    },
+  });
+  const runtime = await classifier.prepare({ background: true });
+  await classifier.classificationPromise;
+  assert.equal(runtime.classificationStatus, 'partial');
+  assert.equal(classifier.coverage().classified, 0);
+  const persisted = JSON.parse(await readFile(storePath, 'utf8'));
+  assert.equal(persisted.classifications.length, 0);
+  assert.equal(persisted.pendingRecordIds.length, 2);
+});
+
 test('does not select an undersize record for an oversize query', async () => {
   const directory = await mkdtemp(path.join(os.tmpdir(), 'hermes-dimension-direction-'));
   const snapshotPath = path.join(directory, 'snapshot.json');
