@@ -120,6 +120,8 @@ function isUniqueConstraintError(error: unknown): boolean {
   return Boolean(error && typeof error === 'object' && 'code' in error && (error as { code?: string }).code === 'P2002');
 }
 
+type UsableConfirmationDb = Pick<Prisma.TransactionClient, 'torqueWrenchProfile' | 'torqueWrenchCapabilityGroup'
+  | 'assemblyTorqueWrenchConfirmation' | 'torqueTrainingWrenchConfirmation' | 'torqueWrenchUsageLease'>;
 export class AssemblyTorqueTraceabilityService {
   constructor(
     private readonly eligibilityPolicy = new TorqueWrenchEligibilityPolicy(),
@@ -127,8 +129,8 @@ export class AssemblyTorqueTraceabilityService {
     private readonly confirmationRepository = new TorqueWrenchConfirmationStateRepository()
   ) {}
 
-  private async loadCapabilityGroup(capabilityGroupId: string): Promise<EligibilityCapabilityGroup> {
-    const group = await prisma.torqueWrenchCapabilityGroup.findUnique({
+  private async loadCapabilityGroup(capabilityGroupId: string, db: UsableConfirmationDb = prisma): Promise<EligibilityCapabilityGroup> {
+    const group = await db.torqueWrenchCapabilityGroup.findUnique({
       where: { id: capabilityGroupId },
       include: capabilityGroupEligibilityInclude
     });
@@ -251,18 +253,24 @@ export class AssemblyTorqueTraceabilityService {
       include: assemblyWorkSessionDetailInclude
     });
     if (!session) throw new ApiError(404, '作業セッションが見つかりません');
+    return this.listUsableConfirmations(prisma, session, clientDeviceId);
+  }
+
+  /** 今のボルトに使える現物確認(キオスクの「確認済み」と同じ判定)。手入力の受付にもロック中の tx で使う。 */
+  async listUsableConfirmations(db: UsableConfirmationDb, session: AssemblyWorkSessionDetail, clientDeviceId?: string) {
+    const sessionId = session.id;
     const bolt = findCurrentBolt(session);
     if (!bolt.capabilityGroupId) return [];
-    const capabilityGroup = await this.loadCapabilityGroup(bolt.capabilityGroupId);
+    const capabilityGroup = await this.loadCapabilityGroup(bolt.capabilityGroupId, db);
     const fingerprint = torqueConditionFingerprint(conditionFromBolt(bolt));
-    const profiles = await prisma.torqueWrenchProfile.findMany({
+    const profiles = await db.torqueWrenchProfile.findMany({
       where: { modelId: { in: capabilityGroup.models.map((link) => link.modelId) } },
       include: profileEligibilityInclude,
       orderBy: { serialNumberKey: 'asc' }
     });
     const profileById = new Map(profiles.map((profile) => [profile.id, profile]));
     const sessionConfirmations = await this.confirmationRepository.listCurrentSession(
-      prisma,
+      db,
       {
         sessionId,
         ...(clientDeviceId ? { clientDeviceId } : {}),
@@ -270,14 +278,14 @@ export class AssemblyTorqueTraceabilityService {
       }
     );
     const leaseRows = await this.confirmationRepository.listLeases(
-      prisma,
+      db,
       profiles.map((profile) => profile.id)
     );
     const leaseByProfileId = new Map(
       leaseRows.map(({ torqueWrenchProfileId, lease }) => [torqueWrenchProfileId, lease])
     );
     const adoptedConfirmations = clientDeviceId
-      ? await this.confirmationRepository.listAdoptedForClient(prisma, {
+      ? await this.confirmationRepository.listAdoptedForClient(db, {
           clientDeviceId,
           torqueWrenchProfileIds: profiles.map((profile) => profile.id)
         })

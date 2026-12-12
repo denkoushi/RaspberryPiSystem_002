@@ -1,4 +1,6 @@
-import { runLoanEvent, loanEventFingerprint, resolveLoanReadAt, type LoanEventInput } from '../loan/loan-event.js';
+import { runLoanEvent, loanEventFingerprint, type LoanEventInput } from '../loan/loan-event.js';
+import { isUniqueConstraintViolation } from '../../lib/prisma-errors.js';
+import { resolveLoanReadAt } from '../../lib/read-at-resolution.js';
 import type { Loan } from '@prisma/client';
 import { ItemStatus, MeasuringInstrumentStatus, RiggingStatus, TransactionAction } from '@prisma/client';
 import { prisma } from '../../lib/prisma.js';
@@ -14,7 +16,6 @@ import { getPhotoToolLabelScheduler } from './photo-tool-label/photo-tool-label.
 import {
   activeLoanConflict,
   claimActiveLoanTransition,
-  isUniqueConstraintViolation,
   mapActiveLoanCreateError,
 } from '../loan/loan-concurrency.js';
 import {

@@ -1,4 +1,5 @@
-import { runLoanEvent, loanEventFingerprint, resolveLoanReadAt, type LoanEventInput } from '../loan/loan-event.js';
+import { runLoanEvent, loanEventFingerprint, type LoanEventInput } from '../loan/loan-event.js';
+import { resolveLoanReadAt } from '../../lib/read-at-resolution.js';
 import type { Loan } from '@prisma/client';
 import { MeasuringInstrumentStatus, TransactionAction } from '@prisma/client';
 import { prisma } from '../../lib/prisma.js';

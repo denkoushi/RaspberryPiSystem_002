@@ -1,23 +1,12 @@
 import { createHash } from 'node:crypto';
 import type { Loan } from '@prisma/client';
 import { ApiError } from '../../lib/errors.js';
-import { logger } from '../../lib/logger.js';
 import { prisma } from '../../lib/prisma.js';
-import { isUniqueConstraintViolation } from './loan-concurrency.js';
+import { isUniqueConstraintViolation } from '../../lib/prisma-errors.js';
 
 export interface LoanEventInput {
   eventKey?: string;
   readAt?: Date;
-}
-
-export function resolveLoanReadAt(readAt?: Date, receivedAt = new Date()): { eventAt: Date; receivedAt: Date } {
-  if (!readAt) return { eventAt: receivedAt, receivedAt };
-  const delta = readAt.getTime() - receivedAt.getTime();
-  if (!Number.isFinite(delta) || delta >= 5 * 60_000 || delta < -7 * 24 * 60 * 60_000) {
-    logger.warn({ readAt, receivedAt }, 'Loan readAt outside allowed range; using server time');
-    return { eventAt: receivedAt, receivedAt };
-  }
-  return { eventAt: readAt, receivedAt };
 }
 
 export function loanEventFingerprint(input: LoanEventInput, operation: string): string {
