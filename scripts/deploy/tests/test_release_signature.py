@@ -43,7 +43,7 @@ def signed(key: Ed25519PrivateKey, predicate: object = PREDICATE, **overrides: s
 def check(envelope: bytes, public_key: object) -> dict[str, object]:
     return signing.verify(
         envelope,
-        public_key,
+        {signing.key_id(public_key): public_key},
         subject_name=signing.RELEASE_SET_REPOSITORY,
         subject_digest=DIGEST,
         predicate_type=signing.RELEASE_SET_PREDICATE_TYPE,
@@ -120,7 +120,9 @@ class ReleaseSignatureTest(unittest.TestCase):
         public_pem = self.key.public_key().public_bytes(Encoding.PEM, PublicFormat.SubjectPublicKeyInfo)
         with tempfile.TemporaryDirectory() as directory:
             folder = Path(directory)
-            (folder / "pub.pem").write_bytes(public_pem)
+            keys = folder / "keys"
+            keys.mkdir()
+            (keys / "current.pub").write_bytes(public_pem)
             (folder / "predicate.json").write_bytes(signing.canonical_json(PREDICATE))
             arguments = [
                 "--subject-name", signing.RELEASE_SET_REPOSITORY,
@@ -128,7 +130,7 @@ class ReleaseSignatureTest(unittest.TestCase):
                 "--predicate-type", signing.RELEASE_SET_PREDICATE_TYPE,
             ]
             output = types.SimpleNamespace(buffer=io.BytesIO())
-            with mock.patch.object(signing, "PUBLIC_KEY_PATH", folder / "pub.pem"), mock.patch.dict(
+            with mock.patch.object(signing, "PUBLIC_KEY_DIR", keys), mock.patch.dict(
                 os.environ, {signing.SIGNING_KEY_ENV: private_pem}
             ), mock.patch.object(sys, "stdout", new=output):
                 signing.main(["sign", "--predicate-file", str(folder / "predicate.json"), *arguments])
@@ -137,15 +139,34 @@ class ReleaseSignatureTest(unittest.TestCase):
             other = Ed25519PrivateKey.generate().private_bytes(
                 Encoding.PEM, PrivateFormat.PKCS8, NoEncryption()
             ).decode()
-            with mock.patch.object(signing, "PUBLIC_KEY_PATH", folder / "pub.pem"), mock.patch.dict(
+            with mock.patch.object(signing, "PUBLIC_KEY_DIR", keys), mock.patch.dict(
                 os.environ, {signing.SIGNING_KEY_ENV: other}
-            ), self.assertRaisesRegex(signing.SignatureError, "does not match the pinned"):
+            ), self.assertRaisesRegex(signing.SignatureError, "does not match a pinned"):
                 signing.main(["sign", "--predicate-file", str(folder / "predicate.json"), *arguments])
 
-    def test_pinned_public_key_is_ed25519_when_present(self) -> None:
-        if not signing.PUBLIC_KEY_PATH.exists():
-            self.skipTest("project public key is added with the signing key")
-        signing.pinned_public_key()
+    def test_project_public_keys_are_pinned_ed25519_keys(self) -> None:
+        keys = signing.pinned_public_keys()
+        self.assertGreaterEqual(len(keys), 1)
+        for name in signing.PUBLIC_KEY_DIR.iterdir():
+            self.assertRegex(name.name, r"^[0-9]{4}-[0-9]{2}-[0-9]{2}\.pub$")
+
+    def test_rotated_keys_still_verify_and_unknown_keys_do_not(self) -> None:
+        old, new, stranger = (Ed25519PrivateKey.generate() for _ in range(3))
+        pinned = {signing.key_id(k.public_key()): k.public_key() for k in (old, new)}
+        for signer in (old, new):
+            signing.verify(
+                signed(signer), pinned,
+                subject_name=signing.RELEASE_SET_REPOSITORY,
+                subject_digest=DIGEST,
+                predicate_type=signing.RELEASE_SET_PREDICATE_TYPE,
+            )
+        with self.assertRaisesRegex(signing.SignatureError, "different key"):
+            signing.verify(
+                signed(stranger), pinned,
+                subject_name=signing.RELEASE_SET_REPOSITORY,
+                subject_digest=DIGEST,
+                predicate_type=signing.RELEASE_SET_PREDICATE_TYPE,
+            )
 
     def test_script_runs_directly(self) -> None:
         result = subprocess.run(

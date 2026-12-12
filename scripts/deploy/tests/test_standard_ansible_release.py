@@ -1542,7 +1542,9 @@ class StandardAnsibleReleaseTests(unittest.TestCase):
             return read
 
         with mock.patch.object(
-            MODULE, "pinned_public_key", return_value=key.public_key()
+            MODULE,
+            "pinned_public_keys",
+            return_value={signing.key_id(key.public_key()): key.public_key()},
         ), mock.patch.object(MODULE, "verify_component_attestation") as sigstore:
             with mock.patch.object(
                 MODULE, "_read_signature_envelope", side_effect=reader(release_envelope(key, release_predicate))
@@ -1586,7 +1588,9 @@ class StandardAnsibleReleaseTests(unittest.TestCase):
             requested.clear()
             with mock.patch.object(
                 MODULE, "_read_signature_envelope", side_effect=reader(adoption_envelope)
-            ), mock.patch.object(MODULE, "validate_adoption_predicate") as validate:
+            ), mock.patch.object(
+                sys.modules["release_signature"], "validate_adoption_predicate"
+            ) as validate:
                 MODULE.verify_torque_adoption_signature(
                     torque_reference, SHA, (".github/workflows/torque-release.yml", 456, 2)
                 )
@@ -1601,7 +1605,9 @@ class StandardAnsibleReleaseTests(unittest.TestCase):
             with mock.patch.object(
                 MODULE, "_read_signature_envelope", side_effect=reader(adoption_envelope)
             ), mock.patch.object(
-                MODULE, "validate_adoption_predicate", side_effect=MODULE.AdoptionError("no")
+                sys.modules["release_signature"],
+                "validate_adoption_predicate",
+                side_effect=MODULE.AdoptionError("no"),
             ), self.assertRaisesRegex(RuntimeError, "adoption signature rejected"):
                 MODULE.verify_torque_adoption_signature(
                     torque_reference, SHA, (".github/workflows/torque-release.yml", 456, 2)

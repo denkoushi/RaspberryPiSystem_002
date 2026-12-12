@@ -37,15 +37,14 @@ from release_artifact_contract import (
 from release_build_contract import build_config_hash, parse_contract_json
 from torque_component_adoption import AdoptionError, validate_adoption_predicate
 from release_signature import (
-    RELEASE_SET_PREDICATE_TYPE,
     RELEASE_SET_REPOSITORY,
     SIGNATURE_FILE,
     SignatureError,
     adoption_signature_tag,
-    pinned_public_key,
+    pinned_public_keys,
     release_set_signature_tag,
-    validate_release_set_predicate,
-    verify as verify_release_signature,
+    verify_adoption as verify_adoption_signature,
+    verify_release_set as verify_release_set_signature,
 )
 from rolling_release.attestation_environment import (
     PUBLIC_ATTESTATION_TOKEN,
@@ -1462,14 +1461,9 @@ def verify_torque_release_set_signature(
         verify_component_attestation(exact_reference, sha)
         return
     try:
-        predicate = verify_release_signature(
-            envelope,
-            pinned_public_key(),
-            subject_name=RELEASE_SET_REPOSITORY,
-            subject_digest=digest,
-            predicate_type=RELEASE_SET_PREDICATE_TYPE,
+        verify_release_set_signature(
+            envelope, pinned_public_keys(), digest=digest, sha=sha, config_hash=build_hash
         )
-        validate_release_set_predicate(predicate, sha=sha, config_hash=build_hash)
     except SignatureError as error:
         raise RuntimeError(f"torque release set signature rejected: {error}") from error
 
@@ -1494,21 +1488,16 @@ def verify_torque_adoption_signature(
         )
         return
     try:
-        predicate = verify_release_signature(
+        verify_adoption_signature(
             envelope,
-            pinned_public_key(),
-            subject_name=TORQUE_AGENT_REPOSITORY,
-            subject_digest=digest,
-            predicate_type=TORQUE_ADOPTION_PREDICATE_TYPE,
-        )
-        validate_adoption_predicate(
-            predicate,
-            adoption_sha=sha,
+            pinned_public_keys(),
+            digest=digest,
+            sha=sha,
             workflow=workflow,
             run_id=run_id,
             run_attempt=run_attempt,
         )
-    except (SignatureError, AdoptionError) as error:
+    except SignatureError as error:
         raise RuntimeError(f"torque adoption signature rejected: {error}") from error
 
 

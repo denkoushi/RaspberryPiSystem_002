@@ -483,8 +483,16 @@ class StagedCiWorkflowTests(unittest.TestCase):
         self.assertIn("torque_component_adoption.py", adoption)
         self.assertIn("torque-agent-component-adoption/v1", adoption)
         self.assertIn("--predicate-file torque-agent-adoption.json", adoption)
-        self.assertIn("release_signature.py verify", adoption)
-        self.assertIn("validate_adoption_predicate", adoption)
+        self.assertIn("release_signature.py verify-adoption", adoption)
+        # The adoption is bound to the attempt the release set records (a rerun of
+        # only the failed jobs keeps the rehearsal outputs of the first attempt).
+        self.assertNotIn("GITHUB_RUN_ATTEMPT", adoption)
+        self.assertEqual(
+            adoption.count(
+                "COMPOSITION_RUN_ATTEMPT: ${{ needs.torque-release-compatibility.outputs.run_attempt }}"
+            ),
+            3,
+        )
         self.assertNotIn("docker/build-push-action", adoption)
         self.assertNotIn("docker image tag", adoption)
 
@@ -541,12 +549,27 @@ class StagedCiWorkflowTests(unittest.TestCase):
             self.assertNotIn("actions/attest@", job)
             self.assertIn("Dockerfile.release-signature", job)
         self.assertEqual(TORQUE_RELEASE.count("environment: torque-release-signing"), 2)
+        for workflow in (ROOT / ".github/workflows").glob("*.y*ml"):
+            if workflow.name != "torque-release.yml":
+                text = workflow.read_text(encoding="utf-8")
+                with self.subTest(workflow=workflow.name):
+                    self.assertNotIn("torque-release-signing", text)
+                    self.assertNotIn("TORQUE_RELEASE_SIGNING_KEY", text)
         self.assertEqual(TORQUE_RELEASE.count("secrets.TORQUE_RELEASE_SIGNING_KEY"), 2)
         self.assertNotIn("TORQUE_RELEASE_SIGNING_KEY", CI)
         signing = torque_release_set.split("Sign the torque release set with the project key", 1)[1]
-        self.assertNotIn("if: ${{ steps.existing", signing.split("\n      - name:", 1)[0])
+        self.assertIn("if: ${{ steps.existing.outputs.signed != 'true' }}", signing.split("\n      - name:", 1)[0])
         self.assertIn("steps.publish.outputs.digest || steps.existing.outputs.digest", signing)
-        self.assertIn("validate_release_set_predicate", signing)
+        final = torque_release_set.split("Verify the published torque release set as Pi5 does", 1)[1]
+        self.assertIn("verify-release-set", final)
+        self.assertIn("verify-adoption", final)
+        self.assertIn("parse_release_set", final)
+        existing = torque_release_set.split("Check for an existing canonical torque release set", 1)[1].split(
+            "Publish torque release set", 1
+        )[0]
+        # Unsigned registry data is reused only when it equals this run's candidate.
+        self.assertIn("existing == candidate", existing)
+        self.assertLess(existing.index("verify-release-set"), existing.index("verify-torque-reuse"))
         self.assertIn("github.event_name == 'push'", torque_release_set)
         self.assertNotIn("Attest exact ARM64 API image", torque_release_set)
         self.assertNotIn("Attest exact ARM64 Web image", torque_release_set)
@@ -714,8 +737,8 @@ class StagedCiWorkflowTests(unittest.TestCase):
             references,
             [("TORQUE_REFERENCE", reference), ("image-ref", reference), ("image-ref", reference)],
         )
+        self.assertIn(f"SUBJECT_NAME: {repository}\n", attest)
         for step in (attest, verify):
-            self.assertIn(f"SUBJECT_NAME: {repository}\n", step)
             self.assertIn(f"SUBJECT_DIGEST: {identity_digest}\n", step)
 
         resolved = identity.replace(

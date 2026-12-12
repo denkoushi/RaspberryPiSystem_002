@@ -6,7 +6,10 @@ Sigstore transparency log. An outage of that log left a published release set
 without a signature, and the same SHA could never pass again. These statements
 are now signed with one Ed25519 key that only main-branch runs of
 .github/workflows/torque-release.yml can read (GitHub Environment
-``torque-release-signing``). The public half is pinned in this repository.
+``torque-release-signing``). Its public half, and the public halves of keys
+it replaced, are pinned in this repository (``keys/torque-release-signing``).
+Deploying a SHA checks out that SHA, so a release signed before a rotation is
+verified with the keys pinned at its own SHA.
 
 Format: a DSSE envelope (https://github.com/secure-systems-lab/dsse) whose
 payload is an in-toto v1 statement. Signing and verifying need no network.
@@ -29,15 +32,27 @@ from pathlib import Path
 from typing import Any
 
 try:
-    from .release_artifact_contract import GHCR_NAMESPACE, SOURCE_REPOSITORY
+    from .release_artifact_contract import (
+        GHCR_NAMESPACE,
+        SOURCE_REPOSITORY,
+        TORQUE_ADOPTION_PREDICATE_TYPE,
+        TORQUE_AGENT_REPOSITORY,
+    )
+    from .torque_component_adoption import AdoptionError, validate_adoption_predicate
 except ImportError:  # Direct script execution from scripts/deploy.
-    from release_artifact_contract import GHCR_NAMESPACE, SOURCE_REPOSITORY
+    from release_artifact_contract import (
+        GHCR_NAMESPACE,
+        SOURCE_REPOSITORY,
+        TORQUE_ADOPTION_PREDICATE_TYPE,
+        TORQUE_AGENT_REPOSITORY,
+    )
+    from torque_component_adoption import AdoptionError, validate_adoption_predicate
 
 
 PAYLOAD_TYPE = "application/vnd.in-toto+json"
 STATEMENT_TYPE = "https://in-toto.io/Statement/v1"
 SIGNING_KEY_ENV = "TORQUE_RELEASE_SIGNING_KEY"
-PUBLIC_KEY_PATH = Path(__file__).resolve().parent / "keys" / "torque-release-signing.pub"
+PUBLIC_KEY_DIR = Path(__file__).resolve().parent / "keys" / "torque-release-signing"
 SIGNATURE_REPOSITORY = f"{GHCR_NAMESPACE}/raspisys-release-set"
 SIGNATURE_FILE = "/signature.json"
 RELEASE_SET_REPOSITORY = f"{GHCR_NAMESPACE}/raspisys-release-set"
@@ -107,12 +122,17 @@ def key_id(public_key: Any) -> str:
     return "sha256:" + hashlib.sha256(raw).hexdigest()
 
 
-def pinned_public_key(path: Path | None = None) -> Any:
-    path = path or PUBLIC_KEY_PATH
+def pinned_public_keys(directory: Path | None = None) -> dict[str, Any]:
+    """Every pinned public key by key id: the signing key and the ones it replaced."""
+    directory = directory or PUBLIC_KEY_DIR
     try:
-        return load_public_key(path.read_bytes())
+        paths = sorted(directory.glob("*.pub"))
+        keys = {key_id(key): key for key in (load_public_key(path.read_bytes()) for path in paths)}
     except OSError as error:
-        raise SignatureError(f"pinned release signing public key is unavailable: {path}") from error
+        raise SignatureError(f"pinned release signing public keys are unavailable: {directory}") from error
+    if not keys:
+        raise SignatureError(f"no pinned release signing public key in {directory}")
+    return keys
 
 
 def _subject_hex(subject_digest: str) -> str:
@@ -165,7 +185,7 @@ def _b64(value: object, label: str) -> bytes:
 
 def verify(
     envelope: bytes,
-    public_key: Any,
+    public_keys: dict[str, Any],
     *,
     subject_name: str,
     subject_digest: str,
@@ -191,7 +211,8 @@ def verify(
     ):
         raise SignatureError("release signature envelope is malformed")
     entry = document["signatures"][0]
-    if entry["keyid"] != key_id(public_key):
+    public_key = public_keys.get(entry["keyid"]) if isinstance(entry["keyid"], str) else None
+    if public_key is None:
         raise SignatureError("release signature was made with a different key")
     payload = _b64(document["payload"], "release signature payload")
     try:
@@ -275,6 +296,53 @@ def validate_release_set_predicate(predicate: object, *, sha: str, config_hash: 
         raise SignatureError("signed release set predicate does not match this release")
 
 
+def verify_release_set(
+    envelope: bytes, public_keys: dict[str, Any], *, digest: str, sha: str, config_hash: str
+) -> None:
+    """The release set at digest is signed for this SHA and build configuration."""
+    validate_release_set_predicate(
+        verify(
+            envelope,
+            public_keys,
+            subject_name=RELEASE_SET_REPOSITORY,
+            subject_digest=digest,
+            predicate_type=RELEASE_SET_PREDICATE_TYPE,
+        ),
+        sha=sha,
+        config_hash=config_hash,
+    )
+
+
+def verify_adoption(
+    envelope: bytes,
+    public_keys: dict[str, Any],
+    *,
+    digest: str,
+    sha: str,
+    workflow: str,
+    run_id: int,
+    run_attempt: int,
+) -> None:
+    """The torque-agent index at digest was adopted by exactly this run."""
+    predicate = verify(
+        envelope,
+        public_keys,
+        subject_name=TORQUE_AGENT_REPOSITORY,
+        subject_digest=digest,
+        predicate_type=TORQUE_ADOPTION_PREDICATE_TYPE,
+    )
+    try:
+        validate_adoption_predicate(
+            predicate,
+            adoption_sha=sha,
+            workflow=workflow,
+            run_id=run_id,
+            run_attempt=run_attempt,
+        )
+    except AdoptionError as error:
+        raise SignatureError(str(error)) from error
+
+
 def _parse_args(argv: Sequence[str]) -> argparse.Namespace:
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
@@ -288,6 +356,18 @@ def _parse_args(argv: Sequence[str]) -> argparse.Namespace:
     verifier.add_argument("--subject-name", required=True)
     verifier.add_argument("--subject-digest", required=True)
     verifier.add_argument("--predicate-type", required=True)
+    release_check = commands.add_parser("verify-release-set")
+    release_check.add_argument("--envelope", type=Path, required=True)
+    release_check.add_argument("--digest", required=True)
+    release_check.add_argument("--sha", required=True)
+    release_check.add_argument("--config-hash", required=True)
+    adoption_check = commands.add_parser("verify-adoption")
+    adoption_check.add_argument("--envelope", type=Path, required=True)
+    adoption_check.add_argument("--digest", required=True)
+    adoption_check.add_argument("--sha", required=True)
+    adoption_check.add_argument("--workflow", default=TORQUE_RELEASE_WORKFLOW)
+    adoption_check.add_argument("--run-id", type=int, required=True)
+    adoption_check.add_argument("--run-attempt", type=int, required=True)
     release = commands.add_parser("release-set-predicate")
     release.add_argument("--sha", required=True)
     release.add_argument("--config-hash", required=True)
@@ -311,8 +391,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         if not secret:
             raise SignatureError(f"{SIGNING_KEY_ENV} is not set")
         private_key = load_private_key(secret.encode("utf-8"))
-        if key_id(private_key.public_key()) != key_id(pinned_public_key()):
-            raise SignatureError("signing key does not match the pinned public key")
+        if key_id(private_key.public_key()) not in pinned_public_keys():
+            raise SignatureError("signing key does not match a pinned public key")
         try:
             predicate = json.loads(args.predicate_file.read_bytes())
         except json.JSONDecodeError as error:
@@ -326,12 +406,30 @@ def main(argv: Sequence[str] | None = None) -> int:
     elif args.command == "verify":
         predicate = verify(
             args.envelope.read_bytes(),
-            pinned_public_key(),
+            pinned_public_keys(),
             subject_name=args.subject_name,
             subject_digest=args.subject_digest,
             predicate_type=args.predicate_type,
         )
         sys.stdout.buffer.write(canonical_json(predicate) + b"\n")
+    elif args.command == "verify-release-set":
+        verify_release_set(
+            args.envelope.read_bytes(),
+            pinned_public_keys(),
+            digest=args.digest,
+            sha=args.sha,
+            config_hash=args.config_hash,
+        )
+    elif args.command == "verify-adoption":
+        verify_adoption(
+            args.envelope.read_bytes(),
+            pinned_public_keys(),
+            digest=args.digest,
+            sha=args.sha,
+            workflow=args.workflow,
+            run_id=args.run_id,
+            run_attempt=args.run_attempt,
+        )
     elif args.command == "release-set-predicate":
         sys.stdout.buffer.write(
             canonical_json(
