@@ -13,7 +13,7 @@ import { BusinessHermesConsultationService, troubleCategory } from './business-h
 import { CACHED_QUESTION_PREFIX, SOURCE_QUESTION_PREFIX } from './business-hermes-answer-cache.js';
 import { projectTrustedEvidence } from './business-hermes-evidence.js';
 import { KioskOperationGuideIndex } from '../assembly/kiosk-operation-guide.service.js';
-import { BusinessHermesVoiceAnswer } from './business-hermes-voice-answer.js';
+import { VOICE_UNCLEAR_ANSWER, BusinessHermesVoiceAnswer } from './business-hermes-voice-answer.js';
 import { modelState, signageToolProposal } from './business-hermes-responses.js';
 
 const testCaller = { kind: 'user', userId: 'manager', role: 'MANAGER' } as const;
@@ -2752,6 +2752,22 @@ describe('voice questions', () => {
     await service.chat({ caller: testCaller, consultationId, message: 'G1です', voice: {} });
     expect(voice.route).not.toHaveBeenCalled();
     expect(fetchImpl).toHaveBeenCalled();
+  });
+
+  it('asks again for a garbled Whisper loop even without the voice mark and during an open question', async () => {
+    const fixture = dbFixture(false);
+    (fixture.row as { openQuestions: unknown }).openQuestions = ['どの機械ですか'];
+    const fetchImpl = vi.fn();
+    const router = { route: vi.fn().mockResolvedValue({ type: 'unclear', restatement: '聞き取れなかった発言', correctedQuestion: null }) };
+    const service = new BusinessHermesConsultationService({ db: fixture.db as never, fetchImpl,
+      voiceAnswer: new BusinessHermesVoiceAnswer({ router, grinding: { answer: vi.fn() } }),
+      config: { baseUrl: 'http://hermes.local', apiKey: 'secret', model: 'chat' } });
+    const result = await service.chat({ caller: testCaller, consultationId,
+      message: '数値が分からないとき、数値が分からないとき、数値が分からないとき、数値が分からないとき' });
+    expect(result.message).toBe(VOICE_UNCLEAR_ANSWER);
+    expect(router.route).toHaveBeenCalledWith(expect.objectContaining({ repetitionLoop: true }));
+    expect(fetchImpl).not.toHaveBeenCalled();
+    expect((fixture.row as { openQuestions: unknown }).openQuestions).toEqual(['どの機械ですか']);
   });
 });
 
