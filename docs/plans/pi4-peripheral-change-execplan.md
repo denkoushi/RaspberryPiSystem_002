@@ -36,12 +36,13 @@ Pi4 の機器の付け外しは、決定9が減らそうとしている「標準
 - [x] (2026-12-12) M0: 試作。偽の docker で今の停止、分け方、入れるの巻き戻し、8場面×4案の中断と再実行を試した(`scripts/deploy/tests/test_pi4_agent_lifecycle_m0.py`、13件合格)。結果で決定13を A2 に決めた。
 - [ ] M1: 端末が今つながっている機器を送り続け、外れたら1回だけ知らせる(決定7・8)。
 - [x] (2026-12-12) M2: 標準の反映で部品を「入れる」「続ける」「外す」を区別する(トルクの「入れる」は M3 まで止め、トルクの「外す」は M3 まで報告だけにする)。実装は下の「M2 の仕様」。試験は `scripts/deploy/tests/test_pi4_agent_lifecycle_m2.py`(実際の roles のタスクを ansible-playbook で動かす)。M0 の試作と試験は、4案を比べた記録として残す。
+- [x] (2026-12-12) M2 の本番反映と受入。PR #3625(main `a0b26d84`)を Pi5 run `20261212-074908-a0fa0b`、Pi4 は kensaku-stonebase01 run `20261212-075713-ffd424` と残り7台 run `20261212-080754-27c714` で反映(すべて failed=0)。8台とも agent-plan 行は「continue=今の部品、install=-、remove=-」、agent-record-unwritten と agent-removal-incomplete は無し、コンテナは反映前と同じ。`/etc/raspi-release/installed-agents.json` は8台とも作られ、releaseSha は `a0b26d84`(進捗追跡の会話が確認)。時間: M2 で足した手順の合計は、1台目の回で 4.5 秒、残り7台の回で 20.8 秒(Pi5 の journal で各タスクの開始時刻の差を足した)。回全体は 9.9 分と 31.6 分で、変更前の構成を変えない8台の回(12/09〜12/11 の7回)は 30.7〜60.0 分と回ごとの差が大きい。足した分は約1%で、回ごとの差より小さい。
 - [ ] M3: トルクの端末側の一式を標準の反映で届け、外すときと巻き戻すときの扱いを入れる(決定11)。
 - [ ] M4: バーコードを全台に入れ、by-id で指す。移すと機種替えの手順と受入条件(決定9)。
 - [ ] M5: 部品の種類の一覧を1か所にまとめる(決定12)。
 - [ ] M6: 手順書を今の仕組みに合わせる。
 
-作業フォルダは `/Users/tsudatakashi/Library/Cursor-SSD/RaspberryPiSystem_002-worktrees/fix--pi4-stop-disabled-agents`(branch `fix/pi4-stop-disabled-agents`、base `dd7e7ef7`)。以前の書きかけ(`remove_disabled_agents.yml`、NFC も一時コンテナも消しうる誤りがあった)は M2 で消し、下の仕様で作り直した。
+M2 の作業フォルダは `fix/pi4-stop-disabled-agents`(#3625 でマージ済み)。以前の書きかけ(`remove_disabled_agents.yml`、NFC も一時コンテナも消しうる誤りがあった)は M2 で消し、下の仕様で作り直した。
 
 ## Surprises & Discoveries
 
