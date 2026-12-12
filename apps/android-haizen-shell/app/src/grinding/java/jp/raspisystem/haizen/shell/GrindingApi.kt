@@ -44,6 +44,11 @@ internal class GrindingApi(private val key: String) {
                 else -> throw Rejected()
             }
         }
+        if (entry.action == GrindingAction.UNDO_ARRIVAL) {
+            body.put("arrivalRecordId", entry.historyId)
+            postJson("mobile-placement/grinding-arrival-undos", body)
+            return ""
+        }
         body.put("rowId", entry.rowId)
             .put("intent", if (entry.action == GrindingAction.COMPLETE) "complete" else "incomplete")
         postJson("mobile-placement/grinding-completions", body)

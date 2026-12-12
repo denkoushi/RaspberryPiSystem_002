@@ -1,9 +1,9 @@
 import { describe, expect, it, vi } from 'vitest';
 
+import { parseDgxActiveModelRuntimeState } from '../../../inference/config/dgx-active-model-runtime-state.js';
 import {
   fetchDgxModelProfilesOverview,
   fetchBusinessModelSwitchCapability,
-  parseDgxActiveModelRuntimeState,
 } from '../dgx-resource.model-profiles.js';
 
 describe('fetchDgxModelProfilesOverview', () => {

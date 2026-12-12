@@ -4,7 +4,7 @@ import { BackupConfigLoader } from '../backup/backup-config.loader.js';
 import {
   findMachineSignalGmailCsvImportSchedule,
   MACHINE_SIGNAL_GMAIL_CSV_IMPORT_SCHEDULE_CRON,
-} from '../imports/machine-signal-import-schedule.policy.js';
+} from './machine-signal-import-schedule.policy.js';
 
 const DAY_MS = 86_400_000;
 export const MACHINE_SIGNAL_COVERAGE_DAYS = 60;

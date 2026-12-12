@@ -5,7 +5,7 @@ import {
   listScheduleRowsByProductNo,
   resolveMachineNameForSeiban,
 } from '../production-schedule/production-schedule-lookup.service.js';
-import { normalizeSlipToken } from '../mobile-placement/mobile-placement-slip-match.js';
+import { normalizeSlipToken } from '@raspi-system/slip-match-core';
 import { findProductionSchedulePalletSnapshot } from '../production-schedule/production-schedule-snapshot.service.js';
 import { formatPlannedStartDateForPalletDisplay } from './pallet-visualization-display-fields.js';
 

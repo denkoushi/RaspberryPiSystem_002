@@ -3,7 +3,7 @@ import type { LocalLlmRuntimeUseCase } from '../runtime/local-llm-runtime-contro
 import {
   type DgxActiveModelRuntimeState,
   parseDgxActiveModelRuntimeState,
-} from '../../system/dgx-resource/dgx-resource.model-profiles.js';
+} from './dgx-active-model-runtime-state.js';
 
 export type { DgxActiveModelRuntimeState };
 

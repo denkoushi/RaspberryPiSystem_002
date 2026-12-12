@@ -301,7 +301,7 @@ class GrindingActivity : ComponentActivity() {
         idle.active(now)
         if (editingKey || clientKey.isEmpty() || auto != Auto.IDLE) return
         voice.clear()
-        if (recentDone.isRecent(order, now) || outbox.hasPending(order, GrindingAction.COMPLETE, GrindingAction.UNDO)) return
+        if (recentDone.isRecent(order, now) || outbox.hasPending(order, GrindingAction.COMPLETE, GrindingAction.UNDO, GrindingAction.UNDO_ARRIVAL)) return
         if (recentArrivals.isRecent(order, now) || outbox.hasPending(order, GrindingAction.ARRIVAL)) {
             screen.showNotice("さっき着を付けました", order, "#3a4252")
         } else if (!online) {
@@ -452,10 +452,16 @@ class GrindingActivity : ComponentActivity() {
             OffsetDateTime.now().format(DateTimeFormatter.ISO_OFFSET_DATE_TIME))
 
     private fun undo(entry: GrindingOperation) {
-        if (editingKey || clientKey.isEmpty() || entry.historyId in pendingUndos) return
-        val undo = operation(GrindingAction.UNDO, entry.orderNumber).copy(
+        // While a scan of a slip is being decided, an undo could race the decision into a completion.
+        if (editingKey || clientKey.isEmpty() || entry.historyId in pendingUndos || auto != Auto.IDLE) return
+        val arrival = entry.action == GrindingAction.ARRIVAL
+        val undo = operation(if (arrival) GrindingAction.UNDO_ARRIVAL else GrindingAction.UNDO, entry.orderNumber).copy(
             rowId = entry.rowId, resourceCd = entry.resourceCd, historyId = entry.historyId
         )
+        if (arrival) {
+            recentArrivals.forget(entry.orderNumber)
+            recentDone.record(entry.orderNumber, SystemClock.elapsedRealtime())
+        }
         submit(undo)
     }
 
@@ -465,7 +471,7 @@ class GrindingActivity : ComponentActivity() {
             showError(GrindingFeedback.ERROR, entry)
             return
         }
-        if (entry.action == GrindingAction.UNDO) pendingUndos.add(entry.historyId)
+        if (entry.action == GrindingAction.UNDO || entry.action == GrindingAction.UNDO_ARRIVAL) pendingUndos.add(entry.historyId)
         if (waiting) showResult(entry, GrindingFeedback.QUEUED) else renderResults()
         renderConnection()
         flush()
@@ -502,16 +508,21 @@ class GrindingActivity : ComponentActivity() {
                         recentArrivals.forget(entry.orderNumber)
                     }
                     if (result.isFailure) {
+                        val isUndo = entry.action == GrindingAction.UNDO || entry.action == GrindingAction.UNDO_ARRIVAL
                         if (entry.action == GrindingAction.UNDO) {
                             showResult(entry.copy(action = GrindingAction.COMPLETE), GrindingFeedback.COMPLETED, silent = true)
+                        } else if (entry.action == GrindingAction.UNDO_ARRIVAL) {
+                            // The arrival stays, so the slip still in front of the camera must not count as new.
+                            recentArrivals.record(entry.orderNumber, SystemClock.elapsedRealtime())
+                            showResult(entry.copy(action = GrindingAction.ARRIVAL), GrindingFeedback.ARRIVED, silent = true)
                         }
-                        showError(GrindingFeedback.ERROR, entry, keepHistory = entry.action != GrindingAction.UNDO)
+                        showError(GrindingFeedback.ERROR, entry, keepHistory = !isUndo)
                     } else {
                         val resource = result.getOrNull()
                         val feedback = when (entry.action) {
                             GrindingAction.ARRIVAL -> if (resource == null) GrindingFeedback.NONE else GrindingFeedback.ARRIVED
                             GrindingAction.COMPLETE -> GrindingFeedback.COMPLETED
-                            GrindingAction.UNDO -> GrindingFeedback.UNDONE
+                            GrindingAction.UNDO, GrindingAction.UNDO_ARRIVAL -> GrindingFeedback.UNDONE
                         }
                         showResult(entry.copy(resourceCd = resource.orEmpty()), feedback)
                     }

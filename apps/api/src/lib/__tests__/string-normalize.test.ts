@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { toTrimmedString, toUpperTrimmedCode } from '../string-normalize.js';
+import { machineTypeDisplayKey, toTrimmedString, toUpperTrimmedCode } from '../string-normalize.js';
 
 describe('toTrimmedString', () => {
   it.each([
@@ -18,4 +18,16 @@ describe('toUpperTrimmedCode', () => {
       expect(toUpperTrimmedCode(value)).toBe(expected);
     }
   );
+});
+
+describe('machineTypeDisplayKey', () => {
+  it.each([
+    [' ａｂｃ-12 ', 'ABC'],
+    ['ＭＣ　１２３', 'MC 123'],
+    ['abcdefghijklmn', 'ABCDEFGHIJ'],
+    ['-X', ''],
+    ['', ''],
+  ])('normalizes %s to %s', (value, expected) => {
+    expect(machineTypeDisplayKey(value)).toBe(expected);
+  });
 });

@@ -7,6 +7,7 @@ import * as inferenceRuntime from '../../inference/inference-runtime.js';
 import { SpeechToTextUpstreamError, type SpeechToTextPort } from '../../inference/ports/speech-to-text.port.js';
 import * as runtimeController from '../../inference/runtime/get-local-llm-runtime-controller.js';
 import * as hints from '../procedure-speech-hints.js';
+import * as homophones from '../procedure-speech-homophones.js';
 import { ProcedureSpeechToTextService } from '../procedure-speech-to-text.service.js';
 
 const audio = Buffer.from('private audio');
@@ -39,6 +40,47 @@ describe('procedure speech to text service', () => {
     await expect(service.transcribe(audio, 'audio/webm', signal, 'procedure-grinding')).resolves.toEqual({ text: '棚に戻す。' });
     expect(port.transcribe).toHaveBeenCalledExactlyOnceWith(audio, 'audio/webm', signal, undefined);
     expect(log).not.toHaveBeenCalled();
+  });
+  describe('homophone resolution', () => {
+    const say = (text: string, key?: string) => { vi.mocked(port.transcribe).mockResolvedValue(text); return service.transcribe(audio, 'audio/webm', signal, key); };
+    it('keeps the raw text and offers a candidate in grinding-chat, logging only the pair', async () => {
+      const info = vi.spyOn(logger, 'info').mockImplementation(() => {});
+      expect(await say('今日の検索の予定は?', 'grinding-chat')).toEqual({
+        text: '今日の検索の予定は?',
+        alternatives: [{ text: '今日の研削の予定は?', replacements: [{ from: '検索', to: '研削' }] }]
+      });
+      expect(info).toHaveBeenCalledExactlyOnceWith({ context: 'grinding-chat', replacements: [{ from: '検索', to: '研削' }] }, 'assembly_procedure_speech_homophone_candidate');
+    });
+    it('only proposes a candidate for a genuine use of the word', async () => {
+      expect(await say('製番で検索して', 'grinding-chat')).toEqual({
+        text: '製番で検索して',
+        alternatives: [{ text: '製番で研削して', replacements: [{ from: '検索', to: '研削' }] }]
+      });
+    });
+    it('offers a candidate for a kana transcript', async () => {
+      expect(await say('けんさくの予定', 'grinding-chat')).toEqual({
+        text: 'けんさくの予定',
+        alternatives: [{ text: '研削の予定', replacements: [{ from: 'けんさく', to: '研削' }] }]
+      });
+    });
+    it.each(['検査の進捗は?', '完了は何件?', '581', '5 8 1', '研削の着の件数は?'])('returns only the text for %s in grinding-chat', async text => {
+      const result = await say(text, 'grinding-chat');
+      expect(result).toEqual({ text });
+      expect(result).not.toHaveProperty('alternatives');
+    });
+    it.each(['procedure-grinding', 'toString', '__proto__'])('has no alternatives in %s', async key => {
+      expect(await say('今日の検索の予定は?', key)).toEqual({ text: '今日の検索の予定は?' });
+    });
+    it('has no alternatives when the kill switch is off', async () => {
+      env.PROCEDURE_SPEECH_TO_TEXT_HINTS_ENABLED = false;
+      expect(await say('今日の検索の予定は?', 'grinding-chat')).toEqual({ text: '今日の検索の予定は?' });
+    });
+    it('falls back to the raw text without logging when the resolver throws', async () => {
+      const warn = vi.spyOn(logger, 'warn');
+      vi.spyOn(homophones, 'resolveDomainHomophones').mockImplementation(() => { throw new Error('private'); });
+      expect(await say('今日の検索の予定は?', 'grinding-chat')).toEqual({ text: '今日の検索の予定は?' });
+      expect(warn).not.toHaveBeenCalled();
+    });
   });
   it('trims text and never acquires a runtime lease', async () => {
     const runtime = vi.spyOn(runtimeController, 'getLocalLlmRuntimeController');

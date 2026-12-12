@@ -6,6 +6,7 @@ import { getLoanPhotoRetentionScheduler } from '../services/tools/loan-photo-ret
 import { getWatchCameraRetentionScheduler } from '../services/watch-camera/watch-camera-retention.scheduler.js';
 import { getProcedureMaterialImageDescriptionScheduler } from '../services/assembly/procedure-material-image-description.scheduler.js';
 import { getSystemNoticeEvaluator } from '../services/kiosk-inquiry/system-notice-evaluator.js';
+import { deliverFileAlertNotice, expireFileAlertNotice } from '../services/kiosk-inquiry/system-notice-sources.js';
 import { getCsvFeedFreshnessEvaluator } from '../services/kiosk-inquiry/csv-feed-freshness-evaluator.js';
 import { getProcedureVideoScheduler } from '../services/assembly/procedure-video.scheduler.js';
 import { weeklySummaryScheduler } from '../services/reports/weekly-summary/weekly-summary.scheduler.js';
@@ -358,10 +359,10 @@ export function buildPostListenSchedulerDefinitions(app: FastifyInstance): Sched
     {
       name: 'alerts-ingestor',
       start: async () => {
-        await getAlertsIngestor().start();
+        await getAlertsIngestor({ deliverFileAlertNotice, expireFileAlertNotice }).start();
       },
       stop: async () => {
-        await getAlertsIngestor().stop();
+        await getAlertsIngestor({ deliverFileAlertNotice, expireFileAlertNotice }).stop();
       },
     },
     {

@@ -31,3 +31,8 @@ export const PROCEDURE_SPEECH_HINTS = {
     'シャコマン', 'マグネットチャック', '磁力MAX', 'ヴェッセルコマ', 'イケール', '通りだし'
   ].join('、')
 } as const;
+
+/** The words of one hint list; the single place that knows the separator. */
+export function getSpeechHintWords(key: keyof typeof PROCEDURE_SPEECH_HINTS): string[] {
+  return PROCEDURE_SPEECH_HINTS[key].split('、');
+}

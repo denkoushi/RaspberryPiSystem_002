@@ -5,9 +5,9 @@ const mocks = vi.hoisted(() => ({
   tx: {
     $transaction: vi.fn(),
     $executeRaw: vi.fn(),
-    haizenScanEvent: { findUnique: vi.fn(), create: vi.fn() },
-    productionScheduleGrindingPlanningBoardArrival: { findFirst: vi.fn(), create: vi.fn() },
-    productionScheduleGrindingPlanningBoardFirstProcessArrival: { upsert: vi.fn(), findFirst: vi.fn() }
+    haizenScanEvent: { findUnique: vi.fn(), create: vi.fn(), update: vi.fn() },
+    productionScheduleGrindingPlanningBoardArrival: { findFirst: vi.fn(), create: vi.fn(), deleteMany: vi.fn() },
+    productionScheduleGrindingPlanningBoardFirstProcessArrival: { upsert: vi.fn(), findFirst: vi.fn(), findUnique: vi.fn(), updateMany: vi.fn(), deleteMany: vi.fn() }
   },
   lookup: vi.fn(), bySeiban: vi.fn(), purchases: vi.fn(), rows: vi.fn(), discover: vi.fn(), projection: vi.fn(), pieces: vi.fn(),
   pieceLocks: vi.fn(), stateLock: vi.fn(), parentLock: vi.fn(), ensureState: vi.fn(), enrich: vi.fn(), policy: vi.fn(), complete: vi.fn(), completePiece: vi.fn(), align: vi.fn()
@@ -32,7 +32,7 @@ vi.mock('../production-schedule-command.service.js', () => ({ setProductionSched
 vi.mock('../sessaku-pieces/sessaku-pieces.service.js', () => ({ setSessakuPieceCompletion: mocks.completePiece }));
 vi.mock('../grinding-planning-board/mount-auto-completion.js', () => ({ alignPlanningBoardMountTiming: mocks.align }));
 import { listGrindingCompletionCandidates, readGrindingScanNext, setGrindingScanCompletion } from '../grinding-planning-board/scan-completion.js';
-import { applyGrindingPlanningBoardScanArrival } from '../grinding-planning-board/write-scan-arrival.js';
+import { applyGrindingPlanningBoardScanArrival, undoGrindingPlanningBoardScanArrival } from '../grinding-planning-board/write-scan-arrival.js';
 import { buildGrindingPlanningBoardRowItemId, projectGrindingPlanningBoard } from '../grinding-planning-board-projection.js';
 import { planningBoardArrivalDate } from '../grinding-planning-board/shared.js';
 
@@ -57,6 +57,7 @@ beforeEach(() => {
   mocks.projection.mockResolvedValue({ byItemId: new Map([['r', item('r', '020')]]) });
   mocks.enrich.mockResolvedValue([{ isFirstProcess: false }]);
   arrival.findFirst.mockResolvedValue(null);
+  arrival.create.mockResolvedValue({ id: 'created' });
 });
 
 describe('grinding arrival scans', () => {
@@ -205,6 +206,92 @@ describe('grinding edge replay', () => {
     expect(mocks.tx.$executeRaw).toHaveBeenCalledOnce();
     expect(arrival.create).toHaveBeenCalledOnce();
     expect(events.create).toHaveBeenCalledOnce();
+  });
+});
+
+describe('grinding arrival scan undo', () => {
+  const events = mocks.tx.haizenScanEvent;
+  const recordId = '6F1C2B0E-4D3A-4F5B-9C1D-2E3F4A5B6C7D';
+  const scanWithEdge = () => applyGrindingPlanningBoardScanArrival({ ...input, edgeRecord: { clientDeviceId: 'scanner', clientRecordId: recordId, scannedAt: new Date().toISOString() } });
+  const undo = (orderNumber = '12345') => undoGrindingPlanningBoardScanArrival({ clientDeviceId: 'scanner', arrivalRecordId: recordId, orderNumber });
+  const firstKey = { csvDashboardId: expect.any(String), siteKey: 'factory', itemKey: 'r' };
+  beforeEach(() => {
+    events.create.mockImplementation(async ({ data }) => events.findUnique.mockResolvedValue(data));
+    events.update.mockImplementation(async ({ data }) => events.findUnique.mockResolvedValue({ ...(await events.findUnique()), ...data }));
+    arrival.deleteMany.mockResolvedValue({ count: 1 });
+    first.updateMany.mockResolvedValue({ count: 1 });
+    first.deleteMany.mockResolvedValue({ count: 1 });
+  });
+
+  it('removes only the arrival row its own scan created, under the board locks, once', async () => {
+    const response = await scanWithEdge();
+    expect(response).not.toHaveProperty('written');
+    vi.clearAllMocks();
+    mocks.tx.$transaction.mockImplementation(async callback => callback(mocks.tx));
+    expect(await undo()).toEqual({ undone: true });
+    expect(arrival.deleteMany).toHaveBeenCalledExactlyOnceWith({ where: { id: 'created' } });
+    expect(mocks.parentLock).toHaveBeenCalledWith(mocks.tx, 'r');
+    expect(mocks.parentLock.mock.invocationCallOrder[0]).toBeLessThan(arrival.deleteMany.mock.invocationCallOrder[0]!);
+    expect(events.update).toHaveBeenCalledWith({ where: { id: `grinding-edge:scanner:${recordId.toLowerCase()}` },
+      data: { scheduleSnapshot: expect.objectContaining({ undoneAt: expect.any(String) }) } });
+    expect(await undo()).toEqual({ undone: true });
+    expect(arrival.deleteMany).toHaveBeenCalledOnce();
+    expect(await scanWithEdge()).toEqual(response);
+  });
+
+  it('refuses when the arrival existed before the scan', async () => {
+    arrival.findFirst.mockResolvedValue({ arrivalDate: new Date('2020-01-01') });
+    await scanWithEdge();
+    await expect(undo()).rejects.toMatchObject({ statusCode: 422, code: 'HAIZEN_SCAN_ARRIVAL_NOT_WRITTEN' });
+    expect(arrival.deleteMany).not.toHaveBeenCalled();
+  });
+
+  it('refuses a completed process and leaves its arrival', async () => {
+    await scanWithEdge();
+    mocks.projection.mockResolvedValue({ byItemId: new Map([['r', item('r', '020', true)]]) });
+    await expect(undo()).rejects.toMatchObject({ statusCode: 422, code: 'COMPLETED_ITEM' });
+    expect(arrival.deleteMany).not.toHaveBeenCalled(); expect(events.update).not.toHaveBeenCalled();
+  });
+
+  it('refuses when the created row is already gone', async () => {
+    await scanWithEdge();
+    arrival.deleteMany.mockResolvedValue({ count: 0 });
+    await expect(undo()).rejects.toMatchObject({ statusCode: 422, code: 'HAIZEN_SCAN_ARRIVAL_CHANGED' });
+    expect(events.update).not.toHaveBeenCalled();
+  });
+
+  it('restores the earlier first-process state only where the scan record is unchanged', async () => {
+    mocks.enrich.mockResolvedValue([{ isFirstProcess: true }]);
+    const earlier = { state: 'excluded', recordedAt: new Date('2026-01-01T00:00:00.000Z') };
+    first.findUnique.mockResolvedValue(earlier);
+    await scanWithEdge();
+    const recordedAt = first.upsert.mock.calls[0]![0].update.recordedAt;
+    await undo();
+    expect(first.updateMany).toHaveBeenCalledExactlyOnceWith({ where: { ...firstKey, state: 'arrived', recordedAt }, data: earlier });
+    expect(first.deleteMany).not.toHaveBeenCalled();
+  });
+
+  it('deletes a first-process record that did not exist before the scan, and refuses once it changed', async () => {
+    mocks.enrich.mockResolvedValue([{ isFirstProcess: true }]);
+    await scanWithEdge();
+    first.deleteMany.mockResolvedValue({ count: 0 });
+    await expect(undo()).rejects.toMatchObject({ statusCode: 422, code: 'HAIZEN_SCAN_ARRIVAL_CHANGED' });
+    expect(first.deleteMany).toHaveBeenCalledExactlyOnceWith({ where: { ...firstKey, state: 'arrived', recordedAt: expect.any(Date) } });
+  });
+
+  it('does not undo a first-process arrival that was already arrived before the scan', async () => {
+    mocks.enrich.mockResolvedValue([{ isFirstProcess: true }]);
+    first.findUnique.mockResolvedValue({ state: 'arrived', recordedAt: new Date('2026-01-01T00:00:00.000Z') });
+    await scanWithEdge();
+    await expect(undo()).rejects.toMatchObject({ statusCode: 422, code: 'HAIZEN_SCAN_ARRIVAL_NOT_WRITTEN' });
+    expect(first.updateMany).not.toHaveBeenCalled(); expect(first.deleteMany).not.toHaveBeenCalled();
+  });
+
+  it('rejects an unknown scan and a scan of another slip', async () => {
+    await expect(undo()).rejects.toMatchObject({ statusCode: 404, code: 'HAIZEN_SCAN_ARRIVAL_NOT_FOUND' });
+    await scanWithEdge();
+    await expect(undo('99999')).rejects.toMatchObject({ statusCode: 409, code: 'HAIZEN_SCAN_RECORD_CONFLICT' });
+    expect(arrival.deleteMany).not.toHaveBeenCalled();
   });
 });
 

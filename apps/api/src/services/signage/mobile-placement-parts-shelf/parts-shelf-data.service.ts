@@ -2,7 +2,8 @@ import { filterActivePlacements } from '../../mobile-placement/placement-complet
 import { prisma } from '../../../lib/prisma.js';
 import { parseStructuredShelfCode } from '../../mobile-placement/mobile-placement-registered-shelves.service.js';
 import { fetchSeibanProgressRows } from '../../production-schedule/seiban-progress.service.js';
-import { buildPartDisplayName, machineTypeDisplayKey, seibanHead5 } from './normalizers.js';
+import { machineTypeDisplayKey } from '../../../lib/string-normalize.js';
+import { buildPartDisplayName, seibanHead5 } from './normalizers.js';
 import {
   PARTS_SHELF_ZONE_DIR_LABEL,
   shelfEntryToZoneId,

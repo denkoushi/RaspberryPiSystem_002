@@ -31,6 +31,7 @@ import {
   toNewtonMetresOrNull,
   UPPER_LIMIT_NG_AREA_RESTART_THRESHOLD
 } from '../torque-wrenches/torque-upper-limit-ng.policy.js';
+import { AssemblyTorqueTraceabilityService } from '../torque-wrenches/assembly-torque-traceability.service.js';
 export { assemblyWorkSessionDetailInclude, type AssemblyWorkSessionDetail } from './assembly-work-session-detail.js';
 
 export type AssemblyStartInput = {
@@ -215,6 +216,13 @@ function buildCheckItemsWithRecords(session: AssemblyWorkSessionDetail): Assembl
 }
 
 export class AssemblyWorkSessionService {
+  constructor(
+    private readonly torqueConfirmationGate: Pick<
+      AssemblyTorqueTraceabilityService,
+      'listUsableConfirmations'
+    > = new AssemblyTorqueTraceabilityService()
+  ) {}
+
   buildCheckSummary(session: AssemblyWorkSessionDetail): AssemblyCheckSummary {
     return buildCheckSummary(session);
   }
@@ -598,6 +606,17 @@ export class AssemblyWorkSessionService {
         };
       }
 
+      // 現物確認が必須の型紙では、機器入力と同じく、今のボルトの現物確認が済むまで受け付けない。
+      if (resolveAssemblyTraceabilityMode(session.template.traceabilityMode) === 'REQUIRED') {
+        // 端末の付いていないセッションでは、操作した端末の現物確認で照合する(確認はその端末の ID で残るため)。
+        const deviceId = session.clientDeviceId ?? input.actorDevice?.id ?? null;
+        const confirmed = deviceId
+          ? (await this.torqueConfirmationGate.listUsableConfirmations(tx, session, deviceId)).length > 0
+          : false;
+        if (!confirmed) {
+          throw new ApiError(409, '先に現物確認を完了してください。', undefined, 'CONFIRMATION_REQUIRED');
+        }
+      }
       // 値と上下限は同じ単位なのでそのまま比べる。上下限は入れ替えない(機器入力と同じ)。
       const measured = new Prisma.Decimal(input.value);
       const accepted = measured.gte(current.bolt.lowerLimit) && measured.lte(current.bolt.upperLimit);

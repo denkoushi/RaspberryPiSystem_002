@@ -2,7 +2,7 @@ import { osSecurityUpdateReportSchema, recordOsSecurityUpdateReport } from '../a
 import { claimStatusClientId } from './status-client-id-claim.js';
 import crypto from 'crypto';
 import type { ClientDevice } from '@prisma/client';
-import { resolveSignagePreviewTargetInput } from '../kiosk/kiosk-signage-preview.service.js';
+import { resolveSignagePreviewTargetInput } from './signage-preview-target.service.js';
 import { AlertChannel, AlertDeliveryStatus, Prisma } from '@prisma/client';
 import { PrismaClientKnownRequestError } from '@prisma/client/runtime/client';
 

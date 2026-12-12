@@ -2,6 +2,7 @@ import { Prisma } from '@prisma/client';
 import type { Loan } from '@prisma/client';
 import { ApiError } from '../../lib/errors.js';
 import { prisma } from '../../lib/prisma.js';
+import { isUniqueConstraintViolation } from '../../lib/prisma-errors.js';
 
 export type LoanTransactionClient = Omit<
   typeof prisma,
@@ -12,10 +13,6 @@ export type LoanTerminalTransition = 'RETURN' | 'CANCEL';
 
 export function activeLoanConflict(message = 'この資産はすでに貸出中です'): ApiError {
   return new ApiError(409, message, undefined, 'ASSET_ALREADY_ON_LOAN');
-}
-
-export function isUniqueConstraintViolation(error: unknown): boolean {
-  return error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002';
 }
 
 export function mapActiveLoanCreateError(error: unknown, message?: string): never {
