@@ -132,9 +132,8 @@
               | selectattr('value.containers', 'equalto', 1) | selectattr('value.env') | map(attribute='key') | list) | list)
         ) | list
       }}
-    # Torque removal needs the lease release and adapter OFF checks of M3; until then it is reported, not removed.
-    release_kiosk_remove_services: "{{ release_kiosk_remove_candidates | reject('equalto', 'torque-agent') | list }}"
-    release_kiosk_remove_deferred_services: "{{ release_kiosk_remove_candidates | select('equalto', 'torque-agent') | list }}"
+    # Torque is removed only after the quiesce checks of agent_lifecycle_finish.yml pass (M3b).
+    release_kiosk_remove_services: "{{ release_kiosk_remove_candidates }}"
     # Without a record, an agent this release did not check (skipped) is recorded only if it has a container.
     release_kiosk_installed_after: >-
       {{
@@ -144,7 +143,7 @@
                 release_kiosk_installed_before if release_kiosk_agent_state.record is not none
                 else release_kiosk_services
                   + (release_kiosk_agent_state.agents | dict2items | selectattr('value.containers', 'gt', 0) | map(attribute='key') | list))
-            | reject('in', release_kiosk_remove_candidates | reject('equalto', 'torque-agent') | list) | list)
+            | reject('in', release_kiosk_remove_candidates) | list)
           + release_kiosk_install_services
         ) | list
       }}
@@ -164,5 +163,4 @@
       continue={{ release_kiosk_continue_services | join(',') or '-' }}
       install={{ release_kiosk_install_services | join(',') or '-' }}
       remove={{ release_kiosk_remove_services | join(',') or '-' }}
-      remove-deferred={{ release_kiosk_remove_deferred_services | join(',') or '-' }}
       record={{ 'missing' if release_kiosk_agent_state.record is none else 'present' }}

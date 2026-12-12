@@ -1,0 +1,9 @@
+---
+# The single copy of the torque Bluetooth guard fence values, used by torque_guard_fence.yml and its callers
+# (release_kiosk torque removal, release_torque_cutover). Tests override them with extra vars.
+torque_guard_lease_ttl_seconds: 8
+torque_guard_grace_seconds: 1
+torque_guard_intent_path: /run/torque-bluetooth-guard/intent.json
+torque_guard_service: torque-bluetooth-guard.service
+torque_guard_adapter_helper: /usr/local/libexec/torque-bluetooth-adapter
+torque_guard_systemctl: systemctl

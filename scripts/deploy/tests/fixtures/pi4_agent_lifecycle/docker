@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 # Stateful fake docker. $STATE/containers/<id> holds "<service> <oneoff>". Unknown command -> exit 99.
+# $STATE/fail_stop, fail_start, no_volume make stop, start and the /data volume lookup fail; $STATE/down lists stopped container ids (not running); $STATE/volume means the torque data volume exists.
 # $STATE/fail_ps makes `ps` fail like a dead daemon. `compose up` needs clients/<svc>/.env like the real compose file.
 set -u
 echo "$*" >> "$STATE/calls"
@@ -9,7 +10,7 @@ c="$STATE/containers"
 case "$cmd" in
   ps)
     [[ -e "$STATE/fail_ps" ]] && { echo "Cannot connect to the Docker daemon" >&2; exit 17; }
-    project="" service="" oneoff="" mode=ids
+    project="" service="" oneoff="" running="" mode=ids
     while [[ $# -gt 0 ]]; do
       case "$1" in
         --all) ;;
@@ -20,6 +21,7 @@ case "$cmd" in
             label=com.docker.compose.project=*) project="${1#label=com.docker.compose.project=}" ;;
             label=com.docker.compose.service=*) service="${1#label=com.docker.compose.service=}" ;;
             label=com.docker.compose.oneoff=*) oneoff="${1#label=com.docker.compose.oneoff=}" ;;
+            status=running) running=1 ;;
             *) exit 99 ;;
           esac ;;
         *) exit 99 ;;
@@ -32,9 +34,21 @@ case "$cmd" in
       read -r svc one < "$f"
       [[ -z "$service" || "$service" == "$svc" ]] || continue
       [[ -z "$oneoff" || "$oneoff" == "$one" ]] || continue
+      [[ -z "$running" ]] || ! grep -qx -- "$(basename "$f")" "$STATE/down" 2>/dev/null || continue
       if [[ "$mode" == service ]]; then echo "$svc"; else basename "$f"; fi
     done ;;
-  inspect) [[ -f "$c/${3:-}" ]] || exit 1; printf 'sha256:%064d\n' 0 | tr 0 a ;;
+  inspect)
+    [[ -f "$c/${3:-}" ]] || exit 1
+    if [[ "${2:-}" == *Mounts* ]]; then [[ -e "$STATE/no_volume" ]] || echo torque-data; else printf 'sha256:%064d\n' 0 | tr 0 a; fi ;;
+  stop) [[ -f "$c/${1:-}" && ! -e "$STATE/fail_stop" ]] || exit 1; echo "$1" >> "$STATE/down"; echo "$1" >> "$STATE/stopped" ;;
+  start) [[ -f "$c/${1:-}" && ! -e "$STATE/fail_start" ]] || exit 1; echo "$1" >> "$STATE/started"; { grep -vx -- "$1" "$STATE/down" || true; } > "$STATE/down.new" 2>/dev/null; mv "$STATE/down.new" "$STATE/down" ;;
+  volume) [[ "${1:-}" == ls && "${2:-}" == -q ]] || exit 99; [[ ! -e "$STATE/volume" ]] || echo torque-data ;;
+  run)
+    # Only the outbox count read: run --rm --network none --user 0:0 --entrypoint python -v <volume>:/data:ro <image> -c <script>
+    # The script really runs, against the sqlite files in $STATE/torque_data.
+    [[ "${1:-}" == --rm && "${2:-}" == --network && "${3:-}" == none && "${4:-}" == --user && "${5:-}" == 0:0 && "${6:-}" == --entrypoint && "${7:-}" == python && "${8:-}" == -v && "${9:-}" == torque-data:/data:ro ]] || exit 99
+    script="${12}"
+    exec python3 -c "${script//\/data/$STATE/torque_data}" ;;
   image) [[ "${1:-}" == tag ]] || exit 99; echo "$2 $3" >> "$STATE/tags" ;;
   rm) [[ "${1:-}" == --force && -f "$c/${2:-}" ]] || exit 1; rm "$c/$2" ;;
   compose)
