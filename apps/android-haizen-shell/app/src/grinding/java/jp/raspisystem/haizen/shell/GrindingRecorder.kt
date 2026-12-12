@@ -10,7 +10,10 @@ import java.nio.ByteOrder
 import kotlin.math.log10
 import kotlin.math.sqrt
 
-internal class GrindingRecorder(private val done: (Result<ByteArray?>) -> Unit) : Thread() {
+internal class GrindingRecorder(
+    private val shortSpeechSilenceMs: Int = 1_000,
+    private val done: (Result<ByteArray?>) -> Unit
+) : Thread() {
     @Volatile private var cancelled = false
 
     fun cancel() {
@@ -39,7 +42,7 @@ internal class GrindingRecorder(private val done: (Result<ByteArray?>) -> Unit) 
             audio.startRecording()
             val pcm = ByteArrayOutputStream()
             val bytes = ByteBuffer.allocate(samples.size * 2).order(ByteOrder.LITTLE_ENDIAN)
-            val detector = GrindingSpeechDetector()
+            val detector = GrindingSpeechDetector(shortSpeechSilenceMs)
             while (!cancelled) {
                 var read = 0
                 while (!cancelled && read < samples.size) {
