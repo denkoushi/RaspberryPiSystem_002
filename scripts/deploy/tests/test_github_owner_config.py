@@ -166,7 +166,10 @@ class GitHubOwnerConfigTests(unittest.TestCase):
                 assert signage.SOURCE_REPOSITORY == contract.SOURCE_REPOSITORY
                 assert signage.SIGNER_IDENTITY == contract.SOURCE_REPOSITORY_URL + "/.github/workflows/ci.yml@refs/heads/main"
             else:
-                assert f"subject-name: {contract.TORQUE_AGENT_REPOSITORY}" in resolved
+                from scripts.deploy import release_signature as signing
+                resolved = resolved.replace("${GITHUB_REPOSITORY}", contract.SOURCE_REPOSITORY)
+                assert f"SUBJECT_NAME: {contract.TORQUE_AGENT_REPOSITORY}" in resolved
                 assert f"predicate_type={contract.TORQUE_ADOPTION_PREDICATE_TYPE}" in resolved
-                assert f"EXACT_REFERENCE: {contract.TORQUE_AGENT_REPOSITORY}@" in resolved
+                assert f"SUBJECT_NAME: {signing.RELEASE_SET_REPOSITORY}" in resolved
+                assert f'--predicate-type "{signing.RELEASE_SET_PREDICATE_TYPE}"' in resolved
 

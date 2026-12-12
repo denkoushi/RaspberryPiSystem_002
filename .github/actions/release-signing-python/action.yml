@@ -1,0 +1,14 @@
+# Composite: checkout の後に呼ぶ。固定ハッシュの署名ライブラリを専用の venv に入れ、SIGNING_PYTHON を設定する。
+name: Release signing Python
+description: Install the hash-pinned release signing library into an isolated venv and export SIGNING_PYTHON
+runs:
+  using: composite
+  steps:
+    - name: Install the pinned release signing library in an isolated environment
+      shell: bash
+      run: |
+        python3 -m venv "$RUNNER_TEMP/release-signing"
+        "$RUNNER_TEMP/release-signing/bin/python" -m pip install \
+          --require-hashes --only-binary=:all: --no-deps \
+          -r .github/release-signing/requirements.txt
+        echo "SIGNING_PYTHON=$RUNNER_TEMP/release-signing/bin/python" >> "$GITHUB_ENV"

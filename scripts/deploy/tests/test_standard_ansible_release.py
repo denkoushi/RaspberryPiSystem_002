@@ -1442,7 +1442,9 @@ class StandardAnsibleReleaseTests(unittest.TestCase):
             MODULE, "_exact_repo_digest", return_value=f"{GHCR_NAMESPACE}/raspisys-release-set@sha256:" + "9" * 64
         ), mock.patch.object(
             MODULE, "verify_component_attestation"
-        ) as verify, mock.patch.object(MODULE, "run", side_effect=fake_run):
+        ) as verify, mock.patch.object(
+            MODULE, "registry_manifest_exists", return_value=False
+        ), mock.patch.object(MODULE, "run", side_effect=fake_run):
             artifacts = MODULE.release_set_artifacts(
                 SHA, ROOT / MODULE.DEFAULT_INVENTORY, require_torque=True
             )
@@ -1497,11 +1499,163 @@ class StandardAnsibleReleaseTests(unittest.TestCase):
             ), mock.patch.object(
                 MODULE, "verify_component_attestation"
             ), mock.patch.object(
+                MODULE, "registry_manifest_exists", return_value=False
+            ), mock.patch.object(
                 MODULE, "run", side_effect=fake_run
             ), self.assertRaisesRegex(RuntimeError, "does not match"):
                 MODULE.release_set_artifacts(
                     SHA, ROOT / MODULE.DEFAULT_INVENTORY, require_torque=True
                 )
+
+    def test_torque_signatures_use_the_pinned_project_key_without_sigstore(self) -> None:
+        from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+
+        from scripts.deploy import release_signature as signing
+
+        key = Ed25519PrivateKey.generate()
+        other = Ed25519PrivateKey.generate()
+        release_digest = "sha256:" + "9" * 64
+        release_reference = f"{GHCR_NAMESPACE}/raspisys-release-set@{release_digest}"
+        torque_digest = "sha256:" + "3" * 64
+        torque_reference = f"{GHCR_NAMESPACE}/raspisys-torque-agent@{torque_digest}"
+        release_predicate = signing.release_set_predicate(
+            sha=SHA, config_hash="b" * 64, run_id=456, run_attempt=3
+        )
+
+        def release_envelope(signer: object, predicate: dict[str, object]) -> bytes:
+            return signing.sign(
+                signer,
+                signing.statement(
+                    signing.RELEASE_SET_REPOSITORY,
+                    release_digest,
+                    signing.RELEASE_SET_PREDICATE_TYPE,
+                    predicate,
+                ),
+            )
+
+        requested: list[str] = []
+
+        def reader(envelope: bytes | None):
+            def read(tag: str) -> bytes | None:
+                requested.append(tag)
+                return envelope
+            return read
+
+        with mock.patch.object(
+            MODULE,
+            "pinned_public_keys",
+            return_value={signing.key_id(key.public_key()): key.public_key()},
+        ), mock.patch.object(MODULE, "verify_component_attestation") as sigstore:
+            with mock.patch.object(
+                MODULE, "_read_signature_envelope", side_effect=reader(release_envelope(key, release_predicate))
+            ):
+                MODULE.verify_torque_release_set_signature(release_reference, SHA, "b" * 64)
+            self.assertEqual(requested, [signing.release_set_signature_tag(release_digest)])
+            sigstore.assert_not_called()
+
+            rejected = {
+                "other key": release_envelope(other, release_predicate),
+                "other sha": release_envelope(
+                    key,
+                    signing.release_set_predicate(
+                        sha="c" * 40, config_hash="b" * 64, run_id=456, run_attempt=3
+                    ),
+                ),
+                "other config": release_envelope(
+                    key,
+                    signing.release_set_predicate(
+                        sha=SHA, config_hash="d" * 64, run_id=456, run_attempt=3
+                    ),
+                ),
+            }
+            for label, envelope in rejected.items():
+                with self.subTest(rejected=label), mock.patch.object(
+                    MODULE, "_read_signature_envelope", side_effect=reader(envelope)
+                ), self.assertRaisesRegex(RuntimeError, "signature rejected"):
+                    MODULE.verify_torque_release_set_signature(release_reference, SHA, "b" * 64)
+            sigstore.assert_not_called()
+
+            adoption_predicate = {"adoption": "evidence"}
+            adoption_envelope = signing.sign(
+                key,
+                signing.statement(
+                    f"{GHCR_NAMESPACE}/raspisys-torque-agent",
+                    torque_digest,
+                    MODULE.TORQUE_ADOPTION_PREDICATE_TYPE,
+                    adoption_predicate,
+                ),
+            )
+            requested.clear()
+            with mock.patch.object(
+                MODULE, "_read_signature_envelope", side_effect=reader(adoption_envelope)
+            ), mock.patch.object(
+                sys.modules["release_signature"], "validate_adoption_predicate"
+            ) as validate:
+                MODULE.verify_torque_adoption_signature(
+                    torque_reference, SHA, (".github/workflows/torque-release.yml", 456, 2)
+                )
+            self.assertEqual(requested, [signing.adoption_signature_tag(SHA, 456, 2)])
+            validate.assert_called_once_with(
+                adoption_predicate,
+                adoption_sha=SHA,
+                workflow=".github/workflows/torque-release.yml",
+                run_id=456,
+                run_attempt=2,
+            )
+            with mock.patch.object(
+                MODULE, "_read_signature_envelope", side_effect=reader(adoption_envelope)
+            ), mock.patch.object(
+                sys.modules["release_signature"],
+                "validate_adoption_predicate",
+                side_effect=MODULE.AdoptionError("no"),
+            ), self.assertRaisesRegex(RuntimeError, "adoption signature rejected"):
+                MODULE.verify_torque_adoption_signature(
+                    torque_reference, SHA, (".github/workflows/torque-release.yml", 456, 2)
+                )
+            sigstore.assert_not_called()
+
+            for label, call in {
+                "foreign release repository": lambda: MODULE.verify_torque_release_set_signature(
+                    f"{GHCR_NAMESPACE}/other@{release_digest}", SHA, "b" * 64
+                ),
+                "foreign torque repository": lambda: MODULE.verify_torque_adoption_signature(
+                    f"{GHCR_NAMESPACE}/other@{torque_digest}",
+                    SHA,
+                    (".github/workflows/torque-release.yml", 456, 2),
+                ),
+            }.items():
+                with self.subTest(rejected=label), self.assertRaisesRegex(
+                    RuntimeError, "pinned repository"
+                ):
+                    call()
+
+    def test_torque_artifacts_signed_before_the_project_key_keep_the_sigstore_check(self) -> None:
+        release_reference = f"{GHCR_NAMESPACE}/raspisys-release-set@sha256:" + "9" * 64
+        torque_reference = f"{GHCR_NAMESPACE}/raspisys-torque-agent@sha256:" + "3" * 64
+        workflow = (".github/workflows/torque-release.yml", 456, 2)
+        with mock.patch.object(
+            MODULE, "_read_signature_envelope", return_value=None
+        ), mock.patch.object(MODULE, "verify_component_attestation") as sigstore:
+            MODULE.verify_torque_release_set_signature(release_reference, SHA, "b" * 64)
+            MODULE.verify_torque_adoption_signature(torque_reference, SHA, workflow)
+        self.assertEqual(
+            sigstore.call_args_list,
+            [
+                mock.call(release_reference, SHA),
+                mock.call(
+                    torque_reference,
+                    SHA,
+                    predicate_type=MODULE.TORQUE_ADOPTION_PREDICATE_TYPE,
+                    adoption_workflow=workflow,
+                ),
+            ],
+        )
+        with mock.patch.object(
+            MODULE, "_read_signature_envelope", return_value=None
+        ), mock.patch.object(
+            MODULE, "verify_component_attestation", side_effect=RuntimeError("sigstore failed")
+        ), self.assertRaisesRegex(RuntimeError, "sigstore failed"):
+            MODULE.verify_torque_release_set_signature(release_reference, SHA, "b" * 64)
 
     def test_adoption_verifier_selects_the_manifest_bound_run_attempt(self) -> None:
         predicates = [{"attempt": 1}, {"attempt": 2}]
