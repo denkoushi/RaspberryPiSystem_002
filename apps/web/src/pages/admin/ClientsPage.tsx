@@ -108,7 +108,59 @@ function formatUptime(seconds?: number | null) {
 }
 
 function hasErrorLog(status: ClientStatusEntry | null) {
-  return Boolean(status?.latestLogs.some((log) => log.level === 'ERROR'));
+  return Boolean(
+    status?.latestLogs.some((log) => log.level === 'ERROR') ||
+      status?.peripherals?.some((peripheral) => peripheral.state === 'disconnected' && peripheral.alertOpen)
+  );
+}
+
+const PERIPHERAL_LABELS: Record<string, string> = { nfc: 'NFC', barcode: 'バーコード', torque: 'トルク' };
+
+function peripheralChip(peripheral: { state: string; alertOpen: boolean }) {
+  if (peripheral.state === 'connected') {
+    return {
+      title: 'つながっている',
+      chip: 'border-slate-300 bg-slate-100 text-slate-900',
+      dot: 'bg-emerald-600'
+    };
+  }
+  if (peripheral.state === 'disconnected' && peripheral.alertOpen) {
+    return { title: '外れている', chip: 'border-red-300 bg-red-100 text-red-700', dot: 'bg-red-600' };
+  }
+  if (peripheral.state === 'disconnected') {
+    return {
+      title: '外れている(確認済み)',
+      chip: 'border-dashed border-slate-400 bg-white text-slate-500 line-through',
+      dot: 'border-[1.5px] border-slate-400'
+    };
+  }
+  return {
+    title: '待機中(使用権なし)',
+    chip: 'border-slate-300 bg-slate-100 text-slate-600',
+    dot: 'border-[1.5px] border-slate-400'
+  };
+}
+
+function PeripheralChips({ status }: { status: ClientStatusEntry | null }) {
+  const peripherals = status?.peripherals ?? [];
+  if (peripherals.length === 0) return null;
+  return (
+    <span className="flex gap-1">
+      {peripherals.map((peripheral) => {
+        const style = peripheralChip(peripheral);
+        return (
+          <span
+            key={peripheral.agent}
+            title={style.title}
+            className={clsx('flex items-center gap-[5px] rounded border px-2 py-0.5 text-xs font-bold', style.chip)}
+          >
+            <span aria-hidden="true" className={clsx('h-[7px] w-[7px] rounded-full', style.dot)} />
+            {PERIPHERAL_LABELS[peripheral.agent] ?? peripheral.agent}
+          </span>
+        );
+      })}
+    </span>
+  );
 }
 
 function matchesFilter(row: ClientRow, filter: RowFilter) {
@@ -531,7 +583,7 @@ export function ClientsPage() {
                 <table className="w-full border-collapse text-sm">
                   <thead>
                     <tr className="text-left text-xs font-bold text-slate-700">
-                      {['端末', '拠点', '起動先', 'CPU', '温度', '最終報告', '権限'].map((heading) => (
+                      {['端末', '拠点', '起動先', '機器', 'CPU', '温度', '最終報告', '権限'].map((heading) => (
                         <th
                           key={heading}
                           className="sticky top-0 z-10 whitespace-nowrap border-b border-slate-300 bg-white px-3 py-2"
@@ -597,6 +649,9 @@ export function ClientsPage() {
                                 {legacyModeLabel(row.device.defaultMode)}（旧設定）
                               </span>
                             )}
+                          </td>
+                          <td className="whitespace-nowrap px-3 py-2">
+                            <PeripheralChips status={row.status} />
                           </td>
                           <td className="whitespace-nowrap px-3 py-2 font-mono text-xs tabular-nums">
                             {row.status && !row.status.stale ? (

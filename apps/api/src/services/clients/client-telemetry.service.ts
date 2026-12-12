@@ -1,8 +1,7 @@
 import { claimStatusClientId } from './status-client-id-claim.js';
-import crypto from 'crypto';
 import type { ClientDevice } from '@prisma/client';
 import { resolveSignagePreviewTargetInput } from './signage-preview-target.service.js';
-import { AlertChannel, AlertDeliveryStatus, Prisma } from '@prisma/client';
+import { Prisma } from '@prisma/client';
 import { PrismaClientKnownRequestError } from '@prisma/client/runtime/client';
 
 import { deliverTelemetryNotice } from '../kiosk-inquiry/system-notice-sources.js';
@@ -19,9 +18,11 @@ import {
   KIOSK_ALERT_COOLDOWN_MS,
   KIOSK_NETWORK_ALERT_COOLDOWN_MS,
   sanitizeClientTelemetryLogEntry,
+  TERMINAL_AGENTS,
   type ClientTelemetryLogEntry
 } from './client-telemetry-alert-policy.js';
 
+import { createAlertWithSlackDelivery } from './client-telemetry-alert-store.js';
 import { deployWindowEndedAt } from './kiosk-deploy-window.js';
 import { loadHeartbeatAlertConfig } from './client-heartbeat-alert-policy.js';
 
@@ -86,33 +87,11 @@ async function createTelemetrySlackAlerts(params: {
       }
 
       const routeKey = resolveRouteKey(kiosk ? 'terminal-agent-health-kiosk-ui' : decision.type, config.routing);
-      await prisma.$transaction(async (tx) => {
-        const alert = await tx.alert.create({
-          data: {
-            id: crypto.randomUUID(),
-            type: decision.type,
-            severity: decision.severity,
-            message: decision.message,
-            details: decision.details as Prisma.InputJsonValue,
-            source: decision.source as Prisma.InputJsonValue,
-            context: {
-              requestId: params.requestId
-            } as Prisma.InputJsonValue,
-            fingerprint: decision.fingerprint,
-            timestamp: decision.timestamp,
-            acknowledged: false
-          }
-        });
-
-        if (!osUpdate) await tx.alertDelivery.create({
-          data: {
-            alertId: alert.id,
-            channel: AlertChannel.SLACK,
-            routeKey,
-            status: AlertDeliveryStatus.PENDING,
-            attemptCount: 0
-          }
-        });
+      await createAlertWithSlackDelivery({
+        alert: decision,
+        routeKey,
+        requestId: params.requestId,
+        skipDelivery: osUpdate
       });
       await deliverTelemetryNotice(params.clientId, entry);
     }
@@ -446,9 +425,26 @@ export async function getClientStatusesWithLatestLogs(requestId: string) {
     }, new Map<string, { level: string; message: string; createdAt: Date }[]>());
   }
 
+  const peripheralRows = clientIds.length > 0
+    ? await prisma.clientPeripheralState.findMany({ where: { clientId: { in: clientIds } } })
+    : [];
+  const alertIds = peripheralRows.flatMap((row) => (row.alertId ? [row.alertId] : []));
+  const openAlerts = alertIds.length > 0
+    ? await prisma.alert.findMany({ where: { id: { in: alertIds }, acknowledged: false }, select: { id: true } })
+    : [];
+  const openAlertIds = new Set(openAlerts.map((alert) => alert.id));
+
   return {
     requestId,
     clients: statuses.map((status) => {
+      const peripherals = peripheralRows
+        .filter((row) => row.clientId === status.clientId)
+        .sort((a, b) => TERMINAL_AGENTS.indexOf(a.agent as never) - TERMINAL_AGENTS.indexOf(b.agent as never))
+        .map((row) => ({
+          agent: row.agent,
+          state: row.state,
+          alertOpen: row.alertId !== null && openAlertIds.has(row.alertId)
+        }));
       const lastSeen = status.lastSeen ?? status.updatedAt;
       const stale = Date.now() - lastSeen.getTime() > staleThresholdMs;
       return {
@@ -463,7 +459,8 @@ export async function getClientStatusesWithLatestLogs(requestId: string) {
         lastBoot: status.lastBoot,
         lastSeen,
         stale,
-        latestLogs: groupedLogs.get(status.clientId) ?? []
+        latestLogs: groupedLogs.get(status.clientId) ?? [],
+        peripherals
       };
     })
   };

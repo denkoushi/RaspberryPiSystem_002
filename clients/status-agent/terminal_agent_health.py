@@ -52,25 +52,19 @@ AGENTS: Mapping[str, AgentSpec] = {
     "nfc": AgentSpec(
         "TERMINAL_AGENT_HEALTH_NFC_ENABLED",
         "http://127.0.0.1:7071/api/agent/status",
-        ("endpoint", "reader", "queue"),
+        ("endpoint", "queue"),
     ),
     "barcode": AgentSpec(
         "TERMINAL_AGENT_HEALTH_BARCODE_ENABLED",
         "http://127.0.0.1:7072/api/agent/status",
-        ("endpoint", "reader"),
+        ("endpoint",),
     ),
     "torque": AgentSpec(
         "TERMINAL_AGENT_HEALTH_TORQUE_ENABLED",
         "http://127.0.0.1:7073/health",
-        ("endpoint", "runtime"),
+        ("endpoint",),
     ),
 }
-MAINTENANCE_SIGNALS = {
-    "nfc": frozenset({"reader"}),
-    "barcode": frozenset({"reader"}),
-    "torque": frozenset({"runtime"}),
-}
-
 LogEntry = Dict[str, object]
 Probe = Callable[[str, float], Mapping[str, object]]
 
@@ -146,7 +140,6 @@ def _http_probe(endpoint: str, timeout: float) -> Mapping[str, object]:
 
 def evaluate_agent(agent: str, payload: Mapping[str, object]) -> list[SignalObservation]:
     if agent == "nfc":
-        reader_healthy = payload.get("readerConnected") is True
         queue_size = payload.get("queueSize")
         queue_healthy = (
             not isinstance(queue_size, bool)
@@ -155,7 +148,6 @@ def evaluate_agent(agent: str, payload: Mapping[str, object]) -> list[SignalObse
         )
         return [
             SignalObservation(agent, "endpoint", True, "ERROR"),
-            SignalObservation(agent, "reader", reader_healthy, "ERROR"),
             SignalObservation(
                 agent,
                 "queue",
@@ -164,19 +156,39 @@ def evaluate_agent(agent: str, payload: Mapping[str, object]) -> list[SignalObse
                 queue_size if isinstance(queue_size, int) and not isinstance(queue_size, bool) else None,
             ),
         ]
-    if agent == "barcode":
-        return [
-            SignalObservation(agent, "endpoint", True, "ERROR"),
-            SignalObservation(
-                agent, "reader", payload.get("readerConnected") is True, "ERROR"
-            ),
-        ]
-    if agent == "torque":
-        return [
-            SignalObservation(agent, "endpoint", True, "ERROR"),
-            SignalObservation(agent, "runtime", payload.get("ok") is True, "ERROR"),
-        ]
+    if agent in ("barcode", "torque"):
+        return [SignalObservation(agent, "endpoint", True, "ERROR")]
     raise ValueError("unknown terminal agent")
+
+
+def _peripheral_report(
+    agent: str, payload: Mapping[str, object], now: Optional[dt.datetime]
+) -> dict[str, object]:
+    if agent in ("nfc", "barcode"):
+        return {
+            "agent": agent,
+            "connected": payload.get("readerConnected") is True,
+            "expected": True,
+        }
+    lease = payload.get("leaseOwned") is True
+    waiting = False
+    connect_after = payload.get("connectAfter")
+    if isinstance(connect_after, str):
+        try:
+            parsed = dt.datetime.fromisoformat(connect_after.replace("Z", "+00:00"))
+            if parsed.tzinfo is None:
+                parsed = parsed.replace(tzinfo=dt.timezone.utc)
+            current = now or dt.datetime.now(dt.timezone.utc)
+            if current.tzinfo is None:
+                current = current.replace(tzinfo=dt.timezone.utc)
+            waiting = parsed > current
+        except ValueError:
+            waiting = False
+    return {
+        "agent": agent,
+        "connected": payload.get("ready") is True,
+        "expected": lease and not waiting,
+    }
 
 
 def probe_agent(
@@ -184,13 +196,17 @@ def probe_agent(
     *,
     probe: Probe = _http_probe,
     timeout_seconds: float = DEFAULT_TIMEOUT_SECONDS,
-) -> list[SignalObservation]:
+    now: Optional[dt.datetime] = None,
+) -> tuple[list[SignalObservation], dict[str, object]]:
     spec = AGENTS[agent]
     try:
         payload = probe(spec.endpoint, timeout_seconds)
-        return evaluate_agent(agent, payload)
+        return evaluate_agent(agent, payload), _peripheral_report(agent, payload, now)
     except (OSError, TimeoutError, ValueError, RuntimeError, urllib.error.URLError):
-        return [SignalObservation(agent, "endpoint", False, "ERROR")]
+        return (
+            [SignalObservation(agent, "endpoint", False, "ERROR")],
+            {"agent": agent, "connected": None, "expected": True},
+        )
 
 
 def _signal_key(observation: SignalObservation) -> str:
@@ -236,14 +252,27 @@ def collect_logs(
     probe: Probe = _http_probe,
     now: Optional[dt.datetime] = None,
 ) -> list[LogEntry]:
+    return collect(config, probe=probe, now=now)[0]
+
+
+def collect(
+    config: Mapping[str, str],
+    *,
+    probe: Probe = _http_probe,
+    now: Optional[dt.datetime] = None,
+) -> tuple[list[LogEntry], list[dict[str, object]]]:
     if not any(
         is_truthy(config.get(spec.enabled_key)) for spec in AGENTS.values()
     ):
-        return []
+        return [], []
     path = state_path(config)
     state = load_state(path)
-    signals = dict(state["signals"])
+    known_keys = {
+        f"{agent}:{signal}" for agent, spec in AGENTS.items() for signal in spec.signals
+    }
+    signals = {k: v for k, v in dict(state["signals"]).items() if k in known_keys}
     logs: list[LogEntry] = []
+    peripherals: list[dict[str, object]] = []
     observed_at = observed_at_iso(now)
     leases = terminal_device_maintenance.parse_active_leases_json(
         config.get("TERMINAL_AGENT_MAINTENANCE_LEASES_JSON", "{}"),
@@ -262,15 +291,10 @@ def collect_logs(
     for agent, spec in AGENTS.items():
         if not is_truthy(config.get(spec.enabled_key)):
             continue
-        deploy_agent = terminal_device_maintenance.STATUS_AGENT_NAMES[agent]
-        for observation in probe_agent(agent, probe=probe):
+        observations, report = probe_agent(agent, probe=probe, now=now)
+        peripherals.append(report)
+        for observation in observations:
             key = _signal_key(observation)
-            if (
-                deploy_agent in leases
-                and observation.signal in MAINTENANCE_SIGNALS[agent]
-            ):
-                signals.pop(key, None)
-                continue
             previous = signals.get(key)
             previous_record = previous if isinstance(previous, dict) else {}
             previous_count = int(previous_record.get("consecutiveFailures", 0))
@@ -329,7 +353,7 @@ def collect_logs(
                 )
 
     save_state(path, {"schemaVersion": 1, "signals": signals})
-    return logs
+    return logs, peripherals
 
 
 def mark_logs_delivered(config: Mapping[str, str], logs: list[object]) -> None:

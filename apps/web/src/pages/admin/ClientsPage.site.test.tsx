@@ -55,7 +55,12 @@ vi.mock('../../api/hooks', () => ({
         uptimeSeconds: 7200,
         lastSeen: '2026-10-02T03:00:00Z',
         stale: false,
-        latestLogs: [{ level: 'ERROR', message: 'NFCリーダー切断', createdAt: '2026-10-02T02:59:00Z' }]
+        latestLogs: [{ level: 'ERROR', message: 'NFCリーダー切断', createdAt: '2026-10-02T02:59:00Z' }],
+        peripherals: [
+          { agent: 'nfc', state: 'connected', alertOpen: false },
+          { agent: 'barcode', state: 'disconnected', alertOpen: false },
+          { agent: 'torque', state: 'standby', alertOpen: false }
+        ]
       },
       {
         clientId: 'raspi5-server',
@@ -68,7 +73,8 @@ vi.mock('../../api/hooks', () => ({
         uptimeSeconds: 3600,
         lastSeen: '2026-10-02T03:00:00Z',
         stale: false,
-        latestLogs: []
+        latestLogs: [],
+        peripherals: [{ agent: 'nfc', state: 'disconnected', alertOpen: true }]
       }
     ]
   }),
@@ -256,13 +262,22 @@ describe('ClientsPage', () => {
 
   it('joins the status report to its device and lists reports without a device', () => {
     render(<ClientsPage />);
-    expect(screen.getByRole('button', { name: /エラーあり/ })).toHaveTextContent('1');
+    expect(screen.getByRole('button', { name: /エラーあり/ })).toHaveTextContent('2');
     fireEvent.click(screen.getByRole('button', { name: /raspi4-sessaku-01/ }));
     expect(settings().getByText('オンライン')).toBeInTheDocument();
     expect(settings().getByText('NFCリーダー切断')).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: /raspi5-server/ }));
     expect(settings().getByText('台帳にない端末です（稼働状況のみ）。')).toBeInTheDocument();
     expect(settings().queryByRole('button', { name: '保存' })).not.toBeInTheDocument();
+  });
+
+  it('shows one chip per peripheral with its state and counts open disconnections as errors', () => {
+    render(<ClientsPage />);
+    expect(screen.getByRole('columnheader', { name: '機器' })).toBeInTheDocument();
+    expect(screen.getByTitle('つながっている')).toHaveTextContent('NFC');
+    expect(screen.getByTitle('外れている(確認済み)')).toHaveTextContent('バーコード');
+    expect(screen.getByTitle('待機中(使用権なし)')).toHaveTextContent('トルク');
+    expect(screen.getByTitle('外れている')).toHaveTextContent('NFC');
   });
 
   it('rejects a site name containing the location delimiter before calling the API', async () => {

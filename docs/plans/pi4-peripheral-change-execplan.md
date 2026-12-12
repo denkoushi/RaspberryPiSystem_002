@@ -141,6 +141,14 @@ Pi4 の機器の付け外しは、決定9が減らそうとしている「標準
   日付/担当: 2026-12-12、ユーザーが了承(選ぶのは親)。
   結果(2026-12-12、親): A2 に決めた。記録ファイルを使い、外すときは記録を先に書き換えてからコンテナと `.env` を消す。加えて、無効の部品にコンテナか `.env` が残っていれば記録に無くても外す。M0 の一覧(8場面×4案、中断の境目ごと)で、すべての行が安全だったのは A2 だけだった。A3(先に消してから記録)と B(`.env` を印にする)は、消した後や `.env` を書いた直後に止まると、次の反映で「続ける」の0個になって止まる(A3 が4件、B が4件)。A1 は上の Surprises のとおり。
 
+- 決定14: M1 の細部を次のとおりにする。
+  送り方: status-agent は `/clients/status` の任意の項目 `peripherals`(部品ごとに `agent`、`connected`(真・偽・不明の null)、`expected`(今つながっているはずか))で送る。`logs` には載せない(毎分 ClientLog が増え、画面の最新5件が埋まるため)。項目の無い送信(macOS、Pi3、更新前の Pi4)は「変化なし」として扱う。NFC とバーコードの `expected` は常に真。トルクの `expected` は「使用権を持ち、かつ `connectAfter` を過ぎている」で、`connected` は `ready`。部品が応答しないときは `connected` を null にする。
+  判定は Pi5 で行う(端末の `/run` は再起動で消えるため)。新しい表 `ClientPeripheralState`(`statusClientId` と部品で1行、確定した状態 connected / disconnected / standby、確定待ちの状態と回数、今の件の Alert の id、変わった日時、最後に受けた日時)に持つ。表は追加だけ。
+  確定は今の `FAILURE_THRESHOLD` と同じ連続2回。初めて受けた報告はそのまま確定し、警報は出さない(M1 の反映でリーダーの無い端末と StoneBase が一斉に鳴らないため)。null は前の状態を保つ。disconnected に確定したら Alert(型は今の `terminal-agent-health-<部品>-reader`、トルクは `-runtime` で、送り先の振り分けを変えない)と通知を1回出す。disconnected から connected か standby に確定したら件を閉じる(Alert を確認済みにし、通知を回復にする)。トルクを外れたまま使い終わった場合も閉じる。報告から消えた部品(M2 の「外す」)は行を消し、件を閉じる。
+  新しい status-agent は reader と runtime のログを送らない。Pi5 が先に新しくなるので、今の reader のログの受け取り(`terminalDecision`)は変えずに残す。
+  画面: 一度もつながっていない機器(警報なしで外れている)は、確認済みと同じ点線の札にする。
+  日付/担当: 2026-12-12、親。
+
 ## Outcomes & Retrospective
 
 まだ実装していない。
@@ -342,7 +350,7 @@ M2 の「部品を入れたか」の情報は、決めた書き方でだけ書�
 
 ## Interfaces and Dependencies
 
-M1 で Pi5 が持つ「端末ごと・機器ごとの最後の状態」は、status-agent の ID(`statusClientId`)、部品(既存の一覧の名前)、つながっているか、受け取った日時を持つ。置き場所(既存の表に足すか新しい表か)は M1 で決める。
+M1 で Pi5 が持つ「端末ごと・機器ごとの最後の状態」は、status-agent の ID(`statusClientId`)、部品(既存の一覧の名前)、つながっているか、受け取った日時を持つ。置き場所は新しい表 `ClientPeripheralState`(決定14)。
 
 M0 で記録ファイルを選んだ場合、端末に置く `/etc/raspi-release/installed-agents.json` は `{"agents": ["nfc-agent", "barcode-agent"], "releaseSha": "<sha>"}` の形とする。部品の名前は `release_kiosk_known_agent_services` のものに限る。
 

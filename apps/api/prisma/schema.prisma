@@ -861,6 +861,22 @@ model ClientStatus {
   @@index([lastSeen])
 }
 
+model ClientPeripheralState {
+  id           String   @id @default(uuid())
+  clientId     String
+  agent        String
+  state        String
+  pendingState String?
+  pendingCount Int      @default(0)
+  alertId      String?
+  changedAt    DateTime
+  observedAt   DateTime
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  @@unique([clientId, agent])
+}
+
 enum OsSecurityUpdateRequestMode {
   auto
   trial

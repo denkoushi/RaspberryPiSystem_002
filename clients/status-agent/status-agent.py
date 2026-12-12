@@ -291,7 +291,9 @@ def build_payload(config: Dict[str, str], *, force_storage_health: bool = False)
             ]
         finally:
             mark_storage_health_checked(config)
-    logs.extend(terminal_agent_health.collect_logs(config))
+    terminal_logs, peripherals = terminal_agent_health.collect(config)
+    logs.extend(terminal_logs)
+    payload["peripherals"] = peripherals
     logs.extend(os_update_health.collect_logs(config))
     if network_health is not None:
         network_health.append_log(config, logs)

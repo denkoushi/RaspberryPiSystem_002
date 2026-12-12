@@ -40,24 +40,24 @@ class TerminalAgentHealthTest(unittest.TestCase):
     def test_second_failure_emits_once_and_successful_delivery_suppresses_duplicates(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             config = self.config(directory)
-            first = health.collect_logs(config, probe=self.nfc_payload(False), now=NOW)
-            second = health.collect_logs(config, probe=self.nfc_payload(False), now=NOW)
+            first = health.collect_logs(config, probe=self.nfc_payload(True, 3), now=NOW)
+            second = health.collect_logs(config, probe=self.nfc_payload(True, 3), now=NOW)
             self.assertEqual(first, [])
             self.assertEqual(len(second), 1)
-            self.assertEqual(second[0]["level"], "ERROR")
+            self.assertEqual(second[0]["level"], "WARN")
             context = second[0]["context"]
             self.assertEqual(context["consecutiveFailures"], 2)
 
             health.mark_logs_delivered(config, second)
-            third = health.collect_logs(config, probe=self.nfc_payload(False), now=NOW)
+            third = health.collect_logs(config, probe=self.nfc_payload(True, 3), now=NOW)
             self.assertEqual(third, [])
 
     def test_failed_post_retries_same_episode_without_leaking_raw_agent_data(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             config = self.config(directory)
-            health.collect_logs(config, probe=self.nfc_payload(False), now=NOW)
-            second = health.collect_logs(config, probe=self.nfc_payload(False), now=NOW)
-            third = health.collect_logs(config, probe=self.nfc_payload(False), now=NOW)
+            health.collect_logs(config, probe=self.nfc_payload(True, 3), now=NOW)
+            second = health.collect_logs(config, probe=self.nfc_payload(True, 3), now=NOW)
+            third = health.collect_logs(config, probe=self.nfc_payload(True, 3), now=NOW)
             self.assertEqual(
                 second[0]["context"]["episodeId"],
                 third[0]["context"]["episodeId"],
@@ -98,16 +98,50 @@ class TerminalAgentHealthTest(unittest.TestCase):
             self.assertEqual(logs, [])
             self.assertFalse(path.exists())
 
-    def test_barcode_and_torque_require_usable_runtime_state(self) -> None:
-        barcode = health.evaluate_agent(
-            "barcode", {"readerConnected": False, "restPort": 7072}
-        )
-        torque = health.evaluate_agent("torque", {"ok": False})
+    def test_peripheral_reports_for_each_agent(self) -> None:
+        later = (NOW + dt.timedelta(minutes=5)).isoformat()
+        earlier = (NOW - dt.timedelta(minutes=5)).isoformat()
+        cases = [
+            ("barcode", {"readerConnected": False}, False, True),
+            ("barcode", {"readerConnected": True}, True, True),
+            ("torque", {"ready": True, "leaseOwned": True}, True, True),
+            ("torque", {"ready": False, "leaseOwned": True, "connectAfter": later}, False, False),
+            ("torque", {"ready": False, "leaseOwned": True, "connectAfter": earlier}, False, True),
+            ("torque", {"ready": False, "leaseOwned": False}, False, False),
+        ]
+        for agent, payload, connected, expected in cases:
+            _obs, report = health.probe_agent(agent, probe=lambda *_a, p=payload: p, now=NOW)
+            self.assertEqual(
+                report, {"agent": agent, "connected": connected, "expected": expected}
+            )
+            self.assertEqual(len(_obs), 1)
 
-        self.assertTrue(barcode[0].healthy)
-        self.assertFalse(barcode[1].healthy)
-        self.assertTrue(torque[0].healthy)
-        self.assertFalse(torque[1].healthy)
+    def test_collect_returns_logs_and_reports_and_drops_stale_keys(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            config = self.config(directory)
+            config["TERMINAL_AGENT_HEALTH_BARCODE_ENABLED"] = "1"
+            health.save_state(
+                health.state_path(config),
+                {"schemaVersion": 1, "signals": {"nfc:reader": {"consecutiveFailures": 5}}},
+            )
+            logs, peripherals = health.collect(
+                config, probe=self.nfc_payload(False, 0), now=NOW
+            )
+            self.assertEqual(logs, [])
+            self.assertEqual(
+                peripherals,
+                [
+                    {"agent": "nfc", "connected": False, "expected": True},
+                    {"agent": "barcode", "connected": False, "expected": True},
+                ],
+            )
+            self.assertNotIn("nfc:reader", health.load_state(health.state_path(config))["signals"])
+
+    def test_no_enabled_agent_returns_empty(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            config = self.config(directory)
+            config["TERMINAL_AGENT_HEALTH_NFC_ENABLED"] = "0"
+            self.assertEqual(health.collect(config, probe=self.nfc_payload(), now=NOW), ([], []))
 
     def test_endpoint_failure_is_error_without_raw_endpoint_in_log(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
@@ -117,51 +151,24 @@ class TerminalAgentHealthTest(unittest.TestCase):
                 raise TimeoutError("http://127.0.0.1:7071 leaked")
 
             self.assertEqual(health.collect_logs(config, probe=unavailable, now=NOW), [])
-            logs = health.collect_logs(config, probe=unavailable, now=NOW)
+            logs, peripherals = health.collect(config, probe=unavailable, now=NOW)
+            self.assertEqual(
+                peripherals, [{"agent": "nfc", "connected": None, "expected": True}]
+            )
 
             self.assertEqual(logs[0]["level"], "ERROR")
             self.assertEqual(logs[0]["context"]["signal"], "endpoint")
             self.assertNotIn("7071", str(logs))
 
-    def test_active_maintenance_lease_skips_only_named_agent_until_expiry(self) -> None:
+    def test_lease_targeting_disabled_agent_raises(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
-            config = {
-                "TERMINAL_AGENT_HEALTH_NFC_ENABLED": "1",
-                "TERMINAL_AGENT_HEALTH_BARCODE_ENABLED": "1",
-                "TERMINAL_AGENT_HEALTH_TORQUE_ENABLED": "0",
-                "TERMINAL_AGENT_HEALTH_STATE_FILE": str(
-                    Path(directory) / "health.json"
-                ),
-                "TERMINAL_AGENT_MAINTENANCE_LEASES_JSON": (
-                    '{"barcode-agent":{"reasonCode":"temporary-development-detach",'
-                    '"expiresAt":"2026-08-02T08:00:00Z"}}'
-                ),
-            }
-            endpoints: list[str] = []
-
-            def probe(endpoint: str, _timeout: float):
-                endpoints.append(endpoint)
-                return {
-                    "readerConnected": "7072" not in endpoint,
-                    "queueSize": 0,
-                }
-
-            self.assertEqual(health.collect_logs(config, probe=probe, now=NOW), [])
-            self.assertEqual(len(endpoints), 2)
-            self.assertIn("7071", endpoints[0])
-            self.assertIn("7072", endpoints[1])
-
-            after_expiry = dt.datetime(
-                2026, 8, 2, 8, 0, 1, tzinfo=dt.timezone.utc
+            config = self.config(directory)
+            config["TERMINAL_AGENT_MAINTENANCE_LEASES_JSON"] = (
+                '{"barcode-agent":{"reasonCode":"temporary-development-detach",'
+                '"expiresAt":"2026-08-02T08:00:00Z"}}'
             )
-            self.assertEqual(
-                health.collect_logs(config, probe=probe, now=after_expiry), []
-            )
-            alerts = health.collect_logs(config, probe=probe, now=after_expiry)
-            self.assertEqual(len(endpoints), 6)
-            self.assertEqual(len(alerts), 1)
-            self.assertEqual(alerts[0]["context"]["agent"], "barcode")
-            self.assertEqual(alerts[0]["context"]["signal"], "reader")
+            with self.assertRaises(health.terminal_device_maintenance.MaintenanceLeaseError):
+                health.collect(config, probe=self.nfc_payload(), now=NOW)
 
 
 if __name__ == "__main__":
