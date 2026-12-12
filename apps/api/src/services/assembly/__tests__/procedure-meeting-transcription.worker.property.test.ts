@@ -7,7 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { MeetingTranscriptionError } from '../../inference/adapters/http-meeting-transcription.adapter.js';
 import { PROCEDURE_SPEECH_HINTS } from '../procedure-speech-hints.js';
-import { formatMeetingTranscript, PROCEDURE_MEETING_RETENTION_MS, ProcedureMeetingTranscriptionWorker } from '../procedure-meeting-transcription.worker.js';
+import { buildMeetingSpeechPrompt, formatMeetingTranscript, PROCEDURE_MEETING_RETENTION_MS, ProcedureMeetingTranscriptionWorker } from '../procedure-meeting-transcription.worker.js';
 
 const { jobs } = vi.hoisted(() => ({
   jobs: { findFirst: vi.fn(), updateManyAndReturn: vi.fn(), updateMany: vi.fn(), findMany: vi.fn(), findUnique: vi.fn(), deleteMany: vi.fn() }
@@ -68,9 +68,20 @@ describe('meeting transcription worker', () => {
     await rm(directory, { recursive: true, force: true });
   });
 
+  it('builds the speech prompt from the assembly hints first, then the grinding hints, within 2000 characters', () => {
+    const prompt = buildMeetingSpeechPrompt();
+    const assembly = PROCEDURE_SPEECH_HINTS['procedure-assembly'];
+    expect(prompt.length).toBeLessThanOrEqual(2000);
+    expect(prompt.startsWith(assembly.slice(0, 2000))).toBe(true);
+    if (assembly.length + 1 < 2000) {
+      expect(prompt.charAt(assembly.length)).toBe('、');
+      expect(PROCEDURE_SPEECH_HINTS['procedure-grinding'].startsWith(prompt.slice(assembly.length + 1))).toBe(true);
+    }
+  });
+
   it('stores the formatted text and removes the successful job audio', async () => {
     await new ProcedureMeetingTranscriptionWorker(transcribe).tick(new AbortController().signal);
-    expect(transcribe).toHaveBeenCalledWith(expect.objectContaining({ audioPath, audioBytes: 10, mimeType: 'audio/webm', prompt: [PROCEDURE_SPEECH_HINTS['procedure-assembly'], PROCEDURE_SPEECH_HINTS['procedure-grinding']].join('、').slice(0, 2000) }), expect.any(AbortSignal));
+    expect(transcribe).toHaveBeenCalledWith(expect.objectContaining({ audioPath, audioBytes: 10, mimeType: 'audio/webm', prompt: buildMeetingSpeechPrompt() }), expect.any(AbortSignal));
     expect(jobs.updateMany).toHaveBeenCalledWith({
       where: { id: jobId, status: 'RUNNING', attempts: 1, leaseExpiresAt: { gt: expect.any(Date) } },
       data: { status: 'SUCCEEDED', resultText: '話者2: 発言', errorCode: null, leaseExpiresAt: null }
