@@ -307,7 +307,7 @@ export function useSelfInspectionSessionContext({ mode = 'operator' }: SelfInspe
     draftAutosaveAtLabel,
     isDraftReadyForGuidedFocus,
     handleDraftChange,
-    getDraftForSave,
+    getDraftForSave, waitForAutosaveIdle,
     recordSavedDraft,
     flushAutosave,
     preserveInspectorDraftsForBorrow
@@ -426,7 +426,7 @@ export function useSelfInspectionSessionContext({ mode = 'operator' }: SelfInspe
     saveInspectorJudgementsMutation, completeSessionMutation, isEntryFreshnessPending,
     resetSessionMutation, isSessionReadOnly, isDrawingCanvasReady, guideMode, guideActionsEnabled,
     registrationDirty, actionError, guideHint, hasUnsavedRegistrationDrafts, isEntryFocusFetching,
-    setResetPhase, isSessionPlaceholderData, persistInFlightRef, getDraftForSave,
+    setResetPhase, isSessionPlaceholderData, persistInFlightRef, getDraftForSave, waitForAutosaveIdle,
     activeMeasurementActorAuthentication, recordSavedDraft, latestSessionRef,
     enterManualAfterPersist, prepareAutoAdvanceToEntry, setPendingOutOfToleranceCommit,
     handleCommitValue, pendingOutOfToleranceCommit, setOutOfToleranceAcknowledgedByEntryIndex,

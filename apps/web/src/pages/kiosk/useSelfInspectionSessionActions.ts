@@ -36,7 +36,7 @@ export function useSelfInspectionSessionActions(sessionContext: ReturnType<typeo
     saveInspectorJudgementsMutation, completeSessionMutation, isEntryFreshnessPending,
     resetSessionMutation, isSessionReadOnly, isDrawingCanvasReady, guideMode, guideActionsEnabled,
     registrationDirty, actionError, guideHint, hasUnsavedRegistrationDrafts, isEntryFocusFetching,
-    setResetPhase, isSessionPlaceholderData, persistInFlightRef, getDraftForSave,
+    setResetPhase, isSessionPlaceholderData, persistInFlightRef, getDraftForSave, waitForAutosaveIdle,
     activeMeasurementActorAuthentication, recordSavedDraft, latestSessionRef,
     enterManualAfterPersist, prepareAutoAdvanceToEntry, setPendingOutOfToleranceCommit,
     handleCommitValue, pendingOutOfToleranceCommit, setOutOfToleranceAcknowledgedByEntryIndex,
@@ -309,7 +309,9 @@ export function useSelfInspectionSessionActions(sessionContext: ReturnType<typeo
     if (!session || !sessionActionContext || !isSessionIdentityReady || isSessionPlaceholderData || isEntryFreshnessPending || persistInFlightRef.current) {
       return null;
     }
-    const draftForSave = getDraftForSave(session, entryIndex);
+    await waitForAutosaveIdle();
+    if (persistInFlightRef.current) return null;
+    const draftForSave = getDraftForSave(latestSessionRef.current ?? session, entryIndex);
     if (!draftForSave) return null;
     const { draft, revision, existing } = draftForSave;
     const isSelectedEntry = entryIndex === selectedEntryIndex;

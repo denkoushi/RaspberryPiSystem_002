@@ -119,6 +119,8 @@ export function useSelfInspectionEntryDrafts({
   const selectedIndexRef = useRef(selectedEntryIndex);
   selectedIndexRef.current = selectedEntryIndex;
   const autosaveInFlight = useRef<Promise<void> | null>(null);
+  /** 自動保存が返した記入。画面の検査票データが追いつく前に保存ボタンが押されたときに使う。 */
+  const autosavedEntriesRef = useRef<Partial<Record<number, SelfInspectionLotEntryDto>>>({});
   const sessionKey = session?.id;
   const focusedEntry = session?.focusedEntry;
   const selectedDraft = draftValuesByEntryIndex[selectedEntryIndex];
@@ -131,6 +133,10 @@ export function useSelfInspectionEntryDrafts({
   const measurementActorAuthenticationId = activeMeasurementActorAuthentication?.id;
 
   const flushAutosave = useCallback(() => pendingAutosave.current?.(), []);
+  /** 送信中の自動保存が終わるまで待つ。保存ボタンが古い版で送って 409 になるのを防ぐ。 */
+  const waitForAutosaveIdle = useCallback(async () => {
+    while (autosaveInFlight.current) await autosaveInFlight.current;
+  }, []);
   useEffect(() => {
     lastAutosavedDraftKeys.current = {};
     autosaveDraftOwners.current = {};
@@ -206,6 +212,7 @@ export function useSelfInspectionEntryDrafts({
         }
         if (draftRevisionsRef.current[selectedEntryIndex] === revision) {
           draftRevisionsRef.current[selectedEntryIndex] = entry.updatedAt;
+          autosavedEntriesRef.current[selectedEntryIndex] = entry;
         }
         lastAutosavedDraftKeys.current[selectedEntryIndex] = draftKey;
         if (selectedIndexRef.current === selectedEntryIndex &&
@@ -368,7 +375,9 @@ export function useSelfInspectionEntryDrafts({
     const revision = draftRevisionsRef.current[entryIndex];
     if (!draft || revision === undefined) return null;
 
-    const existing = currentSession.entries.find((entry) => entry.entryIndex === entryIndex);
+    const autosaved = autosavedEntriesRef.current[entryIndex];
+    const existing = currentSession.entries.find((entry) => entry.entryIndex === entryIndex) ??
+      (revision !== null && autosaved?.updatedAt === revision ? autosaved : undefined);
     if (Boolean(existing) !== (revision !== null)) {
       setActionError('他端末で更新されています。再読み込みしてください。');
       return null;
@@ -407,6 +416,7 @@ export function useSelfInspectionEntryDrafts({
     getDraftForSave,
     recordSavedDraft,
     flushAutosave,
+    waitForAutosaveIdle,
     preserveInspectorDraftsForBorrow
   };
 }
