@@ -1,5 +1,6 @@
 import * as fc from 'fast-check';
 import { afterAll, beforeAll, expect, it, vi } from 'vitest';
+import { savedPlanningBoardAlternateRank } from '@raspi-system/shared-types';
 import type { GrindingPlanningBoardDueRequest, GrindingPlanningBoardItem, GrindingPlanningBoardOverrideItemRequest } from '@raspi-system/shared-types';
 import { ApiError } from '../../../lib/errors.js';
 import { normalizeProductionScheduleResourceCd } from '../policies/resource-category-policy.service.js';
@@ -63,6 +64,9 @@ it('keeps resourceChanged, dueChanged and the final rank equal on screen and API
     if (!api) return;
     compared += 1;
     expect(webAlternateRank(f, r)).toEqual(api);
+    // The shared function now used by both sides gives the rank of the old line.
+    expect(savedPlanningBoardAlternateRank({ requested: r.alternateRank, resourceChanged: api.resourceChanged, dueChanged: api.dueChanged,
+      entered: f.entered, current: f.rank })).toBe(api.rank);
   }), { numRuns: 2000 });
   expect(compared).toBeGreaterThan(1000);
 });

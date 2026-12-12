@@ -1,3 +1,5 @@
+import { savedPlanningBoardAlternateRank } from '@raspi-system/shared-types';
+
 import { planningBoardItemResource } from './planningBoardItemResource';
 import { resolveGrindingPlanningBoardDueDate } from './sortGrindingPlanningBoardItems';
 
@@ -146,7 +148,7 @@ export function applyOptimisticOverride(
     ...(resourceChanged || request.entered === false ? { mountedResourceCd: null } : {}),
     effectiveDueDate: nextDue,
     ...(request.entered === undefined ? {} : { entered: request.entered }),
-    alternateRank: request.alternateRank !== undefined ? request.alternateRank : resourceChanged || dueChanged && !item.entered ? null : item.alternateRank,
+    alternateRank: savedPlanningBoardAlternateRank({ requested: request.alternateRank, resourceChanged, dueChanged, entered: item.entered, current: item.alternateRank }),
     specialDue: request.specialDue === null ? null : item.specialDue,
     ...(request.specialDue !== undefined ? { pendingSpecialDue: request.specialDue } : {})
   };
