@@ -11,14 +11,29 @@ function setup(type: 'grinding_schedule' | 'unclear' = 'grinding_schedule') {
 }
 
 describe('BusinessHermesVoiceAnswer', () => {
-  it('answers a Whisper repetition loop at once without asking the business LLM', async () => {
-    const { router, voice } = setup();
+  it('asks the business LLM about a repetition loop and asks the speaker again when it is unclear', async () => {
+    const { router, voice } = setup('unclear');
     const measurement: Record<string, unknown> = {};
     const turn = await voice.route({ message: LOOP, voice: {}, history: [], measurement });
-    expect(router.route).not.toHaveBeenCalled();
+    expect(router.route).toHaveBeenCalledWith(expect.objectContaining({ repetitionLoop: true }));
     expect(turn).toMatchObject({ direct: true, route: { type: 'unclear' }, diagnostic: { type: 'unclear', repetitionLoop: true } });
     expect(measurement.voiceRoute).toMatchObject({ repetitionLoop: true });
     expect(await voice.directText(turn, 'device-1')).toBe(VOICE_UNCLEAR_ANSWER);
+  });
+
+  it('keeps a listing question with repeated words on its own type', async () => {
+    const router = { route: vi.fn().mockResolvedValue({ type: 'complex', restatement: '研削予定の比較', correctedQuestion: null }) };
+    const voice = new BusinessHermesVoiceAnswer({ router, grinding: { answer: vi.fn() } });
+    const message = '月曜の研削予定、火曜の研削予定、水曜の研削予定を比較して';
+    expect(await voice.repetitionTurn({ message, history: [] })).toBeNull();
+    expect((await voice.route({ message, voice: {}, history: [] })).direct).toBe(false);
+  });
+
+  it('does not ask the business LLM outside voice routing unless the text loops', async () => {
+    const { router, voice } = setup('unclear');
+    expect(await voice.repetitionTurn({ message: '今日の研削の予定は', history: [] })).toBeNull();
+    expect(router.route).not.toHaveBeenCalled();
+    expect(await voice.repetitionTurn({ message: LOOP, history: [] })).toMatchObject({ direct: true, route: { type: 'unclear' } });
   });
 
   it('asks the business LLM for normal speech', async () => {

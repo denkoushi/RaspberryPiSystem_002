@@ -156,7 +156,7 @@ type ConsultationDeps = {
   openJevIntentSelector?: BusinessHermesOpenJevIntentSelector;
   openJevResponder?: BusinessHermesOpenJevResponder;
   answerCache?: Pick<BusinessHermesAnswerCache, 'suggest' | 'answer'> & Partial<Pick<BusinessHermesAnswerCache, 'candidates' | 'source' | 'isEnabled' | 'remember' | 'feedback'>>;
-  preparedAnswer?: Pick<BusinessHermesPreparedAnswer, 'answer'>; voiceAnswer?: Pick<BusinessHermesVoiceAnswer, 'route' | 'directText' | 'store'>;
+  preparedAnswer?: Pick<BusinessHermesPreparedAnswer, 'answer'>; voiceAnswer?: Pick<BusinessHermesVoiceAnswer, 'route' | 'directText' | 'store'> & Partial<Pick<BusinessHermesVoiceAnswer, 'repetitionTurn'>>;
   signageControl?: Pick<BusinessHermesMcpService, 'applySignageProposal' | 'prepareSignageProposal'>;
 };
 
@@ -1005,7 +1005,11 @@ export class BusinessHermesConsultationService {
     const voiceAnswer = this.deps.voiceAnswer ?? defaultVoiceAnswer();
     // A voice turn that answers Hermes's own open question stays on the existing path.
     const voiceTurn = voice && !selection && !scanValue && !pendingIntent && !pendingSignageConfirmation && !pendingSourceCandidate && consultation.openQuestions.length === 0 && !isSignageRequest(message)
-      ? await voiceAnswer.route({ message, voice, history: consultation.messages, signal: externalSignal, measurement }) : undefined;
+      ? await voiceAnswer.route({ message, voice, history: consultation.messages, signal: externalSignal, measurement })
+      // A garbled Whisper loop is asked again on the other paths too; the app does not mark every voice question yet.
+      : !selection && !scanValue
+        ? await voiceAnswer.repetitionTurn?.({ message, history: consultation.messages, signal: externalSignal, measurement }) ?? undefined
+        : undefined;
     const sourceCandidateQuestion = pendingSourceCandidateQuestion(consultation.messages, lastMessage);
     const groundingRequest = voiceTurn ? voiceTurn.question : sourceCandidateQuestion && selection
       ? [sourceCandidateQuestion, message].filter(Boolean).join('\n')

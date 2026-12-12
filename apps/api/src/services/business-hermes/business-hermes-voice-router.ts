@@ -37,6 +37,8 @@ export type VoiceRouteInput = {
   speechAlternatives?: ReadonlyArray<{ text: string; replacements: ReadonlyArray<{ from: string; to: string }> }>;
   /** 同じ相談の直前の利用者の質問。「違う、研削」のような直しを読むため。 */
   previousQuestion?: string;
+  /** 文字起こしに同じ句の繰り返しが多い(Whisper の崩れか、列挙・比較の質問)。 */
+  repetitionLoop?: boolean;
   signal?: AbortSignal;
 };
 
@@ -44,9 +46,9 @@ export const VOICE_ROUTE_TIMEOUT_MS = 3_000;
 
 const routeSchema = z.object({
   type: z.enum(VOICE_QUESTION_TYPES),
-  restatement: z.string().trim().min(1).max(60),
+  restatement: z.string().trim().max(60).nullish(),
   question: z.string().trim().max(400).nullish()
-});
+}).refine((value) => value.type === 'unclear' || Boolean(value.restatement), { path: ['restatement'] });
 
 const SYSTEM_PROMPT = `工場の業務チャットの受付係です。声で受け取った質問を次の種類のどれか1つに分け、JSON だけを返します。答えは書きません。
 種類:
@@ -56,7 +58,7 @@ const SYSTEM_PROMPT = `工場の業務チャットの受付係です。声で受
 - work_instruction: 品番や工程の作業要領・要領書・作業手順
 - operation_guide: このシステムの画面やアプリの操作のやり方
 - complex: 上の種類の集計・比較や、複数の種類にまたがる質問
-- unclear: 聞き取りが崩れて質問として意味が通らない発言(同じ言葉の繰り返し、言いかけで切れた発言)
+- unclear: 聞き取りが崩れて質問として意味が通らない発言(同じ言葉の繰り返しなど)。短くても直前の質問の続きとして読めるなら unclear にしない
 - unsupported: 上のどれにも当たらない
 声の聞き違いに注意します。「検索」「健作」「県作」は工場では「研削」の聞き違いのことが多いです。聞き違いの候補が付いていれば、工場の質問として意味の通る方を選びます。
 直前の質問があり、今の発言が「違う、研削」「そうじゃなくて〜」のような直しなら、直前の質問を直した質問として扱います。
@@ -70,6 +72,7 @@ function userPrompt(input: VoiceRouteInput): string {
     lines.push(`聞き違いの候補${index + 1}: ${alternative.text}`);
   }
   if (input.previousQuestion) lines.push(`直前の質問: ${input.previousQuestion}`);
+  if (input.repetitionLoop) lines.push('注意: 同じ句の繰り返しが多い発言です。文字起こしの崩れなら unclear、列挙や比較の質問ならその種類にします。');
   return lines.join('\n');
 }
 
@@ -105,7 +108,7 @@ export class BusinessHermesVoiceRouter {
       const corrected = parsed.question?.trim();
       return {
         type: parsed.type,
-        restatement: parsed.restatement,
+        restatement: parsed.restatement || '聞き取れなかった発言',
         correctedQuestion: corrected && corrected !== input.message ? corrected : null
       };
     } catch (error) {
