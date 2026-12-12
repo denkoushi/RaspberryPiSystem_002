@@ -34,16 +34,18 @@ category: runbooks
 2. 計画停電の前は、人が止めるのを基本とする(端末はキオスク画面の電源オフ、最後に Pi5)。止める仕組みに systemd の単発タイマーを使う場合は、**今が止める時間帯の中か**を実行時に確かめる。
    - 2026-12-05 は、前日に人がキオスク画面から止めた5台で、残っていたタイマーが復電後の時刻合わせの瞬間に発火し、再び電源が切れた(給電は続いていたので、現地で電源を入れ直すまで戻らなかった)。
    - 時計の無い Pi は「止まっていた間に過ぎた予定」を、時刻が合った瞬間に実行する。`Persistent=false` だけでは防げない。
-   - 例(06:00〜06:30 の間だけ止める)。**未試験**。使う前に予備機か kensaku-stonebase01 で、時間帯の外では何もしないことを確かめる:
+   - 止めるタイマーは `infrastructure/ansible/playbooks/schedule-outage-poweroff.yml` で入れる(#3571)。止める時間帯(1時間以内、停電の前に終わる)の中で、時刻が NTP で合っているときだけ電源を切る。時間帯の外や時刻が合っていないときは何もしない。`--limit` には端末名をそのまま書く(グループ名や `all` は通らない)。Pi5 から流す例(06:00〜06:30 に止め、07:00 に停電):
 
-     ```ini
-     # /etc/systemd/system/outage-poweroff-YYYYMMDD.service
-     [Service]
-     Type=oneshot
-     ExecCondition=/bin/sh -c 'now=$(date +%%H%%M); [ "$(date +%%F)" = "YYYY-MM-DD" ] && [ "$now" -ge 0600 ] && [ "$now" -lt 0630 ]'
-     ExecStart=/usr/bin/systemctl poweroff
+     ```bash
+     ansible-playbook -i inventory.yml playbooks/schedule-outage-poweroff.yml \
+       --limit <端末名> -e outage_poweroff_schedule_approved=true \
+       -e outage_id=YYYYMMDD \
+       -e "outage_poweroff_window_start='YYYY-MM-DD 06:00'" \
+       -e "outage_poweroff_window_end='YYYY-MM-DD 06:30'" \
+       -e "outage_power_cut_at='YYYY-MM-DD 07:00'"
      ```
 
+   - 今の形(判定を `ExecStart` の中で行う形)は、実機ではまだ試していない。次の計画停電の前に、まず kensaku-stonebase01 だけに入れ、時間帯の外で `sudo systemctl start outage-poweroff-YYYYMMDD.service` を流して電源が切れないこと、`journalctl -u outage-poweroff-YYYYMMDD.service` に `outage-poweroff-guard: deny: before window` が出ることを確かめてから、残りの端末に入れる。
    - 復電後に残りのタイマーを消す片付けは、起動直後の発火に間に合わないので頼らない。
 3. 前日に現場の人が画面から電源を切ることがある。それでも上の時間帯の確かめがあれば再停止しない。
 
