@@ -5,7 +5,8 @@ import { createHttpSpeechToTextAdapter } from '../inference/adapters/http-speech
 import { SpeechToTextUpstreamError, type SpeechToTextPort } from '../inference/ports/speech-to-text.port.js';
 import { getSpeechHintWords, PROCEDURE_SPEECH_HINTS, toWhisperPrompt } from './procedure-speech-hints.js';
 import { PROCEDURE_SPEECH_HOMOPHONES } from './procedure-speech-homophones.generated.js';
-import { resolveDomainHomophones } from './procedure-speech-homophones.js';
+import { resolveDomainHomophones, type ProcedureSpeechHomophone } from './procedure-speech-homophones.js';
+import { createBusinessLlmSentenceScorer, GRINDING_CHAT_SCORING_PREFIX, type SpeechSentenceScorer } from './procedure-speech-rescorer.js';
 
 export const PROCEDURE_AUDIO_MAX_BYTES = 2_000_000;
 export function procedureSpeechToTextError(status: number): ApiError {
@@ -14,15 +15,46 @@ export function procedureSpeechToTextError(status: number): ApiError {
   return new ApiError(status, message, undefined, `ASSEMBLY_PROCEDURE_SPEECH_TO_TEXT_${kind}`);
 }
 
+type Pair = { from: string; to: string };
+type Candidate = { text: string; replacements: Pair[] };
+const SCORING_TIMEOUT_MS = 1500;
+
+function subsetsBySize(pairs: readonly Pair[]): Pair[][] {
+  const subsets: Pair[][] = [];
+  for (let mask = 1; mask < 1 << pairs.length; mask++) subsets.push(pairs.filter((_, i) => mask & (1 << i)));
+  return subsets.sort((a, b) => a.length - b.length);
+}
+
+/** Pairs that turn `from` (resolved with fromPairs) into `to` (resolved with toPairs); both come from the same heard text. */
+function pairsBetween(fromPairs: readonly Pair[], toPairs: readonly Pair[]): Pair[] {
+  const has = (list: readonly Pair[], p: Pair) => list.some(q => q.from === p.from && q.to === p.to);
+  return [...fromPairs.filter(p => !has(toPairs, p)).map(p => ({ from: p.to, to: p.from })), ...toPairs.filter(p => !has(fromPairs, p))];
+}
+
+function pickBest(candidates: readonly Candidate[], scores: readonly number[]) {
+  let best = 0;
+  scores.forEach((score, i) => { if (score > scores[best]) best = i; });
+  const chosen = candidates[best];
+  const others = candidates.map((c, i) => ({ c, i })).filter(({ i }) => i !== best)
+    .sort((a, b) => scores[b.i] - scores[a.i] || a.i - b.i);
+  // The heard text always stays available when a replacement was chosen.
+  const kept = best === 0 ? others.slice(0, 2) : [others.find(o => o.i === 0)!, ...others.filter(o => o.i !== 0).slice(0, 1)];
+  // Every replacement is expressed from the returned text to the alternative.
+  const alternatives = kept.map(({ c }) => ({ text: c.text, replacements: pairsBetween(chosen.replacements, c.replacements).slice(0, 10) }));
+  // How far the chosen sentence is ahead of the next one (log-probability); small values mean the choice is uncertain.
+  const scoreMargin = Math.round((scores[best] - scores[others[0].i]) * 100) / 100;
+  return { best, chosenReplacements: chosen.replacements, scoreMargin, result: { text: chosen.text, alternatives, scoreMargin } };
+}
+
 export class ProcedureSpeechToTextService {
-  constructor(private readonly port?: SpeechToTextPort | null) {}
+  constructor(private readonly port?: SpeechToTextPort | null, private readonly scorer?: SpeechSentenceScorer | null) {}
 
   async isAvailable(): Promise<boolean> {
     try { return await (this.port === undefined ? createHttpSpeechToTextAdapter() : this.port)?.isHealthy() ?? false; }
     catch { return false; }
   }
 
-  async transcribe(audio: Buffer, contentType: string, signal: AbortSignal, hintKey?: string): Promise<{ text: string; alternatives?: { text: string; replacements: { from: string; to: string }[] }[] }> {
+  async transcribe(audio: Buffer, contentType: string, signal: AbortSignal, hintKey?: string): Promise<{ text: string; alternatives?: { text: string; replacements: { from: string; to: string }[] }[]; scoreMargin?: number }> {
     try {
       signal.throwIfAborted();
       if (audio.length > PROCEDURE_AUDIO_MAX_BYTES) throw procedureSpeechToTextError(413);
@@ -40,14 +72,55 @@ export class ProcedureSpeechToTextService {
       try {
         if (env.PROCEDURE_SPEECH_TO_TEXT_HINTS_ENABLED && hintKey && Object.hasOwn(PROCEDURE_SPEECH_HOMOPHONES, hintKey)) {
           const context = hintKey as keyof typeof PROCEDURE_SPEECH_HOMOPHONES;
-          const resolved = resolveDomainHomophones(heard, PROCEDURE_SPEECH_HOMOPHONES[context].entries, getSpeechHintWords(context));
+          const entries = PROCEDURE_SPEECH_HOMOPHONES[context].entries;
+          const domainWords = getSpeechHintWords(context);
+          const resolved = resolveDomainHomophones(heard, entries, domainWords);
           if (resolved.text !== heard) {
-            logger.info({ context: hintKey, replacements: resolved.replacements }, 'assembly_procedure_speech_homophone_candidate');
+            const pairs = resolved.replacements.slice(0, 3);
             // The chat accepts at most 10 pairs per alternative.
-            return { text: heard, alternatives: [{ text: resolved.text, replacements: resolved.replacements.slice(0, 10) }] };
+            const fallback = { text: heard, alternatives: [{ text: resolved.text, replacements: resolved.replacements.slice(0, 10) }] };
+            const candidates: Candidate[] = [{ text: heard, replacements: [] }];
+            for (const subset of subsetsBySize(pairs)) {
+              const restricted = entries.flatMap((e): ProcedureSpeechHomophone[] => {
+                const heardForms = e.heard.filter(h => subset.some(p => p.from === h && p.to === e.word));
+                return heardForms.length ? [{ ...e, heard: heardForms }] : [];
+              });
+              const candidate = resolveDomainHomophones(heard, restricted, domainWords);
+              if (!candidates.some(c => c.text === candidate.text)) candidates.push({ text: candidate.text, replacements: candidate.replacements });
+            }
+            if (candidates.length > 1) {
+              const scorer = hintKey === 'grinding-chat' ? (this.scorer === undefined ? createBusinessLlmSentenceScorer(GRINDING_CHAT_SCORING_PREFIX) : this.scorer) : null;
+              let outcome: ReturnType<typeof pickBest> | null = null;
+              let reason: 'unavailable' | 'failed' | 'timeout' = 'unavailable';
+              if (scorer) {
+                const controller = new AbortController();
+                const timer = setTimeout(() => controller.abort(), SCORING_TIMEOUT_MS);
+                reason = 'failed';
+                const combined = AbortSignal.any([signal, controller.signal]);
+                try {
+                  const aborted = new Promise<never>((_, reject) => combined.addEventListener('abort', () => reject(new Error('aborted')), { once: true }));
+                  // A later caller abort must not surface as an unhandled rejection once scoring has finished.
+                  aborted.catch(() => {});
+                  const scores = await Promise.race([scorer(candidates.map(c => c.text), combined), aborted]);
+                  if (scores.length === candidates.length && scores.every(Number.isFinite)) outcome = pickBest(candidates, scores);
+                } catch { /* Falls back below. */ } finally { clearTimeout(timer); }
+                if (!outcome && controller.signal.aborted) reason = 'timeout';
+              }
+              if (outcome) {
+                logger.info({ context: hintKey, replacements: pairs, chosen: outcome.best === 0 ? 'heard' : 'replaced', chosenReplacements: outcome.chosenReplacements, scoreMargin: outcome.scoreMargin }, 'assembly_procedure_speech_homophone_candidate');
+                return outcome.result;
+              }
+              // A caller abort is not a scoring failure; the request ends as 499 below.
+              if (!signal.aborted) logger.warn({ context: hintKey, reason }, 'assembly_procedure_speech_homophone_scoring_failed');
+            }
+            if (!signal.aborted) {
+              logger.info({ context: hintKey, replacements: pairs, chosen: 'heard' }, 'assembly_procedure_speech_homophone_candidate');
+              return fallback;
+            }
           }
         }
       } catch { /* Homophone correction must never interrupt dictation. */ }
+      signal.throwIfAborted();
       return { text: heard };
     } catch (error) {
       const status = signal.aborted ? 499 : error instanceof SpeechToTextUpstreamError && [400, 413, 429].includes(error.status) ? error.status : error instanceof ApiError ? error.statusCode : 503;
