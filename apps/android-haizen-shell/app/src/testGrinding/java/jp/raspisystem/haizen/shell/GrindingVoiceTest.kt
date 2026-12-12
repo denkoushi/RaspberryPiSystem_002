@@ -1,0 +1,95 @@
+package jp.raspisystem.haizen.shell
+
+import jp.raspisystem.haizen.shell.GrindingSpeechDetector.End
+import jp.raspisystem.haizen.shell.GrindingVoiceState.Gesture
+import jp.raspisystem.haizen.shell.GrindingVoiceState.Phase
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class GrindingVoiceTest {
+    private val state = GrindingVoiceState()
+
+    private fun cover(now: Long, asleep: Boolean = false, blocked: Boolean = false): Gesture {
+        state.proximity(false, now, asleep, blocked)
+        return state.proximity(true, now, asleep, blocked)
+    }
+
+    @Test fun wakeIgnoresHeldHandAndNewGesturesForOneSecond() {
+        val idle = GrindingIdle(30_000)
+        assertTrue(idle.sleepIfIdle(30_000))
+        assertEquals(Gesture.WAKE, cover(30_001, asleep = idle.asleep, blocked = true))
+        assertTrue(idle.wake(30_001))
+        state.woke(30_001)
+        assertEquals(Gesture.IGNORE, state.proximity(true, 30_500, idle.asleep, false))
+        assertEquals(Gesture.IGNORE, cover(31_000))
+        assertEquals(Gesture.IGNORE, state.proximity(true, 31_001, idle.asleep, false))
+        assertEquals(Gesture.START, cover(31_001))
+    }
+
+    @Test fun brightGestureStartsOrCancelsRecordingUnlessASelectionIsUnderway() {
+        assertEquals(Gesture.IGNORE, cover(100, blocked = true))
+        assertEquals(Gesture.START, cover(200))
+        state.start()
+        assertTrue(state.busy)
+        assertEquals(Gesture.IGNORE, state.proximity(true, 300, false, false))
+        assertEquals(Gesture.CANCEL, cover(400))
+        state.finish()
+        assertFalse(state.busy)
+        assertEquals(Gesture.START, cover(500))
+    }
+
+    @Test fun sendingIgnoresGesturesAndEmptyAudioOrTextReleasesTheScanner() {
+        state.start()
+        state.recorded(false)
+        assertEquals(Phase.READY, state.phase)
+        state.start()
+        state.recorded(true)
+        assertEquals(Phase.TRANSCRIBING, state.phase)
+        assertEquals(Gesture.IGNORE, cover(100))
+        state.transcribed(false)
+        assertFalse(state.busy)
+        state.start()
+        state.recorded(true)
+        state.transcribed(true)
+        assertEquals(Phase.WAITING, state.phase)
+        assertEquals(Gesture.IGNORE, cover(200))
+        state.finish()
+        assertFalse(state.busy)
+    }
+
+    @Test fun firstSentenceStopsAtEachDelimiterAndAtSixtyCharacters() {
+        for (delimiter in "。！？!?\r\n") {
+            assertEquals("今日は3件です", grindingFirstSentence(" 今日は3件です${delimiter}次の話です"))
+        }
+        assertEquals("研".repeat(59) + "😀", grindingFirstSentence("研".repeat(59) + "😀削"))
+        assertEquals("", grindingFirstSentence(" "))
+    }
+
+    @Test fun detectorRequiresThreeVoiceFramesAndOneContinuousSecondOfSilence() {
+        val detector = GrindingSpeechDetector()
+        repeat(16) { assertNull(detector.frame(-55f)) }
+        repeat(10) { assertNull(detector.frame(-45f)) }
+        assertFalse(detector.hasSpeech)
+        repeat(2) { assertNull(detector.frame(-44f)) }
+        assertFalse(detector.hasSpeech)
+        assertNull(detector.frame(-44f))
+        assertTrue(detector.hasSpeech)
+        repeat(49) { assertNull(detector.frame(-55f)) }
+        assertNull(detector.frame(-44f))
+        repeat(49) { assertNull(detector.frame(-55f)) }
+        assertEquals(End.SILENCE, detector.frame(-55f))
+    }
+
+    @Test fun detectorEndsAtSixSecondsWithoutSpeechAndFifteenWithSpeech() {
+        val quiet = GrindingSpeechDetector()
+        val speaking = GrindingSpeechDetector()
+        repeat(299) { assertNull(quiet.frame(-55f)) }
+        assertEquals(End.NO_SPEECH, quiet.frame(-55f))
+        repeat(749) { i -> assertNull(speaking.frame(if (i % 20 < 5) -55f else -38f)) }
+        assertTrue(speaking.hasSpeech)
+        assertEquals(End.LIMIT, speaking.frame(-38f))
+    }
+}

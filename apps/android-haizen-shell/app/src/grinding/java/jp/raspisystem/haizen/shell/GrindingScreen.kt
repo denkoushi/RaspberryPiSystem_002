@@ -7,6 +7,10 @@ import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.RippleDrawable
 import android.os.Build
+import android.text.SpannableString
+import android.text.Spanned
+import android.text.style.BackgroundColorSpan
+import android.text.style.StyleSpan
 import android.util.TypedValue
 import android.view.Gravity
 import android.view.View
@@ -14,10 +18,12 @@ import android.view.ViewGroup.LayoutParams.MATCH_PARENT
 import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
 import android.widget.Button
 import android.widget.FrameLayout
+import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
 import androidx.camera.view.PreviewView
+import androidx.core.view.doOnLayout
 import java.time.OffsetDateTime
 import java.time.format.DateTimeFormatter
 
@@ -53,11 +59,23 @@ internal class GrindingScreen(context: Context) : LinearLayout(context) {
     val update = text("", 18, 700)
     val complete = button("完", 44)
 
+    private val arrivalColor = "#3fbf75"
+    private val completeColor = "#4f7cff"
     private val connection = text("", 16, 700)
     private val frame = FrameLayout(context)
     private val frameStroke = View(context)
     private val modeLabel = text("着", 22, 900)
+    private val mic = ImageView(context).apply {
+        setImageResource(R.drawable.grinding_mic)
+        setPadding(dp(12), dp(12), dp(12), dp(12))
+        background = box("#b32632", 30)
+        visibility = GONE
+    }
     private val results = column()
+    private val modes = LinearLayout(context)
+    private val conversation = column()
+    private val chatScroll = scroll(conversation)
+    private var replyView: TextView? = null
     private val selection = column()
     private val card = column()
     private val status = text("", 32, 900)
@@ -97,6 +115,7 @@ internal class GrindingScreen(context: Context) : LinearLayout(context) {
             leftMargin = dp(16)
             topMargin = dp(10)
         })
+        frame.addView(mic, FrameLayout.LayoutParams(dp(58), dp(58), Gravity.CENTER))
         addView(frame, LayoutParams(MATCH_PARENT, dp(230)).apply { topMargin = dp(12) })
 
         card.minimumHeight = dp(128)
@@ -110,7 +129,8 @@ internal class GrindingScreen(context: Context) : LinearLayout(context) {
         addView(results, LayoutParams(MATCH_PARENT, 0, 1f).apply { topMargin = dp(12) })
         addView(selection, LayoutParams(MATCH_PARENT, 0, 1f).apply { topMargin = dp(12) })
         selection.visibility = GONE
-        val modes = LinearLayout(context)
+        chatScroll.visibility = GONE
+        addView(chatScroll, LayoutParams(MATCH_PARENT, 0, 1f).apply { topMargin = dp(12) })
         modes.addView(arrival, LayoutParams(0, dp(96), 1f).apply { rightMargin = dp(12) })
         modes.addView(complete, LayoutParams(0, dp(96), 1f))
         addView(modes, LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(12) })
@@ -125,16 +145,70 @@ internal class GrindingScreen(context: Context) : LinearLayout(context) {
     }
 
     fun showMode(isComplete: Boolean) {
-        val green = "#3fbf75"
-        val blue = "#4f7cff"
-        val frameColor = if (isComplete) blue else green
-        frameStroke.background = box(Color.TRANSPARENT, 20, frameColor, 4)
+        val frameColor = if (isComplete) completeColor else arrivalColor
         modeLabel.text = if (isComplete) "完" else "着"
         modeLabel.setTextColor(color(frameColor))
         arrival.isSelected = !isComplete
         complete.isSelected = isComplete
-        styleButton(arrival, 18, if (isComplete) "#1b1f27" else "#1f6f43", if (isComplete) "#3a4252" else green, 4)
-        styleButton(complete, 18, if (isComplete) "#1d4fd1" else "#1b1f27", if (isComplete) blue else "#3a4252", 4)
+        showMicrophone(mic.visibility == VISIBLE)
+        styleButton(arrival, 18, if (isComplete) "#1b1f27" else "#1f6f43", if (isComplete) "#3a4252" else arrivalColor, 4)
+        styleButton(complete, 18, if (isComplete) "#1d4fd1" else "#1b1f27", if (isComplete) completeColor else "#3a4252", 4)
+    }
+
+    fun showVoice(messages: List<Pair<Boolean, String>>, state: String, recording: Boolean) {
+        results.visibility = GONE
+        modes.visibility = GONE
+        chatScroll.visibility = VISIBLE
+        showMicrophone(recording)
+        conversation.removeAllViews()
+        replyView = null
+        for ((isQuestion, message) in messages) {
+            val bubble = text(message, 20, 400).apply {
+                background = box(if (isQuestion) "#1a2a55" else "#232833", 14)
+                setPadding(dp(14), dp(10), dp(14), dp(10))
+            }
+            conversation.addView(bubble, LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply {
+                gravity = if (isQuestion) Gravity.END else Gravity.START
+                if (isQuestion) marginStart = dp(40) else marginEnd = dp(40)
+                bottomMargin = dp(8)
+            })
+            replyView = bubble.takeUnless { isQuestion }
+        }
+        if (state.isNotEmpty()) {
+            conversation.addView(text(state, 20, 700, "#c8cfdb").apply {
+                gravity = Gravity.CENTER
+                setPadding(0, dp(8), 0, dp(8))
+            }, LayoutParams(MATCH_PARENT, WRAP_CONTENT))
+        }
+        val latest = conversation.getChildAt(conversation.childCount - 1) ?: return
+        chatScroll.doOnLayout { if (latest.parent === conversation) chatScroll.scrollTo(0, latest.top) }
+    }
+
+    fun highlightVoice(sentence: String) {
+        val view = replyView ?: return
+        val wholeReply = view.text.toString()
+        val start = wholeReply.indexOf(sentence)
+        view.text = if (sentence.isEmpty() || start < 0) wholeReply else SpannableString(wholeReply).apply {
+            val end = start + sentence.length
+            setSpan(StyleSpan(Typeface.BOLD), start, end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+            setSpan(BackgroundColorSpan(color("#354c82")), start, end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+        }
+    }
+
+    fun hideVoice() {
+        if (chatScroll.visibility != VISIBLE) return
+        replyView = null
+        conversation.removeAllViews()
+        chatScroll.visibility = GONE
+        modes.visibility = VISIBLE
+        results.visibility = if (selection.visibility == VISIBLE) GONE else VISIBLE
+        showMicrophone(false)
+    }
+
+    private fun showMicrophone(recording: Boolean) {
+        mic.visibility = if (recording) VISIBLE else GONE
+        val stroke = if (recording) "#ff5252" else if (complete.isSelected) completeColor else arrivalColor
+        frameStroke.background = box(Color.TRANSPARENT, 20, stroke, 4)
     }
 
     fun showResults(last: GrindingResult?, recent: List<GrindingResult>, pendingUndos: Set<String>, undo: (GrindingOperation) -> Unit) {

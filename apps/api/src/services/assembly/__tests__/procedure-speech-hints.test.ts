@@ -7,8 +7,13 @@ describe('procedure speech hints', () => {
     expect(toWhisperPrompt(prompt)).toBe(prompt);
     expect(Buffer.byteLength(prompt, 'utf8')).toBeLessThanOrEqual(800);
     expect(prompt).not.toMatch(/\p{C}/u);
-    expect(prompt.split('、').length).toBeGreaterThanOrEqual(key === 'kiosk-navigation' ? 20 : 30);
+    expect(prompt.split('、').length).toBeGreaterThanOrEqual(key.startsWith('procedure-') ? 30 : 20);
     expect(prompt.split('、').length).toBeLessThanOrEqual(40);
+  });
+  it('includes grinding chat vocabulary and phrases for easily misheard terms', () => {
+    expect(PROCEDURE_SPEECH_HINTS['grinding-chat'].split('、')).toEqual(expect.arrayContaining([
+      '研削', '着', '完', '資源CD', '製番', '伝票', '次工程', '検査', '今日', '何件', 'どこ', '研削の着', '着の件数'
+    ]));
   });
   it('replaces all category-C characters and collapses whitespace', () => {
     expect(toWhisperPrompt('  LMガイド\r\n\tシャコマン\u0000\u200b\ue000\u0378\ud800  サドル\u3000 Cキャップ '))

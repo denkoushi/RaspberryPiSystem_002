@@ -4,12 +4,13 @@ import org.json.JSONObject
 import java.io.IOException
 import java.net.HttpURLConnection
 import java.net.URL
+import java.util.UUID
 
 internal class GrindingApi(private val key: String) {
     class Rejected(val status: Int? = null) : IOException()
 
     fun candidates(order: String): List<GrindingCandidate> {
-        val rows = request("grinding-completion-candidates?orderNumber=$order").getJSONArray("candidates")
+        val rows = request("mobile-placement/grinding-completion-candidates?orderNumber=$order").getJSONArray("candidates")
         return List(rows.length()) { index ->
             val row = rows.getJSONObject(index)
             GrindingCandidate(row.getString("rowId"), row.getString("resourceCd"), row.getString("processOrder"))
@@ -20,7 +21,7 @@ internal class GrindingApi(private val key: String) {
         val body = JSONObject().put("orderNumber", entry.orderNumber)
         if (entry.action == GrindingAction.ARRIVAL) {
             body.put("clientRecordId", entry.id).put("scannedAt", entry.scannedAt).put("branchNo", 0)
-            val response = request("edge-scans", body)
+            val response = postJson("mobile-placement/edge-scans", body)
             return when (response.optString("resolutionStatus")) {
                 "RESOLVED" -> response.getJSONObject("arrival").optString("resourceCd")
                 "UNRESOLVED" -> null
@@ -29,22 +30,47 @@ internal class GrindingApi(private val key: String) {
         }
         body.put("rowId", entry.rowId)
             .put("intent", if (entry.action == GrindingAction.COMPLETE) "complete" else "incomplete")
-        request("grinding-completions", body)
+        postJson("mobile-placement/grinding-completions", body)
         return entry.resourceCd
     }
 
-    private fun request(path: String, body: JSONObject? = null): JSONObject {
-        val connection = URL("${BuildConfig.HAIZEN_ORIGIN}/api/mobile-placement/$path").openConnection() as HttpURLConnection
+    fun transcribe(wav: ByteArray): String {
+        val boundary = UUID.randomUUID().toString()
+        val header = "--$boundary\r\nContent-Disposition: form-data; name=\"context\"\r\n\r\ngrinding-chat\r\n" +
+            "--$boundary\r\nContent-Disposition: form-data; name=\"file\"; filename=\"voice.wav\"\r\n" +
+            "Content-Type: audio/wav\r\n\r\n"
+        return request("assembly/procedure-documents/dictation/transcribe",
+            header.toByteArray() + wav + "\r\n--$boundary--\r\n".toByteArray(),
+            "multipart/form-data; boundary=$boundary", 90_000).getString("text").trim()
+    }
+
+    fun createConsultation(): String =
+        postJson("assembly/business-hermes/consultations", JSONObject(), 90_000)
+            .getJSONObject("consultation").getString("id")
+
+    fun chat(id: String, text: String): String {
+        val response = postJson("assembly/business-hermes/chat",
+            JSONObject().put("consultationId", id).put("message", text), 90_000)
+        return sequenceOf("message", "clarificationMessage")
+            .mapNotNull { response.opt(it) as? String }.firstOrNull { it.isNotBlank() } ?: throw Rejected()
+    }
+
+    private fun postJson(path: String, body: JSONObject, timeout: Int = 10_000) =
+        request(path, body.toString().toByteArray(Charsets.UTF_8), timeout = timeout)
+
+    private fun request(path: String, body: ByteArray? = null, contentType: String = "application/json",
+        timeout: Int = 10_000): JSONObject {
+        val connection = URL("${BuildConfig.HAIZEN_ORIGIN}/api/$path").openConnection() as HttpURLConnection
         try {
             connection.instanceFollowRedirects = false
             connection.connectTimeout = 5_000
-            connection.readTimeout = 10_000
+            connection.readTimeout = timeout
             connection.setRequestProperty("x-client-key", key)
             if (body != null) {
                 connection.requestMethod = "POST"
                 connection.doOutput = true
-                connection.setRequestProperty("Content-Type", "application/json")
-                connection.outputStream.use { it.write(body.toString().toByteArray(Charsets.UTF_8)) }
+                connection.setRequestProperty("Content-Type", contentType)
+                connection.outputStream.use { it.write(body) }
             }
             val status = connection.responseCode
             // 429 is a temporary refusal: keep the entry queued and send it again later.
