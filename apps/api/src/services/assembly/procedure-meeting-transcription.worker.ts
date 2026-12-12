@@ -8,6 +8,7 @@ import { logger } from '../../lib/logger.js';
 import { prisma } from '../../lib/prisma.js';
 import { lockByTextKey } from '../../lib/advisory-lock.js';
 import { runAssemblyTransaction } from './assembly-transaction.js';
+import { PROCEDURE_SPEECH_HINTS } from './procedure-speech-hints.js';
 import { MeetingTranscriptionError, transcribeProcedureMeeting } from '../inference/adapters/http-meeting-transcription.adapter.js';
 
 export const PROCEDURE_MEETING_MAX_BYTES = 64 * 1024 * 1024;
@@ -20,6 +21,10 @@ const RETRY_DELAYS_MS = [2, 5, 10, 15, 15, 15, 15].map(minutes => minutes * 60_0
 const MAX_ATTEMPTS = RETRY_DELAYS_MS.length + 1;
 const LEASE_MS = 60_000;
 const HEARTBEAT_MS = 15_000;
+
+export function buildMeetingSpeechPrompt(): string {
+  return [PROCEDURE_SPEECH_HINTS['procedure-assembly'], PROCEDURE_SPEECH_HINTS['procedure-grinding']].join('、').slice(0, 2000);
+}
 
 export function formatMeetingTranscript(text: string): string {
   const parts = text.split(/<spk:(\d+)>/g);
@@ -134,7 +139,7 @@ export class ProcedureMeetingTranscriptionWorker {
       try {
         signal.throwIfAborted();
         const { audioPath, audioBytes, mimeType } = job;
-        const text = formatMeetingTranscript(await this.transcribe({ audioPath, audioBytes, mimeType }, signal));
+        const text = formatMeetingTranscript(await this.transcribe({ audioPath, audioBytes, mimeType, prompt: buildMeetingSpeechPrompt() }, signal));
         signal.throwIfAborted();
         outcome = { status: 'SUCCEEDED', resultText: text, errorCode: null };
       } catch (error) {

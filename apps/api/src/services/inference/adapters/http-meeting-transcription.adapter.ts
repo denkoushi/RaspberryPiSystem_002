@@ -5,7 +5,6 @@ import { request as httpsRequest } from 'node:https';
 import { Readable } from 'node:stream';
 
 import { env } from '../../../config/env.js';
-import { PROCEDURE_SPEECH_HINTS } from '../../assembly/procedure-speech-hints.js';
 import { getInferenceRuntime } from '../inference-runtime.js';
 
 const MEETING_TIMEOUT_MS = 35 * 60_000;
@@ -20,7 +19,7 @@ const errorCodes = new Map([
   ['meeting_transcribe_timeout', 504]
 ]);
 
-export type MeetingAudio = { audioPath: string; audioBytes: number; mimeType: string };
+export type MeetingAudio = { audioPath: string; audioBytes: number; mimeType: string; prompt: string };
 
 export class MeetingTranscriptionError extends Error {
   constructor(
@@ -45,8 +44,7 @@ export async function transcribeProcedureMeeting(audio: MeetingAudio, signal: Ab
   const url = new URL('/v1/audio/meeting-transcriptions', provider.baseUrl);
   const request = url.protocol === 'https:' ? httpsRequest : httpRequest;
   const boundary = `procedure-meeting-${randomUUID()}`;
-  const prompt = [PROCEDURE_SPEECH_HINTS['procedure-assembly'], PROCEDURE_SPEECH_HINTS['procedure-grinding']].join('、').slice(0, 2000);
-  const start = Buffer.from(`--${boundary}\r\nContent-Disposition: form-data; name="prompt"\r\n\r\n${prompt}\r\n--${boundary}\r\nContent-Disposition: form-data; name="file"; filename="audio"\r\nContent-Type: ${audio.mimeType}\r\n\r\n`);
+  const start = Buffer.from(`--${boundary}\r\nContent-Disposition: form-data; name="prompt"\r\n\r\n${audio.prompt}\r\n--${boundary}\r\nContent-Disposition: form-data; name="file"; filename="audio"\r\nContent-Type: ${audio.mimeType}\r\n\r\n`);
   const end = Buffer.from(`\r\n--${boundary}--\r\n`);
   const timeout = AbortSignal.timeout(MEETING_TIMEOUT_MS);
   const requestSignal = AbortSignal.any([signal, timeout]);
