@@ -4,6 +4,7 @@ import { prisma } from '../../lib/prisma.js';
 import { isMonitoredClient, loadHeartbeatAlertConfig } from '../clients/client-heartbeat-alert-policy.js';
 import { isKioskNetworkError, type ClientTelemetryLogEntry } from '../clients/client-telemetry-alert-policy.js';
 
+import { deliverStorageGroupNotice, GROUPED_STORAGE_SIGNALS } from './storage-group-notice.js';
 import { deliverSystemNotice, resolveInactiveFileNotices, fileNoticeExpiryMs, FILE_NOTICE_PREFIX } from './system-notice.service.js';
 
 const storageNoticeText: Record<string, { subject: string; body: string }> = {
@@ -37,6 +38,10 @@ export async function deliverTelemetryNotice(clientId: string, entry: ClientTele
     // Disk usage already has a periodic notice with recovery handling.
     if (category === 'storage_health' && context.signal === 'root_disk_usage_high') return;
     const storageText = storageNoticeText[String(context.signal)];
+    if (category === 'storage_health' && storageText && GROUPED_STORAGE_SIGNALS.includes(String(context.signal))) {
+      await deliverStorageGroupNotice(clientId, String(context.signal), entry.level === 'ERROR', storageText, terminalNoticeLabel);
+      return;
+    }
     const label = await terminalNoticeLabel(clientId);
     const agentNames: Record<string, string> = { barcode: 'バーコードリーダー', nfc: '社員証リーダー', torque: 'トルク測定器' };
     const subject = category === 'terminal_agent_health' ? agentNames[String(context.agent)] ?? '周辺機器'

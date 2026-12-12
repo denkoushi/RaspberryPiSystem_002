@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-const mocks = vi.hoisted(() => ({ device: vi.fn(), deliver: vi.fn(), expire: vi.fn() }));
+const mocks = vi.hoisted(() => ({ device: vi.fn(), deliver: vi.fn(), expire: vi.fn(), group: vi.fn() }));
+vi.mock('../storage-group-notice.js', () => ({ deliverStorageGroupNotice: mocks.group, GROUPED_STORAGE_SIGNALS: ['root_filesystem_read_only'] }));
 vi.mock('../../../lib/prisma.js', () => ({ prisma: { clientDevice: { findFirst: mocks.device } } }));
 vi.mock('../system-notice.service.js', async (original) => ({ ...await original<object>(), deliverSystemNotice: mocks.deliver, resolveInactiveFileNotices: mocks.expire }));
 import { deliverDScheduleMinutesNotice, deliverFileAlertNotice, deliverTelemetryNotice, expireFileAlertNotice } from '../system-notice-sources.js';
@@ -57,7 +58,6 @@ describe('alert notice bridges', () => {
     expect(mocks.deliver).toHaveBeenCalledWith(expect.objectContaining({ key: '["storage_health","raspi4-stone","io"]', title: '予備端末（raspi4-stone） 保存装置', body: '保存装置の確認が必要です。' }));
   });
   it.each([
-    ['root_filesystem_read_only', 'SDカード', 'SDカードに書き込めなくなっています。'],
     ['kernel_storage_error', 'SDカード', 'SDカードで読み書きの失敗が出ています。'],
     ['ext4_errors_recorded', 'SDカード', 'SDカードに異常の記録があります。'],
     ['storage_write_rate_high', 'SDカード', 'SDカードへの書き込みが多くなっています。'],
@@ -69,24 +69,29 @@ describe('alert notice bridges', () => {
     await deliverTelemetryNotice('raspi4-stone', { level: 'ERROR', message: '', context: { category: 'storage_health', signal } });
     expect(mocks.deliver).toHaveBeenCalledExactlyOnceWith({
       key: JSON.stringify(['storage_health', 'raspi4-stone', signal]), title: `StoneBase01 ${subject}`, body, state: 'open',
-      ...(['root_filesystem_read_only', 'kernel_storage_error', 'ext4_errors_recorded'].includes(signal)
+      ...(['kernel_storage_error', 'ext4_errors_recorded'].includes(signal)
         ? { repeatMs: 60 * 60 * 1000 } : {})
     });
   });
-  it.each(['root_filesystem_read_only', 'kernel_storage_error', 'ext4_errors_recorded'])(
+  it.each(['kernel_storage_error', 'ext4_errors_recorded'])(
     'keeps the default repeat interval for WARN %s', async (signal) => {
       await deliverTelemetryNotice('raspi4-stone', { level: 'WARN', message: '', context: { category: 'storage_health', signal } });
       expect(mocks.deliver).toHaveBeenCalledOnce();
       expect(mocks.deliver.mock.calls[0][0]).not.toHaveProperty('repeatMs');
     });
-  it('keeps one read-only SD notice per terminal', async () => {
+  it.each([['ERROR', true], ['WARN', false]] as const)('sends read-only SD %s from every terminal to the one grouped notice', async (level, error) => {
     for (const clientId of ['raspi4-stone', 'raspi4-second']) {
-      await deliverTelemetryNotice(clientId, { level: 'ERROR', message: '', context: { category: 'storage_health', signal: 'root_filesystem_read_only' } });
+      await deliverTelemetryNotice(clientId, { level, message: '', context: { category: 'storage_health', signal: 'root_filesystem_read_only' } });
     }
-    expect(mocks.deliver.mock.calls.map(([notice]) => [notice.key, notice.repeatMs])).toEqual([
-      [JSON.stringify(['storage_health', 'raspi4-stone', 'root_filesystem_read_only']), 60 * 60 * 1000],
-      [JSON.stringify(['storage_health', 'raspi4-second', 'root_filesystem_read_only']), 60 * 60 * 1000]
+    const text = { subject: 'SDカード', body: 'SDカードに書き込めなくなっています。' };
+    expect(mocks.group.mock.calls.map((call) => call.slice(0, 4))).toEqual([
+      ['raspi4-stone', 'root_filesystem_read_only', error, text], ['raspi4-second', 'root_filesystem_read_only', error, text]
     ]);
+    expect(mocks.deliver).not.toHaveBeenCalled();
+  });
+  it('does not group read-only SD telemetry from unmonitored terminals', async () => {
+    await deliverTelemetryNotice('zero2w-home', { level: 'ERROR', message: '', context: { category: 'storage_health', signal: 'root_filesystem_read_only' } });
+    expect(mocks.group).not.toHaveBeenCalled();
   });
   it('leaves disk usage notices to the periodic evaluator', async () => {
     await deliverTelemetryNotice('raspi4-stone', { level: 'ERROR', message: '',

@@ -11,6 +11,7 @@ export const HEARTBEAT_RECOVERED_ALERT_TYPE = 'client-heartbeat-recovered';
 const DEFAULT_STALE_MINUTES = 10;
 const DEFAULT_FORGET_DAYS = 7;
 // 工場の Pi と棚スキャナー（zero-edge-*）を見る。開発用 Mac や自宅の zero2w-* は対象外。
+// キオスクの「通信」の知らせだけは zero-edge-* を外す（試作のため。system-notice-evaluator.ts）。
 const DEFAULT_CLIENT_ID_PATTERN = '^(raspi|raspberrypi|zero-edge-)';
 
 export interface HeartbeatAlertConfig {
