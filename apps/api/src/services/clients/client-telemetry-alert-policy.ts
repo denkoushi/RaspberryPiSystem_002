@@ -29,6 +29,11 @@ export const TERMINAL_AGENTS = ['nfc', 'barcode', 'torque'] as const;
 export type TerminalAgent = (typeof TERMINAL_AGENTS)[number];
 const TERMINAL_AGENT_SET: ReadonlySet<string> = new Set(TERMINAL_AGENTS);
 
+/** 端末の部品の異常の警報の型。旧経路(端末のログ)と Pi5 の機器状態の判定で同じ型を使い、件を引き継ぐ。 */
+export function terminalAgentAlertType(agent: string, signal: string): string {
+  return `terminal-agent-health-${agent}-${signal}`;
+}
+
 function isRecord(value: unknown): value is Record<string, unknown> {
   return Boolean(value) && typeof value === 'object' && !Array.isArray(value);
 }
@@ -192,7 +197,7 @@ function terminalDecision(
   const signal = String(safeContext.signal);
   const episodeId = String(safeContext.episodeId);
   const consecutiveFailures = Number(safeContext.consecutiveFailures);
-  const type = `terminal-agent-health-${agent}-${signal}`;
+  const type = terminalAgentAlertType(agent, signal);
   const safeDetails: Record<string, unknown> = {
     clientId,
     level: entry.level,

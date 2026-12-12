@@ -4,6 +4,7 @@ import { AlertSeverity, type Prisma } from '@prisma/client';
 import { prisma } from '../../lib/prisma.js';
 import { logger } from '../../lib/logger.js';
 import { loadAlertsDispatcherConfig, resolveRouteKey } from '../alerts/alerts-config.js';
+import { terminalAgentAlertType } from './client-telemetry-alert-policy.js';
 import { createAlertWithSlackDelivery } from './client-telemetry-alert-store.js';
 import type { DeliverTelemetryNotice } from './client-telemetry.service.js';
 import {
@@ -19,7 +20,7 @@ const ALERTING_AGENTS: ReadonlySet<string> = new Set(['nfc', 'barcode']);
 
 const signalOf = (agent: string) => (agent === 'torque' ? 'runtime' : 'reader');
 // 旧経路(端末が送る unhealthy ログ)と同じ型。旧経路で開いた件もこの型で引き継いで閉じる。
-const alertTypeOf = (agent: string) => `terminal-agent-health-${agent}-${signalOf(agent)}`;
+const alertTypeOf = (agent: string) => terminalAgentAlertType(agent, signalOf(agent));
 const openAlertWhere = (clientId: string, agent: string): Prisma.AlertWhereInput => ({
   type: alertTypeOf(agent),
   acknowledged: false,
@@ -144,6 +145,7 @@ async function applyOne(
       if (next.transition === 'disconnected' && ALERTING_AGENTS.has(agent)) {
         alertId = await openCase(tx, clientId, agent, now, requestId, config, deliverNotice);
       } else if (next.transition === 'closed') {
+        // 警報を出さないトルクでも閉じる: 旧経路で開いた件と通知がこの型で残っていることがあるため(無ければ何もしない)。
         await closeCase(tx, clientId, agent, now, deliverNotice);
         alertId = null;
       }
