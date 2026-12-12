@@ -2,13 +2,32 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import glob
 import logging
+import os
+import stat
 from dataclasses import dataclass, field
 from typing import Optional
 
 import serial
 
 LOGGER = logging.getLogger("barcode_agent.serial")
+
+AUTO_DEVICE = "auto"
+SCAN_INTERVAL = 2.0
+
+
+def list_candidates() -> list[str]:
+    """USBシリアルの文字デバイス(ttyACM*/ttyUSB*)を並べて返す。"""
+    found: list[str] = []
+    for pattern in ("/dev/ttyACM*", "/dev/ttyUSB*"):
+        for path in sorted(glob.glob(pattern)):
+            try:
+                if stat.S_ISCHR(os.stat(path).st_mode):
+                    found.append(path)
+            except OSError:
+                continue
+    return found
 
 
 @dataclass
@@ -18,6 +37,7 @@ class SerialReaderStatus:
     message: str = "starting"
     last_error: Optional[str] = None
     last_line: Optional[str] = None
+    candidate_count: Optional[int] = None
 
 
 @dataclass
@@ -28,6 +48,9 @@ class SerialLineReader:
     baud: int
     line_queue: "asyncio.Queue[str]"
     status: SerialReaderStatus = field(default_factory=SerialReaderStatus)
+    scan_interval: float = SCAN_INTERVAL
+    read_timeout: float = 1.0
+    _last_logged: Optional[str] = None
     _stop: asyncio.Event = field(default_factory=asyncio.Event)
     _task: Optional[asyncio.Task[None]] = None
 
@@ -46,7 +69,58 @@ class SerialLineReader:
     def get_status(self) -> SerialReaderStatus:
         return self.status
 
+    def _set_auto_state(self, message: str, detail: str = "") -> None:
+        self.status.message = message
+        if message != self._last_logged:
+            self._last_logged = message
+            LOGGER.info("Serial auto-detect: %s %s", message, detail)
+
+    async def _run_auto(self) -> None:
+        while not self._stop.is_set():
+            candidates = list_candidates()
+            self.status.candidate_count = len(candidates)
+            if len(candidates) == 1:
+                try:
+                    await self._read_auto(candidates[0])
+                except asyncio.CancelledError:
+                    raise
+                except Exception as exc:  # noqa: BLE001 — 2秒後に再試行する
+                    self.status.last_error = str(exc)
+                    self._set_auto_state("open failed", f"({candidates[0]}: {exc})")
+            elif candidates:
+                self._set_auto_state("multiple readers", f"({len(candidates)})")
+            else:
+                self._set_auto_state("waiting for reader")
+            if not self._stop.is_set():
+                await asyncio.sleep(self.scan_interval)
+
+    async def _read_auto(self, path: str) -> None:
+        ser = serial.Serial(path, self.baud, timeout=self.read_timeout)
+        try:
+            self.status.connected = True
+            self.status.device = path
+            self.status.last_error = None
+            self._set_auto_state("reading", f"({path})")
+            while not self._stop.is_set():
+                line_bytes = await asyncio.to_thread(ser.readline)
+                text = line_bytes.decode("utf-8", errors="replace").strip() if line_bytes else ""
+                if text:
+                    self.status.last_line = text
+                    await self.line_queue.put(text)
+                candidates = list_candidates()
+                self.status.candidate_count = len(candidates)
+                if candidates != [path]:
+                    return
+        finally:
+            with contextlib.suppress(Exception):
+                ser.close()
+            self.status.connected = False
+            self.status.device = self.device
+
     async def _run(self) -> None:
+        if self.device == AUTO_DEVICE:
+            await self._run_auto()
+            return
         delay = 1.0
         while not self._stop.is_set():
             ser: Optional[serial.Serial] = None

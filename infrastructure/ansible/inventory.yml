@@ -264,6 +264,7 @@ all:
               nfc_agent_api_base_url: "{{ api_base_url }}"
               nfc_agent_client_id: "raspberrypi4-kiosk1"
               nfc_agent_client_secret: "{{ vault_nfc_agent_client_secret }}"
+              barcode_agent_enabled: true
             raspi4-robodrill01:
               # Pi5 証明書の固定(段階有効化の2回目)
               client_server_cert_pin_enabled: true
@@ -307,6 +308,7 @@ all:
               nfc_agent_api_base_url: "{{ api_base_url }}"
               nfc_agent_client_id: "raspi4-robodrill01-kiosk1"
               nfc_agent_client_secret: "{{ vault_raspi4_robodrill01_nfc_agent_client_secret }}"
+              barcode_agent_enabled: true
             raspi4-fjv60-80:
               # Pi5 証明書の固定(段階有効化の2回目)
               client_server_cert_pin_enabled: true
@@ -348,6 +350,7 @@ all:
               nfc_agent_api_base_url: "{{ api_base_url }}"
               nfc_agent_client_id: "raspi4-fjv60-80-kiosk1"
               nfc_agent_client_secret: "{{ vault_raspi4_fjv60_80_nfc_agent_client_secret }}"
+              barcode_agent_enabled: true
             raspi4-kensaku-stonebase01:
               # Kensaku StoneBase01 キオスク（Pi4 4台目）
               # NOTE: Pi5 から LAN 直が無い場合は新 Pi4 で Tailscale 参加後、group_vars/all.yml の tailscale_network に 100.x を追加
@@ -391,7 +394,6 @@ all:
               nfc_agent_client_secret: "{{ vault_raspi4_kensaku_stonebase01_nfc_agent_client_secret }}"
               # USB シリアル(CDC ACM)バーコードリーダー → localhost WebSocket（profile=barcode）
               barcode_agent_enabled: true
-              barcode_agent_serial_device: "/dev/ttyACM0"
               barcode_agent_serial_baud: 9600
               barcode_agent_rest_port: 7072
               # 外付けRTL8761BUと実測済みCEM3-BTLAだけをtorque-agentへ公開する。
@@ -457,6 +459,7 @@ all:
               nfc_agent_api_base_url: "{{ api_base_url }}"
               nfc_agent_client_id: "raspi4-sessaku-01-kiosk1"
               nfc_agent_client_secret: "{{ vault_raspi4_sessaku_01_nfc_agent_client_secret }}"
+              barcode_agent_enabled: true
             raspi4-assembly-01:
               # Assembly-01 キオスク（Pi4 6台目）
               # NOTE: Tailscale IP 登録前は local_network にフォールバックする
@@ -499,6 +502,7 @@ all:
               nfc_agent_api_base_url: "{{ api_base_url }}"
               nfc_agent_client_id: "raspi4-assembly-01-kiosk1"
               nfc_agent_client_secret: "{{ vault_raspi4_assembly_01_nfc_agent_client_secret }}"
+              barcode_agent_enabled: true
               # Release A installs the fail-closed lease path. Pairing remains a manual Release B gate.
               torque_agent_enabled: true
               torque_connection_lease_enabled: true
@@ -560,6 +564,7 @@ all:
               nfc_agent_api_base_url: "{{ api_base_url }}"
               nfc_agent_client_id: "raspi4-kensaku-02-kiosk1"
               nfc_agent_client_secret: "{{ vault_raspi4_kensaku_02_nfc_agent_client_secret }}"
+              barcode_agent_enabled: true
             raspi4-assembly-02:
               # Pi5 証明書の固定(段階有効化の2回目)
               client_server_cert_pin_enabled: true
@@ -601,6 +606,7 @@ all:
               nfc_agent_api_base_url: "{{ api_base_url }}"
               nfc_agent_client_id: "raspi4-assembly-02-kiosk1"
               nfc_agent_client_secret: "{{ vault_raspi4_assembly_02_nfc_agent_client_secret }}"
+              barcode_agent_enabled: true
         signage:
           hosts:
             raspberrypi3:

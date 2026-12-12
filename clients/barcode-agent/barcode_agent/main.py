@@ -94,6 +94,7 @@ def create_app(
             "readerConnected": st.connected,
             "serialDevice": st.device,
             "message": st.message,
+            "candidateCount": st.candidate_count,
             "lastError": st.last_error,
             "lastLine": st.last_line,
             "lastEvent": last_event_holder["event"],

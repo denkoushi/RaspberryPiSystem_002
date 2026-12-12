@@ -61,6 +61,7 @@ export async function deliverTelemetryNotice(
         && ['ext4_errors_recorded', 'kernel_storage_error', 'root_filesystem_read_only'].includes(String(context.signal))
         ? { repeatMs: STORAGE_ERROR_REPEAT_MS } : {}),
       body: category === 'terminal_agent_health' ? (context.signal === 'queue' ? `${subject}の送信が滞っています。`
+          : context.signal === 'multiple' ? `${subject}が2台以上つながっています。1台にしてください。`
           : context.signal === 'reader' || context.signal === 'runtime' ? `${subject}がつながっていません。` : `${subject}が応答しません。`)
         : category === 'os_update_health' ? (context.signal === 'os_security_update_failed' ? 'OSの安全更新を入れられませんでした。' : 'OSの安全更新が2週間以上入っていません。')
         : category === 'storage_health' ? storageText?.body ?? '保存装置の確認が必要です。'

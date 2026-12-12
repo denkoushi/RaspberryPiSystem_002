@@ -52,6 +52,11 @@ describe('alert notice bridges', () => {
     expect(opened).toMatchObject({ title: 'StoneBase01 バーコードリーダー', body: 'バーコードリーダーが応答しません。', state: 'open' });
     expect(recovered).toMatchObject({ key: opened.key, state: 'recovered' });
   });
+  it('tells that two or more barcode readers are connected', async () => {
+    await deliverTelemetryNotice('raspi4-stone', { level: 'WARN', message: '',
+      context: { category: 'terminal_agent_health', agent: 'barcode', signal: 'multiple', action: 'unhealthy', episodeId: 'e' } });
+    expect(mocks.deliver).toHaveBeenCalledWith(expect.objectContaining({ body: 'バーコードリーダーが2台以上つながっています。1台にしてください。', state: 'open' }));
+  });
   it('uses terminal plus signal for storage and falls back to device name', async () => {
     mocks.device.mockResolvedValue({ name: '予備端末', location: ' ' });
     await deliverTelemetryNotice('raspi4-stone', { level: 'WARN', message: '', context: { category: 'storage_health', signal: 'io' } });
