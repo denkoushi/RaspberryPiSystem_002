@@ -1432,16 +1432,7 @@ def _read_signature_envelope(tag: str) -> bytes | None:
     if not registry_manifest_exists(tag, "torque release signature"):
         return None
     run(["docker", "image", "pull", tag])
-    container = run(["docker", "create", tag, SIGNATURE_FILE]).stdout.strip()
-    if not container:
-        raise RuntimeError("release signature image did not produce a container")
-    try:
-        with tempfile.TemporaryDirectory(prefix="standard-release-signature-") as directory:
-            path = Path(directory) / "signature.json"
-            run(["docker", "cp", f"{container}:{SIGNATURE_FILE}", str(path)])
-            return path.read_bytes()
-    finally:
-        run(["docker", "rm", "-f", container], check=False)
+    return _read_file_from_image(tag, SIGNATURE_FILE)
 
 
 def verify_torque_release_set_signature(
@@ -1501,18 +1492,25 @@ def verify_torque_adoption_signature(
         raise RuntimeError(f"torque adoption signature rejected: {error}") from error
 
 
-def _read_release_set_from_image(reference: str) -> ReleaseSet:
-    """Read one signed release-set document from an exact OCI reference."""
-    container = run(["docker", "create", reference, "/release-set.json"]).stdout.strip()
+def _read_file_from_image(reference: str, source: str) -> bytes:
+    """Copy one file out of a pulled image without running it."""
+    container = run(["docker", "create", reference, source]).stdout.strip()
     if not container:
-        raise RuntimeError("release-set image did not produce a container")
+        raise RuntimeError(f"image {reference} did not produce a container")
     try:
-        with tempfile.TemporaryDirectory(prefix="standard-release-set-") as directory:
-            path = Path(directory) / "release-set.json"
-            run(["docker", "cp", f"{container}:/release-set.json", str(path)])
-            return parse_release_set(path.read_text(encoding="utf-8"))
+        with tempfile.TemporaryDirectory(prefix="standard-release-file-") as directory:
+            path = Path(directory) / Path(source).name
+            run(["docker", "cp", f"{container}:{source}", str(path)])
+            return path.read_bytes()
     finally:
         run(["docker", "rm", "-f", container], check=False)
+
+
+def _read_release_set_from_image(reference: str) -> ReleaseSet:
+    """Read one signed release-set document from an exact OCI reference."""
+    return parse_release_set(
+        _read_file_from_image(reference, "/release-set.json").decode("utf-8")
+    )
 
 
 def release_set_artifacts(
