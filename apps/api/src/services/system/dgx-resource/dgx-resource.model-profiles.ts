@@ -1,5 +1,8 @@
 import {
+  asString,
+  asStringArray,
   type DgxActiveModelRuntimeState,
+  isRecord,
   parseDgxActiveModelRuntimeState,
 } from '../../inference/config/dgx-active-model-runtime-state.js';
 
@@ -115,17 +118,8 @@ type GatewayModelProfilesResponse = {
   resourceState?: unknown;
 };
 
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-  typeof value === 'object' && value !== null && !Array.isArray(value);
-
-const asString = (value: unknown): string | undefined =>
-  typeof value === 'string' && value.trim() ? value : undefined;
-
 const asNumber = (value: unknown): number | undefined =>
   typeof value === 'number' && Number.isFinite(value) ? value : undefined;
-
-const asStringArray = (value: unknown): string[] =>
-  Array.isArray(value) ? value.filter((v): v is string => typeof v === 'string' && v.trim().length > 0) : [];
 
 const parseDeleteProtection = (value: unknown): DgxModelDeleteProtection | undefined => {
   if (!isRecord(value)) return undefined;

@@ -1,10 +1,10 @@
-const isRecord = (value: unknown): value is Record<string, unknown> =>
+export const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null && !Array.isArray(value);
 
-const asString = (value: unknown): string | undefined =>
+export const asString = (value: unknown): string | undefined =>
   typeof value === 'string' && value.trim() ? value : undefined;
 
-const asStringArray = (value: unknown): string[] =>
+export const asStringArray = (value: unknown): string[] =>
   Array.isArray(value) ? value.filter((v): v is string => typeof v === 'string' && v.trim().length > 0) : [];
 
 /** DGX active_model_state の Pi5 向け最小契約（未報告フィールドは null 扱い） */
