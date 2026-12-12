@@ -10,11 +10,13 @@ import {
   PRODUCTION_SCHEDULE_SEIBAN_MACHINE_NAME_SUPPLEMENT_DASHBOARD_ID,
 } from '../../production-schedule/constants.js';
 import { RIGGING_SLINGS_INSPECTION_POWERAPPS_DASHBOARD_ID } from '../../rigging/constants.js';
+import { SCAW_STFUTEKIGO_DASHBOARD_ID } from '../../scaw-stfutekigo/constants.js';
 import { CsvDashboardPostIngestService } from '../csv-dashboard-post-ingest.service.js';
 
 const logInfo = vi.hoisted(() => vi.fn());
 const logError = vi.hoisted(() => vi.fn());
-vi.mock('../../../lib/logger.js', () => ({ logger: { info: logInfo, error: logError } }));
+const logWarn = vi.hoisted(() => vi.fn());
+vi.mock('../../../lib/logger.js', () => ({ logger: { info: logInfo, error: logError, warn: logWarn } }));
 
 const agePrune = vi.hoisted(() => vi.fn());
 vi.mock('../csv-dashboard-fkobaino-age-prune.service.js', () => ({
@@ -638,6 +640,82 @@ describe('FKOBAINO age pruning after successful sync', () => {
       );
       await expect(svc.runAfterSuccessfulIngest({ dashboardId: PRODUCTION_SCHEDULE_DASHBOARD_ID, ingestSource: 'gmail' })).resolves.toBeDefined();
       expect(logError).toHaveBeenCalled();
+    });
+  });
+
+  describe('header-only CSV (no data rows)', () => {
+    const dashboardIds = [
+      PRODUCTION_SCHEDULE_ORDER_SUPPLEMENT_DASHBOARD_ID,
+      PRODUCTION_SCHEDULE_FKOJUNST_DASHBOARD_ID,
+      PRODUCTION_SCHEDULE_FKOJUNST_STATUS_MAIL_DASHBOARD_ID,
+      PRODUCTION_SCHEDULE_DASHBOARD_ID,
+      PRODUCTION_SCHEDULE_SEIBAN_MACHINE_NAME_SUPPLEMENT_DASHBOARD_ID,
+      PRODUCTION_SCHEDULE_CUSTOMER_SCAW_DASHBOARD_ID,
+      PRODUCTION_SCHEDULE_FKOBAINO_DASHBOARD_ID,
+      RIGGING_SLINGS_INSPECTION_POWERAPPS_DASHBOARD_ID,
+      SCAW_STFUTEKIGO_DASHBOARD_ID,
+    ];
+
+    it.each(dashboardIds)('keeps existing data: runs no sync or prune for %s', async (dashboardId) => {
+      const syncFromScawStfutekigoDashboard = vi.fn();
+      const slipVerifyRecheck = vi.fn();
+      const service = new CsvDashboardPostIngestService(
+        undefined,
+        {},
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        { syncFromScawStfutekigoDashboard } as never,
+        undefined,
+        undefined,
+        slipVerifyRecheck,
+      );
+
+      const result = await service.runAfterSuccessfulIngest({
+        dashboardId,
+        ingestSource: 'gmail',
+        ingestRunId: 'run-header-only',
+        rowsProcessed: 0,
+      });
+
+      expect(Object.values(result).every((value) => value === null)).toBe(true);
+      for (const sync of [
+        syncFromSupplementDashboard,
+        syncFromFkojunstDashboard,
+        syncFromStatusMailDashboard,
+        syncFromCurrentStatusMailDashboard,
+        syncFromSeibanMachineNameSupplementDashboard,
+        syncFromCustomerScawDashboard,
+        syncFromFkobainoDashboard,
+        syncFromRiggingIngestRun,
+        syncFromScawStfutekigoDashboard,
+        refreshSupersededProductionScheduleRows,
+        pruneCompleted,
+        agePrune,
+        appendPrune,
+        slipVerifyRecheck,
+      ]) {
+        expect(sync).not.toHaveBeenCalled();
+      }
+      expect(logWarn).toHaveBeenCalledWith(
+        expect.objectContaining({ dashboardId, ingestRunId: 'run-header-only' }),
+        expect.stringContaining('no data rows')
+      );
+    });
+
+    it('still runs the sync when the CSV has data rows', async () => {
+      const service = new CsvDashboardPostIngestService();
+
+      await service.runAfterSuccessfulIngest({
+        dashboardId: PRODUCTION_SCHEDULE_FKOJUNST_DASHBOARD_ID,
+        ingestSource: 'gmail',
+        ingestRunId: 'run-with-rows',
+        rowsProcessed: 1,
+      });
+
+      expect(syncFromFkojunstDashboard).toHaveBeenCalledTimes(1);
+      expect(logWarn).not.toHaveBeenCalled();
     });
   });
 });

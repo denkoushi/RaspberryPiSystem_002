@@ -379,6 +379,9 @@ describe('CsvDashboardImportService ingest behavior', () => {
       expect.any(String),
       receivedAt
     );
+    expect(service.postIngestService.runAfterSuccessfulIngest).toHaveBeenCalledWith(
+      expect.objectContaining({ ingestRunId: 'ingest-run-1', rowsProcessed: 1 })
+    );
   });
 
   it.each(['[ItemlistRaspi-photo] 2', '[Procedure-material] DFD1'])('skips dedicated mail %s before other ingestion', async (ownedSubject) => {
