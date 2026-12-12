@@ -44,7 +44,7 @@ internal data class GrindingResult(val entry: GrindingOperation, val feedback: G
         when (entry.action) {
             GrindingAction.ARRIVAL -> "着(送信待ち)"
             GrindingAction.COMPLETE -> "完了(送信待ち)"
-            GrindingAction.UNDO -> "取消(送信待ち)"
+            GrindingAction.UNDO, GrindingAction.UNDO_ARRIVAL -> "取消(送信待ち)"
         }
     } else feedback.title
 }
@@ -79,6 +79,9 @@ internal class GrindingScreen(context: Context) : LinearLayout(context) {
     private val resource = text("", 18, 700)
     private val history = column()
     private val timeFormat = DateTimeFormatter.ofPattern("HH:mm:ss")
+    private var armedId: String? = null
+    private val disarm = Runnable { armedId = null; redraw?.invoke() }
+    private var redraw: (() -> Unit)? = null
 
     init {
         orientation = VERTICAL
@@ -108,7 +111,6 @@ internal class GrindingScreen(context: Context) : LinearLayout(context) {
         )
         frame.addView(frameStroke, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
         frame.addView(mic, FrameLayout.LayoutParams(dp(58), dp(58), Gravity.CENTER))
-        addView(frame, LayoutParams(MATCH_PARENT, dp(230)).apply { topMargin = dp(12) })
 
         card.minimumHeight = dp(128)
         card.setPadding(dp(18), dp(14), dp(18), dp(14))
@@ -123,6 +125,7 @@ internal class GrindingScreen(context: Context) : LinearLayout(context) {
         selection.visibility = GONE
         chatScroll.visibility = GONE
         addView(chatScroll, LayoutParams(MATCH_PARENT, 0, 1f).apply { topMargin = dp(12) })
+        addView(frame, LayoutParams(MATCH_PARENT, dp(230)).apply { topMargin = dp(12) })
         showMicrophone(false)
         showResults(null, emptyList(), emptySet()) {}
     }
@@ -188,6 +191,9 @@ internal class GrindingScreen(context: Context) : LinearLayout(context) {
 
     /** Fills the results area with one big card (countdown), or shows a plain notice above the history. */
     fun showNotice(title: String, orderNumber: String, background: String, fill: Boolean = false, size: Int = 32) {
+        // The disarm timer would otherwise redraw the results over this notice (e.g. the completion countdown).
+        removeCallbacks(disarm)
+        armedId = null
         card.background = box(background, 20)
         card.layoutParams = LayoutParams(MATCH_PARENT, if (fill) MATCH_PARENT else WRAP_CONTENT)
         card.gravity = if (fill) Gravity.CENTER else Gravity.START
@@ -208,11 +214,20 @@ internal class GrindingScreen(context: Context) : LinearLayout(context) {
         order.text = last?.entry?.orderNumber.orEmpty()
         resource.text = last?.entry?.resourceCd.orEmpty().let { if (it.isEmpty()) "" else "資源CD $it" }
         history.removeAllViews()
+        redraw = { showResults(last, recent, pendingUndos, undo) }
+        fun canUndo(result: GrindingResult) =
+            (result.feedback == GrindingFeedback.ARRIVED || result.feedback == GrindingFeedback.COMPLETED) &&
+                result.entry.historyId !in pendingUndos
+        if (armedId != null && recent.none { it.entry.historyId == armedId && canUndo(it) }) {
+            removeCallbacks(disarm)
+            armedId = null
+        }
         for ((index, result) in recent.withIndex()) {
             val entry = result.entry
+            val armed = entry.historyId == armedId
             val row = LinearLayout(context).apply {
                 gravity = Gravity.CENTER_VERTICAL
-                background = box("#181c23", 12)
+                background = if (armed) box(color("#2a1a1d"), 12, "#ff8a8a", 2) else box("#181c23", 12)
                 setPadding(dp(12), 0, dp(6), 0)
             }
             row.addView(text(OffsetDateTime.parse(entry.scannedAt).format(timeFormat), 16, 400, "#c8cfdb"))
@@ -224,12 +239,18 @@ internal class GrindingScreen(context: Context) : LinearLayout(context) {
                 if (result.feedback == GrindingFeedback.COMPLETED && entry.resourceCd.isNotEmpty()) append(" ${entry.resourceCd}")
             }
             row.addView(label, LayoutParams(0, MATCH_PARENT, 1f).apply { leftMargin = dp(8) })
-            if (result.feedback == GrindingFeedback.COMPLETED) {
+            if (armed) {
                 val undoButton = button("取消", 16)
-                styleButton(undoButton, 10, "#232833", "#5b6477", 2)
-                undoButton.isEnabled = entry.historyId !in pendingUndos
+                styleButton(undoButton, 10, "#8a1c1c", "#ff8a8a", 2)
                 undoButton.setOnClickListener { undo(entry) }
                 row.addView(undoButton, LayoutParams(dp(64), dp(40)))
+            } else if (canUndo(result)) {
+                row.setOnClickListener {
+                    armedId = entry.historyId
+                    removeCallbacks(disarm)
+                    postDelayed(disarm, 3_000)
+                    showResults(last, recent, pendingUndos, undo)
+                }
             }
             history.addView(row, LayoutParams(MATCH_PARENT, dp(48)).apply { if (index > 0) topMargin = dp(6) })
         }

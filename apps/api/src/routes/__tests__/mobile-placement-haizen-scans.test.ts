@@ -6,7 +6,9 @@ import { ApiError } from '../../lib/errors.js';
 vi.mock('../../config/env/load-dotenv.js', () => ({}));
 vi.mock('../kiosk/shared.js', () => ({ requireClientDevice: vi.fn() }));
 vi.mock('../../services/mobile-placement/haizen-placement.service.js', () => ({ applyHaizenScan: vi.fn() }));
-vi.mock('../../services/production-schedule/grinding-planning-board/write-scan-arrival.js', () => ({ applyGrindingPlanningBoardScanArrival: vi.fn() }));
+vi.mock('../../services/production-schedule/grinding-planning-board/write-scan-arrival.js', () => ({
+  applyGrindingPlanningBoardScanArrival: vi.fn(), undoGrindingPlanningBoardScanArrival: vi.fn()
+}));
 vi.mock('../../services/mobile-placement/edge-scan.service.js', () => ({ registerEdgeScan: vi.fn() }));
 vi.mock('../../services/production-schedule/grinding-planning-board/scan-completion.js', () => ({
   listGrindingCompletionCandidates: vi.fn(), readGrindingScanNext: vi.fn(), setGrindingScanCompletion: vi.fn()
@@ -14,7 +16,7 @@ vi.mock('../../services/production-schedule/grinding-planning-board/scan-complet
 import { listGrindingCompletionCandidates, readGrindingScanNext, setGrindingScanCompletion } from '../../services/production-schedule/grinding-planning-board/scan-completion.js';
 import { requireClientDevice } from '../kiosk/shared.js';
 import { applyHaizenScan } from '../../services/mobile-placement/haizen-placement.service.js';
-import { applyGrindingPlanningBoardScanArrival } from '../../services/production-schedule/grinding-planning-board/write-scan-arrival.js';
+import { applyGrindingPlanningBoardScanArrival, undoGrindingPlanningBoardScanArrival } from '../../services/production-schedule/grinding-planning-board/write-scan-arrival.js';
 import { registerEdgeScan } from '../../services/mobile-placement/edge-scan.service.js';
 import { registerMobilePlacementRoutes } from '../mobile-placement/index.js';
 
@@ -137,6 +139,22 @@ describe('grinding completion routes', () => {
       expect(setGrindingScanCompletion).toHaveBeenCalledExactlyOnceWith({
         ...post.payload, siteKey: 'factory', locationKey: 'factory'
       });
+    } finally { await app.close(); }
+  });
+
+  it('undoes an arrival scan of the calling terminal', async () => {
+    vi.mocked(requireClientDevice).mockResolvedValue({ clientDevice: grindingDevice } as never);
+    vi.mocked(undoGrindingPlanningBoardScanArrival).mockResolvedValue({ undone: true });
+    const undo = { method: 'POST' as const, url: '/mobile-placement/grinding-arrival-undos', headers,
+      payload: { orderNumber, arrivalRecordId: rowId } };
+    const app = await appForTest();
+    try {
+      expect((await app.inject(undo)).json()).toEqual({ undone: true });
+      expect(undoGrindingPlanningBoardScanArrival).toHaveBeenCalledExactlyOnceWith({ ...undo.payload, clientDeviceId: 'scanner' });
+      expect((await app.inject({ ...undo, payload: { orderNumber, arrivalRecordId: 'x' } })).statusCode).toBe(400);
+      vi.mocked(requireClientDevice).mockResolvedValue({ clientDevice: { ...grindingDevice, haizenScanMode: 'shelf' } } as never);
+      expect((await app.inject(undo)).statusCode).toBe(403);
+      expect(undoGrindingPlanningBoardScanArrival).toHaveBeenCalledOnce();
     } finally { await app.close(); }
   });
 

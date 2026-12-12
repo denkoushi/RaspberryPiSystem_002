@@ -59,7 +59,7 @@ internal enum class GrindingNext { ARRIVAL, COMPLETE, NONE }
 
 internal data class GrindingScanNext(val next: GrindingNext, val candidates: List<GrindingCandidate>)
 
-internal enum class GrindingAction { ARRIVAL, COMPLETE, UNDO }
+internal enum class GrindingAction { ARRIVAL, COMPLETE, UNDO, UNDO_ARRIVAL }
 
 internal data class GrindingOperation(
     val id: String,
