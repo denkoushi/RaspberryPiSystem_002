@@ -233,7 +233,8 @@ describe('CSV feed freshness evaluator', () => {
     await evaluateCsvFeedFreshness(now);
     expect(mocks.dashboards).toHaveBeenCalledWith(expect.objectContaining({ where: { id: { in: ['feed'] }, enabled: true } }));
     expect(mocks.query).not.toHaveBeenCalled();
-    expect(mocks.deliver).not.toHaveBeenCalled();
+    // Only the schedule's own failure check runs for a dashboard that is not evaluated.
+    expect(mocks.deliver.mock.calls.map(([notice]) => [notice.key, notice.state])).toEqual([['csv-import:s1:failed', 'recovered']]);
   });
   it('does no work without enabled schedules', async () => {
     mocks.config.mockResolvedValue({ config: { csvImports: [{ id: 's1', enabled: false, targets: [{ type: 'csvDashboards', source: 'feed' }] }] } });
@@ -257,6 +258,25 @@ describe('CSV feed freshness evaluator', () => {
     expect(mocks.deliver).toHaveBeenCalledTimes(1);
     expect(mocks.deliver).toHaveBeenCalledWith({ key: KEY, title: 'CSV取込 在庫一覧', state: 'open',
       body: '「在庫一覧」の取込が 30時間 失敗し続けています（3回）。最後のエラー: timeout' }, now);
+  });
+  it('still reports a known failure when a later content check throws', async () => {
+    mocks.failure.mockResolvedValue({ count: 3, spanMs: 30 * 3_600_000, lastError: 'timeout' });
+    mocks.state.mockRejectedValue(new Error('db down'));
+    await evaluateCsvFeedFreshness(now);
+    expect(mocks.deliver).toHaveBeenCalledTimes(1);
+    expect(mocks.deliver).toHaveBeenCalledWith({ key: KEY, title: 'CSV取込 在庫一覧', state: 'open',
+      body: '「在庫一覧」の取込が 30時間 失敗し続けています（3回）。最後のエラー: timeout' }, now);
+    expect(mocks.warn).toHaveBeenCalled();
+  });
+  it('reports a failing schedule under its own key when its dashboards are all disabled', async () => {
+    mocks.config.mockResolvedValue({ config: { csvImports: [{ id: 's2', name: '在庫取込', enabled: true, targets: [{ type: 'csvDashboards', source: 'off' }] }] } });
+    mocks.dashboards.mockResolvedValue([]);
+    mocks.failure.mockResolvedValueOnce({ count: 2, spanMs: 13 * 3_600_000, lastError: 'x' }).mockResolvedValueOnce(null);
+    await evaluateCsvFeedFreshness(now);
+    await evaluateCsvFeedFreshness(now);
+    expect(mocks.deliver.mock.calls.map(([notice]) => [notice.key, notice.state, notice.title])).toEqual([
+      ['csv-import:s2:failed', 'open', 'CSV取込 在庫取込'], ['csv-import:s2:failed', 'recovered', 'CSV取込 在庫取込']
+    ]);
   });
   it('retires the legacy keys at the start of each dashboard', async () => {
     await evaluateCsvFeedFreshness(now);

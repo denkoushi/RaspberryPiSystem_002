@@ -79,7 +79,7 @@ describe('system notice inbox API', () => {
       expect((await prisma.kioskInquiryThread.findUniqueOrThrow({ where: { id: system.id } })).senderUnread).toBe(false);
     });
 
-  it('counts only people notices as unread but still lists maintenance notices and clears them with read-all', async () => {
+  it('counts only people notices as unread, lists maintenance notices without an unread mark, and keeps them out of read-all', async () => {
     device = await prisma.clientDevice.update({ where: { id: device.id }, data: { systemNoticeReceiverEnabled: true } });
     const baseline = (await call('summary')).json().unreadCount;
     const id = randomUUID();
@@ -99,12 +99,13 @@ describe('system notice inbox API', () => {
       [(await prisma.kioskInquiryThread.findUniqueOrThrow({ where: { id: thread.id } })).noticeKey, thread.unread] as const)));
     for (const noticeKey of maintenance) expect(byKey.get(noticeKey)).toBe(false);
     for (const noticeKey of people) expect(byKey.get(noticeKey)).toBe(true);
-    const targets = [...listed.json().threads.filter((thread: { unread: boolean }) => thread.unread), ...listed.json().unreadElsewhere]
+    const unreadElsewhere: { id: string }[] = listed.json().unreadElsewhere;
+    const maintenanceIds = (await prisma.kioskInquiryThread.findMany({ where: { noticeKey: { in: maintenance } }, select: { id: true } })).map(({ id: threadId }) => threadId);
+    expect(unreadElsewhere.some(({ id: threadId }) => maintenanceIds.includes(threadId))).toBe(false);
+    const targets = [...listed.json().threads.filter((thread: { unread: boolean }) => thread.unread), ...unreadElsewhere]
       .map(({ id: threadId, lastMessageAt }: { id: string; lastMessageAt: string }) => ({ id: threadId, lastMessageAt }));
-    const hidden = (await prisma.kioskInquiryThread.findMany({ where: { id: { in: threadIds }, noticeKey: { in: maintenance } } }))
-      .map(({ id: threadId, lastMessageAt }) => ({ id: threadId, lastMessageAt: lastMessageAt.toISOString() }));
-    expect((await call('read-all', { ...tag(), threads: [...targets, ...hidden] })).statusCode).toBe(200);
-    expect(await prisma.kioskInquiryThread.count({ where: { id: { in: threadIds }, receiverUnread: true } })).toBe(0);
+    expect((await call('read-all', { ...tag(), threads: targets })).statusCode).toBe(200);
+    expect(await prisma.kioskInquiryThread.count({ where: { noticeKey: { in: people }, receiverUnread: true } })).toBe(0);
   });
 
   it('retires open threads under replaced keys without a message or unread change', async () => {

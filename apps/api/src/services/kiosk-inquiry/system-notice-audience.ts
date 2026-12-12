@@ -6,11 +6,11 @@ type KeyMatch = { startsWith: string; endsWith?: string };
  * 保守向けの知らせ(人が現場でできることが無く、保守側が直すもの)。
  * スレッドは一覧に残すが、端末の未読の数には入れない。ここに無いキーは人向け。
  * 新しい知らせは人向けで始まるので、黙って見えなくなることはない。
+ * 遅い側の人向けが無いもの(証明書の期限、端末の空き容量、DGX のバックアップ)は、保守向けをまとめて見る仕組みができるまで人向けに置く。
  */
 export const MAINTENANCE_NOTICE_KEYS: readonly KeyMatch[] = [
   { startsWith: 'status:', endsWith: ':clock-skew' },
   { startsWith: 'status:', endsWith: ':temperature' },
-  { startsWith: 'status:', endsWith: ':disk' },
   { startsWith: '["kiosk_ui_error",' },
   { startsWith: '["os_update_health",' },
   { startsWith: '["storage_health",', endsWith: ',"storage_write_rate_high"]' },
@@ -26,8 +26,6 @@ export const MAINTENANCE_NOTICE_KEYS: readonly KeyMatch[] = [
   { startsWith: 'file:jpcert-advisory-fetch-error' },
   { startsWith: 'file:pi5-watchdog-recovered' },
   { startsWith: 'pi5-backup:verify-' },
-  { startsWith: 'dgx-backup:' },
-  { startsWith: 'pi5:https:' },
   { startsWith: 'pi5-power:' },
 ];
 

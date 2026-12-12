@@ -161,8 +161,9 @@ export async function listKioskInquiries(device: InquiryDevice, employeeTagUid?:
   const pageSize = isReceiver(device) ? 50 : 20;
   const { inquiry, systemNotice } = unreadThreadWhere(device);
   // 一覧の取得前に、画面外でも既読にできる候補を確定する。
+  // 画面外の未読も人向けだけ(保守向けは未読として見せないので、「すべて既読」の対象にも出さない)。
   const unread = await prisma.kioskInquiryThread.findMany({
-    where: { OR: systemNotice ? [inquiry, systemNotice] : [inquiry] },
+    where: { OR: systemNotice ? [inquiry, { AND: [systemNotice, peopleNoticeWhere] }] : [inquiry] },
     orderBy: { lastMessageAt: 'desc' },
     take: pageSize + READ_ALL_UNLISTED_LIMIT,
     select: { id: true, lastMessageAt: true }

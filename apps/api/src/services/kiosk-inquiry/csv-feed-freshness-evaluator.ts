@@ -39,8 +39,10 @@ async function readLines(run: FeedRun): Promise<Set<string> | null> {
 export async function evaluateCsvFeedFreshness(now = new Date()): Promise<void> {
   const { config } = await loadBackupConfigWithFkojunstImportScheduleEnsured();
   const schedulesByDashboard = new Map<string, string[]>();
+  const scheduleNames = new Map<string, string>();
   for (const entry of (config.csvImports ?? []).filter(entry => entry.enabled === true)) {
     for (const target of (entry.targets ?? []).filter(target => target.type === 'csvDashboards')) {
+      scheduleNames.set(entry.id, entry.name || entry.id);
       schedulesByDashboard.set(target.source, [...(schedulesByDashboard.get(target.source) ?? []), entry.id]);
     }
   }
@@ -52,13 +54,15 @@ export async function evaluateCsvFeedFreshness(now = new Date()): Promise<void> 
   });
   const windowStart = new Date(now.getTime() - HISTORY_DAYS * DAY_MS);
   for (const dashboard of dashboards) {
+    // Kept outside the try so an error in the content checks still reports a known failure or missing feed.
+    let failedBody: string | null = null;
+    let missingBody: string | null = null;
+    const label = dashboard.gmailSubjectPattern || dashboard.name;
+    const title = `CSV取込 ${label}`;
     try {
-      const label = dashboard.gmailSubjectPattern || dashboard.name;
-      const title = `CSV取込 ${label}`;
       const scheduleIds = [...new Set(schedulesByDashboard.get(dashboard.id) ?? [])];
       await retireNoticeKeys(legacyKeys(dashboard.id, scheduleIds), now);
       // Highest first: an import failure explains a missing feed, and a missing feed explains unchanged content.
-      let failedBody: string | null = null;
       for (const scheduleId of scheduleIds) {
         const failure = await findPersistentImportFailure(prisma, scheduleId, now);
         if (failure) {
@@ -66,7 +70,6 @@ export async function evaluateCsvFeedFreshness(now = new Date()): Promise<void> 
           break;
         }
       }
-      let missingBody: string | null = null;
       const completed = Prisma.sql`SELECT "id", "csvFilePath",
         COALESCE("sourceReceivedAt", "completedAt", "startedAt") AS "runAt"
         FROM "CsvDashboardIngestRun" WHERE "csvDashboardId" = ${dashboard.id} AND "status" = 'COMPLETED'`;
@@ -149,6 +152,27 @@ export async function evaluateCsvFeedFreshness(now = new Date()): Promise<void> 
         : null);
     } catch (err) {
       logger.warn({ err, csvDashboardId: dashboard.id }, '[CsvFeedFreshness] Evaluation failed');
+      const body = failedBody ?? missingBody;
+      if (body) {
+        try {
+          await deliverSystemNotice({ key: csvFeedNoticeKey(dashboard.id), title, body, state: 'open' }, now);
+        } catch (deliverErr) {
+          logger.warn({ err: deliverErr, csvDashboardId: dashboard.id }, '[CsvFeedFreshness] Notice failed');
+        }
+      }
+    }
+  }
+  // The scheduler leaves every dashboard import to this evaluator, so a schedule whose dashboards are all disabled
+  // or deleted still reports its own failures here under the per-schedule key.
+  const covered = new Set(dashboards.flatMap(dashboard => schedulesByDashboard.get(dashboard.id) ?? []));
+  for (const [scheduleId, name] of scheduleNames) {
+    if (covered.has(scheduleId)) continue;
+    try {
+      const failure = await findPersistentImportFailure(prisma, scheduleId, now);
+      await deliverSystemNotice({ key: csvImportNoticeKey(scheduleId), title: `CSV取込 ${name}`, state: failure ? 'open' : 'recovered',
+        body: failure ? `「${name}」の取込が ${Math.floor(failure.spanMs / 3_600_000)}時間 失敗し続けています（${failure.count}回）。最後のエラー: ${failure.lastError}` : '復旧しました。' }, now);
+    } catch (err) {
+      logger.warn({ err, scheduleId }, '[CsvFeedFreshness] Import failure evaluation failed');
     }
   }
 }
