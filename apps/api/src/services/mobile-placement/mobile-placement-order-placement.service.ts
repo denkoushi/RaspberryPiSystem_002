@@ -1,6 +1,7 @@
 import { Prisma } from '@prisma/client';
 import { prisma } from '../../lib/prisma.js';
 import { ApiError } from '../../lib/errors.js';
+import { logger } from '../../lib/logger.js';
 import { resolveLoanReadAt } from '../../lib/read-at-resolution.js';
 import { listScheduleRowsByProductNo } from '../production-schedule/production-schedule-lookup.service.js';
 import { findProductionSchedulePlacementSnapshot } from '../production-schedule/production-schedule-snapshot.service.js';
@@ -73,6 +74,20 @@ export async function registerOrderPlacement(input: RegisterOrderPlacementInput)
   }
 
   async function resolveSnapshot() {
+    try {
+      return await resolveSnapshotOnce();
+    } catch (error) {
+      // 断った番号を残し、伝票の種類の取り違えかどうかを実データで確かめられるようにする。
+      if (error instanceof ApiError && (error.code === 'ORDER_PLACEMENT_SCHEDULE_NOT_FOUND'
+        || error.code === 'ORDER_PLACEMENT_PURCHASE_ORDER_NOT_FOUND')) {
+        logger.warn({ scan: manufacturingOrderStored, slipKind, clientDeviceId: input.clientDeviceId },
+          'Order placement slip not found');
+      }
+      throw error;
+    }
+  }
+
+  async function resolveSnapshotOnce() {
     let csvDashboardRowId: string | null = null;
     let scheduleSnapshot: Record<string, unknown>;
     if (slipKind === 'purchase_order') {
