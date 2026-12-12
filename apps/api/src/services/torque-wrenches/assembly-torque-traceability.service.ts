@@ -603,7 +603,7 @@ export class AssemblyTorqueTraceabilityService {
               session.torqueRecords,
               bolt.id,
               bolt,
-              memoryReplay ? null : { value: input.value, valueNm }
+              memoryReplay ? null : { value: input.value, inputUnit: input.unit }
             ) >= UPPER_LIMIT_NG_AREA_RESTART_THRESHOLD;
           return {
             kind: 'recorded_ng',
@@ -825,7 +825,14 @@ export class AssemblyTorqueTraceabilityService {
 
   private async resultForExisting(
     sessionId: string,
-    record: { id: string; sessionId: string; accepted: boolean; judgement: string; ignoredReason: string | null }
+    record: {
+      id: string;
+      sessionId: string;
+      templateBoltId: string;
+      accepted: boolean;
+      judgement: string;
+      ignoredReason: string | null;
+    }
   ): Promise<{ session: AssemblyWorkSessionDetail; outcome: TraceabilityOutcome }> {
     if (record.sessionId !== sessionId) {
       throw new ApiError(409, '同じ端末イベントIDが別の作業セッションで既に使用されています', undefined, 'EVENT_SESSION_MISMATCH');
@@ -833,6 +840,14 @@ export class AssemblyTorqueTraceabilityService {
     const session = await prisma.assemblyWorkSession.findUnique({ where: { id: sessionId }, include: assemblyWorkSessionDetailInclude });
     if (!session) throw new ApiError(404, '作業セッションが見つかりません');
     const rejected = record.judgement === 'IGNORED';
+    // 再送でも、最初の応答と同じくやり直しが要るかを返す(最初の応答が届かなかったときのため)。
+    const bolt = session.template.areas.flatMap((area) => area.bolts).find((candidate) => candidate.id === record.templateBoltId);
+    const requiresAreaRestart =
+      !rejected &&
+      !record.accepted &&
+      record.ignoredReason === null &&
+      bolt !== undefined &&
+      countUpperLimitNgAttempts(session.torqueRecords, bolt.id, bolt, null) >= UPPER_LIMIT_NG_AREA_RESTART_THRESHOLD;
     return {
       session,
       outcome: {
@@ -841,7 +856,7 @@ export class AssemblyTorqueTraceabilityService {
         movedToBoltId: session.currentBoltId,
         areaCompleted: session.currentBoltId === null,
         allBoltsCompleted: isAllCompleteAfter(session),
-        requiresAreaRestart: false,
+        requiresAreaRestart,
         ...(rejected && record.ignoredReason
           ? { rejectionReason: record.ignoredReason as TorqueWrenchRejectionReason }
           : {})

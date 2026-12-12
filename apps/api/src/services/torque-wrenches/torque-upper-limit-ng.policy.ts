@@ -10,7 +10,8 @@ type BoltLimit = {
 
 type TorqueReading = {
   value: Prisma.Decimal.Value | null;
-  valueNm: Prisma.Decimal.Value | null;
+  /** 記録された入力の単位。過去の手入力の行は無く、ボルトの単位で打った値とみなす。 */
+  inputUnit: string | null;
 };
 
 type TorqueRecordForUpperLimitCount = TorqueReading & {
@@ -19,9 +20,9 @@ type TorqueRecordForUpperLimitCount = TorqueReading & {
   ignoredReason: string | null;
 };
 
-function upperLimitInNewtonMetres(bolt: BoltLimit): Prisma.Decimal | null {
+function toNewtonMetresOrNull(value: Prisma.Decimal.Value, unit: string): Prisma.Decimal | null {
   try {
-    return TorqueUnitConverter.toNewtonMetres(bolt.upperLimit, bolt.unit);
+    return TorqueUnitConverter.toNewtonMetres(value, unit);
   } catch (error) {
     if (error instanceof UnsupportedTorqueUnitError) return null;
     throw error;
@@ -29,14 +30,15 @@ function upperLimitInNewtonMetres(bolt: BoltLimit): Prisma.Decimal | null {
 }
 
 /**
- * 上限を超えた読みか。N·m の値があれば N·m で比べる(機器入力は単位がボルトと違うことがある)。
- * N·m の値が無い過去の手入力の行は、ボルトの単位で打った値として比べる。
+ * 上限を超えた読みか。入力のそのままの値を N·m に換算して比べる(保存時に丸めた valueNm は使わない)。
+ * 換算できない単位のときは、同じ単位どうしとして比べる。
  */
-function exceedsUpperLimit(reading: TorqueReading, bolt: BoltLimit, upperNm: Prisma.Decimal | null): boolean {
-  if (reading.valueNm !== null && upperNm !== null) {
-    return new Prisma.Decimal(reading.valueNm).gt(upperNm);
-  }
+function exceedsUpperLimit(reading: TorqueReading, bolt: BoltLimit): boolean {
   if (reading.value === null) return false;
+  const unit = reading.inputUnit ?? bolt.unit;
+  const valueNm = toNewtonMetresOrNull(reading.value, unit);
+  const upperNm = toNewtonMetresOrNull(bolt.upperLimit, bolt.unit);
+  if (valueNm !== null && upperNm !== null) return valueNm.gt(upperNm);
   return new Prisma.Decimal(reading.value).gt(new Prisma.Decimal(bolt.upperLimit));
 }
 
@@ -50,13 +52,12 @@ export function countUpperLimitNgAttempts(
   bolt: BoltLimit,
   current: TorqueReading | null
 ): number {
-  const upperNm = upperLimitInNewtonMetres(bolt);
   const previous = records.filter(
     (record) =>
       record.templateBoltId === boltId &&
       record.judgement === 'NG' &&
       record.ignoredReason === null &&
-      exceedsUpperLimit(record, bolt, upperNm)
+      exceedsUpperLimit(record, bolt)
   ).length;
-  return previous + (current && exceedsUpperLimit(current, bolt, upperNm) ? 1 : 0);
+  return previous + (current && exceedsUpperLimit(current, bolt) ? 1 : 0);
 }

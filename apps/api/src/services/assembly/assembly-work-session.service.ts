@@ -629,7 +629,7 @@ export class AssemblyWorkSessionService {
 
       if (!accepted) {
         const requiresAreaRestart =
-          countUpperLimitNgAttempts(session.torqueRecords, current.bolt.id, current.bolt, { value: input.value, valueNm }) >=
+          countUpperLimitNgAttempts(session.torqueRecords, current.bolt.id, current.bolt, { value: input.value, inputUnit }) >=
           UPPER_LIMIT_NG_AREA_RESTART_THRESHOLD;
         return {
           outcome: {

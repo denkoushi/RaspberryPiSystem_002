@@ -201,13 +201,20 @@ describe('torque OK/NG judgement paths (characterization)', () => {
       payload: { value, source: 'manual' }
     });
 
-  const sendAgent = (sessionId: string, bolt: BoltKey, confirmationId: string, value: number, unit: string) =>
+  const sendAgent = (
+    sessionId: string,
+    bolt: BoltKey,
+    confirmationId: string,
+    value: number,
+    unit: string,
+    sourceEventKey = `evt-${randomUUID()}`
+  ) =>
     app.inject({
       method: 'POST',
       url: `/api/assembly/work-sessions/${sessionId}/record-torque`,
       headers: kioskHeaders,
       payload: {
-        sourceEventKey: `evt-${randomUUID()}`,
+        sourceEventKey,
         expectedTemplateBoltId: templates[bolt].boltId,
         confirmationId,
         serialNumber,
@@ -293,6 +300,20 @@ describe('torque OK/NG judgement paths (characterization)', () => {
       }
       expect(outcomes.map((o) => o.kind)).toEqual(['recorded_ng', 'recorded_ng', 'recorded_ng']);
       expect(outcomes.map((o) => o.requiresAreaRestart)).toEqual([false, false, true]);
+    });
+
+    it('agent: a resend of the 3rd NG still requires an area restart', async () => {
+      const session = await startSession('B1');
+      const confirmationId = await confirm(session.id, 'B1');
+      const keys = ['evt-r1', 'evt-r2', 'evt-r3'].map((key) => `${key}-${randomUUID()}`);
+      for (const key of keys) {
+        const response = await sendAgent(session.id, 'B1', confirmationId, 33, 'N·m', key);
+        expect(response.statusCode, response.body).toBe(200);
+      }
+      const resend = await sendAgent(session.id, 'B1', confirmationId, 33, 'N·m', keys[2]);
+      expect(resend.statusCode, resend.body).toBe(200);
+      expect(resend.json().outcome.kind).toBe('recorded_ng');
+      expect(resend.json().outcome.requiresAreaRestart).toBe(true);
     });
   });
 });
