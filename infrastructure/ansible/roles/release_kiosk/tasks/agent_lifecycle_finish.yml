@@ -10,20 +10,32 @@
       ansible.builtin.include_tasks: torque_removal_quiesce.yml
   rescue:
     # The torque agent stays installed and is retried by the next release; the release itself continues.
+    # Only the containers this check stopped (they were running); one that was already stopped stays stopped.
     - name: Start the torque containers stopped for the removal again
       ansible.builtin.command:
         argv: [docker, start, "{{ item }}"]
-      loop: "{{ release_kiosk_torque_stop.stdout_lines | default([]) }}"
+      loop: "{{ release_kiosk_torque_stop.stdout_lines | default([]) | select('match', '^running ') | map('regex_replace', '^running ', '') | list }}"
       failed_when: false
       register: release_kiosk_torque_restart
       changed_when: true
+
+    - name: Describe why torque-agent is kept
+      ansible.builtin.set_fact:
+        release_kiosk_torque_failure_detail: >-
+          {{ ansible_failed_task.name | default('unknown task') }}:
+          {{ (ansible_failed_result.results | default([]) | selectattr('failed', 'defined') | selectattr('failed')
+                | map(attribute='stderr', default='') | map('trim') | select | join('; ')
+              if ansible_failed_result.results is defined else
+              ((ansible_failed_result.stderr | default('') | trim)
+               or (ansible_failed_result.stdout | default('') | trim)
+               or (ansible_failed_result.msg | default('unknown') | string))) }}
 
     - name: Report the kept torque-agent without failing the release
       ansible.builtin.debug:
         msg: >-
           agent-removal-incomplete host={{ inventory_hostname }} agent=torque-agent:
           disabled in the inventory but kept and retried on the next release.
-          Reason: {{ (ansible_failed_result.msg | default('unknown') | string)[:300] }}
+          Reason: {{ release_kiosk_torque_failure_detail[:300] }}
           {{ 'The torque containers could not all be started again.' if release_kiosk_torque_restart.results | default([]) | selectattr('rc', 'ne', 0) | list | length > 0 }}
 
     - name: Keep torque-agent

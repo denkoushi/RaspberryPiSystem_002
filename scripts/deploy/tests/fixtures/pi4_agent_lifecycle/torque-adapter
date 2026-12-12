@@ -1,12 +1,16 @@
 #!/usr/bin/env bash
 # Fake /usr/local/libexec/torque-bluetooth-adapter. $STATE/adapter is absent (no adapter), "off" or "on".
 echo "adapter $*" >> "$STATE/calls"
-mode="$(cat "$STATE/adapter" 2>/dev/null || echo none)"
+# $STATE/adapter: "none", or the --status answers in order ("off on" = OFF, then ON); the last one repeats.
+states="$(cat "$STATE/adapter" 2>/dev/null || echo none)"
+mode="${states%% *}"
 case "${1:-}" in
   --discover)
     if [[ "$mode" == none ]]; then echo "found 0 controllers" >&2; exit 8; fi
     echo hci0 ;;
   --status)
-    if [[ "$mode" == on ]]; then echo '{"controller":"hci0","powered":true}'; else echo '{"controller":"hci0","powered":false}'; fi ;;
+    n=0; [[ -f "$STATE/status_n" ]] && n="$(cat "$STATE/status_n")"; echo $((n + 1)) > "$STATE/status_n"
+    read -ra seq <<< "$states"; i=$n; (( i < ${#seq[@]} )) || i=$(( ${#seq[@]} - 1 ))
+    if [[ "${seq[$i]}" == on ]]; then echo '{"controller":"hci0","powered":true}'; else echo '{"controller":"hci0","powered":false}'; fi ;;
   *) exit 99 ;;
 esac

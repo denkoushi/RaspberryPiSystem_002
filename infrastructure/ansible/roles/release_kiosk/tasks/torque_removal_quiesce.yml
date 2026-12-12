@@ -1,13 +1,16 @@
 ---
 # Before torque-agent is removed (M3b): stop new input, require 0 unsent events, then require the adapter OFF
 # after the server lease expired. Every step fails closed; the caller keeps the agent when this file fails.
-- name: Stop the normal torque containers and list them
+# Output lines: "all <id>" for every normal torque container, "running <id>" for those that were running (stopped here).
+- name: Stop the running normal torque containers and list them
   ansible.builtin.shell: |
     set -euo pipefail
-    container_ids="$(docker ps --all {{ release_kiosk_agent_container_ps_filters }} \
-      --filter label=com.docker.compose.service=torque-agent --quiet)"
-    for container_id in ${container_ids}; do
-      echo "${container_id}"
+    service_filter=--filter\ label=com.docker.compose.service=torque-agent
+    all_ids="$(docker ps --all {{ release_kiosk_agent_container_ps_filters }} ${service_filter} --quiet)"
+    running_ids="$(docker ps --all {{ release_kiosk_agent_container_ps_filters }} ${service_filter} --filter status=running --quiet)"
+    for container_id in ${all_ids}; do echo "all ${container_id}"; done
+    for container_id in ${running_ids}; do
+      echo "running ${container_id}"
       docker stop "${container_id}" >/dev/null
     done
   args:
@@ -15,7 +18,22 @@
   register: release_kiosk_torque_stop
   changed_when: release_kiosk_torque_stop.stdout | trim | length > 0
 
-# One-off read of the outbox through a throwaway container on the same volume, without network.
+# Without the agent container the unsent events cannot be read the way the agent sees them, so a left-over volume stops the removal.
+- name: Require that no torque data volume is left without its container
+  ansible.builtin.shell: |
+    set -euo pipefail
+    volumes="$(docker volume ls -q --filter label=com.docker.compose.project={{ release_kiosk_compose_project | quote }} \
+      --filter label=com.docker.compose.volume=torque-agent-data)"
+    if [[ -n "${volumes}" ]]; then
+      echo "the torque data volume ${volumes} exists but there is no torque container, so unsent events cannot be verified" >&2
+      exit 4
+    fi
+  args:
+    executable: /bin/bash
+  when: release_kiosk_torque_stop.stdout_lines | select('match', '^all ') | list | length == 0
+  changed_when: false
+
+# One-off read of the outbox through a throwaway container on the same volume, without network, read-only.
 - name: Require no unsent torque events in the data volume
   ansible.builtin.shell: |
     set -euo pipefail
@@ -25,7 +43,7 @@
       echo "the image or the /data volume of container {{ item }} could not be read" >&2
       exit 2
     fi
-    count="$(docker run --rm --network none --user 0:0 --entrypoint python -v "${volume}:/data" "${image}" -c \
+    count="$(docker run --rm --network none --user 0:0 --entrypoint python -v "${volume}:/data:ro" "${image}" -c \
       "import sqlite3; c = sqlite3.connect('file:/data/torque-events.sqlite3?mode=ro', uri=True); print(c.execute('SELECT COUNT(*) FROM torque_outbox').fetchone()[0])")"
     if [[ "${count}" != 0 ]]; then
       echo "${count} unsent torque events remain in ${volume}" >&2
@@ -33,7 +51,7 @@
     fi
   args:
     executable: /bin/bash
-  loop: "{{ release_kiosk_torque_stop.stdout_lines }}"
+  loop: "{{ release_kiosk_torque_stop.stdout_lines | select('match', '^all ') | map('regex_replace', '^all ', '') | list }}"
   changed_when: false
 
 - name: Remove any remaining torque guard intent
@@ -54,13 +72,17 @@
   when: release_kiosk_torque_discovery.rc == 0
   changed_when: true
 
+- name: Require the restarted torque guard to stay running
+  ansible.builtin.include_tasks: "{{ role_path }}/../client/tasks/torque_guard_running.yml"
+  when: release_kiosk_torque_discovery.rc == 0
+
 - name: Require the torque Bluetooth adapter to be OFF
   ansible.builtin.command:
     argv: ["{{ release_kiosk_torque_adapter_helper }}", --status]
   register: release_kiosk_torque_adapter_status
   when: release_kiosk_torque_discovery.rc == 0
   changed_when: false
-  failed_when: (release_kiosk_torque_adapter_status.stdout | from_json).powered | bool
+  failed_when: release_kiosk_torque_adapter_status.rc != 0 or (release_kiosk_torque_adapter_status.stdout | from_json).powered is not sameas false
 
 - name: Wait for the previous server lease to expire
   ansible.builtin.pause:
@@ -72,4 +94,23 @@
   register: release_kiosk_torque_adapter_status_after
   when: release_kiosk_torque_discovery.rc == 0
   changed_when: false
-  failed_when: (release_kiosk_torque_adapter_status_after.stdout | from_json).powered | bool
+  failed_when: release_kiosk_torque_adapter_status_after.rc != 0 or (release_kiosk_torque_adapter_status_after.stdout | from_json).powered is not sameas false
+
+- name: Require the same torque containers, none running
+  ansible.builtin.shell: |
+    set -euo pipefail
+    service_filter=--filter\ label=com.docker.compose.service=torque-agent
+    now="$(docker ps --all {{ release_kiosk_agent_container_ps_filters }} ${service_filter} --quiet | sort | xargs)"
+    running="$(docker ps --all {{ release_kiosk_agent_container_ps_filters }} ${service_filter} --filter status=running --quiet | sort | xargs)"
+    expected="$(printf '%s\n' {{ (release_kiosk_torque_stop.stdout_lines | select('match', '^all ') | map('regex_replace', '^all ', '') | sort | list) | map('quote') | join(' ') }} | sort | xargs)"
+    if [[ "${now}" != "${expected}" ]]; then
+      echo "the torque containers changed during the check: checked '${expected}', now '${now}'" >&2
+      exit 5
+    fi
+    if [[ -n "${running}" ]]; then
+      echo "torque containers are running again: ${running}" >&2
+      exit 6
+    fi
+  args:
+    executable: /bin/bash
+  changed_when: false

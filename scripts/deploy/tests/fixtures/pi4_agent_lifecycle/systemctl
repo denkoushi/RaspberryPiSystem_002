@@ -1,0 +1,5 @@
+#!/usr/bin/env bash
+# Fake systemctl: records the call; `show` answers like a guard that stays active.
+echo "systemctl $*" >> "$STATE/calls"
+[[ "${1:-}" == show ]] && printf 'ActiveState=active\nMainPID=4242\n'
+exit 0

@@ -8,6 +8,7 @@ from __future__ import annotations
 import json
 import os
 import shutil
+import sqlite3
 import subprocess
 import tempfile
 import unittest
@@ -86,6 +87,7 @@ class Device:
         self.project.mkdir()
         self.etc.mkdir()
         self._count = 0
+        self.outbox(0)
 
     def container(self, service: str, oneoff: bool = False) -> None:
         self._count += 1
@@ -108,8 +110,23 @@ class Device:
             return None
         return json.loads(self.record_path.read_text(encoding="utf-8"))["agents"]
 
+    def outbox(self, rows: int) -> None:
+        """The torque data volume as the one-off read sees it: a real sqlite file with `rows` unsent events."""
+        data = self.state / "torque_data"
+        data.mkdir(exist_ok=True)
+        database = data / "torque-events.sqlite3"
+        database.unlink(missing_ok=True)
+        with sqlite3.connect(database) as connection:
+            connection.execute("CREATE TABLE torque_outbox (id INTEGER PRIMARY KEY, body TEXT)")
+            connection.executemany("INSERT INTO torque_outbox (body) VALUES (?)", [("x",)] * rows)
+        connection.close()
+
+    def stop_container(self, name: str) -> None:
+        with (self.state / "down").open("a", encoding="utf-8") as handle:
+            handle.write(f"{name}\n")
+
     def adapter(self, mode: str | None) -> None:
-        """mode: None (no adapter), "off" or "on"."""
+        """mode: None (no adapter), or the --status answers in order, e.g. "off" or "off on"."""
         path = self.state / "adapter"
         if mode is None:
             path.unlink(missing_ok=True)
@@ -187,9 +204,10 @@ class Pi4AgentLifecycleM2Tests(unittest.TestCase):
             "release_kiosk_installed_agents_record": str(self.dev.record_path),
             "release_kiosk_compose_project": "docker",
             "release_sha": SHA,
+            "role_path": str(ROLE),
             "release_kiosk_torque_adapter_helper": str(FIXTURES / "torque-adapter"),
             "release_kiosk_torque_guard_intent": str(self.dev.root / "intent.json"),
-            "release_kiosk_systemctl": str(FIXTURES / "fake-systemctl"),
+            "release_kiosk_systemctl": str(FIXTURES / "systemctl"),
             "release_kiosk_torque_lease_ttl_seconds": 0,
             "release_kiosk_torque_guard_grace_seconds": 0,
         }
