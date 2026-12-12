@@ -35,6 +35,8 @@ export const metricSchema = z.object({
   uptimeSeconds: z.number().int().min(0).optional(),
   lastBoot: z.coerce.date().optional(),
   osSecurityUpdate: z.unknown().optional(),
+  // 中身は parsePeripheralReports で緩く読む。機器の報告の不備で心拍の POST 全体を落とさない。
+  peripherals: z.unknown().optional(),
   logs: z
     .array(
       z.object({

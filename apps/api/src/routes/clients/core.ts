@@ -5,6 +5,8 @@ import { ApiError } from '../../lib/errors.js';
 import { prisma } from '../../lib/prisma.js';
 import type { FastifyInstance } from 'fastify';
 
+import { applyPeripheralReports } from '../../services/clients/client-peripheral-state.service.js';
+import { parsePeripheralReports } from '../../services/clients/client-peripheral-state-policy.js';
 import { deliverTelemetryNotice } from '../../services/kiosk-inquiry/system-notice-sources.js';
 import { processOsSecurityUpdateStatus } from '../../services/advisory-check/os-security-early-update.js';
 import {
@@ -93,13 +95,17 @@ export async function registerClientCoreRoutes(app: FastifyInstance): Promise<vo
 
   app.post('/clients/status', async (request) => {
     const clientKey = requireClientKey(request.headers['x-client-key']);
-    const { osSecurityUpdate, ...metrics } = metricSchema.parse(request.body);
+    const { osSecurityUpdate, peripherals, ...metrics } = metricSchema.parse(request.body);
     const { response, statusClientId, receivedAt } = await upsertClientStatus({
       clientKey,
       metrics,
       requestId: request.id,
       deliverNotice: deliverTelemetryNotice
     });
+    const peripheralReports = parsePeripheralReports(peripherals);
+    if (peripheralReports !== undefined) {
+      await applyPeripheralReports(statusClientId, peripheralReports, receivedAt, request.id, deliverTelemetryNotice);
+    }
     const osSecurityUpdateRequests = await processOsSecurityUpdateStatus(statusClientId, osSecurityUpdate, receivedAt);
     return {
       ...(osSecurityUpdateRequests !== undefined ? { osSecurityUpdateRequests } : {}),

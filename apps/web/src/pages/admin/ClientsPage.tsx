@@ -21,6 +21,7 @@ import { Input } from '../../components/ui/Input';
 import { useAuth } from '../../contexts/AuthContext';
 
 import { ClientApiKey } from './ClientApiKey';
+import { hasOpenPeripheralAlert, PeripheralChips } from './ClientPeripheralChips';
 
 import type { ClientDevice, ClientLogLevel, ClientStatusEntry } from '../../api/client';
 
@@ -108,7 +109,10 @@ function formatUptime(seconds?: number | null) {
 }
 
 function hasErrorLog(status: ClientStatusEntry | null) {
-  return Boolean(status?.latestLogs.some((log) => log.level === 'ERROR'));
+  return Boolean(
+    status?.latestLogs.some((log) => log.level === 'ERROR') ||
+      hasOpenPeripheralAlert(status)
+  );
 }
 
 function matchesFilter(row: ClientRow, filter: RowFilter) {
@@ -531,7 +535,7 @@ export function ClientsPage() {
                 <table className="w-full border-collapse text-sm">
                   <thead>
                     <tr className="text-left text-xs font-bold text-slate-700">
-                      {['端末', '拠点', '起動先', 'CPU', '温度', '最終報告', '権限'].map((heading) => (
+                      {['端末', '拠点', '起動先', '機器', 'CPU', '温度', '最終報告', '権限'].map((heading) => (
                         <th
                           key={heading}
                           className="sticky top-0 z-10 whitespace-nowrap border-b border-slate-300 bg-white px-3 py-2"
@@ -597,6 +601,9 @@ export function ClientsPage() {
                                 {legacyModeLabel(row.device.defaultMode)}（旧設定）
                               </span>
                             )}
+                          </td>
+                          <td className="whitespace-nowrap px-3 py-2">
+                            <PeripheralChips status={row.status} />
                           </td>
                           <td className="whitespace-nowrap px-3 py-2 font-mono text-xs tabular-nums">
                             {row.status && !row.status.stale ? (

@@ -25,7 +25,14 @@ const OS_UPDATE_CATEGORY = 'os_update_health';
 const OS_UPDATE_SIGNALS = new Set(['os_security_update_failed', 'os_security_updates_stale']);
 const SIMPLE_SIGNAL = /^[a-z0-9][a-z0-9_-]{0,79}$/;
 const EPISODE_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
-const TERMINAL_AGENTS = new Set(['nfc', 'barcode', 'torque']);
+export const TERMINAL_AGENTS = ['nfc', 'barcode', 'torque'] as const;
+export type TerminalAgent = (typeof TERMINAL_AGENTS)[number];
+const TERMINAL_AGENT_SET: ReadonlySet<string> = new Set(TERMINAL_AGENTS);
+
+/** 端末の部品の異常の警報の型。旧経路(端末のログ)と Pi5 の機器状態の判定で同じ型を使い、件を引き継ぐ。 */
+export function terminalAgentAlertType(agent: string, signal: string): string {
+  return `terminal-agent-health-${agent}-${signal}`;
+}
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return Boolean(value) && typeof value === 'object' && !Array.isArray(value);
@@ -55,7 +62,7 @@ function terminalContext(
   if (
     !validLevel ||
     typeof agent !== 'string' ||
-    !TERMINAL_AGENTS.has(agent) ||
+    !TERMINAL_AGENT_SET.has(agent) ||
     typeof signal !== 'string' ||
     !SIMPLE_SIGNAL.test(signal) ||
     typeof episodeId !== 'string' ||
@@ -190,7 +197,7 @@ function terminalDecision(
   const signal = String(safeContext.signal);
   const episodeId = String(safeContext.episodeId);
   const consecutiveFailures = Number(safeContext.consecutiveFailures);
-  const type = `terminal-agent-health-${agent}-${signal}`;
+  const type = terminalAgentAlertType(agent, signal);
   const safeDetails: Record<string, unknown> = {
     clientId,
     level: entry.level,

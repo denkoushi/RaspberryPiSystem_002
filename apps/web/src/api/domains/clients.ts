@@ -98,6 +98,14 @@ export interface ClientLogEntry {
   createdAt: string;
 }
 
+export interface ClientPeripheralStatus {
+  agent: string;
+  state: 'connected' | 'disconnected' | 'standby';
+  alertOpen: boolean;
+  acknowledged?: boolean;
+  stale?: boolean;
+}
+
 export interface ClientStatusEntry {
   clientId: string;
   hostname: string;
@@ -111,6 +119,7 @@ export interface ClientStatusEntry {
   lastSeen: string;
   stale: boolean;
   latestLogs: Array<Pick<ClientLogEntry, 'level' | 'message' | 'createdAt'>>;
+  peripherals?: ClientPeripheralStatus[];
 }
 
 export async function getClientStatuses() {

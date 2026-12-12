@@ -1,3 +1,4 @@
+import type { Prisma } from '@prisma/client';
 import { minutesName, type DScheduleMinutesKind } from '../production-schedule/d-schedule-minutes/minutes-kind.js';
 import { logger } from '../../lib/logger.js';
 import { prisma } from '../../lib/prisma.js';
@@ -5,7 +6,7 @@ import { isMonitoredClient, loadHeartbeatAlertConfig } from '../clients/client-h
 import { isKioskNetworkError, type ClientTelemetryLogEntry } from '../clients/client-telemetry-alert-policy.js';
 
 import { deliverStorageGroupNotice, GROUPED_STORAGE_SIGNALS } from './storage-group-notice.js';
-import { deliverSystemNotice, resolveInactiveFileNotices, fileNoticeExpiryMs, FILE_NOTICE_PREFIX, STORAGE_ERROR_REPEAT_MS } from './system-notice.service.js';
+import { deliverSystemNotice, type SystemNotice, resolveInactiveFileNotices, fileNoticeExpiryMs, FILE_NOTICE_PREFIX, STORAGE_ERROR_REPEAT_MS } from './system-notice.service.js';
 
 const storageNoticeText: Record<string, { subject: string; body: string }> = {
   root_filesystem_read_only: { subject: 'SDカード', body: 'SDカードに書き込めなくなっています。' },
@@ -27,7 +28,12 @@ export async function terminalNoticeLabel(clientId: string): Promise<string> {
 }
 
 // Called for stored or deduped alerts (or sanitized terminal/OS update recovery events), not a second alert policy.
-export async function deliverTelemetryNotice(clientId: string, entry: ClientTelemetryLogEntry): Promise<void> {
+// With tx, the notice joins the caller's transaction and failures are rethrown so the caller rolls back and retries.
+export async function deliverTelemetryNotice(
+  clientId: string,
+  entry: ClientTelemetryLogEntry,
+  tx?: Prisma.TransactionClient
+): Promise<void> {
   try {
     if (!isMonitoredClient(clientId, loadHeartbeatAlertConfig())) return;
     const context = entry.context;
@@ -49,18 +55,22 @@ export async function deliverTelemetryNotice(clientId: string, entry: ClientTele
       : category === 'storage_health' ? storageText?.subject ?? '保存装置' : network ? '回線' : '画面';
     const key = JSON.stringify([category, clientId, ...(category === 'terminal_agent_health' ? [context.agent] : []),
       category === 'kiosk_ui_error' ? context.clientDeviceId ?? clientId : context.signal ?? 'unknown_signal', ...(network ? ['network'] : [])]);
-    await deliverSystemNotice({
+    const notice: SystemNotice = {
       key, title: `${label} ${subject}`,
       ...(category === 'storage_health' && entry.level === 'ERROR'
         && ['ext4_errors_recorded', 'kernel_storage_error', 'root_filesystem_read_only'].includes(String(context.signal))
         ? { repeatMs: STORAGE_ERROR_REPEAT_MS } : {}),
-      body: category === 'terminal_agent_health' ? (context.signal === 'queue' ? `${subject}の送信が滞っています。` : `${subject}が応答しません。`)
+      body: category === 'terminal_agent_health' ? (context.signal === 'queue' ? `${subject}の送信が滞っています。`
+          : context.signal === 'reader' || context.signal === 'runtime' ? `${subject}がつながっていません。` : `${subject}が応答しません。`)
         : category === 'os_update_health' ? (context.signal === 'os_security_update_failed' ? 'OSの安全更新を入れられませんでした。' : 'OSの安全更新が2週間以上入っていません。')
         : category === 'storage_health' ? storageText?.body ?? '保存装置の確認が必要です。'
           : network ? '回線が遅い・つながりにくい状態です。画面自体の異常を示す通知ではありません。' : '画面でエラーが続いています。',
       state: (category === 'terminal_agent_health' || category === 'os_update_health') && context.action === 'recovery' ? 'recovered' : 'open'
-    });
+    };
+    if (tx) await deliverSystemNotice(notice, new Date(), tx);
+    else await deliverSystemNotice(notice);
   } catch (err) {
+    if (tx) throw err;
     logger.warn({ err, clientId }, '[SystemNotice] Telemetry notice failed');
   }
 }
