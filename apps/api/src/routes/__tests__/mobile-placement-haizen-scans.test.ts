@@ -9,9 +9,9 @@ vi.mock('../../services/mobile-placement/haizen-placement.service.js', () => ({ 
 vi.mock('../../services/production-schedule/grinding-planning-board/write-scan-arrival.js', () => ({ applyGrindingPlanningBoardScanArrival: vi.fn() }));
 vi.mock('../../services/mobile-placement/edge-scan.service.js', () => ({ registerEdgeScan: vi.fn() }));
 vi.mock('../../services/production-schedule/grinding-planning-board/scan-completion.js', () => ({
-  listGrindingCompletionCandidates: vi.fn(), setGrindingScanCompletion: vi.fn()
+  listGrindingCompletionCandidates: vi.fn(), readGrindingScanNext: vi.fn(), setGrindingScanCompletion: vi.fn()
 }));
-import { listGrindingCompletionCandidates, setGrindingScanCompletion } from '../../services/production-schedule/grinding-planning-board/scan-completion.js';
+import { listGrindingCompletionCandidates, readGrindingScanNext, setGrindingScanCompletion } from '../../services/production-schedule/grinding-planning-board/scan-completion.js';
 import { requireClientDevice } from '../kiosk/shared.js';
 import { applyHaizenScan } from '../../services/mobile-placement/haizen-placement.service.js';
 import { applyGrindingPlanningBoardScanArrival } from '../../services/production-schedule/grinding-planning-board/write-scan-arrival.js';
@@ -121,6 +121,7 @@ describe('grinding completion routes', () => {
   const rowId = '6f1c2b0e-4d3a-4f5b-9c1d-2e3f4a5b6c7d';
   const headers = { 'x-client-key': 'key' };
   const get = { method: 'GET' as const, url: `/mobile-placement/grinding-completion-candidates?orderNumber=${orderNumber}`, headers };
+  const next = { method: 'GET' as const, url: `/mobile-placement/grinding-scan-next?orderNumber=${orderNumber}`, headers };
   const post = { method: 'POST' as const, url: '/mobile-placement/grinding-completions', headers,
     payload: { orderNumber, rowId, intent: 'incomplete' } };
 
@@ -139,20 +140,32 @@ describe('grinding completion routes', () => {
     } finally { await app.close(); }
   });
 
+  it('answers what a touch-free scan should do', async () => {
+    vi.mocked(requireClientDevice).mockResolvedValue({ clientDevice: grindingDevice } as never);
+    vi.mocked(readGrindingScanNext).mockResolvedValue({ productNo: orderNumber, next: 'arrival', candidates: [] });
+    const app = await appForTest();
+    try {
+      expect((await app.inject(next)).json()).toEqual({ productNo: orderNumber, next: 'arrival', candidates: [] });
+      expect(readGrindingScanNext).toHaveBeenCalledExactlyOnceWith(orderNumber, 'factory');
+      expect((await app.inject({ ...next, url: '/mobile-placement/grinding-scan-next?orderNumber=12' })).statusCode).toBe(400);
+    } finally { await app.close(); }
+  });
+
   it.each([
     [{ haizenScanMode: 'shelf' }, 403, 'HAIZEN_SCAN_MODE_MISMATCH'],
     [{ haizenEdgeEnabled: false }, 403, 'HAIZEN_SCAN_MODE_MISMATCH'],
     [{ siteKey: null }, 400, 'HAIZEN_SCAN_SITE_REQUIRED']
-  ] as const)('rejects both endpoints for %j', async (settings, status, code) => {
+  ] as const)('rejects every endpoint for %j', async (settings, status, code) => {
     vi.mocked(requireClientDevice).mockResolvedValue({ clientDevice: { ...grindingDevice, ...settings } } as never);
     const app = await appForTest();
     try {
-      for (const options of [get, post]) {
+      for (const options of [get, next, post]) {
         const response = await app.inject(options);
         expect(response.statusCode).toBe(status);
         expect(response.json()).toEqual({ code });
       }
       expect(listGrindingCompletionCandidates).not.toHaveBeenCalled();
+      expect(readGrindingScanNext).not.toHaveBeenCalled();
       expect(setGrindingScanCompletion).not.toHaveBeenCalled();
     } finally { await app.close(); }
   });

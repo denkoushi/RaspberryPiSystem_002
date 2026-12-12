@@ -67,6 +67,39 @@ export function grindingScanItems(items: Iterable<GrindingPlanningBoardItem>, ma
     .sort((a, b) => compareProcessOrder(a.processOrder, b.processOrder) || a.itemId.localeCompare(b.itemId));
 }
 
+// The arrival target: the smallest incomplete grinding process. A purchase order cannot tell two live ProductNos apart.
+function selectGrindingScanArrivalItem(items: Iterable<GrindingPlanningBoardItem>, matchesProductNo: (value: string) => boolean, policy: GrindingPolicy) {
+  const open = grindingScanItems(items, matchesProductNo, policy).filter((entry) => !entry.isCompleted);
+  if (new Set(open.map((entry) => entry.productNo.trim())).size > 1) return null;
+  return open[0] ?? null;
+}
+
+const arrivalItemKey = (item: GrindingPlanningBoardItem) => item.parentItemId ?? item.itemId;
+
+/**
+ * Reads, without writing, whether the item the next arrival scan would mark already has a recorded
+ * arrival (an earlier scan or a manual board press). The board's own `arrived` is not used: it
+ * defaults to true for most later processes.
+ */
+export async function readGrindingScanArrivalState(scanned: string, siteKey: string) {
+  const productNo = normalizeSlipToken(scanned);
+  const policy = await getResourceCategoryPolicy({ siteKey });
+  const scan = await listScanCandidates(productNo);
+  const matchesProductNo = (value: string) => (scan.productNos ? scan.productNos.has(value.trim()) : value.trim() === productNo);
+  const sourceRowIds = await discoverGrindingScanSourceRowIds(scan.rows, policy);
+  if (!sourceRowIds.length) return null;
+  await ensurePlanningBoardState(siteKey);
+  const current = await resolveCurrentProjectionInTransaction({ client: prisma, siteKey, sourceRowIds, itemIds: [], policy, allowPieceParent: true });
+  const item = selectGrindingScanArrivalItem(current.byItemId.values(), matchesProductNo, policy);
+  if (!item) return null;
+  const where = { csvDashboardId: PRODUCTION_SCHEDULE_DASHBOARD_ID, siteKey, itemKey: { in: [...new Set([item.itemId, arrivalItemKey(item)])] } };
+  const [manual, firstProcess] = await Promise.all([
+    prisma.productionScheduleGrindingPlanningBoardArrival.findFirst({ where, select: { id: true } }),
+    prisma.productionScheduleGrindingPlanningBoardFirstProcessArrival.findFirst({ where: { ...where, state: 'arrived' }, select: { id: true } })
+  ]);
+  return { itemId: item.itemId, arrived: Boolean(manual || firstProcess) };
+}
+
 type GrindingArrivalResult =
   | { resolutionStatus: 'UNRESOLVED'; arrival: { productNo: string; reason: string } }
   | { resolutionStatus: 'RESOLVED'; arrival: { productNo: string; siteKey: string; itemId: string; itemKey: string; isFirstProcess: boolean; resourceCd?: string } };
@@ -108,16 +141,13 @@ export async function applyGrindingPlanningBoardScanArrival(params: {
       }
       // The board projection owns completion (local progress OR external completion).
       const current = await resolveCurrentProjectionInTransaction({ client, siteKey, sourceRowIds, itemIds: [], policy, allowPieceParent: true });
-      const open = grindingScanItems(current.byItemId.values(), matchesProductNo, policy).filter((entry) => !entry.isCompleted);
-      // A purchase order cannot tell two live ProductNos apart.
-      if (new Set(open.map((entry) => entry.productNo.trim())).size > 1) return unresolved();
-      const item = open[0];
+      const item = selectGrindingScanArrivalItem(current.byItemId.values(), matchesProductNo, policy);
       if (!item) return unresolved();
       const [arrival] = await enrichRowsWithProcessArrival([{
         id: item.itemId, sourceRowId: item.sourceRowId,
         rowData: { FSEIBAN: item.fseiban, FHINCD: item.fhincd, ProductNo: item.productNo, FKOJUN: item.processOrder }
       }], { siteKey, locationKey: siteKey, includeFirstProcess: true, placedProductNos: new Set(), client, policy });
-      const key = { csvDashboardId: PRODUCTION_SCHEDULE_DASHBOARD_ID, siteKey, itemKey: item.parentItemId ?? item.itemId };
+      const key = { csvDashboardId: PRODUCTION_SCHEDULE_DASHBOARD_ID, siteKey, itemKey: arrivalItemKey(item) };
       if (arrival?.isFirstProcess) {
         const data = { state: 'arrived', recordedAt: new Date() };
         await client.productionScheduleGrindingPlanningBoardFirstProcessArrival.upsert({

@@ -1,7 +1,7 @@
 package jp.raspisystem.haizen.shell
 
 internal class GrindingVoiceState {
-    enum class Gesture { WAKE, START, CANCEL, IGNORE }
+    enum class Gesture { WAKE, START, CANCEL, CANCEL_AUTO, IGNORE }
     enum class Phase { READY, RECORDING, TRANSCRIBING, WAITING }
 
     var phase = Phase.READY
@@ -12,13 +12,18 @@ internal class GrindingVoiceState {
 
     fun woke(now: Long) { wokeAt = now }
 
-    fun proximity(near: Boolean, now: Long, asleep: Boolean, blocked: Boolean): Gesture {
+    fun proximity(
+        near: Boolean, now: Long, asleep: Boolean, blocked: Boolean,
+        autoCancellable: Boolean = false, autoChecking: Boolean = false
+    ): Gesture {
         val covered = near && !wasNear
         wasNear = near
         return when {
             !covered -> Gesture.IGNORE
             asleep -> Gesture.WAKE
             blocked || wokeAt?.let { now - it < 1_000 } == true -> Gesture.IGNORE
+            autoCancellable -> Gesture.CANCEL_AUTO
+            autoChecking -> Gesture.IGNORE
             busy -> Gesture.CANCEL
             else -> Gesture.START
         }
@@ -32,6 +37,25 @@ internal class GrindingVoiceState {
         phase = if (hasText) Phase.WAITING else Phase.READY
     }
     fun finish() { phase = Phase.READY }
+}
+
+private const val KANJI_DIGITS = "〇一二三四五六七八九"
+
+/** Returns the one candidate whose resource code is spoken in [text]; null when none or several match. */
+internal fun grindingPickByVoice(text: String, candidates: List<GrindingCandidate>): GrindingCandidate? {
+    val ascii = text.map { ch ->
+        when (ch) {
+            in '０'..'９' -> '0' + (ch - '０')
+            '零' -> '0'
+            else -> KANJI_DIGITS.indexOf(ch).let { if (it >= 0) '0' + it else ch }
+        }
+    }.joinToString("")
+    val runs = Regex("[0-9]+").findAll(ascii).map { it.value }.toList()
+    val matches = candidates.filter { candidate ->
+        val code = candidate.resourceCd.trimStart('0')
+        candidate.resourceCd.isNotEmpty() && runs.any { it == candidate.resourceCd || it.trimStart('0') == code }
+    }
+    return matches.singleOrNull()
 }
 
 internal fun grindingFirstSentence(reply: String): String {

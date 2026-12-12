@@ -6,7 +6,7 @@ import { ApiError } from '../../lib/errors.js';
 import { resolveLocationScopeContext } from '../../lib/location-scope-resolver.js';
 import { TERMINAL_ROUTE_RATE_LIMIT } from '../../lib/terminal-route-rate-limit.js';
 import { isGrindingScanSiteKey, isHaizenEdgeDevice } from '../../services/mobile-placement/haizen-edge-device.policy.js';
-import { listGrindingCompletionCandidates, setGrindingScanCompletion } from '../../services/production-schedule/grinding-planning-board/scan-completion.js';
+import { listGrindingCompletionCandidates, readGrindingScanNext, setGrindingScanCompletion } from '../../services/production-schedule/grinding-planning-board/scan-completion.js';
 import { productionScheduleCompletionIntentBodySchema } from '../kiosk/production-schedule/shared.js';
 import { resolveProductionScheduleCompletionLocationKey } from '../kiosk/production-schedule/resolve-assignment-location-key.js';
 import { requireClientDevice } from '../kiosk/shared.js';
@@ -34,6 +34,12 @@ export async function registerGrindingCompletionRoutes(app: FastifyInstance) {
     const { siteKey } = await requireGrindingScope(request.headers['x-client-key']);
     const { orderNumber } = orderQuery.parse(request.query);
     return listGrindingCompletionCandidates(orderNumber, siteKey);
+  });
+
+  app.get('/mobile-placement/grinding-scan-next', options, async (request) => {
+    const { siteKey } = await requireGrindingScope(request.headers['x-client-key']);
+    const { orderNumber } = orderQuery.parse(request.query);
+    return readGrindingScanNext(orderNumber, siteKey);
   });
 
   app.post('/mobile-placement/grinding-completions', options, async (request) => {

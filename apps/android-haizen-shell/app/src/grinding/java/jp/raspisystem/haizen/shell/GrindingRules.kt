@@ -31,6 +31,27 @@ internal fun grindingButtonLabels(candidates: List<GrindingCandidate>): List<Str
     }
 }
 
+internal const val RECENT_ARRIVAL_MS = 5 * 60_000L
+
+/** Orders this app just submitted as ARRIVAL, so a slip still in front of the camera is not treated as new. */
+internal class GrindingRecentArrivals {
+    private val times = mutableMapOf<String, Long>()
+
+    fun record(order: String, nowMs: Long) {
+        times.entries.removeAll { nowMs - it.value >= RECENT_ARRIVAL_MS }
+        times[order] = nowMs
+    }
+
+    fun isRecent(order: String, nowMs: Long): Boolean {
+        times.entries.removeAll { nowMs - it.value >= RECENT_ARRIVAL_MS }
+        return order in times
+    }
+}
+
+internal enum class GrindingNext { ARRIVAL, COMPLETE, NONE }
+
+internal data class GrindingScanNext(val next: GrindingNext, val candidates: List<GrindingCandidate>)
+
 internal enum class GrindingAction { ARRIVAL, COMPLETE, UNDO }
 
 internal data class GrindingOperation(
@@ -50,6 +71,9 @@ internal class GrindingOutbox(
     private var entries = saved?.let(::decode) ?: emptyList()
     val size get() = entries.size
     fun first(): GrindingOperation? = entries.firstOrNull()
+
+    fun hasPending(action: GrindingAction, order: String): Boolean =
+        entries.any { it.action == action && it.orderNumber == order }
 
     fun append(entry: GrindingOperation): Boolean = save(entries + entry)
 

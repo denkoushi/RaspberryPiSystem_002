@@ -55,16 +55,13 @@ internal class GrindingScreen(context: Context) : LinearLayout(context) {
         implementationMode = PreviewView.ImplementationMode.COMPATIBLE
         scaleType = PreviewView.ScaleType.FILL_CENTER
     }
-    val arrival = button("着", 44)
     val update = text("", 18, 700)
-    val complete = button("完", 44)
 
-    private val arrivalColor = "#3fbf75"
-    private val completeColor = "#4f7cff"
+    private val frameColor = "#3fbf75"
+    private val recordingColor = "#ff5252"
     private val connection = text("", 16, 700)
     private val frame = FrameLayout(context)
     private val frameStroke = View(context)
-    private val modeLabel = text("着", 22, 900)
     private val mic = ImageView(context).apply {
         setImageResource(R.drawable.grinding_mic)
         setPadding(dp(12), dp(12), dp(12), dp(12))
@@ -72,7 +69,6 @@ internal class GrindingScreen(context: Context) : LinearLayout(context) {
         visibility = GONE
     }
     private val results = column()
-    private val modes = LinearLayout(context)
     private val conversation = column()
     private val chatScroll = scroll(conversation)
     private var replyView: TextView? = null
@@ -111,10 +107,6 @@ internal class GrindingScreen(context: Context) : LinearLayout(context) {
             }
         )
         frame.addView(frameStroke, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
-        frame.addView(modeLabel, FrameLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT, Gravity.TOP or Gravity.START).apply {
-            leftMargin = dp(16)
-            topMargin = dp(10)
-        })
         frame.addView(mic, FrameLayout.LayoutParams(dp(58), dp(58), Gravity.CENTER))
         addView(frame, LayoutParams(MATCH_PARENT, dp(230)).apply { topMargin = dp(12) })
 
@@ -131,10 +123,7 @@ internal class GrindingScreen(context: Context) : LinearLayout(context) {
         selection.visibility = GONE
         chatScroll.visibility = GONE
         addView(chatScroll, LayoutParams(MATCH_PARENT, 0, 1f).apply { topMargin = dp(12) })
-        modes.addView(arrival, LayoutParams(0, dp(96), 1f).apply { rightMargin = dp(12) })
-        modes.addView(complete, LayoutParams(0, dp(96), 1f))
-        addView(modes, LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(12) })
-        showMode(false)
+        showMicrophone(false)
         showResults(null, emptyList(), emptySet()) {}
     }
 
@@ -142,17 +131,6 @@ internal class GrindingScreen(context: Context) : LinearLayout(context) {
         val waiting = !online || pending > 0
         connection.text = if (waiting) "送信待ち ${pending}件" else "接続中"
         connection.setTextColor(color(if (waiting) "#ffb366" else "#8fe3a8"))
-    }
-
-    fun showMode(isComplete: Boolean) {
-        val frameColor = if (isComplete) completeColor else arrivalColor
-        modeLabel.text = if (isComplete) "完" else "着"
-        modeLabel.setTextColor(color(frameColor))
-        arrival.isSelected = !isComplete
-        complete.isSelected = isComplete
-        showMicrophone(mic.visibility == VISIBLE)
-        styleButton(arrival, 18, if (isComplete) "#1b1f27" else "#1f6f43", if (isComplete) "#3a4252" else arrivalColor, 4)
-        styleButton(complete, 18, if (isComplete) "#1d4fd1" else "#1b1f27", if (isComplete) completeColor else "#3a4252", 4)
     }
 
     fun showVoice(messages: List<Pair<Boolean, String>>, state: String, recording: Boolean) {
@@ -199,19 +177,33 @@ internal class GrindingScreen(context: Context) : LinearLayout(context) {
         replyView = null
         conversation.removeAllViews()
         chatScroll.visibility = GONE
-        modes.visibility = VISIBLE
         results.visibility = if (selection.visibility == VISIBLE) GONE else VISIBLE
         showMicrophone(false)
     }
 
-    private fun showMicrophone(recording: Boolean) {
+    fun showMicrophone(recording: Boolean) {
         mic.visibility = if (recording) VISIBLE else GONE
-        val stroke = if (recording) "#ff5252" else if (complete.isSelected) completeColor else arrivalColor
-        frameStroke.background = box(Color.TRANSPARENT, 20, stroke, 4)
+        frameStroke.background = box(Color.TRANSPARENT, 20, if (recording) recordingColor else frameColor, 4)
+    }
+
+    /** Fills the results area with one big card (countdown), or shows a plain notice above the history. */
+    fun showNotice(title: String, orderNumber: String, background: String, fill: Boolean = false, size: Int = 32) {
+        card.background = box(background, 20)
+        card.layoutParams = LayoutParams(MATCH_PARENT, if (fill) MATCH_PARENT else WRAP_CONTENT)
+        card.gravity = if (fill) Gravity.CENTER else Gravity.START
+        status.textSize = size.toFloat()
+        status.text = title
+        order.text = orderNumber
+        resource.text = ""
+        history.parent.let { (it as View).visibility = if (fill) GONE else VISIBLE }
     }
 
     fun showResults(last: GrindingResult?, recent: List<GrindingResult>, pendingUndos: Set<String>, undo: (GrindingOperation) -> Unit) {
         card.background = box(last?.feedback?.background ?: "#181c23", 20)
+        card.layoutParams = LayoutParams(MATCH_PARENT, WRAP_CONTENT)
+        card.gravity = Gravity.START
+        status.textSize = 32f
+        (history.parent as View).visibility = VISIBLE
         status.text = last?.title.orEmpty()
         order.text = last?.entry?.orderNumber.orEmpty()
         resource.text = last?.entry?.resourceCd.orEmpty().let { if (it.isEmpty()) "" else "資源CD $it" }
