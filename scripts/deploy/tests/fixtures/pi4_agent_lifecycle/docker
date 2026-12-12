@@ -1,0 +1,52 @@
+#!/usr/bin/env bash
+# Stateful fake docker. $STATE/containers/<id> holds "<service> <oneoff>". Unknown command -> exit 99.
+# $STATE/fail_ps makes `ps` fail like a dead daemon. `compose up` needs clients/<svc>/.env like the real compose file.
+set -u
+echo "$*" >> "$STATE/calls"
+cmd="${1:-}"; shift || true
+[[ "$cmd" == container ]] && { cmd="${1:-}"; shift || true; }
+c="$STATE/containers"
+case "$cmd" in
+  ps)
+    [[ -e "$STATE/fail_ps" ]] && { echo "Cannot connect to the Docker daemon" >&2; exit 17; }
+    project="" service="" oneoff="" mode=ids
+    while [[ $# -gt 0 ]]; do
+      case "$1" in
+        --all) ;;
+        --quiet) mode=ids ;;
+        --format) mode=service; shift ;;
+        --filter) shift
+          case "$1" in
+            label=com.docker.compose.project=*) project="${1#label=com.docker.compose.project=}" ;;
+            label=com.docker.compose.service=*) service="${1#label=com.docker.compose.service=}" ;;
+            label=com.docker.compose.oneoff=*) oneoff="${1#label=com.docker.compose.oneoff=}" ;;
+            *) exit 99 ;;
+          esac ;;
+        *) exit 99 ;;
+      esac
+      shift
+    done
+    [[ -z "$project" || "$project" == "${COMPOSE_PROJECT:-}" ]] || exit 0
+    for f in "$c"/*; do
+      [[ -e "$f" ]] || continue
+      read -r svc one < "$f"
+      [[ -z "$service" || "$service" == "$svc" ]] || continue
+      [[ -z "$oneoff" || "$oneoff" == "$one" ]] || continue
+      if [[ "$mode" == service ]]; then echo "$svc"; else basename "$f"; fi
+    done ;;
+  inspect) [[ -f "$c/${3:-}" ]] || exit 1; printf 'sha256:%064d\n' 0 | tr 0 a ;;
+  image) [[ "${1:-}" == tag ]] || exit 99; echo "$2 $3" >> "$STATE/tags" ;;
+  rm) [[ "${1:-}" == --force && -f "$c/${2:-}" ]] || exit 1; rm "$c/$2" ;;
+  compose)
+    [[ "${1:-}" == --project-directory && "${3:-}" == up && "${4:-}" == -d ]] || exit 99
+    dir="$2"; svc="$5"
+    [[ -f "$dir/clients/$svc/.env" ]] || { echo "env file for $svc not found" >&2; exit 1; }
+    for f in "$c"/*; do
+      [[ -e "$f" ]] || continue
+      read -r s one < "$f"
+      [[ "$s" == "$svc" && "$one" == False ]] && exit 0
+    done
+    n=0; [[ -f "$STATE/seq" ]] && n="$(cat "$STATE/seq")"; n=$((n + 1)); echo "$n" > "$STATE/seq"
+    echo "$svc False" > "$c/$svc-up$n" ;;
+  *) exit 99 ;;
+esac
