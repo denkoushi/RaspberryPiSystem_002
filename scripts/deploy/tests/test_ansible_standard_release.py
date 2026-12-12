@@ -1678,13 +1678,12 @@ class StandardReleaseAnsibleTests(unittest.TestCase):
         self.assertNotIn("docker compose", shell)
         self.assertNotIn("release_kiosk_existing_compose", shell)
         self.assertIn("docker ps --all", shell)
-        self.assertIn(
-            "label=com.docker.compose.project={{ release_kiosk_compose_project }}",
-            shell,
-        )
-        self.assertIn(
-            "label=com.docker.compose.service={{ item }}",
-            shell,
+        self.assertIn("docker ps --all {{ release_kiosk_agent_container_ps_filters }}", shell)
+        self.assertIn("'label=com.docker.compose.service=' ~ item", shell)
+        defaults = yaml.safe_load((ANSIBLE / "roles/release_kiosk/defaults/main.yml").read_text())
+        self.assertEqual(
+            defaults["release_kiosk_agent_container_filters"],
+            ["label=com.docker.compose.project={{ release_kiosk_compose_project }}", "label=com.docker.compose.oneoff=False"],
         )
         self.assertIn('container_count="$(printf', shell)
         self.assertIn('[[ "${container_count}" -eq 1 ]]', shell)
@@ -1800,6 +1799,7 @@ class StandardReleaseAnsibleTests(unittest.TestCase):
         environment.filters["quote"] = shlex.quote
         command = environment.from_string(capture["ansible.builtin.shell"]).render(
             release_kiosk_compose_project="clients",
+            release_kiosk_agent_container_ps_filters="--filter label=com.docker.compose.project=clients --filter label=com.docker.compose.oneoff=False",
             item="torque-agent",
             release_kiosk_rollback_images={
                 "torque-agent": "raspi-standard-rollback:test-torque-agent"

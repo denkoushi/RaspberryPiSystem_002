@@ -214,6 +214,7 @@ class CurrentCaptureBehaviour(unittest.TestCase):
         task = role_task("prepare.yml", "Capture current Pi4 agent images as temporary rollback tags")
         script = jinja().from_string(task["ansible.builtin.shell"]).render(
             item=NFC, release_kiosk_compose_project=PROJECT,
+            release_kiosk_agent_container_ps_filters=f"--filter label=com.docker.compose.project={PROJECT} --filter label=com.docker.compose.oneoff=False",
             release_kiosk_rollback_images={NFC: "raspi-standard-rollback:run-nfc-agent"})
         with tempfile.TemporaryDirectory() as d:
             dev = Device(Path(d), "A2")
