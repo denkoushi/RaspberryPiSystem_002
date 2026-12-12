@@ -4,6 +4,7 @@ import { shouldConfirmPlacePointFromPointerMovement } from './inspectionDrawingC
 import { clampInspectionDrawingZoom, INSPECTION_DRAWING_ZOOM_MIN } from './inspectionDrawingZoom';
 
 export const TABLET_DRAWING_HOLD_MS = 450;
+export const TABLET_DRAWING_RELAYER_RATIO = 0.5;
 
 export type DrawingPosition = { x: number; y: number };
 export type DrawingSize = { width: number; height: number };

@@ -108,6 +108,32 @@ describe('TabletInspectionDrawingCanvas', () => {
     expect(layer.style.transform).toBe('translate(0px, 100px) scale(1)');
   });
 
+  it('gives the markers their own layer while fingers move and remakes the layers after zooming far out', () => {
+    const { viewport, layer, marker } = setup();
+    const overlay = marker.parentElement!;
+    contact(viewport, 'down', 1, 350, 300);
+    contact(viewport, 'down', 2, 450, 300);
+    contact(viewport, 'move', 1, 250, 300);
+    contact(viewport, 'move', 2, 550, 300);
+    act(() => vi.advanceTimersByTime(20));
+    expect(layer.style.willChange).toBe('transform');
+    expect(overlay.style.willChange).toBe('transform');
+    expect(overlay.hasAttribute('data-drawing-live')).toBe(true);
+    contact(viewport, 'move', 1, 360, 300);
+    contact(viewport, 'move', 2, 440, 300);
+    act(() => vi.advanceTimersByTime(20));
+    expect(layer.style.willChange).toBe('');
+    expect(overlay.hasAttribute('data-drawing-live')).toBe(false);
+    contact(viewport, 'move', 1, 350, 300);
+    act(() => vi.advanceTimersByTime(20));
+    expect(layer.style.willChange).toBe('transform');
+    contact(viewport, 'up', 1, 350, 300);
+    contact(viewport, 'up', 2, 440, 300);
+    expect(layer.style.willChange).toBe('');
+    expect(overlay.style.willChange).toBe('');
+    expect(overlay.hasAttribute('data-drawing-live')).toBe(false);
+  });
+
   it('places a point and a callout with one tap and uses two taps for a dimension', () => {
     const { viewport, onAddPoint, onSetCalloutTip, onCalloutDimsChange, update } = setup();
     const tap = (x: number, y: number) => {
