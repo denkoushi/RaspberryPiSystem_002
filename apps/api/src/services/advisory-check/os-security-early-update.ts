@@ -4,7 +4,7 @@ import type { OsSecurityUpdateRequest, OsSecurityUpdateTarget, Prisma } from '@p
 import { z } from 'zod';
 import { offsetDateTimeSchema } from '../../lib/offset-datetime-schema.js';
 import { prisma } from '../../lib/prisma.js';
-import type { logger } from '../../lib/logger.js';
+import { logger } from '../../lib/logger.js';
 import { loadHeartbeatAlertConfig } from '../clients/client-heartbeat-alert-policy.js';
 import { loadMonitoredHeartbeatClients } from '../clients/client-heartbeat-monitor.js';
 import { deliverSystemNotice } from '../kiosk-inquiry/system-notice.service.js';
@@ -156,6 +156,32 @@ export async function recordOsSecurityUpdateReport(clientId: string, report: OsS
       id: request.id, packages: request.packages, expiresAt: request.expiresAt.toISOString(),
     }));
   });
+}
+
+export async function processOsSecurityUpdateStatus(statusClientId: string, rawReport: unknown, now: Date) {
+  let osSecurityUpdateRequests: Awaited<ReturnType<typeof recordOsSecurityUpdateReport>>;
+  try {
+    const report = rawReport === undefined
+      ? undefined
+      : osSecurityUpdateReportSchema.safeParse(rawReport);
+    if (report?.success) {
+      osSecurityUpdateRequests = await recordOsSecurityUpdateReport(statusClientId, report.data, now);
+    } else {
+      if (report) {
+        logger.warn({ clientId: statusClientId, paths: report.error.issues.map(issue => issue.path) },
+          '[ClientTelemetry] invalid OS security update report');
+      }
+      // Keep an older status that finishes later from re-enabling the client.
+      await prisma.osSecurityUpdateClientReport.updateMany({
+        where: { clientId: statusClientId, receivedAt: { lte: now } },
+        data: { earlyEnabled: false, receivedAt: now },
+      });
+    }
+  } catch (error) {
+    logger.warn({ clientId: statusClientId, error: error instanceof Error ? error.name : 'unknown' },
+      '[ClientTelemetry] failed to process OS security update report');
+  }
+  return osSecurityUpdateRequests;
 }
 
 function describeClientNames(targets: OsSecurityUpdateTarget[], names: Map<string | null, string>) {

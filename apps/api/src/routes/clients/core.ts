@@ -5,6 +5,7 @@ import { ApiError } from '../../lib/errors.js';
 import { prisma } from '../../lib/prisma.js';
 import type { FastifyInstance } from 'fastify';
 
+import { processOsSecurityUpdateStatus } from '../../services/advisory-check/os-security-early-update.js';
 import {
   getClientStatusesWithLatestLogs,
   listClientDevices,
@@ -92,12 +93,16 @@ export async function registerClientCoreRoutes(app: FastifyInstance): Promise<vo
   app.post('/clients/status', async (request) => {
     const clientKey = requireClientKey(request.headers['x-client-key']);
     const { osSecurityUpdate, ...metrics } = metricSchema.parse(request.body);
-    return upsertClientStatus({
+    const { response, statusClientId, receivedAt } = await upsertClientStatus({
       clientKey,
       metrics,
-      osSecurityUpdate,
       requestId: request.id
     });
+    const osSecurityUpdateRequests = await processOsSecurityUpdateStatus(statusClientId, osSecurityUpdate, receivedAt);
+    return {
+      ...(osSecurityUpdateRequests !== undefined ? { osSecurityUpdateRequests } : {}),
+      ...response
+    };
   });
 
   app.post('/clients/logs', async (request) => {
