@@ -236,7 +236,7 @@ describe('torque OK/NG judgement paths (characterization)', () => {
     const session = await startSession(c.bolt);
     const response =
       path === 'manual'
-        ? await sendManual(session.id, c.value)
+        ? (await confirm(session.id, c.bolt), await sendManual(session.id, c.value))
         : path === 'agent'
           ? await sendAgent(session.id, c.bolt, await confirm(session.id, c.bolt), c.value, c.unit)
           : await sendOverride(session.id, await confirm(session.id, c.bolt), c.value, c.unit);
@@ -276,9 +276,25 @@ describe('torque OK/NG judgement paths (characterization)', () => {
     }
   });
 
+  describe('manual input on a template that requires the physical wrench confirmation', () => {
+    it('is refused until the current bolt is confirmed, and leaves no record', async () => {
+      const session = await startSession('B1');
+      const refused = await sendManual(session.id, 30);
+      expect(refused.statusCode, refused.body).toBe(409);
+      expect(refused.json().errorCode).toBe('CONFIRMATION_REQUIRED');
+      expect(await prisma.assemblyTorqueRecord.count({ where: { sessionId: session.id } })).toBe(0);
+
+      await confirm(session.id, 'B1');
+      const accepted = await sendManual(session.id, 30);
+      expect(accepted.statusCode, accepted.body).toBe(200);
+      expect(accepted.json().outcome.kind).toBe('accepted_ok');
+    });
+  });
+
   describe('three NG inputs above the upper limit in one session (B1, 33 N·m)', () => {
     it('manual: the 3rd NG requires an area restart', async () => {
       const session = await startSession('B1');
+      await confirm(session.id, 'B1');
       const outcomes: Array<Record<string, unknown>> = [];
       for (let i = 0; i < 3; i += 1) {
         const response = await sendManual(session.id, 33);

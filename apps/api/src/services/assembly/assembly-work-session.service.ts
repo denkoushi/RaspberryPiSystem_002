@@ -31,6 +31,7 @@ import {
   toNewtonMetresOrNull,
   UPPER_LIMIT_NG_AREA_RESTART_THRESHOLD
 } from '../torque-wrenches/torque-upper-limit-ng.policy.js';
+import { AssemblyTorqueTraceabilityService } from '../torque-wrenches/assembly-torque-traceability.service.js';
 export { assemblyWorkSessionDetailInclude, type AssemblyWorkSessionDetail } from './assembly-work-session-detail.js';
 
 export type AssemblyStartInput = {
@@ -215,6 +216,13 @@ function buildCheckItemsWithRecords(session: AssemblyWorkSessionDetail): Assembl
 }
 
 export class AssemblyWorkSessionService {
+  constructor(
+    private readonly torqueConfirmationGate: Pick<
+      AssemblyTorqueTraceabilityService,
+      'listUsableConfirmations'
+    > = new AssemblyTorqueTraceabilityService()
+  ) {}
+
   buildCheckSummary(session: AssemblyWorkSessionDetail): AssemblyCheckSummary {
     return buildCheckSummary(session);
   }
@@ -565,6 +573,15 @@ export class AssemblyWorkSessionService {
       }
       const current = findBoltPosition(session.template, session.currentBoltId);
       if (!current) throw new ApiError(409, '現在の締付箇所がテンプレートに存在しません');
+      // 現物確認が必須の型紙では、機器入力と同じく、今のボルトの現物確認が済むまで受け付けない。
+      if (resolveAssemblyTraceabilityMode(session.template.traceabilityMode) === 'REQUIRED') {
+        const confirmed = session.clientDeviceId
+          ? (await this.torqueConfirmationGate.listUsableConfirmations(tx, session, session.clientDeviceId)).length > 0
+          : false;
+        if (!confirmed) {
+          throw new ApiError(409, '先に現物確認を完了してください。', undefined, 'CONFIRMATION_REQUIRED');
+        }
+      }
       const attempt = nextAttempt(session, current.bolt.id);
       // 手入力の数字はボルトの単位で打つ約束。記録にはその単位と N·m の値も残す。
       const inputUnit = current.bolt.unit;
