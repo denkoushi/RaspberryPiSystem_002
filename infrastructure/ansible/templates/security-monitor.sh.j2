@@ -174,8 +174,10 @@ process_listen_ports() {
         fi
       done
 
-      # Only alert on ports that are not explicitly allowed
+      # Only alert on ports that are not explicitly allowed.
+      # An entry is a bare port (any protocol) or port/proto such as 123/udp.
       [[ "${allowed_set}" == *" ${port} "* ]] && continue
+      [[ "${allowed_set}" == *" ${port}/${proto} "* ]] && continue
       socket_key="${addr}:${port}(${proc:-unknown},${proto})"
       # Ephemeral UDP clients must persist across two consecutive observations.
       if [[ "${proto}" == "udp" && "${state}" == "UNCONN" ]] &&
@@ -191,7 +193,7 @@ process_listen_ports() {
     current_ports=$(echo "${lines}" | awk 'NR>2 {print $4}' | awk -F':' '{print $NF}' | sort -u)
     while read -r port; do
       [[ -z "${port}" ]] && continue
-      [[ "${allowed_set}" == *" ${port} "* ]] || unexpected+=("${port}")
+      [[ "${allowed_set}" == *" ${port} "* || "${allowed_set}" == *" ${port}/"* ]] || unexpected+=("${port}")
     done <<< "${current_ports}"
   fi
 

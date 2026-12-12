@@ -179,6 +179,12 @@ class SecurityMonitorTests(unittest.TestCase):
         self.run_monitor(tcp)
         self.assertFalse(self.ephemeral_state.exists())
 
+    def test_port_with_protocol_allows_only_that_protocol(self):
+        allowed = {"ALLOWED_LISTEN_PORTS": "22 80 443 5900 123/udp"}
+        self.assertNotIn("ports-unexpected", self.run_monitor(socket_line(port=123, proc="chronyd"), **allowed))
+        self.assertIn("ports-unexpected", self.run_monitor(
+            socket_line(port=123, proc="chronyd", proto="tcp", state="LISTEN"), **allowed))
+
     def test_allowed_ports_and_existing_ignore_rules_still_apply(self):
         lines = (
             socket_line(proc="tailscaled") + socket_line(port=22)

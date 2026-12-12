@@ -27,6 +27,15 @@
       - (pi5_chrony_conf.content | b64decode) is search('(?m)^\s*confdir\s+/etc/chrony/conf\.d\b')
     fail_msg: /etc/chrony/chrony.conf has no confdir line for /etc/chrony/conf.d, so the drop-in would not be read.
 
+# Open UFW before placing the drop-in, so a UFW failure cannot leave a changed
+# drop-in that a rerun would see as unchanged and never restart chrony for.
+- name: Allow NTP from LAN networks
+  ansible.builtin.command: "ufw allow from {{ item }} to any port 123 proto udp"
+  register: ufw_allow_ntp_nets_result
+  changed_when: "'Skipping' not in (ufw_allow_ntp_nets_result.stdout | default(''))"
+  loop: "{{ pi5_time_server_allowed_networks | default([]) }}"
+  when: ufw_enabled | default(false)
+
 - name: Deploy chrony LAN time server drop-in
   ansible.builtin.template:
     src: "{{ playbook_dir }}/../templates/pi5-chrony-time-server.conf.j2"
@@ -35,13 +44,6 @@
     group: root
     mode: '0644'
   register: pi5_chrony_dropin
-
-- name: Allow NTP from LAN networks
-  ansible.builtin.command: "ufw allow from {{ item }} to any port 123 proto udp"
-  register: ufw_allow_ntp_nets_result
-  changed_when: "'Skipping' not in (ufw_allow_ntp_nets_result.stdout | default(''))"
-  loop: "{{ pi5_time_server_allowed_networks | default([]) }}"
-  when: ufw_enabled | default(false)
 
 - name: Enable and start chrony
   ansible.builtin.systemd:

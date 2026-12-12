@@ -20,7 +20,7 @@ systemd-timesyncd は chrony と入れ替わりで外れる。Pi4 側を Pi5 に
 
 標準デプロイでは入らない。次の順に、それぞれまず `--check --diff`、次に本適用する。
 
-1. `harden-server-ports.yml`(監視の許可ポートに 123 を足す)
+1. `harden-server-ports.yml`(監視の許可ポートに `123/udp` を足す。TCP の 123 は許可しない)
 2. `prepare-pi5-time-server.yml` を `-e pi5_time_server_delivery_approved=true --limit raspberrypi5` で
 
 `--check` では ufw の command と apt の入れ替えの結果は確かめられない。

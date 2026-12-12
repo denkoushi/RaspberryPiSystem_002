@@ -51,10 +51,10 @@ class Pi5TimeServerTest(unittest.TestCase):
         if yaml is not None:
             data = yaml.safe_load(text)
             self.assertEqual(data['pi5_time_server_allowed_networks'], ['192.168.10.0/24'])
-            self.assertIn('123', data['security_monitor_allowed_listen_ports'].split())
+            self.assertIn('123/udp', data['security_monitor_allowed_listen_ports'].split())
         else:
             self.assertRegex(text, r'pi5_time_server_allowed_networks:\s+- "192\.168\.10\.0/24"')
-            self.assertRegex(text, r'security_monitor_allowed_listen_ports: "[^"]*\b123\b')
+            self.assertRegex(text, r'security_monitor_allowed_listen_ports: "[^"]*\b123/udp\b')
 
     def test_static_contract_list(self):
         self.assertIn('playbooks/prepare-pi5-time-server.yml', CONTRACTS.read_text())
