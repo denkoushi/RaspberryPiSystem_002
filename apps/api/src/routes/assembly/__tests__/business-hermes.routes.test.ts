@@ -286,6 +286,12 @@ describe('business Hermes routes', () => {
     expect(call).toEqual(expect.objectContaining({ consultationId: id, message: '今日の検索の予定は' }));
     expect(call).not.toHaveProperty('speechAlternatives');
     expect(call).not.toHaveProperty('inputMode');
+    expect(call).toEqual(expect.objectContaining({ voice: { speechAlternatives: [alternative] } }));
+
+    consultationService.chat.mockClear();
+    const typed = await send({ consultationId: id, message: '今日の検索の予定は' });
+    expect(typed.statusCode).toBe(200);
+    expect(consultationService.chat.mock.calls[0]?.[0]).not.toHaveProperty('voice');
 
     consultationService.chat.mockClear();
     const rejected = [

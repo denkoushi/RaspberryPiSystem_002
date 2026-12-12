@@ -13,6 +13,7 @@ import { BusinessHermesConsultationService, troubleCategory } from './business-h
 import { CACHED_QUESTION_PREFIX, SOURCE_QUESTION_PREFIX } from './business-hermes-answer-cache.js';
 import { projectTrustedEvidence } from './business-hermes-evidence.js';
 import { KioskOperationGuideIndex } from '../assembly/kiosk-operation-guide.service.js';
+import { BusinessHermesVoiceAnswer } from './business-hermes-voice-answer.js';
 import { modelState, signageToolProposal } from './business-hermes-responses.js';
 
 const testCaller = { kind: 'user', userId: 'manager', role: 'MANAGER' } as const;
@@ -2690,6 +2691,69 @@ describe('BusinessHermesConsultationService', () => {
   });
 });
 
+
+describe('voice questions', () => {
+  const route = (type: string, direct: boolean) => ({ route: { type, restatement: '研削の今の予定', correctedQuestion: null }, question: '今日の検索の予定は', direct, diagnostic: { type, elapsedMs: 1, corrected: false } });
+  const voiceAnswer = (type: string, direct: boolean, text: string | null) => ({
+    route: vi.fn().mockResolvedValue(route(type, direct)), directText: vi.fn().mockResolvedValue(text),
+    store: (...args: Parameters<BusinessHermesVoiceAnswer['store']>) => new BusinessHermesVoiceAnswer().store(...args)
+  });
+
+  it('answers a direct voice type without the choice step or Hermes', async () => {
+    const fixture = dbFixture(true);
+    const fetchImpl = vi.fn();
+    const voice = voiceAnswer('grinding_schedule', true, '研削の今の予定ですね。G1は部品2です。');
+    const service = new BusinessHermesConsultationService({ db: fixture.db as never, fetchImpl, voiceAnswer: voice as never });
+    const result = await service.chat({ caller: testCaller, consultationId, message: '今日の検索の予定は', clientDeviceId: 'device-a', voice: { speechAlternatives: [] } });
+    expect(result.status).toBe('ready');
+    expect(result.message).toBe('研削の今の予定ですね。G1は部品2です。');
+    expect(result.confirmation).toBeUndefined();
+    expect(result.needsClarification).toBe(false);
+    expect(voice.directText).toHaveBeenCalledWith(expect.objectContaining({ direct: true }), 'device-a');
+    expect(fetchImpl).not.toHaveBeenCalled();
+    expect(fixture.messages.at(-1)).toMatchObject({ role: 'assistant', content: '研削の今の予定ですね。G1は部品2です。' });
+  });
+
+  it('skips the choice step for a non-direct voice type and goes to the answer path', async () => {
+    const fixture = dbFixture(true);
+    const fetchImpl = vi.fn().mockImplementation(async () => new Response(`data: ${JSON.stringify({ type: 'response.completed', response: {
+      status: 'completed', output_text: JSON.stringify({ message: '確認済みの回答', needsClarification: false }) } })}\n\n`));
+    const voice = voiceAnswer('nonconformity', false, null);
+    const service = new BusinessHermesConsultationService({ db: fixture.db as never, fetchImpl, voiceAnswer: voice as never,
+      config: { baseUrl: 'http://hermes.local', apiKey: 'secret', model: 'chat' } });
+    const result = await service.chat({ caller: testCaller, consultationId, message: '不適合番号7943の対策を教えて', voice: {} });
+    expect(result.message).not.toContain('下から選んでください');
+    expect(result.confirmation).toBeUndefined();
+    expect(voice.directText).not.toHaveBeenCalled();
+    expect(fetchImpl).toHaveBeenCalled();
+  });
+
+  it('falls through to the normal path when a direct type has no text', async () => {
+    const fixture = dbFixture(true);
+    const fetchImpl = vi.fn().mockImplementation(async () => new Response(`data: ${JSON.stringify({ type: 'response.completed', response: {
+      status: 'completed', output_text: JSON.stringify({ message: '通常の回答', needsClarification: false }) } })}\n\n`));
+    const voice = voiceAnswer('grinding_arrived', true, null);
+    const service = new BusinessHermesConsultationService({ db: fixture.db as never, fetchImpl, voiceAnswer: voice as never,
+      config: { baseUrl: 'http://hermes.local', apiKey: 'secret', model: 'chat' } });
+    const result = await service.chat({ caller: testCaller, consultationId, message: '着いている部品は', voice: {} });
+    expect(voice.directText).toHaveBeenCalledTimes(1);
+    expect(result.confirmation).toBeUndefined();
+    expect(fetchImpl).toHaveBeenCalled();
+  });
+
+  it('does not route a voice reply to an open question from Hermes', async () => {
+    const fixture = dbFixture(false);
+    (fixture.row as { openQuestions: unknown }).openQuestions = ['どの機械ですか'];
+    const fetchImpl = vi.fn().mockImplementation(async () => new Response(`data: ${JSON.stringify({ type: 'response.completed', response: {
+      status: 'completed', output_text: JSON.stringify({ message: 'G1の回答', needsClarification: false }) } })}\n\n`));
+    const voice = voiceAnswer('grinding_schedule', true, '研削の今の予定ですね。');
+    const service = new BusinessHermesConsultationService({ db: fixture.db as never, fetchImpl, voiceAnswer: voice as never,
+      config: { baseUrl: 'http://hermes.local', apiKey: 'secret', model: 'chat' } });
+    await service.chat({ caller: testCaller, consultationId, message: 'G1です', voice: {} });
+    expect(voice.route).not.toHaveBeenCalled();
+    expect(fetchImpl).toHaveBeenCalled();
+  });
+});
 
 describe('modelState operation guide routing', () => {
   it.each(['operation_guide', 'trouble_report', 'record_search', 'handoff'])('accepts %s with camelCase or snake_case keys', (route) => {

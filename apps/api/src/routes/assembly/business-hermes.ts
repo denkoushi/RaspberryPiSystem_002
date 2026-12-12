@@ -37,8 +37,8 @@ const chatBodySchema = z.object({
     option: z.string().trim().min(1).max(120)
   }).optional(),
   scanValue: z.string().trim().min(1).max(500).optional(),
-  // 研削アプリの声の質問。聞き違いの候補(例: 検索→研削)を一緒に送れるように先に受け付ける。
-  // 答え方への反映は別の変更で行い、今は受け付けるだけ。
+  // 研削アプリの声の質問。inputMode=voice のときは選択肢の段を飛ばし、業務 LLM で種類に振り分けて答える。
+  // 聞き違いの候補(例: 検索→研削)は振り分けの手がかりにだけ使う。
   inputMode: z.enum(['voice']).optional(),
   speechAlternatives: z.array(z.object({
     text: z.string().trim().min(1).max(4_000),
@@ -189,6 +189,7 @@ export async function registerBusinessHermesRoutes(
           message: body.message,
           selection: body.selection,
           scanValue: body.scanValue,
+          ...(body.inputMode === 'voice' ? { voice: { speechAlternatives: body.speechAlternatives } } : {}),
           actor: request.user ? { userId: request.user.id, role: request.user.role } : undefined,
           signal: abortController.signal
         });

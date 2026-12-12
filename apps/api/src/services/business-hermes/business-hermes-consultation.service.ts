@@ -15,6 +15,7 @@ import { assertConsultationWritable, type BusinessHermesConsultationCaller, type
 import { BusinessHermesScanResolver, type BusinessHermesScanResolution } from './business-hermes-scan.service.js';
 import { BusinessHermesAnswerCache, CACHED_QUESTION_PREFIX, SOURCE_QUESTION_PREFIX, experienceSchema, EXPERIENCE_KIND } from './business-hermes-answer-cache.js';
 import { BusinessHermesPreparedAnswer } from './business-hermes-prepared-answer.js';
+import { defaultVoiceAnswer, type BusinessHermesVoiceAnswer, type BusinessHermesVoiceInput } from './business-hermes-voice-answer.js';
 import type { ReceiptLog } from './hermes-search-receipt-log.js';
 import {
   BusinessHermesMcpService,
@@ -50,6 +51,7 @@ import {
   type ConsultationEvidence,
 } from './business-hermes-evidence.js';
 import { isSignageCanvasLayout } from '../signage/signage-layout.types.js';
+import { holdBusinessHermesRuntime } from './business-hermes-runtime-ready.js';
 import { businessHermesSourceDefinition, kioskOperationGuideSourceDefinition, businessHermesSourceDefinitionList } from './business-hermes-source-adapters.js';
 
 import { isOperationHowToQuestion, kioskOperationGuide, type KioskOperationGuideIndex } from '../assembly/kiosk-operation-guide.service.js';
@@ -154,7 +156,7 @@ type ConsultationDeps = {
   openJevIntentSelector?: BusinessHermesOpenJevIntentSelector;
   openJevResponder?: BusinessHermesOpenJevResponder;
   answerCache?: Pick<BusinessHermesAnswerCache, 'suggest' | 'answer'> & Partial<Pick<BusinessHermesAnswerCache, 'candidates' | 'source' | 'isEnabled' | 'remember' | 'feedback'>>;
-  preparedAnswer?: Pick<BusinessHermesPreparedAnswer, 'answer'>;
+  preparedAnswer?: Pick<BusinessHermesPreparedAnswer, 'answer'>; voiceAnswer?: Pick<BusinessHermesVoiceAnswer, 'route' | 'directText' | 'store'>;
   signageControl?: Pick<BusinessHermesMcpService, 'applySignageProposal' | 'prepareSignageProposal'>;
 };
 
@@ -188,27 +190,6 @@ type LearningMeasurement = {
   inferences: InferenceMeasurement[];
   sourceGuardFailure?: Record<string, unknown>;
 };
-
-function waitForRuntimeReady(promise: Promise<void>, signal: AbortSignal): Promise<void> {
-  if (signal.aborted) return Promise.reject(new DOMException('The operation was aborted.', 'AbortError'));
-  return new Promise<void>((resolve, reject) => {
-    const onAbort = () => {
-      signal.removeEventListener('abort', onAbort);
-      reject(new DOMException('The operation was aborted.', 'AbortError'));
-    };
-    signal.addEventListener('abort', onAbort, { once: true });
-    promise.then(
-      () => {
-        signal.removeEventListener('abort', onAbort);
-        resolve();
-      },
-      (error) => {
-        signal.removeEventListener('abort', onAbort);
-        reject(error);
-      }
-    );
-  });
-}
 
 const MAX_HISTORY = 40;
 const INTENT_CONFIRMATION_TITLE = '相談の目的';
@@ -808,7 +789,7 @@ export class BusinessHermesConsultationService {
     return Boolean(controller || speculative);
   }
 
-  async chat(input: { caller: BusinessHermesConsultationCaller; consultationId: string; message: string; selection?: BusinessHermesSelection; scanValue?: string; actor?: BusinessHermesConsultationActor; signal?: AbortSignal; clientDeviceId?: string }): Promise<BusinessHermesConsultationChatResponse> {
+  async chat(input: { caller: BusinessHermesConsultationCaller; consultationId: string; message: string; selection?: BusinessHermesSelection; scanValue?: string; actor?: BusinessHermesConsultationActor; signal?: AbortSignal; clientDeviceId?: string; voice?: BusinessHermesVoiceInput }): Promise<BusinessHermesConsultationChatResponse> {
     if (!await assertConsultationWritable(this.db, input.consultationId, input.caller)) return this.failure(input.consultationId, 'HERMES_CONSULTATION_NOT_FOUND');
     const message = cleanMessage(input.message);
     if (!message) return this.failure(input.consultationId, 'HERMES_EMPTY_REQUEST');
@@ -831,7 +812,7 @@ export class BusinessHermesConsultationService {
       kind: 'business-hermes-learning-v1', timingBoundary: 'server-through-response-assembly-v1', runId: randomUUID(), startedAt: new Date().toISOString(),
       recipeVersion: QUESTION_RECIPE_VERSION, prefetch: 'none', inferences: []
     };
-    const run = this.performChat(input.consultationId, message, selection, scanValue, input.actor, controller.signal, measurement, input.clientDeviceId);
+    const run = this.performChat(input.consultationId, message, selection, scanValue, input.actor, controller.signal, measurement, input.clientDeviceId, input.voice);
     inFlight.set(input.consultationId, run);
     try {
       const result = await run;
@@ -913,7 +894,7 @@ export class BusinessHermesConsultationService {
     };
   }
 
-  private async performChat(consultationId: string, message: string, selection?: BusinessHermesSelection, scanValue?: string, actor?: BusinessHermesConsultationActor, externalSignal?: AbortSignal, measurement?: LearningMeasurement, clientDeviceId?: string): Promise<BusinessHermesConsultationChatResponse> {
+  private async performChat(consultationId: string, message: string, selection?: BusinessHermesSelection, scanValue?: string, actor?: BusinessHermesConsultationActor, externalSignal?: AbortSignal, measurement?: LearningMeasurement, clientDeviceId?: string, voice?: BusinessHermesVoiceInput): Promise<BusinessHermesConsultationChatResponse> {
     const consultation = await this.get(consultationId);
     if (!consultation) return this.failure(consultationId, 'HERMES_CONSULTATION_NOT_FOUND');
     if (externalSignal?.aborted) return this.failure(consultationId, 'HERMES_TIMEOUT');
@@ -1020,8 +1001,13 @@ export class BusinessHermesConsultationService {
       history: consultation.messages.slice(-8).map(({ role, content, recordIds }) => ({ role, content, recordIds })),
       ...(priorConditions ? { previousConditions: priorConditions } : {})
     };
+    // 研削アプリの声: 選択肢の段を飛ばし、業務 LLM の振り分けで決まった種類はすぐ答える。
+    const voiceAnswer = this.deps.voiceAnswer ?? defaultVoiceAnswer();
+    // A voice turn that answers Hermes's own open question stays on the existing path.
+    const voiceTurn = voice && !selection && !scanValue && !pendingIntent && !pendingSignageConfirmation && !pendingSourceCandidate && consultation.openQuestions.length === 0 && !isSignageRequest(message)
+      ? await voiceAnswer.route({ message, voice, history: consultation.messages, signal: externalSignal, measurement }) : undefined;
     const sourceCandidateQuestion = pendingSourceCandidateQuestion(consultation.messages, lastMessage);
-    const groundingRequest = sourceCandidateQuestion && selection
+    const groundingRequest = voiceTurn ? voiceTurn.question : sourceCandidateQuestion && selection
       ? [sourceCandidateQuestion, message].filter(Boolean).join('\n')
       : (completingIntent || Boolean(selection)) && intentQuestion
       ? [intentQuestion, message].join('\n')
@@ -1043,8 +1029,13 @@ export class BusinessHermesConsultationService {
       // A how-to question typed after "no guide yet" is a new guide question; the LLM would only ask it back.
       const families = await this.resolveFamilies(message);
       if (this.operationGuide.matchStrength(message, { families }) !== 'none') retriedGuideFamilies = families;
+    } else if (voiceTurn?.route?.type === 'operation_guide' && this.operationGuide.isEnabled()) {
+      const families = await this.resolveFamilies(voiceTurn.question);
+      if (this.operationGuide.matchStrength(voiceTurn.question, { families }) !== 'none') retriedGuideFamilies = families;
     }
-    const sourceGrounding = scanValue || directGuide || directTrouble || continuedFamilies || retriedGuideFamilies ? undefined : this.deps.openJevGrounder
+    // Only a voice answer that was actually produced skips grounding; a fallback grounds as usual.
+    const voiceText = voiceTurn?.direct ? await voiceAnswer.directText(voiceTurn, clientDeviceId) : null;
+    const sourceGrounding = scanValue || directGuide || directTrouble || continuedFamilies || retriedGuideFamilies || voiceText ? undefined : this.deps.openJevGrounder
       ? await this.deps.openJevGrounder({ request: groundingRequest, references: storedEvidenceForCase,
         history: consultation.messages.slice(-8).map(({ role, content, recordIds }) => ({ role, content, recordIds })) })
       : firstQuestion && this.deps.openJevIntentSelector ? undefined
@@ -1065,6 +1056,7 @@ export class BusinessHermesConsultationService {
     } });
     if (measurement) measurement.userMessageId = userMessage.id;
     if (externalSignal?.aborted) return this.failure(consultationId, 'HERMES_TIMEOUT');
+    if (voiceTurn && voiceText) return voiceAnswer.store({ db: this.db, get: (id) => this.get(id), failure: (id, code) => this.failure(id, code), appendReceipt: (route, question) => this.appendRouteReceipt(route, false, true, question) }, consultationId, voiceText, voiceTurn, measurement, firstQuestion ? voiceTurn.question : undefined);
     if (directTrouble && intentQuestion) {
       return this.handleTroubleReport(consultationId, intentQuestion, clientDeviceId, measurement);
     }
@@ -1076,13 +1068,13 @@ export class BusinessHermesConsultationService {
       const families = [...new Set([...continuedFamilies, ...await this.resolveFamilies(message)])];
       return this.answerOperationGuide(consultationId, message, families, measurement, true);
     }
-    if (retriedGuideFamilies) return this.answerOperationGuide(consultationId, message, retriedGuideFamilies, measurement);
+    if (retriedGuideFamilies) return this.answerOperationGuide(consultationId, voiceTurn?.question ?? message, retriedGuideFamilies, measurement);
     if (this.deps.openJevGrounder && sourceGrounding && !sourceGrounding.conditions) {
       const candidateConfirmation = sourceCandidateConfirmation(sourceGrounding);
       if (candidateConfirmation) return this.askForSourceCandidate(consultationId, candidateConfirmation);
     }
     // Display deterministic question recipes immediately; inference runs independently.
-    if ((firstQuestion && !this.deps.openJevGrounder) || supplementRequested) {
+    if ((firstQuestion && !this.deps.openJevGrounder && !voiceTurn) || supplementRequested) {
       if (measurement) measurement.phase = 'choice';
       const prompt = firstQuestion ? '知りたい内容' : INTENT_SUPPLEMENT_PROMPT;
       const cachedQuestion = firstQuestion && consultation.relatedIdentifiers.length === 0
@@ -1133,7 +1125,7 @@ export class BusinessHermesConsultationService {
       await this.db.businessHermesConsultation.update({ where: { id: consultationId }, data: { openQuestions: asJson([]) } });
       consultation.openQuestions = [];
     }
-    const requestInput = this.inferenceInput(consultation, message, selection, intentQuestion, availableEvidenceForModel, scanResolution, false, sourceGrounding, displayedEvidenceForModel, priorConditions);
+    const requestInput = this.inferenceInput(consultation, voiceTurn?.question ?? message, selection, intentQuestion, availableEvidenceForModel, scanResolution, false, sourceGrounding, displayedEvidenceForModel, priorConditions);
     if (measurement) {
       const context = { ...requestInput };
       delete context.questionRecipe;
@@ -1656,23 +1648,8 @@ export class BusinessHermesConsultationService {
     const timeout = setTimeout(() => controller.abort(), Math.max(500, Math.min(300_000, config.timeoutMs ?? 180_000)));
     try {
       if (runtime) {
-        controller.signal.throwIfAborted();
-        const ready = runtime.ensureReady('business_hermes');
-        try {
-          await waitForRuntimeReady(ready, controller.signal);
-          runtimeHeld = true;
-        } catch (error) {
-          if (error instanceof Error && error.name === 'AbortError') {
-            // The shared runtime preparation must finish for its own lease
-            // accounting, but this consultation no longer waits for it.
-            void ready.then(
-              () => runtime.release('business_hermes'),
-              () => undefined
-            ).catch(() => undefined);
-            throw error;
-          }
-          throw error;
-        }
+        await holdBusinessHermesRuntime(runtime, controller.signal);
+        runtimeHeld = true;
       }
       controller.signal.throwIfAborted();
       if (measurement) measurement.runtimeReadyMs = performance.now() - started;
