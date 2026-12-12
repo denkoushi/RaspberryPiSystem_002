@@ -22,7 +22,7 @@ export class ProcedureSpeechToTextService {
     catch { return false; }
   }
 
-  async transcribe(audio: Buffer, contentType: string, signal: AbortSignal, hintKey?: string): Promise<{ text: string; heardText?: string }> {
+  async transcribe(audio: Buffer, contentType: string, signal: AbortSignal, hintKey?: string): Promise<{ text: string; alternatives?: { text: string; replacements: { from: string; to: string }[] }[] }> {
     try {
       signal.throwIfAborted();
       if (audio.length > PROCEDURE_AUDIO_MAX_BYTES) throw procedureSpeechToTextError(413);
@@ -42,8 +42,9 @@ export class ProcedureSpeechToTextService {
           const context = hintKey as keyof typeof PROCEDURE_SPEECH_HOMOPHONES;
           const resolved = resolveDomainHomophones(heard, PROCEDURE_SPEECH_HOMOPHONES[context].entries, PROCEDURE_SPEECH_HINTS[context].split('、'));
           if (resolved.text !== heard) {
-            logger.info({ context: hintKey, replacements: resolved.replacements }, 'assembly_procedure_speech_homophone_resolved');
-            return { text: resolved.text, heardText: heard };
+            logger.info({ context: hintKey, replacements: resolved.replacements }, 'assembly_procedure_speech_homophone_candidate');
+            // The chat accepts at most 10 pairs per alternative.
+            return { text: heard, alternatives: [{ text: resolved.text, replacements: resolved.replacements.slice(0, 10) }] };
           }
         }
       } catch { /* Homophone correction must never interrupt dictation. */ }

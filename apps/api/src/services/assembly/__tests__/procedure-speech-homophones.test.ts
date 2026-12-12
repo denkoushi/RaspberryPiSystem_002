@@ -41,5 +41,6 @@ describe('generated homophones', () => {
   it('grinding-chat maps 検索 to 研削', () => {
     const entry = PROCEDURE_SPEECH_HOMOPHONES['grinding-chat'].entries.find(e => e.word === '研削');
     expect(entry?.heard).toContain('検索');
+    expect(entry?.heard).toEqual(expect.arrayContaining(['ケンサク', 'けんさく']));
   });
 });

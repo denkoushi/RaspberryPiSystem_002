@@ -24,6 +24,7 @@ const OUT = join(dirname(fileURLToPath(import.meta.url)), '../src/services/assem
 type Token = { reading?: string };
 type Tokenizer = { tokenize(text: string): Token[] };
 
+const toHiragana = (s: string): string => s.replace(/[ァ-ヶ]/g, c => String.fromCharCode(c.charCodeAt(0) - 0x60));
 const moraCount = (reading: string): number => [...reading].filter(c => !SMALL_KANA.has(c)).length;
 
 async function main(): Promise<void> {
@@ -63,6 +64,7 @@ async function main(): Promise<void> {
     const entries = unique
       .map(({ word, reading }) => {
         const heard = [...new Set(rows.filter(r => r.reading === reading && r.surface !== word && [...r.surface].length >= 2 && !words.includes(r.surface)).map(r => r.surface))].sort();
+        for (const kana of [reading, toHiragana(reading)]) if (kana !== word && !heard.includes(kana)) heard.push(kana);
         return { word, reading, heard };
       })
       .filter(e => e.heard.length > 0);

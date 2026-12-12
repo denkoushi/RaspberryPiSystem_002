@@ -73,14 +73,14 @@ internal class GrindingVoiceChat(
         }
         showStatus("文字にしています")
         val api = GrindingApi(key)
-        request({ api.transcribe(wav) }) { text ->
-            state.transcribed(text.isNotBlank())
-            if (text.isBlank()) end("聞き取れませんでした") else ask(api, text)
+        request({ api.transcribe(wav) }) { heard ->
+            state.transcribed(heard.text.isNotBlank())
+            if (heard.text.isBlank()) end("聞き取れませんでした") else ask(api, heard)
         }
     }
 
-    private fun ask(api: GrindingApi, question: String) {
-        messages.add(true to question)
+    private fun ask(api: GrindingApi, question: GrindingApi.Transcript) {
+        messages.add(true to question.text)
         showStatus("調べています")
         val id = consultationId?.takeIf { SystemClock.elapsedRealtime() - consultationUsedAt < CONSULTATION_REUSE_MS }
         if (id != null) ask(api, id, question)
@@ -91,8 +91,8 @@ internal class GrindingVoiceChat(
         }
     }
 
-    private fun ask(api: GrindingApi, id: String, question: String) {
-        request({ api.chat(id, question) }) { reply ->
+    private fun ask(api: GrindingApi, id: String, question: GrindingApi.Transcript) {
+        request({ api.chat(id, question.text, question.alternatives) }) { reply ->
             consultationUsedAt = SystemClock.elapsedRealtime()
             messages.add(false to reply)
             end("")

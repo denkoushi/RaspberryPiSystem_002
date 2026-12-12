@@ -43,18 +43,35 @@ describe('procedure speech to text service', () => {
   });
   describe('homophone resolution', () => {
     const say = (text: string, key?: string) => { vi.mocked(port.transcribe).mockResolvedValue(text); return service.transcribe(audio, 'audio/webm', signal, key); };
-    it('replaces a same-reading word in grinding-chat and logs only the pair', async () => {
+    it('keeps the raw text and offers a candidate in grinding-chat, logging only the pair', async () => {
       const info = vi.spyOn(logger, 'info').mockImplementation(() => {});
-      expect(await say('今日の検索の予定は?', 'grinding-chat')).toEqual({ text: '今日の研削の予定は?', heardText: '今日の検索の予定は?' });
-      expect(info).toHaveBeenCalledExactlyOnceWith({ context: 'grinding-chat', replacements: [{ from: '検索', to: '研削' }] }, 'assembly_procedure_speech_homophone_resolved');
+      expect(await say('今日の検索の予定は?', 'grinding-chat')).toEqual({
+        text: '今日の検索の予定は?',
+        alternatives: [{ text: '今日の研削の予定は?', replacements: [{ from: '検索', to: '研削' }] }]
+      });
+      expect(info).toHaveBeenCalledExactlyOnceWith({ context: 'grinding-chat', replacements: [{ from: '検索', to: '研削' }] }, 'assembly_procedure_speech_homophone_candidate');
     });
-    it.each(['検査の進捗は?', '完了は何件?', '581', '5 8 1', '研削の着の件数は?'])('leaves %s unchanged in grinding-chat', async text => {
-      expect(await say(text, 'grinding-chat')).toEqual({ text });
+    it('only proposes a candidate for a genuine use of the word', async () => {
+      expect(await say('製番で検索して', 'grinding-chat')).toEqual({
+        text: '製番で検索して',
+        alternatives: [{ text: '製番で研削して', replacements: [{ from: '検索', to: '研削' }] }]
+      });
     });
-    it.each(['procedure-grinding', 'toString', '__proto__'])('does not correct in %s', async key => {
+    it('offers a candidate for a kana transcript', async () => {
+      expect(await say('けんさくの予定', 'grinding-chat')).toEqual({
+        text: 'けんさくの予定',
+        alternatives: [{ text: '研削の予定', replacements: [{ from: 'けんさく', to: '研削' }] }]
+      });
+    });
+    it.each(['検査の進捗は?', '完了は何件?', '581', '5 8 1', '研削の着の件数は?'])('returns only the text for %s in grinding-chat', async text => {
+      const result = await say(text, 'grinding-chat');
+      expect(result).toEqual({ text });
+      expect(result).not.toHaveProperty('alternatives');
+    });
+    it.each(['procedure-grinding', 'toString', '__proto__'])('has no alternatives in %s', async key => {
       expect(await say('今日の検索の予定は?', key)).toEqual({ text: '今日の検索の予定は?' });
     });
-    it('does not correct when the kill switch is off', async () => {
+    it('has no alternatives when the kill switch is off', async () => {
       env.PROCEDURE_SPEECH_TO_TEXT_HINTS_ENABLED = false;
       expect(await say('今日の検索の予定は?', 'grinding-chat')).toEqual({ text: '今日の検索の予定は?' });
     });
