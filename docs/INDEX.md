@@ -1861,6 +1861,7 @@
 | [ADR-20260924-ai-agent-rules-context-slimming.md](./decisions/ADR-20260924-ai-agent-rules-context-slimming.md) | AI向け常時ルールの削減と正本一本化 |
 | [ADR-20261011-procedure-voice-input.md](./decisions/ADR-20261011-procedure-voice-input.md) | 要領書音声入力: 既定OFFの工場GPU中継、端末内フォールバック、既存LLM書き直し（実機受入未実施） |
 | [ADR-20261116-refactoring-target-selection.md](./decisions/ADR-20261116-refactoring-target-selection.md) | リファクタリングは変更の多さと広さで対象を選び、テストで固定してから1 PR 1種類で進める |
+| [ADR-20261212-ten-year-architecture-directions.md](./decisions/ADR-20261212-ten-year-architecture-directions.md) | 反映の仕組み・現場の端末側・データの作りを、次に触るときに寄せる方向(10年の保守のレビューから) |
 
 ### モジュール仕様（modules/）
 
