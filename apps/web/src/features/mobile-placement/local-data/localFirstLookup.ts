@@ -1,3 +1,4 @@
+import { raceWithTimeout } from '../../../lib/raceWithTimeout';
 import { mobileRequest } from '../connectivity';
 import { canSyncNow } from '../sync/networkGate';
 
@@ -11,13 +12,8 @@ import type { SlipPairMatchInput } from '@raspi-system/slip-match-core';
 /** A long local-data publish holds the IndexedDB stores; answer from the server instead of waiting. */
 export const LOCAL_READ_TIMEOUT_MS = 2000;
 
-async function readLocal<T>(read: () => Promise<T | null>, timeoutMs = LOCAL_READ_TIMEOUT_MS): Promise<T | null> {
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  try {
-    return await Promise.race([read(), new Promise<null>((resolve) => { timer = setTimeout(() => resolve(null), timeoutMs); })]);
-  } finally {
-    clearTimeout(timer);
-  }
+function readLocal<T>(read: () => Promise<T | null>, timeoutMs = LOCAL_READ_TIMEOUT_MS): Promise<T | null> {
+  return raceWithTimeout(read(), timeoutMs, null);
 }
 
 export async function lookupPurchaseLocalFirst(order: string, server: () => Promise<PurchaseOrderLookupResponse>,

@@ -319,7 +319,7 @@ export function useSelfInspectionSessionActions(sessionContext: ReturnType<typeo
     if (latestSessionRef.current?.id !== session.id) return null;
     const draftForSave = getDraftForSave(latestSessionRef.current ?? session, entryIndex);
     if (!draftForSave) return null;
-    const { draft, revision, existing } = draftForSave;
+    const { draft, acknowledged: acknowledgedByPointId, revision, existing } = draftForSave;
     const isSelectedEntry = entryIndex === selectedEntryIndex;
     const saveState = resolveSelfInspectionSaveActionState({
       ...sessionActionContext,
@@ -343,7 +343,6 @@ export function useSelfInspectionSessionActions(sessionContext: ReturnType<typeo
     }
     persistInFlightRef.current = true;
     setActionError(null);
-    const acknowledgedByPointId = outOfToleranceAcknowledgedByEntryIndex[entryIndex] ?? {};
     const payload = {
       measurementActorAuthenticationId: activeMeasurementActorAuthentication.id,
       measuringInstrumentTagUid: isSelectedEntry ? registration.measuringInstrumentTagUid : null,

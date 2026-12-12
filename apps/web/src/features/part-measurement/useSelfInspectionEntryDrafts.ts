@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 
 import { useUpsertSelfInspectionDraftEntry } from '../../api/hooks';
+import { raceWithTimeout } from '../../lib/raceWithTimeout';
 
 import { isSelfInspectionEntryDraftDirty } from './selfInspectionEntryDraft';
 import { buildSelfInspectionOutOfToleranceAcknowledgements } from './selfInspectionOutOfToleranceUiState';
@@ -123,6 +124,11 @@ export function useSelfInspectionEntryDrafts({
   const autosavedEntriesRef = useRef<Partial<Record<number, SelfInspectionLotEntryDto>>>({});
   const sessionKey = session?.id;
   const focusedEntry = session?.focusedEntry;
+  // 保存ボタンが自動保存を待つ間に入力が変わっても、待った後は最新の入力で送る。
+  const latestDraftValuesRef = useRef(draftValuesByEntryIndex);
+  latestDraftValuesRef.current = draftValuesByEntryIndex;
+  const latestAcknowledgedRef = useRef(outOfToleranceAcknowledgedByEntryIndex);
+  latestAcknowledgedRef.current = outOfToleranceAcknowledgedByEntryIndex;
   const selectedDraft = draftValuesByEntryIndex[selectedEntryIndex];
   const valuesDirty = Boolean(session && selectedDraft && isSelfInspectionEntryDraftDirty(
     session, selectedEntryIndex, selectedDraft, savedDraftByEntryIndex[selectedEntryIndex]
@@ -143,17 +149,13 @@ export function useSelfInspectionEntryDrafts({
     while (autosaveInFlight.current) {
       const remaining = deadline - Date.now();
       if (remaining <= 0) return;
-      let timer: number | undefined;
-      await Promise.race([
-        autosaveInFlight.current,
-        new Promise<void>((resolve) => { timer = window.setTimeout(resolve, remaining); })
-      ]);
-      window.clearTimeout(timer);
+      await raceWithTimeout(autosaveInFlight.current, remaining, undefined);
     }
   }, []);
   useEffect(() => {
     lastAutosavedDraftKeys.current = {};
     autosaveDraftOwners.current = {};
+    autosavedEntriesRef.current = {};
     setDraftAutosaveStatus('idle');
     setDraftAutosaveAtLabel(null);
     window.addEventListener('pagehide', flushAutosave);
@@ -385,7 +387,8 @@ export function useSelfInspectionEntryDrafts({
     draftValuesByEntryIndex[selectedEntryIndex] !== undefined;
 
   const getDraftForSave = (currentSession: SelfInspectionSessionDetailDto, entryIndex: number) => {
-    const draft = draftValuesByEntryIndex[entryIndex];
+    const draft = latestDraftValuesRef.current[entryIndex];
+    const acknowledged = latestAcknowledgedRef.current[entryIndex] ?? {};
     const revision = draftRevisionsRef.current[entryIndex];
     if (!draft || revision === undefined) return null;
 
@@ -396,7 +399,7 @@ export function useSelfInspectionEntryDrafts({
       setActionError('他端末で更新されています。再読み込みしてください。');
       return null;
     }
-    return { draft, revision, existing };
+    return { draft, acknowledged, revision, existing };
   };
 
   const recordSavedDraft = (entryIndex: number, draft: Record<string, string>, savedEntry: SelfInspectionLotEntryDto) => {
