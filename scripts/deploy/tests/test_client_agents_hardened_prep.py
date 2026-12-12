@@ -95,8 +95,9 @@ class ClientAgentsHardenedPrepTest(unittest.TestCase):
         for expected in ('torque-bluetooth-guard.service.j2', '99-torque-wrench-hid.rules.j2'):
             self.assertIn(expected, vars_text)
         torque_host = (TASKS / 'torque_host.yml').read_text()
-        for expected in ('udevadm settle --timeout=30', 'daemon_reload: true'):
+        for expected in ('torque_udev_apply.yml', 'daemon_reload: true'):
             self.assertIn(expected, torque_host)
+        self.assertIn('udevadm settle --timeout=30', (TASKS.parent.parent / 'client/tasks/torque_udev_apply.yml').read_text())
 
     def test_group_checks_only_require_enabled_services(self):
         task = next(task for task in self.tasks[0]['block']

@@ -33,3 +33,11 @@ release_kiosk_torque_host_files:
   - {source: templates/torque-bluetooth-guard.service.j2, src: "{{ release_kiosk_stage_dir }}/torque-bluetooth-guard.service", dest: /etc/systemd/system/torque-bluetooth-guard.service, mode: '0644'}
   - {source: templates/90-torque-bluetooth-adapter.rules.j2, src: "{{ release_kiosk_stage_dir }}/90-torque-bluetooth-adapter.rules", dest: /etc/udev/rules.d/90-torque-bluetooth-adapter.rules, mode: '0644'}
   - {source: templates/99-torque-wrench-hid.rules.j2, src: "{{ release_kiosk_stage_dir }}/99-torque-wrench-hid.rules", dest: /etc/udev/rules.d/99-torque-wrench-hid.rules, mode: '0644'}
+# The helper's --discover answer (registered as release_kiosk_torque_discovery by prepare and switch)
+# is usable with exactly one adapter, or none at all (exit 8 with "found 0"); 2 or more stop.
+release_kiosk_torque_discovery_usable: >-
+  {{
+    release_kiosk_torque_discovery.rc == 0
+    and release_kiosk_torque_discovery.stdout | trim is match('^hci[0-9]+$')
+    or release_kiosk_torque_discovery.rc == 8 and 'found 0' in release_kiosk_torque_discovery.stderr
+  }}

@@ -147,12 +147,7 @@
     - release_kiosk_torque_host_changed | default(false) | bool
   block:
     - name: Reload and retrigger the restored torque udev rules
-      ansible.builtin.command: "{{ item }}"
-      loop:
-        - udevadm control --reload-rules
-        - udevadm trigger --subsystem-match=input --property-match=ID_BUS=bluetooth --action=add
-        - udevadm settle --timeout=30
-      changed_when: false
+      ansible.builtin.include_tasks: "{{ role_path }}/../client/tasks/torque_udev_apply.yml"
   rescue:
     - name: Remember that the restored torque udev rules are not applied yet
       ansible.builtin.set_fact:

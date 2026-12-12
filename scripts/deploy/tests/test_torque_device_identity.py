@@ -160,6 +160,8 @@ class TorqueDeviceIdentityContractTests(unittest.TestCase):
         # The power-off unit start is shared with the standard release (M3).
         self.assertIn("torque_controller_power_off.yml", tasks)
         tasks += (CLIENT_ROLE / "tasks/torque_controller_power_off.yml").read_text()
+        self.assertIn("torque_udev_apply.yml", tasks)
+        tasks += (CLIENT_ROLE / "tasks/torque_udev_apply.yml").read_text()
         contract = (
             ROOT / "infrastructure/ansible/roles/torque_agent_contract/tasks/main.yml"
         ).read_text()

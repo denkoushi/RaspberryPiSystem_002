@@ -572,10 +572,7 @@
 - name: Refuse an ambiguous torque Bluetooth controller before any change
   ansible.builtin.assert:
     that:
-      - >-
-        release_kiosk_torque_discovery.rc == 0
-        and release_kiosk_torque_discovery.stdout | trim is match('^hci[0-9]+$')
-        or release_kiosk_torque_discovery.rc == 8 and 'found 0' in release_kiosk_torque_discovery.stderr
+      - release_kiosk_torque_discovery_usable | bool
     fail_msg: >-
       {{ inventory_hostname }}: the torque Bluetooth controller is ambiguous or unreadable
       ({{ release_kiosk_torque_discovery.stderr | default('') | trim }}). Leave exactly one

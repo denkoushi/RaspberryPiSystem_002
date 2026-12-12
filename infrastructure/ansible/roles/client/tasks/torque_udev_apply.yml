@@ -1,0 +1,11 @@
+---
+# Make changed torque udev rules live: reload them, retrigger Bluetooth input devices so the
+# exact HID permissions apply, and wait for the events. Shared by roles/client and release_kiosk
+# (switch and rollback).
+- name: Reload, retrigger and settle the torque udev rules
+  ansible.builtin.command: "{{ item }}"
+  loop:
+    - udevadm control --reload-rules
+    - udevadm trigger --subsystem-match=input --property-match=ID_BUS=bluetooth --action=add
+    - udevadm settle --timeout=30
+  changed_when: false

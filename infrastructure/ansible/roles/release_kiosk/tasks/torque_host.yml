@@ -15,30 +15,22 @@
       }}
     release_kiosk_torque_installing: "{{ 'torque-agent' in (release_kiosk_install_services | default([])) }}"
 
-- name: Reload and retrigger the torque udev rules
-  ansible.builtin.command: "{{ item }}"
-  loop:
-    - udevadm control --reload-rules
-    - udevadm trigger --subsystem-match=input --property-match=ID_BUS=bluetooth --action=add
-    - udevadm settle --timeout=30
-  changed_when: false
+- name: Apply the changed torque udev rules
+  ansible.builtin.include_tasks: "{{ role_path }}/../client/tasks/torque_udev_apply.yml"
   when: release_kiosk_torque_host_changed | bool
 
 - name: Find the exact torque Bluetooth controller
   ansible.builtin.command: /usr/local/libexec/torque-bluetooth-adapter --discover
-  register: release_kiosk_torque_switch_discovery
+  register: release_kiosk_torque_discovery
   changed_when: false
-  failed_when: >-
-    not (release_kiosk_torque_switch_discovery.rc == 0
-         and release_kiosk_torque_switch_discovery.stdout | trim is match('^hci[0-9]+$')
-         or release_kiosk_torque_switch_discovery.rc == 8 and 'found 0' in release_kiosk_torque_switch_discovery.stderr)
+  failed_when: not (release_kiosk_torque_discovery_usable | bool)
 
 # No adapter attached: nothing can connect a wrench now, and the udev rule prepares the
 # adapter and starts the guard when one is plugged in.
 - name: Remember the exact torque Bluetooth controller
   ansible.builtin.set_fact:
     release_kiosk_torque_controller: >-
-      {{ release_kiosk_torque_switch_discovery.stdout | trim if release_kiosk_torque_switch_discovery.rc == 0 else '' }}
+      {{ release_kiosk_torque_discovery.stdout | trim if release_kiosk_torque_discovery.rc == 0 else '' }}
 
 - name: Report a torque install without an attached adapter
   ansible.builtin.debug:
