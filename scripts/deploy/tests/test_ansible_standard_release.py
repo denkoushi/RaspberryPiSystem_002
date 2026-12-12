@@ -3476,7 +3476,7 @@ class Pi5CanonicalStandardRouteTests(unittest.TestCase):
         self.assertNotIn("vars_files", play)
         guard, = play["tasks"]
         self.assertEqual(play["vars"], {"repo_path": "/opt/RaspberryPiSystem_002"})
-        start, monitoring, malware_files, flush = guard["block"]
+        start, monitoring, flush, malware_files = guard["block"]
         self.assertEqual(flush["ansible.builtin.meta"], "flush_handlers")
         self.assertIn("os-security-update-release-start.yml", start["ansible.builtin.import_tasks"])
         self.assertIn("os-security-update-release-end.yml", guard["always"][0]["ansible.builtin.import_tasks"])

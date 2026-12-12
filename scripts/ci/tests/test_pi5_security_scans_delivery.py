@@ -26,9 +26,12 @@ class Pi5SecurityScansDeliveryTest(unittest.TestCase):
             (SERVER_TASKS / 'main.yml').read_text(),
             r"import_tasks: malware\.yml\n\s+when: server_release_mode == 'full'")
         self.assertNotIn('server_release_mode', (SERVER_TASKS / 'malware.yml').read_text())
+        last = yaml.safe_load((SERVER_TASKS / 'malware.yml').read_text())[-1]
+        self.assertEqual(last['ansible.builtin.import_tasks'], 'malware-files.yml')
 
     def test_server_replaces_rkhunter_with_package_integrity(self):
-        tasks = yaml.safe_load((SERVER_TASKS / 'malware.yml').read_text())
+        tasks = (yaml.safe_load((SERVER_TASKS / 'malware-files.yml').read_text())
+                 + yaml.safe_load((SERVER_TASKS / 'malware.yml').read_text()))
         crons = {task['ansible.builtin.cron']['name']: task for task in tasks
                  if 'ansible.builtin.cron' in task}
         old = crons['Daily rkhunter scan']
@@ -60,7 +63,8 @@ class Pi5SecurityScansDeliveryTest(unittest.TestCase):
         self.assertNotIn('{{ rkhunter_log_dir }}', tasks[0]['loop'])
 
     def test_server_stops_unused_clamd_and_removes_weekly_scan(self):
-        tasks = yaml.safe_load((SERVER_TASKS / 'malware.yml').read_text())
+        tasks = (yaml.safe_load((SERVER_TASKS / 'malware-files.yml').read_text())
+                 + yaml.safe_load((SERVER_TASKS / 'malware.yml').read_text()))
         by_name = {task.get('name'): task for task in tasks}
         freshclam = by_name['Ensure ClamAV signature updater is enabled']['ansible.builtin.systemd']
         self.assertEqual(freshclam, {'name': 'clamav-freshclam', 'state': 'started', 'enabled': True})

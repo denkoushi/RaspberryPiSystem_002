@@ -461,13 +461,13 @@
             name: server
             tasks_from: monitoring
 
+        - name: Restart changed monitoring timers before the scan files and the release marker
+          ansible.builtin.meta: flush_handlers
+
         - name: Apply the Business Pi5 malware scan scripts, cron schedules and logrotate config
           ansible.builtin.import_role:
             name: server
             tasks_from: malware-files
-
-        - name: Restart changed monitoring timers before the release marker clears
-          ansible.builtin.meta: flush_handlers
       always:
         - name: Clear the release marker after the Pi5 monitoring and malware scan tasks
           ansible.builtin.import_tasks: "{{ playbook_dir }}/../tasks/os-security-update-release-end.yml"
