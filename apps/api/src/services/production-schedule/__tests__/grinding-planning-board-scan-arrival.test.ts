@@ -7,7 +7,7 @@ const mocks = vi.hoisted(() => ({
     $executeRaw: vi.fn(),
     haizenScanEvent: { findUnique: vi.fn(), create: vi.fn() },
     productionScheduleGrindingPlanningBoardArrival: { findFirst: vi.fn(), create: vi.fn() },
-    productionScheduleGrindingPlanningBoardFirstProcessArrival: { upsert: vi.fn() }
+    productionScheduleGrindingPlanningBoardFirstProcessArrival: { upsert: vi.fn(), findFirst: vi.fn() }
   },
   lookup: vi.fn(), bySeiban: vi.fn(), purchases: vi.fn(), rows: vi.fn(), discover: vi.fn(), projection: vi.fn(), pieces: vi.fn(),
   pieceLocks: vi.fn(), stateLock: vi.fn(), parentLock: vi.fn(), ensureState: vi.fn(), enrich: vi.fn(), policy: vi.fn(), complete: vi.fn(), completePiece: vi.fn(), align: vi.fn()
@@ -31,7 +31,7 @@ vi.mock('../process-arrival.service.js', () => ({ enrichRowsWithProcessArrival: 
 vi.mock('../production-schedule-command.service.js', () => ({ setProductionScheduleRowCompletionIntent: mocks.complete }));
 vi.mock('../sessaku-pieces/sessaku-pieces.service.js', () => ({ setSessakuPieceCompletion: mocks.completePiece }));
 vi.mock('../grinding-planning-board/mount-auto-completion.js', () => ({ alignPlanningBoardMountTiming: mocks.align }));
-import { listGrindingCompletionCandidates, setGrindingScanCompletion } from '../grinding-planning-board/scan-completion.js';
+import { listGrindingCompletionCandidates, readGrindingScanNext, setGrindingScanCompletion } from '../grinding-planning-board/scan-completion.js';
 import { applyGrindingPlanningBoardScanArrival } from '../grinding-planning-board/write-scan-arrival.js';
 import { buildGrindingPlanningBoardRowItemId, projectGrindingPlanningBoard } from '../grinding-planning-board-projection.js';
 import { planningBoardArrivalDate } from '../grinding-planning-board/shared.js';
@@ -264,5 +264,74 @@ describe('grinding completion scans', () => {
       .rejects.toMatchObject({ statusCode: 404, code: 'GRINDING_COMPLETION_ROW_NOT_FOUND' });
     expect(mocks.complete).not.toHaveBeenCalled();
     expect(mocks.align).not.toHaveBeenCalled();
+  });
+});
+
+describe('touch-free scan decision', () => {
+  const order = '0000012345';
+  const at = (id: string, process: string, completed = false) => ({ ...item(id, process, completed), productNo: order });
+  const project = (...items: GrindingPlanningBoardItem[]) =>
+    mocks.projection.mockResolvedValue({ byItemId: new Map(items.map((entry) => [entry.itemId, entry])) });
+  const next = () => readGrindingScanNext(order, 'factory');
+  // Stores what the arrival scan writes, and answers the decision's lookups from it.
+  const recorded = () => {
+    const keys = new Set<string>();
+    arrival.create.mockImplementation(async ({ data }) => { keys.add(data.itemKey); return data; });
+    first.upsert.mockImplementation(async ({ create }) => { keys.add(create.itemKey); return create; });
+    const find = async ({ where }: { where: { itemKey: string | { in: string[] } } }) =>
+      (typeof where.itemKey === 'string' ? [where.itemKey] : where.itemKey.in).some((key) => keys.has(key)) ? { id: 'a' } : null;
+    arrival.findFirst.mockImplementation(find as never);
+    first.findFirst.mockImplementation(find as never);
+  };
+  const scan = () => applyGrindingPlanningBoardScanArrival({ ...input, manufacturingOrderBarcodeRaw: order });
+
+  it('offers completion only after the arrival scan recorded the same item', async () => {
+    recorded();
+    project(at('r', '20'));
+    expect(await next()).toEqual({ productNo: order, next: 'arrival', candidates: [] });
+    await scan();
+    expect(await next()).toEqual({ productNo: order, next: 'complete', candidates: [{ rowId: 'r', resourceCd: 'G1', processOrder: '20' }] });
+    expect(first.findFirst).toHaveBeenCalledWith(expect.objectContaining({ where: expect.objectContaining({ state: 'arrived' }) }));
+  });
+
+  it('asks for the arrival of the next process once the first is complete', async () => {
+    recorded();
+    project(at('one', '10'), at('two', '20'));
+    await scan();
+    expect(await next()).toMatchObject({ next: 'complete' });
+    project(at('one', '10', true), at('two', '20'));
+    expect(await next()).toEqual({ productNo: order, next: 'arrival', candidates: [] });
+  });
+
+  it('offers only the arrived process, and nothing when that process has no completion candidate', async () => {
+    recorded();
+    project(at('one', '10'), at('two', '20'));
+    await scan();
+    expect(await next()).toEqual({ productNo: order, next: 'complete', candidates: [{ rowId: 'one', resourceCd: 'G1', processOrder: '10' }] });
+    // The completion list reads pieces differently; it must never fall through to a later, unarrived process.
+    project(at('one', '10'), at('two', '20'));
+    mocks.projection.mockResolvedValueOnce({ byItemId: new Map([['one', at('one', '10')], ['two', at('two', '20')]]) })
+      .mockResolvedValueOnce({ byItemId: new Map([['one', at('one', '10', true)], ['two', at('two', '20')]]) });
+    expect(await next()).toEqual({ productNo: order, next: 'none', candidates: [] });
+  });
+
+  it('treats a first-process arrival recorded on the parent as arrived', async () => {
+    recorded();
+    mocks.enrich.mockResolvedValue([{ isFirstProcess: true }]);
+    project({ ...at('r', '10'), parentItemId: 'parent' });
+    await scan();
+    expect(first.upsert).toHaveBeenCalledOnce();
+    expect(await next()).toMatchObject({ next: 'complete' });
+  });
+
+  it('reads without writing and answers none when nothing is open', async () => {
+    project(at('r', '20', true));
+    expect(await next()).toEqual({ productNo: order, next: 'none', candidates: [] });
+    mocks.lookup.mockResolvedValue([]);
+    mocks.purchases.mockResolvedValue([]);
+    expect(await next()).toEqual({ productNo: order, next: 'none', candidates: [] });
+    expect(mocks.tx.$transaction).not.toHaveBeenCalled();
+    expect(arrival.create).not.toHaveBeenCalled();
+    expect(first.upsert).not.toHaveBeenCalled();
   });
 });

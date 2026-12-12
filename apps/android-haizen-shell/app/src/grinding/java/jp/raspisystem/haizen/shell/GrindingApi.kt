@@ -17,6 +17,22 @@ internal class GrindingApi(private val key: String) {
         }
     }
 
+    fun scanNext(order: String): GrindingScanNext {
+        val response = request("mobile-placement/grinding-scan-next?orderNumber=$order")
+        val next = when (response.optString("next")) {
+            "arrival" -> GrindingNext.ARRIVAL
+            "complete" -> GrindingNext.COMPLETE
+            "none" -> GrindingNext.NONE
+            else -> throw Rejected()
+        }
+        val rows = response.optJSONArray("candidates")
+        val candidates = List(rows?.length() ?: 0) { index ->
+            val row = rows!!.getJSONObject(index)
+            GrindingCandidate(row.getString("rowId"), row.getString("resourceCd"), row.getString("processOrder"))
+        }
+        return GrindingScanNext(next, candidates)
+    }
+
     fun send(entry: GrindingOperation): String? {
         val body = JSONObject().put("orderNumber", entry.orderNumber)
         if (entry.action == GrindingAction.ARRIVAL) {

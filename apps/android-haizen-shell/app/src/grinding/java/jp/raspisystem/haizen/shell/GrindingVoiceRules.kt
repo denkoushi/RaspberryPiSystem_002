@@ -1,7 +1,7 @@
 package jp.raspisystem.haizen.shell
 
 internal class GrindingVoiceState {
-    enum class Gesture { WAKE, START, CANCEL, IGNORE }
+    enum class Gesture { WAKE, START, CANCEL, CANCEL_AUTO, IGNORE }
     enum class Phase { READY, RECORDING, TRANSCRIBING, WAITING }
 
     var phase = Phase.READY
@@ -12,13 +12,18 @@ internal class GrindingVoiceState {
 
     fun woke(now: Long) { wokeAt = now }
 
-    fun proximity(near: Boolean, now: Long, asleep: Boolean, blocked: Boolean): Gesture {
+    fun proximity(
+        near: Boolean, now: Long, asleep: Boolean, blocked: Boolean,
+        autoCancellable: Boolean = false, autoChecking: Boolean = false
+    ): Gesture {
         val covered = near && !wasNear
         wasNear = near
         return when {
             !covered -> Gesture.IGNORE
             asleep -> Gesture.WAKE
+            autoCancellable -> Gesture.CANCEL_AUTO // A cancel must never be swallowed by the wake guard.
             blocked || wokeAt?.let { now - it < 1_000 } == true -> Gesture.IGNORE
+            autoChecking -> Gesture.IGNORE
             busy -> Gesture.CANCEL
             else -> Gesture.START
         }
@@ -32,6 +37,36 @@ internal class GrindingVoiceState {
         phase = if (hasText) Phase.WAITING else Phase.READY
     }
     fun finish() { phase = Phase.READY }
+}
+
+private const val KANJI_DIGITS = "〇一二三四五六七八九"
+
+// "五百八十一" -> "581"; a run without 十百千 is read digit by digit ("三〇五" -> "305").
+private fun kanjiNumber(run: String): String {
+    if (run.none { it in "十百千" }) return run.map { if (it == '零') '0' else '0' + KANJI_DIGITS.indexOf(it) }.joinToString("")
+    var total = 0
+    var digit = -1
+    for (ch in run) {
+        val unit = when (ch) { '十' -> 10; '百' -> 100; '千' -> 1000; else -> 0 }
+        if (unit == 0) digit = if (ch == '零') 0 else KANJI_DIGITS.indexOf(ch)
+        else { total += (if (digit < 0) 1 else digit) * unit; digit = -1 }
+    }
+    return (total + maxOf(digit, 0)).toString()
+}
+
+/** Returns the one candidate whose resource code is spoken in [text]; null when none or several match. */
+internal fun grindingPickByVoice(text: String, candidates: List<GrindingCandidate>): GrindingCandidate? {
+    val ascii = Regex("[〇零一二三四五六七八九十百千]+").replace(text) { kanjiNumber(it.value) }
+        .map { if (it in '０'..'９') '0' + (it - '０') else it }.joinToString("")
+    val spoken = Regex("[0-9]+").findAll(ascii).map { it.value }.toList()
+    // Digits read one by one ("5 8 1") are also tried as one number.
+    val joined = Regex("[0-9]+(?:[\\s　、・,]+[0-9]+)+").findAll(ascii).map { it.value.filter(Char::isDigit) }.toList()
+    val runs = spoken + joined
+    val matches = candidates.filter { candidate ->
+        val code = candidate.resourceCd.trimStart('0')
+        candidate.resourceCd.isNotEmpty() && runs.any { it == candidate.resourceCd || it.trimStart('0') == code }
+    }
+    return matches.singleOrNull()
 }
 
 internal fun grindingFirstSentence(reply: String): String {

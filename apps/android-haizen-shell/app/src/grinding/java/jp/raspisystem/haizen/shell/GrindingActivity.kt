@@ -48,7 +48,19 @@ class GrindingActivity : ComponentActivity() {
     private val cooldown = GrindingScanCooldown()
     private val beeper = GrindingBeeper()
     private val retry = Runnable { flush() }
-    private val expireChoice = Runnable { setCompleteMode(false) }
+    private val expireChoice = Runnable { endAuto() }
+    private val speech = Executors.newSingleThreadExecutor() // Must not block the outbox sender on `worker`.
+    private val recentArrivals = GrindingRecentArrivals()
+    private val recentDone = GrindingRecentArrivals(RECENT_DONE_MS)
+    private val tick = Runnable { countdownStep() }
+    private enum class Auto { IDLE, CHECKING, COUNTDOWN, PICK }
+    private var auto = Auto.IDLE
+    private var autoGeneration = 0
+    private var autoOrder = ""
+    private var autoCandidates = emptyList<GrindingCandidate>()
+    private var countdownLeft = 0
+    private var listens = 0
+    private var pickRecorder: GrindingRecorder? = null
     private val history = mutableListOf<GrindingResult>()
     private val pendingUndos = mutableSetOf<String>()
     private var last: GrindingResult? = null
@@ -62,9 +74,6 @@ class GrindingActivity : ComponentActivity() {
     private var consecutiveConflicts = 0
     private var reportedWaiting = false
     private var closed = false
-    private var completeMode = false
-    private var choosingOrder: String? = null
-    private var choiceGeneration = 0
     private val idle = GrindingIdle(30_000)
     private val idleCheck = Runnable { checkIdle() }
     private lateinit var dark: View
@@ -80,10 +89,16 @@ class GrindingActivity : ComponentActivity() {
         override fun onSensorChanged(event: SensorEvent) {
             val near = event.values[0] < event.sensor.maximumRange
             val now = SystemClock.elapsedRealtime()
-            when (voice.state.proximity(near, now, idle.asleep, choosingOrder != null || editingKey || clientKey.isEmpty())) {
+            val gesture = voice.state.proximity(
+                near, now, idle.asleep, editingKey || clientKey.isEmpty(),
+                autoCancellable = auto == Auto.COUNTDOWN || auto == Auto.PICK,
+                autoChecking = auto == Auto.CHECKING
+            )
+            when (gesture) {
                 GrindingVoiceState.Gesture.WAKE -> wake(now)
                 GrindingVoiceState.Gesture.START -> startVoice()
                 GrindingVoiceState.Gesture.CANCEL -> voice.cancel()
+                GrindingVoiceState.Gesture.CANCEL_AUTO -> cancelAuto()
                 GrindingVoiceState.Gesture.IGNORE -> Unit
             }
             if (near) idle.active(now)
@@ -137,8 +152,6 @@ class GrindingActivity : ComponentActivity() {
         updater = AppUpdater(this, screen.update) { clientKey }
         batteryAlert = GrindingBatteryAlert(this, main).also { it.start() }
         screen.title.setOnLongClickListener { editKey(); true }
-        screen.arrival.setOnClickListener { setCompleteMode(false) }
-        screen.complete.setOnClickListener { setCompleteMode(true) }
         outbox = GrindingOutbox(prefs.getString("pending", null)) { saved ->
             prefs.edit().putString("pending", saved).commit()
         }
@@ -157,7 +170,7 @@ class GrindingActivity : ComponentActivity() {
         if (editingKey || voice.state.busy) return
         voice.clear()
         editingKey = true
-        setCompleteMode(false)
+        endAuto()
         val field = EditText(this).apply {
             inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
             isSingleLine = true
@@ -215,16 +228,6 @@ class GrindingActivity : ComponentActivity() {
         camera.start(this, screen.preview)
     }
 
-    private fun setCompleteMode(enabled: Boolean) {
-        if (enabled == completeMode) return
-        completeMode = enabled
-        choiceGeneration++
-        choosingOrder = null
-        main.removeCallbacks(expireChoice)
-        screen.hideCandidates()
-        screen.showMode(enabled)
-    }
-
     override fun onResume() {
         super.onResume()
         voice.foreground = true
@@ -241,6 +244,7 @@ class GrindingActivity : ComponentActivity() {
         voice.foreground = false
         voice.cancel()
         voice.stopSpeech()
+        endAuto()
         main.removeCallbacks(idleCheck)
         super.onPause()
     }
@@ -254,7 +258,7 @@ class GrindingActivity : ComponentActivity() {
     private fun checkIdle() {
         main.removeCallbacks(idleCheck)
         val now = SystemClock.elapsedRealtime()
-        if (editingKey || voice.state.busy || voice.speaking) idle.active(now)
+        if (editingKey || voice.state.busy || voice.speaking || auto != Auto.IDLE) idle.active(now)
         if (idle.sleepIfIdle(now)) {
             voice.clear()
             if (cameraStarted) camera.stop()
@@ -282,7 +286,7 @@ class GrindingActivity : ComponentActivity() {
     override fun onUserInteraction() {
         super.onUserInteraction()
         idle.active(SystemClock.elapsedRealtime())
-        if (choosingOrder != null) resetChoiceTimeout()
+        if (auto == Auto.PICK) resetChoiceTimeout()
     }
 
     private fun resetChoiceTimeout() {
@@ -295,38 +299,152 @@ class GrindingActivity : ComponentActivity() {
         val now = SystemClock.elapsedRealtime()
         val order = orders.filter { cooldown.accept(it, now) }.firstOrNull() ?: return
         idle.active(now)
-        if (editingKey || clientKey.isEmpty() || choosingOrder != null) return
+        if (editingKey || clientKey.isEmpty() || auto != Auto.IDLE) return
         voice.clear()
-        if (completeMode) loadCandidates(order)
-        else submit(operation(GrindingAction.ARRIVAL, order))
+        if (recentDone.isRecent(order, now) || outbox.hasPending(order, GrindingAction.COMPLETE, GrindingAction.UNDO)) return
+        if (recentArrivals.isRecent(order, now) || outbox.hasPending(order, GrindingAction.ARRIVAL)) {
+            screen.showNotice("さっき着を付けました", order, "#3a4252")
+        } else if (!online) {
+            arrive(order)
+        } else {
+            checkNext(order)
+        }
     }
 
-    private fun loadCandidates(order: String) {
-        val generation = ++choiceGeneration
-        choosingOrder = order
-        resetChoiceTimeout()
-        request({ candidates(order) }) { result ->
+    private fun arrive(order: String) {
+        recentArrivals.record(order, SystemClock.elapsedRealtime())
+        submit(operation(GrindingAction.ARRIVAL, order))
+    }
+
+    private fun checkNext(order: String) {
+        val generation = ++autoGeneration
+        auto = Auto.CHECKING
+        autoOrder = order
+        request({ scanNext(order) }) { result ->
+            if (generation != autoGeneration || auto != Auto.CHECKING) return@request
             updateConnectivity(result)
-            if (generation == choiceGeneration) {
-                val rows = result.getOrNull()
-                if (rows.isNullOrEmpty()) {
-                    choosingOrder = null
-                    main.removeCallbacks(expireChoice)
-                    val entry = operation(GrindingAction.COMPLETE, order)
-                    if (rows == null) showError(GrindingFeedback.ERROR, entry)
-                    else showResult(entry, GrindingFeedback.NONE)
+            auto = Auto.IDLE
+            idle.active(SystemClock.elapsedRealtime())
+            val failure = result.exceptionOrNull()
+            if (failure is GrindingApi.Rejected) {
+                showError(GrindingFeedback.ERROR, operation(GrindingAction.ARRIVAL, order))
+                return@request
+            }
+            if (failure != null) {
+                // Without the answer this may be a completion: never turn it into an arrival.
+                showError(GrindingFeedback.ERROR, operation(GrindingAction.ARRIVAL, order))
+                return@request
+            }
+            val next = result.getOrThrow()
+            when {
+                next.next == GrindingNext.ARRIVAL -> arrive(order)
+                next.next == GrindingNext.COMPLETE && next.candidates.isNotEmpty() -> startCountdown(order, next.candidates)
+                else -> showResult(operation(GrindingAction.COMPLETE, order), GrindingFeedback.NONE)
+            }
+        }
+    }
+
+    private fun startCountdown(order: String, candidates: List<GrindingCandidate>) {
+        autoGeneration++
+        auto = Auto.COUNTDOWN
+        autoOrder = order
+        autoCandidates = candidates
+        countdownLeft = 3
+        countdownStep()
+    }
+
+    private fun countdownStep() {
+        if (auto != Auto.COUNTDOWN) return
+        idle.active(SystemClock.elapsedRealtime())
+        if (countdownLeft == 0) {
+            val candidates = autoCandidates
+            if (candidates.size == 1) completePick(candidates.first()) else startPick()
+            return
+        }
+        screen.showNotice("完 $countdownLeft", autoOrder, "#1d4fd1", fill = true, size = 96)
+        beeper.play(GrindingSound.TICK)
+        countdownLeft--
+        main.postDelayed(tick, 1_000)
+    }
+
+    private fun startPick() {
+        auto = Auto.PICK
+        listens = 0
+        val generation = ++autoGeneration
+        renderResults()
+        resetChoiceTimeout()
+        screen.showCandidates(autoOrder, autoCandidates, { pick ->
+            if (generation == autoGeneration) completePick(pick)
+        }, { endAuto() })
+        if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) listen(generation)
+    }
+
+    private fun listen(generation: Int) {
+        if (generation != autoGeneration || auto != Auto.PICK) return
+        listens++
+        screen.showMicrophone(true)
+        beeper.play(GrindingSound.READ)
+        pickRecorder = GrindingRecorder { result ->
+            main.post { if (!closed && generation == autoGeneration && auto == Auto.PICK) heard(generation, result) }
+        }.also { it.start() }
+    }
+
+    private fun heard(generation: Int, result: Result<ByteArray?>) {
+        pickRecorder = null
+        screen.showMicrophone(false)
+        val wav = result.getOrNull()
+        if (wav == null) {
+            listenFailed(generation)
+            return
+        }
+        val key = clientKey
+        val candidates = autoCandidates
+        speech.execute {
+            val text = runCatching { GrindingApi(key).transcribe(wav) }.getOrNull()
+            main.post {
+                if (closed || generation != autoGeneration || auto != Auto.PICK) return@post
+                val match = text?.let { grindingPickByVoice(it, candidates) }
+                if (match == null) {
+                    listenFailed(generation)
                 } else {
-                    resetChoiceTimeout()
-                    beeper.play(GrindingSound.READ)
-                    screen.showCandidates(order, rows, { pick ->
-                        if (generation == choiceGeneration) {
-                            setCompleteMode(false)
-                            submit(operation(GrindingAction.COMPLETE, order).copy(rowId = pick.rowId, resourceCd = pick.resourceCd))
-                        }
-                    }, { setCompleteMode(false) })
+                    beeper.play(GrindingSound.VOICE_END)
+                    completePick(match)
                 }
             }
         }
+    }
+
+    private fun listenFailed(generation: Int) {
+        beeper.play(GrindingSound.ERROR)
+        if (listens < 3) main.postDelayed({ listen(generation) }, 600)
+    }
+
+    private fun completePick(pick: GrindingCandidate) {
+        val order = autoOrder
+        endAuto()
+        recentDone.record(order, SystemClock.elapsedRealtime())
+        submit(operation(GrindingAction.COMPLETE, order).copy(rowId = pick.rowId, resourceCd = pick.resourceCd))
+    }
+
+    private fun cancelAuto() {
+        val order = autoOrder
+        endAuto()
+        recentDone.record(order, SystemClock.elapsedRealtime())
+        beeper.play(GrindingSound.UNDO)
+        screen.showNotice("取りやめました", order, "#3a4252")
+    }
+
+    private fun endAuto() {
+        auto = Auto.IDLE
+        autoGeneration++
+        pickRecorder?.cancel()
+        pickRecorder = null
+        main.removeCallbacks(tick)
+        main.removeCallbacks(expireChoice)
+        screen.showMicrophone(false)
+        screen.hideCandidates()
+        idle.active(SystemClock.elapsedRealtime())
+        renderResults()
     }
 
     private fun operation(action: GrindingAction, order: String) =
@@ -380,6 +498,9 @@ class GrindingActivity : ComponentActivity() {
                     consecutiveConflicts = 0
                     reportedWaiting = false
                     pendingUndos.remove(entry.historyId)
+                    if (entry.action == GrindingAction.ARRIVAL && (result.isFailure || result.getOrNull() == null)) {
+                        recentArrivals.forget(entry.orderNumber)
+                    }
                     if (result.isFailure) {
                         if (entry.action == GrindingAction.UNDO) {
                             showResult(entry.copy(action = GrindingAction.COMPLETE), GrindingFeedback.COMPLETED, silent = true)
@@ -450,7 +571,10 @@ class GrindingActivity : ComponentActivity() {
     }
 
     private fun renderConnection() = screen.showConnection(online && clientKey.isNotEmpty(), outbox.size)
-    private fun renderResults() = screen.showResults(last, history, pendingUndos, ::undo)
+    private fun renderResults() {
+        if (auto == Auto.COUNTDOWN) return // The next tick redraws the countdown; results show once it ends.
+        screen.showResults(last, history, pendingUndos, ::undo)
+    }
 
     override fun onDestroy() {
         closed = true
@@ -458,6 +582,8 @@ class GrindingActivity : ComponentActivity() {
         main.removeCallbacksAndMessages(null)
         if (cameraStarted) camera.close()
         worker.shutdownNow()
+        speech.shutdownNow()
+        pickRecorder?.cancel()
         voice.close()
         beeper.close()
         updater.close()
