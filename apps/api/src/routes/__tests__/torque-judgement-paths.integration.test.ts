@@ -291,6 +291,19 @@ describe('torque OK/NG judgement paths (characterization)', () => {
       expect(accepted.json().outcome.kind).toBe('accepted_ok');
     });
 
+    it('refuses an admin on the normal manual path too (admin exceptions go through record-torque-override)', async () => {
+      const session = await startSession('B1');
+      const refused = await app.inject({
+        method: 'POST',
+        url: `/api/assembly/work-sessions/${session.id}/record-torque`,
+        headers: adminHeaders,
+        payload: { value: 30, source: 'manual' }
+      });
+      expect(refused.statusCode, refused.body).toBe(409);
+      expect(refused.json().errorCode).toBe('CONFIRMATION_REQUIRED');
+      expect(await prisma.assemblyTorqueRecord.count({ where: { sessionId: session.id } })).toBe(0);
+    });
+
     it('refuses mock input the same way', async () => {
       const session = await startSession('B1');
       const refused = await sendManual(session.id, 30, 'mock');
