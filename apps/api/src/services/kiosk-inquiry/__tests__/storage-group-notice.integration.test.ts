@@ -38,7 +38,7 @@ describe('grouped SD notices', () => {
     where: { noticeKey: key }, include: { messages: { orderBy: { createdAt: 'asc' } } }
   });
 
-  it('keeps one thread for every terminal, counts terminals in the title and repeats hourly with the list', async () => {
+  it('keeps one thread for every terminal, posts the list when a terminal joins and repeats it hourly', async () => {
     const t0 = new Date();
     await log(a, t0);
     await deliverStorageGroupNotice(a, signal, true, text, label, t0);
@@ -49,13 +49,15 @@ describe('grouped SD notices', () => {
     await prisma.kioskInquiryThread.updateMany({ where: { noticeKey: key }, data: { receiverUnread: false } });
     await deliverStorageGroupNotice(b, signal, true, text, label, new Date(t0.getTime() + 60_000));
     const joined = await thread();
-    expect(joined).toMatchObject({ noticeTitle: 'SDカード 2台', receiverUnread: false });
-    expect(joined.messages.map((message) => message.body)).toEqual([text.body]);
+    expect(joined).toMatchObject({ noticeTitle: 'SDカード 2台', receiverUnread: true });
+    const list = `2台で${text.body}\n端末A、端末B`;
+    expect(joined.messages.map((message) => message.body)).toEqual([text.body, list]);
 
-    await deliverStorageGroupNotice(a, signal, true, text, label, new Date(t0.getTime() + HOUR));
+    await deliverStorageGroupNotice(a, signal, true, text, label, new Date(t0.getTime() + 2 * 60_000));
+    expect((await thread()).messages).toHaveLength(2);
+    await deliverStorageGroupNotice(a, signal, true, text, label, new Date(t0.getTime() + 60_000 + HOUR));
     const repeated = await thread();
-    expect(repeated.receiverUnread).toBe(true);
-    expect(repeated.messages.map((message) => message.body)).toEqual([text.body, `2台で${text.body}\n端末A、端末B`]);
+    expect(repeated.messages.map((message) => message.body)).toEqual([text.body, list, list]);
     expect(await prisma.kioskInquiryThread.count({ where: { noticeKey: key } })).toBe(1);
   });
 

@@ -7,6 +7,7 @@ import { logger } from '../../lib/logger.js';
 import { prisma } from '../../lib/prisma.js';
 import { resolveLocationScopeContext } from '../../lib/location-scope-resolver.js';
 import { createKioskInquiryThread } from '../kiosk-inquiry/kiosk-inquiry.service.js';
+import { storageGroupNoticeIncludes } from '../kiosk-inquiry/storage-group-notice.js';
 import { sendSlackNotification } from '../notifications/slack-webhook.js';
 import { getLocalLlmRuntimeController } from '../inference/runtime/get-local-llm-runtime-controller.js';
 import type { LocalLlmRuntimeControllerPort } from '../inference/runtime/local-llm-runtime-control.port.js';
@@ -1498,9 +1499,17 @@ export class BusinessHermesConsultationService {
           return false;
         }
       });
-      if (notice) {
+      let groupNotice: (typeof notices)[number] | undefined;
+      for (const candidate of notice ? [] : notices) {
+        if (candidate.noticeKey && await storageGroupNoticeIncludes(this.db, candidate.noticeKey, device.statusClientId!)) {
+          groupNotice = candidate;
+          break;
+        }
+      }
+      const knownNotice = notice ?? groupNotice;
+      if (knownNotice) {
         known = true;
-        note = `この端末の不調(${notice.noticeTitle ?? "端末"})は既に把握しています。復旧をお待ちください。`;
+        note = `この端末の不調(${knownNotice.noticeTitle ?? "端末"})は既に把握しています。復旧をお待ちください。`;
       } else {
         const page = `chat-trouble:${troubleCategory(intentQuestion) ?? 'other'}`;
         const body = `Chat から自動受付: ${intentQuestion.slice(0, 200)}`;

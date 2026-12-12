@@ -50,6 +50,7 @@ export async function deliverSystemNotice(notice: SystemNotice, now = new Date()
     }
     await tx.kioskInquiryThread.update({ where: { id: thread.id }, data: {
       receiverUnread: true, lastMessageAt: now,
+      ...(thread.noticeTitle !== notice.title ? { noticeTitle: notice.title } : {}),
       ...(notice.state === 'recovered' ? { noticeResolvedAt: now } : {}),
       messages: { create: { side: 'SYSTEM', body: notice.state === 'recovered' ? '復旧しました。' : notice.body, createdAt: now } }
     } });

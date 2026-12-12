@@ -33,9 +33,20 @@ async function monitoredClientsWithSignal(db: Db, signal: string, since: Date): 
   return rows.map((row) => row.clientId).filter((clientId) => isMonitoredClient(clientId, config));
 }
 
-/** まとめた知らせに入る端末: 知らせが立つ48時間前から今までに、この症状を出した見張り対象の端末。 */
+/** 閉じてよいかを見る端末: 知らせが立つ48時間前から今までに、この症状を出した見張り対象の端末。黙った端末で閉じないために使う。 */
 export async function storageGroupMembers(db: Db, signal: string, openedAt: Date): Promise<string[]> {
   return monitoredClientsWithSignal(db, signal, new Date(openedAt.getTime() - STORAGE_NOTICE_QUIET_MS));
+}
+
+/** 知らせに今出す端末: 48時間以内にこの症状を出した見張り対象の端末(端末ごとの知らせが開いていた範囲と同じ)。直った端末は外れる。 */
+export async function currentStorageGroupMembers(db: Db, signal: string, now = new Date()): Promise<string[]> {
+  return monitoredClientsWithSignal(db, signal, new Date(now.getTime() - STORAGE_NOTICE_QUIET_MS));
+}
+
+/** 開いたまとめの知らせに、この端末が今入っているか(相談の「把握済み」の判定に使う)。 */
+export async function storageGroupNoticeIncludes(db: Db, noticeKey: string, clientId: string, now = new Date()): Promise<boolean> {
+  if (!noticeKey.startsWith(STORAGE_GROUP_NOTICE_PREFIX)) return false;
+  return (await currentStorageGroupMembers(db, noticeKey.slice(STORAGE_GROUP_NOTICE_PREFIX.length), now)).includes(clientId);
 }
 
 export type StorageGroupText = { subject: string; body: string };
@@ -45,19 +56,20 @@ export async function deliverStorageGroupNotice(
 ): Promise<void> {
   const key = `${STORAGE_GROUP_NOTICE_PREFIX}${signal}`;
   const thread = await prisma.kioskInquiryThread.findFirst({
-    where: { kind: 'SYSTEM_NOTICE', noticeKey: key, noticeResolvedAt: null }, select: { createdAt: true }
+    where: { kind: 'SYSTEM_NOTICE', noticeKey: key, noticeResolvedAt: null }, select: { noticeTitle: true }
   });
-  const members = await storageGroupMembers(prisma, signal, thread?.createdAt ?? now);
+  const members = await currentStorageGroupMembers(prisma, signal, now);
   if (!members.includes(clientId)) members.push(clientId);
   const labels = await Promise.all(members.map(label));
   const single = members.length === 1;
+  const title = single ? `${labels[0]} ${text.subject}` : `${text.subject} ${members.length}台`;
+  // 端末が増えて件名が変わったら、出し直しを待たずにその時点の一覧を1通出す。
+  const joined = !!thread && thread.noticeTitle !== title;
   await deliverSystemNotice({
-    key,
-    // 台数を件名に入れ、出し直しの間(1時間)に増えた端末も一覧の件名で分かるようにする。
-    title: single ? `${labels[0]} ${text.subject}` : `${text.subject} ${members.length}台`,
+    key, title,
     body: single ? text.body : `${members.length}台で${text.body}\n${labels.join('、')}`,
     state: 'open',
-    ...(error ? { repeatMs: 60 * 60 * 1000 } : {})
+    ...(joined ? { repeatMs: 1 } : error ? { repeatMs: 60 * 60 * 1000 } : {})
   }, now);
 }
 
@@ -76,7 +88,7 @@ export async function resolveQuietStorageGroupNotices(now = new Date()): Promise
     try {
       await prisma.$transaction(async (tx) => {
         await tx.$queryRaw`SELECT pg_advisory_xact_lock(hashtextextended(${key}, 0))::text`;
-        if ((await monitoredClientsWithSignal(tx, signal, new Date(now.getTime() - STORAGE_NOTICE_QUIET_MS))).length > 0) return;
+        if ((await currentStorageGroupMembers(tx, signal, now)).length > 0) return;
         const members = await storageGroupMembers(tx, signal, thread.createdAt);
         const fresh = await tx.clientStatus.count({
           where: { clientId: { in: members }, lastSeen: { gte: new Date(now.getTime() - TERMINAL_STALE_MS) } }
