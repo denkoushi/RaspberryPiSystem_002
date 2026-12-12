@@ -1,3 +1,8 @@
+import {
+  type DgxActiveModelRuntimeState,
+  parseDgxActiveModelRuntimeState,
+} from '../../inference/config/dgx-active-model-runtime-state.js';
+
 import { createTimeoutSignal } from './dgx-resource.probes.js';
 
 export type DgxBusinessModelProfile = {
@@ -82,15 +87,6 @@ export type DgxResourceSharedState = {
   displayNameJa: string | null;
   backend: 'green' | 'blue' | null;
   guaranteeLevel: string | null;
-};
-
-/** DGX active_model_state の Pi5 向け最小契約（未報告フィールドは null 扱い） */
-export type DgxActiveModelRuntimeState = {
-  runtimeReadyCapabilities: readonly string[];
-  visionReadyReason: string | null;
-  selectedBusinessProfileId?: string;
-  selectionRevision?: number;
-  businessTransition?: 'idle' | 'loading' | 'ready' | 'failed';
 };
 
 export type DgxModelProfilesOverview = {
@@ -205,25 +201,6 @@ const parseActiveStateBackend = (state: unknown): 'green' | 'blue' | null => {
   const backend = asString(state.backend);
   return backend === 'green' || backend === 'blue' ? backend : null;
 };
-
-export function parseDgxActiveModelRuntimeState(state: unknown): DgxActiveModelRuntimeState | null {
-  if (!isRecord(state)) {
-    return null;
-  }
-  const runtimeReadyCapabilities = asStringArray(state.runtimeReadyCapabilities);
-  const visionReadyReason = asString(state.visionReadyReason) ?? null;
-  if (runtimeReadyCapabilities.length === 0 && visionReadyReason === null && !state.selectedBusinessProfileId) {
-    return null;
-  }
-  const selected = asString(state.selectedBusinessProfileId);
-  const revision = state.selectionRevision;
-  const transition = state.businessTransition;
-  const selection: Partial<DgxActiveModelRuntimeState> = (selected === 'business_glm53_flash_fp4_tp2' || selected === 'business_deepseek_v41_flash_tp2' || selected === 'business_qwen38_flash_next_orcarouter_fp8_tp2') && Number.isSafeInteger(revision) && (revision as number) >= 0 &&
-    (transition === 'idle' || transition === 'loading' || transition === 'ready' || transition === 'failed')
-    ? { selectedBusinessProfileId: selected, selectionRevision: revision as number, businessTransition: transition }
-    : {};
-  return { runtimeReadyCapabilities, visionReadyReason, ...selection };
-}
 
 export function profileDeclaresVision(profile: DgxBusinessModelProfile): boolean {
   return profile.declaredCapabilities?.includes('vision') === true;
