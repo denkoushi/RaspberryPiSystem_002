@@ -1,4 +1,4 @@
-import fc from 'fast-check';
+import * as fc from 'fast-check';
 import { describe, expect, it } from 'vitest';
 import { nextPeripheralState, type PeripheralStateRecord } from '../client-peripheral-state-policy.js';
 
