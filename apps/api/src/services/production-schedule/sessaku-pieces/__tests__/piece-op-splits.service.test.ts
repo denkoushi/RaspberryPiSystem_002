@@ -22,7 +22,7 @@ const mocks = vi.hoisted(() => ({
     productionScheduleGrindingPlanningBoardResourcePartOpMinutes: { findMany: vi.fn(), createMany: vi.fn(), update: vi.fn(), deleteMany: vi.fn() },
     productionScheduleSessakuPieceHistory: { findUnique: vi.fn(), upsert: vi.fn() },
     productionScheduleSessakuPieceSet: { findUnique: vi.fn(), findMany: vi.fn(), update: vi.fn(), updateMany: vi.fn() },
-    productionScheduleSessakuPiece: { findMany: vi.fn(), update: vi.fn(), updateMany: vi.fn(), createMany: vi.fn(), deleteMany: vi.fn() },
+    productionScheduleSessakuPiece: { findMany: vi.fn(), create: vi.fn(), update: vi.fn(), updateMany: vi.fn(), createMany: vi.fn(), deleteMany: vi.fn() },
     productionScheduleSessakuPieceOpSplit: { findMany: vi.fn(), findFirst: vi.fn(), create: vi.fn(), update: vi.fn(), delete: vi.fn(), deleteMany: vi.fn(), createMany: vi.fn() },
     productionScheduleSessakuPieceOpCompletion: { findFirst: vi.fn(), findMany: vi.fn(), upsert: vi.fn(), createMany: vi.fn(), deleteMany: vi.fn() }
   },
@@ -736,6 +736,29 @@ describe('piece operation boundary mutations', () => {
     await expect(split(3, barId(3))).rejects.toMatchObject({ statusCode: 400 });
     await expect(split(4, headId())).rejects.toMatchObject({ statusCode: 400 });
     await expect(mergeSessakuPieceOps(request(headId()))).rejects.toMatchObject({ statusCode: 400 });
+  });
+
+  it('propagates a quantity merge to the linked later non-grinding process', async () => {
+    set.pieces.push(...[2, 3].map((position) => ({ ...set.pieces[0], id: randomUUID(), position, opCompletions: [], opSplits: [] })));
+    set.plannedQuantity = 3; detail.orderSupplements[0].plannedQuantity = 3;
+    const laterKey = { ...key, fsigencd: '031', fkojun: '20' };
+    const laterRow = { id: 'later', rowData: { FSEIBAN: 'S', FHINCD: 'PART', FSIGENCD: '031', FKOJUN: '20', ProductNo: '1', FSIGENSHOYORYO: '100' }, updatedAt: null };
+    const laterSet: SessakuPieceSet = { ...set, ...laterKey, id: 'later-set', sourcePieceSetId: set.id, pieces: [] };
+    mocks.rows.mockResolvedValue([row, laterRow]);
+    mocks.details.mockImplementation(async () => new Map([['row', detail], ['later', detail]]));
+    mocks.sets.mockImplementation(async () => new Map([[encodeSessakuPieceKey(key), set], [encodeSessakuPieceKey(laterKey), laterSet]]));
+    mocks.tx.productionScheduleSessakuPieceSet.findMany.mockResolvedValue([laterSet]);
+    mocks.logicalLocks.mockResolvedValue(new Set([encodeSessakuPieceKey(key), encodeSessakuPieceKey(laterKey)]));
+    // After the merge the service re-reads the set; the later process must receive the merged pieces, not the old ones.
+    const merged: SessakuPieceSet = { ...set, pieces: [{ ...set.pieces[0], id: 'merged', quantity: 2 }, { ...set.pieces[2], position: 3 }] };
+    mocks.tx.productionScheduleSessakuPiece.create.mockImplementation(async () => { mocks.readSet.mockImplementation(async () => merged); });
+    const selected = set.pieces.slice(0, 2).map((piece) => current(`piece:${piece.id}`));
+    await mergeSessakuPieces({ siteKey: 'site', parentItemId: sessakuPieceParentItemId(key), expectedPieceSetVersion: set.version,
+      pieceIds: selected.map((item) => item.pieceId!), itemRevisions: Object.fromEntries(selected.map((item) => [item.itemId, item.itemRevision])) });
+    expect(mocks.tx.productionScheduleSessakuPieceSet.update).toHaveBeenCalledWith(expect.objectContaining({ where: { id: 'later-set' } }));
+    expect(mocks.quantities).toHaveBeenCalledWith(mocks.tx, expect.objectContaining(laterKey), expect.anything(), true,
+      expect.objectContaining({ set: expect.objectContaining({ pieces: [expect.objectContaining({ quantity: 2 }), expect.objectContaining({ quantity: 1 })] }) }));
+    expect(mocks.progress).toHaveBeenCalledWith(mocks.tx, expect.objectContaining(laterKey), expect.objectContaining({ emptyIsIncomplete: true }));
   });
 
   it.each(['split', 'merge'] as const)('rejects stale operation %s revisions and versions before writes', async (action) => {
