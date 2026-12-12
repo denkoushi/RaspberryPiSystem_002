@@ -614,6 +614,7 @@ class ClassifyChangesTests(unittest.TestCase):
                 "kiosk_sop=false",
                 "docker_security=false",
                 "signage_artifact=false",
+                "android=false",
                 "full_suite=false",
                 "codeql=true",
                 "docker_api=false",

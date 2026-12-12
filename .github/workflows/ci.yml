@@ -43,6 +43,7 @@ jobs:
       kiosk_sop: ${{ steps.classify.outputs.kiosk_sop }}
       docker_security: ${{ steps.classify.outputs.docker_security }}
       signage_artifact: ${{ steps.classify.outputs.signage_artifact }}
+      android: ${{ steps.classify.outputs.android }}
       codeql: ${{ steps.classify.outputs.codeql }}
       docker_api: ${{ steps.classify.outputs.docker_api }}
       docker_web: ${{ steps.classify.outputs.docker_web }}
@@ -631,6 +632,22 @@ jobs:
           cd clients/torque-agent
           poetry run pytest tests
           poetry run ruff check torque_agent tests
+
+  android:
+    name: android
+    needs: change-classification
+    if: ${{ github.event_name != 'push' && needs.change-classification.outputs.android == 'true' }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Run Android app unit tests
+        working-directory: apps/android-haizen-shell
+        run: |
+          set -euo pipefail
+          export JAVA_HOME="$JAVA_HOME_17_X64"
+          ./gradlew --no-daemon testPhoneDebugUnitTest testViewerDebugUnitTest testGrindingDebugUnitTest
 
   pi4-agent-image-contract:
     name: pi4-agent-image-contract (${{ matrix.service }}, ${{ matrix.platform }})
@@ -1516,6 +1533,7 @@ jobs:
       - deploy-contract
       - container-runtime-rehearsal
       - client
+      - android
       - pi4-agent-image-contract
       - release-build-contract
       - release-api-image
@@ -1555,6 +1573,8 @@ jobs:
           CONTAINER_RUNTIME_REHEARSAL_RESULT: ${{ needs['container-runtime-rehearsal'].result }}
           CLIENT_SELECTED: ${{ github.event_name != 'push' && needs['change-classification'].outputs.client == 'true' }}
           CLIENT_RESULT: ${{ needs.client.result }}
+          ANDROID_SELECTED: ${{ github.event_name != 'push' && needs['change-classification'].outputs.android == 'true' }}
+          ANDROID_RESULT: ${{ needs.android.result }}
           PI4_AGENT_SELECTED: ${{ github.event_name != 'push' && needs['change-classification'].outputs.pi4_agent_matrix != '[]' }}
           PI4_AGENT_IMAGE_RESULT: ${{ needs['pi4-agent-image-contract'].result }}
           RELEASE_PAIR_SELECTED: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && needs['change-classification'].outputs.release_pair == 'true' }}
@@ -1586,6 +1606,7 @@ jobs:
             "deploy-contract=$DEPLOY_CONTRACT_SELECTED:$DEPLOY_CONTRACT_RESULT" \
             "container-runtime-rehearsal=$CONTAINER_RUNTIME_REHEARSAL_SELECTED:$CONTAINER_RUNTIME_REHEARSAL_RESULT" \
             "client=$CLIENT_SELECTED:$CLIENT_RESULT" \
+            "android=$ANDROID_SELECTED:$ANDROID_RESULT" \
             "pi4-agent-image-contract=$PI4_AGENT_SELECTED:$PI4_AGENT_IMAGE_RESULT" \
             "release-build-contract=$RELEASE_PAIR_SELECTED:$RELEASE_BUILD_CONTRACT_RESULT" \
             "release-api-image=$RELEASE_PAIR_SELECTED:$RELEASE_API_RESULT" \
