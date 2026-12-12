@@ -12,7 +12,7 @@ import {
   resolveSignagePreviewTargetClientDeviceId,
   resolveSignagePreviewTargetInput,
   setSignagePreviewTarget
-} from '../../services/kiosk/kiosk-signage-preview.service.js';
+} from '../../services/clients/signage-preview-target.service.js';
 import { TERMINAL_ROUTE_RATE_LIMIT } from '../../lib/terminal-route-rate-limit.js';
 
 const selectionBodySchema = z.union([
