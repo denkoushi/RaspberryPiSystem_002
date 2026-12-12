@@ -2,6 +2,10 @@ import { PrismaClientKnownRequestError } from '@prisma/client/runtime/client';
 
 import { ApiError } from './errors.js';
 
+export function isUniqueConstraintViolation(error: unknown): boolean {
+  return error instanceof PrismaClientKnownRequestError && error.code === 'P2002';
+}
+
 export function isPrismaNotFoundError(error: unknown): error is PrismaClientKnownRequestError {
   return error instanceof PrismaClientKnownRequestError && error.code === 'P2025';
 }

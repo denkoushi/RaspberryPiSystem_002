@@ -6,7 +6,6 @@ import {
   activeLoanConflict,
   claimActiveLoanTransition,
   createActiveLoan,
-  isUniqueConstraintViolation,
   mapActiveLoanCreateError,
   type LoanTransactionClient,
 } from '../loan-concurrency.js';
@@ -21,16 +20,6 @@ function makeTx() {
     loan: { updateMany: vi.fn(), findUnique: vi.fn(), create: vi.fn() },
   };
 }
-
-describe('isUniqueConstraintViolation', () => {
-  it('detects only Prisma P2002 errors', () => {
-    expect(isUniqueConstraintViolation(p2002())).toBe(true);
-    expect(isUniqueConstraintViolation(p2025())).toBe(false);
-    expect(isUniqueConstraintViolation(new Error('P2002'))).toBe(false);
-    expect(isUniqueConstraintViolation({ code: 'P2002' })).toBe(false);
-    expect(isUniqueConstraintViolation(undefined)).toBe(false);
-  });
-});
 
 describe('activeLoanConflict / mapActiveLoanCreateError', () => {
   it('builds a 409 ASSET_ALREADY_ON_LOAN with default and custom messages', () => {

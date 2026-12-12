@@ -4,7 +4,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ApiError } from '../../../lib/errors.js';
 import { logger } from '../../../lib/logger.js';
 import { prisma } from '../../../lib/prisma.js';
-import { loanEventFingerprint, resolveLoanReadAt, runLoanEvent } from '../loan-event.js';
+import { resolveLoanReadAt } from '../../../lib/read-at-resolution.js';
+import { loanEventFingerprint, runLoanEvent } from '../loan-event.js';
 
 vi.mock('../../../lib/prisma.js', () => ({
   prisma: { transaction: { findFirst: vi.fn() } },

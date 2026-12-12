@@ -2,7 +2,7 @@ import { PrismaClientKnownRequestError } from '@prisma/client/runtime/client';
 import { describe, expect, it } from 'vitest';
 
 import { ApiError } from '../errors.js';
-import { isPrismaNotFoundError, throwIfPrismaNotFound } from '../prisma-errors.js';
+import { isPrismaNotFoundError, isUniqueConstraintViolation, throwIfPrismaNotFound } from '../prisma-errors.js';
 
 describe('isPrismaNotFoundError', () => {
   it('returns true for a Prisma P2025 error', () => {
@@ -49,5 +49,18 @@ describe('throwIfPrismaNotFound', () => {
     for (const error of [new Error('x'), { code: 'P2025' }, null, undefined, 'P2025']) {
       expect(throwIfPrismaNotFound(error, '対象が見つかりません')).toBeUndefined();
     }
+  });
+});
+
+describe('isUniqueConstraintViolation', () => {
+  it('detects only Prisma P2002 errors', () => {
+    const p2002 = new PrismaClientKnownRequestError('unique', { code: 'P2002', clientVersion: 'test' });
+    const p2025 = new PrismaClientKnownRequestError('missing', { code: 'P2025', clientVersion: 'test' });
+
+    expect(isUniqueConstraintViolation(p2002)).toBe(true);
+    expect(isUniqueConstraintViolation(p2025)).toBe(false);
+    expect(isUniqueConstraintViolation(new Error('P2002'))).toBe(false);
+    expect(isUniqueConstraintViolation({ code: 'P2002' })).toBe(false);
+    expect(isUniqueConstraintViolation(undefined)).toBe(false);
   });
 });
