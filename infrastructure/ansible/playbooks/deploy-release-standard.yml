@@ -440,6 +440,11 @@
   become: true
   tags:
     - pi5
+  vars:
+    # server defaults derive repo_path from project_root while monitoring.yml
+    # sets project_root from repo_path; pin it like harden-server-ports.yml.
+    # Only raspberrypi5 runs this play, so staging paths are not affected.
+    repo_path: /opt/RaspberryPiSystem_002
   tasks:
     - name: Exclude weekly OS updates while the Pi5 monitoring files change
       when:
@@ -455,6 +460,9 @@
           ansible.builtin.import_role:
             name: server
             tasks_from: monitoring
+
+        - name: Restart changed monitoring timers before the release marker clears
+          ansible.builtin.meta: flush_handlers
       always:
         - name: Clear the release marker after the Pi5 monitoring tasks
           ansible.builtin.import_tasks: "{{ playbook_dir }}/../tasks/os-security-update-release-end.yml"

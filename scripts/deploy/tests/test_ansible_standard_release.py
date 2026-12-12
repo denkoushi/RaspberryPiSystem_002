@@ -3475,7 +3475,9 @@ class Pi5CanonicalStandardRouteTests(unittest.TestCase):
         # group_vars (staging repo_path) still win over them.
         self.assertNotIn("vars_files", play)
         guard, = play["tasks"]
-        start, monitoring = guard["block"]
+        self.assertEqual(play["vars"], {"repo_path": "/opt/RaspberryPiSystem_002"})
+        start, monitoring, flush = guard["block"]
+        self.assertEqual(flush["ansible.builtin.meta"], "flush_handlers")
         self.assertIn("os-security-update-release-start.yml", start["ansible.builtin.import_tasks"])
         self.assertIn("os-security-update-release-end.yml", guard["always"][0]["ansible.builtin.import_tasks"])
         self.assertEqual(monitoring["ansible.builtin.import_role"], {
