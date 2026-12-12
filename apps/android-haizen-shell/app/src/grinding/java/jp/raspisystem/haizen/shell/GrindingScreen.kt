@@ -191,9 +191,6 @@ internal class GrindingScreen(context: Context) : LinearLayout(context) {
 
     /** Fills the results area with one big card (countdown), or shows a plain notice above the history. */
     fun showNotice(title: String, orderNumber: String, background: String, fill: Boolean = false, size: Int = 32) {
-        // The disarm timer would otherwise redraw the results over this notice (e.g. the completion countdown).
-        removeCallbacks(disarm)
-        armedId = null
         card.background = box(background, 20)
         card.layoutParams = LayoutParams(MATCH_PARENT, if (fill) MATCH_PARENT else WRAP_CONTENT)
         card.gravity = if (fill) Gravity.CENTER else Gravity.START
@@ -213,8 +210,13 @@ internal class GrindingScreen(context: Context) : LinearLayout(context) {
         status.text = last?.title.orEmpty()
         order.text = last?.entry?.orderNumber.orEmpty()
         resource.text = last?.entry?.resourceCd.orEmpty().let { if (it.isEmpty()) "" else "資源CD $it" }
+        showHistory(recent, pendingUndos, undo)
+    }
+
+    /** Redraws only the rows, so a cancel prompt that runs out never covers a notice or countdown in the card. */
+    private fun showHistory(recent: List<GrindingResult>, pendingUndos: Set<String>, undo: (GrindingOperation) -> Unit) {
         history.removeAllViews()
-        redraw = { showResults(last, recent, pendingUndos, undo) }
+        redraw = { showHistory(recent, pendingUndos, undo) }
         fun canUndo(result: GrindingResult) =
             (result.feedback == GrindingFeedback.ARRIVED || result.feedback == GrindingFeedback.COMPLETED) &&
                 result.entry.historyId !in pendingUndos
@@ -249,7 +251,7 @@ internal class GrindingScreen(context: Context) : LinearLayout(context) {
                     armedId = entry.historyId
                     removeCallbacks(disarm)
                     postDelayed(disarm, 3_000)
-                    showResults(last, recent, pendingUndos, undo)
+                    showHistory(recent, pendingUndos, undo)
                 }
             }
             history.addView(row, LayoutParams(MATCH_PARENT, dp(48)).apply { if (index > 0) topMargin = dp(6) })

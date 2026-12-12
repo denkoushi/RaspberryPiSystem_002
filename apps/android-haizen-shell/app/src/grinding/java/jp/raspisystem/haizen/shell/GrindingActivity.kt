@@ -452,7 +452,8 @@ class GrindingActivity : ComponentActivity() {
             OffsetDateTime.now().format(DateTimeFormatter.ISO_OFFSET_DATE_TIME))
 
     private fun undo(entry: GrindingOperation) {
-        if (editingKey || clientKey.isEmpty() || entry.historyId in pendingUndos) return
+        // While a scan of a slip is being decided, an undo could race the decision into a completion.
+        if (editingKey || clientKey.isEmpty() || entry.historyId in pendingUndos || auto != Auto.IDLE) return
         val arrival = entry.action == GrindingAction.ARRIVAL
         val undo = operation(if (arrival) GrindingAction.UNDO_ARRIVAL else GrindingAction.UNDO, entry.orderNumber).copy(
             rowId = entry.rowId, resourceCd = entry.resourceCd, historyId = entry.historyId
@@ -511,6 +512,8 @@ class GrindingActivity : ComponentActivity() {
                         if (entry.action == GrindingAction.UNDO) {
                             showResult(entry.copy(action = GrindingAction.COMPLETE), GrindingFeedback.COMPLETED, silent = true)
                         } else if (entry.action == GrindingAction.UNDO_ARRIVAL) {
+                            // The arrival stays, so the slip still in front of the camera must not count as new.
+                            recentArrivals.record(entry.orderNumber, SystemClock.elapsedRealtime())
                             showResult(entry.copy(action = GrindingAction.ARRIVAL), GrindingFeedback.ARRIVED, silent = true)
                         }
                         showError(GrindingFeedback.ERROR, entry, keepHistory = !isUndo)
