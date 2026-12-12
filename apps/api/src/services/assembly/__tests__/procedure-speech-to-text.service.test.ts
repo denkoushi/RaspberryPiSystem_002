@@ -57,7 +57,7 @@ describe('procedure speech to text service', () => {
         scoreMargin: 4
       });
       expect(scorer).toHaveBeenCalledExactlyOnceWith(['今日の検索の予定は?', '今日の研削の予定は?'], expect.any(AbortSignal));
-      expect(info).toHaveBeenCalledExactlyOnceWith({ context: 'grinding-chat', replacements: [{ from: '検索', to: '研削' }], chosen: 'replaced', chosenReplacements: [{ from: '検索', to: '研削' }], scoreMargin: 4 }, 'assembly_procedure_speech_homophone_candidate');
+      expect(info).toHaveBeenCalledExactlyOnceWith({ context: 'grinding-chat', replacements: [{ from: '検索', to: '研削' }], chosen: 'replaced', chosenReplacements: [{ from: '検索', to: '研削' }], scoreMargin: 4, recognitionMs: expect.any(Number), scoringMs: expect.any(Number) }, 'assembly_procedure_speech_homophone_candidate');
     });
     it('keeps a genuine use of the word when the heard text scores better', async () => {
       expect(await say('製番で検索して', 'grinding-chat', favour('検索'))).toEqual({
@@ -86,7 +86,7 @@ describe('procedure speech to text service', () => {
     ] as const)('falls back to the old behaviour when the scorer %s', async (_name, scorer, reason) => {
       const warn = vi.spyOn(logger, 'warn').mockImplementation(() => {});
       expect(await say('今日の検索の予定は?', 'grinding-chat', scorer as SpeechSentenceScorer | null)).toEqual(old);
-      expect(warn).toHaveBeenCalledExactlyOnceWith({ context: 'grinding-chat', reason }, 'assembly_procedure_speech_homophone_scoring_failed');
+      expect(warn).toHaveBeenCalledExactlyOnceWith({ context: 'grinding-chat', reason, recognitionMs: expect.any(Number), scoringMs: expect.any(Number) }, 'assembly_procedure_speech_homophone_scoring_failed');
     });
     it('falls back when the scorer exceeds 1500 ms', async () => {
       vi.useFakeTimers();
@@ -95,7 +95,7 @@ describe('procedure speech to text service', () => {
       const pending = say('今日の検索の予定は?', 'grinding-chat', scorer);
       await vi.advanceTimersByTimeAsync(1500);
       expect(await pending).toEqual(old);
-      expect(warn).toHaveBeenCalledExactlyOnceWith({ context: 'grinding-chat', reason: 'timeout' }, 'assembly_procedure_speech_homophone_scoring_failed');
+      expect(warn).toHaveBeenCalledExactlyOnceWith({ context: 'grinding-chat', reason: 'timeout', recognitionMs: expect.any(Number), scoringMs: expect.any(Number) }, 'assembly_procedure_speech_homophone_scoring_failed');
     });
     it('keeps the heard text and expresses every alternative from the returned text when several pairs apply', async () => {
       const scorer = favour('検査の研削');

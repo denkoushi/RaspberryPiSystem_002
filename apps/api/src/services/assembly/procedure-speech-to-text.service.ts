@@ -66,7 +66,9 @@ export class ProcedureSpeechToTextService {
           prompt = toWhisperPrompt(PROCEDURE_SPEECH_HINTS[hintKey]);
         }
       } catch { /* Vocabulary hints must never interrupt dictation. */ }
+      const recognitionStarted = performance.now();
       const text = await port.transcribe(audio, contentType, signal, prompt);
+      const recognitionMs = Math.round(performance.now() - recognitionStarted);
       signal.throwIfAborted();
       const heard = text.trim();
       try {
@@ -92,6 +94,7 @@ export class ProcedureSpeechToTextService {
               const scorer = hintKey === 'grinding-chat' ? (this.scorer === undefined ? createBusinessLlmSentenceScorer(GRINDING_CHAT_SCORING_PREFIX) : this.scorer) : null;
               let outcome: ReturnType<typeof pickBest> | null = null;
               let reason: 'unavailable' | 'failed' | 'timeout' = 'unavailable';
+              const scoringStarted = performance.now();
               if (scorer) {
                 const controller = new AbortController();
                 const timer = setTimeout(() => controller.abort(), SCORING_TIMEOUT_MS);
@@ -107,14 +110,14 @@ export class ProcedureSpeechToTextService {
                 if (!outcome && controller.signal.aborted) reason = 'timeout';
               }
               if (outcome) {
-                logger.info({ context: hintKey, replacements: pairs, chosen: outcome.best === 0 ? 'heard' : 'replaced', chosenReplacements: outcome.chosenReplacements, scoreMargin: outcome.scoreMargin }, 'assembly_procedure_speech_homophone_candidate');
+                logger.info({ context: hintKey, replacements: pairs, chosen: outcome.best === 0 ? 'heard' : 'replaced', chosenReplacements: outcome.chosenReplacements, scoreMargin: outcome.scoreMargin, recognitionMs, scoringMs: Math.round(performance.now() - scoringStarted) }, 'assembly_procedure_speech_homophone_candidate');
                 return outcome.result;
               }
               // A caller abort is not a scoring failure; the request ends as 499 below.
-              if (!signal.aborted) logger.warn({ context: hintKey, reason }, 'assembly_procedure_speech_homophone_scoring_failed');
+              if (!signal.aborted) logger.warn({ context: hintKey, reason, recognitionMs, scoringMs: Math.round(performance.now() - scoringStarted) }, 'assembly_procedure_speech_homophone_scoring_failed');
             }
             if (!signal.aborted) {
-              logger.info({ context: hintKey, replacements: pairs, chosen: 'heard' }, 'assembly_procedure_speech_homophone_candidate');
+              logger.info({ context: hintKey, replacements: pairs, chosen: 'heard', recognitionMs }, 'assembly_procedure_speech_homophone_candidate');
               return fallback;
             }
           }
