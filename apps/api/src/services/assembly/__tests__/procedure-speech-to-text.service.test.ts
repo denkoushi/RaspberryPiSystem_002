@@ -20,7 +20,7 @@ beforeEach(() => {
 afterEach(() => { env.PROCEDURE_SPEECH_TO_TEXT_ENABLED = false; env.PROCEDURE_SPEECH_TO_TEXT_HINTS_ENABLED = true; vi.restoreAllMocks(); vi.unstubAllGlobals(); vi.useRealTimers(); });
 
 describe('procedure speech to text service', () => {
-  it.each(['procedure-assembly', 'procedure-grinding', 'kiosk-navigation'] as const)('sends the allowlisted %s vocabulary', async key => {
+  it.each(['procedure-assembly', 'procedure-grinding', 'kiosk-navigation', 'grinding-chat'] as const)('sends the allowlisted %s vocabulary', async key => {
     await service.transcribe(audio, 'audio/webm', signal, key);
     expect(port.transcribe).toHaveBeenCalledExactlyOnceWith(audio, 'audio/webm', signal, hints.PROCEDURE_SPEECH_HINTS[key]);
   });
@@ -28,7 +28,7 @@ describe('procedure speech to text service', () => {
     await service.transcribe(audio, 'audio/webm', signal, key);
     expect(port.transcribe).toHaveBeenCalledExactlyOnceWith(audio, 'audio/webm', signal, undefined);
   });
-  it.each(['procedure-assembly', 'procedure-grinding', 'kiosk-navigation'])('omits %s hints when the kill switch is off', async key => {
+  it.each(['procedure-assembly', 'procedure-grinding', 'kiosk-navigation', 'grinding-chat'])('omits %s hints when the kill switch is off', async key => {
     env.PROCEDURE_SPEECH_TO_TEXT_HINTS_ENABLED = false;
     await service.transcribe(audio, 'audio/webm', signal, key);
     expect(port.transcribe).toHaveBeenCalledExactlyOnceWith(audio, 'audio/webm', signal, undefined);
