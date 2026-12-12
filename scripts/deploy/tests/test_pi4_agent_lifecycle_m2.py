@@ -47,6 +47,13 @@ def task_named(path: Path, name: str) -> dict:
     raise AssertionError(f"{name} not found in {path}")
 
 
+def rollback_new_agent_block() -> dict:
+    """The rollback block, with its shared removal file given by absolute path so it runs from a temporary tasks file."""
+    block = task_named(TASKS / "rollback.yml", "Remove agents this release installed for the first time")
+    block["block"][0]["ansible.builtin.import_tasks"] = str(TASKS / "agent_container_remove.yml")
+    return block
+
+
 def when_expression(task: dict) -> str:
     when = task["when"]
     return " and ".join(f"({item})" for item in ([when] if isinstance(when, str) else when))
@@ -198,9 +205,9 @@ class Pi4AgentLifecycleM2Tests(unittest.TestCase):
             if dev.normal(agent) == 0:
                 dev.container(agent)
         if health_fail:
-            rollback_task = task_named(TASKS / "rollback.yml", "Remove agents this release installed for the first time")
+            rollback_task = rollback_new_agent_block()
             prereq_task = task_named(TASKS / "prepare.yml", "Define files required by rollback runtime")
-            loop_expression = rollback_task["block"][0]["loop"].strip()[2:-2]
+            loop_expression = rollback_task["block"][0]["vars"]["release_kiosk_container_remove_services"].strip()[2:-2]
             dump = {"prerequisites": "release_kiosk_rollback_prerequisites", "removed": loop_expression}
             dump.update({f"probe:{agent}": when_expression(task_named(TASKS / "health_checks.yml", name)) for agent, name in HEALTH_TASKS.items()})
             variables.update(release_kiosk_switch_attempted=True, release_kiosk_check_services=facts["restorable"])
@@ -447,7 +454,7 @@ class Pi4AgentLifecycleM2Tests(unittest.TestCase):
         wrapper.mkdir()
         (wrapper / "docker").write_text(f'#!/usr/bin/env bash\n[[ "${{1:-}}" == rm ]] && exit 1\nexec {FIXTURES}/docker "$@"\n', encoding="utf-8")
         (wrapper / "docker").chmod(0o755)
-        block = task_named(TASKS / "rollback.yml", "Remove agents this release installed for the first time")
+        block = rollback_new_agent_block()
         variables = self.base_vars([NFC, BARCODE], [NFC, BARCODE])
         variables.update(
             release_kiosk_install_services=[BARCODE], release_kiosk_restorable_services=[NFC], release_kiosk_switch_attempted=True,

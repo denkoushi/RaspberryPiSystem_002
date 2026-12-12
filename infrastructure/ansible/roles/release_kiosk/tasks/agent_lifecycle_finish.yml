@@ -22,23 +22,10 @@
         release_kiosk_installed_record_failed: true
 
 - name: Remove the containers of agents disabled in the inventory
-  ansible.builtin.shell: |
-    set -euo pipefail
-    container_ids="$(docker ps --all \
-      --filter {{ ('label=com.docker.compose.project=' ~ release_kiosk_compose_project) | quote }} \
-      --filter {{ ('label=com.docker.compose.service=' ~ item) | quote }} \
-      --filter label=com.docker.compose.oneoff=False \
-      --quiet)"
-    for container_id in ${container_ids}; do
-      docker rm --force "${container_id}" >/dev/null
-      echo removed
-    done
-  args:
-    executable: /bin/bash
-  loop: "{{ release_kiosk_remove_services }}"
+  ansible.builtin.import_tasks: agent_container_remove.yml
+  vars:
+    release_kiosk_container_remove_services: "{{ release_kiosk_remove_services }}"
   when: not (release_kiosk_installed_record_failed | default(false) | bool)
-  register: release_kiosk_agent_container_removal
-  changed_when: "'removed' in release_kiosk_agent_container_removal.stdout"
 
 # rm without -r: anything but a file (a directory) fails here and is left for a person to look at.
 - name: Remove the settings of agents disabled in the inventory

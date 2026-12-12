@@ -124,20 +124,9 @@
     - release_kiosk_switch_attempted | default(false) | bool
   block:
     - name: Remove the containers of agents this release installed for the first time
-      ansible.builtin.shell: |
-        set -euo pipefail
-        container_ids="$(docker ps --all \
-          --filter {{ ('label=com.docker.compose.project=' ~ release_kiosk_compose_project) | quote }} \
-          --filter {{ ('label=com.docker.compose.service=' ~ item) | quote }} \
-          --filter label=com.docker.compose.oneoff=False \
-          --quiet)"
-        for container_id in ${container_ids}; do
-          docker rm --force "${container_id}" >/dev/null
-        done
-      args:
-        executable: /bin/bash
-      loop: "{{ release_kiosk_install_services | default([]) | reject('in', release_kiosk_restorable_services | default([])) | list }}"
-      changed_when: true
+      ansible.builtin.import_tasks: agent_container_remove.yml
+      vars:
+        release_kiosk_container_remove_services: "{{ release_kiosk_install_services | default([]) | reject('in', release_kiosk_restorable_services | default([])) | list }}"
   rescue:
     - name: Remember that an agent installed by this release is still there
       ansible.builtin.set_fact:
