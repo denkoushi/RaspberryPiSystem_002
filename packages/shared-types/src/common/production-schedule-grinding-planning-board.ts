@@ -368,11 +368,7 @@ export function planningBoardMountMinutes(item: GrindingPlanningBoardItem, setup
 export const earliestPlanningBoardCountingStart = (nowMs: number, minutes: number): number =>
   Math.ceil(nowMs - (minutes - PLANNING_BOARD_HEAD_SHIFT_STEP_MINUTES) * 60_000);
 
-export function defaultPlanningBoardUnitSplitEnabled(resourceCd: string): boolean {
-  return resourceCd === '021' || resourceCd === '022';
-}
-
 export function isPlanningBoardUnitSplitEnabled(resourceCd: string, flags?: Readonly<Record<string, boolean>>): boolean {
   const stored = flags && Object.hasOwn(flags, resourceCd) ? flags[resourceCd] : undefined;
-  return typeof stored === 'boolean' ? stored : defaultPlanningBoardUnitSplitEnabled(resourceCd);
+  return typeof stored === 'boolean' ? stored : resourceCd === '021' || resourceCd === '022';
 }

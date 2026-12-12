@@ -1,5 +1,5 @@
 import { deletePieceBoardRecords } from './piece-board-records.js';
-import { defaultPlanningBoardUnitSplitEnabled } from '@raspi-system/shared-types';
+import { isPlanningBoardUnitSplitEnabled } from '@raspi-system/shared-types';
 import { stateOrder } from '../grinding-planning-board/state.js';
 import { sessakuPieceIdFromItemId, sessakuPieceParentItemId } from './piece-key.js';
 import { randomUUID } from 'node:crypto';
@@ -169,7 +169,7 @@ async function readUnitSplitEnabled(tx: Prisma.TransactionClient, set: SessakuPi
     const parent = overrides.find((override) => override.siteKey === site && override.itemKey === parentId);
     const resourceCd = (parent?.overrideResourceCd ?? set.fsigencd).trim();
     return capacities.find((capacity) => capacity.siteKey === site && capacity.resourceCd === resourceCd)?.unitSplitEnabled
-      ?? defaultPlanningBoardUnitSplitEnabled(resourceCd);
+      ?? isPlanningBoardUnitSplitEnabled(resourceCd);
   });
 }
 
