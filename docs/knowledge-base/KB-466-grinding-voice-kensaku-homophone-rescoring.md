@@ -27,7 +27,7 @@ DGX の本番 whisper-server に、業務の質問(`questions.tsv`、合成音�
 同音語は音だけでは決まらない。Whisper の prompt では文脈として効かず(上の表)、聞いたままの文を返していた。
 
 ## Fix
-`ProcedureSpeechToTextService`(`grinding-chat` だけ)で、聞いた文と同音語の置き換え候補(最大3組の置き換えの組み合わせ、業務用語の範囲は置き換えない)を、業務 LLM(`business_hermes` の provider とモデル、`/v1/completions` の `echo`+`logprobs`)に「研削工程の作業者が業務チャットに声で質問した文」という前置きを付けて採点させ、一番点の高い文を `text` にする。残りの候補は `alternatives` に入れる。
+`ProcedureSpeechToTextService`(`grinding-chat` だけ)で、聞いた文と同音語の置き換え候補(最大3組の置き換えの組み合わせ、業務用語の範囲は置き換えない)を、業務 LLM(`business_hermes` の provider とモデル、`/v1/completions` の `echo`+`logprobs`)に「研削工程の作業者が業務チャットに声で質問した文」という前置きを付けて採点させ、一番点の高い文を `text` にする。残りの候補は `alternatives` に入れ、選んだ文と次の候補の点数の差を `scoreMargin` で返す(差が小さいときだけアプリで2択を出すために使う。アプリ側は別の PR)。ログには置き換えの組・選ばれた方・点数の差だけを残す。
 
 - 1.5 秒で答えが無い、業務 LLM が止まっている、失敗したときは、前の動き(聞いたままの `text` と置き換え候補)に戻り、`assembly_procedure_speech_homophone_scoring_failed` を記録する(文は記録しない)。
 - 業務 LLM は on_demand だが業務用途は止めない方針のため、普段は動いている。Pi5 や DGX の再起動の直後など、最初の業務チャットの前は採点されず「検索」のまま届くことがある。

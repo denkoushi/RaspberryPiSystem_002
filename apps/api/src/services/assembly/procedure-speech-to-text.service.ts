@@ -35,7 +35,9 @@ function pickBest(candidates: readonly Candidate[], scores: readonly number[]) {
       text: c.text,
       replacements: (i === 0 ? chosen.replacements.map(p => ({ from: p.to, to: p.from })) : c.replacements).slice(0, 10)
     }));
-  return { best, result: { text: chosen.text, alternatives } };
+  // How far the chosen sentence is ahead of the next one (log-probability); small values mean the choice is uncertain.
+  const scoreMargin = Math.round((scores[best] - Math.max(...scores.filter((_, i) => i !== best))) * 100) / 100;
+  return { best, scoreMargin, result: { text: chosen.text, alternatives, scoreMargin } };
 }
 
 export class ProcedureSpeechToTextService {
@@ -46,7 +48,7 @@ export class ProcedureSpeechToTextService {
     catch { return false; }
   }
 
-  async transcribe(audio: Buffer, contentType: string, signal: AbortSignal, hintKey?: string): Promise<{ text: string; alternatives?: { text: string; replacements: { from: string; to: string }[] }[] }> {
+  async transcribe(audio: Buffer, contentType: string, signal: AbortSignal, hintKey?: string): Promise<{ text: string; alternatives?: { text: string; replacements: { from: string; to: string }[] }[]; scoreMargin?: number }> {
     try {
       signal.throwIfAborted();
       if (audio.length > PROCEDURE_AUDIO_MAX_BYTES) throw procedureSpeechToTextError(413);
@@ -96,7 +98,7 @@ export class ProcedureSpeechToTextService {
                 } catch { /* Falls back below. */ } finally { clearTimeout(timer); }
               }
               if (outcome) {
-                logger.info({ context: hintKey, replacements: pairs, chosen: outcome.best === 0 ? 'heard' : 'replaced' }, 'assembly_procedure_speech_homophone_candidate');
+                logger.info({ context: hintKey, replacements: pairs, chosen: outcome.best === 0 ? 'heard' : 'replaced', scoreMargin: outcome.scoreMargin }, 'assembly_procedure_speech_homophone_candidate');
                 return outcome.result;
               }
               logger.warn({ context: hintKey, reason: scorer ? 'failed' : 'unavailable' }, 'assembly_procedure_speech_homophone_scoring_failed');

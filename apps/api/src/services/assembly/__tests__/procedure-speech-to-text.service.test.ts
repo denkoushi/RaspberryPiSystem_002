@@ -53,22 +53,24 @@ describe('procedure speech to text service', () => {
       const scorer = favour('研削');
       expect(await say('今日の検索の予定は?', 'grinding-chat', scorer)).toEqual({
         text: '今日の研削の予定は?',
-        alternatives: [{ text: '今日の検索の予定は?', replacements: [{ from: '研削', to: '検索' }] }]
+        alternatives: [{ text: '今日の検索の予定は?', replacements: [{ from: '研削', to: '検索' }] }],
+        scoreMargin: 4
       });
       expect(scorer).toHaveBeenCalledExactlyOnceWith(['今日の検索の予定は?', '今日の研削の予定は?'], expect.any(AbortSignal));
-      expect(info).toHaveBeenCalledExactlyOnceWith({ context: 'grinding-chat', replacements: [{ from: '検索', to: '研削' }], chosen: 'replaced' }, 'assembly_procedure_speech_homophone_candidate');
+      expect(info).toHaveBeenCalledExactlyOnceWith({ context: 'grinding-chat', replacements: [{ from: '検索', to: '研削' }], chosen: 'replaced', scoreMargin: 4 }, 'assembly_procedure_speech_homophone_candidate');
     });
     it('keeps a genuine use of the word when the heard text scores better', async () => {
       expect(await say('製番で検索して', 'grinding-chat', favour('検索'))).toEqual({
         text: '製番で検索して',
-        alternatives: [{ text: '製番で研削して', replacements: [{ from: '検索', to: '研削' }] }]
+        alternatives: [{ text: '製番で研削して', replacements: [{ from: '検索', to: '研削' }] }],
+        scoreMargin: 4
       });
     });
     it('resolves a kana transcript when the candidate is favoured', async () => {
       expect(await say('けんさくの予定', 'grinding-chat')).toMatchObject({ text: '研削の予定' });
     });
     it('keeps the heard text on a tie', async () => {
-      expect(await say('今日の検索の予定は?', 'grinding-chat', vi.fn(async s => s.map(() => -3)))).toMatchObject({ text: '今日の検索の予定は?' });
+      expect(await say('今日の検索の予定は?', 'grinding-chat', vi.fn(async s => s.map(() => -3)))).toMatchObject({ text: '今日の検索の予定は?', scoreMargin: 0 });
     });
     it.each(['検査の進捗は?', '研削の着の件数は?'])('does not score %s', async text => {
       const scorer = favour('研削');
