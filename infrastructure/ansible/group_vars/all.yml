@@ -103,6 +103,9 @@ ufw_vnc_allowed_networks:
   - "192.168.10.0/24"
   - "192.168.128.0/24"
   - "100.64.0.0/10"
+# Pi5 が LAN の端末へ時刻を配る範囲。Tailscale の ACL は kiosk→server が tcp:443 だけなので LAN だけにする
+pi5_time_server_allowed_networks:
+  - "192.168.10.0/24"
 ufw_logging_level: "medium"
 
 # wayvnc設定（Pi5サーバー側のVNCサーバー）
@@ -456,7 +459,7 @@ security_monitor_timer_oncalendar: "*:0/15"
 # security-monitor（ports-unexpected）設定
 # - systemd unitから環境変数として注入し、監視ロジックをホスト/環境ごとに調整可能にする
 # - いずれも「空白区切り」を前提とする（bash側の扱いを単純化）
-security_monitor_allowed_listen_ports: "22 80 443 5900"
+security_monitor_allowed_listen_ports: "22 80 443 5900 123/udp"
 security_monitor_ignore_processes: "tailscaled"
 security_monitor_ignore_addr_prefixes: "127.0.0.1 ::1 100. fd7a: fe80:"
 

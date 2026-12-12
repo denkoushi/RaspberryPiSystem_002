@@ -662,3 +662,7 @@
 - name: Deploy Pi5 Wi-Fi reconnect watchdog
   ansible.builtin.import_tasks: wifi-reconnect.yml
   when: server_release_mode == 'full'
+
+- name: Deploy Pi5 LAN time server
+  ansible.builtin.import_tasks: time-server.yml
+  when: server_release_mode == 'full'

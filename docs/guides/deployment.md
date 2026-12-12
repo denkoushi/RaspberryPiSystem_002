@@ -278,6 +278,7 @@ PR がこの種類の変更を含むときは、デプロイ影響の表の `Req
      - `jpcert-advisories.yml`: `prepare-pi5-jpcert-advisories.yml`
      - `power-dispatcher.yml`: `prepare-pi5-power-dispatcher.yml`(`-e pi5_power_dispatcher_delivery_approved=true`)
      - `wifi-reconnect.yml`: `prepare-pi5-wifi-reconnect.yml`(`-e pi5_wifi_reconnect_delivery_approved=true`)
+     - `time-server.yml`(chrony と UDP 123): `prepare-pi5-time-server.yml`(`-e pi5_time_server_delivery_approved=true`)。監視の許可ポートの 123 は `harden-server-ports.yml` で届くので先に流す
      - `status-agent.yml` のサービス定義(`status-agent-service.yml`): #3524 から `release_pi5` が呼ぶので、標準の反映で届く。単独では `deploy-pi5-status-agent-service.yml` でも届く。
      - `status-agent.yml` の残り(設定ファイル、timer)、`wayvnc.yml`、`ssh-loopback-authorized.yml`: 今は本番へ届ける手段が無い。専用 playbook が無く、server ロールを full で流す playbook も無い(`server-config-release.yml` は host-config-only で、これらを飛ばす)。届けるには専用 playbook を足す PR が要る。
      - `main.yml` の `.env` の書き出しなど host-config-only の部分: `server-config-release.yml` で届く。標準の入口からは呼ばれない。

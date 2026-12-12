@@ -1,0 +1,5 @@
+# Managed by Ansible. Serves NTP to the factory LAN; upstream stays the default pool in chrony.conf.
+# No "local stratum": Pi5 has no RTC battery; never serve an unsynchronized clock.
+{% for net in pi5_time_server_allowed_networks %}
+allow {{ net }}
+{% endfor %}
