@@ -72,11 +72,7 @@ describe('meeting transcription worker', () => {
     const prompt = buildMeetingSpeechPrompt();
     const assembly = PROCEDURE_SPEECH_HINTS['procedure-assembly'];
     expect(prompt.length).toBeLessThanOrEqual(2000);
-    expect(prompt.startsWith(assembly.slice(0, 2000))).toBe(true);
-    if (assembly.length + 1 < 2000) {
-      expect(prompt.charAt(assembly.length)).toBe('、');
-      expect(PROCEDURE_SPEECH_HINTS['procedure-grinding'].startsWith(prompt.slice(assembly.length + 1))).toBe(true);
-    }
+    expect(prompt).toBe([assembly, PROCEDURE_SPEECH_HINTS['procedure-grinding']].join('、').slice(0, 2000));
   });
 
   it('stores the formatted text and removes the successful job audio', async () => {
