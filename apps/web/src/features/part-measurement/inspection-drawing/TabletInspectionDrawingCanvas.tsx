@@ -38,7 +38,7 @@ type Props = InspectionDrawingPointToleranceOptions & {
 
 const emptySize = { width: 0, height: 0 };
 const inverse = 'var(--drawing-inverse-scale, 1)';
-const markerClass = 'absolute grid size-[30px] place-items-center rounded-full border-2 text-[15px] font-extrabold after:absolute after:-inset-2';
+const markerClass = '[[data-drawing-live]_&]:will-change-transform absolute grid size-[30px] place-items-center rounded-full border-2 text-[15px] font-extrabold after:absolute after:-inset-2';
 
 function overlayPosition({ xRatio, yRatio }: DrawingRatios) {
   return {
@@ -66,7 +66,7 @@ export function TabletInspectionDrawingCanvas({
   const canPlaceDimension = Boolean(onCalloutDimsChange);
   const bounds = useMemo(() => measureDrawingBounds(viewportSize, naturalSize), [naturalSize, viewportSize]);
 
-  const { viewportRef, layerRef, pointerHandlers, fitToWhole, focusOnPoint } = useTabletInspectionDrawingGesture(
+  const { viewportRef, layerRef, overlayRef, pointerHandlers, fitToWhole, focusOnPoint } = useTabletInspectionDrawingGesture(
     bounds, resolveTarget, handleImageTap
   );
 
@@ -175,13 +175,13 @@ export function TabletInspectionDrawingCanvas({
     <div ref={viewportRef} {...pointerHandlers} role="presentation"
       className="relative min-h-0 flex-1 touch-none select-none overflow-clip bg-white"
       onContextMenu={(event) => event.preventDefault()}>
-      <div ref={layerRef} className="absolute left-0 top-0 origin-top-left"
+      <div ref={layerRef} className="absolute left-0 top-0 origin-top-left bg-white"
         style={{ width: image?.width ?? 0, height: image?.height ?? 0 }}>
         <img src={imageUrl} alt="" draggable={false}
           className="pointer-events-none absolute inset-0 size-full max-w-none [image-orientation:none]"
           onLoad={({ currentTarget: { naturalWidth: width, naturalHeight: height } }) => setNaturalSize({ width, height })} />
         {image && (
-          <>
+          <div ref={overlayRef} className="absolute inset-0">
             <svg aria-hidden="true" className="pointer-events-none absolute inset-0 size-full"
               style={{ strokeWidth: `calc(2px * ${inverse})` }}>
               <defs>
@@ -248,7 +248,7 @@ export function TabletInspectionDrawingCanvas({
               )))}
             {dimensionBase && <span style={overlayPosition(dimensionBase)}
               className="pointer-events-none absolute z-20 size-3.5 rounded-full border-2 border-white bg-cyan-600" />}
-          </>
+          </div>
         )}
       </div>
     </div>

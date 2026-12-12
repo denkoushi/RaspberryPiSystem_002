@@ -11,7 +11,8 @@ import {
   resizeDrawingView,
   resolveDrawingGesture,
   TABLET_DRAWING_HOLD_MS,
-  TABLET_DRAWING_LIVE_INVERSE_STEP
+  TABLET_DRAWING_LIVE_INVERSE_STEP,
+  TABLET_DRAWING_RELAYER_RATIO
 } from './tabletInspectionDrawingGesture';
 
 import type {
@@ -68,10 +69,12 @@ export function useTabletInspectionDrawingGesture(
 ) {
   const viewportRef = useRef<HTMLDivElement>(null);
   const layerRef = useRef<HTMLDivElement>(null);
+  const overlayRef = useRef<HTMLDivElement>(null);
   const viewRef = useRef<DrawingView | null>(null);
   const previousBounds = useRef<DrawingBounds | null>(null);
   const [committedView, setCommittedView] = useState<DrawingView | null>(null);
   const painted = useRef<DrawingView | null>(null);
+  const rasterScale = useRef<number | null>(null);
   const inverse = useRef<ReturnType<typeof drawingInverseScale> | null>(null);
   const session = useRef<Session | null>(null);
   const frame = useRef<number | null>(null);
@@ -79,9 +82,17 @@ export function useTabletInspectionDrawingGesture(
   const paintView = useCallback((view: DrawingView, live = false) => {
     const layer = layerRef.current;
     if (!layer) return;
-    // Own GPU layer only while fingers move, so the drawing is redrawn sharp at the final zoom.
-    if (live) layer.style.willChange = 'transform';
-    else layer.style.removeProperty('will-change');
+    // Own GPU layers only while fingers move, so the drawing is redrawn sharp at the final zoom.
+    // Markers and lines get a layer of their own, so resizing them does not redraw the drawing image.
+    // The layer's white background keeps Chrome from treating it as a bare image and redrawing it mid-zoom.
+    // A layer keeps the detail of the zoom it was made at; after zooming far out, drop it for one frame so it is remade coarser.
+    const keep = live && !(rasterScale.current && view.scale < rasterScale.current * TABLET_DRAWING_RELAYER_RATIO);
+    rasterScale.current = keep ? rasterScale.current ?? view.scale : null;
+    for (const style of [layer.style, overlayRef.current?.style]) {
+      if (keep) style?.setProperty('will-change', 'transform');
+      else style?.removeProperty('will-change');
+    }
+    overlayRef.current?.toggleAttribute('data-drawing-live', keep);
     if (painted.current?.x !== view.x || painted.current.y !== view.y || painted.current.scale !== view.scale) {
       layer.style.transform = `translate(${view.x}px, ${view.y}px) scale(${view.scale})`;
       painted.current = view;
@@ -109,7 +120,10 @@ export function useTabletInspectionDrawingGesture(
   const clearSession = useCallback(() => {
     if (frame.current !== null) window.cancelAnimationFrame(frame.current);
     frame.current = null;
+    rasterScale.current = null;
     layerRef.current?.style.removeProperty('will-change');
+    overlayRef.current?.style.removeProperty('will-change');
+    overlayRef.current?.removeAttribute('data-drawing-live');
     const current = session.current;
     session.current = null;
     if (!current) return;
@@ -270,7 +284,7 @@ export function useTabletInspectionDrawingGesture(
   };
 
   return {
-    viewportRef, layerRef, fitToWhole, focusOnPoint,
+    viewportRef, layerRef, overlayRef, fitToWhole, focusOnPoint,
     pointerHandlers: {
       onPointerDown, onPointerMove,
       onPointerUp: (event: PointerEvent<HTMLDivElement>) => finish(event, false),
