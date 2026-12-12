@@ -533,11 +533,13 @@ export class SignageService {
 
   /** 管理画面のプレビュー用：サイネージに映すのと同じ CSV ダッシュボードのデータを返す */
   async loadCsvDashboardForPreview(csvDashboardId: string) {
-    return this.getCsvDashboardData(csvDashboardId);
+    // プレビューの画像はページ数を使わないので、件数を数えない(100万行の件数は本番で20秒かかる)
+    return this.getCsvDashboardData(csvDashboardId, { countPages: false });
   }
 
   private async getCsvDashboardData(
-    csvDashboardId: string
+    csvDashboardId: string,
+    options: { countPages?: boolean } = {}
   ): Promise<{ id: string; name: string; pageNumber: number; totalPages: number; rows: Array<Record<string, unknown>> } | null> {
     const dashboard = await prisma.csvDashboard.findUnique({
       where: { id: csvDashboardId },
@@ -568,7 +570,8 @@ export class SignageService {
     const pageData = await this.csvDashboardService.getPageData(
       csvDashboardId,
       1,
-      dashboard.displayPeriodDays ?? 1
+      dashboard.displayPeriodDays ?? 1,
+      options
     );
     return {
       id: dashboard.id,
