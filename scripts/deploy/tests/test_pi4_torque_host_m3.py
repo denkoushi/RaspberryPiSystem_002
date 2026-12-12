@@ -110,7 +110,7 @@ class Pi4TorqueHostM3Tests(unittest.TestCase):
         self.assertEqual(self.staged_dests([TORQUE], cutover=True), [])
 
     # ---- switch: power OFF and check only when the files changed or torque is new ----
-    def switch_decisions(self, discovery: str, *, changed: list[str], install: bool = False, guard_existed: bool = True) -> m2.Run:
+    def switch_decisions(self, discovery: str, *, changed: list[str], install: bool = False) -> m2.Run:
         helper = self.helper(discovery)
         path = TASKS / "torque_host.yml"
         tasks = [
@@ -120,16 +120,13 @@ class Pi4TorqueHostM3Tests(unittest.TestCase):
         ]
         tasks[1]["ansible.builtin.command"] = f"{helper} --discover"
         results = [{"item": {"dest": dest}, "changed": dest in changed} for dest in TORQUE_DESTS]
-        originals = [{"item": {"dest": dest}, "stat": {"exists": guard_existed or dest != GUARD_UNIT}} for dest in TORQUE_DESTS]
         variables = self.variables(
             [NFC, TORQUE],
             release_kiosk_install={"results": results},
-            release_kiosk_original_files={"results": originals},
             release_kiosk_install_services=[TORQUE] if install else [],
         )
         dump = {
             "changed": "release_kiosk_torque_host_changed",
-            "introduced": "release_kiosk_torque_guard_introduced",
             "controller": "release_kiosk_torque_controller",
             "power_off": m2.when_expression(m2.task_named(path, "Power the exact torque Bluetooth controller OFF for changed or new torque host files")),
             "status": m2.when_expression(m2.task_named(path, "Require the torque guard to keep the controller OFF")),
@@ -139,17 +136,56 @@ class Pi4TorqueHostM3Tests(unittest.TestCase):
     def test_an_unchanged_release_only_keeps_the_guard_running(self) -> None:
         run = self.switch_decisions("one", changed=[])
         self.assertEqual(run.rc, 0, run.text)
-        self.assertEqual(run.data, {"changed": False, "introduced": False, "controller": "hci0", "power_off": False, "status": False})
+        self.assertEqual(run.data, {"changed": False, "controller": "hci0", "power_off": False, "status": False})
 
     def test_a_changed_file_powers_the_controller_off_and_checks_it(self) -> None:
         run = self.switch_decisions("one", changed=["/etc/udev/rules.d/90-torque-bluetooth-adapter.rules"])
         self.assertEqual(run.rc, 0, run.text)
         self.assertEqual((run.data["changed"], run.data["power_off"], run.data["status"]), (True, True, True))
 
-    def test_a_new_torque_install_introduces_the_guard_and_powers_off(self) -> None:
-        run = self.switch_decisions("one", changed=TORQUE_DESTS, install=True, guard_existed=False)
+    def test_a_new_torque_install_powers_off_even_when_no_file_reports_a_change(self) -> None:
+        run = self.switch_decisions("one", changed=[], install=True)
         self.assertEqual(run.rc, 0, run.text)
-        self.assertEqual((run.data["introduced"], run.data["power_off"], run.data["status"]), (True, True, True))
+        self.assertEqual((run.data["power_off"], run.data["status"]), (True, True))
+
+    def test_the_guard_counts_as_introduced_only_when_systemd_does_not_know_it(self) -> None:
+        task = m2.task_named(TASKS / "switch.yml", "Remember whether this release introduces the torque guard")
+        for lines, expected in ((["LoadState=not-found", "ActiveState=inactive", "UnitFileState="], True),
+                                (["LoadState=loaded", "ActiveState=active", "UnitFileState=enabled"], False)):
+            with self.subTest(lines=lines):
+                run = self.ansible([task], self.variables([NFC, TORQUE], release_kiosk_torque_guard_before={"stdout_lines": lines}),
+                                   {"introduced": "release_kiosk_torque_guard_introduced"})
+                self.assertEqual(run.rc, 0, run.text)
+                self.assertEqual(run.data["introduced"], expected)
+
+    # ---- rollback: the guard goes back to its earlier state; unproven stops keep the files ----
+    def test_rollback_returns_the_guard_to_its_captured_state(self) -> None:
+        block = m2.task_named(TASKS / "rollback.yml", "Return the torque guard to its state before the release")
+        restore = block["block"][0]["ansible.builtin.systemd"]
+        cases = (
+            (["LoadState=loaded", "ActiveState=active", "UnitFileState=enabled"], True, "restarted", True),
+            (["LoadState=loaded", "ActiveState=active", "UnitFileState=enabled"], False, "started", True),
+            (["LoadState=loaded", "ActiveState=inactive", "UnitFileState=disabled"], True, "stopped", False),
+        )
+        for lines, changed, state, enabled in cases:
+            with self.subTest(lines=lines, changed=changed):
+                variables = self.variables([NFC, TORQUE], release_kiosk_torque_guard_before={"stdout_lines": lines},
+                                           release_kiosk_torque_host_changed=changed)
+                set_vars = {"name": "Vars", "ansible.builtin.set_fact": {key: value for key, value in block["vars"].items()}}
+                run = self.ansible([set_vars], variables, {"state": restore["state"].strip()[2:-2], "enabled": restore["enabled"][3:-3]})
+                self.assertEqual(run.rc, 0, run.text)
+                self.assertEqual((run.data["state"].strip(), run.data["enabled"]), (state, enabled))
+
+    def test_rollback_keeps_torque_files_when_the_new_guard_was_not_proven_stopped(self) -> None:
+        task = m2.task_named(TASKS / "rollback.yml", "Remove newly introduced Pi4 files without a backup")
+        keep = task["when"][-1]
+        for flag, expected in ((True, False), (False, True)):
+            with self.subTest(keep_files=flag):
+                run = self.ansible([], self.variables([NFC, TORQUE], release_kiosk_rollback_torque_keep_files=flag,
+                                                      item={"item": {"dest": GUARD_UNIT}}),
+                                   {"remove": keep})
+                self.assertEqual(run.rc, 0, run.text)
+                self.assertEqual(run.data["remove"], expected)
 
     def test_no_adapter_skips_power_off_and_two_adapters_stop(self) -> None:
         run = self.switch_decisions("none", changed=TORQUE_DESTS, install=True)
@@ -162,14 +198,18 @@ class Pi4TorqueHostM3Tests(unittest.TestCase):
         order = names(TASKS / "rollback.yml")
         stop = order.index("Stop the torque guard this release introduced before removing its files")
         restore = order.index("Restore backed-up Pi4 release files")
-        apply = order.index("Apply the restored torque host files")
+        rules = order.index("Apply the restored torque udev rules")
+        guard = order.index("Return the torque guard to its state before the release")
         agents = order.index("Restore Pi4 agents from the captured image tags without restarting torque ownership")
         self.assertLess(stop, restore)
-        self.assertLess(restore, apply)
-        self.assertLess(apply, agents)
+        self.assertLess(restore, rules)
+        self.assertLess(rules, guard)
+        self.assertLess(guard, agents)
 
     def test_switch_applies_torque_host_files_before_compose_and_one_power_off_file_is_shared(self) -> None:
         order = names(TASKS / "switch.yml")
+        self.assertLess(order.index("Create the torque helper directory"), order.index("Install the staged Pi4 release files with standard backups"))
+        self.assertLess(order.index("Capture the torque guard state for rollback"), order.index("Install the staged Pi4 release files with standard backups"))
         self.assertLess(order.index("Apply the torque host files before Compose recreation"),
                         order.index("Recreate only enabled Pi4 agents from pre-pulled images"))
         self.assertNotIn("torque-bluetooth-guard", (TASKS / "agents_hardened_prep.yml").read_text(encoding="utf-8"))

@@ -26,11 +26,10 @@ release_kiosk_agent_images:
 # Torque cutover replaces only the torque image and leaves these files alone.
 release_kiosk_torque_host_managed: >-
   {{ 'torque-agent' in release_kiosk_services and not (release_torque_cutover | default(false) | bool) }}
-release_kiosk_torque_guard_unit: /etc/systemd/system/torque-bluetooth-guard.service
 release_kiosk_torque_host_files:
   - {source: templates/torque-bluetooth-adapter.sh.j2, src: "{{ release_kiosk_stage_dir }}/torque-bluetooth-adapter", dest: /usr/local/libexec/torque-bluetooth-adapter, mode: '0755'}
   - {source: templates/torque-bluetooth-adapter@.service.j2, src: "{{ release_kiosk_stage_dir }}/torque-bluetooth-adapter@.service", dest: /etc/systemd/system/torque-bluetooth-adapter@.service, mode: '0644'}
   - {source: files/torque-bluetooth-guard.py, src: "{{ release_kiosk_stage_dir }}/torque-bluetooth-guard", dest: /usr/local/libexec/torque-bluetooth-guard, mode: '0755'}
-  - {source: templates/torque-bluetooth-guard.service.j2, src: "{{ release_kiosk_stage_dir }}/torque-bluetooth-guard.service", dest: "{{ release_kiosk_torque_guard_unit }}", mode: '0644'}
+  - {source: templates/torque-bluetooth-guard.service.j2, src: "{{ release_kiosk_stage_dir }}/torque-bluetooth-guard.service", dest: /etc/systemd/system/torque-bluetooth-guard.service, mode: '0644'}
   - {source: templates/90-torque-bluetooth-adapter.rules.j2, src: "{{ release_kiosk_stage_dir }}/90-torque-bluetooth-adapter.rules", dest: /etc/udev/rules.d/90-torque-bluetooth-adapter.rules, mode: '0644'}
   - {source: templates/99-torque-wrench-hid.rules.j2, src: "{{ release_kiosk_stage_dir }}/99-torque-wrench-hid.rules", dest: /etc/udev/rules.d/99-torque-wrench-hid.rules, mode: '0644'}

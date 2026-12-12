@@ -543,7 +543,20 @@
     owner: root
     group: root
     mode: "{{ item.mode }}"
-  loop: "{{ release_kiosk_torque_host_files }}"
+  loop: "{{ release_kiosk_torque_host_files | rejectattr('source', 'match', '^files/') | list }}"
+  loop_control:
+    label: "{{ item.dest }}"
+  when: release_kiosk_torque_host_managed | bool
+
+# roles/client copies the guard as is; rendering it could change a future {{ in the Python.
+- name: Stage the torque host files that are copied as is
+  ansible.builtin.copy:
+    src: "{{ role_path }}/../client/{{ item.source }}"
+    dest: "{{ item.src }}"
+    owner: root
+    group: root
+    mode: "{{ item.mode }}"
+  loop: "{{ release_kiosk_torque_host_files | selectattr('source', 'match', '^files/') | list }}"
   loop_control:
     label: "{{ item.dest }}"
   when: release_kiosk_torque_host_managed | bool
@@ -562,7 +575,7 @@
       - >-
         release_kiosk_torque_discovery.rc == 0
         and release_kiosk_torque_discovery.stdout | trim is match('^hci[0-9]+$')
-        or 'found 0' in release_kiosk_torque_discovery.stderr
+        or release_kiosk_torque_discovery.rc == 8 and 'found 0' in release_kiosk_torque_discovery.stderr
     fail_msg: >-
       {{ inventory_hostname }}: the torque Bluetooth controller is ambiguous or unreadable
       ({{ release_kiosk_torque_discovery.stderr | default('') | trim }}). Leave exactly one

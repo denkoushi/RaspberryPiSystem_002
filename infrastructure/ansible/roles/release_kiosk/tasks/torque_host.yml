@@ -14,13 +14,6 @@
         | list | length > 0
       }}
     release_kiosk_torque_installing: "{{ 'torque-agent' in (release_kiosk_install_services | default([])) }}"
-    # Rollback stops a guard whose unit this release introduced.
-    release_kiosk_torque_guard_introduced: >-
-      {{
-        release_kiosk_original_files.results | default([])
-        | selectattr('item.dest', 'equalto', release_kiosk_torque_guard_unit)
-        | map(attribute='stat.exists') | list == [false]
-      }}
 
 - name: Reload and retrigger the torque udev rules
   ansible.builtin.command: "{{ item }}"
@@ -38,7 +31,7 @@
   failed_when: >-
     not (release_kiosk_torque_switch_discovery.rc == 0
          and release_kiosk_torque_switch_discovery.stdout | trim is match('^hci[0-9]+$')
-         or 'found 0' in release_kiosk_torque_switch_discovery.stderr)
+         or release_kiosk_torque_switch_discovery.rc == 8 and 'found 0' in release_kiosk_torque_switch_discovery.stderr)
 
 # No adapter attached: nothing can connect a wrench now, and the udev rule prepares the
 # adapter and starts the guard when one is plugged in.
@@ -46,6 +39,15 @@
   ansible.builtin.set_fact:
     release_kiosk_torque_controller: >-
       {{ release_kiosk_torque_switch_discovery.stdout | trim if release_kiosk_torque_switch_discovery.rc == 0 else '' }}
+
+- name: Report a torque install without an attached adapter
+  ansible.builtin.debug:
+    msg: >-
+      torque-adapter-absent host={{ inventory_hostname }}: no configured torque Bluetooth adapter is attached;
+      the udev rule prepares it and starts the guard when it is plugged in.
+  when:
+    - release_kiosk_torque_controller | length == 0
+    - release_kiosk_torque_installing | bool
 
 - name: Power the exact torque Bluetooth controller OFF for changed or new torque host files
   ansible.builtin.include_tasks: "{{ role_path }}/../client/tasks/torque_controller_power_off.yml"
