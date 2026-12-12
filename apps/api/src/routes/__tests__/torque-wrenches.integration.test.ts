@@ -5,6 +5,7 @@ import { buildServer } from '../../app.js';
 import { env } from '../../config/env.js';
 import { configureTestDueManagementAccessPassword } from '../../test/due-management-access-password.js';
 import { prisma } from '../../lib/prisma.js';
+import { resetAssemblyTorqueTables } from '../../test/reset-assembly-torque-tables.js';
 import { AssemblyLotService } from '../../services/assembly/assembly-lot.service.js';
 import { AssemblyTemplateService } from '../../services/assembly/assembly-template.service.js';
 import { AssemblyWorkSessionService } from '../../services/assembly/assembly-work-session.service.js';
@@ -27,31 +28,7 @@ describe('torque wrench traceability API', () => {
 
   beforeEach(async () => {
     await configureTestDueManagementAccessPassword();
-    await prisma.torqueWrenchUsageLeaseHistory.deleteMany({});
-    await prisma.torqueWrenchUsageLease.deleteMany({});
-    await prisma.assemblyTorqueRecord.deleteMany({});
-    await prisma.assemblyTorqueWrenchConfirmation.deleteMany({});
-    await prisma.assemblyWorkSessionOperatorAccess.deleteMany({});
-    await prisma.assemblyWorkUnitInvalidation.deleteMany({});
-    await prisma.assemblyWorkSession.deleteMany({});
-    await prisma.assemblyLotSerial.deleteMany({});
-    await prisma.assemblyLot.deleteMany({});
-    await prisma.assemblyFormalIdentifierAssignment.deleteMany({});
-    await prisma.assemblyWorkUnitComposition.deleteMany({});
-    await prisma.assemblyWorkUnit.deleteMany({});
-    await prisma.assemblyTemplateBolt.deleteMany({});
-    await prisma.assemblyTemplateArea.deleteMany({});
-    await prisma.assemblyTemplate.deleteMany({});
-    await prisma.assemblyProcedureDocumentPage.deleteMany({});
-    await prisma.assemblyProcedureDocument.deleteMany({});
-    await prisma.torqueWrenchSettingHistory.deleteMany({});
-    await prisma.torqueWrenchCapabilityGroupModel.deleteMany({});
-    await prisma.torqueWrenchCapabilityGroup.deleteMany({});
-    await prisma.torqueWrenchProfile.deleteMany({});
-    await prisma.torqueWrenchModel.deleteMany({});
-    await prisma.measuringInstrument.deleteMany({});
-    await prisma.clientDevice.deleteMany({});
-    await prisma.user.deleteMany({});
+    await resetAssemblyTorqueTables();
   });
 
   afterAll(async () => {
