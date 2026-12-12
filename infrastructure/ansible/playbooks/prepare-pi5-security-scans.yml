@@ -1,8 +1,8 @@
 ---
-# The standard release runs the server role in host-config-only mode, which
-# skips malware.yml. Apply this playbook when the nightly scan scripts
-# (templates/{clamav,trivy,trivy-image,package-integrity}-scan.sh.j2), logrotate-security.conf.j2, their cron
-# schedules, package_integrity_* or the security_scan_* variables change.
+# The standard release delivers only malware-files.yml (scan scripts, cron
+# schedules, logrotate) and skips the rest of malware.yml (apt, downloads,
+# service stops). Apply this playbook when ClamAV or Trivy installation,
+# the service stops or the rkhunter removal change.
 # Run it with --check --diff first.
 - name: Deliver the Pi5 nightly security scan scripts and schedules
   hosts: raspberrypi5
