@@ -33,7 +33,7 @@ DGX の本番 whisper-server に、業務の質問(`questions.tsv`、合成音�
 - 業務 LLM は on_demand だが業務用途は止めない方針のため、普段は動いている。Pi5 や DGX の再起動の直後など、最初の業務チャットの前は採点されず「検索」のまま届くことがある。
 
 ### 言い直しの記録(聞き違いを人に聞かずに集める)
-研削アプリは声の質問を業務チャットへ送るとき、`inputMode=voice` と文字起こしの候補(`speechAlternatives`、先頭3件)を付ける。業務チャットの route は答えを返した後に、待たずに `recordVoiceQuestionTurn`(`procedure-speech-voice-turns.ts`)を呼び、`ProcedureSpeechVoiceTurn` に質問文・候補・直前の質問(同じ相談で120秒以内)との間隔と似ている度合いを残す。直前の質問と比べて、同音語を揃えると同じで元の文が違うときは `homophoneRephrase=true`(聞き違えて言い直した印)。記録の失敗は warn だけで、答えには影響しない。
+研削アプリは声の質問を業務チャットへ送るとき、`inputMode=voice` と文字起こしの候補(`speechAlternatives`、先頭3件)を付ける。業務チャットの route は答えを作る前に、待たずに `recordVoiceQuestionTurn`(`procedure-speech-voice-turns.ts`)を呼び、`ProcedureSpeechVoiceTurn` に質問文・候補・直前の質問(同じ相談で120秒以内)との間隔と似ている度合いを残す。直前の質問と比べて、同音語を揃えると同じで元の文が違うときは `homophoneRephrase=true`(聞き違えて言い直した印)。記録の失敗は warn だけで、答えには影響しない。答えの前に記録するのは、取りやめてすぐ言い直したとき(前の質問が裏で動いていて BUSY で返る)も聞いた順に並べるため。数字の間の小数点は比べるときも残す。
 - 文字起こし側で記録しないのは、研削アプリが声で候補を選ぶ操作でも同じ文字起こし(`grinding-chat`)を使い、質問と見分けられないため。
 - この記録は、業務の言葉の一覧と回帰テスト(合成音声)を増やすときの材料にする。
 

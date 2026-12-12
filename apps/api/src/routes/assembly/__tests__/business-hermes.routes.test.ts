@@ -283,6 +283,11 @@ describe('business Hermes routes', () => {
     });
     const alternative = { text: '今日の研削の予定は', replacements: [{ from: '検索', to: '研削' }] };
 
+    // 記録は答えより先に始まる(取りやめてすぐ言い直しても聞いた順に並ぶ)。
+    consultationService.chat.mockImplementationOnce(async () => {
+      expect(recordVoiceTurn).toHaveBeenCalledTimes(1);
+      return { status: 'ready', message: '研削の今日の予定です', evidence: [], needsClarification: false, clarificationMessage: null, consultationId: id, consultation: {} };
+    });
     const accepted = await send({ consultationId: id, message: '今日の検索の予定は', inputMode: 'voice', speechAlternatives: [alternative] });
     expect(accepted.statusCode).toBe(200);
     const call = consultationService.chat.mock.calls[0]?.[0] as Record<string, unknown>;

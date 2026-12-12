@@ -185,8 +185,9 @@ export async function registerBusinessHermesRoutes(
       try {
         const caller = await consultationCaller(request);
         const clientDeviceId = caller.kind === 'device' ? caller.clientDeviceId : undefined;
-        const askedAt = new Date();
-        const result = await consultationService.chat({
+        // 声の質問は答えを待たずに先に記録する(取りやめてすぐ言い直したときも、聞いた順に並ぶように)。失敗は記録側で warn だけ。
+        if (body.inputMode === 'voice') void recordVoiceTurn({ consultationId: body.consultationId, message: body.message, askedAt: new Date(), speechAlternatives: body.speechAlternatives });
+        return await consultationService.chat({
           caller,
           ...(clientDeviceId ? { clientDeviceId } : {}),
           consultationId: body.consultationId,
@@ -197,9 +198,6 @@ export async function registerBusinessHermesRoutes(
           actor: request.user ? { userId: request.user.id, role: request.user.role } : undefined,
           signal: abortController.signal
         });
-        // 声の質問は答えを返した後に記録する(言い直しの印を付ける)。待たず、失敗は記録側で warn だけ。
-        if (body.inputMode === 'voice') void recordVoiceTurn({ consultationId: body.consultationId, message: body.message, askedAt, speechAlternatives: body.speechAlternatives });
-        return result;
       } finally {
         reply.raw.off('close', onClose);
       }

@@ -72,6 +72,8 @@ describe('recordVoiceQuestionTurn', () => {
 describe('isHomophoneRephrase', () => {
   it('is false for different questions', () => {
     expect(isHomophoneRephrase('今日の研削の予定は', '明日の研削の予定は')).toBe(false);
+    expect(isHomophoneRephrase('検索の寸法は1.5', '研削の寸法は15')).toBe(false);
+    expect(isHomophoneRephrase('検索の寸法は1.5', '研削の寸法は1.5')).toBe(true);
   });
 
   it('is false for every pair of distinct known questions', () => {

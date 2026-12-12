@@ -16,7 +16,8 @@ type VoiceTurnPrisma = {
 };
 
 function normalize(text: string): string {
-  return text.normalize('NFKC').replace(/[\s、。，．,.?？!！]/g, '');
+  // 数字の間の小数点は残す(「1.5」と「15」は別の値)。
+  return text.normalize('NFKC').replace(/[\s、。，,?？!！]|(?<!\d)\.|\.(?!\d)/g, '');
 }
 
 function bigrams(text: string): string[] {
