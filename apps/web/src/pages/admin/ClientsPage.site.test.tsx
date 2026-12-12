@@ -58,7 +58,7 @@ vi.mock('../../api/hooks', () => ({
         latestLogs: [{ level: 'ERROR', message: 'NFCリーダー切断', createdAt: '2026-10-02T02:59:00Z' }],
         peripherals: [
           { agent: 'nfc', state: 'connected', alertOpen: false },
-          { agent: 'barcode', state: 'disconnected', alertOpen: false },
+          { agent: 'barcode', state: 'disconnected', alertOpen: false, acknowledged: true },
           { agent: 'torque', state: 'standby', alertOpen: false }
         ]
       },
@@ -74,7 +74,11 @@ vi.mock('../../api/hooks', () => ({
         lastSeen: '2026-10-02T03:00:00Z',
         stale: false,
         latestLogs: [],
-        peripherals: [{ agent: 'nfc', state: 'disconnected', alertOpen: true }]
+        peripherals: [
+          { agent: 'nfc', state: 'disconnected', alertOpen: true },
+          { agent: 'barcode', state: 'disconnected', alertOpen: true, stale: true },
+          { agent: 'torque', state: 'disconnected', alertOpen: false }
+        ]
       }
     ]
   }),
@@ -278,6 +282,8 @@ describe('ClientsPage', () => {
     expect(screen.getByTitle('外れている(確認済み)')).toHaveTextContent('バーコード');
     expect(screen.getByTitle('待機中(使用権なし)')).toHaveTextContent('トルク');
     expect(screen.getByTitle('外れている')).toHaveTextContent('NFC');
+    expect(screen.getByTitle('応答なし')).toHaveTextContent('バーコード');
+    expect(screen.getByTitle('つながっていない')).toHaveTextContent('トルク');
   });
 
   it('rejects a site name containing the location delimiter before calling the API', async () => {

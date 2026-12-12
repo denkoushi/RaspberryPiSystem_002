@@ -121,6 +121,7 @@ class ReaderService:
         self.status = ReaderStatus(message="initializing")
         self.mock_task: Optional[asyncio.Task[None]] = None
         self.ts100_reader: Optional[Ts100HidReader] = None
+        self.pcsc = False
 
     def start(self, mode: str) -> None:
         if mode == "mock":
@@ -151,29 +152,48 @@ class ReaderService:
             )
             return
 
+        self.pcsc = True
+        self.status = ReaderStatus(message="initializing")
+        self._refresh_pcsc()
+
+    def _refresh_pcsc(self) -> None:
+        """今つながっているリーダーを調べ直す。抜いたとき・後から挿したときも状態に反映する。
+
+        status は AsyncCardObserver と同じ物を共有しているので、置き換えずに中身を書き換える。
+        """
         try:
             available_readers = readers()
         except NoReadersAvailable:
             available_readers = []
+        except Exception as exc:  # pragma: no cover - pcscd 停止など
+            self.status.connected = False
+            self.status.message = "PC/SC リーダーを調べられません"
+            self.status.last_error = f"readers-error: {exc}"
+            return
 
         if not available_readers:
-            self.status = ReaderStatus(
-                connected=False,
-                message="PC/SC リーダーが見つかりません。RC-S300/S1 を接続し `pcsc_scan` で認識を確認してください。",
-                last_error="no-readers",
-            )
+            self.status.connected = False
+            self.status.reader_name = None
+            self.status.message = "PC/SC リーダーが見つかりません。RC-S300/S1 を接続し `pcsc_scan` で認識を確認してください。"
+            self.status.last_error = "no-readers"
             return
 
-        try:
-            self.monitor = CardMonitor()
-        except Exception as exc:  # pragma: no cover
-            self.status = ReaderStatus(connected=False, message="カードモニタ初期化に失敗しました", last_error=str(exc))
-            return
+        if self.monitor is None:
+            try:
+                self.monitor = CardMonitor()
+            except Exception as exc:  # pragma: no cover
+                self.status.connected = False
+                self.status.message = "カードモニタ初期化に失敗しました"
+                self.status.last_error = str(exc)
+                return
+            self.observer = AsyncCardObserver(self.loop, self.event_queue, self.status)
+            self.monitor.addObserver(self.observer)
 
-        self.observer = AsyncCardObserver(self.loop, self.event_queue, self.status)
-        self.monitor.addObserver(self.observer)
-        reader_name = str(available_readers[0])
-        self.status = ReaderStatus(connected=True, reader_name=reader_name, message="監視中")
+        self.status.connected = True
+        self.status.reader_name = str(available_readers[0])
+        self.status.message = "監視中"
+        if self.status.last_error == "no-readers" or (self.status.last_error or "").startswith("readers-error"):
+            self.status.last_error = None
 
     async def _mock_events(self) -> None:
         counter = 0
@@ -201,4 +221,6 @@ class ReaderService:
             await self.ts100_reader.shutdown()
 
     def get_status(self) -> ReaderStatus:
+        if self.pcsc:
+            self._refresh_pcsc()
         return self.status

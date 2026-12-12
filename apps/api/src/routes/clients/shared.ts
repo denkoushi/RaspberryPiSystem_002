@@ -3,7 +3,6 @@ import { KIOSK_INITIAL_ROUTE_IDS } from '@raspi-system/shared-types';
 import { authorizeRoles } from '../../lib/auth.js';
 import { normalizeClientKey } from '../../lib/client-key.js';
 import { ApiError } from '../../lib/errors.js';
-import { TERMINAL_AGENTS } from '../../services/clients/client-telemetry-alert-policy.js';
 
 // deploy-status の識別子検証と同じ制約。空白を自動補正せず、不正な値を拒否する。
 const statusClientIdSchema = z.string().min(1).max(255).refine((value) =>
@@ -36,17 +35,8 @@ export const metricSchema = z.object({
   uptimeSeconds: z.number().int().min(0).optional(),
   lastBoot: z.coerce.date().optional(),
   osSecurityUpdate: z.unknown().optional(),
-  peripherals: z
-    .array(
-      z.object({
-        agent: z.enum(TERMINAL_AGENTS),
-        connected: z.boolean().nullable(),
-        expected: z.boolean()
-      })
-    )
-    .max(10)
-    .refine((items) => new Set(items.map((item) => item.agent)).size === items.length, 'Duplicate peripheral agent')
-    .optional(),
+  // 中身は parsePeripheralReports で緩く読む。機器の報告の不備で心拍の POST 全体を落とさない。
+  peripherals: z.unknown().optional(),
   logs: z
     .array(
       z.object({

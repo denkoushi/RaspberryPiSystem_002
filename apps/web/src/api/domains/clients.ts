@@ -102,6 +102,8 @@ export interface ClientPeripheralStatus {
   agent: string;
   state: 'connected' | 'disconnected' | 'standby';
   alertOpen: boolean;
+  acknowledged?: boolean;
+  stale?: boolean;
 }
 
 export interface ClientStatusEntry {

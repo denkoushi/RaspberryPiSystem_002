@@ -6,6 +6,7 @@ import { prisma } from '../../lib/prisma.js';
 import type { FastifyInstance } from 'fastify';
 
 import { applyPeripheralReports } from '../../services/clients/client-peripheral-state.service.js';
+import { parsePeripheralReports } from '../../services/clients/client-peripheral-state-policy.js';
 import { deliverTelemetryNotice } from '../../services/kiosk-inquiry/system-notice-sources.js';
 import { processOsSecurityUpdateStatus } from '../../services/advisory-check/os-security-early-update.js';
 import {
@@ -101,8 +102,9 @@ export async function registerClientCoreRoutes(app: FastifyInstance): Promise<vo
       requestId: request.id,
       deliverNotice: deliverTelemetryNotice
     });
-    if (peripherals !== undefined) {
-      await applyPeripheralReports(statusClientId, peripherals, receivedAt, request.id, deliverTelemetryNotice);
+    const peripheralReports = parsePeripheralReports(peripherals);
+    if (peripheralReports !== undefined) {
+      await applyPeripheralReports(statusClientId, peripheralReports, receivedAt, request.id, deliverTelemetryNotice);
     }
     const osSecurityUpdateRequests = await processOsSecurityUpdateStatus(statusClientId, osSecurityUpdate, receivedAt);
     return {

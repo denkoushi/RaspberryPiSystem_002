@@ -28,7 +28,12 @@ import { loadHeartbeatAlertConfig } from './client-heartbeat-alert-policy.js';
 const isKioskLog = (entry: ClientTelemetryLogEntry) =>
   entry.context?.category === 'kiosk_ui_error' || entry.context?.category === 'kiosk_net_stats' || entry.context?.category === 'sessaku-pieces';
 
-export type DeliverTelemetryNotice = (clientId: string, entry: ClientTelemetryLogEntry) => Promise<void>;
+/** tx を渡したときは通知もそのトランザクションに入れ、失敗は投げ返す(状態の保存と一緒に戻すため)。 */
+export type DeliverTelemetryNotice = (
+  clientId: string,
+  entry: ClientTelemetryLogEntry,
+  tx?: Prisma.TransactionClient
+) => Promise<void>;
 
 async function createTelemetrySlackAlerts(params: {
   clientId: string;
@@ -442,16 +447,19 @@ export async function getClientStatusesWithLatestLogs(requestId: string) {
   return {
     requestId,
     clients: statuses.map((status) => {
+      const lastSeen = status.lastSeen ?? status.updatedAt;
+      const stale = Date.now() - lastSeen.getTime() > staleThresholdMs;
       const peripherals = peripheralRows
         .filter((row) => row.clientId === status.clientId)
         .sort((a, b) => TERMINAL_AGENTS.indexOf(a.agent as never) - TERMINAL_AGENTS.indexOf(b.agent as never))
         .map((row) => ({
           agent: row.agent,
           state: row.state,
-          alertOpen: row.alertId !== null && openAlertIds.has(row.alertId)
+          alertOpen: row.alertId !== null && openAlertIds.has(row.alertId),
+          acknowledged: row.alertId !== null && !openAlertIds.has(row.alertId),
+          // 端末の報告が止まったか、機器の応答が取れない間は、最後の状態を今の状態として見せない。
+          stale: stale || Date.now() - row.observedAt.getTime() > staleThresholdMs
         }));
-      const lastSeen = status.lastSeen ?? status.updatedAt;
-      const stale = Date.now() - lastSeen.getTime() > staleThresholdMs;
       return {
         clientId: status.clientId,
         hostname: status.hostname,
