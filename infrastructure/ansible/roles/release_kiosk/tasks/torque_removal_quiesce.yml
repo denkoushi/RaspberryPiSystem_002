@@ -54,47 +54,20 @@
   loop: "{{ release_kiosk_torque_stop.stdout_lines | select('match', '^all ') | map('regex_replace', '^all ', '') | list }}"
   changed_when: false
 
-- name: Remove any remaining torque guard intent
-  ansible.builtin.file:
-    path: "{{ release_kiosk_torque_guard_intent }}"
-    state: absent
+- name: Load the torque guard values
+  ansible.builtin.include_vars: "{{ role_path }}/../client/vars/torque_guard.yml"
 
 - name: Find the torque Bluetooth adapter
   ansible.builtin.command:
-    argv: ["{{ release_kiosk_torque_adapter_helper }}", --discover]
+    argv: ["{{ torque_guard_adapter_helper }}", --discover]
   register: release_kiosk_torque_discovery
   changed_when: false
   failed_when: not (release_kiosk_torque_discovery_usable | bool)
 
-- name: Restart the fail-closed torque Bluetooth guard
-  ansible.builtin.command:
-    argv: ["{{ release_kiosk_systemctl }}", restart, "{{ release_kiosk_torque_guard_service }}"]
-  when: release_kiosk_torque_discovery.rc == 0
-  changed_when: true
-
-- name: Require the restarted torque guard to stay running
-  ansible.builtin.include_tasks: "{{ role_path }}/../client/tasks/torque_guard_running.yml"
-  when: release_kiosk_torque_discovery.rc == 0
-
-- name: Require the torque Bluetooth adapter to be OFF
-  ansible.builtin.command:
-    argv: ["{{ release_kiosk_torque_adapter_helper }}", --status]
-  register: release_kiosk_torque_adapter_status
-  when: release_kiosk_torque_discovery.rc == 0
-  changed_when: false
-  failed_when: release_kiosk_torque_adapter_status.rc != 0 or (release_kiosk_torque_adapter_status.stdout | from_json).powered is not sameas false
-
-- name: Wait for the previous server lease to expire
-  ansible.builtin.pause:
-    seconds: "{{ (release_kiosk_torque_lease_ttl_seconds | int) + (release_kiosk_torque_guard_grace_seconds | int) }}"
-
-- name: Require the torque Bluetooth adapter to still be OFF after the wait
-  ansible.builtin.command:
-    argv: ["{{ release_kiosk_torque_adapter_helper }}", --status]
-  register: release_kiosk_torque_adapter_status_after
-  when: release_kiosk_torque_discovery.rc == 0
-  changed_when: false
-  failed_when: release_kiosk_torque_adapter_status_after.rc != 0 or (release_kiosk_torque_adapter_status_after.stdout | from_json).powered is not sameas false
+- name: Fence the torque Bluetooth guard and require the adapter OFF
+  ansible.builtin.include_tasks: "{{ role_path }}/../client/tasks/torque_guard_fence.yml"
+  vars:
+    torque_guard_fence_check_adapter: "{{ release_kiosk_torque_discovery.rc == 0 }}"
 
 - name: Require the same torque containers, none running
   ansible.builtin.shell: |

@@ -28,11 +28,5 @@ release_kiosk_notice_project_dir: "{{ playbook_dir }}/../../.."
 release_kiosk_notice_enabled: true
 release_kiosk_notice_duration_seconds: 60
 release_kiosk_notice_ack_timeout_seconds: 30
-# Torque removal quiesce (agent_lifecycle_finish.yml, M3b). Variables so tests can point them at fakes.
-release_kiosk_torque_adapter_helper: /usr/local/libexec/torque-bluetooth-adapter
-release_kiosk_torque_guard_intent: /run/torque-bluetooth-guard/intent.json
-release_kiosk_torque_guard_service: torque-bluetooth-guard.service
-release_kiosk_systemctl: systemctl
-release_kiosk_torque_lease_ttl_seconds: 8
-release_kiosk_torque_guard_grace_seconds: 1
+# Torque removal quiesce (agent_lifecycle_finish.yml, M3b). The guard fence values live in roles/client/vars/torque_guard.yml.
 release_kiosk_torque_removal_failed: false

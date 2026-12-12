@@ -205,11 +205,11 @@ class Pi4AgentLifecycleM2Tests(unittest.TestCase):
             "release_kiosk_compose_project": "docker",
             "release_sha": SHA,
             "role_path": str(ROLE),
-            "release_kiosk_torque_adapter_helper": str(FIXTURES / "torque-adapter"),
-            "release_kiosk_torque_guard_intent": str(self.dev.root / "intent.json"),
-            "release_kiosk_systemctl": str(FIXTURES / "systemctl"),
-            "release_kiosk_torque_lease_ttl_seconds": 0,
-            "release_kiosk_torque_guard_grace_seconds": 0,
+            "torque_guard_adapter_helper": str(FIXTURES / "torque-adapter"),
+            "torque_guard_intent_path": str(self.dev.root / "intent.json"),
+            "torque_guard_systemctl": str(FIXTURES / "systemctl"),
+            "torque_guard_lease_ttl_seconds": 0,
+            "torque_guard_grace_seconds": 0,
         }
 
     def classify(self, services: list[str], enabled: list[str], cutover: bool = False) -> Run:

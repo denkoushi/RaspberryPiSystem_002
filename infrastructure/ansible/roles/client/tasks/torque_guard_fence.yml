@@ -1,0 +1,44 @@
+---
+# Fence the torque Bluetooth controller after the torque agent is stopped: remove the guard intent, then
+# (when an adapter exists) restart the fail-closed guard and require it running and the controller OFF,
+# wait for the server lease (TTL + grace) to expire, and require OFF again.
+# Shared by release_kiosk (torque removal) and release_torque_cutover; both stop the agent first.
+# Input: torque_guard_fence_check_adapter (bool, default true). Without an adapter only the intent is
+# removed and the lease wait runs. Values: vars/torque_guard.yml.
+- name: Load the torque guard fence values
+  ansible.builtin.include_vars: "{{ role_path }}/../client/vars/torque_guard.yml"
+
+- name: Remove any remaining torque guard intent
+  ansible.builtin.file:
+    path: "{{ torque_guard_intent_path }}"
+    state: absent
+
+- name: Restart the fail-closed torque Bluetooth guard
+  ansible.builtin.command:
+    argv: ["{{ torque_guard_systemctl }}", restart, "{{ torque_guard_service }}"]
+  when: torque_guard_fence_check_adapter | default(true) | bool
+  changed_when: true
+
+- name: Require the restarted torque guard to stay running
+  ansible.builtin.include_tasks: "{{ role_path }}/../client/tasks/torque_guard_running.yml"
+  when: torque_guard_fence_check_adapter | default(true) | bool
+
+- name: Require the torque Bluetooth adapter to be OFF
+  ansible.builtin.command:
+    argv: ["{{ torque_guard_adapter_helper }}", --status]
+  register: torque_guard_fence_status
+  when: torque_guard_fence_check_adapter | default(true) | bool
+  changed_when: false
+  failed_when: torque_guard_fence_status.rc != 0 or (torque_guard_fence_status.stdout | from_json).powered is not sameas false
+
+- name: Wait for the previous server lease to expire
+  ansible.builtin.pause:
+    seconds: "{{ (torque_guard_lease_ttl_seconds | int) + (torque_guard_grace_seconds | int) }}"
+
+- name: Require the torque Bluetooth adapter to still be OFF after the wait
+  ansible.builtin.command:
+    argv: ["{{ torque_guard_adapter_helper }}", --status]
+  register: torque_guard_fence_status_after
+  when: torque_guard_fence_check_adapter | default(true) | bool
+  changed_when: false
+  failed_when: torque_guard_fence_status_after.rc != 0 or (torque_guard_fence_status_after.stdout | from_json).powered is not sameas false
