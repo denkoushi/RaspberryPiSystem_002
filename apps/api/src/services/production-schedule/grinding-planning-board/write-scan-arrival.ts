@@ -74,6 +74,34 @@ function selectGrindingScanArrivalItem(items: Iterable<GrindingPlanningBoardItem
   return open[0] ?? null;
 }
 
+type GrindingScanArrivalSource = {
+  policy: GrindingPolicy;
+  matchesProductNo: (value: string) => boolean;
+  sourceRowIds: string[];
+};
+
+// Shared by the read-only next-step check and the arrival write, so both always pick the same process.
+async function discoverGrindingScanArrivalSource(productNo: string, siteKey: string): Promise<GrindingScanArrivalSource | null> {
+  const policy = await getResourceCategoryPolicy({ siteKey });
+  const scan = await listScanCandidates(productNo);
+  const matchesProductNo = (value: string) => (scan.productNos ? scan.productNos.has(value.trim()) : value.trim() === productNo);
+  const sourceRowIds = await discoverGrindingScanSourceRowIds(scan.rows, policy);
+  if (!sourceRowIds.length) return null;
+  await ensurePlanningBoardState(siteKey);
+  return { policy, matchesProductNo, sourceRowIds };
+}
+
+async function resolveGrindingScanArrivalItem(
+  client: Parameters<typeof resolveCurrentProjectionInTransaction>[0]['client'],
+  siteKey: string,
+  source: GrindingScanArrivalSource
+) {
+  const current = await resolveCurrentProjectionInTransaction({
+    client, siteKey, sourceRowIds: source.sourceRowIds, itemIds: [], policy: source.policy, allowPieceParent: true
+  });
+  return selectGrindingScanArrivalItem(current.byItemId.values(), source.matchesProductNo, source.policy);
+}
+
 const arrivalItemKey = (item: GrindingPlanningBoardItem) => item.parentItemId ?? item.itemId;
 
 /**
@@ -82,15 +110,9 @@ const arrivalItemKey = (item: GrindingPlanningBoardItem) => item.parentItemId ??
  * defaults to true for most later processes.
  */
 export async function readGrindingScanArrivalState(scanned: string, siteKey: string) {
-  const productNo = normalizeSlipToken(scanned);
-  const policy = await getResourceCategoryPolicy({ siteKey });
-  const scan = await listScanCandidates(productNo);
-  const matchesProductNo = (value: string) => (scan.productNos ? scan.productNos.has(value.trim()) : value.trim() === productNo);
-  const sourceRowIds = await discoverGrindingScanSourceRowIds(scan.rows, policy);
-  if (!sourceRowIds.length) return null;
-  await ensurePlanningBoardState(siteKey);
-  const current = await resolveCurrentProjectionInTransaction({ client: prisma, siteKey, sourceRowIds, itemIds: [], policy, allowPieceParent: true });
-  const item = selectGrindingScanArrivalItem(current.byItemId.values(), matchesProductNo, policy);
+  const source = await discoverGrindingScanArrivalSource(normalizeSlipToken(scanned), siteKey);
+  if (!source) return null;
+  const item = await resolveGrindingScanArrivalItem(prisma, siteKey, source);
   if (!item) return null;
   const where = { csvDashboardId: PRODUCTION_SCHEDULE_DASHBOARD_ID, siteKey, itemKey: { in: [...new Set([item.itemId, arrivalItemKey(item)])] } };
   const [manual, firstProcess] = await Promise.all([
@@ -123,12 +145,10 @@ export async function applyGrindingPlanningBoardScanArrival(params: {
   const productNo = normalizeSlipToken(params.manufacturingOrderBarcodeRaw);
   const unresolved = () => ({ resolutionStatus: 'UNRESOLVED' as const, arrival: { productNo, reason: 'NO_INCOMPLETE_GRINDING_PROCESS' } });
   async function prepareArrival() {
-    const policy = await getResourceCategoryPolicy({ siteKey });
-    const scan = await listScanCandidates(productNo);
-    const matchesProductNo = (value: string) => (scan.productNos ? scan.productNos.has(value.trim()) : value.trim() === productNo);
-    const sourceRowIds = await discoverGrindingScanSourceRowIds(scan.rows, policy);
-    if (!sourceRowIds.length) return null;
-    await ensurePlanningBoardState(siteKey);
+    const found = await discoverGrindingScanArrivalSource(productNo, siteKey);
+    if (!found) return null;
+    const source = found;
+    const { sourceRowIds, policy } = source;
     const pieceKeys = await readLivePieceKeys(prisma, sourceRowIds);
 
     async function apply(client: Prisma.TransactionClient): Promise<GrindingArrivalResult> {
@@ -140,8 +160,7 @@ export async function applyGrindingPlanningBoardScanArrival(params: {
         throw new ApiError(409, '日程データが更新されました。もう一度スキャンしてください', undefined, 'HAIZEN_SCAN_STALE_SOURCE');
       }
       // The board projection owns completion (local progress OR external completion).
-      const current = await resolveCurrentProjectionInTransaction({ client, siteKey, sourceRowIds, itemIds: [], policy, allowPieceParent: true });
-      const item = selectGrindingScanArrivalItem(current.byItemId.values(), matchesProductNo, policy);
+      const item = await resolveGrindingScanArrivalItem(client, siteKey, source);
       if (!item) return unresolved();
       const [arrival] = await enrichRowsWithProcessArrival([{
         id: item.itemId, sourceRowId: item.sourceRowId,
