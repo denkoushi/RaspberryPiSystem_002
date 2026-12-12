@@ -36,8 +36,20 @@ const chatBodySchema = z.object({
     prompt: z.string().trim().min(1).max(500),
     option: z.string().trim().min(1).max(120)
   }).optional(),
-  scanValue: z.string().trim().min(1).max(500).optional()
+  scanValue: z.string().trim().min(1).max(500).optional(),
+  // 研削アプリの声の質問。聞き違いの候補(例: 検索→研削)を一緒に送れるように先に受け付ける。
+  // 答え方への反映は別の変更で行い、今は受け付けるだけ。
+  inputMode: z.enum(['voice']).optional(),
+  speechAlternatives: z.array(z.object({
+    text: z.string().trim().min(1).max(4_000),
+    replacements: z.array(z.object({
+      from: z.string().trim().min(1).max(40),
+      to: z.string().trim().min(1).max(40)
+    }).strict()).max(10)
+  }).strict()).max(3).optional()
 }).strict().superRefine((body, ctx) => {
+  if (body.speechAlternatives && !body.consultationId) ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['consultationId'], message: 'speechAlternatives requires consultation chat' });
+  if (body.inputMode && !body.consultationId) ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['consultationId'], message: 'inputMode requires consultation chat' });
   if (body.consultationId && !body.message) ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['message'], message: 'message is required for consultation chat' });
   if (!body.consultationId && !body.messages) ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['messages'], message: 'messages is required for legacy chat' });
   if (body.scanValue && !body.consultationId) ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['consultationId'], message: 'scanValue requires consultation chat' });
