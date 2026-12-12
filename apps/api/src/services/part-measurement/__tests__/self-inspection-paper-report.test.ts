@@ -286,6 +286,44 @@ describe('SelfInspectionPaperReportIssueService', () => {
     expect(tx.selfInspectionSession.create).not.toHaveBeenCalled();
   });
 
+  it.each([
+    ['numeric FSIGENCD', { FSIGENCD: 1 }],
+    ['JSON null FSIGENCD', { FSIGENCD: null }],
+    ['missing FSIGENCD', { FSIGENCD: undefined }]
+  ])('rejects a schedule row with %s as having no resource code', async (_name, override) => {
+    prisma.csvDashboardRow.findFirst.mockResolvedValue({ rowData: {
+      ProductNo: issueInput.productNo, FSEIBAN: issueInput.fseiban, FHINCD: issueInput.fhincd, ...override
+    } });
+
+    await expect(new SelfInspectionPaperReportIssueService().issue(issueInput))
+      .rejects.toThrow('日程行の資源CDがありません');
+  });
+
+  it.each([
+    ['numeric', 10],
+    ['padded string', ' 10 ']
+  ])('compares a %s FKOJUN against the template FKOJUN', async (_name, fkojun) => {
+    prisma.partMeasurementTemplate.findFirst.mockResolvedValue({ ...template, fkojun: '10' });
+    prisma.csvDashboardRow.findFirst.mockResolvedValue({ rowData: {
+      ProductNo: issueInput.productNo, FSEIBAN: issueInput.fseiban, FHINCD: issueInput.fhincd,
+      FSIGENCD: ' R1 ', FKOJUN: fkojun
+    } });
+
+    await new SelfInspectionPaperReportIssueService().issue(issueInput);
+    expect(tx.selfInspectionPaperReport.create).toHaveBeenCalled();
+  });
+
+  it('rejects a template FKOJUN that differs from a JSON null schedule FKOJUN', async () => {
+    prisma.partMeasurementTemplate.findFirst.mockResolvedValue({ ...template, fkojun: '10' });
+    prisma.csvDashboardRow.findFirst.mockResolvedValue({ rowData: {
+      ProductNo: issueInput.productNo, FSEIBAN: issueInput.fseiban, FHINCD: issueInput.fhincd,
+      FSIGENCD: 'R1', FKOJUN: null
+    } });
+
+    await expect(new SelfInspectionPaperReportIssueService().issue(issueInput))
+      .rejects.toThrow('自主検査テンプレートの工順が日程行と一致しません');
+  });
+
   it('rejects starting a session with an unrelated schedule-resource template', async () => {
     const unrelatedTemplate = { ...template, id: 'template-2', resourceCd: 'R2' };
     prisma.partMeasurementTemplate.findFirst.mockResolvedValue(unrelatedTemplate);

@@ -131,6 +131,33 @@ describe('self-inspection machine-name API wiring', () => {
     );
   });
 
+  it.each([
+    [' 10 ', true],
+    [null, false]
+  ])('reads schedule FKOJUN %j against a dedicated template (usable: %s)', async (fkojun, usable) => {
+    mocks.verifyScheduleRow.mockResolvedValue({ FKOJUN: fkojun });
+    mocks.prisma.partMeasurementTemplate.findFirst.mockResolvedValue({
+      id: 'template-1', fhincd: 'FH-1', resourceCd: 'R1', processGroup: 'CUTTING',
+      fkojun: '10', siblingGroupId: null, isActive: true, templateScope: 'THREE_KEY'
+    });
+    const start = resolveOrCreateSelfInspectionSession({
+      templateId: 'template-1',
+      productNo: 'PO-1',
+      processGroup: 'CUTTING',
+      resourceCd: 'R1',
+      scheduleRowId: 'row-1',
+      fseiban: 'FS-1',
+      fhincd: 'FH-1',
+      fhinmei: '品名'
+    });
+
+    if (usable) {
+      await expect(start).resolves.toMatchObject({ id: 'session-1' });
+    } else {
+      await expect(start).rejects.toMatchObject({ statusCode: 400 });
+    }
+  });
+
   it('keeps the first sibling session and rejects a start on a different sibling resource', async () => {
     const plannedTemplate = {
       id: 'template-plan', fhincd: 'FH-1', resourceCd: 'R1', processGroup: 'CUTTING',
