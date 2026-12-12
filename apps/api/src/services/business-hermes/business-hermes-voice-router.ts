@@ -19,6 +19,7 @@ export const VOICE_QUESTION_TYPES = [
   'work_instruction',
   'operation_guide',
   'complex',
+  'unclear',
   'unsupported'
 ] as const;
 export type VoiceQuestionType = typeof VOICE_QUESTION_TYPES[number];
@@ -55,6 +56,7 @@ const SYSTEM_PROMPT = `工場の業務チャットの受付係です。声で受
 - work_instruction: 品番や工程の作業要領・要領書・作業手順
 - operation_guide: このシステムの画面やアプリの操作のやり方
 - complex: 上の種類の集計・比較や、複数の種類にまたがる質問
+- unclear: 聞き取りが崩れて質問として意味が通らない発言(同じ言葉の繰り返し、言いかけで切れた発言)
 - unsupported: 上のどれにも当たらない
 声の聞き違いに注意します。「検索」「健作」「県作」は工場では「研削」の聞き違いのことが多いです。聞き違いの候補が付いていれば、工場の質問として意味の通る方を選びます。
 直前の質問があり、今の発言が「違う、研削」「そうじゃなくて〜」のような直しなら、直前の質問を直した質問として扱います。

@@ -1,6 +1,7 @@
 import type { PrismaClient } from '@prisma/client';
 
 import { logger } from '../../lib/logger.js';
+import { REPETITION_LOOP_COVERAGE, repetitionCoverage } from '../assembly/procedure-speech-repetition.js';
 import { BusinessHermesGrindingAnswer } from './business-hermes-grinding-answer.js';
 import { BusinessHermesVoiceRouter, type VoiceRoute, type VoiceRouteInput } from './business-hermes-voice-router.js';
 
@@ -12,11 +13,12 @@ export type VoiceTurn = {
   question: string;
   /** Hermes を通さずに答える種類か。 */
   direct: boolean;
-  diagnostic: { type: VoiceRoute['type'] | null; elapsedMs: number; corrected: boolean };
+  diagnostic: { type: VoiceRoute['type'] | null; elapsedMs: number; corrected: boolean; repetitionLoop?: true };
 };
 
 export const VOICE_UNSUPPORTED_ANSWER = 'この質問にはまだ声で答えられません。研削の予定、研削に着いている部品、不適合、作業要領、画面の操作なら答えられます。';
-const DIRECT_TYPES: ReadonlyArray<VoiceRoute['type']> = ['grinding_schedule', 'grinding_arrived', 'operation_guide', 'unsupported'];
+export const VOICE_UNCLEAR_ANSWER = 'うまく聞き取れませんでした。もう一度、短く言ってください。';
+const DIRECT_TYPES: ReadonlyArray<VoiceRoute['type']> = ['grinding_schedule', 'grinding_arrived', 'operation_guide', 'unclear', 'unsupported'];
 
 type StoreContext<R, C> = {
   db: PrismaClient;
@@ -47,14 +49,18 @@ export class BusinessHermesVoiceAnswer {
   async route(input: { message: string; voice: BusinessHermesVoiceInput; history: ReadonlyArray<{ role: string; content: string }>; signal?: AbortSignal;
     measurement?: Record<string, unknown> }): Promise<VoiceTurn> {
     const started = performance.now();
+    // A Whisper repetition loop is answered at once: searching material with it took 52 s on 2026-12-12.
+    const repetitionLoop = repetitionCoverage(input.message) >= REPETITION_LOOP_COVERAGE;
     const previousQuestion = input.history.slice().reverse().find((entry) => entry.role === 'user')?.content;
-    const route = await this.router.route({ message: input.message, speechAlternatives: input.voice.speechAlternatives,
-      ...(previousQuestion ? { previousQuestion } : {}), signal: input.signal });
+    const route: VoiceRoute | null = repetitionLoop ? { type: 'unclear', restatement: '聞き取れなかった発言', correctedQuestion: null }
+      : await this.router.route({ message: input.message, speechAlternatives: input.voice.speechAlternatives,
+        ...(previousQuestion ? { previousQuestion } : {}), signal: input.signal });
     const turn: VoiceTurn = {
       route,
       question: route?.correctedQuestion ?? input.message,
       direct: route !== null && DIRECT_TYPES.includes(route.type),
-      diagnostic: { type: route?.type ?? null, elapsedMs: performance.now() - started, corrected: Boolean(route?.correctedQuestion) }
+      diagnostic: { type: route?.type ?? null, elapsedMs: performance.now() - started, corrected: Boolean(route?.correctedQuestion),
+        ...(repetitionLoop ? { repetitionLoop: true as const } : {}) }
     };
     // Voice skips the choice step, so the turn is timed as an answer.
     if (input.measurement) { input.measurement.voiceRoute = turn.diagnostic; input.measurement.phase = 'answer'; }
@@ -65,6 +71,7 @@ export class BusinessHermesVoiceAnswer {
   async directText(turn: VoiceTurn, clientDeviceId: string | undefined): Promise<string | null> {
     const type = turn.route?.type;
     if (type === 'unsupported') return VOICE_UNSUPPORTED_ANSWER;
+    if (type === 'unclear') return VOICE_UNCLEAR_ANSWER;
     if (type !== 'grinding_schedule' && type !== 'grinding_arrived') return null;
     try {
       return (await this.grinding.answer(type, clientDeviceId, turn.route!.restatement))?.message ?? null;
