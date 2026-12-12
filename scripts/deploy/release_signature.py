@@ -25,7 +25,6 @@ import binascii
 import hashlib
 import json
 import os
-import re
 import sys
 from collections.abc import Sequence
 from pathlib import Path
@@ -33,37 +32,49 @@ from typing import Any
 
 try:
     from .release_artifact_contract import (
-        GHCR_NAMESPACE,
+        CONFIG_HASH_RE,
+        FULL_SHA_RE,
+        RELEASE_SET_REPOSITORY,
+        SHA256_RE,
         SOURCE_REPOSITORY,
         TORQUE_ADOPTION_PREDICATE_TYPE,
         TORQUE_AGENT_REPOSITORY,
     )
-    from .torque_component_adoption import AdoptionError, validate_adoption_predicate
+    from .torque_component_adoption import (
+        AdoptionError,
+        _positive_int,
+        canonical_json as _canonical_text,
+        validate_adoption_predicate,
+    )
 except ImportError:  # Direct script execution from scripts/deploy.
     from release_artifact_contract import (
-        GHCR_NAMESPACE,
+        CONFIG_HASH_RE,
+        FULL_SHA_RE,
+        RELEASE_SET_REPOSITORY,
+        SHA256_RE,
         SOURCE_REPOSITORY,
         TORQUE_ADOPTION_PREDICATE_TYPE,
         TORQUE_AGENT_REPOSITORY,
     )
-    from torque_component_adoption import AdoptionError, validate_adoption_predicate
+    from torque_component_adoption import (
+        AdoptionError,
+        _positive_int,
+        canonical_json as _canonical_text,
+        validate_adoption_predicate,
+    )
 
 
 PAYLOAD_TYPE = "application/vnd.in-toto+json"
 STATEMENT_TYPE = "https://in-toto.io/Statement/v1"
 SIGNING_KEY_ENV = "TORQUE_RELEASE_SIGNING_KEY"
 PUBLIC_KEY_DIR = Path(__file__).resolve().parent / "keys" / "torque-release-signing"
-SIGNATURE_REPOSITORY = f"{GHCR_NAMESPACE}/raspisys-release-set"
+SIGNATURE_REPOSITORY = RELEASE_SET_REPOSITORY
 SIGNATURE_FILE = "/signature.json"
-RELEASE_SET_REPOSITORY = f"{GHCR_NAMESPACE}/raspisys-release-set"
 RELEASE_SET_PREDICATE_TYPE = (
     f"https://github.com/{SOURCE_REPOSITORY}/attestations/torque-release-set/v1"
 )
 TORQUE_RELEASE_WORKFLOW = ".github/workflows/torque-release.yml"
 MAX_ENVELOPE_BYTES = 256 * 1024
-DIGEST_RE = re.compile(r"sha256:([0-9a-f]{64})")
-FULL_SHA_RE = re.compile(r"[0-9a-f]{40}")
-CONFIG_HASH_RE = re.compile(r"[0-9a-f]{64}")
 
 
 class SignatureError(ValueError):
@@ -71,22 +82,13 @@ class SignatureError(ValueError):
 
 
 def canonical_json(value: object) -> bytes:
-    return json.dumps(
-        value,
-        sort_keys=True,
-        separators=(",", ":"),
-        ensure_ascii=True,
-        allow_nan=False,
-    ).encode("ascii")
+    """The exact bytes that are signed: the shared canonical JSON, ASCII only."""
+    return _canonical_text(value).encode("ascii")
 
 
 def _pae(payload_type: str, payload: bytes) -> bytes:
     kind = payload_type.encode("utf-8")
     return b"DSSEv1 %d %s %d %s" % (len(kind), kind, len(payload), payload)
-
-
-def _positive_int(value: object) -> bool:
-    return isinstance(value, int) and not isinstance(value, bool) and value > 0
 
 
 def load_public_key(pem: bytes) -> Any:
@@ -136,10 +138,9 @@ def pinned_public_keys(directory: Path | None = None) -> dict[str, Any]:
 
 
 def _subject_hex(subject_digest: str) -> str:
-    match = DIGEST_RE.fullmatch(subject_digest)
-    if match is None:
+    if not isinstance(subject_digest, str) or SHA256_RE.fullmatch(subject_digest) is None:
         raise SignatureError("signed subject digest is malformed")
-    return match.group(1)
+    return subject_digest[len("sha256:"):]
 
 
 def statement(
