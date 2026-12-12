@@ -31,6 +31,24 @@ describe('import-schedule-policy', () => {
   });
 
   describe('detectGmailScheduleMinuteCollisions', () => {
+    it('detects a Saturday night trigger on Sunday and ignores the replaced daytime trigger', () => {
+      const row = {
+        provider: 'gmail' as const,
+        enabled: true,
+        replaceExisting: false,
+        targets: [{ type: 'csvDashboards' as const, source: 'dashboard' }],
+      };
+      const night = { startHour: 20, endHour: 8, intervalMinutes: 20, startMinute: 3 };
+      const warnings = detectGmailScheduleMinuteCollisions(createConfig([
+        { ...row, id: 'sat', schedule: '10 * * * 6', night },
+        { ...row, id: 'sun', schedule: '23 7 * * 0' },
+        { ...row, id: 'replaced', schedule: '10 21 * * 6' },
+      ]));
+      expect(warnings).toHaveLength(1);
+      expect(warnings[0]).toContain('23 7 * * 0');
+      expect(warnings[0]).toContain('sat, sun');
+    });
+
     it('does not warn when FHINMEI default cron avoids MeasuringInstrument minute collisions', () => {
       const warnings = detectGmailScheduleMinuteCollisions(
         createConfig([

@@ -6,6 +6,7 @@ import { authorizeRoles } from '../../lib/auth.js';
 import { ImportScheduleAdminService } from '../../services/imports/import-schedule-admin.service.js';
 import { getDScheduleMinutesGmailIngestionService } from '../../services/production-schedule/d-schedule-minutes/d-schedule-minutes-gmail-ingestion.service.js';
 import {
+  csvImportNightSchema,
   extractIntervalMinutes,
   MIN_CSV_IMPORT_INTERVAL_MINUTES,
 } from '../../services/imports/import-schedule-policy.js';
@@ -52,6 +53,7 @@ const csvImportScheduleSchema = z.object({
   employeesPath: z.string().optional(), // Gmailの場合は件名パターン、Dropboxの場合はパス
   itemsPath: z.string().optional(), // Gmailの場合は件名パターン、Dropboxの場合はパス
   schedule: z.string().min(1, 'スケジュール（cron形式）は必須です'),
+  night: csvImportNightSchema.optional(),
   enabled: z.boolean().optional().default(true),
   replaceExisting: z.boolean().optional().default(false),
   autoBackupAfterImport: z.object({
@@ -124,6 +126,7 @@ const csvImportScheduleUpdateSchema = z.object({
   employeesPath: z.string().optional(),
   itemsPath: z.string().optional(),
   schedule: z.string().min(1).optional(),
+  night: csvImportNightSchema.nullish(),
   enabled: z.boolean().optional(),
   replaceExisting: z.boolean().optional(),
   autoBackupAfterImport: z.object({

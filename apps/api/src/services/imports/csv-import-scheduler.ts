@@ -3,7 +3,7 @@ import type { BackupConfig } from '../backup/backup-config.js';
 import { BackupHistoryService } from '../backup/backup-history.service.js';
 import { logger } from '../../lib/logger.js';
 import { ImportHistoryService } from './import-history.service.js';
-import { extractIntervalMinutes } from './import-schedule-policy.js';
+import { buildCsvImportCrons, extractIntervalMinutes, MIN_CSV_IMPORT_INTERVAL_MINUTES } from './import-schedule-policy.js';
 import { ImportAlertService } from './import-alert.service.js';
 import { CsvDashboardRetentionService } from '../csv-dashboard/csv-dashboard-retention.service.js';
 import { CsvDashboardDedupCleanupService } from '../csv-dashboard/csv-dashboard-dedup-cleanup.service.js';
@@ -27,7 +27,7 @@ import crypto from 'crypto';
  * CSVインポートスケジューラー
  */
 export class CsvImportScheduler {
-  private tasks: Map<string, cron.ScheduledTask> = new Map();
+  private tasks: Map<string, cron.ScheduledTask[]> = new Map();
   private cleanupTask: cron.ScheduledTask | null = null;
   private csvDashboardRetentionTask: cron.ScheduledTask | null = null;
   private measuringInstrumentLoanRetentionTask: cron.ScheduledTask | null = null;
@@ -46,7 +46,6 @@ export class CsvImportScheduler {
   private createCsvDashboardDedupCleanupService: () => CsvDashboardDedupCleanupService;
   private gmailOrchestrator: GmailImportOrchestrator;
   private activeGmailCsvRuns = 0;
-  private readonly minIntervalMinutes = 5;
 
   constructor(overrides: {
     historyService?: ImportHistoryService;
@@ -315,15 +314,13 @@ export class CsvImportScheduler {
       const taskId = importSchedule.id;
       
       // 既存のタスクがあれば削除
-      const existingTask = this.tasks.get(taskId);
-      if (existingTask) {
-        existingTask.stop();
-      }
+      this.tasks.get(taskId)?.forEach((task) => task.stop());
+      const crons = buildCsvImportCrons(importSchedule.schedule, importSchedule.night);
 
       // cron形式のバリデーション（無効な形式の場合はスキップ）
       try {
         // node-cronのバリデーションを試行
-        if (!validate(importSchedule.schedule)) {
+        if (!crons || !validate(importSchedule.schedule) || (importSchedule.night && !crons.every(validate))) {
           logger?.warn(
             { taskId, name: importSchedule.name, schedule: importSchedule.schedule },
             '[CsvImportScheduler] Invalid cron schedule format, skipping'
@@ -339,7 +336,7 @@ export class CsvImportScheduler {
       }
 
       const intervalMinutes = extractIntervalMinutes(importSchedule.schedule);
-      if (intervalMinutes !== null && intervalMinutes < this.minIntervalMinutes) {
+      if (intervalMinutes !== null && intervalMinutes < MIN_CSV_IMPORT_INTERVAL_MINUTES) {
         logger?.warn(
           { taskId, name: importSchedule.name, schedule: importSchedule.schedule, intervalMinutes },
           '[CsvImportScheduler] Schedule interval is too short, skipping'
@@ -348,7 +345,7 @@ export class CsvImportScheduler {
       }
 
       // 新しいタスクを作成
-      const task = cron.schedule(importSchedule.schedule, async () => {
+      const run = async () => {
         // 既に実行中の場合はスキップ（重複実行防止）
         if (this.runningImports.has(taskId)) {
           logger?.warn(
@@ -372,12 +369,13 @@ export class CsvImportScheduler {
         } finally {
           this.runningImports.delete(taskId);
         }
-      }, {
+      };
+      const tasks = crons.map((schedule) => cron.schedule(schedule, run, {
         scheduled: true,
         timezone: 'Asia/Tokyo'
-      });
+      }));
 
-      this.tasks.set(taskId, task);
+      this.tasks.set(taskId, tasks);
       logger?.info(
         { taskId, name: importSchedule.name, schedule: importSchedule.schedule },
         '[CsvImportScheduler] Scheduled task registered'
@@ -790,8 +788,8 @@ export class CsvImportScheduler {
       return;
     }
 
-    for (const [taskId, task] of this.tasks.entries()) {
-      task.stop();
+    for (const [taskId, tasks] of this.tasks.entries()) {
+      tasks.forEach((task) => task.stop());
       logger?.info({ taskId }, '[CsvImportScheduler] Task stopped');
     }
 

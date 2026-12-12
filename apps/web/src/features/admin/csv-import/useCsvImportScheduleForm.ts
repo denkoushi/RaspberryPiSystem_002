@@ -199,7 +199,8 @@ export function useCsvImportScheduleForm({ subjectPatterns }: UseCsvImportSchedu
 
     const scheduleToSave: Partial<CsvImportSchedule> = {
       ...formData,
-      schedule: cronSchedule
+      schedule: cronSchedule,
+      ...(scheduleMode === 'timeOfDay' && formData.night && { night: null })
     };
 
     if (scheduleToSave.targets && scheduleToSave.targets.length > 0) {

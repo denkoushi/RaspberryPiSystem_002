@@ -3,7 +3,7 @@ import { BackupConfigLoader } from '../backup/backup-config.loader.js';
 import type { BackupConfig } from '../backup/backup-config.js';
 import { getCsvImportScheduler } from './csv-import-scheduler.js';
 import { mapManualImportRunError } from './import-schedule-error-mapper.js';
-import { detectGmailScheduleMinuteCollisions } from './import-schedule-policy.js';
+import { buildCsvImportCrons, detectGmailScheduleMinuteCollisions } from './import-schedule-policy.js';
 import { ensureProductionScheduleCsvImportSchedules } from './fkojunst-import-schedule.ensure.js';
 import { CUSTOMER_SCAW_CSV_IMPORT_SCHEDULE_ID } from './customer-scaw-import-schedule.policy.js';
 import { SCAW_STFUTEKIGO_CSV_IMPORT_SCHEDULE_ID } from './scaw-stfutekigo-import-schedule.policy.js';
@@ -20,6 +20,12 @@ import { normalizeSystemCsvImportRowForPersistence } from './system-csv-import-s
 import { assertCsvGmailSubjectPatternAllowed } from '../gmail/gmail-subject-reservation.policy.js';
 
 type CsvImportSchedule = NonNullable<BackupConfig['csvImports']>[number];
+
+function assertNightSchedule(schedule: CsvImportSchedule): void {
+  if (!buildCsvImportCrons(schedule.schedule, schedule.night)) {
+    throw new ApiError(400, '夜の設定は毎時のスケジュールに指定してください');
+  }
+}
 
 type CsvImportSchedulerPort = {
   reload: () => Promise<void>;
@@ -40,6 +46,7 @@ export type CsvImportScheduleCreateInput = {
   employeesPath?: string;
   itemsPath?: string;
   schedule: string;
+  night?: CsvImportSchedule['night'];
   enabled?: boolean;
   replaceExisting?: boolean;
   autoBackupAfterImport?: CsvImportSchedule['autoBackupAfterImport'];
@@ -55,6 +62,7 @@ export type CsvImportScheduleUpdateInput = {
   employeesPath?: string;
   itemsPath?: string;
   schedule?: string;
+  night?: CsvImportSchedule['night'] | null;
   enabled?: boolean;
   replaceExisting?: boolean;
   autoBackupAfterImport?: CsvImportSchedule['autoBackupAfterImport'];
@@ -144,12 +152,14 @@ export class ImportScheduleAdminService {
       employeesPath: input.employeesPath,
       itemsPath: input.itemsPath,
       schedule: input.schedule,
+      ...(input.night && { night: input.night }),
       enabled: input.enabled ?? true,
       replaceExisting: input.replaceExisting ?? false,
       autoBackupAfterImport: input.autoBackupAfterImport ?? { enabled: false, targets: ['csv'] },
       retryConfig: input.retryConfig,
       metadata: input.metadata,
     };
+    assertNightSchedule(newSchedule);
     this.assertGmailScheduleSubjectPatternsAllowed(config, newSchedule);
 
     config.csvImports = [...(config.csvImports ?? []), newSchedule];
@@ -175,15 +185,19 @@ export class ImportScheduleAdminService {
     }
 
     const existingSchedule = config.csvImports![scheduleIndex];
+    const { night, ...changes } = input;
     const updatedSchedule: CsvImportSchedule = {
       ...existingSchedule,
-      ...input,
+      ...changes,
       id: scheduleId,
       autoBackupAfterImport:
         input.autoBackupAfterImport ?? existingSchedule.autoBackupAfterImport ?? { enabled: false, targets: ['csv'] },
     };
+    if (night === null) delete updatedSchedule.night;
+    else if (night !== undefined) updatedSchedule.night = night;
 
     const canonicalSchedule = normalizeSystemCsvImportRowForPersistence(updatedSchedule);
+    assertNightSchedule(canonicalSchedule);
     this.assertGmailScheduleSubjectPatternsAllowed(config, canonicalSchedule);
     config.csvImports![scheduleIndex] = canonicalSchedule;
     const warnings = detectGmailScheduleMinuteCollisions(config);

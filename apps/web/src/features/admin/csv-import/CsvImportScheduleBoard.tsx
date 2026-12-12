@@ -11,8 +11,10 @@ import {
   formatClock,
   formatTimingShort,
   involves,
+  isNightHour,
   moveMarker,
   pad2,
+  shiftNight,
   worstLevel,
   type ConflictLevel,
   type TimelineEntry
@@ -58,6 +60,12 @@ export function CsvImportScheduleBoard({ board, actions, inspector }: CsvImportS
   const conflicts = conflictsByDay[day];
   const pairs = countConflictPairs(conflicts);
   const hourStart = hour * 60;
+  const overviewRuns = entries.flatMap((entry) => {
+    if (entry.hours === null && (entry.id !== selected?.id || !entry.night)) return [];
+    return firesOn(entry, day)
+      .filter((t) => entry.hours !== null || isNightHour(entry.night, Math.floor(t / 60)))
+      .map((t) => ({ id: entry.id, t, night: entry.hours === null }));
+  });
 
   // ドラッグ中は再描画をまたぐので、最新の board を ref で参照する
   const boardRef = useRef(board);
@@ -85,6 +93,12 @@ export function CsvImportScheduleBoard({ board, actions, inspector }: CsvImportS
     return Math.max(0, Math.min(59, Math.round(((clientX - rect.left) / rect.width) * 60)));
   };
 
+  const move = (entry: TimelineEntry, from: number, to: number) => {
+    boardRef.current.patch(entry.id, (current) => isNightHour(current.night, hour)
+      ? { night: shiftNight(current.night, to - from) }
+      : moveMarker(current, from, to));
+  };
+
   const startDrag = (entry: TimelineEntry, minute: number, event: React.PointerEvent) => {
     if (entry.id !== selected?.id || !entry.editable) return;
     event.preventDefault();
@@ -93,8 +107,7 @@ export function CsvImportScheduleBoard({ board, actions, inspector }: CsvImportS
     const onMove = (moveEvent: PointerEvent) => {
       const to = minuteAt(entry.id, moveEvent.clientX);
       if (to === from) return;
-      const origin = from;
-      boardRef.current.patch(entry.id, (current) => moveMarker(current, origin, to));
+      move(entry, from, to);
       from = to;
       draggedRef.current = true;
     };
@@ -120,7 +133,7 @@ export function CsvImportScheduleBoard({ board, actions, inspector }: CsvImportS
     if (inHour.length === 0) return;
     const to = minuteAt(entry.id, event.clientX);
     const nearest = inHour.map((t) => t % 60).sort((a, b) => Math.abs(a - to) - Math.abs(b - to))[0];
-    board.patch(entry.id, (current) => moveMarker(current, nearest, to));
+    move(entry, nearest, to);
   };
 
   return (
@@ -173,40 +186,37 @@ export function CsvImportScheduleBoard({ board, actions, inspector }: CsvImportS
           {Array.from({ length: 24 }, (_, h) => {
             const level = worstLevel(conflicts.filter((c) => Math.floor(c.at / 60) === h));
             const isActive = h === hour;
+            const atNight = isNightHour(selected?.night, h);
             return (
               <button
                 key={h}
                 type="button"
                 aria-pressed={isActive}
-                aria-label={`${h}時${level ? ' 重なりあり' : ''}`}
+                aria-label={`${h}時${atNight ? ' 夜' : ''}${level ? ' 重なりあり' : ''}`}
                 onClick={() => board.setHour(h)}
                 className={clsx(
                   'relative h-[50px] border-r border-slate-200 pl-1.5 pt-1 text-left last:border-r-0',
-                  isActive ? 'bg-slate-900' : 'hover:bg-slate-100'
+                  isActive ? 'bg-slate-900' : atNight ? 'bg-indigo-100 hover:bg-indigo-200' : 'hover:bg-slate-100'
                 )}
               >
                 <b className={clsx('font-mono text-[11px] font-semibold', isActive ? 'text-white' : 'text-slate-500')}>
                   {pad2(h)}
                 </b>
-                {entries
-                  .filter((entry) => entry.hours !== null)
-                  .flatMap((entry) =>
-                    firesOn(entry, day)
-                      .filter((t) => Math.floor(t / 60) === h)
-                      .map((t) => {
-                        const tickLevel = flags.get(`${entry.id}@${t}`);
-                        return (
-                          <span
-                            key={`${entry.id}@${t}`}
-                            className={clsx(
-                              'absolute bottom-[9px] h-3.5 -translate-x-px rounded-[1px]',
-                              tickLevel ? `w-[3px] ${levelFill[tickLevel]}` : isActive ? 'w-0.5 bg-white' : 'w-0.5 bg-slate-700'
-                            )}
-                            style={{ left: percent(t % 60) }}
-                          />
-                        );
-                      })
-                  )}
+                {overviewRuns.filter(({ t }) => Math.floor(t / 60) === h).map(({ id, t, night }) => {
+                  const tickLevel = flags.get(`${id}@${t}`);
+                  return (
+                    <span
+                      key={`${id}@${t}`}
+                      className={clsx(
+                        'absolute bottom-[9px] h-3.5 -translate-x-px rounded-[1px]',
+                        tickLevel ? `w-[3px] ${levelFill[tickLevel]}` : 'w-0.5',
+                        !tickLevel && (night ? (isActive ? 'bg-indigo-300' : 'bg-indigo-700') : isActive ? 'bg-white' : 'bg-slate-700')
+                      )}
+                      style={{ left: percent(t % 60) }}
+                    />
+                  );
+                })}
+                {isActive && atNight && <span className="absolute inset-x-0 top-0 h-0.5 bg-indigo-300" />}
                 {level && <span className={clsx('absolute inset-x-0 bottom-0 h-1', levelFill[level])} />}
               </button>
             );
@@ -239,6 +249,7 @@ export function CsvImportScheduleBoard({ board, actions, inspector }: CsvImportS
           <div>
             {entries.map((entry) => {
               const isSelected = entry.id === selected?.id;
+              const atNight = isNightHour(entry.night, hour);
               const inHour = firesOn(entry, day).filter((t) => t >= hourStart && t < hourStart + 60);
               const rowLevel = worstLevel(conflicts.filter((c) => involves(c, entry.id)));
               const saved = board.savedEntries.find((e) => e.id === entry.id);
@@ -296,8 +307,8 @@ export function CsvImportScheduleBoard({ board, actions, inspector }: CsvImportS
                     onClick={(event) => clickTrack(entry, event)}
                     className={clsx(
                       'relative ml-2.5 mr-6 h-full border-r border-slate-200',
-                      isSelected && entry.editable && 'cursor-crosshair',
-                      inHour.length === 0 && 'opacity-50'
+                      isSelected && inHour.length > 0 && 'cursor-crosshair',
+                      atNight ? 'bg-indigo-50' : inHour.length === 0 && 'opacity-50'
                     )}
                     style={{
                       backgroundImage: 'linear-gradient(to right, rgb(226 232 240) 1px, transparent 1px)',
@@ -352,6 +363,7 @@ export function CsvImportScheduleBoard({ board, actions, inspector }: CsvImportS
                     {isSelected &&
                       isDirty &&
                       saved &&
+                      !(atNight && entry.night?.intervalMinutes === null) &&
                       firesOn(saved, day)
                         .filter((t) => t >= hourStart && t < hourStart + 60)
                         .map((t) => (
@@ -369,23 +381,27 @@ export function CsvImportScheduleBoard({ board, actions, inspector }: CsvImportS
                           key={index}
                           type="button"
                           data-marker
-                          aria-label={`${entry.name} ${formatClock(t)}${level ? ' 重なり' : ''}`}
+                          aria-label={`${entry.name} ${formatClock(t)}${atNight ? ' 夜' : ''}${level ? ' 重なり' : ''}`}
                           onPointerDown={(event) => startDrag(entry, t % 60, event)}
                           onKeyDown={(event) => {
                             if (!isSelected || !entry.editable) return;
                             if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return;
                             event.preventDefault();
-                            board.nudge(entry.id, event.key === 'ArrowLeft' ? -1 : 1);
+                            const delta = event.key === 'ArrowLeft' ? -1 : 1;
+                            if (atNight) board.patch(entry.id, (current) => ({ night: shiftNight(current.night, delta) }));
+                            else board.nudge(entry.id, delta);
                           }}
                           className={clsx(
                             'absolute top-1/2 min-w-[9px] -translate-y-1/2 touch-none rounded',
                             isSelected ? 'h-5 ring-[1.5px] ring-slate-900 ring-offset-[3px]' : 'h-3.5',
                             isSelected && entry.editable && 'cursor-grab active:cursor-grabbing',
                             !entry.gated
-                              ? 'border-[1.5px] border-slate-400 bg-transparent'
+                              ? clsx('border-[1.5px] bg-transparent', atNight ? 'border-indigo-500' : 'border-slate-400')
                               : level
                                 ? levelFill[level]
-                                : isSelected
+                                : atNight
+                                  ? 'bg-indigo-600'
+                                  : isSelected
                                   ? 'bg-emerald-600'
                                   : 'bg-slate-700'
                           )}

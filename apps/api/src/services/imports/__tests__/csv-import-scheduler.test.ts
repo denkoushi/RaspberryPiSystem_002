@@ -195,6 +195,31 @@ describe('CsvImportScheduler (DI-friendly)', () => {
     expect(scheduleMock).toHaveBeenCalledWith('0 2 1 * *', expect.any(Function), expect.any(Object));
   });
 
+  it.each([
+    { days: '6', endHour: 8, intervalMinutes: null, crons: ['5,35 8-19 * * 6'] },
+    { days: '6', endHour: 8, intervalMinutes: 15, crons: ['5,35 8-19 * * 6', '3,18,33,48 20-23 * * 6', '3,18,33,48 0-7 * * 0'] },
+    { days: '6', endHour: 22, intervalMinutes: 30, crons: ['5,35 0-19 * * 6', '5,35 22-23 * * 6', '3,33 20-21 * * 6'] },
+    { days: '6', endHour: 0, intervalMinutes: 60, crons: ['5,35 0-19 * * 6', '3 20-23 * * 6'] },
+    { days: '1,2-6/2', endHour: 8, intervalMinutes: 60, crons: ['5,35 8-19 * * 1,2-6/2', '3 20-23 * * 1,2-6/2', '3 0-7 * * 0,3,5'] },
+  ])('registers only the effective crons for $days with $endHour / $intervalMinutes', async ({ days, endHour, intervalMinutes, crons }) => {
+    const { CsvImportScheduler } = await import('../csv-import-scheduler.js');
+    const schedule = `5,35 * * * ${days}`;
+    loadMock.mockResolvedValue({
+      storage: { provider: 'dropbox', options: {} },
+      csvImports: [{ id: 'night', enabled: true, schedule, night: { startHour: 20, endHour, intervalMinutes, startMinute: 3 } }],
+    });
+    const scheduler = new CsvImportScheduler();
+    await scheduler.start();
+
+    const dayCallback = callbacksBySchedule.get(crons[0])?.[0];
+    expect(dayCallback).toBeTypeOf('function');
+    expect(scheduleMock.mock.calls.filter(([, cb]) => cb === dayCallback).map(([cron]) => cron)).toEqual(crons);
+    expect(callbacksBySchedule.has(schedule)).toBe(false);
+    const registrations = scheduleMock.mock.results.filter((_, index) => scheduleMock.mock.calls[index][1] === dayCallback);
+    scheduler.stop();
+    registrations.forEach(({ value }) => expect(value?.stop).toHaveBeenCalledOnce());
+  });
+
   it('scheduled execution should call execution service and auto backup', async () => {
     const { CsvImportScheduler } = await import('../csv-import-scheduler.js');
 
