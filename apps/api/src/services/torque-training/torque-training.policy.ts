@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 
 import { Prisma } from '@prisma/client';
 
+import { compareTorqueToLimits } from '../torque-wrenches/torque-limit-judgement.policy.js';
 import { TorqueUnitConverter } from '../torque-wrenches/torque-unit-converter.js';
 
 export type TrainingJudgement = 'OK' | 'UNDER' | 'OVER';
@@ -63,7 +64,8 @@ export function decideTrainingAttempt(
   const deviationNm = valueNm.minus(nominalNm);
   const deviationPercent = nominalNm.isZero() ? new Prisma.Decimal(0) : deviationNm.div(nominalNm).mul(100);
   const absoluteDeviationPercent = deviationPercent.abs();
-  const judgement: TrainingJudgement = valueNm.lt(lowerNm) ? 'UNDER' : valueNm.gt(upperNm) ? 'OVER' : 'OK';
+  const position = compareTorqueToLimits(valueNm, lowerNm, upperNm);
+  const judgement: TrainingJudgement = position === 'WITHIN' ? 'OK' : position;
   return {
     judgement,
     accepted: true,
