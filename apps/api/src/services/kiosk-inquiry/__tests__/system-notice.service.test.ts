@@ -50,11 +50,19 @@ describe('system notice delivery', () => {
     expect(db.kioskInquiryThread.update).toHaveBeenCalledWith({ where: { id: 'thread' }, data: { noticeTitle: notice.title } });
   });
   it('recovers immediately, appends a short message and marks unread', async () => {
-    db.kioskInquiryThread.findFirst.mockResolvedValue({ id: 'thread', messages: [{ createdAt: now }] });
+    db.kioskInquiryThread.findFirst.mockResolvedValue({ id: 'thread', noticeTitle: notice.title, messages: [{ createdAt: now }] });
     await deliverSystemNotice({ ...notice, state: 'recovered' }, now);
     expect(db.kioskInquiryThread.update).toHaveBeenCalledWith({ where: { id: 'thread' }, data: {
       receiverUnread: true, lastMessageAt: now, noticeResolvedAt: now,
       messages: { create: { side: 'SYSTEM', body: '復旧しました。', createdAt: now } }
+    } });
+  });
+  it('refreshes a changed title together with a repeated message', async () => {
+    db.kioskInquiryThread.findFirst.mockResolvedValue({ id: 'thread', noticeTitle: '旧い件名', messages: [{ createdAt: new Date(now.getTime() - SYSTEM_NOTICE_REPEAT_MS) }] });
+    await deliverSystemNotice(notice, now);
+    expect(db.kioskInquiryThread.update).toHaveBeenCalledWith({ where: { id: 'thread' }, data: {
+      receiverUnread: true, lastMessageAt: now, noticeTitle: notice.title,
+      messages: { create: { side: 'SYSTEM', body: notice.body, createdAt: now } }
     } });
   });
   it('does nothing for recovery without an unresolved thread', async () => {

@@ -9,14 +9,27 @@ import { evaluateClientClockSkewNotices } from './client-clock-skew-notice.js';
 import { evaluatePi5BackupNotices } from './pi5-backup-notice.js';
 import { evaluatePi5ExpiryNotices } from './pi5-expiry-notice.js';
 import { evaluatePowerDispatcherNotices } from './power-dispatcher-notice.js';
+import { resolveQuietStorageGroupNotices } from './storage-group-notice.js';
 import { terminalNoticeLabel } from './system-notice-sources.js';
-import { deliverSystemNotice, resolveInactiveFileNotices, resolveQuietKioskUiErrorNotices, resolveQuietStorageNotices, resolveUnmonitoredTerminalNotices, TERMINAL_STALE_MS } from './system-notice.service.js';
+import { deliverSystemNotice, resolveInactiveFileNotices, resolveQuietKioskUiErrorNotices, resolveQuietStorageNotices, resolveUnmonitoredTerminalNotices, retireNoticeKeys, TERMINAL_STALE_MS } from './system-notice.service.js';
 
 export const SYSTEM_NOTICE_EVALUATION_MS = 5 * 60 * 1000;
 export { TERMINAL_STALE_MS };
 export const TERMINAL_INACTIVE_MS = 14 * 24 * 60 * 60 * 1000;
 export const TERMINAL_DISK_PERCENT = 90;
 export const TERMINAL_TEMPERATURE_C = 80;
+// 試作の Zero 端末(3Dプリンタ作業場のカメラ、自宅検証の棚番)は止まっていても障害ではない。
+// 通信の途絶だけを知らせず、空き容量・温度・SD の知らせは他の端末と同じに出す。
+const STALE_NOTICE_EXCLUDED_PREFIX = 'zero-edge-';
+const watchesStale = (clientId: string) => !clientId.startsWith(STALE_NOTICE_EXCLUDED_PREFIX);
+
+async function retireExcludedStaleNotices(now: Date): Promise<void> {
+  const open = await prisma.kioskInquiryThread.findMany({
+    where: { kind: 'SYSTEM_NOTICE', noticeKey: { startsWith: `status:${STALE_NOTICE_EXCLUDED_PREFIX}`, endsWith: ':stale' }, noticeResolvedAt: null },
+    select: { noticeKey: true }
+  });
+  if (open.length > 0) await retireNoticeKeys(open.map((thread) => thread.noticeKey!), now);
+}
 
 export async function evaluateSystemNotices(now = new Date()): Promise<void> {
   try {
@@ -51,8 +64,18 @@ export async function evaluateSystemNotices(now = new Date()): Promise<void> {
   } catch (err) {
     logger.warn({ err }, '[SystemNotice] Quiet storage notice resolution failed');
   }
+  try {
+    await resolveQuietStorageGroupNotices(now);
+  } catch (err) {
+    logger.warn({ err }, '[SystemNotice] Quiet storage group notice resolution failed');
+  }
   const config = loadHeartbeatAlertConfig();
   await resolveUnmonitoredTerminalNotices(now, config);
+  try {
+    await retireExcludedStaleNotices(now);
+  } catch (err) {
+    logger.warn({ err }, '[SystemNotice] Excluded stale notice retirement failed');
+  }
   const statuses = await prisma.clientStatus.findMany({ where: { lastSeen: { gt: new Date(now.getTime() - TERMINAL_INACTIVE_MS) } } });
   for (const status of statuses) {
     if (!isMonitoredClient(status.clientId, config)) continue;
@@ -61,7 +84,7 @@ export async function evaluateSystemNotices(now = new Date()): Promise<void> {
       if (age >= TERMINAL_INACTIVE_MS) continue;
       const label = await terminalNoticeLabel(status.clientId);
       const conditions = [
-        { signal: 'stale', title: '通信', body: '端末からの連絡が途絶えています。', open: age >= TERMINAL_STALE_MS },
+        ...(watchesStale(status.clientId) ? [{ signal: 'stale', title: '通信', body: '端末からの連絡が途絶えています。', open: age >= TERMINAL_STALE_MS }] : []),
         { signal: 'disk', title: '空き容量', body: `保存領域の ${Math.round(status.diskUsage)}% を使っています。`, open: status.diskUsage >= TERMINAL_DISK_PERCENT },
         ...(status.temperature === null ? [] : [{ signal: 'temperature', title: '温度', body: `端末の温度が ${Math.round(status.temperature)}°C です。`, open: status.temperature >= TERMINAL_TEMPERATURE_C }])
       ];
@@ -78,7 +101,7 @@ export async function evaluateSystemNotices(now = new Date()): Promise<void> {
   const devices = await prisma.clientDevice.findMany({ where: { statusClientId: { not: null } }, select: { statusClientId: true, createdAt: true } });
   for (const device of devices) {
     const clientId = device.statusClientId;
-    if (!clientId || reported.has(clientId) || !isMonitoredClient(clientId, config)) continue;
+    if (!clientId || reported.has(clientId) || !isMonitoredClient(clientId, config) || !watchesStale(clientId)) continue;
     if (now.getTime() - device.createdAt.getTime() < TERMINAL_STALE_MS) continue;
     reported.add(clientId);
     try {

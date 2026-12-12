@@ -4,7 +4,8 @@ import { prisma } from '../../lib/prisma.js';
 import { isMonitoredClient, loadHeartbeatAlertConfig } from '../clients/client-heartbeat-alert-policy.js';
 import { isKioskNetworkError, type ClientTelemetryLogEntry } from '../clients/client-telemetry-alert-policy.js';
 
-import { deliverSystemNotice, resolveInactiveFileNotices, fileNoticeExpiryMs, FILE_NOTICE_PREFIX } from './system-notice.service.js';
+import { deliverStorageGroupNotice, GROUPED_STORAGE_SIGNALS } from './storage-group-notice.js';
+import { deliverSystemNotice, resolveInactiveFileNotices, fileNoticeExpiryMs, FILE_NOTICE_PREFIX, STORAGE_ERROR_REPEAT_MS } from './system-notice.service.js';
 
 const storageNoticeText: Record<string, { subject: string; body: string }> = {
   root_filesystem_read_only: { subject: 'SDカード', body: 'SDカードに書き込めなくなっています。' },
@@ -37,6 +38,10 @@ export async function deliverTelemetryNotice(clientId: string, entry: ClientTele
     // Disk usage already has a periodic notice with recovery handling.
     if (category === 'storage_health' && context.signal === 'root_disk_usage_high') return;
     const storageText = storageNoticeText[String(context.signal)];
+    if (category === 'storage_health' && storageText && GROUPED_STORAGE_SIGNALS.includes(String(context.signal))) {
+      await deliverStorageGroupNotice(clientId, String(context.signal), entry.level === 'ERROR', storageText, terminalNoticeLabel);
+      return;
+    }
     const label = await terminalNoticeLabel(clientId);
     const agentNames: Record<string, string> = { barcode: 'バーコードリーダー', nfc: '社員証リーダー', torque: 'トルク測定器' };
     const subject = category === 'terminal_agent_health' ? agentNames[String(context.agent)] ?? '周辺機器'
@@ -48,7 +53,7 @@ export async function deliverTelemetryNotice(clientId: string, entry: ClientTele
       key, title: `${label} ${subject}`,
       ...(category === 'storage_health' && entry.level === 'ERROR'
         && ['ext4_errors_recorded', 'kernel_storage_error', 'root_filesystem_read_only'].includes(String(context.signal))
-        ? { repeatMs: 60 * 60 * 1000 } : {}),
+        ? { repeatMs: STORAGE_ERROR_REPEAT_MS } : {}),
       body: category === 'terminal_agent_health' ? (context.signal === 'queue' ? `${subject}の送信が滞っています。` : `${subject}が応答しません。`)
         : category === 'os_update_health' ? (context.signal === 'os_security_update_failed' ? 'OSの安全更新を入れられませんでした。' : 'OSの安全更新が2週間以上入っていません。')
         : category === 'storage_health' ? storageText?.body ?? '保存装置の確認が必要です。'

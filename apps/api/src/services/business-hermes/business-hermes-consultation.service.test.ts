@@ -200,6 +200,18 @@ describe('deterministic trouble intake', () => {
     expect(sendSlackNotification).toHaveBeenCalledTimes(2);
   });
 
+  it.each([true, false])('recognizes the grouped SD notice only while this terminal is in it (member=%s)', async (member) => {
+    vi.stubEnv('CLIENT_HEARTBEAT_CLIENT_ID_PATTERN', '^status-');
+    const fixture = troubleFixture();
+    fixture.notices.push({ kind: 'SYSTEM_NOTICE', noticeKey: 'storage-group:root_filesystem_read_only', noticeTitle: 'SDカード 2台', noticeResolvedAt: null });
+    const findMany = vi.fn().mockResolvedValue([{ clientId: member ? 'status-a' : 'status-b' }]);
+    const service = new BusinessHermesConsultationService({ ...fixture.deps, db: { ...fixture.db, clientLog: { findMany } } as never });
+    const result = await reportTrouble(service);
+    vi.unstubAllEnvs();
+    expect(findMany).toHaveBeenCalledWith(expect.objectContaining({ distinct: ['clientId'] }));
+    if (member) expect(result.guide!.note).toBe('この端末の不調(SDカード 2台)は既に把握しています。復旧をお待ちください。');
+    else expect(result.guide!.note).toContain('担当者に伝えました');
+  });
   it.each(['status:status-a:disk', JSON.stringify(['card_reader', 'status-a', 'offline'])])('recognizes an unresolved device notice: %s', async (noticeKey) => {
     const fixture = troubleFixture();
     fixture.notices.push({ kind: 'SYSTEM_NOTICE', noticeKey, noticeTitle: 'リーダー停止', noticeResolvedAt: null });

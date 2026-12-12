@@ -16,9 +16,22 @@ export const STORAGE_NOTICE_QUIET_MS = FILE_NOTICE_EXPIRY_MS;
 // Silence from a terminal that stopped reporting is not a recovery.
 export const TERMINAL_STALE_MS = 15 * 60 * 1000;
 export const FILE_NOTICE_PREFIX = 'file:';
+// SD の重い異常(書き込み不可・ext4・カーネルの読み書き失敗)が続く間の出し直しの間隔。
+export const STORAGE_ERROR_REPEAT_MS = 60 * 60 * 1000;
+
+/** 端末がこの SD の症状を出した記録(WARN/ERROR)。端末ごとの知らせとまとめた知らせで同じ条件を使う。 */
+export function storageSignalLogWhere(signal: string, since: Date): Prisma.ClientLogWhereInput {
+  return {
+    level: { in: ['WARN', 'ERROR'] }, createdAt: { gte: since },
+    AND: [
+      { context: { path: ['category'], equals: 'storage_health' } },
+      { context: { path: ['signal'], equals: signal } }
+    ]
+  };
+}
 export type SystemNotice = { key: string; title: string; body: string; state: 'open' | 'recovered'; repeatMs?: number; once?: boolean };
 
-async function lockNotice(tx: Prisma.TransactionClient, key: string) {
+export async function lockNotice(tx: Prisma.TransactionClient, key: string) {
   // Transaction-scoped, shared by all API processes; the partial unique index is a second guard.
   await tx.$queryRaw`SELECT pg_advisory_xact_lock(hashtextextended(${key}, 0))::text`;
 }
@@ -50,6 +63,7 @@ export async function deliverSystemNotice(notice: SystemNotice, now = new Date()
     }
     await tx.kioskInquiryThread.update({ where: { id: thread.id }, data: {
       receiverUnread: true, lastMessageAt: now,
+      ...(thread.noticeTitle !== notice.title ? { noticeTitle: notice.title } : {}),
       ...(notice.state === 'recovered' ? { noticeResolvedAt: now } : {}),
       messages: { create: { side: 'SYSTEM', body: notice.state === 'recovered' ? '復旧しました。' : notice.body, createdAt: now } }
     } });
@@ -173,13 +187,7 @@ export async function resolveQuietStorageNotices(now = new Date()): Promise<void
         const status = await tx.clientStatus.findUnique({ where: { clientId }, select: { lastSeen: true } });
         return !!status && status.lastSeen >= freshAfter;
       },
-      where: {
-        clientId, level: { in: ['WARN', 'ERROR'] }, createdAt: { gte: cutoff },
-        AND: [
-          { context: { path: ['category'], equals: 'storage_health' } },
-          { context: { path: ['signal'], equals: signal } }
-        ]
-      }
+      where: { clientId, ...storageSignalLogWhere(signal, cutoff) }
     };
   }, 'Quiet storage notice resolution');
 }

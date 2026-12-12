@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-const mocks = vi.hoisted(() => ({ backup: vi.fn(), statuses: vi.fn(), device: vi.fn(), devices: vi.fn(), deliver: vi.fn(), expire: vi.fn(), resolveUnmonitored: vi.fn(), resolveQuiet: vi.fn(), resolveStorage: vi.fn(), warn: vi.fn() }));
+const mocks = vi.hoisted(() => ({ resolveGroup: vi.fn(), threads: vi.fn(), retire: vi.fn(), backup: vi.fn(), statuses: vi.fn(), device: vi.fn(), devices: vi.fn(), deliver: vi.fn(), expire: vi.fn(), resolveUnmonitored: vi.fn(), resolveQuiet: vi.fn(), resolveStorage: vi.fn(), warn: vi.fn() }));
 vi.mock('../dgx-backup-notice.js', () => ({ evaluateDgxBackupNotice: mocks.backup }));
 vi.mock('../pi5-backup-notice.js', () => ({ evaluatePi5BackupNotices: vi.fn() }));
 vi.mock('../power-dispatcher-notice.js', () => ({ evaluatePowerDispatcherNotices: vi.fn() }));
@@ -8,9 +8,10 @@ vi.mock('../client-clock-skew-notice.js', () => ({ evaluateClientClockSkewNotice
 vi.mock('../pi5-expiry-notice.js', () => ({ evaluatePi5ExpiryNotices: vi.fn() }));
 vi.mock('../../../lib/logger.js', () => ({ logger: { warn: mocks.warn } }));
 vi.mock('../../../lib/prisma.js', () => ({ prisma: {
-  clientStatus: { findMany: mocks.statuses }, clientDevice: { findFirst: mocks.device, findMany: mocks.devices }
+  kioskInquiryThread: { findMany: mocks.threads }, clientStatus: { findMany: mocks.statuses }, clientDevice: { findFirst: mocks.device, findMany: mocks.devices }
 } }));
-vi.mock('../system-notice.service.js', () => ({ deliverSystemNotice: mocks.deliver, resolveInactiveFileNotices: mocks.expire, resolveUnmonitoredTerminalNotices: mocks.resolveUnmonitored, resolveQuietKioskUiErrorNotices: mocks.resolveQuiet, resolveQuietStorageNotices: mocks.resolveStorage, TERMINAL_STALE_MS: 15 * 60 * 1000 }));
+vi.mock('../storage-group-notice.js', () => ({ resolveQuietStorageGroupNotices: mocks.resolveGroup }));
+vi.mock('../system-notice.service.js', () => ({ deliverSystemNotice: mocks.deliver, resolveInactiveFileNotices: mocks.expire, resolveUnmonitoredTerminalNotices: mocks.resolveUnmonitored, resolveQuietKioskUiErrorNotices: mocks.resolveQuiet, resolveQuietStorageNotices: mocks.resolveStorage, retireNoticeKeys: mocks.retire, TERMINAL_STALE_MS: 15 * 60 * 1000 }));
 import { evaluateSystemNotices, getSystemNoticeEvaluator, TERMINAL_INACTIVE_MS, TERMINAL_STALE_MS } from '../system-notice-evaluator.js';
 import { evaluatePi5ExpiryNotices } from '../pi5-expiry-notice.js';
 const now = new Date('2026-10-13T00:00:00Z');
@@ -22,6 +23,7 @@ beforeEach(() => {
   vi.resetAllMocks(); mocks.statuses.mockResolvedValue([status]);
   mocks.device.mockResolvedValue({ name: '端末', location: 'StoneBase01' });
   mocks.devices.mockResolvedValue([]);
+  mocks.threads.mockResolvedValue([]);
 });
 describe('system notice evaluator', () => {
   it('logs DGX backup failures and continues other evaluations', async () => {
@@ -51,6 +53,14 @@ describe('system notice evaluator', () => {
     expect(mocks.resolveUnmonitored).toHaveBeenCalled();
     expect(mocks.deliver).toHaveBeenCalled();
     expect(mocks.expire).toHaveBeenCalledWith(now);
+  });
+  it('resolves quiet grouped storage notices and continues after a failure', async () => {
+    const err = new Error('unavailable');
+    mocks.resolveGroup.mockRejectedValueOnce(err);
+    await evaluateSystemNotices(now);
+    expect(mocks.resolveGroup).toHaveBeenCalledWith(now);
+    expect(mocks.warn).toHaveBeenCalledWith({ err }, '[SystemNotice] Quiet storage group notice resolution failed');
+    expect(mocks.deliver).toHaveBeenCalled();
   });
   it('logs quiet resolution failures and continues other evaluations', async () => {
     const err = new Error('unavailable');
@@ -123,6 +133,33 @@ describe('system notice evaluator', () => {
       { statusClientId: 'raspi4-new', createdAt }, { statusClientId: 'raspi4-new', createdAt }]);
     await evaluateSystemNotices(now);
     expect(mocks.deliver.mock.calls.map(([notice]) => notice.key)).toEqual(['status:raspi4-new:stale']);
+  });
+  it.each(['zero-edge-cam-1', 'zero-edge-tanaban01'])('watches disk and temperature but not stale for the Zero edge terminal %s', async (clientId) => {
+    mocks.statuses.mockResolvedValue([{ ...status, clientId, lastSeen: new Date(now.getTime() - TERMINAL_STALE_MS), diskUsage: 95, temperature: 85 }]);
+    await evaluateSystemNotices(now);
+    expect(mocks.deliver.mock.calls.map(([notice]) => [notice.key, notice.state])).toEqual(
+      ['disk', 'temperature'].map((signal) => [`status:${clientId}:${signal}`, 'open']));
+  });
+  it('does not report a never-reporting Zero edge terminal as stale', async () => {
+    mocks.statuses.mockResolvedValue([]);
+    mocks.devices.mockResolvedValue([{ statusClientId: 'zero-edge-cam-1', createdAt: new Date(now.getTime() - TERMINAL_STALE_MS) }]);
+    await evaluateSystemNotices(now);
+    expect(mocks.deliver).not.toHaveBeenCalled();
+  });
+  it('quietly closes open Zero edge stale notices, even for terminals outside the 14-day window', async () => {
+    mocks.statuses.mockResolvedValue([]);
+    mocks.threads.mockResolvedValue([{ noticeKey: 'status:zero-edge-cam-1:stale' }]);
+    await evaluateSystemNotices(now);
+    expect(mocks.threads).toHaveBeenCalledWith({
+      where: { kind: 'SYSTEM_NOTICE', noticeKey: { startsWith: 'status:zero-edge-', endsWith: ':stale' }, noticeResolvedAt: null },
+      select: { noticeKey: true }
+    });
+    expect(mocks.retire).toHaveBeenCalledWith(['status:zero-edge-cam-1:stale'], now);
+    expect(mocks.deliver).not.toHaveBeenCalled();
+  });
+  it('retires nothing when no Zero edge stale notice is open', async () => {
+    await evaluateSystemNotices(now);
+    expect(mocks.retire).not.toHaveBeenCalled();
   });
   it('does not start timers in tests', async () => {
     const timer = vi.spyOn(global, 'setInterval');

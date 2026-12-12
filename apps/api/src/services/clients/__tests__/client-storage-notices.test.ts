@@ -4,7 +4,7 @@ const db = vi.hoisted(() => ({
   $queryRaw: vi.fn(),
   clientDevice: { update: vi.fn(), findFirst: vi.fn(), findUnique: vi.fn() },
   clientStatus: { upsert: vi.fn() },
-  clientLog: { createMany: vi.fn() },
+  clientLog: { createMany: vi.fn(), findMany: vi.fn() },
   alert: { findFirst: vi.fn(), create: vi.fn() },
   alertDelivery: { create: vi.fn() },
   kioskInquiryThread: { findFirst: vi.fn(), create: vi.fn(), update: vi.fn() }
@@ -29,6 +29,7 @@ beforeEach(() => {
   db.clientStatus.upsert.mockResolvedValue({ id: 'status-1' });
   db.clientDevice.findFirst.mockResolvedValue({ location: '第2工場 - Sessaku-01' });
   db.alert.findFirst.mockResolvedValue({ id: 'existing-alert' });
+  db.clientLog.findMany.mockResolvedValue([{ clientId: 'raspi4-sessaku-01-kiosk1' }]);
 });
 afterEach(() => { vi.useRealTimers(); vi.unstubAllEnvs(); });
 
@@ -45,7 +46,9 @@ describe('deduped telemetry notices', () => {
       category, signal, agent: 'barcode', action: 'unhealthy',
       episodeId: '3d594650-3436-4a9f-bf51-2524200ea34e', observedAt: startedAt.toISOString(), consecutiveFailures: 3
     };
-    const key = JSON.stringify([category, 'raspi4-sessaku-01-kiosk1', ...(category === 'terminal_agent_health' ? ['barcode'] : []), signal]);
+    // Read-only SD notices from every terminal share one grouped thread.
+    const key = signal === 'root_filesystem_read_only' ? `storage-group:${signal}`
+      : JSON.stringify([category, 'raspi4-sessaku-01-kiosk1', ...(category === 'terminal_agent_health' ? ['barcode'] : []), signal]);
     const title = `第2工場 - Sessaku-01 ${category === 'terminal_agent_health' ? 'バーコードリーダー' : 'SDカード'}`;
     const thread = { id: 'thread-1', noticeTitle: title, messages: [{ createdAt: startedAt }] };
     db.kioskInquiryThread.findFirst.mockResolvedValue(thread);
