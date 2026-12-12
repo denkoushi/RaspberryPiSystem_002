@@ -33,8 +33,8 @@ android {
         create("grinding") {
             dimension = "app"
             applicationId = "jp.raspisystem.haizen.grinding"
-            versionCode = 13
-            versionName = "0.13"
+            versionCode = 14
+            versionName = "0.14"
             resValue("string", "app_name", "研削")
             buildConfigField("String", "HAIZEN_START_PATH", "\"/kiosk/mobile-placement\"")
             buildConfigField("boolean", "HAIZEN_VIEWER", "false")

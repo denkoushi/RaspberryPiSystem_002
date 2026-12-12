@@ -97,7 +97,7 @@ export async function readGrindingScanArrivalState(scanned: string, siteKey: str
     prisma.productionScheduleGrindingPlanningBoardArrival.findFirst({ where, select: { id: true } }),
     prisma.productionScheduleGrindingPlanningBoardFirstProcessArrival.findFirst({ where: { ...where, state: 'arrived' }, select: { id: true } })
   ]);
-  return { itemId: item.itemId, arrived: Boolean(manual || firstProcess) };
+  return { itemId: item.itemId, processOrder: item.processOrder, arrived: Boolean(manual || firstProcess) };
 }
 
 type GrindingArrivalResult =

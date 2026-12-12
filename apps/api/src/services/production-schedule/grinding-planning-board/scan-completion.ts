@@ -3,6 +3,7 @@ import type { GrindingPlanningBoardItem } from '@raspi-system/shared-types';
 import { ApiError } from '../../../lib/errors.js';
 import { prisma } from '../../../lib/prisma.js';
 import { getResourceCategoryPolicy, normalizeProductionScheduleResourceCd } from '../policies/resource-category-policy.service.js';
+import { compareProcessOrder } from '../process-order.js';
 import { setProductionScheduleRowCompletionIntent } from '../production-schedule-command.service.js';
 import { listScheduleRowsByProductNo } from '../production-schedule-lookup.service.js';
 import { setSessakuPieceCompletion } from '../sessaku-pieces/sessaku-pieces.service.js';
@@ -50,7 +51,9 @@ export async function readGrindingScanNext(productNo: string, siteKey: string) {
   const state = await readGrindingScanArrivalState(productNo, siteKey);
   if (!state) return { productNo, next: 'none' as const, candidates: [] };
   if (!state.arrived) return { productNo, next: 'arrival' as const, candidates: [] };
-  const { candidates } = await listGrindingCompletionCandidates(productNo, siteKey);
+  // Only the arrived process may be completed without a touch; later processes still need their own arrival.
+  const candidates = (await listGrindingCompletionCandidates(productNo, siteKey)).candidates
+    .filter((candidate) => compareProcessOrder(candidate.processOrder, state.processOrder) === 0);
   return { productNo, next: candidates.length ? 'complete' as const : 'none' as const, candidates };
 }
 

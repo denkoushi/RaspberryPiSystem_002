@@ -51,6 +51,7 @@ class GrindingActivity : ComponentActivity() {
     private val expireChoice = Runnable { endAuto() }
     private val speech = Executors.newSingleThreadExecutor() // Must not block the outbox sender on `worker`.
     private val recentArrivals = GrindingRecentArrivals()
+    private val recentDone = GrindingRecentArrivals(RECENT_DONE_MS)
     private val tick = Runnable { countdownStep() }
     private enum class Auto { IDLE, CHECKING, COUNTDOWN, PICK }
     private var auto = Auto.IDLE
@@ -300,7 +301,8 @@ class GrindingActivity : ComponentActivity() {
         idle.active(now)
         if (editingKey || clientKey.isEmpty() || auto != Auto.IDLE) return
         voice.clear()
-        if (recentArrivals.isRecent(order, now) || outbox.hasPending(GrindingAction.ARRIVAL, order)) {
+        if (recentDone.isRecent(order, now) || outbox.hasPending(order, GrindingAction.COMPLETE, GrindingAction.UNDO)) return
+        if (recentArrivals.isRecent(order, now) || outbox.hasPending(order, GrindingAction.ARRIVAL)) {
             screen.showNotice("さっき着を付けました", order, "#3a4252")
         } else if (!online) {
             arrive(order)
@@ -329,7 +331,8 @@ class GrindingActivity : ComponentActivity() {
                 return@request
             }
             if (failure != null) {
-                arrive(order)
+                // Without the answer this may be a completion: never turn it into an arrival.
+                showError(GrindingFeedback.ERROR, operation(GrindingAction.ARRIVAL, order))
                 return@request
             }
             val next = result.getOrThrow()
@@ -419,12 +422,14 @@ class GrindingActivity : ComponentActivity() {
     private fun completePick(pick: GrindingCandidate) {
         val order = autoOrder
         endAuto()
+        recentDone.record(order, SystemClock.elapsedRealtime())
         submit(operation(GrindingAction.COMPLETE, order).copy(rowId = pick.rowId, resourceCd = pick.resourceCd))
     }
 
     private fun cancelAuto() {
         val order = autoOrder
         endAuto()
+        recentDone.record(order, SystemClock.elapsedRealtime())
         beeper.play(GrindingSound.UNDO)
         screen.showNotice("取りやめました", order, "#3a4252")
     }
@@ -493,6 +498,9 @@ class GrindingActivity : ComponentActivity() {
                     consecutiveConflicts = 0
                     reportedWaiting = false
                     pendingUndos.remove(entry.historyId)
+                    if (entry.action == GrindingAction.ARRIVAL && (result.isFailure || result.getOrNull() == null)) {
+                        recentArrivals.forget(entry.orderNumber)
+                    }
                     if (result.isFailure) {
                         if (entry.action == GrindingAction.UNDO) {
                             showResult(entry.copy(action = GrindingAction.COMPLETE), GrindingFeedback.COMPLETED, silent = true)
@@ -563,7 +571,10 @@ class GrindingActivity : ComponentActivity() {
     }
 
     private fun renderConnection() = screen.showConnection(online && clientKey.isNotEmpty(), outbox.size)
-    private fun renderResults() = screen.showResults(last, history, pendingUndos, ::undo)
+    private fun renderResults() {
+        if (auto == Auto.COUNTDOWN) return // The next tick redraws the countdown; results show once it ends.
+        screen.showResults(last, history, pendingUndos, ::undo)
+    }
 
     override fun onDestroy() {
         closed = true

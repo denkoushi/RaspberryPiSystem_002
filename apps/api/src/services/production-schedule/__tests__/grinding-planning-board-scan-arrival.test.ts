@@ -303,6 +303,18 @@ describe('touch-free scan decision', () => {
     expect(await next()).toEqual({ productNo: order, next: 'arrival', candidates: [] });
   });
 
+  it('offers only the arrived process, and nothing when that process has no completion candidate', async () => {
+    recorded();
+    project(at('one', '10'), at('two', '20'));
+    await scan();
+    expect(await next()).toEqual({ productNo: order, next: 'complete', candidates: [{ rowId: 'one', resourceCd: 'G1', processOrder: '10' }] });
+    // The completion list reads pieces differently; it must never fall through to a later, unarrived process.
+    project(at('one', '10'), at('two', '20'));
+    mocks.projection.mockResolvedValueOnce({ byItemId: new Map([['one', at('one', '10')], ['two', at('two', '20')]]) })
+      .mockResolvedValueOnce({ byItemId: new Map([['one', at('one', '10', true)], ['two', at('two', '20')]]) });
+    expect(await next()).toEqual({ productNo: order, next: 'none', candidates: [] });
+  });
+
   it('treats a first-process arrival recorded on the parent as arrived', async () => {
     recorded();
     mocks.enrich.mockResolvedValue([{ isFirstProcess: true }]);
