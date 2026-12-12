@@ -11,6 +11,7 @@ afterEach(() => vi.restoreAllMocks());
 describe('sumSentenceLogprob', () => {
   it('excludes the last token, nulls and prefix tokens', () => {
     expect(sumSentenceLogprob(2, { token_logprobs: [null, -1, -2, -3, -4, -5], text_offset: [0, 1, 2, 3, 4, 5] })).toBe(-9);
+    expect(sumSentenceLogprob(2, { token_logprobs: [-1, null, -3], text_offset: [0, 2, 3] })).toBeNaN();
   });
 });
 
@@ -36,6 +37,10 @@ describe('createBusinessLlmSentenceScorer', () => {
     await expect(bad(['a'], signal)).rejects.toThrow();
     const short = createBusinessLlmSentenceScorer('P', vi.fn().mockResolvedValue(new Response(JSON.stringify({ choices: [choice(0, -1)] }))))!;
     await expect(short(['a', 'b'], signal)).rejects.toThrow();
+    const badIndex = createBusinessLlmSentenceScorer('P', vi.fn().mockResolvedValue(new Response(JSON.stringify({ choices: [choice(0, -1), choice(0, -2)] }))))!;
+    await expect(badIndex(['a', 'b'], signal)).rejects.toThrow();
+    const unscored = createBusinessLlmSentenceScorer('P', vi.fn().mockResolvedValue(new Response(JSON.stringify({ choices: [{ index: 0, logprobs: { token_logprobs: [null, -1], text_offset: [0, 0] } }] }))))!;
+    await expect(unscored(['a'], signal)).rejects.toThrow();
   });
   it('returns null when resolve throws or the provider is incomplete', () => {
     mockRuntime(() => { throw new Error('none'); });

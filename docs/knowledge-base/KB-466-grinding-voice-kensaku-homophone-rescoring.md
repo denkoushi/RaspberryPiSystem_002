@@ -38,6 +38,11 @@ DGX の本番 whisper-server に、業務の質問(`questions.tsv`、合成音�
 - 反映後は API のログで `assembly_procedure_speech_homophone_candidate` の `chosen` と、`..._scoring_failed` が出ていないかを見る。
 
 ## Open Items
+- 反映後に、Pi5 の API から業務ゲートウェイ経由の採点が通ることと所要時間を確かめる(測ったのは DGX 上で vLLM を直接呼んだ時間。ゲートウェイの受付の分は含まない)。`..._scoring_failed` の `reason`(timeout / failed / unavailable)で切り分ける。
+- 業務 LLM を別のモデルに切り替えたら、`/v1/completions` が echo+logprobs を返すかを確かめる。返さないと毎回前の動きに戻る。
+- 同じ語が1文に2回出る文(例: 「検索の予定を製番で検索して」)は、全部置き換えるか全部そのままかの候補しか作らない。出現ごとの候補は読みが1音違う候補と合わせて後の PR で。
+- 採点だけを止めるスイッチは無い。止めるときは `PROCEDURE_SPEECH_TO_TEXT_HINTS_ENABLED` で手がかりと候補ごと止める。
+- `scripts/analysis/voice-homophone/rescore.py` の表と前置きは API 側の写し。API を変えたら台本も直す。
 - 研削アプリはまだ `alternatives` を業務チャットへ送っていない(`speechAlternatives` は受け付けだけ実装済み)。
 - 手がかりの単語並びの形の見直し(上の FLEURS の混入)。
 

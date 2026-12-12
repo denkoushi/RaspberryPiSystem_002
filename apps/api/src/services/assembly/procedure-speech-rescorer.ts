@@ -10,12 +10,15 @@ type EchoLogprobs = { token_logprobs: (number | null)[]; text_offset: number[] }
 export function sumSentenceLogprob(prefixLength: number, logprobs: EchoLogprobs): number {
   const { token_logprobs: values, text_offset: offsets } = logprobs;
   let sum = 0;
+  let counted = 0;
   for (let i = 0; i < values.length - 1; i++) {
     const value = values[i];
     if (value === null || value === undefined || !(offsets[i] >= prefixLength)) continue;
     sum += value;
+    counted++;
   }
-  return sum;
+  // No sentence token means the response did not score the sentence; 0 would beat every real score.
+  return counted > 0 ? sum : Number.NaN;
 }
 
 export function createBusinessLlmSentenceScorer(prefix: string, fetchImpl: typeof fetch = fetch): SpeechSentenceScorer | null {
@@ -38,7 +41,7 @@ export function createBusinessLlmSentenceScorer(prefix: string, fetchImpl: typeo
     if (!response.ok) throw new Error(`scoring failed: ${response.status}`);
     const data = await response.json() as { choices?: { index?: number; logprobs?: EchoLogprobs }[] };
     const choices = Array.isArray(data.choices) ? [...data.choices].sort((a, b) => (a.index ?? 0) - (b.index ?? 0)) : [];
-    if (choices.length !== sentences.length) throw new Error('scoring result length mismatch');
+    if (choices.length !== sentences.length || choices.some((choice, i) => choice.index !== i)) throw new Error('scoring result mismatch');
     return choices.map(choice => {
       const score = choice.logprobs ? sumSentenceLogprob(prefix.length, choice.logprobs) : Number.NaN;
       if (!Number.isFinite(score)) throw new Error('scoring result invalid');
