@@ -431,6 +431,10 @@ class RunTests(unittest.TestCase):
         self.assertEqual(UPDATER.run(self.config), 0)
         self.assertEqual(self.state()['result'], 'success')
 
+    def test_signage_reboot_waits_for_a_running_update(self):
+        unit = (ROOT / 'infrastructure/ansible/roles/signage/templates/signage-daily-reboot.service.j2').read_text()
+        self.assertIn(f"\nExecStart=/usr/bin/flock -w 7500 {UPDATER.DEFAULTS['lockPath']} /usr/bin/systemctl reboot\n", unit)
+
     def test_locked_skip_cannot_overwrite_a_concurrent_success_timestamp(self):
         writing, skip_waiting, release_writer = (threading.Event() for _ in range(3))
         real_write, real_flock = UPDATER.write_state, fcntl.flock

@@ -59,6 +59,7 @@ systemd timer（`raspi-os-security-update.timer`、Persistent=true、FixedRandom
 - 反映の終わりでは、成功でも失敗でも `always` で目印を消す。
 - 更新は同じロックを取ってから始め、目印があれば `skipped_release` で何もしない。目印が4時間より古ければ、消し忘れとみなして無視する。
 - `skipped_release` のときは終了コード 75 で終わり、systemd が30分おきにやり直す（`RestartForceExitStatus=75`、`RestartSec=30min`）。その夜の5時までに反映が終われば更新が入る。5時を過ぎると `skipped_window`（終了コード 0）で終わり、次の週まで動かない。更新の失敗（終了コード 1）はやり直さない。やり直しを待つ間に端末が再起動すると、その夜のやり直しは無くなる（Pi3 は毎日 03:00 に再起動する）。
+- Pi3 の 03:00 の再起動（`signage-daily-reboot.service`）は、更新と同じロックが空くのを待ってから行う。やり直しで更新の開始が遅れても、更新の途中では再起動せず、終わりしだい再起動する。
   - きっかけ: 2026-12-13 01:00 に `raspi4-sessaku-01` が反映中で見送られ、Chromium が1週間古いままになるところだった。
 - `/run` は再起動で消えるので、目印が残り続けることはない。
 
