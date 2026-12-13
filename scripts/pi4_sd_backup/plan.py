@@ -15,7 +15,12 @@ from typing import Iterable, Mapping, Sequence
 
 BACKUP_TAG = "pi4-sd"
 PARTS = ("table", "boot", "root")
+# Only the partition table is still read as a stream. boot.tar and root.tar are the
+# names of the tar streams that runs before 2026-12 stored; restore still reads them.
 STDIN_FILENAMES = {"table": "partition-table.sfdisk", "boot": "boot.tar", "root": "root.tar"}
+# Parts copied with rsync into a per-kiosk mirror on the Pi5, then snapshotted as files.
+MIRRORED_PARTS = ("boot", "root")
+REMOTE_SOURCES = {"boot": "/boot/firmware/", "root": "/"}
 KEEP_WEEKLY = 4
 KEEP_MONTHLY = 6
 
@@ -27,24 +32,39 @@ RUN_ID_PATTERN = re.compile(r"^\d{8}T\d{6}Z$")
 # Paths that are rebuilt at boot, are caches, or would hold another card's swap.
 # Mount points of other filesystems (/proc, /sys, /dev, /run, /tmp, /boot/firmware)
 # are skipped by --one-file-system, but their empty directories are kept.
+# Patterns are anchored at the root of the transfer, which is the kiosk's /.
 ROOT_EXCLUDES = (
-    "./var/log/journal",
-    "./var/cache/apt/archives",
-    "./var/tmp",
-    "./home/*/.cache",
-    "./root/.cache",
-    "./swapfile",
-    "./var/swap",
-    "./lost+found",
+    "/var/log/journal",
+    "/var/cache/apt/archives",
+    "/var/tmp",
+    "/home/*/.cache",
+    "/root/.cache",
+    "/swapfile",
+    "/var/swap",
+    "/lost+found",
 )
 
-TAR_CREATE = (
-    "tar --create --file=- --numeric-owner --xattrs --xattrs-include='*' --acls "
-    "--one-file-system --warning=no-file-changed --warning=no-file-removed"
+# Archive mode with hard links, numeric owners, and no crossing into other
+# filesystems. --delete keeps the mirror equal to the card; --delete-excluded also
+# drops anything a later exclude covers.
+RSYNC_COMMON = ("rsync", "-aH", "--numeric-ids", "--one-file-system", "--delete", "--delete-excluded")
+# The root filesystem carries ACLs and extended attributes; the FAT boot partition has none.
+RSYNC_PART_OPTIONS = {"boot": (), "root": ("-A", "-X")}
+# rsync exits 24 when a file vanished while it was read. A kiosk keeps running
+# during the backup, so that is expected; any other non-zero exit is a failure.
+RSYNC_OK_EXIT_CODES = (0, 24)
+SSH_OPTIONS = (
+    "-o",
+    "BatchMode=yes",
+    "-o",
+    "ConnectTimeout=20",
+    "-o",
+    "ServerAliveInterval=30",
+    "-o",
+    "ServerAliveCountMax=4",
+    "-o",
+    "StrictHostKeyChecking=accept-new",
 )
-# GNU tar exits 1 when a file changed while it was read. A kiosk keeps running
-# during the backup, so that is expected; anything above 1 is a real failure.
-TOLERATE_CHANGED_FILES = 'rc=$?; [ "$rc" -le 1 ] || exit "$rc"'
 
 
 class PlanError(ValueError):
@@ -85,26 +105,25 @@ def load_targets(raw: str) -> list[Target]:
 
 
 def remote_script(part: str) -> str:
-    """Shell run with sudo on the Pi4 that writes one part to stdout."""
+    """Shell run with sudo on the Pi4 that writes the partition table to stdout."""
 
     if part == "table":
         return (
             'disk="$(lsblk -no PKNAME "$(findmnt -no SOURCE /)")" && '
             '[ -n "$disk" ] && sfdisk --dump "/dev/$disk"'
         )
-    if part == "boot":
-        return f"{TAR_CREATE} --directory=/boot/firmware .; {TOLERATE_CHANGED_FILES}"
-    if part == "root":
-        excludes = " ".join(f"--exclude={shlex.quote(path)}" for path in ROOT_EXCLUDES)
-        return f"{TAR_CREATE} {excludes} --directory=/ .; {TOLERATE_CHANGED_FILES}"
-    raise PlanError(f"unknown part: {part}")
+    raise PlanError(f"unknown streamed part: {part}")
+
+
+def _check_ssh_user(ssh_user: str) -> None:
+    if not USER_PATTERN.match(ssh_user):
+        raise PlanError("invalid Pi5 SSH user")
 
 
 def ssh_command(target: Target, part: str, *, ssh_user: str) -> list[str]:
     """Command restic runs to read one part; SSH runs as the Pi5 deploy user."""
 
-    if not USER_PATTERN.match(ssh_user):
-        raise PlanError("invalid Pi5 SSH user")
+    _check_ssh_user(ssh_user)
     remote = "sudo -n sh -c " + shlex.quote(remote_script(part))
     return [
         "runuser",
@@ -112,42 +131,105 @@ def ssh_command(target: Target, part: str, *, ssh_user: str) -> list[str]:
         ssh_user,
         "--",
         "ssh",
-        "-o",
-        "BatchMode=yes",
-        "-o",
-        "ConnectTimeout=20",
-        "-o",
-        "ServerAliveInterval=30",
-        "-o",
-        "ServerAliveCountMax=4",
-        "-o",
-        "StrictHostKeyChecking=accept-new",
+        *SSH_OPTIONS,
         f"{target.user}@{target.address}",
         remote,
     ]
 
 
-def backup_args(target: Target, part: str, run_id: str, *, ssh_user: str) -> list[str]:
+def _check_run_id(run_id: str) -> None:
     if not RUN_ID_PATTERN.match(run_id):
         raise PlanError("invalid run id")
+
+
+def _snapshot_tags(target: Target, part: str, run_id: str) -> list[str]:
+    _check_run_id(run_id)
+    return ["--host", target.host, "--tag", BACKUP_TAG, "--tag", f"part:{part}", "--tag", f"run:{run_id}"]
+
+
+def backup_args(target: Target, part: str, run_id: str, *, ssh_user: str) -> list[str]:
+    """restic arguments that store the partition table read over SSH."""
+
+    if part != "table":
+        raise PlanError(f"{part} is mirrored, not streamed")
     return [
         "backup",
         "--quiet",
         "--json",
-        "--host",
-        target.host,
-        "--tag",
-        BACKUP_TAG,
-        "--tag",
-        f"part:{part}",
-        "--tag",
-        f"run:{run_id}",
+        *_snapshot_tags(target, part, run_id),
         "--stdin-filename",
         STDIN_FILENAMES[part],
         "--stdin-from-command",
         "--",
         *ssh_command(target, part, ssh_user=ssh_user),
     ]
+
+
+def mirror_path(mirror_root: Path | str, host: str, part: str) -> Path:
+    if not HOST_PATTERN.match(host) or part not in MIRRORED_PARTS:
+        raise PlanError(f"no mirror for {host} {part}")
+    return Path(mirror_root) / host / part
+
+
+def rsync_args(target: Target, part: str, destination: Path | str, *, ssh_user: str) -> list[str]:
+    """rsync run as root on the Pi5 that brings one mirror up to date with the card.
+
+    Only ssh runs as the Pi5 deploy user, which holds the kiosk SSH key; rsync
+    itself stays root so the mirror keeps owners, ACLs and extended attributes.
+    The kiosk only reads, through ``sudo -n rsync``.
+    """
+
+    if part not in MIRRORED_PARTS:
+        raise PlanError(f"unknown mirrored part: {part}")
+    _check_ssh_user(ssh_user)
+    host = f"[{target.address}]" if ":" in target.address else target.address
+    excludes = [f"--exclude={path}" for path in ROOT_EXCLUDES] if part == "root" else []
+    return [
+        *RSYNC_COMMON,
+        *RSYNC_PART_OPTIONS[part],
+        *excludes,
+        "--rsync-path=sudo -n rsync",
+        "--rsh=" + " ".join(["runuser", "-u", ssh_user, "--", "ssh", *SSH_OPTIONS]),
+        f"{target.user}@{host}:{REMOTE_SOURCES[part]}",
+        f"{destination}/",
+    ]
+
+
+def mirror_backup_args(target: Target, part: str, run_id: str, mirror: Path | str) -> list[str]:
+    """restic arguments that snapshot one mirror directory as files."""
+
+    if part not in MIRRORED_PARTS:
+        raise PlanError(f"unknown mirrored part: {part}")
+    return ["backup", "--quiet", "--json", *_snapshot_tags(target, part, run_id), str(mirror)]
+
+
+def snapshot_filter_args(target: Target, part: str, run_id: str) -> list[str]:
+    """restic ``snapshots`` arguments that find the snapshot of one part of one run."""
+
+    _check_run_id(run_id)
+    return ["--host", target.host, "--tag", f"{BACKUP_TAG},part:{part},run:{run_id}"]
+
+
+@dataclass(frozen=True)
+class PartSource:
+    """Where a part's content sits in its snapshot: a tar file or a directory tree."""
+
+    kind: str  # "tar" or "tree"
+    path: str
+
+
+def part_source(snapshot: Mapping[str, object], part: str) -> PartSource:
+    """Tell an old tar-stream snapshot from a mirrored directory snapshot."""
+
+    paths = snapshot.get("paths")
+    if not isinstance(paths, list) or len(paths) != 1 or not isinstance(paths[0], str):
+        raise PlanError(f"snapshot {snapshot.get('id')} of {part} does not hold exactly one path")
+    path = paths[0]
+    if part in MIRRORED_PARTS and path == f"/{STDIN_FILENAMES[part]}":
+        return PartSource("tar", path)
+    if part in MIRRORED_PARTS and path.startswith("/") and ".." not in path.split("/"):
+        return PartSource("tree", path)
+    raise PlanError(f"snapshot {snapshot.get('id')} of {part} has an unexpected path {path!r}")
 
 
 @dataclass(frozen=True)

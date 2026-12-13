@@ -2,7 +2,7 @@
 title: Pi4 SD-card backup and card replacement Runbook
 tags: [operations, backup, restore, SD card, Google Drive, restic, Raspberry Pi 4, kiosk]
 audience: [operators, recovery operators]
-last-verified: 2026-11-30
+last-verified: 2026-12-13
 related: [../decisions/ADR-20260930-pi4-sd-card-backup.md, ../plans/pi4-sd-card-backup-execplan.md, ./google-drive-disaster-recovery.md, ../guides/status-agent.md]
 category: runbooks
 update-frequency: medium
@@ -10,7 +10,7 @@ update-frequency: medium
 
 # Pi4 SD-card backup and card replacement Runbook
 
-Once a week the Business Pi5 backs up every Pi4 kiosk's SD card to its own SSD and then copies the backup to Google Drive. When a card dies, the Pi5 writes that kiosk's latest backup from its SSD onto a new card, which takes minutes over the LAN, and the card goes back into the same kiosk. The Drive copy is used only when the Pi5 itself is lost. The design and the identity rule are in [ADR-20260930](../decisions/ADR-20260930-pi4-sd-card-backup.md).
+Once a week the Business Pi5 backs up every Pi4 kiosk's SD card to its own SSD and then copies the backup to Google Drive. Since the change decided on 2026-12-13, the Pi5 keeps a plain copy (mirror) of each kiosk under `/var/lib/raspi-pi4-sd-backup/mirror/<host>` and fetches only changed files with rsync, then snapshots the mirror with restic. When a card dies, the Pi5 writes that kiosk's latest backup from its SSD onto a new card, which takes minutes over the LAN, and the card goes back into the same kiosk. The Drive copy is used only when the Pi5 itself is lost. The design and the identity rule are in [ADR-20260930](../decisions/ADR-20260930-pi4-sd-card-backup.md).
 
 Warnings that a card is failing come from the status-agent SD health logs (see [status-agent guide](../guides/status-agent.md) section 5). A kiosk that stops reporting entirely triggers the heartbeat alert (section 5.2).
 
@@ -21,16 +21,16 @@ This is not part of the standard fleet deploy. Run it on the Pi5 from a clean ch
     cd /opt/RaspberryPiSystem_002/infrastructure/ansible
     ansible-playbook playbooks/deploy-pi4-sd-backup.yml --limit raspberrypi5
 
-This installs `/opt/raspi-pi4-sd-backup`, creates the local repository directory `/var/lib/raspi-pi4-sd-backup`, writes `/etc/raspi-pi4-sd-backup/targets.json` from the `kiosk` inventory group minus `pi4_sd_backup_excluded_hosts` (raspi4-assembly-02 is on a mobile router at about 15 KB/s and timed out on 2026-10-27), and installs the backup service, its failure-alert service, and a timer. The timer is disabled unless `-e pi4_sd_backup_timer_enabled=true` is passed; pass it on every update once the timer is in use. Run the playbook again after adding or removing a kiosk in the inventory.
+This installs `/opt/raspi-pi4-sd-backup` and rsync, creates the root-only directory `/var/lib/raspi-pi4-sd-backup` for the repository and the mirrors (about 7 GB per kiosk), writes `/etc/raspi-pi4-sd-backup/targets.json` from the `kiosk` inventory group minus `pi4_sd_backup_excluded_hosts` (raspi4-assembly-02 is on a mobile router at about 15 KB/s and timed out on 2026-10-27), and installs the backup service, its failure-alert service, and a timer. The timer is disabled unless `-e pi4_sd_backup_timer_enabled=true` is passed; pass it on every update once the timer is in use. Run the playbook again after adding or removing a kiosk in the inventory.
 
 ## First backup and enabling the weekly timer
 
-Start one backup by hand and follow it. The local backup takes a few hours. The first copy to Google Drive uploads everything over the slow link and may take much longer.
+Start one backup by hand and follow it. The first run, and the first run after the 2026-12-13 change to rsync, copies every card in full and takes a few hours; later runs fetch only changed files. The first copy to Google Drive uploads everything over the slow link and may take much longer.
 
     sudo systemctl start --no-block raspi-pi4-sd-backup.service
     journalctl -u raspi-pi4-sd-backup.service -f
 
-Each kiosk logs `host_start`, three `part_done` lines (table, boot, root), and `host_done`. Then come `retention`, `offsite_done` (or `offsite_failed`), and `backup_finished` with any failed hosts. A failed host keeps no partial snapshot, and a failed off-site copy leaves the local backup intact.
+Each kiosk logs `host_start`, two `part_fetched` lines (boot, root; `exit_code` 24 means some files vanished while being read, which is normal), three `part_done` lines (table, boot, root), and `host_done`. A kiosk that could not be read logs `fetch_failed` and gets no snapshot in that run. Then come `retention`, `offsite_done` (or `offsite_failed`), and `backup_finished` with any failed hosts. A failed host keeps no partial snapshot, and a failed off-site copy leaves the local backup intact. A kiosk removed from the inventory keeps its mirror; delete `/var/lib/raspi-pi4-sd-backup/mirror/<host>` by hand once its backups are no longer needed.
 
 A failed run starts `raspi-pi4-sd-backup-alert.service` (`OnFailure=`), which posts a `storage-backup-pi4-sd-failed` alert to the floating chat naming the hosts that were not backed up, or saying the run stopped partway. A run skipped by a missing credential file (`ConditionPathExists`) is not a failure and sends no alert. この通知は、最後の失敗から14日間は一覧に残る（ほかのファイル由来の通知は48時間）。
 
@@ -59,7 +59,7 @@ You need a new card at least as large as the kiosk's used space (`list` shows th
 
         sudo sh -c 'set -a; . /etc/raspi-pi4-sd-backup/backup.env; cd /opt/raspi-pi4-sd-backup; python3 -m pi4_sd_backup.runner restore --host raspi4-kensaku-02 --device /dev/sdb --confirm-host raspi4-kensaku-02'
 
-    It reads the Pi5 copy and ends with `restore_done`. Only if the Pi5 copy is gone (for example, the Pi5 SSD failed and was rebuilt), add `--offsite` to read Google Drive instead; that is much slower. `refused` means a safety check stopped it before anything was written, and the reason is in the log line.
+    It reads the Pi5 copy and ends with `restore_done`. It restores both the file-tree snapshots and the tar-stream snapshots made before the change to rsync. It never reads the mirror directly; the mirror may be newer than the latest complete snapshot. Only if the Pi5 copy is gone (for example, the Pi5 SSD failed and was rebuilt), add `--offsite` to read Google Drive instead; that is much slower. `refused` means a safety check stopped it before anything was written, and the reason is in the log line.
 4. Remove the card, insert it into the kiosk, and power it on. The kiosk comes back with its old address, SSH keys, Tailscale node, and client key. In `/admin/clients` its heartbeat returns, and the heartbeat alert sends a recovery message if it had fired.
 5. Bring the kiosk to the current release with a standard deploy limited to that host (see [deployment guide](../guides/deployment.md)). Anything changed on the kiosk after its last weekly backup is replaced by the deploy.
 
