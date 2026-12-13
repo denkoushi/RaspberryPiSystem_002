@@ -5,11 +5,9 @@ import { createPlanningBoardConnectivity } from '../grindingPlanningBoard/offlin
 import { PLANNING_BOARD_NO_CACHE_HEADERS } from '../grindingPlanningBoard/offline/planningBoardHttp';
 import { usePlanningBoardOfflineConfig } from '../grindingPlanningBoard/offline/usePlanningBoardOfflineConfig';
 
-import { KioskConnectivityBand } from './KioskConnectivityBand';
+import { KIOSK_CONNECTIVITY_BAND_HEIGHT, KioskConnectivityBand } from './KioskConnectivityBand';
 
 import type { BoardOfflineConfig } from '../grindingPlanningBoard/offline/planningBoardOfflineConfig';
-
-const BAND_HEIGHT = '52px';
 
 /**
  * Offline band for the kiosk screens. Stays mounted while hidden (the planning board shows its own band),
@@ -62,7 +60,7 @@ function Monitor({ config, hidden }: { config: BoardOfflineConfig; hidden: boole
   useLayoutEffect(() => {
     if (!shown) return undefined;
     const root = document.documentElement;
-    root.style.setProperty('--mobile-top-band', BAND_HEIGHT);
+    root.style.setProperty('--mobile-top-band', KIOSK_CONNECTIVITY_BAND_HEIGHT);
     return () => { root.style.removeProperty('--mobile-top-band'); };
   }, [shown]);
   const since = useRef<number | null>(null);
