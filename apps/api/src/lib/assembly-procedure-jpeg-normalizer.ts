@@ -2,6 +2,7 @@ import sharp from 'sharp';
 
 import { ApiError } from './errors.js';
 import { AssemblyProcedureImageStorage } from './assembly-procedure-image-storage.js';
+import { hasJpegMagic } from './jpeg-magic.js';
 import { PART_MEASUREMENT_PDF_INPUT_MAX_BYTES } from './part-measurement-drawing-import.constants.js';
 
 export const ASSEMBLY_PROCEDURE_JPEG_INPUT_MAX_BYTES = PART_MEASUREMENT_PDF_INPUT_MAX_BYTES;
@@ -10,10 +11,6 @@ export const ASSEMBLY_PROCEDURE_JPEG_LIMIT_INPUT_PIXELS = 150_000_000;
 export const ASSEMBLY_PROCEDURE_JPEG_INITIAL_QUALITY = 85;
 
 const JPEG_QUALITY_STEPS = [85, 80, 75, 70, 65, 60, 55];
-
-function hasJpegMagic(buffer: Buffer): boolean {
-  return buffer.length >= 3 && buffer[0] === 0xff && buffer[1] === 0xd8 && buffer[2] === 0xff;
-}
 
 export async function normalizeAssemblyProcedureJpeg(buffer: Buffer): Promise<Buffer> {
   if (!buffer.length) {

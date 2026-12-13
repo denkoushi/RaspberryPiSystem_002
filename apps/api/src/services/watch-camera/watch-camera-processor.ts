@@ -90,10 +90,15 @@ export class WatchCameraCapacity {
   private total = 0;
   private refreshedAt = -Infinity;
   private refreshing: Promise<void> | undefined;
+  private pruning: Promise<void> | undefined;
   private lastWarningAt = -Infinity;
 
   constructor(private readonly deps: {
     now: () => number; maxBytes: number; aggregate: () => Promise<number>; warn: (message: string) => void;
+    /** 古いものから少なくとも bytesToFree を消し、実際に消した量を返す。未指定なら消さない */
+    pruneOldest?: (bytesToFree: number) => Promise<number>;
+    /** 警告の文言(未指定は監視カメラ用) */
+    messages?: { full: string; nearFull: string };
   }) {}
 
   async reserve(bytes: number): Promise<boolean> {
@@ -104,12 +109,22 @@ export class WatchCameraCapacity {
       }).finally(() => { this.refreshing = undefined; });
       await this.refreshing;
     }
-    const full = this.total >= this.deps.maxBytes || this.total + bytes > this.deps.maxBytes;
-    if ((full || this.total + bytes > this.deps.maxBytes * 0.8) && now - this.lastWarningAt >= 3600_000) {
-      this.deps.warn(full ? 'Watch camera capacity limit reached' : 'Watch camera capacity exceeds 80%');
+    const { maxBytes, pruneOldest } = this.deps;
+    const full = this.total >= maxBytes || this.total + bytes > maxBytes;
+    if ((full || this.total + bytes > maxBytes * 0.8) && now - this.lastWarningAt >= 3600_000) {
+      const messages = this.deps.messages ?? { full: 'Watch camera capacity limit reached', nearFull: 'Watch camera capacity exceeds 80%' };
+      this.deps.warn(full ? messages.full : messages.nearFull);
       this.lastWarningAt = now;
     }
-    if (full) return false;
+    if (full) {
+      if (pruneOldest) {
+        this.pruning ??= pruneOldest(this.total + bytes - maxBytes * 0.9).then((freed) => {
+          this.total = Math.max(0, this.total - freed);
+        }).finally(() => { this.pruning = undefined; });
+        await this.pruning;
+      }
+      if (this.total >= maxBytes || this.total + bytes > maxBytes) return false;
+    }
     this.total += bytes;
     return true;
   }
