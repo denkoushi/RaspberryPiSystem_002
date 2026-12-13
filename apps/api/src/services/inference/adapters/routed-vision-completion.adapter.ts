@@ -182,6 +182,8 @@ export class RoutedVisionCompletionAdapter implements VisionCompletionPort, Mult
           ...(input.jsonOutput ? { response_format: { type: 'json_object' } } : {}),
         }),
         signal: input.signal ? AbortSignal.any([signal, input.signal]) : signal,
+        // 3xx は response.ok が false なので、下の upstream error で失敗になる
+        ...(input.rejectRedirects ? { redirect: 'manual' as const } : {}),
       });
 
     const parseAndReturn = async (response: Response): Promise<VisionCompletionResult> => {

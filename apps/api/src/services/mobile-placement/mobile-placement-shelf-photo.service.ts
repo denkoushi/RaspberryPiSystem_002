@@ -1,4 +1,5 @@
 import { ApiError } from '../../lib/errors.js';
+import { hasJpegMagic } from '../../lib/jpeg-magic.js';
 import { prisma } from '../../lib/prisma.js';
 
 async function requireShelf(shelfCodeRaw: string) {
@@ -16,7 +17,7 @@ export function decodeShelfPhoto(input: { contentType: string; dataBase64: strin
   const bytes = Buffer.from(input.dataBase64, 'base64');
   if (bytes.length === 0 || bytes.length > 1024 * 1024) throw new ApiError(400, '写真は1MB以下にしてください');
   if (bytes.toString('base64') !== input.dataBase64) throw new ApiError(400, '写真の形式が正しくありません');
-  const matches = input.contentType === 'image/jpeg' ? bytes.subarray(0, 3).equals(Buffer.from([0xff, 0xd8, 0xff]))
+  const matches = input.contentType === 'image/jpeg' ? hasJpegMagic(bytes)
     : input.contentType === 'image/png' ? bytes.subarray(0, 8).equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]))
     : input.contentType === 'image/webp' && bytes.toString('ascii', 0, 4) === 'RIFF' && bytes.toString('ascii', 8, 12) === 'WEBP';
   if (!matches) throw new ApiError(400, '写真の形式が一致しません');

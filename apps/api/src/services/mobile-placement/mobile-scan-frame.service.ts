@@ -5,6 +5,7 @@ import sharp from 'sharp';
 import { z } from 'zod';
 
 import { ApiError } from '../../lib/errors.js';
+import { hasJpegMagic } from '../../lib/jpeg-magic.js';
 import { prisma } from '../../lib/prisma.js';
 import { getFileStorageRuntime } from '../file-storage/file-storage-runtime.js';
 
@@ -38,7 +39,7 @@ function decodeJpeg(encoded: string, maxBytes: number): Buffer {
   if (encoded.length > Math.ceil(maxBytes / 3) * 4) throw new ApiError(413, '写真が大きすぎます');
   const bytes = Buffer.from(encoded, 'base64');
   if (bytes.length > maxBytes) throw new ApiError(413, '写真が大きすぎます');
-  if (bytes.toString('base64') !== encoded || !bytes.subarray(0, 3).equals(Buffer.from([0xff, 0xd8, 0xff]))) {
+  if (bytes.toString('base64') !== encoded || !hasJpegMagic(bytes)) {
     throw new ApiError(400, 'JPEGの形式が正しくありません');
   }
   return bytes;

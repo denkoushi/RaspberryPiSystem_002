@@ -15,6 +15,7 @@ export const KIOSK_HEADER_TAB_LABELS: Record<KioskReorderableHeaderTabId, string
   load_balancing: '負荷調整',
   purchase_order_lookup: '購買照会',
   pallet_visualization: 'パレット',
+  pallet_tracking: 'パレット追跡',
   shelf_master: '棚マスタ',
   documents: '要領書',
   assembly: '組立',
