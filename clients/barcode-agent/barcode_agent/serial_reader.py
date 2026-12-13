@@ -103,12 +103,13 @@ class SerialLineReader:
             self._set_auto_state("reading", f"({path})")
             while not self._stop.is_set():
                 line_bytes = await asyncio.to_thread(ser.readline)
-                text = line_bytes.decode("utf-8", errors="replace").strip() if line_bytes else ""
-                if text:
-                    self.status.last_line = text
-                    await self.line_queue.put(text)
+                # 2台目が挿さった後に読んだ行は使わない(抜けただけなら、抜ける前に読んだ行は使う)
                 candidates = list_candidates()
                 self.status.candidate_count = len(candidates)
+                text = line_bytes.decode("utf-8", errors="replace").strip() if line_bytes else ""
+                if text and len(candidates) < 2:
+                    self.status.last_line = text
+                    await self.line_queue.put(text)
                 if candidates != [path]:
                     return
         finally:
