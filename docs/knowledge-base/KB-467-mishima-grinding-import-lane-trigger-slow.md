@@ -9,7 +9,7 @@ category: knowledge-base
 
 # KB-467: 三島研削の生産日程の取込が遅くなった
 
-- Status: 直しを PR 中(本番反映待ち)
+- Status: 直しは本番反映済み(#3665、2026-12-13 12:34 JST)。書き込みは 12/8 以前の水準に戻った
 - Date: 2026-12-13
 - Data: 本番 DB の読み取りのみ(`statement_timeout` 付き)と、手元の PostgreSQL 18 での試験
 
@@ -43,6 +43,13 @@ category: knowledge-base
 - 本番で何秒縮むかは、反映後の `CsvDashboardIngestRun` の書き込み時間で確かめる。
 - 動きの確認: 中身が同じ UPDATE ではキューが空のまま。`rowData` を変えた UPDATE と `supersededAt` を入れた UPDATE では、今までどおり変わった行のキーが積まれた。
 - 結合テスト `grinding-planning-board-lane-version.integration.test.ts` に、生産日程の行で同じ中身の書き直しで版が進まない場合と、変わると進む場合がすでにある。補足ダッシュボードの行は INSERT のテストだけで、UPDATE のテストは無い。
+
+## 反映後の本番
+
+- 12/14 07:08 の取込(反映後の最初の回)を `CsvDashboardIngestRun` と `CsvImportHistory` で確かめた。
+- 行の書き込み(4通の合計): 12/7・12/8 は 287秒・272秒、12/13(直す前)は 424秒、12/14 は 301秒。
+- 取込全体: 12/7・12/8 は 793秒・760秒、12/13 は 990秒(07:24 に終了)、12/14 は 841秒(07:22 に終了)。
+- 残りの差は書き込み後の計算の分で、下の「残り」で扱う。
 
 ## 残り
 
