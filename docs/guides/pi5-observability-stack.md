@@ -1,6 +1,6 @@
 # Pi5 軽量可観測性スタック
 
-標準の `docker-compose.server.yml` には含めない、オプトインの監視スタック。API の `/api/system/metrics` を VictoriaMetrics が 30 秒おきに取得し、Docker のコンテナログを Fluent Bit が VictoriaLogs へ送り、vmalert がアラートを評価する。
+標準の `docker-compose.server.yml` には含めない、オプトインの監視スタック。API の `/api/system/metrics` を VictoriaMetrics が 30 秒おきに取得し、Docker のコンテナログを Promtail が VictoriaLogs(Loki Push API)へ送り、vmalert がアラートを評価してフローティングChatへ通知する。
 
 ## 構成とメモリ上限
 
@@ -8,10 +8,10 @@
 | --- | --- | --- | --- | --- |
 | victoriametrics | メトリクス保存・スクレイプ | 256m | 0.50 | 30日 |
 | victorialogs | ログ保存 | 256m | 0.50 | 14日 |
-| fluent-bit | Docker ログ転送 | 64m | 0.25 | - |
+| promtail | Docker ログ転送 | 96m | 0.25 | - |
 | vmalert | アラート評価 | 64m | 0.25 | - |
 
-合計の上限は約 640MB。VictoriaMetrics/VictoriaLogs の UI・API は `127.0.0.1` だけに公開する(Pi5 上から、または SSH ポートフォワードで見る)。
+合計の上限は約 670MB。VictoriaMetrics/VictoriaLogs の UI・API は `127.0.0.1` だけに公開する(Pi5 上から、または SSH ポートフォワードで見る)。
 
 ## 起動・停止
 
@@ -41,7 +41,9 @@ curl -s 'http://127.0.0.1:9428/select/logsql/query' --data-urlencode 'query=_tim
 
 ## アラート
 
-ルールは `infrastructure/docker/observability/alerts.yml`。vmalert の状態は `docker compose -f docker-compose.observability.yml exec vmalert wget -qO- localhost:8880/api/v1/alerts`。通知先(Slack など)への接続はこのスタックには含めない。
+ルールは `infrastructure/docker/observability/alerts.yml`。vmalert の状態は `docker compose -f docker-compose.observability.yml exec vmalert wget -qO- localhost:8880/api/v1/alerts`。
+
+通知は vmalert が `-notifier.url=http://api:8080/api/system/observability/alerts` へ Alertmanager v2 形式で送り、API が `deliverSystemNotice` でフローティングChatのシステム通知にする(キーは `observability:<alertname>`、復旧は `endsAt` が過去になったとき)。受け口 `POST /api/system/observability/alerts/api/v2/alerts` は Docker 内部ネットワークからの直接の接続だけを受け付け、プロキシ(Caddy)経由の要求は 404 を返す。
 
 ## ロールバック
 
@@ -55,7 +57,8 @@ docker compose -f docker-compose.observability.yml down -v         # データ�
 ## 補足
 
 - 外部ネットワーク名は `PI5_DOCKER_NETWORK`(既定 `docker_default`)で指定する。scrape 対象は `api` / `api-blue` / `api-green` の3つで、全部止まると `ApiAllSlotsDown` が出る。
-- vmalert は `-notifier.blackhole` で評価だけ行う(通知先は未接続)。
+- vmalert の通知先は API の上記の受け口。API が止まっている間は送れず、vmalert が再送する。
 - VictoriaLogs は保持14日に加えて `-retention.maxDiskSpaceUsageBytes=1GiB` で容量を制限する。
-- Fluent Bit は Pino の JSON ログ(`level`/`event`/`msg` など)を展開し、読み取り位置を `fluentbit-state` ボリュームに保存する。
+- Promtail(Go 製、jemalloc 非依存)は Docker の JSON ログを `docker` ステージで展開して送り、読み取り位置(`positions.yaml`)を `promtail-state` ボリュームに保存する。Fluent Bit は Pi5 の 16KB ページサイズで動かないため置き換えた。旧 `fluentbit-state` ボリュームは `down -v` で消える。
+- `infrastructure/docker/observability` 配下はコンテナから読めるよう、`manage-app-configs.yml` がデプロイ時にディレクトリ 0755・ファイル 0644 へ揃える。
 - journald の収集はこのスタックに含まれない(別工程)。

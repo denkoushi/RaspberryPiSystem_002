@@ -19,6 +19,7 @@ vi.mock('child_process', blockChildProcess);
 const OPEN_ROUTES: Record<string, string> = {
   'GET /api/system/health': '死活確認',
   'GET /api/system/metrics': '監視用の集計値',
+  'POST /api/system/observability/alerts/api/v2/alerts': '監視(vmalert)からの通知。Docker 内部の直接接続だけを受け付ける',
   'GET /api/system/deploy-status': '端末の更新中表示',
   'GET /api/system/deploy-readiness/internal': '更新前の確認。内部の接続元だけを受け付ける',
   'GET /api/system/system-info': '端末画面の温度と負荷の表示',
