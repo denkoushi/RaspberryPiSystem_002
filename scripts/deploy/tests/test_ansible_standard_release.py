@@ -1434,8 +1434,16 @@ class StandardReleaseAnsibleTests(unittest.TestCase):
             (ANSIBLE / "roles/release_kiosk/vars/main.yml").read_text(encoding="utf-8")
         )
         selection = role_vars["release_kiosk_enabled_agent_services"]
-        # Each agent's own catalog hostSelector decides whether it is enabled.
-        self.assertIn("agent.hostSelector.hostVar", selection)
+        # Each agent's own catalog hostSelector decides whether it is enabled, in one shared
+        # template that status-agent.conf.j2 also reads (no second copy of the rule).
+        self.assertIn("client-agent-enabled-services.j2", selection)
+        self.assertIn(
+            "agent.hostSelector.hostVar",
+            (ANSIBLE / "templates/client-agent-enabled-services.j2").read_text(encoding="utf-8"),
+        )
+        status_conf = (ANSIBLE / "templates/status-agent.conf.j2").read_text(encoding="utf-8")
+        self.assertIn("client-agent-enabled-services.j2", status_conf)
+        self.assertNotIn("hostSelector", status_conf)
         catalog = json.loads((ROOT / "scripts/deploy/client-agent-catalog.json").read_text(encoding="utf-8"))
         self.assertEqual(catalog["agents"]["barcode-agent"]["hostSelector"]["hostVar"], "barcode_agent_enabled")
         self.assertNotIn(
@@ -3615,7 +3623,10 @@ class Pi5CanonicalStandardRouteTests(unittest.TestCase):
         environment.filters["from_json"] = json.loads
 
         @pass_context
-        def lookup(context, plugin, name, default=None):
+        def lookup(context, plugin, name, default=None, template_vars=None):
+            if plugin == "ansible.builtin.template":
+                return context.environment.from_string(Path(name).read_text(encoding="utf-8")).render(
+                    {**context.get_all(), **(template_vars or {})})
             if plugin == "ansible.builtin.file":
                 return Path(name).read_text()
             return context.get(name, default)

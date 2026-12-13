@@ -40,10 +40,11 @@ STORAGE_HEALTH_WRITE_WARN_GB_PER_DAY="{{ status_agent_storage_health_write_warn_
 
 # Pi4 kiosk peripheral monitoring. Signage and servers render an empty list.
 {% set catalog = lookup('ansible.builtin.file', playbook_dir ~ '/../../../scripts/deploy/client-agent-catalog.json') | from_json -%}
+{#- Which agents are enabled is decided only in client-agent-enabled-services.j2 (release_kiosk reads it too). -#}
+{%- set enabled_ids = lookup('ansible.builtin.template', playbook_dir ~ '/../templates/client-agent-enabled-services.j2', template_vars={'client_agent_catalog': catalog}) | from_json -%}
 {%- set enabled = namespace(items=[]) -%}
 {%- for agent_id, agent in catalog.agents.items() -%}
-{%- set value = lookup('ansible.builtin.vars', agent.hostSelector.hostVar, default=(false if agent.hostSelector.match == 'true' else '')) -%}
-{%- if (agent.hostSelector.match == 'non-empty-string' and value | string | length > 0) or (agent.hostSelector.match == 'true' and value | bool) -%}
+{%- if agent_id in enabled_ids -%}
 {%- set port = lookup('ansible.builtin.vars', agent.portVariable, default=agent.defaultPort) if agent.portVariable else agent.defaultPort -%}
 {%- set enabled.items = enabled.items + [{'agent': agent.shortName, 'service': agent_id, 'endpoint': 'http://127.0.0.1:' ~ port ~ agent.healthEndpoint, 'signals': agent.statusSignals}] -%}
 {%- endif -%}
