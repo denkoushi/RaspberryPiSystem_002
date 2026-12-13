@@ -3,6 +3,7 @@ import { env } from '../../config/env.js';
 import { snapshotEventLoopObservability } from '../../services/system/event-loop-observability.js';
 import { snapshotHttpMetrics } from '../../services/system/http-metrics-counter.js';
 import {
+  ACTIVE_CLIENT_WINDOW_MS,
   resolveMetricsDbAggregates,
   type MetricsClientStatusSnapshot
 } from '../../services/system/metrics-db-aggregates-cache.js';
@@ -12,7 +13,6 @@ export function escapePrometheusLabelValue(value: string): string {
   return value.replace(/\\/g, '\\\\').replace(/"/g, '\\"').replace(/\r?\n/g, '\\n');
 }
 
-const ACTIVE_CLIENT_WINDOW_MS = 24 * 60 * 60 * 1000;
 const STALE_HEARTBEAT_MS = 5 * 60 * 1000;
 
 /** 端末識別情報(client_id / hostname)を含めない集約値のみを出す(未認証エンドポイントのため) */

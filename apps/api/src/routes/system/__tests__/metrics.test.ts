@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 vi.mock('../../../config/env/load-dotenv.js', () => ({}));
 vi.mock('../../../services/system/metrics-db-aggregates-cache.js', () => ({
+  ACTIVE_CLIENT_WINDOW_MS: 24 * 60 * 60 * 1000,
   resolveMetricsDbAggregates: vi.fn()
 }));
 

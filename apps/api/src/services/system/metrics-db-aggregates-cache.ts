@@ -20,7 +20,7 @@ export type MetricsDbAggregates = {
 };
 
 /** 集約対象にする端末の最終通信からの経過上限（24 時間） */
-const ACTIVE_CLIENT_WINDOW_MS = 24 * 60 * 60 * 1000;
+export const ACTIVE_CLIENT_WINDOW_MS = 24 * 60 * 60 * 1000;
 
 /** Prisma 複数クエリのメモリキャッシュ（高頻度 scrape 向け） */
 let aggregatesCache: { computedAt: number; data: MetricsDbAggregates } | null = null;
