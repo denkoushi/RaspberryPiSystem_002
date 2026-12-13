@@ -1,5 +1,6 @@
 import { env } from '../../config/env.js';
 import { getInferenceRuntime } from '../inference/inference-runtime.js';
+import { InferenceDeferredError } from '../inference/ports/text-completion.port.js';
 import { clamp01 } from '../part-measurement/drawing-local-ocr-crop.js';
 
 import { isInHousePalletVisionUrl } from './http-pallet-vision.adapter.js';
@@ -68,10 +69,12 @@ function dropOverlapping(boxes: Box[]): Box[] {
 export function parsePalletDetectionResponse(rawText: string): Box[] {
   const text = rawText.replace(/```[a-zA-Z]*/g, '').trim();
   if (EMPTY_PATTERN.test(text)) return [];
-  // 打ち切られた答えは、途中の枠だけ読めても全体を信用しない
-  if (!/[\]}]$/.test(text)) throw new PalletDetectionParseError();
+  // 打ち切られた答えは、途中の枠だけ読めても全体を信用しない: 外側の括弧が閉じていること、
+  // "bbox_2d" が出てくる数と 4 つの数まで読めた枠の数が同じこと
+  const closing = text.startsWith('[') ? ']' : text.startsWith('{') ? '}' : null;
+  if (!closing || !text.endsWith(closing)) throw new PalletDetectionParseError();
   const matches = [...text.matchAll(BBOX_PATTERN)];
-  if (matches.length === 0) throw new PalletDetectionParseError();
+  if (matches.length === 0 || matches.length !== text.split('"bbox_2d"').length - 1) throw new PalletDetectionParseError();
   const values = matches.flatMap((m) => m.slice(1, 5).map(Number));
   // 座標の流儀の違い(画素で答えた、0〜1 で答えた)は読み違えるので失敗にする
   if (values.some((v) => v > MAX_NORMALIZED_VALUE) || (values.every((v) => v <= 1) && values.some((v) => !Number.isInteger(v)))) {
@@ -100,6 +103,14 @@ export class PalletDetectionNotInHouseError extends Error {
   }
 }
 
+/** 業務 LLM に届かない・答えない(タイムアウト、接続失敗、5xx、本文なし)。混雑と同じく短く待ってやり直す。 */
+export class PalletDetectionUnavailableError extends Error {
+  constructor() {
+    super('pallet detection LLM is unavailable');
+    this.name = 'PalletDetectionUnavailableError';
+  }
+}
+
 export async function detectPalletBoxes(jpeg: Buffer, signal?: AbortSignal): Promise<Box[]> {
   const runtime = getInferenceRuntime();
   if (!runtime.isPhotoLabelInferenceConfigured()) throw new PalletDetectionUnconfiguredError();
@@ -107,9 +118,15 @@ export async function detectPalletBoxes(jpeg: Buffer, signal?: AbortSignal): Pro
   if (!isInHousePalletVisionUrl(runtime.router.resolve('photo_label').provider.baseUrl, env.PHOTO_TOOL_EMBEDDING_URL)) {
     throw new PalletDetectionNotInHouseError();
   }
-  const result = await runtime.createVisionCompletionPort().complete({
-    userText: USER_TEXT, imageBytes: jpeg, mimeType: 'image/jpeg',
-    background: true, temperature: 0, maxTokens: 1200, timeoutMs: 30_000, signal,
-  });
+  let result;
+  try {
+    result = await runtime.createVisionCompletionPort().complete({
+      userText: USER_TEXT, imageBytes: jpeg, mimeType: 'image/jpeg',
+      background: true, temperature: 0, maxTokens: 1200, timeoutMs: 30_000, signal, rejectRedirects: true,
+    });
+  } catch (error) {
+    if (error instanceof InferenceDeferredError) throw error;
+    throw new PalletDetectionUnavailableError();
+  }
   return parsePalletDetectionResponse(result.rawText);
 }

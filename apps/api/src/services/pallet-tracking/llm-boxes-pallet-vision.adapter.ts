@@ -1,6 +1,6 @@
 import sharp from 'sharp';
 
-import { createHttpPalletVisionAdapter } from './http-pallet-vision.adapter.js';
+import { createHttpPalletVisionAdapter, PalletVisionError } from './http-pallet-vision.adapter.js';
 import type { HttpPalletVisionAdapter } from './http-pallet-vision.adapter.js';
 import { detectPalletBoxes } from './llm-pallet-detector.js';
 import type { PalletVisionPort, PalletVisionResult } from './pallet-vision.port.js';
@@ -27,9 +27,13 @@ type Deps = {
 
 const defaultThumbnail = (jpeg: Buffer) => sharp(jpeg).resize(64, 36, { fit: 'fill' }).greyscale().raw().toBuffer();
 
-/** 位置は業務 LLM、特徴は DGX の DINOv3。変化の無いコマは前の結果をそのまま返す。 */
+/**
+ * 位置は業務 LLM、特徴は DGX の DINOv3。変化の無いコマは前の結果をそのまま返す。
+ * 使い回すのは、続けて 2 回実際に解析して同じ個数だったときだけ(新しく置かれた物を次のコマで確定させ、
+ * LLM が 1 回だけ見落とした結果を固定しないため)。
+ */
 export class LlmBoxesPalletVisionAdapter implements PalletVisionPort {
-  private readonly last = new Map<string, { thumb: Buffer; result: PalletVisionResult; analyzedAt: number }>();
+  private readonly last = new Map<string, { thumb: Buffer; result: PalletVisionResult; analyzedAt: number; stable: boolean }>();
   private readonly detect: NonNullable<Deps['detect']>;
   private readonly thumbnail: NonNullable<Deps['thumbnail']>;
   private readonly now: () => number;
@@ -48,7 +52,7 @@ export class LlmBoxesPalletVisionAdapter implements PalletVisionPort {
       const previous = this.last.get(cameraId);
       const maxAge = previous && previous.result.detections.length === 0 ? REUSE_MAX_AGE_EMPTY_MS : REUSE_MAX_AGE_MS;
       if (
-        thumb && previous && this.now() - previous.analyzedAt <= maxAge
+        thumb && previous?.stable && this.now() - previous.analyzedAt <= maxAge
         && previous.thumb.length === thumb.length && countChangedPixels(previous.thumb, thumb) < CHANGED_PIXEL_COUNT
       ) {
         return { ...previous.result, reused: true };
@@ -59,8 +63,22 @@ export class LlmBoxesPalletVisionAdapter implements PalletVisionPort {
     const result: PalletVisionResult = boxes.length === 0
       ? { modelId: LLM_BOXES_MODEL_ID, detections: [] }
       : await this.deps.features.analyzeBoxes(jpeg, boxes, signal);
-    if (cameraId && thumb) this.last.set(cameraId, { thumb, result, analyzedAt });
+    // 入れ直す前の DGX は渡した枠を無視して自分で検出する。枠ごとに 1 つ返す今の版でなければ使わない
+    if (boxes.length > 0 && (result.modelId !== LLM_BOXES_MODEL_ID || result.detections.length !== boxes.length)) {
+      if (cameraId) this.last.delete(cameraId);
+      throw new PalletVisionError('model_mismatch');
+    }
+    if (cameraId) {
+      const previous = this.last.get(cameraId);
+      const stable = previous?.result.detections.length === result.detections.length;
+      if (thumb) this.last.set(cameraId, { thumb, result, analyzedAt, stable });
+      else this.last.delete(cameraId);
+    }
     return result;
+  }
+
+  forget(cameraId: string): void {
+    this.last.delete(cameraId);
   }
 }
 

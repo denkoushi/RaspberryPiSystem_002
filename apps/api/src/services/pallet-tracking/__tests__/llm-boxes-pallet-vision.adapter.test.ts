@@ -1,10 +1,12 @@
 import { describe, expect, it, vi } from 'vitest';
 
-import { LlmBoxesPalletVisionAdapter } from '../llm-boxes-pallet-vision.adapter.js';
+import { LLM_BOXES_MODEL_ID, LlmBoxesPalletVisionAdapter } from '../llm-boxes-pallet-vision.adapter.js';
 import type { PalletVisionResult } from '../pallet-vision.port.js';
+import { trackStep } from '../tracker.js';
+import type { TrackObjectState } from '../tracker.js';
 
 const featureResult: PalletVisionResult = {
-  modelId: 'm',
+  modelId: LLM_BOXES_MODEL_ID,
   detections: [{ box: [0.1, 0.1, 0.5, 0.5], score: 1, load: 0.2, embedding: new Float32Array([1, 0]) }],
 };
 
@@ -35,13 +37,52 @@ describe('LlmBoxesPalletVisionAdapter', () => {
     expect(await adapter.analyze(Buffer.from('a'))).toBe(featureResult);
     expect(analyzeBoxes.mock.calls[0][1]).toEqual([[0.1, 0.1, 0.5, 0.5]]);
   });
-  it('reuses the previous result without calling the LLM when the frame is unchanged', async () => {
-    const { adapter, detect } = setup([100, 102]);
+  it('reuses the previous result without calling the LLM once two real analyses agreed', async () => {
+    const { adapter, detect } = setup([100, 101, 102]);
     const first = await adapter.analyze(Buffer.from('a'), undefined, { cameraId: 'c1' });
     const second = await adapter.analyze(Buffer.from('b'), undefined, { cameraId: 'c1' });
-    expect(second).toEqual({ ...first, reused: true });
+    const third = await adapter.analyze(Buffer.from('c'), undefined, { cameraId: 'c1' });
     expect(first.reused).toBeUndefined();
-    expect(detect).toHaveBeenCalledTimes(1);
+    expect(second.reused).toBeUndefined();
+    expect(third).toEqual({ ...second, reused: true });
+    expect(detect).toHaveBeenCalledTimes(2);
+  });
+  it('analyses again while the tray count is changing (a missed tray is not frozen)', async () => {
+    const { adapter, detect } = setup([100, 100, 100, 100, 100]);
+    detect.mockResolvedValueOnce([[0.1, 0.1, 0.5, 0.5]]).mockResolvedValueOnce([]).mockResolvedValue([[0.1, 0.1, 0.5, 0.5]]);
+    for (const name of ['a', 'b', 'c']) await adapter.analyze(Buffer.from(name), undefined, { cameraId: 'c1' });
+    expect(detect).toHaveBeenCalledTimes(3);
+    expect((await adapter.analyze(Buffer.from('d'), undefined, { cameraId: 'c1' })).reused).toBeUndefined();
+    expect((await adapter.analyze(Buffer.from('e'), undefined, { cameraId: 'c1' })).reused).toBe(true);
+  });
+  it('confirms a newly placed static tray on the second frame', async () => {
+    const { adapter } = setup([100, 100, 100]);
+    let objects: TrackObjectState[] = [];
+    let n = 0;
+    for (const t of [0, 5_000]) {
+      const result = await adapter.analyze(Buffer.from(String(t)), undefined, { cameraId: 'c1' });
+      const step = trackStep({
+        now: new Date(t), detections: result.detections, objects, cameraId: 'c1', reused: result.reused,
+        newId: () => `o${(n += 1)}`, nextSeq: () => n,
+      });
+      objects = step.upserts;
+    }
+    expect(objects).toHaveLength(1);
+    expect(objects[0]).toMatchObject({ confirmed: true, hits: 2 });
+  });
+  it('rejects an old DGX that ignores the boxes', async () => {
+    const { adapter, analyzeBoxes } = setup([]);
+    analyzeBoxes.mockResolvedValue({ ...featureResult, modelId: 'owlv2+dinov3' });
+    await expect(adapter.analyze(Buffer.from('a'))).rejects.toMatchObject({ code: 'model_mismatch' });
+    analyzeBoxes.mockResolvedValue({ ...featureResult, detections: [...featureResult.detections, ...featureResult.detections] });
+    await expect(adapter.analyze(Buffer.from('a'))).rejects.toMatchObject({ code: 'model_mismatch' });
+  });
+  it('does not reuse a result that was forgotten after a failed save', async () => {
+    const { adapter, detect } = setup([100, 100, 100, 100]);
+    for (const name of ['a', 'b']) await adapter.analyze(Buffer.from(name), undefined, { cameraId: 'c1' });
+    adapter.forget('c1');
+    expect((await adapter.analyze(Buffer.from('c'), undefined, { cameraId: 'c1' })).reused).toBeUndefined();
+    expect(detect).toHaveBeenCalledTimes(3);
   });
   it('analyses again when the frame changed or the camera differs', async () => {
     const { adapter, detect } = setup([100, 140, 100]);
@@ -67,24 +108,26 @@ describe('LlmBoxesPalletVisionAdapter', () => {
   });
   it('stops reusing after 60 seconds', async () => {
     let t = 0;
-    const { adapter, detect } = setup([100, 100, 100], () => t);
+    const { adapter, detect } = setup([100, 100, 100, 100], () => t);
     await adapter.analyze(Buffer.from('a'), undefined, { cameraId: 'c1' });
+    await adapter.analyze(Buffer.from('b'), undefined, { cameraId: 'c1' });
     t = 60_000;
-    expect((await adapter.analyze(Buffer.from('b'), undefined, { cameraId: 'c1' })).reused).toBe(true);
+    expect((await adapter.analyze(Buffer.from('c'), undefined, { cameraId: 'c1' })).reused).toBe(true);
     t = 60_001;
-    expect((await adapter.analyze(Buffer.from('c'), undefined, { cameraId: 'c1' })).reused).toBeUndefined();
-    expect(detect).toHaveBeenCalledTimes(2);
+    expect((await adapter.analyze(Buffer.from('d'), undefined, { cameraId: 'c1' })).reused).toBeUndefined();
+    expect(detect).toHaveBeenCalledTimes(3);
   });
   it('stops reusing an empty result after 15 seconds', async () => {
     let t = 0;
-    const { adapter, detect } = setup([100, 100, 100], () => t);
+    const { adapter, detect } = setup([100, 100, 100, 100], () => t);
     detect.mockResolvedValue([]);
     await adapter.analyze(Buffer.from('a'), undefined, { cameraId: 'c1' });
-    t = 15_000;
     await adapter.analyze(Buffer.from('b'), undefined, { cameraId: 'c1' });
-    expect(detect).toHaveBeenCalledTimes(1);
-    t = 15_001;
+    t = 15_000;
     await adapter.analyze(Buffer.from('c'), undefined, { cameraId: 'c1' });
     expect(detect).toHaveBeenCalledTimes(2);
+    t = 15_001;
+    await adapter.analyze(Buffer.from('d'), undefined, { cameraId: 'c1' });
+    expect(detect).toHaveBeenCalledTimes(3);
   });
 });

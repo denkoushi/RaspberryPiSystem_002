@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { detectPalletBoxes, parsePalletDetectionResponse } from '../llm-pallet-detector.js';
+import { InferenceDeferredError } from '../../inference/ports/text-completion.port.js';
+import { detectPalletBoxes, PalletDetectionUnavailableError, parsePalletDetectionResponse } from '../llm-pallet-detector.js';
 
 const inference = vi.hoisted(() => ({ complete: vi.fn(), configured: true, baseUrl: 'http://100.64.0.5:38081' }));
 vi.mock('../../inference/inference-runtime.js', () => ({ getInferenceRuntime: () => ({
@@ -46,6 +47,12 @@ describe('parsePalletDetectionResponse', () => {
   it('throws for a truncated answer', () => {
     expect(() => parsePalletDetectionResponse('```json\n[{"bbox_2d":[100,200,500,800]},{"bbox_2d":[600,200,')).toThrow();
   });
+  it.each([
+    '[{"bbox_2d":[100,200,500,800]}',
+    '[\n  {"bbox_2d":[100,200,500,800]},\n  {"bbox_2d":[600,200]}\n]',
+  ])('throws for an answer cut at an object boundary or with a short box: %s', (text) => {
+    expect(() => parsePalletDetectionResponse(text)).toThrow();
+  });
   it('throws when the model answered in pixels', () => {
     expect(() => parsePalletDetectionResponse('[{"bbox_2d":[100,200,1500,800]}]')).toThrow();
   });
@@ -80,6 +87,17 @@ describe('detectPalletBoxes', () => {
     inference.baseUrl = 'https://api.example.com/v1';
     await expect(detectPalletBoxes(Buffer.from('x'))).rejects.toThrow();
     expect(inference.complete).not.toHaveBeenCalled();
+  });
+  it('refuses redirects and turns a failed call into an unavailable error', async () => {
+    inference.complete.mockRejectedValue(Object.assign(new Error('aborted'), { name: 'AbortError' }));
+    await expect(detectPalletBoxes(Buffer.from('x'))).rejects.toBeInstanceOf(PalletDetectionUnavailableError);
+    expect(inference.complete.mock.calls[0][0].rejectRedirects).toBe(true);
+    inference.complete.mockRejectedValue(new Error('Inference vision upstream error: HTTP 502'));
+    await expect(detectPalletBoxes(Buffer.from('x'))).rejects.toBeInstanceOf(PalletDetectionUnavailableError);
+  });
+  it('passes a deferred (busy) answer through', async () => {
+    inference.complete.mockRejectedValue(new InferenceDeferredError());
+    await expect(detectPalletBoxes(Buffer.from('x'))).rejects.toBeInstanceOf(InferenceDeferredError);
   });
   it('throws when inference is not configured', async () => {
     inference.configured = false;

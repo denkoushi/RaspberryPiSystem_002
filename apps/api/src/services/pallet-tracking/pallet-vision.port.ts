@@ -18,4 +18,6 @@ export type PalletVisionResult = {
 
 export interface PalletVisionPort {
   analyze(jpeg: Buffer, signal?: AbortSignal, opts?: { cameraId?: string }): Promise<PalletVisionResult>;
+  /** そのカメラで覚えている前の結果を捨てる(結果を保存できなかったとき)。 */
+  forget?(cameraId: string): void;
 }

@@ -7,7 +7,6 @@ import { logger } from '../../lib/logger.js';
 import { prisma } from '../../lib/prisma.js';
 import { getFileStorageRuntime } from '../file-storage/file-storage-runtime.js';
 import { getInferenceRuntime } from '../inference/inference-runtime.js';
-import { InferenceUnavailableError } from '../inference/ports/multi-image-vision-completion.port.js';
 import { InferenceDeferredError } from '../inference/ports/text-completion.port.js';
 
 import { decryptCameraAddress } from './camera-address-crypto.js';
@@ -16,7 +15,7 @@ import type { FrameSource } from './frame-source.js';
 import { PalletVisionError } from './http-pallet-vision.adapter.js';
 import { createLlmBoxesPalletVisionAdapter } from './llm-boxes-pallet-vision.adapter.js';
 import {
-  PalletDetectionNotInHouseError, PalletDetectionParseError, PalletDetectionUnconfiguredError,
+  PalletDetectionNotInHouseError, PalletDetectionParseError, PalletDetectionUnavailableError, PalletDetectionUnconfiguredError,
 } from './llm-pallet-detector.js';
 import { applyAnalysis, pickNextPendingFrame } from './pallet-tracking-analysis.js';
 import { palletFrameKey } from './pallet-tracking-storage.js';
@@ -34,7 +33,7 @@ function visionFailureCode(error: unknown): string {
   if (error instanceof PalletVisionError) return error.code;
   if (error instanceof PalletDetectionUnconfiguredError) return 'llm_unconfigured';
   if (error instanceof InferenceDeferredError) return 'llm_deferred';
-  if (error instanceof InferenceUnavailableError) return 'llm_unavailable';
+  if (error instanceof PalletDetectionUnavailableError) return 'llm_unavailable';
   if (error instanceof PalletDetectionParseError) return 'llm_unreadable';
   if (error instanceof PalletDetectionNotInHouseError) return 'llm_not_in_house';
   return 'unknown';
@@ -221,11 +220,17 @@ export class PalletTrackingScheduler {
     } catch (error) {
       if (!this.running) return 'idle';
       await markFailed();
-      this.busyFailure = error instanceof InferenceDeferredError || error instanceof InferenceUnavailableError;
+      this.busyFailure = error instanceof InferenceDeferredError || error instanceof PalletDetectionUnavailableError;
       this.warnLimited('vision', 'Pallet tracking vision call failed', { code: visionFailureCode(error) });
       return 'failed';
     }
-    await applyAnalysis(frame, result);
+    try {
+      await applyAnalysis(frame, result);
+    } catch (error) {
+      // 保存できなかった結果は使い回さない(次のコマで解析し直して、新しい物を作れるようにする)
+      vision.forget?.(frame.cameraId);
+      throw error;
+    }
     return 'worked';
   }
 

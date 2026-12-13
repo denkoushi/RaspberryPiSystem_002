@@ -21,7 +21,7 @@ const responseSchema = z.object({
 });
 
 export class PalletVisionError extends Error {
-  constructor(readonly code: 'timeout' | 'http_error' | 'invalid_response' | 'connect_failed') {
+  constructor(readonly code: 'timeout' | 'http_error' | 'invalid_response' | 'connect_failed' | 'model_mismatch') {
     super(code);
     this.name = 'PalletVisionError';
   }
