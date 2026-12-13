@@ -6,6 +6,7 @@ import argparse
 import ast
 import base64
 import hashlib
+import importlib.util
 import io
 import json
 import os
@@ -28,6 +29,27 @@ HOST_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,254}$")
 PROFILE_RE = re.compile(r"^[a-z][a-z0-9-]{0,62}$")
 REPOSITORY_PREFIX = "/opt/RaspberryPiSystem_002/"
 INSTALL_PATH = Path("/usr/local/bin/raspi-signage-status-agent.pyz")
+
+
+def _load_catalog_agents():
+    """Read the client-agent catalog through the sibling registry module."""
+    path = Path(__file__).resolve().parent / "terminal_profile_registry.py"
+    name = "_pi4_catalog_terminal_profile_registry"
+    module = sys.modules.get(name)
+    if module is None:
+        spec = importlib.util.spec_from_file_location(name, path)
+        module = importlib.util.module_from_spec(spec)
+        sys.modules[name] = module
+        spec.loader.exec_module(module)
+    return module.load_client_agent_catalog()
+
+
+FORBIDDEN_CLOSURE_PREFIXES = (
+    "apps/",
+    "packages/",
+    "infrastructure/docker/",
+    *(agent.owned_prefix for agent in _load_catalog_agents()),
+)
 MANIFEST_NAME = "SIGNAGE-RELEASE.json"
 MAX_ARTIFACT_BYTES = 1024 * 1024
 MAX_SOURCE_PATHS = 32
@@ -161,8 +183,7 @@ def derive_profile_closure(root: Path, *, profile_id: str) -> ProfileClosure:
             raise ArtifactError("artifact source count exceeds its fixed bound")
         runtime.add(relative)
         pending.extend(_python_imports(root, relative))
-    forbidden = ("apps/", "packages/", "infrastructure/docker/", "clients/nfc-agent/", "clients/barcode-agent/", "clients/torque-agent/")
-    if any(path.startswith(forbidden) for path in runtime):
+    if any(path.startswith(FORBIDDEN_CLOSURE_PREFIXES) for path in runtime):
         raise ArtifactError("artifact closure crosses the signage profile boundary")
     return ProfileClosure(tuple(sorted(runtime)), tuple(sorted(unit_sources)))
 

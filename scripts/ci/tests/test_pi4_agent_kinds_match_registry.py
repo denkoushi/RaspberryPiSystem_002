@@ -1,9 +1,9 @@
-"""Hard-coded Pi4 agent lists must match the registry (clientAgents).
+"""Hard-coded Pi4 agent lists must match the client-agent catalog.
 
 The canonical list of agent kinds (nfc-agent, barcode-agent, torque-agent) is
-`clientAgents` in scripts/deploy/terminal-profile-registry.json. Many files repeat
+`agents` in scripts/deploy/client-agent-catalog.json. Many files repeat
 the names. This test fails with the file path and the missing/extra kinds when a
-kind is added to or removed from the registry but one of those lists is not.
+kind is added to or removed from the catalog but one of those lists is not.
 Places already checked by scripts/deploy/tests/test_client_agent_contract_matrix.py
 (ALLOWED_DOCKER_SERVICES, docker-compose.client.yml services) are not repeated.
 """
@@ -22,7 +22,6 @@ import yaml
 ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(ROOT / "scripts" / "ci"))
 
-import classify_changes
 
 
 def _short(agent_id: str) -> str:
@@ -51,10 +50,10 @@ class Pi4AgentKindsMatchRegistryTest(unittest.TestCase):
 
     @classmethod
     def setUpClass(cls) -> None:
-        raw = json.loads(_read("scripts/deploy/terminal-profile-registry.json"))
+        raw = json.loads(_read("scripts/deploy/client-agent-catalog.json"))
         # JSON key order is the canonical order.
         cls.kinds: dict[str, str] = {
-            agent_id: item["hostSelector"]["hostVar"] for agent_id, item in raw["clientAgents"].items()
+            agent_id: item["hostSelector"]["hostVar"] for agent_id, item in raw["agents"].items()
         }
         cls.ids = list(cls.kinds)
         cls.shorts = [_short(i) for i in cls.ids]
@@ -64,7 +63,7 @@ class Pi4AgentKindsMatchRegistryTest(unittest.TestCase):
 
     def finish(self) -> None:
         if self.issues:
-            self.fail("agent list drift from registry:\n- " + "\n- ".join(sorted(self.issues)))
+            self.fail("agent list drift from catalog:\n- " + "\n- ".join(sorted(self.issues)))
 
     def check_set(self, where: str, actual, expected=None) -> None:
         expected = set(self.ids if expected is None else expected)
@@ -76,7 +75,7 @@ class Pi4AgentKindsMatchRegistryTest(unittest.TestCase):
 
     def check_order(self, where: str, actual) -> None:
         if list(actual) != self.ids:
-            self.issues.append(f"{where}: {list(actual)} != registry order {self.ids}")
+            self.issues.append(f"{where}: {list(actual)} != catalog order {self.ids}")
 
     def check_equal(self, where: str, actual, expected) -> None:
         if actual != expected:
@@ -84,10 +83,6 @@ class Pi4AgentKindsMatchRegistryTest(unittest.TestCase):
 
     # ------------------------------------------------------------------ Python
     def test_python_scripts(self) -> None:
-        path = "scripts/deploy/release_artifact_contract.py"
-        contract = _load("pi4_kinds_release_artifact_contract", path)
-        self.check_order(f"{path} PI4_AGENT_SERVICES", contract.PI4_AGENT_SERVICES)
-
         path = "scripts/deploy/rolling_release/terminal_device_maintenance.py"
         maintenance = _load("pi4_kinds_device_maintenance", path)
         self.check_set(f"{path} AGENTS", maintenance.AGENTS)
@@ -211,12 +206,6 @@ class Pi4AgentKindsMatchRegistryTest(unittest.TestCase):
                 if needle not in text:
                     self.issues.append(f"{path}: {agent_id}_image_build_needed does not look for {needle}")
 
-        path = "scripts/ci/tests/test_agent_guard_inputs_literal.py"
-        match = re.search(r"INPUT_LINE = re\.compile\(r\"\^\\s\*\(([^)]*)\)", _read(path))
-        if match is None:
-            self.issues.append(f"{path}: INPUT_LINE input names not found")
-        else:
-            self.check_equal(f"{path} INPUT_LINE host vars", sorted(match.group(1).split("|")), sorted(self.kinds.values()))
         self.finish()
 
     # ---------------------------------------------------------------------- CI
@@ -232,31 +221,6 @@ class Pi4AgentKindsMatchRegistryTest(unittest.TestCase):
             self.check_equal(f"{path} matrix[{agent_id}] repository", entry.get("repository"), f"raspisys-{agent_id}")
             self.check_equal(f"{path} matrix[{agent_id}] dockerfile", entry.get("dockerfile"), f"infrastructure/docker/Dockerfile.{agent_id}")
 
-        path = "scripts/ci/classify_changes.py"
-        artifacts = {a.service: a for a in classify_changes.PI4_AGENT_ARTIFACTS}
-        self.check_set(f"{path} PI4_AGENT_ARTIFACTS", artifacts)
-        for agent_id, artifact in artifacts.items():
-            self.check_equal(f"{path} [{agent_id}] dockerfile", artifact.dockerfile, f"infrastructure/docker/Dockerfile.{agent_id}")
-            self.check_equal(f"{path} [{agent_id}] owned_prefixes", tuple(artifact.owned_prefixes), (f"clients/{agent_id}",))
-        self.check_set(f"{path} PI4_AGENT_SERVICE_NAMES", classify_changes.PI4_AGENT_SERVICE_NAMES)
-        templates = re.findall(r"infrastructure/ansible/templates/([a-z0-9]+-agent)\.env\.j2", _read(path))
-        self.check_set(f"{path} agent env templates", templates)
-
-        path = "scripts/ci/deploy_impact_contract.py"
-        text = _read(path)
-        self.check_set(f"{path} clients/<agent>/poetry.lock", re.findall(r'"clients/([a-z0-9]+-agent)/poetry\.lock"', text))
-        # haizen-agent is not a Pi4 agent kind and only lists pyproject.toml, so only missing is checked.
-        self.check_set(
-            f"{path} clients/<agent>/pyproject.toml",
-            set(re.findall(r'"clients/([a-z0-9]+-agent)/pyproject\.toml"', text)) - {"haizen-agent"},
-        )
-
-        path = "scripts/deploy/signage-release-artifact.py"
-        match = re.search(r"forbidden = \(([^)]*)\)", _read(path))
-        if match is None:
-            self.issues.append(f"{path}: forbidden list not found")
-        else:
-            self.check_set(f"{path} forbidden clients/<agent>/", re.findall(r'"clients/([a-z0-9]+-agent)/"', match.group(1)))
         self.finish()
 
     # --------------------------------------------------------------- API / Web

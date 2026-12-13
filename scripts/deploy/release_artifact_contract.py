@@ -4,11 +4,13 @@
 from __future__ import annotations
 
 import argparse
+import importlib.util
 import json
 import re
 import sys
 from collections.abc import Sequence
 from dataclasses import asdict, dataclass
+from pathlib import Path
 from typing import Any
 
 GITHUB_OWNER = "denkoushi"
@@ -41,7 +43,22 @@ EXPECTED_IMAGE_REPOSITORIES = {
     "api": f"{GHCR_NAMESPACE}/raspisys-api",
     "web": f"{GHCR_NAMESPACE}/raspisys-web",
 }
-PI4_AGENT_SERVICES = ("nfc-agent", "barcode-agent", "torque-agent")
+
+
+def _load_catalog_agents():
+    """Read the client-agent catalog through the sibling registry module."""
+    path = Path(__file__).resolve().parent / "terminal_profile_registry.py"
+    name = "_pi4_catalog_terminal_profile_registry"
+    module = sys.modules.get(name)
+    if module is None:
+        spec = importlib.util.spec_from_file_location(name, path)
+        module = importlib.util.module_from_spec(spec)
+        sys.modules[name] = module
+        spec.loader.exec_module(module)
+    return module.load_client_agent_catalog()
+
+
+PI4_AGENT_SERVICES = tuple(agent.id for agent in _load_catalog_agents())
 SAFE_COMPOSE_PROJECT_RE = re.compile(r"[a-z0-9][a-z0-9_-]*")
 PI4_AGENT_SERVICE_SET = frozenset(PI4_AGENT_SERVICES)
 TORQUE_AGENT_REPOSITORY = f"{GHCR_NAMESPACE}/raspisys-torque-agent"

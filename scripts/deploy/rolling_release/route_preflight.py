@@ -80,6 +80,7 @@ REQUIRED_CANDIDATE_ARTIFACTS = (
     "scripts/deploy/rolling_release/backends/ansible.py",
     "scripts/deploy/rolling_release/backends/pi5.py",
     "scripts/deploy/terminal-profile-registry.json",
+    "scripts/deploy/client-agent-catalog.json",
     "scripts/deploy/pi5-blue-green.sh",
     "infrastructure/ansible/ansible.cfg",
 )

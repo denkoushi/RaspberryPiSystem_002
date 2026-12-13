@@ -10,11 +10,12 @@ changes that can hide removed build dependencies select the full suite.
 from __future__ import annotations
 
 import argparse
+import importlib.util
 import json
 import re
 import sys
 from dataclasses import dataclass
-from pathlib import PurePosixPath
+from pathlib import Path, PurePosixPath
 from typing import Iterable, Sequence
 
 
@@ -89,22 +90,27 @@ class Pi4AgentArtifact:
     owned_prefixes: tuple[str, ...]
 
 
-PI4_AGENT_ARTIFACTS = (
+def _load_catalog_agents():
+    """Read the client-agent catalog through the sibling registry module."""
+    path = Path(__file__).resolve().parents[1] / "deploy" / "terminal_profile_registry.py"
+    name = "_pi4_catalog_terminal_profile_registry"
+    module = sys.modules.get(name)
+    if module is None:
+        spec = importlib.util.spec_from_file_location(name, path)
+        module = importlib.util.module_from_spec(spec)
+        sys.modules[name] = module
+        spec.loader.exec_module(module)
+    return module.load_client_agent_catalog()
+
+
+_PI4_CATALOG_AGENTS = _load_catalog_agents()
+PI4_AGENT_ARTIFACTS = tuple(
     Pi4AgentArtifact(
-        service="nfc-agent",
-        dockerfile="infrastructure/docker/Dockerfile.nfc-agent",
-        owned_prefixes=("clients/nfc-agent",),
-    ),
-    Pi4AgentArtifact(
-        service="barcode-agent",
-        dockerfile="infrastructure/docker/Dockerfile.barcode-agent",
-        owned_prefixes=("clients/barcode-agent",),
-    ),
-    Pi4AgentArtifact(
-        service="torque-agent",
-        dockerfile="infrastructure/docker/Dockerfile.torque-agent",
-        owned_prefixes=("clients/torque-agent",),
-    ),
+        service=agent.id,
+        dockerfile=agent.dockerfile,
+        owned_prefixes=(agent.owned_prefix.rstrip("/"),),
+    )
+    for agent in _PI4_CATALOG_AGENTS
 )
 PI4_AGENT_PLATFORMS = (
     ("linux/arm64", "linux-arm64"),
@@ -148,9 +154,7 @@ PI4_KIOSK_RELEASE_FILES = frozenset(
         # the release staged nothing on the kiosks (2026-10-02, #1650).
         "infrastructure/ansible/inventory.yml",
         "infrastructure/ansible/templates/status-agent.conf.j2",
-        "infrastructure/ansible/templates/nfc-agent.env.j2",
-        "infrastructure/ansible/templates/barcode-agent.env.j2",
-        "infrastructure/ansible/templates/torque-agent.env.j2",
+        *(agent.env_template for agent in _PI4_CATALOG_AGENTS),
         "scripts/deploy/rolling_release/terminal_device_maintenance.py",
         "clients/status-agent/status-agent.py",
         "clients/status-agent/storage_health.py",
