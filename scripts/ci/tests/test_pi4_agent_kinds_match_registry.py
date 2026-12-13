@@ -45,14 +45,13 @@ class Pi4AgentKindsMatchRegistryTest(unittest.TestCase):
     def setUpClass(cls) -> None:
         # load_client_agent_catalog validates the catalog and keeps its order,
         # which is the canonical order.
-        cls.kinds: dict[str, str] = {
-            agent.id: agent.host_selector.host_var for agent in load_client_agent_catalog()
-        }
+        agents = load_client_agent_catalog()
+        cls.kinds: dict[str, str] = {agent.id: agent.host_selector.host_var for agent in agents}
         cls.status_signals: dict[str, list[str]] = {
-            item["shortName"]: item["statusSignals"] for item in raw["agents"].values()
+            agent.short_name: list(agent.status_signals) for agent in agents
         }
         cls.ids = list(cls.kinds)
-        cls.shorts = [item["shortName"] for item in raw["agents"].values()]
+        cls.shorts = [agent.short_name for agent in agents]
 
     def setUp(self) -> None:
         self.issues: list[str] = []
