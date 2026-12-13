@@ -3,7 +3,7 @@
 # Its order is the order every list below uses (the same as PI4_AGENT_SERVICES in
 # scripts/deploy/release_artifact_contract.py, which reads the same file).
 release_kiosk_client_agent_catalog: >-
-  {{ lookup('ansible.builtin.file', release_kiosk_controller_root ~ '/scripts/deploy/client-agent-catalog.json') | from_json }}
+  {{ lookup('ansible.builtin.file', release_kiosk_notice_project_dir ~ '/scripts/deploy/client-agent-catalog.json') | from_json }}
 release_kiosk_known_agent_services: "{{ release_kiosk_client_agent_catalog.agents | list }}"
 
 # Agents enabled on this Pi4: each catalog hostSelector, matched the same way as
