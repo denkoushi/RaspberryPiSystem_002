@@ -367,6 +367,8 @@ registry の中の重複(`componentHostSelectors`、`componentProfiles` と `pat
 3. 反映(Ansible)の直書きをカタログから作る形にし、compose の節を種類ごとのファイルに分ける。作られる中身は変わらないが Ansible の変更なので、キオスクの全台を同じ回で反映する。
    カタログ自身の変更をキオスクの全台に届ける部品(届け方)は、PR 1 では作らず PR 3 で作る。PR 1 にはカタログを実行時に読む反映側の読み手がまだ無いため。
    PR 3 では、カタログだけを変えた場合に、キオスクの `status-agent.conf` と compose が実際に作り直されるようにする。今の標準の反映は、`pi4AgentServices` が空だと設定の配布を飛ばすため、このままだと届かない(Astra のレビュー)。
+   結果(2026-12-13): カタログに専用の区分 `client-agent-catalog`(キオスクの全台)を付け、`classify_changes.py` の `PI4_KIOSK_RELEASE_FILES` にカタログを足した。inventory や `status-agent.conf.j2` と同じ既存の仕組みで、カタログだけの変更でも main が全部の部品のイメージを出し、反映が設定を配る。上の「届け方」の「部品のイメージは作り直さない」とは違い、イメージは作り直す(新しい配り方を作らず、既存の仕組みに乗せるため)。カタログには `portVariable`(ポートを変える inventory の変数名。NFC は null)を足した。イメージ名は `raspisys-<種類の名前>`、`.env` の置き場所は `clients/<種類の名前>/.env` の決まりで作り、カタログには足していない。
+   PR 3 で直書きのまま残したもの(種類ごとのプログラムに当たるため): トルクの Bluetooth まわりと切り替え(`torque_host.yml`、`torque_removal_quiesce.yml`、cutover の確認、`release_kiosk_torque_image`)、NFC の初回の導入(`pcscd`)と強化のための移行(`agents_hardened_prep.yml`)、`agent_lifecycle_classify.yml` の種類ごとの例外。`status-agent.conf.j2` の有効の旗3行と、`watch-cam.yml`・`zero-edge.yml` の旗を false にする行は、サイネージと Pi5 にも届くので PR 4 で直す。
 4. 端末のプログラムと status-agent.conf を1行の JSON の形にする。status-agent の入っている全台(キオスク、サイネージ、Pi5)を同じ回で反映する。
 5. Pi5 の API と管理画面を、作った TypeScript のファイルから読む形にする。Pi5 の反映。
 6. 「直書きを増やさない」確かめ(#3666 のテストの最後の形)と、手順書 `docs/runbooks/client-agent-addition.md` の「新しい種類の機器を足す」節を、カタログに1項目足す形に直す。

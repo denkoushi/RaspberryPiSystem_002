@@ -9,7 +9,6 @@ Places already checked by scripts/deploy/tests/test_client_agent_contract_matrix
 """
 from __future__ import annotations
 
-import json
 import re
 import sys
 import unittest
@@ -105,63 +104,56 @@ class Pi4AgentKindsMatchRegistryTest(unittest.TestCase):
 
     # ----------------------------------------------------------------- Ansible
     def test_release_kiosk_role(self) -> None:
+        # The role builds every agent list from the catalog, so what is checked here is that
+        # it reads the catalog and keeps no agent kind written out by hand.
         path = "infrastructure/ansible/roles/release_kiosk/vars/main.yml"
         variables = _yaml(path)
-        self.check_order(f"{path} release_kiosk_known_agent_services", variables["release_kiosk_known_agent_services"])
-        images = variables["release_kiosk_agent_images"]
-        self.check_set(f"{path} release_kiosk_agent_images", images)
-        for agent_id, value in images.items():
-            self.check_equal(
-                f"{path} release_kiosk_agent_images[{agent_id}]", value,
-                f"{{{{ release_kiosk_{_short(agent_id)}_image }}}}",
-            )
-        pairs = re.findall(
-            r"\['([a-z0-9-]+)'\] if \(\s*\(?\s*(\w+)", str(variables["release_kiosk_enabled_agent_services"])
+        self.assertIn("client-agent-catalog.json", str(variables["release_kiosk_client_agent_catalog"]))
+        self.check_equal(
+            f"{path} release_kiosk_known_agent_services", variables["release_kiosk_known_agent_services"],
+            "{{ release_kiosk_client_agent_catalog.agents | list }}",
         )
-        self.check_set(f"{path} release_kiosk_enabled_agent_services", [n for n, _ in pairs])
-        for name, host_var in pairs:
-            if name in self.kinds:
-                self.check_equal(f"{path} release_kiosk_enabled_agent_services[{name}] host var", host_var, self.kinds[name])
+        for name in ("release_kiosk_enabled_agent_services", "release_kiosk_agent_images",
+                     "release_kiosk_rollback_agent_images", "release_kiosk_agent_staged_files"):
+            self.assertIsInstance(variables[name], str, name)
+        for agent_id in self.ids:
+            for name in ("release_kiosk_known_agent_services", "release_kiosk_enabled_agent_services",
+                         "release_kiosk_rollback_agent_images"):
+                if agent_id in str(variables[name]):
+                    self.issues.append(f"{path} {name} names {agent_id} by hand")
+        # torque-agent has its own image variable; every other kind must not.
+        self.check_equal(
+            f"{path} release_kiosk_agent_images", re.findall(r"'([a-z0-9-]+-agent)'", variables["release_kiosk_agent_images"]),
+            ["torque-agent"] if "torque-agent" in self.ids else [],
+        )
+        self.check_set(f"{path} agent host files", variables["release_kiosk_agent_host_files"], ["torque-agent"])
 
         path = "infrastructure/ansible/roles/release_kiosk/defaults/main.yml"
         defaults = _yaml(path)
-        self.check_order(f"{path} release_kiosk_agent_services", defaults["release_kiosk_agent_services"])
+        self.check_equal(
+            f"{path} release_kiosk_agent_services", defaults["release_kiosk_agent_services"],
+            "{{ release_kiosk_known_agent_services }}",
+        )
         image_keys = {m.group(1) for k in defaults if (m := re.fullmatch(r"release_kiosk_([a-z0-9]+)_image", k))}
-        self.check_set(f"{path} release_kiosk_<name>_image", image_keys, self.shorts)
+        self.check_set(f"{path} release_kiosk_<name>_image", image_keys, ["torque"])
 
         path = "infrastructure/ansible/roles/release_kiosk/tasks/prepare.yml"
         facts: dict = {}
         for task in _yaml(path):
             facts.update(task.get("ansible.builtin.set_fact") or {})
-        candidate = facts.get("release_kiosk_candidate_images", {})
-        rollback = facts.get("release_kiosk_rollback_images", {})
-        self.check_set(f"{path} release_kiosk_candidate_images", candidate)
-        self.check_set(f"{path} release_kiosk_rollback_images", rollback)
-        for agent_id, value in candidate.items():
-            self.check_equal(
-                f"{path} release_kiosk_candidate_images[{agent_id}]", value,
-                f"{{{{ release_kiosk_{_short(agent_id)}_image }}}}",
-            )
-        for agent_id, value in rollback.items():
-            if not str(value).endswith(f"-{agent_id}"):
-                self.issues.append(f"{path} release_kiosk_rollback_images[{agent_id}]: {value!r} does not end with -{agent_id}")
+        self.check_equal(f"{path} release_kiosk_candidate_images", facts.get("release_kiosk_candidate_images"),
+                         "{{ release_kiosk_agent_images }}")
+        self.check_equal(f"{path} release_kiosk_rollback_images", facts.get("release_kiosk_rollback_images"),
+                         "{{ release_kiosk_rollback_agent_images }}")
 
         path = "infrastructure/ansible/roles/release_kiosk/tasks/health_checks.yml"
-        counts: dict[str, int] = {}
-        for task in _yaml(path):
-            if str(task.get("name", "")).startswith("Verify the Pi4 ") and "agent" in str(task["name"]):
-                for agent_id in re.findall(r"'([a-z0-9-]+-agent)' in", json.dumps(task.get("when"))):
-                    counts[agent_id] = counts.get(agent_id, 0) + 1
-        self.check_set(f"{path} per-agent health tasks", counts)
-        for agent_id, count in counts.items():
-            if count != 1:
-                self.issues.append(f"{path}: {agent_id} has {count} health tasks, expected 1")
+        probes = [t for t in _yaml(path) if str(t.get("name", "")).startswith("Verify the Pi4 ") and "agent" in str(t["name"])
+                  and "status-agent" not in str(t["name"])]
+        self.check_equal(f"{path} agent health tasks", [t["name"] for t in probes], ["Verify the Pi4 agents"])
+        self.assertIn("release_kiosk_known_agent_services", str(probes[0]["loop"]))
 
-        path = "infrastructure/ansible/roles/release_kiosk/templates/client-compose.yml.j2"
-        sections = re.findall(
-            r"\{%-? *if '([a-z0-9-]+)' in compose_services *-?%\}\n  \1:\n", _read(path)
-        )
-        self.check_set(f"{path} service sections", sections)
+        template_dir = "infrastructure/ansible/roles/release_kiosk/templates/client-compose"
+        self.check_set(f"{template_dir} per-agent parts", [f.name.removesuffix(".yml.j2") for f in (ROOT / template_dir).glob("*.yml.j2")])
         self.finish()
 
     def test_status_agent_and_common_role(self) -> None:

@@ -376,6 +376,8 @@ class ClassifyChangesTests(unittest.TestCase):
             "clients/status-agent/os_update_health.py",
             "clients/status-agent/status-agent.timer",
             "scripts/client/pi4-storage-maintenance.sh",
+            # The catalog alone must reach every kiosk: all agents are rebuilt and released.
+            "scripts/deploy/client-agent-catalog.json",
         ):
             with self.subTest(path=path):
                 result = self.classify(Change("M", path))

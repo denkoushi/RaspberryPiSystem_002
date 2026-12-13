@@ -318,7 +318,8 @@ class KioskGuiSessionTests(unittest.TestCase):
         transaction = next(t['ansible.builtin.set_fact']['release_kiosk_files']
                            for t in load('roles/release_kiosk/tasks/prepare.yml')
                            if t['name'] == 'Define the Pi4 staged file transaction')
-        context = dict(release_kiosk_services=[], release_kiosk_stage_dir='/stage',
+        # No agents are enabled here, so the role var that lists their staged files is empty.
+        context = dict(release_kiosk_services=[], release_kiosk_agent_staged_files=[], release_kiosk_stage_dir='/stage',
                        manage_kiosk_browser=True, release_torque_cutover=False)
         for transition in (False, True):
             rendered = environment().from_string(transaction).render(

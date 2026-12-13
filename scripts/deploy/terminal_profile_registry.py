@@ -35,6 +35,7 @@ _CLIENT_AGENT_KEYS = frozenset(
         "portPolicy",
         "defaultPort",
         "portEnvironment",
+        "portVariable",
         "healthEndpoint",
         "responseValidator",
         "component",
@@ -101,6 +102,8 @@ class ClientAgentContract:
     response_validator: str
     component: str
     host_selector: ComponentHostSelector
+    # The inventory variable that overrides defaultPort on a host (null when the port is never overridden).
+    port_variable: str | None = None
 
     @property
     def dockerfile(self) -> str:
@@ -361,6 +364,13 @@ def _parse_client_agents(value: Any) -> tuple[ClientAgentContract, ...]:
             raise RegistryError(
                 f"clientAgents.{agent_id}.portEnvironment must be a safe environment name"
             )
+        port_variable = item["portVariable"]
+        if port_variable is not None and (
+            not isinstance(port_variable, str) or _SAFE_HOST_VAR_RE.fullmatch(port_variable) is None
+        ):
+            raise RegistryError(
+                f"clientAgents.{agent_id}.portVariable must be null or a safe inventory variable name"
+            )
         health_endpoint = item["healthEndpoint"]
         if (
             not isinstance(health_endpoint, str)
@@ -412,6 +422,7 @@ def _parse_client_agents(value: Any) -> tuple[ClientAgentContract, ...]:
                 host_selector=ComponentHostSelector(
                     component=component, host_var=host_var, match=host_match
                 ),
+                port_variable=port_variable,
             )
         )
     return tuple(sorted(agents, key=lambda agent: agent.id))
