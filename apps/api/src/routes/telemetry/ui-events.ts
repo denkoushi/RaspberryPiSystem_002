@@ -1,4 +1,4 @@
-import type { FastifyInstance, FastifyRequest } from 'fastify';
+import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { z } from 'zod';
 
 import { authenticate } from '../../lib/auth.js';
@@ -26,16 +26,16 @@ const uiEventSchema = z
 
 const uiEventsBodySchema = z.object({ events: z.array(uiEventSchema).min(1).max(MAX_EVENTS_PER_REQUEST) }).strict();
 
-async function authenticateUiTelemetry(request: FastifyRequest): Promise<void> {
+async function authenticateUiTelemetry(request: FastifyRequest, reply: FastifyReply): Promise<void> {
   if (typeof request.headers.authorization === 'string' && request.headers.authorization.trim().length > 0) {
     try {
-      await authenticate(request);
+      await authenticate(request, reply);
       return;
     } catch {
       // Bearer が無効でも有効な x-client-key があれば端末認証へフォールバックする
     }
   }
-  await requireDeviceKeyOrViewer(request);
+  await requireDeviceKeyOrViewer(request, reply);
 }
 
 /** UI 操作テレメトリ。DB には書かず、構造化ログ(event: 'ui_activity')として出すだけ。 */
