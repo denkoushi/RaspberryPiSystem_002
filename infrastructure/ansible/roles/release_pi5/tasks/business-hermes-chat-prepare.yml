@@ -133,6 +133,15 @@
     - { key: PHOTO_TOOL_EMBEDDING_MODEL_ID, value: "{{ photo_tool_embedding_model_id | default('') }}" }
     - { key: PHOTO_TOOL_SIMILARITY_MAX_COSINE_DISTANCE, value: "{{ photo_tool_similarity_max_cosine_distance | default('0.22') }}" }
     - { key: PHOTO_TOOL_LABEL_ASSIST_MAX_COSINE_DISTANCE, value: "{{ photo_tool_label_assist_max_cosine_distance | default('0.14') }}" }
+    # パレット追跡。既定 OFF。inventory / Vault の値はここで渡さないと API に届かない
+    - { key: PALLET_TRACKING_ENABLED, value: "{{ pallet_tracking_enabled | default(false) | bool | ternary('true', 'false') }}" }
+    - { key: PALLET_VISION_URL, value: "{{ pallet_vision_url | default('') }}" }
+    - { key: PALLET_VISION_API_KEY, value: "{{ pallet_vision_api_key | default('') }}" }
+    - { key: PALLET_VISION_TIMEOUT_MS, value: "{{ pallet_vision_timeout_ms | default('60000') }}" }
+    - { key: PALLET_CAMERA_SECRET_KEY, value: "{{ pallet_camera_secret_key | default('') }}" }
+    - { key: PALLET_TRACKING_RETENTION_DAYS, value: "{{ pallet_tracking_retention_days | default('30') }}" }
+    - { key: PALLET_TRACKING_MAX_BYTES, value: "{{ pallet_tracking_max_bytes | default('80000000000') }}" }
+    - { key: PALLET_TRACKING_MAX_LAG_SEC, value: "{{ pallet_tracking_max_lag_sec | default('600') }}" }
     # 要領書音声認識の中継フラグ（既定 OFF）。inventory の値はここで渡さないと API に届かない
     - { key: PROCEDURE_SPEECH_TO_TEXT_ENABLED, value: "{{ procedure_speech_to_text_enabled | default(false) | bool | ternary('true', 'false') }}" }
     - { key: PROCEDURE_MEETING_TRANSCRIBE_ENABLED, value: "{{ procedure_meeting_transcribe_enabled | default(false) | bool | ternary('true', 'false') }}" }

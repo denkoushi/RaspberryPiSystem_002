@@ -27,6 +27,7 @@
     {"match": "prefix", "path": "scripts/pi4_sd_backup/", "component": "pi5-control"},
     {"match": "exact", "path": "scripts/deploy/production_config_contract.py", "component": "server-app"},
     {"match": "exact", "path": "scripts/deploy/signage-runtime-proof.py", "component": "signage-role"},
+    {"match": "exact", "path": "scripts/deploy/client-agent-catalog.json", "component": "client-agent-catalog"},
     {"match": "prefix", "path": "scripts/deploy/", "component": "deploy-control"},
     {"match": "prefix", "path": "apps/api/prisma/migrations/", "component": "migration"},
     {"match": "prefix", "path": "apps/api/", "component": "server-app"},
@@ -84,6 +85,7 @@
     "server-app": [],
     "status-agent": ["kiosk", "signage"],
     "kiosk-role": ["kiosk"],
+    "client-agent-catalog": ["kiosk"],
     "client-role": ["kiosk", "signage"],
     "signage-role": ["signage"],
     "global": ["kiosk", "signage"]

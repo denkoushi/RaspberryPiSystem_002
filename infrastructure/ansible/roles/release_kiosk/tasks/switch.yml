@@ -104,6 +104,19 @@
     release_kiosk_torque_guard_introduced: "{{ 'LoadState=not-found' in release_kiosk_torque_guard_before.stdout_lines }}"
   when: release_kiosk_torque_host_managed | bool
 
+- name: Stop status-agent while its program and conf are replaced
+  # The conf and the program change format together; a run between the two copies would
+  # report no agents to the Pi5. The timer is restarted below (or by the rollback).
+  ansible.builtin.systemd:
+    name: "{{ item }}"
+    state: stopped
+  loop:
+    - status-agent.timer
+    - status-agent.service
+  when:
+    - not (release_kiosk_first_install | bool)
+    - release_kiosk_services | length > 0
+
 - name: Install the staged Pi4 release files with standard backups
   ansible.builtin.copy:
     src: "{{ item.src }}"

@@ -10,19 +10,21 @@ related_code:
   - infrastructure/ansible/inventory.yml
   - clients/barcode-agent
   - clients/status-agent
-  - scripts/deploy/terminal-profile-registry.json
+  - scripts/deploy/client-agent-catalog.json
   - scripts/deploy/tests/test_client_agent_contract_matrix.py
+  - scripts/ci/tests/test_pi4_agent_kinds_match_registry.py
 related_docs:
   - ./torque-usage-lease-cutover.md
   - ./assembly-torque-agent.md
   - ../plans/pi4-peripheral-change-execplan.md
   - ../guides/deployment.md
 validation:
-  - python3 scripts/deploy/tests/test_client_agent_contract_matrix.py
+  - python3 scripts/deploy/generate_client_agent_catalog_ts.py --check
+  - python3 -m unittest discover -s scripts/ci/tests
+  - python3 -m unittest scripts.deploy.tests.test_client_agent_contract_matrix
   - pnpm test:deploy-contracts
 open_items:
   - NFC リーダーの別個体への交換は未確認
-  - 新しい種類の足し方は M5(部品の種類の一覧を1か所にまとめる)の後に直す
 supersedes: null
 superseded_by: null
 ---
@@ -87,19 +89,32 @@ Pi4 キオスク(8台)につなぐ機器の変わり方ごとに、何をする�
 
 ## 新しい種類の機器を足す
 
-部品の種類の名前は今、複数の場所に直書きされている(2026-12-13 に `rg` で確認した、見つけた分だけ)。M5 で1か所にまとめる前なので、足すときは次のすべてと CI・テストを確かめる。M5 が済んだらこの節を直す。
+部品の種類の一覧は `scripts/deploy/client-agent-catalog.json` の1か所にある(M5)。反映(Ansible)、`status-agent.conf`、CI のイメージ作成の行列、Pi5 の API と管理画面の札・通知の題は、ここから作られる。種類の名前を別の場所に書き足さない。
 
-- 反映: `infrastructure/ansible/roles/release_kiosk/vars/main.yml`、`defaults/main.yml`、`tasks/prepare.yml:207`、`templates/client-compose.yml.j2`、`infrastructure/ansible/templates/status-agent.conf.j2`
-- 契約: `scripts/deploy/release_artifact_contract.py:44`、`terminal-runtime-manifest.py:95`、`terminal-agent-health-probe.py:19`、`rolling_release/terminal_device_maintenance.py:11`、`terminal-profile-registry.json`、`agent_skip_check.py`、`torque_component_adoption.py`
-- 状態報告: `clients/status-agent/terminal_agent_health.py:57`
-- Pi5: `apps/api/src/services/clients/client-telemetry-alert-policy.ts:28`、`client-peripheral-state.service.ts:19`
-- CI: `scripts/ci/classify_changes.py:99`、`.github/workflows/ci.yml`
-
-登録の流れ(`terminal-profile-registry.json` の `clientAgents`):
-1. agent ID、Compose service、`.env` の絶対パス、Ansible の template、component、host selector を定義する。port は `fixed` か `configurable` かを明記する。
-2. health の endpoint と検証 ID を、agent、probe、Ansible の readiness で同じにする。
-3. Compose に service と `env_file` を足す。Ansible は設定配布と container の起動を分ける。
-4. `roles/common/tasks/main.yml` の変更分類、runtime manifest、rollback paths(`.env`)、path mapping を揃える。
-5. `python3 scripts/deploy/tests/test_client_agent_contract_matrix.py` と `pnpm test:deploy-contracts` を通す。別の実行器は作らない。
-- 受入条件: matrix test が余剰・不足なしを示し、候補の反映の前に exact-SHA の preflight と health を read-only で確認する。
-- 旧 `change-detector.sh`・`impact-analyzer.sh` は 2026-10-17 に削除済み。復活させない。
+1. カタログに1項目足す。項目の順が管理画面の札の並びになる。
+   - `composeService`・`component`(種類の名前。`<名前>-agent`)、`runtimeEnvPath`、`envTemplate`
+   - ポート: `portPolicy`(`fixed` か `configurable`)、`defaultPort`、`portEnvironment`、`portVariable`(inventory で変えられるときの変数名。変えられないなら null)
+   - `healthEndpoint`、`responseValidator`
+   - `hostSelector`(どの inventory の値で有効にするか)
+   - `shortName`(状態の記録と Pi5 への報告の名前)、`statusSignals`、`peripheralDisconnect`(外れの信号名と、警報を出すか)
+   - `displayNames`(`adminChip` は管理画面の札、`notice` は通知の題)
+2. 生成物を作り直す: `python3 scripts/deploy/generate_client_agent_catalog_ts.py`(`packages/shared-types/src/client-agents/catalog.generated.ts` が変わる)。
+3. 種類ごとのプログラムを足す。足し忘れはテストが場所の名前付きで落ちる。
+   - 部品の本体: `clients/<名前>/` と `infrastructure/docker/Dockerfile.<名前>`
+   - 反映: `infrastructure/ansible/templates/<名前>.env.j2`、`roles/client/tasks/<名前>.yml` と `<名前>-lifecycle.yml`(`roles/client/tasks/main.yml` から hostSelector の値で読む)、compose の部分 `roles/release_kiosk/templates/client-compose/<名前>.yml.j2`、`roles/common/tasks/main.yml` のイメージ作成と作り直しの判定(`<短い名前>_agent_image_build_needed`、`<短い名前>_agent_runtime_recreate_needed`)、`infrastructure/docker/docker-compose.client.yml`
+   - 反映の後の確認: `scripts/deploy/terminal-agent-health-probe.py` の表(カタログを読まない。カタログとの食い違いは `test_client_agent_contract_matrix.py` が止める)と、同じファイルの応答の検査(`responseValidator` の ID ごとの処理。表だけ足すと知らない ID として拒否される。テストでは落ちない)、`terminal-runtime-manifest.py` の `ALLOWED_DOCKER_SERVICES`
+   - compose の部分の期待値: `scripts/deploy/tests/test_client_agent_contract_matrix.py` の `legacy_mounts` と `hardened_contract`(マウント、グループ、許可する機器)。ここに足さないと新しい種類の compose は確かめられない(テストでは落ちない)。
+   - 期待値に今の3種類を書いているテスト: `scripts/ci/tests/test_classify_changes.py`、`test_classify_event_changes.py`、`test_staging_inventory_boundary.py`。新しい種類を足すと落ちるので、期待値に足す。
+   - 状態報告: `clients/status-agent/terminal_agent_health.py` の `EVALUATED_AGENTS` と応答の検査(`evaluate_agent` と `_peripheral_report`)。検査の無い種類が conf に来ると status-agent は止まる。
+4. テストで落ちない所を自分で確かめる(2026-12-13 に、試しの4種類目をカタログに足して確かめた)。
+   - 使う機器のグループ(`roles/release_kiosk/tasks/agents_hardened_prep.yml` の plugdev・dialout・input)
+   - 外せない種類にする場合(今は NFC だけ。`tasks/agent_lifecycle_classify.yml`)
+   - CI の部品のテストの実行(`.github/workflows/ci.yml` の pytest の対象と `PYTHONPATH`)
+   - 秘密の値が要るなら vault と `infrastructure/ansible/normal-factory-vault-placeholders.yml`
+   - `.env` を控えに含めるか(`scripts/server/backup*.sh`、`scripts/google_drive_dr/source_policy.py`。今は NFC だけ)と `.gitignore`
+   - 画面(ブラウザ)が部品に直接つなぐ場合の URL の配線(バーコードの例: `web_barcode_agent_ws_url` → `VITE_BARCODE_AGENT_WS_URL`。`templates/docker.env.j2`、`web.env.j2`、`release-build-contract.json.j2`、`scripts/deploy/production_config_contract.py`)
+   - compose のヘルスチェックにポートを直書きする場合は、`portVariable` を Ansible の変数(inventory、group_vars、host_vars、role の defaults)で変えない(テストが止める)。
+5. 確かめる: `python3 scripts/deploy/generate_client_agent_catalog_ts.py --check`、`python3 -m unittest discover -s scripts/ci/tests`、`python3 -m unittest scripts.deploy.tests.test_client_agent_contract_matrix`、`pnpm test:deploy-contracts`。
+- 反映: カタログの変更はキオスクの全台が対象になる(`terminal-profile-registry.json` の区分 `client-agent-catalog`。`classify_changes.py` の `PI4_KIOSK_RELEASE_FILES` にもカタログが入っている)。Pi5 は生成物を通して作り直しになる。新しい部品は「部品を入れる」と同じく inventory で有効にした端末にだけ入る。
+- 受入条件: 上のテストがすべて通る。入れた端末で部品のコンテナが動いて health が通り、管理画面の札と status-agent の報告に新しい種類が出る。
+- 戻し方: 入れた端末は反映の rollback。種類そのものを消すときは、先に全端末で無効にして外してから、カタログの項目と種類ごとのプログラムを消す。

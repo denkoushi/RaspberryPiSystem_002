@@ -3,6 +3,7 @@ import { z } from 'zod';
 
 import { authorizeRoles } from '../../lib/auth.js';
 import { ApiError } from '../../lib/errors.js';
+import { hasJpegMagic } from '../../lib/jpeg-magic.js';
 import { acceptWatchCameraFrame, listWatchCameraFrames, readWatchCameraFrame, watchCameraQuerySchema } from '../../services/watch-camera/watch-camera.service.js';
 import { deleteSampleSession, labelSampleFrame, listSampleCameras, listSampleFrames, listSampleSessions, readSampleFrame, sampleFrameIdSchema, sampleFramesSchema, sampleIdSchema, sampleImageSchema, sampleLabelSchema, sampleListSchema, sampleStartSchema, startSampleSession, stopSampleSession } from '../../services/watch-camera/watch-camera-sample.service.js';
 import { normalizeClientKey, requireClientDevice } from '../kiosk/shared.js';
@@ -33,7 +34,7 @@ export async function registerWatchCameraRoutes(app: FastifyInstance): Promise<v
       const { clientDevice } = await requireClientDevice(request.headers['x-client-key']);
       if (!clientDevice.name.startsWith('zero-edge-cam-')) throw new ApiError(403, '監視カメラ端末ではありません');
       if (request.headers['content-type']?.split(';')[0].trim().toLowerCase() !== 'image/jpeg'
-        || !Buffer.isBuffer(request.body) || !request.body.subarray(0, 3).equals(Buffer.from([0xff, 0xd8, 0xff]))) {
+        || !Buffer.isBuffer(request.body) || !hasJpegMagic(request.body)) {
         throw new ApiError(400, 'JPEGの形式が正しくありません');
       }
       acceptWatchCameraFrame(clientDevice.id, request.body);

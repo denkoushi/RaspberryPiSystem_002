@@ -49,14 +49,8 @@ def evaluate(text: str, **context):
 
 def probed_agents(services: list[str]) -> list[str]:
     """Which agent health probes health_checks.yml runs when release_kiosk_services is `services`."""
-    probes = {NFC: "Verify the Pi4 NFC agent", BAR: "Verify the Pi4 barcode agent", TOR: "Verify the Pi4 torque agent"}
-    result = []
-    for agent, name in probes.items():
-        when = role_task("health_checks.yml", name)["when"]
-        conditions = when if isinstance(when, list) else [when]
-        if all(evaluate(c, release_kiosk_services=services, release_torque_cutover=False) for c in conditions):
-            result.append(agent)
-    return result
+    loop = role_task("health_checks.yml", "Verify the Pi4 agents")["loop"]
+    return evaluate(loop, release_kiosk_known_agent_services=list(KNOWN), release_kiosk_services=services, release_torque_cutover=False)
 
 
 class Outcome(NamedTuple):

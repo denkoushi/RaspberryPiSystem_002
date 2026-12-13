@@ -31,6 +31,33 @@
   changed_when: false
   when: (release_kiosk_check_services | default(release_kiosk_services)) | length > 0
 
+- name: Read the Pi4 status-agent configuration
+  ansible.builtin.slurp:
+    src: /etc/raspi-status-agent.conf
+  register: release_kiosk_status_agent_config_content
+  no_log: true
+  # A rollback restores the previous conf, which may predate this line or the inventory change.
+  when:
+    - release_kiosk_verify_agents_list | default(true) | bool
+    - (release_kiosk_check_services | default(release_kiosk_services)) | length > 0
+
+- name: Verify the Pi4 status-agent configuration lists the enabled agents
+  ansible.builtin.assert:
+    that:
+      - >-
+        (release_kiosk_status_agent_config_content.content | b64decode).splitlines()
+        | select('match', '^TERMINAL_AGENTS_JSON=') | list | length == 1
+      - >-
+        (((release_kiosk_status_agent_config_content.content | b64decode).splitlines()
+        | select('match', '^TERMINAL_AGENTS_JSON=') | first)
+        | regex_replace("^TERMINAL_AGENTS_JSON='(.*)'$", '\\1') | from_json
+        | map(attribute='service') | list) == release_kiosk_enabled_agent_services
+    quiet: true
+  no_log: true
+  when:
+    - release_kiosk_verify_agents_list | default(true) | bool
+    - (release_kiosk_check_services | default(release_kiosk_services)) | length > 0
+
 - name: Verify the Pi4 status-agent service is loaded and healthy
   ansible.builtin.command:
     argv:
@@ -49,43 +76,26 @@
   changed_when: false
   when: (release_kiosk_check_services | default(release_kiosk_services)) | length > 0
 
-- name: Verify the Pi4 NFC agent
+- name: Verify the Pi4 agents
   ansible.builtin.uri:
-    url: http://127.0.0.1:7071/api/agent/status
+    url: "http://127.0.0.1:{{ lookup('ansible.builtin.vars', agent.portVariable, default=agent.defaultPort) if agent.portVariable else agent.defaultPort }}{{ agent.healthEndpoint }}"
     method: GET
     status_code: 200
     timeout: 10
-  register: release_kiosk_nfc_health
+  register: release_kiosk_agent_health
   retries: 5
   delay: 3
-  until: release_kiosk_nfc_health.status == 200
-  when: "'nfc-agent' in (release_kiosk_check_services | default(release_kiosk_services))"
-
-- name: Verify the Pi4 barcode agent
-  ansible.builtin.uri:
-    url: "http://127.0.0.1:{{ barcode_agent_rest_port | default(7072) }}/api/agent/status"
-    method: GET
-    status_code: 200
-    timeout: 10
-  register: release_kiosk_barcode_health
-  retries: 5
-  delay: 3
-  until: release_kiosk_barcode_health.status == 200
-  when: "'barcode-agent' in (release_kiosk_check_services | default(release_kiosk_services))"
-
-- name: Verify the Pi4 torque agent
-  ansible.builtin.uri:
-    url: "http://127.0.0.1:{{ torque_agent_local_port | default(7073) }}/health"
-    method: GET
-    status_code: 200
-    timeout: 10
-  register: release_kiosk_torque_health
-  retries: 5
-  delay: 3
-  until: release_kiosk_torque_health.status == 200
-  when:
-    - "'torque-agent' in (release_kiosk_check_services | default(release_kiosk_services))"
-    - not (release_torque_cutover | default(false) | bool)
+  until: release_kiosk_agent_health.status == 200
+  vars:
+    agent: "{{ release_kiosk_client_agent_catalog.agents[item] }}"
+  # Torque cutover checks the torque endpoint in its own phase.
+  loop: >-
+    {{
+      release_kiosk_known_agent_services
+      | select('in', release_kiosk_check_services | default(release_kiosk_services))
+      | reject('in', ['torque-agent'] if (release_torque_cutover | default(false) | bool) else [])
+      | list
+    }}
 
 - name: Verify the kiosk Web endpoint
   ansible.builtin.uri:

@@ -124,7 +124,7 @@ Ansibleはinventoryで有効なNFC、バーコード、トルクレンチAgent�
 
 同一episodeでは通知を1件に抑え、復旧をINFOで記録した後の再発は新しいepisodeとして通知します。NFC UID、`lastEvent`、token、URL、Agentの生レスポンスは状態ファイル・ClientLog・Slackへ送りません。APIが受理できなかったログは通知済みにせず、次のtimer実行で再送します。Slack配送自体の一時失敗は、既存AlertDeliveryが再試行します。
 
-`TERMINAL_AGENT_HEALTH_*_ENABLED`は端末で手動変更せずinventoryを正本とします。NFCキュー滞留は自動削除しません。業務イベントの可能性があるため、原因を確認してから明示的に扱います。
+`TERMINAL_AGENTS_JSON`は端末で手動変更せずinventoryを正本とします。NFCキュー滞留は自動削除しません。業務イベントの可能性があるため、原因を確認してから明示的に扱います。
 
 運用確認:
 

@@ -1,3 +1,4 @@
+import { clamp } from '../../../../lib/number-utils';
 import { parseLeaderBoardRequiredMinutes } from '../parseLeaderBoardRequiredMinutes';
 
 import { normalizeLeaderBoardGanttCapacityMinutes } from './leaderBoardGanttCapacity';
@@ -44,8 +45,6 @@ export type LeaderBoardGanttSlotLayout = {
   rulerHeightPx: number;
   totalRequiredMinutes: number;
 };
-
-const clamp = (value: number, min: number, max: number): number => Math.min(max, Math.max(min, value));
 
 function resolveAvailableWorkHeightPx(availableWorkHeightPx: number): number {
   if (!Number.isFinite(availableWorkHeightPx) || availableWorkHeightPx <= 0) {

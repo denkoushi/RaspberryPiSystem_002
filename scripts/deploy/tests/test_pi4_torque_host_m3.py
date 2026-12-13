@@ -17,6 +17,13 @@ from scripts.deploy.tests import test_pi4_agent_lifecycle_m2 as m2
 TASKS = m2.TASKS
 CLIENT_TASKS = m2.ROOT / "infrastructure/ansible/roles/client/tasks"
 NFC, TORQUE = m2.NFC, m2.TORQUE
+
+
+def when_expression(task: dict) -> str:
+    when = task["when"]
+    return " and ".join(f"({item})" for item in ([when] if isinstance(when, str) else when))
+
+
 GUARD_UNIT = "/etc/systemd/system/torque-bluetooth-guard.service"
 TORQUE_DESTS = [
     "/usr/local/libexec/torque-bluetooth-adapter",
@@ -128,8 +135,8 @@ class Pi4TorqueHostM3Tests(unittest.TestCase):
         dump = {
             "changed": "release_kiosk_torque_host_changed",
             "controller": "release_kiosk_torque_controller",
-            "power_off": m2.when_expression(m2.task_named(path, "Power the exact torque Bluetooth controller OFF for changed or new torque host files")),
-            "status": m2.when_expression(m2.task_named(path, "Require the torque guard to keep the controller OFF")),
+            "power_off": when_expression(m2.task_named(path, "Power the exact torque Bluetooth controller OFF for changed or new torque host files")),
+            "status": when_expression(m2.task_named(path, "Require the torque guard to keep the controller OFF")),
         }
         return self.ansible(tasks, variables, dump)
 

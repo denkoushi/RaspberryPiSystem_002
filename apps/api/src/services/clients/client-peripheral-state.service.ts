@@ -1,5 +1,9 @@
 import crypto from 'crypto';
 import { AlertSeverity, type Prisma } from '@prisma/client';
+import {
+  TERMINAL_AGENT_DISCONNECT_SIGNALS,
+  TERMINAL_AGENTS_ALERTING_ON_DISCONNECT
+} from '@raspi-system/shared-types';
 
 import { prisma } from '../../lib/prisma.js';
 import { logger } from '../../lib/logger.js';
@@ -15,10 +19,12 @@ import {
 
 export type { PeripheralReportInput } from './client-peripheral-state-policy.js';
 
+// 外れの警報を出す種類と信号名はカタログの peripheralDisconnect から作る。
 // トルクはレンチの電源オフ・自動オフでも ready が偽になる。実機で自動電源オフの長さを確かめるまでは表示だけで警報を出さない。
-const ALERTING_AGENTS: ReadonlySet<string> = new Set(['nfc', 'barcode']);
+const ALERTING_AGENTS: ReadonlySet<string> = new Set(TERMINAL_AGENTS_ALERTING_ON_DISCONNECT);
+const DISCONNECT_SIGNALS: Readonly<Record<string, string>> = TERMINAL_AGENT_DISCONNECT_SIGNALS;
 
-const signalOf = (agent: string) => (agent === 'torque' ? 'runtime' : 'reader');
+const signalOf = (agent: string) => DISCONNECT_SIGNALS[agent] ?? 'reader';
 // 旧経路(端末が送る unhealthy ログ)と同じ型。旧経路で開いた件もこの型で引き継いで閉じる。
 const alertTypeOf = (agent: string) => terminalAgentAlertType(agent, signalOf(agent));
 const openAlertWhere = (clientId: string, agent: string): Prisma.AlertWhereInput => ({

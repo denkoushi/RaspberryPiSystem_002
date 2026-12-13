@@ -20,6 +20,7 @@ const cardPaths: Record<KioskReorderableHeaderTabId, string> = {
   inventory_settings: 'M3 4h18v6H3zM5 10v11h14V10M9 14h6',
   shelf_master: 'M4 3v18M20 3v18M4 10h16M4 19h16M7 4h5v6H7zM12 13h5v6h-5z',
   pallet_visualization: 'M3 17h18v4H3zM6 17v4m12-4v4M5 3h14v11H5zM12 3v11M5 8h14',
+  pallet_tracking: 'M3 5h18v14H3zM7 15l3-4 3 3 4-6M9 8h.01',
   purchase_order_lookup: 'M4 3h10v6M4 3v18h8M14 3l6 6h-6V3M16 12a4 4 0 1 0 0 8 4 4 0 0 0 0-8M19 19l3 3',
   machine_signal: 'M3 12h4l3-8 4 16 3-8h4',
   rigging_analytics: 'M4 20V10h4v10m4 0V4h4v16m4 0v-6M2 21h20',

@@ -20,6 +20,8 @@ export type VisionCompletionInput = {
   jsonOutput?: boolean;
   /** 未指定時はプロバイダの timeoutMs。DGX ゲートウェイ側の上限（120 秒）を超えないこと。 */
   timeoutMs?: number;
+  /** true のとき送り先のリダイレクトに従わず失敗にする(映像を別のホストへ送らない用途)。 */
+  rejectRedirects?: boolean;
 };
 
 export type VisionCompletionResult = {

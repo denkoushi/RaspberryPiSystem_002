@@ -5,6 +5,8 @@ import {
   type SelfInspectionReductionPolicy
 } from '@raspi-system/shared-types';
 
+import { median } from '../../../lib/number-utils';
+
 import {
   REDUCTION_PROCESS_LABELS,
   formatCpk,
@@ -67,13 +69,6 @@ const BLOCKER_LABELS: Record<Blocker, string> = {
   noRecheck: '再測定なし',
   gap: '測り方の差'
 };
-
-function median(values: readonly number[]): number | null {
-  if (values.length === 0) return null;
-  const sorted = [...values].sort((a, b) => a - b);
-  const mid = Math.floor(sorted.length / 2);
-  return sorted.length % 2 === 0 ? (sorted[mid - 1]! + sorted[mid]!) / 2 : sorted[mid]!;
-}
 
 /** 減らすのを止めている条件。データ不足のせいで保留になっているだけの Cpk は数えない。 */
 function blockersOf(row: ReductionRow, policy: SelfInspectionReductionPolicy): Blocker[] {

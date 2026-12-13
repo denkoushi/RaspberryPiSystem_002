@@ -1,8 +1,9 @@
 ---
 # Separate from the standard fleet deployment, like the Business Pi5 DR lane.
-# It only installs a runner on the Pi5; the Pi4 kiosks are read over SSH into a
-# restic repository on the Pi5 SSD, which is then copied to Google Drive, when
-# the (disabled-by-default) weekly timer or an operator starts a backup.
+# It only installs a runner on the Pi5. When the (disabled-by-default) weekly timer
+# or an operator starts a backup, rsync over SSH brings a per-kiosk mirror on the
+# Pi5 SSD up to date with changed files only; restic snapshots the mirrors into a
+# repository on the SSD, which is then copied to Google Drive.
 - name: Configure the weekly Pi4 SD-card backup on the Business Pi5
   hosts: raspberrypi5
   gather_facts: false
@@ -18,6 +19,8 @@
     pi4_sd_backup_password_file: /etc/raspi-google-drive-dr/restic-password
     # Working copy on the Pi5 SSD for fast LAN restores, plus an off-site copy.
     pi4_sd_backup_repository: /var/lib/raspi-pi4-sd-backup/repository
+    # Unencrypted per-kiosk copies of / and /boot/firmware (about 7 GB each).
+    pi4_sd_backup_mirror_root: /var/lib/raspi-pi4-sd-backup/mirror
     pi4_sd_backup_offsite_repository: rclone:google-drive:RaspberryPiSystem_002/pi4-sd
     pi4_sd_backup_pi5_ssh_user: "{{ ansible_user }}"
     pi4_sd_backup_timer_enabled: false
@@ -59,10 +62,11 @@
       no_log: true
 
   tasks:
-    - name: Install tools for backup (restic, rclone) and restore (sfdisk, mkfs, partprobe)
+    - name: Install tools for backup (rsync, restic, rclone) and restore (sfdisk, mkfs, partprobe)
       ansible.builtin.package:
         name:
           - python3
+          - rsync
           - restic
           - rclone
           - fdisk

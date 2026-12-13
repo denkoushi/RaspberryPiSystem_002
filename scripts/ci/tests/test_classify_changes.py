@@ -366,6 +366,7 @@ class ClassifyChangesTests(unittest.TestCase):
             "infrastructure/ansible/roles/kiosk/defaults/main.yml",
             "infrastructure/ansible/inventory.yml",
             "infrastructure/ansible/templates/status-agent.conf.j2",
+            "infrastructure/ansible/templates/client-agent-enabled-services.j2",
             "infrastructure/ansible/templates/nfc-agent.env.j2",
             "infrastructure/ansible/roles/release_kiosk/tasks/prepare.yml",
             "infrastructure/ansible/roles/release_kiosk/templates/client-compose.yml.j2",
@@ -376,6 +377,8 @@ class ClassifyChangesTests(unittest.TestCase):
             "clients/status-agent/os_update_health.py",
             "clients/status-agent/status-agent.timer",
             "scripts/client/pi4-storage-maintenance.sh",
+            # The catalog alone must reach every kiosk: all agents are rebuilt and released.
+            "scripts/deploy/client-agent-catalog.json",
         ):
             with self.subTest(path=path):
                 result = self.classify(Change("M", path))

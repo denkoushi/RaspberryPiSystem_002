@@ -1,3 +1,4 @@
+import { TERMINAL_AGENT_ADMIN_LABELS } from '@raspi-system/shared-types';
 import clsx from 'clsx';
 
 import type { ClientPeripheralStatus, ClientStatusEntry } from '../../api/client';
@@ -11,7 +12,7 @@ export function hasOpenPeripheralAlert(status: ClientStatusEntry | null) {
   );
 }
 
-const PERIPHERAL_LABELS: Record<string, string> = { nfc: 'NFC', barcode: 'バーコード', torque: 'トルク' };
+const PERIPHERAL_LABELS: Record<string, string> = TERMINAL_AGENT_ADMIN_LABELS;
 
 function peripheralChip(peripheral: ClientPeripheralStatus) {
   if (peripheral.stale) {

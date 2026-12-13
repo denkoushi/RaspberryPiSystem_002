@@ -8,10 +8,15 @@
       "portPolicy": "fixed",
       "defaultPort": 7071,
       "portEnvironment": "REST_PORT",
+      "portVariable": null,
       "healthEndpoint": "/api/agent/status",
       "responseValidator": "nfc-agent-status-v1",
       "component": "nfc-agent",
-      "hostSelector": {"hostVar": "nfc_agent_client_id", "match": "non-empty-string"}
+      "hostSelector": {"hostVar": "nfc_agent_client_id", "match": "non-empty-string"},
+      "shortName": "nfc",
+      "peripheralDisconnect": {"signal": "reader", "alert": true},
+      "displayNames": {"adminChip": "NFC", "notice": "社員証リーダー"},
+      "statusSignals": ["endpoint", "queue"]
     },
     "barcode-agent": {
       "composeService": "barcode-agent",
@@ -20,10 +25,15 @@
       "portPolicy": "configurable",
       "defaultPort": 7072,
       "portEnvironment": "REST_PORT",
+      "portVariable": "barcode_agent_rest_port",
       "healthEndpoint": "/api/agent/status",
       "responseValidator": "barcode-agent-status-v1",
       "component": "barcode-agent",
-      "hostSelector": {"hostVar": "barcode_agent_enabled", "match": "true"}
+      "hostSelector": {"hostVar": "barcode_agent_enabled", "match": "true"},
+      "shortName": "barcode",
+      "peripheralDisconnect": {"signal": "reader", "alert": true},
+      "displayNames": {"adminChip": "バーコード", "notice": "バーコードリーダー"},
+      "statusSignals": ["endpoint", "multiple"]
     },
     "torque-agent": {
       "composeService": "torque-agent",
@@ -32,10 +42,15 @@
       "portPolicy": "fixed",
       "defaultPort": 7073,
       "portEnvironment": "TORQUE_LOCAL_PORT",
+      "portVariable": "torque_agent_local_port",
       "healthEndpoint": "/health",
       "responseValidator": "torque-agent-health-v1",
       "component": "torque-agent",
-      "hostSelector": {"hostVar": "torque_agent_enabled", "match": "true"}
+      "hostSelector": {"hostVar": "torque_agent_enabled", "match": "true"},
+      "shortName": "torque",
+      "peripheralDisconnect": {"signal": "runtime", "alert": false},
+      "displayNames": {"adminChip": "トルク", "notice": "トルク測定器"},
+      "statusSignals": ["endpoint"]
     }
   }
 }
