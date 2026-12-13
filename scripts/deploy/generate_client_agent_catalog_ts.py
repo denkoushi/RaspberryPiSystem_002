@@ -36,6 +36,12 @@ def render() -> str:
         "export type TerminalAgent = (typeof TERMINAL_AGENTS)[number];",
         f"export const TERMINAL_AGENT_ADMIN_LABELS: Readonly<Record<TerminalAgent, string>> = {mapping('adminChip')};",
         f"export const TERMINAL_AGENT_NOTICE_NAMES: Readonly<Record<TerminalAgent, string>> = {mapping('notice')};",
+        "export const TERMINAL_AGENT_DISCONNECT_SIGNALS: Readonly<Record<TerminalAgent, string>> = { "
+        + ", ".join(f"{name}: {_quote(agent.disconnect_signal)}" for name, agent in zip(shorts, agents))
+        + " };",
+        "export const TERMINAL_AGENTS_ALERTING_ON_DISCONNECT: readonly TerminalAgent[] = ["
+        + ", ".join(_quote(name) for name, agent in zip(shorts, agents) if agent.disconnect_alert)
+        + "];",
         "",
     ]
     return "\n".join(lines)

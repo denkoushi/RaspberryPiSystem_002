@@ -44,6 +44,7 @@ _CLIENT_AGENT_KEYS = frozenset(
         "hostSelector",
         "shortName",
         "displayNames",
+        "peripheralDisconnect",
         "statusSignals",
     }
 )
@@ -113,6 +114,10 @@ class ClientAgentContract:
     short_name: str = ""
     # Display names for the admin chip and the kiosk notice (keys adminChip, notice).
     display_names: tuple[tuple[str, str], ...] = ()
+    # When the reader or controller is missing: the signal name Pi5 files the case under, and
+    # whether Pi5 raises an alert for it (torque only shows it, as the wrench powers itself off).
+    disconnect_signal: str = ""
+    disconnect_alert: bool = False
     status_signals: tuple[str, ...] = ()
 
     @property
@@ -401,6 +406,17 @@ def _parse_client_agents(value: Any) -> tuple[ClientAgentContract, ...]:
             raise RegistryError(
                 f"clientAgents.{agent_id}.displayNames must have adminChip and notice as non-empty single-line strings"
             )
+        disconnect = item["peripheralDisconnect"]
+        if (
+            not isinstance(disconnect, dict)
+            or set(disconnect) != {"signal", "alert"}
+            or not isinstance(disconnect["signal"], str)
+            or _SAFE_SHORT_NAME_RE.fullmatch(disconnect["signal"]) is None
+            or not isinstance(disconnect["alert"], bool)
+        ):
+            raise RegistryError(
+                f"clientAgents.{agent_id}.peripheralDisconnect must have a lowercase signal name and a boolean alert"
+            )
         status_signals = item["statusSignals"]
         if (
             not isinstance(status_signals, list)
@@ -466,6 +482,8 @@ def _parse_client_agents(value: Any) -> tuple[ClientAgentContract, ...]:
                 port_variable=port_variable,
                 short_name=short_name,
                 display_names=tuple(sorted(display_names.items())),
+                disconnect_signal=disconnect["signal"],
+                disconnect_alert=disconnect["alert"],
                 status_signals=tuple(status_signals),
             )
         )

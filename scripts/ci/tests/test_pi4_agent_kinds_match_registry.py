@@ -192,6 +192,7 @@ class Pi4AgentKindsMatchRegistryTest(unittest.TestCase):
             "apps/api/src/services/clients/client-telemetry-alert-policy.ts": "TERMINAL_AGENTS",
             "apps/api/src/services/kiosk-inquiry/system-notice-sources.ts": "TERMINAL_AGENT_NOTICE_NAMES",
             "apps/web/src/pages/admin/ClientPeripheralChips.tsx": "TERMINAL_AGENT_ADMIN_LABELS",
+            "apps/api/src/services/clients/client-peripheral-state.service.ts": "TERMINAL_AGENT_DISCONNECT_SIGNALS",
         }
         for path, name in expected.items():
             # Comments may name kinds; only code counts.

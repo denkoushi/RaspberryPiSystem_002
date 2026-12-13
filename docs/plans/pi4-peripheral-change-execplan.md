@@ -378,7 +378,7 @@ registry の中の重複(`componentHostSelectors`、`componentProfiles` と `pat
    結果(2026-12-13): カタログに `displayNames`(`adminChip` は管理画面の札、`notice` は通知の題。今の文言のまま)を足した。`scripts/deploy/generate_client_agent_catalog_ts.py` がカタログから `packages/shared-types/src/client-agents/catalog.generated.ts`(`TERMINAL_AGENTS`、`TerminalAgent`、表示名2つ)を作る。API の `TERMINAL_AGENTS`、通知の題、管理画面の札の表示名はそこから読む。生成物とカタログが合っていることは `scripts/ci/tests/test_client_agent_catalog_ts.py` で、3ファイルに種類の名前の直書きが残っていないことは #3666 のテストで確かめる。文言・並び・判定は変えない。
    PR 4 のレビューの指摘で、部品が有効かの判定を `templates/client-agent-enabled-services.j2` の1か所にし、release_kiosk の role vars と `status-agent.conf.j2` の両方がそこを読む形にした(#3675)。
    まだ決めていないこと: トルクのカタログの `portVariable`(`torque_agent_local_port`)と、compose のヘルスチェックの 7073 の直書きの食い違い(今は同じ値)は PR 6 で扱う。
-   PR 5 のレビューで見つかり PR 6 で扱うこと: `apps/api/src/services/clients/client-peripheral-state.service.ts` の、外れの警報を出す種類(`ALERTING_AGENTS` の nfc・barcode)と外れの信号名(torque は runtime、他は reader)の直書き。今のままでは新しい種類を足すと、警報を出さず信号名は reader になる。カタログに持たせるかを PR 6 で決める。
+   PR 5 のレビューで見つかった `apps/api/src/services/clients/client-peripheral-state.service.ts` の直書き(外れの警報を出す種類 nfc・barcode と、外れの信号名 torque は runtime・他は reader)も、見守り役の指摘で同じ PR に入れた。カタログに `peripheralDisconnect`(`signal` と `alert`)を足し、生成した `TERMINAL_AGENT_DISCONNECT_SIGNALS` と `TERMINAL_AGENTS_ALERTING_ON_DISCONNECT` から読む。トルクは今までどおり警報を出さない(`alert: false`)。
    覚え書き: 管理画面の札の並びはカタログの項目の順で決まる(`TERMINAL_AGENTS` の順)。表示名だけの変更でもカタログの変更なのでキオスク全台が反映の対象になる(端末の出力は変わらない)。
 6. 「直書きを増やさない」確かめ(#3666 のテストの最後の形)と、手順書 `docs/runbooks/client-agent-addition.md` の「新しい種類の機器を足す」節を、カタログに1項目足す形に直す。
 

@@ -106,6 +106,24 @@ class ClientAgentCatalogLoaderTest(unittest.TestCase):
                     with self.assertRaisesRegex(RegistryError, "displayNames"):
                         load_registry(catalog_path=path)
 
+    def test_invalid_peripheral_disconnect_is_rejected(self) -> None:
+        bad_values = (
+            {"signal": "reader"},
+            {"signal": "reader", "alert": "true"},
+            {"signal": "Reader", "alert": True},
+            {"signal": "reader", "alert": True, "extra": 1},
+            "reader",
+        )
+        for bad in bad_values:
+            with self.subTest(bad=bad):
+                payload = json.loads(DEFAULT_CATALOG_PATH.read_text(encoding="utf-8"))
+                payload["agents"]["nfc-agent"]["peripheralDisconnect"] = bad
+                with tempfile.TemporaryDirectory() as directory:
+                    path = Path(directory) / "catalog.json"
+                    path.write_text(json.dumps(payload), encoding="utf-8")
+                    with self.assertRaisesRegex(RegistryError, "peripheralDisconnect"):
+                        load_registry(catalog_path=path)
+
     def test_duplicate_short_names_are_rejected(self) -> None:
         payload = json.loads(DEFAULT_CATALOG_PATH.read_text(encoding="utf-8"))
         payload["agents"]["barcode-agent"]["shortName"] = payload["agents"]["nfc-agent"]["shortName"]
