@@ -1036,6 +1036,11 @@ export class BusinessHermesConsultationService {
     } else if (voiceTurn?.route?.type === 'operation_guide' && this.operationGuide.isEnabled()) {
       const families = await this.resolveFamilies(voiceTurn.question);
       if (this.operationGuide.matchStrength(voiceTurn.question, { families }) !== 'none') retriedGuideFamilies = families;
+    } else if (voiceTurn?.route?.type === 'work_instruction' && this.operationGuide.isEnabled() && isOperationHowToQuestion(voiceTurn.question)) {
+      // The router takes チップの登録手順 for a work instruction. Only a subject registered in the kiosk whose own
+      // screens match goes to the guide; generic guide keywords (品番, 組立) must not take product procedures.
+      const families = await this.resolveFamilies(voiceTurn.question);
+      if (this.operationGuide.familyMatchStrength(voiceTurn.question, families) !== 'none') retriedGuideFamilies = families;
     }
     // Only a voice answer that was actually produced skips grounding; a fallback grounds as usual.
     const voiceText = voiceTurn?.direct ? await voiceAnswer.directText(voiceTurn, clientDeviceId) : null;

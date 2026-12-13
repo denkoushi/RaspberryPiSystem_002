@@ -13,6 +13,7 @@ import { BusinessHermesConsultationService, troubleCategory } from './business-h
 import { CACHED_QUESTION_PREFIX, SOURCE_QUESTION_PREFIX } from './business-hermes-answer-cache.js';
 import { projectTrustedEvidence } from './business-hermes-evidence.js';
 import { KioskOperationGuideIndex } from '../assembly/kiosk-operation-guide.service.js';
+import { masterNamesSubjectResolver } from '../assembly/kiosk-operation-guide-subject.js';
 import { VOICE_UNCLEAR_ANSWER, BusinessHermesVoiceAnswer } from './business-hermes-voice-answer.js';
 import { modelState, signageToolProposal } from './business-hermes-responses.js';
 
@@ -2726,6 +2727,31 @@ describe('voice questions', () => {
     expect(result.confirmation).toBeUndefined();
     expect(voice.directText).not.toHaveBeenCalled();
     expect(fetchImpl).toHaveBeenCalled();
+  });
+
+  it.each([
+    { question: 'チップの登録手順は', guide: true },
+    { question: 'ノギスの持出の仕方', guide: true },
+    { question: 'チップの交換手順は', guide: false },
+    { question: '品番 0003203377 の切削の作業要領', guide: false },
+    { question: '品番 0003203377 の切削の作業手順は', guide: false },
+    { question: 'この部品の組立手順を教えて', guide: false },
+    { question: '切削油の加工手順を教えて', guide: false }
+  ])('sends $question routed as a work instruction to the guide: $guide', async ({ question, guide }) => {
+    const fixture = dbFixture(true);
+    const fetchImpl = vi.fn().mockImplementation(async () => new Response(`data: ${JSON.stringify({ type: 'response.completed', response: {
+      status: 'completed', output_text: JSON.stringify({ message: '通常の回答', needsClarification: false }) } })}\n\n`));
+    const resolve = masterNamesSubjectResolver({ inventoryItems: ['超硬チップ', '切削油'], tools: [], instruments: ['ノギス 150mm'], riggingGear: [] });
+    const voice = { ...voiceAnswer('work_instruction', false, null), route: vi.fn().mockResolvedValue({ ...route('work_instruction', false), question }) };
+    const service = new BusinessHermesConsultationService({ db: fixture.db as never, fetchImpl, voiceAnswer: voice as never,
+      operationGuide: KioskOperationGuideIndex.fromDirectory(fileURLToPath(new URL('../../../../../docs/kiosk-operation-guide', import.meta.url))),
+      subjectResolver: { resolve: async (terms: string[]) => resolve(terms) },
+      config: { baseUrl: 'http://hermes.local', apiKey: 'secret', model: 'chat' } });
+    const result = await service.chat({ caller: testCaller, consultationId, message: question, voice: {} });
+    expect(result.status).toBe('ready');
+    expect(Boolean('guide' in result && result.guide)).toBe(guide);
+    if (guide) expect(fetchImpl).not.toHaveBeenCalled();
+    else expect(fetchImpl).toHaveBeenCalled();
   });
 
   it('falls through to the normal path when a direct type has no text', async () => {
