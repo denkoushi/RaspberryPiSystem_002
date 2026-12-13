@@ -16,8 +16,10 @@ from typing import Any, Mapping
 
 try:
     from scripts.deploy.deploy_impact import classify_change_records
+    from scripts.deploy.terminal_profile_registry import load_client_agent_catalog
 except ModuleNotFoundError:  # pragma: no cover - direct module invocation fallback
     from deploy_impact import classify_change_records  # type: ignore[no-redef]
+    from terminal_profile_registry import load_client_agent_catalog  # type: ignore[no-redef]
 
 
 SCHEMA_VERSION = 1
@@ -435,13 +437,12 @@ DEPENDABOT_MANIFEST_PATHS = frozenset(
         "packages/slip-match-core/package.json",
         "scripts/hermes-search/package.json",
         "scripts/hermes-search/package-lock.json",
-        "clients/barcode-agent/pyproject.toml",
-        "clients/barcode-agent/poetry.lock",
         "clients/haizen-agent/pyproject.toml",
-        "clients/nfc-agent/pyproject.toml",
-        "clients/nfc-agent/poetry.lock",
-        "clients/torque-agent/pyproject.toml",
-        "clients/torque-agent/poetry.lock",
+        *(
+            f"{agent.owned_prefix}{name}"
+            for agent in load_client_agent_catalog()
+            for name in ("pyproject.toml", "poetry.lock")
+        ),
         ".github/ansible-ci/requirements.txt",
         "services/hermes-answer-cache/requirements.txt",
     }
