@@ -110,6 +110,10 @@ def in_night_window(hour, start, end):
     return hour >= start or hour < end
 
 
+# The systemd unit retries only on this code, so a release does not cost a week.
+RETRY_LATER_EXIT = 75
+
+
 def release_is_active(mtime, now, max_age):
     # A future timestamp is conservative too (clock corrections).
     return mtime is not None and now - mtime < max_age
@@ -346,6 +350,8 @@ def run(config, force=False):
             stream.write(f"{now} mode={config['mode']} result={result} reason={reason or '-'} "
                          f"selected={len(selected)} installed={len(installed)} "
                          f"heldBack={','.join(held_back) or '-'} browserRestarted={browser_restarted}\n")
+        if result == "skipped_release":
+            return RETRY_LATER_EXIT
         return 1 if result == "failed" else 0
 
     with open(config["lockPath"], "a") as lock:

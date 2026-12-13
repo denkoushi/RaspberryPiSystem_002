@@ -6,6 +6,7 @@ import fcntl
 import importlib.util
 import json
 import os
+import re
 from pathlib import Path
 import sys
 import tempfile
@@ -291,7 +292,7 @@ class RunTests(unittest.TestCase):
             with self.subTest(reason=reason), open(self.config['lockPath'], 'a') as lock:
                 if reason == 'skipped_locked':
                     fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-                self.assertEqual(UPDATER.run(self.config), 0)
+                self.assertEqual(UPDATER.run(self.config), 75 if reason == 'skipped_release' else 0)
                 self.assertEqual(self.state()['result'], reason)
                 self.assertEqual(self.state()['check'], check)
                 self.assertEqual(path.read_bytes(), original)
@@ -412,12 +413,32 @@ class RunTests(unittest.TestCase):
         with mock.patch.object(UPDATER, 'in_night_window', return_value=False):
             self.assertEqual(UPDATER.run(self.config), 0)
             self.assertEqual(self.state()['result'], 'skipped_window')
-            self.assertEqual(UPDATER.run(self.config, force=True), 0)
+            self.assertEqual(UPDATER.run(self.config, force=True), 75)
             self.assertEqual(self.state()['result'], 'skipped_release')
         self.assertEqual(self.calls, [])
         os.utime(self.config['releaseMarker'], (0, 0))
         self.assertEqual(UPDATER.run(self.config, force=True), 0)
         self.assertEqual(self.state()['result'], 'success')
+
+    def test_release_skip_is_retried_by_the_unit_until_the_release_ends_or_the_night_is_over(self):
+        unit = (ROOT / 'infrastructure/ansible/templates/raspi-os-security-update.service.j2').read_text()
+        self.assertIn(f'\nRestartForceExitStatus={UPDATER.RETRY_LATER_EXIT}\nRestartSec=30min\n', unit)
+        marker = Path(self.config['releaseMarker'])
+        marker.touch()
+        self.assertEqual(UPDATER.run(self.config), UPDATER.RETRY_LATER_EXIT)
+        with mock.patch.object(UPDATER, 'in_night_window', return_value=False):
+            self.assertEqual(UPDATER.run(self.config), 0)
+        marker.unlink()
+        self.assertEqual(UPDATER.run(self.config), 0)
+        self.assertEqual(self.state()['result'], 'success')
+
+    def test_signage_reboot_waits_for_a_running_update(self):
+        unit = (ROOT / 'infrastructure/ansible/roles/signage/templates/signage-daily-reboot.service.j2').read_text()
+        # The signage artifact ships this unit unrendered, so it cannot use the Ansible variable.
+        settings = (ROOT / 'infrastructure/ansible/group_vars/all.yml').read_text()
+        lock_path = re.search(r'^os_security_update_lock_path: (\S+)$', settings, re.MULTILINE).group(1)
+        self.assertIn(f'\nExecStart=/usr/bin/flock -w 7500 {lock_path} /usr/bin/systemctl reboot\n', unit)
+        self.assertEqual(UPDATER.DEFAULTS['lockPath'], lock_path)
 
     def test_locked_skip_cannot_overwrite_a_concurrent_success_timestamp(self):
         writing, skip_waiting, release_writer = (threading.Event() for _ in range(3))
