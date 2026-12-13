@@ -43,7 +43,7 @@ function orderHash(order: readonly string[]): string { return createHash('sha256
 
 export function boardRevision(state: PlanningState): string { return JSON.stringify({ boardVersion: state.version, orderHash: orderHash(stateOrder(state)) }); }
 
-function parseBoardRevision(value: string): { boardVersion: number | null; orderHash: string } {
+function parseBoardRevision(value: string): { boardVersion: number; orderHash: string } {
   try {
     const parsed = JSON.parse(value) as Record<string, unknown>;
     if (
@@ -58,7 +58,7 @@ function parseBoardRevision(value: string): { boardVersion: number | null; order
 
 export function assertBoardRevision(expected: string, current: PlanningState): void {
   const parsed = parseBoardRevision(expected);
-  if (parsed.orderHash !== orderHash(stateOrder(current)) || (parsed.boardVersion != null && parsed.boardVersion !== current.version)) throw new ApiError(409, '製番順が更新されています。再読み込みしてください', undefined, 'STALE_PLANNING_BOARD_ORDER');
+  if (parsed.orderHash !== orderHash(stateOrder(current)) || parsed.boardVersion !== current.version) throw new ApiError(409, '製番順が更新されています。再読み込みしてください', undefined, 'STALE_PLANNING_BOARD_ORDER');
 }
 
 /** A site's first board order: the shared search history (the user's registered list). */
@@ -68,7 +68,7 @@ export async function readInitialBoardOrder(): Promise<string[]> {
   return uniqueFseibans(sharedHistory.state.history);
 }
 
-export async function getOrCreateState(siteKey: string, fseibans: readonly string[], client: DbClient = prisma): Promise<PlanningState> {
+export async function getOrCreateState(siteKey: string, client: DbClient = prisma): Promise<PlanningState> {
   const existing = await client.productionScheduleGrindingPlanningBoardState.findUnique({ where: { csvDashboardId_siteKey: { csvDashboardId: PRODUCTION_SCHEDULE_DASHBOARD_ID, siteKey } } });
   if (existing) return existing as PlanningState;
   let order: string[] = [];
@@ -226,7 +226,7 @@ export function isPlanningStateAlignedWithGeneration(
 }
 
 export async function ensurePlanningBoardState(siteKey: string): Promise<void> {
-  await getOrCreateState(siteKey, [], prisma);
+  await getOrCreateState(siteKey, prisma);
 }
 
 /** A raw FOR UPDATE that waited behind a committed writer fails with 40001 under RR/Serializable. */

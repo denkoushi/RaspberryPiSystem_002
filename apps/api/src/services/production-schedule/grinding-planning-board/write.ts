@@ -332,7 +332,7 @@ export async function updateGrindingPlanningBoardResourceOrder(params: {
   if (params.itemId === params.targetItemId) {
     throw new ApiError(400, '同じアイテムの前後には移動できません', undefined, 'INVALID_RESOURCE_ORDER_TARGET');
   }
-  const plannedState = await getOrCreateState(params.siteKey, [], prisma);
+  const plannedState = await getOrCreateState(params.siteKey, prisma);
   const pieceKeys = await prisma.productionScheduleSessakuPieceSet.findMany({
     where: { csvDashboardId: PRODUCTION_SCHEDULE_DASHBOARD_ID, fseiban: { in: stateOrder(plannedState) }, pieces: { some: {} } }
   });
@@ -456,7 +456,7 @@ async function saveGrindingPlanningBoardResourceOrderBulk(params: { siteKey: str
   const movePieceKeys = move && params.scheduleSource && params.scheduleSource !== 'both'
     ? await readLivePieceKeys(prisma, [sourceRows.get(move.itemId)!]) : [];
   const pieceKeys = params.scheduleSource && params.scheduleSource !== 'both'
-    ? [...movePieceKeys, ...await prisma.productionScheduleSessakuPieceSet.findMany({ where: { csvDashboardId: PRODUCTION_SCHEDULE_DASHBOARD_ID, fseiban: { in: stateOrder(await getOrCreateState(params.siteKey, [], prisma)) }, pieces: { some: {} } } })]
+    ? [...movePieceKeys, ...await prisma.productionScheduleSessakuPieceSet.findMany({ where: { csvDashboardId: PRODUCTION_SCHEDULE_DASHBOARD_ID, fseiban: { in: stateOrder(await getOrCreateState(params.siteKey, prisma)) }, pieces: { some: {} } } })]
     : await readLivePieceKeys(prisma, [...sourceRows.values()]);
   const excluded = new Set(await readScheduleSourceExcludedFseibans(params.scheduleSource));
   try {
@@ -587,7 +587,7 @@ export async function updateGrindingPlanningBoardSeibanOrder(params: {
   const requested = normalizeUniqueFseibans(params.fseibans);
   const rows = await readWinnerRowsByFseibans(prisma, requested);
   const known = new Set(rows.map((row) => valueAsString(asRowData(row.rowData), 'FSEIBAN')).filter(Boolean));
-  const existingState = await getOrCreateState(params.siteKey, Array.from(known), prisma);
+  const existingState = await getOrCreateState(params.siteKey, prisma);
   const existingOrder = new Set(stateOrder(existingState));
   if (requested.some((value) => !known.has(value) && !existingOrder.has(value))) throw new ApiError(400, '存在しない製番は登録できません', undefined, 'UNKNOWN_SEIBAN');
   // Read the dates before taking the board lock; entries added meanwhile simply have no date and are skipped.
