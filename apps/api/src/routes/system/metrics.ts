@@ -1,7 +1,50 @@
 import type { FastifyInstance } from 'fastify';
 import { env } from '../../config/env.js';
 import { snapshotEventLoopObservability } from '../../services/system/event-loop-observability.js';
-import { resolveMetricsDbAggregates } from '../../services/system/metrics-db-aggregates-cache.js';
+import { snapshotHttpMetrics } from '../../services/system/http-metrics-counter.js';
+import {
+  resolveMetricsDbAggregates,
+  type MetricsClientStatusSnapshot
+} from '../../services/system/metrics-db-aggregates-cache.js';
+
+/** Prometheus ラベル値のエスケープ（バックスラッシュ・二重引用符・改行） */
+export function escapePrometheusLabelValue(value: string): string {
+  return value.replace(/\\/g, '\\\\').replace(/"/g, '\\"').replace(/\r?\n/g, '\\n');
+}
+
+const ACTIVE_CLIENT_WINDOW_MS = 24 * 60 * 60 * 1000;
+const STALE_HEARTBEAT_MS = 5 * 60 * 1000;
+
+/** 端末識別情報(client_id / hostname)を含めない集約値のみを出す(未認証エンドポイントのため) */
+export function renderClientStatusMetrics(
+  statuses: MetricsClientStatusSnapshot[],
+  nowMs: number
+): string[] {
+  const lines: string[] = [];
+  const gauge = (name: string, help: string, value: number) => {
+    lines.push(`# HELP ${name} ${help}`);
+    lines.push(`# TYPE ${name} gauge`);
+    lines.push(`${name} ${value}`);
+  };
+  const active = statuses.filter((s) => nowMs - s.lastSeen.getTime() <= ACTIVE_CLIENT_WINDOW_MS);
+  const stale = active.filter((s) => nowMs - s.lastSeen.getTime() > STALE_HEARTBEAT_MS);
+  const max = (values: number[]) => (values.length === 0 ? 0 : Math.max(...values));
+  gauge('client_status_active_devices_total', 'Devices that reported within the last 24 hours', active.length);
+  gauge('client_status_stale_devices_total',
+    'Devices seen within 24 hours whose last report is older than 5 minutes', stale.length);
+  gauge('client_status_max_cpu_usage_percent', 'Max client CPU usage percent among active devices',
+    max(active.map((s) => s.cpuUsage)));
+  gauge('client_status_max_memory_usage_percent', 'Max client memory usage percent among active devices',
+    max(active.map((s) => s.memoryUsage)));
+  gauge('client_status_max_disk_usage_percent', 'Max client disk usage percent among active devices',
+    max(active.map((s) => s.diskUsage)));
+  const temps = active.flatMap((s) => (s.temperature === null ? [] : [s.temperature]));
+  if (temps.length > 0) {
+    gauge('client_status_max_temperature_celsius', 'Max client temperature in Celsius among active devices',
+      Math.max(...temps));
+  }
+  return lines;
+}
 
 /**
  * システムメトリクスエンドポイント
@@ -30,6 +73,18 @@ export function registerMetricsRoute(app: FastifyInstance): void {
       metrics.push(`# HELP items_active_total Active items`);
       metrics.push(`# TYPE items_active_total gauge`);
       metrics.push(`items_active_total ${aggregates.itemCount}`);
+
+      const httpMetrics = snapshotHttpMetrics();
+      metrics.push(`# HELP http_requests_total HTTP responses by status class since process start`);
+      metrics.push(`# TYPE http_requests_total counter`);
+      for (const statusClass of ['2xx', '3xx', '4xx', '5xx'] as const) {
+        metrics.push(`http_requests_total{status_class="${statusClass}"} ${httpMetrics.total[statusClass]}`);
+      }
+      metrics.push(`# HELP http_requests_slow_total Slow HTTP responses since process start`);
+      metrics.push(`# TYPE http_requests_slow_total counter`);
+      metrics.push(`http_requests_slow_total ${httpMetrics.slow}`);
+
+      metrics.push(...renderClientStatusMetrics(aggregates.clientStatuses, Date.now()));
 
       // メモリ使用量
       const memUsage = process.memoryUsage();

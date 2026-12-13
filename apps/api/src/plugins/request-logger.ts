@@ -1,6 +1,7 @@
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { env } from '../config/env.js';
 import { redactUrlForLog } from '../lib/log-url.js';
+import { recordHttpResponse } from '../services/system/http-metrics-counter.js';
 
 const isProdLeanLogging = env.NODE_ENV === 'production';
 const MUTATING_METHODS = new Set(['POST', 'PUT', 'PATCH', 'DELETE']);
@@ -73,6 +74,7 @@ export function registerRequestLogger(app: FastifyInstance): void {
   app.addHook('onResponse', async (request: FastifyRequest, reply: FastifyReply) => {
     const statusCode = reply.statusCode;
     const durationMs = reply.elapsedTime;
+    recordHttpResponse(statusCode, durationMs, SLOW_RESPONSE_MS);
     const route = request.routeOptions?.url ?? request.url.split('?')[0];
     const level = resolveRequestLogLevel(request.method, statusCode, durationMs, isProdLeanLogging, route);
     request.log[level](buildRequestCompletedPayload(request, statusCode, durationMs), 'request completed');
