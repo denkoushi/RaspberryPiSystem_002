@@ -26,6 +26,7 @@ import { TABLET_INSPECTION_DRAWING_EDITOR_ROUTE, TABLET_INSPECTION_DRAWING_LIBRA
 import { CallAutoSwitchLayout } from './features/webrtc/components/CallAutoSwitchLayout';
 import { AdminLayout } from './layouts/AdminLayout';
 import { KioskLayout } from './layouts/KioskLayout';
+import { uiTelemetry } from './lib/ui-telemetry';
 import { KioskAssemblyArrivalPage } from './pages/kiosk/KioskAssemblyArrivalPage';
 import { KioskAssemblyCheckSheetPage } from './pages/kiosk/KioskAssemblyCheckSheetPage';
 import { KioskAssemblyCheckSheetsPage } from './pages/kiosk/KioskAssemblyCheckSheetsPage';
@@ -290,6 +291,7 @@ export function AppRoot() {
 function App() {
   const { pathname } = useLocation();
   useEffect(() => registerMobileAppShell(pathname), [pathname]);
+  useEffect(() => uiTelemetry.trackPageView(pathname), [pathname]);
   const { isDevelopment } = readProductionBuildConfig();
   return (
     <HermesPageContextProvider>
