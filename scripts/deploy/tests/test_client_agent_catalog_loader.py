@@ -85,6 +85,26 @@ class ClientAgentCatalogLoaderTest(unittest.TestCase):
             with self.assertRaises(RegistryError):
                 load_registry(catalog_path=path)
 
+    def test_invalid_display_names_are_rejected(self) -> None:
+        bad_values = (
+            {"adminChip": "NFC"},
+            {"adminChip": "NFC", "notice": "x", "extra": "y"},
+            {"adminChip": "", "notice": "x"},
+            {"adminChip": " NFC", "notice": "x"},
+            {"adminChip": "NFC", "notice": "a\nb"},
+            {"adminChip": "NFC", "notice": 1},
+            "NFC",
+        )
+        for bad in bad_values:
+            with self.subTest(bad=bad):
+                payload = json.loads(DEFAULT_CATALOG_PATH.read_text(encoding="utf-8"))
+                payload["agents"]["nfc-agent"]["displayNames"] = bad
+                with tempfile.TemporaryDirectory() as directory:
+                    path = Path(directory) / "catalog.json"
+                    path.write_text(json.dumps(payload), encoding="utf-8")
+                    with self.assertRaisesRegex(RegistryError, "displayNames"):
+                        load_registry(catalog_path=path)
+
     def test_missing_catalog_is_a_registry_error(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             with self.assertRaisesRegex(RegistryError, "cannot be read"):

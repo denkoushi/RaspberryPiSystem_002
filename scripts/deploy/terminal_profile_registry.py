@@ -27,6 +27,7 @@ _SAFE_HOST_VAR_RE = re.compile(r"^[a-z][a-z0-9_]{0,62}$")
 _SAFE_ENVIRONMENT_NAME_RE = re.compile(r"^[A-Z][A-Z0-9_]{0,126}$")
 _SAFE_HEALTH_ENDPOINT_RE = re.compile(r"^/[A-Za-z0-9._~!$&'()*+,;=:@%/-]{0,255}$")
 _SAFE_SHORT_NAME_RE = re.compile(r"^[a-z][a-z0-9]*$")
+_DISPLAY_NAME_KEYS = frozenset({"adminChip", "notice"})
 _PORT_POLICIES = frozenset({"fixed", "configurable"})
 _CLIENT_AGENT_KEYS = frozenset(
     {
@@ -42,6 +43,7 @@ _CLIENT_AGENT_KEYS = frozenset(
         "component",
         "hostSelector",
         "shortName",
+        "displayNames",
         "statusSignals",
     }
 )
@@ -109,6 +111,8 @@ class ClientAgentContract:
     port_variable: str | None = None
     # The short agent name status-agent reports (nfc, barcode, torque) and the signals it evaluates.
     short_name: str = ""
+    # Display names for the admin chip and the kiosk notice (keys adminChip, notice).
+    display_names: tuple[tuple[str, str], ...] = ()
     status_signals: tuple[str, ...] = ()
 
     @property
@@ -382,6 +386,22 @@ def _parse_client_agents(value: Any) -> tuple[ClientAgentContract, ...]:
             raise RegistryError(
                 f"clientAgents.{agent_id}.shortName must be a lowercase alphanumeric name"
             )
+        display_names = item["displayNames"]
+        if (
+            not isinstance(display_names, dict)
+            or set(display_names) != _DISPLAY_NAME_KEYS
+            or any(
+                not isinstance(text, str)
+                or not text
+                or text != text.strip()
+                or "\n" in text
+                or "\r" in text
+                for text in display_names.values()
+            )
+        ):
+            raise RegistryError(
+                f"clientAgents.{agent_id}.displayNames must have adminChip and notice as non-empty single-line strings"
+            )
         status_signals = item["statusSignals"]
         if (
             not isinstance(status_signals, list)
@@ -446,6 +466,7 @@ def _parse_client_agents(value: Any) -> tuple[ClientAgentContract, ...]:
                 ),
                 port_variable=port_variable,
                 short_name=short_name,
+                display_names=tuple(sorted(display_names.items())),
                 status_signals=tuple(status_signals),
             )
         )
