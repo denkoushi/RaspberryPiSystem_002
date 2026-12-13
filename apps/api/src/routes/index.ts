@@ -1,4 +1,5 @@
 import { registerWatchCameraRoutes } from './watch-camera/index.js';
+import { registerPalletTrackingRoutes } from './pallet-tracking/index.js';
 import type { FastifyInstance } from 'fastify';
 import { registerSystemRoutes } from './system/index.js';
 import { registerAuthRoutes } from './auth.js';
@@ -35,6 +36,7 @@ import { registerHermesKnowledgeRoutes } from './hermes-knowledge.js';
 import { registerItemInventoryRoutes } from './item-inventory/index.js';
 import { registerMachineSignalRoutes } from './machine-signal/index.js';
 import { registerKioskTagDeskRoutes } from './kiosk/tag-desk.js';
+import { registerUiEventsRoutes } from './telemetry/ui-events.js';
 
 /**
  * すべてのルートを登録
@@ -67,6 +69,7 @@ export async function registerRoutes(app: FastifyInstance): Promise<void> {
       await registerMobilePlacementRoutes(subApp);
       registerStocktakeRoutes(subApp);
       await registerWatchCameraRoutes(subApp);
+      await registerPalletTrackingRoutes(subApp);
       await registerImportRoutes(subApp);
       await registerStorageRoutes(subApp);
       await registerSignageRoutes(subApp);
@@ -99,6 +102,8 @@ export async function registerRoutes(app: FastifyInstance): Promise<void> {
       registerMachineSignalRoutes(subApp);
       // キオスク「タグ管理」（NFCタグの付け外しとマスター編集）
       await registerKioskTagDeskRoutes(subApp);
+      // 軽量 UI 操作テレメトリ（DB 書込なし・構造化ログのみ）
+      registerUiEventsRoutes(subApp);
     },
     { prefix: '/api' },
   );

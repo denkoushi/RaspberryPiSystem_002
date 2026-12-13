@@ -7439,3 +7439,103 @@ model PhotoProcessLearningSnapshot {
   documentEdits Json
   createdAt     DateTime @default(now())
 }
+
+enum PalletTrackingSourceKind {
+  rtsp
+  http_jpeg
+}
+
+enum PalletTrackingFrameStatus {
+  pending
+  analyzed
+  skipped
+  failed
+}
+
+enum PalletTrackingObjectState {
+  active
+  lost
+}
+
+model PalletTrackingCamera {
+  id                String                   @id @default(uuid())
+  name              String                   @unique
+  sourceKind        PalletTrackingSourceKind
+  addressCiphertext String
+  enabled           Boolean                  @default(true)
+  intervalSec       Int                      @default(5)
+  floorCalibration  Json?
+  createdAt         DateTime                 @default(now())
+  updatedAt         DateTime                 @updatedAt
+  lastCaptureAt     DateTime?
+  lastErrorCode     String?
+  lastErrorAt       DateTime?
+
+  frames     PalletTrackingFrame[]
+  detections PalletTrackingDetection[]
+  objects    PalletTrackingObject[]
+
+  @@map("pallet_tracking_cameras")
+}
+
+model PalletTrackingFrame {
+  id         String                    @id @default(uuid())
+  cameraId   String
+  capturedAt DateTime
+  fileKey    String
+  byteSize   Int
+  width      Int
+  height     Int
+  status     PalletTrackingFrameStatus @default(pending)
+  analyzedAt DateTime?
+
+  camera     PalletTrackingCamera      @relation(fields: [cameraId], references: [id], onDelete: Cascade)
+  detections PalletTrackingDetection[]
+
+  @@index([cameraId, capturedAt])
+  @@index([status, capturedAt])
+  @@map("pallet_tracking_frames")
+}
+
+model PalletTrackingObject {
+  id          String                    @id @default(uuid())
+  seq         Int                       @unique
+  cameraId    String?
+  firstSeenAt DateTime
+  lastSeenAt  DateTime
+  lastBox     Json
+  lastXmm     Float?
+  lastYmm     Float?
+  embedding   Bytes
+  hits        Int                       @default(1)
+  confirmed   Boolean                   @default(false)
+  state       PalletTrackingObjectState @default(active)
+
+  camera     PalletTrackingCamera?     @relation(fields: [cameraId], references: [id], onDelete: SetNull)
+  detections PalletTrackingDetection[]
+
+  @@index([cameraId, lastSeenAt])
+  @@map("pallet_tracking_objects")
+}
+
+model PalletTrackingDetection {
+  id         String    @id @default(uuid())
+  frameId    String
+  cameraId   String
+  capturedAt DateTime
+  objectId   String?
+  box        Json
+  score      Float
+  load       Float
+  xMm        Float?
+  yMm        Float?
+
+  frame  PalletTrackingFrame   @relation(fields: [frameId], references: [id], onDelete: Cascade)
+  camera PalletTrackingCamera  @relation(fields: [cameraId], references: [id], onDelete: Cascade)
+  object PalletTrackingObject? @relation(fields: [objectId], references: [id], onDelete: SetNull)
+
+  @@index([capturedAt])
+  @@index([objectId, capturedAt])
+  @@index([frameId])
+  @@map("pallet_tracking_detections")
+}
