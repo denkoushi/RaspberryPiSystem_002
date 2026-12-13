@@ -114,7 +114,10 @@ def template_environment():
 
 
 @pass_context
-def template_lookup(context, plugin, name, default=None):
+def template_lookup(context, plugin, name, default=None, template_vars=None):
+    if plugin == 'ansible.builtin.template':
+        return context.environment.from_string(Path(name).read_text(encoding='utf-8')).render(
+            {**context.get_all(), **(template_vars or {})})
     if plugin == 'ansible.builtin.file':
         return Path(name).read_text(encoding='utf-8')
     return context.get(name, default)

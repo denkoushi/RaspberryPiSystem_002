@@ -254,7 +254,10 @@ class AnsibleTemplateContractTests(unittest.TestCase):
         environment.filters["from_json"] = json.loads
 
         @pass_context
-        def lookup(context, plugin, name, default=None):
+        def lookup(context, plugin, name, default=None, template_vars=None):
+            if plugin == "ansible.builtin.template":
+                return context.environment.from_string(Path(name).read_text(encoding="utf-8")).render(
+                    {**context.get_all(), **(template_vars or {})})
             if plugin == "ansible.builtin.file":
                 return Path(name).read_text(encoding="utf-8")
             return context.get(name, default)
