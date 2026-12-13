@@ -3656,7 +3656,7 @@ class Pi5CanonicalStandardRouteTests(unittest.TestCase):
                 "TERMINAL_AGENT_HEALTH_STATE_FILE": "/run/raspi-status-agent/terminal-agent-health.json",
                 "OS_SECURITY_UPDATE_STATE_FILE": "/var/lib/raspi-os-security-update/state.json",
                 "OS_SECURITY_UPDATE_STALE_DAYS": "15",
-                "OS_SECURITY_UPDATE_HEALTH_STATE_FILE": "/run/raspi-status-agent/os-update-health.json",
+                "OS_SECURITY_UPDATE_HEALTH_STATE_FILE": "/var/lib/raspi-os-security-update/requests/os-update-health.json",
             },
         )
         self.assertNotIn("TEMPERATURE_FILE", config)
