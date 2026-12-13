@@ -80,6 +80,7 @@ systemd timer（`raspi-os-security-update.timer`、Persistent=true、FixedRandom
   - 「OSの安全更新を入れられませんでした。」: 最後の結果が失敗（`os_security_update_failed`）。
   - 「OSの安全更新が2週間以上入っていません。」: 最後の成功（一度も無ければ導入日）から15日を超えた（`os_security_updates_stale`）。夜間に電源が切れている端末や、毎回見送りになる端末もこれで分かる。
   - 次に成功すれば「復旧しました。」で閉じる。status-agent の `clients/status-agent/os_update_health.py` が送る。
+  - 2026-12-13: 毎日再起動する Pi3 では、送信済みの控え(`/run`)が再起動で消え、直後の送信も通信の準備前で失敗するため、更新が成功しても通知が閉じなかった。控えを `/var/lib/raspi-os-security-update/requests/os-update-health.json` に移した。
 
 ## 2026-10-23: 言語設定が EUC-JP の Pi4 で方針が入らなかった
 

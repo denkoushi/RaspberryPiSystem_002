@@ -1,8 +1,12 @@
 """status-agent の systemd ユニットの実行内容と制限を検証する。"""
 from __future__ import annotations
 
+import sys
 import unittest
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+import os_update_health  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[3]
 UNITS = {
@@ -65,6 +69,8 @@ class StatusAgentUnitTest(unittest.TestCase):
                 self.assertIn("raspi-status-agent" if name == "pi3" else "status_agent_user", service["User"])
                 self.assertEqual(service["SupplementaryGroups"], "systemd-journal video")
                 self.assertEqual(service["StateDirectory"], "raspi-os-security-update/requests")
+                # The sent mark must outlive a reboot, so it belongs in StateDirectory, not in /run.
+                self.assertEqual(os_update_health.DEFAULT_HEALTH_STATE_FILE.parent, Path("/var/lib") / service["StateDirectory"])
                 self.assertTrue(service["ExecStartPre"].startswith("-+/bin/sh -c 'umask 022; v=$$(/usr/bin/vcgencmd get_throttled) && "))
                 self.assertTrue(service["ExecStartPre"].endswith(" /run/raspi-status-agent-throttled'"))
         self.assertEqual(service_section(pi3)["RuntimeDirectory"], "raspi-status-agent")
