@@ -58,6 +58,8 @@ systemd timer（`raspi-os-security-update.timer`、Persistent=true、FixedRandom
 - 反映は各端末で書き換えを始める前に `/run/raspi-release/active` を置き、`flock -w 1800 /run/lock/raspi-os-security-update.lock true` で更新中の処理が終わるのを最大30分待つ。待てなければその端末は何も変えずに失敗する。
 - 反映の終わりでは、成功でも失敗でも `always` で目印を消す。
 - 更新は同じロックを取ってから始め、目印があれば `skipped_release` で何もしない。目印が4時間より古ければ、消し忘れとみなして無視する。
+- `skipped_release` のときは終了コード 75 で終わり、systemd が30分おきにやり直す（`RestartForceExitStatus=75`、`RestartSec=30min`）。その夜の5時までに反映が終われば更新が入る。5時を過ぎると `skipped_window`（終了コード 0）で終わり、次の週まで動かない。更新の失敗（終了コード 1）はやり直さない。やり直しを待つ間に端末が再起動すると、その夜のやり直しは無くなる（Pi3 は毎日 03:00 に再起動する）。
+  - きっかけ: 2026-12-13 01:00 に `raspi4-sessaku-01` が反映中で見送られ、Chromium が1週間古いままになるところだった。
 - `/run` は再起動で消えるので、目印が残り続けることはない。
 
 ## 段階
@@ -85,6 +87,13 @@ systemd timer（`raspi-os-security-update.timer`、Persistent=true、FixedRandom
 - 直したこと: 外部コマンドを動かす task（`command`、`apt`、`systemd`）と `raspi-os-security-update.service` に `LC_ALL=C.UTF-8`、`LANG=C.UTF-8`、`LANGUAGE=` を付けた。本体は状態ファイルを明示的に UTF-8 で読み書きする。報告タスクは失敗の理由も出す。
 - `clients/status-agent/os_update_health.py` を Pi4 に届けるファイルの一覧（`scripts/ci/classify_changes.py`）に足した。これが無いと、このファイルだけを変えた PR は Pi4 に届かない。
 - 再発を確かめるには: 端末で `cat /etc/default/locale` を見る。EUC-JP の端末でも、反映後に `systemctl is-enabled raspi-os-security-update.timer` が `enabled` になっていればよい。
+
+## 2026-12-13: Pi3 サイネージで更新が2週続けて失敗した
+
+- 起きたこと: `raspberrypi3` が 12/06 と 12/13 に `apt_install_failed`（39個選択、0個導入）。最後の成功は 11/29。
+- 原因: 2026-12-03 22:33 の `apt-get install --only-upgrade tailscale`（1.104.6→1.106.3）が展開の途中で切れ、dpkg が「入れ直しが必要」（`iHR`）のまま残っていた。この状態では、ほかのパッケージの `apt-get install` も失敗する。切れた理由は未確定（Tailscale 経由の接続から実行していた）。
+- 直し方: `dpkg --audit` で見つけ、`/var/cache/apt/archives/` の deb の SHA256 を `apt-cache show` と比べてから、`systemd-run` で切り離して `dpkg --force-confold -i` で入れ直した。Tailscale を入れるときは、接続が切れても最後まで進むように切り離して動かす。
+- 結果: 続けて `raspi-os-security-update --force` を動かし、09:43 に成功した（39個選択、39個導入、`dpkg --audit` は空）。
 
 ## 戻し方
 
