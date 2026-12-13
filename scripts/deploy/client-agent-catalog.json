@@ -42,7 +42,7 @@
       "portPolicy": "fixed",
       "defaultPort": 7073,
       "portEnvironment": "TORQUE_LOCAL_PORT",
-      "portVariable": "torque_agent_local_port",
+      "portVariable": null,
       "healthEndpoint": "/health",
       "responseValidator": "torque-agent-health-v1",
       "component": "torque-agent",

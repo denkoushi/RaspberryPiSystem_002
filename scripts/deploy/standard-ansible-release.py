@@ -409,6 +409,7 @@ def validate_torque_cutover_selection(
     ):
         raise UsageError(
             "--torque-cutover requires every explicitly selected Pi4 to have complete torque-agent inventory capability"
+            " (and no torque_agent_local_port: the local port is fixed at 7073)"
         )
 
 
@@ -419,7 +420,6 @@ def torque_cutover_capable(values: object) -> bool:
     devices = values.get("torque_agent_hid_devices")
     links = values.get("torque_agent_hid_links")
     browser_origins = values.get("torque_agent_browser_origins", [])
-    local_port = values.get("torque_agent_local_port", 7073)
     heartbeat_ttl = values.get("torque_agent_heartbeat_ttl_seconds", 8)
     if not isinstance(adapter, dict) or not isinstance(devices, list) or not devices:
         return False
@@ -460,9 +460,7 @@ def torque_cutover_capable(values: object) -> bool:
         and isinstance(values.get("torque_agent_client_key"), str)
         and values["torque_agent_client_key"]
         and values.get("torque_agent_tls_verify_mode", "system") in {"system", "insecure"}
-        and isinstance(local_port, int)
-        and not isinstance(local_port, bool)
-        and 0 < local_port < 65536
+        and "torque_agent_local_port" not in values
         and isinstance(heartbeat_ttl, int)
         and not isinstance(heartbeat_ttl, bool)
         and heartbeat_ttl > 0

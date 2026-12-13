@@ -143,11 +143,12 @@ curl --fail --silent http://127.0.0.1:7073/health
 
 Ansible対象ホストで次の変数を秘密管理されたinventory/group varsへ設定する。値をGit管理文書へ貼らない。
 
+ローカルポートは 7073 固定（画面がこの番号へつなぐ）。`torque_agent_local_port` は廃止した。設定すると反映前の確かめで止まる。
+
 ```yaml
 torque_agent_enabled: true
 torque_agent_api_base_url: https://<pi5-origin>
 torque_agent_client_key: <registered-client-key>
-torque_agent_local_port: 7073
 torque_agent_heartbeat_ttl_seconds: 8
 # WebがAPIと別originの場合だけ指定。ワイルドカードは使用不可。
 torque_agent_browser_origins:

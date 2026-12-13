@@ -351,7 +351,13 @@ class ClientAgentContractMatrixTest(unittest.TestCase):
                 issues.append(
                     f"{agent_id}: environment template does not define {agent.port_environment}"
                 )
-            if f"default({agent.default_port})" not in template_text:
+            # A fixed port is written literally (never read from a variable); a configurable one has the catalog default.
+            expected_port = (
+                f"\n{agent.port_environment}={agent.default_port}\n"
+                if agent.port_policy == "fixed"
+                else f"default({agent.default_port})"
+            )
+            if expected_port not in f"\n{template_text}":
                 issues.append(
                     f"{agent_id}: environment template default port differs from registry"
                 )

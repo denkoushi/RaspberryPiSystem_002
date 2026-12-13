@@ -807,7 +807,6 @@ class StandardReleaseAnsibleTests(unittest.TestCase):
     torque_agent_api_base_url: https://pi5.example.test
     torque_agent_client_key: test-only-key
     torque_agent_tls_verify_mode: system
-    torque_agent_local_port: 7073
     torque_agent_heartbeat_ttl_seconds: 8
     torque_agent_browser_origins: [https://pi5.example.test]
     torque_agent_bluetooth_adapter:

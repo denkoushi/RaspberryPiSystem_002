@@ -124,6 +124,21 @@ class ClientAgentCatalogLoaderTest(unittest.TestCase):
                     with self.assertRaisesRegex(RegistryError, "peripheralDisconnect"):
                         load_registry(catalog_path=path)
 
+    def test_port_variable_must_match_port_policy(self) -> None:
+        cases = (
+            ("torque-agent", "torque_agent_local_port"),
+            ("barcode-agent", None),
+        )
+        for agent_id, port_variable in cases:
+            with self.subTest(agent=agent_id):
+                payload = json.loads(DEFAULT_CATALOG_PATH.read_text(encoding="utf-8"))
+                payload["agents"][agent_id]["portVariable"] = port_variable
+                with tempfile.TemporaryDirectory() as directory:
+                    path = Path(directory) / "catalog.json"
+                    path.write_text(json.dumps(payload), encoding="utf-8")
+                    with self.assertRaisesRegex(RegistryError, "portVariable must be null exactly when portPolicy is fixed"):
+                        load_registry(catalog_path=path)
+
     def test_duplicate_short_names_are_rejected(self) -> None:
         payload = json.loads(DEFAULT_CATALOG_PATH.read_text(encoding="utf-8"))
         payload["agents"]["barcode-agent"]["shortName"] = payload["agents"]["nfc-agent"]["shortName"]
