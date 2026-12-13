@@ -43,7 +43,7 @@ Pi4 の機器の付け外しは、決定9が減らそうとしている「標準
 - [x] (2026-12-13) M4(自動で使う): バーコードを全台に入れ、つながっているリーダー1台を自動で使う(決定15)。PR #3657(main `23a99874`)を Pi5 run `20261213-014308-78597c`、先行の kensaku-stonebase01 と kensaku-02 run `20261213-015138-f98487`、残り6台 run `20261213-020840-c501db` で反映(すべて failed=0)。agent-plan は stonebase01 が continue、他の7台が install=barcode-agent、全台 remove=-。`installed-agents.json` は8台とも barcode-agent を含む。7072 番は全台 HTTP 200、serialDevice=auto、candidateCount=0、readerConnected=false。新しく入れた7台のうち5台で、立ち上がる前の見張りによる `terminal-agent-health-barcode-endpoint` の警報が1回ずつ出て、30〜70秒後に回復した(部品を入れる回だけで起きるので、今は直さない)。本物のリーダーでの確認は、次にリーダーをつないだとき。
 - [x] (2026-12-13) M4(移すと機種替え): 移すと機種替えの手順と受入条件を M6 の手順書(`docs/runbooks/client-agent-addition.md`)に書いた(決定9)。
 - [ ] M5: 部品の種類の一覧を1か所にまとめる(決定12)。
-- [x] (2026-12-13) M6: 手順書を今の仕組みに合わせる。`docs/runbooks/client-agent-addition.md` を変わり方ごと(抜き差し、バーコード、NFC、入れる・外す、トルク、機種替え、新しい種類)の手順と受入条件に書き直し、`docs/guides/deployment.md` のトルク未設定の台数を6台に直した。「新しい種類」の節は M5 の後に直す。NFC リーダーの別個体への交換は未確認のまま。
+- [x] (2026-12-13) M6: 手順書を今の仕組みに合わせる。`docs/runbooks/client-agent-addition.md` を変わり方ごと(抜き差し、バーコード、NFC、入れる・外す、トルク、機種替え、新しい種類)の手順と受入条件に書き直し、`docs/guides/deployment.md` のトルク未設定の台数を6台に直した。「新しい種類」の節は M5 の PR 6 で直した。NFC リーダーの別個体への交換は未確認のまま。
 
 M2 の作業フォルダは `fix/pi4-stop-disabled-agents`(#3625 でマージ済み)。以前の書きかけ(`remove_disabled_agents.yml`、NFC も一時コンテナも消しうる誤りがあった)は M2 で消し、下の仕様で作り直した。
 
@@ -373,14 +373,16 @@ registry の中の重複(`componentHostSelectors`、`componentProfiles` と `pat
    結果(2026-12-13): カタログに `shortName`(`nfc` など。状態の記録と Pi5 への報告の名前)と `statusSignals` を足した。`status-agent.conf.j2` は有効の旗3行の代わりに `TERMINAL_AGENTS_JSON`(有効な部品だけ。名前、サービス名、health の URL、信号)を書き、雛形の中でカタログを読む(サイネージ・Pi5・watch-cam・zero-edge でも描かれるため)。watch-cam と zero-edge の旗を false にする行は消した。`terminal_device_maintenance.py` の部品の一覧は消し、知っている部品を呼び出し側が渡す(端末は conf の一覧、反映側はカタログ)。キオスクの反映の確認に、conf の一覧と有効な部品が合うことの確かめを足した。inventory の10台で、変更前後に見る部品・URL・信号が同じことを確かめた。
    応答の検査(`evaluate_agent` と `_peripheral_report`)は種類ごとのプログラムなので `terminal_agent_health.py` に残す。新しい種類を足すときはここに検査を足す。検査の無い種類が conf に来たら status-agent は止まる(リースと同じく fail closed)。カタログと検査の種類・信号がそろっていることは CI のテストで確かめる。
    conf にはカタログの全種類のサービス名(`TERMINAL_AGENT_SERVICES_JSON`)も書き、保守のリースは前と同じく全種類を知っている前提で読む(無効にした部品の期限切れのリースで止まらないため。レビューの指摘)。反映と巻き戻しでは、conf とプログラムを入れ替える間だけ status-agent のタイマーを止める(形が変わる回に、途中の1回が Pi5 に「部品なし」を送らないため)。巻き戻しの確認では、conf の一覧と inventory の比較を飛ばす(戻した conf は前の構成のため)。
-   動きの小さな違い: 一部の部品を無効にしたとき、その部品の古い記録(状態ファイルの信号)は、前は残り続けたが、今は次の実行で消える(全部を無効にしたときは前と同じく残る)。`scripts/deploy/terminal-agent-health-probe.py` と `agent_skip_check.py` の部品名は反映側の道具なので PR 6 の確かめで扱う。
+   動きの小さな違い: 一部の部品を無効にしたとき、その部品の古い記録(状態ファイルの信号)は、前は残り続けたが、今は次の実行で消える(全部を無効にしたときは前と同じく残る)。`scripts/deploy/terminal-agent-health-probe.py` と `agent_skip_check.py` の部品名は反映側の道具なので PR 6 の確かめで扱う。(PR 6 の結果: 前者の表は `test_client_agent_contract_matrix.py` がカタログと突き合わせているので足すものは無い。後者の種類の一覧は PR 1 からカタログを読んでおり、残る `torque-agent` はトルク専用の処理なのでそのままにする)
 5. Pi5 の API と管理画面を、作った TypeScript のファイルから読む形にする。Pi5 の反映。
    結果(2026-12-13): カタログに `displayNames`(`adminChip` は管理画面の札、`notice` は通知の題。今の文言のまま)を足した。`scripts/deploy/generate_client_agent_catalog_ts.py` がカタログから `packages/shared-types/src/client-agents/catalog.generated.ts`(`TERMINAL_AGENTS`、`TerminalAgent`、表示名2つ)を作る。API の `TERMINAL_AGENTS`、通知の題、管理画面の札の表示名はそこから読む。生成物とカタログが合っていることは `scripts/ci/tests/test_client_agent_catalog_ts.py` で、3ファイルに種類の名前の直書きが残っていないことは #3666 のテストで確かめる。文言・並び・判定は変えない。
    PR 4 のレビューの指摘で、部品が有効かの判定を `templates/client-agent-enabled-services.j2` の1か所にし、release_kiosk の role vars と `status-agent.conf.j2` の両方がそこを読む形にした(#3675)。
-   まだ決めていないこと: トルクのカタログの `portVariable`(`torque_agent_local_port`)と、compose のヘルスチェックの 7073 の直書きの食い違い(今は同じ値)は PR 6 で扱う。
+   まだ決めていないこと: トルクのカタログの `portVariable`(`torque_agent_local_port`)と、compose のヘルスチェックの 7073 の直書きの食い違い(今は同じ値)は PR 6 で扱う。(PR 6 の結果: compose のヘルスチェックのポートがカタログの `defaultPort` と同じで、inventory がその変数を別の値にしていないことをテストで止める。`portPolicy: fixed` なのに `portVariable` がある食い違いそのものは、雛形の変更でキオスク全台の反映が要るので、別の小さな PR に控える)
    PR 5 のレビューで見つかった `apps/api/src/services/clients/client-peripheral-state.service.ts` の直書き(外れの警報を出す種類 nfc・barcode と、外れの信号名 torque は runtime・他は reader)も、見守り役の指摘で同じ PR に入れた。カタログに `peripheralDisconnect`(`signal` と `alert`)を足し、生成した `TERMINAL_AGENT_DISCONNECT_SIGNALS` と `TERMINAL_AGENTS_ALERTING_ON_DISCONNECT` から読む。トルクは今までどおり警報を出さない(`alert: false`)。
    覚え書き: 管理画面の札の並びはカタログの項目の順で決まる(`TERMINAL_AGENTS` の順)。表示名だけの変更でもカタログの変更なのでキオスク全台が反映の対象になる(端末の出力は変わらない)。
 6. 「直書きを増やさない」確かめ(#3666 のテストの最後の形)と、手順書 `docs/runbooks/client-agent-addition.md` の「新しい種類の機器を足す」節を、カタログに1項目足す形に直す。
+   結果(2026-12-13): 端末への反映は不要(テストと文書だけ)。`scripts/ci/tests/test_pi4_agent_kinds_match_registry.py` を最後の形にした。見るのは、カタログから作れない種類ごとのプログラムがそろっていること(status-agent の検査、compose の部分、イメージ作成の判定、client role の設定と起動の読み込み)、カタログを読めない所がカタログと合っていること(トルクの compose のヘルスチェックのポート)、カタログを読む4ファイルに一覧の直書きが戻らないこと。試しの4種類目をカタログに足して、落ちるテストと落ちない所を調べ、落ちない所(機器のグループ、外せない種類、CI の部品のテストの対象、vault、控え、`.gitignore`)は手順書に書いた。
+   別の小さな PR に控えること: トルクのカタログの `portPolicy: fixed` と `portVariable` の食い違い(compose のヘルスチェックの 7073 を雛形の変数にするか、`portVariable` を null にするか)。
 
 #### 別件として控えること
 

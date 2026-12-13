@@ -1,11 +1,20 @@
-"""Hard-coded Pi4 agent lists must match the client-agent catalog.
+"""Agent kinds stay in one place: scripts/deploy/client-agent-catalog.json.
 
-The canonical list of agent kinds (nfc-agent, barcode-agent, torque-agent) is
-`agents` in scripts/deploy/client-agent-catalog.json. Many files repeat
-the names (the API and web read them from the generated shared-types file instead). This test fails with the file path and the missing/extra kinds when a
-kind is added to or removed from the catalog but one of those lists is not.
-Places already checked by scripts/deploy/tests/test_client_agent_contract_matrix.py
-(ALLOWED_DOCKER_SERVICES, docker-compose.client.yml services) are not repeated.
+Everything that can be built from the catalog is built from it (Ansible, status-agent.conf,
+the CI image matrix, the API and web via the generated shared-types file). What is left for
+this test is the part the catalog cannot build:
+
+- per-kind code that must exist for every kind (the status-agent checks, the compose part,
+  the image build trigger, the client role's configuration and lifecycle includes), and
+- places that must keep matching the catalog because they cannot read it (the torque
+  compose healthcheck port), and
+- the files that read the catalog must not grow a hand-written list of kinds again.
+
+It fails with the file path and the missing/extra kinds. Places already checked by
+scripts/deploy/tests/test_client_agent_contract_matrix.py (ALLOWED_DOCKER_SERVICES,
+docker-compose.client.yml services, terminal-agent-health-probe.py tables, the per-kind
+.env templates and client tasks) are not repeated. docs/runbooks/client-agent-addition.md
+lists what a new kind needs, including what no test catches.
 """
 from __future__ import annotations
 
@@ -54,6 +63,7 @@ class Pi4AgentKindsMatchRegistryTest(unittest.TestCase):
         cls.status_signals: dict[str, list[str]] = {
             item["shortName"]: item["statusSignals"] for item in raw["agents"].values()
         }
+        cls.catalog = raw["agents"]
         cls.ids = list(cls.kinds)
         cls.shorts = [item["shortName"] for item in raw["agents"].values()]
 
@@ -163,6 +173,47 @@ class Pi4AgentKindsMatchRegistryTest(unittest.TestCase):
                 if needle not in text:
                     self.issues.append(f"{path}: {agent_id}_image_build_needed does not look for {needle}")
 
+        self.finish()
+
+    def test_client_role_includes_every_kind(self) -> None:
+        # The client role sets up each kind with its own pair of task files, chosen by the
+        # catalog's host selector. A kind whose files exist but are never included is not set up.
+        path = "infrastructure/ansible/roles/client/tasks/main.yml"
+        includes = {str(t.get("ansible.builtin.include_tasks")): str(t.get("when", "")) for t in _yaml(path)
+                    if t.get("ansible.builtin.include_tasks")}
+        for agent_id, host_var in self.kinds.items():
+            for task_file in (f"{agent_id}.yml", f"{agent_id}-lifecycle.yml"):
+                if task_file not in includes:
+                    self.issues.append(f"{path}: {task_file} is not included")
+                elif host_var not in includes[task_file]:
+                    self.issues.append(f"{path}: {task_file} is not chosen by {host_var}")
+        self.finish()
+
+    def test_compose_healthcheck_ports_match_catalog(self) -> None:
+        # A compose healthcheck runs inside the container and names its port by hand. That is
+        # only safe while the port cannot change: the catalog's default, and no host overriding it.
+        template_dir = "infrastructure/ansible/roles/release_kiosk/templates/client-compose"
+        overrides: dict[str, list] = {}
+
+        def walk(node) -> None:
+            if isinstance(node, dict):
+                for key, value in node.items():
+                    overrides.setdefault(key, []).append(value)
+                    walk(value)
+            elif isinstance(node, list):
+                for value in node:
+                    walk(value)
+
+        walk(_yaml("infrastructure/ansible/inventory.yml"))
+        for agent_id, item in self.catalog.items():
+            path = f"{template_dir}/{agent_id}.yml.j2"
+            ports = re.findall(r"127\.0\.0\.1:([^/'\"\s]+)/", _read(path))
+            for port in ports:
+                self.check_equal(f"{path} healthcheck port", port, str(item["defaultPort"]))
+                variable = item["portVariable"]
+                for value in overrides.get(variable, []) if variable else []:
+                    self.check_equal(f"infrastructure/ansible/inventory.yml {variable} (fixed in {path})",
+                                     value, item["defaultPort"])
         self.finish()
 
     # ---------------------------------------------------------------------- CI
