@@ -86,7 +86,7 @@ PR6 より前のブランチはこの判定を持たない。
 scripts/update-all-clients.sh <branch> <inventory> --torque-cutover --limit raspberrypi5:raspi4-kensaku-stonebase01:raspi4-assembly-01 [--detach]
 ```
 
-`--torque-cutover`はPi5と1台以上のPi4を含む明示的な`--limit`を要求し、`--full-fleet`を許可しない。選択されたPi4はすべて、lease、client key、API/TLS、外付けBluetooth adapter、HID by-id identity、parser profileが完全な`torque_agent_enabled=true` inventoryでなければ、端末停止前に拒否される。したがって今回の実行limitは上記2台を厳守し、未設定の4台は推測・自動生成・有効化しない。将来は外部アンテナとinventoryを正式に整備した端末だけを明示limitへ追加でき、wrapper変更は不要である。
+`--torque-cutover`はPi5と1台以上のPi4を含む明示的な`--limit`を要求し、`--full-fleet`を許可しない。選択されたPi4はすべて、lease、client key、API/TLS、外付けBluetooth adapter、HID by-id identity、parser profileが完全な`torque_agent_enabled=true` inventoryでなければ、端末停止前に拒否される。したがって今回の実行limitは上記2台を厳守し、未設定の6台は推測・自動生成・有効化しない。将来は外部アンテナとinventoryを正式に整備した端末だけを明示limitへ追加でき、wrapper変更は不要である。
 
 `--torque-cutover`は既存release-set repository・schema・署名経路が公開する`-torque-v2` compositionを要求する。署名済みv2はAPI/Webのexact digestに加え、別のmain commitでbuild済みのtorque-agent multi-arch digest、その元source/run/job、両architectureのTrivy採用証跡、protocol contract version、exact 3-component tupleの組合せrehearsalを一つに束ねる。torque-agentを現在のorchestration SHAから推測したtagへ置換したり、手動retagしたりしない。通常Deployの既存v1 tag/jobはtorque adoptionに依存せず、そのまま維持する。
 
