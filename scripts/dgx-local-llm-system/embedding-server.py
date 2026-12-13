@@ -19,8 +19,8 @@ DGX system-prod 用の軽量 image embedding server。
   EMBEDDING_NORMALIZE        既定: true
   EMBEDDING_BACKEND          既定: clip (clip / embeddinggemma2)
   EMBEDDING_TRUNCATE_DIM     既定: 未設定 (切り詰めなし、設定時は正の整数)
-  PALLET_VISION_ENABLED      既定: 無効。真のとき POST /pallet/analyze を有効にする (OWLv2 検出 + DINOv3 埋め込み)
-  PALLET_DETECT_HF_MODEL     既定: google/owlv2-base-patch16-ensemble
+  PALLET_VISION_ENABLED      既定: 無効。真のとき POST /pallet/analyze を有効にする
+                             (枠は呼び出し側が boxes で渡す。枠ごとに DINOv3 の特徴を返す。検出モデルは持たない)
   PALLET_EMBED_HF_MODEL      既定: facebook/dinov3-vitb16-pretrain-lvd1689m
   PALLET_TORCH_THREADS       既定: 8 (子プロセスの中だけで設定する)
   PALLET_CHILD_TIMEOUT_SEC   既定: 300。子プロセスの 1 回の解析(初回のモデル読み込みを含む)の上限
@@ -58,17 +58,14 @@ if TRUNCATE_DIM is not None and TRUNCATE_DIM < 1:
     raise ValueError("EMBEDDING_TRUNCATE_DIM must be at least 1")
 
 PALLET_VISION_ENABLED = (os.environ.get("PALLET_VISION_ENABLED") or "").strip().lower() in ("1", "true", "yes", "on")
-PALLET_DETECT_HF_MODEL = (os.environ.get("PALLET_DETECT_HF_MODEL") or "google/owlv2-base-patch16-ensemble").strip()
 PALLET_EMBED_HF_MODEL = (os.environ.get("PALLET_EMBED_HF_MODEL") or "facebook/dinov3-vitb16-pretrain-lvd1689m").strip()
 PALLET_TORCH_THREADS = int((os.environ.get("PALLET_TORCH_THREADS") or "8").strip())
-PALLET_MODEL_ID = "owlv2-base+dinov3-vitb16"
-PALLET_DEFAULT_PROMPTS = ["a tray with parts", "a pallet with parts"]
+PALLET_MODEL_ID = "llm-boxes+dinov3-vitb16"
+PALLET_MAX_BOXES = 32
 PALLET_MAX_IMAGE_BYTES = 8 * 1024 * 1024
 PALLET_MAX_PIXELS = 25_000_000
 PALLET_CHILD_TIMEOUT_SEC = float((os.environ.get("PALLET_CHILD_TIMEOUT_SEC") or "300").strip())
 PALLET_CHILD_BACKOFF_SEC = float((os.environ.get("PALLET_CHILD_BACKOFF_SEC") or "60").strip())
-PALLET_MIN_BOX_PX = 5
-PALLET_NMS_IOU = 0.5
 PALLET_EDGE_THRESHOLD = 150.0
 
 IMAGE_EMBEDDER: Callable[[bytes], list[float]] | None = None
@@ -149,36 +146,20 @@ class PalletUnavailable(RuntimeError):
 
 
 class PalletBackend:
-    """OWLv2 検出と DINOv3 埋め込み。子プロセスの中で、初回の解析で読み込む (CPU / float32)。"""
+    """DINOv3 埋め込み。子プロセスの中で、初回の解析で読み込む (CPU / float32)。"""
 
     def __init__(self) -> None:
         import torch
-        from transformers import AutoImageProcessor, AutoModel, Owlv2ForObjectDetection, Owlv2Processor
+        from transformers import AutoImageProcessor, AutoModel
 
         torch.set_num_threads(PALLET_TORCH_THREADS)
         print(
-            f"[dgx-embedding-server] loading pallet models detect={PALLET_DETECT_HF_MODEL} "
-            f"embed={PALLET_EMBED_HF_MODEL} threads={PALLET_TORCH_THREADS}",
+            f"[dgx-embedding-server] loading pallet model embed={PALLET_EMBED_HF_MODEL} threads={PALLET_TORCH_THREADS}",
             file=sys.stderr,
         )
         self._torch = torch
-        self._det_processor = Owlv2Processor.from_pretrained(PALLET_DETECT_HF_MODEL)
-        self._det_model = Owlv2ForObjectDetection.from_pretrained(PALLET_DETECT_HF_MODEL).eval().float()
         self._emb_processor = AutoImageProcessor.from_pretrained(PALLET_EMBED_HF_MODEL)
         self._emb_model = AutoModel.from_pretrained(PALLET_EMBED_HF_MODEL).eval().float()
-
-    def detect(self, image, prompts: list[str], threshold: float) -> tuple[list[list[float]], list[float]]:
-        """OWLv2 は正方形に余白を足して処理するので、box は一辺 max(w, h) の正方形上の画素で返す。"""
-        torch = self._torch
-        side = max(image.size)
-        inputs = self._det_processor(text=[prompts], images=image, return_tensors="pt")
-        with torch.inference_mode():
-            outputs = self._det_model(**inputs)
-        post_process = getattr(self._det_processor, "post_process_grounded_object_detection", None) or getattr(
-            self._det_processor, "post_process_object_detection"
-        )
-        result = post_process(outputs, threshold=threshold, target_sizes=torch.tensor([[side, side]]))[0]
-        return result["boxes"].float().tolist(), result["scores"].float().tolist()
 
     def embed(self, crop) -> list[float]:
         """CLS トークンと、レジスタトークンを除いたパッチトークン平均をつなげた値。"""
@@ -189,32 +170,6 @@ class PalletBackend:
         n_reg = int(getattr(self._emb_model.config, "num_register_tokens", 0) or 0)
         vector = torch.cat([hidden[:, 0], hidden[:, 1 + n_reg :].mean(1)], dim=-1)[0]
         return vector.float().tolist()
-
-
-PALLET_CONTAIN_RATIO = float((os.environ.get("PALLET_CONTAIN_RATIO") or "0.8").strip())
-
-
-def pallet_nms(boxes: list[list[float]], scores: list[float], iou_threshold: float) -> list[int]:
-    """クラスを区別しない NMS。score の高い順に残す index を返す。"""
-    order = sorted(range(len(boxes)), key=lambda i: scores[i], reverse=True)
-    keep: list[int] = []
-    for i in order:
-        x1, y1, x2, y2 = boxes[i]
-        area_i = max(0.0, x2 - x1) * max(0.0, y2 - y1)
-        suppressed = False
-        for j in keep:
-            a1, b1, a2, b2 = boxes[j]
-            iw = min(x2, a2) - max(x1, a1)
-            ih = min(y2, b2) - max(y1, b1)
-            inter = max(0.0, iw) * max(0.0, ih)
-            union = area_i + max(0.0, a2 - a1) * max(0.0, b2 - b1) - inter
-            # パレットの上の部品やパレットの一部が別の箱で出ることがある。大部分が上位の箱の中なら捨てる。
-            if (union > 0 and inter / union > iou_threshold) or (area_i > 0 and inter / area_i > PALLET_CONTAIN_RATIO):
-                suppressed = True
-                break
-        if not suppressed:
-            keep.append(i)
-    return keep
 
 
 def pallet_load(crop) -> float:
@@ -238,7 +193,7 @@ def pallet_load(crop) -> float:
     return float(min(1.0, max(0.0, edges.mean())))
 
 
-def parse_pallet_request(payload: dict[str, object]) -> tuple[bytes, list[str], float, int]:
+def parse_pallet_request(payload: dict[str, object]) -> tuple[bytes, list[list[float]]]:
     encoded = payload.get("jpegBase64")
     if not isinstance(encoded, str) or not encoded.strip():
         raise PalletRequestError("jpegBase64 is required")
@@ -251,26 +206,30 @@ def parse_pallet_request(payload: dict[str, object]) -> tuple[bytes, list[str], 
     if not jpeg or len(jpeg) > PALLET_MAX_IMAGE_BYTES:
         raise PalletRequestError("image is empty or too large")
 
-    prompts = payload.get("prompts", PALLET_DEFAULT_PROMPTS)
-    if (
-        not isinstance(prompts, list)
-        or not 1 <= len(prompts) <= 8
-        or not all(isinstance(p, str) and 1 <= len(p.strip()) <= 100 for p in prompts)
-    ):
-        raise PalletRequestError("prompts must be 1-8 non-empty strings")
-    prompts = [p.strip() for p in prompts]
+    raw_boxes = payload.get("boxes")
+    if not isinstance(raw_boxes, list) or len(raw_boxes) > PALLET_MAX_BOXES:
+        raise PalletRequestError(f"boxes must be an array of at most {PALLET_MAX_BOXES} boxes")
+    boxes: list[list[float]] = []
+    for box in raw_boxes:
+        try:
+            valid = (
+                isinstance(box, list)
+                and len(box) == 4
+                and all(isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v) and 0 <= v <= 1 for v in box)
+                and box[0] < box[2]
+                and box[1] < box[3]
+            )
+            # 巨大な整数は float への変換で OverflowError になる(isfinite の時点)。500 でなく 400 にする
+            values = [float(v) for v in box] if valid else []
+        except OverflowError:
+            valid = False
+        if not valid:
+            raise PalletRequestError("each box must be [x1, y1, x2, y2] in 0-1 with x1 < x2 and y1 < y2")
+        boxes.append(values)
+    return jpeg, boxes
 
-    threshold = payload.get("threshold", 0.1)
-    if isinstance(threshold, bool) or not isinstance(threshold, (int, float)) or not 0 < threshold < 1:
-        raise PalletRequestError("threshold must be a number between 0 and 1")
 
-    max_detections = payload.get("maxDetections", 12)
-    if isinstance(max_detections, bool) or not isinstance(max_detections, int) or not 1 <= max_detections <= 50:
-        raise PalletRequestError("maxDetections must be an integer between 1 and 50")
-    return jpeg, prompts, float(threshold), max_detections
-
-
-def check_pallet_image(jpeg: bytes) -> None:
+def check_pallet_image(jpeg: bytes) -> tuple[int, int]:
     """子プロセスへ渡す前に、画像として読めることと大きさを確かめる(ヘッダだけ読む)。"""
     from PIL import Image
 
@@ -281,10 +240,11 @@ def check_pallet_image(jpeg: bytes) -> None:
         raise PalletRequestError("image could not be decoded") from exc
     if width < 1 or height < 1 or width * height > PALLET_MAX_PIXELS:
         raise PalletRequestError("image dimensions are too large")
+    return width, height
 
 
-def run_pallet_analysis(backend, jpeg: bytes, prompts: list[str], threshold: float, max_detections: int) -> dict[str, object]:
-    """子プロセスの中で動く本体。backend は detect / embed を持つ。"""
+def run_pallet_analysis(backend, jpeg: bytes, boxes: list[list[float]]) -> dict[str, object]:
+    """子プロセスの中で動く本体。backend は embed を持つ。boxes は 0〜1 に正規化した枠。"""
     import numpy as np
     from PIL import Image
 
@@ -294,30 +254,16 @@ def run_pallet_analysis(backend, jpeg: bytes, prompts: list[str], threshold: flo
         raise PalletRequestError("image could not be decoded") from exc
     width, height = image.size
 
-    raw_boxes, raw_scores = backend.detect(image, prompts, threshold)
-    boxes: list[list[float]] = []
-    scores: list[float] = []
-    for box, score in zip(raw_boxes, raw_scores):
-        x1 = min(max(float(box[0]), 0.0), float(width))
-        y1 = min(max(float(box[1]), 0.0), float(height))
-        x2 = min(max(float(box[2]), 0.0), float(width))
-        y2 = min(max(float(box[3]), 0.0), float(height))
-        if x2 - x1 < PALLET_MIN_BOX_PX or y2 - y1 < PALLET_MIN_BOX_PX:
-            continue
-        boxes.append([x1, y1, x2, y2])
-        scores.append(float(score))
-
-    keep = pallet_nms(boxes, scores, PALLET_NMS_IOU)[:max_detections]
     detections = []
-    for i in keep:
-        x1, y1, x2, y2 = boxes[i]
+    for nx1, ny1, nx2, ny2 in boxes:
+        x1, y1, x2, y2 = nx1 * width, ny1 * height, nx2 * width, ny2 * height
         crop = image.crop((int(x1), int(y1), max(int(math.ceil(x2)), int(x1) + 1), max(int(math.ceil(y2)), int(y1) + 1)))
         vector = np.asarray(backend.embed(crop), dtype=np.float32)
         vector = vector / max(float(np.linalg.norm(vector)), 1e-12)
         detections.append(
             {
                 "box": [x1, y1, x2, y2],
-                "score": scores[i],
+                "score": 1.0,
                 "load": pallet_load(crop),
                 "embeddingBase64": base64.b64encode(vector.astype("<f4").tobytes()).decode("ascii"),
             }
@@ -360,7 +306,7 @@ def spawn_pallet_child():
 
 
 class PalletWorker:
-    """OWLv2 / DINOv3 を別プロセスで動かす窓口。/embed と同じプロセスにモデルを載せない。
+    """DINOv3 を別プロセスで動かす窓口。/embed と同じプロセスにモデルを載せない。
 
     - 子プロセスは最初の解析で作る。解析中に別の要求が来たら待たせず PalletUnavailable(503)。
     - 子プロセスが落ちた(コンテナのメモリ上限で OOM kill される場合は、最も大きい子が選ばれる)・
@@ -398,7 +344,7 @@ class PalletWorker:
         self._retry_at = self._clock() + self._backoff_sec
         return PalletUnavailable(reason)
 
-    def analyze(self, jpeg: bytes, prompts: list[str], threshold: float, max_detections: int) -> dict[str, object]:
+    def analyze(self, jpeg: bytes, boxes: list[list[float]]) -> dict[str, object]:
         if not self._busy.acquire(blocking=False):
             raise PalletUnavailable("busy")
         try:
@@ -410,7 +356,7 @@ class PalletWorker:
                 except Exception as exc:
                     raise self._fail(f"spawn failed: {type(exc).__name__}") from exc
             try:
-                self._conn.send((jpeg, prompts, threshold, max_detections))
+                self._conn.send((jpeg, boxes))
                 if not self._conn.poll(self._timeout_sec):
                     raise self._fail("timeout")
                 message = self._conn.recv()
@@ -442,9 +388,12 @@ def get_pallet_worker() -> PalletWorker:
         return PALLET_WORKER
 
 
-def analyze_pallet(jpeg: bytes, prompts: list[str], threshold: float, max_detections: int) -> dict[str, object]:
-    check_pallet_image(jpeg)
-    return get_pallet_worker().analyze(jpeg, prompts, threshold, max_detections)
+def analyze_pallet(jpeg: bytes, boxes: list[list[float]]) -> dict[str, object]:
+    width, height = check_pallet_image(jpeg)
+    if not boxes:
+        # 枠が無ければ DINOv3 も子プロセスも使わない
+        return {"modelId": PALLET_MODEL_ID, "width": width, "height": height, "detections": []}
+    return get_pallet_worker().analyze(jpeg, boxes)
 
 
 def read_json(handler: BaseHTTPRequestHandler) -> dict[str, object]:
@@ -486,8 +435,8 @@ class Handler(BaseHTTPRequestHandler):
             payload = read_json(self)
             if not isinstance(payload, dict):
                 raise PalletRequestError("body must be an object")
-            jpeg, prompts, threshold, max_detections = parse_pallet_request(payload)
-            self._send_json(200, analyze_pallet(jpeg, prompts, threshold, max_detections))
+            jpeg, boxes = parse_pallet_request(payload)
+            self._send_json(200, analyze_pallet(jpeg, boxes))
         except json.JSONDecodeError:
             self._send_json(400, {"error": "invalid json"})
         except PalletRequestError as exc:

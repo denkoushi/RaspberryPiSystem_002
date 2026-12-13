@@ -49,11 +49,12 @@ export async function applyAnalysis(frame: {
       newId: randomUUID,
       nextSeq: () => (seq += 1),
       cameraId: frame.cameraId,
+      reused: result.reused,
     });
 
     const floor = result.detections.map((d) => floorPositionOfBox(homography, d.box));
     const floorOf = new Map<string, [number, number] | null>();
-    step.assignments.forEach((id, i) => floorOf.set(id, floor[i]));
+    step.assignments.forEach((id, i) => { if (id) floorOf.set(id, floor[i]); });
 
     if (step.deletes.length) await tx.palletTrackingObject.deleteMany({ where: { id: { in: step.deletes } } });
     for (const o of step.upserts) {
@@ -75,7 +76,7 @@ export async function applyAnalysis(frame: {
     }
     if (result.detections.length) {
       await tx.palletTrackingDetection.createMany({ data: result.detections.map((d, i) => ({
-        frameId: frame.id, cameraId: frame.cameraId, capturedAt: frame.capturedAt, objectId: step.assignments[i],
+        frameId: frame.id, cameraId: frame.cameraId, capturedAt: frame.capturedAt, objectId: step.assignments[i] ?? null,
         box: d.box as Prisma.InputJsonValue, score: d.score, load: d.load, xMm: floor[i]?.[0] ?? null, yMm: floor[i]?.[1] ?? null,
       })) });
     }

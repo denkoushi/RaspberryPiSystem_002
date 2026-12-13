@@ -148,3 +148,28 @@ describe('trackStep(机上の実写)', () => {
     }
   });
 });
+
+describe('trackStep with a reused result', () => {
+  const emb = new Float32Array([1, 0, 0]);
+  const detection = (box: Box): TrackDetection => ({ box, embedding: emb, load: 0, score: 1 });
+  const run = (objects: TrackObjectState[], detections: TrackDetection[], reused?: boolean) =>
+    trackStep({ now: new Date(10_000), detections, objects, newId: () => 'new', nextSeq: () => 9, reused });
+  const object: TrackObjectState = {
+    id: 'a', seq: 1, lastBox: [0.1, 0.1, 0.3, 0.3], lastSeenAt: new Date(0), embedding: emb, hits: 1, confirmed: false, state: 'active',
+  };
+
+  it('counts a normal frame as a hit and confirms the object', () => {
+    const [updated] = run([object], [detection([0.1, 0.1, 0.3, 0.3])]).upserts;
+    expect(updated).toMatchObject({ hits: 2, confirmed: true });
+  });
+  it('does not confirm, create objects or update the embedding when reused', () => {
+    const moved = new Float32Array([0.9, 0.1, 0]);
+    const result = run([object], [{ ...detection([0.11, 0.1, 0.31, 0.3]), embedding: moved }, detection([0.6, 0.6, 0.8, 0.8])], true);
+    expect(result.upserts).toHaveLength(1);
+    expect(result.upserts[0]).toMatchObject({ id: 'a', hits: 1, confirmed: false, lastSeenAt: new Date(10_000) });
+    expect(result.upserts[0].lastBox).toEqual([0.11, 0.1, 0.31, 0.3]);
+    expect(result.upserts[0].embedding).toBe(emb);
+    expect(result.assignments[1]).toBeUndefined();
+    expect(result.deletes).toEqual([]);
+  });
+});

@@ -69,7 +69,7 @@ export const DEFAULT_TRACKER_CONFIG: TrackerConfig = {
 };
 
 export type TrackStepResult = {
-  /** 検出ごとの物の id(未確定の物も id を持つ) */
+  /** 検出ごとの物の id(未確定の物も id を持つ。reused のときは結べなかった検出が undefined) */
   assignments: string[];
   /** 変わった物と新しい物 */
   upserts: TrackObjectState[];
@@ -140,6 +140,8 @@ export function trackStep(input: {
   nextSeq: () => number;
   /** このコマのカメラ */
   cameraId?: string;
+  /** 変化の無いコマで前の結果を使い回したもの。位置と最後に見えた時刻だけ更新し、確定・新しい物・特徴の更新はしない */
+  reused?: boolean;
   config?: Partial<TrackerConfig>;
 }): TrackStepResult {
   const config = { ...DEFAULT_TRACKER_CONFIG, ...input.config };
@@ -152,15 +154,16 @@ export function trackStep(input: {
 
   const apply = (detIndex: number, object: TrackObjectState) => {
     const det = detections[detIndex];
-    const hits = object.hits + 1;
+    const reused = input.reused === true;
+    const hits = reused ? object.hits : object.hits + 1;
     const next: TrackObjectState = {
       ...object,
       lastBox: det.box,
       lastSeenAt: input.now,
       cameraId: input.cameraId ?? object.cameraId,
-      embedding: blend(object.embedding, det.embedding, config.embeddingAlpha),
+      embedding: reused ? object.embedding : blend(object.embedding, det.embedding, config.embeddingAlpha),
       hits,
-      confirmed: object.confirmed || hits >= config.minHits,
+      confirmed: object.confirmed || (!reused && hits >= config.minHits),
       state: 'active',
     };
     touched.set(object.id, next);
@@ -227,7 +230,7 @@ export function trackStep(input: {
 
   // 3. それでも残った検出は新しい物(未確定)
   detections.forEach((det, di) => {
-    if (assignments[di]) return;
+    if (assignments[di] || input.reused === true) return;
     const created: TrackObjectState = {
       id: input.newId(),
       seq: input.nextSeq(),
@@ -246,7 +249,7 @@ export function trackStep(input: {
   // 4. 見えなくなった物: 確定した物は lost に、未確定の物は記録から外す
   const deletes: string[] = [];
   for (const object of input.objects) {
-    if (touched.has(object.id) || !sameCamera(object)) continue;
+    if (touched.has(object.id) || !sameCamera(object) || input.reused === true) continue;
     if (!object.confirmed) {
       // 未確定の物は、続けて見えなかった時点で外す
       deletes.push(object.id);
@@ -255,5 +258,6 @@ export function trackStep(input: {
     }
   }
 
+  // reused のとき、結べなかった検出の id は undefined のまま(新しい物は作らない)
   return { assignments: assignments as string[], upserts: [...touched.values()], deletes };
 }
