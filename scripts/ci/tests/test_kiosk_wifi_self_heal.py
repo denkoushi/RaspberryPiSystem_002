@@ -44,11 +44,18 @@ if command == 'nmcli':
     if args == ['-g', 'GENERAL.STATE', 'device', 'show', 'wlan0']:
         print(os.environ['STUB_DEVICE_STATE'])
         sys.exit(int(os.environ.get('STUB_NMCLI_RC', '0')))
-    elif args == ['-g', 'GENERAL.CONNECTION', 'device', 'show', 'wlan0']:
-        print(os.environ.get('STUB_CONNECTION', 'Factory WiFi'))
+    elif args == ['-t', '-f', 'UUID,TYPE,AUTOCONNECT,AUTOCONNECT-PRIORITY,TIMESTAMP', 'connection', 'show']:
+        print(os.environ['STUB_PROFILES'])
+    elif args[:5] == ['-g', 'connection.id', 'connection', 'show', 'uuid']:
+        print('name-' + args[5])
+    elif args[:6] == ['--escape', 'no', '-g', '802-11-wireless.ssid', 'connection', 'show']:
+        print('ssid-' + args[7])
+    elif args == ['--escape', 'no', '-g', 'SSID', 'device', 'wifi', 'list', 'ifname', 'wlan0', '--rescan', 'yes']:
+        print(os.environ.get('STUB_VISIBLE', 'ssid-usual'))
     elif args == ['device', 'set', 'wlan0', 'autoconnect', 'yes']:
         pass
-    elif args in (['--wait', '45', 'device', 'connect', 'wlan0'], ['--wait', '45', 'connection', 'up', 'id', 'Factory WiFi']):
+    elif args == ['--wait', '45', 'device', 'connect', 'wlan0'] or (
+            args[:5] == ['--wait', '45', 'connection', 'up', 'uuid'] and args[6:] == ['ifname', 'wlan0']):
         sys.exit(int(os.environ.get('STUB_CONNECT_RC', '0')))
     else:
         sys.exit(99)
@@ -85,6 +92,7 @@ elif command == 'systemctl':
                         NOW_SECONDS='200000', STUB_CALLS=str(self.calls), STUB_LOGS=str(self.logs),
                         STUB_DEVICE_STATE='100 (connected)',
                         STUB_ROUTE='default via 192.168.10.1 dev wlan0 proto dhcp',
+                        STUB_PROFILES='usual:802-11-wireless:yes:0:100',
                         STUB_REACHABLE='')
 
     def run_watchdog(self, now=None):
@@ -115,7 +123,10 @@ elif command == 'systemctl':
 
     def assert_no_action(self, calls):
         self.assertFalse(any(call[0] == 'systemctl' or
-                             (call[0] == 'nmcli' and call[1] != '-g') for call in calls))
+                             (call[0] == 'nmcli' and ('--wait' in call or 'set' in call)) for call in calls))
+
+    def attempts(self, calls):
+        return [call[6] for call in calls if call[:5] == ['nmcli', '--wait', '45', 'connection', 'up']]
 
     def test_bash_syntax(self):
         self.assertNotIn('{{', self.script.read_text())
@@ -178,14 +189,12 @@ elif command == 'systemctl':
         self.assertFalse(self.state.exists())
         self.assertEqual(sum(call[0] == 'ping' for call in calls), 2)
 
-    def test_disconnected_clears_state(self):
-        self.seed_state()
-        (self.state / 'reconnected').unlink()
-        self.env['STUB_DEVICE_STATE'] = '30 (disconnected)'
+    def test_wifi_turned_off_is_left_alone(self):
+        self.env.update(STUB_DEVICE_STATE='20 (unavailable)', STUB_PI5_ROUTE_RC='2')
         calls, logs = self.run_watchdog()
-        self.assertEqual(len(calls), 2)
+        self.assert_no_action(calls)
         self.assertEqual(logs, [])
-        self.assertEqual(list(self.state.iterdir()), [])
+        self.assertFalse((self.state / 'first_failure').exists())
 
     def test_missing_wlan(self):
         (self.net_dir / 'wlan0').rmdir()
@@ -213,7 +222,7 @@ elif command == 'systemctl':
         self.assert_no_action(calls)
         self.assertEqual(logs, [])
         calls, logs = self.run_watchdog(200300)
-        self.assertEqual(calls[-1], ['nmcli', '--wait', '45', 'connection', 'up', 'id', 'Factory WiFi'])
+        self.assertEqual(calls[-1], ['nmcli', '--wait', '45', 'connection', 'up', 'uuid', 'usual', 'ifname', 'wlan0'])
         self.assertFalse(any('disconnect' in call for call in calls))
         self.assertEqual((self.state / 'reconnected').read_text(), '600\n')
         calls, logs = self.run_watchdog(200599)
@@ -330,12 +339,56 @@ elif command == 'systemctl':
         calls, _ = self.run_watchdog(200600)
         self.assertEqual(calls[-1], ['systemctl', 'reboot'])
 
-    def test_no_route_before_reconnect_clears_state(self):
+    def lose_link(self):
+        self.env.update(STUB_DEVICE_STATE='30 (disconnected)', STUB_PI5_ROUTE_RC='2', STUB_ROUTE='')
+
+    def test_disconnected_tries_saved_networks_in_priority_order(self):
+        self.lose_link()
+        self.env['STUB_PROFILES'] = '\n'.join((
+            'old:802-11-wireless:yes:0:100', 'recent:802-11-wireless:yes:0:900',
+            'manual:802-11-wireless:no:50:999', 'usual:802-11-wireless:yes:10:500',
+            'lan:802-3-ethernet:yes:99:999'))
+        self.env['STUB_CONNECT_RC'] = '10'
         self.run_watchdog(200000)
-        self.env['STUB_PI5_ROUTE_RC'] = '2'
-        calls, _ = self.run_watchdog(200060)
+        self.assertEqual(self.attempts(self.run_watchdog(200299)[0]), [])
+        for now, expected in ((200300, 'usual'), (200360, 'recent'), (200420, 'old')):
+            self.assertFalse((self.state / 'reconnected').exists())
+            self.assertEqual(self.attempts(self.run_watchdog(now)[0]), [expected])
+        self.assertEqual((self.state / 'reconnected').read_text(), '720\n')
+        self.assert_no_action(self.run_watchdog(200719)[0])
+        self.assertEqual(self.run_watchdog(200720)[0][-1], ['systemctl', 'reboot'])
+
+    def test_recovery_on_another_network_stops_switching(self):
+        self.lose_link()
+        self.env['STUB_PROFILES'] = 'usual:802-11-wireless:yes:10:1\nother:802-11-wireless:yes:0:1'
+        self.run_watchdog(200000)
+        self.run_watchdog(200300)
+        self.env.update(STUB_DEVICE_STATE='100 (connected)', STUB_REACHABLE=PI5_IP)
+        del self.env['STUB_PI5_ROUTE_RC']
+        self.assert_no_action(self.run_watchdog(200360)[0])
+        self.assertEqual(list(self.state.iterdir()), [])
+
+    def test_no_saved_network_in_range_retries_without_reboot(self):
+        self.lose_link()
+        self.env.update(STUB_VISIBLE='ssid-neighbour', STUB_CONNECT_RC='10')
+        self.run_watchdog(200000)
+        self.run_watchdog(200300)
+        calls, logs = self.run_watchdog(200600)
         self.assert_no_action(calls)
-        self.assertFalse((self.state / 'first_failure').exists())
+        self.assertIn('no saved Wi-Fi network in range', logs[0][3])
+        self.assertFalse(self.history.exists())
+        self.assertEqual(self.run_watchdog(200900)[1], [])
+        self.assertEqual(self.attempts(self.run_watchdog(200960)[0]), ['usual'])
+
+    def test_reboot_limit_keeps_retrying_networks(self):
+        self.lose_link()
+        self.write_history([199999])
+        self.run_watchdog(200000)
+        self.run_watchdog(200300)
+        self.run_watchdog(200900)
+        calls, _ = self.run_watchdog(200960)
+        self.assertEqual(self.attempts(calls), ['usual'])
+        self.assertFalse(any(call[0] == 'systemctl' for call in calls))
 
     def test_connecting_after_reconnect_keeps_stage(self):
         self.run_watchdog(200000)
@@ -407,9 +460,9 @@ elif command == 'systemctl':
         self.assertEqual(calls[-1], ['systemctl', 'reboot'])
         self.assertEqual(self.history.read_text(), '200000\n')
 
-    def test_connection_name_unavailable_uses_device_connect(self):
+    def test_no_saved_network_uses_device_connect(self):
         self.run_watchdog(200000)
-        self.env['STUB_CONNECTION'] = '--'
+        self.env['STUB_PROFILES'] = ''
         calls, _ = self.run_watchdog(200300)
         self.assertEqual(calls[-1], ['nmcli', '--wait', '45', 'device', 'connect', 'wlan0'])
 

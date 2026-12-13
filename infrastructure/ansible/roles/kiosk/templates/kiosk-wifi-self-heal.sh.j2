@@ -14,7 +14,25 @@ state_dir=${STATE_DIR:-/run/kiosk-wifi-self-heal}
 history_file=${REBOOT_HISTORY_FILE:-/var/lib/kiosk-wifi-self-heal/reboots}
 pi5_ip='{{ local_network.raspberrypi5_ip }}'
 log() { logger -t kiosk-wifi-self-heal "$*" || true; }
-clear_state() { rm -f "$state_dir/first_failure" "$state_dir/reconnected" "$state_dir/reboot_blocked"; }
+clear_state() { rm -f "$state_dir/first_failure" "$state_dir/reconnected" "$state_dir/reboot_blocked" "$state_dir/link_lost" "$state_dir/tried"; }
+# Saved auto-connect Wi-Fi profiles: highest priority first, then most recently used.
+saved_wifi() {
+    nmcli -t -f UUID,TYPE,AUTOCONNECT,AUTOCONNECT-PRIORITY,TIMESTAMP connection show |
+        awk -F: '$2 == "802-11-wireless" && $3 == "yes"' | sort -t: -k4,4nr -k5,5nr | cut -d: -f1
+}
+saved_wifi_visible() {
+    local visible uuid ssid
+    visible=$(nmcli --escape no -g SSID device wifi list ifname wlan0 --rescan yes) || return 1
+    for uuid in $(saved_wifi); do
+        ssid=$(nmcli --escape no -g 802-11-wireless.ssid connection show uuid "$uuid") || continue
+        [[ -z "$ssid" ]] || ! grep -Fxq -- "$ssid" <<< "$visible" || return 0
+    done
+    return 1
+}
+# When reboot stays blocked, go through the saved networks again instead of stopping.
+retry_networks_later() {
+    (( uptime_seconds - reconnected < 600 )) || rm -f "$state_dir/reconnected" "$state_dir/tried"
+}
 log_blocked() {
     local reason="$1" previous=''
     [[ ! -f "$state_dir/reboot_blocked" ]] || previous=$(cat "$state_dir/reboot_blocked")
@@ -33,16 +51,17 @@ for state_file in first_failure reconnected; do
         fi
     fi
 done
-# After our own reconnect, wlan0 may have no route at all; keep escalating then.
+# No route means wlan0 is down; only a working route over another device is out of scope.
 route=$(ip -4 route get "$pi5_ip" 2>/dev/null) || route=''
 route_device=$(awk '{ for (i=1; i<NF; i++) if ($i == "dev") { print $(i+1); exit } }' <<< "$route")
-if [[ -n "$route_device" && "$route_device" != wlan0 ]] || [[ -z "$route_device" && ! -f "$state_dir/reconnected" ]]; then
+if [[ -n "$route_device" && "$route_device" != wlan0 ]]; then
     clear_state
     exit 0
 fi
 
 device_state=$(nmcli -g GENERAL.STATE device show wlan0)
-if [[ ! "$device_state" =~ ^100([[:space:]]|$) && ! -f "$state_dir/reconnected" ]]; then
+# 10 = unmanaged, 20 = unavailable (for example Wi-Fi turned off).
+if [[ "$device_state" =~ ^(10|20)([[:space:]]|$) && ! -f "$state_dir/first_failure" ]]; then
     clear_state
     exit 0
 fi
@@ -66,6 +85,7 @@ fi
 mkdir -p "$state_dir"
 if [[ ! -f "$state_dir/first_failure" ]]; then
     printf '%s\n' "$uptime_seconds" > "$state_dir/first_failure"
+    [[ "$device_state" =~ ^100([[:space:]]|$) ]] || : > "$state_dir/link_lost"
     log "Unicast probes failed: gateway=${gateway:-missing} pi5=$pi5_ip; tracking failure"
     exit 0
 fi
@@ -73,19 +93,28 @@ read -r first_failure < "$state_dir/first_failure"
 [[ "$first_failure" =~ ^[0-9]+$ ]] || exit 0
 if [[ ! -f "$state_dir/reconnected" ]]; then
     (( uptime_seconds - first_failure >= 300 )) || exit 0
-    log "Unicast probes still failing for 300s; reconnecting wlan0"
-    connection=$(nmcli -g GENERAL.CONNECTION device show wlan0) || connection=''
-    if [[ -n "$connection" && "$connection" != -- ]]; then
-        reconnect=(nmcli --wait 45 connection up id "$connection")
+    # One network per run, so the next run can check whether it works.
+    next='' remaining=0
+    for uuid in $(saved_wifi); do
+        if [[ -f "$state_dir/tried" ]] && grep -Fxq -- "$uuid" "$state_dir/tried"; then continue; fi
+        if [[ -z "$next" ]]; then next=$uuid; else remaining=$((remaining + 1)); fi
+    done
+    if [[ -n "$next" ]]; then
+        printf '%s\n' "$next" >> "$state_dir/tried"
+        target=$(nmcli -g connection.id connection show uuid "$next") || target=$next
+        reconnect=(nmcli --wait 45 connection up uuid "$next" ifname wlan0)
     else
+        target='any network'
         reconnect=(nmcli --wait 45 device connect wlan0)
     fi
+    log "Unicast probes still failing; connecting wlan0 to $target"
     if "${reconnect[@]}" >/dev/null 2>&1; then
-        log "wlan0 reconnect succeeded; waiting for unicast recovery"
+        log "wlan0 connected to $target; waiting for unicast recovery"
     else
-        log "wlan0 reconnect failed: rc=$?"
+        log "wlan0 connection to $target failed: rc=$?"
         nmcli device set wlan0 autoconnect yes >/dev/null 2>&1 || log "wlan0 autoconnect restore failed: rc=$?"
     fi
+    (( remaining == 0 )) || exit 0
     read -r reconnect_uptime _ < "${UPTIME_FILE:-/proc/uptime}"
     printf '%s\n' "${reconnect_uptime%%.*}" > "$state_dir/reconnected"
     exit 0
@@ -121,6 +150,7 @@ if (( hour_count >= 1 || day_count >= 3 )); then
     printf '%s' "$recent" > "$history_file.tmp"
     mv "$history_file.tmp" "$history_file"
     log_blocked "limit reached (last hour=$hour_count last 24h=$day_count)"
+    retry_networks_later
     exit 0
 fi
 if [[ -e "${RELEASE_MARKER:-/run/raspi-release/active}" ]]; then
@@ -130,6 +160,12 @@ fi
 exec 9>"${OS_UPDATE_LOCK_FILE:-/run/lock/raspi-os-security-update.lock}"
 if ! flock -n 9; then
     log_blocked "OS security update active"
+    exit 0
+fi
+# Access points that are down cannot be fixed by rebooting this terminal.
+if [[ -f "$state_dir/link_lost" ]] && ! saved_wifi_visible; then
+    log_blocked "no saved Wi-Fi network in range"
+    retry_networks_later
     exit 0
 fi
 rm -f "$state_dir/reboot_blocked"

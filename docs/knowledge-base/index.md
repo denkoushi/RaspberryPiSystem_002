@@ -263,7 +263,7 @@ update-frequency: high
 | [KB-451](./ci-cd.md#kb-451-route-integration-shared-fixture-postgres-test-local) | route 統合テストの共有 fixture 干渉と `postgres-test-local` 消失 | ✅ 解決済み |
 | [KB-452](./KB-452-postgres-jit-uninterruptible-sessaku-lane-read.md) | 切削の列の読み取りで PostgreSQL 18 の JIT が数分止まり、取り消せない | ✅ 解決済み |
 | [KB-453](./KB-453-feature-reach-measurement.md) | 機能ごとに AI が読む量の月1回の測定記録(区切り直しの計画の基準) | 🔄 継続 |
-| [KB-454](./KB-454-pi4-wifi-unicast-stall-self-heal.md) | Pi4 Wi-Fi 接続中の個別宛て通信停止を段階的に自動復旧 | 🔄 実機確認待ち |
+| [KB-454](./KB-454-pi4-wifi-unicast-stall-self-heal.md) | Pi4 Wi-Fi の通信停止と未接続を、登録済み Wi-Fi の切り替えと再起動で自動復旧 | 🔄 実機確認待ち |
 | [KB-455](./KB-455-assembly-text-rewrite-background-fill.md) | 要領書エディタ「文字を書き換える」の消し跡を背景になじませる | 🔄 実機確認待ち |
 | [KB-456](./KB-456-fkojunst-completion-on-swapped-resource.md) | 製番ボードで、別の資源に完了(C)が付いた工程が未完了のまま残る(付け替えの調査と案。消えた旧資源の行を隠す 11/27) | ✅ 方針決定(ADR-20261125) |
 | [KB-457](./KB-457-power-automate-query-coverage.md) | Power Automate の取り込みクエリが届けるデータの範囲(購買の品番絞り込み、工順STに出ない資源) | ✅ 調査完了 |
