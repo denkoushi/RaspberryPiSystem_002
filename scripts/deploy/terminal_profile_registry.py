@@ -26,6 +26,7 @@ _COMPONENT_HOST_SELECTOR_MATCHES = frozenset({"true", "non-empty-string"})
 _SAFE_HOST_VAR_RE = re.compile(r"^[a-z][a-z0-9_]{0,62}$")
 _SAFE_ENVIRONMENT_NAME_RE = re.compile(r"^[A-Z][A-Z0-9_]{0,126}$")
 _SAFE_HEALTH_ENDPOINT_RE = re.compile(r"^/[A-Za-z0-9._~!$&'()*+,;=:@%/-]{0,255}$")
+_SAFE_SHORT_NAME_RE = re.compile(r"^[a-z][a-z0-9]*$")
 _PORT_POLICIES = frozenset({"fixed", "configurable"})
 _CLIENT_AGENT_KEYS = frozenset(
     {
@@ -40,6 +41,8 @@ _CLIENT_AGENT_KEYS = frozenset(
         "responseValidator",
         "component",
         "hostSelector",
+        "shortName",
+        "statusSignals",
     }
 )
 _TOP_LEVEL_KEYS = frozenset(
@@ -104,6 +107,9 @@ class ClientAgentContract:
     host_selector: ComponentHostSelector
     # The inventory variable that overrides defaultPort on a host (null when the port is never overridden).
     port_variable: str | None = None
+    # The short agent name status-agent reports (nfc, barcode, torque) and the signals it evaluates.
+    short_name: str = ""
+    status_signals: tuple[str, ...] = ()
 
     @property
     def dockerfile(self) -> str:
@@ -371,6 +377,22 @@ def _parse_client_agents(value: Any) -> tuple[ClientAgentContract, ...]:
             raise RegistryError(
                 f"clientAgents.{agent_id}.portVariable must be null or a safe inventory variable name"
             )
+        short_name = item["shortName"]
+        if not isinstance(short_name, str) or _SAFE_SHORT_NAME_RE.fullmatch(short_name) is None:
+            raise RegistryError(
+                f"clientAgents.{agent_id}.shortName must be a lowercase alphanumeric name"
+            )
+        status_signals = item["statusSignals"]
+        if (
+            not isinstance(status_signals, list)
+            or not status_signals
+            or any(not isinstance(signal, str) or not signal for signal in status_signals)
+            or len(set(status_signals)) != len(status_signals)
+            or status_signals[0] != "endpoint"
+        ):
+            raise RegistryError(
+                f"clientAgents.{agent_id}.statusSignals must be a unique non-empty list of names starting with endpoint"
+            )
         health_endpoint = item["healthEndpoint"]
         if (
             not isinstance(health_endpoint, str)
@@ -423,6 +445,8 @@ def _parse_client_agents(value: Any) -> tuple[ClientAgentContract, ...]:
                     component=component, host_var=host_var, match=host_match
                 ),
                 port_variable=port_variable,
+                short_name=short_name,
+                status_signals=tuple(status_signals),
             )
         )
     return tuple(sorted(agents, key=lambda agent: agent.id))

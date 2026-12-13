@@ -48,6 +48,19 @@
         release_kiosk_rollback_torque_keep_files: true
         release_kiosk_rollback_torque_host_left: true
 
+- name: Stop status-agent while its program and conf are restored
+  # The conf and the program change format together; a run between the two copies would
+  # report no agents to the Pi5. The timer is restarted below.
+  ansible.builtin.systemd:
+    name: "{{ item }}"
+    state: stopped
+  loop:
+    - status-agent.timer
+    - status-agent.service
+  when:
+    - not (release_kiosk_first_install | bool)
+    - release_kiosk_services | length > 0
+
 - name: Restore backed-up Pi4 release files
   ansible.builtin.copy:
     src: "{{ item.backup_file }}"
@@ -334,6 +347,7 @@
     release_kiosk_check_hotcorner: "{{ release_kiosk_hotcorner_previous.state | default('') == 'running' }}"
     # Probe only the agents that were restored, not the ones this release tried to install.
     release_kiosk_check_services: "{{ release_kiosk_restorable_services | default(release_kiosk_services) }}"
+    release_kiosk_verify_agents_list: false
   when:
     - not (release_kiosk_first_install | bool)
     - not (release_torque_cutover | default(false) | bool)

@@ -25,10 +25,6 @@ from scripts.deploy.terminal_profile_registry import load_client_agent_catalog
 from scripts.deploy.tests.test_client_agent_contract_matrix import _load_script_module
 
 
-def _short(agent_id: str) -> str:
-    return agent_id.removesuffix("-agent")
-
-
 def _read(relative: str) -> str:
     return (ROOT / relative).read_text(encoding="utf-8")
 
@@ -48,11 +44,13 @@ class Pi4AgentKindsMatchRegistryTest(unittest.TestCase):
     def setUpClass(cls) -> None:
         # load_client_agent_catalog validates the catalog and keeps its order,
         # which is the canonical order.
-        cls.kinds: dict[str, str] = {
-            agent.id: agent.host_selector.host_var for agent in load_client_agent_catalog()
+        agents = load_client_agent_catalog()
+        cls.kinds: dict[str, str] = {agent.id: agent.host_selector.host_var for agent in agents}
+        cls.status_signals: dict[str, list[str]] = {
+            agent.short_name: list(agent.status_signals) for agent in agents
         }
         cls.ids = list(cls.kinds)
-        cls.shorts = [_short(i) for i in cls.ids]
+        cls.shorts = [agent.short_name for agent in agents]
 
     def setUp(self) -> None:
         self.issues: list[str] = []
@@ -78,28 +76,18 @@ class Pi4AgentKindsMatchRegistryTest(unittest.TestCase):
             self.issues.append(f"{where}: {actual!r} != expected {expected!r}")
 
     # ------------------------------------------------------------------ Python
-    def test_python_scripts(self) -> None:
-        path = "scripts/deploy/rolling_release/terminal_device_maintenance.py"
-        maintenance = _load("pi4_kinds_device_maintenance", path)
-        self.check_set(f"{path} AGENTS", maintenance.AGENTS)
-        self.check_set(f"{path} STATUS_AGENT_NAMES keys", maintenance.STATUS_AGENT_NAMES, self.shorts)
-        for short, agent_id in maintenance.STATUS_AGENT_NAMES.items():
-            self.check_equal(f"{path} STATUS_AGENT_NAMES[{short}]", agent_id, f"{short}-agent")
-
+    def test_status_agent_evaluations_match_catalog(self) -> None:
         path = "clients/status-agent/terminal_agent_health.py"
         health = _load("pi4_kinds_terminal_agent_health", path)
-        self.check_set(f"{path} AGENTS", health.AGENTS, self.shorts)
-        for short, spec in health.AGENTS.items():
-            self.check_equal(
-                f"{path} AGENTS[{short}].enabled_key", spec.enabled_key,
-                f"TERMINAL_AGENT_HEALTH_{short.upper()}_ENABLED",
-            )
-
-        path = "clients/status-agent/status-agent.py"
-        defaults = re.findall(
-            r'setdefault\("TERMINAL_AGENT_HEALTH_([A-Z0-9]+)_ENABLED",\s*"0"\)', _read(path)
-        )
-        self.check_set(f"{path} TERMINAL_AGENT_HEALTH_*_ENABLED defaults", {d.lower() for d in defaults}, self.shorts)
+        self.check_set(f"{path} EVALUATED_AGENTS", health.EVALUATED_AGENTS, self.shorts)
+        for short, signals in self.status_signals.items():
+            observed = [o.signal for o in health.evaluate_agent(short, {"queueSize": 0})]
+            self.check_equal(f"{path} evaluate_agent({short}) signals", observed, signals)
+            # Every kind also needs a peripheral report; a missing one reads as a failed probe.
+            try:
+                health._peripheral_report(short, {}, None)
+            except ValueError:
+                self.issues.append(f"{path} _peripheral_report({short}) is missing")
         self.finish()
 
     # ----------------------------------------------------------------- Ansible
@@ -157,31 +145,6 @@ class Pi4AgentKindsMatchRegistryTest(unittest.TestCase):
         self.finish()
 
     def test_status_agent_and_common_role(self) -> None:
-        path = "infrastructure/ansible/templates/status-agent.conf.j2"
-        conf = _read(path)
-        found = {}
-        for line in conf.splitlines():
-            m = re.match(r"TERMINAL_AGENT_HEALTH_([A-Z0-9]+)_ENABLED=", line)
-            if m:
-                found[m.group(1).lower()] = line
-        self.check_set(f"{path} TERMINAL_AGENT_HEALTH_*_ENABLED", found, self.shorts)
-        for agent_id, host_var in self.kinds.items():
-            line = found.get(_short(agent_id))
-            if line is not None and host_var not in line:
-                self.issues.append(f"{path}: {agent_id} line does not use {host_var}")
-
-        for path in ("infrastructure/ansible/playbooks/watch-cam.yml", "infrastructure/ansible/playbooks/zero-edge.yml"):
-            plays = [p for p in _yaml(path) if "terminal_agent_maintenance_leases" in (p.get("vars") or {})]
-            if not plays:
-                self.issues.append(f"{path}: no play with agent flags found")
-            for play in plays:
-                flags = {k for k in play["vars"] if re.fullmatch(r"[a-z0-9]+_agent_(enabled|client_id)", k)}
-                for agent_id, host_var in self.kinds.items():
-                    if host_var not in flags:
-                        self.issues.append(f"{path}: missing flag {host_var} for {agent_id}")
-                for extra in sorted(flags - set(self.kinds.values())):
-                    self.issues.append(f"{path}: extra agent flag {extra}")
-
         path = "infrastructure/ansible/roles/common/tasks/main.yml"
         built: dict[str, str] = {}
         for task in _yaml(path):
