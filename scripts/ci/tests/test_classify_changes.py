@@ -625,6 +625,7 @@ class ClassifyChangesTests(unittest.TestCase):
                 'docker_matrix=[{"dockerfile":"./infrastructure/docker/Dockerfile.api","image":"api","tag":"raspisys-api:ci"},{"dockerfile":"./infrastructure/docker/Dockerfile.web","image":"web","tag":"raspisys-web:ci"}]',
                 "pi4_agent_matrix=[]",
                 "pi4_agent_services=[]",
+                'pi4_agent_publish_matrix=[{"dockerfile":"infrastructure/docker/Dockerfile.nfc-agent","repository":"raspisys-nfc-agent","service":"nfc-agent"},{"dockerfile":"infrastructure/docker/Dockerfile.barcode-agent","repository":"raspisys-barcode-agent","service":"barcode-agent"},{"dockerfile":"infrastructure/docker/Dockerfile.torque-agent","repository":"raspisys-torque-agent","service":"torque-agent"}]',
             ],
         )
         markdown = render_markdown(result)

@@ -52,6 +52,7 @@ jobs:
       docker_matrix: ${{ steps.classify.outputs.docker_matrix }}
       pi4_agent_matrix: ${{ steps.classify.outputs.pi4_agent_matrix }}
       pi4_agent_services: ${{ steps.classify.outputs.pi4_agent_services }}
+      pi4_agent_publish_matrix: ${{ steps.classify.outputs.pi4_agent_publish_matrix }}
       full_suite: ${{ steps.classify.outputs.full_suite }}
     steps:
       - name: Checkout code with history
@@ -1638,16 +1639,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - service: nfc-agent
-            repository: raspisys-nfc-agent
-            dockerfile: infrastructure/docker/Dockerfile.nfc-agent
-          - service: barcode-agent
-            repository: raspisys-barcode-agent
-            dockerfile: infrastructure/docker/Dockerfile.barcode-agent
-          - service: torque-agent
-            repository: raspisys-torque-agent
-            dockerfile: infrastructure/docker/Dockerfile.torque-agent
+        include: ${{ fromJSON(needs.change-classification.outputs.pi4_agent_publish_matrix) }}
     steps:
       - name: Resolve lowercase GHCR owner
         id: ghcr

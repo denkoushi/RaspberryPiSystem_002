@@ -327,6 +327,18 @@ def pi4_agent_matrix_for_services(
     return matrix
 
 
+def pi4_agent_publish_matrix() -> list[dict[str, str]]:
+    """Return every catalog agent the main push publishes as a multi-platform image."""
+    return [
+        {
+            "service": artifact.service,
+            "repository": f"raspisys-{artifact.service}",
+            "dockerfile": artifact.dockerfile,
+        }
+        for artifact in PI4_AGENT_ARTIFACTS
+    ]
+
+
 def _base_categories_for_path(path: str) -> frozenset[str] | None:
     """Return categories for a known path, or ``None`` for an unknown path."""
     normalized = _normalize_path(path)
@@ -881,6 +893,10 @@ def render_github_output(result: dict[str, object]) -> str:
     lines.append(
         "pi4_agent_services="
         + json.dumps(result["pi4AgentServices"], separators=(",", ":"))
+    )
+    lines.append(
+        "pi4_agent_publish_matrix="
+        + json.dumps(pi4_agent_publish_matrix(), separators=(",", ":"), sort_keys=True)
     )
     return "\n".join(lines) + "\n"
 
