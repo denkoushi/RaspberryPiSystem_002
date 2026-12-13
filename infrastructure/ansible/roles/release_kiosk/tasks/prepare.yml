@@ -5,7 +5,8 @@
       - release_sha is match('^[0-9a-f]{40}$')
       - release_run_id is match('^[A-Za-z0-9][A-Za-z0-9_-]{2,79}$')
       - release_kiosk_agent_services | difference(release_kiosk_known_agent_services) | length == 0
-      # Every agent but torque (checked below) is the image of this SHA.
+      # Every agent but torque (checked below) is the image of this SHA. The role vars build
+      # these names from release_sha, so this guards against a later change to that rule.
       - >-
         release_kiosk_agent_services | reject('equalto', 'torque-agent')
         | map('extract', release_kiosk_agent_images) | reject('search', release_sha) | list | length == 0

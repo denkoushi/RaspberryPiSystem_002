@@ -15,9 +15,9 @@ release_kiosk_agent_container_ps_filters: "{{ release_kiosk_agent_container_filt
 # Which agents this Pi4 has installed (docs/plans/pi4-peripheral-change-execplan.md, decision 13).
 release_kiosk_installed_agents_record: /etc/raspi-release/installed-agents.json
 release_kiosk_existing_compose: "{{ release_kiosk_project_dir }}/infrastructure/docker/docker-compose.client.yml"
-# Controller checkout: the agent catalog and the env templates are read from here (role vars).
+# Controller checkout: the agent catalog and the env templates are read from here.
 release_kiosk_controller_root: "{{ playbook_dir }}/../../.."
-# Torque cutover passes a digest reference here; every other agent image is the tag of release_sha (role vars).
+# Torque cutover passes a digest reference here; every other agent image is the tag of release_sha (built in role vars).
 release_kiosk_torque_image: "ghcr.io/{{ raspisys_github_owner }}/raspisys-torque-agent:{{ release_sha }}"
 release_kiosk_agent_services: "{{ release_kiosk_known_agent_services }}"
 release_kiosk_min_disk_gb: 1

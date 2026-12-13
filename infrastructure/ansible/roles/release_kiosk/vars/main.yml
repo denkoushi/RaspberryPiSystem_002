@@ -14,7 +14,9 @@ release_kiosk_known_agent_services: "{{ release_kiosk_client_agent_catalog.agent
 release_kiosk_enabled_agent_services: >-
   {%- set enabled = namespace(ids=[]) -%}
   {%- for agent_id, agent in release_kiosk_client_agent_catalog.agents.items() -%}
-  {%- set value = lookup('ansible.builtin.vars', agent.hostSelector.hostVar, default='') -%}
+  {#- An undefined 'true' selector defaults to false, so the bool filter never sees ''. -#}
+  {%- set value = lookup('ansible.builtin.vars', agent.hostSelector.hostVar,
+      default=(false if agent.hostSelector.match == 'true' else '')) -%}
   {%- if (agent.hostSelector.match == 'non-empty-string' and value | string | length > 0)
       or (agent.hostSelector.match == 'true' and value | bool) -%}
   {%- set enabled.ids = enabled.ids + [agent_id] -%}
