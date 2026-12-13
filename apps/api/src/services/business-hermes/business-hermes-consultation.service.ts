@@ -674,6 +674,9 @@ export function toConsultationView(row: {
   };
 }
 
+// 製品の手順の質問に出る言葉。配膳の場所などの操作説明の見出し語でもあるので、これがあれば操作説明へ回さない。
+const PRODUCT_WORD_PATTERN = /品番|製番|図番|機種|部品|工程|材料|製造オーダー|移動票|現品票/u;
+
 export class BusinessHermesConsultationService {
   private readonly subjectResolver?: AsyncSubjectResolver;
   private readonly operationGuide: Pick<KioskOperationGuideIndex, 'matchStrength' | 'isEnabled' | 'search' | 'detail' | 'bestSection' | 'unknownTerms' | 'familiesForScreen' | 'familyMatchStrength'>;
@@ -1033,14 +1036,18 @@ export class BusinessHermesConsultationService {
       // A how-to question typed after "no guide yet" is a new guide question; the LLM would only ask it back.
       const families = await this.resolveFamilies(message);
       if (this.operationGuide.matchStrength(message, { families }) !== 'none') retriedGuideFamilies = families;
-    } else if (voiceTurn?.route?.type === 'operation_guide' && this.operationGuide.isEnabled()) {
+    }
+    // A voice turn right after a guide answer is judged here too when the branches above found nothing.
+    if (!continuedFamilies && !retriedGuideFamilies && voiceTurn?.route?.type === 'operation_guide' && this.operationGuide.isEnabled()) {
       const families = await this.resolveFamilies(voiceTurn.question);
       if (this.operationGuide.matchStrength(voiceTurn.question, { families }) !== 'none') retriedGuideFamilies = families;
-    } else if (voiceTurn?.route?.type === 'work_instruction' && this.operationGuide.isEnabled() && isOperationHowToQuestion(voiceTurn.question)) {
+    } else if (!continuedFamilies && !retriedGuideFamilies && voiceTurn?.route?.type === 'work_instruction' && this.operationGuide.isEnabled()
+      && isOperationHowToQuestion(voiceTurn.question) && !PRODUCT_WORD_PATTERN.test(voiceTurn.question)) {
       // The router takes チップの登録手順 for a work instruction. Only a subject registered in the kiosk whose own
-      // screens match goes to the guide; generic guide keywords (品番, 組立) must not take product procedures.
+      // screens match goes to the guide; a product procedure (品番 … のチップの交換手順) stays on the source search.
       const families = await this.resolveFamilies(voiceTurn.question);
-      if (this.operationGuide.familyMatchStrength(voiceTurn.question, families) !== 'none') retriedGuideFamilies = families;
+      if (this.operationGuide.familyMatchStrength(voiceTurn.question, families) !== 'none'
+        && this.operationGuide.bestSection(voiceTurn.question, { families })) retriedGuideFamilies = families;
     }
     // Only a voice answer that was actually produced skips grounding; a fallback grounds as usual.
     const voiceText = voiceTurn?.direct ? await voiceAnswer.directText(voiceTurn, clientDeviceId) : null;
