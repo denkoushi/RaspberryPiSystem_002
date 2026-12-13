@@ -53,6 +53,7 @@ vi.mock('../features/nfc/nfcRuntimeContract', () => ({
 
 vi.mock('../components/kiosk/KioskHeader', () => ({ KioskHeader: () => <div>kiosk-header</div> }));
 vi.mock('../components/kiosk/KioskMaintenanceScreen', () => ({ KioskMaintenanceScreen: () => <div>maintenance-screen</div> }));
+vi.mock('../features/kiosk/connectivity/KioskConnectivityStatus', () => ({ KioskConnectivityStatus: () => <div>connectivity-status</div> }));
 vi.mock('../components/KioskRedirect', () => ({ KioskRedirect: () => <div>normal-kiosk-content</div> }));
 vi.mock('../features/kiosk/InventoryNfcRouter', () => ({ InventoryNfcRouter: () => null }));
 vi.mock('../hooks/useKioskBottomRightHeaderReveal', async (importOriginal) => {
@@ -95,6 +96,13 @@ describe('KioskLayout deploy status handling', () => {
     vi.spyOn(kioskWebNavigation, 'replace').mockImplementation(() => undefined);
     window.sessionStorage.clear();
     vi.stubEnv('VITE_RELEASE_SHA', BUNDLE_RELEASE_SHA);
+  });
+
+  it.each([['/kiosk/tag', true], ['/kiosk/portal', true], ['/kiosk/production-schedule/planning-board', false]])('shows the shared offline band on %s: %s', (path, shared) => {
+    deployStatus = { isMaintenance: false };
+    render(<MemoryRouter initialEntries={[path]}><KioskLayout /></MemoryRouter>);
+    expect(screen.queryAllByText('connectivity-status')).toHaveLength(shared ? 1 : 0);
+    expect(document.getElementById('planning-board-connectivity-slot') === null).toBe(shared);
   });
 
   it('keeps replay running after leaving inventory, invalidates after sending, and cleans up', async () => {

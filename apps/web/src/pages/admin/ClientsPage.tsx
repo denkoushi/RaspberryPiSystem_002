@@ -57,7 +57,7 @@ const FORM_FIELD_LABELS: Record<keyof ClientForm, string> = {
   haizenScanMode: 'スキャン用途',
   isSignage: 'サイネージ',
   procedureBoard: '手順づくり',
-  planningBoardOffline: '製番ボード圏外表示'
+  planningBoardOffline: '圏外表示'
 };
 const FORM_FIELDS = Object.keys(FORM_FIELD_LABELS) as Array<keyof ClientForm>;
 
@@ -632,7 +632,7 @@ export function ClientsPage() {
                                   [row.device?.canProxyOtherDevices, '代理', '代理操作'],
                                   [row.device?.haizenEdgeEnabled, '配膳', 'Zero2W配膳'],
                                   [row.device?.procedureBoardEnabled === true, '手順', '手順づくり'],
-                                  [row.device?.planningBoardOfflineEnabled === true, '圏外', '製番ボード圏外表示']
+                                  [row.device?.planningBoardOfflineEnabled === true, '圏外', '圏外表示']
                                 ] as const
                               ).map(([enabled, short, title]) =>
                                 enabled ? (
@@ -909,8 +909,8 @@ export function ClientsPage() {
                         onChange={(procedureBoard) => patchForm({ procedureBoard })}
                       />
                       <Switch
-                        label="製番ボード圏外表示"
-                        ariaLabel="製番ボード圏外表示を許可"
+                        label="圏外表示"
+                        ariaLabel="圏外表示を許可"
                         checked={form.planningBoardOffline}
                         onChange={(planningBoardOffline) => patchForm({ planningBoardOffline })}
                       />

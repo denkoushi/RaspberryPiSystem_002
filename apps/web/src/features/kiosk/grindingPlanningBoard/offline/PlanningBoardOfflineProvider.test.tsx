@@ -202,7 +202,7 @@ describe('PlanningBoardOfflineProvider', () => {
     expect(screen.getByTestId('data')).toHaveTextContent(before!);
     await advance(100);
     expect(current.gate.canWrite()).toBe(false);
-    expect(screen.getByRole('status')).toHaveTextContent('圏外操作できません--:-- の表示');
+    expect(screen.getByRole('status')).toHaveTextContent('圏外つながっていません--:-- の表示');
     expect(screen.getByTestId('data')).toHaveTextContent(before!);
   });
   it('shows a rejected-write notification for two seconds', async () => {
@@ -222,7 +222,7 @@ describe('PlanningBoardOfflineProvider', () => {
     expect(screen.getByTestId('data')).toHaveTextContent('initial:initial');
     await act(async () => finish('fresh')); await flush();
     expect(screen.getByTestId('data')).toHaveTextContent('fresh:fresh');
-    expect(current.gate.canWrite()).toBe(true); expect(screen.getByRole('status')).toHaveTextContent('復帰最新に更新しました');
+    expect(current.gate.canWrite()).toBe(true); expect(screen.getByRole('status')).toHaveTextContent('復帰つながりました');
     await advance(2999); expect(screen.getByRole('status')).toBeInTheDocument();
     await advance(1); expect(screen.queryByRole('status')).toBeNull();
     expect(mocks.get).toHaveBeenCalledWith(expect.stringContaining('/resource-capacity'), expect.objectContaining({ timeout: 3000, headers: { 'Cache-Control': 'no-cache, no-store', Pragma: 'no-cache' } }));

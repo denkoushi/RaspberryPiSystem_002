@@ -250,16 +250,16 @@ describe('ClientsPage', () => {
 
   it('shows, preserves and submits the planning board offline capability', async () => {
     render(<ClientsPage />);
-    expect(settings().getByRole('switch', { name: '製番ボード圏外表示を許可' })).toBeChecked();
+    expect(settings().getByRole('switch', { name: '圏外表示を許可' })).toBeChecked();
     fireEvent.change(settings().getByLabelText('起動先'), { target: { value: 'borrow_tag' } });
     fireEvent.click(settings().getByRole('button', { name: '保存' }));
     await waitFor(() => expect(mutateAsync).toHaveBeenCalledWith({ id: 'mac', payload: expect.objectContaining({ planningBoardOfflineEnabled: true }) }));
-    fireEvent.click(settings().getByRole('switch', { name: '製番ボード圏外表示を許可' }));
+    fireEvent.click(settings().getByRole('switch', { name: '圏外表示を許可' }));
     fireEvent.click(screen.getByRole('button', { name: /raspi4-sessaku-01/ }));
-    expect(settings().getByRole('switch', { name: '製番ボード圏外表示を許可' })).not.toBeChecked();
+    expect(settings().getByRole('switch', { name: '圏外表示を許可' })).not.toBeChecked();
     expect(settings().getByRole('button', { name: '保存' })).toBeDisabled();
     fireEvent.click(screen.getByRole('button', { name: /Mac.*未保存/ }));
-    expect(settings().getByRole('switch', { name: '製番ボード圏外表示を許可' })).not.toBeChecked();
+    expect(settings().getByRole('switch', { name: '圏外表示を許可' })).not.toBeChecked();
     fireEvent.click(settings().getByRole('button', { name: '保存' }));
     await waitFor(() => expect(mutateAsync).toHaveBeenLastCalledWith({ id: 'mac', payload: expect.objectContaining({ planningBoardOfflineEnabled: false }) }));
   });
