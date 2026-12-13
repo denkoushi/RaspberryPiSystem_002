@@ -123,7 +123,8 @@ export function createUiTelemetry({ send, enabled = true, now = Date.now }: UiTe
   };
 }
 
-const MAX_BODY_BYTES = 60 * 1024;
+const MAX_BODY_BYTES = 16 * 1024;
+const utf8ByteLength = (value: string): number => new TextEncoder().encode(value).byteLength;
 
 /**
  * 共通 Axios(401 で更新・強制ログアウトが走り得る)を使わず fetch で送る。
@@ -136,11 +137,11 @@ export async function sendUiTelemetryBatch(events: UiTelemetryEvent[]): Promise<
     if (!authorization && !clientKey) return;
     let batch = events;
     let body = JSON.stringify({ events: batch });
-    while (body.length > MAX_BODY_BYTES && batch.length > 1) {
+    while (utf8ByteLength(body) > MAX_BODY_BYTES && batch.length > 1) {
       batch = batch.slice(0, Math.floor(batch.length / 2));
       body = JSON.stringify({ events: batch });
     }
-    if (body.length > MAX_BODY_BYTES) return;
+    if (utf8ByteLength(body) > MAX_BODY_BYTES) return;
     const headers: Record<string, string> = { 'Content-Type': 'application/json' };
     if (typeof authorization === 'string' && authorization) headers['Authorization'] = authorization;
     if (clientKey) headers['x-client-key'] = clientKey;
