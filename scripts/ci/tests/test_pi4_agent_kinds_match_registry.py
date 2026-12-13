@@ -18,7 +18,6 @@ lists what a new kind needs, including what no test catches.
 """
 from __future__ import annotations
 
-import json
 import re
 import sys
 import unittest
@@ -59,7 +58,7 @@ class Pi4AgentKindsMatchRegistryTest(unittest.TestCase):
         cls.status_signals: dict[str, list[str]] = {
             agent.short_name: list(agent.status_signals) for agent in agents
         }
-        cls.catalog = raw["agents"]
+        cls.agents = agents
         cls.ids = list(cls.kinds)
         cls.shorts = [agent.short_name for agent in agents]
 
@@ -184,10 +183,10 @@ class Pi4AgentKindsMatchRegistryTest(unittest.TestCase):
         # The same test the release role uses (templates/client-agent-enabled-services.j2), as the
         # client role writes it. A negated or different test would set up the kind on the wrong hosts.
         conditions = {"non-empty-string": "{} is defined", "true": "{} | default(false) | bool"}
-        for agent_id, item in self.catalog.items():
-            selector = item["hostSelector"]
-            expected = conditions[selector["match"]].format(selector["hostVar"])
-            for task_file in (f"{agent_id}.yml", f"{agent_id}-lifecycle.yml"):
+        for agent in self.agents:
+            selector = agent.host_selector
+            expected = conditions[selector.match].format(selector.host_var)
+            for task_file in (f"{agent.id}.yml", f"{agent.id}-lifecycle.yml"):
                 if task_file not in includes:
                     self.issues.append(f"{path}: {task_file} is not included")
                 else:
@@ -220,7 +219,8 @@ class Pi4AgentKindsMatchRegistryTest(unittest.TestCase):
                 walk(yaml.safe_load(text))
         compose = _yaml("infrastructure/docker/docker-compose.client.yml")["services"]
         port_re = r"(?:127\.0\.0\.1|localhost|0\.0\.0\.0|\[::1\]):([^/'\"\s]+)/"
-        for agent_id, item in self.catalog.items():
+        for agent in self.agents:
+            agent_id = agent.id
             path = f"{template_dir}/{agent_id}.yml.j2"
             if not (ROOT / path).is_file():
                 self.issues.append(f"{path}: missing")
@@ -229,11 +229,11 @@ class Pi4AgentKindsMatchRegistryTest(unittest.TestCase):
             found += [(f"infrastructure/docker/docker-compose.client.yml {agent_id}", port) for port in
                       re.findall(port_re, str((compose.get(agent_id) or {}).get("healthcheck") or ""))]
             for where, port in found:
-                self.check_equal(f"{where} healthcheck port", port, str(item["defaultPort"]))
-                variable = item["portVariable"]
+                self.check_equal(f"{where} healthcheck port", port, str(agent.default_port))
+                variable = agent.port_variable
                 for value in overrides.get(variable, []) if variable else []:
                     self.check_equal(f"{variable} in the Ansible variables (fixed in {where})",
-                                     str(value), str(item["defaultPort"]))
+                                     str(value), str(agent.default_port))
         self.finish()
 
     # ---------------------------------------------------------------------- CI
