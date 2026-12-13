@@ -17,7 +17,8 @@
 - name: Require every removable Pi4 candidate cleanup to succeed
   ansible.builtin.assert:
     that:
-      - item.rc == 0
+      # An image that is already gone is the outcome this cleanup wants.
+      - item.rc == 0 or 'No such image' in (item.stderr | default(''))
     fail_msg: "Unused Pi4 candidate cleanup failed: {{ item.item.item }}"
   loop: "{{ release_kiosk_candidate_cleanup.results | default([]) }}"
   when:
