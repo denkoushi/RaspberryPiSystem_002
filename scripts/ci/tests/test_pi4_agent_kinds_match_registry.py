@@ -9,7 +9,6 @@ Places already checked by scripts/deploy/tests/test_client_agent_contract_matrix
 """
 from __future__ import annotations
 
-import json
 import re
 import sys
 import unittest
