@@ -1,0 +1,69 @@
+groups:
+  - name: raspi-api
+    rules:
+      - alert: ApiAllSlotsDown
+        expr: max(up{job="raspi-api"}) == 0
+        for: 2m
+        labels:
+          severity: critical
+        annotations:
+          summary: "API の全スロット(api / api-blue / api-green)が停止している"
+      - alert: ApiHigh5xxRate
+        expr: sum(increase(http_requests_total{status_class="5xx"}[5m])) > 10
+        for: 2m
+        labels:
+          severity: critical
+        annotations:
+          summary: "API の 5xx が直近5分で {{ $value }} 件"
+      - alert: ApiSlowRequestsIncreasing
+        expr: increase(http_requests_slow_total[10m]) > 20
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "1秒以上かかったリクエストが直近10分で {{ $value }} 件"
+      - alert: ApiEventLoopDelayHigh
+        expr: nodejs_event_loop_delay_milliseconds{quantile="p99"} > 200
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "イベントループ遅延 p99 が {{ $value }}ms"
+      - alert: ApiDbConnectionsHigh
+        expr: db_connections_total > 40
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "DB 接続数が {{ $value }}"
+
+  - name: raspi-clients
+    rules:
+      - alert: ClientDiskUsageHigh
+        expr: client_status_max_disk_usage_percent > 85
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "端末の最大ディスク使用率 {{ $value }}%"
+      - alert: ClientMemoryUsageHigh
+        expr: client_status_max_memory_usage_percent > 90
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "端末の最大メモリ使用率 {{ $value }}%"
+      - alert: ClientTemperatureHigh
+        expr: client_status_max_temperature_celsius > 80
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "端末の最高温度 {{ $value }}℃"
+      - alert: ClientHeartbeatLost
+        expr: client_status_stale_devices_total > 0
+        for: 1m
+        labels:
+          severity: warning
+        annotations:
+          summary: "直近24時間に通信があり5分超途絶している端末が {{ $value }} 台"
