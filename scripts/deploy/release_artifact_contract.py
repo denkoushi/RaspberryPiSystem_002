@@ -9,6 +9,7 @@ import re
 import sys
 from collections.abc import Sequence
 from dataclasses import asdict, dataclass
+from pathlib import Path
 from typing import Any
 
 GITHUB_OWNER = "denkoushi"
@@ -41,7 +42,15 @@ EXPECTED_IMAGE_REPOSITORIES = {
     "api": f"{GHCR_NAMESPACE}/raspisys-api",
     "web": f"{GHCR_NAMESPACE}/raspisys-web",
 }
-PI4_AGENT_SERVICES = ("nfc-agent", "barcode-agent", "torque-agent")
+
+
+try:
+    from scripts.deploy.terminal_profile_registry import load_client_agent_catalog
+except ModuleNotFoundError:  # pragma: no cover - direct script invocation fallback
+    from terminal_profile_registry import load_client_agent_catalog  # type: ignore[no-redef]
+
+
+PI4_AGENT_SERVICES = tuple(agent.id for agent in load_client_agent_catalog())
 SAFE_COMPOSE_PROJECT_RE = re.compile(r"[a-z0-9][a-z0-9_-]*")
 PI4_AGENT_SERVICE_SET = frozenset(PI4_AGENT_SERVICES)
 TORQUE_AGENT_REPOSITORY = f"{GHCR_NAMESPACE}/raspisys-torque-agent"

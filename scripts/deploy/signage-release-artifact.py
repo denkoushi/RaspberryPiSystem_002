@@ -28,6 +28,20 @@ HOST_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,254}$")
 PROFILE_RE = re.compile(r"^[a-z][a-z0-9-]{0,62}$")
 REPOSITORY_PREFIX = "/opt/RaspberryPiSystem_002/"
 INSTALL_PATH = Path("/usr/local/bin/raspi-signage-status-agent.pyz")
+
+
+try:
+    from scripts.deploy.terminal_profile_registry import load_client_agent_catalog
+except ModuleNotFoundError:  # pragma: no cover - direct script invocation fallback
+    from terminal_profile_registry import load_client_agent_catalog  # type: ignore[no-redef]
+
+
+FORBIDDEN_CLOSURE_PREFIXES = (
+    "apps/",
+    "packages/",
+    "infrastructure/docker/",
+    *(agent.owned_prefix for agent in load_client_agent_catalog()),
+)
 MANIFEST_NAME = "SIGNAGE-RELEASE.json"
 MAX_ARTIFACT_BYTES = 1024 * 1024
 MAX_SOURCE_PATHS = 32
@@ -161,8 +175,7 @@ def derive_profile_closure(root: Path, *, profile_id: str) -> ProfileClosure:
             raise ArtifactError("artifact source count exceeds its fixed bound")
         runtime.add(relative)
         pending.extend(_python_imports(root, relative))
-    forbidden = ("apps/", "packages/", "infrastructure/docker/", "clients/nfc-agent/", "clients/barcode-agent/", "clients/torque-agent/")
-    if any(path.startswith(forbidden) for path in runtime):
+    if any(path.startswith(FORBIDDEN_CLOSURE_PREFIXES) for path in runtime):
         raise ArtifactError("artifact closure crosses the signage profile boundary")
     return ProfileClosure(tuple(sorted(runtime)), tuple(sorted(unit_sources)))
 

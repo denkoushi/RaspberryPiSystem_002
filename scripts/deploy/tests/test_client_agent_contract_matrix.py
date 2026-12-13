@@ -13,7 +13,7 @@ from types import ModuleType
 import yaml
 from jinja2 import Environment, StrictUndefined, Undefined, UndefinedError
 
-from scripts.deploy.terminal_profile_registry import load_registry
+from scripts.deploy.terminal_profile_registry import load_client_agent_catalog, load_registry
 
 
 ROOT = Path(__file__).resolve().parents[3]
@@ -44,6 +44,7 @@ class ClientAgentContractMatrixTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls) -> None:
         cls.registry = load_registry()
+        cls.catalog_agents = load_client_agent_catalog()
         cls.manifest = _load_script_module(
             "client_agent_contract_runtime_manifest",
             ROOT / "scripts/deploy/terminal-runtime-manifest.py",
@@ -234,10 +235,10 @@ class ClientAgentContractMatrixTest(unittest.TestCase):
         """Report every missing/extra integration in one actionable failure."""
 
         issues: list[str] = []
-        agents = {agent.id: agent for agent in self.registry.client_agents}
+        agents = {agent.id: agent for agent in self.catalog_agents}
         agent_ids = set(agents)
         if not agent_ids:
-            issues.append("registry: clientAgents is empty")
+            issues.append("catalog: agents is empty")
 
         def compare_set(boundary: str, actual: set[str]) -> None:
             missing = sorted(agent_ids - actual)
@@ -384,7 +385,7 @@ class ClientAgentContractMatrixTest(unittest.TestCase):
         service_blocks = set(yaml.safe_load(self.compose)["services"])
         compare_set("Compose services", service_blocks)
         if len(compose_services) != len(agent_ids):
-            issues.append("registry: clientAgents reuses a Compose service name")
+            issues.append("catalog: agents reuses a Compose service name")
 
         if issues:
             self.fail("client-agent contract matrix drift:\n- " + "\n- ".join(sorted(issues)))

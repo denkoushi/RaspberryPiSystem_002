@@ -66,14 +66,20 @@ export default defineConfig({
       },
     },
     {
-      command: 'pnpm --filter @raspi-system/web dev',
+      // vite dev は画面を開くたびに約1300個の未結合モジュールを配り、CI では最初の表示まで
+      // 3〜6秒かかって5秒の expect に当たっていた。テストは毎回新しいブラウザで開くので、
+      // 結合済みの build を vite preview で配る。NODE_ENV=development で import.meta.env.DEV を
+      // 保ち、/dev/ の確認用 route など dev と同じ画面の振る舞いを残す。
+      command:
+        'pnpm --filter @raspi-system/web exec vite build --outDir dist/e2e-dev' +
+        ' && pnpm --filter @raspi-system/web exec vite preview --outDir dist/e2e-dev --port 4173 --strictPort',
       port: 4173,
       reuseExistingServer: false,
-      timeout: 180000, // 3分に延長
+      timeout: 180000, // 3分に延長（build を含む）
       stdout: 'pipe',
       stderr: 'pipe',
-      // NODE_ENVを設定しない（デフォルトの動作を使用）
       env: {
+        NODE_ENV: 'development',
         VITE_API_BASE_URL: 'http://localhost:8080/api',
         VITE_WS_BASE_URL: 'ws://localhost:8080/ws',
         VITE_DEFAULT_CLIENT_KEY: 'client-key-raspberrypi4-kiosk1',
