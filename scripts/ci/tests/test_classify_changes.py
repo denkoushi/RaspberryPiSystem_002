@@ -366,6 +366,7 @@ class ClassifyChangesTests(unittest.TestCase):
             "infrastructure/ansible/roles/kiosk/defaults/main.yml",
             "infrastructure/ansible/inventory.yml",
             "infrastructure/ansible/templates/status-agent.conf.j2",
+            "infrastructure/ansible/templates/client-agent-enabled-services.j2",
             "infrastructure/ansible/templates/nfc-agent.env.j2",
             "infrastructure/ansible/roles/release_kiosk/tasks/prepare.yml",
             "infrastructure/ansible/roles/release_kiosk/templates/client-compose.yml.j2",

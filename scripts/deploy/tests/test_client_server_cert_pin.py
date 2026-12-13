@@ -14,7 +14,7 @@ import unittest
 from unittest.mock import patch
 
 import yaml
-from jinja2 import Environment, FileSystemLoader, StrictUndefined, Undefined, UndefinedError
+from jinja2 import Environment, FileSystemLoader, StrictUndefined, Undefined, UndefinedError, pass_context
 
 ROOT = Path(__file__).resolve().parents[3]
 ANSIBLE = ROOT / 'infrastructure/ansible'
@@ -107,8 +107,20 @@ def template_environment():
                       loader=FileSystemLoader(ANSIBLE / 'roles/release_kiosk/templates'))
     env.filters.update(bool=lambda v: str(v).lower() in ('true', '1', 'yes', 'on'),
                        to_json=json.dumps, ternary=lambda v, a, b: a if v else b,
-                       mandatory=mandatory_filter)
+                       mandatory=mandatory_filter, from_json=json.loads)
+    # status-agent.conf.j2 reads the client agent catalog through Ansible lookups.
+    env.globals.update(lookup=template_lookup, playbook_dir=str(ANSIBLE / 'playbooks'))
     return env
+
+
+@pass_context
+def template_lookup(context, plugin, name, default=None, template_vars=None):
+    if plugin == 'ansible.builtin.template':
+        return context.environment.from_string(Path(name).read_text(encoding='utf-8')).render(
+            {**context.get_all(), **(template_vars or {})})
+    if plugin == 'ansible.builtin.file':
+        return Path(name).read_text(encoding='utf-8')
+    return context.get(name, default)
 
 
 def mandatory_filter(value, msg=None):

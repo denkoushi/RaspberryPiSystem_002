@@ -41,36 +41,64 @@ class SignalObservation:
     queue_size: Optional[int] = None
 
 
+# Kinds that have a status evaluation in this module (evaluate_agent / _peripheral_report).
+EVALUATED_AGENTS = ("nfc", "barcode", "torque")
+_ENABLED_AGENT_KEYS = frozenset({"agent", "service", "endpoint", "signals"})
+_LOCAL_ENDPOINT_PREFIX = "http://127.0.0.1:"
+
+
+class TerminalAgentsError(ValueError):
+    """TERMINAL_AGENTS_JSON cannot be trusted, so health collection stops (fail closed)."""
+
+
 @dataclass(frozen=True)
-class AgentSpec:
-    enabled_key: str
+class EnabledAgent:
+    agent: str
+    service: str
     endpoint: str
     signals: tuple[str, ...]
 
 
-AGENTS: Mapping[str, AgentSpec] = {
-    "nfc": AgentSpec(
-        "TERMINAL_AGENT_HEALTH_NFC_ENABLED",
-        "http://127.0.0.1:7071/api/agent/status",
-        ("endpoint", "queue"),
-    ),
-    "barcode": AgentSpec(
-        "TERMINAL_AGENT_HEALTH_BARCODE_ENABLED",
-        "http://127.0.0.1:7072/api/agent/status",
-        ("endpoint", "multiple"),
-    ),
-    "torque": AgentSpec(
-        "TERMINAL_AGENT_HEALTH_TORQUE_ENABLED",
-        "http://127.0.0.1:7073/health",
-        ("endpoint",),
-    ),
-}
 LogEntry = Dict[str, object]
 Probe = Callable[[str, float], Mapping[str, object]]
 
 
-def is_truthy(value: object) -> bool:
-    return str(value or "").strip().lower() in {"1", "true", "yes", "on"}
+def enabled_agents(config: Mapping[str, str]) -> list[EnabledAgent]:
+    """Read the enabled agents from the single-line JSON Ansible writes into the conf."""
+    try:
+        value = json.loads(config.get("TERMINAL_AGENTS_JSON", "[]"))
+    except (TypeError, ValueError) as error:
+        raise TerminalAgentsError("TERMINAL_AGENTS_JSON is malformed") from error
+    if not isinstance(value, list):
+        raise TerminalAgentsError("TERMINAL_AGENTS_JSON must be an array")
+    result: list[EnabledAgent] = []
+    for item in value:
+        if not isinstance(item, dict) or set(item) != _ENABLED_AGENT_KEYS:
+            raise TerminalAgentsError("TERMINAL_AGENTS_JSON entry fields are malformed")
+        agent, service, endpoint, signals = (
+            item["agent"],
+            item["service"],
+            item["endpoint"],
+            item["signals"],
+        )
+        if not isinstance(agent, str) or agent not in EVALUATED_AGENTS:
+            raise TerminalAgentsError("TERMINAL_AGENTS_JSON agent has no evaluation")
+        if not isinstance(service, str):
+            raise TerminalAgentsError("TERMINAL_AGENTS_JSON service must be a string")
+        if not isinstance(endpoint, str) or not endpoint.startswith(_LOCAL_ENDPOINT_PREFIX):
+            raise TerminalAgentsError("TERMINAL_AGENTS_JSON endpoint must be local")
+        if (
+            not isinstance(signals, list)
+            or not signals
+            or any(not isinstance(signal, str) for signal in signals)
+        ):
+            raise TerminalAgentsError("TERMINAL_AGENTS_JSON signals are malformed")
+        result.append(EnabledAgent(agent, service, endpoint, tuple(signals)))
+    if len({entry.agent for entry in result}) != len(result) or len(
+        {entry.service for entry in result}
+    ) != len(result):
+        raise TerminalAgentsError("TERMINAL_AGENTS_JSON has a duplicate agent")
+    return result
 
 
 def observed_at_iso(now: Optional[dt.datetime] = None) -> str:
@@ -183,6 +211,8 @@ def _peripheral_report(
             or (agent == "barcode" and _has_multiple_readers(payload)),
             "expected": True,
         }
+    if agent != "torque":
+        raise ValueError("unknown terminal agent")
     lease = payload.get("leaseOwned") is True
     waiting = False
     connect_after = payload.get("connectAfter")
@@ -206,14 +236,14 @@ def _peripheral_report(
 
 def probe_agent(
     agent: str,
+    endpoint: str,
     *,
     probe: Probe = _http_probe,
     timeout_seconds: float = DEFAULT_TIMEOUT_SECONDS,
     now: Optional[dt.datetime] = None,
 ) -> tuple[list[SignalObservation], dict[str, object]]:
-    spec = AGENTS[agent]
     try:
-        payload = probe(spec.endpoint, timeout_seconds)
+        payload = probe(endpoint, timeout_seconds)
         return evaluate_agent(agent, payload), _peripheral_report(agent, payload, now)
     except (OSError, TimeoutError, ValueError, RuntimeError, urllib.error.URLError):
         return (
@@ -268,20 +298,38 @@ def collect_logs(
     return collect(config, probe=probe, now=now)[0]
 
 
+def known_services(config: Mapping[str, str], enabled: list[EnabledAgent]) -> list[str]:
+    """Every agent kind the catalog knows (TERMINAL_AGENT_SERVICES_JSON), for reading leases."""
+    raw = config.get("TERMINAL_AGENT_SERVICES_JSON")
+    if raw is None:
+        return [entry.service for entry in enabled]
+    try:
+        value = json.loads(raw)
+    except (TypeError, ValueError) as error:
+        raise TerminalAgentsError("TERMINAL_AGENT_SERVICES_JSON is malformed") from error
+    if (
+        not isinstance(value, list)
+        or any(not isinstance(service, str) for service in value)
+        or len(set(value)) != len(value)
+        or not {entry.service for entry in enabled} <= set(value)
+    ):
+        raise TerminalAgentsError("TERMINAL_AGENT_SERVICES_JSON is malformed")
+    return value
+
+
 def collect(
     config: Mapping[str, str],
     *,
     probe: Probe = _http_probe,
     now: Optional[dt.datetime] = None,
 ) -> tuple[list[LogEntry], list[dict[str, object]]]:
-    if not any(
-        is_truthy(config.get(spec.enabled_key)) for spec in AGENTS.values()
-    ):
+    enabled = enabled_agents(config)
+    if not enabled:
         return [], []
     path = state_path(config)
     state = load_state(path)
     known_keys = {
-        f"{agent}:{signal}" for agent, spec in AGENTS.items() for signal in spec.signals
+        f"{entry.agent}:{signal}" for entry in enabled for signal in entry.signals
     }
     signals = {k: v for k, v in dict(state["signals"]).items() if k in known_keys}
     logs: list[LogEntry] = []
@@ -289,22 +337,18 @@ def collect(
     observed_at = observed_at_iso(now)
     leases = terminal_device_maintenance.parse_active_leases_json(
         config.get("TERMINAL_AGENT_MAINTENANCE_LEASES_JSON", "{}"),
+        known_agents=known_services(config, enabled),
         now=now,
     )
-    enabled_agents = {
-        terminal_device_maintenance.STATUS_AGENT_NAMES[agent]
-        for agent, spec in AGENTS.items()
-        if is_truthy(config.get(spec.enabled_key))
-    }
-    if set(leases) - enabled_agents:
+    if set(leases) - {entry.service for entry in enabled}:
         raise terminal_device_maintenance.MaintenanceLeaseError(
             "maintenance lease targets a disabled terminal agent"
         )
 
-    for agent, spec in AGENTS.items():
-        if not is_truthy(config.get(spec.enabled_key)):
-            continue
-        observations, report = probe_agent(agent, probe=probe, now=now)
+    for entry in enabled:
+        observations, report = probe_agent(
+            entry.agent, entry.endpoint, probe=probe, now=now
+        )
         peripherals.append(report)
         for observation in observations:
             key = _signal_key(observation)

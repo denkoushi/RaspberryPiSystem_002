@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import datetime as dt
+import json
 import sys
 import tempfile
 import unittest
@@ -14,14 +15,36 @@ import terminal_agent_health as health  # noqa: E402
 
 
 NOW = dt.datetime(2026, 7, 29, 0, 0, tzinfo=dt.timezone.utc)
+ENDPOINTS = {
+    "nfc": "http://127.0.0.1:7071/api/agent/status",
+    "barcode": "http://127.0.0.1:7072/api/agent/status",
+    "torque": "http://127.0.0.1:7073/health",
+}
+SIGNALS = {
+    "nfc": ["endpoint", "queue"],
+    "barcode": ["endpoint", "multiple"],
+    "torque": ["endpoint"],
+}
+
+
+def agents_json(*agents: str) -> str:
+    return json.dumps(
+        [
+            {
+                "agent": agent,
+                "service": f"{agent}-agent",
+                "endpoint": ENDPOINTS[agent],
+                "signals": SIGNALS[agent],
+            }
+            for agent in agents
+        ]
+    )
 
 
 class TerminalAgentHealthTest(unittest.TestCase):
     def config(self, directory: str) -> dict[str, str]:
         return {
-            "TERMINAL_AGENT_HEALTH_NFC_ENABLED": "1",
-            "TERMINAL_AGENT_HEALTH_BARCODE_ENABLED": "0",
-            "TERMINAL_AGENT_HEALTH_TORQUE_ENABLED": "0",
+            "TERMINAL_AGENTS_JSON": agents_json("nfc"),
             "TERMINAL_AGENT_HEALTH_STATE_FILE": str(Path(directory) / "health.json"),
         }
 
@@ -91,8 +114,7 @@ class TerminalAgentHealthTest(unittest.TestCase):
             return lambda *_a: {"readerConnected": True, **extra}
 
         with tempfile.TemporaryDirectory() as directory:
-            config = {**self.config(directory), "TERMINAL_AGENT_HEALTH_NFC_ENABLED": "0",
-                      "TERMINAL_AGENT_HEALTH_BARCODE_ENABLED": "1"}
+            config = {**self.config(directory), "TERMINAL_AGENTS_JSON": agents_json("barcode")}
             for ok in ({}, {"candidateCount": None}, {"candidateCount": 1}):
                 self.assertEqual(health.collect_logs(config, probe=payload(**ok), now=NOW), [])
             health.collect_logs(config, probe=payload(candidateCount=2), now=NOW)
@@ -109,7 +131,7 @@ class TerminalAgentHealthTest(unittest.TestCase):
             path = Path(directory) / "health.json"
             logs = health.collect_logs(
                 {
-                    "TERMINAL_AGENT_HEALTH_NFC_ENABLED": "0",
+                    "TERMINAL_AGENTS_JSON": "[]",
                     "TERMINAL_AGENT_HEALTH_STATE_FILE": str(path),
                 }
             )
@@ -131,7 +153,7 @@ class TerminalAgentHealthTest(unittest.TestCase):
             ("torque", {"ready": False, "leaseOwned": False}, False, False),
         ]
         for agent, payload, connected, expected in cases:
-            _obs, report = health.probe_agent(agent, probe=lambda *_a, p=payload: p, now=NOW)
+            _obs, report = health.probe_agent(agent, ENDPOINTS[agent], probe=lambda *_a, p=payload: p, now=NOW)
             self.assertEqual(
                 report, {"agent": agent, "connected": connected, "expected": expected}
             )
@@ -140,7 +162,7 @@ class TerminalAgentHealthTest(unittest.TestCase):
     def test_collect_returns_logs_and_reports_and_drops_stale_keys(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             config = self.config(directory)
-            config["TERMINAL_AGENT_HEALTH_BARCODE_ENABLED"] = "1"
+            config["TERMINAL_AGENTS_JSON"] = agents_json("nfc", "barcode")
             health.save_state(
                 health.state_path(config),
                 {"schemaVersion": 1, "signals": {"nfc:reader": {"consecutiveFailures": 5}}},
@@ -161,7 +183,7 @@ class TerminalAgentHealthTest(unittest.TestCase):
     def test_no_enabled_agent_returns_empty(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             config = self.config(directory)
-            config["TERMINAL_AGENT_HEALTH_NFC_ENABLED"] = "0"
+            config["TERMINAL_AGENTS_JSON"] = "[]"
             self.assertEqual(health.collect(config, probe=self.nfc_payload(), now=NOW), ([], []))
 
     def test_endpoint_failure_is_error_without_raw_endpoint_in_log(self) -> None:
@@ -190,6 +212,41 @@ class TerminalAgentHealthTest(unittest.TestCase):
             )
             with self.assertRaises(health.terminal_device_maintenance.MaintenanceLeaseError):
                 health.collect(config, probe=self.nfc_payload(), now=NOW)
+
+    def test_expired_lease_for_disabled_known_agent_is_ignored(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            config = self.config(directory)
+            config["TERMINAL_AGENT_SERVICES_JSON"] = '["nfc-agent", "barcode-agent", "torque-agent"]'
+            config["TERMINAL_AGENT_MAINTENANCE_LEASES_JSON"] = (
+                '{"barcode-agent":{"reasonCode":"temporary-development-detach",'
+                '"expiresAt":"2026-07-28T08:00:00Z"}}'
+            )
+            logs, peripherals = health.collect(config, probe=self.nfc_payload(), now=NOW)
+            self.assertEqual([report["agent"] for report in peripherals], ["nfc"])
+            config["TERMINAL_AGENT_MAINTENANCE_LEASES_JSON"] = (
+                '{"barcode-agent":{"reasonCode":"temporary-development-detach",'
+                '"expiresAt":"2026-08-02T08:00:00Z"}}'
+            )
+            with self.assertRaises(health.terminal_device_maintenance.MaintenanceLeaseError):
+                health.collect(config, probe=self.nfc_payload(), now=NOW)
+
+    def test_missing_agents_json_means_no_agents_and_bad_input_raises(self) -> None:
+        self.assertEqual(health.enabled_agents({}), [])
+        self.assertEqual(health.collect({}, probe=self.nfc_payload(), now=NOW), ([], []))
+        unknown = json.dumps(
+            [{"agent": "rfid", "service": "rfid-agent", "endpoint": ENDPOINTS["nfc"], "signals": ["endpoint"]}]
+        )
+        entry = {"agent": "nfc", "service": "nfc-agent", "endpoint": ENDPOINTS["nfc"], "signals": ["endpoint"]}
+        bad = [
+            json.dumps([entry, entry]),
+            json.dumps([{**entry, "endpoint": "http://10.0.0.1:7071/api/agent/status"}]),
+            json.dumps([{k: v for k, v in entry.items() if k != "signals"}]),
+            json.dumps([{**entry, "signals": []}]),
+        ]
+        for raw in ("{not json", unknown, *bad):
+            with self.subTest(raw=raw):
+                with self.assertRaises(health.TerminalAgentsError):
+                    health.enabled_agents({"TERMINAL_AGENTS_JSON": raw})
 
 
 if __name__ == "__main__":

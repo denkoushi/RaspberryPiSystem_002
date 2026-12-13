@@ -14,7 +14,7 @@
         sys.path.insert(0, sys.argv[1])
         import terminal_device_maintenance as leases
         try:
-            active = leases.parse_active_leases_json(sys.argv[2])
+            active = leases.parse_active_leases_json(sys.argv[2], known_agents=json.loads(sys.argv[4]))
         except leases.MaintenanceLeaseError as error:
             raise SystemExit(f"terminal_agent_maintenance_leases is invalid: {error}")
         disabled = sorted(set(active) - set(json.loads(sys.argv[3])))
@@ -23,6 +23,7 @@
       - "{{ playbook_dir }}/../../../scripts/deploy/rolling_release"
       - "{{ terminal_agent_maintenance_leases | default({}) | to_json }}"
       - "{{ release_kiosk_enabled_agent_services | to_json }}"
+      - "{{ release_kiosk_known_agent_services | to_json }}"
   vars:
     # The controller itself, even if an inventory lists localhost as an ssh host.
     ansible_connection: local

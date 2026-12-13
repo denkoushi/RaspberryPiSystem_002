@@ -31,6 +31,33 @@
   changed_when: false
   when: (release_kiosk_check_services | default(release_kiosk_services)) | length > 0
 
+- name: Read the Pi4 status-agent configuration
+  ansible.builtin.slurp:
+    src: /etc/raspi-status-agent.conf
+  register: release_kiosk_status_agent_config_content
+  no_log: true
+  # A rollback restores the previous conf, which may predate this line or the inventory change.
+  when:
+    - release_kiosk_verify_agents_list | default(true) | bool
+    - (release_kiosk_check_services | default(release_kiosk_services)) | length > 0
+
+- name: Verify the Pi4 status-agent configuration lists the enabled agents
+  ansible.builtin.assert:
+    that:
+      - >-
+        (release_kiosk_status_agent_config_content.content | b64decode).splitlines()
+        | select('match', '^TERMINAL_AGENTS_JSON=') | list | length == 1
+      - >-
+        (((release_kiosk_status_agent_config_content.content | b64decode).splitlines()
+        | select('match', '^TERMINAL_AGENTS_JSON=') | first)
+        | regex_replace("^TERMINAL_AGENTS_JSON='(.*)'$", '\\1') | from_json
+        | map(attribute='service') | list) == release_kiosk_enabled_agent_services
+    quiet: true
+  no_log: true
+  when:
+    - release_kiosk_verify_agents_list | default(true) | bool
+    - (release_kiosk_check_services | default(release_kiosk_services)) | length > 0
+
 - name: Verify the Pi4 status-agent service is loaded and healthy
   ansible.builtin.command:
     argv:

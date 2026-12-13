@@ -6,23 +6,16 @@ release_kiosk_client_agent_catalog: >-
   {{ lookup('ansible.builtin.file', release_kiosk_notice_project_dir ~ '/scripts/deploy/client-agent-catalog.json') | from_json }}
 release_kiosk_known_agent_services: "{{ release_kiosk_client_agent_catalog.agents | list }}"
 
-# Agents enabled on this Pi4: each catalog hostSelector, matched the same way as
-# deploy_impact.py picks hosts (non-empty-string or true). This lives in role vars
-# (not defaults) so an inventory value of the same name cannot override it; both
-# the release and the agent coverage check read it, so they cannot drift apart.
+# Agents enabled on this Pi4. The rule (each catalog hostSelector, matched the same way as
+# deploy_impact.py picks hosts) lives only in templates/client-agent-enabled-services.j2,
+# which status-agent.conf.j2 also reads, so the release and the status report cannot drift apart.
+# This lives in role vars (not defaults) so an inventory value of the same name cannot override it;
+# both the release and the agent coverage check read it.
 # The hostVar inputs must be literals; scripts/ci/tests/test_agent_guard_inputs_literal.py enforces it.
 release_kiosk_enabled_agent_services: >-
-  {%- set enabled = namespace(ids=[]) -%}
-  {%- for agent_id, agent in release_kiosk_client_agent_catalog.agents.items() -%}
-  {#- An undefined 'true' selector defaults to false, so the bool filter never sees ''. -#}
-  {%- set value = lookup('ansible.builtin.vars', agent.hostSelector.hostVar,
-      default=(false if agent.hostSelector.match == 'true' else '')) -%}
-  {%- if (agent.hostSelector.match == 'non-empty-string' and value | string | length > 0)
-      or (agent.hostSelector.match == 'true' and value | bool) -%}
-  {%- set enabled.ids = enabled.ids + [agent_id] -%}
-  {%- endif -%}
-  {%- endfor -%}
-  {{ enabled.ids }}
+  {{ lookup('ansible.builtin.template',
+      release_kiosk_notice_project_dir ~ '/infrastructure/ansible/templates/client-agent-enabled-services.j2',
+      template_vars={'client_agent_catalog': release_kiosk_client_agent_catalog}) | from_json }}
 
 # Each agent image is ghcr.io/<owner>/raspisys-<agent id> (the CI publish matrix uses the same name).
 release_kiosk_agent_images: >-

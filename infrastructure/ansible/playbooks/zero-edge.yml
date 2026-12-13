@@ -7,9 +7,6 @@
   vars:
     status_agent_client_key: "{{ zero_edge_client_key }}"
     status_agent_storage_health_enabled: "0"
-    nfc_agent_client_id: ""
-    barcode_agent_enabled: false
-    torque_agent_enabled: false
     terminal_agent_maintenance_leases: {}
   pre_tasks:
     - name: Require a device identity and key

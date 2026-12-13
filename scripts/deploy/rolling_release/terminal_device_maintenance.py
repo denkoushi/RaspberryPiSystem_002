@@ -5,15 +5,9 @@ import datetime as dt
 import json
 import re
 from dataclasses import dataclass
-from typing import Mapping
+from typing import Mapping, Sequence
 
 
-AGENTS = ("nfc-agent", "barcode-agent", "torque-agent")
-STATUS_AGENT_NAMES = {
-    "nfc": "nfc-agent",
-    "barcode": "barcode-agent",
-    "torque": "torque-agent",
-}
 MAX_REMAINING = dt.timedelta(days=7)
 _REASON_CODE_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,63}$")
 _UTC_TIMESTAMP_RE = re.compile(r"^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$")
@@ -58,6 +52,7 @@ def _expiry(value: object) -> dt.datetime:
 def parse_active_leases(
     value: object,
     *,
+    known_agents: Sequence[str],
     now: dt.datetime | None = None,
 ) -> dict[str, MaintenanceLease]:
     """Validate all leases and return only those whose expiry is still future."""
@@ -66,13 +61,13 @@ def parse_active_leases(
         return {}
     if not isinstance(value, Mapping):
         raise MaintenanceLeaseError("terminal maintenance leases must be an object")
-    unknown_agents = set(value) - set(AGENTS)
+    unknown_agents = set(value) - set(known_agents)
     if unknown_agents:
         raise MaintenanceLeaseError("terminal maintenance lease agent is unknown")
 
     current = _utc_now(now)
     active: dict[str, MaintenanceLease] = {}
-    for agent in AGENTS:
+    for agent in known_agents:
         if agent not in value:
             continue
         raw = value[agent]
@@ -93,6 +88,7 @@ def parse_active_leases(
 def parse_active_leases_json(
     raw: object,
     *,
+    known_agents: Sequence[str],
     now: dt.datetime | None = None,
 ) -> dict[str, MaintenanceLease]:
     if not isinstance(raw, str):
@@ -107,7 +103,7 @@ def parse_active_leases_json(
         )
     except (json.JSONDecodeError, ValueError) as error:
         raise MaintenanceLeaseError("terminal maintenance lease JSON is malformed") from error
-    return parse_active_leases(value, now=now)
+    return parse_active_leases(value, known_agents=known_agents, now=now)
 
 
 def _reject_duplicate_keys(pairs: list[tuple[str, object]]) -> dict[str, object]:
