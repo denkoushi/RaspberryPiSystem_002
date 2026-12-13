@@ -4,7 +4,10 @@ import { deliverSystemNotice, type SystemNotice } from './system-notice.service.
 
 // Alertmanager v2 の POST /api/v2/alerts の本文(vmalert が送る形)。使う項目だけを見る。
 const alertSchema = z.object({
-  labels: z.object({ alertname: z.string().min(1).max(200) }).passthrough(),
+  labels: z.object({
+    alertname: z.string().min(1).max(200),
+    instance: z.string().max(200).optional()
+  }).passthrough(),
   annotations: z.object({ summary: z.string().max(1000).optional() }).passthrough().optional(),
   startsAt: z.string().optional(),
   endsAt: z.string().optional()
@@ -22,9 +25,10 @@ function isResolved(endsAt: string | undefined, now: Date): boolean {
 
 export function toObservabilityNotice(alert: ObservabilityAlert, now: Date): SystemNotice {
   const alertname = alert.labels.alertname;
+  const instance = alert.labels.instance?.trim();
   const summary = alert.annotations?.summary?.trim();
   return {
-    key: `observability:${alertname}`,
+    key: instance ? `observability:${alertname}:${instance}` : `observability:${alertname}`,
     title: '監視の警告',
     body: summary || `監視で異常を検知しました(${alertname})。`,
     state: isResolved(alert.endsAt, now) ? 'recovered' : 'open'

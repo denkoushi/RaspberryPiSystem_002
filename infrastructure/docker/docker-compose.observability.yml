@@ -96,6 +96,8 @@ services:
       - -datasource.url=http://victoriametrics:8428
       - -rule=/etc/vmalert/alerts.yml
       - -notifier.url=http://api:8080/api/system/observability/alerts
+      - -notifier.url=http://api-blue:8080/api/system/observability/alerts
+      - -notifier.url=http://api-green:8080/api/system/observability/alerts
       - -evaluationInterval=30s
       - -httpListenAddr=:8880
     depends_on:
