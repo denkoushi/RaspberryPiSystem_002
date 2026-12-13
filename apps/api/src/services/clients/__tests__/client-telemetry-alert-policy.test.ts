@@ -5,6 +5,7 @@ import { describe, expect, it } from 'vitest';
 import {
   resolveTelemetryAlertDecision,
   kioskErrorCountSince,
+  sustainedKioskNetworkErrorCount,
   KIOSK_NETWORK_ALERT_COOLDOWN_MS,
   sanitizeClientTelemetryLogEntry
 } from '../client-telemetry-alert-policy.js';
@@ -226,6 +227,47 @@ describe('kiosk UI alert policy', () => {
   });
 });
 
+describe('kiosk network errors must outlast the wait', () => {
+  // [受信, 発生, 件数]。2026-12-13 の中継器の再起動で実際に届いた記録(JST)。
+  type Row = [received: string, occurred: string | undefined, count: number];
+  const at = (time: string) => new Date(`2026-12-13T${time}+09:00`);
+  const count = (rows: Row[], now: string, since = new Date(at(now).getTime() - 30 * 60 * 1000)) =>
+    sustainedKioskNetworkErrorCount(rows.filter(([received]) => at(received) <= at(now)).map(([received, occurred, n]) => ({
+      createdAt: at(received), context: { kind: 'api_network', count: n, occurredAt: occurred && at(occurred).toISOString() }
+    })), at(now), since);
+  const sessaku: Row[] = [
+    ['04:11:29', '04:08:15', 12], ['04:11:29', '04:10:17', 6], ['04:11:31', '04:10:32', 5], ['04:28:42', '04:28:19', 24]
+  ];
+
+  it.each<[string, Row[], string]>([
+    ['FJV60/80', [['04:06:07', '04:05:31', 4]], '04:06:07'],
+    ['StoneBase01', [['04:06:26', '04:06:23', 6], ['04:06:26', '04:06:25', 4]], '04:06:26'],
+    ['RoboDrill01', [['04:07:05', '04:06:58', 13]], '04:07:05'],
+    ['a lone failure an hour later', [['04:07:03', '04:05:32', 1], ['04:07:05', '04:06:48', 2], ['05:10:15', '05:10:09', 1]], '05:10:15'],
+    ['a lone failure just after the wait', [['04:06:07', '04:05:31', 4], ['04:16:10', '04:16:00', 1]], '04:16:10'],
+    ['Sessaku-01 right after the restart', sessaku, '04:11:31'],
+    ['an old burst delivered late', [['04:06:07', '04:05:31', 4], ['04:21:00', '04:07:10', 9]], '04:21:00']
+  ])('stays quiet for %s', (_name, rows, now) => {
+    expect(count(rows, now)).toBe(0);
+  });
+  it('reports Sessaku-01, which kept failing after the restart', () => {
+    expect(count(sessaku, '04:28:42')).toBe(24);
+  });
+  it('reports a steadily failing terminal once the wait is over', () => {
+    const rows = Array.from({ length: 15 }, (_, i): Row => {
+      const time = `04:${String(i + 10)}:00`;
+      return [time, time, 1];
+    });
+    expect(count(rows, '04:21:00')).toBe(0);
+    expect(count(rows, '04:24:00')).toBe(3);
+  });
+  it('uses the received time when the occurrence time is missing or in the future', () => {
+    expect(count([['04:05:00', undefined, 3], ['04:16:00', '09:00:00', 3]], '04:16:00')).toBe(3);
+  });
+  it('does not count failures from before the deploy or API start grace', () => {
+    expect(count(sessaku, '04:28:42', at('04:20:00'))).toBe(0);
+  });
+});
 
 describe('OS update health policy', () => {
   const context = {

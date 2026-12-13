@@ -14,6 +14,9 @@ import {
   kioskErrorCount,
   kioskErrorCountSince,
   isKioskNetworkError,
+  KIOSK_ERROR_WINDOW_MS,
+  KIOSK_NETWORK_LOOKBACK_MS,
+  sustainedKioskNetworkErrorCount,
   KIOSK_ALERT_COOLDOWN_MS,
   KIOSK_NETWORK_ALERT_COOLDOWN_MS,
   sanitizeClientTelemetryLogEntry,
@@ -46,6 +49,7 @@ async function createTelemetrySlackAlerts(params: {
 
     for (const entry of params.logs) {
       const kiosk = entry.context?.category === 'kiosk_ui_error';
+      const network = kiosk && isKioskNetworkError(entry.context?.kind);
       const now = new Date();
       const deployWindowEnd = kiosk ? await deployWindowEndedAt(params.clientId, now) : null;
       if (entry.level === 'ERROR' && deployWindowEnd && now.getTime() < deployWindowEnd.getTime()) {
@@ -53,7 +57,8 @@ async function createTelemetrySlackAlerts(params: {
       }
       let recentCount = 0;
       const deviceId = entry.context?.clientDeviceId;
-      const countSince = kioskErrorCountSince(now, new Date(now.getTime() - process.uptime() * 1000), deployWindowEnd);
+      const countSince = kioskErrorCountSince(now, new Date(now.getTime() - process.uptime() * 1000), deployWindowEnd,
+        network ? KIOSK_NETWORK_LOOKBACK_MS : KIOSK_ERROR_WINDOW_MS);
       if (kiosk && entry.level === 'ERROR' && countSince) {
         const recentLogs = await prisma.clientLog.findMany({
           where: {
@@ -63,11 +68,11 @@ async function createTelemetrySlackAlerts(params: {
               { context: { path: ['category'], equals: 'kiosk_ui_error' } },
               ...(typeof deviceId === 'string' ? [{ context: { path: ['clientDeviceId'], equals: deviceId } }] : [])
             ]
-          }, select: { context: true }
+          }, select: { context: true, createdAt: true }
         });
-        recentCount = recentLogs.reduce((sum, row) => {
+        recentCount = network ? sustainedKioskNetworkErrorCount(recentLogs, now, countSince) : recentLogs.reduce((sum, row) => {
           const context = row.context as Record<string, unknown> | undefined;
-          return sum + (isKioskNetworkError(context?.kind) === isKioskNetworkError(entry.context?.kind) ? kioskErrorCount(context) : 0);
+          return sum + (!isKioskNetworkError(context?.kind) ? kioskErrorCount(context) : 0);
         }, 0);
       }
       const decision = resolveTelemetryAlertDecision(params.clientId, entry, recentCount, now, deployWindowEnd);

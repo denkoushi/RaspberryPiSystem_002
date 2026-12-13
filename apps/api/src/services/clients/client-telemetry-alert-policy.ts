@@ -251,12 +251,15 @@ export const KIOSK_ERROR_WINDOW_MS = 10 * 60 * 1000;
 export const KIOSK_ALERT_COOLDOWN_MS = 30 * 60 * 1000;
 export const KIOSK_NETWORK_ALERT_COOLDOWN_MS = 12 * 60 * 60 * 1000;
 export const KIOSK_ERROR_THRESHOLD = 3;
+// 回線は、失敗が回数に達してもこの時間だけ様子を見る。中継器の再起動のように自分で戻る切断では知らせない。
+export const KIOSK_NETWORK_WAIT_MS = 10 * 60 * 1000;
+export const KIOSK_NETWORK_LOOKBACK_MS = 30 * 60 * 1000;
 // Every kiosk reports failed requests right after an API restart (deploy); those must not page anyone.
 export const KIOSK_ALERT_STARTUP_GRACE_MS = 3 * 60 * 1000;
-export function kioskErrorCountSince(now: Date, apiStartedAt: Date, deployWindowEnd: Date | null = null): Date | null {
+export function kioskErrorCountSince(now: Date, apiStartedAt: Date, deployWindowEnd: Date | null = null, windowMs = KIOSK_ERROR_WINDOW_MS): Date | null {
   const graceEnd = Math.max(apiStartedAt.getTime() + KIOSK_ALERT_STARTUP_GRACE_MS, deployWindowEnd?.getTime() ?? -Infinity);
   if (now.getTime() < graceEnd) return null;
-  return new Date(Math.max(now.getTime() - KIOSK_ERROR_WINDOW_MS, graceEnd));
+  return new Date(Math.max(now.getTime() - windowMs, graceEnd));
 }
 export function kioskErrorCount(context: Record<string, unknown> | undefined): number {
   const count = context?.count;
@@ -265,6 +268,31 @@ export function kioskErrorCount(context: Record<string, unknown> | undefined): n
 export const KIOSK_NETWORK_ERROR_KINDS = ['api_timeout', 'api_network'] as const;
 export function isKioskNetworkError(kind: unknown): boolean {
   return (KIOSK_NETWORK_ERROR_KINDS as readonly unknown[]).includes(kind);
+}
+/**
+ * 回線の失敗が回数に達し、KIOSK_NETWORK_WAIT_MS 後もまだ続いているときだけ、直近の件数を返す。続いていなければ 0。
+ * 端末は切れていた間の失敗を後でまとめて送るので、受信時刻ではなく発生時刻(occurredAt)で数える。
+ */
+export function sustainedKioskNetworkErrorCount(
+  rows: readonly { context: unknown; createdAt: Date }[],
+  now: Date,
+  since: Date
+): number {
+  const errors = rows.flatMap((row) => {
+    const context = isRecord(row.context) ? row.context : undefined;
+    if (!isKioskNetworkError(context?.kind)) return [];
+    const occurred = typeof context?.occurredAt === 'string' ? Date.parse(context.occurredAt) : NaN;
+    const received = row.createdAt.getTime();
+    // 時刻が無い・読めない・受信より後のときは受信時刻を使う。
+    return [{ at: occurred <= received ? occurred : received, count: kioskErrorCount(context) }];
+  }).filter((error) => error.at >= since.getTime()).sort((a, b) => a.at - b.at);
+  const countBetween = (from: number, to: number) =>
+    errors.reduce((sum, error) => sum + (error.at >= from && error.at <= to ? error.count : 0), 0);
+  const reached = errors.find((error) => countBetween(error.at - KIOSK_ERROR_WINDOW_MS, error.at) >= KIOSK_ERROR_THRESHOLD);
+  if (!reached) return 0;
+  const recent = countBetween(
+    Math.max(reached.at + KIOSK_NETWORK_WAIT_MS, now.getTime() - KIOSK_ERROR_WINDOW_MS), now.getTime());
+  return recent >= KIOSK_ERROR_THRESHOLD ? recent : 0;
 }
 function kioskDecision(clientId: string, entry: ClientTelemetryLogEntry, recentCount: number, now: Date): TelemetryAlertDecision | null {
   const context = entry.context!;
