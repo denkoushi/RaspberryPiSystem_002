@@ -5,8 +5,10 @@
       - release_sha is match('^[0-9a-f]{40}$')
       - release_run_id is match('^[A-Za-z0-9][A-Za-z0-9_-]{2,79}$')
       - release_kiosk_agent_services | difference(release_kiosk_known_agent_services) | length == 0
-      - "'nfc-agent' not in release_kiosk_agent_services or release_sha in release_kiosk_nfc_image"
-      - "'barcode-agent' not in release_kiosk_agent_services or release_sha in release_kiosk_barcode_image"
+      # Every agent but torque (checked below) is the image of this SHA.
+      - >-
+        release_kiosk_agent_services | reject('equalto', 'torque-agent')
+        | map('extract', release_kiosk_agent_images) | reject('search', release_sha) | list | length == 0
       - >-
         ('torque-agent' not in release_kiosk_agent_services)
         or (release_torque_cutover | default(false) | bool
@@ -165,9 +167,8 @@
     release_kiosk_rollback_prerequisites: >-
       {{
         (['/etc/raspi-status-agent.conf'] if release_kiosk_services | length > 0 else [])
-        + ([release_kiosk_project_dir ~ '/clients/nfc-agent/.env'] if 'nfc-agent' in release_kiosk_restorable_services else [])
-        + ([release_kiosk_project_dir ~ '/clients/barcode-agent/.env'] if 'barcode-agent' in release_kiosk_restorable_services else [])
-        + ([release_kiosk_project_dir ~ '/clients/torque-agent/.env'] if 'torque-agent' in release_kiosk_restorable_services else [])
+        + (release_kiosk_known_agent_services | select('in', release_kiosk_restorable_services)
+          | map('regex_replace', '^', release_kiosk_project_dir ~ '/clients/') | map('regex_replace', '$', '/.env') | list)
       }}
 
 - name: Define Pi4 run-scoped paths
@@ -202,14 +203,8 @@
 
 - name: Build the enabled Pi4 image map
   ansible.builtin.set_fact:
-    release_kiosk_candidate_images:
-      nfc-agent: "{{ release_kiosk_nfc_image }}"
-      barcode-agent: "{{ release_kiosk_barcode_image }}"
-      torque-agent: "{{ release_kiosk_torque_image }}"
-    release_kiosk_rollback_images:
-      nfc-agent: "raspi-standard-rollback:{{ release_run_id | lower }}-nfc-agent"
-      barcode-agent: "raspi-standard-rollback:{{ release_run_id | lower }}-barcode-agent"
-      torque-agent: "raspi-standard-rollback:{{ release_run_id | lower }}-torque-agent"
+    release_kiosk_candidate_images: "{{ release_kiosk_agent_images }}"
+    release_kiosk_rollback_images: "{{ release_kiosk_rollback_agent_images }}"
 
 - name: Capture current Pi4 agent images as temporary rollback tags
   ansible.builtin.shell: |
@@ -498,35 +493,15 @@
     mode: '0644'
   when: release_kiosk_services | length > 0 or (release_kiosk_gui_session_files_required | default(false) | bool)
 
-- name: Stage NFC agent environment
+- name: Stage agent environments
   ansible.builtin.template:
-    src: "{{ playbook_dir }}/../templates/nfc-agent.env.j2"
-    dest: "{{ release_kiosk_stage_dir }}/nfc-agent.env"
+    src: "{{ release_kiosk_controller_root }}/{{ release_kiosk_client_agent_catalog.agents[item].envTemplate }}"
+    dest: "{{ release_kiosk_stage_dir }}/{{ item }}.env"
     owner: root
     group: root
     mode: '0600'
   no_log: true
-  when: "'nfc-agent' in release_kiosk_services"
-
-- name: Stage barcode agent environment
-  ansible.builtin.template:
-    src: "{{ playbook_dir }}/../templates/barcode-agent.env.j2"
-    dest: "{{ release_kiosk_stage_dir }}/barcode-agent.env"
-    owner: root
-    group: root
-    mode: '0600'
-  no_log: true
-  when: "'barcode-agent' in release_kiosk_services"
-
-- name: Stage torque agent environment
-  ansible.builtin.template:
-    src: "{{ playbook_dir }}/../templates/torque-agent.env.j2"
-    dest: "{{ release_kiosk_stage_dir }}/torque-agent.env"
-    owner: root
-    group: root
-    mode: '0600'
-  no_log: true
-  when: "'torque-agent' in release_kiosk_services"
+  loop: "{{ release_kiosk_known_agent_services | select('in', release_kiosk_services) | list }}"
 
 # The torque host files ride the staged file transaction: switch installs them with
 # backups and rollback restores them. Torque cutover stages only the candidate image.
@@ -614,10 +589,7 @@
           {'src': release_kiosk_stage_dir ~ '/show-kiosk-panel.sh', 'dest': '/usr/local/bin/show-kiosk-panel.sh', 'mode': '0755'},
         ] if manage_kiosk_browser | default(false) | bool else [])
         + ([{'src': release_kiosk_candidate_compose, 'dest': '/etc/raspi-release/client-compose.yml', 'mode': '0600'}] if release_kiosk_services | length > 0 and not (release_torque_cutover | default(false) | bool) else [])
-        + ([{'src': release_kiosk_stage_dir ~ '/nfc-agent.env', 'dest': release_kiosk_project_dir ~ '/clients/nfc-agent/.env', 'mode': '0600'}] if 'nfc-agent' in release_kiosk_services else [])
-        + ([{'src': release_kiosk_stage_dir ~ '/barcode-agent.env', 'dest': release_kiosk_project_dir ~ '/clients/barcode-agent/.env', 'mode': '0600'}] if 'barcode-agent' in release_kiosk_services else [])
-        + (release_kiosk_torque_host_files if 'torque-agent' in release_kiosk_services and not (release_torque_cutover | default(false) | bool) else [])
-        + ([{'src': release_kiosk_stage_dir ~ '/torque-agent.env', 'dest': release_kiosk_project_dir ~ '/clients/torque-agent/.env', 'mode': '0600'}] if 'torque-agent' in release_kiosk_services else [])
+        + release_kiosk_agent_staged_files
       }}
 
 - name: Persist this run's prepared Pi4 cleanup manifest

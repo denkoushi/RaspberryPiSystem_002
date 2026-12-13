@@ -1,24 +1,51 @@
 ---
-# Agents enabled on this Pi4. This lives in role vars (not defaults) so an
-# inventory value of the same name cannot override it; both the release and the
-# agent coverage check read it, so they cannot drift apart.
-# Inputs (nfc_agent_client_id, barcode_agent_enabled, torque_agent_enabled) must be literals; scripts/ci/tests/test_agent_guard_inputs_literal.py enforces it.
+# The Pi4 agent kinds come from the client agent catalog, read once on the controller.
+# Its order is the order every list below uses (the same as PI4_AGENT_SERVICES in
+# scripts/deploy/release_artifact_contract.py, which reads the same file).
+release_kiosk_client_agent_catalog: >-
+  {{ lookup('ansible.builtin.file', release_kiosk_controller_root ~ '/scripts/deploy/client-agent-catalog.json') | from_json }}
+release_kiosk_known_agent_services: "{{ release_kiosk_client_agent_catalog.agents | list }}"
+
+# Agents enabled on this Pi4: each catalog hostSelector, matched the same way as
+# deploy_impact.py picks hosts (non-empty-string or true). This lives in role vars
+# (not defaults) so an inventory value of the same name cannot override it; both
+# the release and the agent coverage check read it, so they cannot drift apart.
+# The hostVar inputs must be literals; scripts/ci/tests/test_agent_guard_inputs_literal.py enforces it.
 release_kiosk_enabled_agent_services: >-
+  {%- set enabled = namespace(ids=[]) -%}
+  {%- for agent_id, agent in release_kiosk_client_agent_catalog.agents.items() -%}
+  {%- set value = lookup('ansible.builtin.vars', agent.hostSelector.hostVar, default='') -%}
+  {%- if (agent.hostSelector.match == 'non-empty-string' and value | string | length > 0)
+      or (agent.hostSelector.match == 'true' and value | bool) -%}
+  {%- set enabled.ids = enabled.ids + [agent_id] -%}
+  {%- endif -%}
+  {%- endfor -%}
+  {{ enabled.ids }}
+
+# Each agent image is ghcr.io/<owner>/raspisys-<agent id> (the CI publish matrix uses the same name).
+release_kiosk_agent_images: >-
   {{
-    (['nfc-agent'] if (nfc_agent_client_id | default('') | string | length > 0) else [])
-    + (['barcode-agent'] if (barcode_agent_enabled | default(false) | bool) else [])
-    + (['torque-agent'] if (torque_agent_enabled | default(false) | bool) else [])
+    dict(release_kiosk_known_agent_services | zip(release_kiosk_known_agent_services
+      | map('regex_replace', '^', 'ghcr.io/' ~ raspisys_github_owner ~ '/raspisys-') | map('regex_replace', '$', ':' ~ release_sha)))
+    | combine({'torque-agent': release_kiosk_torque_image})
+  }}
+release_kiosk_rollback_agent_images: >-
+  {{
+    dict(release_kiosk_known_agent_services | zip(release_kiosk_known_agent_services
+      | map('regex_replace', '^', 'raspi-standard-rollback:' ~ (release_run_id | lower) ~ '-')))
   }}
 
-# The Pi4 agent services this role knows (same as PI4_AGENT_SERVICES in scripts/deploy/release_artifact_contract.py).
-release_kiosk_known_agent_services:
-  - nfc-agent
-  - barcode-agent
-  - torque-agent
-release_kiosk_agent_images:
-  nfc-agent: "{{ release_kiosk_nfc_image }}"
-  barcode-agent: "{{ release_kiosk_barcode_image }}"
-  torque-agent: "{{ release_kiosk_torque_image }}"
+# Host files an agent stages before its env file in the staged file transaction.
+release_kiosk_agent_host_files:
+  torque-agent: "{{ release_kiosk_torque_host_files if release_kiosk_torque_host_managed | bool else [] }}"
+# The env file (and host files) of every agent this release installs or continues, in catalog order.
+release_kiosk_agent_staged_files: >-
+  {%- set staged = namespace(files=[]) -%}
+  {%- for agent_id in release_kiosk_known_agent_services if agent_id in release_kiosk_services -%}
+  {%- set staged.files = staged.files + (release_kiosk_agent_host_files[agent_id] | default([]))
+      + [{'src': release_kiosk_stage_dir ~ '/' ~ agent_id ~ '.env', 'dest': release_kiosk_project_dir ~ '/clients/' ~ agent_id ~ '/.env', 'mode': '0600'}] -%}
+  {%- endfor -%}
+  {{ staged.files }}
 
 # Torque host files (adapter helper, its oneshot unit, the fail-closed guard, udev rules).
 # release_kiosk delivers them with the staged file transaction whenever torque-agent is

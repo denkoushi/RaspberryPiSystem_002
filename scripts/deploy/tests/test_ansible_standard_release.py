@@ -1436,15 +1436,19 @@ class StandardReleaseAnsibleTests(unittest.TestCase):
             (ANSIBLE / "roles/release_kiosk/vars/main.yml").read_text(encoding="utf-8")
         )
         selection = role_vars["release_kiosk_enabled_agent_services"]
-        self.assertIn("barcode_agent_enabled | default(false) | bool", selection)
+        # Each agent's own catalog hostSelector decides whether it is enabled.
+        self.assertIn("agent.hostSelector.hostVar", selection)
+        catalog = json.loads((ROOT / "scripts/deploy/client-agent-catalog.json").read_text(encoding="utf-8"))
+        self.assertEqual(catalog["agents"]["barcode-agent"]["hostSelector"]["hostVar"], "barcode_agent_enabled")
         self.assertNotIn(
             "release_kiosk_enabled_agent_services",
             (ANSIBLE / "roles/release_kiosk/defaults/main.yml").read_text(encoding="utf-8"),
         )
-        barcode_health = next(
-            task for task in health if task["name"] == "Verify the Pi4 barcode agent"
+        agent_health = next(
+            task for task in health if task["name"] == "Verify the Pi4 agents"
         )
-        self.assertIn("release_kiosk_services", barcode_health["when"])
+        # The loop covers only agents that are in this release's service selection.
+        self.assertIn("release_kiosk_services", agent_health["loop"])
 
     def test_empty_agent_selection_only_restarts_browser_and_checks_web(self) -> None:
         prepare = yaml.safe_load(
@@ -1506,6 +1510,7 @@ class StandardReleaseAnsibleTests(unittest.TestCase):
         self.assertEqual(
             environment.from_string(files_expression).render(
                 release_kiosk_services=[],
+                release_kiosk_agent_staged_files=[],
                 release_kiosk_stage_dir="/stage",
                 release_kiosk_project_dir="/project",
                 release_kiosk_candidate_compose="/candidate-compose.yml",
@@ -1578,7 +1583,7 @@ class StandardReleaseAnsibleTests(unittest.TestCase):
         environment = Environment(undefined=StrictUndefined)
         environment.filters["bool"] = bool
         context = dict(
-            release_kiosk_services=[], release_kiosk_stage_dir="/stage",
+            release_kiosk_services=[], release_kiosk_agent_staged_files=[], release_kiosk_stage_dir="/stage",
             release_kiosk_project_dir="/project", release_kiosk_candidate_compose="/candidate",
             release_kiosk_labwc_dir="/home/kiosk/.config/labwc", ansible_user="kiosk",
             release_kiosk_user_gid={"stdout": "1000"},

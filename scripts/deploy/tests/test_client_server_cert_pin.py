@@ -14,7 +14,7 @@ import unittest
 from unittest.mock import patch
 
 import yaml
-from jinja2 import Environment, StrictUndefined, Undefined, UndefinedError
+from jinja2 import Environment, FileSystemLoader, StrictUndefined, Undefined, UndefinedError
 
 ROOT = Path(__file__).resolve().parents[3]
 ANSIBLE = ROOT / 'infrastructure/ansible'
@@ -103,7 +103,8 @@ BUILDERS = [lambda path: status.build_tls_context({'TLS_CA_FILE': str(path), 'TL
 
 
 def template_environment():
-    env = Environment(undefined=StrictUndefined, trim_blocks=True, keep_trailing_newline=True)
+    env = Environment(undefined=StrictUndefined, trim_blocks=True, keep_trailing_newline=True,
+                      loader=FileSystemLoader(ANSIBLE / 'roles/release_kiosk/templates'))
     env.filters.update(bool=lambda v: str(v).lower() in ('true', '1', 'yes', 'on'),
                        to_json=json.dumps, ternary=lambda v, a, b: a if v else b,
                        mandatory=mandatory_filter)
@@ -176,6 +177,7 @@ class ClientServerCertPinTests(unittest.TestCase):
                                 torque_agent_client_key='fixture', torque_agent_hid_devices=[], ansible_user='fixture',
                                 release_kiosk_services=['torque-agent'], release_kiosk_compose_images={'torque-agent': 'fixture'},
                                 release_kiosk_project_dir='/opt/fixture',
+                                release_kiosk_known_agent_services=list(json.loads((ROOT / 'scripts/deploy/client-agent-catalog.json').read_text())['agents']),
                                 release_kiosk_hardened_gids={'plugdev': '46', 'dialout': '20', 'input': '996'})
                 template = env.from_string((ANSIBLE / relative).read_text())
                 for host, values in current.items():
@@ -228,7 +230,7 @@ class ClientServerCertPinTests(unittest.TestCase):
             self.assertLess(pin_index, template_index)
         compose = (ROOT / 'infrastructure/docker/docker-compose.client.yml').read_text()
         self.assertIn('/etc/raspi-client:/etc/raspi-client:ro', compose)
-        release = (ANSIBLE / 'roles/release_kiosk/templates/client-compose.yml.j2').read_text()
+        release = (ANSIBLE / 'roles/release_kiosk/templates/client-compose/torque-agent.yml.j2').read_text()
         self.assertIn('/etc/raspi-client:/etc/raspi-client:ro', release)
 
     def test_signage_flag_off_preserves_curl_arguments(self):

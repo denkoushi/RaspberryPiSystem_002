@@ -1,0 +1,41 @@
+{# The torque-agent part of client-compose.yml.j2: its service, and its named volumes if it has any. #}
+{% if release_kiosk_compose_section == 'service' %}
+  torque-agent:
+    logging: *default-logging
+    image: {{ release_kiosk_compose_images['torque-agent'] | to_json }}
+    network_mode: host
+{% if client_agents_hardened | default(false) | bool %}
+    user: "10001:10001"
+    security_opt: ["no-new-privileges:true"]
+    cap_drop: ["ALL"]
+    # No cap_add: Evdev read/grab needs no capabilities; input grants device access.
+    group_add: [{{ (release_kiosk_hardened_gids | mandatory(msg='Hardened agents require host GIDs from agents_hardened_prep prepare')).input | mandatory(msg='Hardened agents require host input GID from agents_hardened_prep prepare') | to_json }}]
+    device_cgroup_rules:
+      - "c 13:* rw"
+{% else %}
+    user: "0:0"
+    privileged: true
+{% endif %}
+    env_file:
+      - {{ (release_kiosk_project_dir ~ '/clients/torque-agent/.env') | to_json }}
+    volumes:
+      - torque-agent-data:/data
+{% if client_server_cert_pin_enabled | default(false) | bool %}
+      - /etc/raspi-client:/etc/raspi-client:ro
+{% endif %}
+{% if client_agents_hardened | default(false) | bool %}
+      - /dev/input:/dev/input:ro
+{% else %}
+      - /dev/input:/dev/input
+{% endif %}
+      - /run/torque-bluetooth-guard:/run/torque-bluetooth-guard
+    healthcheck:
+      test: [CMD, python, -c, "import json,urllib.request; data=json.load(urllib.request.urlopen('http://127.0.0.1:7073/health', timeout=3)); assert data.get('ok') is True"]
+      interval: 15s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+    restart: unless-stopped
+{% elif release_kiosk_compose_section == 'volumes' %}
+  torque-agent-data:
+{% endif %}
