@@ -30,6 +30,7 @@ import {
   upcomingFrameIds
 } from '../../features/pallet-tracking/palletTrackingModel';
 import { usePalletFrameImage } from '../../features/pallet-tracking/usePalletFrameImage';
+import { clamp } from '../../lib/number-utils';
 
 import type { CameraBox, MapMarker } from '../../features/pallet-tracking/palletTrackingDraw';
 import type { RangeMode } from '../../features/pallet-tracking/palletTrackingModel';
@@ -43,7 +44,6 @@ const RANGES: { mode: Exclude<RangeMode, 'date'>; label: string }[] = [
 ];
 const BTN = 'h-10 whitespace-nowrap rounded-md border border-[#3a3f44] bg-[#202326] px-3.5 focus-visible:outline focus-visible:outline-2 focus-visible:outline-white';
 const BTN_ON = '!border-[#f1f2f0] !bg-[#f1f2f0] font-bold !text-[#17191b]';
-const clamp = (v: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, v));
 
 /** キオスク「パレット追跡」。置いてあるパレットの動きを、カメラのコマ・真上の地図・出来事の時間軸で見返す。 */
 export function KioskPalletTrackingPage() {

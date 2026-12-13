@@ -2,6 +2,7 @@ import { z } from 'zod';
 
 import { env } from '../../config/env.js';
 import { logger } from '../../lib/logger.js';
+import { clamp01 } from '../part-measurement/drawing-local-ocr-crop.js';
 
 import type { PalletVisionPort, PalletVisionResult } from './pallet-vision.port.js';
 
@@ -25,10 +26,6 @@ export class PalletVisionError extends Error {
     super(code);
     this.name = 'PalletVisionError';
   }
-}
-
-function clamp01(v: number): number {
-  return Math.min(1, Math.max(0, v));
 }
 
 /** 応答を厳密に検査し、箱を 0〜1 に直す。形が違えば invalid_response。 */

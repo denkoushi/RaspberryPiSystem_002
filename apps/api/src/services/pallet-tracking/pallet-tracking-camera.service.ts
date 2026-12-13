@@ -2,7 +2,7 @@ import { Prisma } from '@prisma/client';
 import { z } from 'zod';
 
 import { ApiError } from '../../lib/errors.js';
-import { DAY_MS, JST_OFFSET_MS } from '../../lib/jst-date.js';
+import { JST_OFFSET_MS, toJstDate } from '../../lib/jst-date.js';
 import { prisma } from '../../lib/prisma.js';
 import { getFileStorageRuntime } from '../file-storage/file-storage-runtime.js';
 
@@ -63,7 +63,7 @@ export function toCameraView(row: CameraRow, framesToday: number) {
 }
 
 function jstDayStart(now = new Date()): Date {
-  return new Date(Math.floor((now.getTime() + JST_OFFSET_MS) / DAY_MS) * DAY_MS - JST_OFFSET_MS);
+  return new Date(toJstDate(now).getTime() - JST_OFFSET_MS);
 }
 
 async function framesTodayByCamera(): Promise<Map<string, number>> {

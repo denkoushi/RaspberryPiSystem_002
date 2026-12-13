@@ -1,6 +1,7 @@
 import type { Prisma } from '@prisma/client';
 
 import { env } from '../../config/env.js';
+import { DAY_MS } from '../../lib/jst-date.js';
 import { logger } from '../../lib/logger.js';
 import { prisma } from '../../lib/prisma.js';
 import { getFileStorageRuntime } from '../file-storage/file-storage-runtime.js';
@@ -43,7 +44,7 @@ export async function deletePalletFramesBatch(
 
 /** 保存期間を過ぎたコマ(ファイル→行。検出は連鎖で消える)と、見えなくなった物を消す。 */
 export async function prunePalletTracking(now = new Date()): Promise<{ deleted: number; failed: number; objects: number; lost: number }> {
-  const cutoff = new Date(now.getTime() - env.PALLET_TRACKING_RETENTION_DAYS * 86400000);
+  const cutoff = new Date(now.getTime() - env.PALLET_TRACKING_RETENTION_DAYS * DAY_MS);
   const where = { capturedAt: { lt: cutoff } };
   const { deleted, failedIds } = await deletePalletFramesBatch(where);
   const objects = (await prisma.palletTrackingObject.deleteMany({ where: { lastSeenAt: { lt: cutoff } } })).count;

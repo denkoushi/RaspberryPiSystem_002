@@ -2,6 +2,7 @@ import { OVERLAY_DEFAULT_FONT_SIZE_RATIO } from '@raspi-system/shared-types';
 import { useRef, useState } from 'react';
 
 import { Input } from '../../components/ui/Input';
+import { clamp } from '../../lib/number-utils';
 
 import {
   WorkInstructionEditorButton as Button,
@@ -22,10 +23,6 @@ function numberValue(value: string, fallback: number): number {
   if (value.trim() === '') return fallback;
   const next = Number(value);
   return Number.isFinite(next) ? next : fallback;
-}
-
-function clamp(value: number, min: number, max: number): number {
-  return Math.min(max, Math.max(min, value));
 }
 
 export function ratioToPercent(ratio: number): number {

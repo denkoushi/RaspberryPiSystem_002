@@ -1,3 +1,6 @@
+import { median } from '../../lib/number-utils';
+import { DAY_MS, JST_OFFSET_MS } from '../../lib/time-constants';
+
 import type { PalletTrackingFrame, PalletTrackingTimeline } from '../../api/client';
 
 export const OBJECT_COLORS = ['#f5b83d', '#5cb8ff', '#c9a2ff', '#8fe0a5', '#ff9c8a', '#7fd6d0', '#e6a3c8', '#b8c46a'] as const;
@@ -25,13 +28,8 @@ export function staleThreshold(frames: readonly { t: number }[]): number {
   const gaps: number[] = [];
   for (let i = 1; i < frames.length; i += 1) gaps.push(frames[i].t - frames[i - 1].t);
   if (gaps.length === 0) return STALE_SEC;
-  gaps.sort((a, b) => a - b);
-  const mid = gaps.length >> 1;
-  const median = gaps.length % 2 ? gaps[mid] : (gaps[mid - 1] + gaps[mid]) / 2;
-  return Math.max(STALE_SEC, 3 * median);
+  return Math.max(STALE_SEC, 3 * (median(gaps) ?? 0));
 }
-const JST_MS = 9 * 3_600_000;
-const DAY_MS = 86_400_000;
 
 export type Sample = { t: number; cam: number; x1: number; y1: number; x2: number; y2: number; load: number; xMm: number | null; yMm: number | null };
 export type FrameRef = { t: number; id: string };
@@ -198,26 +196,26 @@ export function normalisedPoint(clientX: number, clientY: number, rect: { left: 
 const pad2 = (n: number) => String(n).padStart(2, '0');
 
 export function formatClock(epochSec: number, withSeconds: boolean): string {
-  const iso = new Date(epochSec * 1000 + JST_MS).toISOString();
+  const iso = new Date(epochSec * 1000 + JST_OFFSET_MS).toISOString();
   return withSeconds ? iso.slice(11, 19) : iso.slice(11, 16);
 }
 
 export function formatRangeText(fromSec: number, toSec: number): string {
-  const d = new Date(fromSec * 1000 + JST_MS);
+  const d = new Date(fromSec * 1000 + JST_OFFSET_MS);
   return `${pad2(d.getUTCMonth() + 1)}/${pad2(d.getUTCDate())} ${formatClock(fromSec, false)}–${formatClock(toSec, false)}`;
 }
 
 export function jstDateString(epochMs: number): string {
-  return new Date(epochMs + JST_MS).toISOString().slice(0, 10);
+  return new Date(epochMs + JST_OFFSET_MS).toISOString().slice(0, 10);
 }
 
 /** 画面の時間帯 → API の from/to(最大 12 時間)。日付指定は日本時間の 06:00〜18:00。 */
 export function resolveRange(mode: RangeMode, nowMs: number, date: string): { fromMs: number; toMs: number } {
   const toMs = Math.floor(nowMs / 30_000) * 30_000;
-  const midnight = Math.floor((toMs + JST_MS) / DAY_MS) * DAY_MS - JST_MS;
+  const midnight = Math.floor((toMs + JST_OFFSET_MS) / DAY_MS) * DAY_MS - JST_OFFSET_MS;
   if (mode === 'hour') return { fromMs: toMs - 3_600_000, toMs };
   if (mode === 'hours4') return { fromMs: toMs - 4 * 3_600_000, toMs };
   if (mode === 'today' || !/^\d{4}-\d{2}-\d{2}$/.test(date)) return { fromMs: Math.max(midnight, toMs - 12 * 3_600_000), toMs };
-  const dayStart = Date.parse(`${date}T00:00:00Z`) - JST_MS;
+  const dayStart = Date.parse(`${date}T00:00:00Z`) - JST_OFFSET_MS;
   return { fromMs: dayStart + 6 * 3_600_000, toMs: dayStart + 18 * 3_600_000 };
 }
