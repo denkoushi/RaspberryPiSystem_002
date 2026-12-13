@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import argparse
 import datetime as dt
+import fcntl
 import json
 import os
 import subprocess
@@ -23,6 +24,9 @@ from . import plan
 # minutes; Google Drive holds an off-site copy for when the Pi5 itself is lost.
 DEFAULT_REPOSITORY = "/var/lib/raspi-pi4-sd-backup/repository"
 DEFAULT_OFFSITE_REPOSITORY = "rclone:google-drive:RaspberryPiSystem_002/pi4-sd"
+# Per-kiosk copies of / and /boot/firmware that rsync keeps up to date, so only
+# changed files cross the network; restic then snapshots them on the Pi5.
+DEFAULT_MIRROR_ROOT = "/var/lib/raspi-pi4-sd-backup/mirror"
 DEFAULT_TARGETS_FILE = "/etc/raspi-pi4-sd-backup/targets.json"
 # The Business Pi5 DR lane already keeps these under offline custody; the Pi4
 # lane is a separate repository that reuses them rather than adding new secrets.
@@ -51,6 +55,7 @@ class Settings:
     rclone_config: str
     targets_file: str
     ssh_user: str
+    mirror_root: str = DEFAULT_MIRROR_ROOT
 
     @classmethod
     def from_env(cls, env: Mapping[str, str]) -> "Settings":
@@ -62,6 +67,7 @@ class Settings:
             rclone_config=env.get("PI4_SD_BACKUP_RCLONE_CONFIG", DEFAULT_RCLONE_CONFIG),
             targets_file=env.get("PI4_SD_BACKUP_TARGETS", DEFAULT_TARGETS_FILE),
             ssh_user=env.get("PI4_SD_BACKUP_PI5_SSH_USER", ""),
+            mirror_root=env.get("PI4_SD_BACKUP_MIRROR_ROOT", DEFAULT_MIRROR_ROOT),
         )
 
     def restic_env(self, repository: str) -> dict[str, str]:
@@ -157,12 +163,73 @@ def copy_offsite(settings: Settings, offsite: Restic) -> bool:
     return True
 
 
+def fetch_mirrors(settings: Settings, target: plan.Target, run: Run) -> bool:
+    """Bring the kiosk's mirrors up to date; False when any rsync failed."""
+
+    # The mirrors hold the kiosks' files unencrypted, including their SSH host keys,
+    # so the directory above them is root-only.
+    root = Path(settings.mirror_root)
+    root.mkdir(mode=0o700, parents=True, exist_ok=True)
+    root.chmod(0o700)
+    for part in plan.MIRRORED_PARTS:
+        mirror = plan.mirror_path(root, target.host, part)
+        mirror.mkdir(mode=0o700, parents=True, exist_ok=True)
+        result = run(
+            plan.rsync_args(target, part, mirror, ssh_user=settings.ssh_user),
+            check=False,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.PIPE,
+        )
+        if result.returncode not in plan.RSYNC_OK_EXIT_CODES:
+            log("fetch_failed", host=target.host, part=part, exit_code=result.returncode, **stderr_fields(result.stderr))
+            return False
+        log("part_fetched", host=target.host, part=part, exit_code=result.returncode)
+    return True
+
+
+def forget_partial_snapshot(restic: Restic, target: plan.Target, part: str, run_id: str) -> None:
+    """restic exits 3 when it saved a snapshot but could not read some files; drop it."""
+
+    try:
+        result = restic(["snapshots", "--json", *plan.snapshot_filter_args(target, part, run_id)])
+        records = json.loads(result.stdout or b"[]")
+        ids = [str(record["id"]) for record in records if isinstance(record, dict) and record.get("id")]
+        if ids:
+            restic(["forget", "--quiet", *ids])
+            log("partial_snapshot_forgotten", host=target.host, part=part, snapshots=len(ids))
+    except (subprocess.CalledProcessError, ValueError, KeyError) as exc:
+        log("partial_snapshot_forget_failed", host=target.host, part=part,
+            exit_code=getattr(exc, "returncode", None), **stderr_fields(getattr(exc, "stderr", None)))
+
+
+def back_up_host(settings: Settings, restic: Restic, target: plan.Target, run_id: str, run: Run) -> bool:
+    # A kiosk whose files could not be fetched gets no snapshot at all, so an
+    # offline or broken kiosk cannot produce a partial "latest" run.
+    if not fetch_mirrors(settings, target, run):
+        return False
+    for part in plan.SNAPSHOT_ORDER:
+        if part == "table":
+            args = plan.backup_args(target, part, run_id, ssh_user=settings.ssh_user)
+        else:
+            mirror = plan.mirror_path(settings.mirror_root, target.host, part)
+            args = plan.mirror_backup_args(target, part, run_id, mirror)
+        result = restic(args, check=False)
+        if result.returncode != 0:
+            if part != "table":
+                forget_partial_snapshot(restic, target, part, run_id)
+            log("part_failed", host=target.host, part=part, exit_code=result.returncode, **stderr_fields(result.stderr))
+            return False
+        log("part_done", host=target.host, part=part)
+    return True
+
+
 def cmd_backup(
     settings: Settings,
     restic: Restic,
     hosts: Sequence[str],
     now: dt.datetime,
     offsite: Restic | None = None,
+    run: Run = subprocess.run,
 ) -> int:
     if not settings.ssh_user:
         raise plan.PlanError("PI4_SD_BACKUP_PI5_SSH_USER is not set")
@@ -173,23 +240,25 @@ def cmd_backup(
             raise plan.PlanError(f"unknown host(s): {', '.join(sorted(unknown))}")
         targets = [target for target in targets if target.host in hosts]
     run_id = now.strftime("%Y%m%dT%H%M%SZ")
-    restic.ensure_repository()
-    restic.unlock()
+    root = Path(settings.mirror_root)
+    root.mkdir(mode=0o700, parents=True, exist_ok=True)
+    # Two backups at once would let one rsync change a mirror while the other's
+    # restic reads it.
+    with open(root / ".lock", "w", encoding="utf-8") as lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError as exc:
+            raise plan.PlanError("another backup is running") from exc
+        restic.ensure_repository()
+        restic.unlock()
 
-    failed: list[str] = []
-    for target in targets:
-        log("host_start", host=target.host, run_id=run_id)
-        for part in plan.PARTS:
-            result = restic(plan.backup_args(target, part, run_id, ssh_user=settings.ssh_user), check=False)
-            if result.returncode != 0:
-                # restic leaves no snapshot when the reading command fails, so an
-                # offline or broken kiosk cannot produce a partial "latest" run.
-                log("part_failed", host=target.host, part=part, exit_code=result.returncode, **stderr_fields(result.stderr))
+        failed: list[str] = []
+        for target in targets:
+            log("host_start", host=target.host, run_id=run_id)
+            if back_up_host(settings, restic, target, run_id, run):
+                log("host_done", host=target.host, run_id=run_id)
+            else:
                 failed.append(target.host)
-                break
-            log("part_done", host=target.host, part=part)
-        else:
-            log("host_done", host=target.host, run_id=run_id)
 
     retention_ok = True
     try:
@@ -267,11 +336,29 @@ def _dump_into(restic: Restic, snapshot_id: str, filename: str, directory: str) 
         raise plan.PlanError(f"restoring {filename} failed (restic {dump.returncode}, tar {extract.returncode})")
 
 
+def _restore_part(
+    restic: Restic, snapshot: Mapping[str, object], part: str, directory: str
+) -> None:
+    """Write one part into a mounted partition, from a tar stream (older runs) or a file tree."""
+
+    source = plan.part_source(snapshot, part)
+    snapshot_id = str(snapshot["id"])
+    if source.kind == "tar":
+        _dump_into(restic, snapshot_id, plan.STDIN_FILENAMES[part], directory)
+        return
+    # restic restores numeric owners, modes, ACLs, extended attributes and hard links.
+    restic(["restore", f"{snapshot_id}:{source.path}", "--target", directory], capture=False)
+
+
 def cmd_restore(settings: Settings, restic: Restic, host: str, device: str, confirm_host: str, run: Run) -> int:
     if confirm_host != host:
         raise plan.PlanError("--confirm-host must repeat --host exactly")
     snapshots = restic.snapshots()
     backup = plan.latest_complete_run(snapshots, host)
+    by_id = {str(snapshot.get("id")): snapshot for snapshot in snapshots}
+    # Refuse an unreadable snapshot before anything on the card is erased.
+    for part in plan.MIRRORED_PARTS:
+        plan.part_source(by_id[backup.snapshot_ids[part]], part)
     required = int(_restore_bytes(snapshots, backup) * RESTORE_MARGIN)
     plan.check_restore_device(_device_facts(device, run), required_bytes=required)
     log("restore_start", host=host, run_id=backup.run_id, device=device)
@@ -291,12 +378,12 @@ def cmd_restore(settings: Settings, restic: Restic, host: str, device: str, conf
         root_dir.mkdir()
         run(["mount", root_part, str(root_dir)], check=True)
         try:
-            _dump_into(restic, backup.snapshot_ids["root"], plan.STDIN_FILENAMES["root"], str(root_dir))
+            _restore_part(restic, by_id[backup.snapshot_ids["root"]], "root", str(root_dir))
             boot_dir = root_dir / "boot" / "firmware"
             boot_dir.mkdir(parents=True, exist_ok=True)
             run(["mount", boot_part, str(boot_dir)], check=True)
             try:
-                _dump_into(restic, backup.snapshot_ids["boot"], plan.STDIN_FILENAMES["boot"], str(boot_dir))
+                _restore_part(restic, by_id[backup.snapshot_ids["boot"]], "boot", str(boot_dir))
                 _verify_partuuids(root_dir, boot_dir, [boot_part, root_part], run)
             finally:
                 run(["umount", str(boot_dir)], check=True)
