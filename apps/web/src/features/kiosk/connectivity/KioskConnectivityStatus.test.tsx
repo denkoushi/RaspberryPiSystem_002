@@ -26,7 +26,7 @@ beforeEach(() => {
 afterEach(() => { vi.useRealTimers(); vi.restoreAllMocks(); });
 
 it('shows when the connection was lost, then the recovery, then nothing', async () => {
-  render(<StrictMode><KioskConnectivityStatus /></StrictMode>);
+  render(<StrictMode><KioskConnectivityStatus hidden={false} /></StrictMode>);
   await advance(20_000);
   expect(screen.queryByRole('status')).toBeNull();
 
@@ -35,12 +35,14 @@ it('shows when the connection was lost, then the recovery, then nothing', async 
   expect(screen.queryByRole('status')).toBeNull();
   await advance(90_000);
   expect(screen.getByRole('status')).toHaveTextContent('圏外つながっていません06:03 から');
+  expect(document.documentElement.style.getPropertyValue('--mobile-top-band')).toBe('52px');
 
   connect();
   await advance(10_000);
   expect(screen.getByRole('status')).toHaveTextContent('復帰つながりました');
   await advance(3_000);
   expect(screen.queryByRole('status')).toBeNull();
+  expect(document.documentElement.style.getPropertyValue('--mobile-top-band')).toBe('');
 
   disconnect();
   await advance(20_000);
@@ -50,14 +52,14 @@ it('shows when the connection was lost, then the recovery, then nothing', async 
 it('shows the band at once when the page opens without a network', async () => {
   vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(false);
   disconnect();
-  render(<KioskConnectivityStatus />);
+  render(<KioskConnectivityStatus hidden={false} />);
   await advance(0);
   expect(screen.getByRole('status')).toHaveTextContent('圏外');
 });
 
 it('does not count a page from somewhere else as connected', async () => {
   mocks.get.mockResolvedValue({ data: '<html></html>' });
-  render(<KioskConnectivityStatus />);
+  render(<KioskConnectivityStatus hidden={false} />);
   await advance(15_000);
   expect(screen.getByRole('status')).toHaveTextContent('圏外');
 });
@@ -65,8 +67,22 @@ it('does not count a page from somewhere else as connected', async () => {
 it('stays silent and sends nothing on devices without the setting', async () => {
   mocks.enabled = false;
   disconnect();
-  render(<KioskConnectivityStatus />);
+  render(<KioskConnectivityStatus hidden={false} />);
   await advance(60_000);
   expect(screen.queryByRole('status')).toBeNull();
   expect(mocks.get).not.toHaveBeenCalled();
+});
+
+it('keeps the lost time while hidden on a screen with its own band', async () => {
+  const view = render(<KioskConnectivityStatus hidden={false} />);
+  await advance(5_000);
+  disconnect();
+  await advance(20_000);
+  expect(screen.getByRole('status')).toHaveTextContent('06:03 から');
+  view.rerender(<KioskConnectivityStatus hidden />);
+  expect(screen.queryByRole('status')).toBeNull();
+  expect(document.documentElement.style.getPropertyValue('--mobile-top-band')).toBe('');
+  await advance(120_000);
+  view.rerender(<KioskConnectivityStatus hidden={false} />);
+  expect(screen.getByRole('status')).toHaveTextContent('06:03 から');
 });

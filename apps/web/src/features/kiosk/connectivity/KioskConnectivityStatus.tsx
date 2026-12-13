@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useSyncExternalStore } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useSyncExternalStore } from 'react';
 
 import { api } from '../../../api/client';
 import { createPlanningBoardConnectivity } from '../grindingPlanningBoard/offline/planningBoardConnectivity';
@@ -9,13 +9,18 @@ import { KioskConnectivityBand } from './KioskConnectivityBand';
 
 import type { BoardOfflineConfig } from '../grindingPlanningBoard/offline/planningBoardOfflineConfig';
 
-/** Offline band for every kiosk screen except the planning board, which shows its own. */
-export function KioskConnectivityStatus() {
+const BAND_HEIGHT = '52px';
+
+/**
+ * Offline band for the kiosk screens. Stays mounted while hidden (the planning board shows its own band),
+ * so moving between screens keeps the state and the time the connection was lost.
+ */
+export function KioskConnectivityStatus({ hidden }: { hidden: boolean }) {
   const config = usePlanningBoardOfflineConfig();
-  return config.enabled ? <Monitor config={config} /> : null;
+  return config.enabled ? <Monitor config={config} hidden={hidden} /> : null;
 }
 
-function Monitor({ config }: { config: BoardOfflineConfig }) {
+function Monitor({ config, hidden }: { config: BoardOfflineConfig; hidden: boolean }) {
   const lastSuccessAt = useRef(Date.now());
   const runtime = useMemo(() => ({
     lifecycle: 0,
@@ -50,13 +55,22 @@ function Monitor({ config }: { config: BoardOfflineConfig }) {
     if (phase === 'bootstrapping' || phase === 'refreshing') controller.reportFullRefresh(generation, true);
   }, [controller, phase, generation]);
 
-  const offline = phase === 'offline';
+  // Refreshing lasts only until the effect above reports it; counting it avoids a frame without the band.
+  const offline = phase === 'offline' || phase === 'refreshing';
+  const shown = !hidden && (offline || recoveredUntil !== null);
+  // Same contract as the phone band: the layout and the phones' fixed frames start below this height.
+  useLayoutEffect(() => {
+    if (!shown) return undefined;
+    const root = document.documentElement;
+    root.style.setProperty('--mobile-top-band', BAND_HEIGHT);
+    return () => { root.style.removeProperty('--mobile-top-band'); };
+  }, [shown]);
   const since = useRef<number | null>(null);
   if (!offline) since.current = null;
   else if (since.current === null) since.current = lastSuccessAt.current;
-  if (!offline && recoveredUntil === null) return null;
+  if (!shown) return null;
   // Below dialogs (z-50), so the band never covers their close buttons.
-  return <div className="sticky top-0 z-[45] shrink-0">
+  return <div className="fixed inset-x-0 top-0 z-[45]">
     <KioskConnectivityBand offline={offline} since={since.current} sinceLabel="から" />
   </div>;
 }
