@@ -6,6 +6,7 @@ import fcntl
 import importlib.util
 import json
 import os
+import re
 from pathlib import Path
 import sys
 import tempfile
@@ -433,7 +434,11 @@ class RunTests(unittest.TestCase):
 
     def test_signage_reboot_waits_for_a_running_update(self):
         unit = (ROOT / 'infrastructure/ansible/roles/signage/templates/signage-daily-reboot.service.j2').read_text()
-        self.assertIn(f"\nExecStart=/usr/bin/flock -w 7500 {UPDATER.DEFAULTS['lockPath']} /usr/bin/systemctl reboot\n", unit)
+        # The signage artifact ships this unit unrendered, so it cannot use the Ansible variable.
+        settings = (ROOT / 'infrastructure/ansible/group_vars/all.yml').read_text()
+        lock_path = re.search(r'^os_security_update_lock_path: (\S+)$', settings, re.MULTILINE).group(1)
+        self.assertIn(f'\nExecStart=/usr/bin/flock -w 7500 {lock_path} /usr/bin/systemctl reboot\n', unit)
+        self.assertEqual(UPDATER.DEFAULTS['lockPath'], lock_path)
 
     def test_locked_skip_cannot_overwrite_a_concurrent_success_timestamp(self):
         writing, skip_waiting, release_writer = (threading.Event() for _ in range(3))

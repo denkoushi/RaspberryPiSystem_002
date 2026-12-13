@@ -101,4 +101,4 @@ systemd timer（`raspi-os-security-update.timer`、Persistent=true、FixedRandom
 - 止める: `os_security_update_enabled: false`（全体なら `group_vars/all.yml`、1台ならホスト変数）にして通常の反映を行う。timer が止まる。
 - 見るだけに戻す: `os_security_update_mode: dry-run` にして反映する。
 - 入った版を戻す: `/var/log/dpkg.log` で元の版を確かめ、`sudo apt-get install <パッケージ>=<元の版>` を実行する。chromium を戻したときは `sudo systemctl restart kiosk-browser.service`。
-- 手で今すぐ動かす（確認用）: `sudo /usr/local/sbin/raspi-os-security-update --force`（夜間の時間帯の制限だけを外す。ロックと目印、拒否リスト、模擬実行は効いたまま）。
+- 手で今すぐ動かす（確認用）: `sudo /usr/local/sbin/raspi-os-security-update --force`（夜間の時間帯の制限だけを外す。ロックと目印、拒否リスト、模擬実行は効いたまま）。反映中で見送ったときは終了コード 75 で終わり、手動の実行ではやり直さない。

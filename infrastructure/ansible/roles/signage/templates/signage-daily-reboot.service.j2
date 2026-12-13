@@ -6,6 +6,7 @@ After=signage-lite.service signage-lite-update.timer
 [Service]
 Type=oneshot
 # 安全更新の途中では再起動しない。更新が終わるのを待ってから再起動する(更新の上限は2時間)。
+# 配布物は変数を置き換えずに作るので、パスは直接書く。os_security_update_lock_path と同じことはテストで確かめる。
 ExecStart=/usr/bin/flock -w 7500 /run/lock/raspi-os-security-update.lock /usr/bin/systemctl reboot
 StandardOutput=journal
 StandardError=journal
