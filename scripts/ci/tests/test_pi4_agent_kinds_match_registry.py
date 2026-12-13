@@ -9,7 +9,6 @@ Places already checked by scripts/deploy/tests/test_client_agent_contract_matrix
 """
 from __future__ import annotations
 
-import importlib.util
 import json
 import re
 import sys
@@ -20,9 +19,12 @@ from types import ModuleType
 import yaml
 
 ROOT = Path(__file__).resolve().parents[3]
+sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(ROOT / "scripts" / "ci"))
 
 import classify_changes
+from scripts.deploy.terminal_profile_registry import load_registry
+from scripts.deploy.tests.test_client_agent_contract_matrix import _load_script_module
 
 
 def _short(agent_id: str) -> str:
@@ -38,12 +40,7 @@ def _yaml(relative: str):
 
 
 def _load(name: str, relative: str) -> ModuleType:
-    spec = importlib.util.spec_from_file_location(name, ROOT / relative)
-    assert spec is not None and spec.loader is not None
-    module = importlib.util.module_from_spec(spec)
-    sys.modules[name] = module
-    spec.loader.exec_module(module)
-    return module
+    return _load_script_module(name, ROOT / relative)
 
 
 class Pi4AgentKindsMatchRegistryTest(unittest.TestCase):
@@ -51,10 +48,13 @@ class Pi4AgentKindsMatchRegistryTest(unittest.TestCase):
 
     @classmethod
     def setUpClass(cls) -> None:
-        raw = json.loads(_read("scripts/deploy/terminal-profile-registry.json"))
-        # JSON key order is the canonical order.
+        registry_path = "scripts/deploy/terminal-profile-registry.json"
+        registry = load_registry(ROOT / registry_path)
+        # load_registry validates the contracts but sorts them by id. The JSON key
+        # order of clientAgents is the canonical order (deploy lists follow it).
+        order = list(json.loads(_read(registry_path))["clientAgents"])
         cls.kinds: dict[str, str] = {
-            agent_id: item["hostSelector"]["hostVar"] for agent_id, item in raw["clientAgents"].items()
+            agent_id: registry.client_agent(agent_id).host_selector.host_var for agent_id in order
         }
         cls.ids = list(cls.kinds)
         cls.shorts = [_short(i) for i in cls.ids]
