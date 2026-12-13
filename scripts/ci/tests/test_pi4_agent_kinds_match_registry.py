@@ -2,7 +2,7 @@
 
 The canonical list of agent kinds (nfc-agent, barcode-agent, torque-agent) is
 `agents` in scripts/deploy/client-agent-catalog.json. Many files repeat
-the names. This test fails with the file path and the missing/extra kinds when a
+the names (the API and web read them from the generated shared-types file instead). This test fails with the file path and the missing/extra kinds when a
 kind is added to or removed from the catalog but one of those lists is not.
 Places already checked by scripts/deploy/tests/test_client_agent_contract_matrix.py
 (ALLOWED_DOCKER_SERVICES, docker-compose.client.yml services) are not repeated.
@@ -182,26 +182,27 @@ class Pi4AgentKindsMatchRegistryTest(unittest.TestCase):
 
     # --------------------------------------------------------------- API / Web
     def test_api_and_web(self) -> None:
-        path = "apps/api/src/services/clients/client-telemetry-alert-policy.ts"
-        match = re.search(r"TERMINAL_AGENTS\s*=\s*\[([^\]]*)\]\s*as const", _read(path))
-        if match is None:
-            self.issues.append(f"{path}: TERMINAL_AGENTS list not found")
-        else:
-            self.check_set(f"{path} TERMINAL_AGENTS", re.findall(r"""['"]([a-z0-9-]+)['"]""", match.group(1)), self.shorts)
-
-        path = "apps/web/src/pages/admin/ClientPeripheralChips.tsx"
-        match = re.search(r"PERIPHERAL_LABELS[^=]*=\s*\{(.*?)\};", _read(path), flags=re.DOTALL)
-        if match is None:
-            self.issues.append(f"{path}: PERIPHERAL_LABELS not found")
-        else:
-            self.check_set(f"{path} PERIPHERAL_LABELS keys", re.findall(r"""([A-Za-z0-9_]+|'[^']+'|"[^"]+")\s*:""", match.group(1).replace("'", "").replace('"', "")), self.shorts)
-
-        path = "apps/api/src/services/kiosk-inquiry/system-notice-sources.ts"
-        match = re.search(r"agentNames[^=]*=\s*\{(.*?)\};", _read(path), flags=re.DOTALL)
-        if match is None:
-            self.issues.append(f"{path}: agentNames not found")
-        else:
-            self.check_set(f"{path} agentNames keys", re.findall(r"""([A-Za-z0-9_]+)\s*:\s*['"]""", match.group(1)), self.shorts)
+        # The three files read the generated names from shared-types and keep no literal list of kinds.
+        expected = {
+            "apps/api/src/services/clients/client-telemetry-alert-policy.ts": "TERMINAL_AGENTS",
+            "apps/api/src/services/kiosk-inquiry/system-notice-sources.ts": "TERMINAL_AGENT_NOTICE_NAMES",
+            "apps/web/src/pages/admin/ClientPeripheralChips.tsx": "TERMINAL_AGENT_ADMIN_LABELS",
+            "apps/api/src/services/clients/client-peripheral-state.service.ts": "TERMINAL_AGENT_DISCONNECT_SIGNALS",
+        }
+        for path, name in expected.items():
+            # Comments may name kinds; only code counts.
+            text = re.sub(r"/\*.*?\*/|//[^\n]*", "", _read(path), flags=re.DOTALL)
+            imported = " ".join(re.findall(
+                r"""import\s+(?:type\s+)?\{([^}]*)\}\s*from\s*['"]@raspi-system/shared-types['"]""", text))
+            if name not in re.findall(r"[A-Za-z_]+", imported):
+                self.issues.append(f"{path}: {name} is not imported from @raspi-system/shared-types")
+            # A hand-written list names two or more kinds on one line. A single name can be a
+            # signal or another word (reader, network), so it alone is not treated as a list.
+            for number, line in enumerate(text.splitlines(), start=1):
+                named = {short for short in self.shorts
+                         if re.search(rf"""(?:['"]{short}['"]|\b{short}\s*:)""", line)}
+                if len(named) >= 2:
+                    self.issues.append(f"{path}:{number}: hard-coded agent kinds {sorted(named)} remain")
         self.finish()
 
 

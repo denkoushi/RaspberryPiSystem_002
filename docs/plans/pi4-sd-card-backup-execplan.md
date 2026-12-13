@@ -31,6 +31,7 @@ Every Pi4 kiosk boots from a consumer SD card, and cards wear out. Before this w
 ## Decision Log
 
 - Decision: pull from the Pi5 with `restic backup --stdin-from-command` over SSH as the Pi5 deploy user. Rationale: no temporary files are staged, the Drive token stays on one host, and restic keeps no snapshot when the reading command fails. Date/Author: 2026-09-30 / Claude.
+- Decision: since 2026-12-13, boot and root are fetched with rsync into a per-kiosk mirror on the Pi5 and snapshotted from there; only the partition table is still streamed. Rationale: the tar stream sent the whole card every week, and over slow Wi-Fi one kiosk took 3 hours. See ADR-20260930. Date/Author: 2026-12-13 / Claude.
 - Decision: keep the working copy on the Pi5 SSD and copy it to Google Drive with `restic copy`. Rationale: a LAN restore takes minutes, while the Internet link is slow; the Drive copy covers loss of the Pi5. Date/Author: 2026-09-30 / user and Claude.
 - Decision: reuse the Business Pi5 DR rclone configuration and restic password, in separate repository paths. Rationale: no new secret to take into offline custody. Date/Author: 2026-09-30 / Claude.
 - Decision: keep the saved `label-id` when repartitioning. Rationale: PARTUUIDs stay valid, so the restored card boots without editing `fstab` or `cmdline.txt`. Date/Author: 2026-09-30 / Claude.
@@ -41,7 +42,7 @@ Open until the drill passes.
 
 ## Context and Orientation
 
-`scripts/pi4_sd_backup/plan.py` holds every decision as pure functions: target validation, the remote tar and sfdisk scripts, restic arguments, run selection, retention, partition-table rewriting, and device safety checks. `scripts/pi4_sd_backup/runner.py` is the CLI (`backup`, `list`, `restore`) that runs restic, `lsblk`, `sfdisk`, `mkfs` and `tar`. `infrastructure/ansible/playbooks/deploy-pi4-sd-backup.yml` installs the runner on `raspberrypi5` and writes the kiosk list from the `kiosk` inventory group. The operator steps are in `docs/runbooks/pi4-sd-card-backup.md`.
+`scripts/pi4_sd_backup/plan.py` holds every decision as pure functions: target validation, the sfdisk script, the rsync and restic arguments, the snapshot-format check for restore, run selection, retention, partition-table rewriting, and device safety checks. `scripts/pi4_sd_backup/runner.py` is the CLI (`backup`, `list`, `restore`) that runs rsync, restic, `lsblk`, `sfdisk`, `mkfs` and, for runs made before the change to rsync, `tar`. `infrastructure/ansible/playbooks/deploy-pi4-sd-backup.yml` installs the runner on `raspberrypi5` and writes the kiosk list from the `kiosk` inventory group. The operator steps are in `docs/runbooks/pi4-sd-card-backup.md`.
 
 ## Validation and Acceptance
 

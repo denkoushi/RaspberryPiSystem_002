@@ -27,6 +27,7 @@ _SAFE_HOST_VAR_RE = re.compile(r"^[a-z][a-z0-9_]{0,62}$")
 _SAFE_ENVIRONMENT_NAME_RE = re.compile(r"^[A-Z][A-Z0-9_]{0,126}$")
 _SAFE_HEALTH_ENDPOINT_RE = re.compile(r"^/[A-Za-z0-9._~!$&'()*+,;=:@%/-]{0,255}$")
 _SAFE_SHORT_NAME_RE = re.compile(r"^[a-z][a-z0-9]*$")
+_DISPLAY_NAME_KEYS = frozenset({"adminChip", "notice"})
 _PORT_POLICIES = frozenset({"fixed", "configurable"})
 _CLIENT_AGENT_KEYS = frozenset(
     {
@@ -42,6 +43,8 @@ _CLIENT_AGENT_KEYS = frozenset(
         "component",
         "hostSelector",
         "shortName",
+        "displayNames",
+        "peripheralDisconnect",
         "statusSignals",
     }
 )
@@ -109,6 +112,12 @@ class ClientAgentContract:
     port_variable: str | None = None
     # The short agent name status-agent reports (nfc, barcode, torque) and the signals it evaluates.
     short_name: str = ""
+    # Display names for the admin chip and the kiosk notice (keys adminChip, notice).
+    display_names: tuple[tuple[str, str], ...] = ()
+    # When the reader or controller is missing: the signal name Pi5 files the case under, and
+    # whether Pi5 raises an alert for it (torque only shows it, as the wrench powers itself off).
+    disconnect_signal: str = ""
+    disconnect_alert: bool = False
     status_signals: tuple[str, ...] = ()
 
     @property
@@ -382,6 +391,32 @@ def _parse_client_agents(value: Any) -> tuple[ClientAgentContract, ...]:
             raise RegistryError(
                 f"clientAgents.{agent_id}.shortName must be a lowercase alphanumeric name"
             )
+        display_names = item["displayNames"]
+        if (
+            not isinstance(display_names, dict)
+            or set(display_names) != _DISPLAY_NAME_KEYS
+            or any(
+                not isinstance(text, str)
+                or not text
+                or text != text.strip()
+                or any(ord(char) < 0x20 or ord(char) == 0x7F for char in text)
+                for text in display_names.values()
+            )
+        ):
+            raise RegistryError(
+                f"clientAgents.{agent_id}.displayNames must have adminChip and notice as non-empty single-line strings"
+            )
+        disconnect = item["peripheralDisconnect"]
+        if (
+            not isinstance(disconnect, dict)
+            or set(disconnect) != {"signal", "alert"}
+            or not isinstance(disconnect["signal"], str)
+            or _SAFE_SHORT_NAME_RE.fullmatch(disconnect["signal"]) is None
+            or not isinstance(disconnect["alert"], bool)
+        ):
+            raise RegistryError(
+                f"clientAgents.{agent_id}.peripheralDisconnect must have a lowercase signal name and a boolean alert"
+            )
         status_signals = item["statusSignals"]
         if (
             not isinstance(status_signals, list)
@@ -446,9 +481,15 @@ def _parse_client_agents(value: Any) -> tuple[ClientAgentContract, ...]:
                 ),
                 port_variable=port_variable,
                 short_name=short_name,
+                display_names=tuple(sorted(display_names.items())),
+                disconnect_signal=disconnect["signal"],
+                disconnect_alert=disconnect["alert"],
                 status_signals=tuple(status_signals),
             )
         )
+    short_names = [agent.short_name for agent in agents]
+    if len(set(short_names)) != len(short_names):
+        raise RegistryError("clientAgents shortName values must be unique")
     return tuple(sorted(agents, key=lambda agent: agent.id))
 
 
