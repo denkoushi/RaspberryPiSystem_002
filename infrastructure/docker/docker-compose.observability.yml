@@ -18,6 +18,8 @@ services:
     cpus: "0.50"
     read_only: true
     cap_drop: [ALL]
+    # Pi5 の checkout(umask 077) で設定ファイルが 0600 になっても読み取れるよう読み取り専用 capability のみ許可
+    cap_add: [DAC_READ_SEARCH]
     security_opt:
       - no-new-privileges:true
     command:
@@ -68,6 +70,8 @@ services:
     user: "0:0"
     read_only: true
     cap_drop: [ALL]
+    # Pi5 の checkout(umask 077) で設定ファイルが 0600 になっても読み取れるよう読み取り専用 capability のみ許可
+    cap_add: [DAC_READ_SEARCH]
     security_opt:
       - no-new-privileges:true
     command: ["-config.file=/etc/promtail/promtail-config.yml"]
@@ -90,6 +94,8 @@ services:
     cpus: "0.25"
     read_only: true
     cap_drop: [ALL]
+    # Pi5 の checkout(umask 077) で設定ファイルが 0600 になっても読み取れるよう読み取り専用 capability のみ許可
+    cap_add: [DAC_READ_SEARCH]
     security_opt:
       - no-new-privileges:true
     command:
