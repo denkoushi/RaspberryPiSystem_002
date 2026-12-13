@@ -1,6 +1,8 @@
 import { postUiTelemetryKeepalive } from '../api/domains/telemetry';
 import { api, getResolvedClientKey } from '../api/http';
 
+import { utf8ByteLength } from './utf8';
+
 export type UiTelemetryEventType = 'page_view' | 'ui_action' | 'ui_error';
 export type UiTelemetryMetaValue = string | number | boolean | null;
 
@@ -124,7 +126,6 @@ export function createUiTelemetry({ send, enabled = true, now = Date.now }: UiTe
 }
 
 const MAX_BODY_BYTES = 16 * 1024;
-const utf8ByteLength = (value: string): number => new TextEncoder().encode(value).byteLength;
 
 /**
  * 共通 Axios(401 で更新・強制ログアウトが走り得る)を使わず fetch で送る。

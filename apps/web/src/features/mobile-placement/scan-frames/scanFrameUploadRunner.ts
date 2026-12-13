@@ -1,6 +1,7 @@
 import { isAxiosError } from 'axios';
 
 import { api, getResolvedClientKey } from '../../../api/client';
+import { utf8ByteLength } from '../../../lib/utf8';
 import { haizenOfflineQueueStore, type HaizenOfflineQueueStore } from '../haizen/offline/haizenOfflineQueueStore';
 import { canSyncNow } from '../sync/networkGate';
 
@@ -33,7 +34,7 @@ export function createScanFrameUploadRunner(store: ScanFrameStore = scanFrameSto
       let size: number;
       try {
         body = await payload(record);
-        size = new TextEncoder().encode(JSON.stringify(body)).byteLength;
+        size = utf8ByteLength(JSON.stringify(body));
       } catch {
         console.warn('Scan frame payload could not be created', record.id);
         await store.remove(record.id);
