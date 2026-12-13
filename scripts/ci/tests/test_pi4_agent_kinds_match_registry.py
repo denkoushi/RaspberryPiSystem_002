@@ -211,6 +211,11 @@ class Pi4AgentKindsMatchRegistryTest(unittest.TestCase):
         entries = []
         for job in (_yaml(path).get("jobs") or {}).values():
             include = ((job.get("strategy") or {}).get("matrix") or {}).get("include") or []
+            if isinstance(include, str) and "outputs.pi4_agent_publish_matrix" in include:
+                # The publish matrix is rendered from the catalog by classify_changes.py.
+                include = _load("_kinds_classify_changes", "scripts/ci/classify_changes.py").pi4_agent_publish_matrix()
+            if not isinstance(include, list):
+                continue
             entries += [e for e in include if isinstance(e, dict) and re.fullmatch(r"infrastructure/docker/Dockerfile\.[a-z0-9]+-agent", str(e.get("dockerfile", "")))]
         self.check_set(f"{path} image build matrix", [e["service"] for e in entries])
         for entry in entries:

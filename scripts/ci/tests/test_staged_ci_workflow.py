@@ -294,9 +294,11 @@ class StagedCiWorkflowTests(unittest.TestCase):
     def test_pi4_agents_are_contract_built_and_published_for_both_pi_platforms(self) -> None:
         contract = job_block(CI, "pi4-agent-image-contract")
         publish = job_block(CI, "pi4-agent-images-publish")
-        for service in ("nfc-agent", "barcode-agent", "torque-agent"):
-            self.assertIn(f"service: {service}", publish)
-            self.assertIn(f"raspisys-{service}", publish)
+        self.assertIn(
+            "fromJSON(needs.change-classification.outputs.pi4_agent_publish_matrix)",
+            publish,
+        )
+        self.assertNotIn("service: ", publish)
         self.assertIn(
             "fromJSON(needs.change-classification.outputs.pi4_agent_matrix)",
             contract,
