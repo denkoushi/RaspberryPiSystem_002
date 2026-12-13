@@ -18,7 +18,6 @@ lists what a new kind needs, including what no test catches.
 """
 from __future__ import annotations
 
-import importlib.util
 import json
 import re
 import sys
@@ -29,8 +28,11 @@ from types import ModuleType
 import yaml
 
 ROOT = Path(__file__).resolve().parents[3]
+sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(ROOT / "scripts" / "ci"))
 
+from scripts.deploy.terminal_profile_registry import load_client_agent_catalog
+from scripts.deploy.tests.test_client_agent_contract_matrix import _load_script_module
 
 
 def _read(relative: str) -> str:
@@ -42,12 +44,7 @@ def _yaml(relative: str):
 
 
 def _load(name: str, relative: str) -> ModuleType:
-    spec = importlib.util.spec_from_file_location(name, ROOT / relative)
-    assert spec is not None and spec.loader is not None
-    module = importlib.util.module_from_spec(spec)
-    sys.modules[name] = module
-    spec.loader.exec_module(module)
-    return module
+    return _load_script_module(name, ROOT / relative)
 
 
 class Pi4AgentKindsMatchRegistryTest(unittest.TestCase):
@@ -55,10 +52,10 @@ class Pi4AgentKindsMatchRegistryTest(unittest.TestCase):
 
     @classmethod
     def setUpClass(cls) -> None:
-        raw = json.loads(_read("scripts/deploy/client-agent-catalog.json"))
-        # JSON key order is the canonical order.
+        # load_client_agent_catalog validates the catalog and keeps its order,
+        # which is the canonical order.
         cls.kinds: dict[str, str] = {
-            agent_id: item["hostSelector"]["hostVar"] for agent_id, item in raw["agents"].items()
+            agent.id: agent.host_selector.host_var for agent in load_client_agent_catalog()
         }
         cls.status_signals: dict[str, list[str]] = {
             item["shortName"]: item["statusSignals"] for item in raw["agents"].values()
