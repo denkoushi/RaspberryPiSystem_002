@@ -80,9 +80,7 @@ def parse_config_file(path: Path) -> Dict[str, str]:
     config.setdefault(
         "STORAGE_HEALTH_WRITE_WARN_GB_PER_DAY", f"{storage_health.DEFAULT_WRITE_WARN_GB_PER_DAY:g}"
     )
-    config.setdefault("TERMINAL_AGENT_HEALTH_NFC_ENABLED", "0")
-    config.setdefault("TERMINAL_AGENT_HEALTH_BARCODE_ENABLED", "0")
-    config.setdefault("TERMINAL_AGENT_HEALTH_TORQUE_ENABLED", "0")
+    config.setdefault("TERMINAL_AGENTS_JSON", "[]")
     config.setdefault("TERMINAL_AGENT_MAINTENANCE_LEASES_JSON", "{}")
     config.setdefault(
         "TERMINAL_AGENT_HEALTH_STATE_FILE",

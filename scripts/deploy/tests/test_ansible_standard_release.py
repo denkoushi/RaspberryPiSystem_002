@@ -20,7 +20,7 @@ from types import SimpleNamespace
 from unittest import mock
 
 import yaml
-from jinja2 import Environment, StrictUndefined
+from jinja2 import Environment, StrictUndefined, pass_context
 
 ROOT = Path(__file__).resolve().parents[3]
 ANSIBLE = ROOT / "infrastructure/ansible"
@@ -901,9 +901,7 @@ class StandardReleaseAnsibleTests(unittest.TestCase):
                 "STORAGE_HEALTH_ENABLED=0",
                 "STORAGE_HEALTH_STATE_FILE="
                 + str(temporary_path / "storage-health-state"),
-                "TERMINAL_AGENT_HEALTH_NFC_ENABLED=0",
-                "TERMINAL_AGENT_HEALTH_BARCODE_ENABLED=0",
-                "TERMINAL_AGENT_HEALTH_TORQUE_ENABLED=0",
+                "TERMINAL_AGENTS_JSON=[]",
                 "TERMINAL_AGENT_MAINTENANCE_LEASES_JSON={}",
                 "TERMINAL_AGENT_HEALTH_STATE_FILE="
                 + str(temporary_path / "terminal-agent-health-state.json"),
@@ -1333,7 +1331,7 @@ class StandardReleaseAnsibleTests(unittest.TestCase):
         self.assertEqual(display["until"], "release_kiosk_display_health is succeeded")
         self.assertGreater(display["retries"], 0)
         self.assertGreater(display["delay"], 0)
-        status_service = health[2]
+        status_service = health[4]
         self.assertEqual(
             status_service["name"],
             "Verify the Pi4 status-agent service is loaded and healthy",
@@ -3614,6 +3612,15 @@ class Pi5CanonicalStandardRouteTests(unittest.TestCase):
         environment = Environment(undefined=StrictUndefined)
         environment.filters["bool"] = lambda value: str(value).lower() in {"1", "true", "yes", "on"}
         environment.filters["to_json"] = json.dumps
+        environment.filters["from_json"] = json.loads
+
+        @pass_context
+        def lookup(context, plugin, name, default=None):
+            if plugin == "ansible.builtin.file":
+                return Path(name).read_text()
+            return context.get(name, default)
+
+        environment.globals["lookup"] = lookup
         network = environment.compile_expression(group["current_network"][3:-3])(**group)
         url_variables = {**group, "current_network": network}
         for key in ("server_ip", "server_base_url", "api_base_url"):
@@ -3624,7 +3631,7 @@ class Pi5CanonicalStandardRouteTests(unittest.TestCase):
         variables["status_agent_client_key"] = "fixture-key"
         rendered = environment.from_string(
             (ANSIBLE / "templates/status-agent.conf.j2").read_text()
-        ).render(**variables)
+        ).render(**variables, playbook_dir=str(ANSIBLE / "playbooks"))
         agent_dir = ROOT / "clients/status-agent"
         sys.path.insert(0, str(agent_dir))
         try:
@@ -3654,9 +3661,7 @@ class Pi5CanonicalStandardRouteTests(unittest.TestCase):
                 "STORAGE_HEALTH_STATE_FILE": "/run/raspi-status-agent/storage-health-last-run",
                 "STORAGE_HEALTH_WEAR_STATE_FILE": "/run/raspi-status-agent/storage-wear-state.json",
                 "STORAGE_HEALTH_WRITE_WARN_GB_PER_DAY": "300",
-                "TERMINAL_AGENT_HEALTH_NFC_ENABLED": "0",
-                "TERMINAL_AGENT_HEALTH_BARCODE_ENABLED": "0",
-                "TERMINAL_AGENT_HEALTH_TORQUE_ENABLED": "0",
+                "TERMINAL_AGENTS_JSON": "[]",
                 "TERMINAL_AGENT_MAINTENANCE_LEASES_JSON": "{}",
                 "TERMINAL_AGENT_HEALTH_STATE_FILE": "/run/raspi-status-agent/terminal-agent-health.json",
                 "OS_SECURITY_UPDATE_STATE_FILE": "/var/lib/raspi-os-security-update/state.json",
