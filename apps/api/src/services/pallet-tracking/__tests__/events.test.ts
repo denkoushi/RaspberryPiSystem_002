@@ -1,7 +1,20 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 
 import { computeEvents } from '../events.js';
 import type { TimelineSample } from '../events.js';
+
+// 計算の量を数えるため、中央値に渡した値の個数を足し上げる(値は元の関数のまま)
+const medianWork = vi.hoisted(() => ({ values: 0 }));
+vi.mock('../../part-measurement/self-inspection-reduction/reduction-stats.js', async (importOriginal) => {
+  const original = await importOriginal<typeof import('../../part-measurement/self-inspection-reduction/reduction-stats.js')>();
+  return {
+    ...original,
+    median: (values: number[]) => {
+      medianWork.values += values.length;
+      return original.median(values);
+    },
+  };
+});
 
 /** 5 秒ごとのサンプル。pos(t) は足元の位置、load(t) は載り具合。 */
 function series(object: number, from: number, to: number, pos: (t: number) => [number, number], load: (t: number) => number): TimelineSample[] {
@@ -75,10 +88,18 @@ describe('computeEvents', () => {
     expect(computeEvents({ samples: jitter, calibrated: false, rangeSec: 600, rangeEndIsNow: false }).moves).toEqual([]);
   });
 
-  it('12時間・12個でも速く計算できる', () => {
-    const samples = Array.from({ length: 12 }, (_, o) => series(o, 0, 12 * 3600, () => [o / 12, 0.5], (t) => 0.05 + (t % 600) / 60000)).flat();
-    const started = performance.now();
-    computeEvents({ samples, calibrated: false, rangeSec: 12 * 3600, rangeEndIsNow: true });
-    expect(performance.now() - started).toBeLessThan(1500);
+  it('計算の量は時間帯の長さにほぼ比例する(12時間・12個)', () => {
+    // 壁時計の時間は CI の機械で変わるので、中央値に渡した値の個数で比べる。
+    // 時間帯を倍にして量が倍程度なら比例、4 倍近くなら長さの 2 乗で増えている。
+    const work = (hours: number): number => {
+      const samples = Array.from({ length: 12 }, (_, o) => series(o, 0, hours * 3600, () => [o / 12, 0.5], (t) => 0.05 + (t % 600) / 60000)).flat();
+      medianWork.values = 0;
+      computeEvents({ samples, calibrated: false, rangeSec: hours * 3600, rangeEndIsNow: true });
+      return medianWork.values;
+    };
+    const half = work(6);
+    const full = work(12);
+    expect(half).toBeGreaterThan(0);
+    expect(full / half).toBeLessThan(2.5);
   });
 });
