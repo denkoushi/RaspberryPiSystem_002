@@ -34,8 +34,7 @@ export const cameraUpdateSchema = z.object({
   enabled: z.boolean().optional(),
   intervalSec: z.number().int().min(2).max(300).optional(),
   floorCalibration: floorCalibrationSchema.nullable().optional(),
-}).refine((v) => !v.sourceKind || v.address !== undefined, { path: ['address'], message: '種類を変えるときは住所も入力してください' })
-  .refine((v) => !v.sourceKind || !v.address || addressMatchesKind(v.sourceKind, v.address), { path: ['address'], message: '住所の形式が種類と合っていません' });
+});
 
 export const cameraIdSchema = z.object({ id: z.string().uuid() });
 
@@ -98,9 +97,17 @@ export async function createCamera(input: z.infer<typeof cameraCreateSchema>) {
   } catch (error) { return rethrowDuplicateName(error); }
 }
 
+/** 種類が実際に変わるときだけ住所を必須にし、住所は(変更後の)種類に合わせて検査する。 */
+export function assertCameraUpdateConsistent(storedKind: z.infer<typeof sourceKind>, input: z.infer<typeof cameraUpdateSchema>): void {
+  const kind = input.sourceKind ?? storedKind;
+  if (kind !== storedKind && input.address === undefined) throw new ApiError(400, '種類を変えるときは住所も入力してください');
+  if (input.address !== undefined && !addressMatchesKind(kind, input.address)) throw new ApiError(400, '住所の形式が種類と合っていません');
+}
+
 export async function updateCamera(id: string, input: z.infer<typeof cameraUpdateSchema>) {
-  const exists = await prisma.palletTrackingCamera.findUnique({ where: { id }, select: { id: true } });
+  const exists = await prisma.palletTrackingCamera.findUnique({ where: { id }, select: { id: true, sourceKind: true } });
   if (!exists) throw new ApiError(404, 'カメラがありません');
+  assertCameraUpdateConsistent(exists.sourceKind, input);
   try {
     const row = await prisma.palletTrackingCamera.update({ where: { id }, data: {
       ...(input.name !== undefined ? { name: input.name } : {}),

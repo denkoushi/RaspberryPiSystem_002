@@ -7500,7 +7500,7 @@ model PalletTrackingFrame {
 model PalletTrackingObject {
   id          String                    @id @default(uuid())
   seq         Int                       @unique
-  cameraId    String
+  cameraId    String?
   firstSeenAt DateTime
   lastSeenAt  DateTime
   lastBox     Json
@@ -7511,7 +7511,7 @@ model PalletTrackingObject {
   confirmed   Boolean                   @default(false)
   state       PalletTrackingObjectState @default(active)
 
-  camera     PalletTrackingCamera      @relation(fields: [cameraId], references: [id], onDelete: Cascade)
+  camera     PalletTrackingCamera?     @relation(fields: [cameraId], references: [id], onDelete: SetNull)
   detections PalletTrackingDetection[]
 
   @@index([cameraId, lastSeenAt])

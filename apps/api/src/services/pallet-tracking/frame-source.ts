@@ -18,6 +18,7 @@ export interface FrameSource {
 
 export const GRAB_TIMEOUT_MS = 15_000;
 const MAX_FRAME_BYTES = 20 * 1024 * 1024;
+export const MAX_HTTP_JPEG_BYTES = 8 * 1024 * 1024;
 const JPEG_MAGIC = Buffer.from([0xff, 0xd8, 0xff]);
 
 type Listener = (...args: never[]) => void;
@@ -87,6 +88,31 @@ export class RtspFrameSource implements FrameSource {
   }
 }
 
+/** 本文を流し読みし、上限を超えたらそこで読むのをやめる(終わりのない MJPEG を貯め込まない)。 */
+async function readLimitedBody(res: Response, controller: AbortController): Promise<Buffer> {
+  const declared = Number(res.headers.get('content-length'));
+  if (Number.isFinite(declared) && declared > MAX_HTTP_JPEG_BYTES) {
+    controller.abort();
+    throw new FrameSourceError('invalid_image');
+  }
+  if (!res.body) return Buffer.alloc(0);
+  const reader = res.body.getReader();
+  const chunks: Buffer[] = [];
+  let size = 0;
+  while (true) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    size += value.length;
+    if (size > MAX_HTTP_JPEG_BYTES) {
+      controller.abort();
+      await reader.cancel().catch(() => undefined);
+      throw new FrameSourceError('invalid_image');
+    }
+    chunks.push(Buffer.from(value));
+  }
+  return Buffer.concat(chunks);
+}
+
 export class HttpJpegFrameSource implements FrameSource {
   constructor(private readonly url: string, private readonly timeoutMs = GRAB_TIMEOUT_MS) {}
 
@@ -98,8 +124,8 @@ export class HttpJpegFrameSource implements FrameSource {
     try {
       const res = await fetch(this.url, { signal: controller.signal, redirect: 'error' });
       if (!res.ok) throw new FrameSourceError('connect_failed');
-      const bytes = Buffer.from(await res.arrayBuffer());
-      if (bytes.length > MAX_FRAME_BYTES || !bytes.subarray(0, 3).equals(JPEG_MAGIC)) throw new FrameSourceError('no_frame');
+      const bytes = await readLimitedBody(res, controller);
+      if (!bytes.subarray(0, 3).equals(JPEG_MAGIC)) throw new FrameSourceError('no_frame');
       return bytes;
     } catch (error) {
       if (error instanceof FrameSourceError) throw error;

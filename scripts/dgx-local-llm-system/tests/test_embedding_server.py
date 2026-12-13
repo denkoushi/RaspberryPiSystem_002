@@ -180,10 +180,77 @@ class FakePalletBackend:
         return [1.0] * (self.hidden * 2)
 
 
+class FakeChild:
+    """spawn を使わない偽の子プロセス。handler(msg) が返した値を応答にし、DIE なら落ちたことにする。"""
+
+    DIE = object()
+    HANG = object()
+
+    def __init__(self, handler):
+        self.handler = handler
+        self.replies = []
+        self.dead = False
+        self.hang = False
+        self.killed = False
+
+    # 親側の接続
+    def send(self, message):
+        if self.dead:
+            raise OSError("closed")
+        reply = self.handler(message)
+        if reply is FakeChild.DIE:
+            self.dead = True
+        elif reply is FakeChild.HANG:
+            self.hang = True
+        else:
+            self.replies.append(reply)
+
+    def poll(self, timeout):
+        return False if self.hang else True
+
+    def recv(self):
+        if self.replies:
+            return self.replies.pop(0)
+        raise EOFError
+
+    def close(self):
+        pass
+
+    # プロセス側
+    def is_alive(self):
+        return not self.dead and not self.killed
+
+    def kill(self):
+        self.killed = True
+
+    def join(self, timeout=None):
+        pass
+
+
+def fake_spawner(handler):
+    children = []
+
+    def spawn():
+        child = FakeChild(handler)
+        children.append(child)
+        return child, child
+
+    spawn.children = children
+    return spawn
+
+
 class PalletAnalyzeTests(unittest.TestCase):
     def enabled(self, boxes=(), scores=()):
         module = load_module(PALLET_VISION_ENABLED="true")
-        module.PALLET_BACKEND = FakePalletBackend(list(boxes), list(scores))
+        backend = FakePalletBackend(list(boxes), list(scores))
+
+        def handler(message):
+            try:
+                return ("ok", module.run_pallet_analysis(backend, *message))
+            except module.PalletRequestError as exc:
+                return ("bad_request", str(exc))
+
+        module.PALLET_WORKER = module.PalletWorker(spawn=fake_spawner(handler), clock=lambda: 0.0)
         return module
 
     def test_disabled_returns_404(self):
@@ -250,6 +317,42 @@ class PalletAnalyzeTests(unittest.TestCase):
         self.assertEqual(status, 200)
         self.assertEqual([d["score"] for d in json.loads(body)["detections"]], [0.8, 0.5])
 
+    def test_oversized_pixels_rejected_before_the_child(self):
+        module = self.enabled()
+        module.PALLET_MAX_PIXELS = 100
+        spawn = module.PALLET_WORKER._spawn
+        status, _ = request(module, "POST", "/pallet/analyze", {"jpegBase64": jpeg_b64(200, 100)})
+        self.assertEqual(status, 400)
+        self.assertEqual(spawn.children, [])
+
+    def test_child_is_started_lazily_and_embed_is_untouched(self):
+        module = self.enabled()
+        spawn = module.PALLET_WORKER._spawn
+        module.IMAGE_EMBEDDER = Mock(return_value=[0.6, 0.8])
+        status, _ = request(module, "POST", "/embed", {"jpegBase64": base64.b64encode(b"x").decode()})
+        self.assertEqual(status, 200)
+        self.assertEqual(spawn.children, [])
+        request(module, "POST", "/pallet/analyze", {"jpegBase64": jpeg_b64()})
+        request(module, "POST", "/pallet/analyze", {"jpegBase64": jpeg_b64()})
+        self.assertEqual(len(spawn.children), 1)
+
+    def test_main_process_never_sets_torch_threads(self):
+        source = MODULE_PATH.read_text()
+        self.assertEqual(source.count("set_num_threads"), 1)
+        init = source[source.index("class PalletBackend"):source.index("def detect")]
+        self.assertIn("set_num_threads", init)
+
+    def test_busy_returns_503_immediately(self):
+        module = self.enabled()
+        worker = module.PALLET_WORKER
+        self.assertTrue(worker._busy.acquire(blocking=False))
+        status, body = request(module, "POST", "/pallet/analyze", {"jpegBase64": jpeg_b64()})
+        worker._busy.release()
+        self.assertEqual(status, 503)
+        self.assertIn("busy", json.loads(body)["error"])
+        self.assertEqual(worker._spawn.children, [])
+
+
     def test_nms_is_class_agnostic_and_keeps_distant_boxes(self):
         module = load_module()
         boxes = [[0, 0, 10, 10], [1, 1, 11, 11], [50, 50, 60, 60]]
@@ -272,6 +375,62 @@ class PalletAnalyzeTests(unittest.TestCase):
         self.assertEqual(flat_load, 0.0)
         self.assertGreater(busy_load, flat_load)
         self.assertLessEqual(busy_load, 1.0)
+
+
+class PalletWorkerTests(unittest.TestCase):
+    ARGS = (b"jpeg", ["a tray"], 0.1, 12)
+
+    def make(self, handler, clock=None):
+        module = load_module(PALLET_VISION_ENABLED="true")
+        now = {"t": 0.0}
+        spawn = fake_spawner(handler)
+        worker = module.PalletWorker(spawn=spawn, clock=clock or (lambda: now["t"]), backoff_sec=60, timeout_sec=1)
+        return module, worker, spawn, now
+
+    def test_dead_child_gives_503_then_restarts_after_backoff(self):
+        replies = iter([FakeChild.DIE, ("ok", {"detections": []})])
+        module, worker, spawn, now = self.make(lambda message: next(replies))
+        with self.assertRaises(module.PalletUnavailable):
+            worker.analyze(*self.ARGS)
+        self.assertEqual(len(spawn.children), 1)
+        now["t"] = 30.0
+        with self.assertRaisesRegex(module.PalletUnavailable, "restarting"):
+            worker.analyze(*self.ARGS)
+        self.assertEqual(len(spawn.children), 1)
+        now["t"] = 61.0
+        self.assertEqual(worker.analyze(*self.ARGS), {"detections": []})
+        self.assertEqual(len(spawn.children), 2)
+
+    def test_model_load_failure_backs_off_instead_of_reloading(self):
+        module, worker, spawn, now = self.make(lambda message: ("load_failed", "OSError"))
+        with self.assertRaises(module.PalletUnavailable):
+            worker.analyze(*self.ARGS)
+        for t in (1.0, 30.0, 59.0):
+            now["t"] = t
+            with self.assertRaises(module.PalletUnavailable):
+                worker.analyze(*self.ARGS)
+        self.assertEqual(len(spawn.children), 1)
+
+    def test_timeout_kills_the_child_and_backs_off(self):
+        module, worker, spawn, now = self.make(lambda message: FakeChild.HANG)
+        with self.assertRaisesRegex(module.PalletUnavailable, "timeout"):
+            worker.analyze(*self.ARGS)
+        self.assertTrue(spawn.children[0].killed)
+        with self.assertRaisesRegex(module.PalletUnavailable, "restarting"):
+            worker.analyze(*self.ARGS)
+
+    def test_child_error_keeps_the_child(self):
+        module, worker, spawn, now = self.make(lambda message: ("error", "RuntimeError"))
+        with self.assertRaises(module.PalletUnavailable):
+            worker.analyze(*self.ARGS)
+        with self.assertRaises(module.PalletUnavailable):
+            worker.analyze(*self.ARGS)
+        self.assertEqual(len(spawn.children), 1)
+
+    def test_bad_request_from_child_is_400(self):
+        module, worker, spawn, now = self.make(lambda message: ("bad_request", "image could not be decoded"))
+        with self.assertRaises(module.PalletRequestError):
+            worker.analyze(*self.ARGS)
 
 
 if __name__ == "__main__":

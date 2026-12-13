@@ -1,10 +1,35 @@
 import type { PalletTrackingFrame, PalletTrackingTimeline } from '../../api/client';
 
 export const OBJECT_COLORS = ['#f5b83d', '#5cb8ff', '#c9a2ff', '#8fe0a5', '#ff9c8a', '#7fd6d0', '#e6a3c8', '#b8c46a'] as const;
-export const objectColor = (index: number) => OBJECT_COLORS[index % OBJECT_COLORS.length];
 
-/** 記録の間隔(5秒)より十分長く見えなければ、その時刻には写っていないとみなす。 */
+/** 色は物の id から決める(再取得しても同じ物は同じ色)。ラベル "P37" の番号があればそれを使う。 */
+export function objectColor(o: { id: string; label: string }): string {
+  const seq = /(\d+)$/.exec(o.label);
+  let n = seq ? Number(seq[1]) : 0;
+  if (!seq) for (const ch of o.id) n = (n * 31 + ch.charCodeAt(0)) >>> 0;
+  return OBJECT_COLORS[n % OBJECT_COLORS.length];
+}
+
+/** 選んだ物の位置。id で探し、無ければ先頭、物が無ければ -1。 */
+export function selectedIndex(objects: readonly { id: string }[], selectedId: string | null): number {
+  if (objects.length === 0) return -1;
+  const i = selectedId === null ? -1 : objects.findIndex((o) => o.id === selectedId);
+  return i >= 0 ? i : 0;
+}
+
+/** 記録の間隔より十分長く見えなければ、その時刻には写っていないとみなす。下限(秒)。 */
 export const STALE_SEC = 30;
+
+/** そのカメラの「見えていない」とみなす秒数: max(30, 記録間隔の中央値 × 3)。 */
+export function staleThreshold(frames: readonly { t: number }[]): number {
+  const gaps: number[] = [];
+  for (let i = 1; i < frames.length; i += 1) gaps.push(frames[i].t - frames[i - 1].t);
+  if (gaps.length === 0) return STALE_SEC;
+  gaps.sort((a, b) => a - b);
+  const mid = gaps.length >> 1;
+  const median = gaps.length % 2 ? gaps[mid] : (gaps[mid - 1] + gaps[mid]) / 2;
+  return Math.max(STALE_SEC, 3 * median);
+}
 const JST_MS = 9 * 3_600_000;
 const DAY_MS = 86_400_000;
 
@@ -34,12 +59,14 @@ function lastAtOrBefore<T extends { t: number }>(list: readonly T[], t: number):
   return found;
 }
 
-/** そのカメラで t 以前にいちばん新しい記録。STALE_SEC より古ければ null。 */
-export function sampleAt(list: readonly Sample[], t: number, cam?: number): Sample | null {
+/** そのカメラで t 以前にいちばん新しい記録。そのカメラのしきい値(stale[cam]、無ければ STALE_SEC)より古ければ null。 */
+export function sampleAt(list: readonly Sample[], t: number, cam?: number, stale: readonly number[] = []): Sample | null {
+  const limit = (c: number) => stale[c] ?? STALE_SEC;
+  const bound = cam === undefined ? Math.max(STALE_SEC, ...stale) : limit(cam);
   for (let i = lastAtOrBefore(list, t); i >= 0; i -= 1) {
     const s = list[i];
-    if (t - s.t > STALE_SEC) return null;
-    if (cam === undefined || s.cam === cam) return s;
+    if (t - s.t > bound) return null;
+    if (cam === undefined ? t - s.t <= limit(s.cam) : s.cam === cam) return s;
   }
   return null;
 }
@@ -85,7 +112,7 @@ export function formatDuration(sec: number): string {
   return sec < 60 ? `${Math.round(sec)}秒` : `${Math.round(sec / 60)}分`;
 }
 
-export type LaneBar = { s: number; e: number; label: string; partner: number | null };
+export type LaneBar = { s: number; e: number; label: string; partner: number | null; color?: string };
 export type Lanes = { stops: LaneBar[]; moves: LaneBar[]; transfers: LaneBar[] };
 
 export function buildLanes(tl: Pick<PalletTrackingTimeline, 'objects' | 'events'>, obj: number, rangeSec: number): Lanes {
@@ -101,19 +128,32 @@ export function buildLanes(tl: Pick<PalletTrackingTimeline, 'objects' | 'events'
       .map((v) => {
         const partner = v.from === obj ? v.to : v.from;
         const name = objects[partner]?.label ?? '';
-        return { ...clip(v.s, v.e), label: v.from === obj ? `→ ${name}` : `${name} →`, partner };
+        return { ...clip(v.s, v.e), label: v.from === obj ? `→ ${name}` : `${name} →`, partner, color: objects[partner] ? objectColor(objects[partner]) : undefined };
       })
   };
 }
 
 /** 部品の量を、範囲の最大を 1 に直した階段状のパス(viewBox は 0..rangeSec × 0..height)。 */
-export function loadStepPath(list: readonly Sample[], rangeSec: number, height: number): string {
+export function loadStepPath(list: readonly Sample[], rangeSec: number, height: number, stale: readonly number[] = []): string {
   const max = list.reduce((m, s) => Math.max(m, s.load), 0);
   if (max <= 0 || list.length === 0) return '';
   const y = (load: number) => (height - 1 - (load / max) * (height - 4)).toFixed(2);
-  let d = `M${Math.max(0, list[0].t)} ${height}`;
-  for (const s of list) d += ` H${Math.max(0, s.t)} V${y(s.load)}`;
-  return `${d} H${rangeSec} V${height}Z`;
+  const limit = (s: Sample) => stale[s.cam] ?? STALE_SEC;
+  let d = '';
+  let prev: Sample | null = null;
+  const close = () => {
+    if (prev) d += ` H${Math.min(rangeSec, Math.max(0, prev.t) + limit(prev))} V${height}Z`;
+  };
+  for (const s of list) {
+    if (!prev || s.t - prev.t > limit(prev)) {
+      close();
+      d += `${d ? ' ' : ''}M${Math.max(0, s.t)} ${height}`;
+    }
+    d += ` H${Math.max(0, s.t)} V${y(s.load)}`;
+    prev = s;
+  }
+  close();
+  return d;
 }
 
 export function axisTicks(fromSec: number, rangeSec: number): number[] {
@@ -146,6 +186,13 @@ export function mapBounds(groups: readonly (readonly Sample[])[], calibrated: bo
 
 export function isCalibrated(cameras: readonly { calibrated: boolean }[]): boolean {
   return cameras.length > 0 && cameras.every((c) => c.calibrated);
+}
+
+/** 画像の上のクリック位置を 0〜1 に直す。 */
+export function normalisedPoint(clientX: number, clientY: number, rect: { left: number; top: number; width: number; height: number }): [number, number] | null {
+  if (rect.width <= 0 || rect.height <= 0) return null;
+  const c = (v: number) => Math.min(1, Math.max(0, v));
+  return [c((clientX - rect.left) / rect.width), c((clientY - rect.top) / rect.height)];
 }
 
 const pad2 = (n: number) => String(n).padStart(2, '0');

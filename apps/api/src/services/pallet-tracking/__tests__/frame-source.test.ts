@@ -57,6 +57,16 @@ describe('HttpJpegFrameSource', () => {
     expect(await codeOf(source.grab())).toBe('connect_failed');
     vi.unstubAllGlobals();
   });
+  it('stops reading and fails with invalid_image once the body exceeds 8 MB', async () => {
+    let pulled = 0;
+    const endless = new ReadableStream<Uint8Array>({
+      pull(controller) { pulled += 1; controller.enqueue(new Uint8Array(1024 * 1024).fill(1)); },
+    });
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(endless, { status: 200 })));
+    expect(await codeOf(new HttpJpegFrameSource('http://cam.invalid/stream').grab())).toBe('invalid_image');
+    expect(pulled).toBeLessThan(20);
+    vi.unstubAllGlobals();
+  });
 });
 
 describe('normalizeFrame', () => {

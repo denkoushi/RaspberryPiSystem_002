@@ -44,7 +44,7 @@ CREATE TABLE "pallet_tracking_frames" (
 CREATE TABLE "pallet_tracking_objects" (
     "id" TEXT NOT NULL,
     "seq" INTEGER NOT NULL,
-    "cameraId" TEXT NOT NULL,
+    "cameraId" TEXT,
     "firstSeenAt" TIMESTAMP(3) NOT NULL,
     "lastSeenAt" TIMESTAMP(3) NOT NULL,
     "lastBox" JSONB NOT NULL,
@@ -102,7 +102,7 @@ CREATE INDEX "pallet_tracking_detections_frameId_idx" ON "pallet_tracking_detect
 ALTER TABLE "pallet_tracking_frames" ADD CONSTRAINT "pallet_tracking_frames_cameraId_fkey" FOREIGN KEY ("cameraId") REFERENCES "pallet_tracking_cameras"("id") ON DELETE CASCADE ON UPDATE CASCADE;
 
 -- AddForeignKey
-ALTER TABLE "pallet_tracking_objects" ADD CONSTRAINT "pallet_tracking_objects_cameraId_fkey" FOREIGN KEY ("cameraId") REFERENCES "pallet_tracking_cameras"("id") ON DELETE CASCADE ON UPDATE CASCADE;
+ALTER TABLE "pallet_tracking_objects" ADD CONSTRAINT "pallet_tracking_objects_cameraId_fkey" FOREIGN KEY ("cameraId") REFERENCES "pallet_tracking_cameras"("id") ON DELETE SET NULL ON UPDATE CASCADE;
 
 -- AddForeignKey
 ALTER TABLE "pallet_tracking_detections" ADD CONSTRAINT "pallet_tracking_detections_frameId_fkey" FOREIGN KEY ("frameId") REFERENCES "pallet_tracking_frames"("id") ON DELETE CASCADE ON UPDATE CASCADE;

@@ -19,7 +19,7 @@ export type TimelineCamera = { id: string; name: string; floorCalibration: unkno
 export type TimelineFrameRow = { id: string; cameraId: string; capturedAt: Date };
 export type TimelineDetectionRow = {
   cameraId: string; capturedAt: Date; objectId: string; box: unknown; load: number; xMm: number | null; yMm: number | null;
-  object: { firstSeenAt: Date; lastSeenAt: Date };
+  object: { seq: number; firstSeenAt: Date; lastSeenAt: Date };
 };
 
 export interface TimelineRepository {
@@ -41,7 +41,7 @@ export const prismaTimelineRepository: TimelineRepository = {
       where: { capturedAt: { gte: from, lte: to }, objectId: { not: null }, object: { is: { confirmed: true } } },
       select: {
         cameraId: true, capturedAt: true, objectId: true, box: true, load: true, xMm: true, yMm: true,
-        object: { select: { firstSeenAt: true, lastSeenAt: true } },
+        object: { select: { seq: true, firstSeenAt: true, lastSeenAt: true } },
       },
       orderBy: { capturedAt: 'asc' },
     });
@@ -72,7 +72,7 @@ export async function buildTimeline(
   const cameraIndex = new Map(cameras.map((c, i) => [c.id, i]));
   const tSec = (d: Date) => round((d.getTime() - from.getTime()) / 1000, 1);
 
-  // 時間帯の中で最初に見えた順に P1, P2…
+  // 物の並びは時間帯の中で最初に見えた順。ラベルは通し番号(seq)から作り、時間帯を変えても同じ物は同じ名前
   const objects: { id: string; label: string; firstSeenAt: string; lastSeenAt: string }[] = [];
   const objectIndex = new Map<string, number>();
   const samples: TimelineSample[] = [];
@@ -87,7 +87,7 @@ export async function buildTimeline(
     if (index === undefined) {
       index = objects.length;
       objectIndex.set(d.objectId, index);
-      objects.push({ id: d.objectId, label: `P${index + 1}`, firstSeenAt: d.object.firstSeenAt.toISOString(), lastSeenAt: d.object.lastSeenAt.toISOString() });
+      objects.push({ id: d.objectId, label: `P${d.object.seq}`, firstSeenAt: d.object.firstSeenAt.toISOString(), lastSeenAt: d.object.lastSeenAt.toISOString() });
       if (d.object.firstSeenAt.getTime() < from.getTime()) seenBefore.add(index);
       if (d.object.lastSeenAt.getTime() > to.getTime()) seenAfter.add(index);
     }

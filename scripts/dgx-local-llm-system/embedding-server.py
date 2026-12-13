@@ -22,7 +22,9 @@ DGX system-prod 用の軽量 image embedding server。
   PALLET_VISION_ENABLED      既定: 無効。真のとき POST /pallet/analyze を有効にする (OWLv2 検出 + DINOv3 埋め込み)
   PALLET_DETECT_HF_MODEL     既定: google/owlv2-base-patch16-ensemble
   PALLET_EMBED_HF_MODEL      既定: facebook/dinov3-vitb16-pretrain-lvd1689m
-  PALLET_TORCH_THREADS       既定: 8
+  PALLET_TORCH_THREADS       既定: 8 (子プロセスの中だけで設定する)
+  PALLET_CHILD_TIMEOUT_SEC   既定: 300。子プロセスの 1 回の解析(初回のモデル読み込みを含む)の上限
+  PALLET_CHILD_BACKOFF_SEC   既定: 60。子プロセスが落ちた・読み込みに失敗したあと、作り直すまでの待ち
 """
 
 from __future__ import annotations
@@ -33,6 +35,7 @@ import math
 import os
 import sys
 import threading
+import time
 from collections.abc import Callable
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from io import BytesIO
@@ -61,6 +64,9 @@ PALLET_TORCH_THREADS = int((os.environ.get("PALLET_TORCH_THREADS") or "8").strip
 PALLET_MODEL_ID = "owlv2-base+dinov3-vitb16"
 PALLET_DEFAULT_PROMPTS = ["a tray with parts", "a pallet with parts"]
 PALLET_MAX_IMAGE_BYTES = 8 * 1024 * 1024
+PALLET_MAX_PIXELS = 25_000_000
+PALLET_CHILD_TIMEOUT_SEC = float((os.environ.get("PALLET_CHILD_TIMEOUT_SEC") or "300").strip())
+PALLET_CHILD_BACKOFF_SEC = float((os.environ.get("PALLET_CHILD_BACKOFF_SEC") or "60").strip())
 PALLET_MIN_BOX_PX = 5
 PALLET_NMS_IOU = 0.5
 PALLET_EDGE_THRESHOLD = 150.0
@@ -138,8 +144,12 @@ class PalletRequestError(ValueError):
     pass
 
 
+class PalletUnavailable(RuntimeError):
+    """解析の子プロセスが使えない(解析中・落ちた・待ち中)。HTTP では 503。"""
+
+
 class PalletBackend:
-    """OWLv2 検出と DINOv3 埋め込み。初回の呼び出しで読み込む (CPU / float32)。"""
+    """OWLv2 検出と DINOv3 埋め込み。子プロセスの中で、初回の解析で読み込む (CPU / float32)。"""
 
     def __init__(self) -> None:
         import torch
@@ -181,8 +191,6 @@ class PalletBackend:
         return vector.float().tolist()
 
 
-PALLET_BACKEND: object | None = None
-PALLET_LOCK = threading.Lock()
 PALLET_CONTAIN_RATIO = float((os.environ.get("PALLET_CONTAIN_RATIO") or "0.8").strip())
 
 
@@ -262,8 +270,21 @@ def parse_pallet_request(payload: dict[str, object]) -> tuple[bytes, list[str], 
     return jpeg, prompts, float(threshold), max_detections
 
 
-def analyze_pallet(jpeg: bytes, prompts: list[str], threshold: float, max_detections: int) -> dict[str, object]:
-    global PALLET_BACKEND
+def check_pallet_image(jpeg: bytes) -> None:
+    """子プロセスへ渡す前に、画像として読めることと大きさを確かめる(ヘッダだけ読む)。"""
+    from PIL import Image
+
+    try:
+        with Image.open(BytesIO(jpeg)) as image:
+            width, height = image.size
+    except Exception as exc:
+        raise PalletRequestError("image could not be decoded") from exc
+    if width < 1 or height < 1 or width * height > PALLET_MAX_PIXELS:
+        raise PalletRequestError("image dimensions are too large")
+
+
+def run_pallet_analysis(backend, jpeg: bytes, prompts: list[str], threshold: float, max_detections: int) -> dict[str, object]:
+    """子プロセスの中で動く本体。backend は detect / embed を持つ。"""
     import numpy as np
     from PIL import Image
 
@@ -273,39 +294,157 @@ def analyze_pallet(jpeg: bytes, prompts: list[str], threshold: float, max_detect
         raise PalletRequestError("image could not be decoded") from exc
     width, height = image.size
 
-    with PALLET_LOCK:
-        if PALLET_BACKEND is None:
-            PALLET_BACKEND = PalletBackend()
-        raw_boxes, raw_scores = PALLET_BACKEND.detect(image, prompts, threshold)
+    raw_boxes, raw_scores = backend.detect(image, prompts, threshold)
+    boxes: list[list[float]] = []
+    scores: list[float] = []
+    for box, score in zip(raw_boxes, raw_scores):
+        x1 = min(max(float(box[0]), 0.0), float(width))
+        y1 = min(max(float(box[1]), 0.0), float(height))
+        x2 = min(max(float(box[2]), 0.0), float(width))
+        y2 = min(max(float(box[3]), 0.0), float(height))
+        if x2 - x1 < PALLET_MIN_BOX_PX or y2 - y1 < PALLET_MIN_BOX_PX:
+            continue
+        boxes.append([x1, y1, x2, y2])
+        scores.append(float(score))
 
-        boxes: list[list[float]] = []
-        scores: list[float] = []
-        for box, score in zip(raw_boxes, raw_scores):
-            x1 = min(max(float(box[0]), 0.0), float(width))
-            y1 = min(max(float(box[1]), 0.0), float(height))
-            x2 = min(max(float(box[2]), 0.0), float(width))
-            y2 = min(max(float(box[3]), 0.0), float(height))
-            if x2 - x1 < PALLET_MIN_BOX_PX or y2 - y1 < PALLET_MIN_BOX_PX:
-                continue
-            boxes.append([x1, y1, x2, y2])
-            scores.append(float(score))
-
-        keep = pallet_nms(boxes, scores, PALLET_NMS_IOU)[:max_detections]
-        detections = []
-        for i in keep:
-            x1, y1, x2, y2 = boxes[i]
-            crop = image.crop((int(x1), int(y1), max(int(math.ceil(x2)), int(x1) + 1), max(int(math.ceil(y2)), int(y1) + 1)))
-            vector = np.asarray(PALLET_BACKEND.embed(crop), dtype=np.float32)
-            vector = vector / max(float(np.linalg.norm(vector)), 1e-12)
-            detections.append(
-                {
-                    "box": [x1, y1, x2, y2],
-                    "score": scores[i],
-                    "load": pallet_load(crop),
-                    "embeddingBase64": base64.b64encode(vector.astype("<f4").tobytes()).decode("ascii"),
-                }
-            )
+    keep = pallet_nms(boxes, scores, PALLET_NMS_IOU)[:max_detections]
+    detections = []
+    for i in keep:
+        x1, y1, x2, y2 = boxes[i]
+        crop = image.crop((int(x1), int(y1), max(int(math.ceil(x2)), int(x1) + 1), max(int(math.ceil(y2)), int(y1) + 1)))
+        vector = np.asarray(backend.embed(crop), dtype=np.float32)
+        vector = vector / max(float(np.linalg.norm(vector)), 1e-12)
+        detections.append(
+            {
+                "box": [x1, y1, x2, y2],
+                "score": scores[i],
+                "load": pallet_load(crop),
+                "embeddingBase64": base64.b64encode(vector.astype("<f4").tobytes()).decode("ascii"),
+            }
+        )
     return {"modelId": PALLET_MODEL_ID, "width": width, "height": height, "detections": detections}
+
+
+def pallet_child_main(conn) -> None:
+    """解析の子プロセス。要求を 1 件ずつ受け、初回にモデルを読む。torch のスレッド数もここだけで設定する。"""
+    backend = None
+    while True:
+        try:
+            request = conn.recv()
+        except (EOFError, OSError):
+            return
+        try:
+            if backend is None:
+                try:
+                    backend = PalletBackend()
+                except Exception as exc:
+                    conn.send(("load_failed", type(exc).__name__))
+                    return
+            conn.send(("ok", run_pallet_analysis(backend, *request)))
+        except PalletRequestError as exc:
+            conn.send(("bad_request", str(exc)))
+        except Exception as exc:
+            conn.send(("error", type(exc).__name__))
+
+
+def spawn_pallet_child():
+    """spawn で子プロセスを作る(fork しない: 親の /embed のモデルとスレッドを引き継がない)。(process, 親側の接続) を返す。"""
+    import multiprocessing
+
+    ctx = multiprocessing.get_context("spawn")
+    parent_conn, child_conn = ctx.Pipe()
+    process = ctx.Process(target=pallet_child_main, args=(child_conn,), daemon=True)
+    process.start()
+    child_conn.close()
+    return process, parent_conn
+
+
+class PalletWorker:
+    """OWLv2 / DINOv3 を別プロセスで動かす窓口。/embed と同じプロセスにモデルを載せない。
+
+    - 子プロセスは最初の解析で作る。解析中に別の要求が来たら待たせず PalletUnavailable(503)。
+    - 子プロセスが落ちた(コンテナのメモリ上限で OOM kill される場合は、最も大きい子が選ばれる)・
+      モデルの読み込みに失敗・時間切れのときは PalletUnavailable にし、backoff の間は作り直さない。
+    """
+
+    def __init__(self, spawn=spawn_pallet_child, clock=time.monotonic, backoff_sec: float | None = None, timeout_sec: float | None = None) -> None:
+        self._spawn = spawn
+        self._clock = clock
+        self._backoff_sec = PALLET_CHILD_BACKOFF_SEC if backoff_sec is None else backoff_sec
+        self._timeout_sec = PALLET_CHILD_TIMEOUT_SEC if timeout_sec is None else timeout_sec
+        self._busy = threading.Lock()
+        self._process = None
+        self._conn = None
+        self._retry_at = 0.0
+
+    def _discard_child(self) -> None:
+        process, conn = self._process, self._conn
+        self._process = self._conn = None
+        if conn is not None:
+            try:
+                conn.close()
+            except Exception:
+                pass
+        if process is not None:
+            try:
+                if process.is_alive():
+                    process.kill()
+                process.join(5)
+            except Exception:
+                pass
+
+    def _fail(self, reason: str) -> PalletUnavailable:
+        self._discard_child()
+        self._retry_at = self._clock() + self._backoff_sec
+        return PalletUnavailable(reason)
+
+    def analyze(self, jpeg: bytes, prompts: list[str], threshold: float, max_detections: int) -> dict[str, object]:
+        if not self._busy.acquire(blocking=False):
+            raise PalletUnavailable("busy")
+        try:
+            if self._process is None:
+                if self._clock() < self._retry_at:
+                    raise PalletUnavailable("restarting")
+                try:
+                    self._process, self._conn = self._spawn()
+                except Exception as exc:
+                    raise self._fail(f"spawn failed: {type(exc).__name__}") from exc
+            try:
+                self._conn.send((jpeg, prompts, threshold, max_detections))
+                if not self._conn.poll(self._timeout_sec):
+                    raise self._fail("timeout")
+                message = self._conn.recv()
+            except PalletUnavailable:
+                raise
+            except (EOFError, OSError):
+                raise self._fail("worker exited") from None
+            kind = message[0]
+            if kind == "ok":
+                return message[1]
+            if kind == "bad_request":
+                raise PalletRequestError(message[1])
+            if kind == "load_failed":
+                raise self._fail("model load failed")
+            raise PalletUnavailable(f"analyze failed: {message[1]}")
+        finally:
+            self._busy.release()
+
+
+PALLET_WORKER: PalletWorker | None = None
+PALLET_WORKER_LOCK = threading.Lock()
+
+
+def get_pallet_worker() -> PalletWorker:
+    global PALLET_WORKER
+    with PALLET_WORKER_LOCK:
+        if PALLET_WORKER is None:
+            PALLET_WORKER = PalletWorker()
+        return PALLET_WORKER
+
+
+def analyze_pallet(jpeg: bytes, prompts: list[str], threshold: float, max_detections: int) -> dict[str, object]:
+    check_pallet_image(jpeg)
+    return get_pallet_worker().analyze(jpeg, prompts, threshold, max_detections)
 
 
 def read_json(handler: BaseHTTPRequestHandler) -> dict[str, object]:
@@ -353,6 +492,8 @@ class Handler(BaseHTTPRequestHandler):
             self._send_json(400, {"error": "invalid json"})
         except PalletRequestError as exc:
             self._send_json(400, {"error": str(exc)})
+        except PalletUnavailable as exc:
+            self._send_json(503, {"error": f"pallet analysis unavailable: {exc}"})
         except Exception as exc:  # pragma: no cover
             # 画像やモデルの中身は出さず、例外の型だけを返す
             print(f"[dgx-embedding-server] pallet analyze failed: {type(exc).__name__}", file=sys.stderr)

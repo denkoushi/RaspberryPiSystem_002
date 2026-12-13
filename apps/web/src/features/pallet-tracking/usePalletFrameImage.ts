@@ -2,56 +2,70 @@ import { useEffect, useRef, useState } from 'react';
 
 import { getPalletTrackingFrame } from '../../api/client';
 
-const CACHE_LIMIT = 60;
+const DECODED_LIMIT = 24;
+const MAX_AHEAD = 2;
+const MAX_PARALLEL = 2;
 
-/** コマの JPEG を端末の鍵つきで取り、読み込めたものだけを返す。次のコマを先読みする。 */
+function decode(blob: Blob): Promise<HTMLImageElement> {
+  return new Promise((resolve, reject) => {
+    const url = URL.createObjectURL(blob);
+    const image = new Image();
+    image.onload = () => {
+      URL.revokeObjectURL(url);
+      resolve(image);
+    };
+    image.onerror = () => {
+      URL.revokeObjectURL(url);
+      reject(new Error('frame decode failed'));
+    };
+    image.src = url;
+  });
+}
+
+/**
+ * コマの JPEG を端末の鍵つきで取る。今のコマの画像が読み込めているときだけ返す(前のコマの画像は返さない)。
+ * 取りにいくのは今のコマと、先読みの最大 2 枚だけ。再生で飛ばしたコマは取らない。
+ */
 export function usePalletFrameImage(frameId: string | null, preloadIds: readonly string[]) {
-  const cache = useRef(new Map<string, Promise<HTMLImageElement>>());
-  const [shown, setShown] = useState<{ id: string; image: HTMLImageElement } | null>(null);
+  const decoded = useRef(new Map<string, HTMLImageElement>());
+  const wanted = useRef(new Set<string>());
+  const queue = useRef<string[]>([]);
+  const running = useRef(new Set<string>());
+  const [, setVersion] = useState(0);
 
-  const load = (id: string) => {
-    const hit = cache.current.get(id);
-    if (hit) return hit;
-    const promise = getPalletTrackingFrame(id).then(
-      (blob) =>
-        new Promise<HTMLImageElement>((resolve, reject) => {
-          const url = URL.createObjectURL(blob);
-          const image = new Image();
-          image.onload = () => {
-            URL.revokeObjectURL(url);
-            resolve(image);
-          };
-          image.onerror = () => {
-            URL.revokeObjectURL(url);
-            reject(new Error('frame decode failed'));
-          };
-          image.src = url;
+  const pump = () => {
+    while (running.current.size < MAX_PARALLEL && queue.current.length > 0) {
+      const id = queue.current.shift() as string;
+      if (!wanted.current.has(id) || decoded.current.has(id) || running.current.has(id)) continue;
+      running.current.add(id);
+      getPalletTrackingFrame(id)
+        .then(decode)
+        .then((image) => {
+          decoded.current.set(id, image);
+          while (decoded.current.size > DECODED_LIMIT) decoded.current.delete(decoded.current.keys().next().value as string);
         })
-    );
-    promise.catch(() => cache.current.delete(id));
-    cache.current.set(id, promise);
-    while (cache.current.size > CACHE_LIMIT) cache.current.delete(cache.current.keys().next().value as string);
-    return promise;
+        .catch(() => undefined)
+        .finally(() => {
+          running.current.delete(id);
+          setVersion((v) => v + 1);
+          pump();
+        });
+    }
   };
 
-  const preloadKey = preloadIds.join(',');
+  const preloadKey = preloadIds.slice(0, MAX_AHEAD).join(',');
   useEffect(() => {
-    if (!frameId) return;
-    let active = true;
-    load(frameId).then(
-      (image) => active && setShown({ id: frameId, image }),
-      () => undefined
-    );
-    return () => {
-      active = false;
-    };
+    const ids = [...(frameId ? [frameId] : []), ...(preloadKey ? preloadKey.split(',') : [])];
+    wanted.current = new Set(ids);
+    queue.current = ids.filter((id) => !decoded.current.has(id) && !running.current.has(id));
+    pump();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [frameId]);
+  }, [frameId, preloadKey]);
 
-  useEffect(() => {
-    for (const id of preloadKey ? preloadKey.split(',') : []) load(id).catch(() => undefined);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [preloadKey]);
-
-  return frameId ? shown?.image ?? null : null;
+  const image = frameId ? decoded.current.get(frameId) ?? null : null;
+  if (frameId && image) {
+    decoded.current.delete(frameId);
+    decoded.current.set(frameId, image);
+  }
+  return image;
 }

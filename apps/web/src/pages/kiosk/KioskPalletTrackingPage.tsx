@@ -19,9 +19,13 @@ import {
   loadStepPath,
   mapBounds,
   mapPoint,
+  OBJECT_COLORS,
   objectColor,
   resolveRange,
+  STALE_SEC,
   sampleAt,
+  selectedIndex,
+  staleThreshold,
   transferAt,
   upcomingFrameIds
 } from '../../features/pallet-tracking/palletTrackingModel';
@@ -46,7 +50,7 @@ export function KioskPalletTrackingPage() {
   const [mode, setMode] = useState<RangeMode>('hour');
   const [date, setDate] = useState('');
   const [nowMs, setNowMs] = useState(() => Date.now());
-  const [selRaw, setSelRaw] = useState(0);
+  const [selId, setSelId] = useState<string | null>(null);
   const [camSel, setCamSel] = useState<'auto' | number>('auto');
   const [playing, setPlaying] = useState(false);
   const [speed, setSpeed] = useState<number>(10);
@@ -77,15 +81,21 @@ export function KioskPalletTrackingPage() {
   }
   const t = clamp((at ?? fromSec + rangeSec) - fromSec, 0, rangeSec);
 
-  const sel = objects.length ? clamp(selRaw, 0, objects.length - 1) : -1;
+  const stale = useMemo(() => frameLists.map(staleThreshold), [frameLists]);
+  const sel = selectedIndex(objects, selId);
+  const pick = (index: number) => {
+    const id = objects[index]?.id;
+    if (id) setSelId(id);
+  };
   const selGroup = useMemo(() => groups[sel] ?? [], [groups, sel]);
   const cam = camSel !== 'auto' && camSel < cameras.length ? camSel : autoCamera(selGroup, t);
   const frames = frameLists[cam] ?? [];
-  const frameId = frames[frameIndexAt(frames, t)]?.id ?? null;
-  const image = usePalletFrameImage(frameId, playing ? upcomingFrameIds(frames, t, 4) : []);
+  const frame = frames[frameIndexAt(frames, t)];
+  const frameId = frame && t - frame.t <= (stale[cam] ?? STALE_SEC) ? frame.id : null;
+  const image = usePalletFrameImage(frameId, playing ? upcomingFrameIds(frames, t, 2) : []);
   const aspect = image ? image.naturalWidth / image.naturalHeight : 4 / 3;
   const calibrated = isCalibrated(cameras);
-  const color = objectColor(Math.max(sel, 0));
+  const color = sel >= 0 ? objectColor(objects[sel]) : OBJECT_COLORS[0];
   const events = tl?.events;
 
   const seek = useCallback((rel: number) => setAt(fromSec + clamp(rel, 0, rangeSec)), [fromSec, rangeSec]);
@@ -96,7 +106,7 @@ export function KioskPalletTrackingPage() {
     if (v !== undefined) seek(v);
   };
   const lanes = useMemo(() => (tl && sel >= 0 ? buildLanes(tl, sel, rangeSec) : { stops: [], moves: [], transfers: [] }), [tl, sel, rangeSec]);
-  const loadPath = useMemo(() => loadStepPath(selGroup, rangeSec, 24), [selGroup, rangeSec]);
+  const loadPath = useMemo(() => loadStepPath(selGroup, rangeSec, 24, stale), [selGroup, rangeSec, stale]);
   const bounds = useMemo(() => mapBounds(groups, calibrated, aspect), [groups, calibrated, aspect]);
 
   useEffect(() => {
@@ -139,11 +149,13 @@ export function KioskPalletTrackingPage() {
   });
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      const tag = (e.target as HTMLElement).tagName;
+      const el = e.target as HTMLElement;
+      const tag = el.tagName;
+      if (tag === 'INPUT' || tag === 'SELECT' || tag === 'TEXTAREA' || el.isContentEditable) return;
       if (e.key === 'ArrowRight' || e.key === 'ArrowLeft') {
         e.preventDefault();
         seekRef.current.seek(seekRef.current.t + (e.key === 'ArrowRight' ? 1 : -1));
-      } else if (e.key === ' ' && tag !== 'BUTTON' && tag !== 'INPUT') {
+      } else if (e.key === ' ' && tag !== 'BUTTON') {
         e.preventDefault();
         toggleRef.current();
       }
@@ -160,21 +172,21 @@ export function KioskPalletTrackingPage() {
   const drawCameraPane = (ctx: CanvasRenderingContext2D, w: number, h: number) => {
     const boxes: CameraBox[] = [];
     objects.forEach((o, i) => {
-      const s = sampleAt(groups[i] ?? [], t, cam);
-      if (s) boxes.push({ index: i, label: o.label, color: objectColor(i), x1: s.x1, y1: s.y1, x2: s.x2, y2: s.y2, selected: i === sel });
+      const s = sampleAt(groups[i] ?? [], t, cam, stale);
+      if (s) boxes.push({ index: i, label: o.label, color: objectColor(o), x1: s.x1, y1: s.y1, x2: s.x2, y2: s.y2, selected: i === sel });
     });
     const tr = events && sel >= 0 ? transferAt(events, sel, t) : null;
-    const src = tr ? sampleAt(groups[tr.from] ?? [], t, cam) : null;
-    const inset = tr && src ? { color: objectColor(tr.from), label: objects[tr.from].label, x1: src.x1, y1: src.y1, x2: src.x2, y2: src.y2 } : null;
+    const src = tr ? sampleAt(groups[tr.from] ?? [], t, cam, stale) : null;
+    const inset = tr && src ? { color: objectColor(objects[tr.from]), label: objects[tr.from].label, x1: src.x1, y1: src.y1, x2: src.x2, y2: src.y2 } : null;
     const caption = `${cameras[cam]?.name ?? ''}  ${formatClock(fromSec + t, true)}`;
     return drawCamera(ctx, w, h, { image, caption, boxes, inset });
   };
   const drawMapPane = (ctx: CanvasRenderingContext2D, w: number, h: number) => {
     const markers: MapMarker[] = [];
     objects.forEach((o, i) => {
-      const s = sampleAt(groups[i] ?? [], t, calibrated ? undefined : cam);
+      const s = sampleAt(groups[i] ?? [], t, calibrated ? undefined : cam, stale);
       const p = s && mapPoint(s, calibrated, aspect);
-      if (p) markers.push({ index: i, label: o.label, color: objectColor(i), x: p.x, y: p.y, selected: i === sel });
+      if (p) markers.push({ index: i, label: o.label, color: objectColor(o), x: p.x, y: p.y, selected: i === sel });
     });
     const trail = trailOn
       ? selGroup
@@ -188,12 +200,12 @@ export function KioskPalletTrackingPage() {
   return (
     <div className="flex min-h-0 flex-1 flex-col gap-1.5 bg-[#17191b] p-2 text-[15px] tabular-nums text-[#f1f2f0]">
       <header className="flex shrink-0 flex-wrap items-center gap-x-[18px] gap-y-1.5">
-        <h1 className="text-[17px] font-bold">{cameras[0]?.name}</h1>
+        <h1 className="text-[17px] font-bold">{cameras[cam]?.name}</h1>
         <span>{formatRangeText(fromSec, fromSec + rangeSec)}</span>
         <div role="group" aria-label="対象" className="flex flex-wrap gap-1.5">
           {objects.map((o, i) => (
-            <button key={o.id} type="button" aria-pressed={i === sel} className={clsx(BTN, 'flex items-center gap-2', i === sel && BTN_ON)} onClick={() => { setSelRaw(i); setCamSel('auto'); }}>
-              <i className="h-[13px] w-[13px] flex-none shadow-[0_0_0_1px_#0006]" style={{ background: objectColor(i) }} />
+            <button key={o.id} type="button" aria-pressed={i === sel} className={clsx(BTN, 'flex items-center gap-2', i === sel && BTN_ON)} onClick={() => { setSelId(o.id); setCamSel('auto'); }}>
+              <i className="h-[13px] w-[13px] flex-none shadow-[0_0_0_1px_#0006]" style={{ background: objectColor(o) }} />
               {o.label}
             </button>
           ))}
@@ -220,10 +232,10 @@ export function KioskPalletTrackingPage() {
       </header>
       <div className="grid min-h-[300px] flex-1 grid-cols-[minmax(0,1.85fr)_minmax(0,1fr)] gap-2">
         <div className="relative min-h-0 overflow-hidden bg-[#2b2e30]">
-          <PalletTrackingCanvas label="カメラの静止画" draw={drawCameraPane} onPick={setSelRaw} />
+          <PalletTrackingCanvas label="カメラの静止画" draw={drawCameraPane} onPick={pick} />
         </div>
         <div className="relative min-h-0">
-          <PalletTrackingCanvas label="真上の地図" draw={drawMapPane} onPick={setSelRaw} />
+          <PalletTrackingCanvas label="真上の地図" draw={drawMapPane} onPick={pick} />
         </div>
       </div>
       <div className="flex shrink-0 flex-wrap items-center gap-x-[18px] gap-y-2 px-1.5">

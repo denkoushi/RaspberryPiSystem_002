@@ -65,6 +65,7 @@ services:
       - ../../.docker/local/storage/pallet-machine-illustrations:/app/storage/pallet-machine-illustrations
       - ../../.docker/local/storage/csv-dashboards:/app/storage/csv-dashboards
       - ../../.docker/local/storage/reports:/app/storage/reports
+      - ../../.docker/local/storage/pallet-tracking:/app/storage/pallet-tracking
       - ../../.docker/local/storage/.integrity:/app/storage/.integrity
       - ../../.docker/local/alerts:/app/alerts
       - ../../.docker/local/power-actions:/app/power-actions

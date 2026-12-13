@@ -1,6 +1,6 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import { PalletVisionError, parsePalletVisionResponse } from '../http-pallet-vision.adapter.js';
+import { HttpPalletVisionAdapter, isInHousePalletVisionUrl, PalletVisionError, parsePalletVisionResponse } from '../http-pallet-vision.adapter.js';
 
 const embedding = (values: number[]) => Buffer.from(new Float32Array(values).buffer).toString('base64');
 const base = (detections: unknown[]) => ({ modelId: 'm', width: 1280, height: 720, detections });
@@ -25,5 +25,31 @@ describe('parsePalletVisionResponse', () => {
   });
   it('rejects a response without dimensions', () => {
     expect(() => parsePalletVisionResponse({ modelId: 'm', detections: [] })).toThrow(PalletVisionError);
+  });
+});
+
+describe('isInHousePalletVisionUrl', () => {
+  it.each([
+    'http://localhost:8080/pallet/analyze', 'http://10.0.0.5/x', 'http://172.16.1.1/x', 'http://172.31.255.1/x', 'http://192.168.1.2/x',
+    'http://100.64.0.1/x', 'http://100.127.255.1/x', 'https://dgx.tail1234.ts.net/x',
+  ])('allows %s', (url) => expect(isInHousePalletVisionUrl(url)).toBe(true));
+  it.each([
+    'http://8.8.8.8/x', 'http://172.32.0.1/x', 'http://100.128.0.1/x', 'http://100.63.0.1/x', 'https://example.com/x',
+    'http://192.168.1.2.evil.com/x', 'ftp://192.168.1.2/x', 'not a url',
+  ])('rejects %s', (url) => expect(isInHousePalletVisionUrl(url)).toBe(false));
+  it('allows exactly the host of the embedding URL', () => {
+    expect(isInHousePalletVisionUrl('https://gw.example.com/pallet/analyze', 'https://gw.example.com/embed')).toBe(true);
+    expect(isInHousePalletVisionUrl('https://other.example.com/pallet/analyze', 'https://gw.example.com/embed')).toBe(false);
+  });
+});
+
+describe('HttpPalletVisionAdapter redirects', () => {
+  afterEach(() => vi.unstubAllGlobals());
+  it('never follows a redirect and treats any 3xx as failure', async () => {
+    const fetchMock = vi.fn().mockResolvedValue(new Response(null, { status: 302, headers: { location: 'http://evil.example/' } }));
+    vi.stubGlobal('fetch', fetchMock);
+    const adapter = new HttpPalletVisionAdapter({ url: 'http://10.0.0.5/pallet/analyze', timeoutMs: 1000 });
+    await expect(adapter.analyze(Buffer.from([1]))).rejects.toMatchObject({ code: 'http_error' });
+    expect(fetchMock.mock.calls[0][1]).toMatchObject({ redirect: 'manual' });
   });
 });

@@ -101,6 +101,27 @@ describe('trackStep(作り物)', () => {
   });
 });
 
+describe('trackStep(運ばれるパレット)', () => {
+  it('1コマで大きく動いても、見た目がはっきり近ければ同じ番号のまま', () => {
+    const a = unit([1, 0.1, 0]);
+    const moved = unit([1, 0.1, 0.45]); // a との類似 約 0.91
+    const r = new Runner();
+    const [id] = r.step(0, [det([0.1, 0.4, 0.2, 0.5], a)]);
+    r.step(5, [det([0.1, 0.4, 0.2, 0.5], a)]);
+    expect(r.step(10, [det([0.45, 0.4, 0.55, 0.5], moved)])).toEqual([id]);
+  });
+
+  it('似た物が2つあって紛れるときは、大きく動いた検出を結ばない', () => {
+    const a = unit([1, 0.1, 0]);
+    const b = unit([1, 0.12, 0.02]);
+    const r = new Runner();
+    const [ida, idb] = r.step(0, [det([0.1, 0.4, 0.2, 0.5], a), det([0.8, 0.4, 0.9, 0.5], b)]);
+    r.step(5, [det([0.1, 0.4, 0.2, 0.5], a), det([0.8, 0.4, 0.9, 0.5], b)]);
+    const [id] = r.step(10, [det([0.45, 0.4, 0.55, 0.5], a), det([0.8, 0.4, 0.9, 0.5], b)].slice(0, 1));
+    expect([ida, idb]).not.toContain(id);
+  });
+});
+
 describe('trackStep(机上の実写)', () => {
   it('置いたまま部品を足し減らししても番号が変わらない', () => {
     for (const tray of trays) {

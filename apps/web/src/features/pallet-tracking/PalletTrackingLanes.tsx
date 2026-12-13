@@ -1,7 +1,7 @@
 import clsx from 'clsx';
 import { useRef } from 'react';
 
-import { axisTicks, formatClock, objectColor } from './palletTrackingModel';
+import { axisTicks, formatClock } from './palletTrackingModel';
 
 import type { Lanes } from './palletTrackingModel';
 
@@ -46,7 +46,7 @@ export function PalletTrackingLanes({ lanes, loadPath, color, fromSec, rangeSec,
     ['移動', lanes.moves.map((v, i) => bar(`m${i}`, v.s, v.e, '', 'px-0', color))],
     [
       '載せ替え',
-      lanes.transfers.map((v, i) => bar(`t${i}`, v.s, v.e, v.label, 'font-bold', objectColor(v.partner ?? 0), '#111'))
+      lanes.transfers.map((v, i) => bar(`t${i}`, v.s, v.e, v.label, 'font-bold', v.color ?? '#adb3b6', '#111'))
     ],
     [
       '部品の量',

@@ -13,8 +13,12 @@ import {
   loadStepPath,
   mapBounds,
   mapPoint,
+  normalisedPoint,
+  objectColor,
   resolveRange,
   sampleAt,
+  selectedIndex,
+  staleThreshold,
   transferAt,
   upcomingFrameIds
 } from './palletTrackingModel';
@@ -58,6 +62,12 @@ describe('groupSamples / sampleAt', () => {
   it('skips samples of another camera', () => {
     expect(sampleAt(groups[0], 70, 0)).toBeNull();
     expect(sampleAt(groups[0], 70, 1)?.t).toBe(60);
+  });
+
+  it('uses the per-camera stale threshold', () => {
+    expect(sampleAt(groups[0], 70, 1, [30, 5])).toBeNull();
+    expect(sampleAt(groups[0], 100, 1, [30, 60])?.t).toBe(60);
+    expect(sampleAt(groups[0], 100, 0, [30, 60])).toBeNull();
   });
 
   it('chooses the camera of the latest sample, else the first one', () => {
@@ -120,6 +130,15 @@ describe('events and lanes', () => {
     expect(loadStepPath([], 300, 24)).toBe('');
   });
 
+  it('breaks the step path where observations are further apart than the threshold', () => {
+    const groups = groupSamples({ objects, samples });
+    const d = loadStepPath(groups[0], 300, 24);
+    expect(d.match(/M/g)).toHaveLength(3);
+    expect(d).toContain('H40 V24Z');
+    expect(d).not.toContain('H300');
+    expect(loadStepPath(groups[0], 300, 24, [300, 300]).match(/M/g)).toHaveLength(1);
+  });
+
   it('puts axis ticks on wall-clock multiples', () => {
     expect(axisTicks(100, 3600)).toEqual([500, 1100, 1700, 2300, 2900, 3500]);
   });
@@ -155,5 +174,42 @@ describe('time', () => {
     const late = Date.parse('2026-12-13T14:00:00Z');
     expect(resolveRange('today', late, '').fromMs).toBe(Date.parse('2026-12-13T02:00:00Z'));
     expect(resolveRange('date', now, '2026-12-10')).toEqual({ fromMs: Date.parse('2026-12-09T21:00:00Z'), toMs: Date.parse('2026-12-10T09:00:00Z') });
+  });
+});
+
+describe('stale threshold', () => {
+  it('is 30s at minimum, else 3x the median gap', () => {
+    expect(staleThreshold([])).toBe(30);
+    expect(staleThreshold([{ t: 0 }, { t: 5 }, { t: 10 }])).toBe(30);
+    expect(staleThreshold([{ t: 0 }, { t: 20 }, { t: 40 }, { t: 100 }])).toBe(60);
+  });
+});
+
+describe('selection and colors by object id', () => {
+  const list = [{ id: 'a' }, { id: 'b' }, { id: 'c' }];
+
+  it('keeps the selected object when the list changes order', () => {
+    expect(selectedIndex(list, 'b')).toBe(1);
+    expect(selectedIndex([list[2], list[1]], 'b')).toBe(1);
+    expect(selectedIndex([list[2], list[0], list[1]], 'b')).toBe(2);
+    expect(selectedIndex(list, null)).toBe(0);
+    expect(selectedIndex(list, 'gone')).toBe(0);
+    expect(selectedIndex([], 'a')).toBe(-1);
+  });
+
+  it('derives the color from the label number, else the id', () => {
+    expect(objectColor({ id: 'x', label: 'P1' })).toBe(objectColor({ id: 'y', label: 'P9' }));
+    expect(objectColor({ id: 'x', label: 'P2' })).not.toBe(objectColor({ id: 'x', label: 'P3' }));
+    expect(objectColor({ id: 'abc', label: '' })).toBe(objectColor({ id: 'abc', label: '' }));
+  });
+});
+
+describe('normalisedPoint', () => {
+  const rect = { left: 100, top: 50, width: 400, height: 200 };
+
+  it('maps a click to 0-1 within the image and clamps', () => {
+    expect(normalisedPoint(300, 100, rect)).toEqual([0.5, 0.25]);
+    expect(normalisedPoint(0, 400, rect)).toEqual([0, 1]);
+    expect(normalisedPoint(1, 1, { ...rect, width: 0 })).toBeNull();
   });
 });

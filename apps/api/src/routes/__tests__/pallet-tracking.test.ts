@@ -5,6 +5,7 @@ import { ZodError } from 'zod';
 
 import { ApiError } from '../../lib/errors.js';
 import { prisma } from '../../lib/prisma.js';
+import { TERMINAL_ROUTE_RATE_LIMIT } from '../../lib/terminal-route-rate-limit.js';
 import { encryptCameraAddress } from '../../services/pallet-tracking/camera-address-crypto.js';
 import { requireClientDevice } from '../kiosk/shared.js';
 import { registerPalletTrackingRoutes } from '../pallet-tracking/index.js';
@@ -74,7 +75,7 @@ describe('pallet tracking routes', () => {
     const created = await app.inject({ method: 'POST', url: '/pallet-tracking/admin/cameras', headers,
       payload: { name: 'ATOM', sourceKind: 'rtsp', address: ADDRESS } });
     expect(created.statusCode).toBe(201);
-    vi.mocked(prisma.palletTrackingCamera.findUnique).mockResolvedValue({ id: 'x' } as never);
+    vi.mocked(prisma.palletTrackingCamera.findUnique).mockResolvedValue({ id: 'x', sourceKind: 'rtsp' } as never);
     vi.mocked(prisma.palletTrackingCamera.update).mockResolvedValue(cameraRow() as never);
     const patched = await app.inject({ method: 'PATCH', url: '/pallet-tracking/admin/cameras/9df8a3d0-77bd-40d4-9c05-2cf86f06c734', headers,
       payload: { address: ADDRESS, intervalSec: 10 } });
@@ -92,5 +93,35 @@ describe('pallet tracking routes', () => {
     const response = await app.inject({ method: 'POST', url: '/pallet-tracking/admin/cameras', headers: admin(),
       payload: { name: 'ATOM', sourceKind: 'http_jpeg', address: 'rtsp://cam/live' } });
     expect(response.statusCode).toBe(400);
+  });
+
+  describe('camera PATCH source kind and address', () => {
+    const url = '/pallet-tracking/admin/cameras/9df8a3d0-77bd-40d4-9c05-2cf86f06c734';
+    const patch = (payload: object) => app.inject({ method: 'PATCH', url, headers: admin(), payload });
+    beforeEach(() => {
+      vi.mocked(prisma.palletTrackingCamera.findUnique).mockResolvedValue({ id: 'x', sourceKind: 'rtsp' } as never);
+      vi.mocked(prisma.palletTrackingCamera.update).mockResolvedValue(cameraRow() as never);
+    });
+    it('does not require an address when the kind is unchanged', async () => {
+      expect((await patch({ sourceKind: 'rtsp' })).statusCode).toBe(200);
+    });
+    it('requires an address when the kind actually changes', async () => {
+      expect((await patch({ sourceKind: 'http_jpeg' })).statusCode).toBe(400);
+      expect((await patch({ sourceKind: 'http_jpeg', address: 'http://cam/a.jpg' })).statusCode).toBe(200);
+    });
+    it('validates a lone address against the stored kind', async () => {
+      expect((await patch({ address: 'http://cam/a.jpg' })).statusCode).toBe(400);
+      expect((await patch({ address: 'rtsp://cam/live' })).statusCode).toBe(200);
+    });
+  });
+
+  it('gives the frame route its own rate limit of 600 per minute', async () => {
+    const other = Fastify();
+    const limits = new Map<string, unknown>();
+    other.addHook('onRoute', (route) => { limits.set(String(route.url), (route.config as { rateLimit?: unknown } | undefined)?.rateLimit); });
+    await registerPalletTrackingRoutes(other);
+    await other.close();
+    expect(limits.get('/kiosk/pallet-tracking/frames/:id')).toBe(TERMINAL_ROUTE_RATE_LIMIT);
+    expect(TERMINAL_ROUTE_RATE_LIMIT).toMatchObject({ max: 600, timeWindow: '1 minute' });
   });
 });

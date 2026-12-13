@@ -11,9 +11,10 @@ import { decryptCameraAddress } from './camera-address-crypto.js';
 import { createFrameSource, FrameSourceError, GRAB_TIMEOUT_MS, normalizeFrame } from './frame-source.js';
 import type { FrameSource } from './frame-source.js';
 import { createHttpPalletVisionAdapter, PalletVisionError } from './http-pallet-vision.adapter.js';
-import { applyAnalysis } from './pallet-tracking-analysis.js';
+import { applyAnalysis, pickNextPendingFrame } from './pallet-tracking-analysis.js';
+import { palletFrameKey } from './pallet-tracking-storage.js';
 import { PalletTrackingCapacity } from './pallet-tracking-capacity.js';
-import { prunePalletTracking } from './pallet-tracking-retention.js';
+import { prunePalletTracking, pruneOldestPalletFrames } from './pallet-tracking-retention.js';
 import type { PalletVisionPort } from './pallet-vision.port.js';
 
 const WARN_INTERVAL_MS = 60_000;
@@ -37,7 +38,12 @@ export class PalletTrackingScheduler {
   private retentionRun: Promise<void> | null = null;
   private readonly capacity = new PalletTrackingCapacity({
     now: () => Date.now(), maxBytes: env.PALLET_TRACKING_MAX_BYTES,
-    aggregate: async () => (await prisma.palletTrackingFrame.aggregate({ _sum: { byteSize: true } }))._sum.byteSize ?? 0,
+    // byteSize の合計は 2^31 を超えうるので bigint で受けて数にする
+    aggregate: async () => {
+      const [row] = await prisma.$queryRaw<{ total: bigint }[]>`SELECT COALESCE(SUM("byteSize"), 0)::bigint AS total FROM pallet_tracking_frames`;
+      return Number(row?.total ?? 0);
+    },
+    pruneOldest: pruneOldestPalletFrames,
     warn: (message) => logger.warn(message),
   });
 
@@ -50,7 +56,7 @@ export class PalletTrackingScheduler {
     if (this.running) return;
     const vision = this.deps.vision === undefined ? createHttpPalletVisionAdapter() : this.deps.vision;
     if (!vision) {
-      logger.warn('Pallet tracking is enabled but PALLET_VISION_URL is not set; scheduler not started');
+      logger.warn('Pallet tracking is enabled but PALLET_VISION_URL is missing or not an in-house host; scheduler not started');
       return;
     }
     this.running = true;
@@ -123,7 +129,7 @@ export class PalletTrackingScheduler {
       const capturedAt = new Date();
       if (!await this.capacity.reserve(frame.bytes.length)) { await this.recordCaptureError(camera.id, 'capacity_full'); return; }
       const id = randomUUID();
-      const fileKey = `photos/pallet-tracking/${capturedAt.toISOString().slice(0, 10).replaceAll('-', '/')}/${id}.jpg`;
+      const fileKey = palletFrameKey(capturedAt, id);
       const store = getFileStorageRuntime().store;
       try {
         await store.writeBatch([{ key: fileKey, data: frame.bytes, mode: 'create', integrity: true }]);
@@ -171,13 +177,11 @@ export class PalletTrackingScheduler {
   }
 
   async analyzeNext(vision: PalletVisionPort): Promise<'idle' | 'worked' | 'failed'> {
+    // 安全網: 長く放置された未解析のコマは解析せず skipped にする
     const cutoff = new Date(Date.now() - env.PALLET_TRACKING_MAX_LAG_SEC * 1000);
     await prisma.palletTrackingFrame.updateMany({ where: { status: 'pending', capturedAt: { lt: cutoff } }, data: { status: 'skipped' } });
-    // 各カメラの最も古い未解析のコマのうち、最も古いもの
-    const frame = await prisma.palletTrackingFrame.findFirst({
-      where: { status: 'pending' }, orderBy: { capturedAt: 'asc' },
-      select: { id: true, cameraId: true, capturedAt: true, fileKey: true, camera: { select: { floorCalibration: true } } },
-    });
+    // 各カメラの最も新しい未解析のコマを解析し、そのカメラの古い未解析のコマは skipped にする
+    const frame = await pickNextPendingFrame();
     if (!frame) return 'idle';
     const markFailed = () => prisma.palletTrackingFrame.updateMany({ where: { id: frame.id, status: 'pending' }, data: { status: 'failed', analyzedAt: new Date() } });
     let bytes: Buffer;

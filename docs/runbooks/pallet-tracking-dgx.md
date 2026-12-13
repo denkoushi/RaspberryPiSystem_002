@@ -13,6 +13,7 @@ category: runbooks
 - 検出は OWLv2(`google/owlv2-base-patch16-ensemble`)、見た目の特徴は DINOv3(`facebook/dinov3-vitb16-pretrain-lvd1689m`)。どちらも CPU で動かす。
 - DINOv3 は利用申請が要るモデル(gated)。DGX にトークンを置かないため、Mac の lab で取得済みのキャッシュをそのままコピーする。
 - `PALLET_VISION_ENABLED` が真でなければ `/pallet/analyze` は 404。写真持出の `/embed` は変わらない。
+- 2 つのモデルは `/embed` のサーバーとは別の子プロセス(spawn)で動かす。最初の `/pallet/analyze` で作り、torch のスレッド数もその中だけで設定する。解析中に次の要求が来たら待たせず 503、子プロセスが落ちた・モデルを読めなかったときも 503 で、60 秒待ってから次の呼び出しで作り直す。
 
 ## 1. 事前の確認(変更前)
 
@@ -47,6 +48,23 @@ rsync -a "$SRC/models--google--owlv2-base-patch16-ensemble" "$SRC/models--facebo
 
 DGX で、`/srv/dgx/system-prod/data/hf-cache/hub/` の下に 2 つのフォルダがあり、それぞれ `snapshots/` の中にファイルがあることを確かめる。
 
+コピーしたキャッシュから、既存の埋め込みイメージ(`embedding-server.env` の `EMBEDDING_SERVER_IMAGE`。`system-prod-embedding-eg2`)の `transformers` が 2 つのモデルを読めることを、有効にする前に確かめる(ネットワークには出さない)。
+
+```bash
+docker run --rm -i --memory 6g -e HF_HUB_OFFLINE=1 \
+  -v /srv/dgx/system-prod/data/hf-cache:/root/.cache/huggingface \
+  system-prod-embedding-eg2 python - <<'PY'
+from transformers import AutoImageProcessor, AutoModel, Owlv2ForObjectDetection, Owlv2Processor
+Owlv2Processor.from_pretrained("google/owlv2-base-patch16-ensemble")
+Owlv2ForObjectDetection.from_pretrained("google/owlv2-base-patch16-ensemble")
+AutoImageProcessor.from_pretrained("facebook/dinov3-vitb16-pretrain-lvd1689m")
+AutoModel.from_pretrained("facebook/dinov3-vitb16-pretrain-lvd1689m")
+print("ok")
+PY
+```
+
+`ok` が出なければ(DINOv3 に対応した `transformers` でない、キャッシュが欠けている、など)ここで止め、第 4 節へ進まない。
+
 ## 3. ファイルを差し替える
 
 リポジトリの次の 3 つを `/srv/dgx/system-prod/bin/` に置く。
@@ -63,8 +81,10 @@ gateway を再起動する(gateway の起動方法は DGX の運用に従う)。
 
 ```
 PALLET_VISION_ENABLED=true
-EMBEDDING_MEMORY_LIMIT=5g
+EMBEDDING_MEMORY_LIMIT=6g
 ```
+
+`EMBEDDING_MEMORY_LIMIT` はコンテナ全体の上限。足りなくなると、カーネルの OOM キラーはコンテナの中で一番大きいプロセスを止める。2 つのモデルは別の子プロセスにあるので、先に止まるのはその子プロセス(`/pallet/analyze` が 503 になり、60 秒後に作り直される)で、`/embed` のサーバーは落ちない。上限がないと、ホストの業務 LLM が巻き込まれる。
 
 作り直す。
 
@@ -105,7 +125,7 @@ for x in d['detections'][:3]:
 
 `modelId` が `owlv2-base+dinov3-vitb16`、各検出の埋め込みが 1536 個なら合格。
 3. gateway 経由でも同じ要求が通ること(`EMBEDDING_API_KEY` を設定している場合は `Authorization: Bearer <鍵>` を付ける)。
-4. `docker stats --no-stream system-prod-embedding` でメモリが 5g の上限に収まっていること。ログに画像や base64 が出ていないこと(`docker logs --tail 50 system-prod-embedding`)。
+4. `docker stats --no-stream system-prod-embedding` でメモリが 6g の上限に収まっていること(解析のあと、子プロセスが `/embed` のサーバーより大きくなる)。ログに画像や base64 が出ていないこと(`docker logs --tail 50 system-prod-embedding`)。
 
 ## 6. 戻し方
 

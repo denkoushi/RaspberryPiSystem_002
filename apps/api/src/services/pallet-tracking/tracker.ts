@@ -38,6 +38,12 @@ export type TrackerConfig = {
   samePlaceMinSim: number;
   /** 同じ場所で見失った物を結べるのは、見失ってからこの秒数まで */
   samePlaceKeepSec: number;
+  /** 1コマの間に大きく動いた物を結ぶ距離の上限(運ばれているパレット) */
+  moveMatchDist: number;
+  /** 大きく動いた物を結ぶときの見た目の下限 */
+  moveMinSim: number;
+  /** 大きく動いた物を結ぶとき、ほかの候補との見た目の差 */
+  moveMinMargin: number;
   /** この回数見えたら確定 */
   minHits: number;
   /** 見た目の記憶の更新の重み(新しい観測の割合) */
@@ -55,6 +61,9 @@ export const DEFAULT_TRACKER_CONFIG: TrackerConfig = {
   reidMinMargin: 0.05,
   samePlaceMinSim: 0.85,
   samePlaceKeepSec: 300,
+  moveMatchDist: 0.7,
+  moveMinSim: 0.85,
+  moveMinMargin: 0.03,
   minHits: 2,
   embeddingAlpha: 0.1,
 };
@@ -172,6 +181,27 @@ export function trackStep(input: {
     });
   });
   for (const pair of greedy(nearPairs)) apply(pair.det, active[pair.obj]);
+
+  // 1b. 運ばれて1コマで大きく動いた物: 見た目がはっきり近く、ほかの候補と紛れないときだけ結ぶ
+  const movePairs: Pair[] = [];
+  detections.forEach((det, di) => {
+    if (assignments[di]) return;
+    const sims = objects
+      .filter((o) => o.confirmed || o.hits > 0)
+      .map((o) => ({ o, sim: cosine(det.embedding, o.embedding) }))
+      .sort((a, b) => b.sim - a.sim);
+    const best = sims[0];
+    if (!best || touched.has(best.o.id) || !active.includes(best.o)) return;
+    const second = sims[1]?.sim ?? -1;
+    if (best.sim < config.moveMinSim || best.sim - second < config.moveMinMargin) return;
+    const dist = boxDistance(det.box, best.o.lastBox);
+    if (dist > config.moveMatchDist) return;
+    movePairs.push({ det: di, obj: active.indexOf(best.o), cost: dist - best.sim });
+  });
+  for (const pair of greedy(movePairs)) {
+    if (assignments[pair.det] || touched.has(active[pair.obj].id)) continue;
+    apply(pair.det, active[pair.obj]);
+  }
 
   // 2. 残りは見失った物と照合する(確定した物だけ。未確定の物は再登場させない)
   const candidates = objects.filter((o) => o.confirmed && !touched.has(o.id));

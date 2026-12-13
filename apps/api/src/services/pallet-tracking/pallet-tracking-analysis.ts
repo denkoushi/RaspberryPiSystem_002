@@ -37,7 +37,7 @@ export async function applyAnalysis(frame: {
       where: { lastSeenAt: { gte: new Date(frame.capturedAt.getTime() - DEFAULT_TRACKER_CONFIG.reidKeepSec * 1000) } },
     });
     const objects: TrackObjectState[] = rows.map((r) => ({
-      id: r.id, cameraId: r.cameraId, seq: r.seq, lastBox: boxOf(r.lastBox), lastSeenAt: r.lastSeenAt, embedding: bytesToEmbedding(r.embedding),
+      id: r.id, cameraId: r.cameraId ?? undefined, seq: r.seq, lastBox: boxOf(r.lastBox), lastSeenAt: r.lastSeenAt, embedding: bytesToEmbedding(r.embedding),
       hits: r.hits, confirmed: r.confirmed, state: r.state,
     }));
     const [{ max }] = await tx.$queryRaw<{ max: number }[]>`SELECT COALESCE(MAX(seq), 0)::int AS max FROM pallet_tracking_objects`;
@@ -81,4 +81,43 @@ export async function applyAnalysis(frame: {
     }
     await tx.palletTrackingFrame.update({ where: { id: frame.id }, data: { status: 'analyzed', analyzedAt: new Date() } });
   }, { timeout: 30_000, maxWait: 10_000 });
+}
+
+export type PendingFrame = {
+  id: string; cameraId: string; capturedAt: Date; fileKey: string; camera: { floorCalibration: unknown };
+};
+
+export interface PendingFrameRepository {
+  /** 未解析のコマがあるカメラごとの、最も新しい撮影時刻 */
+  newestPendingByCamera(): Promise<{ cameraId: string; capturedAt: Date }[]>;
+  loadPending(cameraId: string, capturedAt: Date): Promise<PendingFrame | null>;
+  /** そのカメラの、before より古い未解析のコマを skipped にする */
+  skipOlderPending(cameraId: string, before: Date): Promise<void>;
+}
+
+export const prismaPendingFrameRepository: PendingFrameRepository = {
+  newestPendingByCamera: async () => (await prisma.palletTrackingFrame.groupBy({
+    by: ['cameraId'], where: { status: 'pending' }, _max: { capturedAt: true },
+  })).flatMap((r) => (r._max.capturedAt ? [{ cameraId: r.cameraId, capturedAt: r._max.capturedAt }] : [])),
+  loadPending: (cameraId, capturedAt) => prisma.palletTrackingFrame.findFirst({
+    where: { cameraId, capturedAt, status: 'pending' },
+    select: { id: true, cameraId: true, capturedAt: true, fileKey: true, camera: { select: { floorCalibration: true } } },
+  }),
+  skipOlderPending: async (cameraId, before) => {
+    await prisma.palletTrackingFrame.updateMany({ where: { cameraId, status: 'pending', capturedAt: { lt: before } }, data: { status: 'skipped' } });
+  },
+};
+
+/**
+ * 各カメラの最も新しい未解析のコマを選ぶ(遅れずに時間順を保つ)。カメラが複数あるときは、新しいコマが最も古いカメラから。
+ * 選んだら、そのカメラの古い未解析のコマは skipped にする。
+ */
+export async function pickNextPendingFrame(repo: PendingFrameRepository = prismaPendingFrameRepository): Promise<PendingFrame | null> {
+  const newest = await repo.newestPendingByCamera();
+  if (!newest.length) return null;
+  const target = newest.reduce((a, b) => (b.capturedAt.getTime() < a.capturedAt.getTime() ? b : a));
+  const frame = await repo.loadPending(target.cameraId, target.capturedAt);
+  if (!frame) return null;
+  await repo.skipOlderPending(frame.cameraId, frame.capturedAt);
+  return frame;
 }

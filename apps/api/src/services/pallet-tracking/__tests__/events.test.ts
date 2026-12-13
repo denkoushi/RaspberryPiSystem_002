@@ -56,4 +56,29 @@ describe('computeEvents', () => {
     const ev = computeEvents({ samples, calibrated: true, rangeSec: 600, rangeEndIsNow: false, zoneOf: (x, y) => (x === 1000 && y === 2000 ? '切削' : null) });
     expect(ev.stops).toEqual([{ object: 0, s: 0, e: 600, zone: '切削' }]);
   });
+
+  it('見えていない時間は停止に数えない', () => {
+    const samples = [...series(0, 0, 300, () => [0.5, 0.5], () => 0.05), ...series(0, 3900, 4200, () => [0.5, 0.5], () => 0.05)];
+    const ev = computeEvents({ samples, calibrated: false, rangeSec: 4200, rangeEndIsNow: false });
+    expect(ev.stops.map((s) => [s.s, s.e])).toEqual([[0, 300], [3900, 4200]]);
+  });
+
+  it('床合わせが無いとき、別のカメラの座標を1本の動きとして混ぜない', () => {
+    const cam0 = series(0, 0, 600, () => [0.1, 0.5], () => 0.05);
+    const cam1 = series(0, 0, 600, () => [0.9, 0.5], () => 0.05).map((s) => ({ ...s, camera: 1 }));
+    const ev = computeEvents({ samples: [...cam0, ...cam1], calibrated: false, rangeSec: 600, rangeEndIsNow: false });
+    expect(ev.moves).toEqual([]);
+  });
+
+  it('止まっている物の小さな揺れを移動にしない', () => {
+    const jitter = series(0, 0, 600, (t) => [0.5 + ((t / 5) % 2 ? 0.02 : 0), 0.5], () => 0.05);
+    expect(computeEvents({ samples: jitter, calibrated: false, rangeSec: 600, rangeEndIsNow: false }).moves).toEqual([]);
+  });
+
+  it('12時間・12個でも速く計算できる', () => {
+    const samples = Array.from({ length: 12 }, (_, o) => series(o, 0, 12 * 3600, () => [o / 12, 0.5], (t) => 0.05 + (t % 600) / 60000)).flat();
+    const started = performance.now();
+    computeEvents({ samples, calibrated: false, rangeSec: 12 * 3600, rangeEndIsNow: true });
+    expect(performance.now() - started).toBeLessThan(1500);
+  });
 });

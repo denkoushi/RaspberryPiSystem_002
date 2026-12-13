@@ -3,6 +3,7 @@ import { z } from 'zod';
 
 import { authorizeRoles } from '../../lib/auth.js';
 import { ApiError } from '../../lib/errors.js';
+import { TERMINAL_ROUTE_RATE_LIMIT } from '../../lib/terminal-route-rate-limit.js';
 import {
   cameraCreateSchema, cameraIdSchema, cameraUpdateSchema, createCamera, deleteCamera, listCameras, listKioskCameras,
   readPalletFrame, takeSnapshot, updateCamera,
@@ -20,7 +21,8 @@ export async function registerPalletTrackingRoutes(app: FastifyInstance): Promis
     await requireClientDevice(request.headers['x-client-key']);
     return getTimeline(request.query);
   });
-  app.get('/kiosk/pallet-tracking/frames/:id', async (request, reply) => {
+  // 再生(最大 30 倍)では 5 秒ごとのコマを続けて取るので、端末ごとに 1 分 600 回まで(TERMINAL_ROUTE_RATE_LIMIT)
+  app.get('/kiosk/pallet-tracking/frames/:id', { config: { rateLimit: TERMINAL_ROUTE_RATE_LIMIT } }, async (request, reply) => {
     await requireClientDevice(request.headers['x-client-key']);
     const { id } = z.object({ id: z.string().uuid() }).parse(request.params);
     return reply.header('Cache-Control', 'private, max-age=86400').type('image/jpeg').send(await readPalletFrame(id));

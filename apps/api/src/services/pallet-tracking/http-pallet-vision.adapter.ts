@@ -1,6 +1,7 @@
 import { z } from 'zod';
 
 import { env } from '../../config/env.js';
+import { logger } from '../../lib/logger.js';
 
 import type { PalletVisionPort, PalletVisionResult } from './pallet-vision.port.js';
 
@@ -80,11 +81,13 @@ export class HttpPalletVisionAdapter implements PalletVisionPort {
           headers,
           body: JSON.stringify({ jpegBase64: jpeg.toString('base64'), prompts: PROMPTS, threshold: 0.1, maxDetections: 12 }),
           signal: controller.signal,
+          redirect: 'manual',
         });
       } catch {
         throw new PalletVisionError(controller.signal.aborted ? 'timeout' : 'connect_failed');
       }
-      if (!res.ok) throw new PalletVisionError('http_error');
+      // 手動リダイレクト: 3xx はどれも失敗(別のホストへ映像を送らない)
+      if (!res.ok || res.status >= 300) throw new PalletVisionError('http_error');
       let json: unknown;
       try { json = await res.json(); } catch { throw controller.signal.aborted ? new PalletVisionError('timeout') : new PalletVisionError('invalid_response'); }
       return parsePalletVisionResponse(json);
@@ -95,11 +98,35 @@ export class HttpPalletVisionAdapter implements PalletVisionPort {
   }
 }
 
+function hostOf(url: string | undefined): string | null {
+  if (!url) return null;
+  try { return new URL(url).hostname.toLowerCase(); } catch { return null; }
+}
+
+/** 社内のホストだけ許す(localhost・私設 IPv4・Tailscale の 100.64/10・*.ts.net・埋め込み口と同じホスト)。 */
+export function isInHousePalletVisionUrl(url: string, embeddingUrl?: string): boolean {
+  let parsed: URL;
+  try { parsed = new URL(url); } catch { return false; }
+  if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return false;
+  const host = parsed.hostname.toLowerCase();
+  if (host === 'localhost' || host === '[::1]' || host.endsWith('.ts.net')) return true;
+  if (host === hostOf(embeddingUrl)) return true;
+  const m = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(host);
+  if (!m) return false;
+  const [a, b] = [Number(m[1]), Number(m[2])];
+  return a === 10 || a === 127 || (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168) || (a === 100 && b >= 64 && b <= 127);
+}
+
 export function createHttpPalletVisionAdapter(): PalletVisionPort | null {
   if (!env.PALLET_VISION_URL) return null;
+  if (!isInHousePalletVisionUrl(env.PALLET_VISION_URL, env.PHOTO_TOOL_EMBEDDING_URL)) {
+    logger.warn('PALLET_VISION_URL is not an in-house host; pallet vision disabled');
+    return null;
+  }
+  const sameGateway = hostOf(env.PALLET_VISION_URL) === hostOf(env.PHOTO_TOOL_EMBEDDING_URL);
   return new HttpPalletVisionAdapter({
     url: env.PALLET_VISION_URL,
-    apiKey: env.PALLET_VISION_API_KEY ?? env.PHOTO_TOOL_EMBEDDING_API_KEY,
+    apiKey: env.PALLET_VISION_API_KEY ?? (sameGateway ? env.PHOTO_TOOL_EMBEDDING_API_KEY : undefined),
     timeoutMs: env.PALLET_VISION_TIMEOUT_MS,
   });
 }

@@ -3,6 +3,8 @@ import { isAxiosError } from 'axios';
 import { api } from '../http';
 
 export type PalletTrackingSourceKind = 'rtsp' | 'http_jpeg';
+/** image は画像上の位置(0〜1)、floor は床の位置(mm)。 */
+export type PalletTrackingFloorPoint = { image: [number, number]; floor: [number, number] };
 export type PalletTrackingAdminCamera = {
   id: string;
   name: string;
@@ -15,7 +17,7 @@ export type PalletTrackingAdminCamera = {
   lastErrorCode: string | null;
   lastErrorAt: string | null;
   framesToday: number;
-  floorCalibration?: unknown;
+  floorCalibration?: PalletTrackingFloorPoint[] | null;
 };
 export type PalletTrackingCameraInput = {
   name: string;
@@ -24,6 +26,7 @@ export type PalletTrackingCameraInput = {
   intervalSec: number;
   /** 入力し直したときだけ送る。 */
   address?: string;
+  floorCalibration?: PalletTrackingFloorPoint[] | null;
 };
 
 const base = '/pallet-tracking/admin/cameras';
