@@ -1,0 +1,118 @@
+# Pi5 軽量可観測性スタック（オプトイン）。標準の docker-compose.server.yml には含めない。
+# 起動: docker compose -f docker-compose.observability.yml up -d
+# 手順: docs/guides/pi5-observability-stack.md
+name: ${PI5_BASE_COMPOSE_PROJECT:-docker}-observability
+
+x-observability-logging: &observability-logging
+  driver: "json-file"
+  options:
+    max-size: "5m"
+    max-file: "2"
+    compress: "true"
+
+services:
+  victoriametrics:
+    image: victoriametrics/victoria-metrics:v1.113.0
+    restart: unless-stopped
+    mem_limit: 256m
+    cpus: "0.50"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    command:
+      - -storageDataPath=/victoria-metrics-data
+      - -retentionPeriod=30d
+      - -memory.allowedPercent=20
+      - -promscrape.config=/etc/victoriametrics/prometheus-scrape.yml
+      - -httpListenAddr=:8428
+    ports:
+      - "127.0.0.1:8428:8428"
+    volumes:
+      - vm-data:/victoria-metrics-data
+      - ./observability/prometheus-scrape.yml:/etc/victoriametrics/prometheus-scrape.yml:ro
+    networks:
+      - default
+    logging: *observability-logging
+
+  victorialogs:
+    image: victoriametrics/victoria-logs:v1.15.0-victorialogs
+    restart: unless-stopped
+    mem_limit: 256m
+    cpus: "0.50"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    command:
+      - -storageDataPath=/vlogs-data
+      - -retentionPeriod=14d
+      - -retention.maxDiskSpaceUsageBytes=1GiB
+      - -memory.allowedPercent=20
+      - -httpListenAddr=:9428
+    ports:
+      - "127.0.0.1:9428:9428"
+    volumes:
+      - vl-data:/vlogs-data
+    networks:
+      - default
+    logging: *observability-logging
+
+  fluent-bit:
+    image: fluent/fluent-bit:3.2.8
+    restart: unless-stopped
+    mem_limit: 64m
+    cpus: "0.25"
+    # Docker json-file ログ(root 所有)を読むため root。読み取り位置DBは fluentbit-state ボリュームに永続化。
+    user: "0:0"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    command: ["/fluent-bit/bin/fluent-bit", "-c", "/fluent-bit/etc/fluent-bit.conf"]
+    depends_on:
+      - victorialogs
+    volumes:
+      - /var/lib/docker/containers:/var/lib/docker/containers:ro
+      - fluentbit-state:/var/lib/fluent-bit
+      - ./observability/fluent-bit.conf:/fluent-bit/etc/fluent-bit.conf:ro
+      - ./observability/parsers.conf:/fluent-bit/etc/parsers.conf:ro
+    tmpfs:
+      - /tmp
+    networks:
+      - default
+    logging: *observability-logging
+
+  vmalert:
+    image: victoriametrics/vmalert:v1.113.0
+    restart: unless-stopped
+    mem_limit: 64m
+    cpus: "0.25"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    command:
+      - -datasource.url=http://victoriametrics:8428
+      - -rule=/etc/vmalert/alerts.yml
+      - -notifier.blackhole
+      - -evaluationInterval=30s
+      - -httpListenAddr=:8880
+    depends_on:
+      - victoriametrics
+    volumes:
+      - ./observability/alerts.yml:/etc/vmalert/alerts.yml:ro
+    networks:
+      - default
+    logging: *observability-logging
+
+volumes:
+  vm-data:
+  vl-data:
+  fluentbit-state:
+
+networks:
+  # docker-compose.server.yml の default ネットワーク(api:8080 に到達するため)に参加する
+  default:
+    name: ${PI5_DOCKER_NETWORK:-docker_default}
+    external: true
