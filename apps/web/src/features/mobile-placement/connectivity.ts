@@ -9,15 +9,18 @@ let recoveryTimer: ReturnType<typeof setInterval> | undefined;
 const listeners = new Set<() => void>();
 const notify = () => listeners.forEach((listener) => listener());
 
+/** An HTTP error still proves that the server can be reached. */
+export const serverAnswered = (error: unknown) => isAxiosError(error) && error.response !== undefined;
+
 function stopRecovery() {
   clearInterval(recoveryTimer);
   recoveryTimer = undefined;
 }
 
-async function probeServer() {
+async function probeServer({ requested = false } = {}) {
   if (!unreachable || (typeof navigator !== 'undefined' && navigator.onLine === false)) return;
-  // The phone syncs only on Wi-Fi; never probe over mobile data.
-  if (!isOnWifiOrEthernet()) return;
+  // The phone syncs only on Wi-Fi; over mobile data, probe only when the worker asks for it.
+  if (!requested && !isOnWifiOrEthernet()) return;
   const timer = recoveryTimer;
   try {
     await api.get('/kiosk/mobile-local-data/versions', {
@@ -25,13 +28,16 @@ async function probeServer() {
     });
     if (recoveryTimer === timer) reportMobileNetworkSuccess();
   } catch (error) {
-    if (recoveryTimer === timer && isAxiosError(error) && error.response) reportMobileNetworkSuccess();
+    if (recoveryTimer === timer && serverAnswered(error)) reportMobileNetworkSuccess();
   }
 }
 
+/** The worker pressed 再読込: check the server now instead of waiting for the next automatic probe. */
+export const retryMobileServer = () => probeServer({ requested: true });
+
 function startRecovery() {
   if (recoveryTimer !== undefined) return;
-  recoveryTimer = setInterval(probeServer, 15_000);
+  recoveryTimer = setInterval(() => { void probeServer(); }, 15_000);
 }
 
 export function canUseMobileNetwork() {
@@ -89,7 +95,7 @@ export async function mobileRequest<T>(request: () => Promise<T>, { timeoutMs = 
       reportMobileNetworkSuccess();
       return value;
     }, (error: unknown) => {
-      if (isAxiosError(error) && error.response) reportMobileNetworkSuccess();
+      if (serverAnswered(error)) reportMobileNetworkSuccess();
       throw error;
     });
     return await Promise.race([
@@ -100,7 +106,7 @@ export async function mobileRequest<T>(request: () => Promise<T>, { timeoutMs = 
     ]);
   } catch (error) {
     // HTTP errors reached the server; preserve existing needs-check and retry behavior.
-    if (!(isAxiosError(error) && error.response)) {
+    if (!serverAnswered(error)) {
       unreachable = true;
       startRecovery();
       notify();

@@ -31,6 +31,8 @@ import type { ScanFrameCapture } from '../../barcode-scan/scanFrameCapture';
 import type { useOrderPlacementBranches } from '../useOrderPlacementBranches';
 import type { useRegisteredShelves } from '../useRegisteredShelves';
 
+const RECENT_SCHEDULE_MS = 5 * 60_000;
+
 export type HaizenHubSheet = 'menu' | 'shelves' | 'inputs' | 'pending' | 'needs_check' | null;
 
 const HAIZEN_SCAN_CAMERA = { holdMs: SCAN_CAMERA_HOLD_MS };
@@ -61,15 +63,17 @@ export function HaizenHub({ mp, sheet, setSheet, shelves, branches, onNavigate, 
     setPhoneTab(next);
     try { localStorage.setItem('haizen-tab', next); } catch { /* Storage may be disabled on the kiosk. */ }
   };
-  const flow = useHaizenWorkflow(mp, tab === 'verify', targetPart?.state === 'verified' && schedule.data
-    ? { ...targetPart, fseiban: schedule.data.fseiban } : undefined);
+  // An older copy saved on the phone must not skip the check or count parts; another device may have changed them since.
+  const recentSchedule = Date.now() - schedule.dataUpdatedAt < RECENT_SCHEDULE_MS ? schedule.data : undefined;
+  const flow = useHaizenWorkflow(mp, tab === 'verify', targetPart?.state === 'verified' && recentSchedule
+    ? { ...targetPart, fseiban: recentSchedule.fseiban } : undefined);
   const slipDetails = flow.details;
   const targetNotice = flow.result === 'ok' && targetFseiban && slipDetails?.expected
     ? ![targetFseiban, ...(schedule.data?.aliasFseibans ?? [])].includes(slipDetails.expected.fseiban) ? '別の製番'
       : targetProductNo && normalizeSlipToken(mp.transferOrder) !== normalizeSlipToken(targetProductNo) ? '別の部品' : null
     : null;
   const scheduleShelfCounts: Record<string, number> = {};
-  for (const part of schedule.data?.parts ?? []) {
+  for (const part of recentSchedule?.parts ?? []) {
     if (part.state === 'shelf' && part.shelfCodeRaw) scheduleShelfCounts[part.shelfCodeRaw] = (scheduleShelfCounts[part.shelfCodeRaw] ?? 0) + 1;
   }
   const queue = useHaizenOfflineQueue();
@@ -240,7 +244,7 @@ export function HaizenHub({ mp, sheet, setSheet, shelves, branches, onNavigate, 
           {targetFseiban && <section aria-label="照合の狙い" className="shrink-0 rounded-[14px] border border-[var(--hp-line)] bg-[var(--hp-panel)] px-3 py-2">
             <div className="flex items-center justify-between gap-2 font-mono font-bold"><span>{targetFseiban}</span><time dateTime={schedule.data?.partsCompleteDate ?? undefined} style={{ color: scheduleDateColor(schedule.data?.partsCompleteDate ?? null) }}>{formatScheduleDate(schedule.data?.partsCompleteDate ?? null)}</time></div>
             {targetProductNo ? <div className="text-sm">{targetPart?.fhincd} {targetPart?.fhinmei}</div>
-              : <div className={hp.muted}>{schedule.data ? schedule.data.counts.pending + schedule.data.counts.verified : '…'}</div>}
+              : <div className={hp.muted}>{recentSchedule ? recentSchedule.counts.pending + recentSchedule.counts.verified : '…'}</div>}
           </section>}
           {targetNotice && <p role="status" className="shrink-0 font-bold text-[var(--hp-shelf)]">{targetNotice}</p>}
           {!embedded && localData.offline && <div className="flex shrink-0"><MobileOfflineChip {...localData} /></div>}

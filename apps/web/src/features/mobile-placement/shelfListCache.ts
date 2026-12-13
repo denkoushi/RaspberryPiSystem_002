@@ -7,6 +7,7 @@ type Machines = Awaited<ReturnType<typeof getMobilePlacementShelfMachines>>;
 
 const SHELVES_KEY = 'mobile-placement-registered-shelves-v1';
 const MACHINES_KEY = 'mobile-placement-shelf-machines-v1';
+const savedAtKey = (key: string) => `${key}-saved-at`;
 
 function readCache<T>(key: string, valid: (value: unknown) => value is T): T | undefined {
   try {
@@ -25,6 +26,7 @@ const validMachines = (value: unknown): value is Machines => Boolean(value && ty
     value.landmarks.every((name: unknown) => typeof name === 'string'));
 
 export const readCachedRegisteredShelves = () => readCache(SHELVES_KEY, validShelves);
+export const readRegisteredShelvesSavedAt = () => readCache(savedAtKey(SHELVES_KEY), (value): value is number => typeof value === 'number');
 export const readCachedShelfMachines = () => readCache(MACHINES_KEY, validMachines);
 
 async function withShelfCache<T>(key: string, fetch: () => Promise<T>, cached: T | undefined, refresh: boolean): Promise<T> {
@@ -34,7 +36,7 @@ async function withShelfCache<T>(key: string, fetch: () => Promise<T>, cached: T
   }
   const update = async () => {
     const value = await mobileRequest(fetch);
-    try { localStorage.setItem(key, JSON.stringify(value)); } catch { /* Keep the live result if storage is full. */ }
+    try { localStorage.setItem(key, JSON.stringify(value)); localStorage.setItem(savedAtKey(key), String(Date.now())); } catch { /* Keep the live result if storage is full. */ }
     return value;
   };
   if (cached !== undefined && !refresh) {

@@ -29,9 +29,9 @@ import type { ScanFrameCapture } from '../../barcode-scan/scanFrameCapture';
 
 vi.mock('../../../api/http', () => ({ api: { get: vi.fn(), post: vi.fn(), put: vi.fn() } }));
 
-const mocks = vi.hoisted(() => ({ schedule: undefined as ScheduleSeibanDetail | undefined, scheduleRefetch: vi.fn(), scanValue: 'SCANNED', realBranches: false, branchError: false, branchLoading: false, branchFetching: false, refetch: vi.fn(), branches: [] as { id: string; branchNo: number; shelfCodeRaw: string }[] }));
+const mocks = vi.hoisted(() => ({ schedule: undefined as ScheduleSeibanDetail | undefined, scheduleReadAt: 0, scheduleRefetch: vi.fn(), scanValue: 'SCANNED', realBranches: false, branchError: false, branchLoading: false, branchFetching: false, refetch: vi.fn(), branches: [] as { id: string; branchNo: number; shelfCodeRaw: string }[] }));
 const shelfOptions = vi.hoisted(() => ({ extra: false }));
-vi.mock('../../../api/hooks/schedule-seibans', () => ({ scheduleSeibanQueryKey: ['mobile-placement', 'schedule-seibans'], useScheduleSeiban: () => ({ data: mocks.schedule, refetch: mocks.scheduleRefetch }) }));
+vi.mock('../../../api/hooks/schedule-seibans', () => ({ scheduleSeibanQueryKey: ['mobile-placement', 'schedule-seibans'], useScheduleSeiban: () => ({ data: mocks.schedule, dataUpdatedAt: mocks.scheduleReadAt, refetch: mocks.scheduleRefetch }) }));
 vi.mock('../local-data/mobileLocalDataSync', () => ({ syncMobileLocalData: vi.fn() }));
 vi.mock('../../../api/client', () => ({
   getOrderPlacementBranches: vi.fn(), getMobilePlacementShelfMachines: vi.fn(),
@@ -103,6 +103,7 @@ beforeEach(async () => {
   delete window.HaizenNative;
   localStorage.clear();
   mocks.schedule = undefined;
+  mocks.scheduleReadAt = Date.now();
   mocks.scanValue = 'SCANNED';
   shelfOptions.extra = false;
   mocks.realBranches = false; mocks.branches = []; mocks.branchError = false; mocks.branchLoading = false; mocks.branchFetching = false;
@@ -1049,6 +1050,16 @@ describe('Haizen schedule target', () => {
     mount('/kiosk/mobile-placement?scheduleFseiban=FS1');
     typeSlips(); await screen.findByRole('status', { name: '一致' });
     expect(screen.queryByText('別の製番')).not.toBeInTheDocument();
+  });
+  it('checks again when the verified mark comes from an old copy saved on the phone', async () => {
+    scheduleTarget('verified');
+    mocks.scheduleReadAt = Date.now() - 60 * 60_000;
+    mount('/kiosk/mobile-placement?scheduleFseiban=FS1&scheduleProductNo=0002178005');
+    mocks.scanValue = '0002178005';
+    fireEvent.click(screen.getByRole('button', { name: '移動票を読む' }));
+    fireEvent.click(screen.getByText('scan'));
+    await waitFor(() => expect(screen.getByRole('button', { name: '移動票を読む' })).toHaveTextContent('0002178005'));
+    expect(screen.queryByRole('status', { name: '一致' })).not.toBeInTheDocument();
   });
   it('resumes a previously verified part with only a fresh transfer scan', async () => {
     scheduleTarget('verified');
