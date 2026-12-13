@@ -147,6 +147,9 @@ PI4_KIOSK_RELEASE_FILES = frozenset(
         # the release staged nothing on the kiosks (2026-10-02, #1650).
         "infrastructure/ansible/inventory.yml",
         "infrastructure/ansible/templates/status-agent.conf.j2",
+        # release_kiosk builds its agent lists, images, env files and Compose
+        # services from the catalog, so a catalog-only change must reach every kiosk.
+        "scripts/deploy/client-agent-catalog.json",
         *(agent.env_template for agent in _PI4_CATALOG_AGENTS),
         "scripts/deploy/rolling_release/terminal_device_maintenance.py",
         "clients/status-agent/status-agent.py",
