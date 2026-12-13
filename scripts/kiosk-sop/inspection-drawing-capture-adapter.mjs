@@ -113,6 +113,7 @@ async function installApiFixtures(page, sheetId, unexpectedRequests) {
   await page.route((url) => url.pathname.startsWith('/api/'), async (route) => {
     const path = new URL(route.request().url()).pathname;
     if (path === '/api/system/deploy-status') return route.fulfill({ json: { isMaintenance: false } });
+    if (path === '/api/mobile-placement/client-capabilities') return route.fulfill({ json: { planningBoardOfflineEnabled: false } });
     if (path === '/api/kiosk/config') return route.fulfill({ json: { defaultMode: 'tag', clientStatus: null } });
     if (path === '/api/kiosk/call/targets') return route.fulfill({ json: { selfClientId: 'sop-generator', targets: [] } });
     if (path === '/api/kiosk/inquiries/summary') return route.fulfill({ json: { isReceiver: false, unreadCount: 0 } });
