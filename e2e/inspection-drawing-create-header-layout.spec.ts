@@ -86,6 +86,10 @@ async function installMarkerDragApiMocks(page: Page) {
       await route.fulfill({ json: { isMaintenance: false } });
       return;
     }
+    if (path === '/api/mobile-placement/client-capabilities') {
+      await route.fulfill({ json: { planningBoardOfflineEnabled: false } });
+      return;
+    }
     if (path === '/api/kiosk/inquiries/summary') {
       await route.fulfill({ json: { isReceiver: false, unreadCount: 0 } });
       return;

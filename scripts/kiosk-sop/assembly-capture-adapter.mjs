@@ -139,6 +139,7 @@ async function installApiFixtures(page, sheetId, unexpectedRequests) {
       if (request.method() === 'DELETE') return route.fulfill({ status: 204 });
     }
     if (path === '/api/system/deploy-status') return json(route, { isMaintenance: false });
+    if (path === '/api/mobile-placement/client-capabilities') return json(route, { planningBoardOfflineEnabled: false });
     if (path === '/api/kiosk/config') return json(route, { defaultMode: 'tag', clientStatus: null });
     if (path === '/api/kiosk/call/targets') return json(route, { selfClientId: 'sop-generator', targets: [] });
     if (path === '/api/kiosk/inquiries/summary') return json(route, { isReceiver: false, unreadCount: 0 });

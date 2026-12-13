@@ -27,7 +27,7 @@
 
 ## Surprises & Discoveries
 
-2026-11-10 PR 2: 有効化は `procedureBoardEnabled` と同じ端末別の管理経路を採用する。新規migration `20261110100000_add_client_planning_board_offline_enabled` は `ADD COLUMN ... BOOLEAN NOT NULL DEFAULT false` の1文だけで、データ更新を行わない。管理画面の「製番ボード圏外表示」で保存し、キオスクは認証済み `GET /mobile-placement/client-capabilities` → `getClientCapabilities` → `ClientDevice` の経路で値を読む。ページのmount時に1回取得し、未取得・失敗・値欠落・falseは従来動作、trueのみ既定の数値設定で圏外対応を有効にする。取得後の変更はページを開き直して反映する。ビルド設定への接続案と未適用パッチは採用しない。
+2026-11-10 PR 2: 有効化は `procedureBoardEnabled` と同じ端末別の管理経路を採用する。新規migration `20261110100000_add_client_planning_board_offline_enabled` は `ADD COLUMN ... BOOLEAN NOT NULL DEFAULT false` の1文だけで、データ更新を行わない。管理画面の「圏外表示」（2026-12-13 に「製番ボード圏外表示」から改名）で保存し、キオスクは認証済み `GET /mobile-placement/client-capabilities` → `getClientCapabilities` → `ClientDevice` の経路で値を読む。ページのmount時に1回取得し、未取得・失敗・値欠落・falseは従来動作、trueのみ既定の数値設定で圏外対応を有効にする。取得後の変更はページを開き直して反映する。ビルド設定への接続案と未適用パッチは採用しない。
 
 端末フラグ追加の対象検証: APIはルート・capabilities・既存手順づくりの2ファイル15 tests、webは管理画面・ページ・Providerの3ファイル30 testsを実行した。true/false・欠落・取得失敗・取得中を確認する。DBはモックを使い、実DBへのmigration適用・実機確認は含めない。
 

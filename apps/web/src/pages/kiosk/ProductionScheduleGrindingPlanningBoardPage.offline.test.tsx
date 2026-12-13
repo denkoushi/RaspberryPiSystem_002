@@ -316,7 +316,7 @@ describe('planning board offline page', () => {
     await mount(); reachable = false; await advance(15000);
     current = { ...current, sourceRevision: 'revision-2', items: current.items.map((item) => ({ ...item, fhinmei: '最新部品' })) };
     reachable = true; await advance(5000); expect(screen.getByText('圏外')).toBeVisible();
-    await advance(5000); expect(screen.getByText('復帰')).toBeVisible(); expect(screen.getByText('最新に更新しました')).toBeVisible();
+    await advance(5000); expect(screen.getByText('復帰')).toBeVisible(); expect(screen.getByText('つながりました')).toBeVisible();
     fireEvent.click(screen.getByRole('button', { name: 'ガント', exact: true }));
     expect(screen.getByText('最新部品')).toBeVisible();
     const probes = probeCalls();
