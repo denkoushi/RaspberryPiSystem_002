@@ -578,7 +578,7 @@ export async function registerProductionScheduleGrindingPlanningBoardRoute(
     const body = z.object({ sourceRevision: sourceRevisionSchema, expectedUncheckedFseibans,
       uncheckedFseibans: z.array(z.string().trim().min(1).max(100))
     }).parse(request.body);
-    const previous = await getOrCreateState(scope.siteKey, []);
+    const previous = await getOrCreateState(scope.siteKey);
     const previousUnchecked = await readStateUncheckedFseibans(previous, prisma);
     const result = await updateGrindingPlanningBoardSeibanChecks({ siteKey: scope.siteKey, ...body });
     const unchecked = new Set(result.uncheckedFseibans);
@@ -596,7 +596,7 @@ export async function registerProductionScheduleGrindingPlanningBoardRoute(
       const { clientDevice } = await deps.requireClientDevice(request.headers['x-client-key']);
       const scope = deps.resolveLocationScopeContext(clientDevice);
       const body = orderBodySchema.parse(request.body);
-      const previousOrder = new Set(stateOrder(await getOrCreateState(scope.siteKey, [])));
+      const previousOrder = new Set(stateOrder(await getOrCreateState(scope.siteKey)));
       const result = await updateGrindingPlanningBoardSeibanOrder({
         siteKey: scope.siteKey, ...body, ...(request.method === 'POST' ? { addByDueDate: true } : {})
       });

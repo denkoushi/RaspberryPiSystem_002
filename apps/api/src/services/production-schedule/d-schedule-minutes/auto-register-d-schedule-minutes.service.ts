@@ -155,7 +155,7 @@ export async function autoRegisterDScheduleMinutes(input: { runId: string; block
         const checkpointBoard = recheckBoard || repositionBoard;
         await reconcile(previousOwnership.planningBoards[siteKey] ?? inherited, ownership.planningBoards[siteKey] ?? [],
         otherOwnership.planningBoards[siteKey] ?? otherInherited, async () => {
-          const state = await getOrCreateState(siteKey, []);
+          const state = await getOrCreateState(siteKey);
           const entries = stateOrder(state);
           const needsWrite = recheckBoard && (state.uncheckedFseibans == null ? entries : stateUncheckedFseibans(state))
             .some((fseiban) => rechecked.has(fseiban));

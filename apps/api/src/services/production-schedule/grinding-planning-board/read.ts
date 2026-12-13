@@ -124,7 +124,7 @@ async function preparePlanningPayload(params: PlanningPayloadRequest, perf: Retu
   // Capture the state returned by the ensure/read and then compare it with the
   // state fields in the generation token. A final token after the source/load
   // work still rejects CSV, state, or override updates during the request.
-  const stateForRead = await perf.measure('state', () => getOrCreateState(params.siteKey, [], prisma));
+  const stateForRead = await perf.measure('state', () => getOrCreateState(params.siteKey, prisma));
   const order = stateOrder(stateForRead);
   const requestedFseibans = params.fseibans && params.fseibans.length > 0 ? uniqueFseibans(params.fseibans) : undefined;
   const completionFilter = params.completionFilter ?? 'all';
