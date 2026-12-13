@@ -20,6 +20,9 @@ PARTS = ("table", "boot", "root")
 STDIN_FILENAMES = {"table": "partition-table.sfdisk", "boot": "boot.tar", "root": "root.tar"}
 # Parts copied with rsync into a per-kiosk mirror on the Pi5, then snapshotted as files.
 MIRRORED_PARTS = ("boot", "root")
+# The table is stored last: restic can save a boot or root snapshot with unreadable
+# files (exit 3), and a run without its table is never taken as a complete backup.
+SNAPSHOT_ORDER = ("boot", "root", "table")
 REMOTE_SOURCES = {"boot": "/boot/firmware/", "root": "/"}
 KEEP_WEEKLY = 4
 KEEP_MONTHLY = 6
@@ -227,7 +230,7 @@ def part_source(snapshot: Mapping[str, object], part: str) -> PartSource:
     path = paths[0]
     if part in MIRRORED_PARTS and path == f"/{STDIN_FILENAMES[part]}":
         return PartSource("tar", path)
-    if part in MIRRORED_PARTS and path.startswith("/") and ".." not in path.split("/"):
+    if part in MIRRORED_PARTS and path.startswith("/") and path.endswith(f"/{part}") and ".." not in path.split("/"):
         return PartSource("tree", path)
     raise PlanError(f"snapshot {snapshot.get('id')} of {part} has an unexpected path {path!r}")
 

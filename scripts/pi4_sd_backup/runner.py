@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import argparse
 import datetime as dt
+import fcntl
 import json
 import os
 import subprocess
@@ -196,9 +197,9 @@ def forget_partial_snapshot(restic: Restic, target: plan.Target, part: str, run_
         if ids:
             restic(["forget", "--quiet", *ids])
             log("partial_snapshot_forgotten", host=target.host, part=part, snapshots=len(ids))
-    except subprocess.CalledProcessError as exc:
-        log("partial_snapshot_forget_failed", host=target.host, part=part, exit_code=exc.returncode,
-            **stderr_fields(exc.stderr))
+    except (subprocess.CalledProcessError, ValueError, KeyError) as exc:
+        log("partial_snapshot_forget_failed", host=target.host, part=part,
+            exit_code=getattr(exc, "returncode", None), **stderr_fields(getattr(exc, "stderr", None)))
 
 
 def back_up_host(settings: Settings, restic: Restic, target: plan.Target, run_id: str, run: Run) -> bool:
@@ -206,7 +207,7 @@ def back_up_host(settings: Settings, restic: Restic, target: plan.Target, run_id
     # offline or broken kiosk cannot produce a partial "latest" run.
     if not fetch_mirrors(settings, target, run):
         return False
-    for part in plan.PARTS:
+    for part in plan.SNAPSHOT_ORDER:
         if part == "table":
             args = plan.backup_args(target, part, run_id, ssh_user=settings.ssh_user)
         else:
@@ -239,16 +240,25 @@ def cmd_backup(
             raise plan.PlanError(f"unknown host(s): {', '.join(sorted(unknown))}")
         targets = [target for target in targets if target.host in hosts]
     run_id = now.strftime("%Y%m%dT%H%M%SZ")
-    restic.ensure_repository()
-    restic.unlock()
+    root = Path(settings.mirror_root)
+    root.mkdir(mode=0o700, parents=True, exist_ok=True)
+    # Two backups at once would let one rsync change a mirror while the other's
+    # restic reads it.
+    with open(root / ".lock", "w", encoding="utf-8") as lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError as exc:
+            raise plan.PlanError("another backup is running") from exc
+        restic.ensure_repository()
+        restic.unlock()
 
-    failed: list[str] = []
-    for target in targets:
-        log("host_start", host=target.host, run_id=run_id)
-        if back_up_host(settings, restic, target, run_id, run):
-            log("host_done", host=target.host, run_id=run_id)
-        else:
-            failed.append(target.host)
+        failed: list[str] = []
+        for target in targets:
+            log("host_start", host=target.host, run_id=run_id)
+            if back_up_host(settings, restic, target, run_id, run):
+                log("host_done", host=target.host, run_id=run_id)
+            else:
+                failed.append(target.host)
 
     retention_ok = True
     try:
@@ -346,6 +356,9 @@ def cmd_restore(settings: Settings, restic: Restic, host: str, device: str, conf
     snapshots = restic.snapshots()
     backup = plan.latest_complete_run(snapshots, host)
     by_id = {str(snapshot.get("id")): snapshot for snapshot in snapshots}
+    # Refuse an unreadable snapshot before anything on the card is erased.
+    for part in plan.MIRRORED_PARTS:
+        plan.part_source(by_id[backup.snapshot_ids[part]], part)
     required = int(_restore_bytes(snapshots, backup) * RESTORE_MARGIN)
     plan.check_restore_device(_device_facts(device, run), required_bytes=required)
     log("restore_start", host=host, run_id=backup.run_id, device=device)

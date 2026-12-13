@@ -137,11 +137,27 @@ class PartSourceTest(unittest.TestCase):
 
     def test_refuses_unexpected_paths(self) -> None:
         for snapshot in ({"id": "a"}, {"id": "a", "paths": ["/x", "/y"]}, {"id": "a", "paths": ["relative"]},
-                         {"id": "a", "paths": ["/m/../etc"]}):
+                         {"id": "a", "paths": ["/m/../root"]}, {"id": "a", "paths": ["/etc"]},
+                         {"id": "a", "paths": ["/boot.tar"]}):
             with self.assertRaises(plan.PlanError):
                 plan.part_source(snapshot, "root")
         with self.assertRaises(plan.PlanError):
             plan.part_source({"id": "a", "paths": ["/partition-table.sfdisk"]}, "table")
+
+    def test_restore_refuses_a_bad_snapshot_before_touching_the_card(self) -> None:
+        snapshots = full_run("raspi4-a", "20261004T030000Z", "r")
+        for record in snapshots:
+            record["paths"] = ["/etc"]
+        calls: list[list[str]] = []
+
+        def fake_run(args, **_kwargs):
+            calls.append(list(args))
+            return subprocess.CompletedProcess(args, 0, b"", b"")
+
+        settings = runner.Settings("/local", "", "/pw", "/rc", "/t", "denkon5sd02")
+        with self.assertRaises(plan.PlanError):
+            runner.cmd_restore(settings, FakeRestic(snapshots), "raspi4-a", "/dev/sdb", "raspi4-a", fake_run)
+        self.assertEqual(calls, [])
 
     def test_restore_uses_tar_for_old_runs_and_restic_restore_for_trees(self) -> None:
         restic = FakeRestic([])
@@ -414,9 +430,9 @@ class BackupRunTest(unittest.TestCase):
         self.assertEqual(exit_code, 1)
         backups = [call for call in restic.calls if call[0] == "backup"]
         a_parts = [next(arg for arg in call if arg.startswith("part:")) for call in backups if "raspi4-a" in call]
-        self.assertEqual(a_parts, ["part:table", "part:boot", "part:root"])
+        self.assertEqual(a_parts, ["part:boot", "part:root", "part:table"])
         a_backups = [call for call in backups if "raspi4-a" in call]
-        self.assertTrue(a_backups[2][-1].endswith("/mirror/raspi4-a/root"))
+        self.assertTrue(a_backups[1][-1].endswith("/mirror/raspi4-a/root"))
         # Both mirrors are fetched before any snapshot is taken.
         self.assertEqual([call[-2] for call in rsync.calls[:2]], ["tools01@10.0.0.1:/boot/firmware/", "tools01@10.0.0.1:/"])
         # The failing host stops after its first part.
@@ -456,6 +472,26 @@ class BackupRunTest(unittest.TestCase):
         self.assertIn(["forget", "--quiet", "partial-root"], restic.calls)
         events = [json.loads(line) for line in output.getvalue().splitlines()]
         self.assertEqual(events[-1]["failed_hosts"], ["raspi4-a"])
+
+    def test_run_stays_incomplete_when_the_partial_snapshot_cannot_be_forgotten(self) -> None:
+        partial = snapshot("partial-root", "raspi4-a", "root", "20261004T030000Z")
+        restic = FakeRestic([partial], backup_codes={("raspi4-a", "root"): 3}, fail_commands={"forget": 11})
+        with redirect_stdout(io.StringIO()):
+            self.assertEqual(self.run_backup(restic, ["raspi4-a"]), 1)
+        parts = [next(arg for arg in call if arg.startswith("part:")) for call in restic.calls if call[0] == "backup"]
+        # Without its table the run is never a complete backup, so restore cannot pick it.
+        self.assertEqual(parts, ["part:boot", "part:root"])
+
+    def test_second_backup_is_refused_while_one_runs(self) -> None:
+        import fcntl
+
+        with tempfile.TemporaryDirectory() as directory:
+            settings = runner.Settings("/local", "", "/pw", "/rc", "/targets.json", "denkon5sd02", directory)
+            with open(Path(directory) / ".lock", "w", encoding="utf-8") as held:
+                fcntl.flock(held, fcntl.LOCK_EX)
+                with patch.object(runner, "load_targets", return_value=[]), self.assertRaises(plan.PlanError):
+                    runner.cmd_backup(settings, FakeRestic([]), [], dt.datetime(2026, 10, 4, tzinfo=dt.timezone.utc),
+                                      None, FakeRsync())
 
     def test_forgets_and_prunes_only_when_something_expired(self) -> None:
         restic = FakeRestic(full_run("raspi4-a", "20260101T030000Z", "ancient")

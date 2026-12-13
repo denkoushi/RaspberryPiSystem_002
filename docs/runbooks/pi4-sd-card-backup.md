@@ -25,7 +25,7 @@ This installs `/opt/raspi-pi4-sd-backup` and rsync, creates the root-only direct
 
 ## First backup and enabling the weekly timer
 
-Start one backup by hand and follow it. The first run, and the first run after the 2026-12-13 change to rsync, copies every card in full and takes a few hours; later runs fetch only changed files. The first copy to Google Drive uploads everything over the slow link and may take much longer.
+Start one backup by hand and follow it. The first run, and the first run after the 2026-12-13 change to rsync, copies every card in full and takes a few hours; later runs fetch only changed files. After the change to rsync, the next copy to Google Drive also uploads about one full set of cards again, because file-tree snapshots do not share data with the old tar snapshots. A second backup started while one runs is refused (`refused`, "another backup is running"). The first copy to Google Drive uploads everything over the slow link and may take much longer.
 
     sudo systemctl start --no-block raspi-pi4-sd-backup.service
     journalctl -u raspi-pi4-sd-backup.service -f
