@@ -8,7 +8,7 @@ Pi4 キオスク上で `/dev/ttyACM*` 等のシリアル（CDC ACM）バーコ�
 |------|------|------|
 | `REST_HOST` | HTTP/WS バインド | `127.0.0.1` |
 | `REST_PORT` | ポート（7072 推奨、7071 は nfc-agent） | `7072` |
-| `SERIAL_DEVICE` | デバイスパス | `/dev/ttyACM0` |
+| `SERIAL_DEVICE` | デバイスパス。`auto` は `/dev/ttyACM*` と `/dev/ttyUSB*` が1台のときだけそれを使い(2秒ごとに数え直す)、0台は待ち、2台以上は開かない | `auto` |
 | `SERIAL_BAUD` | ボーレート | `9600` |
 | `LOG_LEVEL` | ログレベル | `INFO` |
 
@@ -23,5 +23,5 @@ poetry run python -m barcode_agent
 
 ## API
 
-- `GET /api/agent/status` — シリアル接続状態・最終スキャン等
+- `GET /api/agent/status` — シリアル接続状態・最終スキャン等。`candidateCount` は `auto` のときの候補の数(パス指定では `null`)
 - `WS /stream` — スキャンイベント（`type: barcodeScan`, `text`, `timestamp`, `eventId`）

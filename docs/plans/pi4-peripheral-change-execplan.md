@@ -39,8 +39,8 @@ Pi4 の機器の付け外しは、決定9が減らそうとしている「標準
 - [x] (2026-12-12) M2 の本番反映と受入。PR #3625(main `a0b26d84`)を Pi5 run `20261212-074908-a0fa0b`、Pi4 は kensaku-stonebase01 run `20261212-075713-ffd424` と残り7台 run `20261212-080754-27c714` で反映(すべて failed=0)。8台とも agent-plan 行は「continue=今の部品、install=-、remove=-」、agent-record-unwritten と agent-removal-incomplete は無し、コンテナは反映前と同じ。`/etc/raspi-release/installed-agents.json` は8台とも作られ、releaseSha は `a0b26d84`(進捗追跡の会話が確認)。時間: M2 で足した手順の合計は、1台目の回で 4.5 秒、残り7台の回で 20.8 秒(Pi5 の journal で各タスクの開始時刻の差を足した)。回全体は 9.9 分と 31.6 分で、変更前の構成を変えない8台の回(12/09〜12/11 の7回)は 30.7〜60.0 分と回ごとの差が大きい。足した分は約1%で、回ごとの差より小さい。
 - [x] (2026-12-13) M3: トルクの端末側の一式を標準の反映で届け、外すときと巻き戻すときの扱いを入れる(決定11)。2本の PR に分ける。
   - [x] (2026-12-12) M3a(届ける・保存と巻き戻し・入れるの解除): 6つのファイル(補助スクリプト、`adapter@` の unit、ガード本体、ガードの unit、udev 規則 90 と 99)を `release_kiosk_files` に載せ、切り替えで控えを取り、巻き戻しで戻す。切り替えの段(`release_kiosk/tasks/torque_host.yml`)は、ファイルが変わった回とトルクを入れる回だけアダプタを OFF にして `--status` で確かめる。変わらない回はガードが動き続けることだけを確かめる。アダプタが0個の端末は通し、2個以上は準備の段(何も変える前)で止める。巻き戻しは、この回で入れたガードを止めてからファイルを戻し、戻した後に udev を読み直してガードを再起動する(失敗しても他の部品の復元は止めず、最後に知らせる)。トルクの「入れる」は通常の反映で許し、`--torque-cutover` の回は残りもの(コンテナ1つ)の復元だけ許す。OFF にする手順は `roles/client/tasks/torque_controller_power_off.yml` に切り出して `roles/client` と共用する。試験は `scripts/deploy/tests/test_pi4_torque_host_m3.py`。
-  - [x] (2026-12-13) M3b(外す): 新しい入力を止め、未送信0件、使用権の解放、アダプタの OFF の実測がそろったときだけコンテナと `.env` を消す(`release_kiosk/tasks/torque_removal_quiesce.yml`)。PR #3649(main `9782139a`)を Pi5 run `20261212-212227-c87748`、kensaku-stonebase01 run `20261212-213055-112496`、残り run `20261212-214248-eb7bab` で反映(すべて failed=0)。agent-plan は各台これまでと同じ部品で install=- remove=-、agent-removal-incomplete と agent-record-unwritten は無し。今の inventory にトルクを無効にした端末は無いので、片付けの本番での動きは未発生。raspi4-sessaku-01 は電源断で外れ、戻りしだい進捗追跡の会話が単独で反映する。
-- [ ] M4: バーコードを全台に入れ、by-id で指す。移すと機種替えの手順と受入条件(決定9)。
+  - [x] (2026-12-13) M3b(外す): 新しい入力を止め、未送信0件、使用権の解放、アダプタの OFF の実測がそろったときだけコンテナと `.env` を消す(`release_kiosk/tasks/torque_removal_quiesce.yml`)。PR #3649(main `9782139a`)を Pi5 run `20261212-212227-c87748`、kensaku-stonebase01 run `20261212-213055-112496`、残り run `20261212-214248-eb7bab` で反映(すべて failed=0)。agent-plan は各台これまでと同じ部品で install=- remove=-、agent-removal-incomplete と agent-record-unwritten は無し。今の inventory にトルクを無効にした端末は無いので、片付けの本番での動きは未発生。raspi4-sessaku-01 は電源断で外れて未反映(次の Pi4 の反映で一緒に入れる。変わるのは反映の手順だけで、端末に置くファイルは無い)。
+- [ ] M4: バーコードを全台に入れ、つながっているリーダー1台を自動で使う(決定15)。移すと機種替えの手順と受入条件(決定9)。
 - [ ] M5: 部品の種類の一覧を1か所にまとめる(決定12)。
 - [ ] M6: 手順書を今の仕組みに合わせる。
 
@@ -149,6 +149,10 @@ M2 の作業フォルダは `fix/pi4-stop-disabled-agents`(#3625 でマージ済
 - 決定13: 端末が「どの部品を入れたか」を覚える方法は、M0 で2案(記録ファイル `/etc/raspi-release/installed-agents.json`、部品の `.env` の有無)を試し、親が選ぶ。記録ファイルなら「前の記録 + 入れた − 外した」で書き、今回の対象の集合からは作らない(`--allow-agent-skip` や `--torque-cutover` で縮むため)。`--torque-cutover` の回は書かない。「外す」は記録を先に書き換えてからコンテナを消す。比べる場面は、記録の初回作成、外す途中での中断、記録の書き込み失敗、記録の消失、cutover の回、`--allow-agent-skip` の回。反映が途中で止まっても安全に戻るほうを選ぶ。
   日付/担当: 2026-12-12、ユーザーが了承(選ぶのは親)。
   結果(2026-12-12、親): A2 に決めた。記録ファイルを使い、外すときは記録を先に書き換えてからコンテナと `.env` を消す。加えて、無効の部品にコンテナか `.env` が残っていれば記録に無くても外す。M0 の一覧(8場面×4案、中断の境目ごと)で、すべての行が安全だったのは A2 だけだった。A3(先に消してから記録)と B(`.env` を印にする)は、消した後や `.env` を書いた直後に止まると、次の反映で「続ける」の0個になって止まる(A3 が4件、B が4件)。A1 は上の Surprises のとおり。
+
+- 決定15: バーコードの接続先は by-id の名前で指さず、つながっているシリアル機器がちょうど1台ならそれを使う。2台以上なら使わずに知らせる。決定9の「by-id の名前で指す」を置き換える。
+  理由: by-id の名前は個体ごとに違い、リーダーを替えるたびに設定の書き換えと反映が要る。「現場は抜き差しだけ」(決定7)と食い違う。8台を読み取りで調べたところ、ほかのシリアル機器は1つも無かった。
+  日付/担当: 2026-12-13、ユーザーが決定。
 
 - 決定14: M1 の細部を次のとおりにする。
   送り方: status-agent は `/clients/status` の任意の項目 `peripherals`(部品ごとに `agent`、`connected`(真・偽・不明の null)、`expected`(今つながっているはずか))で送る。`logs` には載せない(毎分 ClientLog が増え、画面の最新5件が埋まるため)。項目の無い送信(macOS、Pi3、更新前の Pi4)は「変化なし」として扱う。NFC とバーコードの `expected` は常に真。トルクの `expected` は「使用権を持ち、かつ `connectAfter` を過ぎている」で、`connected` は `ready`。部品が応答しないときは `connected` を null にする。
@@ -301,9 +305,19 @@ M3a(実装済み、PR #3645): 補助スクリプト、`torque-bluetooth-adapter@
 
 CI について: `infrastructure/ansible/roles/release_kiosk`、`inventory.yml`、playbook、`standard-ansible-release.py` はトルクの組み合わせの判定対象である(`scripts/ci/classify_changes.py:240-268`)。`clients/torque-agent` に触れなければ新しい採用 PR は要らないが、別の採用 PR が未マージの間は、この計画の M2・M3 と inventory の PR も止まる(`.github/workflows/torque-release.yml:140`)。
 
-### M4: バーコードを全台に入れ、by-id で指す。移すと機種替え(決定9)
+### M4: バーコードを全台に入れ、つながっている1台を自動で使う。移すと機種替え(決定9・15)
 
-inventory で8台すべての `barcode_agent_enabled` を有効にし、`barcode_agent_serial_device` を `/dev/serial/by-id/` の名前で指す形にする。リーダーの無い端末でも部品が正常に起動し(`readerConnected` が false で HTTP 200)、M1 で「外れている」になることを確かめる。コンテナが開ける機器の範囲(`templates/client-compose.yml.j2:48-66`、`serial_reader.py:52-55`)が by-id の名前で開けるかを確かめ、必要なら直す。M2 の「入れる」で、今バーコードが無効の7台へ展開する(inventory で有効なのは StoneBase の1台だけ)。
+inventory で8台すべての `barcode_agent_enabled` を有効にし、`barcode_agent_serial_device` は書かない(既定の `auto`)。M2 の「入れる」で、今バーコードが無効の7台へ展開する(これまで有効なのは StoneBase の1台だけ)。
+
+M4 の仕様(2026-12-13、決定15):
+
+- 候補は `/dev/ttyACM*` と `/dev/ttyUSB*` の文字デバイスだけ(コンテナに許している major 166 と 188 に合う範囲)。`SERIAL_DEVICE=auto` のとき、2秒ごとに数え直す。1台ならそれを開く。0台なら待つ。2台以上なら1台も開かない。
+- 読んでいる間も、1行読むか1秒の読み取り待ちが切れるたびに数え直し、候補が今のもの1台だけでなくなったら閉じる(挿した順で結果が変わらないようにするため)。1台に戻れば自動で開く。待ち時間は延ばさない(挿してすぐ使えるように)。ログは状態が変わったときだけ出す。
+- `SERIAL_DEVICE` にパスを書いたときは今までどおりその機器だけを使う(延びる再接続の待ちも同じ)。
+- `/api/agent/status` に `candidateCount`(auto のときの候補の数、パス指定では null)を足す。
+- 知らせる: status-agent はバーコードの信号に `multiple` を足し、`candidateCount` が2以上なら異常(WARN)とする。今の endpoint や NFC の queue と同じ道なので、連続2回で警報と通知が1回出て、1台以下に戻ると回復になる。一度もリーダーをつないだことのない端末でも出る。M1 の `connected` は2台以上でも真にする(物はつながっており、「外れた」の警報を重ねて出さないため)。`candidateCount` の無い古い部品は正常とみなす。通知の文言は「バーコードリーダーが2台以上つながっています。1台にしてください。」。管理画面は変えない。
+- 反映: 先行の回は StoneBase と、新しくバーコードが入る端末1台にする(StoneBase には既に部品があり、「入れる」を通らないため)。
+- 現場にリーダーが無いので、本物のリーダーでの動きは試験で代え、次にリーダーをつないだときに確かめる。
 
 移す: バーコードと NFC は全台に入っているので、差し替えるだけでよい。トルクは使用権で受け渡す。端末の部品の構成を変える(入れる・外す)ときは、変更前と変更後の両方の inventory から対象を選び、その部品を使う全端末を同じ回に含める。移す元を外すのは、移す先で入れて確認が通った後にする。
 

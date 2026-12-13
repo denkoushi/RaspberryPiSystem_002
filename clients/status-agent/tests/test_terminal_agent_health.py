@@ -86,6 +86,24 @@ class TerminalAgentHealthTest(unittest.TestCase):
             recurrence = health.collect_logs(config, probe=self.nfc_payload(True, 1), now=NOW)
             self.assertNotEqual(recurrence[0]["context"]["episodeId"], old_episode)
 
+    def test_barcode_multiple_is_warn_and_recovers(self) -> None:
+        def payload(**extra):
+            return lambda *_a: {"readerConnected": True, **extra}
+
+        with tempfile.TemporaryDirectory() as directory:
+            config = {**self.config(directory), "TERMINAL_AGENT_HEALTH_NFC_ENABLED": "0",
+                      "TERMINAL_AGENT_HEALTH_BARCODE_ENABLED": "1"}
+            for ok in ({}, {"candidateCount": None}, {"candidateCount": 1}):
+                self.assertEqual(health.collect_logs(config, probe=payload(**ok), now=NOW), [])
+            health.collect_logs(config, probe=payload(candidateCount=2), now=NOW)
+            unhealthy = health.collect_logs(config, probe=payload(candidateCount=2), now=NOW)
+            self.assertEqual(len(unhealthy), 1)
+            self.assertEqual(unhealthy[0]["level"], "WARN")
+            self.assertEqual(unhealthy[0]["context"]["signal"], "multiple")
+            health.mark_logs_delivered(config, unhealthy)
+            recovered = health.collect_logs(config, probe=payload(candidateCount=1), now=NOW)
+            self.assertEqual(recovered[0]["level"], "INFO")
+
     def test_disabled_collector_does_not_touch_state(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "health.json"
@@ -104,6 +122,9 @@ class TerminalAgentHealthTest(unittest.TestCase):
         cases = [
             ("barcode", {"readerConnected": False}, False, True),
             ("barcode", {"readerConnected": True}, True, True),
+            ("barcode", {"readerConnected": False, "candidateCount": 2}, True, True),
+            ("barcode", {"readerConnected": False, "candidateCount": None}, False, True),
+            ("barcode", {"readerConnected": False, "candidateCount": True}, False, True),
             ("torque", {"ready": True, "leaseOwned": True}, True, True),
             ("torque", {"ready": False, "leaseOwned": True, "connectAfter": later}, False, False),
             ("torque", {"ready": False, "leaseOwned": True, "connectAfter": earlier}, False, True),
@@ -114,7 +135,7 @@ class TerminalAgentHealthTest(unittest.TestCase):
             self.assertEqual(
                 report, {"agent": agent, "connected": connected, "expected": expected}
             )
-            self.assertEqual(len(_obs), 1)
+            self.assertEqual(len(_obs), 2 if agent == "barcode" else 1)
 
     def test_collect_returns_logs_and_reports_and_drops_stale_keys(self) -> None:
         with tempfile.TemporaryDirectory() as directory:

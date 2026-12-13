@@ -119,7 +119,7 @@ Ansibleはinventoryで有効なNFC、バーコード、トルクレンチAgent�
 | Agent | 異常条件 |
 | --- | --- |
 | NFC | status到達不能、`readerConnected`がtrueでない、または`queueSize`が0でない |
-| Barcode | status到達不能、または`readerConnected`がtrueでない |
+| Barcode | status到達不能、`readerConnected`がtrueでない(`candidateCount`が2以上のときは接続扱い)、または`candidateCount`が2以上(リーダーが2台以上。WARN) |
 | Torque | health到達不能、または`ok`がtrueでない |
 
 同一episodeでは通知を1件に抑え、復旧をINFOで記録した後の再発は新しいepisodeとして通知します。NFC UID、`lastEvent`、token、URL、Agentの生レスポンスは状態ファイル・ClientLog・Slackへ送りません。APIが受理できなかったログは通知済みにせず、次のtimer実行で再送します。Slack配送自体の一時失敗は、既存AlertDeliveryが再試行します。

@@ -57,7 +57,7 @@ AGENTS: Mapping[str, AgentSpec] = {
     "barcode": AgentSpec(
         "TERMINAL_AGENT_HEALTH_BARCODE_ENABLED",
         "http://127.0.0.1:7072/api/agent/status",
-        ("endpoint",),
+        ("endpoint", "multiple"),
     ),
     "torque": AgentSpec(
         "TERMINAL_AGENT_HEALTH_TORQUE_ENABLED",
@@ -138,6 +138,12 @@ def _http_probe(endpoint: str, timeout: float) -> Mapping[str, object]:
     return value
 
 
+def _has_multiple_readers(payload: Mapping[str, object]) -> bool:
+    # candidateCount が無い古い部品や null は正常とみなす
+    count = payload.get("candidateCount")
+    return isinstance(count, int) and not isinstance(count, bool) and count >= 2
+
+
 def evaluate_agent(agent: str, payload: Mapping[str, object]) -> list[SignalObservation]:
     if agent == "nfc":
         queue_size = payload.get("queueSize")
@@ -156,7 +162,12 @@ def evaluate_agent(agent: str, payload: Mapping[str, object]) -> list[SignalObse
                 queue_size if isinstance(queue_size, int) and not isinstance(queue_size, bool) else None,
             ),
         ]
-    if agent in ("barcode", "torque"):
+    if agent == "barcode":
+        return [
+            SignalObservation(agent, "endpoint", True, "ERROR"),
+            SignalObservation(agent, "multiple", not _has_multiple_readers(payload), "WARN"),
+        ]
+    if agent == "torque":
         return [SignalObservation(agent, "endpoint", True, "ERROR")]
     raise ValueError("unknown terminal agent")
 
@@ -167,7 +178,9 @@ def _peripheral_report(
     if agent in ("nfc", "barcode"):
         return {
             "agent": agent,
-            "connected": payload.get("readerConnected") is True,
+            # 2台以上は物がつながっているので、外れた警報を重ねない
+            "connected": payload.get("readerConnected") is True
+            or (agent == "barcode" and _has_multiple_readers(payload)),
             "expected": True,
         }
     lease = payload.get("leaseOwned") is True
