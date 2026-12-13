@@ -1075,3 +1075,31 @@ Setup: Mac, hybrid retriever with DGX embeddings through the tunnel, snapshot `n
 C2 is kept: held-out status stays inside the main spread (39-40), targets shown do not drop, stage-v1 precision and the number of records shown per set are unchanged (held-out records shown 57-60, 30-33, 25 across all runs), so the judge did not become more lenient. Planner calls and plans are unchanged (`source-compatibility.test.mjs` results digest unchanged; only the inputs digest was re-captured). Production effect: about 3,600 fewer characters per content question on the Pi 5 and in the nightly flywheel; the nightly numbers after deploy are compared against a changed judge prompt.
 
 Private files: `runs/compaction-20261118/{base1,base2,c1a,c1b,c2a,c2b}-*.json` and `.log`, `work/compaction/captured-inputs.json` (two dev questions).
+
+### 2026-12-13: voice question routing on the business LLM, 16 of 18 labels correct, about 1.0-1.7 s per call; a registration how-to sent to the slow path is fixed (measurement and change)
+
+Question: how fast and how accurately does the business LLM sort a voice question into a type (#3638, and #3648 for garbled speech)?
+
+Setup: the owner ran `route-bench.mjs` on 2026-12-13 08:18 JST inside the Pi 5 API container, against model `system-prod-primary`. It sends only the classification call, with the same system prompt as `business-hermes-voice-router.ts`, three times per question at temperature 0. It does not go through the Chat, so the times exclude the wait for the model to be ready, the reading of the data, and the answer.
+
+| Expected type | Questions | Correct (all 3 runs) | Median per question (ms) |
+| --- | --- | --- | --- |
+| grinding_schedule | 4 | 4 | 1,019-1,149 |
+| grinding_arrived | 1 | 1 | 1,032 |
+| nonconformity | 2 | 2 | 1,162-1,451 |
+| work_instruction | 1 | 1 | 1,193 |
+| operation_guide | 2 | 1 | 1,131-1,182 |
+| complex | 2 | 1 | 1,024-1,662 |
+| unsupported | 3 | 3 | 956-1,571 |
+| unclear | 3 | 3 | 998-1,213 |
+
+The slowest single call was 1,759 ms. The mishearing 「今日の検索の予定は」 and the correction 「違う、研削」 were both read as the grinding schedule. The three garbled texts were `unclear`, and a comparison of three part numbers was not. The bench added the repetition note to those four rows by hand; production adds it only at a repetition coverage of 0.5 or more, which holds for two of them (0.93 and 0.86) and not for 「えーと」 repeated with spaces (0.00) or the comparison (0.21). Those two rows therefore do not measure what production sends.
+
+The two misses were the same in all three runs:
+
+- 「先月の不適合は何件」: `complex` expected, `nonconformity` returned. No effect on the answer: `nonconformity`, `work_instruction` and `complex` all continue to the same source search and Hermes call with the same question, and the type is only recorded.
+- 「チップの登録手順は」: `operation_guide` expected, `work_instruction` returned. The turn loses the immediate guide answer and goes to Hermes, whose guide search does not look the subject up in the kiosk's registered names. In October that path took 19 to 38 seconds for this question (consultation records of 2026-10-14 and 10-15) and the answer varied: likely steps from two screens with a request to name the screen, or a question back (`kiosk-operation-guide-accuracy-log.md`). So the known cost is a slow and unsure answer; whether it is wrong today is not established. Today's answer on that path was not run.
+
+Change: a voice turn typed `work_instruction` goes to the operation guide when it is a how-to question, its subject is registered in the kiosk (inventory, tool, measuring instrument, rigging), the guide of that subject's own screens matches, and it has no product word (品番, 製番, 部品, 工程 and similar, which are also keywords of the 配膳 guides). On the real guide documents with sample names, 「チップの登録手順は」 and 「ノギスの持出の仕方」 go to the guide, while 「品番 … の切削の作業手順は」, 「品番 … のチップの交換手順は」, 「この部品の組立手順を教えて」, 「切削油の加工手順を教えて」 and 「チップの交換手順は」 stay on the source search. The wider condition used for typed `operation_guide` turns was rejected here: generic guide keywords (品番, 組立) matched product procedures. The prompt was not changed, so the label numbers above still hold.
+
+Before and after for the whole answer are not measured yet: the grinding app has to send voice questions first, then `voiceRoute` and the answer time in the consultation records give them.

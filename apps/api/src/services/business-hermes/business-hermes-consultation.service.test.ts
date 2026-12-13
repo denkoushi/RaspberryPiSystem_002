@@ -13,6 +13,7 @@ import { BusinessHermesConsultationService, troubleCategory } from './business-h
 import { CACHED_QUESTION_PREFIX, SOURCE_QUESTION_PREFIX } from './business-hermes-answer-cache.js';
 import { projectTrustedEvidence } from './business-hermes-evidence.js';
 import { KioskOperationGuideIndex } from '../assembly/kiosk-operation-guide.service.js';
+import { masterNamesSubjectResolver } from '../assembly/kiosk-operation-guide-subject.js';
 import { VOICE_UNCLEAR_ANSWER, BusinessHermesVoiceAnswer } from './business-hermes-voice-answer.js';
 import { modelState, signageToolProposal } from './business-hermes-responses.js';
 
@@ -2726,6 +2727,50 @@ describe('voice questions', () => {
     expect(result.confirmation).toBeUndefined();
     expect(voice.directText).not.toHaveBeenCalled();
     expect(fetchImpl).toHaveBeenCalled();
+  });
+
+  it.each([
+    { question: 'チップの登録手順は', guide: '在庫の準備' },
+    { question: 'ノギスの持出の仕方', guide: '計測機器 持出' },
+    { question: 'チップの交換手順は', guide: undefined },
+    { question: '品番 0003203377 の切削の作業要領', guide: undefined },
+    { question: '品番 0003203377 の切削の作業手順は', guide: undefined },
+    { question: '品番 0003203377 のチップの交換手順は', guide: undefined },
+    { question: 'この工程のチップの交換手順は', guide: undefined },
+    { question: 'この部品の組立手順を教えて', guide: undefined },
+    { question: '切削油の加工手順を教えて', guide: undefined }
+  ])('sends $question routed as a work instruction to the guide: $guide', async ({ question, guide }) => {
+    const fixture = dbFixture(true);
+    const fetchImpl = vi.fn().mockImplementation(async () => new Response(`data: ${JSON.stringify({ type: 'response.completed', response: {
+      status: 'completed', output_text: JSON.stringify({ message: '通常の回答', needsClarification: false }) } })}\n\n`));
+    const resolve = masterNamesSubjectResolver({ inventoryItems: ['超硬チップ', '切削油'], tools: [], instruments: ['ノギス 150mm'], riggingGear: [] });
+    const voice = { ...voiceAnswer('work_instruction', false, null), route: vi.fn().mockResolvedValue({ ...route('work_instruction', false), question }) };
+    const service = new BusinessHermesConsultationService({ db: fixture.db as never, fetchImpl, voiceAnswer: voice as never,
+      operationGuide: KioskOperationGuideIndex.fromDirectory(fileURLToPath(new URL('../../../../../docs/kiosk-operation-guide', import.meta.url))),
+      subjectResolver: { resolve: async (terms: string[]) => resolve(terms) },
+      config: { baseUrl: 'http://hermes.local', apiKey: 'secret', model: 'chat' } });
+    const result = await service.chat({ caller: testCaller, consultationId, message: question, voice: {} });
+    expect(result.status).toBe('ready');
+    expect((result as { guide?: { screen: string } }).guide?.screen).toBe(guide);
+    if (guide) expect(fetchImpl).not.toHaveBeenCalled();
+    else expect(fetchImpl).toHaveBeenCalled();
+  });
+
+  it('answers a voice how-to from the guide right after another guide answer', async () => {
+    const fixture = dbFixture(true);
+    const fetchImpl = vi.fn();
+    const questions = [['operation_guide', '製番ボードで順位を変えるには'], ['work_instruction', 'チップの登録手順は']] as const;
+    const voice = { ...voiceAnswer('operation_guide', true, null), route: vi.fn() };
+    for (const [type, question] of questions) voice.route.mockResolvedValueOnce({ ...route(type, type === 'operation_guide'), question });
+    const service = new BusinessHermesConsultationService({ db: fixture.db as never, fetchImpl, voiceAnswer: voice as never,
+      operationGuide: KioskOperationGuideIndex.fromDirectory(fileURLToPath(new URL('../../../../../docs/kiosk-operation-guide', import.meta.url))),
+      subjectResolver: { resolve: async (terms: string[]) => terms.includes('チップ') ? ['inventory'] : [] } });
+    const results = [];
+    for (const [, message] of questions) results.push(await service.chat({ caller: testCaller, consultationId, message, voice: {} }));
+    const screens = results.map((result) => (result as { guide?: { screen: string } }).guide?.screen);
+    expect(screens[0]).toBeTruthy();
+    expect(screens[1]).toBe('在庫の準備');
+    expect(fetchImpl).not.toHaveBeenCalled();
   });
 
   it('falls through to the normal path when a direct type has no text', async () => {
