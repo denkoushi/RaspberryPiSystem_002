@@ -30,6 +30,10 @@ import terminal_device_maintenance  # noqa: E402
 DEFAULT_STATE_FILE = Path("/run/raspi-status-agent/terminal-agent-health.json")
 DEFAULT_TIMEOUT_SECONDS = 3.0
 FAILURE_THRESHOLD = 2
+# A newly enabled agent (first seen in TERMINAL_AGENTS_JSON) is still starting when the
+# release runs status-agent right after recreating containers; its endpoint failures are
+# not counted for this long. An agent that still does not answer alerts after the grace.
+STARTUP_GRACE_SECONDS = 180
 
 
 @dataclass(frozen=True)
@@ -289,6 +293,38 @@ def _log_entry(
     }
 
 
+def _parse_iso(value: object) -> Optional[dt.datetime]:
+    if not isinstance(value, str):
+        return None
+    try:
+        parsed = dt.datetime.fromisoformat(value)
+    except ValueError:
+        return None
+    if parsed.tzinfo is None:
+        return None
+    return parsed
+
+
+def _first_seen(
+    state: Mapping[str, object], enabled: list[EnabledAgent], observed_at: str
+) -> dict[str, str]:
+    stored = state.get("agentsFirstSeenAt")
+    stored = stored if isinstance(stored, dict) else {}
+    result: dict[str, str] = {}
+    for entry in enabled:
+        value = stored.get(entry.agent)
+        result[entry.agent] = value if _parse_iso(value) is not None else observed_at
+    return result
+
+
+def _in_startup_grace(first_seen_at: str, now: dt.datetime) -> bool:
+    first_seen = _parse_iso(first_seen_at)
+    if first_seen is None:
+        return False
+    elapsed = (now - first_seen).total_seconds()
+    return 0 <= elapsed < STARTUP_GRACE_SECONDS
+
+
 def collect_logs(
     config: Mapping[str, str],
     *,
@@ -335,6 +371,8 @@ def collect(
     logs: list[LogEntry] = []
     peripherals: list[dict[str, object]] = []
     observed_at = observed_at_iso(now)
+    current = dt.datetime.fromisoformat(observed_at)
+    first_seen = _first_seen(state, enabled, observed_at)
     leases = terminal_device_maintenance.parse_active_leases_json(
         config.get("TERMINAL_AGENT_MAINTENANCE_LEASES_JSON", "{}"),
         known_agents=known_services(config, enabled),
@@ -391,6 +429,13 @@ def collect(
                     signals.pop(key, None)
                 continue
 
+            if (
+                observation.signal == "endpoint"
+                and previous_count == 0
+                and _in_startup_grace(first_seen[entry.agent], current)
+            ):
+                continue
+
             count = previous_count + 1
             signals[key] = {
                 "episodeId": episode_id,
@@ -409,7 +454,10 @@ def collect(
                     )
                 )
 
-    save_state(path, {"schemaVersion": 1, "signals": signals})
+    save_state(
+        path,
+        {"schemaVersion": 1, "signals": signals, "agentsFirstSeenAt": first_seen},
+    )
     return logs, peripherals
 
 
@@ -444,4 +492,6 @@ def mark_logs_delivered(config: Mapping[str, str], logs: list[object]) -> None:
             continue
         changed = True
     if changed:
-        save_state(path, {"schemaVersion": 1, "signals": signals})
+        updated = dict(state)
+        updated["signals"] = signals
+        save_state(path, updated)

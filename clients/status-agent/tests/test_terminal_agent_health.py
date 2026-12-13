@@ -15,6 +15,7 @@ import terminal_agent_health as health  # noqa: E402
 
 
 NOW = dt.datetime(2026, 7, 29, 0, 0, tzinfo=dt.timezone.utc)
+AFTER_GRACE = NOW + dt.timedelta(seconds=health.STARTUP_GRACE_SECONDS)
 ENDPOINTS = {
     "nfc": "http://127.0.0.1:7071/api/agent/status",
     "barcode": "http://127.0.0.1:7072/api/agent/status",
@@ -193,8 +194,10 @@ class TerminalAgentHealthTest(unittest.TestCase):
             def unavailable(_endpoint: str, _timeout: float):
                 raise TimeoutError("http://127.0.0.1:7071 leaked")
 
+            # Seen first now; failures count once its startup grace is over.
             self.assertEqual(health.collect_logs(config, probe=unavailable, now=NOW), [])
-            logs, peripherals = health.collect(config, probe=unavailable, now=NOW)
+            self.assertEqual(health.collect_logs(config, probe=unavailable, now=AFTER_GRACE), [])
+            logs, peripherals = health.collect(config, probe=unavailable, now=AFTER_GRACE)
             self.assertEqual(
                 peripherals, [{"agent": "nfc", "connected": None, "expected": True}]
             )
@@ -202,6 +205,62 @@ class TerminalAgentHealthTest(unittest.TestCase):
             self.assertEqual(logs[0]["level"], "ERROR")
             self.assertEqual(logs[0]["context"]["signal"], "endpoint")
             self.assertNotIn("7071", str(logs))
+
+    def test_newly_enabled_agent_endpoint_failures_wait_for_startup_grace(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            config = self.config(directory)
+            health.collect_logs(config, probe=self.nfc_payload(), now=NOW)
+            config["TERMINAL_AGENTS_JSON"] = agents_json("nfc", "barcode")
+            starting = NOW + dt.timedelta(seconds=60)
+
+            def barcode_down(endpoint: str, timeout: float):
+                if endpoint == ENDPOINTS["barcode"]:
+                    raise ConnectionRefusedError("starting")
+                return self.nfc_payload()(endpoint, timeout)
+
+            # The release runs status-agent and restarts its timer back to back.
+            self.assertEqual(health.collect_logs(config, probe=barcode_down, now=starting), [])
+            self.assertEqual(health.collect_logs(config, probe=barcode_down, now=starting), [])
+            within = starting + dt.timedelta(seconds=health.STARTUP_GRACE_SECONDS - 1)
+            self.assertEqual(health.collect_logs(config, probe=barcode_down, now=within), [])
+
+            after = starting + dt.timedelta(seconds=health.STARTUP_GRACE_SECONDS)
+            self.assertEqual(health.collect_logs(config, probe=barcode_down, now=after), [])
+            logs = health.collect_logs(config, probe=barcode_down, now=after)
+            self.assertEqual(len(logs), 1)
+            self.assertEqual(logs[0]["context"]["agent"], "barcode")
+            self.assertEqual(logs[0]["context"]["signal"], "endpoint")
+
+    def test_startup_grace_survives_delivery_and_restarts_after_reenable(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            config = self.config(directory)
+
+            def unavailable(_endpoint: str, _timeout: float):
+                raise TimeoutError("down")
+
+            health.collect_logs(config, probe=self.nfc_payload(), now=NOW)
+            health.collect_logs(config, probe=unavailable, now=AFTER_GRACE)
+            logs = health.collect_logs(config, probe=unavailable, now=AFTER_GRACE)
+            self.assertEqual(len(logs), 1)
+            health.mark_logs_delivered(config, logs)
+            state = json.loads((Path(directory) / "health.json").read_text())
+            self.assertIn("nfc", state["agentsFirstSeenAt"])
+
+            # Disabling forgets the agent; enabling it again starts a new grace.
+            config["TERMINAL_AGENTS_JSON"] = agents_json("barcode")
+            health.collect_logs(config, probe=self.nfc_payload(), now=AFTER_GRACE)
+            config["TERMINAL_AGENTS_JSON"] = agents_json("nfc", "barcode")
+            later = AFTER_GRACE + dt.timedelta(seconds=60)
+            self.assertEqual(health.collect_logs(config, probe=unavailable, now=later), [])
+            self.assertEqual(health.collect_logs(config, probe=unavailable, now=later), [])
+
+    def test_non_endpoint_signals_are_not_held_by_startup_grace(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            config = self.config(directory)
+            health.collect_logs(config, probe=self.nfc_payload(True, 3), now=NOW)
+            logs = health.collect_logs(config, probe=self.nfc_payload(True, 3), now=NOW)
+            self.assertEqual(len(logs), 1)
+            self.assertEqual(logs[0]["context"]["signal"], "queue")
 
     def test_lease_targeting_disabled_agent_raises(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
