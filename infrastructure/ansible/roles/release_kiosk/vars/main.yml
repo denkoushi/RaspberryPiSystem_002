@@ -14,7 +14,7 @@ release_kiosk_known_agent_services: "{{ release_kiosk_client_agent_catalog.agent
 # The hostVar inputs must be literals; scripts/ci/tests/test_agent_guard_inputs_literal.py enforces it.
 release_kiosk_enabled_agent_services: >-
   {{ lookup('ansible.builtin.template',
-      release_kiosk_controller_root ~ '/infrastructure/ansible/templates/client-agent-enabled-services.j2',
+      release_kiosk_notice_project_dir ~ '/infrastructure/ansible/templates/client-agent-enabled-services.j2',
       template_vars={'client_agent_catalog': release_kiosk_client_agent_catalog}) | from_json }}
 
 # Each agent image is ghcr.io/<owner>/raspisys-<agent id> (the CI publish matrix uses the same name).
