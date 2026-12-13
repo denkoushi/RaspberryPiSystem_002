@@ -28,7 +28,7 @@ describe('network ClientLog retention', () => {
     ];
     const predicate = (row: typeof rows[number]) => row.createdAt < cutoff && ['network_health', 'kiosk_net_stats', 'sessaku-pieces'].includes(row.context?.category ?? '');
     vi.mocked(prisma.clientLog.findMany).mockImplementation(async (args) => {
-      if (!('OR' in ((args as { where: object }).where))) return [] as never; // 90日削除の呼び出しは別テストで見る
+      if (!('OR' in ((args as { where: object }).where))) return [] as never; // 365日削除の呼び出しは別テストで見る
       expect(args).toEqual({ where: { createdAt: { lt: cutoff }, ...categoryPredicate }, select: { id: true }, orderBy: [{ createdAt: 'asc' }, { id: 'asc' }], take: NETWORK_LOG_BATCH_SIZE });
       return rows.filter(predicate).map(({ id }) => ({ id })) as never;
     });
@@ -82,8 +82,8 @@ describe('network ClientLog retention', () => {
     expect(prisma.clientLog.deleteMany).not.toHaveBeenCalled();
   });
 
-  it('also deletes any ClientLog older than 90 days and sums the counts', async () => {
-    const generalCutoff = new Date(now.getTime() - 90 * 86400000);
+  it('also deletes any ClientLog older than 365 days and sums the counts', async () => {
+    const generalCutoff = new Date(now.getTime() - 365 * 86400000);
     vi.mocked(prisma.clientLog.findMany).mockImplementation(async (args) => {
       const lt = (args as { where: { createdAt: { lt: Date } } }).where.createdAt.lt;
       return (lt.getTime() === generalCutoff.getTime() ? [{ id: 'ancient' }] : []) as never;

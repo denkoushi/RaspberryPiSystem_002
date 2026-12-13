@@ -14,9 +14,14 @@ describe('resolveRequestLogLevel', () => {
     expect(resolveRequestLogLevel('GET', 429, 10, true)).toBe('warn');
     expect(resolveRequestLogLevel('GET', 200, 1000, true)).toBe('warn');
   });
-  it('in production uses info for mutating and debug for reads', () => {
-    expect(resolveRequestLogLevel('POST', 201, 10, true)).toBe('info');
-    expect(resolveRequestLogLevel('DELETE', 200, 10, true)).toBe('info');
+  it('in production uses info for mutating and debug for reads and high-frequency telemetry', () => {
+    expect(resolveRequestLogLevel('POST', 201, 10, true, '/api/tools/loans')).toBe('info');
+    expect(resolveRequestLogLevel('DELETE', 200, 10, true, '/api/items/:id')).toBe('info');
+    expect(resolveRequestLogLevel('POST', 200, 10, true, '/api/clients/heartbeat')).toBe('debug');
+    expect(resolveRequestLogLevel('POST', 200, 10, true, '/api/clients/status')).toBe('debug');
+    expect(resolveRequestLogLevel('POST', 200, 10, true, '/api/clients/logs')).toBe('debug');
+    expect(resolveRequestLogLevel('POST', 500, 10, true, '/api/clients/heartbeat')).toBe('error');
+    expect(resolveRequestLogLevel('POST', 200, 1200, true, '/api/clients/heartbeat')).toBe('warn');
     expect(resolveRequestLogLevel('GET', 200, 10, true)).toBe('debug');
     expect(resolveRequestLogLevel('HEAD', 304, 10, true)).toBe('debug');
     expect(resolveRequestLogLevel('OPTIONS', 204, 10, true)).toBe('debug');

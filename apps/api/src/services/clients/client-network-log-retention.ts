@@ -3,7 +3,7 @@ import type { Prisma } from '@prisma/client';
 import { logger } from '../../lib/logger.js';
 
 export const NETWORK_LOG_RETENTION_DAYS = 30;
-export const GENERAL_CLIENT_LOG_RETENTION_DAYS = 90;
+export const GENERAL_CLIENT_LOG_RETENTION_DAYS = 365;
 export const NETWORK_LOG_BATCH_SIZE = 5000;
 export const NETWORK_LOG_MAX_BATCHES = 10;
 

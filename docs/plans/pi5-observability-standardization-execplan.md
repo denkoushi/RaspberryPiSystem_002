@@ -21,10 +21,10 @@ Specifically:
 - [x] (2026-12-13 09:38+09:00) Phase 1: Implemented shared Pino redaction (`apps/api/src/lib/log-redaction.ts`, reusing `SENSITIVE_HEADER_NAMES` from `log-headers.ts`) and wired into `app.ts` and `lib/logger.ts`.
 - [x] (2026-12-13 09:38+09:00) Phase 1: Upgraded `apps/api/src/plugins/request-logger.ts` to emit structured wide-event logs (`event: 'http_request_completed'`) for mutations, slow requests (>=1000ms), and errors with actor/route/durationMs metadata.
 - [x] (2026-12-13 09:38+09:00) Phase 1: Added process-level `uncaughtException` / `unhandledRejection` logging in `apps/api/src/main.ts` (entrypoint).
-- [x] (2026-12-13 09:39+09:00) Phase 1: Enabled PostgreSQL slow query logging (`log_min_duration_statement=500`) in `infrastructure/docker/docker-compose.server.yml` and `infrastructure/docker/docker-compose.replication-primary.yml`.
-- [x] (2026-12-13 09:38+09:00) Phase 1: Added 90-day general retention pruning to `apps/api/src/services/clients/client-network-log-retention.ts` so non-network `ClientLog` rows cannot grow unbounded.
+- [x] (2026-12-13 09:39+09:00) Phase 1: Configured PostgreSQL slow query logging (`log_min_duration_statement=500`, `log_parameter_max_length=0`) in `infrastructure/docker/docker-compose.server.yml` and `infrastructure/docker/docker-compose.replication-primary.yml` (takes effect on next maintenance-window `db` container recreation per KB-459).
+- [x] (2026-12-13 09:38+09:00) Phase 1: Added 365-day general retention pruning to `apps/api/src/services/clients/client-network-log-retention.ts` so non-network `ClientLog` rows cannot grow unbounded.
 - [x] (2026-12-13 09:38+09:00) Phase 1: Passed focused unit tests (3 files, 14 tests).
-- [x] (2026-12-13 09:42+09:00) Phase 1: Completed two-round third-party review (Codex) and addressed all critical/medium findings.
+- [x] (2026-12-13 09:42+09:00) Phase 1: Completed two-round third-party review (Codex `gpt-6.3-astra`) and Claude Fable review; adjusted general `ClientLog` retention to 365 days and downgraded high-frequency client heartbeat/status/logs POSTs to `debug` in production.
 - [ ] Phase 2: Design and deploy Pi5 lightweight VictoriaMetrics + VictoriaLogs + Fluent Bit + vmalert stack (separate PR).
 - [ ] Phase 3: Standardize common audit events and lightweight UI activity telemetry (separate PR).
 
@@ -69,7 +69,7 @@ The backend API lives in `apps/api/` (Fastify + Pino + Prisma + PostgreSQL). Log
 2. Update `apps/api/src/plugins/request-logger.ts` so `onResponse` builds a structured wide-event payload under a custom `http` key (`event: 'http_request_completed'`, `http: { requestId, method, url, route, ip, statusCode, durationMs }`, and optional `actor`) to avoid Fastify's built-in `req`/`res` serializers stripping custom fields, with `disableRequestLogging: true` in `apps/api/src/app.ts`. Log at `error` for `>= 500`, `warn` for `>= 400` or `durationMs >= 1000`, `info` for state-changing methods (`POST`, `PUT`, `PATCH`, `DELETE`) in production (and all non-error requests outside production), and `debug` for fast 2xx/3xx `GET`/`HEAD`/`OPTIONS` in production.
 3. Update `apps/api/src/main.ts` to register `uncaughtException` and `unhandledRejection` handlers (guarded against duplicate registration) that schedule `process.exit(1)` first and log sanitized error metadata (`name`, `message`, `code`, `stack`) via `logger.fatal` / `logger.error`.
 4. Update `infrastructure/docker/docker-compose.server.yml` and `infrastructure/docker/docker-compose.replication-primary.yml` to add `-c log_min_duration_statement=500` and `-c log_parameter_max_length=0` to the `db` command alongside existing `-c log_temp_files=10MB`.
-5. Update `apps/api/src/services/clients/client-network-log-retention.ts` to also prune non-network `ClientLog` rows older than `GENERAL_CLIENT_LOG_RETENTION_DAYS = 90` in bounded batches (`NETWORK_LOG_BATCH_SIZE` × `NETWORK_LOG_MAX_BATCHES`).
+5. Update `apps/api/src/services/clients/client-network-log-retention.ts` to also prune non-network `ClientLog` rows older than `GENERAL_CLIENT_LOG_RETENTION_DAYS = 365` in bounded batches (`NETWORK_LOG_BATCH_SIZE` × `NETWORK_LOG_MAX_BATCHES`).
 6. Add focused unit tests for `log-redaction`, `request-logger`, and `client-network-log-retention`.
 
 ### Phase 2 (Follow-up PR)
@@ -91,12 +91,12 @@ All Phase 1 commands run inside the worktree `/Users/tsudatakashi/Library/Cursor
 
 - `log-redaction.test.ts`: verifies that sensitive fields (`password`, `token`, `authorization`, `x-client-key`, `secret`) are replaced with `'[REDACTED]'` in Pino JSON output.
 - `request-logger.test.ts`: verifies that in production mode, `POST` requests emit an `info` wide event with `actor`/`route`/`durationMs`, slow requests (`>= 1000ms`) and `404`/`429` emit `warn`, `500` emits `error`, and fast `GET 200` emits `debug`.
-- `client-network-log-retention.test.ts`: verifies both 30-day network/sessaku pruning and 90-day general `ClientLog` pruning execute in bounded batches.
+- `client-network-log-retention.test.ts`: verifies both 30-day network/sessaku pruning and 365-day general `ClientLog` pruning execute in bounded batches.
 - TypeScript typecheck (`tsc --noEmit`) passes with zero errors.
 
 ## Idempotence and Recovery
 
-All Phase 1 code and compose changes are additive and backward-compatible. No Prisma schema migrations are required. Reverting the branch restores previous logging and configuration behavior (note: `ClientLog` rows already pruned by the 90-day retention scheduler are not restored by a code revert).
+All Phase 1 code and compose changes are additive and backward-compatible. No Prisma schema migrations are required. Reverting the branch restores previous logging and configuration behavior (note: `ClientLog` rows already pruned by the 365-day retention scheduler are not restored by a code revert).
 
 ## Artifacts and Notes
 
