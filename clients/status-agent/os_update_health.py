@@ -16,7 +16,8 @@ from typing import Mapping, Optional
 
 DEFAULT_STATE_FILE = Path("/var/lib/raspi-os-security-update/state.json")
 DEFAULT_UPDATER_CONFIG = Path("/etc/raspi-os-security-update.conf")
-DEFAULT_HEALTH_STATE_FILE = Path("/run/raspi-status-agent/os-update-health.json")
+# Must survive a reboot: without the sent mark, a recovery is never reported (Pi3 reboots every night).
+DEFAULT_HEALTH_STATE_FILE = Path("/var/lib/raspi-os-security-update/requests/os-update-health.json")
 DEFAULT_STALE_DAYS = 15
 RETRY_INTERVAL = dt.timedelta(hours=24)
 FAILED_SIGNAL = "os_security_update_failed"

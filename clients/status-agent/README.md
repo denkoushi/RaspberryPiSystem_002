@@ -42,7 +42,7 @@ OS安全更新監視用パラメータ（Pi5 / Pi4 / Pi3共通）:
 | --- | --- | --- |
 | `OS_SECURITY_UPDATE_STATE_FILE` | `/var/lib/raspi-os-security-update/state.json` | 更新ジョブの状態。ファイルがない・読めない・不正な場合は通知しない |
 | `OS_SECURITY_UPDATE_STALE_DAYS` | `15` | 最終成功（なければ導入日）からこの日数を超えると未更新を通知 |
-| `OS_SECURITY_UPDATE_HEALTH_STATE_FILE` | `/run/raspi-status-agent/os-update-health.json` | episodeと送信済み状態。POST成功後だけ送信済みにし、未送信の異常は24時間ごとに再試行。復旧もPOST成功まで再送する。tmpfsのため再起動で消える |
+| `OS_SECURITY_UPDATE_HEALTH_STATE_FILE` | `/var/lib/raspi-os-security-update/requests/os-update-health.json` | episodeと送信済み状態。POST成功後だけ送信済みにし、未送信の異常は24時間ごとに再試行。復旧もPOST成功まで再送する。再起動をまたいで復旧を知らせるため、tmpfsには置かない |
 
 更新失敗・長期未更新とその復旧は `os_update_health` としてChatのシステム通知に送ります。Slackには配送せず、パッケージ一覧や自由文は送信しません。
 
