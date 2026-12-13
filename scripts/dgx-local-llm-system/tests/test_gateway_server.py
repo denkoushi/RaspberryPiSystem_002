@@ -1056,6 +1056,33 @@ class GatewayStreamingTests(unittest.TestCase):
         self.assertEqual(self.proxy_impl.call_count, len(cases))
 
 
+    def test_pallet_analyze_is_proxied_with_embedding_key(self):
+        gateway = self._gateway(embedding_api_key="embed-key")
+        body = b'{"jpegBase64":"AAAA"}'
+        client = http.client.HTTPConnection("127.0.0.1", gateway.server_port, timeout=2)
+        self.addCleanup(client.close)
+        client.request("POST", "/pallet/analyze", body=body, headers={"Content-Type": "application/json"})
+        self.assertEqual(client.getresponse().status, 403)
+        self.proxy_impl.assert_not_called()
+        client = http.client.HTTPConnection("127.0.0.1", gateway.server_port, timeout=2)
+        self.addCleanup(client.close)
+        client.request(
+            "POST",
+            "/pallet/analyze",
+            body=body,
+            headers={"Content-Type": "application/json", "Authorization": "Bearer embed-key"},
+        )
+        response = client.getresponse()
+        self.assertEqual(response.status, 202)
+        response.read()
+        self.proxy_impl.assert_called_once_with(
+            "POST",
+            f"{self.config.embedding_base_url}/pallet/analyze",
+            body,
+            {"Content-Type": "application/json"},
+        )
+
+
 class PrivateComfyWorkerTests(unittest.TestCase):
     def setUp(self):
         self.module = load_module()

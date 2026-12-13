@@ -1,4 +1,5 @@
 import { registerWatchCameraRoutes } from './watch-camera/index.js';
+import { registerPalletTrackingRoutes } from './pallet-tracking/index.js';
 import type { FastifyInstance } from 'fastify';
 import { registerSystemRoutes } from './system/index.js';
 import { registerAuthRoutes } from './auth.js';
@@ -67,6 +68,7 @@ export async function registerRoutes(app: FastifyInstance): Promise<void> {
       await registerMobilePlacementRoutes(subApp);
       registerStocktakeRoutes(subApp);
       await registerWatchCameraRoutes(subApp);
+      await registerPalletTrackingRoutes(subApp);
       await registerImportRoutes(subApp);
       await registerStorageRoutes(subApp);
       await registerSignageRoutes(subApp);

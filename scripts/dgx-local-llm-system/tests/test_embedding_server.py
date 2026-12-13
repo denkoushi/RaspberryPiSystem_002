@@ -3,6 +3,7 @@ import importlib.util
 import json
 import math
 import os
+import struct
 import sys
 import unittest
 from io import BytesIO
@@ -150,6 +151,127 @@ class EmbeddingServerTests(unittest.TestCase):
         self.assertEqual(status, 200)
         self.assertEqual(body, b"ok\n")
         self.assertIsNone(module.IMAGE_EMBEDDER)
+
+
+def jpeg_b64(width=200, height=100, pattern=False):
+    from PIL import Image
+
+    image = Image.new("RGB", (width, height), (128, 128, 128))
+    if pattern:
+        pixels = image.load()
+        for x in range(width):
+            for y in range(height):
+                pixels[x, y] = (255, 255, 255) if (x // 2 + y // 2) % 2 else (0, 0, 0)
+    buffer = BytesIO()
+    image.save(buffer, "PNG")
+    return base64.b64encode(buffer.getvalue()).decode()
+
+
+class FakePalletBackend:
+    def __init__(self, boxes, scores, hidden=768):
+        self.boxes = boxes
+        self.scores = scores
+        self.hidden = hidden
+
+    def detect(self, image, prompts, threshold):
+        return self.boxes, self.scores
+
+    def embed(self, crop):
+        return [1.0] * (self.hidden * 2)
+
+
+class PalletAnalyzeTests(unittest.TestCase):
+    def enabled(self, boxes=(), scores=()):
+        module = load_module(PALLET_VISION_ENABLED="true")
+        module.PALLET_BACKEND = FakePalletBackend(list(boxes), list(scores))
+        return module
+
+    def test_disabled_returns_404(self):
+        module = load_module()
+        status, _ = request(module, "POST", "/pallet/analyze", {"jpegBase64": jpeg_b64()})
+        self.assertEqual(status, 404)
+
+    def test_request_validation(self):
+        module = self.enabled()
+        good = jpeg_b64()
+        bad_payloads = [
+            {},
+            {"jpegBase64": "!!!"},
+            {"jpegBase64": good, "prompts": []},
+            {"jpegBase64": good, "prompts": [1]},
+            {"jpegBase64": good, "threshold": 0},
+            {"jpegBase64": good, "threshold": "0.1"},
+            {"jpegBase64": good, "maxDetections": 0},
+            {"jpegBase64": good, "maxDetections": 1.5},
+            {"jpegBase64": base64.b64encode(b"not an image").decode()},
+        ]
+        for payload in bad_payloads:
+            with self.subTest(payload=str(payload)[:40]):
+                status, body = request(module, "POST", "/pallet/analyze", payload)
+                self.assertEqual(status, 400)
+                self.assertIn("error", json.loads(body))
+
+    def test_oversized_image_rejected(self):
+        module = self.enabled()
+        module.PALLET_MAX_IMAGE_BYTES = 10
+        status, _ = request(module, "POST", "/pallet/analyze", {"jpegBase64": jpeg_b64()})
+        self.assertEqual(status, 400)
+
+    def test_response_shape_embedding_clip_and_nms(self):
+        module = self.enabled(
+            boxes=[[10, 10, 110, 90], [12, 12, 112, 92], [150, 20, 400, 60], [30, 30, 33, 33]],
+            scores=[0.5, 0.4, 0.3, 0.9],
+        )
+        status, body = request(
+            module, "POST", "/pallet/analyze", {"jpegBase64": jpeg_b64(200, 100, pattern=True)}
+        )
+        self.assertEqual(status, 200)
+        result = json.loads(body)
+        self.assertEqual(result["modelId"], "owlv2-base+dinov3-vitb16")
+        self.assertEqual((result["width"], result["height"]), (200, 100))
+        detections = result["detections"]
+        # 小さい箱は落ち、重なる箱は NMS で 1 つになる
+        self.assertEqual([d["score"] for d in detections], [0.5, 0.3])
+        self.assertEqual(detections[0]["box"], [10.0, 10.0, 110.0, 90.0])
+        # 画像の外へはみ出した箱は画像内に切る
+        self.assertEqual(detections[1]["box"], [150.0, 20.0, 200.0, 60.0])
+        for d in detections:
+            vector = struct.unpack("<1536f", base64.b64decode(d["embeddingBase64"]))
+            self.assertAlmostEqual(math.sqrt(sum(v * v for v in vector)), 1.0, places=5)
+            self.assertTrue(0.0 <= d["load"] <= 1.0)
+
+    def test_max_detections_and_default_sort(self):
+        module = self.enabled(
+            boxes=[[0, 0, 20, 20], [50, 0, 70, 20], [100, 0, 120, 20]], scores=[0.2, 0.8, 0.5]
+        )
+        status, body = request(
+            module, "POST", "/pallet/analyze", {"jpegBase64": jpeg_b64(), "maxDetections": 2}
+        )
+        self.assertEqual(status, 200)
+        self.assertEqual([d["score"] for d in json.loads(body)["detections"]], [0.8, 0.5])
+
+    def test_nms_is_class_agnostic_and_keeps_distant_boxes(self):
+        module = load_module()
+        boxes = [[0, 0, 10, 10], [1, 1, 11, 11], [50, 50, 60, 60]]
+        self.assertEqual(module.pallet_nms(boxes, [0.3, 0.9, 0.5], 0.5), [1, 2])
+
+    def test_nms_drops_box_mostly_inside_a_higher_scoring_box(self):
+        module = load_module()
+        # パレット全体の箱と、その中の部品の箱(IoU は小さいが大部分が内側)
+        boxes = [[800.0, 240.0, 1200.0, 660.0], [985.0, 380.0, 1105.0, 525.0], [1300.0, 240.0, 1700.0, 660.0]]
+        self.assertEqual(module.pallet_nms(boxes, [0.32, 0.15, 0.2], 0.5), [0, 2])
+
+    def test_load_larger_for_high_edge_image(self):
+        from PIL import Image
+
+        module = load_module()
+        flat = Image.new("RGB", (100, 100), (128, 128, 128))
+        busy = Image.open(BytesIO(base64.b64decode(jpeg_b64(100, 100, pattern=True))))
+        flat_load = module.pallet_load(flat)
+        busy_load = module.pallet_load(busy)
+        self.assertEqual(flat_load, 0.0)
+        self.assertGreater(busy_load, flat_load)
+        self.assertLessEqual(busy_load, 1.0)
 
 
 if __name__ == "__main__":
