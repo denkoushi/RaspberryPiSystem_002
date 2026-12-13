@@ -113,7 +113,7 @@ Pi4 キオスク(8台)につなぐ機器の変わり方ごとに、何をする�
    - 秘密の値が要るなら vault と `infrastructure/ansible/normal-factory-vault-placeholders.yml`
    - `.env` を控えに含めるか(`scripts/server/backup*.sh`、`scripts/google_drive_dr/source_policy.py`。今は NFC だけ)と `.gitignore`
    - 画面(ブラウザ)が部品に直接つなぐ場合の URL の配線(バーコードの例: `web_barcode_agent_ws_url` → `VITE_BARCODE_AGENT_WS_URL`。`templates/docker.env.j2`、`web.env.j2`、`release-build-contract.json.j2`、`scripts/deploy/production_config_contract.py`)
-   - compose のヘルスチェックにポートを直書きする場合は、`portVariable` を Ansible の変数(inventory、group_vars、host_vars、role の defaults)で変えない(テストが止める)。
+   - ポートの扱い: 画面や compose のヘルスチェックが番号を直書きでつなぐなら `portPolicy: fixed`、`portVariable: null` にし、`.env` の雛形にも番号をそのまま書く(変数を通さない。テストが止める)。端末ごとに変えられるなら `configurable` と変数名を書く。固定と変数名の組み合わせはカタログの読み込みで止まる。
 5. 確かめる: `python3 scripts/deploy/generate_client_agent_catalog_ts.py --check`、`python3 -m unittest discover -s scripts/ci/tests`、`python3 -m unittest scripts.deploy.tests.test_client_agent_contract_matrix`、`pnpm test:deploy-contracts`。
 - 反映: カタログの変更はキオスクの全台が対象になる(`terminal-profile-registry.json` の区分 `client-agent-catalog`。`classify_changes.py` の `PI4_KIOSK_RELEASE_FILES` にもカタログが入っている)。Pi5 は生成物を通して作り直しになる。新しい部品は「部品を入れる」と同じく inventory で有効にした端末にだけ入る。
 - 受入条件: 上のテストがすべて通る。入れた端末で部品のコンテナが動いて health が通り、管理画面の札と status-agent の報告に新しい種類が出る。

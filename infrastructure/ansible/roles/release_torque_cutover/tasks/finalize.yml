@@ -67,7 +67,7 @@
 
 - name: Probe the staged torque agent without opening browser ownership
   ansible.builtin.uri:
-    url: "http://127.0.0.1:{{ torque_agent_local_port | default(7073) }}/health"
+    url: "http://127.0.0.1:7073/health"
     method: GET
     status_code: 200
     timeout: 10
