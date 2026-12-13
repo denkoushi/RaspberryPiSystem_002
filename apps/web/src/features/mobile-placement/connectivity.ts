@@ -9,6 +9,9 @@ let recoveryTimer: ReturnType<typeof setInterval> | undefined;
 const listeners = new Set<() => void>();
 const notify = () => listeners.forEach((listener) => listener());
 
+/** An HTTP error still proves that the server can be reached. */
+export const serverAnswered = (error: unknown) => isAxiosError(error) && error.response !== undefined;
+
 function stopRecovery() {
   clearInterval(recoveryTimer);
   recoveryTimer = undefined;
@@ -25,7 +28,7 @@ async function probeServer({ requested = false } = {}) {
     });
     if (recoveryTimer === timer) reportMobileNetworkSuccess();
   } catch (error) {
-    if (recoveryTimer === timer && isAxiosError(error) && error.response) reportMobileNetworkSuccess();
+    if (recoveryTimer === timer && serverAnswered(error)) reportMobileNetworkSuccess();
   }
 }
 
@@ -92,7 +95,7 @@ export async function mobileRequest<T>(request: () => Promise<T>, { timeoutMs = 
       reportMobileNetworkSuccess();
       return value;
     }, (error: unknown) => {
-      if (isAxiosError(error) && error.response) reportMobileNetworkSuccess();
+      if (serverAnswered(error)) reportMobileNetworkSuccess();
       throw error;
     });
     return await Promise.race([
@@ -103,7 +106,7 @@ export async function mobileRequest<T>(request: () => Promise<T>, { timeoutMs = 
     ]);
   } catch (error) {
     // HTTP errors reached the server; preserve existing needs-check and retry behavior.
-    if (!(isAxiosError(error) && error.response)) {
+    if (!serverAnswered(error)) {
       unreachable = true;
       startRecovery();
       notify();

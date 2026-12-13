@@ -1,7 +1,7 @@
 import { useQuery, type UseQueryResult } from '@tanstack/react-query';
-import { isAxiosError } from 'axios';
 import { useRef } from 'react';
 
+import { serverAnswered } from '../../features/mobile-placement/connectivity';
 import { getScheduleSeiban, getScheduleSeibans, type ScheduleSeibanView } from '../domains/schedule-seibans';
 
 import { readSavedSchedule, saveSchedule } from './scheduleSeibanStorage';
@@ -9,7 +9,7 @@ import { readSavedSchedule, saveSchedule } from './scheduleSeibanStorage';
 export const scheduleSeibanQueryKey = ['mobile-placement', 'schedule-seibans'] as const;
 
 /** No HTTP answer came back: the link dropped or the request timed out. */
-export const isConnectionFailure = (error: unknown) => Boolean(error) && !(isAxiosError(error) && error.response);
+export const isConnectionFailure = (error: unknown) => Boolean(error) && !serverAnswered(error);
 
 /** Stays true while a query without content tries again, because TanStack Query clears its error meanwhile. */
 export function useDisconnected({ error, isPending, errorUpdateCount }: Pick<UseQueryResult, 'error' | 'isPending' | 'errorUpdateCount'>) {
