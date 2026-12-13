@@ -96,8 +96,12 @@ class Pi4AgentKindsMatchRegistryTest(unittest.TestCase):
         health = _load("pi4_kinds_terminal_agent_health", path)
         self.check_set(f"{path} EVALUATED_AGENTS", health.EVALUATED_AGENTS, self.shorts)
         for short, signals in self.status_signals.items():
-            observed = [o.signal for o in health.evaluate_agent(short, {"queueSize": 0})]
-            self.check_equal(f"{path} evaluate_agent({short}) signals", observed, signals)
+            try:
+                observed = [o.signal for o in health.evaluate_agent(short, {"queueSize": 0})]
+            except ValueError:
+                self.issues.append(f"{path} evaluate_agent({short}) is missing")
+            else:
+                self.check_equal(f"{path} evaluate_agent({short}) signals", observed, signals)
             # Every kind also needs a peripheral report; a missing one reads as a failed probe.
             try:
                 health._peripheral_report(short, {}, None)
@@ -181,12 +185,17 @@ class Pi4AgentKindsMatchRegistryTest(unittest.TestCase):
         path = "infrastructure/ansible/roles/client/tasks/main.yml"
         includes = {str(t.get("ansible.builtin.include_tasks")): str(t.get("when", "")) for t in _yaml(path)
                     if t.get("ansible.builtin.include_tasks")}
-        for agent_id, host_var in self.kinds.items():
+        # The same test the release role uses (templates/client-agent-enabled-services.j2), as the
+        # client role writes it. A negated or different test would set up the kind on the wrong hosts.
+        conditions = {"non-empty-string": "{} is defined", "true": "{} | default(false) | bool"}
+        for agent_id, item in self.catalog.items():
+            selector = item["hostSelector"]
+            expected = conditions[selector["match"]].format(selector["hostVar"])
             for task_file in (f"{agent_id}.yml", f"{agent_id}-lifecycle.yml"):
                 if task_file not in includes:
                     self.issues.append(f"{path}: {task_file} is not included")
-                elif host_var not in includes[task_file]:
-                    self.issues.append(f"{path}: {task_file} is not chosen by {host_var}")
+                else:
+                    self.check_equal(f"{path} {task_file} when", includes[task_file], expected)
         self.finish()
 
     def test_compose_healthcheck_ports_match_catalog(self) -> None:
@@ -204,16 +213,31 @@ class Pi4AgentKindsMatchRegistryTest(unittest.TestCase):
                 for value in node:
                     walk(value)
 
-        walk(_yaml("infrastructure/ansible/inventory.yml"))
+        # Every place a host's value can come from (encrypted vault files do not hold ports).
+        sources = ["infrastructure/ansible/inventory.yml", "infrastructure/ansible/inventory-staging.yml",
+                   "infrastructure/ansible/roles/client/defaults/main.yml"]
+        for folder in ("group_vars", "host_vars"):
+            sources += sorted(str(f.relative_to(ROOT)) for f in (ROOT / "infrastructure/ansible" / folder).rglob("*.yml"))
+        for source in sources:
+            text = _read(source)
+            if not text.startswith("$ANSIBLE_VAULT"):
+                walk(yaml.safe_load(text))
+        compose = _yaml("infrastructure/docker/docker-compose.client.yml")["services"]
+        port_re = r"(?:127\.0\.0\.1|localhost|0\.0\.0\.0|\[::1\]):([^/'\"\s]+)/"
         for agent_id, item in self.catalog.items():
             path = f"{template_dir}/{agent_id}.yml.j2"
-            ports = re.findall(r"127\.0\.0\.1:([^/'\"\s]+)/", _read(path))
-            for port in ports:
-                self.check_equal(f"{path} healthcheck port", port, str(item["defaultPort"]))
+            if not (ROOT / path).is_file():
+                self.issues.append(f"{path}: missing")
+                continue
+            found = [(path, port) for port in re.findall(port_re, _read(path))]
+            found += [(f"infrastructure/docker/docker-compose.client.yml {agent_id}", port) for port in
+                      re.findall(port_re, str((compose.get(agent_id) or {}).get("healthcheck") or ""))]
+            for where, port in found:
+                self.check_equal(f"{where} healthcheck port", port, str(item["defaultPort"]))
                 variable = item["portVariable"]
                 for value in overrides.get(variable, []) if variable else []:
-                    self.check_equal(f"infrastructure/ansible/inventory.yml {variable} (fixed in {path})",
-                                     value, item["defaultPort"])
+                    self.check_equal(f"{variable} in the Ansible variables (fixed in {where})",
+                                     str(value), str(item["defaultPort"]))
         self.finish()
 
     # ---------------------------------------------------------------------- CI
@@ -252,13 +276,13 @@ class Pi4AgentKindsMatchRegistryTest(unittest.TestCase):
                 r"""import\s+(?:type\s+)?\{([^}]*)\}\s*from\s*['"]@raspi-system/shared-types['"]""", text))
             if name not in re.findall(r"[A-Za-z_]+", imported):
                 self.issues.append(f"{path}: {name} is not imported from @raspi-system/shared-types")
-            # A hand-written list names two or more kinds on one line. A single name can be a
-            # signal or another word (reader, network), so it alone is not treated as a list.
-            for number, line in enumerate(text.splitlines(), start=1):
-                named = {short for short in self.shorts
-                         if re.search(rf"""(?:['"]{short}['"]|\b{short}\s*:)""", line)}
-                if len(named) >= 2:
-                    self.issues.append(f"{path}:{number}: hard-coded agent kinds {sorted(named)} remain")
+            # A hand-written list names two or more kinds, on one line or one per line. A single
+            # name can be a signal or another word (reader, network), so it alone is not a list.
+            named = {short: number for number, line in enumerate(text.splitlines(), start=1)
+                     for short in self.shorts if re.search(rf"""(?:['"]{short}['"]|\b{short}\s*:)""", line)}
+            if len(named) >= 2:
+                lines = ", ".join(f"{short} (line {number})" for short, number in sorted(named.items()))
+                self.issues.append(f"{path}: hard-coded agent kinds remain: {lines}")
         self.finish()
 
 
