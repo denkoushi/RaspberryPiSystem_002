@@ -113,14 +113,6 @@ class ClientAgentContract:
     def owned_prefix(self) -> str:
         return "clients/" + self.id + "/"
 
-    @property
-    def dockerfile(self) -> str:
-        return "infrastructure/docker/Dockerfile." + self.id
-
-    @property
-    def owned_prefix(self) -> str:
-        return "clients/" + self.id + "/"
-
 
 @dataclass(frozen=True)
 class TerminalProfileRegistry:
