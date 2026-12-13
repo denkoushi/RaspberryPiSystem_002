@@ -3,6 +3,7 @@ import { getProcedureDocumentFeedbackScheduler } from '../services/assembly/proc
 import { getProductionSchedulePartNameLookupScheduler } from '../services/production-schedule/production-schedule-part-name-lookup.scheduler.js';
 import { createSessakuAutoUnitSplitScheduler } from '../services/production-schedule/sessaku-pieces/auto-unit-split.scheduler.js';
 import { getLoanPhotoRetentionScheduler } from '../services/tools/loan-photo-retention.scheduler.js';
+import { getPalletTrackingScheduler } from '../services/pallet-tracking/pallet-tracking.scheduler.js';
 import { getWatchCameraRetentionScheduler } from '../services/watch-camera/watch-camera-retention.scheduler.js';
 import { getProcedureMaterialImageDescriptionScheduler } from '../services/assembly/procedure-material-image-description.scheduler.js';
 import { getSystemNoticeEvaluator } from '../services/kiosk-inquiry/system-notice-evaluator.js';
@@ -175,6 +176,13 @@ export function buildPostListenSchedulerDefinitions(app: FastifyInstance): Sched
     });
   } else {
     logger.info('Signage render scheduler is disabled by environment');
+  }
+  if (env.PALLET_TRACKING_ENABLED) {
+    definitions.push({
+      name: 'pallet-tracking',
+      start: () => getPalletTrackingScheduler().start(),
+      stop: () => getPalletTrackingScheduler().stop(),
+    });
   }
   if (isPartMeasurementDrawingDimensionMapEnabled()) {
     definitions.push({

@@ -2,6 +2,7 @@ import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 
 import { authorizeRoles } from '../lib/auth.js';
+import { auditActorFromRequest, emitAuditEvent, withAuditFailure } from '../lib/audit-log.js';
 import {
   getInquiryReceiverSettings,
   replaceInquiryReceiverSettings,
@@ -39,7 +40,17 @@ export function registerKioskSettingsRoutes(app: FastifyInstance): void {
   app.put('/kiosk-settings/inquiry-receivers', { preHandler: canManage }, async (request) => {
     const body = inquiryReceiversBodySchema.parse(request.body);
     const employees = body.employees ?? body.employeeCodes!.map(employeeCode => ({ employeeCode, canViewScreen: false }));
-    return { settings: await replaceInquiryReceiverSettings(body.receiverClientDeviceIds, employees, body.systemNoticeReceiverClientDeviceIds) };
+    const audit = {
+      action: 'kiosk_settings.inquiry_receivers.update',
+      actor: auditActorFromRequest(request),
+      resource: { type: 'kiosk_settings', id: 'inquiry-receivers' },
+      metadata: { receiverCount: body.receiverClientDeviceIds.length, employeeCount: employees.length }
+    };
+    const settings = await withAuditFailure(request.log, audit, () =>
+      replaceInquiryReceiverSettings(body.receiverClientDeviceIds, employees, body.systemNoticeReceiverClientDeviceIds)
+    );
+    emitAuditEvent(request.log, { ...audit, outcome: 'success' });
+    return { settings };
   });
 
   app.get('/kiosk-settings/inquiry-receivers/employee-lookup', { preHandler: canManage }, async (request) => {
@@ -54,7 +65,14 @@ export function registerKioskSettingsRoutes(app: FastifyInstance): void {
 
   app.put('/kiosk-settings/nav-tab-order', { preHandler: canManage }, async (request) => {
     const body = navTabOrderBodySchema.parse(request.body);
-    const settings = await upsertKioskHeaderTabOrderSettings(body.tabOrder);
+    const audit = {
+      action: 'kiosk_settings.nav_tab_order.update',
+      actor: auditActorFromRequest(request),
+      resource: { type: 'kiosk_settings', id: 'nav-tab-order' },
+      metadata: { tabCount: body.tabOrder.length }
+    };
+    const settings = await withAuditFailure(request.log, audit, () => upsertKioskHeaderTabOrderSettings(body.tabOrder));
+    emitAuditEvent(request.log, { ...audit, outcome: 'success' });
     return { settings };
   });
 }

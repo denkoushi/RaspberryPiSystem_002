@@ -172,6 +172,11 @@ all:
           photo_tool_embedding_api_key: "{{ vault_photo_tool_embedding_api_key | default('') }}"
           # 秘密値ではないため inventory に置く。DGX の埋め込みサーバーのモデルと必ず一致させる（ADR-20261007）
           photo_tool_embedding_model_id: "embeddinggemma-2-512d"
+          # パレット追跡。既定 OFF。URL は写真持出の埋め込みと同じ gateway の /pallet/analyze(vault で上書き可)
+          pallet_tracking_enabled: "{{ vault_pallet_tracking_enabled | default('false') }}"
+          pallet_vision_url: "{{ vault_pallet_vision_url | default(vault_photo_tool_embedding_url | default('') | regex_replace('/embed/?$', '/pallet/analyze'), true) }}"
+          pallet_vision_api_key: "{{ vault_pallet_vision_api_key | default('') }}"
+          pallet_camera_secret_key: "{{ vault_pallet_camera_secret_key | default('') }}"
           photo_tool_embedding_timeout_ms: "{{ vault_photo_tool_embedding_timeout_ms | default('30000') }}"
           photo_tool_embedding_dimension: "{{ vault_photo_tool_embedding_dimension | default('512') }}"
           photo_tool_similarity_max_candidates: "{{ vault_photo_tool_similarity_max_candidates | default('5') }}"

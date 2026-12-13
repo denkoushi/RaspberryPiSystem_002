@@ -22,6 +22,15 @@ DEVICE="${EMBEDDING_DEVICE:-cpu}"
 NORMALIZE="${EMBEDDING_NORMALIZE:-true}"
 BACKEND="${EMBEDDING_BACKEND:-clip}"
 TRUNCATE_DIM="${EMBEDDING_TRUNCATE_DIM:-}"
+PALLET_VISION_ENABLED="${PALLET_VISION_ENABLED:-}"
+PALLET_TORCH_THREADS="${PALLET_TORCH_THREADS:-}"
+PALLET_EMBED_HF_MODEL="${PALLET_EMBED_HF_MODEL:-}"
+MEMORY_LIMIT="${EMBEDDING_MEMORY_LIMIT:-}"
+
+MEMORY_ARGS=()
+if [[ -n "${MEMORY_LIMIT}" ]]; then
+  MEMORY_ARGS=(--memory "${MEMORY_LIMIT}")
+fi
 
 install -d "$(dirname "${LOG_PATH}")" "${CACHE_DIR}"
 
@@ -38,6 +47,7 @@ docker run -d \
   --name "${CONTAINER_NAME}" \
   --restart unless-stopped \
   --gpus=all \
+  ${MEMORY_ARGS[@]+"${MEMORY_ARGS[@]}"} \
   -p "127.0.0.1:${HOST_PORT}:38100" \
   -v "${SCRIPT_PATH}:/opt/embedding-server.py:ro" \
   -v "${CACHE_DIR}:/root/.cache/huggingface" \
@@ -49,6 +59,9 @@ docker run -d \
   -e EMBEDDING_NORMALIZE="${NORMALIZE}" \
   -e EMBEDDING_BACKEND="${BACKEND}" \
   -e EMBEDDING_TRUNCATE_DIM="${TRUNCATE_DIM}" \
+  -e PALLET_VISION_ENABLED="${PALLET_VISION_ENABLED}" \
+  -e PALLET_TORCH_THREADS="${PALLET_TORCH_THREADS}" \
+  -e PALLET_EMBED_HF_MODEL="${PALLET_EMBED_HF_MODEL}" \
   "${IMAGE}" \
   bash -lc 'python /opt/embedding-server.py' >>"${LOG_PATH}" 2>&1
 

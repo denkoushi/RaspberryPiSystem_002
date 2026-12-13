@@ -44,6 +44,7 @@ const expectedRoutes = [
   ['load_balancing', '負荷調整', '/kiosk/production-schedule/load-balancing'],
   ['purchase_order_lookup', '購買照会', '/kiosk/purchase-order-lookup'],
   ['pallet_visualization', 'パレット', '/kiosk/pallet-visualization'],
+  ['pallet_tracking', 'パレット追跡', '/kiosk/pallet-tracking'],
   ['shelf_master', '棚マスタ', '/kiosk/mobile-placement/shelf-master'],
   ['documents', '要領書', '/kiosk/documents'],
   ['part_measurement', '部品測定', '/kiosk/part-measurement'],

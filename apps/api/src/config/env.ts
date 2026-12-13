@@ -30,12 +30,14 @@ import { procedureVideoEnvShape } from './env/procedure-video.js';
 import { procedureMaterialEnvShape } from './env/procedure-material.js';
 import { photoToolEnvShape } from './env/photo-tool.js';
 import { watchCameraEnvShape } from './env/watch-camera.js';
+import { palletTrackingEnvShape } from './env/pallet-tracking.js';
 import { signageEnvShape } from './env/signage.js';
 
 const envSchema = z
   .object({
     ...coreEnvShape,
     ...watchCameraEnvShape,
+    ...palletTrackingEnvShape,
     ...businessHermesEnvShape,
     ...securityReviewEnvShape,
     ...advisoryCheckEnvShape,

@@ -218,6 +218,7 @@ required = {
     '/app/storage/pallet-machine-illustrations',
     '/app/storage/csv-dashboards',
     '/app/storage/reports',
+    '/app/storage/pallet-tracking',
     '/app/storage/hermes-search',
     '/app/storage/security-review',
     '/app/storage/procedure-meeting-spool',

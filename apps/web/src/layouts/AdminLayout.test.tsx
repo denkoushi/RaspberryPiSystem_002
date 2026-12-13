@@ -38,8 +38,8 @@ function renderAt(path: string) {
 describe('adminNavigation', () => {
   it('keeps every admin screen reachable from one group', () => {
     const targets = ADMIN_NAV_GROUPS.flatMap((group) => group.items.map((item) => item.to));
-    expect(targets).toHaveLength(31);
-    expect(new Set(targets).size).toBe(31);
+    expect(targets).toHaveLength(32);
+    expect(new Set(targets).size).toBe(32);
     expect(findActiveAdminNav('/admin/stocktake')?.item.label).toBe('棚卸');
     expect(ADMIN_NAV_GROUPS.find((group) => group.id === 'ai')?.items.slice(-2)).toEqual([
       { label: '配膳写真', to: '/admin/placement-photos' },

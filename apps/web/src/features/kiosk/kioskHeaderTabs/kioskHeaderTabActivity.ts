@@ -51,6 +51,8 @@ export function isKioskHeaderTabActive(tabId: KioskReorderableHeaderTabId, pathn
       return pathname.startsWith('/kiosk/purchase-order-lookup');
     case 'pallet_visualization':
       return pathname.startsWith('/kiosk/pallet-visualization');
+    case 'pallet_tracking':
+      return pathname.startsWith('/kiosk/pallet-tracking');
     case 'shelf_master':
       return pathname.startsWith('/kiosk/mobile-placement/shelf-master');
     case 'documents':

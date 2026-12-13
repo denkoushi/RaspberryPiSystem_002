@@ -904,3 +904,27 @@ update-frequency: high
 - PR で `pnpm kiosk-sop:source-refresh` を実行してコミットしない（`.cursor/rules/33-frontend-ui-quality.mdc`）
 
 **関連**: [source-digest.mjs](../../scripts/kiosk-sop/source-digest.mjs)、[kiosk-sop-source-refresh.yml](../../.github/workflows/kiosk-sop-source-refresh.yml)
+
+---
+
+### [KB-468] E2E の最初の見出し待ち(5秒)が CI でまれに落ちる(vite dev の未結合モジュールの読み込みが遅い)
+
+**発生日**: 2026-12-13
+
+**事象**:
+- `e2e/self-inspection-record-approval-layout.spec.ts` の `openRecordApprovalPage` で、見出し「検査記録確認」の `toBeVisible`(5秒)が落ちた(PR #3674、#3676。job 151047676967 では同じファイルの5件がリトライを含めて全部失敗し、ほかに11件がリトライで通った)
+- 失敗時の画面の写しには見出しがある。表示が壊れたのではなく、遅れて出ていた
+
+**原因**:
+- CI の Playwright は Web を `vite dev` で配っていた。vite dev はモジュールを結合せず1つずつ配るので、画面を1回開くたびに約1340件を読む。テストは毎回新しいブラウザ文脈で開くのでキャッシュも効かない
+- trace で測ると、goto から React が描画するまで CI で 4.9〜6.9秒かかっていた。API の横取りがほとんど無い `kiosk-call.spec.ts` も 5.7〜5.9秒だった。合格した run でも検査記録確認のテストは1件 3.4〜6.1秒で、最初の expect の5秒とほとんど余裕が無く、runner が遅い回に落ちていた
+- `page.route` に関数を渡すと全リクエスト(`**/*`)を横取りして1件ずつテストへ往復させるが、手元の比較で効き目は約0.5秒だけで、主な原因ではなかった
+
+**対応**:
+- `playwright.config.ts` の CI 用 Web サーバーを `vite build` + `vite preview`(結合済み)に変えた。`NODE_ENV=development` で組み立てて `import.meta.env.DEV` を保ち、`/dev/` の確認用 route など dev と同じ振る舞いを残す。出力先は `apps/web/dist/e2e-dev`
+- 手元の比較(同じテスト20件): 1回の読み込みが約1336件から約103件に、goto から見出しまでが中央値 2.5秒から 0.6秒に減った。待ち時間とリトライ回数は変えていない
+
+**再発防止**:
+- CI の E2E を `vite dev` に戻さない。最初の expect が落ちたら、まず trace で goto から描画までの時間とリクエスト数を見る
+
+**関連**: [playwright.config.ts](../../playwright.config.ts)、[playwright.runtime-recovery.config.ts](../../playwright.runtime-recovery.config.ts)(build + preview の前例)
