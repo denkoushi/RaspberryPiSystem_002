@@ -19,13 +19,12 @@
       - torque_agent_bluetooth_adapter.usb_product_id | default('') is match('^[0-9a-f]{4}$')
       - torque_agent_hid_links is defined
       - torque_agent_hid_links | length > 0
-      - torque_agent_local_port | default(7073) | int > 0
-      - torque_agent_local_port | default(7073) | int < 65536
+      - torque_agent_local_port | default(7073) | int == 7073
       - torque_agent_heartbeat_ttl_seconds | default(8) | int > 0
       - (torque_agent_browser_origins | default([])) is sequence
       - (torque_agent_browser_origins | default([])) is not string
       - torque_agent_browser_origins | default([]) | reject('match', '^https?://[^\s{}]+$') | list | length == 0
-    fail_msg: torque-agent requires an API URL, registered client key, lease mode, bounded local settings, exact external adapter identity, stable HID links, and verified CEM3-BTLA /dev/input/by-id profiles.
+    fail_msg: torque-agent requires an API URL, registered client key, lease mode, bounded local settings, the fixed local port 7073 (the browser connects there), exact external adapter identity, stable HID links, and verified CEM3-BTLA /dev/input/by-id profiles.
 
 - name: Validate torque-wrench HID identity contracts
   ansible.builtin.assert:

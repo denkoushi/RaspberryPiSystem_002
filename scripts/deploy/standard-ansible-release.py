@@ -462,7 +462,7 @@ def torque_cutover_capable(values: object) -> bool:
         and values.get("torque_agent_tls_verify_mode", "system") in {"system", "insecure"}
         and isinstance(local_port, int)
         and not isinstance(local_port, bool)
-        and 0 < local_port < 65536
+        and local_port == 7073
         and isinstance(heartbeat_ttl, int)
         and not isinstance(heartbeat_ttl, bool)
         and heartbeat_ttl > 0

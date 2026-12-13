@@ -992,7 +992,7 @@ class StandardAnsibleReleaseTests(unittest.TestCase):
         cases["link-match"]["torque_agent_hid_links"][0]["link_name"] = (
             "bluetooth-TOHNICHI_OTHER-event-kbd"
         )
-        cases["local-port"]["torque_agent_local_port"] = 70000
+        cases["local-port"]["torque_agent_local_port"] = 7074
         cases["browser-origin"]["torque_agent_browser_origins"] = ["*"]
 
         for name, values in cases.items():

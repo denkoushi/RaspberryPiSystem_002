@@ -108,7 +108,7 @@ class ClientAgentContract:
     response_validator: str
     component: str
     host_selector: ComponentHostSelector
-    # The inventory variable that overrides defaultPort on a host (null when the port is never overridden).
+    # The inventory variable that overrides defaultPort on a host (null exactly when portPolicy is fixed).
     port_variable: str | None = None
     # The short agent name status-agent reports (nfc, barcode, torque) and the signals it evaluates.
     short_name: str = ""
@@ -385,6 +385,10 @@ def _parse_client_agents(value: Any) -> tuple[ClientAgentContract, ...]:
         ):
             raise RegistryError(
                 f"clientAgents.{agent_id}.portVariable must be null or a safe inventory variable name"
+            )
+        if (port_policy == "fixed") != (port_variable is None):
+            raise RegistryError(
+                f"clientAgents.{agent_id}.portVariable must be null exactly when portPolicy is fixed"
             )
         short_name = item["shortName"]
         if not isinstance(short_name, str) or _SAFE_SHORT_NAME_RE.fullmatch(short_name) is None:
