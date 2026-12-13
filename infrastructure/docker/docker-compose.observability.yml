@@ -58,25 +58,25 @@ services:
       - default
     logging: *observability-logging
 
-  fluent-bit:
-    image: fluent/fluent-bit:3.2.8
+  promtail:
+    image: grafana/promtail:3.4.2
     restart: unless-stopped
-    mem_limit: 64m
+    mem_limit: 96m
     cpus: "0.25"
-    # Docker json-file ログ(root 所有)を読むため root。読み取り位置DBは fluentbit-state ボリュームに永続化。
+    # Docker json-file ログ(root 所有)を読むため root。読み取り位置(positions.yaml)は promtail-state ボリュームに永続化。
+    # Go 製で jemalloc に依存しないため、Pi5 の 16KB ページサイズでも動く。
     user: "0:0"
     read_only: true
     cap_drop: [ALL]
     security_opt:
       - no-new-privileges:true
-    command: ["/fluent-bit/bin/fluent-bit", "-c", "/fluent-bit/etc/fluent-bit.conf"]
+    command: ["-config.file=/etc/promtail/promtail-config.yml"]
     depends_on:
       - victorialogs
     volumes:
       - /var/lib/docker/containers:/var/lib/docker/containers:ro
-      - fluentbit-state:/var/lib/fluent-bit
-      - ./observability/fluent-bit.conf:/fluent-bit/etc/fluent-bit.conf:ro
-      - ./observability/parsers.conf:/fluent-bit/etc/parsers.conf:ro
+      - promtail-state:/var/lib/promtail
+      - ./observability/promtail-config.yml:/etc/promtail/promtail-config.yml:ro
     tmpfs:
       - /tmp
     networks:
@@ -95,7 +95,9 @@ services:
     command:
       - -datasource.url=http://victoriametrics:8428
       - -rule=/etc/vmalert/alerts.yml
-      - -notifier.blackhole
+      - -notifier.url=http://api:8080/api/system/observability/alerts
+      - -notifier.url=http://api-blue:8080/api/system/observability/alerts
+      - -notifier.url=http://api-green:8080/api/system/observability/alerts
       - -evaluationInterval=30s
       - -httpListenAddr=:8880
     depends_on:
@@ -109,7 +111,7 @@ services:
 volumes:
   vm-data:
   vl-data:
-  fluentbit-state:
+  promtail-state:
 
 networks:
   # docker-compose.server.yml の default ネットワーク(api:8080 に到達するため)に参加する

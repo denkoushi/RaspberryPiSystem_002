@@ -1,0 +1,19 @@
+server:
+  disable: true
+
+positions:
+  filename: /var/lib/promtail/positions.yaml
+
+clients:
+  - url: http://victorialogs:9428/insert/loki/api/v1/push
+
+scrape_configs:
+  - job_name: docker
+    static_configs:
+      - targets:
+          - localhost
+        labels:
+          job: docker
+          __path__: /var/lib/docker/containers/*/*-json.log
+    pipeline_stages:
+      - docker: {}

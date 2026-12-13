@@ -360,6 +360,15 @@
         mode: '0755'
       when: '"server" in group_names'
 
+    # デプロイ時の umask で 0600 になると、監視スタックのコンテナが設定を読めなくなる。
+    - name: Ensure observability config directory and files are readable by containers
+      ansible.builtin.file:
+        path: "{{ repo_path }}/infrastructure/docker/observability"
+        state: directory
+        recurse: true
+        mode: 'u=rwX,g=rX,o=rX'
+      when: '"server" in group_names'
+
     - name: Stat existing Docker Compose .env
       ansible.builtin.stat:
         path: "{{ repo_path }}/infrastructure/docker/.env"
