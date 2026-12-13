@@ -6,11 +6,18 @@ import { env } from '../../config/env.js';
 import { logger } from '../../lib/logger.js';
 import { prisma } from '../../lib/prisma.js';
 import { getFileStorageRuntime } from '../file-storage/file-storage-runtime.js';
+import { getInferenceRuntime } from '../inference/inference-runtime.js';
+import { InferenceUnavailableError } from '../inference/ports/multi-image-vision-completion.port.js';
+import { InferenceDeferredError } from '../inference/ports/text-completion.port.js';
 
 import { decryptCameraAddress } from './camera-address-crypto.js';
 import { createFrameSource, FrameSourceError, GRAB_TIMEOUT_MS, normalizeFrame } from './frame-source.js';
 import type { FrameSource } from './frame-source.js';
-import { createHttpPalletVisionAdapter, PalletVisionError } from './http-pallet-vision.adapter.js';
+import { PalletVisionError } from './http-pallet-vision.adapter.js';
+import { createLlmBoxesPalletVisionAdapter } from './llm-boxes-pallet-vision.adapter.js';
+import {
+  PalletDetectionNotInHouseError, PalletDetectionParseError, PalletDetectionUnconfiguredError,
+} from './llm-pallet-detector.js';
 import { applyAnalysis, pickNextPendingFrame } from './pallet-tracking-analysis.js';
 import { palletFrameKey } from './pallet-tracking-storage.js';
 import { PalletTrackingCapacity } from './pallet-tracking-capacity.js';
@@ -19,7 +26,19 @@ import type { PalletVisionPort } from './pallet-vision.port.js';
 
 const WARN_INTERVAL_MS = 60_000;
 const ANALYSIS_BACKOFF_MS = 30_000;
+/** 業務 LLM が後回し・使えないのは混雑による一時的なもの。短く待ってやり直す */
+const ANALYSIS_BUSY_BACKOFF_MS = 5_000;
 const ANALYSIS_IDLE_MS = 1_000;
+
+function visionFailureCode(error: unknown): string {
+  if (error instanceof PalletVisionError) return error.code;
+  if (error instanceof PalletDetectionUnconfiguredError) return 'llm_unconfigured';
+  if (error instanceof InferenceDeferredError) return 'llm_deferred';
+  if (error instanceof InferenceUnavailableError) return 'llm_unavailable';
+  if (error instanceof PalletDetectionParseError) return 'llm_unreadable';
+  if (error instanceof PalletDetectionNotInHouseError) return 'llm_not_in_house';
+  return 'unknown';
+}
 
 type CameraRow = { id: string; sourceKind: 'rtsp' | 'http_jpeg'; addressCiphertext: string; intervalSec: number; lastCaptureAt: Date | null };
 
@@ -35,6 +54,7 @@ export class PalletTrackingScheduler {
   private inFlight = new Set<Promise<unknown>>();
   private analysisLoop: Promise<void> | null = null;
   private wake: (() => void) | null = null;
+  private busyFailure = false;
   private retentionRun: Promise<void> | null = null;
   private readonly capacity = new PalletTrackingCapacity({
     now: () => Date.now(), maxBytes: env.PALLET_TRACKING_MAX_BYTES,
@@ -54,9 +74,13 @@ export class PalletTrackingScheduler {
 
   start(): void {
     if (this.running) return;
-    const vision = this.deps.vision === undefined ? createHttpPalletVisionAdapter() : this.deps.vision;
+    const vision = this.deps.vision === undefined ? createLlmBoxesPalletVisionAdapter() : this.deps.vision;
     if (!vision) {
       logger.warn('Pallet tracking is enabled but PALLET_VISION_URL is missing or not an in-house host; scheduler not started');
+      return;
+    }
+    if (this.deps.vision === undefined && !getInferenceRuntime().isPhotoLabelInferenceConfigured()) {
+      logger.warn('Pallet tracking is enabled but the business LLM (photo_label) is not configured; scheduler not started');
       return;
     }
     this.running = true;
@@ -162,7 +186,7 @@ export class PalletTrackingScheduler {
       try {
         const outcome = await this.analyzeNext(vision);
         if (outcome === 'worked') delay = 0;
-        else if (outcome === 'failed') delay = ANALYSIS_BACKOFF_MS;
+        else if (outcome === 'failed') delay = this.busyFailure ? ANALYSIS_BUSY_BACKOFF_MS : ANALYSIS_BACKOFF_MS;
       } catch (error) {
         if (!this.running) break;
         this.warnLimited('analysis', 'Pallet tracking analysis step failed', { errorName: error instanceof Error ? error.name : 'UnknownError' });
@@ -193,11 +217,12 @@ export class PalletTrackingScheduler {
     }
     let result;
     try {
-      result = await vision.analyze(bytes, this.stopController?.signal);
+      result = await vision.analyze(bytes, this.stopController?.signal, { cameraId: frame.cameraId });
     } catch (error) {
       if (!this.running) return 'idle';
       await markFailed();
-      this.warnLimited('vision', 'Pallet tracking vision call failed', { code: error instanceof PalletVisionError ? error.code : 'unknown' });
+      this.busyFailure = error instanceof InferenceDeferredError || error instanceof InferenceUnavailableError;
+      this.warnLimited('vision', 'Pallet tracking vision call failed', { code: visionFailureCode(error) });
       return 'failed';
     }
     await applyAnalysis(frame, result);

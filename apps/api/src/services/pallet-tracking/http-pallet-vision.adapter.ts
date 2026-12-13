@@ -4,9 +4,8 @@ import { env } from '../../config/env.js';
 import { logger } from '../../lib/logger.js';
 import { clamp01 } from '../part-measurement/drawing-local-ocr-crop.js';
 
-import type { PalletVisionPort, PalletVisionResult } from './pallet-vision.port.js';
-
-const PROMPTS = ['a tray with parts', 'a pallet with parts'];
+import type { PalletVisionResult } from './pallet-vision.port.js';
+import type { Box } from './tracker.js';
 
 const finite = z.number().finite();
 const responseSchema = z.object({
@@ -59,10 +58,11 @@ export function parsePalletVisionResponse(json: unknown): PalletVisionResult {
   };
 }
 
-export class HttpPalletVisionAdapter implements PalletVisionPort {
+export class HttpPalletVisionAdapter {
   constructor(private readonly opts: { url: string; apiKey?: string; timeoutMs: number }) {}
 
-  async analyze(jpeg: Buffer, signal?: AbortSignal): Promise<PalletVisionResult> {
+  /** boxes は 0〜1 に正規化した枠。枠ごとの特徴を DGX に出させる。 */
+  async analyzeBoxes(jpeg: Buffer, boxes: Box[], signal?: AbortSignal): Promise<PalletVisionResult> {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), this.opts.timeoutMs);
     const onAbort = () => controller.abort();
@@ -76,7 +76,7 @@ export class HttpPalletVisionAdapter implements PalletVisionPort {
         res = await fetch(this.opts.url, {
           method: 'POST',
           headers,
-          body: JSON.stringify({ jpegBase64: jpeg.toString('base64'), prompts: PROMPTS, threshold: 0.1, maxDetections: 12 }),
+          body: JSON.stringify({ jpegBase64: jpeg.toString('base64'), boxes }),
           signal: controller.signal,
           redirect: 'manual',
         });
@@ -114,7 +114,7 @@ export function isInHousePalletVisionUrl(url: string, embeddingUrl?: string): bo
   return a === 10 || a === 127 || (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168) || (a === 100 && b >= 64 && b <= 127);
 }
 
-export function createHttpPalletVisionAdapter(): PalletVisionPort | null {
+export function createHttpPalletVisionAdapter(): HttpPalletVisionAdapter | null {
   if (!env.PALLET_VISION_URL) return null;
   if (!isInHousePalletVisionUrl(env.PALLET_VISION_URL, env.PHOTO_TOOL_EMBEDDING_URL)) {
     logger.warn('PALLET_VISION_URL is not an in-house host; pallet vision disabled');

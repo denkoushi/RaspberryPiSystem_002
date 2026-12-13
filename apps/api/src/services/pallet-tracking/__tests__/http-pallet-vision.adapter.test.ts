@@ -49,7 +49,14 @@ describe('HttpPalletVisionAdapter redirects', () => {
     const fetchMock = vi.fn().mockResolvedValue(new Response(null, { status: 302, headers: { location: 'http://evil.example/' } }));
     vi.stubGlobal('fetch', fetchMock);
     const adapter = new HttpPalletVisionAdapter({ url: 'http://10.0.0.5/pallet/analyze', timeoutMs: 1000 });
-    await expect(adapter.analyze(Buffer.from([1]))).rejects.toMatchObject({ code: 'http_error' });
+    await expect(adapter.analyzeBoxes(Buffer.from([1]), [[0.1, 0.1, 0.5, 0.5]])).rejects.toMatchObject({ code: 'http_error' });
     expect(fetchMock.mock.calls[0][1]).toMatchObject({ redirect: 'manual' });
+  });
+  it('sends the boxes and no detection settings', async () => {
+    const fetchMock = vi.fn().mockResolvedValue(new Response(JSON.stringify(base([])), { status: 200 }));
+    vi.stubGlobal('fetch', fetchMock);
+    const adapter = new HttpPalletVisionAdapter({ url: 'http://10.0.0.5/pallet/analyze', timeoutMs: 1000 });
+    await adapter.analyzeBoxes(Buffer.from([1]), [[0.1, 0.1, 0.5, 0.5]]);
+    expect(JSON.parse(fetchMock.mock.calls[0][1].body)).toEqual({ jpegBase64: 'AQ==', boxes: [[0.1, 0.1, 0.5, 0.5]] });
   });
 });

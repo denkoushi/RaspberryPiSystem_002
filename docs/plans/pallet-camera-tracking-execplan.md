@@ -26,9 +26,9 @@
 
 ## 置き場所の判断
 
-- 検出は OWLv2(`google/owlv2-base-patch16-ensemble`、言葉 "a tray with parts" / "a pallet with parts")、照合は DINOv3(`facebook/dinov3-vitb16-pretrain-lvd1689m`、切り出しの CLS と patch 平均をつないだ 1536 次元)。机上検証で切り出してから照合すると 36/36(差の最小 0.0046、`out/exp1b/all6_detect.csv`)。
+- 位置(枠)は業務 LLM(Qwen、画像可。12/13 の決定、下の節)、照合は DINOv3(`facebook/dinov3-vitb16-pretrain-lvd1689m`、切り出しの CLS と patch 平均をつないだ 1536 次元)。机上検証で OWLv2 の枠から切り出して照合すると 36/36(差の最小 0.0046、`out/exp1b/all6_detect.csv`)。
 - 手元 Mac の CPU 8 スレッドで 1 枚 約 3.5 秒、最大メモリ 約 1.9GB。Pi5(4 コア、空き約 3GB、API と DB が同居)では重すぎる。DGX の CPU に置く。
-- DGX は空きメモリが約 3.3GB(業務 LLM が大半を確保)。新しいコンテナ名は Control Plane との共有の取り決めに当たるので作らない。既存の `system-prod-embedding` に別の口 `/pallet/analyze` を足す。2 つのモデルは `/embed` のサーバーとは別の子プロセス(spawn)に置き、初回の呼び出しで子プロセスを作ってモデルを読む(torch のスレッド数もその中だけ)。`/embed`(写真持出、EmbeddingGemma 2)のモデルと応答は変えない。コンテナにメモリ上限(`EMBEDDING_MEMORY_LIMIT`、runbook は 6g)を付け、足りないときにホストの業務 LLM ではなくこのコンテナが止まるようにする。止まるときは一番大きい子プロセスが先なので、`/embed` のサーバーは落ちない。
+- DGX は空きメモリが約 3.3GB(業務 LLM が大半を確保)。新しいコンテナ名は Control Plane との共有の取り決めに当たるので作らない。既存の `system-prod-embedding` に別の口 `/pallet/analyze` を足す。DINOv3 は `/embed` のサーバーとは別の子プロセス(spawn)に置き、初回の呼び出しで子プロセスを作ってモデルを読む(torch のスレッド数もその中だけ)。`/embed`(写真持出、EmbeddingGemma 2)のモデルと応答は変えない。コンテナにメモリ上限(`EMBEDDING_MEMORY_LIMIT`、runbook は 3g)を付け、足りないときにホストの業務 LLM ではなくこのコンテナが止まるようにする。止まるときは一番大きい子プロセスが先なので、`/embed` のサーバーは落ちない。
 - カメラが増えて CPU で間に合わなくなったら GPU の別コンテナへ移す(そのときは Control Plane を先に変える)。取り込み口と解析口は差し替えられる作りにしておく。
 
 ## DGX の口(`scripts/dgx-local-llm-system/embedding-server.py`)
@@ -36,15 +36,28 @@
 `POST /pallet/analyze`(gateway が `/pallet/analyze` を `/embed` と同じ鍵で中継)
 
 ```json
-要求: { "jpegBase64": "...", "prompts": ["a tray with parts", "a pallet with parts"], "threshold": 0.1, "maxDetections": 12 }
-応答: { "modelId": "owlv2-base+dinov3-vitb16", "width": 1280, "height": 720,
-        "detections": [ { "box": [x1, y1, x2, y2], "score": 0.42, "load": 0.083, "embeddingBase64": "<float32 LE 1536 個>" } ] }
+要求: { "jpegBase64": "...", "boxes": [[x1, y1, x2, y2], ...] }   // boxes は必須。0〜1 に正規化、0〜32 個
+応答: { "modelId": "llm-boxes+dinov3-vitb16", "width": 1280, "height": 720,
+        "detections": [ { "box": [x1, y1, x2, y2], "score": 1.0, "load": 0.083, "embeddingBase64": "<float32 LE 1536 個>" } ] }
 ```
 
-- box は元画像の画素。NMS(IoU 0.5)をかけ、score の高い順に maxDetections 件まで。
+- 枠の値(数値、0〜1、x1<x2、y1<y2、個数上限)が不正なら 400。boxes が空なら DINOv3 を呼ばず `detections: []`。
+- 応答の box は元画像の画素(渡された枠 × 画像の大きさ)。枠ごとに切り出して特徴を出す。score は常に 1.0。
 - load(載り具合)= 切り出しの内側 80% の輪郭画素の割合(lab の `fuse.load_of` と同じ考え。OpenCV が無いので Sobel で計算)。
 - `PALLET_VISION_ENABLED` が真でないときは 404。解析中に呼ばれたら待たせず 503。子プロセスが落ちた・モデルを読めなかったときも 503 で、60 秒待ってから作り直す。画像は子プロセスへ渡す前に読めることと大きさ(25 メガ画素まで)を確かめる。
 - 失敗は 5xx と短い理由。画像やモデルの中身をログに出さない。
+
+## 12/13 決定: 位置は業務 LLM、特徴は DINOv3
+
+DGX のメモリ不足で OWLv2 が 1 コマ 1〜3 分かかると分かった。位置(枠)は業務 LLM(Qwen、画像可)に出させ、特徴は今の DINOv3 のまま DGX で出す。OWLv2 は読み込まない(検出しきい値・言葉・NMS・内側の箱を捨てる処理も無い)。
+
+- Pi5 の `llm-pallet-detector.ts` が業務 LLM に枠を聞く(0〜1000 に正規化した `bbox_2d`)。0〜1 に直し、小さすぎる枠は捨て、最大 32 個。答えが読めないときは解析失敗。
+- `llm-boxes-pallet-vision.adapter.ts` が、枠を出してから DGX へ `boxes` 付きで送る。枠が 0 個なら DGX を呼ばない。
+- 変化の無いコマ(64×36 のグレーで、明るさが 24 以上変わった画素が 4 個未満)は、カメラごとに前の結果を `reused` 付きで返し、業務 LLM も DGX も呼ばない。再利用は最後に実際に解析してから 60 秒まで(前の結果が 0 個なら 15 秒まで)。再利用は確定に数えない(追跡は位置と最後に見えた時刻だけ更新し、新しい物を作らず、hits と特徴は変えない)。
+- 業務 LLM の答えは厳しく読む: 打ち切り、座標の流儀の違い(画素、0〜1)、枠が有効なものゼロは読めない答え(`llm_unreadable`)。重なった枠(IoU 0.5 以上、または 80% 以上が内側)は大きい方だけ残し、最大 32 個。`maxTokens` は 1200。
+- 映像の送り先: 業務 LLM の `photo_label` の送り先が社内のホストでなければ呼ばない(`llm_not_in_house`)。
+- 失敗の code は `llm_unconfigured` / `llm_deferred` / `llm_unavailable` / `llm_unreadable` / `llm_not_in_house`に分ける。後回し・使えないのときは待ちを 5 秒にする(他は 30 秒)。業務 LLM が未設定なら、警告を出して始めない。
+- 業務 LLM が後回し・使えないときは、そのコマを失敗として記録し、次のコマで続ける(今の解析失敗と同じ)。
 
 ## Pi5 の記録(Prisma)
 

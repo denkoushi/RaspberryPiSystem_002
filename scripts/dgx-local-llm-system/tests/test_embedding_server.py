@@ -168,15 +168,12 @@ def jpeg_b64(width=200, height=100, pattern=False):
 
 
 class FakePalletBackend:
-    def __init__(self, boxes, scores, hidden=768):
-        self.boxes = boxes
-        self.scores = scores
+    def __init__(self, hidden=768):
         self.hidden = hidden
-
-    def detect(self, image, prompts, threshold):
-        return self.boxes, self.scores
+        self.embed_calls = 0
 
     def embed(self, crop):
+        self.embed_calls += 1
         return [1.0] * (self.hidden * 2)
 
 
@@ -240,9 +237,10 @@ def fake_spawner(handler):
 
 
 class PalletAnalyzeTests(unittest.TestCase):
-    def enabled(self, boxes=(), scores=()):
+    def enabled(self):
         module = load_module(PALLET_VISION_ENABLED="true")
-        backend = FakePalletBackend(list(boxes), list(scores))
+        backend = FakePalletBackend()
+        module.TEST_BACKEND = backend
 
         def handler(message):
             try:
@@ -264,13 +262,16 @@ class PalletAnalyzeTests(unittest.TestCase):
         bad_payloads = [
             {},
             {"jpegBase64": "!!!"},
-            {"jpegBase64": good, "prompts": []},
-            {"jpegBase64": good, "prompts": [1]},
-            {"jpegBase64": good, "threshold": 0},
-            {"jpegBase64": good, "threshold": "0.1"},
-            {"jpegBase64": good, "maxDetections": 0},
-            {"jpegBase64": good, "maxDetections": 1.5},
-            {"jpegBase64": base64.b64encode(b"not an image").decode()},
+            {"jpegBase64": good},
+            {"jpegBase64": good, "boxes": "x"},
+            {"jpegBase64": good, "boxes": [[0.1, 0.1, 0.5]]},
+            {"jpegBase64": good, "boxes": [[0.1, 0.1, 0.5, "a"]]},
+            {"jpegBase64": good, "boxes": [[0.1, 0.1, 1.5, 0.5]]},
+            {"jpegBase64": good, "boxes": [[0.5, 0.1, 0.1, 0.5]]},
+            {"jpegBase64": good, "boxes": [[0.1, 0.5, 0.5, 0.5]]},
+            {"jpegBase64": good, "boxes": [[0.1, 0.1, 0.5, 0.5]] * 33},
+            {"jpegBase64": good, "boxes": [[0.1, 0.1, 0.5, 10**400]]},
+            {"jpegBase64": base64.b64encode(b"not an image").decode(), "boxes": []},
         ]
         for payload in bad_payloads:
             with self.subTest(payload=str(payload)[:40]):
@@ -284,44 +285,40 @@ class PalletAnalyzeTests(unittest.TestCase):
         status, _ = request(module, "POST", "/pallet/analyze", {"jpegBase64": jpeg_b64()})
         self.assertEqual(status, 400)
 
-    def test_response_shape_embedding_clip_and_nms(self):
-        module = self.enabled(
-            boxes=[[10, 10, 110, 90], [12, 12, 112, 92], [150, 20, 400, 60], [30, 30, 33, 33]],
-            scores=[0.5, 0.4, 0.3, 0.9],
-        )
+    def test_response_has_one_feature_per_box(self):
+        module = self.enabled()
+        boxes = [[0.05, 0.1, 0.55, 0.9], [0.75, 0.2, 1.0, 0.6]]
         status, body = request(
-            module, "POST", "/pallet/analyze", {"jpegBase64": jpeg_b64(200, 100, pattern=True)}
+            module, "POST", "/pallet/analyze", {"jpegBase64": jpeg_b64(200, 100, pattern=True), "boxes": boxes}
         )
         self.assertEqual(status, 200)
         result = json.loads(body)
-        self.assertEqual(result["modelId"], "owlv2-base+dinov3-vitb16")
+        self.assertEqual(result["modelId"], "llm-boxes+dinov3-vitb16")
         self.assertEqual((result["width"], result["height"]), (200, 100))
         detections = result["detections"]
-        # 小さい箱は落ち、重なる箱は NMS で 1 つになる
-        self.assertEqual([d["score"] for d in detections], [0.5, 0.3])
-        self.assertEqual(detections[0]["box"], [10.0, 10.0, 110.0, 90.0])
-        # 画像の外へはみ出した箱は画像内に切る
-        self.assertEqual(detections[1]["box"], [150.0, 20.0, 200.0, 60.0])
+        self.assertEqual(len(detections), 2)
+        self.assertEqual([round(v, 6) for v in detections[0]["box"]], [10.0, 10.0, 110.0, 90.0])
+        self.assertEqual([round(v, 6) for v in detections[1]["box"]], [150.0, 20.0, 200.0, 60.0])
         for d in detections:
+            self.assertEqual(d["score"], 1.0)
             vector = struct.unpack("<1536f", base64.b64decode(d["embeddingBase64"]))
             self.assertAlmostEqual(math.sqrt(sum(v * v for v in vector)), 1.0, places=5)
             self.assertTrue(0.0 <= d["load"] <= 1.0)
 
-    def test_max_detections_and_default_sort(self):
-        module = self.enabled(
-            boxes=[[0, 0, 20, 20], [50, 0, 70, 20], [100, 0, 120, 20]], scores=[0.2, 0.8, 0.5]
-        )
-        status, body = request(
-            module, "POST", "/pallet/analyze", {"jpegBase64": jpeg_b64(), "maxDetections": 2}
-        )
+    def test_empty_boxes_skip_dinov3_and_the_child(self):
+        module = self.enabled()
+        spawn = module.PALLET_WORKER._spawn
+        status, body = request(module, "POST", "/pallet/analyze", {"jpegBase64": jpeg_b64(), "boxes": []})
         self.assertEqual(status, 200)
-        self.assertEqual([d["score"] for d in json.loads(body)["detections"]], [0.8, 0.5])
+        self.assertEqual(json.loads(body)["detections"], [])
+        self.assertEqual(spawn.children, [])
+        self.assertEqual(module.TEST_BACKEND.embed_calls, 0)
 
     def test_oversized_pixels_rejected_before_the_child(self):
         module = self.enabled()
         module.PALLET_MAX_PIXELS = 100
         spawn = module.PALLET_WORKER._spawn
-        status, _ = request(module, "POST", "/pallet/analyze", {"jpegBase64": jpeg_b64(200, 100)})
+        status, _ = request(module, "POST", "/pallet/analyze", {"jpegBase64": jpeg_b64(200, 100), "boxes": []})
         self.assertEqual(status, 400)
         self.assertEqual(spawn.children, [])
 
@@ -332,37 +329,27 @@ class PalletAnalyzeTests(unittest.TestCase):
         status, _ = request(module, "POST", "/embed", {"jpegBase64": base64.b64encode(b"x").decode()})
         self.assertEqual(status, 200)
         self.assertEqual(spawn.children, [])
-        request(module, "POST", "/pallet/analyze", {"jpegBase64": jpeg_b64()})
-        request(module, "POST", "/pallet/analyze", {"jpegBase64": jpeg_b64()})
+        payload = {"jpegBase64": jpeg_b64(), "boxes": [[0.1, 0.1, 0.5, 0.5]]}
+        request(module, "POST", "/pallet/analyze", payload)
+        request(module, "POST", "/pallet/analyze", payload)
         self.assertEqual(len(spawn.children), 1)
 
     def test_main_process_never_sets_torch_threads(self):
         source = MODULE_PATH.read_text()
         self.assertEqual(source.count("set_num_threads"), 1)
-        init = source[source.index("class PalletBackend"):source.index("def detect")]
+        init = source[source.index("class PalletBackend"):source.index("    def embed(self, crop)")]
         self.assertIn("set_num_threads", init)
 
     def test_busy_returns_503_immediately(self):
         module = self.enabled()
         worker = module.PALLET_WORKER
         self.assertTrue(worker._busy.acquire(blocking=False))
-        status, body = request(module, "POST", "/pallet/analyze", {"jpegBase64": jpeg_b64()})
+        status, body = request(module, "POST", "/pallet/analyze", {"jpegBase64": jpeg_b64(), "boxes": [[0.1, 0.1, 0.5, 0.5]]})
         worker._busy.release()
         self.assertEqual(status, 503)
         self.assertIn("busy", json.loads(body)["error"])
         self.assertEqual(worker._spawn.children, [])
 
-
-    def test_nms_is_class_agnostic_and_keeps_distant_boxes(self):
-        module = load_module()
-        boxes = [[0, 0, 10, 10], [1, 1, 11, 11], [50, 50, 60, 60]]
-        self.assertEqual(module.pallet_nms(boxes, [0.3, 0.9, 0.5], 0.5), [1, 2])
-
-    def test_nms_drops_box_mostly_inside_a_higher_scoring_box(self):
-        module = load_module()
-        # パレット全体の箱と、その中の部品の箱(IoU は小さいが大部分が内側)
-        boxes = [[800.0, 240.0, 1200.0, 660.0], [985.0, 380.0, 1105.0, 525.0], [1300.0, 240.0, 1700.0, 660.0]]
-        self.assertEqual(module.pallet_nms(boxes, [0.32, 0.15, 0.2], 0.5), [0, 2])
 
     def test_load_larger_for_high_edge_image(self):
         from PIL import Image
@@ -378,7 +365,7 @@ class PalletAnalyzeTests(unittest.TestCase):
 
 
 class PalletWorkerTests(unittest.TestCase):
-    ARGS = (b"jpeg", ["a tray"], 0.1, 12)
+    ARGS = (b"jpeg", [[0.1, 0.1, 0.5, 0.5]])
 
     def make(self, handler, clock=None):
         module = load_module(PALLET_VISION_ENABLED="true")
