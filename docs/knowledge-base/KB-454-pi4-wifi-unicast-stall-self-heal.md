@@ -22,10 +22,24 @@
 
 標準デプロイと通常の kiosk ロールで配置し、unit 変更時は有効な timer を restart する。既定は `kiosk_wifi_self_heal_enabled: true` で全 Pi4 キオスクに有効。2026-11-17 に `raspi4-kensaku-stonebase01` と `raspi4-assembly-01` で先行導入（timer active、毎分正常終了、正常時ログなし）を確かめてから全台へ広げた。端末単位で止めるときは inventory で false を設定する。Pi5 側の既存実装は変更しない。
 
+## 2026-12-13: 未接続のまま止まる場合と、別の登録済み Wi-Fi への切り替え
+
+- 起きたこと: `raspi4-sessaku-01` が 06:03 から 08:36 まで未接続のまま止まり、現場で人が Wi-Fi を選び直して戻った。SD カードの異常は出ていない。
+- 経過(journal): 04:05 の中継器の週次再起動で `TP-Link_D2EC_5G_EXT` が切断と再接続を繰り返した。04:07 に handshake の失敗が `WRONG_KEY` と扱われ、NetworkManager が `no-secrets` でこの接続の自動接続を止めた(パスワードは保存済み。[KB-430](./KB-430-pi5-wifi-no-secrets-reconnect.md) と同じ形)。代わりに `TP-Link_D2EC` へ移ったが、06:00 に切れ、06:03 にこちらも `no-secrets` で止まった。`TP-Link_D2EC` が接続を断った理由は未確定。
+- 自己回復が動かなかった理由: wlan0 が未接続、または Pi5 への経路が無いと、状態を消して終わっていた。
+- 直したこと:
+  - 未接続や経路なしも通信失敗として数える。Wi-Fi が切ってある端末(`unavailable`)と、Pi5 への経路が wlan0 以外の端末には今までどおり触らない。
+  - 300秒続いたら、自動接続が有効な登録済み Wi-Fi を、`autoconnect-priority` の高い順(同じなら最後に使った順)に、1回の起動で1つずつ `connection up` する。明示の接続なので `no-secrets` で止まった接続も試せる。どれかでゲートウェイか Pi5 に届けばそこで止める。
+  - 全部試して300秒たっても戻らなければ再起動する。回数の上限と、デプロイ・OS 更新中の見送りは変えていない。
+  - 未接続から始まった失敗では、登録済みの電波が1つも見えない間は再起動しない(中継器が止まっているときに全台が再起動を繰り返さないため)。この場合と回数の上限に達した場合は、600秒ごとに登録済み Wi-Fi を試し直す。
+- 通信できている間は、優先順位の低い Wi-Fi にいても、ふだんの Wi-Fi へは戻さない。
+- 端末の設定: `raspi4-sessaku-01` の `TP-Link_D2EC_5G_EXT` だけ、`nmcli` で `autoconnect-priority` を 10 にした(2026-12-13)。リポジトリの設定には無いので、SD カードを作り直したら入れ直す。
+
 ## Validation
 
 - 2026-11-17 先行導入(main 6088d681、Pi4 run 20261117-024603-17e478): kensaku-stonebase01 と assembly-01 で timer active、service Result=success、正常時の journal は空。他の Pi4 は timer inactive。
 - 実際の通信停止からの復旧は未発生のため未確認。
+- 2026-12-13 の変更: `python3 -m pytest scripts/ci/tests/test_kiosk_wifi_self_heal.py -q` は36件成功。`raspi4-sessaku-01` で登録済み Wi-Fi の並び順を読み取りで確認した。実機で切断しての試験はしていない。
 
 ## Open Items
 
