@@ -389,6 +389,224 @@ class ClientAgentContractMatrixTest(unittest.TestCase):
         if issues:
             self.fail("client-agent contract matrix drift:\n- " + "\n- ".join(sorted(issues)))
 
+    # ---- Hard-coded agent lists must match the registry (clientAgents) ----
+
+    def _kinds(self) -> dict[str, object]:
+        # Keep the order of the registry JSON (the canonical order); the loaded
+        # registry sorts agents by id.
+        raw = json.loads((ROOT / "scripts/deploy/terminal-profile-registry.json").read_text())
+        by_id = {agent.id: agent for agent in self.registry.client_agents}
+        return {agent_id: by_id[agent_id] for agent_id in raw["clientAgents"]}
+
+    @staticmethod
+    def _short(agent_id: str) -> str:
+        return agent_id.removesuffix("-agent")
+
+    def _check_set(self, issues: list[str], where: str, actual, expected) -> None:
+        actual, expected = set(actual), set(expected)
+        for name in sorted(expected - actual):
+            issues.append(f"{where}: missing agent {name}")
+        for name in sorted(actual - expected):
+            issues.append(f"{where}: extra agent {name}")
+
+    def _check_order(self, issues: list[str], where: str, actual, expected) -> None:
+        if list(actual) != list(expected):
+            issues.append(f"{where}: order/content {list(actual)} != registry {list(expected)}")
+
+    def _read(self, relative: str) -> str:
+        return (ROOT / relative).read_text(encoding="utf-8")
+
+    def _yaml(self, relative: str):
+        return yaml.safe_load(self._read(relative))
+
+    def test_agent_lists_in_python_scripts_match_registry(self) -> None:
+        issues: list[str] = []
+        kinds = self._kinds()
+        ids = list(kinds)
+        shorts = [self._short(i) for i in ids]
+
+        contract = _load_script_module(
+            "client_agent_contract_release_artifact",
+            ROOT / "scripts/deploy/release_artifact_contract.py",
+        )
+        self._check_order(
+            issues, "scripts/deploy/release_artifact_contract.py PI4_AGENT_SERVICES",
+            contract.PI4_AGENT_SERVICES, ids,
+        )
+
+        maintenance = _load_script_module(
+            "client_agent_contract_device_maintenance",
+            ROOT / "scripts/deploy/rolling_release/terminal_device_maintenance.py",
+        )
+        where = "scripts/deploy/rolling_release/terminal_device_maintenance.py"
+        self._check_set(issues, f"{where} AGENTS", maintenance.AGENTS, ids)
+        self._check_set(
+            issues, f"{where} STATUS_AGENT_NAMES keys",
+            maintenance.STATUS_AGENT_NAMES, shorts,
+        )
+        for short, agent_id in maintenance.STATUS_AGENT_NAMES.items():
+            if agent_id != f"{short}-agent":
+                issues.append(f"{where} STATUS_AGENT_NAMES: {short} maps to {agent_id}")
+
+        self._check_set(
+            issues, "scripts/deploy/terminal-runtime-manifest.py ALLOWED_DOCKER_SERVICES",
+            self.manifest.ALLOWED_DOCKER_SERVICES, ids,
+        )
+
+        health = _load_script_module(
+            "client_agent_contract_status_agent_health",
+            ROOT / "clients/status-agent/terminal_agent_health.py",
+        )
+        self._check_set(
+            issues, "clients/status-agent/terminal_agent_health.py AGENTS",
+            health.AGENTS, shorts,
+        )
+        for agent_id in kinds:
+            spec = health.AGENTS.get(self._short(agent_id))
+            expected_key = f"TERMINAL_AGENT_HEALTH_{self._short(agent_id).upper()}_ENABLED"
+            if spec is not None and spec.enabled_key != expected_key:
+                issues.append(
+                    f"clients/status-agent/terminal_agent_health.py AGENTS: {agent_id} "
+                    f"enabled_key {spec.enabled_key} != {expected_key}"
+                )
+
+        if issues:
+            self.fail("agent list drift from registry:\n- " + "\n- ".join(sorted(issues)))
+
+    def test_agent_lists_in_ansible_match_registry(self) -> None:
+        issues: list[str] = []
+        kinds = self._kinds()
+        ids = list(kinds)
+
+        vars_path = "infrastructure/ansible/roles/release_kiosk/vars/main.yml"
+        variables = self._yaml(vars_path)
+        self._check_order(
+            issues, f"{vars_path} release_kiosk_known_agent_services",
+            variables["release_kiosk_known_agent_services"], ids,
+        )
+        self._check_set(
+            issues, f"{vars_path} release_kiosk_agent_images",
+            variables["release_kiosk_agent_images"], ids,
+        )
+        expression = str(variables["release_kiosk_enabled_agent_services"])
+        pairs = re.findall(r"\['([a-z0-9-]+)'\] if \(\s*\(?\s*(\w+)", expression)
+        self._check_set(
+            issues, f"{vars_path} release_kiosk_enabled_agent_services",
+            [name for name, _ in pairs], ids,
+        )
+        for name, host_var in pairs:
+            if name in kinds and host_var != kinds[name].host_selector.host_var:
+                issues.append(
+                    f"{vars_path} release_kiosk_enabled_agent_services: {name} uses "
+                    f"{host_var}, registry hostSelector.hostVar is {kinds[name].host_selector.host_var}"
+                )
+
+        defaults_path = "infrastructure/ansible/roles/release_kiosk/defaults/main.yml"
+        defaults = self._yaml(defaults_path)
+        self._check_order(
+            issues, f"{defaults_path} release_kiosk_agent_services",
+            defaults["release_kiosk_agent_services"], ids,
+        )
+        for agent_id in ids:
+            key = f"release_kiosk_{self._short(agent_id)}_image"
+            if key not in defaults:
+                issues.append(f"{defaults_path}: missing {key} for {agent_id}")
+
+        prepare_path = "infrastructure/ansible/roles/release_kiosk/tasks/prepare.yml"
+        prepare = self._read(prepare_path)
+        match = re.search(
+            r"release_kiosk_candidate_images:\n((?:\s+[a-z0-9-]+: .*\n)+)", prepare
+        )
+        if match is None:
+            issues.append(f"{prepare_path}: release_kiosk_candidate_images map not found")
+        else:
+            self._check_set(
+                issues, f"{prepare_path} release_kiosk_candidate_images",
+                re.findall(r"^\s+([a-z0-9-]+):", match.group(1), flags=re.MULTILINE), ids,
+            )
+
+        compose_path = "infrastructure/ansible/roles/release_kiosk/templates/client-compose.yml.j2"
+        self._check_set(
+            issues, f"{compose_path} compose_services sections",
+            re.findall(r"\{%-?\s*if '([a-z0-9-]+)' in compose_services", self._read(compose_path)),
+            ids,
+        )
+
+        conf_path = "infrastructure/ansible/templates/status-agent.conf.j2"
+        conf = self._read(conf_path)
+        for agent_id, agent in kinds.items():
+            key = f"TERMINAL_AGENT_HEALTH_{self._short(agent_id).upper()}_ENABLED"
+            line = next((l for l in conf.splitlines() if l.startswith(f"{key}=")), None)
+            if line is None:
+                issues.append(f"{conf_path}: missing {key} for {agent_id}")
+            elif agent.host_selector.host_var not in line:
+                issues.append(
+                    f"{conf_path}: {key} does not use {agent.host_selector.host_var} for {agent_id}"
+                )
+        found = set(re.findall(r"^TERMINAL_AGENT_HEALTH_([A-Z0-9]+)_ENABLED=", conf, flags=re.MULTILINE))
+        self._check_set(
+            issues, f"{conf_path} TERMINAL_AGENT_HEALTH_*_ENABLED",
+            {n.lower() for n in found}, {self._short(i) for i in ids},
+        )
+
+        if issues:
+            self.fail("ansible agent list drift from registry:\n- " + "\n- ".join(sorted(issues)))
+
+    def test_agent_lists_in_ci_api_and_compose_match_registry(self) -> None:
+        issues: list[str] = []
+        kinds = self._kinds()
+        ids = list(kinds)
+        shorts = {self._short(i) for i in ids}
+
+        ts_path = "apps/api/src/services/clients/client-telemetry-alert-policy.ts"
+        match = re.search(r"TERMINAL_AGENTS\s*=\s*\[([^\]]*)\]\s*as const", self._read(ts_path))
+        if match is None:
+            issues.append(f"{ts_path}: TERMINAL_AGENTS list not found")
+        else:
+            self._check_set(
+                issues, f"{ts_path} TERMINAL_AGENTS",
+                re.findall(r"'([a-z0-9-]+)'", match.group(1)), shorts,
+            )
+
+        classify_path = "scripts/ci/classify_changes.py"
+        classify = self._read(classify_path)
+        for agent_id, agent in kinds.items():
+            for needle in (
+                f'service="{agent_id}"',
+                f'dockerfile="infrastructure/docker/Dockerfile.{agent_id}"',
+                f'owned_prefixes=("clients/{agent_id}",)',
+                f'"{agent.env_template}"',
+            ):
+                if needle not in classify:
+                    issues.append(f"{classify_path}: missing {needle} for {agent_id}")
+        self._check_set(
+            issues, f"{classify_path} PI4_AGENT_ARTIFACTS services",
+            re.findall(r'service="([a-z0-9-]+-agent)"', classify), ids,
+        )
+
+        impact_path = "scripts/ci/deploy_impact_contract.py"
+        impact = self._read(impact_path)
+        for agent_id in ids:
+            for name in ("pyproject.toml", "poetry.lock"):
+                needle = f'"clients/{agent_id}/{name}"'
+                if needle not in impact:
+                    issues.append(f"{impact_path}: missing {needle} for {agent_id}")
+
+        signage_path = "scripts/deploy/signage-release-artifact.py"
+        signage = self._read(signage_path)
+        for agent_id in ids:
+            if f'"clients/{agent_id}/"' not in signage:
+                issues.append(f'{signage_path}: forbidden list missing "clients/{agent_id}/"')
+
+        compose_path = "infrastructure/docker/docker-compose.client.yml"
+        self._check_set(
+            issues, f"{compose_path} services",
+            set(yaml.safe_load(self._read(compose_path))["services"]), ids,
+        )
+
+        if issues:
+            self.fail("CI/API/compose agent list drift from registry:\n- " + "\n- ".join(sorted(issues)))
+
 
 if __name__ == "__main__":
     unittest.main()
