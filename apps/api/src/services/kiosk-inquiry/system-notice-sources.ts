@@ -1,4 +1,5 @@
 import type { Prisma } from '@prisma/client';
+import { TERMINAL_AGENT_NOTICE_NAMES } from '@raspi-system/shared-types';
 import { minutesName, type DScheduleMinutesKind } from '../production-schedule/d-schedule-minutes/minutes-kind.js';
 import { logger } from '../../lib/logger.js';
 import { prisma } from '../../lib/prisma.js';
@@ -49,7 +50,7 @@ export async function deliverTelemetryNotice(
       return;
     }
     const label = await terminalNoticeLabel(clientId);
-    const agentNames: Record<string, string> = { barcode: 'バーコードリーダー', nfc: '社員証リーダー', torque: 'トルク測定器' };
+    const agentNames: Record<string, string> = TERMINAL_AGENT_NOTICE_NAMES;
     const subject = category === 'terminal_agent_health' ? agentNames[String(context.agent)] ?? '周辺機器'
       : category === 'os_update_health' ? 'OS更新'
       : category === 'storage_health' ? storageText?.subject ?? '保存装置' : network ? '回線' : '画面';

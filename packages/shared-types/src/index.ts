@@ -40,3 +40,6 @@ export * from './assembly/index.js';
 export * from './overlay/index.js';
 
 export * from './knowledge/index.js';
+
+// 端末の部品の種類(カタログから生成)
+export * from './client-agents/index.js';
