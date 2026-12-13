@@ -496,7 +496,7 @@
 
 - name: Stage agent environments
   ansible.builtin.template:
-    src: "{{ release_kiosk_controller_root }}/{{ release_kiosk_client_agent_catalog.agents[item].envTemplate }}"
+    src: "{{ release_kiosk_notice_project_dir }}/{{ release_kiosk_client_agent_catalog.agents[item].envTemplate }}"
     dest: "{{ release_kiosk_stage_dir }}/{{ item }}.env"
     owner: root
     group: root
