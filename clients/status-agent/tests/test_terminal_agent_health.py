@@ -213,13 +213,37 @@ class TerminalAgentHealthTest(unittest.TestCase):
             with self.assertRaises(health.terminal_device_maintenance.MaintenanceLeaseError):
                 health.collect(config, probe=self.nfc_payload(), now=NOW)
 
+    def test_expired_lease_for_disabled_known_agent_is_ignored(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            config = self.config(directory)
+            config["TERMINAL_AGENT_SERVICES_JSON"] = '["nfc-agent", "barcode-agent", "torque-agent"]'
+            config["TERMINAL_AGENT_MAINTENANCE_LEASES_JSON"] = (
+                '{"barcode-agent":{"reasonCode":"temporary-development-detach",'
+                '"expiresAt":"2026-07-28T08:00:00Z"}}'
+            )
+            logs, peripherals = health.collect(config, probe=self.nfc_payload(), now=NOW)
+            self.assertEqual([report["agent"] for report in peripherals], ["nfc"])
+            config["TERMINAL_AGENT_MAINTENANCE_LEASES_JSON"] = (
+                '{"barcode-agent":{"reasonCode":"temporary-development-detach",'
+                '"expiresAt":"2026-08-02T08:00:00Z"}}'
+            )
+            with self.assertRaises(health.terminal_device_maintenance.MaintenanceLeaseError):
+                health.collect(config, probe=self.nfc_payload(), now=NOW)
+
     def test_missing_agents_json_means_no_agents_and_bad_input_raises(self) -> None:
         self.assertEqual(health.enabled_agents({}), [])
         self.assertEqual(health.collect({}, probe=self.nfc_payload(), now=NOW), ([], []))
         unknown = json.dumps(
             [{"agent": "rfid", "service": "rfid-agent", "endpoint": ENDPOINTS["nfc"], "signals": ["endpoint"]}]
         )
-        for raw in ("{not json", unknown):
+        entry = {"agent": "nfc", "service": "nfc-agent", "endpoint": ENDPOINTS["nfc"], "signals": ["endpoint"]}
+        bad = [
+            json.dumps([entry, entry]),
+            json.dumps([{**entry, "endpoint": "http://10.0.0.1:7071/api/agent/status"}]),
+            json.dumps([{k: v for k, v in entry.items() if k != "signals"}]),
+            json.dumps([{**entry, "signals": []}]),
+        ]
+        for raw in ("{not json", unknown, *bad):
             with self.subTest(raw=raw):
                 with self.assertRaises(health.TerminalAgentsError):
                     health.enabled_agents({"TERMINAL_AGENTS_JSON": raw})

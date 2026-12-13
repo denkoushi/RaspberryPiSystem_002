@@ -3662,6 +3662,7 @@ class Pi5CanonicalStandardRouteTests(unittest.TestCase):
                 "STORAGE_HEALTH_WEAR_STATE_FILE": "/run/raspi-status-agent/storage-wear-state.json",
                 "STORAGE_HEALTH_WRITE_WARN_GB_PER_DAY": "300",
                 "TERMINAL_AGENTS_JSON": "[]",
+                "TERMINAL_AGENT_SERVICES_JSON": '["nfc-agent", "barcode-agent", "torque-agent"]',
                 "TERMINAL_AGENT_MAINTENANCE_LEASES_JSON": "{}",
                 "TERMINAL_AGENT_HEALTH_STATE_FILE": "/run/raspi-status-agent/terminal-agent-health.json",
                 "OS_SECURITY_UPDATE_STATE_FILE": "/var/lib/raspi-os-security-update/state.json",

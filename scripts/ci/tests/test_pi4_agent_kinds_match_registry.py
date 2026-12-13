@@ -88,6 +88,11 @@ class Pi4AgentKindsMatchRegistryTest(unittest.TestCase):
         for short, signals in self.status_signals.items():
             observed = [o.signal for o in health.evaluate_agent(short, {"queueSize": 0})]
             self.check_equal(f"{path} evaluate_agent({short}) signals", observed, signals)
+            # Every kind also needs a peripheral report; a missing one reads as a failed probe.
+            try:
+                health._peripheral_report(short, {}, None)
+            except ValueError:
+                self.issues.append(f"{path} _peripheral_report({short}) is missing")
         self.finish()
 
     # ----------------------------------------------------------------- Ansible

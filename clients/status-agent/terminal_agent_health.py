@@ -298,6 +298,25 @@ def collect_logs(
     return collect(config, probe=probe, now=now)[0]
 
 
+def known_services(config: Mapping[str, str], enabled: list[EnabledAgent]) -> list[str]:
+    """Every agent kind the catalog knows (TERMINAL_AGENT_SERVICES_JSON), for reading leases."""
+    raw = config.get("TERMINAL_AGENT_SERVICES_JSON")
+    if raw is None:
+        return [entry.service for entry in enabled]
+    try:
+        value = json.loads(raw)
+    except (TypeError, ValueError) as error:
+        raise TerminalAgentsError("TERMINAL_AGENT_SERVICES_JSON is malformed") from error
+    if (
+        not isinstance(value, list)
+        or any(not isinstance(service, str) for service in value)
+        or len(set(value)) != len(value)
+        or not {entry.service for entry in enabled} <= set(value)
+    ):
+        raise TerminalAgentsError("TERMINAL_AGENT_SERVICES_JSON is malformed")
+    return value
+
+
 def collect(
     config: Mapping[str, str],
     *,
@@ -318,7 +337,7 @@ def collect(
     observed_at = observed_at_iso(now)
     leases = terminal_device_maintenance.parse_active_leases_json(
         config.get("TERMINAL_AGENT_MAINTENANCE_LEASES_JSON", "{}"),
-        known_agents=[entry.service for entry in enabled],
+        known_agents=known_services(config, enabled),
         now=now,
     )
     if set(leases) - {entry.service for entry in enabled}:

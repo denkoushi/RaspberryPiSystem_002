@@ -372,7 +372,8 @@ registry の中の重複(`componentHostSelectors`、`componentProfiles` と `pat
 4. 端末のプログラムと status-agent.conf を1行の JSON の形にする。status-agent の入っている全台(キオスク、サイネージ、Pi5)を同じ回で反映する。
    結果(2026-12-13): カタログに `shortName`(`nfc` など。状態の記録と Pi5 への報告の名前)と `statusSignals` を足した。`status-agent.conf.j2` は有効の旗3行の代わりに `TERMINAL_AGENTS_JSON`(有効な部品だけ。名前、サービス名、health の URL、信号)を書き、雛形の中でカタログを読む(サイネージ・Pi5・watch-cam・zero-edge でも描かれるため)。watch-cam と zero-edge の旗を false にする行は消した。`terminal_device_maintenance.py` の部品の一覧は消し、知っている部品を呼び出し側が渡す(端末は conf の一覧、反映側はカタログ)。キオスクの反映の確認に、conf の一覧と有効な部品が合うことの確かめを足した。inventory の10台で、変更前後に見る部品・URL・信号が同じことを確かめた。
    応答の検査(`evaluate_agent` と `_peripheral_report`)は種類ごとのプログラムなので `terminal_agent_health.py` に残す。新しい種類を足すときはここに検査を足す。検査の無い種類が conf に来たら status-agent は止まる(リースと同じく fail closed)。カタログと検査の種類・信号がそろっていることは CI のテストで確かめる。
-   動きの小さな違い: 無効にした部品の古い記録(状態ファイルの信号)は、前は残り続けたが、今は次の実行で消える。`scripts/deploy/terminal-agent-health-probe.py` と `agent_skip_check.py` の部品名は反映側の道具なので PR 6 の確かめで扱う。
+   conf にはカタログの全種類のサービス名(`TERMINAL_AGENT_SERVICES_JSON`)も書き、保守のリースは前と同じく全種類を知っている前提で読む(無効にした部品の期限切れのリースで止まらないため。レビューの指摘)。反映と巻き戻しでは、conf とプログラムを入れ替える間だけ status-agent のタイマーを止める(形が変わる回に、途中の1回が Pi5 に「部品なし」を送らないため)。巻き戻しの確認では、conf の一覧と inventory の比較を飛ばす(戻した conf は前の構成のため)。
+   動きの小さな違い: 一部の部品を無効にしたとき、その部品の古い記録(状態ファイルの信号)は、前は残り続けたが、今は次の実行で消える(全部を無効にしたときは前と同じく残る)。`scripts/deploy/terminal-agent-health-probe.py` と `agent_skip_check.py` の部品名は反映側の道具なので PR 6 の確かめで扱う。
 5. Pi5 の API と管理画面を、作った TypeScript のファイルから読む形にする。Pi5 の反映。
 6. 「直書きを増やさない」確かめ(#3666 のテストの最後の形)と、手順書 `docs/runbooks/client-agent-addition.md` の「新しい種類の機器を足す」節を、カタログに1項目足す形に直す。
 
