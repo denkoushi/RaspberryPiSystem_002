@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { logger } from '../../../lib/logger.js';
 import { prisma } from '../../../lib/prisma.js';
 import { NETWORK_LOG_BATCH_SIZE, NETWORK_LOG_MAX_BATCHES, pruneClientNetworkLogs } from '../client-network-log-retention.js';
 
@@ -27,6 +28,7 @@ describe('network ClientLog retention', () => {
     ];
     const predicate = (row: typeof rows[number]) => row.createdAt < cutoff && ['network_health', 'kiosk_net_stats', 'sessaku-pieces'].includes(row.context?.category ?? '');
     vi.mocked(prisma.clientLog.findMany).mockImplementation(async (args) => {
+      if (!('OR' in ((args as { where: object }).where))) return [] as never; // 365日削除の呼び出しは別テストで見る
       expect(args).toEqual({ where: { createdAt: { lt: cutoff }, ...categoryPredicate }, select: { id: true }, orderBy: [{ createdAt: 'asc' }, { id: 'asc' }], take: NETWORK_LOG_BATCH_SIZE });
       return rows.filter(predicate).map(({ id }) => ({ id })) as never;
     });
@@ -69,14 +71,43 @@ describe('network ClientLog retention', () => {
   it('bounds full batches and total work', async () => {
     vi.mocked(prisma.clientLog.findMany).mockResolvedValue(Array.from({ length: NETWORK_LOG_BATCH_SIZE }, (_, i) => ({ id: String(i) })) as never);
     vi.mocked(prisma.clientLog.deleteMany).mockResolvedValue({ count: NETWORK_LOG_BATCH_SIZE });
-    expect(await pruneClientNetworkLogs(now)).toBe(NETWORK_LOG_BATCH_SIZE * NETWORK_LOG_MAX_BATCHES);
-    expect(prisma.clientLog.findMany).toHaveBeenCalledTimes(NETWORK_LOG_MAX_BATCHES);
-    expect(prisma.clientLog.deleteMany).toHaveBeenCalledTimes(NETWORK_LOG_MAX_BATCHES);
+    expect(await pruneClientNetworkLogs(now)).toBe(NETWORK_LOG_BATCH_SIZE * NETWORK_LOG_MAX_BATCHES * 2);
+    expect(prisma.clientLog.findMany).toHaveBeenCalledTimes(NETWORK_LOG_MAX_BATCHES * 2);
+    expect(prisma.clientLog.deleteMany).toHaveBeenCalledTimes(NETWORK_LOG_MAX_BATCHES * 2);
   });
 
   it('stops after a short batch and propagates DB failure to the scheduler', async () => {
     vi.mocked(prisma.clientLog.findMany).mockRejectedValue(new Error('DB unavailable'));
     await expect(pruneClientNetworkLogs(now)).rejects.toThrow('DB unavailable');
     expect(prisma.clientLog.deleteMany).not.toHaveBeenCalled();
+  });
+
+  it('also deletes any ClientLog older than 365 days and sums the counts', async () => {
+    const generalCutoff = new Date(now.getTime() - 365 * 86400000);
+    vi.mocked(prisma.clientLog.findMany).mockImplementation(async (args) => {
+      const lt = (args as { where: { createdAt: { lt: Date } } }).where.createdAt.lt;
+      return (lt.getTime() === generalCutoff.getTime() ? [{ id: 'ancient' }] : []) as never;
+    });
+    vi.mocked(prisma.clientLog.deleteMany).mockResolvedValue({ count: 1 });
+    expect(await pruneClientNetworkLogs(now)).toBe(1);
+    expect(prisma.clientLog.deleteMany).toHaveBeenCalledWith({ where: { createdAt: { lt: generalCutoff }, id: { in: ['ancient'] } } });
+  });
+
+  it('warns when the batch limit is reached with a full last batch', async () => {
+    const warn = vi.spyOn(logger, 'warn').mockImplementation(() => undefined);
+    vi.mocked(prisma.clientLog.findMany).mockResolvedValue(Array.from({ length: NETWORK_LOG_BATCH_SIZE }, (_, i) => ({ id: String(i) })) as never);
+    vi.mocked(prisma.clientLog.deleteMany).mockResolvedValue({ count: NETWORK_LOG_BATCH_SIZE });
+    await pruneClientNetworkLogs(now);
+    expect(warn).toHaveBeenCalledWith(expect.objectContaining({ event: 'client_log_retention_batch_limit' }), expect.any(String));
+    warn.mockRestore();
+  });
+
+  it('does not warn when the last batch is short', async () => {
+    const warn = vi.spyOn(logger, 'warn').mockImplementation(() => undefined);
+    vi.mocked(prisma.clientLog.findMany).mockResolvedValue([{ id: 'a' }] as never);
+    vi.mocked(prisma.clientLog.deleteMany).mockResolvedValue({ count: 1 });
+    await pruneClientNetworkLogs(now);
+    expect(warn).not.toHaveBeenCalled();
+    warn.mockRestore();
   });
 });
