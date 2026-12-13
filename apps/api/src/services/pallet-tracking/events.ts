@@ -4,6 +4,8 @@
  * 床合わせが無いときは、カメラごとに別の系列として扱う(向きの違う画像の座標を混ぜない)。
  * 見えていない時間(maxGapSec を超える空き)は、停止にも移動にも数えない。
  */
+import { median } from '../part-measurement/self-inspection-reduction/reduction-stats.js';
+
 import type { Box } from './tracker.js';
 
 export type TimelineSample = {
@@ -92,10 +94,9 @@ function seriesOf(samples: TimelineSample[], calibrated: boolean): Series[] {
   return [...out.values()];
 }
 
-function median(values: number[]): number {
-  const v = [...values].sort((a, b) => a - b);
-  const m = Math.floor(v.length / 2);
-  return v.length % 2 ? v[m] : (v[m - 1] + v[m]) / 2;
+/** 空でない配列の中央値(呼び出し側で from < to を確かめてある)。 */
+function medianOf(values: number[]): number {
+  return median(values) as number;
 }
 
 /** t 以上の最初の点の位置(二分探索)。 */
@@ -116,7 +117,7 @@ function around(points: Point[], t: number, smooth: number): Point | null {
   const to = lowerBound(points, t + smooth + 1e-9);
   if (from >= to) return null;
   const near = points.slice(from, to);
-  return { t, x: median(near.map((p) => p.x)), y: median(near.map((p) => p.y)), load: median(near.map((p) => p.load)) };
+  return { t, x: medianOf(near.map((p) => p.x)), y: medianOf(near.map((p) => p.y)), load: medianOf(near.map((p) => p.load)) };
 }
 
 /** maxGapSec を超える空きで区切った、続けて見えていた区間。 */

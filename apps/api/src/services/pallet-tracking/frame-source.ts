@@ -2,6 +2,8 @@ import { spawn } from 'node:child_process';
 
 import sharp from 'sharp';
 
+import { hasJpegMagic } from '../../lib/jpeg-magic.js';
+
 export type FrameErrorCode = 'timeout' | 'connect_failed' | 'no_frame' | 'invalid_image';
 
 /** 住所や ffmpeg の出力を含めないため、message は短い符号だけにする。 */
@@ -19,7 +21,6 @@ export interface FrameSource {
 export const GRAB_TIMEOUT_MS = 15_000;
 const MAX_FRAME_BYTES = 20 * 1024 * 1024;
 export const MAX_HTTP_JPEG_BYTES = 8 * 1024 * 1024;
-const JPEG_MAGIC = Buffer.from([0xff, 0xd8, 0xff]);
 
 type Listener = (...args: never[]) => void;
 export type SpawnedProcess = {
@@ -125,7 +126,7 @@ export class HttpJpegFrameSource implements FrameSource {
       const res = await fetch(this.url, { signal: controller.signal, redirect: 'error' });
       if (!res.ok) throw new FrameSourceError('connect_failed');
       const bytes = await readLimitedBody(res, controller);
-      if (!bytes.subarray(0, 3).equals(JPEG_MAGIC)) throw new FrameSourceError('no_frame');
+      if (!hasJpegMagic(bytes)) throw new FrameSourceError('no_frame');
       return bytes;
     } catch (error) {
       if (error instanceof FrameSourceError) throw error;

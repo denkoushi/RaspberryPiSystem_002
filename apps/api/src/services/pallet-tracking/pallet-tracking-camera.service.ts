@@ -2,7 +2,7 @@ import { Prisma } from '@prisma/client';
 import { z } from 'zod';
 
 import { ApiError } from '../../lib/errors.js';
-import { logger } from '../../lib/logger.js';
+import { DAY_MS, JST_OFFSET_MS } from '../../lib/jst-date.js';
 import { prisma } from '../../lib/prisma.js';
 import { getFileStorageRuntime } from '../file-storage/file-storage-runtime.js';
 
@@ -10,6 +10,7 @@ import { decryptCameraAddress, encryptCameraAddress } from './camera-address-cry
 import { floorCalibrationSchema, homographyFromJson } from './floor-calibration.js';
 import { createFrameSource, FrameSourceError, normalizeFrame } from './frame-source.js';
 import type { FrameErrorCode } from './frame-source.js';
+import { deletePalletFramesBatch } from './pallet-tracking-retention.js';
 
 const sourceKind = z.enum(['rtsp', 'http_jpeg']);
 const addressSchema = z.string().trim().min(1).max(2000);
@@ -62,9 +63,7 @@ export function toCameraView(row: CameraRow, framesToday: number) {
 }
 
 function jstDayStart(now = new Date()): Date {
-  const jst = new Date(now.getTime() + 9 * 3600_000);
-  jst.setUTCHours(0, 0, 0, 0);
-  return new Date(jst.getTime() - 9 * 3600_000);
+  return new Date(Math.floor((now.getTime() + JST_OFFSET_MS) / DAY_MS) * DAY_MS - JST_OFFSET_MS);
 }
 
 async function framesTodayByCamera(): Promise<Map<string, number>> {
@@ -127,28 +126,8 @@ export async function deleteCamera(id: string): Promise<void> {
   const exists = await prisma.palletTrackingCamera.findUnique({ where: { id }, select: { id: true } });
   if (!exists) throw new ApiError(404, 'カメラがありません');
   await prisma.palletTrackingCamera.update({ where: { id }, data: { enabled: false } });
-  const store = getFileStorageRuntime().store;
-  const failed: string[] = [];
-  while (true) {
-    const rows = await prisma.palletTrackingFrame.findMany({
-      where: { cameraId: id, ...(failed.length ? { id: { notIn: failed } } : {}) },
-      select: { id: true, fileKey: true }, orderBy: { capturedAt: 'asc' }, take: 200,
-    });
-    if (!rows.length) break;
-    for (const row of rows) {
-      try { await store.delete(row.fileKey, { integrity: true }); }
-      catch (error) {
-        if ((error as NodeJS.ErrnoException)?.code !== 'ENOENT') {
-          failed.push(row.id);
-          logger.warn({ errorName: error instanceof Error ? error.name : 'UnknownError' }, 'Pallet tracking file deletion failed');
-          continue;
-        }
-      }
-      await prisma.palletTrackingFrame.deleteMany({ where: { id: row.id } });
-    }
-    if (rows.length < 200) break;
-  }
-  if (failed.length) throw new ApiError(500, '保存ファイルを消せなかったため、カメラは残しました');
+  const { failedIds } = await deletePalletFramesBatch({ cameraId: id });
+  if (failedIds.length) throw new ApiError(500, '保存ファイルを消せなかったため、カメラは残しました');
   await prisma.palletTrackingCamera.delete({ where: { id } });
 }
 
