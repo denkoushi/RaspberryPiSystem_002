@@ -1,7 +1,7 @@
 import type { IncomingHttpHeaders } from 'http';
 
 // 認証に使うヘッダーはログへ値を残さない
-const SENSITIVE_HEADER_NAMES = new Set([
+export const SENSITIVE_HEADER_NAMES = new Set([
   'authorization',
   'cookie',
   'x-client-key',

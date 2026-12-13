@@ -1,5 +1,6 @@
 import pino from 'pino';
 import { env } from '../config/env.js';
+import { PINO_REDACT_OPTIONS } from './log-redaction.js';
 
 /**
  * アプリケーション全体で使用するロガー
@@ -11,5 +12,5 @@ import { env } from '../config/env.js';
  * - `warn`: 警告ログ以上を出力（デフォルト、本番環境）
  * - `error`: エラーログのみ出力（本番環境のトラブルシューティング時）
  */
-export const logger = pino({ level: env.LOG_LEVEL });
+export const logger = pino({ level: env.LOG_LEVEL, redact: PINO_REDACT_OPTIONS });
 
