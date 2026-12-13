@@ -38,6 +38,15 @@ describe('RoutedVisionCompletionAdapter', () => {
     controller.abort();
     expect(fetchImpl.mock.calls[0]?.[1]?.signal?.aborted).toBe(true);
   });
+  it('does not follow a redirect when rejectRedirects is set', async () => {
+    const fetchImpl = vi.fn<typeof fetch>().mockResolvedValue(new Response('', { status: 307, headers: { Location: 'https://example.com/' } }));
+    const adapter = new RoutedVisionCompletionAdapter({ router: baseRouter(), fetchImpl, useCase: 'photo_label', getMaxTokens: () => 100, getTemperature: () => 0 });
+    await expect(adapter.complete({ userText: '写真', imageBytes: Buffer.from('jpeg'), mimeType: 'image/jpeg', rejectRedirects: true })).rejects.toThrow('HTTP 307');
+    expect(fetchImpl).toHaveBeenCalledTimes(1);
+    expect(fetchImpl.mock.calls[0]?.[1]?.redirect).toBe('manual');
+    await adapter.complete({ userText: '写真', imageBytes: Buffer.from('jpeg'), mimeType: 'image/jpeg' }).catch(() => undefined);
+    expect(fetchImpl.mock.calls[1]?.[1]).not.toHaveProperty('redirect');
+  });
   it('sends response_format only when jsonOutput is requested', async () => {
     const fetchImpl = vi.fn<typeof fetch>().mockImplementation(async () =>
       new Response(JSON.stringify({ choices: [{ message: { content: '{"dimensions": []}' } }] }), { status: 200 })

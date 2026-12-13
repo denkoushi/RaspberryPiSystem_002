@@ -7,6 +7,7 @@ from scripts.deploy.rolling_release import terminal_device_maintenance as mainte
 
 
 NOW = dt.datetime(2026, 7, 30, 7, 30, tzinfo=dt.timezone.utc)
+KNOWN = ("nfc-agent", "barcode-agent", "torque-agent")
 
 
 class TerminalDeviceMaintenanceTest(unittest.TestCase):
@@ -18,7 +19,7 @@ class TerminalDeviceMaintenanceTest(unittest.TestCase):
                     "expiresAt": "2026-08-02T08:00:00Z",
                 }
             },
-            now=NOW,
+            known_agents=KNOWN, now=NOW,
         )
 
         self.assertEqual(
@@ -39,7 +40,7 @@ class TerminalDeviceMaintenanceTest(unittest.TestCase):
                         "expiresAt": "2026-07-30T07:29:59Z",
                     }
                 },
-                now=NOW,
+                known_agents=KNOWN, now=NOW,
             ),
             {},
         )
@@ -55,11 +56,11 @@ class TerminalDeviceMaintenanceTest(unittest.TestCase):
         for fixture in fixtures:
             with self.subTest(fixture=fixture):
                 with self.assertRaises(maintenance.MaintenanceLeaseError):
-                    maintenance.parse_active_leases(fixture, now=NOW)
+                    maintenance.parse_active_leases(fixture, known_agents=KNOWN, now=NOW)
 
     def test_naive_clock_is_rejected(self) -> None:
         with self.assertRaises(maintenance.MaintenanceLeaseError):
-            maintenance.parse_active_leases({}, now=NOW.replace(tzinfo=None))
+            maintenance.parse_active_leases({}, known_agents=KNOWN, now=NOW.replace(tzinfo=None))
 
     def test_json_parser_rejects_duplicate_agents(self) -> None:
         raw = (
@@ -67,7 +68,7 @@ class TerminalDeviceMaintenanceTest(unittest.TestCase):
             '"barcode-agent":{"reasonCode":"second","expiresAt":"2026-07-31T00:00:00Z"}}'
         )
         with self.assertRaises(maintenance.MaintenanceLeaseError):
-            maintenance.parse_active_leases_json(raw, now=NOW)
+            maintenance.parse_active_leases_json(raw, known_agents=KNOWN, now=NOW)
 
 
 if __name__ == "__main__":

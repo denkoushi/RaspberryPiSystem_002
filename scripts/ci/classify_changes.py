@@ -14,7 +14,7 @@ import json
 import re
 import sys
 from dataclasses import dataclass
-from pathlib import PurePosixPath
+from pathlib import Path, PurePosixPath
 from typing import Iterable, Sequence
 
 
@@ -89,22 +89,21 @@ class Pi4AgentArtifact:
     owned_prefixes: tuple[str, ...]
 
 
-PI4_AGENT_ARTIFACTS = (
+_REPO_ROOT = Path(__file__).resolve().parents[2]
+if str(_REPO_ROOT) not in sys.path:
+    sys.path.insert(0, str(_REPO_ROOT))
+
+from scripts.deploy.terminal_profile_registry import load_client_agent_catalog  # noqa: E402
+
+
+_PI4_CATALOG_AGENTS = load_client_agent_catalog()
+PI4_AGENT_ARTIFACTS = tuple(
     Pi4AgentArtifact(
-        service="nfc-agent",
-        dockerfile="infrastructure/docker/Dockerfile.nfc-agent",
-        owned_prefixes=("clients/nfc-agent",),
-    ),
-    Pi4AgentArtifact(
-        service="barcode-agent",
-        dockerfile="infrastructure/docker/Dockerfile.barcode-agent",
-        owned_prefixes=("clients/barcode-agent",),
-    ),
-    Pi4AgentArtifact(
-        service="torque-agent",
-        dockerfile="infrastructure/docker/Dockerfile.torque-agent",
-        owned_prefixes=("clients/torque-agent",),
-    ),
+        service=agent.id,
+        dockerfile=agent.dockerfile,
+        owned_prefixes=(agent.owned_prefix.rstrip("/"),),
+    )
+    for agent in _PI4_CATALOG_AGENTS
 )
 PI4_AGENT_PLATFORMS = (
     ("linux/arm64", "linux-arm64"),
@@ -148,9 +147,11 @@ PI4_KIOSK_RELEASE_FILES = frozenset(
         # the release staged nothing on the kiosks (2026-10-02, #1650).
         "infrastructure/ansible/inventory.yml",
         "infrastructure/ansible/templates/status-agent.conf.j2",
-        "infrastructure/ansible/templates/nfc-agent.env.j2",
-        "infrastructure/ansible/templates/barcode-agent.env.j2",
-        "infrastructure/ansible/templates/torque-agent.env.j2",
+        "infrastructure/ansible/templates/client-agent-enabled-services.j2",
+        # release_kiosk builds its agent lists, images, env files and Compose
+        # services from the catalog, so a catalog-only change must reach every kiosk.
+        "scripts/deploy/client-agent-catalog.json",
+        *(agent.env_template for agent in _PI4_CATALOG_AGENTS),
         "scripts/deploy/rolling_release/terminal_device_maintenance.py",
         "clients/status-agent/status-agent.py",
         "clients/status-agent/storage_health.py",
@@ -248,6 +249,8 @@ TORQUE_COMPOSITION_PATHS = frozenset(
     {
         ".github/workflows/torque-release.yml",
         "scripts/deploy/release_artifact_contract.py",
+        "scripts/deploy/client-agent-catalog.json",
+        "scripts/deploy/terminal_profile_registry.py",
         "scripts/deploy/torque_component_adoption.py",
         "scripts/deploy/release_signature.py",
         "infrastructure/docker/Dockerfile.release-signature",
@@ -326,6 +329,18 @@ def pi4_agent_matrix_for_services(
                 }
             )
     return matrix
+
+
+def pi4_agent_publish_matrix() -> list[dict[str, str]]:
+    """Return every catalog agent the main push publishes as a multi-platform image."""
+    return [
+        {
+            "service": artifact.service,
+            "repository": f"raspisys-{artifact.service}",
+            "dockerfile": artifact.dockerfile,
+        }
+        for artifact in PI4_AGENT_ARTIFACTS
+    ]
 
 
 def _base_categories_for_path(path: str) -> frozenset[str] | None:
@@ -484,6 +499,8 @@ def signage_artifact_for_path(path: str) -> bool:
             "clients/status-agent/status-agent.timer",
             "scripts/deploy/rolling_release/terminal_device_maintenance.py",
             "scripts/deploy/terminal-profile-registry.json",
+            "scripts/deploy/client-agent-catalog.json",
+            "scripts/deploy/terminal_profile_registry.py",
             "scripts/deploy/signage-release-artifact.py",
             "scripts/deploy/signage-distribution-artifact.py",
             "scripts/deploy/tests/test_signage_distribution_artifact.py",
@@ -502,6 +519,8 @@ def _signage_artifact_exclusive_path(path: str) -> bool:
     return signage_artifact_for_path(normalized) and normalized not in {
         "scripts/deploy/rolling_release/terminal_device_maintenance.py",
         "scripts/deploy/terminal-profile-registry.json",
+        "scripts/deploy/client-agent-catalog.json",
+        "scripts/deploy/terminal_profile_registry.py",
     }
 
 
@@ -878,6 +897,10 @@ def render_github_output(result: dict[str, object]) -> str:
     lines.append(
         "pi4_agent_services="
         + json.dumps(result["pi4AgentServices"], separators=(",", ":"))
+    )
+    lines.append(
+        "pi4_agent_publish_matrix="
+        + json.dumps(pi4_agent_publish_matrix(), separators=(",", ":"), sort_keys=True)
     )
     return "\n".join(lines) + "\n"
 

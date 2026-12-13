@@ -15,6 +15,7 @@ export * from './hooks/work-instructions';
 export * from './hooks/self-inspection-nonconformities';
 export * from './hooks/self-inspection-reduction';
 export * from './hooks/machine-signal';
+export * from './hooks/pallet-tracking';
 export * from './hooks/csv-visualization';
 export * from './hooks/rigging';
 export * from './hooks/backup';

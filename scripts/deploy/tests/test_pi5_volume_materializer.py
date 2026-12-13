@@ -123,6 +123,7 @@ class Pi5VolumeMaterializerTest(unittest.TestCase):
             "pallet-machine-illustrations",
             "csv-dashboards",
             "reports",
+            "pallet-tracking",
             ".integrity",
         }
         for root, prefix in (

@@ -13,8 +13,10 @@ from pathlib import Path, PurePosixPath
 from typing import Any
 
 
-SCHEMA_VERSION = 5
+SCHEMA_VERSION = 6
+CATALOG_SCHEMA_VERSION = 1
 DEFAULT_REGISTRY_PATH = Path(__file__).with_name("terminal-profile-registry.json")
+DEFAULT_CATALOG_PATH = Path(__file__).with_name("client-agent-catalog.json")
 _SAFE_ID_RE = re.compile(r"^[a-z][a-z0-9-]{0,62}$")
 _SAFE_COMPONENT_RE = re.compile(r"^[a-z][a-z0-9-]{0,62}$")
 _PATH_MATCHES = frozenset({"exact", "prefix"})
@@ -24,6 +26,7 @@ _COMPONENT_HOST_SELECTOR_MATCHES = frozenset({"true", "non-empty-string"})
 _SAFE_HOST_VAR_RE = re.compile(r"^[a-z][a-z0-9_]{0,62}$")
 _SAFE_ENVIRONMENT_NAME_RE = re.compile(r"^[A-Z][A-Z0-9_]{0,126}$")
 _SAFE_HEALTH_ENDPOINT_RE = re.compile(r"^/[A-Za-z0-9._~!$&'()*+,;=:@%/-]{0,255}$")
+_SAFE_SHORT_NAME_RE = re.compile(r"^[a-z][a-z0-9]*$")
 _PORT_POLICIES = frozenset({"fixed", "configurable"})
 _CLIENT_AGENT_KEYS = frozenset(
     {
@@ -33,10 +36,13 @@ _CLIENT_AGENT_KEYS = frozenset(
         "portPolicy",
         "defaultPort",
         "portEnvironment",
+        "portVariable",
         "healthEndpoint",
         "responseValidator",
         "component",
         "hostSelector",
+        "shortName",
+        "statusSignals",
     }
 )
 _TOP_LEVEL_KEYS = frozenset(
@@ -45,10 +51,9 @@ _TOP_LEVEL_KEYS = frozenset(
         "terminalProfiles",
         "pathMappings",
         "componentProfiles",
-        "componentHostSelectors",
-        "clientAgents",
     }
 )
+_CATALOG_TOP_LEVEL_KEYS = frozenset({"schemaVersion", "agents"})
 
 
 class RegistryError(ValueError):
@@ -100,6 +105,19 @@ class ClientAgentContract:
     response_validator: str
     component: str
     host_selector: ComponentHostSelector
+    # The inventory variable that overrides defaultPort on a host (null when the port is never overridden).
+    port_variable: str | None = None
+    # The short agent name status-agent reports (nfc, barcode, torque) and the signals it evaluates.
+    short_name: str = ""
+    status_signals: tuple[str, ...] = ()
+
+    @property
+    def dockerfile(self) -> str:
+        return "infrastructure/docker/Dockerfile." + self.id
+
+    @property
+    def owned_prefix(self) -> str:
+        return "clients/" + self.id + "/"
 
 
 @dataclass(frozen=True)
@@ -167,6 +185,23 @@ def _reject_duplicate_keys(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
 
 def _reject_json_constant(value: str) -> None:
     raise RegistryError(f"terminal profile registry contains invalid JSON constant: {value}")
+
+
+def _read_strict_json(path: Path, *, label: str) -> Any:
+    try:
+        raw = path.read_bytes()
+    except OSError as exc:
+        raise RegistryError(f"{label} cannot be read: {path}") from exc
+    if len(raw) > 1024 * 1024:
+        raise RegistryError(f"{label} exceeds the 1 MiB size limit")
+    try:
+        return json.loads(
+            raw.decode("utf-8"),
+            object_pairs_hook=_reject_duplicate_keys,
+            parse_constant=_reject_json_constant,
+        )
+    except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+        raise RegistryError(f"{label} is not valid UTF-8 JSON") from exc
 
 
 def _strict_object(value: Any, *, name: str, keys: frozenset[str]) -> dict[str, Any]:
@@ -286,43 +321,6 @@ def _parse_component_profiles(
     return tuple(sorted(result))
 
 
-def _parse_component_host_selectors(
-    value: Any,
-    *,
-    component_profiles: dict[str, tuple[str, ...]],
-) -> tuple[ComponentHostSelector, ...]:
-    if not isinstance(value, dict) or len(value) > 256:
-        raise RegistryError("componentHostSelectors must be a bounded object")
-    selectors: list[ComponentHostSelector] = []
-    for raw_component, raw_selector in value.items():
-        component = _safe_component(
-            raw_component, name="componentHostSelectors key"
-        )
-        if not component_profiles.get(component):
-            raise RegistryError(
-                f"componentHostSelectors.{component} must reference a terminal component"
-            )
-        selector = _strict_object(
-            raw_selector,
-            name=f"componentHostSelectors.{component}",
-            keys=_COMPONENT_HOST_SELECTOR_KEYS,
-        )
-        host_var = selector["hostVar"]
-        match = selector["match"]
-        if not isinstance(host_var, str) or _SAFE_HOST_VAR_RE.fullmatch(host_var) is None:
-            raise RegistryError(
-                f"componentHostSelectors.{component}.hostVar is invalid"
-            )
-        if not isinstance(match, str) or match not in _COMPONENT_HOST_SELECTOR_MATCHES:
-            raise RegistryError(
-                f"componentHostSelectors.{component}.match is invalid"
-            )
-        selectors.append(
-            ComponentHostSelector(component=component, host_var=host_var, match=match)
-        )
-    return tuple(sorted(selectors, key=lambda item: item.component))
-
-
 def _parse_client_agents(value: Any) -> tuple[ClientAgentContract, ...]:
     if not isinstance(value, dict) or not value or len(value) > 64:
         raise RegistryError("clientAgents must be a non-empty bounded object")
@@ -371,6 +369,29 @@ def _parse_client_agents(value: Any) -> tuple[ClientAgentContract, ...]:
         ):
             raise RegistryError(
                 f"clientAgents.{agent_id}.portEnvironment must be a safe environment name"
+            )
+        port_variable = item["portVariable"]
+        if port_variable is not None and (
+            not isinstance(port_variable, str) or _SAFE_HOST_VAR_RE.fullmatch(port_variable) is None
+        ):
+            raise RegistryError(
+                f"clientAgents.{agent_id}.portVariable must be null or a safe inventory variable name"
+            )
+        short_name = item["shortName"]
+        if not isinstance(short_name, str) or _SAFE_SHORT_NAME_RE.fullmatch(short_name) is None:
+            raise RegistryError(
+                f"clientAgents.{agent_id}.shortName must be a lowercase alphanumeric name"
+            )
+        status_signals = item["statusSignals"]
+        if (
+            not isinstance(status_signals, list)
+            or not status_signals
+            or any(not isinstance(signal, str) or not signal for signal in status_signals)
+            or len(set(status_signals)) != len(status_signals)
+            or status_signals[0] != "endpoint"
+        ):
+            raise RegistryError(
+                f"clientAgents.{agent_id}.statusSignals must be a unique non-empty list of names starting with endpoint"
             )
         health_endpoint = item["healthEndpoint"]
         if (
@@ -423,30 +444,49 @@ def _parse_client_agents(value: Any) -> tuple[ClientAgentContract, ...]:
                 host_selector=ComponentHostSelector(
                     component=component, host_var=host_var, match=host_match
                 ),
+                port_variable=port_variable,
+                short_name=short_name,
+                status_signals=tuple(status_signals),
             )
         )
     return tuple(sorted(agents, key=lambda agent: agent.id))
 
 
+def load_client_agent_catalog(
+    catalog_path: Path | str = DEFAULT_CATALOG_PATH,
+) -> tuple[ClientAgentContract, ...]:
+    """Load the client-agent catalog in JSON (catalog) order."""
+    payload = _read_strict_json(Path(catalog_path), label="client agent catalog")
+    top = _strict_object(payload, name="client agent catalog", keys=_CATALOG_TOP_LEVEL_KEYS)
+    _bounded_int(
+        top["schemaVersion"],
+        name="client agent catalog schemaVersion",
+        minimum=CATALOG_SCHEMA_VERSION,
+        maximum=CATALOG_SCHEMA_VERSION,
+    )
+    agents = _parse_client_agents(top["agents"])
+    order = {agent_id: index for index, agent_id in enumerate(top["agents"])}
+    return tuple(sorted(agents, key=lambda agent: order[agent.id]))
+
+
+def _derived_path_mappings(agent: ClientAgentContract) -> tuple[PathMapping, ...]:
+    return (
+        PathMapping("exact", agent.dockerfile, agent.component),
+        PathMapping("prefix", agent.owned_prefix, agent.component),
+        PathMapping(
+            "prefix", f"infrastructure/ansible/roles/client/tasks/{agent.id}", agent.component
+        ),
+        PathMapping("exact", agent.env_template, agent.component),
+    )
+
+
 def load_registry(
     registry_path: Path | str = DEFAULT_REGISTRY_PATH,
+    catalog_path: Path | str = DEFAULT_CATALOG_PATH,
 ) -> TerminalProfileRegistry:
     """Load and validate the static registry without executing repository content."""
-    path = Path(registry_path)
-    try:
-        raw = path.read_bytes()
-    except OSError as exc:
-        raise RegistryError(f"terminal profile registry cannot be read: {path}") from exc
-    if len(raw) > 1024 * 1024:
-        raise RegistryError("terminal profile registry exceeds the 1 MiB size limit")
-    try:
-        payload = json.loads(
-            raw.decode("utf-8"),
-            object_pairs_hook=_reject_duplicate_keys,
-            parse_constant=_reject_json_constant,
-        )
-    except (UnicodeDecodeError, json.JSONDecodeError) as exc:
-        raise RegistryError("terminal profile registry is not valid UTF-8 JSON") from exc
+    catalog_agents = load_client_agent_catalog(catalog_path)
+    payload = _read_strict_json(Path(registry_path), label="terminal profile registry")
     top = _strict_object(payload, name="terminal profile registry", keys=_TOP_LEVEL_KEYS)
     schema_version = _bounded_int(
         top["schemaVersion"], name="schemaVersion", minimum=SCHEMA_VERSION, maximum=SCHEMA_VERSION
@@ -458,11 +498,17 @@ def load_registry(
     profile_ids = {profile.id for profile in profiles}
     if len(profile_ids) != len(profiles):
         raise RegistryError("terminal profile ids must be unique")
+    if "kiosk" not in profile_ids:
+        raise RegistryError("client agents require the kiosk terminal profile")
 
     raw_path_mappings = top["pathMappings"]
     if not isinstance(raw_path_mappings, list) or not raw_path_mappings or len(raw_path_mappings) > 512:
         raise RegistryError("pathMappings must contain from 1 to 512 mappings")
     path_mappings = tuple(
+        mapping
+        for agent in catalog_agents
+        for mapping in _derived_path_mappings(agent)
+    ) + tuple(
         _parse_path_mapping(item, index=index)
         for index, item in enumerate(raw_path_mappings)
     )
@@ -476,14 +522,28 @@ def load_registry(
                     f"pathMappings[{index}] is shadowed by an earlier prefix mapping"
                 )
 
-    component_profiles = _parse_component_profiles(
+    registry_component_profiles = _parse_component_profiles(
         top["componentProfiles"], profile_ids=profile_ids
     )
-    component_map = dict(component_profiles)
-    component_host_selectors = _parse_component_host_selectors(
-        top["componentHostSelectors"], component_profiles=component_map
+    derived_components = [agent.component for agent in catalog_agents]
+    if len(derived_components) != len(set(derived_components)) or set(
+        derived_components
+    ) & {component for component, _ in registry_component_profiles}:
+        raise RegistryError("client agent components must be unique and absent from componentProfiles")
+    component_profiles = tuple(
+        sorted(
+            registry_component_profiles
+            + tuple((component, ("kiosk",)) for component in derived_components)
+        )
     )
-    client_agents = _parse_client_agents(top["clientAgents"])
+    component_map = dict(component_profiles)
+    component_host_selectors = tuple(
+        sorted(
+            (agent.host_selector for agent in catalog_agents),
+            key=lambda item: item.component,
+        )
+    )
+    client_agents = tuple(sorted(catalog_agents, key=lambda agent: agent.id))
     mapped_components = {mapping.component for mapping in path_mappings}
     missing_components = sorted(mapped_components - set(component_map))
     if missing_components:
@@ -498,18 +558,6 @@ def load_registry(
             )
     if set(component_map.get("global", ())) != profile_ids:
         raise RegistryError("componentProfiles.global must target every terminal profile")
-    selectors_by_component = {
-        selector.component: selector for selector in component_host_selectors
-    }
-    for agent in client_agents:
-        if not component_map.get(agent.component):
-            raise RegistryError(
-                f"clientAgents.{agent.id}.component must target a terminal profile"
-            )
-        if selectors_by_component.get(agent.component) != agent.host_selector:
-            raise RegistryError(
-                f"clientAgents.{agent.id}.hostSelector must match componentHostSelectors"
-            )
 
     return TerminalProfileRegistry(
         schema_version=schema_version,

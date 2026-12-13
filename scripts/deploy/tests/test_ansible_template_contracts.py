@@ -9,7 +9,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from jinja2 import Environment, StrictUndefined, UndefinedError
+from jinja2 import Environment, StrictUndefined, UndefinedError, pass_context
 
 
 ROOT = Path(__file__).resolve().parents[3]
@@ -251,6 +251,18 @@ class AnsibleTemplateContractTests(unittest.TestCase):
             "on",
         }
         environment.filters["to_json"] = json.dumps
+        environment.filters["from_json"] = json.loads
+
+        @pass_context
+        def lookup(context, plugin, name, default=None, template_vars=None):
+            if plugin == "ansible.builtin.template":
+                return context.environment.from_string(Path(name).read_text(encoding="utf-8")).render(
+                    {**context.get_all(), **(template_vars or {})})
+            if plugin == "ansible.builtin.file":
+                return Path(name).read_text(encoding="utf-8")
+            return context.get(name, default)
+
+        environment.globals["lookup"] = lookup
         template = environment.from_string(
             STATUS_AGENT_CONFIG_TEMPLATE.read_text(encoding="utf-8")
         )
@@ -258,6 +270,7 @@ class AnsibleTemplateContractTests(unittest.TestCase):
             "status_agent_api_base_url": "https://server.example/api",
             "status_agent_client_id": "terminal-1",
             "status_agent_client_key": "not-a-real-key",
+            "playbook_dir": str(ANSIBLE_ROOT / "playbooks"),
         }
         kiosk = template.render(
             **base,
@@ -273,9 +286,14 @@ class AnsibleTemplateContractTests(unittest.TestCase):
         )
         signage = template.render(**base)
 
-        self.assertIn('TERMINAL_AGENT_HEALTH_NFC_ENABLED="1"', kiosk)
-        self.assertIn('TERMINAL_AGENT_HEALTH_BARCODE_ENABLED="1"', kiosk)
-        self.assertIn('TERMINAL_AGENT_HEALTH_TORQUE_ENABLED="1"', kiosk)
+        self.assertIn(
+            "TERMINAL_AGENTS_JSON='"
+            '[{"agent": "nfc", "service": "nfc-agent", "endpoint": "http://127.0.0.1:7071/api/agent/status", "signals": ["endpoint", "queue"]}, '
+            '{"agent": "barcode", "service": "barcode-agent", "endpoint": "http://127.0.0.1:7072/api/agent/status", "signals": ["endpoint", "multiple"]}, '
+            '{"agent": "torque", "service": "torque-agent", "endpoint": "http://127.0.0.1:7073/health", "signals": ["endpoint"]}]'
+            "'",
+            kiosk,
+        )
         self.assertIn(
             "TERMINAL_AGENT_MAINTENANCE_LEASES_JSON='"
             '{"barcode-agent": {"reasonCode": "temporary-development-detach", '
@@ -283,9 +301,7 @@ class AnsibleTemplateContractTests(unittest.TestCase):
             "'",
             kiosk,
         )
-        self.assertIn('TERMINAL_AGENT_HEALTH_NFC_ENABLED="0"', signage)
-        self.assertIn('TERMINAL_AGENT_HEALTH_BARCODE_ENABLED="0"', signage)
-        self.assertIn('TERMINAL_AGENT_HEALTH_TORQUE_ENABLED="0"', signage)
+        self.assertIn("TERMINAL_AGENTS_JSON='[]'", signage)
 
     def test_artifact_promotion_policy_is_release_runner_only_and_opt_in(self) -> None:
         self.assertIn(

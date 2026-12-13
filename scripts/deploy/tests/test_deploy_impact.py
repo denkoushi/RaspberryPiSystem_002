@@ -60,6 +60,15 @@ class DeployImpactHelperTests(unittest.TestCase):
         self.assertTrue(result["kiosk"])
         self.assertTrue(result["signage"])
 
+    def test_client_agent_catalog_maps_to_every_kiosk(self) -> None:
+        # Its exact registry entry must come before the scripts/deploy/ prefix,
+        # or a catalog-only change would fall back to no terminal at all.
+        result = classify_change_records(
+            [{"status": "M", "path": "scripts/deploy/client-agent-catalog.json"}]
+        )
+        self.assertTrue(result["kiosk"])
+        self.assertFalse(result["signage"])
+
     def test_unknown_and_rename_source_fail_closed(self) -> None:
         result = classify_change_records(
             [

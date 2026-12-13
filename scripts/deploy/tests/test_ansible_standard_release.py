@@ -20,7 +20,7 @@ from types import SimpleNamespace
 from unittest import mock
 
 import yaml
-from jinja2 import Environment, StrictUndefined
+from jinja2 import Environment, StrictUndefined, pass_context
 
 ROOT = Path(__file__).resolve().parents[3]
 ANSIBLE = ROOT / "infrastructure/ansible"
@@ -901,9 +901,7 @@ class StandardReleaseAnsibleTests(unittest.TestCase):
                 "STORAGE_HEALTH_ENABLED=0",
                 "STORAGE_HEALTH_STATE_FILE="
                 + str(temporary_path / "storage-health-state"),
-                "TERMINAL_AGENT_HEALTH_NFC_ENABLED=0",
-                "TERMINAL_AGENT_HEALTH_BARCODE_ENABLED=0",
-                "TERMINAL_AGENT_HEALTH_TORQUE_ENABLED=0",
+                "TERMINAL_AGENTS_JSON=[]",
                 "TERMINAL_AGENT_MAINTENANCE_LEASES_JSON={}",
                 "TERMINAL_AGENT_HEALTH_STATE_FILE="
                 + str(temporary_path / "terminal-agent-health-state.json"),
@@ -1333,7 +1331,7 @@ class StandardReleaseAnsibleTests(unittest.TestCase):
         self.assertEqual(display["until"], "release_kiosk_display_health is succeeded")
         self.assertGreater(display["retries"], 0)
         self.assertGreater(display["delay"], 0)
-        status_service = health[2]
+        status_service = health[4]
         self.assertEqual(
             status_service["name"],
             "Verify the Pi4 status-agent service is loaded and healthy",
@@ -1436,15 +1434,27 @@ class StandardReleaseAnsibleTests(unittest.TestCase):
             (ANSIBLE / "roles/release_kiosk/vars/main.yml").read_text(encoding="utf-8")
         )
         selection = role_vars["release_kiosk_enabled_agent_services"]
-        self.assertIn("barcode_agent_enabled | default(false) | bool", selection)
+        # Each agent's own catalog hostSelector decides whether it is enabled, in one shared
+        # template that status-agent.conf.j2 also reads (no second copy of the rule).
+        self.assertIn("client-agent-enabled-services.j2", selection)
+        self.assertIn(
+            "agent.hostSelector.hostVar",
+            (ANSIBLE / "templates/client-agent-enabled-services.j2").read_text(encoding="utf-8"),
+        )
+        status_conf = (ANSIBLE / "templates/status-agent.conf.j2").read_text(encoding="utf-8")
+        self.assertIn("client-agent-enabled-services.j2", status_conf)
+        self.assertNotIn("hostSelector", status_conf)
+        catalog = json.loads((ROOT / "scripts/deploy/client-agent-catalog.json").read_text(encoding="utf-8"))
+        self.assertEqual(catalog["agents"]["barcode-agent"]["hostSelector"]["hostVar"], "barcode_agent_enabled")
         self.assertNotIn(
             "release_kiosk_enabled_agent_services",
             (ANSIBLE / "roles/release_kiosk/defaults/main.yml").read_text(encoding="utf-8"),
         )
-        barcode_health = next(
-            task for task in health if task["name"] == "Verify the Pi4 barcode agent"
+        agent_health = next(
+            task for task in health if task["name"] == "Verify the Pi4 agents"
         )
-        self.assertIn("release_kiosk_services", barcode_health["when"])
+        # The loop covers only agents that are in this release's service selection.
+        self.assertIn("release_kiosk_services", agent_health["loop"])
 
     def test_empty_agent_selection_only_restarts_browser_and_checks_web(self) -> None:
         prepare = yaml.safe_load(
@@ -1506,6 +1516,7 @@ class StandardReleaseAnsibleTests(unittest.TestCase):
         self.assertEqual(
             environment.from_string(files_expression).render(
                 release_kiosk_services=[],
+                release_kiosk_agent_staged_files=[],
                 release_kiosk_stage_dir="/stage",
                 release_kiosk_project_dir="/project",
                 release_kiosk_candidate_compose="/candidate-compose.yml",
@@ -1578,7 +1589,7 @@ class StandardReleaseAnsibleTests(unittest.TestCase):
         environment = Environment(undefined=StrictUndefined)
         environment.filters["bool"] = bool
         context = dict(
-            release_kiosk_services=[], release_kiosk_stage_dir="/stage",
+            release_kiosk_services=[], release_kiosk_agent_staged_files=[], release_kiosk_stage_dir="/stage",
             release_kiosk_project_dir="/project", release_kiosk_candidate_compose="/candidate",
             release_kiosk_labwc_dir="/home/kiosk/.config/labwc", ansible_user="kiosk",
             release_kiosk_user_gid={"stdout": "1000"},
@@ -3609,6 +3620,18 @@ class Pi5CanonicalStandardRouteTests(unittest.TestCase):
         environment = Environment(undefined=StrictUndefined)
         environment.filters["bool"] = lambda value: str(value).lower() in {"1", "true", "yes", "on"}
         environment.filters["to_json"] = json.dumps
+        environment.filters["from_json"] = json.loads
+
+        @pass_context
+        def lookup(context, plugin, name, default=None, template_vars=None):
+            if plugin == "ansible.builtin.template":
+                return context.environment.from_string(Path(name).read_text(encoding="utf-8")).render(
+                    {**context.get_all(), **(template_vars or {})})
+            if plugin == "ansible.builtin.file":
+                return Path(name).read_text()
+            return context.get(name, default)
+
+        environment.globals["lookup"] = lookup
         network = environment.compile_expression(group["current_network"][3:-3])(**group)
         url_variables = {**group, "current_network": network}
         for key in ("server_ip", "server_base_url", "api_base_url"):
@@ -3619,7 +3642,7 @@ class Pi5CanonicalStandardRouteTests(unittest.TestCase):
         variables["status_agent_client_key"] = "fixture-key"
         rendered = environment.from_string(
             (ANSIBLE / "templates/status-agent.conf.j2").read_text()
-        ).render(**variables)
+        ).render(**variables, playbook_dir=str(ANSIBLE / "playbooks"))
         agent_dir = ROOT / "clients/status-agent"
         sys.path.insert(0, str(agent_dir))
         try:
@@ -3649,14 +3672,13 @@ class Pi5CanonicalStandardRouteTests(unittest.TestCase):
                 "STORAGE_HEALTH_STATE_FILE": "/run/raspi-status-agent/storage-health-last-run",
                 "STORAGE_HEALTH_WEAR_STATE_FILE": "/run/raspi-status-agent/storage-wear-state.json",
                 "STORAGE_HEALTH_WRITE_WARN_GB_PER_DAY": "300",
-                "TERMINAL_AGENT_HEALTH_NFC_ENABLED": "0",
-                "TERMINAL_AGENT_HEALTH_BARCODE_ENABLED": "0",
-                "TERMINAL_AGENT_HEALTH_TORQUE_ENABLED": "0",
+                "TERMINAL_AGENTS_JSON": "[]",
+                "TERMINAL_AGENT_SERVICES_JSON": '["nfc-agent", "barcode-agent", "torque-agent"]',
                 "TERMINAL_AGENT_MAINTENANCE_LEASES_JSON": "{}",
                 "TERMINAL_AGENT_HEALTH_STATE_FILE": "/run/raspi-status-agent/terminal-agent-health.json",
                 "OS_SECURITY_UPDATE_STATE_FILE": "/var/lib/raspi-os-security-update/state.json",
                 "OS_SECURITY_UPDATE_STALE_DAYS": "15",
-                "OS_SECURITY_UPDATE_HEALTH_STATE_FILE": "/run/raspi-status-agent/os-update-health.json",
+                "OS_SECURITY_UPDATE_HEALTH_STATE_FILE": "/var/lib/raspi-os-security-update/requests/os-update-health.json",
             },
         )
         self.assertNotIn("TEMPERATURE_FILE", config)

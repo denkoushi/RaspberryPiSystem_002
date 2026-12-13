@@ -4,6 +4,7 @@ import { memo, useState } from 'react';
 import { Button } from '../../../components/ui/Button';
 import { ConfirmDialog } from '../../../components/ui/ConfirmDialog';
 import { Input } from '../../../components/ui/Input';
+import { clamp } from '../../../lib/number-utils';
 import { isOverlayTextBlankOrPlaceholder } from '../../overlays/overlayDraft';
 
 import {
@@ -26,10 +27,6 @@ function numberValue(value: string, fallback: number): number {
   if (value.trim() === '') return fallback;
   const next = Number(value);
   return Number.isFinite(next) ? next : fallback;
-}
-
-function clamp(value: number, min: number, max: number): number {
-  return Math.min(max, Math.max(min, value));
 }
 
 export function ratioToPercent(ratio: number): number {

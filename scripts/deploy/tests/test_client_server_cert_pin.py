@@ -14,7 +14,7 @@ import unittest
 from unittest.mock import patch
 
 import yaml
-from jinja2 import Environment, StrictUndefined, Undefined, UndefinedError
+from jinja2 import Environment, FileSystemLoader, StrictUndefined, Undefined, UndefinedError, pass_context
 
 ROOT = Path(__file__).resolve().parents[3]
 ANSIBLE = ROOT / 'infrastructure/ansible'
@@ -103,11 +103,24 @@ BUILDERS = [lambda path: status.build_tls_context({'TLS_CA_FILE': str(path), 'TL
 
 
 def template_environment():
-    env = Environment(undefined=StrictUndefined, trim_blocks=True, keep_trailing_newline=True)
+    env = Environment(undefined=StrictUndefined, trim_blocks=True, keep_trailing_newline=True,
+                      loader=FileSystemLoader(ANSIBLE / 'roles/release_kiosk/templates'))
     env.filters.update(bool=lambda v: str(v).lower() in ('true', '1', 'yes', 'on'),
                        to_json=json.dumps, ternary=lambda v, a, b: a if v else b,
-                       mandatory=mandatory_filter)
+                       mandatory=mandatory_filter, from_json=json.loads)
+    # status-agent.conf.j2 reads the client agent catalog through Ansible lookups.
+    env.globals.update(lookup=template_lookup, playbook_dir=str(ANSIBLE / 'playbooks'))
     return env
+
+
+@pass_context
+def template_lookup(context, plugin, name, default=None, template_vars=None):
+    if plugin == 'ansible.builtin.template':
+        return context.environment.from_string(Path(name).read_text(encoding='utf-8')).render(
+            {**context.get_all(), **(template_vars or {})})
+    if plugin == 'ansible.builtin.file':
+        return Path(name).read_text(encoding='utf-8')
+    return context.get(name, default)
 
 
 def mandatory_filter(value, msg=None):
@@ -176,6 +189,7 @@ class ClientServerCertPinTests(unittest.TestCase):
                                 torque_agent_client_key='fixture', torque_agent_hid_devices=[], ansible_user='fixture',
                                 release_kiosk_services=['torque-agent'], release_kiosk_compose_images={'torque-agent': 'fixture'},
                                 release_kiosk_project_dir='/opt/fixture',
+                                release_kiosk_known_agent_services=list(json.loads((ROOT / 'scripts/deploy/client-agent-catalog.json').read_text())['agents']),
                                 release_kiosk_hardened_gids={'plugdev': '46', 'dialout': '20', 'input': '996'})
                 template = env.from_string((ANSIBLE / relative).read_text())
                 for host, values in current.items():
@@ -228,7 +242,7 @@ class ClientServerCertPinTests(unittest.TestCase):
             self.assertLess(pin_index, template_index)
         compose = (ROOT / 'infrastructure/docker/docker-compose.client.yml').read_text()
         self.assertIn('/etc/raspi-client:/etc/raspi-client:ro', compose)
-        release = (ANSIBLE / 'roles/release_kiosk/templates/client-compose.yml.j2').read_text()
+        release = (ANSIBLE / 'roles/release_kiosk/templates/client-compose/torque-agent.yml.j2').read_text()
         self.assertIn('/etc/raspi-client:/etc/raspi-client:ro', release)
 
     def test_signage_flag_off_preserves_curl_arguments(self):

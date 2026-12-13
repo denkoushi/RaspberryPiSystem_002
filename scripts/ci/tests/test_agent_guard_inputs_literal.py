@@ -6,13 +6,19 @@ line in a tracked YAML file is a fixed value; it does not reproduce Ansible's va
 """
 from __future__ import annotations
 
+import json
 import re
 import subprocess
 import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[3]
-INPUT_LINE = re.compile(r"^\s*(nfc_agent_client_id|barcode_agent_enabled|torque_agent_enabled)\s*:(.*)$")
+_CATALOG = json.loads((ROOT / "scripts" / "deploy" / "client-agent-catalog.json").read_text(encoding="utf-8"))
+INPUT_LINE = re.compile(
+    r"^\s*("
+    + "|".join(agent["hostSelector"]["hostVar"] for agent in _CATALOG["agents"].values())
+    + r")\s*:(.*)$"
+)
 
 
 def problem(line: str) -> str | None:

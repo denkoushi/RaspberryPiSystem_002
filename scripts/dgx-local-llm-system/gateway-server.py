@@ -1786,7 +1786,7 @@ def make_handler(
                     ).encode("utf-8")
                     self._send(500, payload, "application/json; charset=utf-8")
                     return
-            if self.path == "/embed":
+            if self.path in ("/embed", "/pallet/analyze"):
                 if not self._embedding_auth_ok():
                     self._send_text(403, "forbidden")
                     return

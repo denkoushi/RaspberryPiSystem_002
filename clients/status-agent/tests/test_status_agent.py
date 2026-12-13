@@ -172,9 +172,7 @@ class StatusAgentTest(unittest.TestCase):
         self.assertEqual(config["OS_SECURITY_UPDATE_STATE_FILE"], "/var/lib/raspi-os-security-update/state.json")
         self.assertEqual(config["OS_SECURITY_UPDATE_STALE_DAYS"], "15")
         self.assertEqual(config["OS_SECURITY_UPDATE_HEALTH_STATE_FILE"], "/var/lib/raspi-os-security-update/requests/os-update-health.json")
-        self.assertEqual(config["TERMINAL_AGENT_HEALTH_NFC_ENABLED"], "0")
-        self.assertEqual(config["TERMINAL_AGENT_HEALTH_BARCODE_ENABLED"], "0")
-        self.assertEqual(config["TERMINAL_AGENT_HEALTH_TORQUE_ENABLED"], "0")
+        self.assertEqual(config["TERMINAL_AGENTS_JSON"], "[]")
         self.assertEqual(config["TERMINAL_AGENT_MAINTENANCE_LEASES_JSON"], "{}")
         self.assertEqual(
             config["TERMINAL_AGENT_HEALTH_STATE_FILE"],

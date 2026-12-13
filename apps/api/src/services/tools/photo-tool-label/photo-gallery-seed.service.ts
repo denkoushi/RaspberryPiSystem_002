@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 
 import { ApiError } from '../../../lib/errors.js';
+import { hasJpegMagic } from '../../../lib/jpeg-magic.js';
 import { logger } from '../../../lib/logger.js';
 import { PhotoStorage } from '../../../lib/photo-storage.js';
 import { preparePhotoAndThumbnailForStorage } from '../../../lib/photo-loan-storage-image.js';
@@ -16,7 +17,7 @@ export type PhotoGallerySeedServiceDeps = {
 };
 
 function isJpegMagic(buf: Buffer): boolean {
-  return buf.length >= 3 && buf[0] === 0xff && buf[1] === 0xd8 && buf[2] === 0xff;
+  return hasJpegMagic(buf);
 }
 
 /**

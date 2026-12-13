@@ -11,9 +11,9 @@ from pathlib import Path
 from types import ModuleType
 
 import yaml
-from jinja2 import Environment, StrictUndefined, Undefined, UndefinedError
+from jinja2 import Environment, FileSystemLoader, StrictUndefined, Undefined, UndefinedError
 
-from scripts.deploy.terminal_profile_registry import load_registry
+from scripts.deploy.terminal_profile_registry import load_client_agent_catalog, load_registry
 
 
 ROOT = Path(__file__).resolve().parents[3]
@@ -44,6 +44,7 @@ class ClientAgentContractMatrixTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls) -> None:
         cls.registry = load_registry()
+        cls.catalog_agents = load_client_agent_catalog()
         cls.manifest = _load_script_module(
             "client_agent_contract_runtime_manifest",
             ROOT / "scripts/deploy/terminal-runtime-manifest.py",
@@ -72,7 +73,9 @@ class ClientAgentContractMatrixTest(unittest.TestCase):
 
     def test_client_compose_legacy_and_least_privilege_contracts(self) -> None:
         static = yaml.safe_load(self.compose)
-        environment = Environment(undefined=StrictUndefined)
+        role_templates = ROOT / "infrastructure/ansible/roles/release_kiosk/templates"
+        environment = Environment(undefined=StrictUndefined, loader=FileSystemLoader(role_templates))
+        known_agents = [agent.id for agent in load_client_agent_catalog()]
         environment.filters["to_json"] = json.dumps
         environment.filters["bool"] = lambda value: str(value).lower() in {"1", "true", "yes", "on"}
         def mandatory(value, msg):
@@ -109,6 +112,7 @@ class ClientAgentContractMatrixTest(unittest.TestCase):
                     hardened = value is True or value == "true"
                     render_variables = dict(
                         release_kiosk_services=selected,
+                        release_kiosk_known_agent_services=known_agents,
                         release_kiosk_project_dir=TERMINAL_REPOSITORY,
                         release_kiosk_compose_images={name: f"fixture/{name}:test" for name in selected},
                         **variables,
@@ -234,10 +238,10 @@ class ClientAgentContractMatrixTest(unittest.TestCase):
         """Report every missing/extra integration in one actionable failure."""
 
         issues: list[str] = []
-        agents = {agent.id: agent for agent in self.registry.client_agents}
+        agents = {agent.id: agent for agent in self.catalog_agents}
         agent_ids = set(agents)
         if not agent_ids:
-            issues.append("registry: clientAgents is empty")
+            issues.append("catalog: agents is empty")
 
         def compare_set(boundary: str, actual: set[str]) -> None:
             missing = sorted(agent_ids - actual)
@@ -384,7 +388,7 @@ class ClientAgentContractMatrixTest(unittest.TestCase):
         service_blocks = set(yaml.safe_load(self.compose)["services"])
         compare_set("Compose services", service_blocks)
         if len(compose_services) != len(agent_ids):
-            issues.append("registry: clientAgents reuses a Compose service name")
+            issues.append("catalog: agents reuses a Compose service name")
 
         if issues:
             self.fail("client-agent contract matrix drift:\n- " + "\n- ".join(sorted(issues)))

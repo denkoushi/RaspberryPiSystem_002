@@ -21,6 +21,7 @@ export const KIOSK_REORDERABLE_HEADER_TAB_IDS = [
   'load_balancing',
   'purchase_order_lookup',
   'pallet_visualization',
+  'pallet_tracking',
   'shelf_master',
   'documents',
   'assembly',

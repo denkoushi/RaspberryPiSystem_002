@@ -34,11 +34,7 @@ FACT_VARS = {
     "record_write": "release_kiosk_installed_record_write",
     "agent_state": "release_kiosk_agent_state | default(none)",
 }
-HEALTH_TASKS = {
-    NFC: "Verify the Pi4 NFC agent",
-    BARCODE: "Verify the Pi4 barcode agent",
-    TORQUE: "Verify the Pi4 torque agent",
-}
+HEALTH_TASK = "Verify the Pi4 agents"  # one looped task; its loop is the list of agents probed
 
 
 def task_named(path: Path, name: str) -> dict:
@@ -53,11 +49,6 @@ def rollback_new_agent_block() -> dict:
     block = task_named(TASKS / "rollback.yml", "Remove agents this release installed for the first time")
     block["block"][0]["ansible.builtin.import_tasks"] = str(TASKS / "agent_container_remove.yml")
     return block
-
-
-def when_expression(task: dict) -> str:
-    when = task["when"]
-    return " and ".join(f"({item})" for item in ([when] if isinstance(when, str) else when))
 
 
 @dataclass
@@ -244,7 +235,7 @@ class Pi4AgentLifecycleM2Tests(unittest.TestCase):
             prereq_task = task_named(TASKS / "prepare.yml", "Define files required by rollback runtime")
             loop_expression = rollback_task["block"][0]["vars"]["release_kiosk_container_remove_services"].strip()[2:-2]
             dump = {"prerequisites": "release_kiosk_rollback_prerequisites", "removed": loop_expression}
-            dump.update({f"probe:{agent}": when_expression(task_named(TASKS / "health_checks.yml", name)) for agent, name in HEALTH_TASKS.items()})
+            dump["probed"] = task_named(TASKS / "health_checks.yml", HEALTH_TASK)["loop"].strip()[2:-2]
             variables.update(release_kiosk_switch_attempted=True, release_kiosk_check_services=facts["restorable"])
             flow.rollback = self.ansible([prereq_task, rollback_task], variables, dump)
             if flow.rollback.rc == 0:
@@ -347,8 +338,7 @@ class Pi4AgentLifecycleM2Tests(unittest.TestCase):
         prerequisites = flow.rollback.data["prerequisites"]
         self.assertIn(str(self.dev.project / "clients/nfc-agent/.env"), prerequisites)
         self.assertFalse([p for p in prerequisites if "barcode-agent" in p or "torque-agent" in p])
-        probes = {key.split(":")[1]: value for key, value in flow.rollback.data.items() if key.startswith("probe:")}
-        self.assertEqual(probes, {NFC: True, BARCODE: False, TORQUE: False})
+        self.assertEqual(flow.rollback.data["probed"], [NFC])
         self.assertEqual(self.dev.read_record(), [NFC])
         retry = self.flow([NFC, BARCODE], [NFC, BARCODE])
         self.assert_ok(retry)

@@ -25,8 +25,10 @@ Specifically:
 - [x] (2026-12-13 09:38+09:00) Phase 1: Added 365-day general retention pruning to `apps/api/src/services/clients/client-network-log-retention.ts` so non-network `ClientLog` rows cannot grow unbounded.
 - [x] (2026-12-13 09:38+09:00) Phase 1: Passed focused unit tests (3 files, 14 tests).
 - [x] (2026-12-13 09:42+09:00) Phase 1: Completed two-round third-party review (Codex `gpt-6.3-astra`) and Claude Fable review; adjusted general `ClientLog` retention to 365 days and downgraded high-frequency client heartbeat/status/logs POSTs to `debug` in production.
-- [ ] Phase 2: Design and deploy Pi5 lightweight VictoriaMetrics + VictoriaLogs + Fluent Bit + vmalert stack (separate PR).
-- [ ] Phase 3: Standardize common audit events and lightweight UI activity telemetry (separate PR).
+- [x] (2026-12-13) Phase 2: Added API metrics (`http_requests_total`, `http_requests_slow_total`, aggregated `client_status_*` (active/stale counts and max usage, no per-device labels, 24h window) from cached `ClientStatus` snapshot) with unit tests.
+- [x] (2026-12-13) Phase 2: Added opt-in `infrastructure/docker/docker-compose.observability.yml` and `observability/` configs (scrape, alerts, Fluent Bit) plus `docs/guides/pi5-observability-stack.md`. API/Docker logs only via Fluent Bit; journald collection is a separate later step; vmalert runs with `-notifier.blackhole` until a notifier is connected.
+- [ ] Phase 2: Deploy the stack on Pi5 and connect alert notifications (separate step, not yet done).
+- [x] (2026-12-13) Phase 3: Implemented `audit_event` structured audit logging (`apps/api/src/lib/audit-log.ts`) and lightweight UI activity telemetry (`POST /api/telemetry/ui-events` with 16 KiB body limit / 50-event batch cap, logged as `ui_activity`; web client `apps/web/src/lib/ui-telemetry.ts` sends via raw `fetch` with `keepalive`, bypassing the shared Axios auth interceptors). Third-party review fixes applied: early batch validation, no raw exception messages in audit reasons, actor `authType` (`user` / `client_key`).
 
 ## Surprises & Discoveries
 

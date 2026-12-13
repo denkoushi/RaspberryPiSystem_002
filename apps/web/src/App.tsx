@@ -26,6 +26,7 @@ import { TABLET_INSPECTION_DRAWING_EDITOR_ROUTE, TABLET_INSPECTION_DRAWING_LIBRA
 import { CallAutoSwitchLayout } from './features/webrtc/components/CallAutoSwitchLayout';
 import { AdminLayout } from './layouts/AdminLayout';
 import { KioskLayout } from './layouts/KioskLayout';
+import { uiTelemetry } from './lib/ui-telemetry';
 import { KioskAssemblyArrivalPage } from './pages/kiosk/KioskAssemblyArrivalPage';
 import { KioskAssemblyCheckSheetPage } from './pages/kiosk/KioskAssemblyCheckSheetPage';
 import { KioskAssemblyCheckSheetsPage } from './pages/kiosk/KioskAssemblyCheckSheetsPage';
@@ -50,6 +51,7 @@ import { KioskMachineSignalPage } from './pages/kiosk/KioskMachineSignalPage';
 import { KioskMobilePalletVisualizationPage } from './pages/kiosk/KioskMobilePalletVisualizationPage';
 import { KioskMobileShelfMasterPage } from './pages/kiosk/KioskMobileShelfMasterPage';
 import { KioskMobileZero2wStatusPage } from './pages/kiosk/KioskMobileZero2wStatusPage';
+import { KioskPalletTrackingPage } from './pages/kiosk/KioskPalletTrackingPage';
 import { KioskPalletVisualizationPage } from './pages/kiosk/KioskPalletVisualizationPage';
 import { KioskPartMeasurementEditPage } from './pages/kiosk/KioskPartMeasurementEditPage';
 import { KioskPartMeasurementFinalizedPage } from './pages/kiosk/KioskPartMeasurementFinalizedPage';
@@ -160,6 +162,9 @@ const SelfInspectionOutOfToleranceReviewsPage = lazy(() =>
 );
 const SignageHubPage = lazy(() =>
   import('./pages/admin/SignageHubPage').then((module) => ({ default: module.SignageHubPage }))
+);
+const PalletTrackingCamerasPage = lazy(() =>
+  import('./pages/admin/PalletTrackingCamerasPage').then((module) => ({ default: module.PalletTrackingCamerasPage }))
 );
 const WatchCameraPage = lazy(() =>
   import('./pages/admin/WatchCameraPage').then((module) => ({ default: module.WatchCameraPage }))
@@ -290,6 +295,7 @@ export function AppRoot() {
 function App() {
   const { pathname } = useLocation();
   useEffect(() => registerMobileAppShell(pathname), [pathname]);
+  useEffect(() => uiTelemetry.trackPageView(pathname), [pathname]);
   const { isDevelopment } = readProductionBuildConfig();
   return (
     <HermesPageContextProvider>
@@ -432,6 +438,7 @@ function App() {
           />
           <Route path="/kiosk/rigging-analytics" element={<KioskRiggingAnalyticsPage />} />
           <Route path="/kiosk/machine-signal" element={<KioskMachineSignalPage />} />
+          <Route path="/kiosk/pallet-tracking" element={<KioskPalletTrackingPage />} />
           {isDevelopment ? (
             <>
               <Route
@@ -537,6 +544,7 @@ function App() {
         <Route path="visualization-dashboards" element={<Navigate to="/admin/data-boards?type=graph" replace />} />
         <Route path="pallet-machine-illustrations" element={lazyRouteElement(<PalletMachineIllustrationsPage />)} />
         <Route path="machine-signal" element={lazyRouteElement(<MachineSignalAdminPage />)} />
+        <Route path="pallet-tracking-cameras" element={lazyRouteElement(<PalletTrackingCamerasPage />)} />
         <Route path="gmail">
           <Route path="config" element={lazyRouteElement(<GmailConfigPage />)} />
         </Route>

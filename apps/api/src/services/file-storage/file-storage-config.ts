@@ -16,6 +16,7 @@ export const DURABLE_FILE_NAMESPACES = [
   'pallet-machine-illustrations',
   'csv-dashboards',
   'reports',
+  'pallet-tracking',
 ] as const;
 
 export const CACHE_FILE_NAMESPACES = [
