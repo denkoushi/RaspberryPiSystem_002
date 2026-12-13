@@ -394,8 +394,7 @@ def _parse_client_agents(value: Any) -> tuple[ClientAgentContract, ...]:
                 not isinstance(text, str)
                 or not text
                 or text != text.strip()
-                or "\n" in text
-                or "\r" in text
+                or any(ord(char) < 0x20 or ord(char) == 0x7F for char in text)
                 for text in display_names.values()
             )
         ):
@@ -470,6 +469,9 @@ def _parse_client_agents(value: Any) -> tuple[ClientAgentContract, ...]:
                 status_signals=tuple(status_signals),
             )
         )
+    short_names = [agent.short_name for agent in agents]
+    if len(set(short_names)) != len(short_names):
+        raise RegistryError("clientAgents shortName values must be unique")
     return tuple(sorted(agents, key=lambda agent: agent.id))
 
 

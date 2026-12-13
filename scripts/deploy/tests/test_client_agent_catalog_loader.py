@@ -92,6 +92,7 @@ class ClientAgentCatalogLoaderTest(unittest.TestCase):
             {"adminChip": "", "notice": "x"},
             {"adminChip": " NFC", "notice": "x"},
             {"adminChip": "NFC", "notice": "a\nb"},
+            {"adminChip": "NFC", "notice": "a\tb"},
             {"adminChip": "NFC", "notice": 1},
             "NFC",
         )
@@ -104,6 +105,15 @@ class ClientAgentCatalogLoaderTest(unittest.TestCase):
                     path.write_text(json.dumps(payload), encoding="utf-8")
                     with self.assertRaisesRegex(RegistryError, "displayNames"):
                         load_registry(catalog_path=path)
+
+    def test_duplicate_short_names_are_rejected(self) -> None:
+        payload = json.loads(DEFAULT_CATALOG_PATH.read_text(encoding="utf-8"))
+        payload["agents"]["barcode-agent"]["shortName"] = payload["agents"]["nfc-agent"]["shortName"]
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "catalog.json"
+            path.write_text(json.dumps(payload), encoding="utf-8")
+            with self.assertRaisesRegex(RegistryError, "shortName values must be unique"):
+                load_registry(catalog_path=path)
 
     def test_missing_catalog_is_a_registry_error(self) -> None:
         with tempfile.TemporaryDirectory() as directory:

@@ -194,13 +194,19 @@ class Pi4AgentKindsMatchRegistryTest(unittest.TestCase):
             "apps/web/src/pages/admin/ClientPeripheralChips.tsx": "TERMINAL_AGENT_ADMIN_LABELS",
         }
         for path, name in expected.items():
-            text = _read(path)
-            imported = re.search(r"import\s*\{([^}]*)\}\s*from\s*'@raspi-system/shared-types'", text)
-            if imported is None or name not in re.findall(r"[A-Za-z_]+", imported.group(1)):
+            # Comments may name kinds; only code counts.
+            text = re.sub(r"/\*.*?\*/|//[^\n]*", "", _read(path), flags=re.DOTALL)
+            imported = " ".join(re.findall(
+                r"""import\s+(?:type\s+)?\{([^}]*)\}\s*from\s*['"]@raspi-system/shared-types['"]""", text))
+            if name not in re.findall(r"[A-Za-z_]+", imported):
                 self.issues.append(f"{path}: {name} is not imported from @raspi-system/shared-types")
-            for short in sorted(self.shorts):
-                if re.search(rf"""(?:['"]{short}['"]|\b{short}\s*:)""", text):
-                    self.issues.append(f"{path}: hard-coded agent kind '{short}' remains")
+            # A hand-written list names two or more kinds on one line. A single name can be a
+            # signal or another word (reader, network), so it alone is not treated as a list.
+            for number, line in enumerate(text.splitlines(), start=1):
+                named = {short for short in self.shorts
+                         if re.search(rf"""(?:['"]{short}['"]|\b{short}\s*:)""", line)}
+                if len(named) >= 2:
+                    self.issues.append(f"{path}:{number}: hard-coded agent kinds {sorted(named)} remain")
         self.finish()
 
 
