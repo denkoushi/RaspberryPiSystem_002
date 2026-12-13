@@ -147,7 +147,7 @@ export class AuthService {
   async login(input: LoginInput): Promise<LoginResult> {
     if (input.username.length > MAX_LOGIN_USERNAME_LENGTH) {
       await bcrypt.compare(input.password, DUMMY_PASSWORD_HASH);
-      throw new ApiError(401, 'ユーザー名またはパスワードが違います');
+      throw new ApiError(401, 'ユーザー名またはパスワードが違います', undefined, 'AUTH_INVALID_CREDENTIALS');
     }
     const attemptCount = await reserveLoginAttempt(input.username);
     const failAttempt = async (error: ApiError): Promise<never> => {
@@ -157,11 +157,13 @@ export class AuthService {
     const user = await prisma.user.findUnique({ where: { username: input.username } });
     if (!user) {
       await bcrypt.compare(input.password, DUMMY_PASSWORD_HASH);
-      throw new ApiError(401, 'ユーザー名またはパスワードが違います');
+      throw new ApiError(401, 'ユーザー名またはパスワードが違います', undefined, 'AUTH_INVALID_CREDENTIALS');
     }
     const ok = await bcrypt.compare(input.password, user.passwordHash);
     if (!ok || user.status !== 'ACTIVE') {
-      await failAttempt(new ApiError(401, 'ユーザー名またはパスワードが違います'));
+      await failAttempt(
+        new ApiError(401, 'ユーザー名またはパスワードが違います', undefined, !ok ? 'AUTH_INVALID_CREDENTIALS' : 'AUTH_USER_INACTIVE')
+      );
     }
 
     if (user.mfaEnabled) {
@@ -191,7 +193,7 @@ export class AuthService {
         }
       }
       if (!totpOk && !backupOk) {
-        await failAttempt(new ApiError(401, 'MFAコードが必要です'));
+        await failAttempt(new ApiError(401, 'MFAコードが必要です', undefined, 'AUTH_MFA_REQUIRED'));
       }
     }
 

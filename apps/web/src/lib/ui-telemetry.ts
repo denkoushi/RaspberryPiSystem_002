@@ -23,10 +23,17 @@ const MAX_META_KEYS = 8;
 const MAX_META_KEY_LENGTH = 40;
 const MAX_META_VALUE_LENGTH = 120;
 
-/** クエリ文字列とフラグメントを落とし、パスだけを残す。 */
+const DYNAMIC_SEGMENT_PATTERN =
+  /^(?:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}|\d+|(?=.*\d)[a-zA-Z0-9_-]{6,})$/i;
+
+/** クエリ・フラグメントを落とし、UUID・数値・ID セグメントを `:id` に正規化する。 */
 export function sanitizeScreen(raw: string): string {
   const path = raw.split(/[?#]/, 1)[0] || '/';
-  return path.slice(0, MAX_SCREEN_LENGTH);
+  const normalized = path
+    .split('/')
+    .map((segment) => (segment && DYNAMIC_SEGMENT_PATTERN.test(segment) ? ':id' : segment))
+    .join('/');
+  return normalized.slice(0, MAX_SCREEN_LENGTH);
 }
 
 function sanitizeMeta(meta: Record<string, unknown> | undefined): Record<string, UiTelemetryMetaValue> | undefined {

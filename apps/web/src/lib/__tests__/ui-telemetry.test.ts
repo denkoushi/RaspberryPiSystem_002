@@ -16,6 +16,16 @@ describe('sanitizeScreen', () => {
     expect(sanitizeScreen('?only=query')).toBe('/');
     expect(sanitizeScreen('/' + 'a'.repeat(300))).toHaveLength(120);
   });
+
+  it('normalizes numeric, UUID, and alphanumeric ID segments to :id', () => {
+    expect(sanitizeScreen('/kiosk/mobile-placement/schedule-seibans/AB123456')).toBe(
+      '/kiosk/mobile-placement/schedule-seibans/:id'
+    );
+    expect(sanitizeScreen('/admin/work-sessions/550e8400-e29b-41d4-a716-446655440000/detail')).toBe(
+      '/admin/work-sessions/:id/detail'
+    );
+    expect(sanitizeScreen('/admin/items/42')).toBe('/admin/items/:id');
+  });
 });
 
 describe('createUiTelemetry', () => {
