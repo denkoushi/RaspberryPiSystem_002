@@ -152,6 +152,6 @@ export async function sendUiTelemetryBatch(events: UiTelemetryEvent[]): Promise<
 }
 
 export const uiTelemetry = createUiTelemetry({
-  enabled: import.meta.env.MODE !== 'test',
+  enabled: typeof window !== 'undefined' && !('__vitest_worker__' in globalThis),
   send: sendUiTelemetryBatch
 });
