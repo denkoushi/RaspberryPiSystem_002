@@ -8,7 +8,7 @@ vi.mock('../../lib/prisma.js', () => ({ prisma: { clientDevice: { findUnique } }
 // Replace the auth services so the real auth routes can be registered without a DB.
 vi.mock('../../services/auth/auth.service.js', () => ({
   AuthService: class {
-    login = vi.fn(async () => ({ ok: 'login' }));
+    login = vi.fn(async () => ({ ok: 'login', user: { id: 'u1', username: 'u', role: 'VIEWER' } }));
     refresh = vi.fn(async () => ({ ok: 'refresh' }));
   },
 }));
