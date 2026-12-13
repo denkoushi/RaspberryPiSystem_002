@@ -1,0 +1,50 @@
+---
+title: "KB-467: 三島研削の生産日程の取込が 8分から 15〜19分に延びた(列の版のトリガーが中身の同じ更新でも重い処理をしていた)"
+tags: [PostgreSQL, 生産日程, CSV取込, トリガー, 性能]
+audience: [開発者, 運用者]
+last-verified: 2026-12-13
+related: [KB-459]
+category: knowledge-base
+---
+
+# KB-467: 三島研削の生産日程の取込が遅くなった
+
+- Status: 直しを PR 中(本番反映待ち)
+- Date: 2026-12-13
+- Data: 本番 DB の読み取りのみ(`statement_timeout` 付き)と、手元の PostgreSQL 18 での試験
+
+## 見えたこと
+
+- 取込スケジュール画面で、毎日 07:08 の「三島研削 生産日程」(`csv-import-productionschedule_mishima_grinding`、メール4通・約7.4万行)が 07:24 まで実行中だった。
+- 取込全体は 11月中旬に約8分、12月は 15〜19分。
+- `CsvImportHistory` と `CsvDashboardIngestRun` の内訳:
+  - 行の書き込み: 12/8 までは 200〜290秒、12/9 から 390〜614秒。
+  - 書き込み後の計算: 11月中旬 260〜300秒、今は 500〜560秒(少しずつ増えている)。
+
+## 原因(書き込みの跳ね上がり)
+
+- 12/08 11:25 JST に本番へ入った migration `20261208120000_planning_board_lane_version_a3` が `queue_planning_board_csv_row_change()` を書き換えた。
+- この関数は `CsvDashboardRow` の UPDATE 1文ごとに、`format()` で組み立てた問い合わせを `EXECUTE` で2回(版の変更と補足)動かす。
+- 取込は Prisma で1行ずつ UPDATE する(100行ずつの取引)ので約7.4万回動く。中身が同じ行ばかりなので、2回とも何も見つからずに終わっていた。
+
+## 直し
+
+- migration `20261213120000_planning_board_lane_skip_unchanged_update` で同じ関数を置き換える。
+- UPDATE のときだけ、最初に固定の問い合わせで「生産日程と補足の行で、比べる列(`id`、`csvDashboardId`、`rowData`、`dataHash`、`createdAt`、`supersededAt`、`supersededReason`)が変わった行があるか」を見て、無ければそこで終える。
+- 版が進む条件は変えない(元の処理も、変わった行が無ければキューに何も積まない)。INSERT、DELETE、TRUNCATE と、変わった行がある UPDATE は今までどおり。
+- 移行表(`old_rows`/`new_rows`)は UPDATE のときしか無いので、問い合わせは `IF TG_OP = 'UPDATE'` の中に入れ子で書く。同じ IF の条件に `AND` で並べると、INSERT のときも計画が作られて `relation "old_rows" does not exist` で失敗する(手元の試験で一度起きた)。
+- 戻すとき: A3 の migration の関数本文で `CREATE OR REPLACE FUNCTION` し直す。
+
+## 手元の試験
+
+- `pgvector/pgvector:pg18`、全 migration を順に適用、生産日程 20万行と他のダッシュボード 100万行。中身が同じ 2万行を 100行ずつの取引で UPDATE。
+- 12/13 の測定: A3 の関数 12.5秒・14.6秒、直した関数 5.4秒・6.9秒。
+- 前回(同じ日の別の測定、機械の負荷が違うので秒数は直接比べない): A3 8.2秒、版のトリガーを止めたとき 3.7〜4.0秒。どちらの測定でも、A3 はトリガー無しのおよそ2倍。
+- 本番で何秒縮むかは、反映後の `CsvDashboardIngestRun` の書き込み時間で確かめる。
+- 動きの確認: 中身が同じ UPDATE ではキューが空のまま。`rowData` を変えた UPDATE と `supersededAt` を入れた UPDATE では、今までどおり変わった行のキーが積まれた。
+- 結合テスト `grinding-planning-board-lane-version.integration.test.ts` に、生産日程の行で同じ中身の書き直しで版が進まない場合と、変わると進む場合がすでにある。補足ダッシュボードの行は INSERT のテストだけで、UPDATE のテストは無い。
+
+## 残り
+
+- この直しで戻るのは行の書き込みの分だけ。取込全体は約8分には戻らない。
+- 書き込み後の計算(メール1通ごとに post-ingest と重複削除を回す。特に `loadFkojunstMailSourceRows` が FKOJUNST_Status の生データ約102万行を読むのに1回約26秒×4通)は別の直しで扱う。
