@@ -1,7 +1,7 @@
 import { memo, useCallback, useMemo, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 
-import { isConnectionFailure, useScheduleSeibans } from '../../../api/hooks/schedule-seibans';
+import { useDisconnected, useScheduleSeibans } from '../../../api/hooks/schedule-seibans';
 import { SCHEDULE_SOURCE_OPTIONS } from '../../kiosk/grindingPlanningBoard/usePlanningBoardScheduleSource';
 import { normalizeMachineName } from '../../kiosk/productionSchedule/machineName';
 import { haizenSurface, hp } from '../ui/haizenPhoneTokens';
@@ -18,7 +18,7 @@ export function HaizenScheduleList({ embedded = false }: { embedded?: boolean })
   const navigate = useNavigate();
   const { view, changeView } = useHaizenScheduleView();
   const query = useScheduleSeibans(view);
-  const disconnected = isConnectionFailure(query.error);
+  const disconnected = useDisconnected(query);
   const [incomplete, setIncomplete] = useState(false);
   const rows = useMemo(() => (query.data?.seibans ?? []).filter(row => !incomplete || row.counts.pending + row.counts.verified > 0), [query.data, incomplete]);
   // navigate changes with every page move; the rows keep one handler so going back from a seiban does not redraw them.
@@ -44,7 +44,7 @@ export function HaizenScheduleList({ embedded = false }: { embedded?: boolean })
       {query.isError && !disconnected && <p role="alert" className="px-3.5 text-[var(--hp-ng)]">日程を取得できません</p>}
       <div className={`${hp.list} !pt-2 ${surface.listPadding}`}>
         <ScheduleRows rows={rows} embedded={embedded} onOpen={open} />
-        {rows.length === 0 && !query.isError && <p className={hp.empty}>{query.isPending ? '読込中…' : '日程はありません'}</p>}
+        {rows.length === 0 && !query.isError && !disconnected && <p className={hp.empty}>{query.isPending ? '読込中…' : '日程はありません'}</p>}
         {query.data?.truncated && <p className={`text-center text-sm ${hp.muted}`}>200件まで表示</p>}
       </div>
     </div>

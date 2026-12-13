@@ -198,8 +198,17 @@ export function HaizenShelfPhotoPicker({ onClose, onScan, onMaster, wide, ...lis
     setRetrying(true);
     await retryMobileServer();
     setRetrying(false);
-    list.onRetry();
   };
+  // Whichever request proves the server is back, the shelves on screen are read again.
+  const wasDisconnected = useRef(false);
+  const { onRetry } = list;
+  useEffect(() => {
+    if (!connected) wasDisconnected.current = true;
+    else if (wasDisconnected.current) {
+      wasDisconnected.current = false;
+      onRetry();
+    }
+  }, [connected, onRetry]);
   const palette = wide ? haizenTabletStyle : haizenPhoneStyle;
   return <div style={palette}><Dialog isOpen onClose={onClose} ariaLabel="棚を選ぶ" overlayZIndex={60}
     closeOnEsc={!viewer} trapFocus={!viewer}

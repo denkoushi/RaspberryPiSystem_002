@@ -6,7 +6,7 @@ type SavedSchedule<T = unknown> = { id: string; savedAt: number; data: T };
 function readAll(): SavedSchedule[] {
   try {
     const value: unknown = JSON.parse(localStorage.getItem(STORAGE_KEY) ?? '[]');
-    return Array.isArray(value) ? value : [];
+    return Array.isArray(value) ? value.filter((entry) => typeof entry?.id === 'string' && typeof entry.savedAt === 'number' && entry.data) : [];
   } catch { return []; /* Storage can be unavailable or contain an incomplete value. */ }
 }
 

@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 
-import { isConnectionFailure, useScheduleSeiban } from '../../../api/hooks/schedule-seibans';
+import { useDisconnected, useScheduleSeiban } from '../../../api/hooks/schedule-seibans';
 import { haizenShelfName } from '../../kiosk/haizen/haizenShelfName';
 import { normalizeMachineName } from '../../kiosk/productionSchedule/machineName';
 import { ShelfPhoto } from '../shelfPhoto/ShelfPhoto';
@@ -19,7 +19,7 @@ export function HaizenScheduleDetail({ embedded = false }: { embedded?: boolean 
   const { fseiban } = useParams<{ fseiban: string }>();
   const navigate = useNavigate();
   const query = useScheduleSeiban(fseiban);
-  const disconnected = isConnectionFailure(query.error);
+  const disconnected = useDisconnected(query);
   const shelves = useRegisteredShelves();
   const [state, setState] = useState<SchedulePartState>('pending');
   const [selectedShelf, setSelectedShelf] = useState<string | null>(null);
@@ -60,7 +60,7 @@ export function HaizenScheduleDetail({ embedded = false }: { embedded?: boolean 
         }) : parts.map(part => state === 'done' || embedded
           ? <div key={part.productNo} className={`rounded-xl border border-[var(--hp-line)] p-3.5 ${state === 'done' ? 'opacity-40' : 'bg-[var(--hp-panel)]'}`}>{partText(part)}</div>
           : <button type="button" key={part.productNo} className="flex items-center gap-3 rounded-xl border border-[var(--hp-line)] bg-[var(--hp-panel)] p-3.5 text-left" onClick={() => navigate(scheduleVerifyPath(detail!.fseiban, part.productNo))}><span className="min-w-0 flex-1">{partText(part)}</span><span aria-hidden className={`text-2xl ${hp.muted}`}>›</span></button>)}
-        {!query.isError && (state === 'shelf' ? groups.size === 0 : parts.length === 0) && <p className={hp.empty}>{query.isPending ? '読込中…' : '部品はありません'}</p>}
+        {!query.isError && !disconnected && (state === 'shelf' ? groups.size === 0 : parts.length === 0) && <p className={hp.empty}>{query.isPending ? '読込中…' : '部品はありません'}</p>}
       </div>
     </div>
     {selected && selectedShelf && <HaizenShelfPhotoViewer shelf={selected} onClose={() => setSelectedShelf(null)}><div className="max-h-[40dvh] shrink-0 overflow-y-auto px-3.5">{groups.get(selectedShelf)?.map(part => <div key={part.productNo} className="border-t border-[var(--hp-line)] py-2">{partText(part)}</div>)}</div></HaizenShelfPhotoViewer>}

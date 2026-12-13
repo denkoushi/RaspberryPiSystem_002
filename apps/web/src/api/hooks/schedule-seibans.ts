@@ -1,5 +1,6 @@
-import { useQuery } from '@tanstack/react-query';
+import { useQuery, type UseQueryResult } from '@tanstack/react-query';
 import { isAxiosError } from 'axios';
+import { useRef } from 'react';
 
 import { getScheduleSeiban, getScheduleSeibans, type ScheduleSeibanView } from '../domains/schedule-seibans';
 
@@ -9,6 +10,13 @@ export const scheduleSeibanQueryKey = ['mobile-placement', 'schedule-seibans'] a
 
 /** No HTTP answer came back: the link dropped or the request timed out. */
 export const isConnectionFailure = (error: unknown) => Boolean(error) && !(isAxiosError(error) && error.response);
+
+/** Stays true while a query without content tries again, because TanStack Query clears its error meanwhile. */
+export function useDisconnected({ error, isPending, errorUpdateCount }: Pick<UseQueryResult, 'error' | 'isPending' | 'errorUpdateCount'>) {
+  const last = useRef(false);
+  if (!isPending || errorUpdateCount === 0) last.current = isConnectionFailure(error);
+  return last.current;
+}
 
 /** Shows the copy saved on the device at once; a dropped link is reported without retries, and the next poll tries again. */
 function savedScheduleOptions<T>(id: string, fetch: () => Promise<T>) {

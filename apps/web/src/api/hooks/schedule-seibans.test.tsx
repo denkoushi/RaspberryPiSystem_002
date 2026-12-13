@@ -5,7 +5,7 @@ import { afterEach, expect, it, vi } from 'vitest';
 
 import { api } from '../http';
 
-import { isConnectionFailure, scheduleSeibanQueryKey, useScheduleSeiban, useScheduleSeibans } from './schedule-seibans';
+import { isConnectionFailure, scheduleSeibanQueryKey, useDisconnected, useScheduleSeiban, useScheduleSeibans } from './schedule-seibans';
 import { readSavedSchedule, saveSchedule } from './scheduleSeibanStorage';
 
 import type { ScheduleSeibanView } from '../domains/schedule-seibans';
@@ -60,12 +60,32 @@ it('reports a dropped link without content for a seiban never read, and drops th
   await waitFor(() => expect(hook.result.current.isError).toBe(true));
   expect(hook.result.current.data).toBeUndefined();
   hook.unmount();
-  for (let index = 0; index <= 40; index += 1) saveSchedule(`detail:${index}`, index);
+  localStorage.setItem('mobile-schedule-seibans-v1', '[null,{"id":1}]');
+  for (let index = 0; index <= 40; index += 1) saveSchedule(`detail:${index}`, { index });
   expect(readSavedSchedule('detail:0')).toBeUndefined();
-  expect(readSavedSchedule('detail:40')?.data).toBe(40);
+  expect(readSavedSchedule('detail:40')?.data).toEqual({ index: 40 });
 });
 
 it('does not call an HTTP answer a dropped link', () => {
   expect(isConnectionFailure(new AxiosError('x', undefined, undefined, undefined, { status: 404 } as never))).toBe(false);
   expect(isConnectionFailure(null)).toBe(false);
+});
+
+it('keeps the notice while a seiban never read is tried again, and drops it for another seiban', async () => {
+  const client = new QueryClient();
+  const wrapper = ({ children }: PropsWithChildren) => <QueryClientProvider client={client}>{children}</QueryClientProvider>;
+  vi.mocked(api.get).mockRejectedValueOnce(new AxiosError('Network Error')).mockReturnValue(new Promise(() => {}));
+  const hook = renderHook((fseiban) => {
+    const query = useScheduleSeiban(fseiban);
+    return { query, disconnected: useDisconnected(query) };
+  }, { wrapper, initialProps: 'NEW' });
+  expect(hook.result.current.disconnected).toBe(false);
+  await waitFor(() => expect(hook.result.current.disconnected).toBe(true));
+  void hook.result.current.query.refetch();
+  await waitFor(() => expect(hook.result.current.query.isFetching).toBe(true));
+  expect(hook.result.current.query.isPending).toBe(true);
+  expect(hook.result.current.disconnected).toBe(true);
+  hook.rerender('OTHER');
+  expect(hook.result.current.disconnected).toBe(false);
+  hook.unmount();
 });
