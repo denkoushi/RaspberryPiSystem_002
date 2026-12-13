@@ -6,7 +6,6 @@ import argparse
 import ast
 import base64
 import hashlib
-import importlib.util
 import io
 import json
 import os
@@ -31,26 +30,17 @@ REPOSITORY_PREFIX = "/opt/RaspberryPiSystem_002/"
 INSTALL_PATH = Path("/usr/local/bin/raspi-signage-status-agent.pyz")
 
 
-def _load_catalog_agents():
-    """Read the client-agent catalog through the sibling registry module."""
-    path = Path(__file__).resolve().parent / "terminal_profile_registry.py"
-    name = "_pi4_catalog_terminal_profile_registry"
-    module = sys.modules.get(name)
-    if module is None:
-        spec = importlib.util.spec_from_file_location(name, path)
-        if spec is None or spec.loader is None:
-            raise RuntimeError(f"cannot load the client agent catalog reader: {path}")
-        module = importlib.util.module_from_spec(spec)
-        sys.modules[name] = module
-        spec.loader.exec_module(module)
-    return module.load_client_agent_catalog()
+try:
+    from scripts.deploy.terminal_profile_registry import load_client_agent_catalog
+except ModuleNotFoundError:  # pragma: no cover - direct script invocation fallback
+    from terminal_profile_registry import load_client_agent_catalog  # type: ignore[no-redef]
 
 
 FORBIDDEN_CLOSURE_PREFIXES = (
     "apps/",
     "packages/",
     "infrastructure/docker/",
-    *(agent.owned_prefix for agent in _load_catalog_agents()),
+    *(agent.owned_prefix for agent in load_client_agent_catalog()),
 )
 MANIFEST_NAME = "SIGNAGE-RELEASE.json"
 MAX_ARTIFACT_BYTES = 1024 * 1024

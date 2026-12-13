@@ -10,7 +10,6 @@ changes that can hide removed build dependencies select the full suite.
 from __future__ import annotations
 
 import argparse
-import importlib.util
 import json
 import re
 import sys
@@ -90,22 +89,14 @@ class Pi4AgentArtifact:
     owned_prefixes: tuple[str, ...]
 
 
-def _load_catalog_agents():
-    """Read the client-agent catalog through the sibling registry module."""
-    path = Path(__file__).resolve().parents[1] / "deploy" / "terminal_profile_registry.py"
-    name = "_pi4_catalog_terminal_profile_registry"
-    module = sys.modules.get(name)
-    if module is None:
-        spec = importlib.util.spec_from_file_location(name, path)
-        if spec is None or spec.loader is None:
-            raise RuntimeError(f"cannot load the client agent catalog reader: {path}")
-        module = importlib.util.module_from_spec(spec)
-        sys.modules[name] = module
-        spec.loader.exec_module(module)
-    return module.load_client_agent_catalog()
+_REPO_ROOT = Path(__file__).resolve().parents[2]
+if str(_REPO_ROOT) not in sys.path:
+    sys.path.insert(0, str(_REPO_ROOT))
+
+from scripts.deploy.terminal_profile_registry import load_client_agent_catalog  # noqa: E402
 
 
-_PI4_CATALOG_AGENTS = _load_catalog_agents()
+_PI4_CATALOG_AGENTS = load_client_agent_catalog()
 PI4_AGENT_ARTIFACTS = tuple(
     Pi4AgentArtifact(
         service=agent.id,
