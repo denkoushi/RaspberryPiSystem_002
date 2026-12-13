@@ -2,11 +2,19 @@
 from __future__ import annotations
 
 import json
+import sys
 import tempfile
 import unittest
 from pathlib import Path
 
-from scripts.deploy.terminal_profile_registry import (
+import yaml
+
+ROOT = Path(__file__).resolve().parents[3]
+sys.path.insert(0, str(ROOT / "scripts" / "ci"))
+
+import classify_changes  # noqa: E402
+from scripts.deploy import release_artifact_contract  # noqa: E402
+from scripts.deploy.terminal_profile_registry import (  # noqa: E402
     DEFAULT_CATALOG_PATH,
     RegistryError,
     load_registry,
@@ -14,33 +22,51 @@ from scripts.deploy.terminal_profile_registry import (
 
 
 class ClientAgentCatalogLoaderTest(unittest.TestCase):
-    def test_rows_are_derived_for_every_catalog_agent(self) -> None:
+    def test_outputs_follow_the_catalog_by_convention(self) -> None:
         registry = load_registry()
-        self.assertEqual(
-            registry.client_agent_ids_in_catalog_order,
-            ("nfc-agent", "barcode-agent", "torque-agent"),
+        catalog = json.loads(DEFAULT_CATALOG_PATH.read_text(encoding="utf-8"))["agents"]
+        inventory = yaml.safe_load(
+            (ROOT / "infrastructure/ansible/inventory.yml").read_text(encoding="utf-8")
         )
-        profiles = dict(registry.component_profiles)
-        selectors = {item.component: item for item in registry.component_host_selectors}
-        for agent in registry.client_agents:
-            with self.subTest(agent=agent.id):
-                self.assertEqual(profiles[agent.component], ("kiosk",))
-                self.assertEqual(selectors[agent.component], agent.host_selector)
-                for path in (
-                    agent.dockerfile,
-                    agent.owned_prefix + "source.py",
-                    f"infrastructure/ansible/roles/client/tasks/{agent.id}.yml",
-                    agent.env_template,
-                ):
-                    self.assertEqual(registry.component_for(path), agent.component)
-                self.assertEqual(agent.image_repository, "raspisys-" + agent.id)
-                self.assertEqual(agent.short_name, agent.id.removesuffix("-agent"))
+        hosts: dict[str, dict] = {}
 
-    def test_catalog_only_change_targets_kiosks(self) -> None:
-        registry = load_registry()
-        component = registry.component_for("scripts/deploy/client-agent-catalog.json")
-        self.assertEqual(component, "client-agent-catalog")
-        self.assertEqual(registry.profiles_for_components({component}), ["kiosk"])
+        def walk(node: dict, inherited: dict) -> None:
+            variables = {**inherited, **(node.get("vars") or {})}
+            for host, host_vars in (node.get("hosts") or {}).items():
+                hosts.setdefault(host, {}).update({**variables, **(host_vars or {})})
+            for child in (node.get("children") or {}).values():
+                walk(child or {}, variables)
+
+        walk(inventory["all"], {})
+        self.assertTrue(hosts)
+        for agent_id, item in catalog.items():
+            component = item["component"]
+            with self.subTest(agent=agent_id):
+                for path in (
+                    f"clients/{agent_id}/x.py",
+                    f"infrastructure/docker/Dockerfile.{agent_id}",
+                    f"infrastructure/ansible/roles/client/tasks/{agent_id}.yml",
+                    item["envTemplate"],
+                ):
+                    self.assertEqual(registry.component_for(path), component)
+                self.assertEqual(registry.profiles_for_components({component}), ["kiosk"])
+                selector = item["hostSelector"]
+                for host, host_vars in hosts.items():
+                    value = host_vars.get(selector["hostVar"])
+                    expected = (
+                        value is True
+                        if selector["match"] == "true"
+                        else isinstance(value, str) and bool(value.strip())
+                    )
+                    self.assertEqual(
+                        registry.components_apply_to_host({component}, host_vars), expected, host
+                    )
+                self.assertIn(
+                    agent_id, classify_changes.pi4_agent_services_for_path(f"clients/{agent_id}/x.py")
+                )
+        self.assertEqual(
+            list(release_artifact_contract.PI4_AGENT_SERVICES), list(catalog)
+        )
 
     def test_duplicate_catalog_key_is_rejected(self) -> None:
         text = DEFAULT_CATALOG_PATH.read_text(encoding="utf-8")

@@ -365,6 +365,8 @@ registry の中の重複(`componentHostSelectors`、`componentProfiles` と `pat
 1. カタログのファイルを置き、Mac・CI の Python と registry の重複をカタログから読む形にする。端末への反映は不要。
 2. CI のイメージ作成の行列をカタログから作る。端末への反映は不要。
 3. 反映(Ansible)の直書きをカタログから作る形にし、compose の節を種類ごとのファイルに分ける。作られる中身は変わらないが Ansible の変更なので、キオスクの全台を同じ回で反映する。
+   カタログ自身の変更をキオスクの全台に届ける部品(届け方)は、PR 1 では作らず PR 3 で作る。PR 1 にはカタログを実行時に読む反映側の読み手がまだ無いため。
+   PR 3 では、カタログだけを変えた場合に、キオスクの `status-agent.conf` と compose が実際に作り直されるようにする。今の標準の反映は、`pi4AgentServices` が空だと設定の配布を飛ばすため、このままだと届かない(Astra のレビュー)。
 4. 端末のプログラムと status-agent.conf を1行の JSON の形にする。status-agent の入っている全台(キオスク、サイネージ、Pi5)を同じ回で反映する。
 5. Pi5 の API と管理画面を、作った TypeScript のファイルから読む形にする。Pi5 の反映。
 6. 「直書きを増やさない」確かめ(#3666 のテストの最後の形)と、手順書 `docs/runbooks/client-agent-addition.md` の「新しい種類の機器を足す」節を、カタログに1項目足す形に直す。

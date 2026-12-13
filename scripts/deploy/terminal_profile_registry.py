@@ -103,14 +103,6 @@ class ClientAgentContract:
     host_selector: ComponentHostSelector
 
     @property
-    def short_name(self) -> str:
-        return self.id.removesuffix("-agent")
-
-    @property
-    def image_repository(self) -> str:
-        return "raspisys-" + self.id
-
-    @property
     def dockerfile(self) -> str:
         return "infrastructure/docker/Dockerfile." + self.id
 
@@ -127,7 +119,6 @@ class TerminalProfileRegistry:
     component_profiles: tuple[tuple[str, tuple[str, ...]], ...]
     component_host_selectors: tuple[ComponentHostSelector, ...]
     client_agents: tuple[ClientAgentContract, ...]
-    client_agent_catalog_order: tuple[str, ...] = ()
 
     @property
     def profile_ids(self) -> tuple[str, ...]:
@@ -136,10 +127,6 @@ class TerminalProfileRegistry:
     @property
     def client_agent_ids(self) -> tuple[str, ...]:
         return tuple(agent.id for agent in self.client_agents)
-
-    @property
-    def client_agent_ids_in_catalog_order(self) -> tuple[str, ...]:
-        return self.client_agent_catalog_order
 
     def client_agent(self, agent_id: str) -> ClientAgentContract:
         for agent in self.client_agents:
@@ -544,5 +531,4 @@ def load_registry(
         component_profiles=component_profiles,
         component_host_selectors=component_host_selectors,
         client_agents=client_agents,
-        client_agent_catalog_order=tuple(agent.id for agent in catalog_agents),
     )

@@ -97,6 +97,8 @@ def _load_catalog_agents():
     module = sys.modules.get(name)
     if module is None:
         spec = importlib.util.spec_from_file_location(name, path)
+        if spec is None or spec.loader is None:
+            raise RuntimeError(f"cannot load the client agent catalog reader: {path}")
         module = importlib.util.module_from_spec(spec)
         sys.modules[name] = module
         spec.loader.exec_module(module)
@@ -252,6 +254,8 @@ TORQUE_COMPOSITION_PATHS = frozenset(
     {
         ".github/workflows/torque-release.yml",
         "scripts/deploy/release_artifact_contract.py",
+        "scripts/deploy/client-agent-catalog.json",
+        "scripts/deploy/terminal_profile_registry.py",
         "scripts/deploy/torque_component_adoption.py",
         "scripts/deploy/release_signature.py",
         "infrastructure/docker/Dockerfile.release-signature",
@@ -488,6 +492,8 @@ def signage_artifact_for_path(path: str) -> bool:
             "clients/status-agent/status-agent.timer",
             "scripts/deploy/rolling_release/terminal_device_maintenance.py",
             "scripts/deploy/terminal-profile-registry.json",
+            "scripts/deploy/client-agent-catalog.json",
+            "scripts/deploy/terminal_profile_registry.py",
             "scripts/deploy/signage-release-artifact.py",
             "scripts/deploy/signage-distribution-artifact.py",
             "scripts/deploy/tests/test_signage_distribution_artifact.py",
@@ -506,6 +512,8 @@ def _signage_artifact_exclusive_path(path: str) -> bool:
     return signage_artifact_for_path(normalized) and normalized not in {
         "scripts/deploy/rolling_release/terminal_device_maintenance.py",
         "scripts/deploy/terminal-profile-registry.json",
+        "scripts/deploy/client-agent-catalog.json",
+        "scripts/deploy/terminal_profile_registry.py",
     }
 
 

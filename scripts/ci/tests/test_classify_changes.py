@@ -691,6 +691,8 @@ class ClassifyChangesTests(unittest.TestCase):
         for path in (
             ".github/workflows/torque-release.yml",
             "scripts/deploy/release_artifact_contract.py",
+            "scripts/deploy/client-agent-catalog.json",
+            "scripts/deploy/terminal_profile_registry.py",
             "scripts/deploy/standard-ansible-release.py",
             "infrastructure/ansible/roles/release_torque_cutover/tasks/finalize.yml",
             "apps/api/src/services/torque-wrenches/torque-wrench-usage-lease.coordinator.ts",
