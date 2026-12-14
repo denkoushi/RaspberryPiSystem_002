@@ -208,6 +208,14 @@ describe('procedure speech to text service', () => {
       const match = reading.matchReadings('措置をとっていました', verbIndex);
       expect(match.pairs).toEqual([]);
     });
+    it('matches IPADIC spellings outside the vocabulary and unifies rephrases from the saved table', () => {
+      expect(index).not.toHaveProperty('tokenizer');
+      expect(reading.speechCandidates('献策の予定', index).chosen.text).toBe('研削の予定');
+      for (const text of ['研削', '検索', '献策']) {
+        const match = reading.matchReadings(text, index, true);
+        expect(match.render(match.pairs)).toBe('ケンサク');
+      }
+    });
     it('scores an unknown katakana word in the background', async () => {
       const scorer = favour('研削');
       expect((await say('製番でケンサクして', 'grinding-chat', scorer)).text).toBe('製番でケンサクして');
