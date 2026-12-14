@@ -171,6 +171,10 @@ export class EmployeeCsvImporter implements CsvImporter {
           logger?.error({ err: error }, '[EmployeeCsvImporter] Error in deleteMany');
           throw error;
         }
+        await tx.employee.updateMany({
+          where: { employeeCode: { notIn: employeeRows.map(row => row.employeeCode) } },
+          data: { status: EmployeeStatus.INACTIVE, nfcTagUid: null }
+        });
       }
 
       for (const [index, row] of employeeRows.entries()) {

@@ -5,7 +5,7 @@ import { EmployeeCsvImporter } from '../importers/employee.js';
 import type { CsvImportConfigService } from '../csv-import-config.service.js';
 
 const mocks = vi.hoisted(() => ({
-  findMany: vi.fn(), deleteMany: vi.fn(), findUnique: vi.fn(), update: vi.fn(), create: vi.fn(),
+  findMany: vi.fn(), deleteMany: vi.fn(), updateMany: vi.fn(), findUnique: vi.fn(), update: vi.fn(), create: vi.fn(),
   loans: vi.fn(), transaction: vi.fn(),
 }));
 vi.mock('../../../lib/prisma.js', () => ({ prisma: { $transaction: mocks.transaction } }));
@@ -86,7 +86,8 @@ describe('EmployeeCsvImporter replacement transaction', () => {
     expect(mocks.transaction).toHaveBeenCalledWith(expect.any(Function), { timeout: 30000, isolationLevel: 'ReadCommitted' });
     expect(mocks.findMany.mock.invocationCallOrder[0]).toBeLessThan(mocks.deleteMany.mock.invocationCallOrder[0]);
     expect(mocks.loans).not.toHaveBeenCalled();
-    expect(mocks.deleteMany.mock.invocationCallOrder[0]).toBeLessThan(mocks.create.mock.invocationCallOrder[0]);
+    expect(mocks.deleteMany.mock.invocationCallOrder[0]).toBeLessThan(mocks.updateMany.mock.invocationCallOrder[0]);
+    expect(mocks.updateMany.mock.invocationCallOrder[0]).toBeLessThan(mocks.create.mock.invocationCallOrder[0]);
     expect(mocks.create).toHaveBeenCalledTimes(2);
     await expect(mocks.transaction.mock.results[0].value).rejects.toBe(error);
   });
@@ -100,11 +101,16 @@ describe('EmployeeCsvImporter replacement transaction', () => {
     expect(where.loans).toEqual({ none: {} });
     expect(mocks.deleteMany).toHaveBeenCalledTimes(1);
     expect(mocks.deleteMany).toHaveBeenCalledWith({ where });
+    expect(mocks.updateMany).toHaveBeenCalledWith({
+      where: { employeeCode: { notIn: ['0001', '0002'] } },
+      data: { status: 'INACTIVE', nfcTagUid: null }
+    });
     expect(mocks.loans).not.toHaveBeenCalled();
   });
   it('does not delete employees without replacement', async () => {
     await importer().import(rows, false);
     expect(mocks.deleteMany).not.toHaveBeenCalled();
+    expect(mocks.updateMany).not.toHaveBeenCalled();
     expect(mocks.loans).not.toHaveBeenCalled();
   });
 });

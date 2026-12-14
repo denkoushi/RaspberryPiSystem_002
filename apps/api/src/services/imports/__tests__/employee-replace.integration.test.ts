@@ -10,15 +10,20 @@ const transaction = vi.hoisted(() => vi.fn());
 vi.mock('../../../lib/prisma.js', () => ({ prisma: { $transaction: transaction } }));
 
 describe('従業員CSVの置き換え', () => {
-  it('CSV外の点検・測定・講習の担当者と記録を保持し、未参照の従業員だけ削除する', async () => {
+  it('未参照者だけ削除し、参照者の記録を保ってCSV外の人を無効化しタグを再割り当てする', async () => {
     const { prisma } = await vi.importActual<typeof import('../../../lib/prisma.js')>('../../../lib/prisma.js');
     const rollback = new Error('rollback test data');
     await expect(prisma.$transaction(async tx => {
       transaction.mockImplementationOnce(run => run(tx));
       const key = randomUUID();
-      const createEmployee = (name: string) => tx.employee.create({
-        data: { employeeCode: key + name, displayName: name, status: 'INACTIVE', positionName: '班長' }
+      const codes = new Set((await tx.employee.findMany({ select: { employeeCode: true } })).map(e => e.employeeCode));
+      const [newCode, listedCode] = Array.from({ length: 10000 }, (_, i) => String(i).padStart(4, '0'))
+        .filter(code => !codes.has(code));
+      const createEmployee = (name: string, employeeCode = key + name) => tx.employee.create({
+        data: { employeeCode, displayName: name, status: 'ACTIVE', nfcTagUid: key + name, positionName: '班長' }
       });
+      const borrower = await createEmployee('貸出');
+      const listed = await createEmployee('掲載', listedCode);
       const rigging = await createEmployee('吊具');
       const measuring = await createEmployee('計測');
       const worker = await createEmployee('測定');
@@ -57,12 +62,29 @@ describe('従業員CSVの置き換え', () => {
         } }
       } });
 
-      const codes = new Set((await tx.employee.findMany({ select: { employeeCode: true } })).map(e => e.employeeCode));
-      const employeeCode = Array.from({ length: 10000 }, (_, i) => String(i).padStart(4, '0')).find(code => !codes.has(code))!;
-      const result = await new EmployeeCsvImporter().import([{ employeeCode, lastName: '新', firstName: '太郎' }], true);
-      expect(result).toEqual({ processed: 1, created: 1, updated: 0 });
-      for (const employee of [rigging, measuring, worker, trainee]) {
-        expect(await tx.employee.findUnique({ where: { id: employee.id } })).toEqual(employee);
+      const loan = await tx.loan.create({ data: { employeeId: borrower.id, riggingGearId: gearRecord.riggingGearId } });
+      const listedLoan = await tx.loan.create({ data: {
+        employeeId: listed.id, measuringInstrumentId: instrumentRecord.measuringInstrumentId
+      } });
+
+      const result = await new EmployeeCsvImporter().import([
+        { employeeCode: newCode, lastName: '新', firstName: '太郎', nfcTagUid: rigging.nfcTagUid },
+        { employeeCode: listed.employeeCode, lastName: '更新', firstName: '花子', status: 'ACTIVE', nfcTagUid: key }
+      ], true);
+      expect(result).toEqual({ processed: 2, created: 1, updated: 1 });
+      expect(await tx.employee.findUnique({ where: { employeeCode: newCode } })).toMatchObject({
+        nfcTagUid: rigging.nfcTagUid, status: 'ACTIVE'
+      });
+      expect(await tx.employee.findUnique({ where: { employeeCode: listed.employeeCode } })).toMatchObject({
+        id: listed.id, displayName: '更新花子', lastName: '更新', firstName: '花子', status: 'ACTIVE', nfcTagUid: key
+      });
+      for (const employee of [rigging, measuring, worker, trainee, borrower]) {
+        expect(await tx.employee.findUnique({ where: { id: employee.id } })).toEqual({
+          ...employee, status: 'INACTIVE', nfcTagUid: null, updatedAt: expect.any(Date)
+        });
+      }
+      for (const record of [loan, listedLoan]) {
+        expect(await tx.loan.findUnique({ where: { id: record.id } })).toEqual(record);
       }
       expect(await tx.employee.findUnique({ where: { id: unused.id } })).toBeNull();
       expect(await tx.riggingInspectionRecord.findUnique({ where: { id: gearRecord.id } })).toEqual(gearRecord);
