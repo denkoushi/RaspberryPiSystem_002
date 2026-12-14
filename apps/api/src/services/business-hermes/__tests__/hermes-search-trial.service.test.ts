@@ -702,10 +702,10 @@ describe('HermesSearchTrialService retrieval switch', () => {
     service.close();
   });
 
-  it('skips a speculative voice search even when the queue still has space', async () => {
+  it.each([1, 2])('reserves the last slot for normal searches (maxInflight %i)', async maxInflight => {
     const gate = holdingChild();
     spawnMock.mockReturnValue(gate.child);
-    const service = new HermesSearchTrialService(v2Settings({ maxInflight: 1, maxQueue: 1 }));
+    const service = new HermesSearchTrialService(v2Settings({ maxInflight, maxQueue: 1 }));
     try {
       const first = service.answer('first');
       await vi.waitFor(() => expect(gate.held).toHaveLength(1));
@@ -720,7 +720,7 @@ describe('HermesSearchTrialService retrieval switch', () => {
     } finally { service.close(); }
   });
 
-  it.each([false, true])('only writes the speculative session on adoption (%s)', async adopt => {
+  it.each(['discarded', 'used', 'expired', 'replaced'])('only writes an adopted session over the original or expired state (%s)', async outcome => {
     const gate = holdingChild();
     spawnMock.mockReturnValue(gate.child);
     const service = new HermesSearchTrialService(v2Settings());
@@ -739,7 +739,17 @@ describe('HermesSearchTrialService retrieval switch', () => {
       gate.held[1].release(reply('speculation'));
       await pending;
       expect(service['sessions']).toEqual(before);
-      if (adopt) prefetch.commit!();
+      if (outcome === 'expired') {
+        service['sessions'].get(id)!.expiresAt = Date.now() - 1;
+        const cleanup = service.answer('other', 'voice:other');
+        await vi.waitFor(() => expect(gate.held).toHaveLength(3));
+        gate.held.pop()!.release(workerResult);
+        await cleanup;
+        expect(service['sessions'].has(id)).toBe(false);
+      }
+      if (outcome === 'replaced') service['sessions'].set(id, { ...before.get(id)! });
+      if (outcome !== 'discarded') prefetch.commit!();
+      const adopt = outcome === 'used' || outcome === 'expired';
       const next = service.answer('next', id);
       await vi.waitFor(() => expect(gate.held).toHaveLength(3));
       expect(gate.held[2].request.session?.previousPlan?.semanticQuery).toBe(adopt ? 'speculation' : 'original');

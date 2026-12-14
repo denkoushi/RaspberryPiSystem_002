@@ -332,7 +332,7 @@ export class HermesSearchTrialService {
   }
 
   async answer(question: string, sessionId?: string, pageContext?: HermesPageContext, options: HermesAnswerOptions = {}): Promise<HermesTrialAnswer> {
-    if (options.prefetch && (!this.settings.retrievalV2 || this.inflight >= this.settings.maxInflight)) return this.busyAnswer(options.prefetch);
+    if (options.prefetch && (!this.settings.retrievalV2 || this.settings.maxInflight - this.inflight < 2)) return this.busyAnswer(options.prefetch);
     if (this.settings.retrievalV2) return this.answerRetrievalV2(question, sessionId, pageContext, options);
     await this.start();
     if (this.pending) throw new Error('別の検索を処理中です。少し待って再送してください。');
@@ -414,8 +414,8 @@ export class HermesSearchTrialService {
   private async answerRetrievalV2(question: string, sessionId?: string, pageContext?: HermesPageContext, options: HermesAnswerOptions = {}): Promise<HermesTrialAnswer> {
     await this.start();
     const { prefetch } = options;
-    // start() の間に空きがなくなっても、通常の検索の列には入らない。
-    if (prefetch && this.inflight >= this.settings.maxInflight) return this.busyAnswer(prefetch);
+    // start() の後にも本検索の空きを1枠残す。
+    if (prefetch && this.settings.maxInflight - this.inflight < 2) return this.busyAnswer(prefetch);
     try {
       await this.acquireSlot();
     } catch (error) {
@@ -425,9 +425,7 @@ export class HermesSearchTrialService {
     let written = false;
     const activeSessionId = sessionId ?? randomUUID();
     const now = Date.now();
-    if (!prefetch) {
-      for (const [id, session] of this.sessions) if (session.expiresAt <= now) this.sessions.delete(id);
-    }
+    for (const [id, session] of this.sessions) if (session.expiresAt <= now) this.sessions.delete(id);
     const stored = this.sessions.get(activeSessionId);
     const session = stored && stored.expiresAt > now ? stored : { pending: null, searchRequest: null, searchState: null, jevDialogue: [], expiresAt: now };
     try {
@@ -459,7 +457,8 @@ export class HermesSearchTrialService {
         }
       });
       if (prefetch) prefetch.commit = () => {
-        if (this.sessions.get(activeSessionId) === stored) this.updateSession(activeSessionId, result);
+        const current = this.sessions.get(activeSessionId);
+        if (current === stored || (!current && stored && stored.expiresAt <= Date.now())) this.updateSession(activeSessionId, result);
       };
       else this.updateSession(activeSessionId, result);
       const display = (sessionId?.startsWith('voice:') ? voiceDisplaySchema : answerDisplaySchema).safeParse(result.display);

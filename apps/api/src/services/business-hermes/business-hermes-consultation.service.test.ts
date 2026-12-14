@@ -2794,9 +2794,11 @@ describe('voice questions', () => {
   });
 
   it.each([['三島', 0], ['三島工場', 0], ['仙台です。', 1]] as const)('completes a department choice by voice alone: %s', async (reply, index) => {
-    const { ask, departments, worker, messages, fetchImpl } = xperia(null);
+    const { ask, departments, worker, messages, fetchImpl, router } = xperia(null);
     const question = '機械化の最近の不適合3件';
+    router.route.mockResolvedValue({ type: 'nonconformity', correctedQuestion: null });
     const prompt = await ask(question);
+    expect(router.route).toHaveBeenCalledOnce();
     expect(prompt.message).toMatch(/^(三島工場と仙台工場|仙台工場と三島工場)のどちらの機械課ですか。$/u);
     expect(worker.answer).not.toHaveBeenCalled();
     const result = await ask(reply);
