@@ -42,6 +42,7 @@ export async function readSpeechVocabulary(db: Db) {
   return words;
 }
 
+const VOCABULARY_REFRESH_MS = 24 * 60 * 60 * 1000;
 let current: ReadingIndex | undefined;
 export const getSpeechIndex = () => current;
 
@@ -61,7 +62,7 @@ export async function refreshSpeechVocabulary(load: () => Promise<Set<string>>) 
 export function startSpeechVocabulary(db: Db) {
   const refresh = () => refreshSpeechVocabulary(() => readSpeechVocabulary(db));
   void refresh();
-  const timer = setInterval(refresh, 24 * 60 * 60 * 1000);
+  const timer = setInterval(refresh, VOCABULARY_REFRESH_MS);
   timer.unref();
   return () => clearInterval(timer);
 }

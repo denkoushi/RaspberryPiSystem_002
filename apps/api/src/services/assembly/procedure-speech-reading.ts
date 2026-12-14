@@ -1,6 +1,7 @@
 import { createRequire } from 'node:module';
 import { dirname, join } from 'node:path';
 import { setImmediate } from 'node:timers/promises';
+import { hiraganaToKatakana, katakanaToHiragana } from '@raspi-system/part-search-core';
 import kuromoji, { type IpadicFeatures, type Tokenizer } from 'kuromoji';
 
 type Dictionary = Tokenizer<IpadicFeatures>;
@@ -49,14 +50,12 @@ function heardReading(token: IpadicFeatures) {
   const isKana = kana.test(form);
   if (token.pos !== '名詞' && token.pos !== '接頭詞') return '';
   if (token.reading && token.reading !== '*') return token.reading;
-  return isKana ? form.replace(/[ぁ-ゖ]/gu, c => String.fromCharCode(c.charCodeAt(0) + 96)) : '';
+  return isKana ? hiraganaToKatakana(form) : '';
 }
 
 type Span = { start: number; end: number };
 type Hit = Span & { from: string; forms: string[] };
 type Pair = { from: string; to: string };
-
-const toHiragana = (reading: string) => reading.replace(/[ァ-ヶ]/gu, c => String.fromCharCode(c.charCodeAt(0) - 96));
 
 export function matchReadings(text: string, index: ReadingIndex) {
   const tokens = index.tokenizer.tokenize(text);
@@ -89,7 +88,7 @@ export function matchReadings(text: string, index: ReadingIndex) {
   // Kana that reads as a verb with a particle or auxiliary (とっ+て) and no noun never becomes a business word;
   // a split into bare verbs (けん+さく) is kept, as hiragana nouns are often split that way.
   for (const [reading, set] of index.readings) {
-    const heard = toHiragana(reading);
+    const heard = katakanaToHiragana(reading);
     for (let at = text.indexOf(heard); at !== -1; at = text.indexOf(heard, at + 1)) {
       const span = { start: at, end: at + heard.length };
       const parts = tokens.filter((_, i) => offsets[i] < span.end && span.start < offsets[i + 1]);
