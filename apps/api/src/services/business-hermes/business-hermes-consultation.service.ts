@@ -1012,8 +1012,9 @@ export class BusinessHermesConsultationService {
       ...(priorConditions ? { previousConditions: priorConditions } : {})
     };
     // A voice turn that answers Hermes's own open question stays on the existing path.
+    const records = { worker: this.deps.recordSearch?.(), caller, consultationId };
     const voiceTurn = voice && !selection && !scanValue && !pendingIntent && !pendingSignageConfirmation && !pendingSourceCandidate && consultation.openQuestions.length === 0 && !isSignageRequest(message)
-      ? await this.voiceAnswer.route({ message, voice, clientDeviceId, history: consultation.messages, signal: externalSignal, measurement })
+      ? await this.voiceAnswer.route({ message, voice, clientDeviceId, history: consultation.messages, signal: externalSignal, measurement, records })
       // A garbled Whisper loop is asked again on the other paths too; the app does not mark every voice question yet.
       : !selection && !scanValue
         ? await this.voiceAnswer.repetitionTurn?.({ message, history: consultation.messages, signal: externalSignal, measurement }) ?? undefined
@@ -1045,7 +1046,7 @@ export class BusinessHermesConsultationService {
     // A voice turn right after a guide answer is judged here too when the branches above found nothing.
     if (!continuedFamilies && !retriedGuideFamilies && this.operationGuide.isEnabled()) retriedGuideFamilies = await voiceGuideFamilies(voiceTurn, this.operationGuide, question => this.resolveFamilies(question));
     // The guide takes precedence over a work instruction. Record searches use only the worker.
-    const { voiceText, departmentCandidate, recordRequest, recordResult, recordFallback } = await prepareVoiceAnswer(this.voiceAnswer, voiceTurn, clientDeviceId, measurement, { messages: consultation.messages, option: pendingSourceCandidate ? selection?.option : undefined, guideFollowUp: Boolean(continuedFamilies || retriedGuideFamilies) }, { worker: this.deps.recordSearch?.(), caller, consultationId });
+    const { voiceText, departmentCandidate, recordRequest, recordResult, recordFallback } = await prepareVoiceAnswer(this.voiceAnswer, voiceTurn, clientDeviceId, measurement, { messages: consultation.messages, option: pendingSourceCandidate ? selection?.option : undefined, guideFollowUp: Boolean(continuedFamilies || retriedGuideFamilies) }, records);
     let sourceGrounding = departmentCandidate;
     if (!recordRequest && !departmentCandidate && !scanValue && !directGuide && !directTrouble && !continuedFamilies && !retriedGuideFamilies && !voiceText) {
       sourceGrounding = this.deps.openJevGrounder

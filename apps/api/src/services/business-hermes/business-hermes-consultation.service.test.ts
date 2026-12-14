@@ -2758,7 +2758,7 @@ describe('voice questions', () => {
       expect(timing).toHaveLength(1);
       expect(timing[0]![0]).toMatchObject({
         consultationId, userMessageId: messages[0]!.id, receivedAt: expect.any(String), routeMs: expect.any(Number),
-        source: 'fast', type: 'nonconformity', searchMs: expect.any(Number), planSource: 'fast', firstSentenceMs: expect.any(Number)
+        source: 'vocabulary', type: 'nonconformity', searchMs: expect.any(Number), planSource: 'fast', firstSentenceMs: expect.any(Number)
       });
       expect(messages[0]!.searchDiagnostics).toContainEqual(expect.objectContaining({
         kind: 'business-hermes-learning-v1', status: 'ready', planSource: 'fast',

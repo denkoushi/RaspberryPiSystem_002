@@ -9,6 +9,7 @@ import {
   type BusinessHermesSourceCandidate, type BusinessHermesSourceResolution
 } from './business-hermes-mcp.service.js';
 import { voicePatterns, VOICE_QUESTION_TYPES, type VoiceQuestionType } from './business-hermes-voice-patterns.js';
+import { explicitIdentifiers, READABLE_PERIODS, vocabularyWords, voicePeriod } from './business-hermes-voice-vocabulary.js';
 import type { VoiceRoute, VoiceRouteInput } from './business-hermes-voice-router.js';
 
 type Example = { type: VoiceQuestionType; key: string; grams: Set<string> };
@@ -59,7 +60,6 @@ function unexplained(text: string, keys: readonly string[], readable: readonly s
 }
 
 const NEGATION = /^(?:違う|ちがう|いや|いいえ|そうじゃなく(?:て)?|じゃなくて)$/u;
-const READABLE_PERIODS = ['今日', '今月', '先月', '最近'];
 const LOOKED_UP = ['partNumber', 'originDepartmentName', 'shootingTarget', 'nonconformityNo', 'machineName'] as const;
 
 const bigrams = charBigrams;
@@ -208,20 +208,21 @@ export class BusinessHermesVoiceUnderstanding {
     } : null };
   }
 
-  async readConditions(type: VoiceQuestionType, question: string, clientDeviceId?: string): Promise<VoiceReading> {
+  async readConditions(type: VoiceQuestionType, question: string, clientDeviceId?: string, vocabulary = false): Promise<VoiceReading> {
+    const subject = vocabulary ? vocabularyWords(type) : [];
     const fields: readonly string[] = voicePatterns[type].fields;
     const text = question.normalize('NFKC').toUpperCase();
     const conditions: VoiceConditions = {};
     if (fields.includes('limit')) conditions.limit = requestedResultLimit(text);
     if (fields.includes('period')) {
-      const period = text.match(/今日|今月|先月|最近/u)?.[0];
+      const period = voicePeriod(text);
       if (period) Object.assign(conditions, { period }, periodBounds(period, new Date()));
     }
     const seiban = text.match(/製番\s*([A-Z0-9][A-Z0-9_-]{2,})/)?.[1];
     if (fields.includes('seiban') && seiban) conditions.seiban = seiban;
     if (!fields.some(field => (LOOKED_UP as readonly string[]).includes(field))) {
       if (type === 'complex' || type === 'unclear') return { conditions };
-      return { conditions, unexplained: unexplained(text, this.keys(type)) };
+      return { conditions, unexplained: unexplained(text, this.keys(type), subject) };
     }
     try {
       const [source, device] = await Promise.all([
@@ -244,8 +245,7 @@ export class BusinessHermesVoiceUnderstanding {
         if (field === 'originDepartmentName' && selected.code) conditions.originDepartmentCode = selected.code;
       }
       // An explicit identifier can also have zero active records. Keep its exact filter.
-      const part = text.match(/品番\s*([A-Z0-9][A-Z0-9_-]{2,})/)?.[1];
-      const number = text.match(/不適合番号\s*([A-Z0-9][A-Z0-9_-]*)/)?.[1];
+      const { partNumber: part, nonconformityNo: number } = explicitIdentifiers(text);
       if (part && fields.includes('partNumber')) {
         conditions.partNumber = part;
         if (conditions.nonconformityNo === part && !number) delete conditions.nonconformityNo;
@@ -257,7 +257,7 @@ export class BusinessHermesVoiceUnderstanding {
       // Every candidate counts as read, including an ambiguous department that is asked back.
       const candidates = resolution.fields.flatMap(({ candidates, selected }) => [...candidates, ...(selected ? [selected] : [])]);
       const matched = candidates.flatMap(c => c.matchedTerms);
-      const read = [...candidates.flatMap(c => [c.value, ...c.matchedTerms]),
+      const read = [...subject, ...(vocabulary && conditions.machineName ? ['機種'] : []), ...candidates.flatMap(c => [c.value, ...c.matchedTerms]),
       ...(fields.includes('period') ? READABLE_PERIODS : []),
       ...(conditions.partNumber ? ['品番'] : []), ...(conditions.nonconformityNo ? ['不適合番号'] : [])];
       const unread = type === 'complex' ? [] : unexplained(text, this.keys(type), read, matched);

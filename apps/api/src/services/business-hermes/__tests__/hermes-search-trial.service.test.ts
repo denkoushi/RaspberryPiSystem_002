@@ -31,7 +31,7 @@ vi.mock('../business-hermes-mcp.service.js', () => ({
   },
 }));
 
-import { HermesSearchTrialService } from '../hermes-search-trial.service.js';
+import { HermesSearchTrialService, type VoiceSearchPrefetch } from '../hermes-search-trial.service.js';
 import type { KnowledgeProcedureRepositoryPort } from '../../knowledge/knowledge-procedure.port.js';
 
 const FROZEN_ENTRY = '/app/scripts/hermes-search/hermes-qmd-prefetch-worker.mjs';
@@ -700,6 +700,52 @@ describe('HermesSearchTrialService retrieval switch', () => {
     await expect(first).resolves.toMatchObject({ answer: 'done' });
     await expect(queued).resolves.toMatchObject({ answer: 'next' });
     service.close();
+  });
+
+  it('skips a speculative voice search even when the queue still has space', async () => {
+    const gate = holdingChild();
+    spawnMock.mockReturnValue(gate.child);
+    const service = new HermesSearchTrialService(v2Settings({ maxInflight: 1, maxQueue: 1 }));
+    try {
+      const first = service.answer('first');
+      await vi.waitFor(() => expect(gate.held).toHaveLength(1));
+      const prefetch: VoiceSearchPrefetch = {};
+      const busy = await service.answer('skip', 'voice:a', undefined, { prefetch });
+      expect(prefetch.skipped).toBe(true);
+      expect(busy.status).toBe('unavailable');
+      expect(service['waitQueue']).toHaveLength(0);
+      gate.held[0].release(workerResult);
+      await first;
+      expect(gate.held).toHaveLength(1);
+    } finally { service.close(); }
+  });
+
+  it.each([false, true])('only writes the speculative session on adoption (%s)', async adopt => {
+    const gate = holdingChild();
+    spawnMock.mockReturnValue(gate.child);
+    const service = new HermesSearchTrialService(v2Settings());
+    const id = 'voice:session';
+    const reply = (semanticQuery: string) => ({ ...workerResult, session: { previousPlan: { semanticQuery } } });
+    try {
+      const first = service.answer('original', id);
+      await vi.waitFor(() => expect(gate.held).toHaveLength(1));
+      gate.held[0].release(reply('original'));
+      await first;
+      const before = new Map(service['sessions']);
+      const prefetch: VoiceSearchPrefetch = {};
+      const pending = service.answer('speculation', id, undefined, { prefetch, sourceHint: 'nonconformity' });
+      await vi.waitFor(() => expect(gate.held).toHaveLength(2));
+      expect(gate.held[1].request.session?.previousPlan?.semanticQuery).toBe('original');
+      gate.held[1].release(reply('speculation'));
+      await pending;
+      expect(service['sessions']).toEqual(before);
+      if (adopt) prefetch.commit!();
+      const next = service.answer('next', id);
+      await vi.waitFor(() => expect(gate.held).toHaveLength(3));
+      expect(gate.held[2].request.session?.previousPlan?.semanticQuery).toBe(adopt ? 'speculation' : 'original');
+      gate.held[2].release(workerResult);
+      await next;
+    } finally { service.close(); }
   });
 
   it('keeps previous plans separated across interleaved sessions', async () => {

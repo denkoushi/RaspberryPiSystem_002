@@ -22,7 +22,9 @@ export function hermesPrincipal(caller: { kind: 'device' } | { kind: 'user'; rol
   if (caller.kind === 'device') return { kind: 'kiosk' };
   return { kind: caller.role === 'ADMIN' ? 'admin' : caller.role === 'MANAGER' ? 'manager' : 'viewer' };
 }
+export type VoiceSearchPrefetch = { skipped?: true; commit?: () => void };
 type HermesAnswerOptions = {
+  prefetch?: VoiceSearchPrefetch;
   principal?: HermesPrincipal;
   refine?: { axis: 'organization' | 'month' | 'cause'; field: string; value: string; planId?: string };
   /** 質問に情報源の名前が無いときに使う情報源の id(声の振り分けで分かった種類)。 */
@@ -330,6 +332,7 @@ export class HermesSearchTrialService {
   }
 
   async answer(question: string, sessionId?: string, pageContext?: HermesPageContext, options: HermesAnswerOptions = {}): Promise<HermesTrialAnswer> {
+    if (options.prefetch && (!this.settings.retrievalV2 || this.inflight >= this.settings.maxInflight)) return this.busyAnswer(options.prefetch);
     if (this.settings.retrievalV2) return this.answerRetrievalV2(question, sessionId, pageContext, options);
     await this.start();
     if (this.pending) throw new Error('別の検索を処理中です。少し待って再送してください。');
@@ -347,16 +350,7 @@ export class HermesSearchTrialService {
       this.pending = { id, resolve: value => { clearTimeout(timeout); resolve(value); }, reject: error => { clearTimeout(timeout); reject(error); } };
       this.child!.stdin.write(JSON.stringify({ type:'request', requestId:id, question, session, ...(options.principal ? { principal: options.principal } : {}) })+'\n');
     });
-    const workerSession = (result as HermesTrialAnswer & {session?: Omit<TrialSession, 'expiresAt'>}).session;
-    // Keep the bounded conversation target after a successful search as well:
-    // follow-up questions such as asking for the date of the displayed record
-    // must reach the same classifier state without exposing the session to the
-    // browser.
-    if (workerSession && (result.status === 'clarification' || result.status === 'completed')) {
-      this.sessions.set(activeSessionId, { ...workerSession, expiresAt: Date.now() + 10 * 60 * 1000 });
-    } else {
-      this.sessions.delete(activeSessionId);
-    }
+    this.updateSession(activeSessionId, result);
     const exact = this.settings.retrievalV2
       ? null
       : (result.searchPlan?.mode === 'exact' ? await this.searchExactNonconformity(result.searchPlan.args ?? {}) : null);
@@ -374,14 +368,20 @@ export class HermesSearchTrialService {
     };
   }
 
-  private busyAnswer(): HermesTrialAnswer {
-    return {
-      status: 'unavailable',
-      answer: BUSY_ANSWER,
-      recordIds: [],
-      elapsedMs: 0,
-      confirmationPending: null,
-    };
+  private updateSession(activeSessionId: string, result: HermesTrialAnswer) {
+    const workerSession = (result as HermesTrialAnswer & {session?: Omit<TrialSession, 'expiresAt'>}).session;
+    // Keep the bounded conversation target after a successful search as well:
+    // follow-up questions such as asking for the date of the displayed record
+    // must reach the same classifier state without exposing the session to the
+    // browser.
+    if (workerSession && (result.status === 'clarification' || result.status === 'completed')) {
+      this.sessions.set(activeSessionId, { ...workerSession, expiresAt: Date.now() + 10 * 60 * 1000 });
+    } else this.sessions.delete(activeSessionId);
+  }
+
+  private busyAnswer(prefetch?: VoiceSearchPrefetch): HermesTrialAnswer {
+    if (prefetch) prefetch.skipped = true;
+    return { status: 'unavailable', answer: BUSY_ANSWER, recordIds: [], elapsedMs: 0, confirmationPending: null };
   }
 
   private acquireSlot(): Promise<void> {
@@ -413,6 +413,9 @@ export class HermesSearchTrialService {
 
   private async answerRetrievalV2(question: string, sessionId?: string, pageContext?: HermesPageContext, options: HermesAnswerOptions = {}): Promise<HermesTrialAnswer> {
     await this.start();
+    const { prefetch } = options;
+    // start() の間に空きがなくなっても、通常の検索の列には入らない。
+    if (prefetch && this.inflight >= this.settings.maxInflight) return this.busyAnswer(prefetch);
     try {
       await this.acquireSlot();
     } catch (error) {
@@ -422,7 +425,9 @@ export class HermesSearchTrialService {
     let written = false;
     const activeSessionId = sessionId ?? randomUUID();
     const now = Date.now();
-    for (const [id, session] of this.sessions) if (session.expiresAt <= now) this.sessions.delete(id);
+    if (!prefetch) {
+      for (const [id, session] of this.sessions) if (session.expiresAt <= now) this.sessions.delete(id);
+    }
     const stored = this.sessions.get(activeSessionId);
     const session = stored && stored.expiresAt > now ? stored : { pending: null, searchRequest: null, searchState: null, jevDialogue: [], expiresAt: now };
     try {
@@ -453,12 +458,10 @@ export class HermesSearchTrialService {
           writeFailed(error as Error);
         }
       });
-      const workerSession = (result as HermesTrialAnswer & { session?: Omit<TrialSession, 'expiresAt'> }).session;
-      if (workerSession && (result.status === 'clarification' || result.status === 'completed')) {
-        this.sessions.set(activeSessionId, { ...workerSession, expiresAt: Date.now() + 10 * 60 * 1000 });
-      } else {
-        this.sessions.delete(activeSessionId);
-      }
+      if (prefetch) prefetch.commit = () => {
+        if (this.sessions.get(activeSessionId) === stored) this.updateSession(activeSessionId, result);
+      };
+      else this.updateSession(activeSessionId, result);
       const display = (sessionId?.startsWith('voice:') ? voiceDisplaySchema : answerDisplaySchema).safeParse(result.display);
       return {
         status: result.status,
