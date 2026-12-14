@@ -62,13 +62,30 @@ describe('fast voice understanding', () => {
     expect(router.route).toHaveBeenCalledOnce();
   });
 
+  it.each([
+    ['明日の研削の予定は', 'grinding_schedule'], ['製番 BA1S2025 の研削の予定は', 'grinding_schedule'],
+    ['切削の予定は', 'grinding_schedule'], ['組立に着いている部品は', 'grinding_arrived']
+  ])('does not give the fixed answer to %s even when the LLM chooses %s', async (message, type) => {
+    const { voice, router } = fixture();
+    router.route.mockResolvedValue({ type, correctedQuestion: null, restatement: '研削' });
+    expect((await voice.route({ message, voice: {}, history: [] })).direct).toBe(false);
+    expect((await voice.route({ message: '今日の研削の予定は', voice: {}, history: [] })).direct).toBe(true);
+  });
+
+  it('keeps the fixed grinding answer to the seed wording after learning a wider question', async () => {
+    const entry = { kind: 'business-hermes-learning-v1', status: 'ready', needsClarification: false, voiceRoute: { type: 'grinding_schedule' } };
+    const { voice } = fixture([{ consultationId: 'a', content: '明日の研削の予定は', createdAt: new Date(Date.now() - 3_600_000), searchDiagnostics: [entry] }]);
+    await voice.route({ message: '明日の天気は', voice: {}, history: [] });
+    expect((await voice.route({ message: '明日の研削の予定は', voice: {}, history: [] })).direct).toBe(false);
+  });
+
   it('answers nonconformities directly only when every word of the question was read', async () => {
     const { db } = fixture();
     db.$queryRaw.mockImplementation(async ({ sql }) => sql.includes('SELECT DISTINCT "partNumber"') ? [{ value: 'MD000006698' }] : []);
     const reader = new BusinessHermesVoiceUnderstanding(db as never);
     expect((await reader.readConditions('nonconformity', '品番 MD000006698 の不適合は')).canAnswerDirectly).toBe(true);
     for (const question of ['今週の品番 MD000006698 の不適合は', '先々月の品番 MD000006698 の不適合は',
-      '品番 MD000006698 の寸法不良は', '品番 MD000006698 の不適合の原因は']) {
+      '品番 MD000006698 の寸法不良は', '品番 MD000006698 の不適合の原因は', '品番 MD000006698 の機械加工の不適合は']) {
       expect((await reader.readConditions('nonconformity', question)).canAnswerDirectly, question).toBeFalsy();
     }
   });

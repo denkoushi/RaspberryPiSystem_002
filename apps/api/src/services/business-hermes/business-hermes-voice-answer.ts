@@ -51,8 +51,8 @@ export function resolveWithVoiceReading(
   context?: Readonly<Record<string, unknown>>,
   turn?: VoiceTurn
 ) {
-  // A failed route was read as 'complex' only as a guess, so Hermes's own lookup stays.
-  const resolution = turn?.route ? turn.reading?.resolution : undefined;
+  // A failed route is read as 'complex' only as a guess, and a complex question needs Hermes's wider lookup (partial part numbers).
+  const resolution = turn?.route && turn.route.type !== 'complex' ? turn.reading?.resolution : undefined;
   return resolution
     ? resolver.resolveAndSearch(request, context, resolution)
     : resolver.resolveAndSearch(request, context);
@@ -125,19 +125,26 @@ export class BusinessHermesVoiceAnswer {
     let finished = performance.now();
     let source: 'fast' | 'llm' = fast?.route ? 'fast' : 'llm';
     // A fast guess stands only if every word of the question was read as its subject or a condition.
+    let readingMs = finished - readingStarted;
     if (reader && source === 'fast' && reading?.unexplained?.length) {
       route = await this.router.route(input);
       question = route?.correctedQuestion ?? message;
+      const rereadStarted = performance.now();
       reading = await reader.readConditions(route?.type ?? 'complex', question, clientDeviceId);
       finished = performance.now();
+      readingMs = finished - rereadStarted;
       source = 'llm';
     }
+    const type = route?.type;
+    const direct = type === 'nonconformity' || type === 'grinding_schedule' || type === 'grinding_arrived'
+      ? reading?.canAnswerDirectly === true || (!reading && type !== 'nonconformity')
+      : type !== undefined && DIRECT_TYPES.includes(type);
     return {
       route, question, reading,
-      direct: route !== null && (DIRECT_TYPES.includes(route.type) || (route.type === 'nonconformity' && reading?.canAnswerDirectly === true)),
+      direct,
       diagnostic: { type: route?.type ?? null, elapsedMs: finished - started, corrected: Boolean(route?.correctedQuestion),
         source, confidence: fast?.confidence ?? 0,
-        understandingMs: (classified - started) + (finished - readingStarted), conditions: reading?.conditions ?? {},
+        understandingMs: (classified - started) + readingMs, conditions: reading?.conditions ?? {},
         ...(repetitionLoop ? { repetitionLoop: true as const } : {}) }
     };
   }

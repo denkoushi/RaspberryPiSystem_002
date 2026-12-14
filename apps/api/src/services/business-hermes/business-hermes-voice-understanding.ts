@@ -55,7 +55,7 @@ function unexplained(text: string, keys: readonly string[], readable: readonly s
   // A looked-up term also explains a misheard word around it (機械化 for 機械課), as the lookup already did.
   const words = contentWords(text).filter(word => !keys.some(key => key.includes(word))
     && !readable.some(value => compact(value).includes(word))
-    && !matched.some(term => compact(term).length >= 2 && word.includes(compact(term))));
+    && !matched.some(term => compact(term).length >= 2 && word.includes(compact(term)) && word.length - compact(term).length <= 1));
   if (exampleKey(text).includes('#') && !keys.some(key => key.includes('#'))) words.push('#');
   return words;
 }
@@ -182,6 +182,10 @@ export class BusinessHermesVoiceUnderstanding {
     }
   }
 
+  private keys(type: VoiceQuestionType) {
+    return this.corpus.filter(example => example.type === type).map(example => example.key);
+  }
+
   classify(input: VoiceRouteInput): { route: VoiceRoute | null; confidence: number } {
     void this.refresh();
     const text = compact(input.message);
@@ -209,11 +213,9 @@ export class BusinessHermesVoiceUnderstanding {
     }
     const { type, score, confidence } = match;
     // A word that no example of the type contains (切削, 明日, 今週, an identifier) may change the subject or a condition.
-    // Types with looked-up conditions (departments, machines) are checked again after reading them.
-    const keys = this.corpus.filter(example => example.type === type).map(example => example.key);
+    // Words outside the examples are checked in readConditions, after departments and machines are looked up.
     const confident = score >= 0.7 && confidence >= 0.16
-      && (type === 'complex' || !/何件|比較|比べ|集計/u.test(question))
-      && (LOOKED_UP.some(field => (voicePatterns[type].fields as readonly string[]).includes(field)) || !unexplained(question, keys).length);
+      && (type === 'complex' || !/何件|比較|比べ|集計/u.test(question));
     return { confidence, route: confident ? {
       type, restatement: voicePatterns[type].restatement, correctedQuestion: question === input.message ? null : question
     } : null };
@@ -231,7 +233,11 @@ export class BusinessHermesVoiceUnderstanding {
     const seiban = text.match(/製番\s*([A-Z0-9][A-Z0-9_-]{2,})/)?.[1];
     if (fields.includes('seiban') && seiban) conditions.seiban = seiban;
     if (!fields.some(field => (LOOKED_UP as readonly string[]).includes(field))) {
-      return { conditions };
+      if (type === 'complex' || type === 'unclear') return { conditions };
+      // The grinding answers read no condition: 明日, 切削 or a 製番 would be answered as a different question.
+      // Learned examples widen recognition (unexplained); only the seed examples define what the fixed answer covers.
+      return { conditions, unexplained: unexplained(text, this.keys(type)),
+        canAnswerDirectly: !unexplained(text, voicePatterns[type].examples.map(exampleKey)).length };
     }
     try {
       const [source, device] = await Promise.all([
@@ -269,7 +275,7 @@ export class BusinessHermesVoiceUnderstanding {
       const read = [...candidates.flatMap(c => [c.value, ...c.matchedTerms]),
       ...(fields.includes('period') ? READABLE_PERIODS : []),
       ...(conditions.partNumber ? ['品番'] : []), ...(conditions.nonconformityNo ? ['不適合番号'] : [])];
-      const unread = type === 'complex' ? [] : unexplained(text, this.corpus.filter(e => e.type === type).map(e => e.key), read, matched);
+      const unread = type === 'complex' ? [] : unexplained(text, this.keys(type), read, matched);
       if (unread.length) return { conditions, resolution, unexplained: unread };
       if (type === 'nonconformity' && !resolution.ambiguous) {
         if (resolution.unresolvedConditions.length || /昨日|先週|来月|\d+[年月日週]/u.test(text)

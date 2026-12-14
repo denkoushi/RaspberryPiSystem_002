@@ -2806,23 +2806,15 @@ describe('voice questions', () => {
     expect(fetchImpl).not.toHaveBeenCalled();
   });
 
-  it('passes the resolved department and date bounds to grounding when the LLM chooses complex', async () => {
+  it('keeps the Hermes source lookup for a complex voice question', async () => {
     const { ask, sourceResolver, fetchImpl, router } = xperia();
     fetchImpl.mockResolvedValue(new Response('data: {"type":"response.completed","response":{"status":"completed","output_text":"確認中"}}\n\n'));
     await ask('機械化について先月の不適合を工程ごとに集計して');
     expect(router.route).toHaveBeenCalledOnce();
-    expect(sourceResolver.resolveAndSearch).toHaveBeenCalledWith(expect.any(String), expect.anything(), expect.objectContaining({
-      ambiguous: false, dateFrom: expect.any(String), dateTo: expect.any(String),
-      fields: expect.arrayContaining([expect.objectContaining({ field: 'originDepartmentName', status: 'resolved',
-        selected: expect.objectContaining({ code: '110507051' }) })])
-    }));
+    expect(sourceResolver.resolveAndSearch).toHaveBeenCalled();
+    for (const call of sourceResolver.resolveAndSearch.mock.calls) expect(call[2]).toBeUndefined();
     expect(fetchImpl).toHaveBeenCalledOnce();
-    const body = JSON.parse(fetchImpl.mock.calls[0]![1].body);
-    expect(JSON.parse(body.input[0].content).sourceResolution).toMatchObject({
-      ambiguous: false, fields: [expect.objectContaining({ status: 'resolved', selected: expect.objectContaining({ code: '110507051' }) })]
-    });
   });
-
   it('answers a direct voice type without the choice step or Hermes', async () => {
     const fixture = dbFixture(true);
     const fetchImpl = vi.fn();
