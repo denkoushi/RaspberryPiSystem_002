@@ -52,13 +52,18 @@ function heardReading(token: IpadicFeatures) {
   return isKana ? form.replace(/[ぁ-ゖ]/gu, c => String.fromCharCode(c.charCodeAt(0) + 96)) : '';
 }
 
-type Hit = { start: number; end: number; from: string; forms: string[] };
+type Span = { start: number; end: number };
+type Hit = Span & { from: string; forms: string[] };
 type Pair = { from: string; to: string };
+
+const toHiragana = (reading: string) => reading.replace(/[ァ-ヶ]/gu, c => String.fromCharCode(c.charCodeAt(0) - 96));
 
 export function matchReadings(text: string, index: ReadingIndex) {
   const tokens = index.tokenizer.tokenize(text);
-  // Exact business terms in the heard text, as token spans.
-  const exact: { start: number; end: number }[] = [];
+  // Spans are character offsets in the heard text.
+  const offsets: number[] = [0];
+  for (const t of tokens) offsets.push(offsets[offsets.length - 1] + t.surface_form.length);
+  const exact: Span[] = [];
   const hits: Hit[] = [];
   for (let start = 0; start < tokens.length; start++) {
     // Protect exact terms even with digits, missing readings or more than four tokens.
@@ -66,7 +71,7 @@ export function matchReadings(text: string, index: ReadingIndex) {
     for (let i = start; i < tokens.length; i++) {
       surface += tokens[i].surface_form;
       if (surface.length > 40) break; // At most 20 Unicode code points.
-      if (index.words.has(surface)) exact.push({ start, end: i + 1 });
+      if (index.words.has(surface)) exact.push({ start: offsets[start], end: offsets[i + 1] });
     }
     let from = '';
     let reading = '';
@@ -77,13 +82,26 @@ export function matchReadings(text: string, index: ReadingIndex) {
       reading += part;
       // A heard business word is still offered its same-reading business words; the score decides.
       const forms = [...(index.readings.get(reading) ?? [])].filter(form => form !== from);
-      if (forms.length) hits.push({ start, end: i + 1, from, forms });
+      if (forms.length) hits.push({ start: offsets[start], end: offsets[i + 1], from, forms });
+    }
+  }
+  // Hiragana is split unreliably (今日のけんさく → 今日/のけん/さく), so it is also matched as text.
+  // Kana that reads as a verb with a particle or auxiliary (とっ+て) and no noun never becomes a business word;
+  // a split into bare verbs (けん+さく) is kept, as hiragana nouns are often split that way.
+  for (const [reading, set] of index.readings) {
+    const heard = toHiragana(reading);
+    for (let at = text.indexOf(heard); at !== -1; at = text.indexOf(heard, at + 1)) {
+      const span = { start: at, end: at + heard.length };
+      const parts = tokens.filter((_, i) => offsets[i] < span.end && span.start < offsets[i + 1]);
+      const noun = parts.some(t => t.pos === '名詞' || t.pos === '接頭詞');
+      const inflected = parts.some(t => t.pos === '助詞' || t.pos === '助動詞');
+      if (noun || !inflected) hits.push({ ...span, from: heard, forms: [...set] });
     }
   }
 
   // An exact term protects only against shorter hits: 検索結果 keeps 検索, but 機械 does not block 機械化→機械課.
-  const overlaps = (a: { start: number; end: number }, b: { start: number; end: number }) => a.start < b.end && b.start < a.end;
-  const length = (a: { start: number; end: number }) => a.end - a.start;
+  const overlaps = (a: Span, b: Span) => a.start < b.end && b.start < a.end;
+  const length = (a: Span) => a.end - a.start;
   const selected: Hit[] = [];
   for (const hit of hits.sort((a, b) => length(b) - length(a) || a.start - b.start)) {
     if (exact.some(e => length(e) > length(hit) && overlaps(e, hit))) continue;
@@ -100,14 +118,15 @@ export function matchReadings(text: string, index: ReadingIndex) {
   }
 
   function render(subset: readonly Pair[]) {
-    const parts = tokens.map(t => t.surface_form);
+    let result = '';
+    let pos = 0;
     for (const hit of selected) {
       const pair = subset.find(p => p.from === hit.from && hit.forms.includes(p.to));
       if (!pair) continue;
-      parts[hit.start] = pair.to;
-      parts.fill('', hit.start + 1, hit.end);
+      result += text.slice(pos, hit.start) + pair.to;
+      pos = hit.end;
     }
-    return parts.join('');
+    return result + text.slice(pos);
   }
   return { pairs, render };
 }

@@ -152,6 +152,14 @@ describe('procedure speech to text service', () => {
       expect(found.has('機械課')).toBe(true);
       expect(found.has('研削')).toBe(true);
     });
+    it.each([
+      ['今日のけんさくの予定は', [{ from: 'けんさく', to: '研削' }]],
+      ['けんさく工程の今週の予定', [{ from: 'けんさく', to: '研削' }]],
+      ['でんぴょうをけんさくして', [{ from: 'でんぴょう', to: '伝票' }, { from: 'けんさく', to: '研削' }]],
+      ['きかいかの不適合', [{ from: 'きかいか', to: '機械課' }]]
+    ])('offers business words for hiragana in %s', async (heard, pairs) => {
+      expect(reading.matchReadings(heard, index).pairs).toEqual(pairs);
+    });
     it('protects exact business terms while replacing other occurrences on token boundaries', async () => {
       const protectedIndex = await reading.buildReadingIndex(new Set(['研削', '検索結果', '組立1課', '機械課', '機械化1課']));
       const match = reading.matchReadings('検索結果と検索と機械化1課', protectedIndex);
