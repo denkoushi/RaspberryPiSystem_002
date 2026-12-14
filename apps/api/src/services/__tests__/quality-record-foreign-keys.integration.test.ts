@@ -12,6 +12,8 @@ const QUALITY_RECORD_FOREIGN_KEYS = [
   'AssemblyCheckRecord_sessionId_fkey',
   'AssemblyAreaRestartLog_sessionId_fkey',
   'AssemblyWorkSessionApproval_sessionId_fkey',
+  'InspectionRecord_employeeId_fkey',
+  'RiggingInspectionRecord_employeeId_fkey',
   'PartMeasurementResult_sheetId_fkey'
 ];
 
