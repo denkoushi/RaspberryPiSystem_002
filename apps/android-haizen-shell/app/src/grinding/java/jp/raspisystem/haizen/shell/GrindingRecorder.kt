@@ -4,6 +4,7 @@ import android.annotation.SuppressLint
 import android.media.AudioFormat
 import android.media.AudioRecord
 import android.media.MediaRecorder
+import android.util.Log
 import java.io.ByteArrayOutputStream
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
@@ -11,7 +12,7 @@ import kotlin.math.log10
 import kotlin.math.sqrt
 
 internal class GrindingRecorder(
-    private val shortSpeechSilenceMs: Int = 1_000,
+    private val turn: GrindingTurn? = null,
     private val done: (Result<ByteArray?>) -> Unit
 ) : Thread() {
     @Volatile private var cancelled = false
@@ -42,7 +43,11 @@ internal class GrindingRecorder(
             audio.startRecording()
             val pcm = ByteArrayOutputStream()
             val bytes = ByteBuffer.allocate(samples.size * 2).order(ByteOrder.LITTLE_ENDIAN)
-            val detector = GrindingSpeechDetector(shortSpeechSilenceMs)
+            val detector = if (turn == null) GrindingSpeechDetector() else GrindingSpeechDetector(
+                BuildConfig.GRINDING_QUESTION_START_SILENCE_MS,
+                BuildConfig.GRINDING_QUESTION_END_SILENCE_MS,
+                turn
+            )
             while (!cancelled) {
                 var read = 0
                 while (!cancelled && read < samples.size) {
@@ -59,7 +64,12 @@ internal class GrindingRecorder(
                 }
                 pcm.write(bytes.array())
                 val db = 20 * log10(maxOf(sqrt(sum / samples.size) / 32768.0, 1e-6))
-                if (detector.frame(db.toFloat()) != null) {
+                val end = detector.frame(db.toFloat(), samples)
+                if (end != null) {
+                    if (turn != null) {
+                        val method = if (detector.usingSilero) "silero" else "volume"
+                        Log.i("GrindingRecorder", "question detector=$method end=$end")
+                    }
                     return if (detector.hasSpeech) wav(pcm.toByteArray()) else null
                 }
             }
