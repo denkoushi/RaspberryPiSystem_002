@@ -8,6 +8,7 @@ import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
 import android.util.Log
 import java.util.Locale
+import java.util.UUID
 import java.util.concurrent.Executors
 
 internal class GrindingVoiceChat(
@@ -39,6 +40,8 @@ internal class GrindingVoiceChat(
     private var consultationUsedAt = 0L
     private var recorder: GrindingRecorder? = null
     private var attempt = 0
+    @Volatile private var timing: GrindingVoiceTiming? = null
+    private lateinit var api: GrindingApi
     private var utterance: String? = null
     private var ready = false
     private var closed = false
@@ -76,8 +79,10 @@ internal class GrindingVoiceChat(
             BuildConfig.GRINDING_QUESTION_END_SILENCE_MS,
             turn, BuildConfig.GRINDING_QUESTION_VOICE_THRESHOLD, reason
         ) { Log.w("GrindingVoiceChat", "Silero inference failed: $it", it) }
+        api = GrindingApi(key)
+        timing = GrindingVoiceTiming(UUID.randomUUID().toString())
         recorder = GrindingRecorder(detector) { result ->
-            main.post { if (id == attempt) recorded(key, result, detector.endRule) }
+            main.post { if (id == attempt) recorded(result) }
         }.also { it.start() }
     }
 
@@ -85,6 +90,7 @@ internal class GrindingVoiceChat(
 
     fun cancel() {
         if (!state.busy) return
+        report("cancelled")
         ++attempt
         recorder?.cancel()
         recorder = null
@@ -92,26 +98,40 @@ internal class GrindingVoiceChat(
         end("取りやめました")
     }
 
-    private fun recorded(key: String, result: Result<ByteArray?>, endRule: String?) {
+    private fun recorded(result: Result<GrindingCapture?>) {
         recorder = null
         if (result.isFailure) {
+            report("error")
             state.recorded(false)
             beeper.play(GrindingSound.ERROR)
             end("マイクを使えませんでした")
             return
         }
         beeper.play(GrindingSound.VOICE_END)
-        val wav = result.getOrNull()
+        val trace = requireNotNull(timing)
+        val capture = result.getOrNull()
+        trace.recording = capture?.recording
+        trace.consultationId = consultationId?.takeIf { SystemClock.elapsedRealtime() - consultationUsedAt < CONSULTATION_REUSE_MS }
+        val wav = capture?.wav
         state.recorded(wav != null)
         if (wav == null) {
+            report("not_spoken")
             end("聞き取れませんでした")
             return
         }
         showStatus("文字にしています")
-        val api = GrindingApi(key)
-        request({ api.transcribe(wav, endRule) }) { transcript ->
+        val client = api
+        request({
+            trace.transcribeSendMs = trace.elapsed(SystemClock.elapsedRealtime())
+            client.transcribe(wav, capture.recording.endRule, trace.utteranceId).also {
+                trace.transcribeDoneMs = trace.elapsed(SystemClock.elapsedRealtime())
+            }
+        }) { transcript ->
             state.transcribed(transcript.text.isNotBlank())
-            if (transcript.text.isBlank()) end("聞き取れませんでした") else ask(api, transcript.text, transcript.alternatives)
+            if (transcript.text.isBlank()) {
+                report("not_spoken")
+                end("聞き取れませんでした")
+            } else ask(client, transcript.text, transcript.alternatives)
         }
     }
 
@@ -119,6 +139,7 @@ internal class GrindingVoiceChat(
         messages.add(true to question)
         showStatus("調べています")
         val id = consultationId?.takeIf { SystemClock.elapsedRealtime() - consultationUsedAt < CONSULTATION_REUSE_MS }
+        timing?.consultationId = id
         if (id != null) ask(api, id, question, alternatives)
         else request(api::createConsultation) { created ->
             consultationId = created
@@ -128,16 +149,31 @@ internal class GrindingVoiceChat(
     }
 
     private fun ask(api: GrindingApi, id: String, question: String, alternatives: List<GrindingSpeechAlternative>) {
-        request({ api.chat(id, question, voice = true, alternatives = alternatives) }) { reply ->
+        val trace = requireNotNull(timing)
+        trace.consultationId = id
+        request({
+            trace.chatSendMs = trace.elapsed(SystemClock.elapsedRealtime())
+            api.chat(id, question, voice = true, alternatives = alternatives, timing = trace).also {
+                trace.answerReceivedMs = trace.elapsed(SystemClock.elapsedRealtime())
+            }
+        }) { reply ->
+            if (reply.isBlank()) {
+                report("not_spoken")
+                end("送れませんでした")
+                return@request
+            }
             consultationUsedAt = SystemClock.elapsedRealtime()
             messages.add(false to reply)
             end("")
             val sentence = grindingFirstSentence(reply)
             if (foreground && ready && sentence.isNotBlank()) {
-                val speechId = attempt.toString()
+                val speechId = trace.utteranceId
                 utterance = speechId
-                if (tts.speak(sentence, TextToSpeech.QUEUE_FLUSH, null, speechId) != TextToSpeech.SUCCESS) stopSpeech()
-            }
+                if (tts.speak(sentence, TextToSpeech.QUEUE_FLUSH, null, speechId) != TextToSpeech.SUCCESS) {
+                    report("error")
+                    stopSpeech()
+                }
+            } else report("not_spoken")
         }
     }
 
@@ -146,7 +182,32 @@ internal class GrindingVoiceChat(
         worker.execute {
             val result = runCatching(call)
             main.post {
-                if (id == attempt) result.fold(onSuccess) { end("送れませんでした") }
+                if (id == attempt) result.fold(onSuccess) {
+                    report("error")
+                    end("送れませんでした")
+                }
+            }
+        }
+    }
+
+    // The TTS callback can race with cancellation on the main thread.
+    @Synchronized
+    private fun report(outcome: String, speechId: String? = null, started: Long? = null) {
+        val trace = timing ?: return
+        if (speechId != null && speechId != trace.utteranceId) return
+        timing = null
+        val id = trace.consultationId
+        val start = started?.let(trace::elapsed)
+        val marks = trace.recording?.let { trace.marks(outcome, start) }
+        if (marks == null) {
+            Log.i("GrindingVoiceChat", "utteranceId=${trace.utteranceId} outcome=$outcome marks=$marks")
+            return
+        }
+        val client = api
+        val delay = start?.let { it - requireNotNull(trace.answerReceivedMs) }
+        worker.execute {
+            runCatching { client.voiceTiming(id, trace.utteranceId, marks, delay) }.onFailure {
+                Log.w("GrindingVoiceChat", "voice timing failed utteranceId=${trace.utteranceId} marks=$marks")
             }
         }
     }
@@ -166,9 +227,18 @@ internal class GrindingVoiceChat(
         tts.setAudioAttributes(AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA)
             .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build())
         ready = tts.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
-            override fun onStart(id: String) = highlight(id, true)
-            override fun onDone(id: String) = highlight(id, false)
-            override fun onError(id: String) = highlight(id, false)
+            override fun onStart(id: String) {
+                report("spoken", id, SystemClock.elapsedRealtime())
+                highlight(id, true)
+            }
+            override fun onDone(id: String) = finishSpeech(id, "not_spoken")
+            override fun onError(id: String) = finishSpeech(id, "error")
+            override fun onStop(id: String, interrupted: Boolean) = finishSpeech(id, "cancelled")
+
+            private fun finishSpeech(id: String, outcome: String) {
+                report(outcome, id)
+                highlight(id, false)
+            }
         }) == TextToSpeech.SUCCESS
     }
 
@@ -185,12 +255,14 @@ internal class GrindingVoiceChat(
     }
 
     fun stopSpeech() {
+        if (utterance != null) report("cancelled")
         utterance = null
         if (ready) tts.stop()
         screen.highlightVoice("")
     }
 
     fun clear() {
+        report("cancelled")
         ++attempt
         recorder?.cancel()
         recorder = null
@@ -204,7 +276,7 @@ internal class GrindingVoiceChat(
         closed = true
         clear()
         tts.shutdown()
-        worker.shutdownNow()
+        worker.shutdown()
     }
 
     private companion object { const val CONSULTATION_REUSE_MS = 10 * 60 * 1000L }

@@ -1,10 +1,11 @@
+import { Prisma } from '@prisma/client';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { EmployeeCsvImporter } from '../importers/employee.js';
 import type { CsvImportConfigService } from '../csv-import-config.service.js';
 
 const mocks = vi.hoisted(() => ({
-  findMany: vi.fn(), deleteMany: vi.fn(), findUnique: vi.fn(), update: vi.fn(), create: vi.fn(),
+  findMany: vi.fn(), deleteMany: vi.fn(), updateMany: vi.fn(), findUnique: vi.fn(), update: vi.fn(), create: vi.fn(),
   loans: vi.fn(), transaction: vi.fn(),
 }));
 vi.mock('../../../lib/prisma.js', () => ({ prisma: { $transaction: mocks.transaction } }));
@@ -14,7 +15,6 @@ const importer = () => new EmployeeCsvImporter(config as unknown as CsvImportCon
 describe('EmployeeCsvImporter position column', () => {
   beforeEach(() => { vi.resetAllMocks();
     mocks.findMany.mockResolvedValue([]);
-    mocks.loans.mockResolvedValue([]);
     mocks.transaction.mockImplementation(async run => run({ employee: mocks, loan: { findMany: mocks.loans } }));
     config.getEffectiveConfig.mockResolvedValue(null); mocks.findUnique.mockResolvedValue({
     id: 'e1', employeeCode: '0001', displayName: '山田太郎', lastName: '山田', firstName: '太郎', positionName: '以前の職位',
@@ -64,7 +64,6 @@ describe('EmployeeCsvImporter replacement transaction', () => {
   beforeEach(() => {
     vi.resetAllMocks();
     mocks.findMany.mockResolvedValue([]);
-    mocks.loans.mockResolvedValue([]);
     mocks.findUnique.mockResolvedValue(null);
     mocks.transaction.mockImplementation(async run => run({ employee: mocks, loan: { findMany: mocks.loans } }));
   });
@@ -86,19 +85,32 @@ describe('EmployeeCsvImporter replacement transaction', () => {
     expect(mocks.transaction).toHaveBeenCalledTimes(1);
     expect(mocks.transaction).toHaveBeenCalledWith(expect.any(Function), { timeout: 30000, isolationLevel: 'ReadCommitted' });
     expect(mocks.findMany.mock.invocationCallOrder[0]).toBeLessThan(mocks.deleteMany.mock.invocationCallOrder[0]);
-    expect(mocks.loans.mock.invocationCallOrder[0]).toBeLessThan(mocks.deleteMany.mock.invocationCallOrder[0]);
-    expect(mocks.deleteMany.mock.invocationCallOrder[0]).toBeLessThan(mocks.create.mock.invocationCallOrder[0]);
+    expect(mocks.loans).not.toHaveBeenCalled();
+    expect(mocks.deleteMany.mock.invocationCallOrder[0]).toBeLessThan(mocks.updateMany.mock.invocationCallOrder[0]);
+    expect(mocks.updateMany.mock.invocationCallOrder[0]).toBeLessThan(mocks.create.mock.invocationCallOrder[0]);
     expect(mocks.create).toHaveBeenCalledTimes(2);
     await expect(mocks.transaction.mock.results[0].value).rejects.toBe(error);
   });
-  it('keeps employees referenced by loans', async () => {
-    mocks.loans.mockResolvedValue([{ employeeId: 'kept' }, { employeeId: null }, { employeeId: 'kept' }]);
+  it('keeps employees referenced by loans or any other Employee relation', async () => {
     await importer().import(rows, true);
-    expect(mocks.deleteMany).toHaveBeenCalledWith({ where: { id: { notIn: ['kept'] } } });
+    const employee = Prisma.dmmf.datamodel.models.find(model => model.name === 'Employee')!;
+    const relations = employee.fields.filter(field => field.kind === 'object');
+    const where = Object.fromEntries(relations.map(({ name }) => [
+      name, ['kioskInquiryReceiver', 'selfInspectionReductionApprover'].includes(name) ? null : { none: {} }
+    ]));
+    expect(where.loans).toEqual({ none: {} });
+    expect(mocks.deleteMany).toHaveBeenCalledTimes(1);
+    expect(mocks.deleteMany).toHaveBeenCalledWith({ where });
+    expect(mocks.updateMany).toHaveBeenCalledWith({
+      where: { employeeCode: { notIn: ['0001', '0002'] } },
+      data: { status: 'INACTIVE', nfcTagUid: null }
+    });
+    expect(mocks.loans).not.toHaveBeenCalled();
   });
   it('does not delete employees without replacement', async () => {
     await importer().import(rows, false);
     expect(mocks.deleteMany).not.toHaveBeenCalled();
+    expect(mocks.updateMany).not.toHaveBeenCalled();
     expect(mocks.loans).not.toHaveBeenCalled();
   });
 });

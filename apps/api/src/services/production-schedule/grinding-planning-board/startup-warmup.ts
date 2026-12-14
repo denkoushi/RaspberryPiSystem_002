@@ -4,6 +4,7 @@ import { logger } from '../../../lib/logger.js';
 import { PRODUCTION_SCHEDULE_DASHBOARD_ID } from '../constants.js';
 import type { LeaderboardShellSnapshotStore } from '../leaderboard/leaderboard-shell-snapshot.store.js';
 import { getGrindingPlanningBoardLoad, warmGrindingPlanningBoardPayload } from './read.js';
+import { notifyGrindingPlanningBoardWarmed } from './warm-listener.js';
 
 export function createGrindingPlanningBoardStartupWarmup(options: {
   enabled: boolean;
@@ -36,6 +37,7 @@ export function createGrindingPlanningBoardStartupWarmup(options: {
               siteKey, category, view: 'resource', completionFilter: 'incomplete',
               includeLoad: false, includePieces: true, snapshotStore: options.snapshotStore
             });
+            if (category === 'grinding') await notifyGrindingPlanningBoardWarmed(siteKey);
           } catch (error) {
             logger.warn({ err: error, siteKey, category }, 'Grinding planning board startup payload warmup failed');
           }

@@ -59,7 +59,7 @@ internal class GrindingApi(private val key: String) {
         return entry.resourceCd
     }
 
-    fun transcribe(wav: ByteArray, endRule: String? = null): GrindingTranscript {
+    fun transcribe(wav: ByteArray, endRule: String? = null, utteranceId: String? = null): GrindingTranscript {
         val boundary = UUID.randomUUID().toString()
         val header = "--$boundary\r\nContent-Disposition: form-data; name=\"context\"\r\n\r\ngrinding-chat\r\n" +
             "--$boundary\r\nContent-Disposition: form-data; name=\"file\"; filename=\"voice.wav\"\r\n" +
@@ -68,7 +68,10 @@ internal class GrindingApi(private val key: String) {
             header.toByteArray() + wav + "\r\n--$boundary--\r\n".toByteArray(),
             "multipart/form-data; boundary=$boundary", 30_000,
             // Older APIs ignore the header, so the APK and the API can be deployed in either order.
-            endRule?.let { mapOf("x-grinding-speech-end" to it) } ?: emptyMap())
+            buildMap {
+                endRule?.let { put("x-grinding-speech-end", it) }
+                utteranceId?.let { put("x-grinding-utterance-id", it) }
+            })
         val rows = response.optJSONArray("alternatives")
         val alternatives = List(rows?.length() ?: 0) { index ->
             val row = rows!!.getJSONObject(index)
@@ -86,7 +89,7 @@ internal class GrindingApi(private val key: String) {
             .getJSONObject("consultation").getString("id")
 
     fun chat(id: String, text: String, voice: Boolean = false,
-        alternatives: List<GrindingSpeechAlternative> = emptyList()): String {
+        alternatives: List<GrindingSpeechAlternative> = emptyList(), timing: GrindingVoiceTiming? = null): String {
         val body = JSONObject().put("consultationId", id).put("message", text)
         if (voice) body.put("inputMode", "voice")
         if (voice && alternatives.isNotEmpty()) {
@@ -96,16 +99,28 @@ internal class GrindingApi(private val key: String) {
                 }))
             }))
         }
+        if (voice && timing != null) body.put("voiceTiming", JSONObject(timing.chatTiming()))
         val response = postJson("assembly/business-hermes/chat", body, 190_000)
         return sequenceOf("message", "clarificationMessage")
-            .mapNotNull { response.opt(it) as? String }.firstOrNull { it.isNotBlank() } ?: throw Rejected()
+            .mapNotNull { response.opt(it) as? String }.firstOrNull { it.isNotBlank() } ?: if (timing != null) "" else throw Rejected()
     }
 
-    private fun postJson(path: String, body: JSONObject, timeout: Int = 10_000) =
-        request(path, body.toString().toByteArray(Charsets.UTF_8), timeout = timeout)
+    fun voiceTiming(id: String?, utteranceId: String, marks: Map<String, Any?>, delay: Long?) {
+        val body = JSONObject().put("marks", JSONObject(marks))
+        if (id == null) {
+            postJson("assembly/procedure-documents/dictation/utterances/$utteranceId/marks", body, allowEmpty = true)
+            return
+        }
+        body.put("utteranceId", utteranceId)
+        if (delay != null) body.put("ttsStartAfterResponseMs", delay)
+        postJson("assembly/business-hermes/consultations/$id/voice-timing", body, allowEmpty = true)
+    }
+
+    private fun postJson(path: String, body: JSONObject, timeout: Int = 10_000, allowEmpty: Boolean = false) =
+        request(path, body.toString().toByteArray(Charsets.UTF_8), timeout = timeout, allowEmpty = allowEmpty)
 
     private fun request(path: String, body: ByteArray? = null, contentType: String = "application/json",
-        timeout: Int = 10_000, headers: Map<String, String> = emptyMap()): JSONObject {
+        timeout: Int = 10_000, headers: Map<String, String> = emptyMap(), allowEmpty: Boolean = false): JSONObject {
         val connection = URL("${BuildConfig.HAIZEN_ORIGIN}/api/$path").openConnection() as HttpURLConnection
         try {
             connection.instanceFollowRedirects = false
@@ -123,6 +138,7 @@ internal class GrindingApi(private val key: String) {
             // 429 is a temporary refusal: keep the entry queued and send it again later.
             if (status != 429 && status in 300..499) throw Rejected(status)
             if (status !in 200..299) throw IOException("HTTP $status")
+            if (allowEmpty && status == 204) return JSONObject()
             return JSONObject(connection.inputStream.bufferedReader().use { it.readText() })
         } finally {
             connection.disconnect()

@@ -1,10 +1,13 @@
-import { mkdtemp, open, rm } from 'node:fs/promises';
+import { randomUUID } from 'node:crypto';
+import { mkdtemp, open, readFile, readdir, rm, stat, utimes, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import Fastify from 'fastify';
 import multipart from '@fastify/multipart';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { pruneVoiceAudio } from '../../../services/voice-eval/voice-utterance-store.js';
+import { logger } from '../../../lib/logger.js';
 import { env } from '../../../config/env.js';
 import { prisma } from '../../../lib/prisma.js';
 import * as meetingAdapter from '../../../services/inference/adapters/http-meeting-transcription.adapter.js';
@@ -12,6 +15,7 @@ import { ApiError } from '../../../lib/errors.js';
 import { registerErrorHandler } from '../../../plugins/error-handler.js';
 import { registerRateLimit } from '../../../plugins/rate-limit.js';
 import { PROCEDURE_SPEECH_HINTS } from '../../../services/assembly/procedure-speech-hints.js';
+import { ProcedureSpeechToTextService } from '../../../services/assembly/procedure-speech-to-text.service.js';
 import * as adapter from '../../../services/inference/adapters/http-speech-to-text.adapter.js';
 import { SpeechToTextUpstreamError } from '../../../services/inference/ports/speech-to-text.port.js';
 import { registerAssemblyProcedureDocumentRevisionRoutes } from '../procedure-document-revisions.js';
@@ -278,5 +282,150 @@ describe('procedure meeting transcription routes', () => {
     registerMeetingWriter();
     vi.spyOn(prisma.procedureMeetingTranscriptionJob, 'findFirst').mockResolvedValue(null);
     expect((await app.inject({ method: 'GET', url: `${meetings}/00000000-0000-4000-8000-000000000001` })).statusCode).toBe(404);
+  });
+});
+
+describe('grinding voice marks without a consultation', () => {
+  const utteranceId = randomUUID();
+  const marks = {
+    recordStartAt: '2026-12-14T00:00:00Z', lastVoiceMs: 300, recordStopMs: 700,
+    transcribeSendMs: 710, transcribeDoneMs: null, chatSendMs: null, answerReceivedMs: null,
+    ttsStartMs: null, endReason: 'SILENCE', endRule: 'silero_end_wait', outcome: 'error'
+  };
+  const post = (id: string = utteranceId, value: object = marks) => app.inject({
+    method: 'POST', url: `${base}/utterances/${id}/marks`, payload: { marks: value }
+  });
+
+  beforeEach(() => {
+    vi.spyOn(prisma.voiceUtteranceRecord, 'upsert').mockResolvedValue({} as never);
+  });
+
+  it('logs and upserts only marks for the utterance', async () => {
+    register();
+    const info = vi.spyOn(logger, 'info');
+    expect((await post()).statusCode).toBe(204);
+    expect(info).toHaveBeenCalledWith(expect.objectContaining({ utteranceId, marks }), expect.any(String));
+    expect(prisma.voiceUtteranceRecord.upsert).toHaveBeenCalledExactlyOnceWith({
+      where: { utteranceId }, create: { utteranceId, context: 'grinding-chat', marks }, update: { marks }
+    });
+  });
+
+  it('rejects invalid IDs and malformed marks', async () => {
+    register();
+    expect((await post('utt-1')).statusCode).toBe(400);
+    expect((await post(utteranceId, { ...marks, recordStopMs: -1 })).statusCode).toBe(400);
+    expect(prisma.voiceUtteranceRecord.upsert).not.toHaveBeenCalled();
+  });
+
+  it('acknowledges logged marks even if storage fails', async () => {
+    register();
+    vi.mocked(prisma.voiceUtteranceRecord.upsert).mockRejectedValueOnce(new Error('storage unavailable'));
+    expect((await post()).statusCode).toBe(204);
+  });
+
+  it('requires kiosk write permission', async () => {
+    register(async () => { throw new ApiError(403, '権限がありません'); });
+    expect((await post()).statusCode).toBe(403);
+    expect(prisma.voiceUtteranceRecord.upsert).not.toHaveBeenCalled();
+  });
+});
+
+describe('grinding voice recordings', () => {
+  let dir: string;
+  const utteranceId = randomUUID();
+  const send = (context: string, id?: string, size = 5) => app.inject({
+    method: 'POST', url: `${base}/transcribe`, payload: upload(size, contextPart(context)),
+    headers: { ...headers, 'x-grinding-speech-end': 'limit', ...(id && { 'x-grinding-utterance-id': id }) }
+  });
+  beforeEach(async () => {
+    dir = await mkdtemp(join(tmpdir(), 'voice-eval-'));
+    vi.stubEnv('VOICE_EVAL_STORAGE_DIR', dir);
+    vi.spyOn(prisma.voiceUtteranceRecord, 'upsert').mockResolvedValue({} as never);
+    vi.spyOn(prisma.voiceUtteranceRecord, 'deleteMany').mockResolvedValue({ count: 0 });
+    vi.spyOn(prisma.voiceUtteranceRecord, 'updateMany').mockResolvedValue({ count: 0 });
+    register();
+  });
+  afterEach(async () => {
+    vi.unstubAllEnvs();
+    await rm(dir, { recursive: true, force: true });
+  });
+
+  it('stores the original bytes and transcript independently', async () => {
+    expect((await send('grinding-chat', utteranceId)).statusCode).toBe(200);
+    const audioPath = join(dir, utteranceId + '.wav');
+    const upsert = prisma.voiceUtteranceRecord.upsert;
+    await vi.waitFor(() => expect(upsert).toHaveBeenCalledTimes(2));
+    expect(upsert).toHaveBeenCalledWith(expect.objectContaining({
+      where: { utteranceId }, update: { audioPath, audioBytes: 5, speechEnd: 'limit' }
+    }));
+    expect(upsert).toHaveBeenCalledWith(expect.objectContaining({ where: { utteranceId }, update: { transcript: '棚', heardTranscript: '棚' } }));
+    expect((await stat(dir)).mode & 0o777).toBe(0o700);
+    expect((await stat(audioPath)).mode & 0o777).toBe(0o600);
+    expect(await readFile(audioPath)).toEqual(Buffer.from('AAAAA'));
+  });
+
+  it('keeps the uncorrected words next to the corrected transcript', async () => {
+    vi.spyOn(ProcedureSpeechToTextService.prototype, 'transcribe').mockImplementation(async (_a, _t, _s, _h, onHeard) => {
+      onHeard?.('今日の検索の予定は');
+      return { text: '今日の研削の予定は' };
+    });
+    expect((await send('grinding-chat', utteranceId)).json()).toEqual({ text: '今日の研削の予定は' });
+    await vi.waitFor(() => expect(prisma.voiceUtteranceRecord.upsert).toHaveBeenCalledWith(expect.objectContaining({
+      where: { utteranceId }, update: { transcript: '今日の研削の予定は', heardTranscript: '今日の検索の予定は' }
+    })));
+  });
+
+  it.each([['procedure-grinding', utteranceId], ['grinding-chat', undefined], ['grinding-chat', '../bad']])(
+    'skips storage for context %s and id %s', async (context, id) => {
+      expect((await send(context!, id)).statusCode).toBe(200);
+      expect(prisma.voiceUtteranceRecord.upsert).not.toHaveBeenCalled();
+      expect(await readdir(dir)).toEqual([]);
+    }
+  );
+
+  it('still transcribes when the audio directory cannot be created', async () => {
+    const warn = vi.spyOn(logger, 'warn');
+    await writeFile(join(dir, 'blocked'), '');
+    vi.stubEnv('VOICE_EVAL_STORAGE_DIR', join(dir, 'blocked'));
+    expect((await send('grinding-chat', utteranceId)).statusCode).toBe(200);
+    await vi.waitFor(() => expect(warn).toHaveBeenCalledWith(expect.objectContaining({ stage: 'audio' }), expect.any(String)));
+  });
+
+  it('deletes records created strictly before the 30-day cutoff even without audio', async () => {
+    vi.spyOn(Date, 'now').mockReturnValue(Date.parse('2026-12-14T12:00:00Z'));
+    await pruneVoiceAudio(dir);
+    expect(prisma.voiceUtteranceRecord.deleteMany).toHaveBeenCalledExactlyOnceWith({
+      where: { createdAt: { lt: new Date('2026-11-14T12:00:00Z') } }
+    });
+  });
+
+  it('prunes expired and excess recordings only', async () => {
+    const old = randomUUID() + '.wav';
+    const excess = randomUUID() + '.wav';
+    for (const [name, days] of [[old, 31], [excess, 1], ['other.wav', 31]] as const) {
+      const path = join(dir, name);
+      await writeFile(path, '');
+      const time = new Date(Date.now() - days * 86_400_000);
+      await utimes(path, time, time);
+    }
+    for (let i = 0; i < 2000; i++) await writeFile(join(dir, randomUUID() + '.wav'), '');
+    await pruneVoiceAudio(dir);
+    const kept = await readdir(dir);
+    expect(kept).toHaveLength(2001);
+    expect(kept).toContain('other.wav');
+    expect(kept).not.toContain(old);
+    expect(kept).not.toContain(excess);
+    const [call] = vi.mocked(prisma.voiceUtteranceRecord.updateMany).mock.calls;
+    expect(call[0]).toEqual({
+      where: { audioPath: { in: expect.arrayContaining([join(dir, old), join(dir, excess)]) } },
+      data: { audioPath: null, audioBytes: null }
+    });
+    expect((call[0]!.where!.audioPath as { in: string[] }).in).toHaveLength(2);
+  });
+
+  it('retries a record write once when a concurrent write created the row first', async () => {
+    vi.mocked(prisma.voiceUtteranceRecord.upsert).mockRejectedValueOnce(Object.assign(new Error('unique'), { code: 'P2002' }));
+    expect((await send('grinding-chat', utteranceId)).statusCode).toBe(200);
+    await vi.waitFor(() => expect(prisma.voiceUtteranceRecord.upsert).toHaveBeenCalledTimes(3));
   });
 });

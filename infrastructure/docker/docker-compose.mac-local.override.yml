@@ -47,6 +47,7 @@ services:
       WEBRTC_ENABLED: ${WEBRTC_ENABLED:-true}
     volumes:
       - ../../.docker/local/storage/photos:/app/storage/photos
+      - ../../.docker/local/storage/voice-eval:/app/storage/voice-eval
       - ../../.docker/local/storage/thumbnails:/app/storage/thumbnails
       - ../../.docker/local/storage/pdfs:/app/storage/pdfs
       - ../../.docker/local/storage/pdf-pages:/app/storage/pdf-pages
