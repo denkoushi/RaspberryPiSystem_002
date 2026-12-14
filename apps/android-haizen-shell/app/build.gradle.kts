@@ -36,7 +36,7 @@ android {
             versionCode = 18
             versionName = "0.18"
             resValue("string", "app_name", "研削")
-            // Silence that ends a voice question: before 1.5 s of speech, and after it.
+            // Fallback silence that ends a voice question: before 1.5 s of speech, and after it.
             // Override at build time, e.g. -PgrindingQuestionEndSilenceMs=800.
             buildConfigField("int", "GRINDING_QUESTION_START_SILENCE_MS",
                 (project.findProperty("grindingQuestionStartSilenceMs") ?: "2000").toString())
@@ -52,6 +52,14 @@ android {
     }
     kotlinOptions { jvmTarget = "17" }
 }
+androidComponents {
+    onVariants(selector().withFlavor("app" to "grinding")) { variant ->
+        // Ship ONNX Runtime only for the arm64 Xperia. Keep the existing camera ABIs.
+        for (abi in listOf("armeabi-v7a", "x86", "x86_64")) {
+            variant.packaging.jniLibs.excludes.add("**/$abi/libonnxruntime*.so")
+        }
+    }
+}
 dependencies {
     implementation("androidx.core:core-ktx:1.13.1")
     implementation("androidx.work:work-runtime-ktx:2.9.1")
@@ -66,5 +74,7 @@ dependencies {
     "grindingImplementation"("androidx.camera:camera-lifecycle:1.3.4")
     "grindingImplementation"("androidx.camera:camera-view:1.3.4")
     "grindingImplementation"("com.google.mlkit:barcode-scanning:17.2.0")
+    "grindingImplementation"("com.microsoft.onnxruntime:onnxruntime-android:1.22.0")
+    "grindingImplementation"("net.sourceforge.jtransforms:jtransforms:2.4.0") { isTransitive = false }
     testImplementation("junit:junit:4.13.2")
 }

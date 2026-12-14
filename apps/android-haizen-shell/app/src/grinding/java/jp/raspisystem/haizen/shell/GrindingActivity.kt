@@ -389,10 +389,10 @@ class GrindingActivity : ComponentActivity() {
         }.also { it.start() }
     }
 
-    private fun heard(generation: Int, result: Result<ByteArray?>) {
+    private fun heard(generation: Int, result: Result<GrindingRecording?>) {
         pickRecorder = null
         screen.showMicrophone(false)
-        val wav = result.getOrNull()
+        val wav = result.getOrNull()?.wav
         if (wav == null) {
             listenFailed(generation)
             return

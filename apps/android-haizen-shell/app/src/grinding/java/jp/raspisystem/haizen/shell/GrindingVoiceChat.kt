@@ -18,6 +18,9 @@ internal class GrindingVoiceChat(
 ) {
     val state = GrindingVoiceState()
     private val worker = Executors.newCachedThreadPool() // A cancelled request must not delay the next question.
+    private val assets = context.applicationContext.assets.also { assets ->
+        worker.execute { runCatching { GrindingOnnxTurn.preload(assets) } } // missing models: volume fallback
+    }
     private val messages = mutableListOf<Pair<Boolean, String>>() // true for the worker's question
     private var consultationId: String? = null
     private var consultationUsedAt = 0L
@@ -43,7 +46,8 @@ internal class GrindingVoiceChat(
         // A question may pause after its first words; a picked number never does.
         recorder = GrindingRecorder(
             shortSpeechSilenceMs = BuildConfig.GRINDING_QUESTION_START_SILENCE_MS,
-            silenceMs = BuildConfig.GRINDING_QUESTION_END_SILENCE_MS
+            silenceMs = BuildConfig.GRINDING_QUESTION_END_SILENCE_MS,
+            turn = GrindingOnnxTurn(assets, worker)
         ) { result ->
             main.post { if (id == attempt) recorded(key, result) }
         }.also { it.start() }
@@ -60,7 +64,7 @@ internal class GrindingVoiceChat(
         end("取りやめました")
     }
 
-    private fun recorded(key: String, result: Result<ByteArray?>) {
+    private fun recorded(key: String, result: Result<GrindingRecording?>) {
         recorder = null
         if (result.isFailure) {
             state.recorded(false)
@@ -69,7 +73,7 @@ internal class GrindingVoiceChat(
             return
         }
         beeper.play(GrindingSound.VOICE_END)
-        val wav = result.getOrNull()
+        val wav = result.getOrNull()?.wav
         state.recorded(wav != null)
         if (wav == null) {
             end("聞き取れませんでした")

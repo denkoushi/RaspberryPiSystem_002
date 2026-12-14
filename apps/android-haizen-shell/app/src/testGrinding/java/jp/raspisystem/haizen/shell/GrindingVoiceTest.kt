@@ -8,6 +8,7 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.util.concurrent.CompletableFuture
 
 class GrindingVoiceTest {
     private val state = GrindingVoiceState()
@@ -147,5 +148,73 @@ class GrindingVoiceTest {
         repeat(749) { i -> assertNull(speaking.frame(if (i % 20 < 5) -55f else -38f)) }
         assertTrue(speaking.hasSpeech)
         assertEquals(End.LIMIT, speaking.frame(-38f))
+    }
+
+    private fun question(decide: () -> CompletableFuture<Boolean>) =
+        GrindingSpeechDetector(2_000, 700, object : GrindingTurn {
+            override fun voice(samples: ShortArray) = samples[0] != 0.toShort()
+            override fun complete() = decide()
+        })
+
+    private fun GrindingSpeechDetector.feed(ms: Int, voice: Boolean = false) {
+        val samples = ShortArray(320) { if (voice) 400 else 0 }
+        repeat(ms / 20) { assertNull(frame(if (voice) -38f else -55f, samples)) }
+    }
+
+    @Test fun unfinishedOpeningSurvivesDecember12PauseThenStopsAfterTheQuestion() {
+        for ((opening, pause) in listOf(300 to 1200, 500 to 1500)) {
+            var checks = 0
+            val detector = question { CompletableFuture.completedFuture(++checks == 2) }
+            detector.feed(320)
+            detector.feed(opening, true)
+            detector.feed(pause)
+            detector.feed(1400, true)
+            detector.feed(220)
+            assertEquals(End.SILENCE, detector.frame(-55f, ShortArray(320)))
+            assertEquals(320 + opening + pause + 1400, detector.lastVoiceMs)
+            assertEquals(2, checks)
+        }
+    }
+
+    @Test fun completeShortQuestionStopsAt240msButAnUnfinishedOneKeepsListening() {
+        for (complete in listOf(true, false)) {
+            val detector = question { CompletableFuture.completedFuture(complete) }
+            detector.feed(320)
+            detector.feed(1400, true)
+            detector.feed(if (complete) 220 else 1980)
+            assertEquals(End.SILENCE, detector.frame(-55f, ShortArray(320)))
+            assertEquals(1720, detector.lastVoiceMs)
+        }
+    }
+
+    @Test fun resumedVoiceInvalidatesPendingCompletion() {
+        val pending = CompletableFuture<Boolean>()
+        var first = true
+        val detector = question { if (first) pending else CompletableFuture.completedFuture(false) }
+        detector.feed(400, true)
+        detector.feed(300)
+        detector.feed(100, true)
+        first = false
+        pending.complete(true)
+        detector.feed(1500)
+    }
+
+    @Test fun failedInferenceUsesVolumeHistoryAndConfiguredWait() {
+        val detector = question { CompletableFuture<Boolean>().apply { completeExceptionally(Exception()) } }
+        detector.feed(320)
+        detector.feed(1600, true)
+        detector.feed(680)
+        assertEquals(End.SILENCE, detector.frame(-55f, ShortArray(320)))
+        assertEquals(1920, detector.lastVoiceMs)
+    }
+
+    @Test fun smartTurnInputMatchesWhisperFeatureExtractorWithNormalization() {
+        val clip = FloatArray(128000)
+        repeat(21000) { clip[98000 + it] = (it * 73 % 511 - 255) / 512f }
+        val mel = grindingWhisperFeatures(clip)
+        assertEquals(1.09323f, mel[0], 0.001f)
+        assertEquals(1.39574f, mel[47 * 800 + 612], 0.001f)
+        assertEquals(1.47526f, mel[76 * 800 + 700], 0.001f)
+        assertEquals(-0.27504f, mel.last(), 0.001f)
     }
 }

@@ -4,16 +4,20 @@ import android.annotation.SuppressLint
 import android.media.AudioFormat
 import android.media.AudioRecord
 import android.media.MediaRecorder
+import android.os.SystemClock
 import java.io.ByteArrayOutputStream
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import kotlin.math.log10
 import kotlin.math.sqrt
 
+internal class GrindingRecording(val wav: ByteArray, val speechEndElapsedMs: Long)
+
 internal class GrindingRecorder(
     private val shortSpeechSilenceMs: Int = 1_000,
     private val silenceMs: Int = 1_000,
-    private val done: (Result<ByteArray?>) -> Unit
+    private val turn: GrindingTurn? = null,
+    private val done: (Result<GrindingRecording?>) -> Unit
 ) : Thread() {
     @Volatile private var cancelled = false
 
@@ -31,19 +35,20 @@ internal class GrindingRecorder(
     }
 
     @SuppressLint("MissingPermission") // The activity checks permission before starting this worker.
-    private fun record(): ByteArray? {
+    private fun record(): GrindingRecording? {
         val channel = AudioFormat.CHANNEL_IN_MONO
         val format = AudioFormat.ENCODING_PCM_16BIT
         val capacity = AudioRecord.getMinBufferSize(RATE, channel, format)
         val samples = ShortArray(RATE / 50)
         val audio = AudioRecord(MediaRecorder.AudioSource.VOICE_RECOGNITION, RATE, channel, format,
-            maxOf(capacity, samples.size * 2 * 8))
+            maxOf(capacity, if (turn == null) samples.size * 2 * 8 else RATE * 2))
         try {
             if (cancelled) return null
             audio.startRecording()
+            val started = SystemClock.elapsedRealtime()
             val pcm = ByteArrayOutputStream()
             val bytes = ByteBuffer.allocate(samples.size * 2).order(ByteOrder.LITTLE_ENDIAN)
-            val detector = GrindingSpeechDetector(shortSpeechSilenceMs, silenceMs)
+            val detector = GrindingSpeechDetector(shortSpeechSilenceMs, silenceMs, turn)
             while (!cancelled) {
                 var read = 0
                 while (!cancelled && read < samples.size) {
@@ -60,8 +65,9 @@ internal class GrindingRecorder(
                 }
                 pcm.write(bytes.array())
                 val db = 20 * log10(maxOf(sqrt(sum / samples.size) / 32768.0, 1e-6))
-                if (detector.frame(db.toFloat()) != null) {
-                    return if (detector.hasSpeech) wav(pcm.toByteArray()) else null
+                if (detector.frame(db.toFloat(), samples) != null) {
+                    if (!detector.hasSpeech) return null
+                    return GrindingRecording(wav(pcm.toByteArray()), started + detector.lastVoiceMs)
                 }
             }
             return null

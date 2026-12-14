@@ -1,5 +1,7 @@
 package jp.raspisystem.haizen.shell
 
+import java.util.concurrent.Future
+
 internal class GrindingVoiceState {
     enum class Gesture { WAKE, START, CANCEL, CANCEL_AUTO, IGNORE }
     enum class Phase { READY, RECORDING, TRANSCRIBING, WAITING }
@@ -77,14 +79,15 @@ internal fun grindingFirstSentence(reply: String): String {
     return (if (end >= 0) text.substring(0, end) else text).trim()
 }
 
-/**
- * [shortSpeechSilenceMs] is the silence that ends a recording whose speech so far is shorter than
- * 1.5 s, so a pause after the first words of a question ("今日の研削の…") does not cut it off.
- * [silenceMs] ends it after that; every millisecond of it is waited before the question is sent.
- */
+internal interface GrindingTurn {
+    fun voice(samples: ShortArray): Boolean? // null until another 32 ms window is available
+    fun complete(): Future<Boolean>
+}
+
 internal class GrindingSpeechDetector(
     private val shortSpeechSilenceMs: Int = 1_000,
-    private val silenceMs: Int = 1_000
+    private val silenceMs: Int = 1_000,
+    private var turn: GrindingTurn? = null
 ) {
     enum class End { SILENCE, LIMIT, NO_SPEECH }
 
@@ -94,34 +97,65 @@ internal class GrindingSpeechDetector(
     private var floor = 0f
     private var speechStart = -1
     private var lastVoice = -1
-    var hasSpeech = false
-        private set
+    private var volumeSpeech = false
+    private var voicedWindows = 0
+    private var turnVoiceMs = 0
+    private var pending: Future<Boolean>? = null
+    val hasSpeech get() = if (turn == null) volumeSpeech else turnVoiceMs > 0
+    val lastVoiceMs get() = if (turn == null) (lastVoice + 1) * 20 else turnVoiceMs
 
-    fun frame(db: Float): End? {
+    fun frame(db: Float, samples: ShortArray? = null): End? {
+        // Keep the original detector current even if inference fails halfway through a question.
+        val fallback = volumeFrame(db)
+        val model = turn ?: return fallback
+        return runCatching {
+            val now = levels.size * 20
+            model.voice(requireNotNull(samples))?.let { voice ->
+                voicedWindows = if (voice) voicedWindows + 1 else 0
+                if (voice && (hasSpeech || voicedWindows >= 2)) {
+                    turnVoiceMs = now
+                    pending = null // A late prediction about the previous pause is obsolete.
+                }
+            }
+            val quietMs = now - turnVoiceMs
+            if (hasSpeech && quietMs >= 240) {
+                val decision = pending ?: model.complete().also { pending = it }
+                if ((decision.isDone && decision.get()) || quietMs >= 2_000) return End.SILENCE
+            }
+            limit()
+        }.getOrElse {
+            turn = null
+            fallback
+        }
+    }
+
+    private fun volumeFrame(db: Float): End? {
         levels.add(db)
         if (levels.size >= 16) {
             // Skip the first 100 ms and estimate the floor from the 15th percentile.
             // The floor is fixed once speech is detected, so long speech cannot raise it.
-            if (!hasSpeech) {
+            if (!volumeSpeech) {
                 val sorted = levels.subList(5, levels.size).sorted()
                 floor = sorted[sorted.size * 15 / 100]
             }
             val voice = db > floor + 10
             above = if (voice) above + 1 else 0
             quiet = if (voice) 0 else quiet + 1
-            if (above >= 3 && !hasSpeech) {
-                hasSpeech = true
+            if (above >= 3 && !volumeSpeech) {
+                volumeSpeech = true
                 speechStart = levels.size - 3
             }
             if (voice) lastVoice = levels.size - 1
             val spokenMs = (lastVoice - speechStart + 1) * 20
             val silenceMs = if (spokenMs < 1_500) shortSpeechSilenceMs else silenceMs
-            if (hasSpeech && quiet * 20 >= silenceMs) return End.SILENCE
+            if (volumeSpeech && quiet * 20 >= silenceMs) return End.SILENCE
         }
-        return when {
-            levels.size * 20 >= 15_000 -> End.LIMIT
-            !hasSpeech && levels.size * 20 >= 6_000 -> End.NO_SPEECH
-            else -> null
-        }
+        return limit(volumeSpeech)
+    }
+
+    private fun limit(detected: Boolean = hasSpeech) = when {
+        levels.size * 20 >= 15_000 -> End.LIMIT
+        !detected && levels.size * 20 >= 6_000 -> End.NO_SPEECH
+        else -> null
     }
 }
