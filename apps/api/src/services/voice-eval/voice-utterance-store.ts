@@ -7,9 +7,9 @@ import { z } from 'zod';
 import { DAY_MS } from '../../lib/jst-date.js';
 import { logger } from '../../lib/logger.js';
 import { prisma } from '../../lib/prisma.js';
+import { SPEECH_CHAT_CONTEXT } from '../assembly/procedure-speech-hints.js';
 
 const uuid = z.string().uuid();
-const context = 'grinding-chat';
 // 研削アプリが録音を止めた規則(例: silero_short_wait)。ヘッダーの検査、保存、時刻の記録で同じ形を使う。
 const speechRule = z.string().regex(/^[a-z_]{1,32}$/);
 export function parseSpeechEnd(value: unknown): string | null {
@@ -21,7 +21,7 @@ type RecordData = Partial<Omit<Prisma.VoiceUtteranceRecordCreateInput, 'utteranc
 // 録音・文字起こし・時刻は同じ行へ別々に届く。行が無い所へ同時に来て一意制約で負けた側は、1回だけ更新でやり直す。
 async function upsertRecord(utteranceId: string, data: RecordData) {
   const run = () => prisma.voiceUtteranceRecord.upsert({
-    where: { utteranceId }, create: { utteranceId, context, ...data }, update: data
+    where: { utteranceId }, create: { utteranceId, context: SPEECH_CHAT_CONTEXT, ...data }, update: data
   });
   try {
     await run();
@@ -115,7 +115,7 @@ async function saveAudio(utteranceId: string, audio: Buffer, speechEnd: string |
 }
 
 export function captureVoiceAudio(hint: string | undefined, id: unknown, audio: Buffer, speechEnd: unknown) {
-  if (hint !== context) return;
+  if (hint !== SPEECH_CHAT_CONTEXT) return;
   const parsed = uuid.safeParse(id);
   if (!parsed.success) return;
   const utteranceId = parsed.data;
