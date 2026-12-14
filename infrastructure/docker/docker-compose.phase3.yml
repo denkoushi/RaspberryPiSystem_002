@@ -318,7 +318,7 @@ services:
       interval: 10s
       timeout: 5s
       retries: 6
-      start_period: 30s
+      start_period: 90s
     networks: [business-hermes]
 
   # Dedicated consultation Hermes. It is opt-in and keeps the existing
@@ -427,7 +427,7 @@ services:
       interval: 10s
       timeout: 5s
       retries: 6
-      start_period: 30s
+      start_period: 90s
     networks: [business-hermes]
 
   business-hermes-answer-cache:
