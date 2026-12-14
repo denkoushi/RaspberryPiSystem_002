@@ -2,6 +2,7 @@ import type { PrismaClient } from '@prisma/client';
 
 import { jstDate, toJstDate } from '../../lib/jst-date.js';
 import { logger } from '../../lib/logger.js';
+import { bigramCosine, charBigrams } from '../../lib/text-bigrams.js';
 import { REPETITION_LOOP_COVERAGE, repetitionCoverage } from '../assembly/procedure-speech-repetition.js';
 import {
   applySourceCandidateSelection, BusinessHermesMcpService, requestedResultLimit,
@@ -62,11 +63,7 @@ const NEGATION = /^(?:違う|ちがう|いや|いいえ|そうじゃなく(?:て
 const READABLE_PERIODS = ['今日', '今月', '先月', '最近'];
 const LOOKED_UP = ['partNumber', 'originDepartmentName', 'shootingTarget', 'nonconformityNo', 'machineName'] as const;
 
-function bigrams(text: string): Set<string> {
-  const grams = new Set<string>();
-  for (let i = 1; i < text.length; i++) grams.add(text.slice(i - 1, i + 1));
-  return grams;
-}
+const bigrams = charBigrams;
 
 const seeds = new Map(VOICE_QUESTION_TYPES.flatMap(type =>
   voicePatterns[type].examples.map(text => [exampleKey(text), type] as const)));
@@ -79,10 +76,8 @@ function nearest(text: string, corpus: Example[]): Match {
   const query = bigrams(exampleKey(text));
   const scores = new Map<VoiceQuestionType, number>();
   for (const { type, grams } of corpus) {
-    let overlap = 0;
-    for (const gram of grams) if (query.has(gram)) overlap++;
-    if (!overlap) continue;
-    const cosine = overlap / Math.sqrt(query.size * grams.size);
+    const cosine = bigramCosine(query, grams);
+    if (!cosine) continue;
     scores.set(type, Math.max(scores.get(type) ?? 0, cosine));
   }
   const [best, second] = [...scores].sort((a, b) => b[1] - a[1]);
@@ -101,11 +96,7 @@ function wasRephrased(turn: UserTurn, turns: readonly UserTurn[]): boolean {
   if (!next || next.createdAt.getTime() - turn.createdAt.getTime() > SETTLE_MS) return false;
   // Short follow-ups are corrections such as 「違う、研削」; similar ones ask the same thing again.
   if (exampleKey(next.content).length <= 10 || NEGATION.test(compact(next.content.split(/[、,，]/u)[0] ?? ''))) return true;
-  const a = bigrams(exampleKey(turn.content));
-  const b = bigrams(exampleKey(next.content));
-  let overlap = 0;
-  for (const gram of b) if (a.has(gram)) overlap++;
-  return a.size > 0 && b.size > 0 && overlap / Math.sqrt(a.size * b.size) >= 0.5;
+  return bigramCosine(bigrams(exampleKey(turn.content)), bigrams(exampleKey(next.content))) >= 0.5;
 }
 
 function periodBounds(period: string, now: Date) {
