@@ -28,16 +28,14 @@ export function registerEmployeeDeleteRoute(app: FastifyInstance, employeeServic
       return { employee };
     } catch (error) {
       throwIfPrismaNotFound(error, '従業員が見つかりません');
-      // P2003エラー（外部キー制約違反）をより分かりやすいメッセージに変換
-      // このエラーは通常発生しない（データベースの外部キー制約がON DELETE SET NULLに設定されているため）
-      // ただし、データベースの設定が正しく適用されていない場合に発生する可能性がある
+      // 点検記録やトルク講習記録などの外部キーは従業員の削除を制限する。
       if (error instanceof PrismaClientKnownRequestError && error.code === 'P2003') {
         request.log.error({
           employeeId: params.id,
           errorCode: error.code,
           errorMeta: error.meta,
-        }, 'P2003エラー: データベースの外部キー制約設定を確認してください');
-        throw new ApiError(400, 'データベースの制約により削除できませんでした。管理者に連絡してください。');
+        }, 'P2003エラー: 関連記録があるため従業員を削除できません');
+        throw new ApiError(400, '点検記録などの記録が残っている従業員は削除できません。');
       }
       // ApiErrorの場合はそのまま再スロー
       if (error instanceof ApiError) {

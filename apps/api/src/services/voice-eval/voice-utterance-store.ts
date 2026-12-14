@@ -120,7 +120,7 @@ export function captureVoiceAudio(hint: string | undefined, id: unknown, audio: 
   if (!parsed.success) return;
   const utteranceId = parsed.data;
   void saveAudio(utteranceId, audio, parseSpeechEnd(speechEnd)).catch(error => warn(utteranceId, 'audio', error));
-  return (transcript: string) => {
-    void upsertRecord(utteranceId, { transcript }).catch(error => warn(utteranceId, 'transcript', error));
+  return (transcript: string, heardTranscript?: string) => {
+    void upsertRecord(utteranceId, { transcript, heardTranscript: heardTranscript ?? null }).catch(error => warn(utteranceId, 'transcript', error));
   };
 }
