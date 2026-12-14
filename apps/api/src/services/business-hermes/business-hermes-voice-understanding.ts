@@ -9,7 +9,7 @@ import {
   type BusinessHermesSourceCandidate, type BusinessHermesSourceResolution
 } from './business-hermes-mcp.service.js';
 import { voicePatterns, voiceWords, VOICE_QUESTION_TYPES, type VoiceQuestionType } from './business-hermes-voice-patterns.js';
-import { classifyVocabulary, vocabularySubject, explicitIdentifiers, READABLE_PERIODS, vocabularyWords, voicePeriod } from './business-hermes-voice-vocabulary.js';
+import { classifyVocabulary, compactVoiceText, isRepetitionLoop, REPEATED_PHRASE, vocabularySubject, explicitIdentifiers, READABLE_PERIODS, vocabularyWords, voicePeriod } from './business-hermes-voice-vocabulary.js';
 import type { VoiceRoute, VoiceRouteInput } from './business-hermes-voice-router.js';
 
 type Example = { type: VoiceQuestionType; key: string; grams: Set<string> };
@@ -35,9 +35,7 @@ export type VoiceReading = {
   unexplained?: string[];
 };
 
-function compact(text: string): string {
-  return text.normalize('NFKC').toUpperCase().replace(/[\s、。，,.!?！？「」・…]/gu, '');
-}
+const compact = compactVoiceText;
 
 // Binary character bigrams. Identifier spelling and the requested quantity belong to the conditions.
 function exampleKey(text: string): string {
@@ -178,7 +176,7 @@ export class BusinessHermesVoiceUnderstanding {
     const text = compact(input.message);
     const coverage = input.repetitionLoop === false ? 0 : repetitionCoverage(text);
     // Near-complete loops only. Partial repetitions may be comparisons or lists.
-    if (coverage >= 0.8 || /^(.{1,20})\1{2,}$/u.test(text)) {
+    if (coverage >= 0.8 || REPEATED_PHRASE.test(text)) {
       return { route: { type: 'unclear', restatement: voicePatterns.unclear.restatement, correctedQuestion: null }, confidence: 1 };
     }
     if (coverage >= REPETITION_LOOP_COVERAGE) return { route: null, confidence: 0 };
@@ -278,7 +276,7 @@ export class BusinessHermesVoiceUnderstanding {
 /** 主題を見つけた後は、条件不足や読み残しを例文の近さで補わない。 */
 export async function localVoiceRoute(input: VoiceRouteInput, reader?: BusinessHermesVoiceUnderstanding, clientDeviceId?: string) {
   const message = input.message;
-  if (input.repetitionLoop === undefined) input = { ...input, repetitionLoop: repetitionCoverage(message) >= REPETITION_LOOP_COVERAGE };
+  if (input.repetitionLoop === undefined) input = { ...input, repetitionLoop: isRepetitionLoop(message) };
   const subjects = reader ? vocabularySubject(input) : [];
   const subject = subjects.length === 1 ? subjects[0] : undefined;
   const fast = subjects.length ? undefined : reader?.classify(input);

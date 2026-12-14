@@ -18,13 +18,22 @@ export function explicitIdentifiers(text: string) {
 }
 
 const { phrasing } = voiceWords;
-const normalize = (text: string) => text.normalize('NFKC').toUpperCase().replace(/[\s、。，,.!?「」・…]/gu, '');
+/** 声の質問の比べ方を1つにそろえる(NFKC・大文字・空白と句読点を外す)。 */
+export function compactVoiceText(text: string): string {
+  return text.normalize('NFKC').toUpperCase().replace(/[\s、。，,.!?！？「」・…]/gu, '');
+}
+const normalize = compactVoiceText;
+/** 同じ句がそのまま3回以上続く発言。 */
+export const REPEATED_PHRASE = /^(.{1,20})\1{2,}$/u;
+/** Whisper の繰り返し崩れの疑い。声の振り分けのどの段もこれで見分ける。 */
+export function isRepetitionLoop(text: string): boolean {
+  return repetitionCoverage(text) >= REPETITION_LOOP_COVERAGE;
+}
 
 // 名簿を引く前に主題を絞る。同じ発言に二つの主題があれば、条件で片方を消さない。
 export function vocabularySubject(input: VoiceRouteInput): VoiceQuestionType[] {
   const text = normalize(input.message);
-  if ((input.repetitionLoop ?? repetitionCoverage(text) >= REPETITION_LOOP_COVERAGE)
-    || /^(.{1,20})\1{2,}$/u.test(text) || voiceWords.complex.test(text)) return [];
+  if ((input.repetitionLoop ?? isRepetitionLoop(text)) || REPEATED_PHRASE.test(text) || voiceWords.complex.test(text)) return [];
   return VOICE_QUESTION_TYPES.filter(type => {
     const groups = voicePatterns[type].subject;
     return groups.length && groups.every(group => group.some(word => text.includes(word)));
@@ -53,8 +62,8 @@ export function classifyVocabulary(input: VoiceRouteInput, reading?: VoiceReadin
   }
   // 件数の値と上限は readConditions の requestedResultLimit に任せる。
   if (fields.includes('limit')) {
-    const count = text.match(voiceWords.count)?.[0];
-    if (count) conditions.set(normalize(count), 'limit');
+    const count = text.match(voiceWords.count)?.[1];
+    if (count) conditions.set(`${count}件`, 'limit');
   }
   for (const { field, candidates, selected } of reading?.resolution?.fields ?? []) {
     if (!fields.includes(field) || (!selected && field !== 'originDepartmentName')) continue;

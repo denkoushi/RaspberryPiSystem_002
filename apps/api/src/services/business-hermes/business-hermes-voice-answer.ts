@@ -2,13 +2,13 @@ import type { Prisma, PrismaClient } from '@prisma/client';
 
 import { projectTrustedEvidence, evidenceKey, type ConsultationEvidence } from './business-hermes-evidence.js';
 import { logger } from '../../lib/logger.js';
-import { REPETITION_LOOP_COVERAGE, repetitionCoverage } from '../assembly/procedure-speech-repetition.js';
 import type { BusinessHermesSourceCandidate, BusinessHermesSourceResolution, BusinessHermesGroundedSearch, BusinessHermesMcpService } from './business-hermes-mcp.service.js';
 import { hermesPrincipal, type HermesPrincipal, type HermesSearchTrialService, type HermesTrialAnswer, type VoiceSearchPrefetch } from './hermes-search-trial.service.js';
 import { createReceiptLog, type ReceiptLog } from './hermes-search-receipt-log.js';
 import { isOperationHowToQuestion, type KioskOperationGuideIndex } from '../assembly/kiosk-operation-guide.service.js';
 import type { GuideFamily } from '../assembly/kiosk-operation-guide-subject.js';
 import type { BusinessHermesConsultationCaller } from './business-hermes-consultation-owner.js';
+import { isRepetitionLoop } from './business-hermes-voice-vocabulary.js';
 import { BusinessHermesVoiceUnderstanding, localVoiceRoute, type VoiceReading } from './business-hermes-voice-understanding.js';
 import { BusinessHermesGrindingAnswer } from './business-hermes-grinding-answer.js';
 import type { PrebuiltStatus } from './business-hermes-prebuilt-answer.js';
@@ -329,9 +329,6 @@ export class BusinessHermesVoiceAnswer {
   }
 }
 
-function isRepetitionLoop(text: string): boolean {
-  return repetitionCoverage(text) >= REPETITION_LOOP_COVERAGE;
-}
 
 // Voice skips the choice step, so the turn is timed as an answer.
 function record(turn: VoiceTurn, measurement: Record<string, unknown> | undefined): VoiceTurn {
