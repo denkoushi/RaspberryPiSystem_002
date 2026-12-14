@@ -143,6 +143,50 @@ describe('Prisma record not found (P2025)', () => {
 });
 
 
+describe('Prisma constraint violations (P2002 / P2003)', () => {
+  async function run(error: unknown) {
+    const instance = Fastify({ genReqId: () => 'constraint-request' });
+    registerErrorHandler(instance);
+    instance.post('/items', async () => { throw error; });
+    await instance.ready();
+    try {
+      return await instance.inject({ method: 'POST', url: '/items' });
+    } finally {
+      await instance.close();
+    }
+  }
+
+  it('answers P2003 with the foreign key message', async () => {
+    const res = await run(new PrismaClientKnownRequestError('FK failed.', {
+      code: 'P2003',
+      clientVersion: 'test',
+      meta: { field_name: 'ownerId', model_name: 'Item' }
+    }));
+    expect(res.statusCode).toBe(400);
+    expect(res.json()).toMatchObject({
+      message: '外部キー制約違反: ItemのownerIdに関連するレコードが存在するため、操作できません。',
+      requestId: 'constraint-request',
+      errorCode: 'P2003',
+      details: { field_name: 'ownerId', model_name: 'Item' }
+    });
+  });
+
+  it('answers P2002 with the unique constraint message', async () => {
+    const res = await run(new PrismaClientKnownRequestError('Unique failed.', {
+      code: 'P2002',
+      clientVersion: 'test',
+      meta: { target: ['code', 'name'], model_name: 'Item' }
+    }));
+    expect(res.statusCode).toBe(400);
+    expect(res.json()).toMatchObject({
+      message: 'ユニーク制約違反: Itemのcode, nameが既に存在します。',
+      requestId: 'constraint-request',
+      errorCode: 'P2002',
+      details: { target: ['code', 'name'], model_name: 'Item' }
+    });
+  });
+});
+
 describe('shared error classification preserves responses and logs', () => {
   const known = (code: string) => new PrismaClientKnownRequestError('database failure', { code, clientVersion: 'test' });
   it.each([
