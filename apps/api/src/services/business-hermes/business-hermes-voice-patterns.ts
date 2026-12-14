@@ -1,9 +1,11 @@
+import { RESULT_COUNT_PATTERN } from './business-hermes-mcp.service.js';
+
 const records = ['originDepartmentName', 'partNumber', 'nonconformityNo', 'machineName', 'limit', 'period'] as const;
 const instructions = ['partNumber', 'shootingTarget'] as const;
 export const voiceWords = {
   phrasing: ['の', 'は', 'を', 'に', 'で', 'が', 'です', 'か', '教えて', 'ください', 'お願いします', '見せて', '探して', '調べて'],
   complex: /何件|比較|比べ|集計/u,
-  count: /(?:^|[^0-9])([0-9]{1,3})\s*件/u,
+  count: RESULT_COUNT_PATTERN,
   machine: '機種', number: '不適合番号', numberSubject: '不適合'
 };
 const board = ['seiban', 'period'] as const;
