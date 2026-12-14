@@ -45,6 +45,8 @@ describe('procedure speech to text service', () => {
     expect(log).not.toHaveBeenCalled();
   });
   describe('homophone resolution', () => {
+    const flushScoring = () => new Promise<void>(resolve => setImmediate(resolve));
+    const event = 'assembly_procedure_speech_homophone_candidate';
     const words = ['研削', '機械課', '組立1課', '製番', '伝票', '検査'];
     let index: reading.ReadingIndex;
     beforeAll(async () => {
@@ -55,29 +57,50 @@ describe('procedure speech to text service', () => {
       vi.mocked(port.transcribe).mockResolvedValue(text);
       return new ProcedureSpeechToTextService(port, scorer, () => index).transcribe(audio, 'audio/webm', signal, key);
     };
-    it('returns the better scoring candidate and keeps the heard text as an alternative, logging only the pair', async () => {
+    it('corrects the schedule without scoring and logs the candidates and prior decision', async () => {
       const info = vi.spyOn(logger, 'info').mockImplementation(() => {});
+      const scorer = vi.fn().mockRejectedValue(new Error('unavailable'));
+      const expected = {
+        text: '今日の研削の予定は',
+        alternatives: [{ text: '今日の検索の予定は', replacements: [{ from: '研削', to: '検索' }] }]
+      };
+      expect(await say('今日の検索の予定は', 'grinding-chat', scorer)).toEqual(expected);
+      await flushScoring();
+      expect(scorer).not.toHaveBeenCalled();
+      const pair = { start: 3, from: '検索', to: '研削' };
+      expect(info).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+        context: 'grinding-chat', replacements: [pair], chosen: 'replaced', chosenReplacements: [pair],
+        decisionStage: 'prior', priorMargin: 7, matchMs: expect.any(Number), wordCount: 6, recognitionMs: expect.any(Number)
+      }), 'assembly_procedure_speech_homophone_candidate');
+      expect(await say('今日の検索の予定は', 'grinding-chat', null)).toEqual(expected);
+    });
+    it('keeps a genuine use of the word without scoring', async () => {
       const scorer = favour('研削');
-      expect(await say('今日の検索の予定は?', 'grinding-chat', scorer)).toEqual({
-        text: '今日の研削の予定は?',
-        alternatives: [{ text: '今日の検索の予定は?', replacements: [{ from: '研削', to: '検索' }] }],
-        scoreMargin: 4
-      });
-      expect(scorer).toHaveBeenCalledExactlyOnceWith(['今日の検索の予定は?', '今日の研削の予定は?'], expect.any(AbortSignal));
-      expect(info).toHaveBeenCalledExactlyOnceWith({ context: 'grinding-chat', replacements: [{ from: '検索', to: '研削' }], chosen: 'replaced', chosenReplacements: [{ from: '検索', to: '研削' }], scoreMargin: 4, matchMs: expect.any(Number), wordCount: 6, recognitionMs: expect.any(Number), scoringMs: expect.any(Number) }, 'assembly_procedure_speech_homophone_candidate');
-    });
-    it('keeps a genuine use of the word when the heard text scores better', async () => {
-      expect(await say('製番で検索して', 'grinding-chat', favour('検索'))).toEqual({
+      expect(await say('製番で検索して', 'grinding-chat', scorer)).toEqual({
         text: '製番で検索して',
-        alternatives: [{ text: '製番で研削して', replacements: [{ from: '検索', to: '研削' }] }],
-        scoreMargin: 4
+        alternatives: [{ text: '製番で研削して', replacements: [{ from: '検索', to: '研削' }] }]
       });
+      await flushScoring();
+      expect(scorer).not.toHaveBeenCalled();
     });
-    it('offers 研削 for 製番の検索 without overriding the score', async () => {
-      expect(await say('製番の検索', 'grinding-chat', favour('検索'))).toEqual({
-        text: '製番の検索', scoreMargin: 4,
-        alternatives: [{ text: '製番の研削', replacements: [{ from: '検索', to: '研削' }] }]
+    it('decides repeated words independently and describes each alternative from the chosen text', async () => {
+      const scorer = favour('検索');
+      expect(await say('検索の予定を製番で検索して', 'grinding-chat', scorer)).toEqual({
+        text: '研削の予定を製番で検索して',
+        alternatives: [
+          { text: '検索の予定を製番で検索して', replacements: [{ from: '研削', to: '検索' }] },
+          { text: '研削の予定を製番で研削して', replacements: [{ from: '検索', to: '研削' }] }
+        ]
       });
+      await flushScoring();
+      expect(scorer).not.toHaveBeenCalled();
+    });
+    it('returns the prior and the other spelling for 製番の検索', async () => {
+      const { ranked } = reading.speechCandidates('製番の検索', index);
+      const result = await say('製番の検索', 'grinding-chat', favour('検索'));
+      expect(result.text).toBe(ranked[0].text);
+      expect(result.alternatives?.map(c => c.text)).toEqual([ranked[1].text]);
+      await flushScoring();
     });
     it.each([
       ['機械化の最近の不適合3件', '機械課の最近の不適合3件', '機械課'],
@@ -85,18 +108,26 @@ describe('procedure speech to text service', () => {
     ])('scores the entire compound in %s', async (heard, candidate, preferred) => {
       const scorer = favour(preferred);
       const result = await say(heard, 'grinding-chat', scorer);
+      await flushScoring();
       expect(scorer).toHaveBeenCalledExactlyOnceWith([heard, candidate], expect.any(AbortSignal));
-      expect(result.text).toBe(preferred === '機械課' ? candidate : heard);
+      expect(result.text).toBe(heard);
     });
     it('scores each business word for an ambiguous kana reading', async () => {
+      const info = vi.spyOn(logger, 'info').mockImplementation(() => {});
       const ambiguous = await reading.buildReadingIndex(new Set(['研削', '検索']));
       const scorer = favour('検索');
-      vi.mocked(port.transcribe).mockResolvedValue('ケンサクの予定');
+      vi.mocked(port.transcribe).mockResolvedValue('ケンサク');
       const result = await new ProcedureSpeechToTextService(port, scorer, () => ambiguous).transcribe(audio, 'audio/webm', signal, 'grinding-chat');
-      expect(scorer).toHaveBeenCalledExactlyOnceWith(['ケンサクの予定', '研削の予定', '検索の予定'], expect.any(AbortSignal));
-      expect(result.text).toBe('検索の予定');
-      expect(result.alternatives).toContainEqual({ text: '研削の予定', replacements: [{ from: '検索', to: '研削' }] });
-      expect(result.scoreMargin).toBe(4);
+      await flushScoring();
+      expect(scorer).toHaveBeenCalledExactlyOnceWith(['ケンサク', '研削', '検索'], expect.any(AbortSignal));
+      expect(result.text).toBe('研削');
+      expect(result.alternatives).toContainEqual({ text: '検索', replacements: [{ from: '研削', to: '検索' }] });
+      expect(result).not.toHaveProperty('scoreMargin');
+      expect(info).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+        decisionStage: 'prior', priorMargin: 2, scoreMargin: 4, scoringMs: expect.any(Number), agreed: false,
+        chosenReplacements: [{ start: 0, from: 'ケンサク', to: '研削' }],
+        llmReplacements: [{ start: 0, from: 'ケンサク', to: '検索' }]
+      }), event);
     });
     it('keeps the transcript before loading, on first failure and with an empty index', async () => {
       const scorer = favour('研削');
@@ -108,12 +139,31 @@ describe('procedure speech to text service', () => {
       expect(await transcribe()).toEqual({ text: '検索' });
       await refreshSpeechVocabulary(async () => new Set());
       expect(await transcribe()).toEqual({ text: '検索' });
+      await flushScoring();
       expect(scorer).not.toHaveBeenCalled();
       await refreshSpeechVocabulary(async () => new Set(words));
       const previous = getSpeechIndex();
       await refreshSpeechVocabulary(fail);
       expect(getSpeechIndex()).toBe(previous);
       expect((await transcribe()).text).toBe('研削');
+      await flushScoring();
+    });
+    it('uses voice evidence for another business term and keeps the prior if scoring fails', async () => {
+      const db = { procedureSpeechVoiceTurn: { findMany: async () => [
+        { questionText: '機械課に聞いて' },
+        { questionText: '検索の方法は' }, { questionText: '検索の仕方は' }
+      ] } };
+      await refreshSpeechVocabulary(async () => new Set(words), db as never);
+      const scorer = vi.fn().mockRejectedValue(new Error('unavailable'));
+      const service = new ProcedureSpeechToTextService(port, scorer);
+      vi.mocked(port.transcribe).mockResolvedValue('機械化に連絡');
+      expect((await service.transcribe(audio, 'audio/webm', signal, 'grinding-chat')).text).toBe('機械課に連絡');
+      await flushScoring();
+      expect(scorer).not.toHaveBeenCalled();
+      vi.mocked(port.transcribe).mockResolvedValue('今日の検索の予定は');
+      expect((await service.transcribe(audio, 'audio/webm', signal, 'grinding-chat')).text).toBe('今日の研削の予定は');
+      await flushScoring();
+      expect(scorer).toHaveBeenCalledOnce();
     });
     it('skips the correction when matching takes longer than 0.1 seconds', async () => {
       const info = vi.spyOn(logger, 'info').mockImplementation(() => {});
@@ -121,6 +171,7 @@ describe('procedure speech to text service', () => {
       vi.spyOn(performance, 'now').mockImplementation(() => (now += 200));
       const scorer = favour('研削');
       expect(await say('今日の検索の予定は?', 'grinding-chat', scorer)).toEqual({ text: '今日の検索の予定は?' });
+      await flushScoring();
       expect(scorer).not.toHaveBeenCalled();
       expect(info).toHaveBeenCalledWith(expect.objectContaining({ chosen: 'skipped', matchMs: 200 }), 'assembly_procedure_speech_homophone_candidate');
     });
@@ -129,19 +180,20 @@ describe('procedure speech to text service', () => {
       const match = reading.matchReadings('措置をとっていました', verbIndex);
       expect(match.pairs).toEqual([]);
     });
-    it('scores an unknown katakana word instead of replacing it at once', async () => {
+    it('scores an unknown katakana word in the background', async () => {
       const scorer = favour('研削');
       expect((await say('製番でケンサクして', 'grinding-chat', scorer)).text).toBe('製番で研削して');
+      await flushScoring();
       expect(scorer).toHaveBeenCalledExactlyOnceWith(['製番でケンサクして', '製番で研削して'], expect.any(AbortSignal));
     });
     it('still offers a longer business word when a shorter one is also in the vocabulary', async () => {
       const wide = await reading.buildReadingIndex(new Set(['機械', '機械課', '研削', '研削盤']));
-      expect(reading.matchReadings('機械化の最近の不適合3件', wide).pairs).toEqual([{ from: '機械化', to: '機械課' }]);
-      expect(reading.matchReadings('研削版の予定', wide).pairs).toEqual([{ from: '研削版', to: '研削盤' }]);
+      expect(reading.matchReadings('機械化の最近の不適合3件', wide).pairs).toEqual([{ start: 0, from: '機械化', to: '機械課' }]);
+      expect(reading.matchReadings('研削版の予定', wide).pairs).toEqual([{ start: 0, from: '研削版', to: '研削盤' }]);
     });
     it('offers a same-reading business word even when the heard word is a business word too', async () => {
       const both = await reading.buildReadingIndex(new Set(['研削', '検索']));
-      expect(reading.matchReadings('今日の検索の予定', both).pairs).toEqual([{ from: '検索', to: '研削' }]);
+      expect(reading.matchReadings('今日の検索の予定', both).pairs).toEqual([{ start: 3, from: '検索', to: '研削' }]);
     });
     it('keeps the other vocabulary sources when one table fails', async () => {
       const db = new Proxy({}, { get: (_, model) => ({ findMany: async (args: { select: Record<string, true> }) => {
@@ -158,7 +210,7 @@ describe('procedure speech to text service', () => {
       ['でんぴょうをけんさくして', [{ from: 'でんぴょう', to: '伝票' }, { from: 'けんさく', to: '研削' }]],
       ['きかいかの不適合', [{ from: 'きかいか', to: '機械課' }]]
     ])('offers business words for hiragana in %s', async (heard, pairs) => {
-      expect(reading.matchReadings(heard, index).pairs).toEqual(pairs);
+      expect(reading.matchReadings(heard, index).pairs.map(({ from, to }) => ({ from, to }))).toEqual(pairs);
     });
     it('protects exact business terms while replacing other occurrences on token boundaries', async () => {
       const protectedIndex = await reading.buildReadingIndex(new Set(['研削', '検索結果', '組立1課', '機械課', '機械化1課']));
@@ -170,54 +222,70 @@ describe('procedure speech to text service', () => {
       const result = reading.matchReadings('今日の検索の予定は', index);
       const elapsed = performance.now() - start;
       console.info('matchMs', elapsed);
-      expect(result.pairs).toEqual([{ from: '検索', to: '研削' }]);
+      expect(result.pairs).toEqual([{ start: 3, from: '検索', to: '研削' }]);
       expect(elapsed).toBeLessThan(5);
-    });
-    it('keeps the heard text on a tie', async () => {
-      expect(await say('今日の検索の予定は?', 'grinding-chat', vi.fn(async s => s.map(() => -3)))).toMatchObject({ text: '今日の検索の予定は?', scoreMargin: 0 });
     });
     it.each(['組立1課の予定', '検査の進捗は?', '研削の着の件数は?'])('does not score %s', async text => {
       const scorer = favour('研削');
       const result = await say(text, 'grinding-chat', scorer);
       expect(result).toEqual({ text });
+      await flushScoring();
       expect(scorer).not.toHaveBeenCalled();
     });
-    const old = { text: '今日の検索の予定は?', alternatives: [{ text: '今日の研削の予定は?', replacements: [{ from: '検索', to: '研削' }] }] };
+    const prior = { text: '研削', alternatives: [{ text: '検索', replacements: [{ from: '研削', to: '検索' }] }] };
     it.each([
       ['rejects', vi.fn().mockRejectedValue(new Error('private text')), 'failed'],
       ['is missing', null, 'unavailable'],
       ['returns an invalid result', vi.fn().mockResolvedValue([Number.NaN, 1]), 'failed']
-    ] as const)('falls back to the old behaviour when the scorer %s', async (_name, scorer, reason) => {
-      const warn = vi.spyOn(logger, 'warn').mockImplementation(() => {});
-      expect(await say('今日の検索の予定は?', 'grinding-chat', scorer as SpeechSentenceScorer | null)).toEqual(old);
-      expect(warn).toHaveBeenCalledExactlyOnceWith({ context: 'grinding-chat', reason, recognitionMs: expect.any(Number), scoringMs: expect.any(Number) }, 'assembly_procedure_speech_homophone_scoring_failed');
+    ] as const)('keeps the prior when the scorer %s', async (_name, scorer, reason) => {
+      const info = vi.spyOn(logger, 'info').mockImplementation(() => {});
+      expect(await say('検索', 'grinding-chat', scorer as SpeechSentenceScorer | null)).toEqual(prior);
+      await flushScoring();
+      expect(info).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ reason, scoringMs: expect.any(Number) }), event);
     });
-    it('falls back when the scorer exceeds 1500 ms', async () => {
-      vi.useFakeTimers();
-      const warn = vi.spyOn(logger, 'warn').mockImplementation(() => {});
+    it('returns before slow scoring starts and skips a second turn while it runs', async () => {
+      vi.useFakeTimers({ toFake: ['performance', 'setImmediate', 'setTimeout', 'clearTimeout'] });
+      const info = vi.spyOn(logger, 'info').mockImplementation(() => {});
+      const scorer = vi.fn(() => new Promise<number[]>(resolve => setTimeout(() => resolve([-5, -1]), 1200)));
+      expect(await say('検索', 'grinding-chat', scorer)).toEqual(prior);
+      expect(scorer).not.toHaveBeenCalled();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(scorer).toHaveBeenCalledOnce();
+      expect(await say('検索', 'grinding-chat', scorer)).toEqual(prior);
+      expect(info).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ reason: 'skipped' }), event);
+      await vi.advanceTimersByTimeAsync(1200);
+      expect(scorer).toHaveBeenCalledOnce();
+      expect(info).toHaveBeenCalledTimes(2);
+      expect(info).toHaveBeenLastCalledWith(expect.objectContaining({ agreed: true, scoreMargin: 4, scoringMs: 1200 }), event);
+    });
+    it('logs a timeout after returning the prior', async () => {
+      vi.useFakeTimers({ toFake: ['performance', 'setImmediate', 'setTimeout', 'clearTimeout'] });
+      const info = vi.spyOn(logger, 'info').mockImplementation(() => {});
       const scorer = vi.fn((_s: readonly string[], sig: AbortSignal) => new Promise<number[]>((_r, reject) => sig.addEventListener('abort', () => reject(new Error('x')))));
-      const pending = say('今日の検索の予定は?', 'grinding-chat', scorer);
+      expect(await say('検索', 'grinding-chat', scorer)).toEqual(prior);
       await vi.advanceTimersByTimeAsync(1500);
-      expect(await pending).toEqual(old);
-      expect(warn).toHaveBeenCalledExactlyOnceWith({ context: 'grinding-chat', reason: 'timeout', recognitionMs: expect.any(Number), scoringMs: expect.any(Number) }, 'assembly_procedure_speech_homophone_scoring_failed');
+      expect(info).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ reason: 'timeout', scoringMs: expect.any(Number) }), event);
     });
     it('keeps the heard text and expresses every alternative from the returned text when several pairs apply', async () => {
       const scorer = favour('機械課の研削');
       expect(await say('機械化の検索の予定', 'grinding-chat', scorer)).toEqual({
-        text: '機械課の研削の予定',
+        text: '機械化の研削の予定',
         alternatives: [
-          { text: '機械化の検索の予定', replacements: [{ from: '機械課', to: '機械化' }, { from: '研削', to: '検索' }] },
-          { text: '機械課の検索の予定', replacements: [{ from: '研削', to: '検索' }] }
-        ],
-        scoreMargin: 4
+          { text: '機械化の検索の予定', replacements: [{ from: '研削', to: '検索' }] },
+          { text: '機械課の研削の予定', replacements: [{ from: '機械化', to: '機械課' }] }
+        ]
       });
-      expect(scorer).toHaveBeenCalledExactlyOnceWith(['機械化の検索の予定', '機械課の検索の予定', '機械化の研削の予定', '機械課の研削の予定'], expect.any(AbortSignal));
+      await flushScoring();
+      expect(scorer).toHaveBeenCalledExactlyOnceWith(['機械化の研削の予定', '機械課の研削の予定'], expect.any(AbortSignal));
     });
-    it('maps a caller abort during scoring to 499', async () => {
+    it('keeps scoring independent of the completed request', async () => {
       const abort = new AbortController();
-      const scorer = vi.fn(async () => { abort.abort(); throw new Error('aborted'); });
-      vi.mocked(port.transcribe).mockResolvedValue('今日の検索の予定は?');
-      await expect(new ProcedureSpeechToTextService(port, scorer, () => index).transcribe(audio, 'audio/webm', abort.signal, 'grinding-chat')).rejects.toMatchObject({ statusCode: 499 });
+      const scorer = favour('検索');
+      vi.mocked(port.transcribe).mockResolvedValue('検索');
+      expect(await new ProcedureSpeechToTextService(port, scorer, () => index).transcribe(audio, 'audio/webm', abort.signal, 'grinding-chat')).toEqual(prior);
+      abort.abort();
+      await flushScoring();
+      expect(scorer).toHaveBeenCalledWith(expect.any(Array), expect.objectContaining({ aborted: false }));
     });
     it.each(['procedure-grinding', 'toString', '__proto__'])('does not score in %s', async key => {
       const scorer = favour('研削');
@@ -232,7 +300,7 @@ describe('procedure speech to text service', () => {
     });
     it('falls back to the raw text without logging when the resolver throws', async () => {
       const warn = vi.spyOn(logger, 'warn');
-      vi.spyOn(reading, 'matchReadings').mockImplementation(() => { throw new Error('private'); });
+      vi.spyOn(reading, 'speechCandidates').mockImplementation(() => { throw new Error('private'); });
       expect(await say('今日の検索の予定は?', 'grinding-chat')).toEqual({ text: '今日の検索の予定は?' });
       expect(warn).not.toHaveBeenCalled();
     });

@@ -4,7 +4,7 @@ import { logger } from '../../lib/logger.js';
 import { createHttpSpeechToTextAdapter } from '../inference/adapters/http-speech-to-text.adapter.js';
 import { SpeechToTextUpstreamError, type SpeechToTextPort } from '../inference/ports/speech-to-text.port.js';
 import { PROCEDURE_SPEECH_HINTS, toWhisperPrompt } from './procedure-speech-hints.js';
-import { matchReadings } from './procedure-speech-reading.js';
+import { speechCandidates, type SpeechReplacement } from './procedure-speech-reading.js';
 import { getSpeechIndex } from './procedure-speech-vocabulary.js';
 import { REPETITION_LOOP_COVERAGE, repetitionCoverage } from './procedure-speech-repetition.js';
 import { createBusinessLlmSentenceScorer, GRINDING_CHAT_SCORING_PREFIX, type SpeechSentenceScorer } from './procedure-speech-rescorer.js';
@@ -16,40 +16,65 @@ export function procedureSpeechToTextError(status: number): ApiError {
   return new ApiError(status, message, undefined, `ASSEMBLY_PROCEDURE_SPEECH_TO_TEXT_${kind}`);
 }
 
-type Pair = { from: string; to: string };
-type Candidate = { text: string; replacements: Pair[] };
 const SCORING_TIMEOUT_MS = 1500;
 const MATCH_BUDGET_MS = 100;
+const CANDIDATE_EVENT = 'assembly_procedure_speech_homophone_candidate';
+let scoringBusy = false;
 
-function subsetsBySize(pairs: readonly Pair[]): Pair[][] {
-  const subsets: Pair[][] = [];
-  for (let mask = 1; mask < 1 << pairs.length; mask++) subsets.push(pairs.filter((_, i) => mask & (1 << i)));
-  return subsets.sort((a, b) => a.length - b.length);
-}
-
-/** Pairs that turn `from` (resolved with fromPairs) into `to` (resolved with toPairs); both come from the same heard text. */
-function pairsBetween(fromPairs: readonly Pair[], toPairs: readonly Pair[]): Pair[] {
-  const changes: Pair[] = [];
-  for (const pair of fromPairs) {
-    const target = toPairs.find(p => p.from === pair.from)?.to ?? pair.from;
-    if (pair.to !== target) changes.push({ from: pair.to, to: target });
+function scheduleScoring(
+  scorerOverride: SpeechSentenceScorer | null | undefined,
+  candidates: ReturnType<typeof speechCandidates>['toScore'],
+  prior: typeof candidates[number],
+  fields: Record<string, unknown>
+) {
+  if (scoringBusy) {
+    logger.info({ ...fields, reason: 'skipped', scoringMs: 0 }, CANDIDATE_EVENT);
+    return;
   }
-  return [...changes, ...toPairs.filter(p => !fromPairs.some(q => q.from === p.from))];
+  scoringBusy = true;
+  // 応答後に開始する。リクエスト終了後も採点専用の期限まで続ける。
+  setImmediate(async () => {
+    const start = performance.now();
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), SCORING_TIMEOUT_MS);
+    let result: Record<string, unknown> = { reason: 'failed' };
+    try {
+      const scorer = scorerOverride === undefined ? createBusinessLlmSentenceScorer(GRINDING_CHAT_SCORING_PREFIX) : scorerOverride;
+      if (!scorer) {
+        result = { reason: 'unavailable' };
+        return;
+      }
+      const aborted = new Promise<never>((_, reject) => {
+        controller.signal.addEventListener('abort', () => reject(controller.signal.reason), { once: true });
+      });
+      const scores = await Promise.race([scorer(candidates.map(c => c.text), controller.signal), aborted]);
+      if (scores.length !== candidates.length || !scores.every(Number.isFinite)) return;
+      const [best, next] = scores.map((_, i) => i).sort((a, b) => scores[b] - scores[a]);
+      const llm = candidates[best];
+      result = {
+        llmReplacements: llm.replacements, agreed: llm.text === prior.text,
+        scoreMargin: Math.round((scores[best] - scores[next]) * 100) / 100
+      };
+    } catch {
+      if (controller.signal.aborted) result = { reason: 'timeout' };
+    } finally {
+      clearTimeout(timer);
+      scoringBusy = false;
+      logger.info({ ...fields, ...result, scoringMs: Math.round(performance.now() - start) }, CANDIDATE_EVENT);
+    }
+  });
 }
 
-function pickBest(candidates: readonly Candidate[], scores: readonly number[]) {
-  let best = 0;
-  scores.forEach((score, i) => { if (score > scores[best]) best = i; });
-  const chosen = candidates[best];
-  const others = candidates.map((c, i) => ({ c, i })).filter(({ i }) => i !== best)
-    .sort((a, b) => scores[b.i] - scores[a.i] || a.i - b.i);
-  // The heard text always stays available when a replacement was chosen.
-  const kept = best === 0 ? others.slice(0, 2) : [others.find(o => o.i === 0)!, ...others.filter(o => o.i !== 0).slice(0, 1)];
-  // Every replacement is expressed from the returned text to the alternative.
-  const alternatives = kept.map(({ c }) => ({ text: c.text, replacements: pairsBetween(chosen.replacements, c.replacements).slice(0, 10) }));
-  // How far the chosen sentence is ahead of the next one (log-probability); small values mean the choice is uncertain.
-  const scoreMargin = Math.round((scores[best] - scores[others[0].i]) * 100) / 100;
-  return { best, chosenReplacements: chosen.replacements, scoreMargin, result: { text: chosen.text, alternatives, scoreMargin } };
+function pairsBetween(from: readonly SpeechReplacement[], to: readonly SpeechReplacement[]) {
+  // 同じ表記でも位置が違えば別の変更。APIには従来どおり文字列の組だけを返す。
+  const starts = new Set([...from, ...to].map(p => p.start));
+  return [...starts].sort((a, b) => a - b).flatMap(start => {
+    const a = from.find(p => p.start === start);
+    const b = to.find(p => p.start === start);
+    const before = a?.to ?? b!.from;
+    const after = b?.to ?? a!.from;
+    return before === after ? [] : [{ from: before, to: after }];
+  });
 }
 
 export class ProcedureSpeechToTextService {
@@ -87,54 +112,25 @@ export class ProcedureSpeechToTextService {
           const index = this.getIndex();
           if (!index || !index.readings.size) return { text: heard };
           const started = performance.now();
-          const { pairs, render } = matchReadings(heard, index);
+          const { pairs, ranked, toScore, priorMargin } = speechCandidates(heard, index);
           const matchMs = Math.round((performance.now() - started) * 100) / 100;
           const wordCount = index.words.size;
           // A slow match must not delay the answer: skip the correction and keep the heard text.
-          if (matchMs > MATCH_BUDGET_MS || !pairs.length) {
-            logger.info({ context: hintKey, chosen: matchMs > MATCH_BUDGET_MS ? 'skipped' : 'none', recognitionMs, matchMs, wordCount }, 'assembly_procedure_speech_homophone_candidate');
+          if (matchMs > MATCH_BUDGET_MS || ranked.length < 2) {
+            logger.info({ context: hintKey, chosen: matchMs > MATCH_BUDGET_MS ? 'skipped' : 'none', recognitionMs, matchMs, wordCount }, CANDIDATE_EVENT);
             return { text: heard };
           }
-          {
-            const base = heard;
-            const candidates: Candidate[] = [{ text: base, replacements: [] }];
-            for (const subset of subsetsBySize(pairs)) {
-              if (new Set(subset.map(p => p.from)).size !== subset.length) continue;
-              const candidate = render(subset);
-              if (!candidates.some(c => c.text === candidate)) candidates.push({ text: candidate, replacements: subset });
-            }
-            if (candidates.length > 1) {
-              const scorer = this.scorer === undefined ? createBusinessLlmSentenceScorer(GRINDING_CHAT_SCORING_PREFIX) : this.scorer;
-              let outcome: ReturnType<typeof pickBest> | null = null;
-              let reason: 'unavailable' | 'failed' | 'timeout' = 'unavailable';
-              const scoringStarted = performance.now();
-              if (scorer) {
-                const controller = new AbortController();
-                const timer = setTimeout(() => controller.abort(), SCORING_TIMEOUT_MS);
-                reason = 'failed';
-                const combined = AbortSignal.any([signal, controller.signal]);
-                try {
-                  const aborted = new Promise<never>((_, reject) => combined.addEventListener('abort', () => reject(new Error('aborted')), { once: true }));
-                  // A later caller abort must not surface as an unhandled rejection once scoring has finished.
-                  aborted.catch(() => {});
-                  const scores = await Promise.race([scorer(candidates.map(c => c.text), combined), aborted]);
-                  if (scores.length === candidates.length && scores.every(Number.isFinite)) outcome = pickBest(candidates, scores);
-                } catch { /* Falls back below. */ } finally { clearTimeout(timer); }
-                if (!outcome && controller.signal.aborted) reason = 'timeout';
-              }
-              if (outcome) {
-                logger.info({ context: hintKey, replacements: pairs, chosen: outcome.best === 0 ? 'heard' : 'replaced', chosenReplacements: outcome.chosenReplacements, scoreMargin: outcome.scoreMargin, recognitionMs, matchMs, wordCount, scoringMs: Math.round(performance.now() - scoringStarted) }, 'assembly_procedure_speech_homophone_candidate');
-                return outcome.result;
-              }
-              // A caller abort is not a scoring failure; the request ends as 499 below.
-              if (!signal.aborted) logger.warn({ context: hintKey, reason, recognitionMs, scoringMs: Math.round(performance.now() - scoringStarted) }, 'assembly_procedure_speech_homophone_scoring_failed');
-            }
-            if (!signal.aborted) {
-              logger.info({ context: hintKey, replacements: pairs, chosen: 'heard', recognitionMs, matchMs, wordCount }, 'assembly_procedure_speech_homophone_candidate');
-              const alternative = candidates[candidates.length - 1];
-              return { text: base, alternatives: [alternative] };
-            }
-          }
+          const chosen = ranked[0];
+          const fields = {
+            context: hintKey, replacements: pairs, chosen: chosen.text === heard ? 'heard' : 'replaced',
+            chosenReplacements: chosen.replacements, decisionStage: 'prior', priorMargin, recognitionMs, matchMs, wordCount
+          };
+          if (toScore.length > 1) scheduleScoring(this.scorer, toScore, chosen, fields);
+          else logger.info(fields, CANDIDATE_EVENT);
+          const alternatives = ranked.filter(c => c !== chosen)
+            .sort((a, b) => Number(b.text === heard) - Number(a.text === heard))
+            .slice(0, 2).map(c => ({ text: c.text, replacements: pairsBetween(chosen.replacements, c.replacements) }));
+          return { text: chosen.text, alternatives };
         }
       } catch { /* Homophone correction must never interrupt dictation. */ }
       signal.throwIfAborted();
