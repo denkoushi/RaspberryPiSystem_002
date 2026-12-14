@@ -8,7 +8,8 @@ import {
   applySourceCandidateSelection, BusinessHermesMcpService, requestedResultLimit,
   type BusinessHermesSourceCandidate, type BusinessHermesSourceResolution
 } from './business-hermes-mcp.service.js';
-import { voicePatterns, VOICE_QUESTION_TYPES, type VoiceQuestionType } from './business-hermes-voice-patterns.js';
+import { voicePatterns, voiceWords, VOICE_QUESTION_TYPES, type VoiceQuestionType } from './business-hermes-voice-patterns.js';
+import { classifyVocabulary, compactVoiceText, isRepetitionLoop, REPEATED_PHRASE, vocabularySubject, explicitIdentifiers, READABLE_PERIODS, vocabularyWords, voicePeriod } from './business-hermes-voice-vocabulary.js';
 import type { VoiceRoute, VoiceRouteInput } from './business-hermes-voice-router.js';
 
 type Example = { type: VoiceQuestionType; key: string; grams: Set<string> };
@@ -34,9 +35,7 @@ export type VoiceReading = {
   unexplained?: string[];
 };
 
-function compact(text: string): string {
-  return text.normalize('NFKC').toUpperCase().replace(/[\s、。，,.!?！？「」・…]/gu, '');
-}
+const compact = compactVoiceText;
 
 // Binary character bigrams. Identifier spelling and the requested quantity belong to the conditions.
 function exampleKey(text: string): string {
@@ -59,7 +58,6 @@ function unexplained(text: string, keys: readonly string[], readable: readonly s
 }
 
 const NEGATION = /^(?:違う|ちがう|いや|いいえ|そうじゃなく(?:て)?|じゃなくて)$/u;
-const READABLE_PERIODS = ['今日', '今月', '先月', '最近'];
 const LOOKED_UP = ['partNumber', 'originDepartmentName', 'shootingTarget', 'nonconformityNo', 'machineName'] as const;
 
 const bigrams = charBigrams;
@@ -126,15 +124,15 @@ function selectDepartment(candidates: readonly BusinessHermesSourceCandidate[],
 export class BusinessHermesVoiceUnderstanding {
   private corpus = examples(seeds);
   private refreshAt = 0;
-  private readonly sources: BusinessHermesMcpService;
+  private readonly sources?: BusinessHermesMcpService;
 
-  constructor(private readonly db: PrismaClient) {
-    this.sources = new BusinessHermesMcpService({ db });
+  constructor(private readonly db?: PrismaClient) {
+    if (db) this.sources = new BusinessHermesMcpService({ db });
   }
 
   // Refresh off the critical path. Keep the last good examples on a database failure.
   private async refresh() {
-    if (Date.now() < this.refreshAt) return;
+    if (!this.db || Date.now() < this.refreshAt) return;
     this.refreshAt = Infinity;
     try {
       const kind = 'business-hermes-learning-v1';
@@ -178,7 +176,7 @@ export class BusinessHermesVoiceUnderstanding {
     const text = compact(input.message);
     const coverage = input.repetitionLoop === false ? 0 : repetitionCoverage(text);
     // Near-complete loops only. Partial repetitions may be comparisons or lists.
-    if (coverage >= 0.8 || /^(.{1,20})\1{2,}$/u.test(text)) {
+    if (coverage >= 0.8 || REPEATED_PHRASE.test(text)) {
       return { route: { type: 'unclear', restatement: voicePatterns.unclear.restatement, correctedQuestion: null }, confidence: 1 };
     }
     if (coverage >= REPETITION_LOOP_COVERAGE) return { route: null, confidence: 0 };
@@ -202,31 +200,35 @@ export class BusinessHermesVoiceUnderstanding {
     // A word that no example of the type contains (切削, 明日, 今週, an identifier) may change the subject or a condition.
     // Words outside the examples are checked in readConditions, after departments and machines are looked up.
     const confident = score >= 0.7 && confidence >= 0.16
-      && (type === 'complex' || !/何件|比較|比べ|集計/u.test(question));
+      && (type === 'complex' || !voiceWords.complex.test(question));
     return { confidence, route: confident ? {
       type, restatement: voicePatterns[type].restatement, correctedQuestion: question === input.message ? null : question
     } : null };
   }
 
-  async readConditions(type: VoiceQuestionType, question: string, clientDeviceId?: string): Promise<VoiceReading> {
+  async readConditions(type: VoiceQuestionType, question: string, clientDeviceId?: string, vocabulary = false): Promise<VoiceReading> {
+    const subject = vocabulary ? vocabularyWords(type) : [];
     const fields: readonly string[] = voicePatterns[type].fields;
     const text = question.normalize('NFKC').toUpperCase();
     const conditions: VoiceConditions = {};
     if (fields.includes('limit')) conditions.limit = requestedResultLimit(text);
     if (fields.includes('period')) {
-      const period = text.match(/今日|今月|先月|最近/u)?.[0];
+      const period = voicePeriod(text);
       if (period) Object.assign(conditions, { period }, periodBounds(period, new Date()));
     }
     const seiban = text.match(/製番\s*([A-Z0-9][A-Z0-9_-]{2,})/)?.[1];
     if (fields.includes('seiban') && seiban) conditions.seiban = seiban;
     if (!fields.some(field => (LOOKED_UP as readonly string[]).includes(field))) {
       if (type === 'complex' || type === 'unclear') return { conditions };
-      return { conditions, unexplained: unexplained(text, this.keys(type)) };
+      return { conditions, unexplained: unexplained(text, this.keys(type), subject) };
     }
     try {
       const [source, device] = await Promise.all([
-        this.sources.resolveSourceCandidates(text, undefined, fields),
-        clientDeviceId && fields.includes('originDepartmentName') ? this.db.clientDevice.findUnique({
+        this.sources?.resolveSourceCandidates(text, undefined, fields) ?? {
+          version: 1 as const, request: text, terms: [], requestedKinds: [], requestedLimit: requestedResultLimit(text),
+          unresolvedConditions: [], fields: [], ambiguous: false
+        },
+        this.db && clientDeviceId && fields.includes('originDepartmentName') ? this.db.clientDevice.findUnique({
           where: { id: clientDeviceId }, select: { name: true, siteKey: true, location: true, site: { select: { displayName: true } } }
         }) : null
       ]);
@@ -244,8 +246,7 @@ export class BusinessHermesVoiceUnderstanding {
         if (field === 'originDepartmentName' && selected.code) conditions.originDepartmentCode = selected.code;
       }
       // An explicit identifier can also have zero active records. Keep its exact filter.
-      const part = text.match(/品番\s*([A-Z0-9][A-Z0-9_-]{2,})/)?.[1];
-      const number = text.match(/不適合番号\s*([A-Z0-9][A-Z0-9_-]*)/)?.[1];
+      const { partNumber: part, nonconformityNo: number } = explicitIdentifiers(text);
       if (part && fields.includes('partNumber')) {
         conditions.partNumber = part;
         if (conditions.nonconformityNo === part && !number) delete conditions.nonconformityNo;
@@ -257,10 +258,12 @@ export class BusinessHermesVoiceUnderstanding {
       // Every candidate counts as read, including an ambiguous department that is asked back.
       const candidates = resolution.fields.flatMap(({ candidates, selected }) => [...candidates, ...(selected ? [selected] : [])]);
       const matched = candidates.flatMap(c => c.matchedTerms);
-      const read = [...candidates.flatMap(c => [c.value, ...c.matchedTerms]),
+      const read = [...subject, ...(vocabulary && conditions.machineName ? [voiceWords.machine] : []), ...candidates.flatMap(c => [c.value, ...c.matchedTerms]),
       ...(fields.includes('period') ? READABLE_PERIODS : []),
-      ...(conditions.partNumber ? ['品番'] : []), ...(conditions.nonconformityNo ? ['不適合番号'] : [])];
-      const unread = type === 'complex' ? [] : unexplained(text, this.keys(type), read, matched);
+      ...(conditions.partNumber ? ['品番'] : []), ...(conditions.nonconformityNo ? [voiceWords.number] : [])];
+      const keys = this.keys(type);
+      if (vocabulary && (conditions.partNumber || conditions.nonconformityNo || (conditions.limit && voiceWords.count.test(text)))) keys.push('#');
+      const unread = type === 'complex' ? [] : unexplained(text, keys, read, matched);
       if (unread.length) return { conditions, resolution, unexplained: unread };
       return { conditions, resolution };
     } catch (error) {
@@ -268,4 +271,32 @@ export class BusinessHermesVoiceUnderstanding {
       return { conditions };
     }
   }
+}
+
+/** 主題を見つけた後は、条件不足や読み残しを例文の近さで補わない。 */
+export async function localVoiceRoute(input: VoiceRouteInput, reader?: BusinessHermesVoiceUnderstanding, clientDeviceId?: string) {
+  const message = input.message;
+  if (input.repetitionLoop === undefined) input = { ...input, repetitionLoop: isRepetitionLoop(message) };
+  const subjects = reader ? vocabularySubject(input) : [];
+  const subject = subjects.length === 1 ? subjects[0] : undefined;
+  const fast = subjects.length ? undefined : reader?.classify(input);
+  const type = subject ?? fast?.route?.type;
+  const question = fast?.route?.correctedQuestion ?? message;
+  let candidateMs = 0;
+  const read = async (kind: VoiceQuestionType, text: string, vocabulary = false) => {
+    const start = performance.now();
+    const result = await reader?.readConditions(kind, text, clientDeviceId, vocabulary);
+    candidateMs += performance.now() - start;
+    return result;
+  };
+  const reading = type ? await read(type, question, Boolean(subject)) : undefined;
+  const route = subject ? classifyVocabulary(input, reading, subjects) : fast?.route;
+  return {
+    route: reading?.unexplained?.length ? null : route ?? null, reading, question,
+    source: subject ? 'vocabulary' as const : 'fast' as const, confidence: subject && route && !reading?.unexplained?.length ? 1 : fast?.confidence ?? 0,
+    initial: type === 'nonconformity' && question === message ? reading : undefined,
+    get candidateMs() { return candidateMs; },
+    readAfterRouting: (kind: VoiceQuestionType, text: string) =>
+      kind === type && text === question ? reading : read(kind, text)
+  };
 }

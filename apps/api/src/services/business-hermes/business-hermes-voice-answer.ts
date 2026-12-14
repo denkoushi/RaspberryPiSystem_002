@@ -2,14 +2,14 @@ import type { Prisma, PrismaClient } from '@prisma/client';
 
 import { projectTrustedEvidence, evidenceKey, type ConsultationEvidence } from './business-hermes-evidence.js';
 import { logger } from '../../lib/logger.js';
-import { REPETITION_LOOP_COVERAGE, repetitionCoverage } from '../assembly/procedure-speech-repetition.js';
 import type { BusinessHermesSourceCandidate, BusinessHermesSourceResolution, BusinessHermesGroundedSearch, BusinessHermesMcpService } from './business-hermes-mcp.service.js';
-import { hermesPrincipal, type HermesPrincipal, type HermesSearchTrialService, type HermesTrialAnswer } from './hermes-search-trial.service.js';
+import { hermesPrincipal, type HermesPrincipal, type HermesSearchTrialService, type HermesTrialAnswer, type VoiceSearchPrefetch } from './hermes-search-trial.service.js';
 import { createReceiptLog, type ReceiptLog } from './hermes-search-receipt-log.js';
 import { isOperationHowToQuestion, type KioskOperationGuideIndex } from '../assembly/kiosk-operation-guide.service.js';
 import type { GuideFamily } from '../assembly/kiosk-operation-guide-subject.js';
 import type { BusinessHermesConsultationCaller } from './business-hermes-consultation-owner.js';
-import { BusinessHermesVoiceUnderstanding, type VoiceReading } from './business-hermes-voice-understanding.js';
+import { isRepetitionLoop } from './business-hermes-voice-vocabulary.js';
+import { BusinessHermesVoiceUnderstanding, localVoiceRoute, type VoiceReading } from './business-hermes-voice-understanding.js';
 import { BusinessHermesGrindingAnswer } from './business-hermes-grinding-answer.js';
 import type { PrebuiltStatus } from './business-hermes-prebuilt-answer.js';
 import { BusinessHermesVoiceRouter, type VoiceRoute, type VoiceRouteInput } from './business-hermes-voice-router.js';
@@ -27,20 +27,35 @@ export type VoiceTurn = {
   /** 検索を経ずに決まった答えを返す種類か。 */
   direct: boolean;
   reading?: VoiceReading;
+  prefetch?: RecordPrefetch;
   diagnostic: { type: VoiceRoute['type'] | null; elapsedMs: number; corrected: boolean; repetitionLoop?: true;
-    prebuilt?: PrebuiltStatus; answerMs?: number;
-    source: 'fast' | 'llm'; confidence: number; understandingMs: number; conditions: VoiceReading['conditions']; firstSentenceMs?: number };
+    prebuilt?: PrebuiltStatus; answerMs?: number; candidateMs?: number;
+    source: 'vocabulary' | 'fast' | 'llm'; confidence: number; understandingMs: number; conditions: VoiceReading['conditions']; firstSentenceMs?: number };
 };
 
 export type VoiceMeasurement = {
   startedAt: string;
   voiceRoute?: VoiceTurn['diagnostic'];
   searchMs?: number;
+  voicePrefetch?: 'used' | 'discarded' | 'failed' | 'none';
+  voicePrefetchWaitMs?: number;
+  voicePrefetchElapsedAtResponseMs?: number;
+  voicePrefetchPlanSource?: VoiceMeasurement['planSource'];
+  voicePrefetchMs?: number;
   planSource?: 'fast' | 'planner' | 'refine';
 };
 
 export type VoiceRecordSearch = Pick<HermesSearchTrialService, 'isEnabled' | 'answer'>;
 type AnswerTurn = { question: string; route: Pick<VoiceRoute, 'type'> | null; department?: { value: string; term: string } };
+
+type VoiceRecords = { worker: VoiceRecordSearch | undefined; caller: BusinessHermesConsultationCaller; consultationId: string };
+type RecordPrefetch = {
+  department?: AnswerTurn['department'];
+  session: VoiceSearchPrefetch;
+  result: Promise<HermesTrialAnswer | null>;
+  timing: Pick<VoiceMeasurement, 'searchMs' | 'planSource'>;
+  started: number;
+};
 
 function departmentFilter(candidate: BusinessHermesSourceCandidate) {
   return { value: candidate.value, term: [...candidate.matchedTerms].sort((a, b) => b.length - a.length)[0] ?? candidate.value };
@@ -49,12 +64,12 @@ function departmentFilter(candidate: BusinessHermesSourceCandidate) {
 /** worker が無い・無効・失敗・混雑のときは null。呼ぶ側は今の経路で答える。 */
 async function searchVoiceRecords(
   worker: VoiceRecordSearch, request: AnswerTurn, consultationId: string, principal: HermesPrincipal,
-  measurement?: VoiceMeasurement
+  measurement?: Pick<VoiceMeasurement, 'searchMs' | 'planSource'>, prefetch?: VoiceSearchPrefetch
 ): Promise<HermesTrialAnswer | null> {
   const started = performance.now();
   try {
     const { question, route, department } = request;
-    const result = await worker.answer(question, `voice:${consultationId}`, undefined, { principal,
+    const result = await worker.answer(question, `voice:${consultationId}`, undefined, { principal, ...(prefetch ? { prefetch } : {}),
       ...(route?.type === 'nonconformity' ? { sourceHint: route.type } : {}), ...(department ? { department } : {}) });
     const source = result.receipt?.planSource;
     if (measurement && (source === 'fast' || source === 'planner' || source === 'refine')) measurement.planSource = source;
@@ -65,6 +80,62 @@ async function searchVoiceRecords(
   } finally {
     if (measurement) measurement.searchMs = Math.round(performance.now() - started);
   }
+}
+
+function startRecordPrefetch(records: VoiceRecords, question: string, reading: VoiceReading): RecordPrefetch | undefined {
+  const { worker, caller, consultationId } = records;
+  if (!worker || !reading.resolution) return;
+  const field = reading.resolution.fields.find(f => f.field === 'originDepartmentName');
+  if (field?.status === 'ambiguous') return;
+  const department = field?.selected && departmentFilter(field.selected);
+  const session: VoiceSearchPrefetch = {};
+  const timing = {};
+  const started = performance.now();
+  const result = searchVoiceRecords(worker, { question, route: { type: 'nonconformity' }, department },
+    consultationId, hermesPrincipal(caller), timing, session);
+  return { department, session, timing, result, started };
+}
+
+const discarded = new WeakMap<VoiceMeasurement, RecordPrefetch>();
+
+export function snapshotVoicePrefetch<T extends VoiceMeasurement>(measurement: T): T {
+  const pending = discarded.get(measurement);
+  if (!pending) return measurement;
+  discarded.delete(measurement);
+  if (pending.session.skipped) { measurement.voicePrefetch = 'none'; return measurement; }
+  measurement.voicePrefetchPlanSource = pending.timing.planSource;
+  if (pending.timing.searchMs !== undefined) measurement.voicePrefetchMs = pending.timing.searchMs;
+  else measurement.voicePrefetchElapsedAtResponseMs = Math.round(performance.now() - pending.started);
+  return measurement;
+}
+
+async function useRecordPrefetch(turn: VoiceTurn | undefined, request: AnswerTurn | undefined, measurement?: VoiceMeasurement) {
+  const pending = turn?.prefetch;
+  if (turn && measurement) measurement.voicePrefetch = 'none';
+  if (!pending || pending.session.skipped) return;
+  const matches = request?.route?.type === 'nonconformity' && turn.route?.correctedQuestion === null && turn.reading?.resolution
+    && request.question === turn.question && request.department?.value === pending.department?.value
+    && request.department?.term === pending.department?.term;
+  if (!matches) {
+    if (measurement) {
+      measurement.voicePrefetch = 'discarded';
+      discarded.set(measurement, pending);
+      if (pending.timing.searchMs !== undefined) snapshotVoicePrefetch(measurement);
+    }
+    return;
+  }
+  const start = performance.now();
+  const result = await pending.result;
+  if (pending.session.skipped) return;
+  if (measurement) {
+    measurement.voicePrefetch = result ? 'used' : 'failed';
+    measurement.voicePrefetchMs = pending.timing.searchMs;
+    measurement.voicePrefetchPlanSource = pending.timing.planSource;
+    measurement.voicePrefetchWaitMs = Math.round(performance.now() - start);
+    measurement.searchMs = measurement.voicePrefetchWaitMs;
+    if (result) measurement.planSource = pending.timing.planSource;
+  }
+  return { result, commit: result ? pending.session.commit : undefined };
 }
 
 export function markVoiceSentence(measurement?: VoiceMeasurement) {
@@ -80,7 +151,7 @@ export async function prepareVoiceAnswer(
   measurement?: VoiceMeasurement,
   // option: the department chosen after a spoken record search asked back. guideFollowUp: the turn continues an operation guide.
   pending?: { messages: VoiceHistory; option: string | undefined; guideFollowUp: boolean },
-  records?: { worker: VoiceRecordSearch | undefined; caller: BusinessHermesConsultationCaller; consultationId: string }
+  records?: VoiceRecords
 ) {
   const voiceText = turn?.direct ? await answer.directText(turn, clientDeviceId) : null;
   if (voiceText) markVoiceSentence(measurement);
@@ -99,11 +170,12 @@ export async function prepareVoiceAnswer(
   }
   const recordRequest = !worker ? undefined : pending?.option ? selectedVoiceDepartment(pending.messages, pending.option)
     : pending?.guideFollowUp ? undefined : recordTurn;
-  const recordResult = recordRequest && records && worker ? await searchVoiceRecords(worker, recordRequest,
-    records.consultationId, hermesPrincipal(records.caller), measurement) : null;
+  const prefetched = await useRecordPrefetch(turn, recordRequest === recordTurn ? recordRequest : undefined, measurement);
+  const recordResult = prefetched ? prefetched.result : (recordRequest && records && worker ? await searchVoiceRecords(worker, recordRequest,
+    records.consultationId, hermesPrincipal(records.caller), measurement) : null);
   // recordFallback: a record question the worker did not answer goes to the existing path as it is in production.
   const recordType = type === 'nonconformity' || type === 'work_instruction' || type === 'record_search';
-  return { voiceText, departmentCandidate, recordRequest: recordResult ? recordRequest : undefined, recordResult, recordFallback: recordType && !recordResult };
+  return { voiceText, departmentCandidate, commit: prefetched?.commit, recordRequest: recordResult ? recordRequest : undefined, recordResult, recordFallback: recordType && !recordResult };
 }
 
 export function resolveWithVoiceReading(
@@ -161,8 +233,8 @@ export class BusinessHermesVoiceAnswer {
 
   /** measurement には振り分けの種類と時間を voiceRoute として残す(本番の記録で前後を比べるため)。 */
   async route(input: { message: string; voice: BusinessHermesVoiceInput; clientDeviceId?: string; history: ReadonlyArray<{ role: string; content: string }>; signal?: AbortSignal;
-    measurement?: Record<string, unknown> }): Promise<VoiceTurn> {
-    return record(await this.classify(input.message, input.voice, input.history, input.signal, input.clientDeviceId), input.measurement);
+    records?: VoiceRecords; measurement?: Record<string, unknown> }): Promise<VoiceTurn> {
+    return record(await this.classify(input.message, input.voice, input.history, input.signal, input.clientDeviceId, input.records), input.measurement);
   }
 
   /**
@@ -178,44 +250,43 @@ export class BusinessHermesVoiceAnswer {
   }
 
   private async classify(message: string, voice: BusinessHermesVoiceInput | undefined, history: ReadonlyArray<{ role: string; content: string }>,
-    signal: AbortSignal | undefined, clientDeviceId?: string): Promise<VoiceTurn> {
+    signal: AbortSignal | undefined, clientDeviceId?: string, records?: VoiceRecords): Promise<VoiceTurn> {
     const started = performance.now();
     const repetitionLoop = isRepetitionLoop(message);
     const previousQuestion = history.slice().reverse().find((entry) => entry.role === 'user' && !isRepetitionLoop(entry.content))?.content;
     const input = { message, speechAlternatives: voice?.speechAlternatives,
       ...(previousQuestion ? { previousQuestion } : {}), ...(repetitionLoop ? { repetitionLoop } : {}), signal };
-    const reader = voice && this.understanding;
-    const fast = reader?.classify({ ...input, repetitionLoop });
-    const classified = performance.now();
-    let route = fast?.route ?? await this.router.route(input);
-    let question = route?.correctedQuestion ?? message;
-    const readingStarted = performance.now();
-    let reading = await reader?.readConditions(route?.type ?? 'complex', question, clientDeviceId);
-    let finished = performance.now();
-    let source: 'fast' | 'llm' = fast?.route ? 'fast' : 'llm';
-    // A fast guess stands only if every word of the question was read as its subject or a condition.
-    let readingMs = finished - readingStarted;
-    if (reader && source === 'fast' && reading?.unexplained?.length) {
-      route = await this.router.route(input);
+    const local = await localVoiceRoute({ ...input, repetitionLoop }, voice && this.understanding, clientDeviceId);
+    let { route, question, reading } = local;
+    const source = route ? local.source : 'llm';
+    let understandingMs = performance.now() - started;
+    let prefetch: RecordPrefetch | undefined;
+    if (!route) {
+      const routing = this.router.route(input);
+      if (local.initial && records?.worker?.isEnabled() && !signal?.aborted) prefetch = startRecordPrefetch(records, message, local.initial);
+      route = await routing;
       question = route?.correctedQuestion ?? message;
       const rereadStarted = performance.now();
-      reading = await reader.readConditions(route?.type ?? 'complex', question, clientDeviceId);
-      finished = performance.now();
-      readingMs = finished - rereadStarted;
-      source = 'llm';
+      reading = await local.readAfterRouting(route?.type ?? 'complex', question);
+      understandingMs += performance.now() - rereadStarted;
     }
+    const finished = performance.now();
     const type = route?.type;
     const direct = type === 'grinding_schedule' || type === 'grinding_arrived'
       ? !outsideGrindingBoard(message) && !outsideGrindingBoard(question)
       : type !== undefined && DIRECT_TYPES.includes(type);
-    return {
-      route, question, reading,
+    const turn: VoiceTurn = {
+      route, question, reading, prefetch,
       direct,
       diagnostic: { type: route?.type ?? null, elapsedMs: finished - started, corrected: Boolean(route?.correctedQuestion),
-        source, confidence: fast?.confidence ?? 0,
-        understandingMs: (classified - started) + readingMs, conditions: reading?.conditions ?? {},
+        source, confidence: local.confidence, candidateMs: Math.round(local.candidateMs),
+        understandingMs, conditions: reading?.conditions ?? {},
         ...(repetitionLoop ? { repetitionLoop: true as const } : {}) }
     };
+    if (source === 'vocabulary' && process.env.BUSINESS_HERMES_VOICE_SHADOW_ROUTE !== '0') {
+      shadowRoutes.set(turn.diagnostic, () => this.router.route({ ...input, signal: undefined }));
+    }
+    return turn;
   }
 
   async directText(turn: VoiceTurn, clientDeviceId: string | undefined): Promise<string | null> {
@@ -258,9 +329,6 @@ export class BusinessHermesVoiceAnswer {
   }
 }
 
-function isRepetitionLoop(text: string): boolean {
-  return repetitionCoverage(text) >= REPETITION_LOOP_COVERAGE;
-}
 
 // Voice skips the choice step, so the turn is timed as an answer.
 function record(turn: VoiceTurn, measurement: Record<string, unknown> | undefined): VoiceTurn {
@@ -345,8 +413,8 @@ function spokenRecords(result: HermesTrialAnswer, request: AnswerTurn) {
 }
 
 /** 声の記録検索を文字の記録検索と同じ worker で答えた結果を記録する。worker が使えないときは prepareVoiceAnswer が今の経路へ回す。 */
-export async function answerVoiceRecords<R, C>(context: StoreContext<R, C>, voiceAnswer: Pick<BusinessHermesVoiceAnswer, 'store'>, input: {
-  result: HermesTrialAnswer; consultationId: string; request: AnswerTurn;
+export async function answerVoiceRecords<R extends { status: string }, C>(context: StoreContext<R, C>, voiceAnswer: Pick<BusinessHermesVoiceAnswer, 'store'>, input: {
+  result: HermesTrialAnswer; consultationId: string; request: AnswerTurn; commit?: () => void;
   measurement?: VoiceMeasurement & { answerMessageId?: string }; signal?: AbortSignal; receiptLog?: Pick<ReceiptLog, 'append'>;
   requestId: string; title: string | undefined;
 }): Promise<R | VoiceReadyResponse<C>> {
@@ -357,8 +425,12 @@ export async function answerVoiceRecords<R, C>(context: StoreContext<R, C>, voic
     hermesReceipt: { ...result.receipt, question: request.question }
   });
   markVoiceSentence(measurement);
-  return voiceAnswer.store(context, consultationId, spokenRecords(result, request), request, measurement, input.title, result);
+  const saved = await voiceAnswer.store(context, consultationId, spokenRecords(result, request), request, measurement, input.title, result);
+  if (!input.signal?.aborted && saved.status === 'ready') input.commit?.();
+  return saved;
 }
+
+const shadowRoutes = new WeakMap<VoiceTurn['diagnostic'], () => Promise<VoiceRoute | null>>();
 
 /** 声の質問1つの時間を1行に残す。端末で測った長さ(voiceTiming)があれば同じ行に載せる。 */
 export function logVoiceTiming(consultationId: string, voice: BusinessHermesVoiceInput,
@@ -371,12 +443,28 @@ export function logVoiceTiming(consultationId: string, voice: BusinessHermesVoic
   }
   const route = measurement.voiceRoute;
   const timing = voice.timing;
+  const shadow = route && shadowRoutes.get(route);
+  if (route && shadow && result?.status === 'ready') {
+    shadowRoutes.delete(route);
+    const ids = { consultationId, userMessageId: measurement.userMessageId, vocabularyType: route.type };
+    setImmediate(async () => {
+      const start = performance.now();
+      let llmType = null;
+      try { llmType = (await shadow())?.type ?? null; } catch { /* 計測だけの失敗 */ }
+      logger.info({ ...ids, llmType, llmMs: Math.round(performance.now() - start) }, 'Business Hermes voice shadow route');
+    });
+  }
+  snapshotVoicePrefetch(measurement);
   logger.info({
     kind: 'voice-timing', status: result?.status ?? 'error', utteranceId: timing?.utteranceId ?? null,
     speechEndToSendMs: timing?.speechEndToSendMs ?? null, transcribeMs: timing?.transcribeMs ?? null,
     consultationId, userMessageId: measurement.userMessageId ?? null, runId: measurement.runId ?? null,
     receivedAt, routeMs: route ? Math.round(route.elapsedMs) : null, source: route?.source ?? null,
     type: route?.type ?? null, searchMs: measurement.searchMs ?? null, planSource: measurement.planSource ?? null,
+    voicePrefetch: measurement.voicePrefetch ?? 'none', voicePrefetchMs: measurement.voicePrefetchMs ?? null,
+    candidateMs: route?.candidateMs ?? null, voicePrefetchWaitMs: measurement.voicePrefetchWaitMs ?? null,
+    voicePrefetchElapsedAtResponseMs: measurement.voicePrefetchElapsedAtResponseMs ?? null,
+    voicePrefetchPlanSource: measurement.voicePrefetchPlanSource ?? null,
     prebuilt: route?.prebuilt ?? null, answerMs: route?.answerMs ?? null,
     firstSentenceMs: firstSentenceMs ?? null
   }, 'Business Hermes voice timing');
