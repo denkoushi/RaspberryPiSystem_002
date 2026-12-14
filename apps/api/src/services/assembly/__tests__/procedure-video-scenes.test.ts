@@ -25,7 +25,7 @@ function harness() {
     expect(inTransaction).toBe(false);
     await writeFile(poster, Buffer.from('scene jpeg'));
   }) };
-  return { db, scene, store, transcoder, service: new ProcedureVideoService(db as never, store as never, undefined, transcoder as never) };
+  return { db, scene, store, transcoder, service: new ProcedureVideoService(db as never, store as never, transcoder as never) };
 }
 afterEach(() => vi.restoreAllMocks());
 describe('procedure-video scenes service', () => {

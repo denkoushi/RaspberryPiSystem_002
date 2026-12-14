@@ -37,15 +37,14 @@ function harness(deny: 'view' | 'write' | null = null) {
       stream: Readable.from([Buffer.from('0123456789').subarray(options?.start ?? 0, options?.end === undefined ? undefined : options.end + 1)]),
     })),
   };
-  const access = { requireAccessPassword: vi.fn().mockResolvedValue(undefined) };
   const app = Fastify(); registerErrorHandler(app);
-  const service = new ProcedureVideoService(db as never, store as never, access as never, { posterAt: vi.fn().mockRejectedValue(new Error('poster extraction failed')) } as never);
+  const service = new ProcedureVideoService(db as never, store as never, { posterAt: vi.fn().mockRejectedValue(new Error('poster extraction failed')) } as never);
   vi.spyOn(service, 'readFile');
   registerProcedureVideoRoutes(app, { service,
     allowView: async () => { if (deny === 'view') throw new ApiError(403, '権限がありません'); },
     allowWriteKiosk: async () => { if (deny === 'write') throw new ApiError(403, '権限がありません'); },
   });
-  return { app, db, store, access, video, scene, service };
+  return { app, db, store, video, scene, service };
 }
 const apps: ReturnType<typeof Fastify>[] = [];
 function setup(deny: 'view' | 'write' | null = null) { const h = harness(deny); apps.push(h.app); return h; }
@@ -169,7 +168,7 @@ describe('procedure-video routes', () => {
   });
   it('replaces page video ordering under a document lock without the overlay access password', async () => {
     const h = setup(); const response = await h.app.inject({ method: 'PUT', url: pagePath, payload: { videoIds: [secondId, id], accessPassword: 'secret' } });
-    expect(response.statusCode).toBe(200); expect(h.access.requireAccessPassword).not.toHaveBeenCalled();
+    expect(response.statusCode).toBe(200);
     expect(h.db.procedureVideoLink.deleteMany).toHaveBeenCalledWith({ where: { assemblyProcedureDocumentId: id, pageIndex: 0 } });
     expect(h.db.procedureVideoLink.createMany).toHaveBeenCalledWith({ data: [{ videoId: secondId, sceneId: null, assemblyProcedureDocumentId: id, pageIndex: 0, sortOrder: 0 }, { videoId: id, sceneId: null, assemblyProcedureDocumentId: id, pageIndex: 0, sortOrder: 1 }] });
     expect((await h.app.inject(pagePath)).json().videos).toHaveLength(1);
