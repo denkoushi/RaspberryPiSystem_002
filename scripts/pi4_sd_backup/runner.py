@@ -14,6 +14,7 @@ import os
 import subprocess
 import sys
 import tempfile
+import time
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable, Mapping, Sequence
@@ -56,9 +57,18 @@ class Settings:
     targets_file: str
     ssh_user: str
     mirror_root: str = DEFAULT_MIRROR_ROOT
+    rsync_bwlimit: int = plan.DEFAULT_RSYNC_BWLIMIT
+    rsync_retries: int = 2
+    rsync_retry_wait_seconds: int = 300
 
     @classmethod
     def from_env(cls, env: Mapping[str, str]) -> "Settings":
+        def nonnegative_int(name: str, default: int) -> int:
+            value = env.get(name, str(default))
+            if not value.isascii() or not value.isdecimal():
+                raise plan.PlanError(f"{name} must be a non-negative integer")
+            return int(value)
+
         return cls(
             repository=env.get("PI4_SD_BACKUP_REPOSITORY", DEFAULT_REPOSITORY),
             # An empty value turns the off-site copy off.
@@ -68,6 +78,11 @@ class Settings:
             targets_file=env.get("PI4_SD_BACKUP_TARGETS", DEFAULT_TARGETS_FILE),
             ssh_user=env.get("PI4_SD_BACKUP_PI5_SSH_USER", ""),
             mirror_root=env.get("PI4_SD_BACKUP_MIRROR_ROOT", DEFAULT_MIRROR_ROOT),
+            rsync_bwlimit=nonnegative_int("PI4_SD_BACKUP_RSYNC_BWLIMIT", cls.rsync_bwlimit),
+            rsync_retries=nonnegative_int("PI4_SD_BACKUP_RSYNC_RETRIES", cls.rsync_retries),
+            rsync_retry_wait_seconds=nonnegative_int(
+                "PI4_SD_BACKUP_RSYNC_RETRY_WAIT_SECONDS", cls.rsync_retry_wait_seconds
+            ),
         )
 
     def restic_env(self, repository: str) -> dict[str, str]:
@@ -163,7 +178,12 @@ def copy_offsite(settings: Settings, offsite: Restic) -> bool:
     return True
 
 
-def fetch_mirrors(settings: Settings, target: plan.Target, run: Run) -> bool:
+def fetch_mirrors(
+    settings: Settings,
+    target: plan.Target,
+    run: Run,
+    sleep: Callable[[float], None] = time.sleep,
+) -> bool:
     """Bring the kiosk's mirrors up to date; False when any rsync failed."""
 
     # The mirrors hold the kiosks' files unencrypted, including their SSH host keys,
@@ -174,12 +194,13 @@ def fetch_mirrors(settings: Settings, target: plan.Target, run: Run) -> bool:
     for part in plan.MIRRORED_PARTS:
         mirror = plan.mirror_path(root, target.host, part)
         mirror.mkdir(mode=0o700, parents=True, exist_ok=True)
-        result = run(
-            plan.rsync_args(target, part, mirror, ssh_user=settings.ssh_user),
-            check=False,
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.PIPE,
-        )
+        args = plan.rsync_args(target, part, mirror, ssh_user=settings.ssh_user, bwlimit=settings.rsync_bwlimit)
+        for attempt in range(settings.rsync_retries + 1):
+            result = run(args, check=False, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
+            if result.returncode != 255 or attempt == settings.rsync_retries:
+                break
+            log("fetch_retry", host=target.host, part=part, attempt=attempt + 1, exit_code=result.returncode)
+            sleep(settings.rsync_retry_wait_seconds)
         if result.returncode not in plan.RSYNC_OK_EXIT_CODES:
             log("fetch_failed", host=target.host, part=part, exit_code=result.returncode, **stderr_fields(result.stderr))
             return False
