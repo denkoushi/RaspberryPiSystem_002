@@ -34,7 +34,7 @@ export function DgxResourceStatusPanel({ overview, stopControls }: { overview: D
           <div className="dgx-name">{returning ? profile?.displayName ?? 'モデルを読み込み中' : running ? business.activeProfile?.displayName ?? 'モデル名を確認できません' : business.llm.state === 'unconfigured' ? '状態を確認できません' : '業務 LLM 停止'}</div>
           <div className="dgx-spec">{running || returning ? <>
             {profile?.quantizationLabel && <span>{profile.quantizationLabel}</span>}
-            {profile && <span>{profile.backendLabel}</span>}
+            {profile?.backendLabel && <span>{profile.backendLabel}</span>}
             {profile?.supportsVision && <span>▧ 画像対応</span>}
           </> : <span>{business.llm.state === 'unconfigured' ? '接続設定を確認してください' : 'キオスクの AI 機能は使えません'}</span>}</div>
         </div>

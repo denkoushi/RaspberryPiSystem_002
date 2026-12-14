@@ -35,7 +35,7 @@ export type DgxResourceOverview = {
     powerW: number | null;
   };
   modelProfiles: Array<ProfileLabel & {
-    backendLabel: 'vLLM' | 'llama.cpp' | '不明';
+    backendLabel: 'vLLM' | 'llama.cpp' | null;
     quantizationLabel: string | null;
     requiredBytes: number | null;
     fitAvailableBytes: number | null;
@@ -52,6 +52,7 @@ export type DgxResourceOverview = {
   }>;
   modelProfilesAvailable: boolean;
   businessReturn: DgxBusinessReturn;
+  lastDgxChange: { at: string; message: string } | null;
   alerts: Array<{ id: string; messageJa: string }>;
 };
 export type DgxResourceActionBody =
