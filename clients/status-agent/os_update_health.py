@@ -28,7 +28,7 @@ RESULTS = {"pending", "success", "failed", "skipped_locked", "skipped_window", "
 LogEntry = dict[str, object]
 
 
-def _timestamp(value: object) -> Optional[dt.datetime]:
+def parse_timestamp(value: object) -> Optional[dt.datetime]:
     if not isinstance(value, str):
         return None
     try:
@@ -108,7 +108,7 @@ def _stored_requests(path: Path) -> list[dict]:
     return [
         request for request in requests
         if isinstance(request, dict) and isinstance(request.get("id"), str)
-        and _timestamp(request.get("expiresAt")) and _timestamp(request.get("receivedAt"))
+        and parse_timestamp(request.get("expiresAt")) and parse_timestamp(request.get("receivedAt"))
         and isinstance(request.get("baseline"), dict)
     ]
 
@@ -126,7 +126,7 @@ def add_early_update_report(state_dir: Path, payload: dict) -> None:
         now = dt.datetime.now(dt.timezone.utc)
         requests = []
         for request in _previous_requests(state_dir):
-            expiry = _timestamp(request["expiresAt"])
+            expiry = parse_timestamp(request["expiresAt"])
             if expiry and expiry > now:
                 requests.append({key: request[key] for key in ("id", "receivedAt", "baseline")})
         check = _read_early_json(state_dir / "state.json").get("check")
@@ -173,7 +173,7 @@ def receive_early_update_requests(state_dir: Path, response) -> None:
         seen = set()
         for request in requests:
             request_id, packages, expires_at = (request[key] for key in ("id", "packages", "expiresAt"))
-            expiry = _timestamp(expires_at)
+            expiry = parse_timestamp(expires_at)
             if (not isinstance(request_id, str) or not request_id or request_id in seen
                     or not isinstance(packages, list) or not packages or expiry is None
                     or not all(isinstance(name, str) and PACKAGE_NAME.fullmatch(name) for name in packages)):
@@ -201,7 +201,7 @@ def receive_early_update_requests(state_dir: Path, response) -> None:
 
 def _log_entry(signal: str, record: Mapping[str, object], update: Mapping[str, object], observed_at: str, recovery: bool) -> LogEntry:
     action = "recovery" if recovery else "unhealthy"
-    last_success = _timestamp(update.get("lastSuccessAt"))
+    last_success = parse_timestamp(update.get("lastSuccessAt"))
     context: dict[str, object] = {
         "category": "os_update_health",
         "action": action,
@@ -248,7 +248,7 @@ def collect_logs(config: Mapping[str, str], *, now: Optional[dt.datetime] = None
             stale_days = DEFAULT_STALE_DAYS
     except ValueError:
         stale_days = DEFAULT_STALE_DAYS
-    reference = _timestamp(update.get("lastSuccessAt")) or _timestamp(update.get("enabledAt"))
+    reference = parse_timestamp(update.get("lastSuccessAt")) or parse_timestamp(update.get("enabledAt"))
     active = {
         FAILED_SIGNAL: update["result"] == "failed",
         STALE_SIGNAL: reference is not None and (current - reference).total_seconds() > stale_days * 86400,
@@ -263,7 +263,7 @@ def collect_logs(config: Mapping[str, str], *, now: Optional[dt.datetime] = None
         if unhealthy:
             if not record or record.get("recoveryPending"):
                 record = {"episodeId": str(uuid.uuid4()), "alertEmitted": False, "recoveryPending": False}
-            last_attempt = _timestamp(record.get("lastAttemptAt"))
+            last_attempt = parse_timestamp(record.get("lastAttemptAt"))
             if not record.get("alertEmitted") and (last_attempt is None or current - last_attempt >= RETRY_INTERVAL):
                 logs.append(_log_entry(signal, record, update, observed_at, False))
                 record["lastAttemptAt"] = observed_at

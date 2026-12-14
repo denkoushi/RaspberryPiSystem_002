@@ -22,8 +22,10 @@ from typing import Callable, Dict, Mapping, Optional
 ROLLING_RELEASE_MODULES = (
     Path(__file__).resolve().parents[2] / "scripts/deploy/rolling_release"
 )
-if str(ROLLING_RELEASE_MODULES) not in sys.path:
-    sys.path.insert(0, str(ROLLING_RELEASE_MODULES))
+for _module_dir in (ROLLING_RELEASE_MODULES, Path(__file__).resolve().parent):
+    if str(_module_dir) not in sys.path:
+        sys.path.insert(0, str(_module_dir))
+import os_update_health  # noqa: E402
 import terminal_device_maintenance  # noqa: E402
 
 
@@ -293,18 +295,6 @@ def _log_entry(
     }
 
 
-def _parse_iso(value: object) -> Optional[dt.datetime]:
-    if not isinstance(value, str):
-        return None
-    try:
-        parsed = dt.datetime.fromisoformat(value)
-    except ValueError:
-        return None
-    if parsed.tzinfo is None:
-        return None
-    return parsed
-
-
 def _first_seen(
     state: Mapping[str, object], enabled: list[EnabledAgent], observed_at: str
 ) -> dict[str, str]:
@@ -313,12 +303,12 @@ def _first_seen(
     result: dict[str, str] = {}
     for entry in enabled:
         value = stored.get(entry.agent)
-        result[entry.agent] = value if _parse_iso(value) is not None else observed_at
+        result[entry.agent] = value if os_update_health.parse_timestamp(value) is not None else observed_at
     return result
 
 
 def _in_startup_grace(first_seen_at: str, now: dt.datetime) -> bool:
-    first_seen = _parse_iso(first_seen_at)
+    first_seen = os_update_health.parse_timestamp(first_seen_at)
     if first_seen is None:
         return False
     elapsed = (now - first_seen).total_seconds()
@@ -360,9 +350,16 @@ def collect(
     now: Optional[dt.datetime] = None,
 ) -> tuple[list[LogEntry], list[dict[str, object]]]:
     enabled = enabled_agents(config)
-    if not enabled:
-        return [], []
     path = state_path(config)
+    if not enabled:
+        # Forget first-seen times so re-enabling an agent starts a new startup grace.
+        if path.exists():
+            state = load_state(path)
+            if "agentsFirstSeenAt" in state:
+                updated = dict(state)
+                del updated["agentsFirstSeenAt"]
+                save_state(path, updated)
+        return [], []
     state = load_state(path)
     known_keys = {
         f"{entry.agent}:{signal}" for entry in enabled for signal in entry.signals

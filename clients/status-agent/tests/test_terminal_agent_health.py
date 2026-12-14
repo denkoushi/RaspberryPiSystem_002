@@ -254,6 +254,24 @@ class TerminalAgentHealthTest(unittest.TestCase):
             self.assertEqual(health.collect_logs(config, probe=unavailable, now=later), [])
             self.assertEqual(health.collect_logs(config, probe=unavailable, now=later), [])
 
+    def test_disabling_every_agent_forgets_first_seen_for_a_new_grace(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            config = self.config(directory)
+
+            def unavailable(_endpoint: str, _timeout: float):
+                raise TimeoutError("down")
+
+            health.collect_logs(config, probe=self.nfc_payload(), now=NOW)
+            config["TERMINAL_AGENTS_JSON"] = "[]"
+            health.collect_logs(config, probe=unavailable, now=AFTER_GRACE)
+            state = json.loads((Path(directory) / "health.json").read_text())
+            self.assertNotIn("agentsFirstSeenAt", state)
+
+            config["TERMINAL_AGENTS_JSON"] = agents_json("nfc")
+            later = AFTER_GRACE + dt.timedelta(seconds=60)
+            self.assertEqual(health.collect_logs(config, probe=unavailable, now=later), [])
+            self.assertEqual(health.collect_logs(config, probe=unavailable, now=later), [])
+
     def test_non_endpoint_signals_are_not_held_by_startup_grace(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             config = self.config(directory)
