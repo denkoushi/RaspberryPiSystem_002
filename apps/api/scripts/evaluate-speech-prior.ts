@@ -1,3 +1,5 @@
+// cd apps/api && VOICE_EVAL_DIR=/private/tmp/voice-eval VOICE_EVAL_PULL=1 node --import tsx scripts/evaluate-speech-prior.ts
+// VOICE_EVAL_DIR/references.tsv は1行ごとに utteranceId<TAB>正解の文。録音はリポジトリに入れない。
 import { readFileSync } from 'node:fs';
 import { isDeepStrictEqual } from 'node:util';
 import { getSpeechHintWords, SPEECH_CHAT_CONTEXT } from '../src/services/assembly/procedure-speech-hints.js';
@@ -5,6 +7,7 @@ import { buildReadingIndex, matchReadings, PRIOR_MARGIN, speechCandidates, type 
 import { addSpeechVocabulary } from '../src/services/assembly/procedure-speech-vocabulary.js';
 
 import * as main from './procedure-speech-reading-main.js';
+import { load, metrics, pull } from './voice-field-eval.js';
 
 // 画面の語彙と部署名だけで評価する。履歴や台本の文は索引に入れない。
 const words = new Set(getSpeechHintWords(SPEECH_CHAT_CONTEXT).filter(w => [...w].length >= 2));
@@ -144,6 +147,7 @@ async function evaluate(label: string, vocabulary: Set<string>, current?: Readin
 await evaluate('hints', words, index);
 // 本番の写しはリポジトリ外。API と同じ正規化・文字数制限で読み込む。
 const path = process.env.SPEECH_VOCAB_TSV;
+const fieldWords = new Set(words);
 if (path) {
   const production = new Set<string>();
   for (const hint of getSpeechHintWords(SPEECH_CHAT_CONTEXT)) addSpeechVocabulary(production, hint);
@@ -154,6 +158,7 @@ if (path) {
     if (production.size >= 50_000) break;
   }
   await evaluate('pi5', production);
+  for (const word of production) fieldWords.add(word);
 } else {
   console.warn('SPEECH_VOCAB_TSV 未指定のため本番語彙の比較は未実施');
 }
@@ -169,3 +174,19 @@ await compare('review neighbors', new Set(['研削', '交換', '砥石', '検査
   ['砥石の交換はいつ', '砥石の好感はいつ', '急ぎの検索はあるですか', '急ぎの検索はある？'], []);
 console.log('main 6ab84e24', { total, matched: total - differences, mismatches: differences });
 if (differences) process.exitCode = 1;
+
+const dir = process.env.VOICE_EVAL_DIR;
+if (dir) {
+  if (process.env.VOICE_EVAL_PULL === '1') await pull(dir);
+  const rows = load(dir);
+  const { b1, b2 } = metrics(rows, fieldWords);
+  console.log('B-1', JSON.stringify(b1));
+  console.log('B-2', JSON.stringify(b2));
+  if (process.env.VOICE_EVAL_SHOW_TEXT === '1') {
+    for (const { utteranceId, transcript, referenceText } of rows) {
+      if (b1.mismatches.includes(utteranceId)) console.log({ utteranceId, transcript, referenceText });
+    }
+  }
+} else {
+  console.log('現場の録音の評価は未実施');
+}
