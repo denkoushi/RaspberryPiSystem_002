@@ -1,12 +1,79 @@
 import { createRequire } from 'node:module';
 import { dirname, join } from 'node:path';
-import { katakanaToHiragana } from '@raspi-system/part-search-core';
-import kuromoji, { type IpadicFeatures, type Tokenizer } from 'kuromoji';
+import { deflateRawSync } from 'node:zlib';
+import kuromoji, { type ByteBuffer, type IpadicFeatures, type TokenInfoDictionary, type Tokenizer } from 'kuromoji';
 
+import type { PackedRows, SpeechLexicon } from './procedure-speech-lattice.js';
 import { neighbor, type ReadingIndex } from './procedure-speech-reading.js';
 
+// @types/kuromoji には辞書のバイナリ列と未知語の分類が宣言されていない。
+type Dictionary = TokenInfoDictionary & {
+  target_map: Record<number, number[]>;
+  dictionary: ByteBuffer;
+};
+
+function packRows(rows: (number[] | Int16Array)[]): PackedRows {
+  const offsets = new Uint32Array(rows.length + 1);
+  const chunks: Buffer[] = [];
+  for (let i = 0; i < rows.length; i++) {
+    offsets[i + 1] = offsets[i];
+    if (!rows[i]) continue;
+    const chunk = deflateRawSync(Int16Array.from(rows[i]), { chunkSize: 1024 });
+    chunks.push(chunk);
+    offsets[i + 1] += chunk.length;
+  }
+  return { offsets, data: Buffer.concat(chunks), cache: new Map(), cachedBytes: 0 };
+}
+
+function compactLexicon(tokenizer: Tokenizer<IpadicFeatures>, parts: Set<string>): SpeechLexicon {
+  const dict = tokenizer.token_info_dictionary as Dictionary;
+  const unk = tokenizer.unknown_dictionary as Dictionary & {
+    lookup(ch: string): { class_id: number; is_always_invoke: number; is_grouping: number };
+  };
+  const pos: string[] = [];
+  function entry(source: Dictionary, offset: number, tag: string) {
+    const id = source.dictionary.getShort(offset);
+    // 同梱の IPADIC は左右の連接 ID が同じで、ID ごとに品詞が一意。
+    if (id !== source.dictionary.getShort(offset + 2) || (pos[id] && pos[id] !== tag)) {
+      throw new Error('Incompatible IPADIC connection ID');
+    }
+    pos[id] = tag;
+    return { id, cost: source.dictionary.getShort(offset + 4) };
+  }
+  const categories = new Uint8Array(65536);
+  const unknown: SpeechLexicon['unknown'] = [];
+  for (let i = 0; i < categories.length; i++) {
+    const category = unk.lookup(String.fromCharCode(i));
+    const id = category.class_id;
+    categories[i] = id;
+    unknown[id] ??= {
+      always: category.is_always_invoke === 1, group: category.is_grouping === 1,
+      entries: unk.target_map[id].map(offset => entry(unk, offset, unk.getFeatures(String(offset)).split(',')[1]))
+    };
+  }
+  const groups: number[][] = new Array(categories.length);
+  for (const ids of Object.values(dict.target_map)) {
+    for (const offset of ids) {
+      const features = dict.getFeatures(String(offset)).split(',');
+      const [form, tag] = features;
+      const { id, cost } = entry(dict, offset, tag);
+      const reading = (tag === '名詞' || tag === '接頭詞') && parts.has(features[8]) ? features[8] : '';
+      if (form.length > 256 || reading.length > 255) throw new Error('IPADIC entry too long');
+      const group = groups[form.charCodeAt(0)] ??= [];
+      group.push((reading.length << 8) | (form.length - 1), id, cost);
+      for (let i = 1; i < form.length; i++) group.push(form.charCodeAt(i));
+      for (let i = 0; i < reading.length; i++) group.push(reading.charCodeAt(i));
+    }
+  }
+  // 先頭の2要素は連接行列の行数と列数。
+  const matrix = tokenizer.viterbi_searcher.connection_costs.buffer;
+  const costs = packRows(Array.from({ length: matrix[0] }, (_, i) =>
+    matrix.subarray(2 + i * matrix[1], 2 + (i + 1) * matrix[1])));
+  return { entries: packRows(groups), costs, pos, categories, unknown };
+}
+
 // 語彙更新専用。IPADIC と tokenizer はこのプロセスの終了時にまとめて解放する。
-async function build(words: Set<string>, questions: string[], hints: string[]): Promise<ReadingIndex> {
+async function build(words: Set<string>, questions: string[], hints: string[]): Promise<Omit<ReadingIndex, 'words'>> {
   const pkg = createRequire(import.meta.url).resolve('kuromoji/package.json');
   const tokenizer = await new Promise<Tokenizer<IpadicFeatures>>((resolve, reject) => {
     kuromoji.builder({ dicPath: join(dirname(pkg), 'dict') }).build((err, result) => {
@@ -14,21 +81,13 @@ async function build(words: Set<string>, questions: string[], hints: string[]): 
       else resolve(result);
     });
   });
-  const surfaces: ReadingIndex['surfaces'] = new Map();
-  let maxSurfaceLength = 0;
-  function remember({ surface_form: form, pos, reading }: Pick<IpadicFeatures, 'surface_form' | 'pos' | 'reading'>) {
-    if (!form || surfaces.has(form)) return;
-    surfaces.set(form, { pos, reading });
-    maxSurfaceLength = Math.max(maxSurfaceLength, form.length);
-  }
-  const readings = new Map<string, Set<string>>();
+  const readings = new Map<string, string[]>();
   const related = hints.filter(h => h.length >= 2);
   const screen = new Map(hints.map(h => [h, 2]));
   const sequences = new Set<string>();
   const history = new Map<string, number>();
   // 業務語・画面ヒントの中の並びと、左右の文脈が揃った確定履歴を分ける。
   function countSequences(tokens: IpadicFeatures[], confirmed = false) {
-    for (const token of tokens) remember(token);
     for (let i = 0; i < tokens.length; i++) {
       const left = neighbor(tokens, i - 1, -1);
       let word = '';
@@ -54,8 +113,8 @@ async function build(words: Set<string>, questions: string[], hints: string[]): 
     if (tokens.some(t => !t.reading || t.reading === '*')) continue;
     const reading = tokens.map(t => t.reading).join('');
     if (reading.replace(/[ャュョァィゥェォヮ]/g, '').length < 3) continue;
-    const forms = readings.get(reading) ?? new Set<string>();
-    forms.add(word);
+    const forms = readings.get(reading) ?? [];
+    forms.push(word);
     readings.set(reading, forms);
     maxReadingLength = Math.max(maxReadingLength, reading.length);
   }
@@ -69,41 +128,12 @@ async function build(words: Set<string>, questions: string[], hints: string[]): 
 
   // 「機械 + 化」などの直積は作らず、業務語の読みを構成できる部分だけを引く。
   const parts = new Set<string>();
-  const hiragana = new Set<string>();
   for (const reading of readings.keys()) {
     for (let i = 0; i < reading.length; i++) {
       for (let j = i + 1; j <= reading.length; j++) parts.add(reading.slice(i, j));
     }
-    // ひらがなは単独でも分割が不安定。名詞を含むか、助詞・助動詞がない場合だけ許す。
-    const tokens = tokenizer.tokenize(katakanaToHiragana(reading));
-    const noun = tokens.some(t => t.pos === '名詞' || t.pos === '接頭詞');
-    const inflected = tokens.some(t => t.pos === '助詞' || t.pos === '助動詞');
-    if (noun || !inflected) hiragana.add(reading);
   }
-
-  // kuromoji の IPADIC は trie ID → 単語 ID 群。getFeatures の 0/1/8 列は表記・品詞・読み。
-  const dict = tokenizer.token_info_dictionary;
-  const { target_map } = dict as typeof dict & { target_map: Record<number, number[]> };
-  for (const ids of Object.values(target_map)) {
-    let candidate: string | undefined;
-    for (const id of ids) {
-      const features = dict.getFeatures(String(id)).split(',');
-      const [form, pos] = features;
-      if (surfaces.has(form)) break;
-      if (pos === '助詞' || pos === '助動詞' || pos === '記号') {
-        remember({ surface_form: form, pos });
-        candidate = undefined;
-        break;
-      }
-      if ((pos === '名詞' || pos === '接頭詞') && parts.has(features[8])) candidate = form;
-    }
-    if (candidate) {
-      // 同じ表記に複数の読み・品詞がある場合は辞書の格納順で選ばない。
-      const tokens = tokenizer.tokenize(candidate);
-      if (tokens.length === 1) remember(tokens[0]);
-    }
-  }
-  return { surfaces, maxSurfaceLength, hiragana, words, readings, maxReadingLength, screen, sequences, history };
+  return { lexicon: compactLexicon(tokenizer, parts), readings, maxReadingLength, screen, sequences, history };
 }
 
 process.once('message', async ({ words, questions, hints }: {

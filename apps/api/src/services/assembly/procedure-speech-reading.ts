@@ -2,16 +2,12 @@ import { fork } from 'node:child_process';
 import { hiraganaToKatakana } from '@raspi-system/part-search-core';
 
 import { getSpeechHintWords, SPEECH_CHAT_CONTEXT } from './procedure-speech-hints.js';
-
-type Surface = { pos: string; reading?: string };
-type Token = Surface & { surface_form: string };
+import { speechTokens, type SpeechLexicon, type SpeechToken as Token } from './procedure-speech-lattice.js';
 
 export type ReadingIndex = {
-  surfaces: Map<string, Surface>;
-  maxSurfaceLength: number;
-  hiragana: Set<string>;
+  lexicon: SpeechLexicon;
   words: Set<string>;
-  readings: Map<string, Set<string>>;
+  readings: Map<string, string[]>;
   maxReadingLength: number;
   screen: Map<string, number>;
   sequences: Set<string>;
@@ -36,41 +32,29 @@ export function buildReadingIndex(words: Set<string>, questions: string[] = [],
   return new Promise((resolve, reject) => {
     const child = fork(entry, {
       execArgv: source ? ['--import', 'tsx'] : [],
+      stdio: ['ignore', 'inherit', 'pipe', 'ipc'],
       serialization: 'advanced'
     });
-    let result: ReadingIndex | undefined;
-    // 止まった子が次の更新と重なって辞書のメモリを積み上げないよう、時間で打ち切る。
-    const timer = setTimeout(() => child.kill('SIGKILL'), 10 * 60 * 1000);
-    child.once('message', (index: ReadingIndex) => { result = index; });
-    child.once('error', reject);
-    child.once('close', code => {
+    let result: Omit<ReadingIndex, 'words'> | undefined;
+    let stderr = '';
+    child.stderr?.setEncoding('utf8').on('data', chunk => { stderr = (stderr + chunk).slice(-1024); });
+    let timedOut = false;
+    const timer = setTimeout(() => {
+      timedOut = true;
+      child.kill('SIGKILL');
+    }, 10 * 60 * 1000);
+    child.once('message', (index: Omit<ReadingIndex, 'words'>) => { result = index; });
+    child.once('error', error => {
       clearTimeout(timer);
-      if (code === 0 && result) resolve(result);
-      else reject(new Error(`Speech reading index build failed (${code})`));
+      reject(new Error(`Speech reading index build failed (timeout=${timedOut}): ${error.message} ${stderr}`));
     });
-    child.send({ words, questions, hints });
+    child.once('close', (code, signal) => {
+      clearTimeout(timer);
+      if (code === 0 && result && !timedOut) resolve({ ...result, words });
+      else reject(new Error(`Speech reading index build failed (code=${code}, signal=${signal}, timeout=${timedOut}): ${stderr}`));
+    });
+    child.once('spawn', () => child.send({ words, questions, hints }));
   });
-}
-
-// 語彙・履歴と同音語の表記を最長一致で区切る。未知のカタカナ語はまとめて読みとして使う。
-function lookupSurfaces(text: string, index: ReadingIndex) {
-  const tokens: Token[] = [];
-  for (let i = 0; i < text.length;) {
-    let end = Math.min(text.length, i + index.maxSurfaceLength);
-    while (end > i && !index.surfaces.has(text.slice(i, end))) end--;
-    if (end > i) {
-      const form = text.slice(i, end);
-      tokens.push({ surface_form: form, ...index.surfaces.get(form)! });
-      i = end;
-      continue;
-    }
-    const katakana = /^[ァ-ヺー]+/u.exec(text.slice(i))?.[0];
-    const form = katakana ?? String.fromCodePoint(text.codePointAt(i)!);
-    const pos = katakana ? '名詞' : /[\p{P}\p{S}\s]/u.test(form) ? '記号' : 'その他';
-    tokens.push({ surface_form: form, pos });
-    i += form.length;
-  }
-  return tokens;
 }
 
 const kana = /^[ぁ-ゖァ-ヺー]+$/u;
@@ -79,10 +63,10 @@ const kana = /^[ぁ-ゖァ-ヺー]+$/u;
 // Unknown kana have no IPADIC reading, but their surface gives the reading directly.
 function heardReading(token: Token) {
   const form = token.surface_form;
-  const isKana = kana.test(form);
   if (token.pos !== '名詞' && token.pos !== '接頭詞') return '';
-  if (token.reading && token.reading !== '*') return token.reading;
-  return isKana ? hiraganaToKatakana(form) : '';
+  // 既知語の空文字は照合対象外。未知語だけが読み未定義。
+  if (token.reading !== undefined) return token.reading;
+  return kana.test(form) ? hiraganaToKatakana(form) : '';
 }
 
 type Span = { start: number; end: number };
@@ -90,7 +74,7 @@ type Hit = Span & { from: string; forms: string[] };
 export type SpeechReplacement = { start: number; from: string; to: string };
 
 export function matchReadings(text: string, index: ReadingIndex, canonical = false) {
-  const tokens = lookupSurfaces(text, index);
+  const tokens = speechTokens(text, index.lexicon);
   // Spans are character offsets in the heard text.
   const offsets: number[] = [0];
   for (const t of tokens) offsets.push(offsets[offsets.length - 1] + t.surface_form.length);
@@ -114,21 +98,24 @@ export function matchReadings(text: string, index: ReadingIndex, canonical = fal
       // A heard business word is still offered its same-reading business words; the score decides.
       const business = index.readings.get(reading);
       if (!business) continue;
-      const forms = canonical ? [reading] : [...business].filter(form => form !== from);
+      const forms = canonical ? [reading] : business.filter(form => form !== from);
       if (forms.length) hits.push({ start: offsets[start], end: offsets[i + 1], from, forms });
     }
   }
-  // ひらがなの読みは表記の境界をまたぐため、作成時に品詞を確認したものを直接引く。
+  // ひらがなは語の境界をまたぐため、発話中で重なる語の品詞で判定する。
   for (const run of text.matchAll(/[ぁ-ゖー]{3,}/gu)) {
     const kanaRun = hiraganaToKatakana(run[0]);
     for (let i = 0; i <= kanaRun.length - 3; i++) {
       for (let j = i + 3; j <= Math.min(kanaRun.length, i + index.maxReadingLength); j++) {
         const reading = kanaRun.slice(i, j);
         const set = index.readings.get(reading);
-        if (!set || !index.hiragana.has(reading)) continue;
+        if (!set) continue;
         const heard = run[0].slice(i, j);
         const span = { start: run.index! + i, end: run.index! + j };
-        hits.push({ ...span, from: heard, forms: canonical ? [reading] : [...set].filter(form => form !== heard) });
+        const parts = tokens.filter((_, i) => offsets[i] < span.end && span.start < offsets[i + 1]);
+        const noun = parts.some(t => t.pos === '名詞' || t.pos === '接頭詞');
+        const inflected = parts.some(t => t.pos === '助詞' || t.pos === '助動詞');
+        if (noun || !inflected) hits.push({ ...span, from: heard, forms: canonical ? [reading] : set.filter(form => form !== heard) });
       }
     }
   }
