@@ -1112,8 +1112,6 @@ export class PartMeasurementTemplateService {
       : null;
 
     await prisma.$transaction(async (tx) => {
-      // 値は記録表の削除で連鎖して消えない(RESTRICT)ので、評価用の記録表の値を先に消す
-      await tx.partMeasurementResult.deleteMany({ where: { sheet: { templateId } } });
       await tx.partMeasurementSheet.deleteMany({ where: { templateId } });
       await tx.partMeasurementTemplate.delete({ where: { id: templateId } });
       if (mayDeleteVisual && visualTemplateId) {

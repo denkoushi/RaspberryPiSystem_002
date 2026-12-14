@@ -10,9 +10,6 @@ const { prismaMock, deleteDrawingMock } = vi.hoisted(() => ({
       delete: vi.fn(),
       count: vi.fn()
     },
-    partMeasurementResult: {
-      deleteMany: vi.fn()
-    },
     partMeasurementSheet: {
       deleteMany: vi.fn()
     },
@@ -43,7 +40,6 @@ describe('cleanupInspectionDrawingEvaluationTemplate', () => {
     prismaMock.$transaction.mockImplementation(async (fn: (tx: typeof prismaMock) => Promise<void>) =>
       fn(prismaMock)
     );
-    prismaMock.partMeasurementResult.deleteMany.mockResolvedValue({ count: 0 });
     prismaMock.partMeasurementSheet.deleteMany.mockResolvedValue({ count: 0 });
     prismaMock.partMeasurementTemplate.delete.mockResolvedValue({});
     prismaMock.partMeasurementTemplate.count.mockResolvedValue(0);
