@@ -55,12 +55,14 @@ class SourcePolicyTests(unittest.TestCase):
             (root / "config/backup.json").write_text("{}\n")
             (root / "storage/photos").mkdir(parents=True)
             (root / "storage/photos/photo.jpg").write_bytes(b"photo")
+            (root / "storage/voice-eval").mkdir()
             policy = default_policy(root, root / "dr-credentials")
 
             selection = resolve(policy)
 
             self.assertIn("runtime-config", selection.categories)
             self.assertIn("photos", selection.categories)
+            self.assertNotIn(root / "storage/voice-eval", selection.paths)
             self.assertIn("api-environment", {item.category for item in selection.missing_optional})
             self.assertNotIn("project-root", selection.paths)
 

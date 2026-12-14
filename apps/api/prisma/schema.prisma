@@ -7578,3 +7578,19 @@ model PalletTrackingDetection {
   @@index([frameId])
   @@map("pallet_tracking_detections")
 }
+
+model VoiceUtteranceRecord {
+  utteranceId    String   @id
+  consultationId String?
+  context        String
+  audioPath      String?
+  audioBytes     Int?
+  speechEnd      String?
+  marks          Json?
+  transcript     String?
+  referenceText  String?
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  @@map("voice_utterance_records")
+}
