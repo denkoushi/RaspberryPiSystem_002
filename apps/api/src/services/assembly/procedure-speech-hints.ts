@@ -1,5 +1,7 @@
 export { toWhisperPrompt } from '../inference/whisper-prompt.js';
 
+export const SPEECH_CHAT_CONTEXT = 'grinding-chat';
+
 // Short vocabulary from procedure-site-context.ts; put likely mishearings last.
 export const PROCEDURE_SPEECH_HINTS = {
   // web の apps/web/src/features/voice/voiceNavigation.ts と合わせる。
@@ -17,10 +19,10 @@ export const PROCEDURE_SPEECH_HINTS = {
     '芯振れ', '平行出し', '部組', 'タッチアップ', 'グリスアップ', '反KB', '反M側',
     'ガイドブロック', 'LMレール', 'サドル', 'Cキャップ', 'ボールねじASSY', 'LMガイド', 'シャコマン'
   ].join('、'),
-  'grinding-chat': [
+  [SPEECH_CHAT_CONTEXT]: [
     '資源CD', '製番', '伝票', '次工程', '検査', '今日', '何件', 'どこ', '進捗', '履歴',
     '未完了', '完了', '着完', '着の件数', 'まだ着になっていない', '完の件数',
-    '研削工程', '研削の進捗', '研削の着', '研削の完', '着', '完', '研削'
+    '研削工程', '研削の予定', '研削の進捗', '研削の着', '研削の完', '着', '完', '研削'
   ].join('、'),
   'procedure-grinding': [
     'ベース', 'サドル', 'スライダー', 'テーブル', '平面研削盤', 'NCプログラム',
