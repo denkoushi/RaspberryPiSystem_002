@@ -1,6 +1,6 @@
 import { catalogEntries } from './catalog.mjs';
 import { nextIsoDay, parsePeriods, previousIsoDay } from './period-parse.mjs';
-import { QUERY_PLAN_SCHEMA, validateQueryPlan } from './query-plan.mjs';
+import { DEFAULT_RESULT_LIMIT, QUERY_PLAN_SCHEMA, validateQueryPlan } from './query-plan.mjs';
 import { isParticleFragment, stripListedTerms, structuralWords } from './structural-text.mjs';
 import { findCandidateValues, hierarchyGroups, normalizeForMatch } from './value-index.mjs';
 
@@ -69,7 +69,7 @@ export function fastPlan(question, catalog, valueIndex, now, sourceHint) {
   }
   const counts = [...text.matchAll(/(\d+)\s*件/gu)];
   if (counts.length > 1) return null;
-  const limit = counts.length ? Number(counts[0][1]) : 5;
+  const limit = counts.length ? Number(counts[0][1]) : DEFAULT_RESULT_LIMIT;
   if (counts.length) text = text.replace(counts[0][0], ' ');
 
   const terms = indexedTerms(text, entry, valueIndex);

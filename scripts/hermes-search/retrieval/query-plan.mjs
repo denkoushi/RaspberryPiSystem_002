@@ -3,6 +3,8 @@ import { catalogEntries } from './catalog.mjs';
 import { normalizeForMatch } from './value-index.mjs';
 
 export const QUERY_PLAN_SCHEMA = 'hermes-query-plan/v1';
+// The number of records listed when the question names no count.
+export const DEFAULT_RESULT_LIMIT = 5;
 export const BREAKDOWN_AXES = ['cause', 'organization', 'month'];
 const OPS = new Set(['eq', 'in', 'not_in', 'before', 'after', 'between']);
 const DATE_OPS = new Set(['before', 'after', 'between']);
