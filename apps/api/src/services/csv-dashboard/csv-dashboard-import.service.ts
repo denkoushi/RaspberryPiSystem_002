@@ -408,12 +408,20 @@ export class CsvDashboardImportService {
           '[CsvDashboardImportService] CSV dashboard ingestion failed for message'
         );
         if (provider === 'gmail' && messageId) {
-          await this.appendIngestRunAudit({
-            dashboardId,
-            messageId,
-            postProcessState: 'failed',
-            reason: error instanceof Error ? error.message : String(error),
-          });
+          try {
+            await this.appendIngestRunAudit({
+              dashboardId,
+              messageId,
+              postProcessState: 'failed',
+              reason: error instanceof Error ? error.message : String(error),
+            });
+          } catch (auditError) {
+            // 記録の失敗で、取り込めた分の後の計算を止めない。
+            logger?.error(
+              { err: auditError, dashboardId, messageId },
+              '[CsvDashboardImportService] Failed to record ingest failure audit'
+            );
+          }
         }
       };
 

@@ -129,6 +129,27 @@ describe('CsvDashboardImportService ingest behavior', () => {
       );
     });
 
+    it('still recalculates once when recording a mid-batch ingest failure also fails', async () => {
+      const { ingest, ingestFromGmail, postIngest, runs } = setupBatch();
+      const ingestError = new Error('db write failed');
+      ingestFromGmail.mockImplementation(async (_id: string, _csv: string, messageId: string) => {
+        if (messageId === 'message-000002') throw ingestError;
+        return runs[messageIds.indexOf(messageId)];
+      });
+      findFirstMock.mockImplementation(async (args: { where: { messageId: string } }) => {
+        if (args.where.messageId === 'message-000002') throw new Error('audit write failed');
+        return { id: 'ingest-run-1', errorMessage: null };
+      });
+
+      await expect(ingest()).rejects.toBe(ingestError);
+      expect(postIngest).toHaveBeenCalledExactlyOnceWith({
+        dashboardId: PRODUCTION_SCHEDULE_DASHBOARD_ID,
+        ingestSource: 'gmail',
+        ingestRunId: runs[2].ingestRunId,
+        rowsProcessed: 3,
+      });
+    });
+
     it('leaves all schedule messages unread on post-ingest failure and retries on the next batch', async () => {
       const { ingest, ingestFromGmail, postIngest, storageProvider } = setupBatch();
       // Even errors normally classified as non-retriable CSV failures must leave the batch intact.
