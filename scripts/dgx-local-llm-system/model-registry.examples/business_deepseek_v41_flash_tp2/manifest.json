@@ -1,6 +1,7 @@
 {
   "modelProfileId": "business_deepseek_v41_flash_tp2",
   "displayNameJa": "業務 DeepSeek V4.1 Flash (2台 TP2)",
+  "censored": false,
   "backend": "blue",
   "businessOrchestrationEligible": true,
   "enabled": false,

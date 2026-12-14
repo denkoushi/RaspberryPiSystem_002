@@ -261,6 +261,10 @@ describe('switch console overview', () => {
       requiredBytes: 64 * 1024 ** 3, fitAvailableBytes: 1024 ** 3,
     });
   });
+  it('keeps the censorship unknown when the DGX does not state it', async () => {
+    const test = setup(); delete test.profile.censored;
+    expect((await test.svc.getOverview()).modelProfiles[0]).toMatchObject({ censored: null });
+  });
   it('reclaims the active model memory for a switch through the existing start contract', async () => {
     const test = setup(); test.setFreeMemory(1);
     test.upstream.profiles.push({ ...test.profile, id: 'model-b' });

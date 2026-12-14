@@ -59,11 +59,12 @@ describe('DGX switch console', () => {
     expect(row('画像モデル B').getByRole('button', { name: '切り替える' })).toBeEnabled();
     expect(row('大型モデル C').getByRole('button', { name: '切り替える' })).toBeDisabled();
     expect(row('大型モデル C').getByText('不足')).toBeInTheDocument();
-    expect(row('モデル D').getByText('保存先なし')).toBeInTheDocument();
+    expect(screen.queryByText('モデル D')).not.toBeInTheDocument();
+    expect(screen.getByText('4 件')).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: '起動' })).not.toBeInTheDocument();
     expect(screen.queryByText(/業務で使うモデル|未設定/)).not.toBeInTheDocument();
     expect(screen.queryByLabelText('注意')).not.toBeInTheDocument();
-    expect(screen.getAllByText('検閲あり')).toHaveLength(5);
+    expect(screen.getAllByText('検閲あり')).toHaveLength(4);
     expect(screen.getByText('検閲なしは個人用のため非表示')).toBeInTheDocument();
     expect(container.textContent).not.toMatch(/internal-|業務モデル|RETURN_TO_BUSINESS|not_observed|insufficient_memory|DGX_RESOURCE_|Strict Ready|指紋|KB-/);
   });
@@ -76,6 +77,12 @@ describe('DGX switch console', () => {
     expect(row('Qwen3.8').queryByText('検閲あり')).not.toBeInTheDocument();
     expect(row('Qwen3.8').queryByText('画像対応')).not.toBeInTheDocument();
     expect(screen.queryByText('検閲なしは個人用のため非表示')).not.toBeInTheDocument();
+  });
+  it('shows no censorship chip when the DGX does not state it', async () => {
+    const data = overview();
+    data.modelProfiles[1] = { ...data.modelProfiles[1], censored: null };
+    mount(data); await loaded();
+    expect(row('画像モデル B').queryByText('検閲あり')).not.toBeInTheDocument();
   });
   it('starts directly when stopped, with no stop control or stale active badge', async () => {
     const data = overview(); data.business.llm.state = 'down'; data.business.state = 'down';

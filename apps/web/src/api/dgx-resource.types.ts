@@ -39,7 +39,7 @@ export type DgxResourceOverview = {
     quantizationLabel: string | null;
     requiredBytes: number | null;
     fitAvailableBytes: number | null;
-    censored: boolean;
+    censored: boolean | null;
     unavailableKind: 'no_storage' | 'disabled' | 'insufficient_memory' | null;
     supportsVision: boolean;
     isActive: boolean;
