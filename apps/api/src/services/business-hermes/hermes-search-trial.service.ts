@@ -2,6 +2,7 @@ import { spawn, type ChildProcessByStdio, type ChildProcessWithoutNullStreams } 
 import type { Writable } from 'node:stream';
 import { randomUUID } from 'node:crypto';
 import {setPriority} from 'node:os';
+import type { UserRole } from '@prisma/client';
 import { z } from 'zod';
 import { loadProcedureMaterialRecords } from './procedure-material-hermes-source.service.js';
 import { BusinessHermesMcpService } from './business-hermes-mcp.service.js';
@@ -15,6 +16,12 @@ export type HermesPageContext = {
 };
 
 export type HermesPrincipal = { kind: 'kiosk' | 'viewer' | 'manager' | 'admin' };
+
+/** 呼び出し元(登録済みの端末か、ログインした人の役割)から記録検索の見える範囲を決める。文字と声の検索で同じものを使う。 */
+export function hermesPrincipal(caller: { kind: 'device' } | { kind: 'user'; role: UserRole }): HermesPrincipal {
+  if (caller.kind === 'device') return { kind: 'kiosk' };
+  return { kind: caller.role === 'ADMIN' ? 'admin' : caller.role === 'MANAGER' ? 'manager' : 'viewer' };
+}
 type HermesAnswerOptions = {
   principal?: HermesPrincipal;
   refine?: { axis: 'organization' | 'month' | 'cause'; field: string; value: string; planId?: string };

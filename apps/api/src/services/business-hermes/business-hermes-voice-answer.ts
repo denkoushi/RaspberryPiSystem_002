@@ -4,7 +4,7 @@ import { projectTrustedEvidence, evidenceKey, type ConsultationEvidence } from '
 import { logger } from '../../lib/logger.js';
 import { REPETITION_LOOP_COVERAGE, repetitionCoverage } from '../assembly/procedure-speech-repetition.js';
 import type { BusinessHermesSourceCandidate, BusinessHermesSourceResolution, BusinessHermesGroundedSearch, BusinessHermesMcpService } from './business-hermes-mcp.service.js';
-import type { HermesPrincipal, HermesSearchTrialService, HermesTrialAnswer } from './hermes-search-trial.service.js';
+import { hermesPrincipal, type HermesPrincipal, type HermesSearchTrialService, type HermesTrialAnswer } from './hermes-search-trial.service.js';
 import { createReceiptLog, type ReceiptLog } from './hermes-search-receipt-log.js';
 import { isOperationHowToQuestion, type KioskOperationGuideIndex } from '../assembly/kiosk-operation-guide.service.js';
 import type { GuideFamily } from '../assembly/kiosk-operation-guide-subject.js';
@@ -98,14 +98,10 @@ export async function prepareVoiceAnswer(
   const recordRequest = !worker ? undefined : pending?.option ? selectedVoiceDepartment(pending.messages, pending.option)
     : pending?.guideFollowUp ? undefined : recordTurn;
   const recordResult = recordRequest && records && worker ? await searchVoiceRecords(worker, recordRequest,
-    records.consultationId, voicePrincipal(records.caller), measurement) : null;
+    records.consultationId, hermesPrincipal(records.caller), measurement) : null;
   // recordFallback: a record question the worker did not answer goes to the existing path as it is in production.
   const recordType = type === 'nonconformity' || type === 'work_instruction' || type === 'record_search';
   return { voiceText, departmentCandidate, recordRequest: recordResult ? recordRequest : undefined, recordResult, recordFallback: recordType && !recordResult };
-}
-
-function voicePrincipal(caller: BusinessHermesConsultationCaller): HermesPrincipal {
-  return { kind: caller.kind === 'device' ? 'kiosk' : caller.role === 'ADMIN' ? 'admin' : caller.role === 'MANAGER' ? 'manager' : 'viewer' };
 }
 
 export function resolveWithVoiceReading(
