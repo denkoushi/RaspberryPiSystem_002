@@ -127,6 +127,13 @@ Qwen フラグを切る前に、画面で GLM か DeepSeek に切り替えてお
 取り出せない本文はそのまま返す。GLM宛ての要求は変えない。この変更はPi5の標準デプロイでは反映されず、
 `gateway-server.py` を `/srv/dgx/system-prod/bin/` へ配置してgatewayを再起動したときに効く。
 
+業務DeepSeekは画像を受け付ける（2026-12-14 に実機で画像内の文字と色を正しく読めた）。gatewayは png/jpeg/jpg/webp の
+base64 data URL の `image_url` だけを通し、外部URL・他形式・壊れたデータは非対応エラーにする。思考で `max_tokens` を
+使い切ると本文が空になるので、画像の要求には余裕のある上限（1500 程度）を付ける。有効にするには `gateway-server.py` の配置と
+gateway 再起動に加え、`model-registry.examples/business_deepseek_v41_flash_tp2/manifest.json` の `declaredCapabilities` を
+DGX の登録正本 `/srv/dgx/shared-models/registry/business_deepseek_v41_flash_tp2/manifest.json` に写し、DeepSeek を
+起動し直す（`active-model-profile.json` の `runtimeReadyCapabilities` は起動時に manifest から書かれ、Pi5 の API はこの値で画像機能を通す）。
+
 control-server再起動時、監視threadのない `loading` は `failed` / `business_control_restarted` に遷移する。
 次の `/start` で新しいgenerationを起動する。kitの置換anchor不一致は `business_kit_layout_mismatch` として
 停止前に拒否する。完全な準備検査はstart前または `business_tensorfold.py check` だけで実行し、statusはprepared markerを参照する。

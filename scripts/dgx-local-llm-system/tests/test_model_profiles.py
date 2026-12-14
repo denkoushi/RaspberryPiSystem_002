@@ -213,6 +213,21 @@ class ModelProfileTests(unittest.TestCase):
             api = model_profile_to_api(profile)
             self.assertEqual(api["status"], "unavailable")
             self.assertIn("unavailableReasonJa", api)
+            self.assertEqual(api["storageStatus"], "missing")
+            self.assertNotIn("censored", api)
+
+    def test_profile_reports_declared_censorship_only(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "registry"
+            for profile_id, extra in (("stated", {"censored": False}), ("unstated", {})):
+                self.write_manifest(root, profile_id, {
+                    "modelProfileId": profile_id, "displayNameJa": profile_id, "backend": "blue",
+                    "servedAlias": "system-prod-primary", "storageStatus": "shared_models", **extra,
+                })
+            api = {p.id: model_profile_to_api(p) for p in load_model_profiles(str(root))}
+            self.assertIs(api["stated"]["censored"], False)
+            self.assertNotIn("censored", api["unstated"])
+            self.assertEqual(api["unstated"]["storageStatus"], "shared_models")
 
     def test_model_storage_delete_preview_and_execute_removes_storage_only(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -332,7 +347,7 @@ class BusinessDeepseekManifestTests(unittest.TestCase):
             self.assertFalse(profile.enabled)
             self.assertTrue(profile.business_orchestration_eligible)
             self.assertEqual(profile.served_alias, 'system-prod-primary')
-            self.assertEqual(profile.declared_capabilities, ('text',))
+            self.assertEqual(profile.declared_capabilities, ('text', 'vision'))
             self.assertEqual(profile.expected_cold_start_sec, 900)
             self.assertEqual(profile.launcher_hints['blueAbliterated'], '0')
             self.assertEqual(profile.runtime_profile['engine'], 'control-server')

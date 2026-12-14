@@ -305,6 +305,32 @@ describe('business Hermes routes', () => {
     expect(recordVoiceTurn).toHaveBeenCalledTimes(1);
 
     consultationService.chat.mockClear();
+    const timing = { utteranceId: 'utt-1', speechEndToSendMs: 900, transcribeMs: 600 };
+    const timed = await send({ consultationId: id, message: '今日の検索の予定は', inputMode: 'voice', voiceTiming: timing });
+    expect(timed.statusCode).toBe(200);
+    expect(consultationService.chat.mock.calls[0]?.[0]).toEqual(expect.objectContaining({ voice: { speechAlternatives: undefined, timing } }));
+    const owner = vi.spyOn(prisma.businessHermesConsultation, 'findUnique')
+      .mockResolvedValue({ createdByUserId: 'manager', createdByClientDeviceId: null } as never);
+    const tts = await fixture.app.inject({
+      method: 'POST', url: `/assembly/business-hermes/consultations/${id}/voice-timing`, headers: { authorization: `Bearer ${token}` },
+      payload: { utteranceId: 'utt-1', ttsStartAfterResponseMs: 120 }
+    });
+    expect(tts.statusCode).toBe(204);
+    vi.spyOn(prisma.clientDevice, 'findUnique').mockResolvedValue({ id: 'device-a' } as never);
+    owner.mockResolvedValue({ createdByUserId: null, createdByClientDeviceId: 'device-b' } as never);
+    const foreign = await fixture.app.inject({
+      method: 'POST', url: `/assembly/business-hermes/consultations/${id}/voice-timing`, headers: { 'x-client-key': 'device-a' },
+      payload: { utteranceId: 'utt-2', ttsStartAfterResponseMs: 120 }
+    });
+    expect(foreign.statusCode).toBe(403);
+    const badTts = await fixture.app.inject({
+      method: 'POST', url: `/assembly/business-hermes/consultations/${id}/voice-timing`, headers: { authorization: `Bearer ${token}` },
+      payload: { utteranceId: 'utt-1', ttsStartAt: '2026-12-14T00:00:00Z' }
+    });
+    expect(badTts.statusCode).toBe(400);
+
+
+    consultationService.chat.mockClear();
     const rejected = [
       { consultationId: id, message: 'q', speechAlternatives: [alternative, alternative, alternative, alternative] },
       { consultationId: id, message: 'q', speechAlternatives: [{ text: 'x'.repeat(4_001), replacements: [] }] },
@@ -312,7 +338,9 @@ describe('business Hermes routes', () => {
       { consultationId: id, message: 'q', speechAlternatives: [{ text: 'q', replacements: [{ from: 'x'.repeat(41), to: 'b' }] }] },
       { consultationId: id, message: 'q', inputMode: 'text' },
       { messages: [{ role: 'user', content: 'q' }], speechAlternatives: [alternative] },
-      { messages: [{ role: 'user', content: 'q' }], inputMode: 'voice' }
+      { messages: [{ role: 'user', content: 'q' }], inputMode: 'voice' },
+      { consultationId: id, message: 'q', voiceTiming: { utteranceId: 'u', speechEndToSendMs: 1, transcribeMs: 1 } },
+      { consultationId: id, message: 'q', inputMode: 'voice', voiceTiming: { utteranceId: 'u', speechEndAt: '2026-12-14T00:00:00Z' } }
     ];
     for (const payload of rejected) {
       expect((await send(payload)).statusCode).toBe(400);

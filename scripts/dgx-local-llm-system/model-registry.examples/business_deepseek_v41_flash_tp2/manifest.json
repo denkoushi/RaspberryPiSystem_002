@@ -1,11 +1,12 @@
 {
   "modelProfileId": "business_deepseek_v41_flash_tp2",
   "displayNameJa": "業務 DeepSeek V4.1 Flash (2台 TP2)",
+  "censored": false,
   "backend": "blue",
   "businessOrchestrationEligible": true,
   "enabled": false,
   "servedAlias": "system-prod-primary",
-  "declaredCapabilities": ["text"],
+  "declaredCapabilities": ["text", "vision"],
   "visionRequiresMmproj": false,
   "sparkCount": 2,
   "expectedColdStartSec": 900,

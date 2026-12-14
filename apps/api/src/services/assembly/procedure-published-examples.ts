@@ -1,4 +1,5 @@
 import { prisma } from '../../lib/prisma.js';
+import { charBigrams } from '../../lib/text-bigrams.js';
 
 export type ProcedureSite = 'assembly' | 'grinding';
 export type PublishedProcedure = {
@@ -45,10 +46,7 @@ export async function loadPublishedProcedures(site: ProcedureSite): Promise<Publ
 }
 
 const normalize = (text: string) => text.replace(/\s/gu, '');
-function bigrams(text: string): Set<string> {
-  const chars = Array.from(normalize(text));
-  return new Set(chars.slice(1).map((char, i) => chars[i] + char));
-}
+const bigrams = charBigrams;
 export function selectPublishedExamples(documents: PublishedProcedure[], revisionRootId: string, pageTexts: string[]): string[] {
   const target = bigrams(pageTexts.join('\n'));
   const unique = new Map<string, string>();

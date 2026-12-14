@@ -15,7 +15,7 @@ import { assertConsultationWritable, type BusinessHermesConsultationCaller, type
 import { BusinessHermesScanResolver, type BusinessHermesScanResolution } from './business-hermes-scan.service.js';
 import { BusinessHermesAnswerCache, CACHED_QUESTION_PREFIX, SOURCE_QUESTION_PREFIX, experienceSchema, EXPERIENCE_KIND } from './business-hermes-answer-cache.js';
 import { BusinessHermesPreparedAnswer } from './business-hermes-prepared-answer.js';
-import { defaultVoiceAnswer, type BusinessHermesVoiceAnswer, type BusinessHermesVoiceInput } from './business-hermes-voice-answer.js';
+import { departmentQuestion, spokenDepartmentSelection, BusinessHermesVoiceAnswer, answerVoiceRecords, voiceGuideFamilies, logVoiceTiming, markVoiceSentence, prepareVoiceAnswer, resolveWithVoiceReading, voiceReceiptLog, type VoiceRecordSearch, type VoiceTurn, type VoiceMeasurement, type BusinessHermesVoiceInput } from './business-hermes-voice-answer.js';
 import type { ReceiptLog } from './hermes-search-receipt-log.js';
 import {
   BusinessHermesMcpService,
@@ -135,6 +135,7 @@ export type BusinessHermesConsultationChatResponse = {
 };
 
 type ConsultationDeps = {
+  recordSearch?: () => VoiceRecordSearch | undefined;
   receiptLog?: Pick<ReceiptLog, 'append'>;
   subjectResolver?: AsyncSubjectResolver;
   operationGuide?: Pick<KioskOperationGuideIndex, 'matchStrength' | 'isEnabled' | 'search' | 'detail' | 'bestSection' | 'unknownTerms' | 'familiesForScreen' | 'familyMatchStrength'>;
@@ -170,11 +171,10 @@ type InferenceMeasurement = {
   runtimeReadyMs?: number;
   searches?: Array<Record<string, unknown>>;
 };
-type LearningMeasurement = {
+type LearningMeasurement = VoiceMeasurement & {
   kind: 'business-hermes-learning-v1';
   timingBoundary: 'server-through-response-assembly-v1';
   runId: string;
-  startedAt: string;
   userMessageId?: string;
   answerMessageId?: string;
   question?: string;
@@ -366,7 +366,7 @@ function groundedSearchMatchesConditions(grounding: BusinessHermesGroundedSearch
     if (kind !== 'both' && item.kind !== kind) return false;
     const exactFields = ['partNumber',
       ...(item.kind === 'work_instruction' ? ['shootingTarget'] : []),
-      ...(item.kind === 'nonconformity' ? ['nonconformityNo', 'originDepartmentCode'] : [])];
+      ...(item.kind === 'nonconformity' ? ['nonconformityNo', 'originDepartmentCode', 'machineName'] : [])];
     for (const field of exactFields) {
       const expected = conditions[field];
       if (expected !== undefined && normalizedGroundedValue(item[field]) !== normalizedGroundedValue(expected)) return false;
@@ -385,6 +385,7 @@ function sourceFieldArgument(field: string): string | undefined {
     partNumber: 'partNumber',
     shootingTarget: 'shootingTarget',
     nonconformityNo: 'nonconformityNo',
+    machineName: 'machineName',
     originDepartmentName: 'originDepartmentName'
   }[field];
 }
@@ -460,9 +461,10 @@ function groundingDiagnostic(grounding: BusinessHermesGroundedSearch): Record<st
   };
 }
 
-function sourceCandidateConfirmation(grounding: BusinessHermesGroundedSearch): BusinessHermesConsultationConfirmation | undefined {
+function sourceCandidateConfirmation(grounding: BusinessHermesGroundedSearch, fieldName?: string): BusinessHermesConsultationConfirmation | undefined {
   if (grounding.conditions || !grounding.resolution.ambiguous) return undefined;
-  const field = grounding.resolution.fields.find((candidateField) => candidateField.status === 'ambiguous' && candidateField.candidates.length > 0);
+  const field = grounding.resolution.fields.find((candidateField) => (!fieldName || candidateField.field === fieldName)
+    && candidateField.status === 'ambiguous' && candidateField.candidates.length > 0);
   if (!field) return undefined;
   const meaning = businessHermesSourceDefinition(field.kind)?.fields.find((definitionField) => definitionField.name === field.field)?.meaning ?? field.field;
   const options = [...new Set(field.candidates.map((candidate) => candidate.value).filter(Boolean))].slice(0, 5);
@@ -674,14 +676,12 @@ export function toConsultationView(row: {
   };
 }
 
-// 製品の手順の質問に出る言葉。配膳の場所などの操作説明の見出し語でもあるので、これがあれば操作説明へ回さない。
-const PRODUCT_WORD_PATTERN = /品番|製番|図番|機種|部品|工程|材料|製造オーダー|移動票|現品票/u;
-
 export class BusinessHermesConsultationService {
   private readonly subjectResolver?: AsyncSubjectResolver;
   private readonly operationGuide: Pick<KioskOperationGuideIndex, 'matchStrength' | 'isEnabled' | 'search' | 'detail' | 'bestSection' | 'unknownTerms' | 'familiesForScreen' | 'familyMatchStrength'>;
   private readonly db: PrismaClient;
   private readonly deps: ConsultationDeps;
+  private readonly voiceAnswer: NonNullable<ConsultationDeps['voiceAnswer']>;
   private readonly scanResolver?: Pick<BusinessHermesScanResolver, 'resolve'>;
   private readonly sourceResolver?: Pick<BusinessHermesMcpService, 'resolveAndSearch'>;
   private readonly answerCache: NonNullable<ConsultationDeps['answerCache']>;
@@ -694,6 +694,7 @@ export class BusinessHermesConsultationService {
     this.subjectResolver = this.operationGuide.isEnabled() ? deps.subjectResolver ?? new PrismaSubjectResolver(this.db) : undefined;
     this.deps = deps;
     this.scanResolver = deps.scanResolver;
+    this.voiceAnswer = deps.voiceAnswer ?? new BusinessHermesVoiceAnswer({ db: this.db });
     // Tests and callers with an injected DB can opt into a matching resolver;
     // the production singleton uses the authorized default MCP readers.
     this.sourceResolver = deps.sourceResolver ?? (deps.db ? undefined : new BusinessHermesMcpService({ openJevSelector: deps.openJevSelector }));
@@ -793,6 +794,7 @@ export class BusinessHermesConsultationService {
   }
 
   async chat(input: { caller: BusinessHermesConsultationCaller; consultationId: string; message: string; selection?: BusinessHermesSelection; scanValue?: string; actor?: BusinessHermesConsultationActor; signal?: AbortSignal; clientDeviceId?: string; voice?: BusinessHermesVoiceInput }): Promise<BusinessHermesConsultationChatResponse> {
+    const receivedAt = new Date().toISOString();
     if (!await assertConsultationWritable(this.db, input.consultationId, input.caller)) return this.failure(input.consultationId, 'HERMES_CONSULTATION_NOT_FOUND');
     const message = cleanMessage(input.message);
     if (!message) return this.failure(input.consultationId, 'HERMES_EMPTY_REQUEST');
@@ -812,13 +814,15 @@ export class BusinessHermesConsultationService {
     activeControllers.set(input.consultationId, controller);
     const started = performance.now();
     const measurement: LearningMeasurement = {
-      kind: 'business-hermes-learning-v1', timingBoundary: 'server-through-response-assembly-v1', runId: randomUUID(), startedAt: new Date().toISOString(),
+      kind: 'business-hermes-learning-v1', timingBoundary: 'server-through-response-assembly-v1', runId: randomUUID(), startedAt: input.voice ? receivedAt : new Date().toISOString(),
       recipeVersion: QUESTION_RECIPE_VERSION, prefetch: 'none', inferences: []
     };
-    const run = this.performChat(input.consultationId, message, selection, scanValue, input.actor, controller.signal, measurement, input.clientDeviceId, input.voice);
+    const run = this.performChat(input.caller, input.consultationId, message, selection, scanValue, input.actor, controller.signal, measurement, input.clientDeviceId, input.voice);
     inFlight.set(input.consultationId, run);
+    let timingResult: BusinessHermesConsultationChatResponse | undefined;
     try {
       const result = await run;
+      timingResult = result;
       const completed = { ...measurement, elapsedMs: performance.now() - started,
         questionToAnswerMs: Math.max(0, Date.now() - Date.parse(measurement.questionStartedAt ?? measurement.startedAt)),
         status: result.status, reasonCode: result.reasonCode ?? null,
@@ -845,6 +849,7 @@ export class BusinessHermesConsultationService {
       input.signal?.removeEventListener('abort', onAbort);
       if (activeControllers.get(input.consultationId) === controller) activeControllers.delete(input.consultationId);
       if (inFlight.get(input.consultationId) === run) inFlight.delete(input.consultationId);
+      if (input.voice) logVoiceTiming(input.consultationId, input.voice, measurement, receivedAt, timingResult);
     }
   }
 
@@ -855,11 +860,12 @@ export class BusinessHermesConsultationService {
   private async resolveSourceGrounding(
     request: string,
     signal?: AbortSignal,
-    context?: Readonly<Record<string, unknown>>
+    context?: Readonly<Record<string, unknown>>,
+    voiceTurn?: VoiceTurn
   ): Promise<BusinessHermesGroundedSearch | undefined> {
     if (!this.sourceResolver) return undefined;
     try {
-      const grounding = await this.sourceResolver.resolveAndSearch(request, context);
+      const grounding = await resolveWithVoiceReading(this.sourceResolver, request, context, voiceTurn);
       if (signal?.aborted) return undefined;
       if (grounding.resolution.fields.length === 0 && grounding.resolution.unresolvedConditions.length === 0
         && !grounding.conditions && !grounding.result) return undefined;
@@ -870,8 +876,8 @@ export class BusinessHermesConsultationService {
     }
   }
 
-  private async askForSourceCandidate(consultationId: string, confirmation: BusinessHermesConsultationConfirmation): Promise<BusinessHermesConsultationChatResponse> {
-    const answer = '検索条件を確定するため、候補を選んでください。';
+  private async askForSourceCandidate(consultationId: string, confirmation: BusinessHermesConsultationConfirmation,
+    answer = '検索条件を確定するため、候補を選んでください。'): Promise<BusinessHermesConsultationChatResponse> {
     await this.db.businessHermesConsultationMessage.create({ data: {
       consultationId,
       role: 'assistant',
@@ -897,7 +903,7 @@ export class BusinessHermesConsultationService {
     };
   }
 
-  private async performChat(consultationId: string, message: string, selection?: BusinessHermesSelection, scanValue?: string, actor?: BusinessHermesConsultationActor, externalSignal?: AbortSignal, measurement?: LearningMeasurement, clientDeviceId?: string, voice?: BusinessHermesVoiceInput): Promise<BusinessHermesConsultationChatResponse> {
+  private async performChat(caller: BusinessHermesConsultationCaller, consultationId: string, message: string, selection?: BusinessHermesSelection, scanValue?: string, actor?: BusinessHermesConsultationActor, externalSignal?: AbortSignal, measurement?: LearningMeasurement, clientDeviceId?: string, voice?: BusinessHermesVoiceInput): Promise<BusinessHermesConsultationChatResponse> {
     const consultation = await this.get(consultationId);
     if (!consultation) return this.failure(consultationId, 'HERMES_CONSULTATION_NOT_FOUND');
     if (externalSignal?.aborted) return this.failure(consultationId, 'HERMES_TIMEOUT');
@@ -925,6 +931,7 @@ export class BusinessHermesConsultationService {
       return this.handleSignageApproval(consultation, pendingSignageConfirmation.signageProposal!, selection, actor);
     }
     const pendingSourceCandidate = lastMessage?.confirmation?.title === SOURCE_CANDIDATE_CONFIRMATION_TITLE ? lastMessage.confirmation : undefined;
+    if (voice && pendingSourceCandidate && !scanValue) selection ??= spokenDepartmentSelection(consultation.messages, pendingSourceCandidate, message);
     if (pendingSourceCandidate && selection && (selection.prompt !== pendingSourceCandidate.prompt
       || (pendingSourceCandidate.options && !pendingSourceCandidate.options.includes(selection.option)))) {
       return this.failure(consultationId, 'HERMES_INVALID_SELECTION');
@@ -1004,14 +1011,12 @@ export class BusinessHermesConsultationService {
       history: consultation.messages.slice(-8).map(({ role, content, recordIds }) => ({ role, content, recordIds })),
       ...(priorConditions ? { previousConditions: priorConditions } : {})
     };
-    // 研削アプリの声: 選択肢の段を飛ばし、業務 LLM の振り分けで決まった種類はすぐ答える。
-    const voiceAnswer = this.deps.voiceAnswer ?? defaultVoiceAnswer();
     // A voice turn that answers Hermes's own open question stays on the existing path.
     const voiceTurn = voice && !selection && !scanValue && !pendingIntent && !pendingSignageConfirmation && !pendingSourceCandidate && consultation.openQuestions.length === 0 && !isSignageRequest(message)
-      ? await voiceAnswer.route({ message, voice, history: consultation.messages, signal: externalSignal, measurement })
+      ? await this.voiceAnswer.route({ message, voice, clientDeviceId, history: consultation.messages, signal: externalSignal, measurement })
       // A garbled Whisper loop is asked again on the other paths too; the app does not mark every voice question yet.
       : !selection && !scanValue
-        ? await voiceAnswer.repetitionTurn?.({ message, history: consultation.messages, signal: externalSignal, measurement }) ?? undefined
+        ? await this.voiceAnswer.repetitionTurn?.({ message, history: consultation.messages, signal: externalSignal, measurement }) ?? undefined
         : undefined;
     const sourceCandidateQuestion = pendingSourceCandidateQuestion(consultation.messages, lastMessage);
     const groundingRequest = voiceTurn ? voiceTurn.question : sourceCandidateQuestion && selection
@@ -1038,24 +1043,17 @@ export class BusinessHermesConsultationService {
       if (this.operationGuide.matchStrength(message, { families }) !== 'none') retriedGuideFamilies = families;
     }
     // A voice turn right after a guide answer is judged here too when the branches above found nothing.
-    if (!continuedFamilies && !retriedGuideFamilies && voiceTurn?.route?.type === 'operation_guide' && this.operationGuide.isEnabled()) {
-      const families = await this.resolveFamilies(voiceTurn.question);
-      if (this.operationGuide.matchStrength(voiceTurn.question, { families }) !== 'none') retriedGuideFamilies = families;
-    } else if (!continuedFamilies && !retriedGuideFamilies && voiceTurn?.route?.type === 'work_instruction' && this.operationGuide.isEnabled()
-      && isOperationHowToQuestion(voiceTurn.question) && !PRODUCT_WORD_PATTERN.test(voiceTurn.question)) {
-      // The router takes チップの登録手順 for a work instruction. Only a subject registered in the kiosk whose own
-      // screens match goes to the guide; a product procedure (品番 … のチップの交換手順) stays on the source search.
-      const families = await this.resolveFamilies(voiceTurn.question);
-      if (this.operationGuide.familyMatchStrength(voiceTurn.question, families) !== 'none'
-        && this.operationGuide.bestSection(voiceTurn.question, { families })) retriedGuideFamilies = families;
+    if (!continuedFamilies && !retriedGuideFamilies && this.operationGuide.isEnabled()) retriedGuideFamilies = await voiceGuideFamilies(voiceTurn, this.operationGuide, question => this.resolveFamilies(question));
+    // The guide takes precedence over a work instruction. Record searches use only the worker.
+    const { voiceText, departmentCandidate, recordRequest, recordResult, recordFallback } = await prepareVoiceAnswer(this.voiceAnswer, voiceTurn, clientDeviceId, measurement, { messages: consultation.messages, option: pendingSourceCandidate ? selection?.option : undefined, guideFollowUp: Boolean(continuedFamilies || retriedGuideFamilies) }, { worker: this.deps.recordSearch?.(), caller, consultationId });
+    let sourceGrounding = departmentCandidate;
+    if (!recordRequest && !departmentCandidate && !scanValue && !directGuide && !directTrouble && !continuedFamilies && !retriedGuideFamilies && !voiceText) {
+      sourceGrounding = this.deps.openJevGrounder
+        ? await this.deps.openJevGrounder({ request: groundingRequest, references: storedEvidenceForCase,
+          history: consultation.messages.slice(-8).map(({ role, content, recordIds }) => ({ role, content, recordIds })) })
+        : firstQuestion && this.deps.openJevIntentSelector ? undefined
+          : await this.resolveSourceGrounding(groundingRequest, externalSignal, groundingContext, recordFallback ? undefined : voiceTurn);
     }
-    // Only a voice answer that was actually produced skips grounding; a fallback grounds as usual.
-    const voiceText = voiceTurn?.direct ? await voiceAnswer.directText(voiceTurn, clientDeviceId) : null;
-    const sourceGrounding = scanValue || directGuide || directTrouble || continuedFamilies || retriedGuideFamilies || voiceText ? undefined : this.deps.openJevGrounder
-      ? await this.deps.openJevGrounder({ request: groundingRequest, references: storedEvidenceForCase,
-        history: consultation.messages.slice(-8).map(({ role, content, recordIds }) => ({ role, content, recordIds })) })
-      : firstQuestion && this.deps.openJevIntentSelector ? undefined
-        : await this.resolveSourceGrounding(groundingRequest, externalSignal, groundingContext);
     if (externalSignal?.aborted) return this.failure(consultationId, 'HERMES_TIMEOUT');
     const displayedMessage = selection
       ? `「${selection.option}」が選択されました。`
@@ -1067,12 +1065,20 @@ export class BusinessHermesConsultationService {
     const userMessage = await this.db.businessHermesConsultationMessage.create({ data: { consultationId, role: 'user', content: displayedMessage, evidence: asJson(sourceGrounding?.evidence ?? []), ...(userConfirmation ? { confirmation: asJson(userConfirmation) } : {}),
       ...(measurement || sourceGrounding ? { searchDiagnostics: asJson([
         ...(measurement ? [{ ...measurement, status: 'pending' }] : []),
-        ...(sourceGrounding ? [groundingDiagnostic(sourceGrounding)] : [])
+        ...(sourceGrounding ? [{ ...groundingDiagnostic(sourceGrounding), ...(departmentCandidate ? { voiceRecord: true, voiceType: voiceTurn?.route?.type } : {}) }] : [])
       ]) } : {})
     } });
     if (measurement) measurement.userMessageId = userMessage.id;
     if (externalSignal?.aborted) return this.failure(consultationId, 'HERMES_TIMEOUT');
-    if (voiceTurn && voiceText) return voiceAnswer.store({ db: this.db, get: (id) => this.get(id), failure: (id, code) => this.failure(id, code), appendReceipt: (route, question) => this.appendRouteReceipt(route, false, true, question) }, consultationId, voiceText, voiceTurn, measurement, firstQuestion ? voiceTurn.question : undefined);
+    if (departmentCandidate) {
+      const confirmation = sourceCandidateConfirmation(departmentCandidate, 'originDepartmentName');
+      if (!confirmation) return this.failure(consultationId, 'HERMES_SEARCH_CONDITIONS_NOT_CONFIRMED');
+      markVoiceSentence(measurement);
+      return this.askForSourceCandidate(consultationId, confirmation, departmentQuestion(confirmation.options));
+    }
+    const context = { db: this.db, get: (id: string) => this.get(id), failure: (id: string, code: string) => this.failure(id, code), appendReceipt: (route: string, question: string) => this.appendRouteReceipt(route, false, true, question) };
+    if (recordRequest && recordResult) return answerVoiceRecords(context, this.voiceAnswer, { result: recordResult, consultationId, request: recordRequest, measurement, signal: externalSignal, receiptLog: this.deps.receiptLog ?? (this.deps.db ? undefined : voiceReceiptLog()), requestId: userMessage.id, title: firstQuestion ? recordRequest.question : undefined });
+    if (voiceTurn && voiceText) return this.voiceAnswer.store(context, consultationId, voiceText, voiceTurn, measurement, firstQuestion ? voiceTurn.question : undefined);
     if (directTrouble && intentQuestion) {
       return this.handleTroubleReport(consultationId, intentQuestion, clientDeviceId, measurement);
     }
@@ -1130,7 +1136,7 @@ export class BusinessHermesConsultationService {
           options: confirmation.options ?? []
         });
         if (option && confirmation.options?.includes(option)) {
-          return this.performChat(consultationId, message, { prompt, option }, scanValue, actor, externalSignal, measurement, clientDeviceId);
+          return this.performChat(caller, consultationId, message, { prompt, option }, scanValue, actor, externalSignal, measurement, clientDeviceId);
         }
       }
       return { status: 'ready', message: confirmation ? answer : null, evidence: [], evidenceVisible: false,
@@ -1255,11 +1261,11 @@ export class BusinessHermesConsultationService {
         const asset = assets.find((candidate) => candidate.id === entry.imageAssetId);
         return asset ? { ...entry, imageMimeType: asset.mimeType } : entry;
       });
-      const selectedStoredEvidence = projectTrustedEvidence(storedEvidenceCandidates as JsonRecord[], activeIds).map((entry) => {
+      const selectedStoredEvidence = projectTrustedEvidence(storedEvidenceCandidates as JsonRecord[], activeIds, true).map((entry) => {
         const asset = assets.find((candidate) => candidate.id === entry.imageAssetId);
         return asset ? { ...entry, imageMimeType: asset.mimeType } : entry;
       });
-      const selectedRecordStoredEvidence = projectTrustedEvidence(storedRecordCandidates as JsonRecord[], activeIds).map((entry) => {
+      const selectedRecordStoredEvidence = projectTrustedEvidence(storedRecordCandidates as JsonRecord[], activeIds, true).map((entry) => {
         const asset = assets.find((candidate) => candidate.id === entry.imageAssetId);
         return asset ? { ...entry, imageMimeType: asset.mimeType } : entry;
       });
@@ -1291,6 +1297,7 @@ export class BusinessHermesConsultationService {
       const groundedSummary = sourceGrounding?.conditions
         ? groundedAnswerMessage(sourceGrounding, { recordCount: recordIds.length, recordView }) : null;
       const displayAnswer = groundedSummary ?? signageDisplayAnswer;
+      markVoiceSentence(measurement);
       const needsClarification = state.needsClarification !== undefined
         ? state.needsClarification
         : state.openQuestions !== undefined
@@ -1444,6 +1451,7 @@ export class BusinessHermesConsultationService {
     const answer = guide
       ? `${guide.screen}\n\n${guide.sections.map(({ heading, body }) => `**${heading}**\n${body}`).join('\n\n')}`
       : 'この操作の説明はまだありません。『お問い合わせ』から聞いてください。';
+    markVoiceSentence(measurement);
     const answerMessage = await this.db.businessHermesConsultationMessage.create({ data: {
       consultationId, role: 'assistant', content: answer,
       evidence: asJson({ items: [], visible: false, visibleIds: [], recordIds: [], ...(guide ? { guide } : {}) }),
