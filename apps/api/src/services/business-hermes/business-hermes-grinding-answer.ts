@@ -129,6 +129,7 @@ async function currentArrivals(siteKey: string, open: readonly GrindingPlanningB
   for (let offset = 0; offset < open.length; offset += MAX_PAGE_SIZE) {
     items.push(...await readPlanningItemsWithArrival(open.slice(offset, offset + MAX_PAGE_SIZE), siteKey, perf));
   }
+  perf.flush({ itemCount: open.length });
   return arrivedAnswer(items);
 }
 

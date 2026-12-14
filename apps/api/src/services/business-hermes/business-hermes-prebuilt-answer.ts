@@ -1,3 +1,5 @@
+import { logger } from '../../lib/logger.js';
+
 export type PrebuiltStatus = 'hit' | 'miss' | 'stale';
 
 /** Keep only the stable inputs. Check freshness after any question-specific reads. */
@@ -18,8 +20,9 @@ export function createPrebuiltAnswers<Key, Source, Material>(recipe: {
       try {
         const answer = await render(material);
         if (await recipe.isCurrent(key, material)) return { status: 'hit', answer } as const;
-      } catch {
-        // The caller can still use its normal read when validation or enrichment fails.
+      } catch (error) {
+        // The caller can still use its normal read when validation or enrichment fails; log so a failing DB is visible.
+        logger.warn({ err: error }, 'Prebuilt answer check failed');
       }
       if (entries.get(key) === material) entries.delete(key);
       return { status: 'stale' } as const;

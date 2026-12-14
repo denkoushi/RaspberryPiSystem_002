@@ -22,6 +22,17 @@ describe('grinding planning board rewarm notification', () => {
     await vi.waitFor(() => expect(listener).toHaveBeenCalledExactlyOnceWith('site-a'));
   });
 
+  it('tells the listener once when several requests share one rewarm', async () => {
+    const shared = Promise.resolve();
+    rewarm.mockReturnValue(shared);
+    const listener = vi.fn().mockResolvedValue(undefined);
+    setGrindingPlanningBoardWarmListener(listener);
+    await Promise.all([1, 2, 3].map(() => scheduleGrindingPlanningBoardRewarm({ siteKey: 'site-c' })));
+    await vi.waitFor(() => expect(listener).toHaveBeenCalledTimes(1));
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    expect(listener).toHaveBeenCalledTimes(1);
+  });
+
   it('keeps the rewarm result even when the listener fails', async () => {
     rewarm.mockResolvedValue(undefined);
     setGrindingPlanningBoardWarmListener(vi.fn().mockRejectedValue(new Error('boom')));
