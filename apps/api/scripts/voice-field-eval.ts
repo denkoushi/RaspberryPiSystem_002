@@ -9,6 +9,7 @@ import { SPEECH_CHAT_CONTEXT } from '../src/services/assembly/procedure-speech-h
 type Row = {
   utteranceId: string;
   transcript: string | null;
+  heardTranscript?: string | null;
   referenceText: string | null;
   marks: {
     lastVoiceMs: number | null;
@@ -121,7 +122,11 @@ export function metrics(rows: Row[], words: Iterable<string>) {
   let missed = 0;
   let extra = 0;
   let marked = 0;
-  for (const { utteranceId, transcript, referenceText, marks } of rows) {
+  // 業務語の取りこぼしも誤った置き換えも無ければ正しいとみなす（B-1 と同じ物差し）。
+  const wordsOk = (ref: string, text: string) => [...vocabulary].every(word => ref.includes(word) === text.includes(word));
+  const outcomes = { alreadyRight: [] as string[], fixed: [] as string[], broken: [] as string[], stillWrong: [] as string[] };
+  let noHeard = 0;
+  for (const { utteranceId, transcript, heardTranscript, referenceText, marks } of rows) {
     if (marks) {
       marked++;
       const { lastVoiceMs, recordStopMs, endReason, endRule } = marks;
@@ -135,6 +140,13 @@ export function metrics(rows: Row[], words: Iterable<string>) {
     const ref = normalize(referenceText);
     const actual = normalize(transcript);
     if (ref !== actual) mismatches.push(utteranceId);
+    if (heardTranscript == null) {
+      noHeard++;
+    } else {
+      const before = wordsOk(ref, normalize(heardTranscript));
+      const after = wordsOk(ref, actual);
+      outcomes[before ? (after ? 'alreadyRight' : 'broken') : (after ? 'fixed' : 'stillWrong')].push(utteranceId);
+    }
     const before = missed + extra;
     let hasWord = false;
     for (const word of vocabulary) {
@@ -170,7 +182,15 @@ export function metrics(rows: Row[], words: Iterable<string>) {
   const b1 = business < 50 ? '件数不足' : correctRate >= 0.95 && !extra ? '合格' : '不合格';
   const rate = (n: number, total: number) => total ? `${(100 * n / total).toFixed(2)}%` : null;
   const matched = labeled - mismatches.length;
+  const { alreadyRight, fixed, broken, stillWrong } = outcomes;
   return {
+    heard: {
+      '分け方（正解付きで直す前の文がある行。業務語の取りこぼし・誤置換の有無で比べる）':
+        '最初から正しい / 直しで正しくなった / 直しで誤った / 直しても誤ったまま',
+      compared: labeled - noHeard, noHeard,
+      alreadyRightCount: alreadyRight.length, fixedCount: fixed.length, brokenCount: broken.length,
+      stillWrongCount: stillWrong.length, fixed, broken, stillWrong
+    },
     b1: {
       '判定（業務語を含む質問50件以上、正しく返した割合95%以上、誤置換0件）': b1,
       business, businessCorrect: business - wrong.length, businessRate: rate(business - wrong.length, business), wrong,
