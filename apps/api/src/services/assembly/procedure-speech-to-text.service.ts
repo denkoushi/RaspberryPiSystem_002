@@ -151,7 +151,7 @@ export class ProcedureSpeechToTextService {
         const value = error.retryAfter;
         safe.details = { retryAfter: value && /^[1-9]\d?$/.test(value) ? Number(value) : 2 };
       }
-      logger.warn({ status, code: safe.code, aborted: signal.aborted }, 'assembly_procedure_speech_to_text_failed');
+      logger.warn({ status, code: safe.code, aborted: signal.aborted, resumed }, 'assembly_procedure_speech_to_text_failed');
       throw safe;
     }
   }

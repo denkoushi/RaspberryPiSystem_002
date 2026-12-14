@@ -6,6 +6,7 @@ import numpy as np
 from scipy.io import wavfile
 
 FRAME = 320
+WAITING_RESUME_WINDOWS = 2
 
 
 def models(folder):
@@ -36,7 +37,7 @@ def volume(db):
                     start = now - 60
             else:
                 above = 0
-            if start and now - last >= (2000 if last - start < 1500 else 700):
+            if start and now - last >= (2000 if last - start < 1500 else 1000):
                 return [now]
         if not start and now >= 6000:
             break
@@ -50,7 +51,8 @@ def plan_a(audio, voice, window_ms):
     offset = above = last = 0
     waiting = False
     sends = []
-    gaps = []
+    retained = np.zeros(len(audio) // FRAME, dtype=bool)
+    start = 0
     for now in range(20, len(audio) // 16 + 1, 20):
         if waiting:
             if now - sends[-1] > window_ms:
@@ -64,20 +66,20 @@ def plan_a(audio, voice, window_ms):
             speaking, state = voice(context[offset:offset + 576], state)
             offset += 512
             above = above + 1 if speaking else 0
-            if waiting and above >= 10:
-                # Without playback the recorder keeps everything after the beep.
-                start = sends[-1] + 220
-                gaps.append((sends[-1], start))
+            if waiting and above >= WAITING_RESUME_WINDOWS:
+                # No TTS in the replay. The beep suppresses inference only.
+                start = sends[-1]
                 waiting = False
             if not waiting and speaking and (last or above >= 2):
                 last = now
         if not last and now >= 6000:
             break
         if not waiting and last and now - last >= 700:
+            retained[start // 20:now // 20] = True
             sends.append(now)
             waiting = True
             above = 0
-    return sends, gaps
+    return sends, retained
 
 
 def examples(folder):
@@ -121,23 +123,31 @@ def main():
     else:
         inference = models(args.models)
 
-    results = {(case, method): [] for case in ("original", "pause") for method in ("original", "planA")}
+    pauses = (800, 1400)
+    names = ["original"] + [f"pause{pause}" for pause in pauses]
+    results = {(case, method): [] for case in names for method in ("original", "planA")}
     print("file case method first_delay_ms final_delay_ms cuts resent_full final_send_ms")
     for path, x in examples(args.wavs):
-        for case, samples in [("original", x), ("pause", np.concatenate(
-                (np.resize(x, 6400), np.zeros(22400, np.float32), x)))]:
+        power = np.mean(x.reshape(-1, FRAME) ** 2, axis=1)
+        lo, hi = len(power) // 3, (2 * len(power) + 2) // 3
+        split = (lo + int(np.argmin(power[lo:hi]))) * FRAME
+        cases = [("original", x)]
+        for pause in pauses:
+            cases.append((f"pause{pause}", np.concatenate((x[:split], np.zeros(pause * 16, np.float32), x[split:]))))
+        for case, samples in cases:
             # Prepend 400 ms room for floor estimation. Add enough silence for either timeout.
             reference = 400 + len(samples) // 16
             audio = np.pad(samples, (6400, 32000))
             rms = np.sqrt(np.mean(audio.reshape(-1, FRAME).astype(float) ** 2, axis=1))
             db = 20 * np.log10(np.maximum(rms, 1e-6))
-            retries, gaps = plan_a(audio, inference, args.window_ms)
-            # Use the same 40 dB speech reference to catch words lost between sends.
-            missing = any(np.any(db[a // 20:b // 20] > db.max() - 40) for a, b in gaps)
+            retries, retained = plan_a(audio, inference, args.window_ms)
+            # Check every original voiced frame at its position after inserting the pause.
+            voiced = rms > rms.max() * .01
+            resent_full = len(retries) > 1 and bool(np.all(retained[voiced]))
             for name, sends in (("original", volume(db)), ("planA", retries)):
                 cuts = sum(t < reference for t in sends)
                 delay = sends[-1] - reference if sends else None
-                recovered = (delay >= 0 and not missing) if cuts and name == "planA" else None
+                recovered = resent_full if cuts and name == "planA" else None
                 print(path, case, name, sends[0] - reference if sends else "-", delay if sends else "-",
                       cuts, recovered if recovered is not None else "-", sends[-1] if sends else "-")
                 results[case, name].append((delay, cuts, recovered))

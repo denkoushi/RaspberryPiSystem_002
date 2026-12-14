@@ -272,11 +272,18 @@ describe('procedure speech to text service', () => {
     const log = vi.spyOn(logger, 'warn').mockImplementation(() => {});
     vi.mocked(port.transcribe).mockRejectedValue(new Error(`${kind} private transcript`));
     await expect(service.transcribe(audio, 'audio/webm', signal)).rejects.toMatchObject({ statusCode: 503, message: '音声認識が動いていません' });
-    expect(log).toHaveBeenCalledExactlyOnceWith({ status: 503, code: 'ASSEMBLY_PROCEDURE_SPEECH_TO_TEXT_UNAVAILABLE', aborted: false }, 'assembly_procedure_speech_to_text_failed');
+    expect(log).toHaveBeenCalledExactlyOnceWith({ status: 503, code: 'ASSEMBLY_PROCEDURE_SPEECH_TO_TEXT_UNAVAILABLE', aborted: false, resumed: false }, 'assembly_procedure_speech_to_text_failed');
   });
   it('rejects oversized audio before calling upstream', async () => {
     await expect(service.transcribe(Buffer.alloc(2_000_001), 'audio/webm', signal)).rejects.toMatchObject({ statusCode: 413 });
     expect(port.transcribe).not.toHaveBeenCalled();
+  });
+  it('logs a cancelled re-ask once with resumed and status 499', async () => {
+    const log = vi.spyOn(logger, 'warn').mockImplementation(() => {});
+    const active = new AbortController();
+    vi.mocked(port.transcribe).mockImplementation(async () => { active.abort(); return 'private text'; });
+    await expect(service.transcribe(audio, 'audio/webm', active.signal, 'grinding-chat', true)).rejects.toMatchObject({ statusCode: 499 });
+    expect(log).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ status: 499, aborted: true, resumed: true }), 'assembly_procedure_speech_to_text_failed');
   });
   it('maps aborts before and during transcription to 499', async () => {
     const abort = new AbortController(); abort.abort();

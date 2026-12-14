@@ -14,8 +14,18 @@ import kotlin.math.sqrt
 internal class GrindingRecording(val wav: ByteArray, val speechEndElapsedMs: Long)
 
 internal class GrindingPcm {
-    private val data = ByteBuffer.allocate(15_000 * 32).order(ByteOrder.LITTLE_ENDIAN)
+    private companion object {
+        const val BYTES_PER_MS = 32
+        // The API accepts 2 MB including the WAV header. Reserve room for the next 20 ms read.
+        const val FRAME_BYTES = 20 * BYTES_PER_MS
+        const val MAX_BYTES = 2_000_000 - 44
+    }
+
+    // The wait can include playback that will be discarded before the next send.
+    private val data = ByteBuffer.allocate(MAX_BYTES + GrindingSpeechDetector.LISTEN_LIMIT_MS * BYTES_PER_MS)
+        .order(ByteOrder.LITTLE_ENDIAN)
     private var cut = 0
+    val full get() = data.position() + FRAME_BYTES > MAX_BYTES
 
     fun append(sample: Short) { data.putShort(sample) }
 
@@ -24,10 +34,12 @@ internal class GrindingPcm {
         return data.array().copyOf(cut)
     }
 
-    fun resume(keepMs: Int) {
-        val bytes = keepMs * 32 // 16 kHz mono, two bytes per sample
+    fun resume(keepMs: Int): Boolean {
+        val bytes = keepMs * BYTES_PER_MS
+        if (cut + bytes + FRAME_BYTES > MAX_BYTES) return false // Keep the last request if the full question cannot fit.
         data.array().copyInto(data.array(), cut, data.position() - bytes, data.position())
         data.position(cut + bytes)
+        return true
     }
 }
 
@@ -98,17 +110,16 @@ internal class GrindingRecorder(
                 }
                 val db = 20 * log10(maxOf(sqrt(sum / samples.size) / 32768.0, 1e-6))
                 val event = detector.frame(db.toFloat(), samples, started + detector.elapsedMs < beepUntil, speaking)
-                when (event) {
-                    null -> continue
-                    GrindingSpeechDetector.End.RESUMED -> {
-                        pcm.resume(detector.keepMs)
+                when {
+                    event == GrindingSpeechDetector.End.RESUMED -> {
+                        if (!pcm.resume(detector.keepMs)) return null
                         sent = false
                         onResume()
                     }
-                    else -> {
+                    event != null || (!sent && pcm.full) -> {
                         if (sent || !detector.hasSpeech) return null
                         val recording = GrindingRecording(wav(pcm.snapshot()), started + detector.lastVoiceMs)
-                        if (!detector.listening) return recording
+                        if (!detector.listening || pcm.full) return recording
                         sent = true
                         beepUntil = Long.MAX_VALUE
                         done(Result.success(recording))

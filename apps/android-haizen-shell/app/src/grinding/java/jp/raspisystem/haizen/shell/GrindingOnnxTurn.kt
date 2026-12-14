@@ -6,6 +6,21 @@ import ai.onnxruntime.OrtSession
 import android.content.res.AssetManager
 import java.nio.FloatBuffer
 
+internal class GrindingVadWindow {
+    // One Silero window plus at most one 20 ms microphone read.
+    private val audio = FloatArray(576 + 320)
+    private var end = 64
+
+    fun append(samples: ShortArray): FloatArray? {
+        for (sample in samples) audio[end++] = sample / 32768f
+        if (end < 576) return null
+        val window = audio.copyOf(576)
+        audio.copyInto(audio, 0, 512, end) // Keep 64 context samples and the unfinished window.
+        end -= 512
+        return window
+    }
+}
+
 internal class GrindingOnnxTurn(private val assets: AssetManager) : GrindingTurn {
     // Only immutable model sessions are shared across recordings. Load off the UI thread.
     companion object {
@@ -23,17 +38,12 @@ internal class GrindingOnnxTurn(private val assets: AssetManager) : GrindingTurn
     }
 
     private val vad by lazy { preload(assets) }
-    private val audio = FloatArray(15 * 16_000 + 64) // leading zero context for the first Silero window
+    private val audio = GrindingVadWindow()
     private val state = FloatArray(256)
-    private var end = 64
-    private var next = 0
 
     override fun voice(samples: ShortArray): Boolean? {
-        for (sample in samples) audio[end++] = sample / 32768f
-        if (end < next + 576) return null
+        val window = audio.append(samples) ?: return null
         val model = vad
-        val window = audio.copyOfRange(next, next + 576)
-        next += 512 // 64 samples of context, 512 new
         tensor(window, 1, 576).use { input ->
             tensor(state, 2, 1, 128).use { memory ->
                 OnnxTensor.createTensor(env, 16_000L).use { rate ->

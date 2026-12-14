@@ -122,7 +122,11 @@ internal class GrindingVoiceChat(
     }
 
     private fun ask(api: GrindingApi, id: String, question: String, alternatives: List<GrindingSpeechAlternative>) {
-        request({ api.chat(id, question, voice = true, alternatives = alternatives) }) { reply ->
+        val resumed = state.resumed
+        request({
+            if (resumed) runCatching { api.cancelConsultation(id) }
+            api.chat(id, question, voice = true, alternatives = alternatives)
+        }) { reply ->
             consultationUsedAt = SystemClock.elapsedRealtime()
             messages.add(false to reply)
             val sentence = grindingFirstSentence(reply)
@@ -149,7 +153,7 @@ internal class GrindingVoiceChat(
     private fun end(status: String) {
         pending = null
         if (!speaking) stopRecorder()
-        state.finish()
+        state.finish(failed = status.isNotEmpty())
         showStatus(status)
         finished()
     }
@@ -175,7 +179,7 @@ internal class GrindingVoiceChat(
                 screen.highlightVoice(if (enabled) grindingFirstSentence(messages.last().second) else "")
                 if (!enabled) {
                     utterance = null
-                    stopRecorder()
+                    recorder?.speaking = false
                     finished()
                 }
             }

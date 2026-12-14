@@ -93,6 +93,10 @@ internal class GrindingApi(private val key: String) {
         postJson("assembly/business-hermes/consultations", JSONObject().put("title", "研削の声"), 30_000)
             .getJSONObject("consultation").getString("id")
 
+    fun cancelConsultation(id: String) {
+        postJson("assembly/business-hermes/consultations/$id/cancel", JSONObject(), 190_000)
+    }
+
     fun chat(id: String, text: String, voice: Boolean = false,
         alternatives: List<GrindingSpeechAlternative> = emptyList()): String {
         val body = JSONObject().put("consultationId", id).put("message", text)

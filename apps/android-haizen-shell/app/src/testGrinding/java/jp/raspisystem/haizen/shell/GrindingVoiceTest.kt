@@ -151,13 +151,9 @@ class GrindingVoiceTest {
     }
 
     private fun question(): GrindingSpeechDetector {
-        var buffered = 0
+        val window = GrindingVadWindow()
         return GrindingSpeechDetector(2_000, 700, GrindingTurn { samples ->
-            buffered += 20
-            if (buffered < 32) null else {
-                buffered -= 32
-                samples[0] != 0.toShort()
-            }
+            window.append(samples)?.let { it.last() != 0f }
         })
     }
 
@@ -182,16 +178,16 @@ class GrindingVoiceTest {
         feed(580) // VAD clock at 1600 ms, aligned with the next 32 ms window.
     }
 
-    @Test fun continuationWhileWaitingCancelsTheOldAttemptAndResendsTheQuestion() {
+    @Test fun twoVoiceWindowsWhileWaitingCancelTheOldAttemptAndResendTheQuestion() {
         val detector = sentQuestion()
         assertEquals(Phase.WAITING, state.phase)
         val old = state.attempt
-        detector.feed(320, voice = true, end = End.RESUMED)
+        detector.feed(80, voice = true, end = End.RESUMED) // Two 32 ms windows on the 20 ms clock.
         var cancelled = false
         state.resume({ cancelled = true }, {})
         assertTrue(cancelled)
         assertEquals(Phase.RECORDING, state.phase)
-        assertTrue(state.messages.isEmpty())
+        assertEquals(listOf(true to "今日の研削"), state.messages)
         detector.feed(700, end = End.SILENCE)
         state.recorded(true)
         assertTrue(state.resumed)
@@ -210,6 +206,7 @@ class GrindingVoiceTest {
         var stopped = false
         state.resume({}, { stopped = true })
         assertTrue(stopped)
+        assertEquals(previous + listOf(true to "今日の研削", false to "最初の回答"), state.messages)
         detector.feed(700, end = End.SILENCE)
         state.recorded(true)
         state.transcribed(true)
@@ -218,30 +215,98 @@ class GrindingVoiceTest {
         assertEquals(previous + listOf(true to "今日の研削の件数は", false to "3件です"), state.messages)
     }
 
-    @Test fun beepAndSeparateShortBurstsDoNotResumeBeforeTheRecordingLimit() {
-        val detector = sentQuestion()
-        detector.feed(400, voice = true, beep = true)
-        detector.feed(280, voice = true)
-        detector.feed(100)
-        detector.feed(280, voice = true)
-        detector.feed(15_000 - detector.elapsedMs, end = End.LIMIT)
+    @Test fun failedReAskKeepsThePreviousQuestionAndAnswer() {
+        sentQuestion()
+        state.messages.add(false to "最初の回答")
+        state.finish()
+        val previous = state.messages.toList()
+        state.resume({}, {})
+        state.recorded(true)
+        state.transcribed(false)
+        state.finish(failed = true)
+        assertEquals(previous, state.messages)
+        state.resume({}, {})
+        state.recorded(true)
+        state.transcribed(true)
+        state.messages.add(true to "新しい質問")
+        assertEquals(listOf(true to "新しい質問"), state.messages)
+        state.finish(failed = true)
+        assertEquals(previous, state.messages)
     }
 
-    @Test fun resumedAudioJoinsTheFirstCutAndEverythingAfterTheBeep() {
+    @Test fun twoVoiceWindowsDuringPlaybackDoNotResume() {
         val detector = sentQuestion()
+        detector.feed(80, voice = true, speaking = true)
+        detector.feed(100, speaking = true)
+        assertTrue(detector.listening)
+    }
+
+    @Test fun beepAndSeparateSingleWindowsDoNotResumeBeforeTheListeningLimit() {
+        val detector = sentQuestion()
+        detector.feed(400, voice = true, beep = true)
+        detector.feed(40, voice = true)
+        detector.feed(100)
+        detector.feed(40, voice = true)
+        detector.feed(1020 + 15_000 - detector.elapsedMs, end = End.LIMIT)
+    }
+
+    @Test fun resumedAudioIncludesTheVoiceThatStartedDuringTheBeep() {
+        val detector = question()
+        detector.feed(320, voice = true)
+        detector.feed(700, end = End.SILENCE)
         val pcm = GrindingPcm()
         fun add(ms: Int, sample: Short) = repeat(ms * 16) { pcm.append(sample) }
         add(1020, 1)
         val first = pcm.snapshot()
-        add(220, 2) // beep
-        add(580, 3) // quiet or a soft onset before the detector is sure (fed by sentQuestion)
-        add(320, 5)
-        detector.feed(320, voice = true, end = End.RESUMED)
-        pcm.resume(detector.keepMs)
+        add(220, 2)
+        detector.feed(220, voice = true, beep = true)
+        add(40, 5)
+        // 28 ms of the first 32 ms window were already buffered at the cut.
+        detector.feed(40, voice = true, end = End.RESUMED)
+        assertTrue(pcm.resume(detector.keepMs))
         val tail = GrindingPcm()
-        repeat(580 * 16) { tail.append(3) }
-        repeat(320 * 16) { tail.append(5) }
+        repeat(220 * 16) { tail.append(2) }
+        repeat(40 * 16) { tail.append(5) }
         assertArrayEquals(first + tail.snapshot(), pcm.snapshot())
+    }
+
+    @Test fun continuationWithinOneSecondOfPlaybackEndResumesWithoutReplayingTts() {
+        val detector = sentQuestion()
+        detector.feed(320, speaking = true)
+        detector.feed(640)
+        detector.feed(320, voice = true, end = End.RESUMED)
+        assertEquals(960, detector.keepMs)
+        val quiet = sentQuestion()
+        quiet.feed(320, speaking = true)
+        quiet.feed(1000, end = End.LIMIT)
+    }
+
+    @Test fun listeningAndResumedSpeechEachHaveTheirOwnFifteenSeconds() {
+        val detector = sentQuestion()
+        detector.feed(13_760)
+        assertTrue(detector.elapsedMs > 15_000)
+        detector.feed(80, voice = true, end = End.RESUMED)
+        detector.feed(14_920, voice = true, end = End.LIMIT)
+        assertTrue(detector.listening)
+    }
+
+    @Test fun repeatedInterruptionsCompactPlaybackAndKeepBothAudioBuffersBounded() {
+        val detector = question()
+        val pcm = GrindingPcm()
+        fun add(ms: Int) = repeat(ms * 16) { pcm.append(1) }
+        detector.feed(320, voice = true)
+        add(320)
+        repeat(61) { i ->
+            detector.feed(700, end = End.SILENCE)
+            add(700)
+            assertEquals((i + 1) * 1020 * 32, pcm.snapshot().size)
+            detector.feed(220, beep = true)
+            detector.feed(13_060, speaking = true)
+            detector.feed(320, voice = true, speaking = true, end = End.RESUMED)
+            add(220 + 13_060 + 320)
+            assertEquals(320, detector.keepMs)
+            assertEquals(i < 60, pcm.resume(detector.keepMs))
+        }
     }
 
     @Test fun failedInferenceUsesVolumeHistoryAndConfiguredWait() {

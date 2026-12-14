@@ -31,6 +31,7 @@ internal class GrindingVoiceState {
 
     val messages = mutableListOf<Pair<Boolean, String>>() // true for the worker's question
     private var questionStart = 0
+    private var previous: List<Pair<Boolean, String>>? = null
     var attempt = 0
         private set
     var resumed = false
@@ -49,7 +50,6 @@ internal class GrindingVoiceState {
         invalidate()
         cancelRequest()
         stopSpeech()
-        messages.subList(questionStart, messages.size).clear()
         resumed = true
         phase = Phase.RECORDING
     }
@@ -58,9 +58,21 @@ internal class GrindingVoiceState {
         phase = if (hasSpeech) Phase.TRANSCRIBING else Phase.READY
     }
     fun transcribed(hasText: Boolean) {
+        if (resumed && hasText) {
+            val current = messages.subList(questionStart, messages.size)
+            if (previous == null && current.isNotEmpty()) previous = current.toList()
+            current.clear()
+        }
         phase = if (hasText) Phase.WAITING else Phase.READY
     }
-    fun finish() { phase = Phase.READY }
+    fun finish(failed: Boolean = false) {
+        if (failed) previous?.let {
+            messages.subList(questionStart, messages.size).clear()
+            messages.addAll(it)
+        }
+        previous = null
+        phase = Phase.READY
+    }
 }
 
 private const val KANJI_DIGITS = "〇一二三四五六七八九"
@@ -112,9 +124,14 @@ internal class GrindingSpeechDetector(
 ) {
     enum class End { SILENCE, LIMIT, NO_SPEECH, RESUMED }
 
-    private companion object {
-        // Ten successive 32 ms windows reject short bursts and residual speaker clicks.
-        const val RESUME_WINDOWS = 10
+    companion object {
+        const val SPEECH_LIMIT_MS = 15_000
+        const val LISTEN_LIMIT_MS = 15_000
+        private const val AFTER_PLAYBACK_MS = 1_000
+        // Match speech onset to catch short continuations before playback.
+        private const val WAITING_RESUME_WINDOWS = 2
+        // Reject our own speech leaking into the microphone during playback and for one second after.
+        private const val PLAYBACK_RESUME_WINDOWS = 10
     }
 
     private val levels = ArrayList<Float>()
@@ -129,25 +146,34 @@ internal class GrindingSpeechDetector(
     var listening = false
         private set
     private var vadMs = 0
+    private var segmentStartMs = 0
+    private var sentAtMs = 0
+    private var lastPlaybackMs: Int? = null
     private var cleanFromMs = 0
     private var resumeStartMs = 0
     var keepMs = 0
         private set
-    val elapsedMs get() = levels.size * 20
+    var elapsedMs = 0
+        private set
     val hasSpeech get() = if (turn == null) volumeSpeech else turnVoiceMs > 0
     val lastVoiceMs get() = if (turn == null) (lastVoice + 1) * 20 else turnVoiceMs
 
     fun frame(db: Float, samples: ShortArray? = null, beep: Boolean = false, speaking: Boolean = false): End? {
-        // Keep the original detector current even if inference fails halfway through a question.
-        val fallback = volumeFrame(db)
-        val model = turn ?: return fallback
+        elapsedMs += 20
         val now = elapsedMs
-        if (listening && limit() != null) return End.LIMIT
-        if (listening && beep) {
-            voicedWindows = 0
-            cleanFromMs = now
-            return null
+        var waitEnd: End? = null
+        if (listening) {
+            if (speaking) {
+                lastPlaybackMs = now
+                cleanFromMs = now
+            }
+            if (now - sentAtMs >= LISTEN_LIMIT_MS || lastPlaybackMs?.let { now - it >= AFTER_PLAYBACK_MS } == true) {
+                waitEnd = End.LIMIT
+            }
+            if (beep) return waitEnd // Skip inference only. PCM starts at the cut, including the beep.
         }
+        val fallback = if (listening) null else volumeFrame(db)
+        val model = turn ?: return fallback
         vadMs += 20
         val voice = runCatching { model.voice(requireNotNull(samples)) }.getOrElse {
             turn = null
@@ -155,35 +181,39 @@ internal class GrindingSpeechDetector(
         }
         if (voice != null) voicedWindows = if (voice) voicedWindows + 1 else 0
         if (listening) {
-            // Without playback keep everything after the beep: a fixed pre-roll lost the first syllables of
-            // 47 of 522 replayed questions. During playback keep only the voiced run, never the TTS audio.
+            // During playback keep only the voiced run, including one that straddles the end of TTS.
             if (voice == true && voicedWindows == 1) {
                 val windowStart = now - vadMs % 32 - 32 // 20 ms reads can run ahead of the last complete window.
-                resumeStartMs = if (speaking) maxOf(cleanFromMs, windowStart) else cleanFromMs
+                segmentStartMs = maxOf(sentAtMs, windowStart)
+                resumeStartMs = if (speaking) segmentStartMs else cleanFromMs
             }
-            if (voicedWindows < RESUME_WINDOWS) return null
+            val requiredWindows = if (lastPlaybackMs == null) WAITING_RESUME_WINDOWS else PLAYBACK_RESUME_WINDOWS
+            if (voicedWindows < requiredWindows) return waitEnd
             keepMs = now - resumeStartMs
             listening = false
             turnVoiceMs = now
             return End.RESUMED
         }
         if (voice == true && (hasSpeech || voicedWindows >= 2)) turnVoiceMs = now
-        limit()?.let { return it }
-        if (hasSpeech && now - turnVoiceMs >= silenceMs) {
+        val limit = limit()
+        if (!hasSpeech) return limit
+        if (limit != null || now - turnVoiceMs >= silenceMs) {
             listening = true
             voicedWindows = 0
+            sentAtMs = now
+            lastPlaybackMs = null
             cleanFromMs = now
-            return End.SILENCE
+            return limit ?: End.SILENCE
         }
         return null
     }
 
     private fun volumeFrame(db: Float): End? {
-        levels.add(db)
-        if (levels.size >= 16) {
+        if (!volumeSpeech && elapsedMs <= 6_000) levels.add(db)
+        if (elapsedMs >= 320) {
             // Skip the first 100 ms and estimate the floor from the 15th percentile.
             // The floor is fixed once speech is detected, so long speech cannot raise it.
-            if (!volumeSpeech) {
+            if (!volumeSpeech && elapsedMs <= 6_000) {
                 val sorted = levels.subList(5, levels.size).sorted()
                 floor = sorted[sorted.size * 15 / 100]
             }
@@ -192,9 +222,9 @@ internal class GrindingSpeechDetector(
             quiet = if (voice) 0 else quiet + 1
             if (above >= 3 && !volumeSpeech) {
                 volumeSpeech = true
-                speechStart = levels.size - 3
+                speechStart = elapsedMs / 20 - 3
             }
-            if (voice) lastVoice = levels.size - 1
+            if (voice) lastVoice = elapsedMs / 20 - 1
             val spokenMs = (lastVoice - speechStart + 1) * 20
             val silenceMs = if (spokenMs < 1_500) shortSpeechSilenceMs else silenceMs
             if (volumeSpeech && quiet * 20 >= silenceMs) return End.SILENCE
@@ -203,9 +233,8 @@ internal class GrindingSpeechDetector(
     }
 
     private fun limit(detected: Boolean = hasSpeech) = when {
-        // Waiting consumes the same 15 s microphone budget so repeated pauses cannot extend a recording.
-        elapsedMs >= 15_000 -> End.LIMIT
-        !detected && elapsedMs >= 6_000 -> End.NO_SPEECH
+        elapsedMs - segmentStartMs >= SPEECH_LIMIT_MS -> End.LIMIT
+        !detected && elapsedMs - segmentStartMs >= 6_000 -> End.NO_SPEECH
         else -> null
     }
 }
