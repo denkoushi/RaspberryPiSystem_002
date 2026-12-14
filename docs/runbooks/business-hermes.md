@@ -55,7 +55,9 @@ vault_business_hermes_chat_mcp_api_key: <業務MCP専用API key>
 
 イメージは `nousresearch/hermes-agent:v1.0.3@sha256:a573bcc2879965f535d2f4be4dae7165df041f162872afde5ad5d87064682761`、egress proxyは `node:24-alpine@sha256:c20202e30389495313c0525dea9595a486ff2b09dda6bdf40bf95706e2498a54` を使用します。更新時は公式multi-arch indexとPi5上のARM64 manifestを確認し、digestを差し替えてCIを通します。
 
-CVE-2026-111497への対応として、両Hermesサービスのpinをv0.22.5（Node 26.12.1）へ更新しました。brotlicffi（1.2.0.2）とOSのlibbrotli1はupstreamで未修正のため、次回upstreamリリースでの更新待ちです。
+2026-12-14 に両Hermesサービスのpinを v0.22.5 から v1.0.3 へ更新しました（比較は `docs/plans/hermes-retrieval-accuracy-log.md`）。v0.22.5 は CVE-2026-111497 への対応で入れた版です。
+
+v1.0.3 は chat の `mcp_servers.business_api.connect_timeout` を廃止予定と警告します。置き換え先のキーは無く、消すと Hermes 内部の既定（60秒）になります。今は 10 秒の指定がまだ効くので残しています。
 
 Hermes本体の更新では、旧pinを `roles/release_pi5/defaults/main.yml` の `release_pi5_business_hermes_replaceable_images` に登録してから、guide/chatの現行pinを変更します。標準リリースはこのリストの旧イメージだけを置換し、その他の異なるイメージは拒否します。候補が失敗した場合は旧pinと元の稼働・停止状態へ戻します。revertする場合も、その時点の現行pinを同リストに登録する必要があります。
 
