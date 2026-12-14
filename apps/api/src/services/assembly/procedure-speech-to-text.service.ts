@@ -93,7 +93,8 @@ export class ProcedureSpeechToTextService {
     catch { return false; }
   }
 
-  async transcribe(audio: Buffer, contentType: string, signal: AbortSignal, hintKey?: string): Promise<{ text: string; alternatives?: Alternative[] }> {
+  async transcribe(audio: Buffer, contentType: string, signal: AbortSignal, hintKey?: string,
+    onHeard?: (heard: string) => void): Promise<{ text: string; alternatives?: Alternative[] }> {
     try {
       signal.throwIfAborted();
       if (audio.length > PROCEDURE_AUDIO_MAX_BYTES) throw procedureSpeechToTextError(413);
@@ -110,6 +111,8 @@ export class ProcedureSpeechToTextService {
       const recognitionMs = Math.round(performance.now() - recognitionStarted);
       signal.throwIfAborted();
       const heard = text.trim();
+      // 聞き違いを直す前の文。声の評価で、直しが効いたのか最初から正しかったのかを分けるために残す。
+      onHeard?.(heard);
       try {
         const coverage = repetitionCoverage(heard);
         // Counts Whisper loops in production without keeping the words.

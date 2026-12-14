@@ -63,6 +63,14 @@ describe('procedure speech to text service', () => {
       vi.mocked(port.transcribe).mockResolvedValue(text);
       return new ProcedureSpeechToTextService(port, scorer, () => index).transcribe(audio, 'audio/webm', signal, key);
     };
+    it('reports the uncorrected words before returning the correction', async () => {
+      vi.mocked(port.transcribe).mockResolvedValue(' 今日の検索の予定は ');
+      const onHeard = vi.fn();
+      const result = await new ProcedureSpeechToTextService(port, favour('研削'), () => index)
+        .transcribe(audio, 'audio/webm', signal, 'grinding-chat', onHeard);
+      expect(result.text).toBe('今日の研削の予定は');
+      expect(onHeard).toHaveBeenCalledExactlyOnceWith('今日の検索の予定は');
+    });
     it('corrects the schedule without scoring and logs the candidates and prior decision', async () => {
       const info = vi.spyOn(logger, 'info').mockImplementation(() => {});
       const scorer = vi.fn().mockRejectedValue(new Error('unavailable'));

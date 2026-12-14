@@ -15,6 +15,7 @@ import { ApiError } from '../../../lib/errors.js';
 import { registerErrorHandler } from '../../../plugins/error-handler.js';
 import { registerRateLimit } from '../../../plugins/rate-limit.js';
 import { PROCEDURE_SPEECH_HINTS } from '../../../services/assembly/procedure-speech-hints.js';
+import { ProcedureSpeechToTextService } from '../../../services/assembly/procedure-speech-to-text.service.js';
 import * as adapter from '../../../services/inference/adapters/http-speech-to-text.adapter.js';
 import { SpeechToTextUpstreamError } from '../../../services/inference/ports/speech-to-text.port.js';
 import { registerAssemblyProcedureDocumentRevisionRoutes } from '../procedure-document-revisions.js';
@@ -357,10 +358,21 @@ describe('grinding voice recordings', () => {
     expect(upsert).toHaveBeenCalledWith(expect.objectContaining({
       where: { utteranceId }, update: { audioPath, audioBytes: 5, speechEnd: 'limit' }
     }));
-    expect(upsert).toHaveBeenCalledWith(expect.objectContaining({ where: { utteranceId }, update: { transcript: '棚' } }));
+    expect(upsert).toHaveBeenCalledWith(expect.objectContaining({ where: { utteranceId }, update: { transcript: '棚', heardTranscript: '棚' } }));
     expect((await stat(dir)).mode & 0o777).toBe(0o700);
     expect((await stat(audioPath)).mode & 0o777).toBe(0o600);
     expect(await readFile(audioPath)).toEqual(Buffer.from('AAAAA'));
+  });
+
+  it('keeps the uncorrected words next to the corrected transcript', async () => {
+    vi.spyOn(ProcedureSpeechToTextService.prototype, 'transcribe').mockImplementation(async (_a, _t, _s, _h, onHeard) => {
+      onHeard?.('今日の検索の予定は');
+      return { text: '今日の研削の予定は' };
+    });
+    expect((await send('grinding-chat', utteranceId)).json()).toEqual({ text: '今日の研削の予定は' });
+    await vi.waitFor(() => expect(prisma.voiceUtteranceRecord.upsert).toHaveBeenCalledWith(expect.objectContaining({
+      where: { utteranceId }, update: { transcript: '今日の研削の予定は', heardTranscript: '今日の検索の予定は' }
+    })));
   });
 
   it.each([['procedure-grinding', utteranceId], ['grinding-chat', undefined], ['grinding-chat', '../bad']])(

@@ -7580,17 +7580,18 @@ model PalletTrackingDetection {
 }
 
 model VoiceUtteranceRecord {
-  utteranceId    String   @id
-  consultationId String?
-  context        String
-  audioPath      String?
-  audioBytes     Int?
-  speechEnd      String?
-  marks          Json?
-  transcript     String?
-  referenceText  String?
-  createdAt      DateTime @default(now())
-  updatedAt      DateTime @updatedAt
+  utteranceId     String   @id
+  consultationId  String?
+  context         String
+  audioPath       String?
+  audioBytes      Int?
+  speechEnd       String?
+  marks           Json?
+  transcript      String?
+  heardTranscript String?
+  referenceText   String?
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
 
   @@map("voice_utterance_records")
 }
