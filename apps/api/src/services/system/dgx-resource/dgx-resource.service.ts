@@ -107,7 +107,7 @@ function startFailureReason(error: unknown): string {
   const body = error instanceof ApiError && error.details && typeof error.details === 'object'
     ? String((error.details as { body?: unknown }).body ?? '') : '';
   if (body.includes('business_deepseek_unprepared') || body.includes('business_qwen38_unprepared')) {
-    return `${UNPREPARED_REASON}(モデルのファイルがそろっていません)。`;
+    return `${UNPREPARED_REASON}。`;
   }
   if (body.includes('business_kit_layout_mismatch')) return `${UNPREPARED_REASON}(起動用の部品の配置が合っていません)。`;
   return 'モデルを読み込めませんでした。DGX との接続や設定を確認して、もう一度お試しください。';
@@ -123,7 +123,8 @@ function unavailableKind(profile: DgxBusinessModelProfile): DgxResourceOverview[
 function unavailableReason(profile: DgxBusinessModelProfile): string | null {
   if (!profile.businessOrchestrationEligible) return '業務用ではありません';
   const kind = unavailableKind(profile);
-  return kind ? { no_storage: '保存先なし', disabled: '無効', insufficient_memory: 'メモリ不足' }[kind] : null;
+  if (kind === 'disabled') return profile.enabled ? '停止中' : '無効';
+  return kind ? { no_storage: '保存先なし', insufficient_memory: 'メモリ不足' }[kind] : null;
 }
 
 export function createDgxResourceService(deps: DgxResourceServiceDeps): DgxResourceServicePort {
@@ -245,8 +246,9 @@ export function createDgxResourceService(deps: DgxResourceServiceDeps): DgxResou
       const intendedProfile = label(intendedId);
       const matchesIntent = intendedId ? profiles.activeProfileId === intendedId : null;
       const observedEmbedding = readPhotoToolEmbeddingHealth();
-      const embedding = embeddingProbe ? { ...observedEmbedding, state: embeddingProbe } : observedEmbedding;
-      const usedGiB = metrics?.systemMemoryAvailableGiB != null && metrics.unifiedMemoryTotalGiB != null
+      // 実処理の失敗記録は、処理先が応答するだけの確認で上書きしない。
+      const embedding = embeddingProbe && observedEmbedding.state !== 'failed' ? { ...observedEmbedding, state: embeddingProbe } : observedEmbedding;
+      const usedGiB = metrics?.memoryMetricSource === 'compute_apps_memtotal' && metrics.systemMemoryAvailableGiB != null && metrics.unifiedMemoryTotalGiB != null
         ? Math.max(0, metrics.unifiedMemoryTotalGiB - metrics.systemMemoryAvailableGiB) : metrics?.unifiedMemoryUsedGiB;
       const resourceState = profiles.resourceState;
       const changedAt = resourceState ? Date.parse(resourceState.updatedAt) : Number.NaN;

@@ -38,7 +38,10 @@ export function buildDgxModelStartupFit(
     measuredGpuGiB != null ? measuredGpuGiB + (metrics?.gpuProcessHostMemoryGiB ?? 0) : undefined,
     activeProfile ? estimateRequiredGiB(activeProfile, metrics) : undefined,
   ].filter((value): value is number => value != null) : [0];
-  const reclaimedGiB = reclaimCandidates.length > 0 ? Math.max(...reclaimCandidates) : undefined;
+  // ただし今の使用量(合計−空き)を超えては空かない。プロセスが落ちている時などの過大評価を防ぐ。
+  const usedNowGiB = metrics?.unifiedMemoryTotalGiB != null && freeGiB != null ? Math.max(0, metrics.unifiedMemoryTotalGiB - freeGiB) : undefined;
+  const reclaimedGiB = reclaimCandidates.length > 0
+    ? Math.min(Math.max(...reclaimCandidates), usedNowGiB ?? Number.POSITIVE_INFINITY) : undefined;
   const availableGiB = freeGiB != null && reclaimedGiB != null ? freeGiB + reclaimedGiB : undefined;
   const amounts = {
     ...(requiredGiB != null ? { requiredGiB } : {}),

@@ -58,7 +58,7 @@ export function DgxResourceDashboard() {
   const localEvents = eventsQuery.data?.events ?? [];
   const lastChange = overview?.lastDgxChange;
   const changeName = lastChange?.message.match(/「(.+)」/)?.[1];
-  const showChange = lastChange && !localEvents.some((event) => changeName && event.message.includes(`「${changeName}」`)
+  const showChange = lastChange && !localEvents.some((event) => changeName && event.message.includes(`「${changeName}」に切り替えました`)
     && Math.abs(Date.parse(event.at) - Date.parse(lastChange.at)) <= 15 * 60 * 1000);
   const history = [...localEvents.map((event) => ({ id: event.id, at: event.at, message: event.message })),
     ...(showChange ? [{ id: 'dgx-last-change', at: lastChange.at, message: lastChange.message }] : [])]
