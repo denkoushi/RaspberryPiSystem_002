@@ -22,14 +22,20 @@ from typing import Callable, Dict, Mapping, Optional
 ROLLING_RELEASE_MODULES = (
     Path(__file__).resolve().parents[2] / "scripts/deploy/rolling_release"
 )
-if str(ROLLING_RELEASE_MODULES) not in sys.path:
-    sys.path.insert(0, str(ROLLING_RELEASE_MODULES))
+for _module_dir in (ROLLING_RELEASE_MODULES, Path(__file__).resolve().parent):
+    if str(_module_dir) not in sys.path:
+        sys.path.insert(0, str(_module_dir))
+import os_update_health  # noqa: E402
 import terminal_device_maintenance  # noqa: E402
 
 
 DEFAULT_STATE_FILE = Path("/run/raspi-status-agent/terminal-agent-health.json")
 DEFAULT_TIMEOUT_SECONDS = 3.0
 FAILURE_THRESHOLD = 2
+# A newly enabled agent (first seen in TERMINAL_AGENTS_JSON) is still starting when the
+# release runs status-agent right after recreating containers; its endpoint failures are
+# not counted for this long. An agent that still does not answer alerts after the grace.
+STARTUP_GRACE_SECONDS = 180
 
 
 @dataclass(frozen=True)
@@ -289,6 +295,26 @@ def _log_entry(
     }
 
 
+def _first_seen(
+    state: Mapping[str, object], enabled: list[EnabledAgent], observed_at: str
+) -> dict[str, str]:
+    stored = state.get("agentsFirstSeenAt")
+    stored = stored if isinstance(stored, dict) else {}
+    result: dict[str, str] = {}
+    for entry in enabled:
+        value = stored.get(entry.agent)
+        result[entry.agent] = value if os_update_health.parse_timestamp(value) is not None else observed_at
+    return result
+
+
+def _in_startup_grace(first_seen_at: str, now: dt.datetime) -> bool:
+    first_seen = os_update_health.parse_timestamp(first_seen_at)
+    if first_seen is None:
+        return False
+    elapsed = (now - first_seen).total_seconds()
+    return 0 <= elapsed < STARTUP_GRACE_SECONDS
+
+
 def collect_logs(
     config: Mapping[str, str],
     *,
@@ -324,9 +350,16 @@ def collect(
     now: Optional[dt.datetime] = None,
 ) -> tuple[list[LogEntry], list[dict[str, object]]]:
     enabled = enabled_agents(config)
-    if not enabled:
-        return [], []
     path = state_path(config)
+    if not enabled:
+        # Forget first-seen times so re-enabling an agent starts a new startup grace.
+        if path.exists():
+            state = load_state(path)
+            if "agentsFirstSeenAt" in state:
+                updated = dict(state)
+                del updated["agentsFirstSeenAt"]
+                save_state(path, updated)
+        return [], []
     state = load_state(path)
     known_keys = {
         f"{entry.agent}:{signal}" for entry in enabled for signal in entry.signals
@@ -335,6 +368,8 @@ def collect(
     logs: list[LogEntry] = []
     peripherals: list[dict[str, object]] = []
     observed_at = observed_at_iso(now)
+    current = dt.datetime.fromisoformat(observed_at)
+    first_seen = _first_seen(state, enabled, observed_at)
     leases = terminal_device_maintenance.parse_active_leases_json(
         config.get("TERMINAL_AGENT_MAINTENANCE_LEASES_JSON", "{}"),
         known_agents=known_services(config, enabled),
@@ -391,6 +426,13 @@ def collect(
                     signals.pop(key, None)
                 continue
 
+            if (
+                observation.signal == "endpoint"
+                and previous_count == 0
+                and _in_startup_grace(first_seen[entry.agent], current)
+            ):
+                continue
+
             count = previous_count + 1
             signals[key] = {
                 "episodeId": episode_id,
@@ -409,7 +451,10 @@ def collect(
                     )
                 )
 
-    save_state(path, {"schemaVersion": 1, "signals": signals})
+    save_state(
+        path,
+        {"schemaVersion": 1, "signals": signals, "agentsFirstSeenAt": first_seen},
+    )
     return logs, peripherals
 
 
@@ -444,4 +489,6 @@ def mark_logs_delivered(config: Mapping[str, str], logs: list[object]) -> None:
             continue
         changed = True
     if changed:
-        save_state(path, {"schemaVersion": 1, "signals": signals})
+        updated = dict(state)
+        updated["signals"] = signals
+        save_state(path, updated)
