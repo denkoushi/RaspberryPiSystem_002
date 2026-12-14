@@ -46,6 +46,8 @@ import {
 } from '../services/file-storage/file-storage-integrity-backfill.service.js';
 import { getFileStorageRuntime } from '../services/file-storage/file-storage-runtime.js';
 import { createGrindingPlanningBoardStartupWarmup } from '../services/production-schedule/grinding-planning-board/startup-warmup.js';
+import { setGrindingPlanningBoardWarmListener } from '../services/production-schedule/grinding-planning-board/warm-listener.js';
+import { warmGrindingAnswers } from '../services/business-hermes/business-hermes-grinding-answer.js';
 import { leaderboardShellSnapshotStore } from '../services/production-schedule/leaderboard/kiosk-leaderboard-snapshot-store.js';
 import {
   errorForLog,
@@ -199,8 +201,13 @@ export function buildPostListenSchedulerDefinitions(app: FastifyInstance): Sched
 
   return [
     ...definitions,
-    { name: 'grinding-planning-board-startup-warmup', start: () => grindingPlanningBoardWarmup.start(),
-      stop: () => grindingPlanningBoardWarmup.stop() },
+    { name: 'grinding-planning-board-startup-warmup', start: () => {
+      setGrindingPlanningBoardWarmListener(warmGrindingAnswers);
+      grindingPlanningBoardWarmup.start();
+    }, stop: () => {
+      setGrindingPlanningBoardWarmListener(undefined);
+      return grindingPlanningBoardWarmup.stop();
+    } },
     { name: 'grinding-planning-board-mount-auto-completion', ...planningBoardMountAutoCompletionScheduler },
     { name: 'sessaku-auto-unit-split', start: () => sessakuAutoUnitSplit.start(), stop: () => sessakuAutoUnitSplit.stop() },
     { name: 'procedure-term-learning', start: () => getProcedureTermLearningScheduler().start(),

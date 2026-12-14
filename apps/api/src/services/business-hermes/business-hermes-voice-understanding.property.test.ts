@@ -58,7 +58,7 @@ describe('fast voice understanding', () => {
     const turn = await voice.route({ message, voice: {}, history: [] });
     expect(turn.direct).toBe(true);
     expect(await voice.directText(turn, 'device')).toBe('ボードの回答');
-    expect(grinding.answer).toHaveBeenCalledWith(type, 'device', expect.any(String));
+    expect(grinding.answer).toHaveBeenCalledWith(type, 'device', expect.any(String), expect.objectContaining({ type }));
   });
 
   it.each(['研削に着いていない部品は', '研削に届きません', '研削の予定以外は', '研削を除く予定は',

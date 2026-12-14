@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 
 import { BusinessHermesVoiceAnswer, VOICE_UNCLEAR_ANSWER } from './business-hermes-voice-answer.js';
+import { BusinessHermesGrindingAnswer } from './business-hermes-grinding-answer.js';
 
 const LOOP = '一つ目の内容は、数値が分からないとき、数値が分からないとき、数値が分からないときは、数値が分からないときが分からないとき、数値が分からないとき出すべきをしていま';
 
@@ -11,6 +12,16 @@ function setup(type: 'grinding_schedule' | 'unclear' = 'grinding_schedule') {
 }
 
 describe('BusinessHermesVoiceAnswer', () => {
+  it('records grinding preparation status and answer duration on the routed measurement', async () => {
+    const { router } = setup();
+    const grinding = new BusinessHermesGrindingAnswer({ siteKeyForDevice: async () => '工場', readBoardItems: async () => [] });
+    const voice = new BusinessHermesVoiceAnswer({ router, grinding });
+    const measurement: Record<string, unknown> = {};
+    const turn = await voice.route({ message: '今日の研削の予定は', voice: {}, history: [], measurement });
+    await voice.directText(turn, 'device-1');
+    expect(measurement.voiceRoute).toMatchObject({ prebuilt: 'miss', answerMs: expect.any(Number) });
+  });
+
   it('asks the business LLM about a repetition loop and asks the speaker again when it is unclear', async () => {
     const { router, voice } = setup('unclear');
     const measurement: Record<string, unknown> = {};
