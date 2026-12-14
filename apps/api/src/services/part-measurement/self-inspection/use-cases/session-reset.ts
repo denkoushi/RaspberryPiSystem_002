@@ -133,21 +133,17 @@ export async function resetSelfInspectionSession(
     const valueCount = await tx.selfInspectionMeasurementValue.count({
       where: { entry: { sessionId } }
     });
-    // 削除で消える品質記録(測定値・検査員値・承認・認証・操作・紙帳票)を監査ログへ写す
-    const deletedRecords = await tx.selfInspectionSession.findUniqueOrThrow({
+    const supersededAt = new Date();
+    // 通常の「::」区切りのキーを空ける。元の業務キーは変更前の監査スナップショットに残る。
+    await tx.selfInspectionSession.update({
       where: { id: sessionId },
-      select: {
-        entries: { include: { values: true, instrumentUsages: true } },
-        inspectorEntries: { include: { values: true, instrumentUsages: true } },
-        recordApproval: true,
-        measurementActorAuthentications: true,
-        measurementOperations: true,
-        paperReports: { include: { pages: true, ocrReviews: true } }
-      }
+      data: { supersededAt, sessionBusinessKey: `superseded:${sessionId}` }
     });
-    const auditSnapshot = toInputJson({ ...sessionSnapshot, deletedRecords });
+    await tx.selfInspectionPaperReport.updateMany({
+      where: { sessionId, status: { in: ['ISSUED', 'OCR_REVIEW'] } },
+      data: { status: 'CANCELLED', cancelledAt: supersededAt }
+    });
 
-    await tx.selfInspectionSession.delete({ where: { id: sessionId } });
     const sessionBusinessKey = buildSessionBusinessKey({
       productNo: restartPayload.productNo,
       processGroup: restartPayload.processGroup,
@@ -196,7 +192,7 @@ export async function resetSelfInspectionSession(
         completedAtWasSet,
         entryCount,
         valueCount,
-        sessionSnapshot: auditSnapshot
+        sessionSnapshot: toInputJson({ ...sessionSnapshot, newSessionId: newSession.id })
       }
     });
 
