@@ -4355,7 +4355,8 @@ class Pi5CanonicalStandardRouteTests(unittest.TestCase):
         defaults = yaml.safe_load((ANSIBLE / "roles/release_pi5/defaults/main.yml").read_text())
         approved = defaults["release_pi5_business_hermes_replaceable_images"]
         self.assertEqual(approved, [
-            "nousresearch/hermes-agent:latest@sha256:23d7fdefc42ef4f874938835dcc9543468b45c3fe082415095ab48056c56c32a"
+            "nousresearch/hermes-agent:latest@sha256:23d7fdefc42ef4f874938835dcc9543468b45c3fe082415095ab48056c56c32a",
+            "nousresearch/hermes-agent:v0.22.5@sha256:9c5561579f3ffdf333401797094ac3a743738d6c25d40f4331c7bf77b694238d",
         ])
         environment = Environment(undefined=StrictUndefined)
         environment.filters["bool"] = bool
