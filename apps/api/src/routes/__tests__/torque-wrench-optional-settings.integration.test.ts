@@ -47,6 +47,9 @@ async function resetOptionalSettingsRouteData(): Promise<void> {
   await prisma.assemblyWorkUnitInvalidation.deleteMany({});
   await prisma.assemblyWorkUnitComposition.deleteMany({});
   await prisma.assemblyFormalIdentifierAssignment.deleteMany({});
+  await prisma.assemblyWorkSessionApproval.deleteMany({});
+  await prisma.assemblyAreaRestartLog.deleteMany({});
+  await prisma.assemblyCheckRecord.deleteMany({});
   await prisma.assemblyWorkSession.deleteMany({});
   await prisma.assemblyLotSerial.deleteMany({});
   await prisma.assemblyLot.deleteMany({});
