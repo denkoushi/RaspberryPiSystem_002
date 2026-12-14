@@ -115,6 +115,8 @@ export function metrics(rows: Row[], words: Iterable<string>) {
   const delays: number[] = [];
   const rules = new Map<string, number>();
   let labeled = 0;
+  let business = 0;
+  const wrong: string[] = [];
   let expected = 0;
   let missed = 0;
   let extra = 0;
@@ -133,7 +135,10 @@ export function metrics(rows: Row[], words: Iterable<string>) {
     const ref = normalize(referenceText);
     const actual = normalize(transcript);
     if (ref !== actual) mismatches.push(utteranceId);
+    const before = missed + extra;
+    let hasWord = false;
     for (const word of vocabulary) {
+      if (ref.includes(word)) hasWord = true;
       if (ref.includes(word)) {
         expected++;
         if (!actual.includes(word)) {
@@ -144,6 +149,11 @@ export function metrics(rows: Row[], words: Iterable<string>) {
         extra++;
         if (extras.at(-1) !== utteranceId) extras.push(utteranceId);
       }
+    }
+    // 業務語を含む質問で、業務語の取りこぼしも誤った置き換えも無ければ正しく返したとみなす。
+    if (hasWord) {
+      business++;
+      if (missed + extra > before) wrong.push(utteranceId);
     }
     const target = [...ref];
     const heard = [...actual];
@@ -156,11 +166,14 @@ export function metrics(rows: Row[], words: Iterable<string>) {
   const p90Ms = percentile(delays, 0.9);
   const b2 = delays.length < 50 || labeled < 50 ? '件数不足'
     : medianMs <= 500 && p90Ms <= 800 && !limits.length && cuts.length / labeled <= 0.02 ? '合格' : '不合格';
+  const correctRate = business ? (business - wrong.length) / business : 0;
+  const b1 = business < 50 ? '件数不足' : correctRate >= 0.95 && !extra ? '合格' : '不合格';
   const rate = (n: number, total: number) => total ? `${(100 * n / total).toFixed(2)}%` : null;
   const matched = labeled - mismatches.length;
   return {
     b1: {
-      // B-1 は数の基準が無いので判定せず、取りこぼし・誤置換の行を人が見る。
+      '判定（業務語を含む質問50件以上、正しく返した割合95%以上、誤置換0件）': b1,
+      business, businessCorrect: business - wrong.length, businessRate: rate(business - wrong.length, business), wrong,
       labeled, unlabeled: rows.length - labeled, matched, matchRate: rate(matched, labeled), mismatches,
       expected, hits: expected - missed, recall: rate(expected - missed, expected), missed, misses, extra, extras
     },
