@@ -1,5 +1,5 @@
 import { chmod, mkdir, readdir, stat, unlink, writeFile } from 'node:fs/promises';
-import { join } from 'node:path';
+import { basename, join, resolve, sep } from 'node:path';
 import type { Prisma } from '@prisma/client';
 import type { FastifyReply, FastifyRequest } from 'fastify';
 import { z } from 'zod';
@@ -98,8 +98,10 @@ export async function pruneVoiceAudio(dir: string) {
 }
 
 async function saveAudio(utteranceId: string, audio: Buffer, speechEnd: string | null) {
-  const dir = process.env.VOICE_EVAL_STORAGE_DIR || '/app/storage/voice-eval';
-  const audioPath = join(dir, utteranceId + '.wav');
+  const dir = resolve(process.env.VOICE_EVAL_STORAGE_DIR || '/app/storage/voice-eval');
+  const audioPath = resolve(dir, basename(utteranceId) + '.wav');
+  // utteranceId は UUID と確かめ済みだが、保存先がこのフォルダの直下から出ないことをここでも確かめる。
+  if (!audioPath.startsWith(dir + sep)) throw new Error('voice audio path escapes the storage directory');
   await mkdir(dir, { recursive: true, mode: 0o700 });
   await chmod(dir, 0o700);
   try {
