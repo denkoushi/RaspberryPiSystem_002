@@ -1,6 +1,6 @@
 import type { prisma } from '../../lib/prisma.js';
 import { logger } from '../../lib/logger.js';
-import { getSpeechHintWords } from './procedure-speech-hints.js';
+import { getSpeechHintWords, SPEECH_CHAT_CONTEXT } from './procedure-speech-hints.js';
 import { buildReadingIndex, type ReadingIndex } from './procedure-speech-reading.js';
 
 type Db = typeof prisma;
@@ -26,7 +26,7 @@ export async function readSpeechVocabulary(db: Db) {
       if (words.size >= 50_000) break;
     }
   }
-  getSpeechHintWords('grinding-chat').forEach(add);
+  getSpeechHintWords(SPEECH_CHAT_CONTEXT).forEach(add);
   for (const [i, source] of sources.entries()) {
     // One failing table must not drop the rest (or the fixed hint words).
     let rows: Record<string, string | null>[];
@@ -51,16 +51,25 @@ export async function refreshSpeechVocabulary(load: () => Promise<Set<string>>, 
   const rssBeforeMb = Math.round(process.memoryUsage().rss / 1e6);
   try {
     const words = await load();
-    let questions: string[] = [];
+    const questions: string[] = [];
     if (db) {
       try {
         const turns = await db.procedureSpeechVoiceTurn.findMany({
           orderBy: { createdAt: 'desc' }, take: 256,
-          select: { questionText: true, alternatives: true, homophoneRephrase: true }
+          select: { id: true, previousTurnId: true, questionText: true, alternatives: true, homophoneRephrase: true }
         });
-        // 自分で選んだ候補を次回の根拠にしない。言い直しと候補のない質問を使う。
-        questions = turns.filter(t => t.homophoneRephrase || !Array.isArray(t.alternatives) || !t.alternatives.length)
-          .map(t => t.questionText.slice(0, 160));
+        // 新しい言い直しを優先し、訂正された側の採点は数えない。候補なしは照合成功の印が必須。
+        const corrected = new Set<string>();
+        for (const t of turns) {
+          const a = t.alternatives;
+          if (!a || typeof a !== 'object') continue;
+          const scored = !Array.isArray(a) && typeof a.llmText === 'string' ? a.llmText : undefined;
+          const matched = Array.isArray(a) ? a.length > 0 : a.matched === true || !!scored;
+          if (t.homophoneRephrase && matched && t.previousTurnId) corrected.add(t.previousTurnId);
+          if (corrected.has(t.id)) continue;
+          const confirmed = t.homophoneRephrase && matched ? t.questionText : scored;
+          if (confirmed) questions.push(confirmed.slice(0, 160));
+        }
       } catch {
         logger.warn({ source: 'voiceTurns' }, 'assembly_procedure_speech_vocabulary_source_failed');
       }

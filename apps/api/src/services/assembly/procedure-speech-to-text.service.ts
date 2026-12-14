@@ -1,10 +1,12 @@
+import { randomUUID } from 'node:crypto';
 import { env } from '../../config/env.js';
 import { ApiError } from '../../lib/errors.js';
 import { logger } from '../../lib/logger.js';
 import { createHttpSpeechToTextAdapter } from '../inference/adapters/http-speech-to-text.adapter.js';
 import { SpeechToTextUpstreamError, type SpeechToTextPort } from '../inference/ports/speech-to-text.port.js';
-import { PROCEDURE_SPEECH_HINTS, toWhisperPrompt } from './procedure-speech-hints.js';
+import { PROCEDURE_SPEECH_HINTS, SPEECH_CHAT_CONTEXT, toWhisperPrompt } from './procedure-speech-hints.js';
 import { speechCandidates, type SpeechReplacement } from './procedure-speech-reading.js';
+import { rememberSpeechDecision, type Alternative } from './procedure-speech-voice-turns.js';
 import { getSpeechIndex } from './procedure-speech-vocabulary.js';
 import { REPETITION_LOOP_COVERAGE, repetitionCoverage } from './procedure-speech-repetition.js';
 import { createBusinessLlmSentenceScorer, GRINDING_CHAT_SCORING_PREFIX, type SpeechSentenceScorer } from './procedure-speech-rescorer.js';
@@ -21,48 +23,54 @@ const MATCH_BUDGET_MS = 100;
 const CANDIDATE_EVENT = 'assembly_procedure_speech_homophone_candidate';
 let scoringBusy = false;
 
-function scheduleScoring(
+const SCORE_EVENT = 'assembly_procedure_speech_homophone_scored';
+
+async function scheduleScoring(
   scorerOverride: SpeechSentenceScorer | null | undefined,
   candidates: ReturnType<typeof speechCandidates>['toScore'],
   prior: typeof candidates[number],
-  fields: Record<string, unknown>
+  voiceTurnId: string
 ) {
   if (scoringBusy) {
-    logger.info({ ...fields, reason: 'skipped', scoringMs: 0 }, CANDIDATE_EVENT);
+    logger.info({ voiceTurnId, reason: 'skipped', scoringMs: 0 }, SCORE_EVENT);
     return;
   }
   scoringBusy = true;
   // 応答後に開始する。リクエスト終了後も採点専用の期限まで続ける。
-  setImmediate(async () => {
-    const start = performance.now();
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), SCORING_TIMEOUT_MS);
-    let result: Record<string, unknown> = { reason: 'failed' };
-    try {
-      const scorer = scorerOverride === undefined ? createBusinessLlmSentenceScorer(GRINDING_CHAT_SCORING_PREFIX) : scorerOverride;
-      if (!scorer) {
-        result = { reason: 'unavailable' };
-        return;
-      }
-      const aborted = new Promise<never>((_, reject) => {
-        controller.signal.addEventListener('abort', () => reject(controller.signal.reason), { once: true });
-      });
-      const scores = await Promise.race([scorer(candidates.map(c => c.text), controller.signal), aborted]);
-      if (scores.length !== candidates.length || !scores.every(Number.isFinite)) return;
-      const [best, next] = scores.map((_, i) => i).sort((a, b) => scores[b] - scores[a]);
-      const llm = candidates[best];
-      result = {
-        llmReplacements: llm.replacements, agreed: llm.text === prior.text,
-        scoreMargin: Math.round((scores[best] - scores[next]) * 100) / 100
-      };
-    } catch {
-      if (controller.signal.aborted) result = { reason: 'timeout' };
-    } finally {
-      clearTimeout(timer);
-      scoringBusy = false;
-      logger.info({ ...fields, ...result, scoringMs: Math.round(performance.now() - start) }, CANDIDATE_EVENT);
+  await new Promise<void>(resolve => setImmediate(resolve));
+  const start = performance.now();
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), SCORING_TIMEOUT_MS);
+  let result: Record<string, unknown> = { reason: 'failed' };
+  try {
+    const scorer = scorerOverride === undefined ? createBusinessLlmSentenceScorer(GRINDING_CHAT_SCORING_PREFIX) : scorerOverride;
+    if (!scorer) {
+      result = { reason: 'unavailable' };
+      return;
     }
-  });
+    const aborted = new Promise<never>((_, reject) => {
+      controller.signal.addEventListener('abort', () => reject(controller.signal.reason), { once: true });
+    });
+    const scores = await Promise.race([scorer(candidates.map(c => c.text), controller.signal), aborted]);
+    if (scores.length !== candidates.length || !scores.every(Number.isFinite)) return;
+    const [best, next] = scores.map((_, i) => i).sort((a, b) => scores[b] - scores[a]);
+    if (scores[best] === scores[next]) {
+      result = { reason: 'tie' };
+      return;
+    }
+    const llm = candidates[best];
+    result = {
+      llmText: llm.text, llmReplacements: llm.replacements, agreed: llm.text === prior.text,
+      scoreMargin: Math.round((scores[best] - scores[next]) * 100) / 100
+    };
+    return llm.text;
+  } catch {
+    if (controller.signal.aborted) result = { reason: 'timeout' };
+  } finally {
+    clearTimeout(timer);
+    scoringBusy = false;
+    logger.info({ voiceTurnId, ...result, scoringMs: Math.round(performance.now() - start) }, SCORE_EVENT);
+  }
 }
 
 function pairsBetween(from: readonly SpeechReplacement[], to: readonly SpeechReplacement[]) {
@@ -85,7 +93,7 @@ export class ProcedureSpeechToTextService {
     catch { return false; }
   }
 
-  async transcribe(audio: Buffer, contentType: string, signal: AbortSignal, hintKey?: string): Promise<{ text: string; alternatives?: { text: string; replacements: { from: string; to: string }[] }[]; scoreMargin?: number }> {
+  async transcribe(audio: Buffer, contentType: string, signal: AbortSignal, hintKey?: string): Promise<{ text: string; alternatives?: Alternative[] }> {
     try {
       signal.throwIfAborted();
       if (audio.length > PROCEDURE_AUDIO_MAX_BYTES) throw procedureSpeechToTextError(413);
@@ -93,7 +101,7 @@ export class ProcedureSpeechToTextService {
       if (!port) throw procedureSpeechToTextError(503);
       let prompt: string | undefined;
       try {
-        if (env.PROCEDURE_SPEECH_TO_TEXT_HINTS_ENABLED && (hintKey === 'procedure-assembly' || hintKey === 'procedure-grinding' || hintKey === 'kiosk-navigation' || hintKey === 'grinding-chat')) {
+        if (env.PROCEDURE_SPEECH_TO_TEXT_HINTS_ENABLED && (hintKey === 'procedure-assembly' || hintKey === 'procedure-grinding' || hintKey === 'kiosk-navigation' || hintKey === SPEECH_CHAT_CONTEXT)) {
           prompt = toWhisperPrompt(PROCEDURE_SPEECH_HINTS[hintKey]);
         }
       } catch { /* Vocabulary hints must never interrupt dictation. */ }
@@ -107,32 +115,38 @@ export class ProcedureSpeechToTextService {
         // Counts Whisper loops in production without keeping the words.
         if (coverage >= REPETITION_LOOP_COVERAGE) logger.warn({ context: hintKey ?? null, coverage, chars: heard.length, recognitionMs }, 'assembly_procedure_speech_repetition_loop');
       } catch { /* Measurement must never interrupt dictation. */ }
-      try {
-        if (env.PROCEDURE_SPEECH_TO_TEXT_HINTS_ENABLED && hintKey === 'grinding-chat') {
+      if (hintKey === SPEECH_CHAT_CONTEXT) {
+        const voiceTurnId = randomUUID();
+        const fields = { context: hintKey, voiceTurnId, heard, recognitionMs };
+        const fallback = (reason: string, matchMs = 0) => {
+          const matched = reason === 'none';
+          logger.info({ ...fields, chosen: matched ? 'none' : 'skipped', reason, returned: heard,
+            decisionStage: 'heard', priorMargin: null, matchMs }, CANDIDATE_EVENT);
+          rememberSpeechDecision(heard, undefined, matched ? { voiceTurnId } : null);
+          return { text: heard };
+        };
+        try {
+          if (!env.PROCEDURE_SPEECH_TO_TEXT_HINTS_ENABLED) return fallback('disabled');
           const index = this.getIndex();
-          if (!index || !index.readings.size) return { text: heard };
+          if (!index?.readings.size) return fallback('noIndex');
           const started = performance.now();
-          const { pairs, ranked, toScore, priorMargin } = speechCandidates(heard, index);
+          const { pairs, ranked, chosen, toScore, priorMargin } = speechCandidates(heard, index);
           const matchMs = Math.round((performance.now() - started) * 100) / 100;
-          const wordCount = index.words.size;
-          // A slow match must not delay the answer: skip the correction and keep the heard text.
-          if (matchMs > MATCH_BUDGET_MS || ranked.length < 2) {
-            logger.info({ context: hintKey, chosen: matchMs > MATCH_BUDGET_MS ? 'skipped' : 'none', recognitionMs, matchMs, wordCount }, CANDIDATE_EVENT);
-            return { text: heard };
-          }
-          const chosen = ranked[0];
-          const fields = {
-            context: hintKey, replacements: pairs, chosen: chosen.text === heard ? 'heard' : 'replaced',
-            chosenReplacements: chosen.replacements, decisionStage: 'prior', priorMargin, recognitionMs, matchMs, wordCount
-          };
-          if (toScore.length > 1) scheduleScoring(this.scorer, toScore, chosen, fields);
-          else logger.info(fields, CANDIDATE_EVENT);
+          if (matchMs > MATCH_BUDGET_MS) return fallback('timeout', matchMs);
+          if (ranked.length < 2) return fallback('none', matchMs);
           const alternatives = ranked.filter(c => c !== chosen)
             .sort((a, b) => Number(b.text === heard) - Number(a.text === heard))
             .slice(0, 2).map(c => ({ text: c.text, replacements: pairsBetween(chosen.replacements, c.replacements) }));
+          logger.info({
+            ...fields, replacements: pairs, chosen: chosen.text === heard ? 'heard' : 'replaced', returned: chosen.text,
+            chosenReplacements: chosen.replacements, decisionStage: toScore.length > 1 ? 'uncertain' : 'prior',
+            priorMargin, matchMs, wordCount: index.words.size
+          }, CANDIDATE_EVENT);
+          const score = toScore.length > 1 ? scheduleScoring(this.scorer, toScore, chosen, voiceTurnId) : undefined;
+          rememberSpeechDecision(chosen.text, alternatives, { voiceTurnId, score });
           return { text: chosen.text, alternatives };
-        }
-      } catch { /* Homophone correction must never interrupt dictation. */ }
+        } catch { return fallback('failed'); }
+      }
       signal.throwIfAborted();
       return { text: heard };
     } catch (error) {
