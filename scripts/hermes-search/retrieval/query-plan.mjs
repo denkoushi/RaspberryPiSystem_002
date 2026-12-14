@@ -3,6 +3,8 @@ import { catalogEntries } from './catalog.mjs';
 import { normalizeForMatch } from './value-index.mjs';
 
 export const QUERY_PLAN_SCHEMA = 'hermes-query-plan/v1';
+// The number of records listed when the question names no count.
+export const DEFAULT_RESULT_LIMIT = 5;
 export const BREAKDOWN_AXES = ['cause', 'organization', 'month'];
 const OPS = new Set(['eq', 'in', 'not_in', 'before', 'after', 'between']);
 const DATE_OPS = new Set(['before', 'after', 'between']);
@@ -40,6 +42,16 @@ function canonicalValue(valueIndex, source, field, value) {
 function suggestionCandidates(valueIndex, source, field) {
   const values = indexedValues(valueIndex, source, field);
   return values.length > 0 && values.length <= 8 ? [...values] : [];
+}
+
+// A confirmed voice selection must survive planner fallback, including plans carried from a previous turn.
+// The normal validator still checks the field and value against the caller's catalog and index.
+export function applyDepartment(plan, department) {
+  if (!department || !plan) return plan;
+  const field = 'originDepartmentName';
+  if (plan.sources?.length !== 1 || !Array.isArray(plan.filters)) return null;
+  const filters = plan.filters.filter(filter => filter.field !== field);
+  return { ...plan, filters: [...filters, { source: plan.sources[0], field, op: 'eq', values: [department.value] }] };
 }
 
 export function validateQueryPlan(plan, catalog, valueIndex) {

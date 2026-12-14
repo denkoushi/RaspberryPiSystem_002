@@ -4,6 +4,7 @@ import { NoMatchingMessageError } from '../../backup/storage/gmail-storage.provi
 import { CsvDashboardStorage } from '../../../lib/csv-dashboard-storage.js';
 import { logger } from '../../../lib/logger.js';
 import { ApiError } from '../../../lib/errors.js';
+import { PRODUCTION_SCHEDULE_DASHBOARD_ID } from '../../production-schedule/constants.js';
 import { CsvDashboardImportService } from '../csv-dashboard-import.service.js';
 import {
   SCAW_STFUTEKIGO_DASHBOARD_ID,
@@ -54,7 +55,7 @@ describe('CsvDashboardImportService ingest behavior', () => {
     createMock.mockResolvedValue({ id: 'empty-run-1' });
   });
 
-  function setupMessages(contents: string[]) {
+  function setupMessages(contents: string[], dashboardId = 'dashboard-1') {
     const service = new CsvDashboardImportService() as any;
     const receivedAt = new Date('2026-09-02T01:23:45.000Z');
     service.subjectPatternProvider = { listEnabledPatterns: vi.fn().mockResolvedValue(['FKOBAINO']) };
@@ -77,9 +78,166 @@ describe('CsvDashboardImportService ingest behavior', () => {
       markAsRead: vi.fn().mockResolvedValue(undefined),
       trashMessage: vi.fn().mockResolvedValue(undefined),
     };
-    const ingest = () => service.ingestTargets({ provider: 'gmail', storageProvider, dashboardIds: ['dashboard-1'] });
+    const ingest = () => service.ingestTargets({ provider: 'gmail', storageProvider, dashboardIds: [dashboardId] });
     return { service, storageProvider, receivedAt, ingest };
   }
+
+  describe('Gmail post-ingest batching', () => {
+    const messages = ['h1,h2\na,1\n', 'h1,h2\nb,2\n', 'h1,h2\nc,3\n'];
+    const messageIds = ['message-000001', 'message-000002', 'message-000003'];
+
+    function setupBatch(dashboardId: string = PRODUCTION_SCHEDULE_DASHBOARD_ID) {
+      const batch = setupMessages(messages, dashboardId);
+      const ingestFromGmail = batch.service.ingestor.ingestFromGmail;
+      const postIngest = batch.service.postIngestService.runAfterSuccessfulIngest;
+      const runs = messageIds.map((messageId, index) => ({
+        ingestRunId: 'run-' + messageId,
+        rowsProcessed: index + 1,
+        rowsAdded: index + 1,
+        rowsSkipped: 0,
+      }));
+      ingestFromGmail.mockImplementation(async (_id: string, _csv: string, messageId: string) =>
+        runs[messageIds.indexOf(messageId)]
+      );
+      return { ...batch, ingestFromGmail, postIngest, runs };
+    }
+
+    it('recalculates once after the third schedule ingest, then completes Gmail processing', async () => {
+      const { ingest, ingestFromGmail, postIngest, storageProvider, runs } = setupBatch();
+      const result = await ingest();
+
+      expect(ingestFromGmail).toHaveBeenCalledTimes(3);
+      expect(postIngest).toHaveBeenCalledExactlyOnceWith({
+        dashboardId: PRODUCTION_SCHEDULE_DASHBOARD_ID,
+        ingestSource: 'gmail',
+        ingestRunId: runs[2].ingestRunId,
+        rowsProcessed: 3,
+      });
+      expect(ingestFromGmail.mock.invocationCallOrder[2]).toBeLessThan(postIngest.mock.invocationCallOrder[0]);
+      expect(postIngest.mock.invocationCallOrder[0]).toBeLessThan(storageProvider.trashMessage.mock.invocationCallOrder[0]);
+      expect(storageProvider.trashMessage.mock.calls).toEqual(messageIds.map((id) => [id]));
+      expect(storageProvider.markAsRead.mock.calls).toEqual(messageIds.map((id) => [id]));
+      expect(result[PRODUCTION_SCHEDULE_DASHBOARD_ID]).toMatchObject({
+        rowsProcessed: 6,
+        rowsAdded: 6,
+        rowsSkipped: 0,
+        debug: { postProcessedMessageIdSuffixes: ['000001', '000002', '000003'] },
+      });
+      expect(logger.info).toHaveBeenCalledWith(
+        { dashboardId: PRODUCTION_SCHEDULE_DASHBOARD_ID, messageCount: 3, skippedCount: 2 },
+        '[CsvDashboardImportService] Coalesced Gmail post-ingest'
+      );
+    });
+
+    it('still recalculates once when recording a mid-batch ingest failure also fails', async () => {
+      const { ingest, ingestFromGmail, postIngest, runs } = setupBatch();
+      const ingestError = new Error('db write failed');
+      ingestFromGmail.mockImplementation(async (_id: string, _csv: string, messageId: string) => {
+        if (messageId === 'message-000002') throw ingestError;
+        return runs[messageIds.indexOf(messageId)];
+      });
+      findFirstMock.mockImplementation(async (args: { where: { messageId: string } }) => {
+        if (args.where.messageId === 'message-000002') throw new Error('audit write failed');
+        return { id: 'ingest-run-1', errorMessage: null };
+      });
+
+      await expect(ingest()).rejects.toBe(ingestError);
+      expect(postIngest).toHaveBeenCalledExactlyOnceWith({
+        dashboardId: PRODUCTION_SCHEDULE_DASHBOARD_ID,
+        ingestSource: 'gmail',
+        ingestRunId: runs[2].ingestRunId,
+        rowsProcessed: 3,
+      });
+    });
+
+    it('leaves all schedule messages unread on post-ingest failure and retries on the next batch', async () => {
+      const { ingest, ingestFromGmail, postIngest, storageProvider } = setupBatch();
+      // Even errors normally classified as non-retriable CSV failures must leave the batch intact.
+      const error = new ApiError(400, 'CSV header mismatch', undefined, 'CSV_HEADER_MISMATCH');
+      postIngest.mockRejectedValueOnce(error);
+
+      await expect(ingest()).rejects.toBe(error);
+      expect(postIngest).toHaveBeenCalledTimes(1);
+      expect(storageProvider.trashMessage).not.toHaveBeenCalled();
+      expect(storageProvider.markAsRead).not.toHaveBeenCalled();
+
+      await ingest();
+      expect(ingestFromGmail).toHaveBeenCalledTimes(6);
+      expect(postIngest).toHaveBeenCalledTimes(2);
+      expect(storageProvider.trashMessage.mock.calls).toEqual(messageIds.map((id) => [id]));
+      expect(storageProvider.markAsRead.mock.calls).toEqual(messageIds.map((id) => [id]));
+    });
+
+    it('keeps post-ingest between successive imports for a dashboard outside the batch list', async () => {
+      const { ingest, ingestFromGmail, postIngest, runs } = setupBatch('dashboard-1');
+      await ingest();
+
+      expect(postIngest).toHaveBeenCalledTimes(3);
+      runs.forEach((run, index) => {
+        expect(postIngest).toHaveBeenNthCalledWith(index + 1, {
+          dashboardId: 'dashboard-1',
+          ingestSource: 'gmail',
+          ingestRunId: run.ingestRunId,
+          rowsProcessed: run.rowsProcessed,
+        });
+        const postOrder = postIngest.mock.invocationCallOrder[index];
+        expect(ingestFromGmail.mock.invocationCallOrder[index]).toBeLessThan(postOrder);
+        if (index < runs.length - 1) {
+          expect(postOrder).toBeLessThan(ingestFromGmail.mock.invocationCallOrder[index + 1]);
+        }
+      });
+    });
+
+    it.each([
+      { failed: 1, lastSuccess: 2 },
+      { failed: 2, lastSuccess: 1 },
+    ])('recalculates successful imports once when schedule ingest at index $failed fails', async ({ failed, lastSuccess }) => {
+      const { ingest, ingestFromGmail, postIngest, storageProvider, runs } = setupBatch();
+      const error = new Error('ingest failed');
+      for (const run of runs.slice(0, failed)) {
+        ingestFromGmail.mockResolvedValueOnce(run);
+      }
+      ingestFromGmail.mockRejectedValueOnce(error);
+
+      await expect(ingest()).rejects.toBe(error);
+      expect(ingestFromGmail).toHaveBeenCalledTimes(3);
+      expect(postIngest).toHaveBeenCalledExactlyOnceWith({
+        dashboardId: PRODUCTION_SCHEDULE_DASHBOARD_ID,
+        ingestSource: 'gmail',
+        ingestRunId: runs[lastSuccess].ingestRunId,
+        rowsProcessed: runs[lastSuccess].rowsProcessed,
+      });
+      expect(ingestFromGmail.mock.invocationCallOrder[2]).toBeLessThan(postIngest.mock.invocationCallOrder[0]);
+      const completed = messageIds.filter((_, index) => index !== failed).map((id) => [id]);
+      expect(storageProvider.trashMessage.mock.calls).toEqual(completed);
+      expect(storageProvider.markAsRead.mock.calls).toEqual(completed);
+    });
+
+    it('keeps the last nonzero schedule ingest pending across a trailing header-only CSV', async () => {
+      const { ingest, postIngest, runs, storageProvider } = setupBatch();
+      runs[2].rowsProcessed = 0;
+      runs[2].rowsAdded = 0;
+
+      await ingest();
+      expect(postIngest).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+        ingestRunId: runs[1].ingestRunId,
+        rowsProcessed: 2,
+      }));
+      expect(storageProvider.trashMessage).toHaveBeenCalledTimes(3);
+    });
+
+    it('skips recalculation when the schedule batch contains only header-only and empty CSVs', async () => {
+      const { service, ingest, storageProvider } = setupMessages(['h1,h2\n', ''], PRODUCTION_SCHEDULE_DASHBOARD_ID);
+      service.ingestor.ingestFromGmail.mockResolvedValue({
+        ingestRunId: 'header-only-run', rowsProcessed: 0, rowsAdded: 0, rowsSkipped: 0,
+      });
+
+      await ingest();
+      expect(service.postIngestService.runAfterSuccessfulIngest).not.toHaveBeenCalled();
+      expect(createMock).toHaveBeenCalledTimes(1);
+      expect(storageProvider.trashMessage).toHaveBeenCalledTimes(2);
+    });
+  });
 
   it.each(['\uFEFF', '', '\n', '\r\n\r\n'])('skips empty CSV %j and post-processes Gmail', async (content) => {
     const { service, storageProvider, receivedAt, ingest } = setupMessages([content]);

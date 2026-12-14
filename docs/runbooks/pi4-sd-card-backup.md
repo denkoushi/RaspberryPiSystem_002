@@ -27,6 +27,8 @@ This installs `/opt/raspi-pi4-sd-backup` and rsync, creates the root-only direct
 
 Start one backup by hand and follow it. The first run, and the first run after the 2026-12-13 change to rsync, copies every card in full and takes a few hours; later runs fetch only changed files. After the change to rsync, the next copy to Google Drive also uploads about one full set of cards again, because file-tree snapshots do not share data with the old tar snapshots. A second backup started while one runs is refused (`refused`, "another backup is running"). The first copy to Google Drive uploads everything over the slow link and may take much longer.
 
+rsync is capped at 5000 KiB/s per kiosk (`pi4_sd_backup_rsync_bwlimit`, 0 for no cap). When the SSH link to a kiosk drops (rsync exit 255, as on 2026-12-14 when one kiosk's Wi-Fi stopped for about six minutes; see KB-454), the runner waits 300 seconds and runs the same rsync again, up to twice (`pi4_sd_backup_rsync_retry_wait_seconds`, `pi4_sd_backup_rsync_retries`), logging `fetch_retry`. Only after the last try fails does it log `fetch_failed` and skip that kiosk's snapshot.
+
     sudo systemctl start --no-block raspi-pi4-sd-backup.service
     journalctl -u raspi-pi4-sd-backup.service -f
 

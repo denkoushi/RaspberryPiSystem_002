@@ -23,6 +23,7 @@ vi.mock('../../lib/convert-pdf-first-page-to-jpeg.js', () => ({
 const MIN_PDF = buildMinimalValidPdfBuffer();
 
 async function cleanPartMeasurementTables() {
+  await prisma.selfInspectionMeasurementValueRevision.deleteMany({});
   await prisma.selfInspectionMeasurementValue.deleteMany({});
   await prisma.selfInspectionLotEntry.deleteMany({});
   await prisma.selfInspectionSessionResetAuditLog.deleteMany({});

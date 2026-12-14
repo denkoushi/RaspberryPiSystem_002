@@ -4355,7 +4355,8 @@ class Pi5CanonicalStandardRouteTests(unittest.TestCase):
         defaults = yaml.safe_load((ANSIBLE / "roles/release_pi5/defaults/main.yml").read_text())
         approved = defaults["release_pi5_business_hermes_replaceable_images"]
         self.assertEqual(approved, [
-            "nousresearch/hermes-agent:latest@sha256:23d7fdefc42ef4f874938835dcc9543468b45c3fe082415095ab48056c56c32a"
+            "nousresearch/hermes-agent:latest@sha256:23d7fdefc42ef4f874938835dcc9543468b45c3fe082415095ab48056c56c32a",
+            "nousresearch/hermes-agent:v0.22.5@sha256:9c5561579f3ffdf333401797094ac3a743738d6c25d40f4331c7bf77b694238d",
         ])
         environment = Environment(undefined=StrictUndefined)
         environment.filters["bool"] = bool
@@ -4371,7 +4372,7 @@ class Pi5CanonicalStandardRouteTests(unittest.TestCase):
         for container_id, image, expected_allowed, expected_transition in (
             ("", "", True, False),
             ("existing", current, True, False),
-            ("existing", approved[0], True, True),
+            *(("existing", image, True, True) for image in approved),
             ("existing", "nousresearch/hermes-agent:unapproved@sha256:" + "a" * 64, False, False),
             ("existing", defaults["release_pi5_business_hermes_egress_replaceable_images"][0], False, False),
         ):
@@ -5013,9 +5014,14 @@ class ConsultationRuntimeReleaseTests(unittest.TestCase):
     """Execute the real Ansible start/rescue tasks against a stateful Docker double."""
 
     def test_guide_approved_image_replacement_and_failed_candidate_restoration(self) -> None:
+        defaults = yaml.safe_load((ANSIBLE / "roles/release_pi5/defaults/main.yml").read_text())
+        for previous in defaults["release_pi5_business_hermes_replaceable_images"]:
+            with self.subTest(previous=previous):
+                self._assert_guide_replacement_and_restoration(previous)
+
+    def _assert_guide_replacement_and_restoration(self, previous: str) -> None:
         role = ANSIBLE / "roles/release_pi5"
         defaults = yaml.safe_load((role / "defaults/main.yml").read_text())
-        previous = defaults["release_pi5_business_hermes_replaceable_images"][0]
         current = Environment().from_string(defaults["release_pi5_business_hermes_image"]).render()
         prepare = yaml.safe_load((role / "tasks/prepare.yml").read_text())
         startup = [task for task in prepare if task["name"] in (
@@ -5125,7 +5131,7 @@ sys.exit(code)
                 ("", "", True),
                 ("existing", current, True),
                 ("existing", approved[0], service == "business-hermes-chat-egress"),
-                ("existing", hermes_approved[0], service == "business-hermes-chat"),
+                *(("existing", image, service == "business-hermes-chat") for image in hermes_approved),
                 ("existing", "unapproved-image", False),
             ):
                 with self.subTest(service=service, image=image):
@@ -5148,6 +5154,12 @@ sys.exit(code)
                         names.index("Restore existing consultation containers after profile restoration"))
 
     def test_consultation_start_and_rollback_preserve_container_and_network_state(self) -> None:
+        defaults = yaml.safe_load((ANSIBLE / 'roles/release_pi5/defaults/main.yml').read_text())
+        for previous_hermes in defaults['release_pi5_business_hermes_replaceable_images']:
+            with self.subTest(previous_hermes=previous_hermes):
+                self._assert_consultation_start_and_rollback(previous_hermes)
+
+    def _assert_consultation_start_and_rollback(self, previous_hermes: str) -> None:
         docker_script = r'''#!/usr/bin/env python3
 import json, os, sys
 from pathlib import Path
@@ -5181,7 +5193,6 @@ p.write_text(json.dumps(s))
 sys.exit(code)
 '''
         defaults = yaml.safe_load((ANSIBLE / 'roles/release_pi5/defaults/main.yml').read_text())
-        previous_hermes = defaults['release_pi5_business_hermes_replaceable_images'][0]
         current_hermes = Environment().from_string(defaults['release_pi5_business_hermes_image']).render()
         for existing, fail_start, trial_enabled in [(False, False, False), (False, True, False), (True, False, False), (True, False, True), (True, True, True)]:
             with self.subTest(existing=existing, fail_start=fail_start, trial_enabled=trial_enabled), tempfile.TemporaryDirectory() as directory:

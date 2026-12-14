@@ -347,7 +347,7 @@ class BusinessDeepseekManifestTests(unittest.TestCase):
             self.assertFalse(profile.enabled)
             self.assertTrue(profile.business_orchestration_eligible)
             self.assertEqual(profile.served_alias, 'system-prod-primary')
-            self.assertEqual(profile.declared_capabilities, ('text',))
+            self.assertEqual(profile.declared_capabilities, ('text', 'vision'))
             self.assertEqual(profile.expected_cold_start_sec, 900)
             self.assertEqual(profile.launcher_hints['blueAbliterated'], '0')
             self.assertEqual(profile.runtime_profile['engine'], 'control-server')
