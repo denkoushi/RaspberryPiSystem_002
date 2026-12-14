@@ -12,9 +12,16 @@ export function selfInspectionInvalidationConflict(message: string): ApiError {
   );
 }
 
+export const activeSelfInspectionSessionWhere = { invalidatedAt: null, supersededAt: null } as const;
+
 export function assertSelfInspectionSessionActive(session: {
   invalidatedAt: Date | null;
+  supersededAt: Date | null;
 }): void {
+  // リセット前のIDは従来の物理削除時と同じ扱いにする。
+  if (session.supersededAt) {
+    throw new ApiError(404, '自主検査セッションが見つかりません');
+  }
   if (session.invalidatedAt) {
     throw selfInspectionInvalidationConflict(
       'この自主検査アイテムは削除済みのため操作できません'

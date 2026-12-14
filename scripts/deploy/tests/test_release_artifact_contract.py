@@ -18,6 +18,7 @@ from scripts.deploy.release_artifact_contract import (
     TORQUE_PROTOCOL_SOURCE_CLOSURE,
     TORQUE_REHEARSAL_CONTRACTS,
     ReleaseArtifactError,
+    ReleaseSet,
     canonical_release_set_json,
     main,
     parse_release_set,
@@ -440,6 +441,86 @@ class ReleaseArtifactContractTests(unittest.TestCase):
             validate_torque_composition_reuse(
                 existing, parse_release_set(json.dumps(changed))
             )
+
+    def test_v2_reuse_rejects_any_single_differing_field(self) -> None:
+        existing = parse_release_set(json.dumps(valid_release_set_v2()))
+        assert existing.torque_compatibility is not None
+        assert existing.torque_agent is not None
+        assert existing.composition_workflow is not None
+        assert existing.base_release_set is not None
+        compat = existing.torque_compatibility
+        rehearsal = compat.rehearsal
+
+        def with_compat(**changes: object) -> ReleaseSet:
+            return replace(existing, torque_compatibility=replace(compat, **changes))
+
+        def with_rehearsal(**changes: object) -> ReleaseSet:
+            return with_compat(rehearsal=replace(rehearsal, **changes))
+
+        cases: dict[str, ReleaseSet] = {
+            "source_repository": replace(existing, source_repository="other/repo"),
+            "source_sha": replace(existing, source_sha="c" * 40),
+            "source_ref": replace(existing, source_ref="refs/heads/other"),
+            "config_hash": replace(existing, config_hash="d" * 64),
+            "operating_system": replace(existing, operating_system="darwin"),
+            "architecture": replace(existing, architecture="amd64"),
+            "api": replace(
+                existing, api=replace(existing.api, digest="sha256:" + "e" * 64)
+            ),
+            "web": replace(
+                existing, web=replace(existing.web, digest="sha256:" + "e" * 64)
+            ),
+            "agent_services": replace(existing, agent_services=("nfc-agent",)),
+            "workflow": replace(
+                existing, workflow=replace(existing.workflow, path="other.yml")
+            ),
+            "base_release_set": replace(
+                existing,
+                base_release_set=replace(
+                    existing.base_release_set, source_sha="c" * 40
+                ),
+            ),
+            "torque_agent": replace(
+                existing,
+                torque_agent=replace(existing.torque_agent, source_sha="c" * 40),
+            ),
+            "composition_workflow_path": replace(
+                existing,
+                composition_workflow=replace(
+                    existing.composition_workflow, path="other.yml"
+                ),
+            ),
+            "composition_workflow_none": replace(existing, composition_workflow=None),
+            "protocol_name": with_compat(protocol_name="other"),
+            "protocol_version": with_compat(protocol_version=2),
+            "api_digest": with_compat(api_digest="sha256:" + "e" * 64),
+            "web_digest": with_compat(web_digest="sha256:" + "e" * 64),
+            "torque_agent_digest": with_compat(
+                torque_agent_digest="sha256:" + "e" * 64
+            ),
+            "baseline_sha": with_compat(baseline_sha="c" * 40),
+            "release_sha": with_compat(release_sha="c" * 40),
+            "source_closure": with_compat(source_closure=("other/path",)),
+            "rehearsal_workflow_path": with_rehearsal(
+                workflow=replace(rehearsal.workflow, path="other.yml")
+            ),
+            "rehearsal_job": with_rehearsal(job="other-job"),
+            "rehearsal_result": with_rehearsal(result="failed"),
+            "rehearsal_contracts": with_rehearsal(contracts=("other",)),
+        }
+        for name, candidate in cases.items():
+            with self.subTest(name):
+                with self.assertRaises(ReleaseArtifactError):
+                    validate_torque_composition_reuse(existing, candidate)
+                with self.assertRaises(ReleaseArtifactError):
+                    validate_torque_composition_reuse(candidate, existing)
+
+    def test_v2_reuse_rejects_missing_compatibility_on_either_side(self) -> None:
+        existing = parse_release_set(json.dumps(valid_release_set_v2()))
+        without = replace(existing, torque_compatibility=None)
+        for left, right in ((existing, without), (without, existing)):
+            with self.assertRaisesRegex(ReleaseArtifactError, "missing compatibility"):
+                validate_torque_composition_reuse(left, right)
 
     def test_v2_reuse_cli_returns_the_existing_canonical_manifest(self) -> None:
         existing = valid_release_set_v2()

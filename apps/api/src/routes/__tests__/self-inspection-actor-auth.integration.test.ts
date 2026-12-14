@@ -9,6 +9,7 @@ process.env.JWT_ACCESS_SECRET ??= 'test-access-secret-1234567890';
 process.env.JWT_REFRESH_SECRET ??= 'test-refresh-secret-1234567890';
 
 async function cleanSelfInspectionTables() {
+  await prisma.selfInspectionMeasurementValueRevision.deleteMany({});
   await prisma.selfInspectionMeasurementOperation.deleteMany({});
   await prisma.selfInspectionMeasurementActorAuthentication.deleteMany({});
   await prisma.selfInspectionInspectorMeasurementValue.deleteMany({});

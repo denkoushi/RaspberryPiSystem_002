@@ -9,7 +9,7 @@ import tempfile
 import unittest
 from contextlib import redirect_stdout
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import Mock, call, patch
 
 ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(ROOT / "scripts"))
@@ -67,6 +67,14 @@ class TargetsTest(unittest.TestCase):
 
 
 class BackupCommandTest(unittest.TestCase):
+    def test_rsync_bandwidth_limit_defaults_to_5000_kib_per_second(self) -> None:
+        args = plan.rsync_args(TARGET, "root", "/m", ssh_user="u")
+        self.assertIn("--bwlimit=5000", args)
+
+    def test_zero_disables_rsync_bandwidth_limit(self) -> None:
+        args = plan.rsync_args(TARGET, "boot", "/m", ssh_user="u", bwlimit=0)
+        self.assertFalse(any(arg.startswith("--bwlimit") for arg in args))
+
     def test_table_is_streamed_over_ssh_as_the_pi5_deploy_user(self) -> None:
         args = plan.backup_args(TARGET, "table", "20260930T120000Z", ssh_user="denkon5sd02")
 
@@ -307,6 +315,92 @@ class FakeRsync:
         host = {"tools01": "raspi4-a", "tools02": "raspi4-b"}[user]
         code = self.codes.get((host, part), 0)
         return subprocess.CompletedProcess(args, code, None, b"rsync error\n" if code else b"")
+
+
+class FetchMirrorsTest(unittest.TestCase):
+    def setUp(self) -> None:
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.env = {
+            "PI4_SD_BACKUP_MIRROR_ROOT": directory.name,
+            "PI4_SD_BACKUP_PI5_SSH_USER": "denkon5sd02",
+        }
+        self.sleep = Mock()
+        self.output = io.StringIO()
+
+    def fetch(self, *codes: int) -> bool:
+        self.run_rsync = Mock(side_effect=[
+            subprocess.CompletedProcess(["rsync"], code, stderr=b"rsync error\n" if code else b"")
+            for code in codes
+        ])
+        with redirect_stdout(self.output):
+            result = runner.fetch_mirrors(runner.Settings.from_env(self.env), TARGET, self.run_rsync, self.sleep)
+        self.events = [json.loads(line) for line in self.output.getvalue().splitlines()]
+        return result
+
+    def test_invalid_rsync_settings_are_rejected(self) -> None:
+        for suffix in ("BWLIMIT", "RETRIES", "RETRY_WAIT_SECONDS"):
+            name = f"PI4_SD_BACKUP_RSYNC_{suffix}"
+            for value in ("-1", "", "1.5", "abc"):
+                with self.subTest(name=name, value=value):
+                    with self.assertRaisesRegex(plan.PlanError, name):
+                        runner.Settings.from_env({name: value})
+
+    def test_zero_bandwidth_setting_disables_limit_for_both_parts(self) -> None:
+        self.env["PI4_SD_BACKUP_RSYNC_BWLIMIT"] = "0"
+        self.assertTrue(self.fetch(0, 0))
+        for invocation in self.run_rsync.call_args_list:
+            self.assertFalse(any(arg.startswith("--bwlimit") for arg in invocation.args[0]))
+
+    def test_disconnect_retries_only_the_failed_part_with_the_same_arguments(self) -> None:
+        self.env["PI4_SD_BACKUP_RSYNC_BWLIMIT"] = "1200"
+        self.env["PI4_SD_BACKUP_RSYNC_RETRY_WAIT_SECONDS"] = "17"
+        self.assertTrue(self.fetch(0, 255, 0))
+        self.sleep.assert_called_once_with(17)
+        boot, root, retry = self.run_rsync.call_args_list
+        self.assertIn("--bwlimit=1200", boot.args[0])
+        self.assertIn("--bwlimit=1200", root.args[0])
+        self.assertEqual(root, retry)
+        self.assertEqual([e["event"] for e in self.events], ["part_fetched", "fetch_retry", "part_fetched"])
+        event = self.events[1]
+        self.assertEqual(event["host"], TARGET.host)
+        self.assertEqual(event["part"], "root")
+        self.assertEqual(event["attempt"], 1)
+        self.assertEqual(event["exit_code"], 255)
+
+    def test_persistent_disconnect_exhausts_two_default_retries(self) -> None:
+        self.assertFalse(self.fetch(255, 255, 255))
+        self.assertEqual(self.run_rsync.call_count, 3)
+        self.assertEqual(self.sleep.call_args_list, [call(300), call(300)])
+        self.assertEqual([e["event"] for e in self.events], ["fetch_retry", "fetch_retry", "fetch_failed"])
+        self.assertEqual([e["attempt"] for e in self.events[:2]], [1, 2])
+        self.assertEqual(self.events[-1]["exit_code"], 255)
+        self.assertEqual(self.events[-1]["stderr"], "rsync error")
+
+    def test_retries_are_counted_separately_for_each_part(self) -> None:
+        self.env["PI4_SD_BACKUP_RSYNC_RETRIES"] = "1"
+        self.assertTrue(self.fetch(255, 0, 255, 24))
+        retries = [e for e in self.events if e["event"] == "fetch_retry"]
+        self.assertEqual([(e["part"], e["attempt"]) for e in retries], [("boot", 1), ("root", 1)])
+
+    def test_zero_retries_fails_immediately_on_disconnect(self) -> None:
+        self.env["PI4_SD_BACKUP_RSYNC_RETRIES"] = "0"
+        self.assertFalse(self.fetch(255))
+        self.sleep.assert_not_called()
+        self.assertEqual([e["event"] for e in self.events], ["fetch_failed"])
+
+    def test_different_error_stops_remaining_retries(self) -> None:
+        self.assertFalse(self.fetch(255, 23))
+        self.sleep.assert_called_once_with(300)
+        self.assertEqual([e["event"] for e in self.events], ["fetch_retry", "fetch_failed"])
+        self.assertEqual(self.events[-1]["exit_code"], 23)
+
+    def test_other_failures_do_not_retry(self) -> None:
+        self.assertFalse(self.fetch(23))
+        self.run_rsync.assert_called_once()
+        self.sleep.assert_not_called()
+        self.assertEqual([e["event"] for e in self.events], ["fetch_failed"])
+        self.assertEqual(self.events[0]["exit_code"], 23)
 
 
 class BackupRunTest(unittest.TestCase):

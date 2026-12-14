@@ -206,6 +206,7 @@ async function loadInspection(
     include: {
       items: { orderBy: { sortOrder: 'asc' } },
       selfInspectionSessions: {
+        where: { supersededAt: null },
         orderBy: { id: 'asc' },
         include: {
           entries: {
@@ -497,7 +498,7 @@ export class SelfInspectionSamplingPolicyCorrectionService {
       await tx.$queryRaw`
         SELECT id
         FROM "SelfInspectionSession"
-        WHERE id IN (${Prisma.join([...target.expectedSessionIds])})
+        WHERE id IN (${Prisma.join([...target.expectedSessionIds])}) AND "supersededAt" IS NULL
         ORDER BY id
         FOR UPDATE
       `;
@@ -519,6 +520,7 @@ export class SelfInspectionSamplingPolicyCorrectionService {
       const updatedSessions = await tx.selfInspectionSession.updateMany({
         where: {
           id: { in: [...target.expectedSessionIds] },
+          supersededAt: null,
           completedAt: null,
           expectedEntryCount: target.expectedInitialEntryCount
         },

@@ -32,7 +32,7 @@ function overview(): DgxResourceOverview {
       { ...common, id: 'internal-e', displayName: 'モデル E', startable: false, unavailableKind: 'disabled', unavailableReasonJa: '停止中' },
     ],
     modelProfilesAvailable: true,
-    businessReturn: { state: 'idle', phase: null, profileId: null, startedAt: null, finishedAt: null, failureReasonJa: null }, alerts: [],
+    businessReturn: { state: 'idle', phase: null, profileId: null, startedAt: null, finishedAt: null, failureReasonJa: null }, lastDgxChange: null, alerts: [],
   };
 }
 const clients: QueryClient[] = [];
@@ -183,5 +183,23 @@ describe('DGX switch console', () => {
     mount(data); await loaded();
     expect(within(screen.getByRole('region', { name: '操作の履歴' })).getAllByRole('listitem')).toHaveLength(20);
     expect(fetchDgxResourceEvents).toHaveBeenCalledWith(20);
+  });
+  it('merges the last DGX change into the history, newest first, unless a local event already covers it', async () => {
+    const data = overview();
+    data.lastDgxChange = { at: '2026-12-14T03:00:00.000Z', message: '「モデル X」に切り替わりました。' };
+    vi.mocked(fetchDgxResourceEvents).mockResolvedValue({ events: [{ id: 'e1', at: '2026-12-14T01:00:00.000Z', message: '古い操作' }] });
+    mount(data); await loaded();
+    const items = within(screen.getByRole('region', { name: '操作の履歴' })).getAllByRole('listitem');
+    expect(items.map((item) => item.textContent)).toEqual([expect.stringContaining('「モデル X」に切り替わりました。'), expect.stringContaining('古い操作')]);
+    cleanup();
+    vi.mocked(fetchDgxResourceEvents).mockResolvedValue({ events: [{ id: 'e2', at: '2026-12-14T02:55:00.000Z', message: '「モデル X」に切り替えました。' }] });
+    mount(data); await loaded();
+    expect(within(screen.getByRole('region', { name: '操作の履歴' })).getAllByRole('listitem')).toHaveLength(1);
+  });
+  it('shows nothing for an unknown backend', async () => {
+    const data = overview();
+    data.modelProfiles[0] = { ...data.modelProfiles[0]!, backendLabel: null };
+    mount(data); await loaded();
+    expect(screen.queryByText('不明')).toBeNull();
   });
 });
