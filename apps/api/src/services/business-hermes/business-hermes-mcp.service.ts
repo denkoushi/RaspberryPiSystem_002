@@ -830,8 +830,11 @@ function buildSourceResolution(
   };
 }
 
+/** 「3件」のような件数の言い方。前に数字が続くもの(1234件)は読まない。 */
+export const RESULT_COUNT_PATTERN = /(?:^|[^0-9])([0-9]{1,3})\s*件/u;
+
 export function requestedResultLimit(request: string): number {
-  const match = request.match(/(?:^|[^0-9])([0-9]{1,3})\s*件/u);
+  const match = request.match(RESULT_COUNT_PATTERN);
   if (!match) return 10;
   const value = Number(match[1]);
   return Number.isSafeInteger(value) ? Math.max(1, Math.min(MAX_LIMIT, value)) : 10;

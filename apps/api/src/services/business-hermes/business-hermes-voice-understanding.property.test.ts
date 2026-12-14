@@ -17,13 +17,13 @@ function fixture(rows: unknown[] = []) {
 }
 
 const questions = [
-  ['今日の研削の予定を教えて', 'grinding_schedule'],
-  ['研削で今日終わらせる製番は', 'grinding_schedule'],
-  ['研削に着いている部品は', 'grinding_arrived'],
+  ['今日の研削の予定を教えて', 'grinding_schedule', undefined, 'vocabulary'],
+  ['研削で今日終わらせる製番は', 'grinding_schedule', undefined, 'vocabulary'],
+  ['研削に着いている部品は', 'grinding_arrived', undefined, 'vocabulary'],
   ['製番 BA1S2025 の納期はいつ', 'unsupported'],
-  ['品番 MD000006698 の不適合は', 'nonconformity'],
-  ['品番 MD100197850 の不適合の処置を教えて', 'nonconformity'],
-  ['品番 0003203377 の切削の作業要領', 'work_instruction'],
+  ['品番 MD000006698 の不適合は', 'nonconformity', undefined, 'vocabulary'],
+  ['品番 MD100197850 の不適合の処置を教えて', 'nonconformity', undefined, 'vocabulary'],
+  ['品番 0003203377 の切削の作業要領', 'work_instruction', undefined, 'vocabulary'],
   ['チップの登録手順は', 'operation_guide'],
   ['製番ボードで順位を変えるには', 'operation_guide'],
   ['先月の不適合は何件', 'complex'],
@@ -38,10 +38,10 @@ const questions = [
 
 describe('fast voice understanding', () => {
   const { voice, router } = fixture();
-  it.each(questions)('reads %s as %s', async (message, type, previous) => {
+  it.each(questions)('reads %s as %s', async (message, type, previous, source = 'fast') => {
     const history = previous ? [{ role: 'user', content: previous }] : [];
     const turn = await voice.route({ message, voice: {}, history });
-    expect(turn.diagnostic).toMatchObject({ type, source: 'fast' });
+    expect(turn.diagnostic).toMatchObject({ type, source });
     expect(router.route).not.toHaveBeenCalled();
     if (previous) expect(turn.question).toBe(previous);
   });
@@ -112,6 +112,7 @@ describe('fast voice understanding', () => {
     const { voice, findMany, router } = fixture([
       row('工場内の地図を開く'), row('持出履歴の見方', { voiceRoute: { type: 'operation_guide', source: 'llm' } }),
       row('在庫を登録する方法', { status: 'pending' }), row('保存の仕方', { needsClarification: true }),
+      row('備品の貸出窓口', { voiceRoute: { type: 'operation_guide', source: 'vocabulary' } }),
       row('タグを追加', { voiceRoute: { type: 'operation_guide', source: 'fast' } }),
       row('先月の不適合は何件', { voiceRoute: { type: 'nonconformity' } })
     ]);
@@ -121,10 +122,10 @@ describe('fast voice understanding', () => {
       expect((await ask(question)).diagnostic).toMatchObject({ source: 'fast', type: 'operation_guide' });
     }
     expect((await ask('先月の不適合は何件')).route?.type).toBe('complex');
-    for (const question of ['在庫を登録する方法', '保存の仕方', 'タグを追加']) {
+    for (const question of ['在庫を登録する方法', '保存の仕方', 'タグを追加', '備品の貸出窓口']) {
       expect((await ask(question)).diagnostic.source).toBe('llm');
     }
-    expect(router.route).toHaveBeenCalledTimes(3);
+    expect(router.route).toHaveBeenCalledTimes(4);
     expect(findMany).toHaveBeenCalledOnce();
   });
 
@@ -156,7 +157,7 @@ describe('fast voice understanding', () => {
     findMany.mockRejectedValueOnce(new Error('offline'));
     const ask = (message: string) => voice.route({ message, history: [], voice: {} });
     await ask('明日の天気は');
-    expect((await ask('今日の研削の予定を教えて')).diagnostic.source).toBe('fast');
+    expect((await ask('チップの登録手順は')).diagnostic.source).toBe('fast');
     expect((await ask('続きはどうなった')).diagnostic).toMatchObject({ source: 'llm', type: 'complex' });
     expect(router.route).toHaveBeenCalledOnce();
   });
