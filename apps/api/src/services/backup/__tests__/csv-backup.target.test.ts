@@ -7,21 +7,20 @@ import { prisma } from '../../../lib/prisma.js';
 describe('CsvBackupTarget', () => {
   let storageProvider: MockStorageProvider;
   let backupService: BackupService;
+  // 他のテストの記録が全員消去を止めるため、このテストで作った行だけを消す
+  const createdEmployeeIds: string[] = [];
+  const createdItemIds: string[] = [];
 
   beforeEach(async () => {
     vi.stubEnv('BACKUP_ENCRYPTION_KEY', Buffer.alloc(32, 7).toString('base64'));
     storageProvider = new MockStorageProvider();
     backupService = new BackupService(storageProvider);
-    // テストデータをクリーンアップ（他のテストの影響を防ぐ）
-    await prisma.employee.deleteMany({});
-    await prisma.item.deleteMany({});
   });
 
   afterEach(async () => {
     vi.unstubAllEnvs();
-    // テストデータをクリーンアップ
-    await prisma.employee.deleteMany({});
-    await prisma.item.deleteMany({});
+    await prisma.employee.deleteMany({ where: { id: { in: createdEmployeeIds.splice(0) } } });
+    await prisma.item.deleteMany({ where: { id: { in: createdItemIds.splice(0) } } });
   });
 
   it('should backup employees CSV', async () => {
@@ -38,6 +37,7 @@ describe('CsvBackupTarget', () => {
         status: 'ACTIVE'
       }
     });
+    createdEmployeeIds.push(employee.id);
 
     const target = new CsvBackupTarget('employees');
     const result = await backupService.backup(target, { label: 'test-employees' });
@@ -71,6 +71,7 @@ describe('CsvBackupTarget', () => {
         notes: 'テスト用'
       }
     });
+    createdItemIds.push(item.id);
 
     const target = new CsvBackupTarget('items');
     const result = await backupService.backup(target, { label: 'test-items' });
