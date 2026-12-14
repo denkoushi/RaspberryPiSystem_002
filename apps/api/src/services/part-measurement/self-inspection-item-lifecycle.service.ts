@@ -295,6 +295,7 @@ export class SelfInspectionItemLifecycleService {
       where: { id },
       include: {
         session: {
+          omit: { supersededAt: true },
           include: {
             template: {
               include: partMeasurementTemplateFullInclude
@@ -367,7 +368,7 @@ export class SelfInspectionItemLifecycleService {
       };
     }
     const session = await prisma.selfInspectionSession.findUnique({
-      where: { id: target.sessionId },
+      where: { id: target.sessionId, supersededAt: null },
       select: { sessionBusinessKey: true }
     });
     if (!session) {
@@ -388,7 +389,7 @@ export class SelfInspectionItemLifecycleService {
     if (session) {
       await lockSessionRow(tx, session.id);
       const locked = await tx.selfInspectionSession.findUnique({
-        where: { id: session.id },
+        where: { id: session.id, supersededAt: null },
         include: sessionLifecycleInclude
       });
       if (!locked) throw new ApiError(404, '自主検査セッションが見つかりません');

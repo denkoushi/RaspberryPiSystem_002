@@ -1,3 +1,4 @@
+import { activeSelfInspectionSessionWhere } from './self-inspection-invalidation-errors.js';
 import type {
   InspectionResult,
   Prisma,
@@ -88,7 +89,7 @@ export async function fetchSelfInspectionSessionDetailsByScheduleRowIds(
   }
 
   const sessions = await prisma.selfInspectionSession.findMany({
-    where: { scheduleRowId: { in: uniqueIds }, invalidatedAt: null },
+    where: { scheduleRowId: { in: uniqueIds }, ...activeSelfInspectionSessionWhere },
     select: {
       id: true,
       scheduleRowId: true,
@@ -261,7 +262,7 @@ export async function fetchSelfInspectionMachineBoardOutcomeRecordsByScheduleRow
   }
 
   const sessions = await prisma.selfInspectionSession.findMany({
-    where: { scheduleRowId: { in: uniqueIds }, invalidatedAt: null },
+    where: { scheduleRowId: { in: uniqueIds }, ...activeSelfInspectionSessionWhere },
     select: {
       id: true,
       scheduleRowId: true,

@@ -32,6 +32,7 @@ const target = {
 } as const satisfies SelfInspectionSamplingPolicyCorrectionTarget;
 
 async function cleanupFixture(): Promise<void> {
+  await prisma.selfInspectionMeasurementValueRevision.deleteMany({});
   await prisma.selfInspectionPaperReport.deleteMany({
     where: { sessionId: { in: [POPULATED_SESSION_ID, EMPTY_SESSION_ID] } }
   });
@@ -328,6 +329,7 @@ describe('SelfInspectionSamplingPolicyCorrectionService', () => {
       /entryIndex 1以上/
     );
 
+    await prisma.selfInspectionMeasurementValueRevision.deleteMany({});
     await prisma.selfInspectionLotEntry.deleteMany({
       where: { sessionId: EMPTY_SESSION_ID }
     });
