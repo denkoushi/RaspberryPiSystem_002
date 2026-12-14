@@ -1,0 +1,44 @@
+const records = ['originDepartmentName', 'partNumber', 'nonconformityNo', 'machineName', 'limit', 'period'] as const;
+const board = ['seiban', 'period'] as const;
+
+// Each entry declares its vocabulary examples and the conditions to read, independently of how it is answered.
+export const voicePatterns = {
+  grinding_schedule: {
+    description: '研削の予定・研削の順番・研削で次にやる部品や製番',
+    fields: board, restatement: '研削の今の予定',
+    examples: ['今日の研削の予定を教えて', '今日の検索の予定は', '研削で今日終わらせる製番は', '研削の予定は']
+  },
+  grinding_arrived: {
+    description: '研削工程に着いている(届いている、待っている)部品',
+    fields: board, restatement: '研削に着いている部品', examples: ['研削に着いている部品は']
+  },
+  nonconformity: {
+    description: '品番や部品の不適合、その原因や処置',
+    fields: records, restatement: '不適合',
+    examples: ['品番 MD000006698 の不適合は', '品番 MD100197850 の不適合の処置を教えて', '最近の不適合3件']
+  },
+  work_instruction: {
+    description: '品番や工程の作業要領・要領書・作業手順',
+    fields: ['partNumber', 'shootingTarget'], restatement: '作業要領', examples: ['品番 0003203377 の切削の作業要領']
+  },
+  operation_guide: {
+    description: 'このシステムの画面やアプリの操作のやり方',
+    fields: [], restatement: '操作方法', examples: ['チップの登録手順は', '製番ボードで順位を変えるには']
+  },
+  complex: {
+    description: '上の種類の集計・比較や、複数の種類にまたがる質問',
+    fields: [...records, 'shootingTarget', 'seiban'], restatement: '集計・比較',
+    examples: ['先月の不適合は何件', '品番3つの不適合を比べて']
+  },
+  unclear: {
+    description: '聞き取りが崩れて質問として意味が通らない発言(同じ言葉の繰り返しなど)。短くても直前の質問の続きとして読めるなら unclear にしない',
+    fields: [], restatement: '聞き取れなかった発言', examples: []
+  },
+  unsupported: {
+    description: '上のどれにも当たらない',
+    fields: ['seiban'], restatement: '対象外の質問', examples: ['製番 BA1S2025 の納期はいつ', '持ち出し中の工具は', '明日の天気は']
+  }
+} as const;
+
+export type VoiceQuestionType = keyof typeof voicePatterns;
+export const VOICE_QUESTION_TYPES = Object.keys(voicePatterns) as [VoiceQuestionType, ...VoiceQuestionType[]];

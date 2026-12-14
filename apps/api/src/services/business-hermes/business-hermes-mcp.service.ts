@@ -84,6 +84,8 @@ export type BusinessHermesSourceResolution = {
   terms: ReadonlyArray<string>;
   requestedKinds: ReadonlyArray<BusinessHermesSourceKind>;
   requestedLimit: number;
+  dateFrom?: string;
+  dateTo?: string;
   unresolvedConditions: ReadonlyArray<string>;
   fields: ReadonlyArray<BusinessHermesSourceFieldResolution>;
   ambiguous: boolean;
@@ -142,7 +144,7 @@ const MAX_SOURCE_CANDIDATES_PER_FIELD = 6;
 const MAX_SOURCE_CANDIDATE_TERMS = 12;
 const MAX_GROUNDED_EVIDENCE = 64;
 const SOURCE_RESOLUTION_VERSION = 1 as const;
-const SOURCE_CONDITION_FIELDS = new Set(['partNumber', 'shootingTarget', 'nonconformityNo', 'originDepartmentName']);
+const SOURCE_CONDITION_FIELDS = new Set(['machineName', 'partNumber', 'shootingTarget', 'nonconformityNo', 'originDepartmentName']);
 const JAPANESE_PARTICLES = new Set(['の', 'を', 'に', 'へ', 'が', 'は', 'で', 'と', 'や', 'も', 'から', 'まで', 'より', 'だけ', 'など', 'について']);
 
 const signageFields = {
@@ -768,7 +770,8 @@ function buildSourceResolution(
   request: string,
   terms: ReadonlyArray<string>,
   candidates: ReadonlyArray<BusinessHermesSourceCandidate>,
-  truncatedFields: ReadonlySet<string>
+  truncatedFields: ReadonlySet<string>,
+  maxPerField = MAX_SOURCE_CANDIDATES_PER_FIELD
 ): BusinessHermesSourceResolution {
   const groups = new Map<string, BusinessHermesSourceCandidate>();
   for (const candidate of candidates) {
@@ -795,7 +798,7 @@ function buildSourceResolution(
     const topCoverage = Math.max(...sorted.map((candidate) => candidate.matchedTerms.length));
     const top = (exact.length === 1
       ? exact
-      : sorted.filter((candidate) => candidate.matchedTerms.length === topCoverage)).slice(0, MAX_SOURCE_CANDIDATES_PER_FIELD);
+      : sorted.filter((candidate) => candidate.matchedTerms.length === topCoverage)).slice(0, maxPerField);
     const truncated = truncatedFields.has(key);
     // A ranked candidate is only a suggestion. Automatic resolution requires
     // the complete authorized value to be present in the request text.
@@ -827,7 +830,7 @@ function buildSourceResolution(
   };
 }
 
-function requestedResultLimit(request: string): number {
+export function requestedResultLimit(request: string): number {
   const match = request.match(/(?:^|[^0-9])([0-9]{1,3})\s*件/u);
   if (!match) return 10;
   const value = Number(match[1]);
@@ -845,12 +848,15 @@ function sourceSearchConditions(resolution: BusinessHermesSourceResolution): Rea
   if (resolution.ambiguous || resolution.unresolvedConditions.length > 0) return null;
   const relevant = resolution.fields.filter((field) => SOURCE_CONDITION_FIELDS.has(field.field)
     && (resolution.requestedKinds.length === 0 || resolution.requestedKinds.includes(field.kind)));
-  if (relevant.length === 0 || relevant.some((field) => field.status === 'ambiguous' || !field.selected)) return null;
+  const datedRecords = resolution.dateFrom && resolution.requestedKinds.length === 1 && resolution.requestedKinds[0] === 'nonconformity';
+  if ((!datedRecords && relevant.length === 0) || relevant.some((field) => field.status === 'ambiguous' || !field.selected)) return null;
   const selected = relevant.map((field) => field.selected!);
   const kinds = new Set(selected.map((candidate) => candidate.kind));
+  if (datedRecords) kinds.add('nonconformity');
   const conditions: Record<string, string | number> = {
     kind: kinds.size > 1 ? 'both' : [...kinds][0]!,
-    limit: resolution.requestedLimit
+    limit: resolution.requestedLimit,
+    ...(resolution.dateFrom && resolution.dateTo && kinds.has('nonconformity') ? { dateFrom: resolution.dateFrom, dateTo: resolution.dateTo } : {})
   };
   for (const field of relevant) {
     const candidate = field.selected!;
@@ -858,8 +864,8 @@ function sourceSearchConditions(resolution: BusinessHermesSourceResolution): Rea
       conditions.partNumber = normalizeWorkInstructionPartNumber(candidate.value) ?? candidate.value;
     } else if (field.field === 'shootingTarget') {
       conditions.shootingTarget = normalizeWorkInstructionShootingTarget(candidate.value) ?? candidate.value;
-    } else if (field.field === 'nonconformityNo') {
-      conditions.nonconformityNo = candidate.value;
+    } else if (field.field === 'nonconformityNo' || field.field === 'machineName') {
+      conditions[field.field] = candidate.value;
     } else if (field.field === 'originDepartmentName') {
       conditions.originDepartmentName = candidate.value;
       if (candidate.code) conditions.originDepartmentCode = candidate.code;
@@ -942,10 +948,10 @@ function sameSourceCandidate(left: BusinessHermesSourceCandidate, right: Busines
     && left.value === right.value && left.code === right.code && left.source === right.source;
 }
 
-function applyOpenJevCandidateSelection(
+export function applySourceCandidateSelection(
   resolution: BusinessHermesSourceResolution,
   selectedCandidates: ReadonlyArray<BusinessHermesSourceCandidate>,
-  truncatedFields: ReadonlySet<string>
+  truncatedFields: ReadonlySet<string> = new Set()
 ): BusinessHermesSourceResolution {
   const fields = resolution.fields.map((field) => {
     const key = sourceFieldKey(field.kind, field.field);
@@ -1152,20 +1158,21 @@ export class BusinessHermesMcpService {
    * answer limit is applied. The result is server-owned retrieval context for
    * native Hermes, not a model-created alias or a business-data catalogue.
    */
-  async resolveAndSearch(request: string, context?: Readonly<Record<string, unknown>>): Promise<BusinessHermesGroundedSearch> {
+  async resolveSourceCandidates(request: string, context?: Readonly<Record<string, unknown>>,
+    voiceFields?: readonly string[]): Promise<BusinessHermesSourceResolution> {
     const normalizedRequest = text(request, MAX_QUERY_CHARS) ?? '';
     const terms = sourceCandidateTerms(normalizedRequest);
     if (terms.length === 0) {
-      const resolution = buildSourceResolution(normalizedRequest, terms, [], new Set());
-      return { resolution, conditions: null, result: null, evidence: [] };
+      return buildSourceResolution(normalizedRequest, terms, [], new Set());
     }
     const [nonconformity, workInstruction] = await Promise.all([
-      this.readNonconformityCandidates(terms),
-      this.readWorkInstructionCandidates(terms)
+      this.readNonconformityCandidates(terms, voiceFields),
+      !voiceFields || voiceFields.includes('shootingTarget') ? this.readWorkInstructionCandidates(terms) : null
     ]);
-    const candidates = [...nonconformity.candidates, ...workInstruction.candidates];
-    const truncatedFields = new Set([...nonconformity.truncatedFields, ...workInstruction.truncatedFields]);
-    let resolution = buildSourceResolution(normalizedRequest, terms, candidates, truncatedFields);
+    const candidates = [...nonconformity.candidates, ...(workInstruction?.candidates ?? [])];
+    const truncatedFields = new Set([...nonconformity.truncatedFields, ...(workInstruction?.truncatedFields ?? [])]);
+    let resolution = buildSourceResolution(normalizedRequest, terms, candidates, truncatedFields,
+      voiceFields ? MAX_SOURCE_CANDIDATE_VALUES : MAX_SOURCE_CANDIDATES_PER_FIELD);
     if (this.openJevSelector && candidates.length > 0) {
       const selectedCandidates = await this.openJevSelector.selectSourceCandidates({
         request: normalizedRequest,
@@ -1174,8 +1181,15 @@ export class BusinessHermesMcpService {
         candidates,
         truncatedFields
       });
-      resolution = applyOpenJevCandidateSelection(resolution, selectedCandidates, truncatedFields);
+      resolution = applySourceCandidateSelection(resolution, selectedCandidates, truncatedFields);
     }
+    return resolution;
+  }
+
+  async resolveAndSearch(request: string, context?: Readonly<Record<string, unknown>>,
+    voiceResolution?: BusinessHermesSourceResolution): Promise<BusinessHermesGroundedSearch> {
+    const resolution = voiceResolution ?? await this.resolveSourceCandidates(request, context);
+    const normalizedRequest = resolution.request;
     const conditions = sourceSearchConditions(resolution);
     if (!conditions) return { resolution, conditions: null, result: null, evidence: [] };
     const response = await this.call('business_hermes_search', conditions);
@@ -1225,16 +1239,25 @@ export class BusinessHermesMcpService {
     return { resolution, conditions, result, evidence };
   }
 
-  private async readNonconformityCandidates(terms: ReadonlyArray<string>): Promise<{
+  private async readNonconformityCandidates(terms: ReadonlyArray<string>, voiceFields?: readonly string[]): Promise<{
     candidates: BusinessHermesSourceCandidate[];
     truncatedFields: ReadonlySet<string>;
   }> {
     const definition = businessHermesSourceDefinition('nonconformity');
     if (!definition) return { candidates: [], truncatedFields: new Set() };
-    const pages = await Promise.all(definition.candidateFields.map(async (field) => {
+    const fields = definition.candidateFields.filter((field) => !voiceFields || voiceFields.includes(field.name));
+    if (voiceFields?.includes('machineName')) fields.push({ name: 'machineName', source: 'ScawStFutekigoCurrent' });
+    const pages = await Promise.all(fields.map(async (field) => {
+      // For speech, a changed final character can hide an otherwise shared department stem.
+      const fieldTerms = !voiceFields ? terms : field.name === 'originDepartmentName'
+        ? [...new Set([...terms, ...terms.filter(t => /^\p{Script=Han}{3,}$/u.test(t)).map(t => t.slice(0, -1))])]
+        : field.name === 'machineName' ? terms : terms.filter(t => /^[a-z0-9_-]+$/i.test(t));
+      if (!fieldTerms.length) return { field, rows: [], truncated: false, fieldTerms };
       const column = Prisma.raw(`"${field.name}"`);
       const codeColumn = field.codeField ? Prisma.raw(`"${field.codeField}"`) : Prisma.raw('NULL');
-      const patterns = Prisma.join(terms.map((term) => Prisma.sql`${column} ILIKE ${`%${escapeLikePrefix(term)}%`} ESCAPE '\\'`), ' OR ');
+      const patterns = voiceFields && field.name !== 'originDepartmentName'
+        ? Prisma.sql`UPPER(${column}) IN (${Prisma.join(fieldTerms.map(normalizedCandidateValue))})`
+        : Prisma.join(fieldTerms.map((term) => Prisma.sql`${column} ILIKE ${`%${escapeLikePrefix(term)}%`} ESCAPE '\\'`), ' OR ');
       const rows = await this.db.$queryRaw<Array<{ value: string | null; code: string | null }>>(Prisma.sql`
         SELECT DISTINCT ${column} AS "value", ${codeColumn} AS "code"
         FROM "ScawStfutekigoCurrent"
@@ -1244,15 +1267,15 @@ export class BusinessHermesMcpService {
         LIMIT ${MAX_SOURCE_CANDIDATE_VALUES + 1}
       `);
       return {
-        field,
+        field, fieldTerms,
         rows,
         truncated: rows.length > MAX_SOURCE_CANDIDATE_VALUES
       };
     }));
-    const candidates = pages.flatMap(({ field, rows }) => rows.slice(0, MAX_SOURCE_CANDIDATE_VALUES).flatMap((row) => {
+    const candidates = pages.flatMap(({ field, rows, fieldTerms }) => rows.slice(0, MAX_SOURCE_CANDIDATE_VALUES).flatMap((row) => {
       const value = row.value?.trim() ?? '';
       if (!value) return [];
-      const matchedTerms = matchedCandidateTerms(value, terms);
+      const matchedTerms = matchedCandidateTerms(value, fieldTerms);
       if (matchedTerms.length === 0) return [];
       const code = row.code?.trim() ?? '';
       return [{

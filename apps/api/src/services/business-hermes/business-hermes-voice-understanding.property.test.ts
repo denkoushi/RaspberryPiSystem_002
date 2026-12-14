@@ -1,0 +1,119 @@
+import * as fc from 'fast-check';
+import { describe, expect, it, vi } from 'vitest';
+
+import { BusinessHermesVoiceAnswer } from './business-hermes-voice-answer.js';
+import { BusinessHermesVoiceUnderstanding } from './business-hermes-voice-understanding.js';
+
+function fixture(rows: unknown[] = []) {
+  const findMany = vi.fn().mockResolvedValue(rows);
+  const db = {
+    businessHermesConsultationMessage: { findMany },
+    $queryRaw: vi.fn().mockResolvedValue([]),
+    clientDevice: { findUnique: vi.fn().mockResolvedValue(null) }
+  };
+  const router = { route: vi.fn().mockResolvedValue({ type: 'complex', correctedQuestion: null, restatement: '集計' }) };
+  const voice = new BusinessHermesVoiceAnswer({ db: db as never, router });
+  return { db, router, voice, findMany };
+}
+
+const questions = [
+  ['今日の研削の予定を教えて', 'grinding_schedule'],
+  ['今日の検索の予定は', 'grinding_schedule'],
+  ['研削で今日終わらせる製番は', 'grinding_schedule'],
+  ['研削に着いている部品は', 'grinding_arrived'],
+  ['製番 BA1S2025 の納期はいつ', 'unsupported'],
+  ['品番 MD000006698 の不適合は', 'nonconformity'],
+  ['品番 MD100197850 の不適合の処置を教えて', 'nonconformity'],
+  ['品番 0003203377 の切削の作業要領', 'work_instruction'],
+  ['チップの登録手順は', 'operation_guide'],
+  ['製番ボードで順位を変えるには', 'operation_guide'],
+  ['先月の不適合は何件', 'complex'],
+  ['違う、研削', 'grinding_schedule', '今日の研削の予定は'],
+  ['持ち出し中の工具は', 'unsupported'],
+  ['明日の天気は', 'unsupported'],
+  ['研削' + 'の予定'.repeat(9), 'unclear'],
+  ['ご視聴ありがとうございました'.repeat(3), 'unclear'],
+  ['えーと'.repeat(5), 'unclear'],
+  ['品番3つの不適合を比べて', 'complex']
+] as const;
+
+describe('fast voice understanding', () => {
+  const { voice, router } = fixture();
+  it.each(questions)('reads %s as %s within 20 ms', async (message, type, previous) => {
+    const history = previous ? [{ role: 'user', content: previous }] : [];
+    const start = performance.now();
+    const turn = await voice.route({ message, voice: {}, history });
+    const ms = performance.now() - start;
+    expect(turn.diagnostic).toMatchObject({ type, source: 'fast' });
+    expect(router.route).not.toHaveBeenCalled();
+    expect(ms).toBeLessThanOrEqual(20);
+    if (previous) expect(turn.question).toBe(previous);
+  });
+
+  it('uses only completed LLM examples, including historical routes without a source, and caches them', async () => {
+    const entry = { kind: 'business-hermes-learning-v1', status: 'ready', needsClarification: false, voiceRoute: { type: 'operation_guide' } };
+    const row = (content: string, updates = {}) => ({ content, searchDiagnostics: [{ ...entry, ...updates }] });
+    const { voice, findMany, router } = fixture([
+      row('工場内の地図を開く'), row('持出履歴の見方', { voiceRoute: { type: 'operation_guide', source: 'llm' } }),
+      row('在庫を登録する方法', { status: 'pending' }), row('保存の仕方', { needsClarification: true }),
+      row('タグを追加', { voiceRoute: { type: 'operation_guide', source: 'fast' } }),
+      row('先月の不適合は何件', { voiceRoute: { type: 'nonconformity' } })
+    ]);
+    const ask = (message: string) => voice.route({ message, history: [], voice: {} });
+    await ask('明日の天気は');
+    for (const question of ['工場内の地図を開く', '持出履歴の見方']) {
+      expect((await ask(question)).diagnostic).toMatchObject({ source: 'fast', type: 'operation_guide' });
+    }
+    expect((await ask('先月の不適合は何件')).route?.type).toBe('complex');
+    for (const question of ['在庫を登録する方法', '保存の仕方', 'タグを追加']) {
+      expect((await ask(question)).diagnostic.source).toBe('llm');
+    }
+    expect(router.route).toHaveBeenCalledTimes(3);
+    expect(findMany).toHaveBeenCalledOnce();
+  });
+
+  it('keeps the seeds available on a cache read failure and sends uncertain questions to the LLM', async () => {
+    const { voice, findMany, router } = fixture();
+    findMany.mockRejectedValueOnce(new Error('offline'));
+    const ask = (message: string) => voice.route({ message, history: [], voice: {} });
+    await ask('明日の天気は');
+    expect((await ask('今日の研削の予定を教えて')).diagnostic.source).toBe('fast');
+    expect((await ask('続きはどうなった')).diagnostic).toMatchObject({ source: 'llm', type: 'complex' });
+    expect(router.route).toHaveBeenCalledOnce();
+  });
+
+  it('does not confuse the requested count with an identifier, and keeps leading zeros', async () => {
+    const reader = new BusinessHermesVoiceUnderstanding(fixture().db as never);
+    await fc.assert(fc.asyncProperty(fc.integer({ min: 1, max: 20 }), fc.integer({ min: 0, max: 999999 }), async (limit, id) => {
+      const partNumber = String(id).padStart(10, '0');
+      const message = `品番 ${partNumber} の不適合は`;
+      expect(reader.classify({ message }).route?.type).toBe('nonconformity');
+      const { conditions } = await reader.readConditions('nonconformity', `${message}${limit}件`);
+      expect(conditions).toMatchObject({ limit, partNumber });
+    }), { numRuns: 20 });
+  });
+
+  it('uses JST discovery dates including the year boundary, and keeps the recorded disposition', async () => {
+    vi.useFakeTimers();
+    try {
+      vi.setSystemTime(new Date('2026-12-31T15:00:00Z'));
+      const { db } = fixture();
+      const reader = new BusinessHermesVoiceUnderstanding(db as never);
+      const message = '先月の品番 MD000006698 の不適合の処置を３件';
+      db.$queryRaw.mockImplementation(async ({ sql }) => sql.includes('SELECT DISTINCT "partNumber"') ? [{ value: 'MD000006698' }] : []);
+      const findMany = vi.fn().mockResolvedValue([{ nonconformityNo: '001', dispositionContent: '再加工' }]);
+      Object.assign(db, { scawStfutekigoCurrent: { findMany, count: vi.fn().mockResolvedValue(1) } });
+      const { conditions, resolution } = await reader.readConditions('nonconformity', message);
+      expect(resolution?.fields[0]?.status).toBe('resolved');
+      expect(await reader.nonconformities(message, { conditions, resolution })).toContain('処置は再加工');
+      expect(findMany).toHaveBeenCalledWith(expect.objectContaining({
+        where: { isPresentInLatestSnapshot: true, partNumber: 'MD000006698',
+          discoveredOn: { gte: new Date('2026-12-01T00:00:00Z'), lte: new Date('2026-12-31T23:59:59.999Z') } }, take: 3
+      }));
+      expect((await reader.readConditions('nonconformity', '今日の不適合')).conditions)
+        .toMatchObject({ dateFrom: '2027-01-01', dateTo: '2027-01-01' });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});
