@@ -203,8 +203,10 @@ export function registerAssemblyProcedureDocumentRevisionRoutes(
         request.log.info({ context: hintKey, speechEnd, audioBytes: audio.length }, 'assembly_procedure_speech_endpoint');
       }
       const saveTranscript = captureVoiceAudio(hintKey, request.headers['x-grinding-utterance-id'], audio, speechEnd);
-      const result = await new ProcedureSpeechToTextService().transcribe(audio, contentType, abortController.signal, hintKey);
-      saveTranscript?.(result.text);
+      let heard: string | undefined;
+      const result = await new ProcedureSpeechToTextService().transcribe(audio, contentType, abortController.signal, hintKey,
+        saveTranscript && (value => { heard = value; }));
+      saveTranscript?.(result.text, heard);
       return result;
     } catch (error) {
       if (error instanceof ApiError && error.statusCode === 429) {

@@ -42,6 +42,8 @@ function buildMultipartImageField(
 describe('measuring instrument genres integration', () => {
   let app: Awaited<ReturnType<typeof buildServer>>;
   let adminToken: string;
+  // 点検記録は従業員の削除を止めるので、作った記録はここで消す
+  const recordEmployeeIds: string[] = [];
 
   beforeAll(async () => {
     app = await buildServer();
@@ -53,6 +55,7 @@ describe('measuring instrument genres integration', () => {
   });
 
   afterAll(async () => {
+    await prisma.inspectionRecord.deleteMany({ where: { employeeId: { in: recordEmployeeIds } } });
     await app.close();
   });
 
@@ -192,6 +195,7 @@ describe('measuring instrument genres integration', () => {
       }
     });
     const employee = await createTestEmployee();
+    recordEmployeeIds.push(employee.id);
 
     const response = await app.inject({
       method: 'POST',
