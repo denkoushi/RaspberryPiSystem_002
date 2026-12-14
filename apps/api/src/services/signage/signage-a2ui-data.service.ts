@@ -1,3 +1,4 @@
+import { activeSelfInspectionSessionWhere } from '../part-measurement/self-inspection-invalidation-errors.js';
 import { PartMeasurementSheetService } from '../part-measurement/part-measurement-sheet.service.js';
 import { prisma } from '../../lib/prisma.js';
 import { ApiError } from '../../lib/errors.js';
@@ -18,7 +19,7 @@ export class SignageA2uiDataService {
         select: { id: true, name: true, dataSourceType: true },
       }),
       this.db.selfInspectionSession.findMany({
-        where: { invalidatedAt: null, scheduleRowId: { not: null } },
+        where: { ...activeSelfInspectionSessionWhere, scheduleRowId: { not: null } },
         orderBy: { updatedAt: 'desc' }, take: 100,
         select: { scheduleRowId: true, fseiban: true, fhincd: true, fhinmei: true },
       }),

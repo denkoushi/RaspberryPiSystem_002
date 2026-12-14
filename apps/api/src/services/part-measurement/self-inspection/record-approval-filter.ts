@@ -1,3 +1,4 @@
+import { activeSelfInspectionSessionWhere } from '../self-inspection-invalidation-errors.js';
 import type { Prisma, PartMeasurementProcessGroup } from '@prisma/client';
 
 import type { SelfInspectionRecordApprovalState } from './serialization.js';
@@ -33,7 +34,7 @@ export function buildSelfInspectionRecordApprovalWhere(
   const resourceCd = normalizeFilterText(query.resourceCd);
 
   const baseWhere: Prisma.SelfInspectionSessionWhereInput = {
-    invalidatedAt: null,
+    ...activeSelfInspectionSessionWhere,
     recordApprovalRequiredAt: { not: null },
     ...(productNo ? { productNo: { contains: productNo, mode: 'insensitive' } } : {}),
     ...(resourceCd ? { resourceCd: { equals: resourceCd, mode: 'insensitive' } } : {}),

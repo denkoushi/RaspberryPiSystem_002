@@ -11,7 +11,7 @@ import { MeasuringInstrumentLoanEventService } from '../measuring-instruments/me
 import { PrismaCsvImportSubjectPatternProvider } from '../imports/csv-import-subject-pattern.provider.js';
 import { GmailUnifiedMailboxFetcher } from '../backup/gmail-unified-mailbox-fetcher.js';
 import { CsvErrorDispositionPolicy } from './csv-error-disposition-policy.js';
-import { CsvDashboardPostIngestService } from './csv-dashboard-post-ingest.service.js';
+import { BATCH_POST_INGEST_DASHBOARD_IDS, CsvDashboardPostIngestService } from './csv-dashboard-post-ingest.service.js';
 import { withCsvDashboardIngestLock } from './csv-dashboard-ingest-lock.js';
 import {
   ensureProductionScheduleSeibanMachineNameSupplementDashboard,
@@ -357,6 +357,74 @@ export class CsvDashboardImportService {
       const disposeReasonByMessageIdSuffix: Record<string, string> = {};
       const canPostProcessGmail = provider === 'gmail' && CsvDashboardImportService.canPostProcessGmail(storageProvider);
 
+      const batchPostIngest = provider === 'gmail' && BATCH_POST_INGEST_DASHBOARD_IDS.has(dashboardId);
+      const pending: Array<{ messageId?: string; ingestRunId: string; rowsProcessed: number }> = [];
+
+      const completeGmailMessage = async (messageId: string | undefined, isEmpty: boolean) => {
+        if (!messageId || !canPostProcessGmail) return;
+        const safeMessageId = messageId.slice(-6);
+        try {
+          await storageProvider.trashMessage(messageId);
+        } catch (postProcessError) {
+          postProcessErrorByMessageIdSuffix[safeMessageId] = {
+            step: 'trashMessage',
+            error: postProcessError instanceof Error ? postProcessError.message : String(postProcessError),
+          };
+          // 未読のまま残し、次回の未読検索で再試行する
+          throw postProcessError;
+        }
+
+        try {
+          await storageProvider.markAsRead(messageId);
+        } catch (postProcessError) {
+          postProcessErrorByMessageIdSuffix[safeMessageId] = {
+            step: 'markAsRead',
+            error: postProcessError instanceof Error ? postProcessError.message : String(postProcessError),
+          };
+          logger?.warn(
+            { err: postProcessError, dashboardId, messageId },
+            '[CsvDashboardImportService] Failed to mark trashed message as read'
+          );
+        }
+
+        postProcessedMessageIdSuffixes.push(safeMessageId);
+        postProcessStateByMessageIdSuffix[safeMessageId] = isEmpty ? 'skipped_empty' : 'completed';
+        if (!isEmpty) {
+          await this.appendIngestRunAudit({
+            dashboardId,
+            messageId,
+            postProcessState: 'completed',
+          });
+        }
+      };
+
+      const recordFailure = async (messageId: string | undefined, error: unknown) => {
+        const safeMessageId = messageId?.slice(-6);
+        lastError = error;
+        if (safeMessageId) failedMessageIdSuffixes.push(safeMessageId);
+        if (safeMessageId) postProcessStateByMessageIdSuffix[safeMessageId] = 'failed';
+        logger?.error(
+          { err: error, dashboardId, messageId, postProcessError: safeMessageId ? postProcessErrorByMessageIdSuffix[safeMessageId] : undefined },
+          '[CsvDashboardImportService] CSV dashboard ingestion failed for message'
+        );
+        if (provider === 'gmail' && messageId) {
+          try {
+            await this.appendIngestRunAudit({
+              dashboardId,
+              messageId,
+              postProcessState: 'failed',
+              reason: error instanceof Error ? error.message : String(error),
+            });
+          } catch (auditError) {
+            // 記録の失敗で、取り込めた分の後の計算を止めない。
+            logger?.error(
+              { err: auditError, dashboardId, messageId },
+              '[CsvDashboardImportService] Failed to record ingest failure audit'
+            );
+          }
+        }
+      };
+
       for (const bufferResult of bufferResults) {
         const { buffer, messageId, messageSubject, receivedAt } = bufferResult;
         // Work-instruction mail belongs to its dedicated importer. The
@@ -401,6 +469,8 @@ export class CsvDashboardImportService {
                 receivedAt
               );
 
+              if (batchPostIngest) return ingestResult;
+
               await this.postIngestService.runAfterSuccessfulIngest({
                 dashboardId,
                 ingestSource: 'gmail',
@@ -415,6 +485,12 @@ export class CsvDashboardImportService {
             totalAdded += result.rowsAdded;
             totalSkipped += result.rowsSkipped;
 
+            // 再計算が成功するまで対象メールのゴミ箱移動・既読化を保留する。
+            if (batchPostIngest && result.rowsProcessed > 0) {
+              pending.push({ messageId, ingestRunId: result.ingestRunId, rowsProcessed: result.rowsProcessed });
+              continue;
+            }
+
             // 計測機器持出返却のイベント投影
             if (dashboardId === MEASURING_INSTRUMENT_LOANS_DASHBOARD_ID) {
               await this.measuringInstrumentLoanEventService.projectEventsFromCsv({
@@ -426,65 +502,9 @@ export class CsvDashboardImportService {
             }
           }
 
-          // Gmail後処理（成功時のみ）
-          const shouldPostProcess = provider === 'gmail' && !!messageId && CsvDashboardImportService.canPostProcessGmail(storageProvider);
-          if (shouldPostProcess && messageId) {
-            try {
-              await storageProvider.trashMessage(messageId);
-            } catch (postProcessError) {
-              if (safeMessageId) {
-                postProcessErrorByMessageIdSuffix[safeMessageId] = {
-                  step: 'trashMessage',
-                  error:
-                    postProcessError instanceof Error ? postProcessError.message : String(postProcessError),
-                };
-              }
-              // 未読のまま残し、次回の未読検索で再試行する
-              throw postProcessError;
-            }
-
-            try {
-              await storageProvider.markAsRead(messageId);
-            } catch (postProcessError) {
-              if (safeMessageId) {
-                postProcessErrorByMessageIdSuffix[safeMessageId] = {
-                  step: 'markAsRead',
-                  error:
-                    postProcessError instanceof Error ? postProcessError.message : String(postProcessError),
-                };
-              }
-              logger?.warn(
-                { err: postProcessError, dashboardId, messageId },
-                '[CsvDashboardImportService] Failed to mark trashed message as read'
-              );
-            }
-
-            if (safeMessageId) postProcessedMessageIdSuffixes.push(safeMessageId);
-            if (safeMessageId) postProcessStateByMessageIdSuffix[safeMessageId] = isEmpty ? 'skipped_empty' : 'completed';
-            if (!isEmpty) {
-              await this.appendIngestRunAudit({
-                dashboardId,
-                messageId,
-                postProcessState: 'completed',
-              });
-            }
-          }
+          await completeGmailMessage(messageId, isEmpty);
         } catch (error) {
-          lastError = error;
-          if (safeMessageId) failedMessageIdSuffixes.push(safeMessageId);
-          if (safeMessageId) postProcessStateByMessageIdSuffix[safeMessageId] = 'failed';
-          logger?.error(
-            { err: error, dashboardId, messageId, postProcessError: safeMessageId ? postProcessErrorByMessageIdSuffix[safeMessageId] : undefined },
-            '[CsvDashboardImportService] CSV dashboard ingestion failed for message'
-          );
-          if (provider === 'gmail' && messageId) {
-            await this.appendIngestRunAudit({
-              dashboardId,
-              messageId,
-              postProcessState: 'failed',
-              reason: error instanceof Error ? error.message : String(error),
-            });
-          }
+          await recordFailure(messageId, error);
           if (
             provider === 'gmail' &&
             messageId &&
@@ -546,6 +566,40 @@ export class CsvDashboardImportService {
             }
           }
           continue;
+        }
+      }
+
+      // 末尾が空・0行・取込失敗でも、最後にデータを取り込めた回を使う。
+      const last = pending.at(-1);
+      if (last) {
+        if (pending.length > 1) {
+          logger?.info(
+            { dashboardId, messageCount: pending.length, skippedCount: pending.length - 1 },
+            '[CsvDashboardImportService] Coalesced Gmail post-ingest'
+          );
+        }
+        try {
+          await withCsvDashboardIngestLock(dashboardId, () =>
+            this.postIngestService.runAfterSuccessfulIngest({
+              dashboardId,
+              ingestSource: 'gmail',
+              ingestRunId: last.ingestRunId,
+              rowsProcessed: last.rowsProcessed,
+            })
+          );
+        } catch (error) {
+          // 再計算の失敗は CSV 不備による廃棄判定に回さず、全通を再試行可能にする。
+          for (const { messageId } of pending) {
+            await recordFailure(messageId, error);
+          }
+          throw error;
+        }
+        for (const { messageId } of pending) {
+          try {
+            await completeGmailMessage(messageId, false);
+          } catch (error) {
+            await recordFailure(messageId, error);
+          }
         }
       }
 

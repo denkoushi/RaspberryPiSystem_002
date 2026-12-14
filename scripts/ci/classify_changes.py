@@ -146,6 +146,10 @@ PI4_KIOSK_RELEASE_FILES = frozenset(
         # the agent env files. An inventory-only commit named no agent, so
         # the release staged nothing on the kiosks (2026-10-02, #1650).
         "infrastructure/ansible/inventory.yml",
+        # group_vars/all.yml holds values the kiosk role writes into Pi4 files,
+        # such as the Pi5 address the Wi-Fi self-heal pings. A commit that only
+        # changed it named no agent, so the Pi4 deploy stopped (2026-12-14, #3692).
+        "infrastructure/ansible/group_vars/all.yml",
         "infrastructure/ansible/templates/status-agent.conf.j2",
         "infrastructure/ansible/templates/client-agent-enabled-services.j2",
         # release_kiosk builds its agent lists, images, env files and Compose

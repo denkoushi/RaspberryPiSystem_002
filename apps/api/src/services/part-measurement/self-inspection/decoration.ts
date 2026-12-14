@@ -1,3 +1,4 @@
+import { activeSelfInspectionSessionWhere } from '../self-inspection-invalidation-errors.js';
 import type { PartMeasurementProcessGroup, Prisma, SelfInspectionMode } from '@prisma/client';
 
 import { prisma } from '../../../lib/prisma.js';
@@ -206,7 +207,7 @@ export async function ensureSelfInspectionSessionsInCache(
   }
   const [sessions, invalidations] = await Promise.all([
     prisma.selfInspectionSession.findMany({
-      where: { scheduleRowId: { in: missingIds }, invalidatedAt: null },
+      where: { scheduleRowId: { in: missingIds }, ...activeSelfInspectionSessionWhere },
       include: {
         template: {
           select: {

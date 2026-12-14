@@ -164,6 +164,8 @@ async function cleanAssemblyTables() {
   await prisma.assemblyWorkUnitInvalidation.deleteMany({});
   await prisma.assemblyWorkSessionApproval.deleteMany({});
   await prisma.assemblyAreaRestartLog.deleteMany({});
+  await prisma.assemblyCheckRecord.deleteMany({});
+  await prisma.assemblyTorqueAgentEvent.deleteMany({});
   await prisma.assemblyTorqueRecord.deleteMany({});
   await prisma.assemblyTorqueWrenchConfirmation.deleteMany({});
   await prisma.assemblyWorkSession.deleteMany({});
@@ -175,7 +177,6 @@ async function cleanAssemblyTables() {
   await prisma.assemblyTemplateBolt.deleteMany({});
   await prisma.assemblyTemplateArea.deleteMany({});
   await prisma.assemblyTemplate.deleteMany({});
-  await prisma.assemblyCheckRecord.deleteMany({});
   await prisma.assemblyTemplateCheckItem.deleteMany({});
   await prisma.kioskDocument.deleteMany({ where: { title: { startsWith: TEST_KIOSK_DOCUMENT_TITLE_PREFIX } } });
   await prisma.assemblyProcedureDocumentPage.deleteMany({});
