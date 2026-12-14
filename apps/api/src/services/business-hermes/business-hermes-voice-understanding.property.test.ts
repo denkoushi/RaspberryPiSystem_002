@@ -52,7 +52,8 @@ describe('fast voice understanding', () => {
 
   it('uses only completed LLM examples, including historical routes without a source, and caches them', async () => {
     const entry = { kind: 'business-hermes-learning-v1', status: 'ready', needsClarification: false, voiceRoute: { type: 'operation_guide' } };
-    const row = (content: string, updates = {}) => ({ content, searchDiagnostics: [{ ...entry, ...updates }] });
+    const old = new Date(Date.now() - 3_600_000);
+    const row = (content: string, updates = {}) => ({ consultationId: content, content, createdAt: old, searchDiagnostics: [{ ...entry, ...updates }] });
     const { voice, findMany, router } = fixture([
       row('工場内の地図を開く'), row('持出履歴の見方', { voiceRoute: { type: 'operation_guide', source: 'llm' } }),
       row('在庫を登録する方法', { status: 'pending' }), row('保存の仕方', { needsClarification: true }),
@@ -70,6 +71,25 @@ describe('fast voice understanding', () => {
     }
     expect(router.route).toHaveBeenCalledTimes(3);
     expect(findMany).toHaveBeenCalledOnce();
+  });
+
+  it('learns only questions that were not rephrased or corrected and have settled', async () => {
+    const entry = { kind: 'business-hermes-learning-v1', status: 'ready', needsClarification: false, voiceRoute: { type: 'operation_guide' } };
+    const at = (msAgo: number) => new Date(Date.now() - msAgo);
+    const turn = (consultationId: string, content: string, msAgo: number, learned = true) =>
+      ({ consultationId, content, createdAt: at(msAgo), searchDiagnostics: learned ? [entry] : null });
+    const { voice } = fixture([
+      turn('a', '工場内の地図を開く', 3_600_000), turn('a', '温度記録の一覧を見る', 3_000_000),
+      turn('b', '持出履歴の画面の見方', 3_600_000), turn('b', '持出履歴の画面の見かた', 3_590_000, false),
+      turn('c', '刃具の交換時期を登録', 3_600_000), turn('c', '違う、研削', 3_595_000, false),
+      turn('d', '棚卸の結果を印刷する', 30_000)
+    ]);
+    const ask = (message: string) => voice.route({ message, history: [], voice: {} });
+    await ask('明日の天気は');
+    expect((await ask('工場内の地図を開く')).diagnostic.source).toBe('fast');
+    for (const question of ['持出履歴の画面の見方', '刃具の交換時期を登録', '棚卸の結果を印刷する']) {
+      expect((await ask(question)).diagnostic.source).toBe('llm');
+    }
   });
 
   it('keeps the seeds available on a cache read failure and sends uncertain questions to the LLM', async () => {

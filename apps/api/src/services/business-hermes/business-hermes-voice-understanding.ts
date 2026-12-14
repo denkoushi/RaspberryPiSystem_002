@@ -71,6 +71,24 @@ function nearest(text: string, corpus: Example[]): Match {
   return { type, score, confidence: score - (second?.[1] ?? 0) };
 }
 
+// A question counts as answered only when no rephrase or correction followed it. The LLM's own label is not trusted alone.
+const SETTLE_MS = 120_000;
+type UserTurn = { consultationId: string; content: string; createdAt: Date };
+
+function wasRephrased(turn: UserTurn, turns: readonly UserTurn[]): boolean {
+  const next = turns
+    .filter(t => t.consultationId === turn.consultationId && t.createdAt > turn.createdAt)
+    .reduce<UserTurn | undefined>((a, t) => (!a || t.createdAt < a.createdAt ? t : a), undefined);
+  if (!next || next.createdAt.getTime() - turn.createdAt.getTime() > SETTLE_MS) return false;
+  // Short follow-ups are corrections such as 「違う、研削」; similar ones ask the same thing again.
+  if (exampleKey(next.content).length <= 10) return true;
+  const a = bigrams(exampleKey(turn.content));
+  const b = bigrams(exampleKey(next.content));
+  let overlap = 0;
+  for (const gram of b) if (a.has(gram)) overlap++;
+  return a.size > 0 && b.size > 0 && overlap / Math.sqrt(a.size * b.size) >= 0.5;
+}
+
 function periodBounds(period: string, now: Date) {
   const today = toJstDate(now);
   if (period === '今日') return { dateFrom: jstDate(now), dateTo: jstDate(now) };
@@ -112,13 +130,17 @@ export class BusinessHermesVoiceUnderstanding {
     this.refreshAt = Infinity;
     try {
       const kind = 'business-hermes-learning-v1';
+      // All recent user turns, so that the turn after each candidate can be checked for a rephrase.
       const rows = await this.db.businessHermesConsultationMessage.findMany({
-        where: { role: 'user', searchDiagnostics: { array_contains: [{ kind, status: 'ready', needsClarification: false, voiceRoute: {} }] } },
-        select: { content: true, searchDiagnostics: true }, orderBy: { createdAt: 'desc' }, take: 200
+        where: { role: 'user' },
+        select: { consultationId: true, content: true, searchDiagnostics: true, createdAt: true },
+        orderBy: { createdAt: 'desc' }, take: 500
       });
+      const settled = Date.now() - SETTLE_MS;
       const entries = new Map(seeds);
       for (const row of rows) {
-        if (!Array.isArray(row.searchDiagnostics)) continue;
+        if (!Array.isArray(row.searchDiagnostics) || row.createdAt.getTime() > settled) continue;
+        if (wasRephrased(row, rows)) continue;
         for (const entry of row.searchDiagnostics) {
           if (!entry || typeof entry !== 'object' || Array.isArray(entry) || entry.kind !== kind
             || entry.status !== 'ready' || entry.needsClarification !== false) continue;
