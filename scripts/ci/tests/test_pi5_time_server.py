@@ -29,6 +29,19 @@ class Pi5TimeServerTest(unittest.TestCase):
         self.assertRegex(text, r'name: chrony\s+enabled: true\s+state: started')
         self.assertNotIn('server_release_mode', text)
 
+    def test_confdir_assert_pattern_matches_after_jinja(self):
+        # Ansible reads the pattern through a Jinja string literal, where a
+        # single '\b' becomes a backspace character and never matches.
+        try:
+            import jinja2
+        except ImportError:  # pragma: no cover
+            self.skipTest('jinja2 is not installed')
+        text = (TASKS / 'time-server.yml').read_text()
+        literal = re.search(r"is search\(('[^']*')\)", text).group(1)
+        pattern = jinja2.Environment().compile_expression(literal)()
+        self.assertRegex('# x\nconfdir /etc/chrony/conf.d\n', pattern)
+        self.assertNotRegex('#confdir /etc/chrony/conf.d\nconfdir /etc/chrony/conf.dx\n', pattern)
+
     def test_main_import_after_wifi_reconnect(self):
         text = (TASKS / 'main.yml').read_text()
         self.assertRegex(text, r'import_tasks: time-server\.yml\n\s+when: server_release_mode == \'full\'')

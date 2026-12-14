@@ -20,11 +20,13 @@
   register: pi5_chrony_conf
   when: pi5_chrony_conf_stat.stat.exists or not ansible_check_mode
 
+# Backslashes are doubled: a Jinja string literal turns '\b' into a backspace
+# character, so a single '\b' never matches.
 - name: Require the conf.d drop-in directory to be read by chrony
   when: pi5_chrony_conf_stat.stat.exists or not ansible_check_mode
   ansible.builtin.assert:
     that:
-      - (pi5_chrony_conf.content | b64decode) is search('(?m)^\s*confdir\s+/etc/chrony/conf\.d\b')
+      - (pi5_chrony_conf.content | b64decode) is search('(?m)^\\s*confdir\\s+/etc/chrony/conf\\.d\\b')
     fail_msg: /etc/chrony/chrony.conf has no confdir line for /etc/chrony/conf.d, so the drop-in would not be read.
 
 # Open UFW before placing the drop-in, so a UFW failure cannot leave a changed
