@@ -115,6 +115,22 @@ class GrindingVoiceTest {
         assertEquals(End.SILENCE, question.frame(-55f)) // After a long enough question, 1 s ends it.
     }
 
+    @Test fun questionDetectorEndsALongQuestionAfterItsEndSilenceWhilePicksKeepOneSecond() {
+        val question = GrindingSpeechDetector(shortSpeechSilenceMs = 2_000, silenceMs = 700)
+        val pick = GrindingSpeechDetector()
+        repeat(16) { assertNull(question.frame(-55f)); assertNull(pick.frame(-55f)) }
+        repeat(100) { assertNull(question.frame(-38f)); assertNull(pick.frame(-38f)) } // 2 s of speech.
+        repeat(34) { assertNull(question.frame(-55f)); assertNull(pick.frame(-55f)) }
+        assertEquals(End.SILENCE, question.frame(-55f)) // 0.7 s after the last word.
+        repeat(15) { assertNull(pick.frame(-55f)) }
+        assertEquals(End.SILENCE, pick.frame(-55f)) // A picked number still waits 1 s.
+    }
+
+    @Test fun grindingBuildUsesTheConfiguredQuestionSilences() {
+        assertEquals(2_000, BuildConfig.GRINDING_QUESTION_START_SILENCE_MS)
+        assertEquals(700, BuildConfig.GRINDING_QUESTION_END_SILENCE_MS)
+    }
+
     @Test fun questionDetectorEndsAShortQuestionAfterTwoSecondsOfSilence() {
         val detector = GrindingSpeechDetector(shortSpeechSilenceMs = 2_000)
         repeat(16) { assertNull(detector.frame(-55f)) }

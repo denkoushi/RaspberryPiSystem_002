@@ -33,9 +33,15 @@ android {
         create("grinding") {
             dimension = "app"
             applicationId = "jp.raspisystem.haizen.grinding"
-            versionCode = 17
-            versionName = "0.17"
+            versionCode = 18
+            versionName = "0.18"
             resValue("string", "app_name", "研削")
+            // Silence that ends a voice question: before 1.5 s of speech, and after it.
+            // Override at build time, e.g. -PgrindingQuestionEndSilenceMs=800.
+            buildConfigField("int", "GRINDING_QUESTION_START_SILENCE_MS",
+                (project.findProperty("grindingQuestionStartSilenceMs") ?: "2000").toString())
+            buildConfigField("int", "GRINDING_QUESTION_END_SILENCE_MS",
+                (project.findProperty("grindingQuestionEndSilenceMs") ?: "700").toString())
             buildConfigField("String", "HAIZEN_START_PATH", "\"/kiosk/mobile-placement\"")
             buildConfigField("boolean", "HAIZEN_VIEWER", "false")
         }
