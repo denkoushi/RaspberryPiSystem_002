@@ -65,8 +65,8 @@ def plan_a(audio, voice, window_ms):
             offset += 512
             above = above + 1 if speaking else 0
             if waiting and above >= 10:
-                # Keep 300 ms before the ten voiced windows, clipped to the end of the beep.
-                start = max(sends[-1] + 220, now - (end - offset) // 16 - 320 - 300)
+                # Without playback the recorder keeps everything after the beep.
+                start = sends[-1] + 220
                 gaps.append((sends[-1], start))
                 waiting = False
             if not waiting and speaking and (last or above >= 2):

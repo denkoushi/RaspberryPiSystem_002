@@ -227,20 +227,19 @@ class GrindingVoiceTest {
         detector.feed(15_000 - detector.elapsedMs, end = End.LIMIT)
     }
 
-    @Test fun resumedAudioJoinsTheFirstCutAndTheLast300msBeforeSpeech() {
+    @Test fun resumedAudioJoinsTheFirstCutAndEverythingAfterTheBeep() {
         val detector = sentQuestion()
         val pcm = GrindingPcm()
         fun add(ms: Int, sample: Short) = repeat(ms * 16) { pcm.append(sample) }
         add(1020, 1)
         val first = pcm.snapshot()
         add(220, 2) // beep
-        add(280, 3) // discarded wait
-        add(300, 4)
+        add(580, 3) // quiet or a soft onset before the detector is sure (fed by sentQuestion)
         add(320, 5)
         detector.feed(320, voice = true, end = End.RESUMED)
         pcm.resume(detector.keepMs)
         val tail = GrindingPcm()
-        repeat(300 * 16) { tail.append(4) }
+        repeat(580 * 16) { tail.append(3) }
         repeat(320 * 16) { tail.append(5) }
         assertArrayEquals(first + tail.snapshot(), pcm.snapshot())
     }

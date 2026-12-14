@@ -115,7 +115,6 @@ internal class GrindingSpeechDetector(
     private companion object {
         // Ten successive 32 ms windows reject short bursts and residual speaker clicks.
         const val RESUME_WINDOWS = 10
-        const val PRE_ROLL_MS = 300
     }
 
     private val levels = ArrayList<Float>()
@@ -156,10 +155,11 @@ internal class GrindingSpeechDetector(
         }
         if (voice != null) voicedWindows = if (voice) voicedWindows + 1 else 0
         if (listening) {
-            // During playback keep only the voiced run, never the preceding TTS audio.
+            // Without playback keep everything after the beep: a fixed pre-roll lost the first syllables of
+            // 47 of 522 replayed questions. During playback keep only the voiced run, never the TTS audio.
             if (voice == true && voicedWindows == 1) {
                 val windowStart = now - vadMs % 32 - 32 // 20 ms reads can run ahead of the last complete window.
-                resumeStartMs = maxOf(cleanFromMs, windowStart - if (speaking) 0 else PRE_ROLL_MS)
+                resumeStartMs = if (speaking) maxOf(cleanFromMs, windowStart) else cleanFromMs
             }
             if (voicedWindows < RESUME_WINDOWS) return null
             keepMs = now - resumeStartMs
