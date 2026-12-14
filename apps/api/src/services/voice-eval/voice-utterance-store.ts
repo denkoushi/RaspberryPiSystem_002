@@ -31,16 +31,16 @@ async function upsertRecord(utteranceId: string, data: RecordData) {
   }
 }
 
-const elapsed = z.number().int().min(0).max(600_000);
+export const voiceElapsedMs = z.number().int().min(0).max(600_000);
 export const voiceMarks = z.object({
   recordStartAt: z.string().datetime({ offset: true }),
-  lastVoiceMs: elapsed.nullable(),
-  recordStopMs: elapsed.nullable(),
-  transcribeSendMs: elapsed.nullable(),
-  transcribeDoneMs: elapsed.nullable(),
-  chatSendMs: elapsed.nullable(),
-  answerReceivedMs: elapsed.nullable(),
-  ttsStartMs: elapsed.nullable(),
+  lastVoiceMs: voiceElapsedMs.nullable(),
+  recordStopMs: voiceElapsedMs.nullable(),
+  transcribeSendMs: voiceElapsedMs.nullable(),
+  transcribeDoneMs: voiceElapsedMs.nullable(),
+  chatSendMs: voiceElapsedMs.nullable(),
+  answerReceivedMs: voiceElapsedMs.nullable(),
+  ttsStartMs: voiceElapsedMs.nullable(),
   endReason: z.string().regex(/^[A-Z_]{1,32}$/),
   endRule: speechRule.nullable(),
   outcome: z.enum(['spoken', 'not_spoken', 'error', 'cancelled'])
