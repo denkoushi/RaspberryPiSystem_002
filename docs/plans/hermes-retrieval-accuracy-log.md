@@ -1103,3 +1103,24 @@ The two misses were the same in all three runs:
 Change: a voice turn typed `work_instruction` goes to the operation guide when it is a how-to question, its subject is registered in the kiosk (inventory, tool, measuring instrument, rigging), the guide of that subject's own screens matches, and it has no product word (品番, 製番, 部品, 工程 and similar, which are also keywords of the 配膳 guides). On the real guide documents with sample names, 「チップの登録手順は」 and 「ノギスの持出の仕方」 go to the guide, while 「品番 … の切削の作業手順は」, 「品番 … のチップの交換手順は」, 「この部品の組立手順を教えて」, 「切削油の加工手順を教えて」 and 「チップの交換手順は」 stay on the source search. The wider condition used for typed `operation_guide` turns was rejected here: generic guide keywords (品番, 組立) matched product procedures. The prompt was not changed, so the label numbers above still hold.
 
 Before and after for the whole answer are not measured yet: the grinding app has to send voice questions first, then `voiceRoute` and the answer time in the consultation records give them.
+
+## 2026-12-14: Business Hermes v0.22.5 to v1.0.3
+
+Both images ran on a Mac with the production chat config, SOUL and skills, the production model on DGX through an SSH forward, and the MCP tools of an API on the production copy database (a 12/07 API build; the production egress proxy was not used). Questions went straight to the Hermes api_server, so the consultation's own steps (department confirmation and others) were not part of the run. Ten questions, three runs per version, alternating and one at a time; answers were graded against the database and the guide documents, with answers cut off at max_turns counted as wrong.
+
+| | v0.22.5 | v1.0.3 |
+|---|---|---|
+| Correct, 10 questions x 3 | 27/30 | 25/30 |
+| Correct, 3 questions x 5 more | 10/15 | 8/15 |
+| Median / 90th percentile seconds (first 60 runs) | 48.6 / 124.6 | 66.0 / 137.1 |
+| Mean seconds (first 60 runs) | 70.2 | 72.0 |
+| Median ms per model call | 13,675 | 13,371 |
+| Requests to the model while idle for about 12 minutes | 0 | 0 |
+
+The time per model call and the prompt size per call were the same; the median gap came from the number of model calls per run. Miscounts of rows and steps in the procedure answers appeared in both versions (v0.22.5: 4, v1.0.3: 4 in the extra runs).
+
+「機械課の最近の不適合3件」 reached max_turns 0 of 8 times on v0.22.5 and 3 of 8 on v1.0.3 at first. Then 8 more alternating runs each of v1.0.3 as is and with `tool_loop_guardrails.hard_stop_after` raised to 99: 0 of 8 as is, 1 of 8 with the setting. The first 3 of 8 is taken as variance; the setting was not adopted. Comparing the sources found one relevant change, v1.0.3 returning a change-course note to the model after five identical calls, and the runs that hit the limit branched before the fifth call.
+
+「チップの登録手順は」 kept searching with different arguments until max_turns on both versions (16 to 21 searches). The upgrade does not fix this; the voice route moves such guide questions off Hermes (#3700).
+
+v1.0.3 warns that the MCP `connect_timeout` key is deprecated; it still applies and is kept.
