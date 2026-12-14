@@ -80,8 +80,12 @@ internal fun grindingFirstSentence(reply: String): String {
 /**
  * [shortSpeechSilenceMs] is the silence that ends a recording whose speech so far is shorter than
  * 1.5 s, so a pause after the first words of a question ("今日の研削の…") does not cut it off.
+ * [silenceMs] ends it after that; every millisecond of it is waited before the question is sent.
  */
-internal class GrindingSpeechDetector(private val shortSpeechSilenceMs: Int = 1_000) {
+internal class GrindingSpeechDetector(
+    private val shortSpeechSilenceMs: Int = 1_000,
+    private val silenceMs: Int = 1_000
+) {
     enum class End { SILENCE, LIMIT, NO_SPEECH }
 
     private val levels = ArrayList<Float>()
@@ -111,7 +115,7 @@ internal class GrindingSpeechDetector(private val shortSpeechSilenceMs: Int = 1_
             }
             if (voice) lastVoice = levels.size - 1
             val spokenMs = (lastVoice - speechStart + 1) * 20
-            val silenceMs = if (spokenMs < 1_500) shortSpeechSilenceMs else 1_000
+            val silenceMs = if (spokenMs < 1_500) shortSpeechSilenceMs else silenceMs
             if (hasSpeech && quiet * 20 >= silenceMs) return End.SILENCE
         }
         return when {

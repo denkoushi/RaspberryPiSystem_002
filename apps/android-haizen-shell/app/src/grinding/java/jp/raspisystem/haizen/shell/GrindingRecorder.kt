@@ -12,6 +12,7 @@ import kotlin.math.sqrt
 
 internal class GrindingRecorder(
     private val shortSpeechSilenceMs: Int = 1_000,
+    private val silenceMs: Int = 1_000,
     private val done: (Result<ByteArray?>) -> Unit
 ) : Thread() {
     @Volatile private var cancelled = false
@@ -42,7 +43,7 @@ internal class GrindingRecorder(
             audio.startRecording()
             val pcm = ByteArrayOutputStream()
             val bytes = ByteBuffer.allocate(samples.size * 2).order(ByteOrder.LITTLE_ENDIAN)
-            val detector = GrindingSpeechDetector(shortSpeechSilenceMs)
+            val detector = GrindingSpeechDetector(shortSpeechSilenceMs, silenceMs)
             while (!cancelled) {
                 var read = 0
                 while (!cancelled && read < samples.size) {
