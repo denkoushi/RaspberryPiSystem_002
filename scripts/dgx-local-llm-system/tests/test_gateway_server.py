@@ -1631,8 +1631,23 @@ class BusinessRoutingContractTests(unittest.TestCase):
         self.assertEqual(json.loads(self.calls[-1][2])['tools'], payload['tools'])
         for kind in ('image_url', 'input_image', 'image'):
             with self.subTest(kind=kind):
-                payload['messages'][0]['content'] = [{'type': kind, 'image_url': {'url': 'unused'}}]
+                payload['messages'][0]['content'] = [{'type': kind, 'image_url': {'url': 'data:image/png;base64,AAAA'}}]
+                self.assertEqual(self.request(payload=payload)[0], 200 if kind == 'image_url' else 400)
+        for url in ('http://example.com/a.png', 'data:image/gif;base64,AAAA', 'data:secret', '', None):
+            with self.subTest(url=url):
+                payload['messages'][0]['content'] = [{'type': 'image_url', 'image_url': {'url': url}}]
                 self.assertEqual(self.request(payload=payload)[0], 400)
+        self.assertEqual(self.request(path='/v1/images/generations', payload=payload)[0], 400)
+
+    def test_valid_data_url_images_are_forwarded_to_deepseek(self):
+        for mime, form in (('png', 'dict'), ('jpeg', 'str'), ('webp', 'dict')):
+            url = f'data:image/{mime};base64,AAAA'
+            content = [{'type': 'text', 'text': 'see'},
+                       {'type': 'image_url', 'image_url': {'url': url} if form == 'dict' else url}]
+            with self.subTest(mime=mime):
+                status, _ = self.request(payload={'messages': [{'role': 'user', 'content': content}]})
+                self.assertEqual(status, 200)
+                self.assertEqual(json.loads(self.calls[-1][2])['messages'][0]['content'], content)
 
     def test_gateway_shared_lock_requires_only_read_access(self):
         original_open = Path.open

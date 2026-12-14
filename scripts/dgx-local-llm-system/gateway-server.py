@@ -494,6 +494,28 @@ def business_has_image(value) -> bool:
         for message in messages)
 
 
+DEEPSEEK_IMAGE_URL_PREFIXES = ('data:image/png;base64,', 'data:image/jpeg;base64,', 'data:image/webp;base64,')
+
+
+def business_has_unsupported_image(value) -> bool:
+    messages = value.get("messages", [])
+    if not isinstance(messages, list):
+        return False
+    for message in messages:
+        content = message.get("content") if isinstance(message, dict) else None
+        if not isinstance(content, list):
+            continue
+        for part in content:
+            if not isinstance(part, dict) or part.get("type") not in {"image_url", "input_image", "image"}:
+                continue
+            image = part.get("image_url")
+            url = image.get("url") if isinstance(image, dict) else image
+            if (part.get("type") != "image_url" or not isinstance(url, str)
+                    or not url.startswith(DEEPSEEK_IMAGE_URL_PREFIXES)):
+                return True
+    return False
+
+
 def qwen_has_image(value) -> bool:
     if isinstance(value, dict):
         return value.get("type") in {"image_url", "input_image", "image"} or any(
@@ -1879,7 +1901,7 @@ def make_handler(
                                 raise ValueError("invalid_request")
                             if payload.get("model", "system-prod-primary") != "system-prod-primary":
                                 raise ValueError("unsupported_model")
-                            if ((profile == DEEPSEEK_PROFILE and (business_has_image(payload) or "/images" in self.path))
+                            if ((profile == DEEPSEEK_PROFILE and (business_has_unsupported_image(payload) or "/images" in self.path))
                                     or (profile == BUSINESS_QWEN38_PROFILE_ID and "/images" in self.path)):
                                 raise ValueError("image_requests_unsupported")
                             if shared is not None and private_has_unsupported_image_url(payload):
