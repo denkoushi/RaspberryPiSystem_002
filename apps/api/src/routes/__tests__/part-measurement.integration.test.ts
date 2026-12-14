@@ -23,6 +23,10 @@ import {
   PART_MEASUREMENT_DRAWING_DIMENSION_MAP_VERSION
 } from '../../services/part-measurement/part-measurement-drawing-dimension-map-payload.js';
 import { PRODUCTION_SCHEDULE_DASHBOARD_ID } from '../../services/production-schedule/constants.js';
+import {
+  fetchSelfInspectionMachineBoardOutcomeRecordsByScheduleRowIds,
+  fetchSelfInspectionSessionDetailsByScheduleRowIds
+} from '../../services/part-measurement/self-inspection-machine-board.repository.js';
 import { SelfInspectionService } from '../../services/part-measurement/self-inspection.service.js';
 import { getPartMeasurementDrawingOcrService } from '../../services/part-measurement/part-measurement-drawing-ocr.service.js';
 import { configureTestDueManagementAccessPassword } from '../../test/due-management-access-password.js';
@@ -35,6 +39,7 @@ process.env.JWT_REFRESH_SECRET ??= 'test-refresh-secret-1234567890';
 async function cleanPartMeasurementTables() {
   await prisma.partMeasurementInspectionLabelSetting.deleteMany({});
   await prisma.selfInspectionRegistrationPolicyConfig.deleteMany({});
+  await prisma.selfInspectionMeasurementValueRevision.deleteMany({});
   await prisma.selfInspectionRecordApproval.deleteMany({});
   await prisma.selfInspectionMeasurementValue.deleteMany({});
   await prisma.selfInspectionLotEntry.deleteMany({});
@@ -3119,7 +3124,7 @@ describe('part-measurement templates API', () => {
       payload: {
         entryIndex: 0,
         measurementActorAuthenticationId: operatorAuthenticationId,
-        values: [{ templateItemId, value: '10.01' }]
+        values: [{ templateItemId, value: '10.00' }]
       }
     });
     expect(createEntryRes.statusCode).toBe(200);
@@ -3141,16 +3146,19 @@ describe('part-measurement templates API', () => {
     expect(inputIncompleteSessionAfterSave?.recordApprovalWorkflowStartedAt).toBeTruthy();
     expect(inputIncompleteSessionAfterSave?.inspectorRemeasurementRequiredAt).toBeTruthy();
 
-    const auditedUpdateRes = await app.inject({
+    const correctFirstEntry = (ifUnmodifiedSince: string, value: string) => app.inject({
       method: 'PATCH',
       url: `/api/part-measurement/self-inspection/sessions/${sessionId}/entries/${firstEntryId}`,
       headers: kioskWriteHeaders,
       payload: {
-        ifUnmodifiedSince: createEntryRes.json().entry.updatedAt as string,
+        ifUnmodifiedSince,
         measurementActorAuthenticationId: operatorAuthenticationId,
-        values: [{ templateItemId, value: '10.01' }]
+        values: [{ templateItemId, value }]
       }
     });
+    const firstCorrection = await correctFirstEntry(createEntryRes.json().entry.updatedAt, '10.02');
+    expect(firstCorrection.statusCode).toBe(200);
+    const auditedUpdateRes = await correctFirstEntry(firstCorrection.json().entry.updatedAt, '10.01');
     expect(auditedUpdateRes.statusCode).toBe(200);
     expect(auditedUpdateRes.json().entry.createdByEmployeeId).toBe(auditEmployee.id);
 
@@ -3388,6 +3396,18 @@ describe('part-measurement templates API', () => {
     });
     expect(draftWithTag.statusCode).toBe(200);
     expect(draftWithTag.json().entry.measuringInstrumentId).toBeNull();
+
+    const autosave = await app.inject({
+      method: 'POST',
+      url: `/api/part-measurement/self-inspection/sessions/${sessionId}/entries/draft`,
+      headers: kioskWriteHeaders,
+      payload: {
+        entryIndex: 1, measurementActorAuthenticationId: operatorAuthenticationId,
+        ifUnmodifiedSince: draftWithTag.json().entry.updatedAt,
+        values: [{ templateItemId, value: '10.00' }]
+      }
+    });
+    expect(autosave.statusCode).toBe(200);
 
     const secondPreUse = await app.inject({
       method: 'POST',
@@ -3632,6 +3652,16 @@ describe('part-measurement templates API', () => {
     expect(sameEmployeeInspectorRes.statusCode).toBe(409);
     expect(sameEmployeeInspectorRes.json().message).toContain('別の社員');
 
+    const firstInspectorSave = await app.inject({
+      method: 'POST',
+      url: `/api/part-measurement/self-inspection/sessions/${sessionId}/inspector-entries`,
+      headers: { 'x-client-key': kioskClient.apiKey },
+      payload: {
+        entryIndex: 0, measurementActorAuthenticationId: inspectorAuthenticationId,
+        values: [{ templateItemId, value: '10.03' }]
+      }
+    });
+    expect(firstInspectorSave.statusCode).toBe(200);
     const inspectorEntry0Res = await app.inject({
       method: 'POST',
       url: `/api/part-measurement/self-inspection/sessions/${sessionId}/inspector-entries`,
@@ -3991,6 +4021,12 @@ describe('part-measurement templates API', () => {
     });
     expect(resetWithoutCompletedConfirmRes.statusCode).toBe(400);
 
+    const original = await prisma.selfInspectionSession.findUniqueOrThrow({ where: { id: sessionId } });
+    await prisma.selfInspectionPaperReport.createMany({
+      data: (['ISSUED', 'OCR_REVIEW', 'IMPORTED'] as const).map((status) => ({
+        sessionId, scheduleRowId, templateId, plannedQuantity: 5, templateVersion: 1, status
+      }))
+    });
     const resetRes = await app.inject({
       method: 'POST',
       url: `/api/part-measurement/self-inspection/sessions/${sessionId}/reset`,
@@ -4041,22 +4077,97 @@ describe('part-measurement templates API', () => {
     expect(auditRows[0]?.entryCount).toBe(2);
     expect(auditRows[0]?.valueCount).toBe(2);
     expect(auditRows[0]?.completedAtWasSet).toBe(true);
-    const auditSnapshot = auditRows[0]?.sessionSnapshot as {
-      id: string;
-      deletedRecords: {
-        entries: Array<{ values: Array<{ templateItemId: string; value: string | null }> }>;
-        measurementActorAuthentications: unknown[];
-      };
-    };
-    expect(auditSnapshot.id).toBe(sessionId);
-    expect(auditSnapshot.deletedRecords.entries).toHaveLength(2);
-    expect(auditSnapshot.deletedRecords.entries.flatMap((entry) => entry.values)).toHaveLength(2);
-    expect(
-      auditSnapshot.deletedRecords.entries.flatMap((entry) => entry.values).every(
-        (value) => value.templateItemId === templateItemId && value.value != null
-      )
-    ).toBe(true);
-    expect(auditSnapshot.deletedRecords.measurementActorAuthentications.length).toBeGreaterThan(0);
+    const newSessionId = resetRes.json().newSession.id;
+    expect(auditRows[0]?.sessionSnapshot).toMatchObject({
+      id: sessionId, sessionBusinessKey: original.sessionBusinessKey, newSessionId
+    });
+    expect(auditRows[0]?.sessionSnapshot).not.toHaveProperty('deletedRecords');
+    const old = await prisma.selfInspectionSession.findUniqueOrThrow({
+      where: { id: sessionId },
+      include: {
+        entries: { include: { values: true, instrumentUsages: true } },
+        inspectorEntries: { include: { values: true } },
+        recordApproval: true, measurementActorAuthentications: true, measurementOperations: true,
+        paperReports: true, valueRevisions: { orderBy: { sequence: 'asc' } }
+      }
+    });
+    expect(old.supersededAt).toBeInstanceOf(Date);
+    expect(old.invalidatedAt).toBeNull();
+    expect(old.entries).toHaveLength(2);
+    expect(old.entries.flatMap((entry) => entry.values)).toHaveLength(2);
+    expect(old.entries.flatMap((entry) => entry.instrumentUsages).length).toBeGreaterThan(0);
+    expect(old.inspectorEntries.flatMap((entry) => entry.values)).toHaveLength(2);
+    expect(old.recordApproval?.id).toBe(approvalRow?.id);
+    expect(old.measurementActorAuthentications.length).toBeGreaterThan(0);
+    expect(old.measurementOperations.length).toBeGreaterThan(0);
+    expect(old.paperReports.map((report) => report.status).sort()).toEqual(['CANCELLED', 'CANCELLED', 'IMPORTED']);
+    const operatorRevisions = old.valueRevisions.filter((row) => row.mode === 'OPERATOR');
+    expect(operatorRevisions).toMatchObject([
+      {
+        authenticationId: operatorAuthenticationId, entryIndex: 0, templateItemId,
+        previousValue: new Prisma.Decimal('10'), newValue: new Prisma.Decimal('10.02')
+      },
+      {
+        authenticationId: operatorAuthenticationId, entryIndex: 0, templateItemId,
+        previousValue: new Prisma.Decimal('10.02'), newValue: new Prisma.Decimal('10.01')
+      }
+    ]);
+    expect(operatorRevisions[0].sequence).toBeLessThan(operatorRevisions[1].sequence);
+    expect(old.valueRevisions.filter((row) => row.mode === 'INSPECTOR')).toMatchObject([{
+      authenticationId: inspectorAuthenticationId, entryIndex: 0, templateItemId,
+      previousValue: new Prisma.Decimal('10.03'), newValue: new Prisma.Decimal('10.02')
+    }]);
+    const current = await prisma.selfInspectionSession.findUniqueOrThrow({
+      where: { sessionBusinessKey: original.sessionBusinessKey }
+    });
+    expect(current).toMatchObject({ id: newSessionId, supersededAt: null, invalidatedAt: null });
+    const oldDetail = await app.inject({
+      method: 'GET',
+      url: `/api/part-measurement/self-inspection/sessions/${sessionId}`,
+      headers: createAuthHeader(viewerToken)
+    });
+    expect(oldDetail.statusCode).toBe(404);
+    const decorationsAfterReset = await new SelfInspectionService().buildLeaderboardDecorations(
+      [{
+        id: scheduleRowId,
+        rowData: { ProductNo: productNo, FSEIBAN: fseiban, FHINCD: fhincd, FSIGENCD: 'RES-SELF', FHINMEI: '自主検査品' },
+        plannedQuantity: null
+      }],
+      {}
+    );
+    expect(decorationsAfterReset).toMatchObject([{
+      id: scheduleRowId,
+      selfInspectionEntryPath: `/kiosk/part-measurement/self-inspection/sessions/${newSessionId}`,
+      completedEntryCount: 0
+    }]);
+    const boardDetails = await fetchSelfInspectionSessionDetailsByScheduleRowIds([scheduleRowId]);
+    expect(boardDetails.get(scheduleRowId)).toMatchObject({ id: newSessionId, completedEntryCount: 0 });
+    const boardOutcomes = await fetchSelfInspectionMachineBoardOutcomeRecordsByScheduleRowIds([scheduleRowId]);
+    expect(boardOutcomes.get(scheduleRowId)?.sessionId).toBe(newSessionId);
+    const listed = await app.inject({
+      method: 'GET',
+      url: `/api/part-measurement/self-inspection/sessions?productNo=${encodeURIComponent(productNo)}`,
+      headers: createAuthHeader(viewerToken)
+    });
+    expect(listed.statusCode).toBe(200);
+    expect(listed.json().sessions).toEqual([expect.objectContaining({ id: newSessionId, completedEntryCount: 0 })]);
+    const completedAfterReset = await app.inject({
+      method: 'GET',
+      url: '/api/part-measurement/self-inspection/record-approvals?scope=completed_records',
+      headers: { 'x-client-key': kioskClient.apiKey }
+    });
+    expect(completedAfterReset.statusCode).toBe(200);
+    expect(completedAfterReset.json().sessions).not.toContainEqual(expect.objectContaining({ id: sessionId }));
+    for (const [action, payload] of [
+      ['complete', {}],
+      ['reset', { confirmDestructiveReset: true, confirmCompletedSessionReset: true, requestId: 'reset-again' }]
+    ] as const) {
+      const rejected = await app.inject({
+        method: 'POST', url: `/api/part-measurement/self-inspection/sessions/${sessionId}/${action}`,
+        headers: createAuthHeader(adminToken), payload
+      });
+      expect(rejected.statusCode).toBe(404);
+    }
   });
 
   it('lets the inspector record measurements and finalize operator NG points as OK or NG', async () => {

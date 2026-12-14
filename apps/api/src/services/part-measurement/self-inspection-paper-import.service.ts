@@ -22,6 +22,7 @@ import {
   SELF_INSPECTION_ENTRY_PERSISTENCE_CONFIRMED,
   SELF_INSPECTION_ENTRY_PERSISTENCE_DRAFT
 } from './self-inspection/entry-persistence-status.js';
+import { appendMeasurementValueRevisions } from './self-inspection/measurement-value-revisions.js';
 import { assertOperatorEntryNotLockedByInspector } from './self-inspection/operator-entry-inspector-lock.js';
 import { isValueWithinTolerance } from './self-inspection/shared.js';
 
@@ -45,6 +46,14 @@ type RegistrationPatch = {
 export class SelfInspectionPaperImportService {
   async confirmReview(reviewId: string, input: ConfirmSelfInspectionPaperOcrReviewInput) {
     const result = await prisma.$transaction(async (tx) => {
+      const target = await tx.selfInspectionPaperOcrReview.findUnique({
+        where: { id: reviewId },
+        select: { report: { select: { sessionId: true } } }
+      });
+      if (!target) {
+        throw new ApiError(404, 'OCR確認レコードが見つかりません');
+      }
+      await this.lockSessionRow(tx, target.report.sessionId);
       const review = await tx.selfInspectionPaperOcrReview.findUnique({
         where: { id: reviewId },
         include: {
@@ -52,7 +61,7 @@ export class SelfInspectionPaperImportService {
           page: true
         }
       });
-      if (!review) {
+      if (!review || review.report.sessionId !== target.report.sessionId) {
         throw new ApiError(404, 'OCR確認レコードが見つかりません');
       }
       if (review.status === 'CONFIRMED') {
@@ -78,7 +87,6 @@ export class SelfInspectionPaperImportService {
         throw new ApiError(400, '入力件番号が紙帳票ページの範囲外です');
       }
 
-      await this.lockSessionRow(tx, review.report.sessionId);
       const session = await tx.selfInspectionSession.findUnique({
         where: { id: review.report.sessionId },
         include: {
@@ -154,6 +162,10 @@ export class SelfInspectionPaperImportService {
           continue;
         }
 
+        await appendMeasurementValueRevisions(tx, existingEntry, entryValues.filter((value) => value.overwriteExisting), {
+          paperOcrReviewId: review.id,
+          employeeNameSnapshot: registrationPatch.createdByEmployeeNameSnapshot ?? null
+        });
         let measurementChanged = false;
         for (const value of entryValues) {
           const existingValue = existingValueByItem.get(value.templateItemId);

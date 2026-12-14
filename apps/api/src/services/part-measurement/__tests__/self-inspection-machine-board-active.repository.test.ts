@@ -74,6 +74,7 @@ describe('self-inspection-machine-board-active.repository', () => {
       expect.objectContaining({
         where: expect.objectContaining({
           invalidatedAt: null,
+          supersededAt: null,
           completedAt: null,
           entries: { some: {} },
         }),
@@ -124,6 +125,7 @@ describe('self-inspection-machine-board-active.repository', () => {
     expect(findMany).toHaveBeenNthCalledWith(2, expect.objectContaining({
       where: {
         invalidatedAt: null,
+        supersededAt: null,
         entries: { some: {} },
         completedAt: { gte: new Date('2026-12-11T00:00:00Z'), lte: new Date() },
         id: { notIn: ['session-3'] },
