@@ -179,12 +179,13 @@ const dir = process.env.VOICE_EVAL_DIR;
 if (dir) {
   if (process.env.VOICE_EVAL_PULL === '1') await pull(dir);
   const rows = load(dir);
-  const { b1, b2 } = metrics(rows, fieldWords);
+  const { b1, b2, heard } = metrics(rows, fieldWords);
   console.log('B-1', JSON.stringify(b1));
+  console.log('B-1 直す前との比べ', JSON.stringify(heard));
   console.log('B-2', JSON.stringify(b2));
   if (process.env.VOICE_EVAL_SHOW_TEXT === '1') {
-    for (const { utteranceId, transcript, referenceText } of rows) {
-      if (b1.mismatches.includes(utteranceId)) console.log({ utteranceId, transcript, referenceText });
+    for (const { utteranceId, transcript, heardTranscript, referenceText } of rows) {
+      if (b1.mismatches.includes(utteranceId)) console.log({ utteranceId, heardTranscript, transcript, referenceText });
     }
   }
 } else {
