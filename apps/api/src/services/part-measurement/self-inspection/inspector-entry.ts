@@ -18,6 +18,7 @@ import {
   validateMeasurementPayload
 } from './mutation-guards.js';
 import { resolveInspectorRegistrationForSave } from './entry-registration.js';
+import { appendMeasurementValueRevisions } from './measurement-value-revisions.js';
 import { assertOperatorEntryConfirmedForInspector } from './inspector-entry-eligibility.js';
 import {
   appendMeasurementOperation,
@@ -176,6 +177,9 @@ export async function saveInspectorEntry(
           }
         });
 
+    if (existingEntry) {
+      await appendMeasurementValueRevisions(tx, existingEntry, values, actor);
+    }
     await tx.selfInspectionInspectorMeasurementValue.deleteMany({
       where: { inspectorEntryId: savedEntry.id }
     });

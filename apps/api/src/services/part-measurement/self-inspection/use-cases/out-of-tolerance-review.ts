@@ -1,7 +1,7 @@
 import { ApiError } from '../../../../lib/errors.js';
 import { prisma } from '../../../../lib/prisma.js';
 import { resetSelfInspectionMachineBoardScheduleRowCaches } from '../../self-inspection-machine-board-cache-invalidation.js';
-import { assertSelfInspectionSessionActive } from '../../self-inspection-invalidation-errors.js';
+import { activeSelfInspectionSessionWhere, assertSelfInspectionSessionActive } from '../../self-inspection-invalidation-errors.js';
 import { loadParticipantSummariesBySessionIds } from '../../self-inspection-participant-names.query.js';
 import { getSelfInspectionRegistrationPolicy } from '../../self-inspection-registration-policy.service.js';
 import {
@@ -37,7 +37,7 @@ export async function listPendingSelfInspectionOutOfToleranceReviews() {
       reviewStatus: 'PENDING',
       entry: {
         ...confirmedWhere,
-        session: { invalidatedAt: null, recordApprovalWorkflowStartedAt: null }
+        session: { ...activeSelfInspectionSessionWhere, recordApprovalWorkflowStartedAt: null }
       }
     },
     include: {

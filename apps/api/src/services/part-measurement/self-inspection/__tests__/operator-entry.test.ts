@@ -3,7 +3,7 @@ import type { SelfInspectionMeasurementReviewStatus } from '@prisma/client';
 import { describe, expect, it, vi } from 'vitest';
 
 import { loadPendingReviewCountsBySessionIds } from '../serialization.js';
-import { createSelfInspectionEntry, upsertSelfInspectionDraftEntry } from '../use-cases/operator-entry.js';
+import { createSelfInspectionEntry, updateSelfInspectionEntry, upsertSelfInspectionDraftEntry } from '../use-cases/operator-entry.js';
 
 const { tx } = vi.hoisted(() => ({
   tx: {
@@ -11,8 +11,9 @@ const { tx } = vi.hoisted(() => ({
     selfInspectionSession: { findUnique: vi.fn() },
     selfInspectionRegistrationPolicyConfig: { findUnique: vi.fn().mockResolvedValue(null) },
     selfInspectionInspectorEntry: { findUnique: vi.fn().mockResolvedValue(null) },
-    selfInspectionLotEntry: { findUnique: vi.fn(), create: vi.fn(), update: vi.fn(), updateMany: vi.fn() },
-    selfInspectionMeasurementValue: { findMany: vi.fn() }
+    selfInspectionLotEntry: { findFirst: vi.fn(), findUniqueOrThrow: vi.fn(), findUnique: vi.fn(), create: vi.fn(), update: vi.fn(), updateMany: vi.fn() },
+    selfInspectionMeasurementValue: { findMany: vi.fn(), deleteMany: vi.fn(), createMany: vi.fn() },
+    selfInspectionMeasurementValueRevision: { createMany: vi.fn() }
   }
 }));
 
@@ -174,5 +175,93 @@ describe('confirming an existing self-inspection draft', () => {
     expect(draftRow.finalReviewStatus).toBe(finalReviewStatus);
     const pending = await loadPendingReviewCountsBySessionIds(tx as unknown as Prisma.TransactionClient, [sessionId]);
     expect(pending.get(sessionId) ?? 0).toBe(count);
+  });
+});
+
+describe('self-inspection value revisions', () => {
+  it('rejects writes to a superseded session before touching the entry', async () => {
+    tx.selfInspectionSession.findUnique.mockResolvedValueOnce({ supersededAt: new Date() });
+    tx.selfInspectionLotEntry.findFirst.mockClear();
+    await expect(updateSelfInspectionEntry('session-1', 'entry-1', {
+      measurementActorAuthenticationId: 'actor-1', ifUnmodifiedSince: new Date().toISOString(), values: []
+    })).rejects.toMatchObject({ statusCode: 404 });
+    expect(tx.selfInspectionLotEntry.findFirst).not.toHaveBeenCalled();
+  });
+
+  it('does not record a changed value during draft autosave', async () => {
+    const now = new Date();
+    const entry = {
+      id: 'draft', sessionId: 'session-1', entryIndex: 0, entrySlotKind: 'FIXED',
+      persistenceStatus: 'DRAFT', createdAt: now, updatedAt: now, instrumentUsages: [],
+      values: [{ templateItemId: 'item-1', value: new Prisma.Decimal(10), judgementResult: null }]
+    };
+    tx.selfInspectionSession.findUnique.mockResolvedValueOnce({
+      id: entry.sessionId, plannedQuantity: 1, expectedEntryCount: 1, entries: [],
+      template: { selfInspectionMode: 'FULL', items: [{ id: 'item-1', valueKind: 'NUMERIC', decimalPlaces: 2 }] }
+    });
+    tx.selfInspectionLotEntry.findUnique.mockResolvedValueOnce(entry);
+    tx.selfInspectionLotEntry.updateMany.mockResolvedValueOnce({ count: 1 });
+    tx.selfInspectionLotEntry.findUniqueOrThrow.mockResolvedValueOnce({ ...entry, values: [] });
+    tx.selfInspectionMeasurementValueRevision.createMany.mockClear();
+    tx.selfInspectionMeasurementValue.createMany.mockClear();
+    await upsertSelfInspectionDraftEntry(entry.sessionId, {
+      entryIndex: 0, measurementActorAuthenticationId: 'actor-1', ifUnmodifiedSince: now.toISOString(),
+      values: [{ templateItemId: 'item-1', value: '10.05' }]
+    });
+    expect(tx.selfInspectionMeasurementValue.createMany).toHaveBeenCalledOnce();
+    expect(tx.selfInspectionMeasurementValueRevision.createMany).not.toHaveBeenCalled();
+  });
+
+  it.each(['DRAFT', 'CONFIRMED'])('compares each point before replacing a %s entry', async (persistenceStatus) => {
+    const now = new Date();
+    const numeric = {
+      valueKind: 'NUMERIC', allowNegative: false, decimalPlaces: 2,
+      lowerLimit: new Prisma.Decimal(9), upperLimit: new Prisma.Decimal(11)
+    };
+    tx.selfInspectionSession.findUnique.mockResolvedValueOnce({
+      id: 'session-1', plannedQuantity: 1, expectedEntryCount: 1, entries: [],
+      template: {
+        selfInspectionMode: 'FULL',
+        items: [{ ...numeric, id: 'a' }, { ...numeric, id: 'b' }, { id: 'c', valueKind: 'JUDGEMENT' }]
+      }
+    });
+    const entry = {
+      id: 'entry-1', sessionId: 'session-1', entryIndex: 0, entrySlotKind: 'FIXED',
+      persistenceStatus, createdByEmployeeId: 'employee-1', measuringInstrumentId: 'instrument-1',
+      instrumentUsages: [], createdAt: now, updatedAt: now,
+      values: [
+        { templateItemId: 'a', value: new Prisma.Decimal('10.0'), judgementResult: null },
+        { templateItemId: 'b', value: new Prisma.Decimal('12'), judgementResult: null, reviewStatus: 'PENDING' },
+        { templateItemId: 'c', value: null, judgementResult: 'FAIL' }
+      ]
+    };
+    tx.selfInspectionLotEntry.findFirst.mockResolvedValueOnce(entry);
+    tx.selfInspectionLotEntry.updateMany.mockResolvedValueOnce({ count: 1 });
+    tx.selfInspectionLotEntry.findUniqueOrThrow.mockResolvedValueOnce({ ...entry, values: [] });
+    const insert = tx.selfInspectionMeasurementValueRevision.createMany.mockClear();
+    tx.selfInspectionMeasurementValue.deleteMany.mockClear();
+    await updateSelfInspectionEntry(entry.sessionId, entry.id, {
+      measurementActorAuthenticationId: 'actor-1', ifUnmodifiedSince: now.toISOString(),
+      values: [
+        { templateItemId: 'c', value: null, judgementResult: 'PASS' },
+        { templateItemId: 'b', value: '10.1' },
+        { templateItemId: 'a', value: '10.00' }
+      ]
+    });
+    if (persistenceStatus === 'DRAFT') {
+      expect(insert).not.toHaveBeenCalled();
+      return;
+    }
+    expect(insert).toHaveBeenCalledBefore(tx.selfInspectionMeasurementValue.deleteMany);
+    expect(insert).toHaveBeenCalledWith({
+      data: [
+        expect.objectContaining({ templateItemId: 'c', previousJudgementResult: 'FAIL', newJudgementResult: 'PASS' }),
+        expect.objectContaining({
+          sessionId: entry.sessionId, mode: 'OPERATOR', entryIndex: 0, templateItemId: 'b',
+          previousValue: new Prisma.Decimal(12), previousReviewStatus: 'PENDING',
+          newValue: new Prisma.Decimal('10.1'), authenticationId: 'actor-1', employeeNameSnapshot: '作業者'
+        })
+      ]
+    });
   });
 });

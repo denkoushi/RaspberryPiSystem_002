@@ -35,6 +35,7 @@ function buildMultipartPng(name: string, png: Buffer) {
 }
 
 async function cleanTables() {
+  await prisma.selfInspectionMeasurementValueRevision.deleteMany({});
   await prisma.selfInspectionMeasurementOperation.deleteMany({});
   await prisma.selfInspectionMeasurementActorAuthentication.deleteMany({});
   await prisma.selfInspectionMeasurementValue.deleteMany({});

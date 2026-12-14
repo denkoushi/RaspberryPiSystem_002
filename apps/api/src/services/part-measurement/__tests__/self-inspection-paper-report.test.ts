@@ -18,6 +18,7 @@ const { tx, prisma } = vi.hoisted(() => {
       findUnique: vi.fn(), findFirst: vi.fn(), findUniqueOrThrow: vi.fn(),
       create: vi.fn(), update: vi.fn(), updateMany: vi.fn()
     },
+    selfInspectionMeasurementValueRevision: { createMany: vi.fn() },
     selfInspectionMeasurementValue: { create: vi.fn(), update: vi.fn(), createMany: vi.fn(), deleteMany: vi.fn() },
     selfInspectionInspectorEntry: { findUnique: vi.fn() },
     selfInspectionMeasurementActorAuthentication: { findUnique: vi.fn() },
@@ -376,6 +377,7 @@ function confirmedValue(entryIndex: number) {
 function expectNoImportWrites() {
   for (const write of [
     tx.selfInspectionLotEntry.create, tx.selfInspectionLotEntry.update,
+    tx.selfInspectionMeasurementValueRevision.createMany,
     tx.selfInspectionMeasurementValue.create, tx.selfInspectionMeasurementValue.update,
     tx.selfInspectionSession.updateMany, tx.selfInspectionPaperOcrReview.update, tx.selfInspectionPaperReport.update
   ]) {
@@ -443,6 +445,7 @@ describe('SelfInspectionPaperImportService', () => {
       return;
     }
     await imported;
+    expect(tx.selfInspectionMeasurementValueRevision.createMany).not.toHaveBeenCalled();
     if (write) {
       expect(tx.selfInspectionMeasurementValue[write].mock.calls[0]?.[0].data)
         .toMatchObject({ value: null, judgementResult: 'PASS' });
@@ -469,7 +472,8 @@ describe('SelfInspectionPaperImportService', () => {
       reviewStatus: 'PENDING', outOfToleranceAcknowledgedAt: new Date()
     };
     tx.selfInspectionLotEntry.findUnique.mockResolvedValue({
-      id: 'entry-1', updatedAt: new Date(), values: [existingValue]
+      id: 'entry-1', sessionId: session.id, entryIndex: 0, persistenceStatus: 'CONFIRMED',
+      updatedAt: new Date(), values: [existingValue]
     });
     tx.selfInspectionMeasurementValue.update.mockImplementationOnce(async ({ data }) =>
       Object.assign(existingValue, data)
@@ -477,6 +481,13 @@ describe('SelfInspectionPaperImportService', () => {
 
     await new SelfInspectionPaperImportService().confirmReview('review-1', { values: [confirmedValue(0)] });
 
+    expect(tx.selfInspectionMeasurementValueRevision.createMany).toHaveBeenCalledWith({
+      data: [expect.objectContaining({
+        sessionId: session.id, entryIndex: 0, mode: 'OPERATOR', templateItemId: 'item-1',
+        previousValue: new Prisma.Decimal('2.5'), previousReviewStatus: 'PENDING',
+        newValue: new Prisma.Decimal('1.5'), paperOcrReviewId: 'review-1'
+      })]
+    });
     expect(existingValue).toMatchObject({
       value: new Prisma.Decimal('1.5'), reviewStatus: 'NOT_REQUIRED',
       finalReviewStatus: null, outOfToleranceAcknowledgedAt: null

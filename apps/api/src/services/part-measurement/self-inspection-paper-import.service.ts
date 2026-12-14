@@ -22,6 +22,7 @@ import {
   SELF_INSPECTION_ENTRY_PERSISTENCE_CONFIRMED,
   SELF_INSPECTION_ENTRY_PERSISTENCE_DRAFT
 } from './self-inspection/entry-persistence-status.js';
+import { appendMeasurementValueRevisions } from './self-inspection/measurement-value-revisions.js';
 import { assertOperatorEntryNotLockedByInspector } from './self-inspection/operator-entry-inspector-lock.js';
 import { isValueWithinTolerance } from './self-inspection/shared.js';
 
@@ -154,6 +155,10 @@ export class SelfInspectionPaperImportService {
           continue;
         }
 
+        await appendMeasurementValueRevisions(tx, existingEntry, entryValues.filter((value) => value.overwriteExisting), {
+          paperOcrReviewId: review.id,
+          employeeNameSnapshot: registrationPatch.createdByEmployeeNameSnapshot ?? null
+        });
         let measurementChanged = false;
         for (const value of entryValues) {
           const existingValue = existingValueByItem.get(value.templateItemId);

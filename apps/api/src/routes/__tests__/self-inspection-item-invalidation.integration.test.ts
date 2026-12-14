@@ -210,6 +210,7 @@ describe('self-inspection item invalidation API', () => {
 
   afterAll(async () => {
     for (const fixture of fixtures.reverse()) {
+      await prisma.selfInspectionMeasurementValueRevision.deleteMany({});
       await prisma.selfInspectionItemInvalidation.deleteMany({
         where: { scheduleRowId: fixture.scheduleRow.id }
       });
