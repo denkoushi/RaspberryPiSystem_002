@@ -3,9 +3,9 @@ import { ApiError } from '../../lib/errors.js';
 import { logger } from '../../lib/logger.js';
 import { createHttpSpeechToTextAdapter } from '../inference/adapters/http-speech-to-text.adapter.js';
 import { SpeechToTextUpstreamError, type SpeechToTextPort } from '../inference/ports/speech-to-text.port.js';
-import { getSpeechHintWords, PROCEDURE_SPEECH_HINTS, toWhisperPrompt } from './procedure-speech-hints.js';
-import { PROCEDURE_SPEECH_HOMOPHONES } from './procedure-speech-homophones.generated.js';
-import { resolveDomainHomophones, type ProcedureSpeechHomophone } from './procedure-speech-homophones.js';
+import { PROCEDURE_SPEECH_HINTS, toWhisperPrompt } from './procedure-speech-hints.js';
+import { matchReadings } from './procedure-speech-reading.js';
+import { getSpeechIndex } from './procedure-speech-vocabulary.js';
 import { REPETITION_LOOP_COVERAGE, repetitionCoverage } from './procedure-speech-repetition.js';
 import { createBusinessLlmSentenceScorer, GRINDING_CHAT_SCORING_PREFIX, type SpeechSentenceScorer } from './procedure-speech-rescorer.js';
 
@@ -19,6 +19,7 @@ export function procedureSpeechToTextError(status: number): ApiError {
 type Pair = { from: string; to: string };
 type Candidate = { text: string; replacements: Pair[] };
 const SCORING_TIMEOUT_MS = 1500;
+const MATCH_BUDGET_MS = 100;
 
 function subsetsBySize(pairs: readonly Pair[]): Pair[][] {
   const subsets: Pair[][] = [];
@@ -28,8 +29,12 @@ function subsetsBySize(pairs: readonly Pair[]): Pair[][] {
 
 /** Pairs that turn `from` (resolved with fromPairs) into `to` (resolved with toPairs); both come from the same heard text. */
 function pairsBetween(fromPairs: readonly Pair[], toPairs: readonly Pair[]): Pair[] {
-  const has = (list: readonly Pair[], p: Pair) => list.some(q => q.from === p.from && q.to === p.to);
-  return [...fromPairs.filter(p => !has(toPairs, p)).map(p => ({ from: p.to, to: p.from })), ...toPairs.filter(p => !has(fromPairs, p))];
+  const changes: Pair[] = [];
+  for (const pair of fromPairs) {
+    const target = toPairs.find(p => p.from === pair.from)?.to ?? pair.from;
+    if (pair.to !== target) changes.push({ from: pair.to, to: target });
+  }
+  return [...changes, ...toPairs.filter(p => !fromPairs.some(q => q.from === p.from))];
 }
 
 function pickBest(candidates: readonly Candidate[], scores: readonly number[]) {
@@ -48,7 +53,7 @@ function pickBest(candidates: readonly Candidate[], scores: readonly number[]) {
 }
 
 export class ProcedureSpeechToTextService {
-  constructor(private readonly port?: SpeechToTextPort | null, private readonly scorer?: SpeechSentenceScorer | null) {}
+  constructor(private readonly port?: SpeechToTextPort | null, private readonly scorer?: SpeechSentenceScorer | null, private readonly getIndex = getSpeechIndex) {}
 
   async isAvailable(): Promise<boolean> {
     try { return await (this.port === undefined ? createHttpSpeechToTextAdapter() : this.port)?.isHealthy() ?? false; }
@@ -78,26 +83,32 @@ export class ProcedureSpeechToTextService {
         if (coverage >= REPETITION_LOOP_COVERAGE) logger.warn({ context: hintKey ?? null, coverage, chars: heard.length, recognitionMs }, 'assembly_procedure_speech_repetition_loop');
       } catch { /* Measurement must never interrupt dictation. */ }
       try {
-        if (env.PROCEDURE_SPEECH_TO_TEXT_HINTS_ENABLED && hintKey && Object.hasOwn(PROCEDURE_SPEECH_HOMOPHONES, hintKey)) {
-          const context = hintKey as keyof typeof PROCEDURE_SPEECH_HOMOPHONES;
-          const entries = PROCEDURE_SPEECH_HOMOPHONES[context].entries;
-          const domainWords = getSpeechHintWords(context);
-          const resolved = resolveDomainHomophones(heard, entries, domainWords);
-          if (resolved.text !== heard) {
-            const pairs = resolved.replacements.slice(0, 3);
-            // The chat accepts at most 10 pairs per alternative.
-            const fallback = { text: heard, alternatives: [{ text: resolved.text, replacements: resolved.replacements.slice(0, 10) }] };
-            const candidates: Candidate[] = [{ text: heard, replacements: [] }];
+        if (env.PROCEDURE_SPEECH_TO_TEXT_HINTS_ENABLED && hintKey === 'grinding-chat') {
+          const index = this.getIndex();
+          if (!index || !index.readings.size) return { text: heard };
+          const started = performance.now();
+          const { instant, pairs, render } = matchReadings(heard, index);
+          const matchMs = Math.round((performance.now() - started) * 100) / 100;
+          const wordCount = index.words.size;
+          // A slow match must not delay the answer: skip the correction and keep the heard text.
+          if (matchMs > MATCH_BUDGET_MS || (!instant.length && !pairs.length)) {
+            logger.info({ context: hintKey, chosen: matchMs > MATCH_BUDGET_MS ? 'skipped' : 'none', recognitionMs, matchMs, wordCount }, 'assembly_procedure_speech_homophone_candidate');
+            return { text: heard };
+          }
+          if (instant.length && !pairs.length) {
+            logger.info({ context: hintKey, replacements: instant, chosen: 'instant', recognitionMs, matchMs, wordCount }, 'assembly_procedure_speech_homophone_candidate');
+            return { text: render([]), alternatives: [{ text: heard, replacements: pairsBetween(instant, []).slice(0, 10) }] };
+          }
+          if (pairs.length) {
+            const base = render([]);
+            const candidates: Candidate[] = [{ text: base, replacements: [] }];
             for (const subset of subsetsBySize(pairs)) {
-              const restricted = entries.flatMap((e): ProcedureSpeechHomophone[] => {
-                const heardForms = e.heard.filter(h => subset.some(p => p.from === h && p.to === e.word));
-                return heardForms.length ? [{ ...e, heard: heardForms }] : [];
-              });
-              const candidate = resolveDomainHomophones(heard, restricted, domainWords);
-              if (!candidates.some(c => c.text === candidate.text)) candidates.push({ text: candidate.text, replacements: candidate.replacements });
+              if (new Set(subset.map(p => p.from)).size !== subset.length) continue;
+              const candidate = render(subset);
+              if (!candidates.some(c => c.text === candidate)) candidates.push({ text: candidate, replacements: subset });
             }
             if (candidates.length > 1) {
-              const scorer = hintKey === 'grinding-chat' ? (this.scorer === undefined ? createBusinessLlmSentenceScorer(GRINDING_CHAT_SCORING_PREFIX) : this.scorer) : null;
+              const scorer = this.scorer === undefined ? createBusinessLlmSentenceScorer(GRINDING_CHAT_SCORING_PREFIX) : this.scorer;
               let outcome: ReturnType<typeof pickBest> | null = null;
               let reason: 'unavailable' | 'failed' | 'timeout' = 'unavailable';
               const scoringStarted = performance.now();
@@ -116,15 +127,16 @@ export class ProcedureSpeechToTextService {
                 if (!outcome && controller.signal.aborted) reason = 'timeout';
               }
               if (outcome) {
-                logger.info({ context: hintKey, replacements: pairs, chosen: outcome.best === 0 ? 'heard' : 'replaced', chosenReplacements: outcome.chosenReplacements, scoreMargin: outcome.scoreMargin, recognitionMs, scoringMs: Math.round(performance.now() - scoringStarted) }, 'assembly_procedure_speech_homophone_candidate');
+                logger.info({ context: hintKey, replacements: pairs, chosen: outcome.best === 0 ? 'heard' : 'replaced', chosenReplacements: outcome.chosenReplacements, scoreMargin: outcome.scoreMargin, recognitionMs, matchMs, wordCount, scoringMs: Math.round(performance.now() - scoringStarted) }, 'assembly_procedure_speech_homophone_candidate');
                 return outcome.result;
               }
               // A caller abort is not a scoring failure; the request ends as 499 below.
               if (!signal.aborted) logger.warn({ context: hintKey, reason, recognitionMs, scoringMs: Math.round(performance.now() - scoringStarted) }, 'assembly_procedure_speech_homophone_scoring_failed');
             }
             if (!signal.aborted) {
-              logger.info({ context: hintKey, replacements: pairs, chosen: 'heard', recognitionMs }, 'assembly_procedure_speech_homophone_candidate');
-              return fallback;
+              logger.info({ context: hintKey, replacements: pairs, chosen: 'heard', recognitionMs, matchMs, wordCount }, 'assembly_procedure_speech_homophone_candidate');
+              const alternative = candidates[candidates.length - 1];
+              return { text: base, alternatives: [alternative] };
             }
           }
         }

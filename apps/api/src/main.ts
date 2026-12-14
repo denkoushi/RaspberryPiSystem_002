@@ -3,6 +3,8 @@ import { logger } from './lib/logger.js';
 import { env } from './config/env.js';
 import { startSchedulerRuntime } from './bootstrap/scheduler-leader.js';
 import { isCandidateValidationMode } from './bootstrap/candidate-validation.js';
+import { prisma } from './lib/prisma.js';
+import { startSpeechVocabulary } from './services/assembly/procedure-speech-vocabulary.js';
 
 let fatalHandlersRegistered = false;
 
@@ -62,6 +64,10 @@ if (process.env['NODE_ENV'] !== 'test') {
     .then(async (app) => {
       await app.listen({ port: env.PORT, host: env.HOST });
       logger.info({ address: `http://${env.HOST}:${env.PORT}` }, 'API server listening');
+
+      // Every process that answers voice requests builds its own business vocabulary in the background.
+      const stopSpeechVocabulary = env.PROCEDURE_SPEECH_TO_TEXT_HINTS_ENABLED ? startSpeechVocabulary(prisma) : null;
+      app.addHook('onClose', async () => stopSpeechVocabulary?.());
 
       const schedulerRuntime = isCandidateValidationMode() ? null : await startSchedulerRuntime(app);
       if (schedulerRuntime === null) {
