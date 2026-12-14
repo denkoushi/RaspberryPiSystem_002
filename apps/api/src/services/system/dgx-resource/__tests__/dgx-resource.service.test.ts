@@ -19,7 +19,7 @@ function setup() {
     deleteProtection: { canDelete: true, protected: false, reasons: [] },
   };
   const upstream = {
-    profiles: [profile], activeProfileId: 'model-a' as string | null, state: { backend: 'blue' },
+    profiles: [profile], activeProfileId: 'model-a' as string | null, state: { backend: 'blue' }, resourceState: null as unknown,
   };
   const status = { configured: true, timeoutMs: 1000, health: { ok: true } };
   let modelsOk = true;
@@ -250,9 +250,9 @@ describe('switch console overview', () => {
   });
   it.each([
     [{ storageStatus: 'missing', status: 'unavailable' }, 'no_storage', '保存先なし'],
-    [{ enabled: false }, 'disabled', '停止中'],
-    [{ status: 'unavailable' }, 'disabled', '停止中'],
-    [{ status: 'unknown' }, 'disabled', '停止中'],
+    [{ enabled: false }, 'disabled', '無効'],
+    [{ status: 'unavailable' }, 'disabled', '無効'],
+    [{ status: 'unknown' }, 'disabled', '無効'],
     [{}, 'insufficient_memory', 'メモリ不足'],
   ])('classifies unavailable models %j', async (fields, kind, reason) => {
     const test = setup(); Object.assign(test.profile, fields); test.upstream.activeProfileId = null; test.setFreeMemory(1);
@@ -272,6 +272,41 @@ describe('switch console overview', () => {
     await vi.advanceTimersByTimeAsync(20);
     expect(test.fetchImpl.mock.calls.filter(([url]) => String(url).endsWith('/stop-force'))).toHaveLength(0);
     expect(test.stateStore.getBusinessReturn()).toMatchObject({ state: 'succeeded', phase: null });
+  });
+  it('derives memory use from system availability and labels control-server vLLM profiles', async () => {
+    const test = setup();
+    test.setMetrics({ unifiedMemoryTotalGiB: 121.6, systemMemoryAvailableGiB: 4.6, unifiedMemoryUsedGiB: 76, gpuProcessMemoryUsedGiB: 76 });
+    Object.assign(test.profile, { format: 'EXL3', runtimeProfile: { engine: 'control-server', vllm: { gpuMemoryUtilization: 0.5 } } });
+    const data = await test.svc.getOverview();
+    expect(data.metrics.unifiedMemUsedBytes! / 1024 ** 3).toBeCloseTo(117);
+    expect(data.metrics.otherMemBytes! / 1024 ** 3).toBeCloseTo(41);
+    expect(data.modelProfiles[0]).toMatchObject({ backendLabel: 'vLLM', quantizationLabel: 'EXL3' });
+    Object.assign(test.profile, { runtimeProfile: { engine: 'other' } });
+    expect((await test.svc.getOverview()).modelProfiles[0]?.backendLabel).toBeNull();
+  });
+  it.each([[200, 'ok'], [404, 'ok'], [401, 'failed'], [500, 'failed']] as const)('probes the embedding URL: %i is %s', async (status, state) => {
+    const test = setup();
+    Object.assign(env, { PHOTO_TOOL_EMBEDDING_ENABLED: true, PHOTO_TOOL_EMBEDDING_URL: 'http://dgx.test:38081/embed' });
+    const base = test.fetchImpl.getMockImplementation()!;
+    test.fetchImpl.mockImplementation(async (input, init) => String(input).endsWith('/embed') ? new Response('', { status }) : base(input, init));
+    expect((await test.svc.getOverview()).business.embedding.state).toBe(state);
+    test.fetchImpl.mockImplementation(async (input, init) => { if (String(input).endsWith('/embed')) throw new Error('down'); return base(input, init); });
+    expect((await test.svc.getOverview()).business.embedding.state).toBe('failed');
+    Object.assign(env, { PHOTO_TOOL_EMBEDDING_ENABLED: false, PHOTO_TOOL_EMBEDDING_URL: undefined });
+  });
+  it('exposes the last DGX-side change and a specific start failure reason', async () => {
+    const test = setup();
+    test.upstream.resourceState = { owner: 'business', status: 'ready', updatedAt: '2026-12-14T03:00:00.000Z', action: 'start', reason: null,
+      modelProfileId: 'model-a', displayNameJa: '業務 モデル A', backend: 'blue', guaranteeLevel: null };
+    expect((await test.svc.getOverview()).lastDgxChange).toEqual({ at: '2026-12-14T03:00:00.000Z', message: '「モデル A」に切り替わりました。' });
+    test.upstream.resourceState = null;
+    expect((await test.svc.getOverview()).lastDgxChange).toBeNull();
+    const base = test.fetchImpl.getMockImplementation()!;
+    test.fetchImpl.mockImplementation(async (input, init) => String(input).endsWith('/start')
+      ? new Response('{"error":"business_deepseek_unprepared"}', { status: 409 }) : base(input, init));
+    await test.svc.executeAction({ type: 'RETURN_TO_BUSINESS', modelProfileId: 'model-a' });
+    await vi.advanceTimersByTimeAsync(1);
+    expect(test.stateStore.getBusinessReturn().failureReasonJa).toContain('モデルのファイルがそろっていません');
   });
   it('limits events to the latest twenty', () => {
     const test = setup();

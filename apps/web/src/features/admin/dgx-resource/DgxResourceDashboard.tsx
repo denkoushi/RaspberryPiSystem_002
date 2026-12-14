@@ -55,6 +55,14 @@ export function DgxResourceDashboard() {
   const active = (profile: Profile) => running && profile.isActive && !returning;
   // Memory-limited models retain their meter, so the required space remains visible.
   const usable = profiles.filter((profile) => active(profile) || profile.startable || profile.unavailableKind === 'insufficient_memory');
+  const localEvents = eventsQuery.data?.events ?? [];
+  const lastChange = overview?.lastDgxChange;
+  const changeName = lastChange?.message.match(/「(.+)」/)?.[1];
+  const showChange = lastChange && !localEvents.some((event) => changeName && event.message.includes(`「${changeName}」`)
+    && Math.abs(Date.parse(event.at) - Date.parse(lastChange.at)) <= 15 * 60 * 1000);
+  const history = [...localEvents.map((event) => ({ id: event.id, at: event.at, message: event.message })),
+    ...(showChange ? [{ id: 'dgx-last-change', at: lastChange.at, message: lastChange.message }] : [])]
+    .sort((a, b) => Date.parse(b.at) - Date.parse(a.at)).slice(0, 20);
   const unavailable = profiles.filter((profile) => !usable.includes(profile));
   const cancel = () => { setOpen(null); setDeleteId(null); setMenu(null); setError(null); setDeletePreview(null); setConfirmation(''); };
   const run = async (profile?: Profile) => {
@@ -132,7 +140,7 @@ export function DgxResourceDashboard() {
               const bytes = isActive ? overview.metrics.modelMemBytes : profile.requiredBytes;
               const fits = profile.startupFit === 'fits';
               return <li key={profile.id} className={`dgx-row ${isActive ? 'dgx-active' : 'dgx-can'}`}>
-                <div className="dgx-nm"><b>{profile.displayName}</b><span>{profile.quantizationLabel && <span>{profile.quantizationLabel}</span>}<span>{profile.backendLabel}</span>{profile.supportsVision && <span>画像対応</span>}{profile.censored && <Guard />}</span></div>
+                <div className="dgx-nm"><b>{profile.displayName}</b><span>{profile.quantizationLabel && <span>{profile.quantizationLabel}</span>}{profile.backendLabel && <span>{profile.backendLabel}</span>}{profile.supportsVision && <span>画像対応</span>}{profile.censored && <Guard />}</span></div>
                 <div className="dgx-meter" role="img" aria-label={`必要メモリ ${formatGiB(profile.requiredBytes)} GiB、切替時の空き ${formatGiB(profile.fitAvailableBytes)} GiB`}><i style={{ width: `${memoryPercent(bytes, overview.metrics.unifiedMemTotalBytes)}%`, background: isActive ? 'var(--live)' : fits ? 'var(--signal)' : 'var(--halt)' }} /></div>
                 <span className="dgx-val">{formatGiB(bytes)} GiB{!isActive && <em className={fits ? 'dgx-ok' : profile.startupFit === 'insufficient' ? 'dgx-danger' : ''}>{fits ? '入る' : profile.startupFit === 'insufficient' ? '不足' : '未確認'}</em>}</span>
                 <div className="dgx-act">{isActive ? <span className="dgx-badge-live"><i />稼働中</span> : returning && overview.businessReturn.profileId === profile.id ? <span className="dgx-switching">切替中</span> : open !== profile.id && <button className="dgx-go" type="button" disabled={controlsDisabled || !profile.startable || !overview.modelProfilesAvailable} onClick={() => { cancel(); setStopConfirm(false); if (running) setOpen(profile.id); else void run(profile); }}>{running ? '切り替える' : '起動'}</button>}{more(profile)}</div>
@@ -141,13 +149,13 @@ export function DgxResourceDashboard() {
             })}
           </ul>
           {unavailable.length > 0 && <div className="dgx-idle"><h3>いま使えないモデル <small>{unavailable.length}</small></h3><ul className="dgx-cards">{unavailable.map((profile) => <li className="dgx-card" key={profile.id}>
-            <b>{profile.displayName}<small>{profile.quantizationLabel} {profile.backendLabel}</small></b>{more(profile)}
+            <b>{profile.displayName}<small>{[profile.quantizationLabel, profile.backendLabel].filter(Boolean).join(' ')}</small></b>{more(profile)}
             <span className="dgx-sub"><span className="dgx-reason">{profile.unavailableReasonJa ?? '停止中'}</span>{profile.censored && <Guard />}</span>{extra(profile)}
           </li>)}</ul></div>}
           <section className="dgx-log" aria-labelledby="dgx-events-title"><h3 id="dgx-events-title">操作の履歴</h3>
             {eventsQuery.isError && <p role="alert">履歴を更新できません。</p>}
-            <ol>{eventsQuery.data?.events.slice(0, 20).map((event) => <li key={event.id}><time dateTime={event.at}>{new Date(event.at).toLocaleDateString('ja-JP', { month: 'numeric', day: 'numeric' })} {formatDgxTime(event.at)}</time><span>{event.message}</span></li>)}</ol>
-            {eventsQuery.data?.events.length === 0 && <p>操作の履歴はまだありません。</p>}
+            <ol>{history.map((event) => <li key={event.id}><time dateTime={event.at}>{new Date(event.at).toLocaleDateString('ja-JP', { month: 'numeric', day: 'numeric' })} {formatDgxTime(event.at)}</time><span>{event.message}</span></li>)}</ol>
+            {eventsQuery.data && history.length === 0 && <p>操作の履歴はまだありません。</p>}
           </section>
         </section>
       </div>

@@ -5,6 +5,12 @@ function roundGiB(value: number): number {
   return Math.round(value * 10) / 10;
 }
 
+/** control-server 経由で動く vLLM プロファイルも vLLM として扱う。 */
+export function isVllmProfile(profile: DgxBusinessModelProfile): boolean {
+  const engine = profile.runtimeProfile?.engine;
+  return engine === 'vllm' || (engine !== 'llama.cpp' && profile.runtimeProfile?.vllm != null);
+}
+
 function startupAvailableGiB(metrics?: MetricsPayload): number | undefined {
   return metrics?.startupFreeMemoryGiB ?? metrics?.systemMemoryAvailableGiB ?? metrics?.freeMemoryGiB;
 }
@@ -27,18 +33,19 @@ export function buildDgxModelStartupFit(
   const requiredGiB = estimateRequiredGiB(profile, metrics);
   const freeGiB = startupAvailableGiB(metrics);
   const measuredGpuGiB = metrics?.gpuProcessMemoryUsedGiB;
-  const reclaimedGiB = activeProfileId
-    ? measuredGpuGiB != null
-      ? measuredGpuGiB + (metrics?.gpuProcessHostMemoryGiB ?? 0)
-      : (activeProfile ? estimateRequiredGiB(activeProfile, metrics) : undefined)
-    : 0;
+  // 停止で空く量は、実測と稼働中モデルの見積りの大きい方（GB10 では実測が実態より小さく出る）。
+  const reclaimCandidates = activeProfileId ? [
+    measuredGpuGiB != null ? measuredGpuGiB + (metrics?.gpuProcessHostMemoryGiB ?? 0) : undefined,
+    activeProfile ? estimateRequiredGiB(activeProfile, metrics) : undefined,
+  ].filter((value): value is number => value != null) : [0];
+  const reclaimedGiB = reclaimCandidates.length > 0 ? Math.max(...reclaimCandidates) : undefined;
   const availableGiB = freeGiB != null && reclaimedGiB != null ? freeGiB + reclaimedGiB : undefined;
   const amounts = {
     ...(requiredGiB != null ? { requiredGiB } : {}),
     ...(availableGiB != null ? { availableGiB } : {}),
   };
   if (profile.id === activeProfileId) return { status: 'fits', ...amounts, detailJa: '稼働中' };
-  if (profile.runtimeProfile?.engine && profile.runtimeProfile.engine !== 'vllm') {
+  if (profile.runtimeProfile?.engine && !isVllmProfile(profile)) {
     return {
       status: 'not_applicable', ...amounts,
       detailJa: 'vLLM以外',
