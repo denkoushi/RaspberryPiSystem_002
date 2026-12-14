@@ -192,6 +192,11 @@ export function registerAssemblyProcedureDocumentRevisionRoutes(
         throw procedureSpeechToTextError(code === 'FST_REQ_FILE_TOO_LARGE' ? 413 : 400);
       }
       if (!audio?.length) throw procedureSpeechToTextError(400);
+      // 研削アプリが録音を止めた規則(例: silero_short_wait = 1.5秒未満の話で長い無音を待った)。現場の録音で待ちを決めるための印。
+      const speechEnd = request.headers['x-grinding-speech-end'];
+      if (typeof speechEnd === 'string' && /^[a-z_]{1,32}$/.test(speechEnd)) {
+        request.log.info({ context: hintKey, speechEnd, audioBytes: audio.length }, 'assembly_procedure_speech_endpoint');
+      }
       return await new ProcedureSpeechToTextService().transcribe(audio, contentType, abortController.signal, hintKey);
     } catch (error) {
       if (error instanceof ApiError && error.statusCode === 429) {

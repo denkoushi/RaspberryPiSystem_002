@@ -59,14 +59,16 @@ internal class GrindingApi(private val key: String) {
         return entry.resourceCd
     }
 
-    fun transcribe(wav: ByteArray): GrindingTranscript {
+    fun transcribe(wav: ByteArray, endRule: String? = null): GrindingTranscript {
         val boundary = UUID.randomUUID().toString()
         val header = "--$boundary\r\nContent-Disposition: form-data; name=\"context\"\r\n\r\ngrinding-chat\r\n" +
             "--$boundary\r\nContent-Disposition: form-data; name=\"file\"; filename=\"voice.wav\"\r\n" +
             "Content-Type: audio/wav\r\n\r\n"
         val response = request("assembly/procedure-documents/dictation/transcribe",
             header.toByteArray() + wav + "\r\n--$boundary--\r\n".toByteArray(),
-            "multipart/form-data; boundary=$boundary", 30_000)
+            "multipart/form-data; boundary=$boundary", 30_000,
+            // Older APIs ignore the header, so the APK and the API can be deployed in either order.
+            endRule?.let { mapOf("x-grinding-speech-end" to it) } ?: emptyMap())
         val rows = response.optJSONArray("alternatives")
         val alternatives = List(rows?.length() ?: 0) { index ->
             val row = rows!!.getJSONObject(index)
@@ -103,13 +105,14 @@ internal class GrindingApi(private val key: String) {
         request(path, body.toString().toByteArray(Charsets.UTF_8), timeout = timeout)
 
     private fun request(path: String, body: ByteArray? = null, contentType: String = "application/json",
-        timeout: Int = 10_000): JSONObject {
+        timeout: Int = 10_000, headers: Map<String, String> = emptyMap()): JSONObject {
         val connection = URL("${BuildConfig.HAIZEN_ORIGIN}/api/$path").openConnection() as HttpURLConnection
         try {
             connection.instanceFollowRedirects = false
             connection.connectTimeout = 5_000
             connection.readTimeout = timeout
             connection.setRequestProperty("x-client-key", key)
+            headers.forEach { (name, value) -> connection.setRequestProperty(name, value) }
             if (body != null) {
                 connection.requestMethod = "POST"
                 connection.doOutput = true
