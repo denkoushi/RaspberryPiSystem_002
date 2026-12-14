@@ -2,6 +2,9 @@ import type { FastifyInstance, FastifyRequest, FastifyReply } from 'fastify';
 import { z } from 'zod';
 
 import { authorizeRoles } from '../../lib/auth.js';
+import { prisma } from '../../lib/prisma.js';
+import { assertConsultationWritable } from '../../services/business-hermes/business-hermes-consultation-owner.js';
+import { logger } from '../../lib/logger.js';
 import { authorizeKioskClientKeyOrJwtRoles } from '../../lib/kiosk-document-auth.js';
 import {
   BUSINESS_HERMES_CHAT_SCOPES,
@@ -38,7 +41,7 @@ const chatBodySchema = z.object({
     option: z.string().trim().min(1).max(120)
   }).optional(),
   scanValue: z.string().trim().min(1).max(500).optional(),
-  // 研削アプリの声の質問。inputMode=voice のときは選択肢の段を飛ばし、業務 LLM で種類に振り分けて答える。
+  // 研削アプリの声の質問。inputMode=voice のときは選択肢の段を飛ばし、質問の種類に振り分けて答える。
   // 聞き違いの候補(例: 検索→研削)は振り分けの手がかりにだけ使う。
   inputMode: z.enum(['voice']).optional(),
   speechAlternatives: z.array(z.object({
@@ -47,9 +50,16 @@ const chatBodySchema = z.object({
       from: z.string().trim().min(1).max(40),
       to: z.string().trim().min(1).max(40)
     }).strict()).max(10)
-  }).strict()).max(3).optional()
+  }).strict()).max(3).optional(),
+  // 端末で測った長さ(ms)。speechEndToSendMs は話し終わりから送信までの全体で、transcribeMs を含む。
+  voiceTiming: z.object({
+    utteranceId: z.string().trim().min(1).max(100),
+    speechEndToSendMs: z.number().int().min(0).max(600_000),
+    transcribeMs: z.number().int().min(0).max(600_000)
+  }).strict().optional()
 }).strict().superRefine((body, ctx) => {
   if (body.speechAlternatives && !body.consultationId) ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['consultationId'], message: 'speechAlternatives requires consultation chat' });
+  if (body.voiceTiming && body.inputMode !== 'voice') ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['inputMode'], message: 'voiceTiming requires inputMode=voice' });
   if (body.inputMode && !body.consultationId) ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['consultationId'], message: 'inputMode requires consultation chat' });
   if (body.consultationId && !body.message) ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['message'], message: 'message is required for consultation chat' });
   if (!body.consultationId && !body.messages) ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['messages'], message: 'messages is required for legacy chat' });
@@ -169,6 +179,24 @@ export async function registerBusinessHermesRoutes(
     return { recorded: true };
   });
 
+  // 読み上げを始めた時の長さ。答えの後に届くので、同じ utteranceId の別の1行として記録し、集計で結び付ける。
+  app.post('/assembly/business-hermes/consultations/:id/voice-timing', {
+    preHandler: async (request, reply) => {
+      await authorizeConsultationWrite(request, reply);
+    }, config: { rateLimit: { max: 30, timeWindow: '1 minute' } }
+  }, async (request, reply) => {
+    const { id } = paramsSchema.parse(request.params);
+    const body = z.object({
+      utteranceId: z.string().trim().min(1).max(100),
+      ttsStartAfterResponseMs: z.number().int().min(0).max(600_000)
+    }).strict().parse(request.body);
+    if (!await assertConsultationWritable(prisma, id, await consultationCaller(request))) {
+      return reply.code(404).send({ code: 'BUSINESS_HERMES_CONSULTATION_NOT_FOUND' });
+    }
+    logger.info({ kind: 'voice-timing-tts', consultationId: id, ...body }, 'Business Hermes voice timing');
+    return reply.code(204).send();
+  });
+
   app.post('/assembly/business-hermes/chat', {
     preHandler: async (request, reply) => {
       await authorizeConsultationWrite(request, reply);
@@ -194,7 +222,7 @@ export async function registerBusinessHermesRoutes(
           message: body.message,
           selection: body.selection,
           scanValue: body.scanValue,
-          ...(body.inputMode === 'voice' ? { voice: { speechAlternatives: body.speechAlternatives } } : {}),
+          ...(body.inputMode === 'voice' ? { voice: { speechAlternatives: body.speechAlternatives, ...(body.voiceTiming ? { timing: body.voiceTiming } : {}) } } : {}),
           actor: request.user ? { userId: request.user.id, role: request.user.role } : undefined,
           signal: abortController.signal
         });
