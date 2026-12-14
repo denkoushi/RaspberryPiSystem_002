@@ -1,10 +1,16 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { describe, expect, it, vi } from 'vitest';
+import { beforeAll, describe, expect, it, vi } from 'vitest';
 
 vi.mock('../../../lib/prisma.js', () => ({ prisma: {} }));
 
 import { isHomophoneRephrase, recordVoiceQuestionTurn } from '../procedure-speech-voice-turns.js';
+
+import { refreshSpeechVocabulary } from '../procedure-speech-vocabulary.js';
+
+beforeAll(async () => {
+  await refreshSpeechVocabulary(async () => new Set(['研削']));
+});
 
 type Row = { id: string; consultationId: string; questionText: string; createdAt: Date; [key: string]: unknown };
 
