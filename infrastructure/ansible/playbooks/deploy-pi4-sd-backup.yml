@@ -23,6 +23,9 @@
     pi4_sd_backup_mirror_root: /var/lib/raspi-pi4-sd-backup/mirror
     pi4_sd_backup_offsite_repository: rclone:google-drive:RaspberryPiSystem_002/pi4-sd
     pi4_sd_backup_pi5_ssh_user: "{{ ansible_user }}"
+    pi4_sd_backup_rsync_bwlimit: 5000
+    pi4_sd_backup_rsync_retries: 2
+    pi4_sd_backup_rsync_retry_wait_seconds: 300
     pi4_sd_backup_timer_enabled: false
     # Kiosks on a mobile router cannot stream an SD image to the Pi5 in time.
     pi4_sd_backup_excluded_hosts:

@@ -1,3 +1,4 @@
+import { activeSelfInspectionSessionWhere } from '../self-inspection-invalidation-errors.js';
 import type { Prisma, SelfInspectionMode } from '@prisma/client';
 import type { SelfInspectionReductionLevel } from '@raspi-system/shared-types';
 
@@ -93,7 +94,7 @@ async function loadSessions(
 ): Promise<ReductionSessionRow[]> {
   const rows = await prisma.selfInspectionSession.findMany({
     where: {
-      invalidatedAt: null,
+      ...activeSelfInspectionSessionWhere,
       completedAt: until ? { gte: since, lt: until } : { gte: since },
       processGroup: { in: PROCESS_GROUPS },
       ...(key ? { fhincd: key.fhincd, processGroup: key.processGroup, resourceCd: key.resourceCd } : {})
@@ -259,7 +260,10 @@ async function loadNonconformityCounts(fhincds: string[], since: Date, until?: D
 
 async function loadSecondsPerPiece(since: Date): Promise<number | null> {
   const rows = await prisma.selfInspectionMeasurementOperation.findMany({
-    where: { mode: 'OPERATOR', operationKind: 'ENTRY_CONFIRMED', occurredAt: { gte: since } },
+    where: {
+      mode: 'OPERATOR', operationKind: 'ENTRY_CONFIRMED', occurredAt: { gte: since },
+      session: { supersededAt: null }
+    },
     select: { sessionId: true, occurredAt: true }
   });
   return medianSecondsPerPiece(rows);

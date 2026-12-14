@@ -1,7 +1,8 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const tx = vi.hoisted(() => ({
-  selfInspectionSession: { findUnique: vi.fn(), findUniqueOrThrow: vi.fn(), delete: vi.fn(), create: vi.fn() },
+  selfInspectionSession: { findUnique: vi.fn(), update: vi.fn(), create: vi.fn() },
+  selfInspectionPaperReport: { updateMany: vi.fn() },
   productionScheduleOrderSupplement: { findFirst: vi.fn() },
   partMeasurementTemplate: { findFirst: vi.fn() },
   selfInspectionLotEntry: { count: vi.fn() },
@@ -83,7 +84,6 @@ describe('self-inspection reset template pick', () => {
     tx.productionScheduleOrderSupplement.findFirst.mockResolvedValue({ plannedQuantity: 5 });
     tx.selfInspectionLotEntry.count.mockResolvedValue(0);
     tx.selfInspectionMeasurementValue.count.mockResolvedValue(0);
-    tx.selfInspectionSession.findUniqueOrThrow.mockResolvedValue({ entries: [] });
     tx.selfInspectionSession.create.mockImplementation(async (args: { data: Record<string, unknown> }) => ({
       ...args.data,
       id: 'new',
@@ -98,6 +98,34 @@ describe('self-inspection reset template pick', () => {
       args.where.OR.some((c) => c.fkojun === '10') ? dedicated : common
     );
   }
+
+  it('keeps the original session, cancels open paper and records the successor without copying children', async () => {
+    mockTemplates(null, fullTemplate('legacy', ''));
+    await runReset('');
+    const { supersededAt } = tx.selfInspectionSession.update.mock.calls[0][0].data;
+    expect(supersededAt).toBeInstanceOf(Date);
+    expect(tx.selfInspectionSession.update).toHaveBeenCalledWith({
+      where: { id: 's1' },
+      data: { supersededAt, sessionBusinessKey: 'superseded:s1' }
+    });
+    expect(tx.selfInspectionSession.update).toHaveBeenCalledBefore(tx.selfInspectionSession.create);
+    expect(tx.selfInspectionSession.create.mock.calls[0][0].data.sessionBusinessKey).toBe('PO-1::CUTTING::R1::row-1');
+    expect(tx.selfInspectionPaperReport.updateMany).toHaveBeenCalledWith({
+      where: { sessionId: 's1', status: { in: ['ISSUED', 'OCR_REVIEW'] } },
+      data: { status: 'CANCELLED', cancelledAt: supersededAt }
+    });
+    const snapshot = tx.selfInspectionSessionResetAuditLog.create.mock.calls[0][0].data.sessionSnapshot;
+    expect(snapshot).toMatchObject({ id: 's1', sessionBusinessKey: 'k', newSessionId: 'new' });
+    expect(snapshot).not.toHaveProperty('deletedRecords');
+  });
+
+  it('rejects a concurrent reset when the session was superseded while waiting for the lock', async () => {
+    tx.selfInspectionSession.findUnique.mockResolvedValueOnce({ ...lockedSession, supersededAt: new Date() });
+    await expect(runReset('')).rejects.toMatchObject({ statusCode: 404 });
+    expect(tx.selfInspectionSession.update).not.toHaveBeenCalled();
+    expect(tx.selfInspectionSession.create).not.toHaveBeenCalled();
+    expect(tx.selfInspectionSessionResetAuditLog.create).not.toHaveBeenCalled();
+  });
 
   it('restarts with the dedicated template that matches the schedule FKOJUN, added after the session began', async () => {
     mockTemplates(fullTemplate('order-10', '10'), fullTemplate('legacy', ''));
@@ -134,7 +162,6 @@ describe('self-inspection reset template pick', () => {
     tx.productionScheduleOrderSupplement.findFirst.mockResolvedValue({ plannedQuantity: 5 });
     tx.selfInspectionLotEntry.count.mockResolvedValue(0);
     tx.selfInspectionMeasurementValue.count.mockResolvedValue(0);
-    tx.selfInspectionSession.findUniqueOrThrow.mockResolvedValue({ entries: [] });
     tx.selfInspectionSession.create.mockImplementation(async (args: { data: Record<string, unknown> }) => ({
       ...args.data, id: 'new', startedAt: new Date(), createdAt: new Date(), updatedAt: new Date()
     }));
