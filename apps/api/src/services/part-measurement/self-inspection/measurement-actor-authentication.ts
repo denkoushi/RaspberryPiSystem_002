@@ -39,7 +39,7 @@ export async function createMeasurementActorAuthentication(
   }
   const session = await db.selfInspectionSession.findUnique({
     where: { id: sessionId },
-    select: { id: true, completedAt: true, invalidatedAt: true }
+    select: { id: true, completedAt: true, invalidatedAt: true, supersededAt: true }
   });
   if (!session) throw new ApiError(404, '自主検査セッションが見つかりません');
   assertSelfInspectionSessionActive(session);
@@ -101,7 +101,7 @@ export async function requireMeasurementActorAuthentication(
 ): Promise<MeasurementActorAuthenticationContext> {
   const session = await db.selfInspectionSession.findUnique({
     where: { id: input.sessionId },
-    select: { id: true, invalidatedAt: true }
+    select: { id: true, invalidatedAt: true, supersededAt: true }
   });
   if (!session) {
     throw new ApiError(404, '自主検査セッションが見つかりません');

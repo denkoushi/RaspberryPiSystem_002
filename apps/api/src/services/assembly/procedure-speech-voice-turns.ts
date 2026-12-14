@@ -1,8 +1,7 @@
 import { logger } from '../../lib/logger.js';
 import { prisma as defaultPrisma } from '../../lib/prisma.js';
-import { getSpeechHintWords } from './procedure-speech-hints.js';
-import { PROCEDURE_SPEECH_HOMOPHONES } from './procedure-speech-homophones.generated.js';
-import { resolveDomainHomophones } from './procedure-speech-homophones.js';
+import { matchReadings } from './procedure-speech-reading.js';
+import { getSpeechIndex } from './procedure-speech-vocabulary.js';
 
 const PREVIOUS_TURN_WINDOW_MS = 120_000;
 
@@ -40,8 +39,10 @@ function dice(a: string, b: string): number {
 }
 
 function unifyHomophones(text: string): string {
-  const resolved = resolveDomainHomophones(text, PROCEDURE_SPEECH_HOMOPHONES['grinding-chat'].entries, getSpeechHintWords('grinding-chat'));
-  return normalize(resolved.text);
+  const index = getSpeechIndex();
+  if (!index) return normalize(text);
+  const match = matchReadings(text, index);
+  return normalize(match.render(match.pairs));
 }
 
 /** True when the two questions differ only in same-reading words (a mishearing that was asked again). */

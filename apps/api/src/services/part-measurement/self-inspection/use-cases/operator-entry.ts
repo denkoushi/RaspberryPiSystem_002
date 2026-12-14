@@ -37,6 +37,7 @@ import {
   lockSessionRow,
   validateMeasurementPayload
 } from '../mutation-guards.js';
+import { appendMeasurementValueRevisions } from '../measurement-value-revisions.js';
 import { assertOperatorEntryNotLockedByInspector } from '../operator-entry-inspector-lock.js';
 import {
   requiredRegistrationLabelForPolicy,
@@ -281,6 +282,7 @@ export async function updateSelfInspectionEntry(
     if (locked.count === 0) {
       throw new ApiError(409, '他端末で更新されています。再読み込みしてください。');
     }
+    await appendMeasurementValueRevisions(tx, existingEntry, values, actor);
     await tx.selfInspectionMeasurementValue.deleteMany({ where: { entryId } });
     if (values.length > 0) {
       await tx.selfInspectionMeasurementValue.createMany({

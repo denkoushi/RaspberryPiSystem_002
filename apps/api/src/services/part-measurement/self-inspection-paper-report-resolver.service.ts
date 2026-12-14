@@ -101,7 +101,7 @@ export class SelfInspectionPaperReportResolver {
 
   async loadPageByCode(pageCode: string) {
     return prisma.selfInspectionPaperReportPage.findUnique({
-      where: { pageCode },
+      where: { pageCode, report: { session: { supersededAt: null } } },
       include: paperReportResolveInclude
     });
   }

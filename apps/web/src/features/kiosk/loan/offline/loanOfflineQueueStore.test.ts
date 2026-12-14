@@ -67,4 +67,35 @@ describe('loan IndexedDB queue', () => {
     await expect(createLoanOfflineQueueStore().add(input('lost'))).rejects.toThrow('quota');
     expect(records.size).toBe(0);
   });
+  describe('pruning failed records', () => {
+    const CUTOFF = '2026-10-27T12:00:00.000Z';
+    const failed = (eventKey: string, readAt: string, status: 'failed' | 'pending' = 'failed'): LoanQueueRecord => ({
+      ...input(eventKey, readAt), eventKey, readAt, status,
+    });
+    const seed = (...list: LoanQueueRecord[]) => list.forEach(record => records.set(record.eventKey, record));
+    const recent = (n: number) => new Date(Date.parse('2026-11-03T11:00:00Z') - n * 60_000).toISOString();
+
+    it('deletes only the failed record beyond the 50 newest', async () => {
+      seed(...Array.from({ length: 51 }, (_, n) => failed(`f${n}`, recent(n))));
+      await createLoanOfflineQueueStore().prune();
+      expect(records.size).toBe(50);
+      expect(records.has('f50')).toBe(false);
+      expect(records.has('f49')).toBe(true);
+    });
+    it('keeps exactly 50 failed records, including one read exactly at the cutoff', async () => {
+      seed(...Array.from({ length: 49 }, (_, n) => failed(`f${n}`, recent(n))), failed('edge', CUTOFF));
+      await createLoanOfflineQueueStore().prune();
+      expect(records.size).toBe(50);
+    });
+    it('deletes a failed record older than the cutoff even within the limit', async () => {
+      seed(
+        failed('old', '2026-10-27T11:59:59.999Z'),
+        failed('edge', CUTOFF),
+        failed('new', recent(0)),
+        failed('old-pending', '2026-10-01T00:00:00Z', 'pending'),
+      );
+      await createLoanOfflineQueueStore().prune();
+      expect([...records.keys()].sort()).toEqual(['edge', 'new', 'old-pending']);
+    });
+  });
 });

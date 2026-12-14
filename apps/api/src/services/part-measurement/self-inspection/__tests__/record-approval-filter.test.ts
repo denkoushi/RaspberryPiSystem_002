@@ -16,6 +16,7 @@ describe('buildSelfInspectionRecordApprovalWhere', () => {
       })
     ).toEqual({
       invalidatedAt: null,
+      supersededAt: null,
       recordApprovalRequiredAt: { not: null },
       productNo: { contains: 'ABC', mode: 'insensitive' },
       resourceCd: { equals: 'GR-01', mode: 'insensitive' },
@@ -30,6 +31,7 @@ describe('buildSelfInspectionRecordApprovalWhere', () => {
   it('retains the legacy active predicate when scope is omitted', () => {
     expect(buildSelfInspectionRecordApprovalWhere({ state: 'active' })).toEqual({
       invalidatedAt: null,
+      supersededAt: null,
       recordApprovalRequiredAt: { not: null },
       completedAt: null,
       OR: [
