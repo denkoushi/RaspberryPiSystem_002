@@ -5,7 +5,7 @@
   "businessOrchestrationEligible": true,
   "enabled": false,
   "servedAlias": "system-prod-primary",
-  "declaredCapabilities": ["text"],
+  "declaredCapabilities": ["text", "vision"],
   "visionRequiresMmproj": false,
   "sparkCount": 2,
   "expectedColdStartSec": 900,
