@@ -50,6 +50,40 @@ describe('fast voice understanding', () => {
     if (previous) expect(turn.question).toBe(previous);
   });
 
+  // Found in review (2026-12-14): each was answered as a different question. They must reach the LLM, not a guess.
+  it.each([
+    ['切削の予定は'], ['今日の切削の予定を教えて'], ['切削に着いている部品は'], ['組立に着いている部品は'],
+    ['明日の研削の予定は'], ['製番 BA1S2025 の研削の予定は'], ['今週の不適合は'], ['先々月の不適合は'],
+    ['明日、研削', '今日の研削の予定は']
+  ])('sends %s to the LLM instead of answering another question', async (message, previous?: string) => {
+    const { voice, router } = fixture();
+    const turn = await voice.route({ message, voice: {}, history: previous ? [{ role: 'user', content: previous }] : [] });
+    expect(turn.diagnostic.source).toBe('llm');
+    expect(router.route).toHaveBeenCalledOnce();
+  });
+
+  it('answers nonconformities directly only when every word of the question was read', async () => {
+    const { db } = fixture();
+    db.$queryRaw.mockImplementation(async ({ sql }) => sql.includes('SELECT DISTINCT "partNumber"') ? [{ value: 'MD000006698' }] : []);
+    const reader = new BusinessHermesVoiceUnderstanding(db as never);
+    expect((await reader.readConditions('nonconformity', '品番 MD000006698 の不適合は')).canAnswerDirectly).toBe(true);
+    for (const question of ['今週の品番 MD000006698 の不適合は', '先々月の品番 MD000006698 の不適合は',
+      '品番 MD000006698 の寸法不良は', '品番 MD000006698 の不適合の原因は']) {
+      expect((await reader.readConditions('nonconformity', question)).canAnswerDirectly, question).toBeFalsy();
+    }
+  });
+
+  it('states the total when more records match than were read', async () => {
+    const { db } = fixture();
+    db.$queryRaw.mockImplementation(async ({ sql }) => sql.includes('SELECT DISTINCT "partNumber"') ? [{ value: 'MD000006698' }] : []);
+    Object.assign(db, { scawStfutekigoCurrent: {
+      findMany: vi.fn().mockResolvedValue([{ nonconformityNo: '001' }]), count: vi.fn().mockResolvedValue(12) } });
+    const reader = new BusinessHermesVoiceUnderstanding(db as never);
+    const message = '品番 MD000006698 の不適合1件';
+    const reading = await reader.readConditions('nonconformity', message);
+    expect(await reader.nonconformities(message, reading)).toContain('全12件のうち1件です');
+  });
+
   it('uses only completed LLM examples, including historical routes without a source, and caches them', async () => {
     const entry = { kind: 'business-hermes-learning-v1', status: 'ready', needsClarification: false, voiceRoute: { type: 'operation_guide' } };
     const old = new Date(Date.now() - 3_600_000);
@@ -82,12 +116,16 @@ describe('fast voice understanding', () => {
       turn('a', '工場内の地図を開く', 3_600_000), turn('a', '温度記録の一覧を見る', 3_000_000),
       turn('b', '持出履歴の画面の見方', 3_600_000), turn('b', '持出履歴の画面の見かた', 3_590_000, false),
       turn('c', '刃具の交換時期を登録', 3_600_000), turn('c', '違う、研削', 3_595_000, false),
+      turn('e', '工具の在庫の一覧を見る', 3_600_000), turn('e', '違う、工具の持出の一覧を開いて', 3_595_000, false),
+      { ...turn('f', '保存した写真を消す', 3_600_000), searchDiagnostics: [{ ...entry, voiceRoute: { type: 'operation_guide', corrected: true } }] },
+      { ...turn('g', '温度の記録を消す', 3_600_000), searchDiagnostics: [{ ...entry, voiceRoute: { type: 'unsupported' } }] },
       turn('d', '棚卸の結果を印刷する', 30_000)
     ]);
     const ask = (message: string) => voice.route({ message, history: [], voice: {} });
     await ask('明日の天気は');
     expect((await ask('工場内の地図を開く')).diagnostic.source).toBe('fast');
-    for (const question of ['持出履歴の画面の見方', '刃具の交換時期を登録', '棚卸の結果を印刷する']) {
+    for (const question of ['持出履歴の画面の見方', '刃具の交換時期を登録', '棚卸の結果を印刷する',
+      '工具の在庫の一覧を見る', '保存した写真を消す', '温度の記録を消す']) {
       expect((await ask(question)).diagnostic.source).toBe('llm');
     }
   });

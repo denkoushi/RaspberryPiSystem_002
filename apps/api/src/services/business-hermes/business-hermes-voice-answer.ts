@@ -51,7 +51,8 @@ export function resolveWithVoiceReading(
   context?: Readonly<Record<string, unknown>>,
   turn?: VoiceTurn
 ) {
-  const resolution = turn?.reading?.resolution;
+  // A failed route was read as 'complex' only as a guess, so Hermes's own lookup stays.
+  const resolution = turn?.route ? turn.reading?.resolution : undefined;
   return resolution
     ? resolver.resolveAndSearch(request, context, resolution)
     : resolver.resolveAndSearch(request, context);
@@ -117,16 +118,25 @@ export class BusinessHermesVoiceAnswer {
     const reader = voice && this.understanding;
     const fast = reader?.classify({ ...input, repetitionLoop });
     const classified = performance.now();
-    const route = fast?.route ?? await this.router.route(input);
-    const question = route?.correctedQuestion ?? message;
+    let route = fast?.route ?? await this.router.route(input);
+    let question = route?.correctedQuestion ?? message;
     const readingStarted = performance.now();
-    const reading = await reader?.readConditions(route?.type ?? 'complex', question, clientDeviceId);
-    const finished = performance.now();
+    let reading = await reader?.readConditions(route?.type ?? 'complex', question, clientDeviceId);
+    let finished = performance.now();
+    let source: 'fast' | 'llm' = fast?.route ? 'fast' : 'llm';
+    // A fast guess stands only if every word of the question was read as its subject or a condition.
+    if (reader && source === 'fast' && reading?.unexplained?.length) {
+      route = await this.router.route(input);
+      question = route?.correctedQuestion ?? message;
+      reading = await reader.readConditions(route?.type ?? 'complex', question, clientDeviceId);
+      finished = performance.now();
+      source = 'llm';
+    }
     return {
       route, question, reading,
       direct: route !== null && (DIRECT_TYPES.includes(route.type) || (route.type === 'nonconformity' && reading?.canAnswerDirectly === true)),
       diagnostic: { type: route?.type ?? null, elapsedMs: finished - started, corrected: Boolean(route?.correctedQuestion),
-        source: fast?.route ? 'fast' : 'llm', confidence: fast?.confidence ?? 0,
+        source, confidence: fast?.confidence ?? 0,
         understandingMs: (classified - started) + (finished - readingStarted), conditions: reading?.conditions ?? {},
         ...(repetitionLoop ? { repetitionLoop: true as const } : {}) }
     };

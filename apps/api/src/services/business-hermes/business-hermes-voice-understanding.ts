@@ -11,7 +11,7 @@ import {
 import { voicePatterns, VOICE_QUESTION_TYPES, type VoiceQuestionType } from './business-hermes-voice-patterns.js';
 import type { VoiceRoute, VoiceRouteInput } from './business-hermes-voice-router.js';
 
-type Example = { type: VoiceQuestionType; grams: Set<string> };
+type Example = { type: VoiceQuestionType; key: string; grams: Set<string> };
 type Match = { type: VoiceQuestionType; score: number; confidence: number };
 export type VoiceConditions = {
   originDepartmentName?: string;
@@ -31,6 +31,8 @@ export type VoiceReading = {
   conditions: VoiceConditions;
   resolution?: BusinessHermesSourceResolution;
   canAnswerDirectly?: boolean;
+  /** Content words that neither the type's examples nor the read conditions explain. */
+  unexplained?: string[];
   grounding?: BusinessHermesGroundedSearch;
 };
 
@@ -43,6 +45,25 @@ function exampleKey(text: string): string {
   return compact(text).replace(/[A-Z0-9_-]*\d[A-Z0-9_-]*/g, '#');
 }
 
+// Runs of two or more kanji or katakana carry the subject and the conditions; kana and single characters are phrasing.
+function contentWords(text: string): string[] {
+  return exampleKey(text).match(/[\p{Script=Han}\p{Script=Katakana}ー]{2,}/gu) ?? [];
+}
+
+/** Words of the question that none of the given examples contains. They may change the subject or a condition. */
+function unexplained(text: string, keys: readonly string[], readable: readonly string[] = [], matched: readonly string[] = []): string[] {
+  // A looked-up term also explains a misheard word around it (機械化 for 機械課), as the lookup already did.
+  const words = contentWords(text).filter(word => !keys.some(key => key.includes(word))
+    && !readable.some(value => compact(value).includes(word))
+    && !matched.some(term => compact(term).length >= 2 && word.includes(compact(term))));
+  if (exampleKey(text).includes('#') && !keys.some(key => key.includes('#'))) words.push('#');
+  return words;
+}
+
+const NEGATION = /^(?:違う|ちがう|いや|いいえ|そうじゃなく(?:て)?|じゃなくて)$/u;
+const READABLE_PERIODS = ['今日', '今月', '先月', '最近'];
+const LOOKED_UP = ['partNumber', 'originDepartmentName', 'shootingTarget', 'nonconformityNo', 'machineName'] as const;
+
 function bigrams(text: string): Set<string> {
   const grams = new Set<string>();
   for (let i = 1; i < text.length; i++) grams.add(text.slice(i - 1, i + 1));
@@ -53,7 +74,7 @@ const seeds = new Map(VOICE_QUESTION_TYPES.flatMap(type =>
   voicePatterns[type].examples.map(text => [exampleKey(text), type] as const)));
 
 function examples(entries: Map<string, VoiceQuestionType>): Example[] {
-  return [...entries].map(([text, type]) => ({ type, grams: bigrams(text) }));
+  return [...entries].map(([key, type]) => ({ type, key, grams: bigrams(key) }));
 }
 
 function nearest(text: string, corpus: Example[]): Match {
@@ -81,7 +102,7 @@ function wasRephrased(turn: UserTurn, turns: readonly UserTurn[]): boolean {
     .reduce<UserTurn | undefined>((a, t) => (!a || t.createdAt < a.createdAt ? t : a), undefined);
   if (!next || next.createdAt.getTime() - turn.createdAt.getTime() > SETTLE_MS) return false;
   // Short follow-ups are corrections such as 「違う、研削」; similar ones ask the same thing again.
-  if (exampleKey(next.content).length <= 10) return true;
+  if (exampleKey(next.content).length <= 10 || NEGATION.test(compact(next.content.split(/[、,，]/u)[0] ?? ''))) return true;
   const a = bigrams(exampleKey(turn.content));
   const b = bigrams(exampleKey(next.content));
   let overlap = 0;
@@ -145,9 +166,10 @@ export class BusinessHermesVoiceUnderstanding {
           if (!entry || typeof entry !== 'object' || Array.isArray(entry) || entry.kind !== kind
             || entry.status !== 'ready' || entry.needsClarification !== false) continue;
           const route = entry.voiceRoute;
+          // A corrected turn stores the correction, not the question it was read as.
           if (!route || typeof route !== 'object' || Array.isArray(route)
-            || (route.source !== undefined && route.source !== 'llm')) continue;
-          const type = VOICE_QUESTION_TYPES.find(t => t === route.type);
+            || (route.source !== undefined && route.source !== 'llm') || route.corrected === true) continue;
+          const type = VOICE_QUESTION_TYPES.find(t => t === route.type && t !== 'unsupported');
           const key = exampleKey(row.content);
           if (type && type !== 'unclear' && key.length >= 3 && key.length <= 200 && !entries.has(key)) entries.set(key, type);
         }
@@ -171,8 +193,9 @@ export class BusinessHermesVoiceUnderstanding {
     if (coverage >= REPETITION_LOOP_COVERAGE) return { route: null, confidence: 0 };
     const correction = input.message.split(/[、,，]/u).map(compact);
     const previous = input.previousQuestion;
-    const resume = previous && correction.length === 2 && text.length <= 10 && correction[1]!.length >= 2
-      && compact(previous).includes(correction[1]!);
+    // Only an explicit denial resumes the previous question; 「明日、研削」 is a new question.
+    const resume = previous && correction.length === 2 && text.length <= 10 && NEGATION.test(correction[0]!)
+      && correction[1]!.length >= 2 && compact(previous).includes(correction[1]!);
     let question = resume ? previous : input.message;
     let match = nearest(question, this.corpus);
     if (!resume) {
@@ -185,8 +208,12 @@ export class BusinessHermesVoiceUnderstanding {
       }
     }
     const { type, score, confidence } = match;
+    // A word that no example of the type contains (切削, 明日, 今週, an identifier) may change the subject or a condition.
+    // Types with looked-up conditions (departments, machines) are checked again after reading them.
+    const keys = this.corpus.filter(example => example.type === type).map(example => example.key);
     const confident = score >= 0.7 && confidence >= 0.16
-      && (type === 'complex' || !/何件|比較|比べ|集計/u.test(question));
+      && (type === 'complex' || !/何件|比較|比べ|集計/u.test(question))
+      && (LOOKED_UP.some(field => (voicePatterns[type].fields as readonly string[]).includes(field)) || !unexplained(question, keys).length);
     return { confidence, route: confident ? {
       type, restatement: voicePatterns[type].restatement, correctedQuestion: question === input.message ? null : question
     } : null };
@@ -203,7 +230,7 @@ export class BusinessHermesVoiceUnderstanding {
     }
     const seiban = text.match(/製番\s*([A-Z0-9][A-Z0-9_-]{2,})/)?.[1];
     if (fields.includes('seiban') && seiban) conditions.seiban = seiban;
-    if (!fields.some(field => ['partNumber', 'originDepartmentName', 'shootingTarget', 'nonconformityNo', 'machineName'].includes(field))) {
+    if (!fields.some(field => (LOOKED_UP as readonly string[]).includes(field))) {
       return { conditions };
     }
     try {
@@ -236,6 +263,14 @@ export class BusinessHermesVoiceUnderstanding {
         conditions.nonconformityNo = number;
         if (conditions.partNumber === number && !part) delete conditions.partNumber;
       }
+      // Every candidate counts as read, including an ambiguous department that is asked back.
+      const candidates = resolution.fields.flatMap(({ candidates, selected }) => [...candidates, ...(selected ? [selected] : [])]);
+      const matched = candidates.flatMap(c => c.matchedTerms);
+      const read = [...candidates.flatMap(c => [c.value, ...c.matchedTerms]),
+      ...(fields.includes('period') ? READABLE_PERIODS : []),
+      ...(conditions.partNumber ? ['品番'] : []), ...(conditions.nonconformityNo ? ['不適合番号'] : [])];
+      const unread = type === 'complex' ? [] : unexplained(text, this.corpus.filter(e => e.type === type).map(e => e.key), read, matched);
+      if (unread.length) return { conditions, resolution, unexplained: unread };
       if (type === 'nonconformity' && !resolution.ambiguous) {
         if (resolution.unresolvedConditions.length || /昨日|先週|来月|\d+[年月日週]/u.test(text)
           || (text.match(/先月|今月|今日/g)?.length ?? 0) > 1) {
@@ -244,7 +279,13 @@ export class BusinessHermesVoiceUnderstanding {
         const identifiers = text.replace(/\d+\s*件/g, '').match(/[A-Z0-9_-]*\d[A-Z0-9_-]*/g) ?? [];
         const unknownIdentifier = identifiers.some(id => ![conditions.partNumber, conditions.nonconformityNo,
           conditions.machineName?.toUpperCase(), conditions.originDepartmentCode].includes(id));
-        if (unknownIdentifier || (!conditions.originDepartmentName && /[課部署](?:の|で|が|は|$)/u.test(text))
+        // The direct answer covers only what its seed examples ask and the conditions read above. Learned examples widen recognition only.
+        const selected = resolution.fields.flatMap(({ selected }) => selected && fields.includes(selected.field) ? [selected] : []);
+        const readable = [...READABLE_PERIODS, ...selected.flatMap(c => [c.value, ...c.matchedTerms]),
+        ...(conditions.partNumber ? ['品番'] : []), ...(conditions.nonconformityNo ? ['不適合番号'] : [])];
+        const seedKeys = voicePatterns.nonconformity.examples.map(exampleKey);
+        if (unexplained(text, seedKeys, readable, selected.flatMap(c => c.matchedTerms)).length
+          || unknownIdentifier || (!conditions.originDepartmentName && /[課部署](?:の|で|が|は|$)/u.test(text))
           || (!conditions.partNumber && text.includes('品番'))
           || (!conditions.nonconformityNo && text.includes('不適合番号'))
           || text.includes('製番')) {
@@ -270,10 +311,12 @@ export class BusinessHermesVoiceUnderstanding {
       conditions.machineName, conditions.nonconformityNo && `番号${conditions.nonconformityNo}`, period].filter(Boolean);
     const label = [...subject, '不適合'].join('の');
     if (!rows.length) return `${label}はありません。`;
+    const total = Number(rows[0]?.sourceResultCount);
     const details = rows.map(row => [
       row.discoveredOn, row.partName ?? row.partNumber, `不適合番号${row.nonconformityNo}`, row.condition,
       row.remarks, row.correctiveContent && `是正内容は${row.correctiveContent}`, row.disposition && `処置は${row.disposition}`
     ].filter(Boolean).join('、'));
-    return `${label}${rows.length}件です。${details.join('。')}。`;
+    const count = Number.isSafeInteger(total) && total > rows.length ? `全${total}件のうち${rows.length}件です` : `${rows.length}件です`;
+    return `${label}${count}。${details.join('。')}。`;
   }
 }
