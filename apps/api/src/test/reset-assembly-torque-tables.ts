@@ -4,10 +4,14 @@ import { prisma } from '../lib/prisma.js';
 export async function resetAssemblyTorqueTables(): Promise<void> {
   await prisma.torqueWrenchUsageLeaseHistory.deleteMany({});
   await prisma.torqueWrenchUsageLease.deleteMany({});
+  await prisma.assemblyTorqueAgentEvent.deleteMany({});
   await prisma.assemblyTorqueRecord.deleteMany({});
   await prisma.assemblyTorqueWrenchConfirmation.deleteMany({});
   await prisma.assemblyWorkSessionOperatorAccess.deleteMany({});
   await prisma.assemblyWorkUnitInvalidation.deleteMany({});
+  await prisma.assemblyWorkSessionApproval.deleteMany({});
+  await prisma.assemblyAreaRestartLog.deleteMany({});
+  await prisma.assemblyCheckRecord.deleteMany({});
   await prisma.assemblyWorkSession.deleteMany({});
   await prisma.assemblyLotSerial.deleteMany({});
   await prisma.assemblyLot.deleteMany({});
