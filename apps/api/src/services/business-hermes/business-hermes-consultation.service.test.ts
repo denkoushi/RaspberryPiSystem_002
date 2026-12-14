@@ -2784,6 +2784,15 @@ describe('voice questions', () => {
     expect(sourceResolver.resolveAndSearch).not.toHaveBeenCalled();
   });
 
+  it('uses the only matching department without asking it back', async () => {
+    const { ask, departments, worker, fetchImpl } = xperia('研削');
+    departments.splice(1);
+    const answer = await ask('機械課の最近の不適合3件');
+    expect(answer.needsClarification).toBe(false);
+    expect(worker.answer.mock.calls[0]![0]).toBe('三島工場製造部機械課の最近の不適合3件');
+    expect(fetchImpl).not.toHaveBeenCalled();
+  });
+
   it('preserves the question for planner fallback when the voice reader cannot read a period', async () => {
     const { ask, router, worker, sourceResolver, fetchImpl } = xperia(null);
     router.route.mockResolvedValue({ type: 'nonconformity', restatement: '不適合', correctedQuestion: null });

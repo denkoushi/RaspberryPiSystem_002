@@ -238,7 +238,8 @@ export class BusinessHermesVoiceUnderstanding {
         ...(conditions.dateFrom ? { dateFrom: conditions.dateFrom, dateTo: conditions.dateTo } : {}) };
       const department = source.fields.find(f => f.field === 'originDepartmentName');
       if (department?.status === 'ambiguous' && !department.truncated) {
-        const selected = selectDepartment(department.candidates, device);
+        // A single matching department is not a choice; asking it back adds a turn without a decision.
+        const selected = department.candidates.length === 1 ? department.candidates[0] : selectDepartment(department.candidates, device);
         if (selected) resolution = applySourceCandidateSelection(resolution, [selected]);
       }
       for (const { field, selected } of resolution.fields) {
