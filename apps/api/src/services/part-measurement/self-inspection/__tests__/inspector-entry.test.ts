@@ -65,6 +65,8 @@ it.each(['10.00', '10.05'])('records only a changed inspector measurement on sav
   expect(insert).toHaveBeenCalledWith({
     data: [expect.objectContaining({
       sessionId, mode: 'INSPECTOR', entryIndex: 0, templateItemId, authenticationId: 'auth',
+      previousApprovedAt: null, previousApprovedByUserId: null, previousApprovedByUsername: null,
+      previousApprovalComment: null, previousOutOfToleranceAcknowledgedAt: null,
       previousValue: new Prisma.Decimal(10), newValue: new Prisma.Decimal('10.05')
     })]
   });

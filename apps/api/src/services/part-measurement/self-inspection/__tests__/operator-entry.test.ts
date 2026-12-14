@@ -231,7 +231,11 @@ describe('self-inspection value revisions', () => {
       instrumentUsages: [], createdAt: now, updatedAt: now,
       values: [
         { templateItemId: 'a', value: new Prisma.Decimal('10.0'), judgementResult: null },
-        { templateItemId: 'b', value: new Prisma.Decimal('12'), judgementResult: null, reviewStatus: 'PENDING' },
+        {
+          templateItemId: 'b', value: new Prisma.Decimal('12'), judgementResult: null, reviewStatus: 'APPROVED',
+          approvedAt: now, approvedByUserId: 'user-1', approvedByUsername: 'reviewer',
+          approvalComment: '確認済み', outOfToleranceAcknowledgedAt: new Date(1000)
+        },
         { templateItemId: 'c', value: null, judgementResult: 'FAIL' }
       ]
     };
@@ -258,7 +262,10 @@ describe('self-inspection value revisions', () => {
         expect.objectContaining({ templateItemId: 'c', previousJudgementResult: 'FAIL', newJudgementResult: 'PASS' }),
         expect.objectContaining({
           sessionId: entry.sessionId, mode: 'OPERATOR', entryIndex: 0, templateItemId: 'b',
-          previousValue: new Prisma.Decimal(12), previousReviewStatus: 'PENDING',
+          previousValue: new Prisma.Decimal(12), previousReviewStatus: 'APPROVED',
+          previousApprovedAt: now, previousApprovedByUserId: 'user-1', previousApprovedByUsername: 'reviewer',
+          previousApprovalComment: '確認済み', previousOutOfToleranceAcknowledgedAt: new Date(1000),
+          changedAt: expect.any(Date),
           newValue: new Prisma.Decimal('10.1'), authenticationId: 'actor-1', employeeNameSnapshot: '作業者'
         })
       ]

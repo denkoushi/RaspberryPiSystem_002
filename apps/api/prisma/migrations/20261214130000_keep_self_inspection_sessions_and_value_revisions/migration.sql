@@ -12,9 +12,15 @@ CREATE TABLE "SelfInspectionMeasurementValueRevision" (
     "previousJudgementResult" "InspectionResult",
     "previousReviewStatus" "SelfInspectionMeasurementReviewStatus",
     "previousFinalReviewStatus" TEXT,
+    "previousApprovedAt" TIMESTAMP(3),
+    "previousApprovedByUserId" TEXT,
+    "previousApprovedByUsername" TEXT,
+    "previousApprovalComment" TEXT,
+    "previousOutOfToleranceAcknowledgedAt" TIMESTAMP(3),
     "newValue" DECIMAL(18,6),
     "newJudgementResult" "InspectionResult",
-    "changedAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    "sequence" BIGSERIAL NOT NULL,
+    "changedAt" TIMESTAMP(3) NOT NULL,
     "authenticationId" TEXT,
     "paperOcrReviewId" TEXT,
     "employeeNameSnapshot" TEXT,
@@ -26,7 +32,10 @@ CREATE TABLE "SelfInspectionMeasurementValueRevision" (
 );
 
 -- CreateIndex
-CREATE INDEX "SelfInspectionValueRevision_idx_history" ON "SelfInspectionMeasurementValueRevision"("sessionId", "mode", "entryIndex", "templateItemId", "changedAt");
+CREATE UNIQUE INDEX "SelfInspectionMeasurementValueRevision_sequence_key" ON "SelfInspectionMeasurementValueRevision"("sequence");
+
+-- CreateIndex
+CREATE INDEX "SelfInspectionValueRevision_idx_history" ON "SelfInspectionMeasurementValueRevision"("sessionId", "mode", "entryIndex", "templateItemId", "sequence");
 
 -- CreateIndex
 CREATE INDEX "SelfInspectionValueRevision_idx_auth" ON "SelfInspectionMeasurementValueRevision"("authenticationId");

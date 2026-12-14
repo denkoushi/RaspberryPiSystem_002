@@ -5178,27 +5178,33 @@ model SelfInspectionMeasurementValue {
 
 /// 確定済み測定点の訂正履歴。現在値の行を再作成しても、訂正時の認証または紙の確定記録を辿れる。
 model SelfInspectionMeasurementValueRevision {
-  id                        String                                      @id @default(uuid())
-  sessionId                 String
-  mode                      SelfInspectionMeasurementActorMode
-  entryIndex                Int
-  templateItemId            String
-  previousValue             Decimal?                                    @db.Decimal(18, 6)
-  previousJudgementResult   InspectionResult?
-  previousReviewStatus      SelfInspectionMeasurementReviewStatus?
-  previousFinalReviewStatus String?
-  newValue                  Decimal?                                    @db.Decimal(18, 6)
-  newJudgementResult        InspectionResult?
-  changedAt                 DateTime                                    @default(now())
-  authenticationId          String?
-  paperOcrReviewId          String?
-  employeeNameSnapshot      String?
-  session                   SelfInspectionSession                       @relation(fields: [sessionId], references: [id], onDelete: Restrict)
-  templateItem              PartMeasurementTemplateItem                 @relation(fields: [templateItemId], references: [id], onDelete: Restrict)
-  authentication            SelfInspectionMeasurementActorAuthentication? @relation(fields: [authenticationId], references: [id], onDelete: Restrict)
-  paperOcrReview            SelfInspectionPaperOcrReview?               @relation(fields: [paperOcrReviewId], references: [id], onDelete: Restrict)
+  id                                   String                                          @id @default(uuid())
+  sessionId                            String
+  mode                                 SelfInspectionMeasurementActorMode
+  entryIndex                           Int
+  templateItemId                       String
+  previousValue                        Decimal?                                        @db.Decimal(18, 6)
+  previousJudgementResult              InspectionResult?
+  previousReviewStatus                 SelfInspectionMeasurementReviewStatus?
+  previousFinalReviewStatus            String?
+  previousApprovedAt                   DateTime?
+  previousApprovedByUserId             String?
+  previousApprovedByUsername           String?
+  previousApprovalComment              String?
+  previousOutOfToleranceAcknowledgedAt DateTime?
+  newValue                             Decimal?                                        @db.Decimal(18, 6)
+  newJudgementResult                   InspectionResult?
+  sequence                             BigInt                                          @unique @default(autoincrement())
+  changedAt                            DateTime
+  authenticationId                     String?
+  paperOcrReviewId                     String?
+  employeeNameSnapshot                 String?
+  session                              SelfInspectionSession                           @relation(fields: [sessionId], references: [id], onDelete: Restrict)
+  templateItem                         PartMeasurementTemplateItem                     @relation(fields: [templateItemId], references: [id], onDelete: Restrict)
+  authentication                       SelfInspectionMeasurementActorAuthentication?   @relation(fields: [authenticationId], references: [id], onDelete: Restrict)
+  paperOcrReview                       SelfInspectionPaperOcrReview?                   @relation(fields: [paperOcrReviewId], references: [id], onDelete: Restrict)
 
-  @@index([sessionId, mode, entryIndex, templateItemId, changedAt], map: "SelfInspectionValueRevision_idx_history")
+  @@index([sessionId, mode, entryIndex, templateItemId, sequence], map: "SelfInspectionValueRevision_idx_history")
   @@index([authenticationId], map: "SelfInspectionValueRevision_idx_auth")
   @@index([paperOcrReviewId], map: "SelfInspectionValueRevision_idx_paper")
   @@index([templateItemId], map: "SelfInspectionValueRevision_idx_item")

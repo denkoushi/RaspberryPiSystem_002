@@ -46,6 +46,14 @@ type RegistrationPatch = {
 export class SelfInspectionPaperImportService {
   async confirmReview(reviewId: string, input: ConfirmSelfInspectionPaperOcrReviewInput) {
     const result = await prisma.$transaction(async (tx) => {
+      const target = await tx.selfInspectionPaperOcrReview.findUnique({
+        where: { id: reviewId },
+        select: { report: { select: { sessionId: true } } }
+      });
+      if (!target) {
+        throw new ApiError(404, 'OCR確認レコードが見つかりません');
+      }
+      await this.lockSessionRow(tx, target.report.sessionId);
       const review = await tx.selfInspectionPaperOcrReview.findUnique({
         where: { id: reviewId },
         include: {
@@ -53,7 +61,7 @@ export class SelfInspectionPaperImportService {
           page: true
         }
       });
-      if (!review) {
+      if (!review || review.report.sessionId !== target.report.sessionId) {
         throw new ApiError(404, 'OCR確認レコードが見つかりません');
       }
       if (review.status === 'CONFIRMED') {
@@ -79,7 +87,6 @@ export class SelfInspectionPaperImportService {
         throw new ApiError(400, '入力件番号が紙帳票ページの範囲外です');
       }
 
-      await this.lockSessionRow(tx, review.report.sessionId);
       const session = await tx.selfInspectionSession.findUnique({
         where: { id: review.report.sessionId },
         include: {
