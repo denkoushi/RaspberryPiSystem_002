@@ -179,7 +179,21 @@ export async function registerBusinessHermesRoutes(
     return { recorded: true };
   });
 
-  // 読み上げを始めた時の長さ。答えの後に届くので、同じ utteranceId の別の1行として記録し、集計で結び付ける。
+  const elapsed = z.number().int().min(0).max(600_000);
+  const voiceMarks = z.object({
+    recordStartAt: z.string().datetime({ offset: true }),
+    lastVoiceMs: elapsed.nullable(),
+    recordStopMs: elapsed.nullable(),
+    transcribeSendMs: elapsed.nullable(),
+    transcribeDoneMs: elapsed.nullable(),
+    chatSendMs: elapsed.nullable(),
+    answerReceivedMs: elapsed.nullable(),
+    ttsStartMs: elapsed.nullable(),
+    endReason: z.string().regex(/^[A-Z_]{1,32}$/),
+    endRule: z.string().regex(/^[a-z_]{1,32}$/).nullable(),
+    outcome: z.enum(['spoken', 'not_spoken', 'error', 'cancelled'])
+  }).strict();
+
   app.post('/assembly/business-hermes/consultations/:id/voice-timing', {
     preHandler: async (request, reply) => {
       await authorizeConsultationWrite(request, reply);
@@ -188,12 +202,22 @@ export async function registerBusinessHermesRoutes(
     const { id } = paramsSchema.parse(request.params);
     const body = z.object({
       utteranceId: z.string().trim().min(1).max(100),
-      ttsStartAfterResponseMs: z.number().int().min(0).max(600_000)
-    }).strict().parse(request.body);
+      ttsStartAfterResponseMs: elapsed.optional(),
+      marks: voiceMarks.optional()
+    }).strict().refine(value => value.ttsStartAfterResponseMs !== undefined || value.marks !== undefined).parse(request.body);
     if (!await assertConsultationWritable(prisma, id, await consultationCaller(request))) {
       return reply.code(404).send({ code: 'BUSINESS_HERMES_CONSULTATION_NOT_FOUND' });
     }
     logger.info({ kind: 'voice-timing-tts', consultationId: id, ...body }, 'Business Hermes voice timing');
+    if (body.marks) {
+      // 計測の1行。保存に失敗しても端末には成功を返す(ログには上で残っている)。
+      const data = { consultationId: id, marks: body.marks };
+      await prisma.voiceUtteranceRecord.upsert({
+        where: { utteranceId: body.utteranceId },
+        create: { utteranceId: body.utteranceId, context: 'grinding-chat', ...data },
+        update: data
+      }).catch(error => logger.warn({ utteranceId: body.utteranceId, code: (error as { code?: string }).code }, 'voice utterance marks not stored'));
+    }
     return reply.code(204).send();
   });
 

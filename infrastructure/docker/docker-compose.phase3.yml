@@ -68,6 +68,7 @@ services:
       SIGNAGE_WEB_CAPTURE_BASE_URL: http://web-blue
     volumes: &api-volumes
       - photo-storage:/app/storage/photos
+      - voice-eval-storage:/app/storage/voice-eval
       - thumbnail-storage:/app/storage/thumbnails
       - pdf-storage:/app/storage/pdfs
       - pdf-pages-storage:/app/storage/pdf-pages
@@ -486,6 +487,9 @@ volumes:
   photo-storage:
     external: true
     name: ${PI5_VOLUME_PREFIX:-docker}_photo-storage
+  voice-eval-storage:
+    external: true
+    name: ${PI5_VOLUME_PREFIX:-docker}_voice-eval-storage
   thumbnail-storage:
     external: true
     name: ${PI5_VOLUME_PREFIX:-docker}_thumbnail-storage

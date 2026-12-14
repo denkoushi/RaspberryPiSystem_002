@@ -13,6 +13,25 @@ import org.junit.Test
 class GrindingVoiceTest {
     private val state = GrindingVoiceState()
 
+    @Test fun questionTimingUsesOneRecordingOriginAndKeepsMissingMarks() {
+        val trace = GrindingVoiceTiming("question")
+        trace.recording = GrindingRecording(5000, "2026-12-14T00:00:00Z", 300, 700, End.SILENCE, "silero_end_wait")
+        trace.transcribeSendMs = trace.elapsed(5710)
+        trace.transcribeDoneMs = trace.elapsed(6310)
+        trace.chatSendMs = trace.elapsed(6600)
+        assertEquals(mapOf("utteranceId" to "question", "speechEndToSendMs" to 900L, "transcribeMs" to 600L),
+            trace.chatTiming())
+        val cancelled = trace.marks("cancelled", null)
+        assertTrue(cancelled.containsKey("ttsStartMs"))
+        assertNull(cancelled["ttsStartMs"])
+        assertEquals("SILENCE", cancelled["endReason"])
+        trace.answerReceivedMs = trace.elapsed(7000)
+        val spoken = trace.marks("spoken", trace.elapsed(7120))
+        assertEquals(2120L, spoken["ttsStartMs"])
+        assertEquals(2000L, spoken["answerReceivedMs"])
+        assertNull(cancelled["answerReceivedMs"])
+    }
+
     private fun cover(now: Long, asleep: Boolean = false, blocked: Boolean = false): Gesture {
         state.proximity(false, now, asleep, blocked)
         return state.proximity(true, now, asleep, blocked)

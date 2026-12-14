@@ -107,6 +107,7 @@ internal class GrindingSpeechDetector(
     /** Which rule ended the recording, e.g. silero_short_wait when speech under 1.5 s waited the long silence. */
     var endRule: String? = null
         private set
+    val lastVoiceFrame get() = if (!hasSpeech) null else (if (usingSilero) lastVoice else volumeLast) / 20 - 1
     val usingSilero get() = turn != null
     val hasSpeech get() = if (usingSilero) lastVoice > 0 else volumeStart >= 0
 
@@ -169,5 +170,41 @@ internal class GrindingSpeechDetector(
         above = if (voice) above + 1 else 0
         if (above >= 3 && volumeStart < 0) volumeStart = now - 60
         if (voice) volumeLast = now
+    }
+}
+
+internal data class GrindingRecording(
+    val start: Long,
+    val recordStartAt: String,
+    val lastVoiceMs: Long?,
+    val recordStopMs: Long,
+    val end: GrindingSpeechDetector.End,
+    val endRule: String?
+)
+
+internal class GrindingVoiceTiming(val utteranceId: String) {
+    var recording: GrindingRecording? = null
+    var consultationId: String? = null
+    @Volatile var transcribeSendMs: Long? = null
+    @Volatile var transcribeDoneMs: Long? = null
+    @Volatile var chatSendMs: Long? = null
+    @Volatile var answerReceivedMs: Long? = null
+
+    fun elapsed(now: Long) = now - requireNotNull(recording).start
+
+    fun chatTiming() = mapOf(
+        "utteranceId" to utteranceId,
+        "speechEndToSendMs" to (requireNotNull(chatSendMs) - requireNotNull(recording).recordStopMs),
+        "transcribeMs" to (requireNotNull(transcribeDoneMs) - requireNotNull(transcribeSendMs))
+    )
+
+    fun marks(outcome: String, ttsStartMs: Long?) = with(requireNotNull(recording)) {
+        mapOf(
+            "recordStartAt" to recordStartAt, "lastVoiceMs" to lastVoiceMs,
+            "recordStopMs" to recordStopMs, "transcribeSendMs" to transcribeSendMs,
+            "transcribeDoneMs" to transcribeDoneMs, "chatSendMs" to chatSendMs,
+            "answerReceivedMs" to answerReceivedMs, "ttsStartMs" to ttsStartMs,
+            "endReason" to end.name, "endRule" to endRule, "outcome" to outcome
+        )
     }
 }

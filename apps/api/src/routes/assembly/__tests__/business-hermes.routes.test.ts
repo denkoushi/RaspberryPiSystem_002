@@ -316,6 +316,26 @@ describe('business Hermes routes', () => {
       payload: { utteranceId: 'utt-1', ttsStartAfterResponseMs: 120 }
     });
     expect(tts.statusCode).toBe(204);
+    const upsert = vi.spyOn(prisma.voiceUtteranceRecord, 'upsert').mockResolvedValue({} as never);
+    const postMarks = (marks?: object) => fixture.app.inject({
+      method: 'POST', url: `/assembly/business-hermes/consultations/${id}/voice-timing`,
+      headers: { authorization: `Bearer ${token}` }, payload: { utteranceId: timing.utteranceId, marks }
+    });
+    const marks = {
+      recordStartAt: '2026-12-14T00:00:00Z', lastVoiceMs: 300, recordStopMs: 700,
+      transcribeSendMs: 710, transcribeDoneMs: 1310, chatSendMs: 1600, answerReceivedMs: 2000,
+      ttsStartMs: null, endReason: 'SILENCE', endRule: 'silero_end_wait', outcome: 'not_spoken'
+    };
+    expect((await postMarks(marks)).statusCode).toBe(204);
+    expect(upsert).toHaveBeenCalledWith(expect.objectContaining({
+      where: { utteranceId: timing.utteranceId }, update: { consultationId: id, marks }
+    }));
+    expect((await postMarks()).statusCode).toBe(400);
+    for (const invalid of [
+      { recordStartAt: 'now' }, { lastVoiceMs: -1 }, { chatSendMs: 0.5 }, { ttsStartMs: 600001 },
+      { endReason: 'silence' }, { endRule: 'BAD' }, { outcome: 'unknown' }, { extra: true }, { recordStopMs: undefined }
+    ]) expect((await postMarks({ ...marks, ...invalid })).statusCode).toBe(400);
+    expect(upsert).toHaveBeenCalledTimes(1);
     vi.spyOn(prisma.clientDevice, 'findUnique').mockResolvedValue({ id: 'device-a' } as never);
     owner.mockResolvedValue({ createdByUserId: null, createdByClientDeviceId: 'device-b' } as never);
     const foreign = await fixture.app.inject({

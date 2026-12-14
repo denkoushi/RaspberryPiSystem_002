@@ -4,6 +4,10 @@
 # remains the source of truth for the resolved volume name and bind device;
 # these entries bind each logical key to its host suffix and API mount.
 pi5_phase3_storage_contract:
+  - logical_key: voice-eval-storage
+    suffix: voice-eval
+    runtime_path: /app/storage/voice-eval
+    mode: '0700'
   - logical_key: photo-storage
     suffix: photos
     runtime_path: /app/storage/photos

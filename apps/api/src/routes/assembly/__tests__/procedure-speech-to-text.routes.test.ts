@@ -1,10 +1,13 @@
-import { mkdtemp, open, rm } from 'node:fs/promises';
+import { randomUUID } from 'node:crypto';
+import { mkdtemp, open, readFile, readdir, rm, stat, utimes, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import Fastify from 'fastify';
 import multipart from '@fastify/multipart';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { pruneVoiceAudio } from '../../../services/voice-eval/voice-utterance-store.js';
+import { logger } from '../../../lib/logger.js';
 import { env } from '../../../config/env.js';
 import { prisma } from '../../../lib/prisma.js';
 import * as meetingAdapter from '../../../services/inference/adapters/http-meeting-transcription.adapter.js';
@@ -278,5 +281,72 @@ describe('procedure meeting transcription routes', () => {
     registerMeetingWriter();
     vi.spyOn(prisma.procedureMeetingTranscriptionJob, 'findFirst').mockResolvedValue(null);
     expect((await app.inject({ method: 'GET', url: `${meetings}/00000000-0000-4000-8000-000000000001` })).statusCode).toBe(404);
+  });
+});
+
+describe('grinding voice recordings', () => {
+  let dir: string;
+  const utteranceId = randomUUID();
+  const send = (context: string, id?: string, size = 5) => app.inject({
+    method: 'POST', url: `${base}/transcribe`, payload: upload(size, contextPart(context)),
+    headers: { ...headers, 'x-grinding-speech-end': 'limit', ...(id && { 'x-grinding-utterance-id': id }) }
+  });
+  beforeEach(async () => {
+    dir = await mkdtemp(join(tmpdir(), 'voice-eval-'));
+    vi.stubEnv('VOICE_EVAL_STORAGE_DIR', dir);
+    vi.spyOn(prisma.voiceUtteranceRecord, 'upsert').mockResolvedValue({} as never);
+    register();
+  });
+  afterEach(async () => {
+    vi.unstubAllEnvs();
+    await rm(dir, { recursive: true, force: true });
+  });
+
+  it('stores the original bytes and transcript independently', async () => {
+    expect((await send('grinding-chat', utteranceId)).statusCode).toBe(200);
+    const audioPath = join(dir, utteranceId + '.wav');
+    const upsert = prisma.voiceUtteranceRecord.upsert;
+    await vi.waitFor(() => expect(upsert).toHaveBeenCalledTimes(2));
+    expect(upsert).toHaveBeenCalledWith(expect.objectContaining({
+      where: { utteranceId }, update: { audioPath, audioBytes: 5, speechEnd: 'limit', context: 'grinding-chat' }
+    }));
+    expect(upsert).toHaveBeenCalledWith(expect.objectContaining({ where: { utteranceId }, update: { transcript: '棚' } }));
+    expect((await stat(dir)).mode & 0o777).toBe(0o700);
+    expect((await stat(audioPath)).mode & 0o777).toBe(0o600);
+    expect(await readFile(audioPath)).toEqual(Buffer.from('AAAAA'));
+  });
+
+  it.each([['procedure-grinding', utteranceId], ['grinding-chat', undefined], ['grinding-chat', '../bad']])(
+    'skips storage for context %s and id %s', async (context, id) => {
+      expect((await send(context!, id)).statusCode).toBe(200);
+      expect(prisma.voiceUtteranceRecord.upsert).not.toHaveBeenCalled();
+      expect(await readdir(dir)).toEqual([]);
+    }
+  );
+
+  it('still transcribes when the audio directory cannot be created', async () => {
+    const warn = vi.spyOn(logger, 'warn');
+    await writeFile(join(dir, 'blocked'), '');
+    vi.stubEnv('VOICE_EVAL_STORAGE_DIR', join(dir, 'blocked'));
+    expect((await send('grinding-chat', utteranceId)).statusCode).toBe(200);
+    await vi.waitFor(() => expect(warn).toHaveBeenCalledWith(expect.objectContaining({ stage: 'audio' }), expect.any(String)));
+  });
+
+  it('prunes expired and excess recordings only', async () => {
+    const old = randomUUID() + '.wav';
+    const excess = randomUUID() + '.wav';
+    for (const [name, days] of [[old, 31], [excess, 1], ['other.wav', 31]] as const) {
+      const path = join(dir, name);
+      await writeFile(path, '');
+      const time = new Date(Date.now() - days * 86_400_000);
+      await utimes(path, time, time);
+    }
+    for (let i = 0; i < 2000; i++) await writeFile(join(dir, randomUUID() + '.wav'), '');
+    await pruneVoiceAudio(dir);
+    const kept = await readdir(dir);
+    expect(kept).toHaveLength(2001);
+    expect(kept).toContain('other.wav');
+    expect(kept).not.toContain(old);
+    expect(kept).not.toContain(excess);
   });
 });

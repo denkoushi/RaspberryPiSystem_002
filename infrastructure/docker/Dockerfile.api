@@ -199,6 +199,7 @@ RUN case "${INSTALL_PLAYWRIGHT_CHROMIUM}" in \
 # Stable runtime boundary. Normal API source changes must not invalidate the
 # OCR, production dependency, or Chromium layers above this point.
 RUN mkdir -p /app/storage/photos \
+  /app/storage/voice-eval \
   /app/storage/thumbnails \
   /app/storage/pdfs \
   /app/storage/pdf-pages \
@@ -219,6 +220,7 @@ RUN mkdir -p /app/storage/photos \
   /app/storage/pallet-tracking \
   /app/storage/.integrity \
   && chown -R node:node /app/storage \
+  && chmod 0700 /app/storage/voice-eval \
   && rm -rf /usr/local/lib/node_modules/npm
 
 FROM api-runtime AS api
