@@ -1,29 +1,13 @@
-import { createRequire } from 'node:module';
-import { dirname, join } from 'node:path';
-import { setImmediate } from 'node:timers/promises';
+import { fork } from 'node:child_process';
 import { hiraganaToKatakana } from '@raspi-system/part-search-core';
-import kuromoji, { type IpadicFeatures, type Tokenizer } from 'kuromoji';
 
 import { getSpeechHintWords, SPEECH_CHAT_CONTEXT } from './procedure-speech-hints.js';
-
-type Dictionary = Tokenizer<IpadicFeatures>;
-let dictionary: Promise<Dictionary> | undefined;
-
-function loadDictionary() {
-  return dictionary ??= new Promise<Dictionary>((resolve, reject) => {
-    const pkg = createRequire(import.meta.url).resolve('kuromoji/package.json');
-    kuromoji.builder({ dicPath: join(dirname(pkg), 'dict') }).build((err, tokenizer) => {
-      // A failed load must not stick: the next vocabulary refresh tries again.
-      if (err) { dictionary = undefined; reject(err); }
-      else resolve(tokenizer);
-    });
-  });
-}
+import { speechTokens, type SpeechLexicon, type SpeechToken as Token } from './procedure-speech-lattice.js';
 
 export type ReadingIndex = {
-  tokenizer: Dictionary;
+  lexicon: SpeechLexicon;
   words: Set<string>;
-  readings: Map<string, Set<string>>;
+  readings: Map<string, string[]>;
   maxReadingLength: number;
   screen: Map<string, number>;
   sequences: Set<string>;
@@ -31,7 +15,7 @@ export type ReadingIndex = {
 };
 
 // 助詞だけの一致には点を付けない。助詞とその先の語を一緒に照合し、句読点で止める。
-function neighbor(tokens: IpadicFeatures[], i: number, step: 1 | -1) {
+export function neighbor(tokens: Token[], i: number, step: 1 | -1) {
   let value = '';
   for (; tokens[i] && tokens[i].pos !== '記号'; i += step) {
     const t = tokens[i];
@@ -41,69 +25,48 @@ function neighbor(tokens: IpadicFeatures[], i: number, step: 1 | -1) {
   return '';
 }
 
-export async function buildReadingIndex(words: Set<string>, questions: string[] = [],
+export function buildReadingIndex(words: Set<string>, questions: string[] = [],
   hints = getSpeechHintWords(SPEECH_CHAT_CONTEXT)): Promise<ReadingIndex> {
-  const tokenizer = await loadDictionary();
-  const readings = new Map<string, Set<string>>();
-  const related = hints.filter(h => h.length >= 2);
-  const screen = new Map(hints.map(h => [h, 2]));
-  const sequences = new Set<string>();
-  const history = new Map<string, number>();
-  // 業務語・画面ヒントの中の並びと、左右の文脈が揃った確定履歴を分ける。
-  function countSequences(tokens: IpadicFeatures[], confirmed = false) {
-    for (let i = 0; i < tokens.length; i++) {
-      const left = neighbor(tokens, i - 1, -1);
-      let word = '';
-      for (let j = i; j < Math.min(i + 4, tokens.length); j++) {
-        word += tokens[j].surface_form;
-        const right = neighbor(tokens, j + 1, 1);
-        if (confirmed) {
-          const key = JSON.stringify([left, word, right]);
-          history.set(key, (history.get(key) ?? 0) + 1);
-        } else {
-          if (left) sequences.add(left + word);
-          if (right) sequences.add(word + right);
-        }
-      }
-    }
-  }
-  let maxReadingLength = 0;
-  let count = 0;
-  for (const word of words) {
-    if (++count % 250 === 0) await setImmediate();
-    if (!screen.has(word) && related.some(h => word.includes(h) || h.includes(word))) screen.set(word, 1);
-    const tokens = tokenizer.tokenize(word);
-    countSequences(tokens);
-    if (tokens.some(t => !t.reading || t.reading === '*')) continue;
-    const reading = tokens.map(t => t.reading).join('');
-    if (reading.replace(/[ャュョァィゥェォヮ]/g, '').length < 3) continue;
-    const forms = readings.get(reading) ?? new Set<string>();
-    forms.add(word);
-    readings.set(reading, forms);
-    maxReadingLength = Math.max(maxReadingLength, reading.length);
-  }
-  for (const text of hints) {
-    if (words.has(text)) continue;
-    if (++count % 25 === 0) await setImmediate();
-    countSequences(tokenizer.tokenize(text));
-  }
-  for (const text of questions) {
-    if (++count % 25 === 0) await setImmediate();
-    countSequences(tokenizer.tokenize(text), true);
-  }
-  return { tokenizer, words, readings, maxReadingLength, screen, sequences, history };
+  const source = import.meta.url.endsWith('.ts');
+  const entry = new URL(source ? './procedure-speech-reading-builder.ts' : './procedure-speech-reading-builder.js', import.meta.url);
+  return new Promise((resolve, reject) => {
+    const child = fork(entry, {
+      execArgv: source ? ['--import', 'tsx'] : [],
+      stdio: ['ignore', 'inherit', 'pipe', 'ipc'],
+      serialization: 'advanced'
+    });
+    let result: Omit<ReadingIndex, 'words'> | undefined;
+    let stderr = '';
+    child.stderr?.setEncoding('utf8').on('data', chunk => { stderr = (stderr + chunk).slice(-1024); });
+    let timedOut = false;
+    const timer = setTimeout(() => {
+      timedOut = true;
+      child.kill('SIGKILL');
+    }, 10 * 60 * 1000);
+    child.once('message', (index: Omit<ReadingIndex, 'words'>) => { result = index; });
+    child.once('error', error => {
+      clearTimeout(timer);
+      reject(new Error(`Speech reading index build failed (timeout=${timedOut}): ${error.message} ${stderr}`));
+    });
+    child.once('close', (code, signal) => {
+      clearTimeout(timer);
+      if (code === 0 && result && !timedOut) resolve({ ...result, words });
+      else reject(new Error(`Speech reading index build failed (code=${code}, signal=${signal}, timeout=${timedOut}): ${stderr}`));
+    });
+    child.once('spawn', () => child.send({ words, questions, hints }));
+  });
 }
 
 const kana = /^[ぁ-ゖァ-ヺー]+$/u;
 
 // Only nouns and prefixes join a span: kana verbs and particles (とっ+て) must never become a business word.
 // Unknown kana have no IPADIC reading, but their surface gives the reading directly.
-function heardReading(token: IpadicFeatures) {
+function heardReading(token: Token) {
   const form = token.surface_form;
-  const isKana = kana.test(form);
   if (token.pos !== '名詞' && token.pos !== '接頭詞') return '';
-  if (token.reading && token.reading !== '*') return token.reading;
-  return isKana ? hiraganaToKatakana(form) : '';
+  // 既知語の空文字は照合対象外。未知語だけが読み未定義。
+  if (token.reading !== undefined) return token.reading;
+  return kana.test(form) ? hiraganaToKatakana(form) : '';
 }
 
 type Span = { start: number; end: number };
@@ -111,7 +74,7 @@ type Hit = Span & { from: string; forms: string[] };
 export type SpeechReplacement = { start: number; from: string; to: string };
 
 export function matchReadings(text: string, index: ReadingIndex, canonical = false) {
-  const tokens = index.tokenizer.tokenize(text);
+  const tokens = speechTokens(text, index.lexicon);
   // Spans are character offsets in the heard text.
   const offsets: number[] = [0];
   for (const t of tokens) offsets.push(offsets[offsets.length - 1] + t.surface_form.length);
@@ -135,14 +98,11 @@ export function matchReadings(text: string, index: ReadingIndex, canonical = fal
       // A heard business word is still offered its same-reading business words; the score decides.
       const business = index.readings.get(reading);
       if (!business) continue;
-      const forms = canonical ? [reading] : [...business].filter(form => form !== from);
+      const forms = canonical ? [reading] : business.filter(form => form !== from);
       if (forms.length) hits.push({ start: offsets[start], end: offsets[i + 1], from, forms });
     }
   }
-  // Hiragana is split unreliably (今日のけんさく → 今日/のけん/さく), so it is also matched as text.
-  // Kana that reads as a verb with a particle or auxiliary (とっ+て) and no noun never becomes a business word;
-  // a split into bare verbs (けん+さく) is kept, as hiragana nouns are often split that way.
-  // 全辞書の走査を避け、発話中のひらがなだけを索引で引く。
+  // ひらがなは語の境界をまたぐため、発話中で重なる語の品詞で判定する。
   for (const run of text.matchAll(/[ぁ-ゖー]{3,}/gu)) {
     const kanaRun = hiraganaToKatakana(run[0]);
     for (let i = 0; i <= kanaRun.length - 3; i++) {
@@ -155,7 +115,7 @@ export function matchReadings(text: string, index: ReadingIndex, canonical = fal
         const parts = tokens.filter((_, i) => offsets[i] < span.end && span.start < offsets[i + 1]);
         const noun = parts.some(t => t.pos === '名詞' || t.pos === '接頭詞');
         const inflected = parts.some(t => t.pos === '助詞' || t.pos === '助動詞');
-        if (noun || !inflected) hits.push({ ...span, from: heard, forms: canonical ? [reading] : [...set].filter(form => form !== heard) });
+        if (noun || !inflected) hits.push({ ...span, from: heard, forms: canonical ? [reading] : set.filter(form => form !== heard) });
       }
     }
   }

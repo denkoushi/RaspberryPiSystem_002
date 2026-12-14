@@ -104,6 +104,7 @@ class Pi5VolumeMaterializerTest(unittest.TestCase):
     def test_rendered_production_and_staging_models_cover_all_declared_mounts(self) -> None:
         expected_suffixes = {
             "photos",
+            "voice-eval",
             "thumbnails",
             "pdfs",
             "pdf-pages",

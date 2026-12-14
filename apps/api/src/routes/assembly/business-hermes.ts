@@ -2,6 +2,7 @@ import type { FastifyInstance, FastifyRequest, FastifyReply } from 'fastify';
 import { z } from 'zod';
 
 import { authorizeRoles } from '../../lib/auth.js';
+import { saveVoiceMarks, voiceElapsedMs, voiceMarks } from '../../services/voice-eval/voice-utterance-store.js';
 import { prisma } from '../../lib/prisma.js';
 import { assertConsultationWritable } from '../../services/business-hermes/business-hermes-consultation-owner.js';
 import { logger } from '../../lib/logger.js';
@@ -54,8 +55,8 @@ const chatBodySchema = z.object({
   // 端末で測った長さ(ms)。speechEndToSendMs は話し終わりから送信までの全体で、transcribeMs を含む。
   voiceTiming: z.object({
     utteranceId: z.string().trim().min(1).max(100),
-    speechEndToSendMs: z.number().int().min(0).max(600_000),
-    transcribeMs: z.number().int().min(0).max(600_000)
+    speechEndToSendMs: voiceElapsedMs,
+    transcribeMs: voiceElapsedMs
   }).strict().optional()
 }).strict().superRefine((body, ctx) => {
   if (body.speechAlternatives && !body.consultationId) ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['consultationId'], message: 'speechAlternatives requires consultation chat' });
@@ -179,21 +180,26 @@ export async function registerBusinessHermesRoutes(
     return { recorded: true };
   });
 
-  // 読み上げを始めた時の長さ。答えの後に届くので、同じ utteranceId の別の1行として記録し、集計で結び付ける。
   app.post('/assembly/business-hermes/consultations/:id/voice-timing', {
     preHandler: async (request, reply) => {
       await authorizeConsultationWrite(request, reply);
     }, config: { rateLimit: { max: 30, timeWindow: '1 minute' } }
   }, async (request, reply) => {
     const { id } = paramsSchema.parse(request.params);
-    const body = z.object({
-      utteranceId: z.string().trim().min(1).max(100),
-      ttsStartAfterResponseMs: z.number().int().min(0).max(600_000)
-    }).strict().parse(request.body);
+    const ttsStartAfterResponseMs = voiceElapsedMs;
+    const body = z.union([
+      z.object({
+        utteranceId: z.string().uuid(),
+        ttsStartAfterResponseMs: ttsStartAfterResponseMs.optional(),
+        marks: voiceMarks
+      }).strict(),
+      z.object({ utteranceId: z.string().trim().min(1).max(100), ttsStartAfterResponseMs }).strict()
+    ]).parse(request.body);
     if (!await assertConsultationWritable(prisma, id, await consultationCaller(request))) {
       return reply.code(404).send({ code: 'BUSINESS_HERMES_CONSULTATION_NOT_FOUND' });
     }
     logger.info({ kind: 'voice-timing-tts', consultationId: id, ...body }, 'Business Hermes voice timing');
+    if ('marks' in body) await saveVoiceMarks(body.utteranceId, body.marks, id);
     return reply.code(204).send();
   });
 
