@@ -8,6 +8,7 @@ import { SpeechToTextUpstreamError, type SpeechToTextPort } from '../../inferenc
 import * as runtimeController from '../../inference/runtime/get-local-llm-runtime-controller.js';
 import * as hints from '../procedure-speech-hints.js';
 import * as reading from '../procedure-speech-reading.js';
+import * as vocabulary from '../procedure-speech-vocabulary.js';
 import { getSpeechIndex, refreshSpeechVocabulary } from '../procedure-speech-vocabulary.js';
 import type { SpeechSentenceScorer } from '../procedure-speech-rescorer.js';
 import { ProcedureSpeechToTextService } from '../procedure-speech-to-text.service.js';
@@ -87,15 +88,6 @@ describe('procedure speech to text service', () => {
       expect(scorer).toHaveBeenCalledExactlyOnceWith([heard, candidate], expect.any(AbortSignal));
       expect(result.text).toBe(preferred === '機械課' ? candidate : heard);
     });
-    it('corrects an unknown katakana word without scoring and offers the original text', async () => {
-      const info = vi.spyOn(logger, 'info').mockImplementation(() => {});
-      const scorer = favour('ケンサク');
-      expect(await say('ケンサクの予定', 'grinding-chat', scorer)).toEqual({
-        text: '研削の予定', alternatives: [{ text: 'ケンサクの予定', replacements: [{ from: '研削', to: 'ケンサク' }] }]
-      });
-      expect(scorer).not.toHaveBeenCalled();
-      expect(info).toHaveBeenCalledWith(expect.objectContaining({ chosen: 'instant', matchMs: expect.any(Number) }), 'assembly_procedure_speech_homophone_candidate');
-    });
     it('scores each business word for an ambiguous kana reading', async () => {
       const ambiguous = await reading.buildReadingIndex(new Set(['研削', '検索']));
       const scorer = favour('検索');
@@ -105,14 +97,6 @@ describe('procedure speech to text service', () => {
       expect(result.text).toBe('検索の予定');
       expect(result.alternatives).toContainEqual({ text: '研削の予定', replacements: [{ from: '検索', to: '研削' }] });
       expect(result.scoreMargin).toBe(4);
-    });
-    it('applies instant corrections before scoring even the baseline', async () => {
-      const scorer = favour('機械化');
-      expect(await say('ケンサクと機械化', 'grinding-chat', scorer)).toEqual({
-        text: '研削と機械化', scoreMargin: 4,
-        alternatives: [{ text: '研削と機械課', replacements: [{ from: '機械化', to: '機械課' }] }]
-      });
-      expect(scorer).toHaveBeenCalledExactlyOnceWith(['研削と機械化', '研削と機械課'], expect.any(AbortSignal));
     });
     it('keeps the transcript before loading, on first failure and with an empty index', async () => {
       const scorer = favour('研削');
@@ -143,24 +127,35 @@ describe('procedure speech to text service', () => {
     it('never turns kana verbs and particles into a business word', async () => {
       const verbIndex = await reading.buildReadingIndex(new Set(['取手', '研削']));
       const match = reading.matchReadings('措置をとっていました', verbIndex);
-      expect([match.instant, match.pairs]).toEqual([[], []]);
+      expect(match.pairs).toEqual([]);
+    });
+    it('scores an unknown katakana word instead of replacing it at once', async () => {
+      const scorer = favour('研削');
+      expect((await say('製番でケンサクして', 'grinding-chat', scorer)).text).toBe('製番で研削して');
+      expect(scorer).toHaveBeenCalledExactlyOnceWith(['製番でケンサクして', '製番で研削して'], expect.any(AbortSignal));
+    });
+    it('still offers a longer business word when a shorter one is also in the vocabulary', async () => {
+      const wide = await reading.buildReadingIndex(new Set(['機械', '機械課', '研削', '研削盤']));
+      expect(reading.matchReadings('機械化の最近の不適合3件', wide).pairs).toEqual([{ from: '機械化', to: '機械課' }]);
+      expect(reading.matchReadings('研削版の予定', wide).pairs).toEqual([{ from: '研削版', to: '研削盤' }]);
+    });
+    it('offers a same-reading business word even when the heard word is a business word too', async () => {
+      const both = await reading.buildReadingIndex(new Set(['研削', '検索']));
+      expect(reading.matchReadings('今日の検索の予定', both).pairs).toEqual([{ from: '検索', to: '研削' }]);
+    });
+    it('keeps the other vocabulary sources when one table fails', async () => {
+      const db = new Proxy({}, { get: (_, model) => ({ findMany: async (args: { select: Record<string, true> }) => {
+        if (model === 'machine') throw new Error('private');
+        return model === 'employee' && 'section' in args.select ? [{ section: '機械課' }] : [];
+      } }) });
+      const found = await vocabulary.readSpeechVocabulary(db as never);
+      expect(found.has('機械課')).toBe(true);
+      expect(found.has('研削')).toBe(true);
     });
     it('protects exact business terms while replacing other occurrences on token boundaries', async () => {
       const protectedIndex = await reading.buildReadingIndex(new Set(['研削', '検索結果', '組立1課', '機械課', '機械化1課']));
       const match = reading.matchReadings('検索結果と検索と機械化1課', protectedIndex);
       expect(match.render(match.pairs)).toBe('検索結果と研削と機械化1課');
-    });
-    it('limits the reverse replacements to ten for instant corrections', async () => {
-      const many = await reading.buildReadingIndex(new Set([
-        '研削', '検査', '伝票', '進捗', '履歴', '完了', '機械', '工場', '作業', '確認', '予定', '製品', '生産'
-      ]));
-      const heard = [...many.readings.keys()].join('、');
-      vi.mocked(port.transcribe).mockResolvedValue(heard);
-      const scorer = favour('研削');
-      const result = await new ProcedureSpeechToTextService(port, scorer, () => many).transcribe(audio, 'audio/webm', signal, 'grinding-chat');
-      expect(result.alternatives?.[0].replacements).toHaveLength(10);
-      expect(result.alternatives?.[0].text).toBe(heard);
-      expect(scorer).not.toHaveBeenCalled();
     });
     it('matches one sentence in under 5 ms excluding dictionary and index construction', () => {
       const start = performance.now();

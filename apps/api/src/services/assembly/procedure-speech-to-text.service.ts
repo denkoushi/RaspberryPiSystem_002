@@ -87,20 +87,16 @@ export class ProcedureSpeechToTextService {
           const index = this.getIndex();
           if (!index || !index.readings.size) return { text: heard };
           const started = performance.now();
-          const { instant, pairs, render } = matchReadings(heard, index);
+          const { pairs, render } = matchReadings(heard, index);
           const matchMs = Math.round((performance.now() - started) * 100) / 100;
           const wordCount = index.words.size;
           // A slow match must not delay the answer: skip the correction and keep the heard text.
-          if (matchMs > MATCH_BUDGET_MS || (!instant.length && !pairs.length)) {
+          if (matchMs > MATCH_BUDGET_MS || !pairs.length) {
             logger.info({ context: hintKey, chosen: matchMs > MATCH_BUDGET_MS ? 'skipped' : 'none', recognitionMs, matchMs, wordCount }, 'assembly_procedure_speech_homophone_candidate');
             return { text: heard };
           }
-          if (instant.length && !pairs.length) {
-            logger.info({ context: hintKey, replacements: instant, chosen: 'instant', recognitionMs, matchMs, wordCount }, 'assembly_procedure_speech_homophone_candidate');
-            return { text: render([]), alternatives: [{ text: heard, replacements: pairsBetween(instant, []).slice(0, 10) }] };
-          }
-          if (pairs.length) {
-            const base = render([]);
+          {
+            const base = heard;
             const candidates: Candidate[] = [{ text: base, replacements: [] }];
             for (const subset of subsetsBySize(pairs)) {
               if (new Set(subset.map(p => p.from)).size !== subset.length) continue;

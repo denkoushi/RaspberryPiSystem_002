@@ -27,8 +27,14 @@ export async function readSpeechVocabulary(db: Db) {
     }
   }
   getSpeechHintWords('grinding-chat').forEach(add);
-  for (const source of sources) {
-    for (const row of await source(db)) {
+  for (const [i, source] of sources.entries()) {
+    // One failing table must not drop the rest (or the fixed hint words).
+    let rows: Record<string, string | null>[];
+    try { rows = await source(db); } catch (error) {
+      logger.warn({ source: i, err: error instanceof Error ? error.name : 'unknown' }, 'assembly_procedure_speech_vocabulary_source_failed');
+      continue;
+    }
+    for (const row of rows) {
       add(Object.values(row)[0]);
       if (words.size >= 50_000) return words;
     }
@@ -47,8 +53,8 @@ export async function refreshSpeechVocabulary(load: () => Promise<Set<string>>) 
     current = await buildReadingIndex(words);
     // rss before/after shows the resident memory the dictionary adds (first build) in production logs.
     logger.info({ wordCount: words.size, readingCount: current.readings.size, buildMs: Math.round(performance.now() - started), rssBeforeMb, rssAfterMb: Math.round(process.memoryUsage().rss / 1e6) }, 'assembly_procedure_speech_vocabulary_built');
-  } catch {
-    logger.warn({ buildMs: Math.round(performance.now() - started) }, 'assembly_procedure_speech_vocabulary_failed');
+  } catch (error) {
+    logger.warn({ err: error instanceof Error ? error.message.slice(0, 200) : 'unknown', buildMs: Math.round(performance.now() - started) }, 'assembly_procedure_speech_vocabulary_failed');
   }
 }
 

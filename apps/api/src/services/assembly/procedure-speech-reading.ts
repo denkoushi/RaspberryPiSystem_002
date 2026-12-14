@@ -10,7 +10,8 @@ function loadDictionary() {
   return dictionary ??= new Promise<Dictionary>((resolve, reject) => {
     const pkg = createRequire(import.meta.url).resolve('kuromoji/package.json');
     kuromoji.builder({ dicPath: join(dirname(pkg), 'dict') }).build((err, tokenizer) => {
-      if (err) reject(err);
+      // A failed load must not stick: the next vocabulary refresh tries again.
+      if (err) { dictionary = undefined; reject(err); }
       else resolve(tokenizer);
     });
   });
@@ -51,12 +52,13 @@ function heardReading(token: IpadicFeatures) {
   return isKana ? form.replace(/[ぁ-ゖ]/gu, c => String.fromCharCode(c.charCodeAt(0) + 96)) : '';
 }
 
-type Hit = { start: number; end: number; from: string; forms: Set<string>; instant: boolean };
+type Hit = { start: number; end: number; from: string; forms: string[] };
 type Pair = { from: string; to: string };
 
 export function matchReadings(text: string, index: ReadingIndex) {
   const tokens = index.tokenizer.tokenize(text);
-  const occupied = new Set<number>();
+  // Exact business terms in the heard text, as token spans.
+  const exact: { start: number; end: number }[] = [];
   const hits: Hit[] = [];
   for (let start = 0; start < tokens.length; start++) {
     // Protect exact terms even with digits, missing readings or more than four tokens.
@@ -64,53 +66,48 @@ export function matchReadings(text: string, index: ReadingIndex) {
     for (let i = start; i < tokens.length; i++) {
       surface += tokens[i].surface_form;
       if (surface.length > 40) break; // At most 20 Unicode code points.
-      if (index.words.has(surface)) {
-        for (let j = start; j <= i; j++) occupied.add(j);
-      }
+      if (index.words.has(surface)) exact.push({ start, end: i + 1 });
     }
     let from = '';
     let reading = '';
-    let unknown = true;
     for (let i = start; i < Math.min(start + 4, tokens.length); i++) {
-      const token = tokens[i];
-      const part = heardReading(token);
+      const part = heardReading(tokens[i]);
       if (!part) break;
-      from += token.surface_form;
+      from += tokens[i].surface_form;
       reading += part;
-      unknown &&= token.word_type === 'UNKNOWN';
-      const forms = index.readings.get(reading);
-      if (forms && !forms.has(from)) {
-        hits.push({ start, end: i + 1, from, forms, instant: forms.size === 1 && (unknown || kana.test(from)) });
-      }
+      // A heard business word is still offered its same-reading business words; the score decides.
+      const forms = [...(index.readings.get(reading) ?? [])].filter(form => form !== from);
+      if (forms.length) hits.push({ start, end: i + 1, from, forms });
     }
   }
 
+  // An exact term protects only against shorter hits: 検索結果 keeps 検索, but 機械 does not block 機械化→機械課.
+  const overlaps = (a: { start: number; end: number }, b: { start: number; end: number }) => a.start < b.end && b.start < a.end;
+  const length = (a: { start: number; end: number }) => a.end - a.start;
   const selected: Hit[] = [];
-  for (const hit of hits.sort((a, b) => (b.end - b.start) - (a.end - a.start))) {
-    if (tokens.slice(hit.start, hit.end).some((_, i) => occupied.has(hit.start + i))) continue;
+  for (const hit of hits.sort((a, b) => length(b) - length(a) || a.start - b.start)) {
+    if (exact.some(e => length(e) > length(hit) && overlaps(e, hit))) continue;
+    if (selected.some(s => overlaps(s, hit))) continue;
     selected.push(hit);
-    for (let i = hit.start; i < hit.end; i++) occupied.add(i);
   }
   selected.sort((a, b) => a.start - b.start);
-  const instant: Pair[] = [];
   const pairs: Pair[] = [];
   for (const hit of selected) {
-    const list = hit.instant ? instant : pairs;
     for (const to of hit.forms) {
-      if (list === pairs && pairs.length === 3) break;
-      if (!list.some(p => p.from === hit.from && p.to === to)) list.push({ from: hit.from, to });
+      if (pairs.length === 3) break;
+      if (!pairs.some(p => p.from === hit.from && p.to === to)) pairs.push({ from: hit.from, to });
     }
   }
 
   function render(subset: readonly Pair[]) {
     const parts = tokens.map(t => t.surface_form);
     for (const hit of selected) {
-      const pair = (hit.instant ? instant : subset).find(p => p.from === hit.from && hit.forms.has(p.to));
+      const pair = subset.find(p => p.from === hit.from && hit.forms.includes(p.to));
       if (!pair) continue;
       parts[hit.start] = pair.to;
       parts.fill('', hit.start + 1, hit.end);
     }
     return parts.join('');
   }
-  return { instant, pairs, render };
+  return { pairs, render };
 }

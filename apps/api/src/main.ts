@@ -67,7 +67,6 @@ if (process.env['NODE_ENV'] !== 'test') {
 
       // Every process that answers voice requests builds its own business vocabulary in the background.
       const stopSpeechVocabulary = env.PROCEDURE_SPEECH_TO_TEXT_HINTS_ENABLED ? startSpeechVocabulary(prisma) : null;
-      app.addHook('onClose', async () => stopSpeechVocabulary?.());
 
       const schedulerRuntime = isCandidateValidationMode() ? null : await startSchedulerRuntime(app);
       if (schedulerRuntime === null) {
@@ -78,6 +77,7 @@ if (process.env['NODE_ENV'] !== 'test') {
       const shutdown = async (signal: string) => {
         try {
           logger.info({ signal }, 'Shutting down API server');
+          stopSpeechVocabulary?.();
           if (schedulerRuntime !== null) await schedulerRuntime.stop();
           await app.close();
         } catch (err) {
