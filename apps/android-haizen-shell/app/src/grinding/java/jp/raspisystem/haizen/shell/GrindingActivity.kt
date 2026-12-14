@@ -385,7 +385,7 @@ class GrindingActivity : ComponentActivity() {
         screen.showMicrophone(true)
         beeper.play(GrindingSound.READ)
         pickRecorder = GrindingRecorder { result ->
-            main.post { if (!closed && generation == autoGeneration && auto == Auto.PICK) heard(generation, result) }
+            main.post { if (!closed && generation == autoGeneration && auto == Auto.PICK) heard(generation, result.map { it?.wav }) }
         }.also { it.start() }
     }
 

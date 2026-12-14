@@ -139,6 +139,7 @@ services:
       INFERENCE_BUSINESS_PROFILE_INTENT_FILE_PATH: /app/config/business-profile-intent.json
     volumes:
       - photo-storage:/app/storage/photos
+      - voice-eval-storage:/app/storage/voice-eval
       - thumbnail-storage:/app/storage/thumbnails
       - pdf-storage:/app/storage/pdfs
       - pdf-pages-storage:/app/storage/pdf-pages
@@ -295,6 +296,13 @@ volumes:
       type: none
       o: bind
       device: ${PI5_PROJECT_DIR:-/opt/RaspberryPiSystem_002}/storage/photos
+  voice-eval-storage:
+    name: ${PI5_VOLUME_PREFIX:-docker}_voice-eval-storage
+    driver: local
+    driver_opts:
+      type: none
+      o: bind
+      device: ${PI5_PROJECT_DIR:-/opt/RaspberryPiSystem_002}/storage/voice-eval
   thumbnail-storage:
     name: ${PI5_VOLUME_PREFIX:-docker}_thumbnail-storage
     driver: local
