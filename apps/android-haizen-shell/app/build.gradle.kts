@@ -42,6 +42,9 @@ android {
                 (project.findProperty("grindingQuestionStartSilenceMs") ?: "2000").toString())
             buildConfigField("int", "GRINDING_QUESTION_END_SILENCE_MS",
                 (project.findProperty("grindingQuestionEndSilenceMs") ?: "400").toString())
+            val threshold = (project.findProperty("grindingQuestionVoiceThreshold") ?: "0.5").toString().toFloat()
+            require(threshold in 0f..1f)
+            buildConfigField("float", "GRINDING_QUESTION_VOICE_THRESHOLD", "${threshold}f")
             buildConfigField("String", "HAIZEN_START_PATH", "\"/kiosk/mobile-placement\"")
             buildConfigField("boolean", "HAIZEN_VIEWER", "false")
         }

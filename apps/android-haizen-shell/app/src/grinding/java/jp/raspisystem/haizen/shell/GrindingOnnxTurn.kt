@@ -22,11 +22,13 @@ internal class GrindingVadWindow {
     }
 }
 
-internal class GrindingOnnxTurn(private val assets: AssetManager) : GrindingTurn {
+internal class GrindingOnnxTurn private constructor(private val model: OrtSession) : GrindingTurn {
     // Only immutable model sessions are shared across recordings. Load off the UI thread.
     companion object {
         private val env by lazy { OrtEnvironment.getEnvironment() }
-        private var session: OrtSession? = null
+        @Volatile private var session: OrtSession? = null
+
+        fun readyTurn(): GrindingOnnxTurn? = session?.let { GrindingOnnxTurn(it) }
 
         @Synchronized fun preload(assets: AssetManager): OrtSession = session ?: OrtSession.SessionOptions().use {
             it.setIntraOpNumThreads(1)
@@ -38,13 +40,11 @@ internal class GrindingOnnxTurn(private val assets: AssetManager) : GrindingTurn
             (result[0] as OnnxTensor).floatBuffer.get().also { check(it in 0f..1f) }
     }
 
-    private val vad by lazy { preload(assets) }
     private val audio = GrindingVadWindow()
     private val state = FloatArray(256)
 
     override fun probability(samples: ShortArray): Float? {
         val window = audio.append(samples) ?: return null
-        val model = vad
         tensor(window, 1, 576).use { input ->
             tensor(state, 2, 1, 128).use { memory ->
                 OnnxTensor.createTensor(env, 16_000L).use { rate ->

@@ -6,6 +6,7 @@ import android.os.Handler
 import android.os.SystemClock
 import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
+import android.util.Log
 import java.util.Locale
 import java.util.concurrent.Executors
 
@@ -18,9 +19,21 @@ internal class GrindingVoiceChat(
 ) {
     val state = GrindingVoiceState()
     private val worker = Executors.newCachedThreadPool() // A cancelled request must not delay the next question.
-    private val assets = context.applicationContext.assets.also { assets ->
-        worker.execute { runCatching { GrindingOnnxTurn.preload(assets) } }
+    private val assets = context.applicationContext.assets
+    @Volatile private var loadFailed = false
+    private var retried = false
+
+    init { preload() }
+
+    private fun preload() {
+        worker.execute {
+            runCatching { GrindingOnnxTurn.preload(assets) }.onFailure {
+                loadFailed = true
+                Log.w("GrindingVoiceChat", "Silero preload failed: $it", it)
+            }
+        }
     }
+
     private val messages = mutableListOf<Pair<Boolean, String>>() // true for the worker's question
     private var consultationId: String? = null
     private var consultationUsedAt = 0L
@@ -43,9 +56,28 @@ internal class GrindingVoiceChat(
         state.start()
         showStatus("聞いています")
         beeper.play(GrindingSound.READ)
-        // A question may pause after its first words; a picked number never does.
-        recorder = GrindingRecorder(GrindingOnnxTurn(assets)) { result ->
-            main.post { if (id == attempt) recorded(key, result) }
+        // Fix the detector for this question without waiting for the model.
+        val turn = GrindingOnnxTurn.readyTurn()
+        val reason = when {
+            turn != null -> null
+            loadFailed -> "preload_failed"
+            else -> "preload_pending"
+        }
+        if (reason != null) {
+            Log.i("GrindingVoiceChat", "question detector=volume fallback=$reason")
+            if (loadFailed && !retried) {
+                retried = true
+                loadFailed = false
+                preload()
+            }
+        }
+        val detector = GrindingSpeechDetector(
+            BuildConfig.GRINDING_QUESTION_START_SILENCE_MS,
+            BuildConfig.GRINDING_QUESTION_END_SILENCE_MS,
+            turn, BuildConfig.GRINDING_QUESTION_VOICE_THRESHOLD, reason
+        ) { Log.w("GrindingVoiceChat", "Silero inference failed: $it", it) }
+        recorder = GrindingRecorder(detector) { result ->
+            main.post { if (id == attempt) recorded(key, result, detector.endRule) }
         }.also { it.start() }
     }
 
@@ -60,7 +92,7 @@ internal class GrindingVoiceChat(
         end("取りやめました")
     }
 
-    private fun recorded(key: String, result: Result<ByteArray?>) {
+    private fun recorded(key: String, result: Result<ByteArray?>, endRule: String?) {
         recorder = null
         if (result.isFailure) {
             state.recorded(false)
@@ -77,7 +109,7 @@ internal class GrindingVoiceChat(
         }
         showStatus("文字にしています")
         val api = GrindingApi(key)
-        request({ api.transcribe(wav) }) { transcript ->
+        request({ api.transcribe(wav, endRule) }) { transcript ->
             state.transcribed(transcript.text.isNotBlank())
             if (transcript.text.isBlank()) end("聞き取れませんでした") else ask(api, transcript.text, transcript.alternatives)
         }

@@ -85,7 +85,10 @@ internal fun interface GrindingTurn {
 internal class GrindingSpeechDetector(
     private val shortSpeechSilenceMs: Int = 1_000,
     private val endSilenceMs: Int = 400,
-    private var turn: GrindingTurn? = null
+    private var turn: GrindingTurn? = null,
+    private val voiceThreshold: Float = 0.5f,
+    initialFallback: String? = null,
+    private val inferenceFailed: (Throwable) -> Unit = {}
 ) {
     enum class End { SILENCE, LIMIT, NO_SPEECH }
 
@@ -99,6 +102,11 @@ internal class GrindingSpeechDetector(
     private var speechStart = 0
     private var spokenMs = 0
     private var lastVoice = 0
+    var fallbackReason = initialFallback
+        private set
+    /** Which rule ended the recording, e.g. silero_short_wait when speech under 1.5 s waited the long silence. */
+    var endRule: String? = null
+        private set
     val usingSilero get() = turn != null
     val hasSpeech get() = if (usingSilero) lastVoice > 0 else volumeStart >= 0
 
@@ -111,32 +119,41 @@ internal class GrindingSpeechDetector(
         if (model != null) {
             val score = runCatching { model.probability(requireNotNull(samples)) }.getOrElse {
                 turn = null
-                // Preserve a question heard only by Silero, even in a noisy room.
-                if (volumeStart < 0 && lastVoice > 0) {
-                    volumeStart = speechStart
-                    volumeLast = lastVoice
+                fallbackReason = "inference_failed"
+                inferenceFailed(it)
+                if (lastVoice > 0) {
+                    volumeStart = if (volumeStart < 0) speechStart else minOf(volumeStart, speechStart)
+                    volumeLast = maxOf(volumeLast, lastVoice)
                 }
                 null
             }
             if (score != null) {
                 windowEnd += 32
-                voicedWindows = if (score >= 0.5f) voicedWindows + 1 else 0
+                voicedWindows = if (score >= voiceThreshold) voicedWindows + 1 else 0
                 if (voicedWindows > 0 && (hasSpeech || voicedWindows >= 2)) {
                     if (!hasSpeech) speechStart = windowEnd - 64
-                    spokenMs = windowEnd - speechStart
+                    spokenMs += if (hasSpeech) 32 else 64 // Include both onset windows once.
                     lastVoice = now
                 }
             }
         }
-        if (!usingSilero && hasSpeech) {
-            val wait = if (volumeLast - volumeStart < 1_500) shortSpeechSilenceMs else 1_000
-            if (now - volumeLast >= wait) return End.SILENCE
+        if (usingSilero && !hasSpeech && now >= 6_000 && volumeStart >= 0) {
+            turn = null
+            fallbackReason = "volume_only_speech"
         }
+        if (!usingSilero && hasSpeech) {
+            val short = volumeLast - volumeStart < 1_500
+            if (now - volumeLast >= if (short) shortSpeechSilenceMs else 1_000) {
+                endRule = if (short) "volume_short_wait" else "volume_end_wait"
+                return End.SILENCE
+            }
+        }
+        val short = spokenMs < 1_500
         return when {
-            now >= 15_000 -> End.LIMIT
-            !hasSpeech && now >= 6_000 -> End.NO_SPEECH
-            usingSilero && hasSpeech && now - lastVoice >=
-                (if (spokenMs < 1_500) shortSpeechSilenceMs else endSilenceMs) -> End.SILENCE
+            now >= 15_000 -> End.LIMIT.also { endRule = "limit" }
+            !hasSpeech && now >= 6_000 -> End.NO_SPEECH.also { endRule = "no_speech" }
+            usingSilero && hasSpeech && now - lastVoice >= (if (short) shortSpeechSilenceMs else endSilenceMs) ->
+                End.SILENCE.also { endRule = if (short) "silero_short_wait" else "silero_end_wait" }
             else -> null
         }
     }

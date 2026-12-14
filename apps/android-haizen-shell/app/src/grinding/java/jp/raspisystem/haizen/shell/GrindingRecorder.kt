@@ -12,9 +12,10 @@ import kotlin.math.log10
 import kotlin.math.sqrt
 
 internal class GrindingRecorder(
-    private val turn: GrindingTurn? = null,
+    private val question: GrindingSpeechDetector? = null,
     private val done: (Result<ByteArray?>) -> Unit
 ) : Thread() {
+    private var end: GrindingSpeechDetector.End? = null
     @Volatile private var cancelled = false
 
     fun cancel() {
@@ -26,6 +27,11 @@ internal class GrindingRecorder(
         val result = runCatching {
             sleep(120) // Let the opening beep finish before sampling the microphone.
             if (cancelled) null else record()
+        }
+        if (question != null) {
+            val method = if (question.usingSilero) "silero" else "volume"
+            val outcome = if (cancelled) "CANCELLED" else end?.name ?: "ERROR"
+            Log.i("GrindingRecorder", "question detector=$method end=$outcome rule=${question.endRule ?: "none"} fallback=${question.fallbackReason ?: "none"}")
         }
         if (!cancelled) done(result)
     }
@@ -43,11 +49,7 @@ internal class GrindingRecorder(
             audio.startRecording()
             val pcm = ByteArrayOutputStream()
             val bytes = ByteBuffer.allocate(samples.size * 2).order(ByteOrder.LITTLE_ENDIAN)
-            val detector = if (turn == null) GrindingSpeechDetector() else GrindingSpeechDetector(
-                BuildConfig.GRINDING_QUESTION_START_SILENCE_MS,
-                BuildConfig.GRINDING_QUESTION_END_SILENCE_MS,
-                turn
-            )
+            val detector = question ?: GrindingSpeechDetector()
             while (!cancelled) {
                 var read = 0
                 while (!cancelled && read < samples.size) {
@@ -64,12 +66,8 @@ internal class GrindingRecorder(
                 }
                 pcm.write(bytes.array())
                 val db = 20 * log10(maxOf(sqrt(sum / samples.size) / 32768.0, 1e-6))
-                val end = detector.frame(db.toFloat(), samples)
+                end = detector.frame(db.toFloat(), samples)
                 if (end != null) {
-                    if (turn != null) {
-                        val method = if (detector.usingSilero) "silero" else "volume"
-                        Log.i("GrindingRecorder", "question detector=$method end=$end")
-                    }
                     return if (detector.hasSpeech) wav(pcm.toByteArray()) else null
                 }
             }
