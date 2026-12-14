@@ -11,6 +11,7 @@ import type { GuideFamily } from '../assembly/kiosk-operation-guide-subject.js';
 import type { BusinessHermesConsultationCaller } from './business-hermes-consultation-owner.js';
 import { BusinessHermesVoiceUnderstanding, type VoiceReading } from './business-hermes-voice-understanding.js';
 import { BusinessHermesGrindingAnswer } from './business-hermes-grinding-answer.js';
+import type { PrebuiltStatus } from './business-hermes-prebuilt-answer.js';
 import { BusinessHermesVoiceRouter, type VoiceRoute, type VoiceRouteInput } from './business-hermes-voice-router.js';
 
 export type BusinessHermesVoiceInput = {
@@ -27,6 +28,7 @@ export type VoiceTurn = {
   direct: boolean;
   reading?: VoiceReading;
   diagnostic: { type: VoiceRoute['type'] | null; elapsedMs: number; corrected: boolean; repetitionLoop?: true;
+    prebuilt?: PrebuiltStatus; answerMs?: number;
     source: 'fast' | 'llm'; confidence: number; understandingMs: number; conditions: VoiceReading['conditions']; firstSentenceMs?: number };
 };
 
@@ -221,11 +223,14 @@ export class BusinessHermesVoiceAnswer {
     if (type === 'unsupported') return VOICE_UNSUPPORTED_ANSWER;
     if (type === 'unclear') return VOICE_UNCLEAR_ANSWER;
     if (type !== 'grinding_schedule' && type !== 'grinding_arrived') return null;
+    const started = performance.now();
     try {
-      return (await this.grinding.answer(type, clientDeviceId, turn.route!.restatement))?.message ?? null;
+      return (await this.grinding.answer(type, clientDeviceId, turn.route!.restatement, turn.diagnostic))?.message ?? null;
     } catch (error) {
       logger.warn({ err: error }, 'Business Hermes voice grinding answer failed');
       return null;
+    } finally {
+      turn.diagnostic.answerMs = Math.round(performance.now() - started);
     }
   }
 
@@ -372,6 +377,7 @@ export function logVoiceTiming(consultationId: string, voice: BusinessHermesVoic
     consultationId, userMessageId: measurement.userMessageId ?? null, runId: measurement.runId ?? null,
     receivedAt, routeMs: route ? Math.round(route.elapsedMs) : null, source: route?.source ?? null,
     type: route?.type ?? null, searchMs: measurement.searchMs ?? null, planSource: measurement.planSource ?? null,
+    prebuilt: route?.prebuilt ?? null, answerMs: route?.answerMs ?? null,
     firstSentenceMs: firstSentenceMs ?? null
   }, 'Business Hermes voice timing');
 }
