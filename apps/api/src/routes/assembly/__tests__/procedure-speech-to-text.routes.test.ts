@@ -357,7 +357,7 @@ describe('grinding voice recordings', () => {
     expect(upsert).toHaveBeenCalledWith(expect.objectContaining({
       where: { utteranceId }, update: { audioPath, audioBytes: 5, speechEnd: 'limit' }
     }));
-    expect(upsert).toHaveBeenCalledWith(expect.objectContaining({ where: { utteranceId }, update: { transcript: '棚' } }));
+    expect(upsert).toHaveBeenCalledWith(expect.objectContaining({ where: { utteranceId }, update: { transcript: '棚', heardTranscript: '棚' } }));
     expect((await stat(dir)).mode & 0o777).toBe(0o700);
     expect((await stat(audioPath)).mode & 0o777).toBe(0o600);
     expect(await readFile(audioPath)).toEqual(Buffer.from('AAAAA'));
