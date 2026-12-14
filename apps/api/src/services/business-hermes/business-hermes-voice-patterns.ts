@@ -21,6 +21,10 @@ export const voicePatterns = {
     description: '品番や工程の作業要領・要領書・作業手順',
     fields: ['partNumber', 'shootingTarget'], restatement: '作業要領', examples: ['品番 0003203377 の切削の作業要領']
   },
+  record_search: {
+    description: '資料・事例など、記録を探す質問',
+    fields: records, restatement: '記録検索', examples: []
+  },
   operation_guide: {
     description: 'このシステムの画面やアプリの操作のやり方',
     fields: [], restatement: '操作方法', examples: ['チップの登録手順は', '製番ボードで順位を変えるには']

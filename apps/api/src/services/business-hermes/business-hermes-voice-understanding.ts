@@ -3,10 +3,9 @@ import type { PrismaClient } from '@prisma/client';
 import { jstDate, toJstDate } from '../../lib/jst-date.js';
 import { logger } from '../../lib/logger.js';
 import { REPETITION_LOOP_COVERAGE, repetitionCoverage } from '../assembly/procedure-speech-repetition.js';
-import { MACHINE_SHOP_DEPARTMENT_CODE } from '../scaw-stfutekigo/scaw-stfutekigo-read.service.js';
 import {
   applySourceCandidateSelection, BusinessHermesMcpService, requestedResultLimit,
-  type BusinessHermesGroundedSearch, type BusinessHermesSourceCandidate, type BusinessHermesSourceResolution
+  type BusinessHermesSourceCandidate, type BusinessHermesSourceResolution
 } from './business-hermes-mcp.service.js';
 import { voicePatterns, VOICE_QUESTION_TYPES, type VoiceQuestionType } from './business-hermes-voice-patterns.js';
 import type { VoiceRoute, VoiceRouteInput } from './business-hermes-voice-router.js';
@@ -33,7 +32,6 @@ export type VoiceReading = {
   canAnswerDirectly?: boolean;
   /** Content words that neither the type's examples nor the read conditions explain. */
   unexplained?: string[];
-  grounding?: BusinessHermesGroundedSearch;
 };
 
 function compact(text: string): string {
@@ -132,8 +130,7 @@ function selectDepartment(candidates: readonly BusinessHermesSourceCandidate[],
     if (matches.length === 1) return matches[0];
     if (matches.length) remaining = matches;
   }
-  const owner = remaining.filter(c => c.code === MACHINE_SHOP_DEPARTMENT_CODE);
-  return owner.length === 1 ? owner[0] : undefined;
+  return undefined;
 }
 
 export class BusinessHermesVoiceUnderstanding {
@@ -277,52 +274,10 @@ export class BusinessHermesVoiceUnderstanding {
       ...(conditions.partNumber ? ['品番'] : []), ...(conditions.nonconformityNo ? ['不適合番号'] : [])];
       const unread = type === 'complex' ? [] : unexplained(text, this.keys(type), read, matched);
       if (unread.length) return { conditions, resolution, unexplained: unread };
-      if (type === 'nonconformity' && !resolution.ambiguous) {
-        if (resolution.unresolvedConditions.length || /昨日|先週|来月|\d+[年月日週]/u.test(text)
-          || (text.match(/先月|今月|今日/g)?.length ?? 0) > 1) {
-          return { conditions, resolution };
-        }
-        const identifiers = text.replace(/\d+\s*件/g, '').match(/[A-Z0-9_-]*\d[A-Z0-9_-]*/g) ?? [];
-        const unknownIdentifier = identifiers.some(id => ![conditions.partNumber, conditions.nonconformityNo,
-          conditions.machineName?.toUpperCase(), conditions.originDepartmentCode].includes(id));
-        // The direct answer covers only what its seed examples ask and the conditions read above. Learned examples widen recognition only.
-        const selected = resolution.fields.flatMap(({ selected }) => selected && fields.includes(selected.field) ? [selected] : []);
-        const readable = [...READABLE_PERIODS, ...selected.flatMap(c => [c.value, ...c.matchedTerms]),
-        ...(conditions.partNumber ? ['品番'] : []), ...(conditions.nonconformityNo ? ['不適合番号'] : [])];
-        const seedKeys = voicePatterns.nonconformity.examples.map(exampleKey);
-        if (unexplained(text, seedKeys, readable, selected.flatMap(c => c.matchedTerms)).length
-          || unknownIdentifier || (!conditions.originDepartmentName && /[課部署](?:の|で|が|は|$)/u.test(text))
-          || (!conditions.partNumber && text.includes('品番'))
-          || (!conditions.nonconformityNo && text.includes('不適合番号'))
-          || text.includes('製番')) {
-          return { conditions, resolution };
-        }
-        return { conditions, resolution, canAnswerDirectly: true };
-      }
       return { conditions, resolution };
     } catch (error) {
       logger.warn({ err: error }, 'Business Hermes voice candidate lookup failed');
       return { conditions };
     }
-  }
-
-  async nonconformities(question: string, reading: VoiceReading) {
-    const { conditions, resolution } = reading;
-    const { period, ...filters } = conditions;
-    delete filters.seiban;
-    const search = await this.sources.resolveAndSearchPlanned(question, { kind: 'nonconformity', ...filters });
-    reading.grounding = resolution ? { ...search, resolution } : search;
-    const rows = search.evidence;
-    const subject = [conditions.originDepartmentName, conditions.partNumber && `品番${conditions.partNumber}`,
-      conditions.machineName, conditions.nonconformityNo && `番号${conditions.nonconformityNo}`, period].filter(Boolean);
-    const label = [...subject, '不適合'].join('の');
-    if (!rows.length) return `${label}はありません。`;
-    const total = Number(rows[0]?.sourceResultCount);
-    const details = rows.map(row => [
-      row.discoveredOn, row.partName ?? row.partNumber, `不適合番号${row.nonconformityNo}`, row.condition,
-      row.remarks, row.correctiveContent && `是正内容は${row.correctiveContent}`, row.disposition && `処置は${row.disposition}`
-    ].filter(Boolean).join('、'));
-    const count = Number.isSafeInteger(total) && total > rows.length ? `全${total}件のうち${rows.length}件です` : `${rows.length}件です`;
-    return `${label}${count}。${details.join('。')}。`;
   }
 }

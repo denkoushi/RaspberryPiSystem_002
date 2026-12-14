@@ -260,6 +260,23 @@ describe('business Hermes routes', () => {
     expect(tooLong.statusCode).not.toBe(200);
     expect(consultationService.chat).not.toHaveBeenCalled();
   });
+  it.each(['HERMES_SEARCH_UNAVAILABLE', 'HERMES_SEARCH_DISABLED'])('returns the text search 503 contract for %s', async code => {
+    const fixture = createApp();
+    vi.spyOn(prisma.clientDevice, 'findUnique').mockResolvedValue({ id: 'device-a' } as never);
+    const message = 'JEV記録検索を利用できません。';
+    const chat = vi.fn().mockResolvedValue({ status: 'unavailable', reasonCode: code, message });
+    await registerBusinessHermesRoutes(fixture.app, {
+      requireClientDevice: fixture.requireClientDevice, service: fixture.service,
+      consultationService: { chat } as never, recordVoiceTurn: vi.fn()
+    });
+    const response = await fixture.app.inject({
+      method: 'POST', url: '/assembly/business-hermes/chat', headers: { 'x-client-key': 'device-a' },
+      payload: { consultationId: '00000000-0000-0000-0000-000000000011', message: '不適合を探して', inputMode: 'voice' }
+    });
+    expect(response.statusCode).toBe(503);
+    expect(response.json()).toEqual({ code, message });
+  });
+
   it('accepts bounded voice alternatives only for consultation chat without changing the service call', async () => {
     const fixture = createApp();
     // 記録は待たない: 解決しない Promise でも答えは返る。
@@ -305,6 +322,23 @@ describe('business Hermes routes', () => {
     expect(recordVoiceTurn).toHaveBeenCalledTimes(1);
 
     consultationService.chat.mockClear();
+    const timing = { utteranceId: 'utt-1', speechEndToSendMs: 900, transcribeMs: 600 };
+    const timed = await send({ consultationId: id, message: '今日の検索の予定は', inputMode: 'voice', voiceTiming: timing });
+    expect(timed.statusCode).toBe(200);
+    expect(consultationService.chat.mock.calls[0]?.[0]).toEqual(expect.objectContaining({ voice: { speechAlternatives: undefined, timing } }));
+    const tts = await fixture.app.inject({
+      method: 'POST', url: `/assembly/business-hermes/consultations/${id}/voice-timing`, headers: { authorization: `Bearer ${token}` },
+      payload: { utteranceId: 'utt-1', ttsStartAfterResponseMs: 120 }
+    });
+    expect(tts.statusCode).toBe(204);
+    const badTts = await fixture.app.inject({
+      method: 'POST', url: `/assembly/business-hermes/consultations/${id}/voice-timing`, headers: { authorization: `Bearer ${token}` },
+      payload: { utteranceId: 'utt-1', ttsStartAt: '2026-12-14T00:00:00Z' }
+    });
+    expect(badTts.statusCode).toBe(400);
+
+
+    consultationService.chat.mockClear();
     const rejected = [
       { consultationId: id, message: 'q', speechAlternatives: [alternative, alternative, alternative, alternative] },
       { consultationId: id, message: 'q', speechAlternatives: [{ text: 'x'.repeat(4_001), replacements: [] }] },
@@ -312,7 +346,9 @@ describe('business Hermes routes', () => {
       { consultationId: id, message: 'q', speechAlternatives: [{ text: 'q', replacements: [{ from: 'x'.repeat(41), to: 'b' }] }] },
       { consultationId: id, message: 'q', inputMode: 'text' },
       { messages: [{ role: 'user', content: 'q' }], speechAlternatives: [alternative] },
-      { messages: [{ role: 'user', content: 'q' }], inputMode: 'voice' }
+      { messages: [{ role: 'user', content: 'q' }], inputMode: 'voice' },
+      { consultationId: id, message: 'q', voiceTiming: { utteranceId: 'u', speechEndToSendMs: 1, transcribeMs: 1 } },
+      { consultationId: id, message: 'q', inputMode: 'voice', voiceTiming: { utteranceId: 'u', speechEndAt: '2026-12-14T00:00:00Z' } }
     ];
     for (const payload of rejected) {
       expect((await send(payload)).statusCode).toBe(400);

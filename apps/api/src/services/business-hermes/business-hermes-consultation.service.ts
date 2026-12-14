@@ -15,7 +15,7 @@ import { assertConsultationWritable, type BusinessHermesConsultationCaller, type
 import { BusinessHermesScanResolver, type BusinessHermesScanResolution } from './business-hermes-scan.service.js';
 import { BusinessHermesAnswerCache, CACHED_QUESTION_PREFIX, SOURCE_QUESTION_PREFIX, experienceSchema, EXPERIENCE_KIND } from './business-hermes-answer-cache.js';
 import { BusinessHermesPreparedAnswer } from './business-hermes-prepared-answer.js';
-import { BusinessHermesVoiceAnswer, markVoiceSentence, prepareVoiceAnswer, resolveWithVoiceReading, type VoiceTurn, type VoiceMeasurement, type BusinessHermesVoiceInput } from './business-hermes-voice-answer.js';
+import { BusinessHermesVoiceAnswer, answerVoiceRecords, voiceGuideFamilies, logVoiceTiming, markVoiceSentence, prepareVoiceAnswer, resolveWithVoiceReading, voiceReceiptLog, type VoiceRecordSearch, type VoiceTurn, type VoiceMeasurement, type BusinessHermesVoiceInput } from './business-hermes-voice-answer.js';
 import type { ReceiptLog } from './hermes-search-receipt-log.js';
 import {
   BusinessHermesMcpService,
@@ -135,6 +135,7 @@ export type BusinessHermesConsultationChatResponse = {
 };
 
 type ConsultationDeps = {
+  recordSearch?: () => VoiceRecordSearch | undefined;
   receiptLog?: Pick<ReceiptLog, 'append'>;
   subjectResolver?: AsyncSubjectResolver;
   operationGuide?: Pick<KioskOperationGuideIndex, 'matchStrength' | 'isEnabled' | 'search' | 'detail' | 'bestSection' | 'unknownTerms' | 'familiesForScreen' | 'familyMatchStrength'>;
@@ -675,9 +676,6 @@ export function toConsultationView(row: {
   };
 }
 
-// 製品の手順の質問に出る言葉。配膳の場所などの操作説明の見出し語でもあるので、これがあれば操作説明へ回さない。
-const PRODUCT_WORD_PATTERN = /品番|製番|図番|機種|部品|工程|材料|製造オーダー|移動票|現品票/u;
-
 export class BusinessHermesConsultationService {
   private readonly subjectResolver?: AsyncSubjectResolver;
   private readonly operationGuide: Pick<KioskOperationGuideIndex, 'matchStrength' | 'isEnabled' | 'search' | 'detail' | 'bestSection' | 'unknownTerms' | 'familiesForScreen' | 'familyMatchStrength'>;
@@ -819,10 +817,11 @@ export class BusinessHermesConsultationService {
       kind: 'business-hermes-learning-v1', timingBoundary: 'server-through-response-assembly-v1', runId: randomUUID(), startedAt: input.voice ? receivedAt : new Date().toISOString(),
       recipeVersion: QUESTION_RECIPE_VERSION, prefetch: 'none', inferences: []
     };
-    const run = this.performChat(input.consultationId, message, selection, scanValue, input.actor, controller.signal, measurement, input.clientDeviceId, input.voice);
+    const run = this.performChat(input.caller, input.consultationId, message, selection, scanValue, input.actor, controller.signal, measurement, input.clientDeviceId, input.voice);
     inFlight.set(input.consultationId, run);
     try {
       const result = await run;
+      if (input.voice) logVoiceTiming(input.consultationId, input.voice, measurement, receivedAt, result);
       const completed = { ...measurement, elapsedMs: performance.now() - started,
         questionToAnswerMs: Math.max(0, Date.now() - Date.parse(measurement.questionStartedAt ?? measurement.startedAt)),
         status: result.status, reasonCode: result.reasonCode ?? null,
@@ -902,7 +901,7 @@ export class BusinessHermesConsultationService {
     };
   }
 
-  private async performChat(consultationId: string, message: string, selection?: BusinessHermesSelection, scanValue?: string, actor?: BusinessHermesConsultationActor, externalSignal?: AbortSignal, measurement?: LearningMeasurement, clientDeviceId?: string, voice?: BusinessHermesVoiceInput): Promise<BusinessHermesConsultationChatResponse> {
+  private async performChat(caller: BusinessHermesConsultationCaller, consultationId: string, message: string, selection?: BusinessHermesSelection, scanValue?: string, actor?: BusinessHermesConsultationActor, externalSignal?: AbortSignal, measurement?: LearningMeasurement, clientDeviceId?: string, voice?: BusinessHermesVoiceInput): Promise<BusinessHermesConsultationChatResponse> {
     const consultation = await this.get(consultationId);
     if (!consultation) return this.failure(consultationId, 'HERMES_CONSULTATION_NOT_FOUND');
     if (externalSignal?.aborted) return this.failure(consultationId, 'HERMES_TIMEOUT');
@@ -1041,21 +1040,11 @@ export class BusinessHermesConsultationService {
       if (this.operationGuide.matchStrength(message, { families }) !== 'none') retriedGuideFamilies = families;
     }
     // A voice turn right after a guide answer is judged here too when the branches above found nothing.
-    if (!continuedFamilies && !retriedGuideFamilies && voiceTurn?.route?.type === 'operation_guide' && this.operationGuide.isEnabled()) {
-      const families = await this.resolveFamilies(voiceTurn.question);
-      if (this.operationGuide.matchStrength(voiceTurn.question, { families }) !== 'none') retriedGuideFamilies = families;
-    } else if (!continuedFamilies && !retriedGuideFamilies && voiceTurn?.route?.type === 'work_instruction' && this.operationGuide.isEnabled()
-      && isOperationHowToQuestion(voiceTurn.question) && !PRODUCT_WORD_PATTERN.test(voiceTurn.question)) {
-      // The router takes チップの登録手順 for a work instruction. Only a subject registered in the kiosk whose own
-      // screens match goes to the guide; a product procedure (品番 … のチップの交換手順) stays on the source search.
-      const families = await this.resolveFamilies(voiceTurn.question);
-      if (this.operationGuide.familyMatchStrength(voiceTurn.question, families) !== 'none'
-        && this.operationGuide.bestSection(voiceTurn.question, { families })) retriedGuideFamilies = families;
-    }
-    // Only a voice answer that was actually produced skips grounding; a fallback grounds as usual.
-    const { voiceText, departmentCandidate } = await prepareVoiceAnswer(this.voiceAnswer, voiceTurn, clientDeviceId, measurement);
-    let sourceGrounding = departmentCandidate ?? voiceTurn?.reading?.grounding;
-    if (!departmentCandidate && !scanValue && !directGuide && !directTrouble && !continuedFamilies && !retriedGuideFamilies && !voiceText) {
+    if (!continuedFamilies && !retriedGuideFamilies && this.operationGuide.isEnabled()) retriedGuideFamilies = await voiceGuideFamilies(voiceTurn, this.operationGuide, question => this.resolveFamilies(question));
+    // The guide takes precedence over a work instruction. Record searches use only the worker.
+    const { voiceText, departmentCandidate, recordRequest } = await prepareVoiceAnswer(this.voiceAnswer, voiceTurn, clientDeviceId, measurement, { messages: consultation.messages, option: pendingSourceCandidate ? selection?.option : undefined, guideFollowUp: Boolean(continuedFamilies || retriedGuideFamilies) });
+    let sourceGrounding = departmentCandidate;
+    if (!recordRequest && !departmentCandidate && !scanValue && !directGuide && !directTrouble && !continuedFamilies && !retriedGuideFamilies && !voiceText) {
       sourceGrounding = this.deps.openJevGrounder
         ? await this.deps.openJevGrounder({ request: groundingRequest, references: storedEvidenceForCase,
           history: consultation.messages.slice(-8).map(({ role, content, recordIds }) => ({ role, content, recordIds })) })
@@ -1073,7 +1062,7 @@ export class BusinessHermesConsultationService {
     const userMessage = await this.db.businessHermesConsultationMessage.create({ data: { consultationId, role: 'user', content: displayedMessage, evidence: asJson(sourceGrounding?.evidence ?? []), ...(userConfirmation ? { confirmation: asJson(userConfirmation) } : {}),
       ...(measurement || sourceGrounding ? { searchDiagnostics: asJson([
         ...(measurement ? [{ ...measurement, status: 'pending' }] : []),
-        ...(sourceGrounding ? [groundingDiagnostic(sourceGrounding)] : [])
+        ...(sourceGrounding ? [{ ...groundingDiagnostic(sourceGrounding), ...(departmentCandidate ? { voiceRecord: true } : {}) }] : [])
       ]) } : {})
     } });
     if (measurement) measurement.userMessageId = userMessage.id;
@@ -1084,7 +1073,9 @@ export class BusinessHermesConsultationService {
       markVoiceSentence(measurement);
       return this.askForSourceCandidate(consultationId, confirmation);
     }
-    if (voiceTurn && voiceText) return this.voiceAnswer.store({ db: this.db, get: (id) => this.get(id), failure: (id, code) => this.failure(id, code), appendReceipt: (route, question) => this.appendRouteReceipt(route, false, true, question) }, consultationId, voiceText, voiceTurn, measurement, firstQuestion ? voiceTurn.question : undefined);
+    const context = { db: this.db, get: (id: string) => this.get(id), failure: (id: string, code: string) => this.failure(id, code), appendReceipt: (route: string, question: string) => this.appendRouteReceipt(route, false, true, question) };
+    if (recordRequest) return answerVoiceRecords(context, this.voiceAnswer, { worker: this.deps.recordSearch?.(), caller, consultationId, request: recordRequest, measurement, signal: externalSignal, receiptLog: this.deps.receiptLog ?? (this.deps.db ? undefined : voiceReceiptLog()), requestId: userMessage.id, title: firstQuestion ? recordRequest.question : undefined });
+    if (voiceTurn && voiceText) return this.voiceAnswer.store(context, consultationId, voiceText, voiceTurn, measurement, firstQuestion ? voiceTurn.question : undefined);
     if (directTrouble && intentQuestion) {
       return this.handleTroubleReport(consultationId, intentQuestion, clientDeviceId, measurement);
     }
@@ -1142,7 +1133,7 @@ export class BusinessHermesConsultationService {
           options: confirmation.options ?? []
         });
         if (option && confirmation.options?.includes(option)) {
-          return this.performChat(consultationId, message, { prompt, option }, scanValue, actor, externalSignal, measurement, clientDeviceId);
+          return this.performChat(caller, consultationId, message, { prompt, option }, scanValue, actor, externalSignal, measurement, clientDeviceId);
         }
       }
       return { status: 'ready', message: confirmation ? answer : null, evidence: [], evidenceVisible: false,

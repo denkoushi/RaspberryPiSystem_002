@@ -4,6 +4,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
+import { logger } from '../../lib/logger.js';
 import { env } from '../../config/env.js';
 import { sendSlackNotification } from '../notifications/slack-webhook.js';
 
@@ -2700,6 +2701,13 @@ describe('voice questions', () => {
     store: (...args: Parameters<BusinessHermesVoiceAnswer['store']>) => new BusinessHermesVoiceAnswer().store(...args)
   });
 
+  function recordWorker() {
+    return { isEnabled: vi.fn(() => true), answer: vi.fn().mockResolvedValue({
+      status: 'completed', answer: '検索結果の本文です。', recordIds: ['nonconformity:1'], elapsedMs: 3,
+      receipt: { planSource: 'fast', planMs: 1 }
+    }) };
+  }
+
   function xperia(siteKey: string | null = '研削') {
     const { db, messages, row } = dbFixture(true);
     const device = { id: 'xperia-1', name: 'Xperia', siteKey, location: siteKey ? '研削 - Xperia' : '組立' };
@@ -2708,13 +2716,8 @@ describe('voice questions', () => {
       { value: '三島工場製造部機械課', code: '110507051' },
       { value: '仙台工場製造部機械課', code: '110707054' }
     ];
-    const current = {
-      findMany: vi.fn().mockResolvedValue([1, 2, 3].map(i => ({
-        id: String(i), nonconformityNo: String(i), partNumber: 'MD1', nonconformityContent: '寸法不良',
-        originDepartmentName: departments[0]!.value, originDepartmentCode: departments[0]!.code
-      }))),
-      count: vi.fn().mockResolvedValue(3)
-    };
+    const worker = recordWorker();
+    const current = { findMany: vi.fn(), count: vi.fn() };
     const findUnique = vi.fn().mockResolvedValue(device);
     Object.assign(db.businessHermesConsultationMessage, { findMany: vi.fn().mockResolvedValue([]) });
     Object.assign(db, {
@@ -2730,70 +2733,64 @@ describe('voice questions', () => {
     const sourceResolver = { resolveAndSearch: vi.fn(async (_request, _context, resolution) =>
       ({ resolution, conditions: null, result: null, evidence: [] })) };
     const service = new BusinessHermesConsultationService({ db: db as never, fetchImpl, voiceAnswer, sourceResolver,
-      config: { baseUrl: 'http://hermes.local', apiKey: 'secret', model: 'chat' } });
+      recordSearch: () => worker, config: { baseUrl: 'http://hermes.local', apiKey: 'secret', model: 'chat' } });
     const ask = (message: string) => service.chat({ caller, consultationId, message, clientDeviceId: device.id, voice: {} });
-    return { ask, current, router, fetchImpl, messages, findUnique, sourceResolver, departments, voiceAnswer };
+    return { ask, current, router, fetchImpl, messages, findUnique, sourceResolver, departments, worker, service, caller };
   }
 
-  it.each(['機械課の最近の不適合3件', '機械化の最近の不適合3件'])('answers %s from the Xperia in one search', async message => {
-    const { ask, current, fetchImpl, messages, router, findUnique, sourceResolver } = xperia();
-    const result = await ask(message);
-    expect(result).toMatchObject({ status: 'ready', needsClarification: false });
-    expect(result.message).toMatch(/^三島工場製造部機械課の最近の不適合3件です。/);
-    expect(result.message).toContain('寸法不良');
-    expect(findUnique).toHaveBeenCalledWith(expect.objectContaining({ where: { id: 'xperia-1' } }));
-    expect(current.findMany).toHaveBeenCalledOnce();
-    expect(current.findMany).toHaveBeenCalledWith(expect.objectContaining({
-      take: 3, where: expect.objectContaining({ originDepartmentCode: '110507051', isPresentInLatestSnapshot: true })
-    }));
-    expect(router.route).not.toHaveBeenCalled();
+  it('uses the registered site, the shared worker and a single timing line for the same user message', async () => {
+    const { ask, current, fetchImpl, messages, router, findUnique, sourceResolver, worker } = xperia('仙台工場');
+    const info = vi.spyOn(logger, 'info').mockImplementation(() => undefined);
+    try {
+      const result = await ask('機械課の最近の不適合3件');
+      expect(result).toMatchObject({ status: 'ready', needsClarification: false, message: '検索結果の本文です。' });
+      expect(result).not.toHaveProperty('receipt');
+      expect(messages.at(-1)).toMatchObject({ role: 'assistant', content: result.message });
+      expect(findUnique).toHaveBeenCalledWith(expect.objectContaining({ where: { id: 'xperia-1' } }));
+      expect(worker.answer).toHaveBeenCalledOnce();
+      expect(worker.answer).toHaveBeenCalledWith('仙台工場製造部機械課の最近の不適合3件', `voice:${consultationId}`,
+        undefined, { principal: { kind: 'kiosk' } });
+      expect(current.findMany).not.toHaveBeenCalled();
+      expect(router.route).not.toHaveBeenCalled();
+      expect(fetchImpl).not.toHaveBeenCalled();
+      expect(sourceResolver.resolveAndSearch).not.toHaveBeenCalled();
+      const timing = info.mock.calls.filter(call => call[1] === 'Business Hermes voice timing');
+      expect(timing).toHaveLength(1);
+      expect(timing[0]![0]).toMatchObject({
+        consultationId, userMessageId: messages[0]!.id, receivedAt: expect.any(String), routeMs: expect.any(Number),
+        source: 'fast', type: 'nonconformity', searchMs: expect.any(Number), planSource: 'fast', firstSentenceMs: expect.any(Number)
+      });
+      expect(messages[0]!.searchDiagnostics).toContainEqual(expect.objectContaining({
+        kind: 'business-hermes-learning-v1', status: 'ready', planSource: 'fast',
+        voiceRoute: expect.objectContaining({ conditions: expect.objectContaining({ originDepartmentCode: '110707054', limit: 3 }) })
+      }));
+    } finally {
+      info.mockRestore();
+    }
+  });
+
+  it.each([null, '研削'])('asks for a department with site %s and sends the chosen value to the worker', async site => {
+    const { ask, service, caller, current, fetchImpl, departments, worker, sourceResolver } = xperia(site);
+    const answer = await ask('機械課の最近の不適合3件');
+    expect(answer.needsClarification).toBe(true);
+    expect(answer.confirmation?.options).toEqual(expect.arrayContaining(departments.map(d => d.value)));
+    expect(worker.answer).not.toHaveBeenCalled();
+    const option = departments[1]!.value;
+    await service.chat({ caller, consultationId, message: option, selection: { prompt: answer.confirmation!.prompt, option } });
+    expect(worker.answer).toHaveBeenCalledOnce();
+    expect(worker.answer.mock.calls[0]![0]).toBe(option + 'の最近の不適合3件');
+    expect(current.findMany).not.toHaveBeenCalled();
     expect(fetchImpl).not.toHaveBeenCalled();
     expect(sourceResolver.resolveAndSearch).not.toHaveBeenCalled();
-    const diagnostics = messages[0]?.searchDiagnostics as { kind: string; voiceRoute?: { firstSentenceMs: number } }[];
-    const learning = diagnostics.find(entry => entry.kind === 'business-hermes-learning-v1');
-    expect(learning).toMatchObject({
-      kind: 'business-hermes-learning-v1', status: 'ready', needsClarification: false,
-      voiceRoute: { source: 'fast', type: 'nonconformity', confidence: expect.any(Number), understandingMs: expect.any(Number),
-        conditions: { originDepartmentCode: '110507051', period: '最近', limit: 3 }, firstSentenceMs: expect.any(Number) }
-    });
-    expect(learning?.voiceRoute?.firstSentenceMs).toBeLessThanOrEqual(300);
   });
 
-  it('uses a matching registered site before the owner code', async () => {
-    const { ask, current } = xperia('仙台工場');
-    await ask('機械課の最近の不適合3件');
-    expect(current.findMany).toHaveBeenCalledWith(expect.objectContaining({
-      where: expect.objectContaining({ originDepartmentCode: '110707054' })
-    }));
-  });
-
-  it('uses the owner department for a registered assembly device without a site', async () => {
-    const { ask, current } = xperia(null);
-    const answer = await ask('機械課の最近の不適合3件');
-    expect(answer).toMatchObject({ status: 'ready', needsClarification: false });
-    expect(current.findMany).toHaveBeenCalledWith(expect.objectContaining({
-      take: 3, where: expect.objectContaining({ originDepartmentCode: '110507051' })
-    }));
-  });
-
-  it.each(['先週の不適合', '機械課の先週の不適合'])('grounds %s through Hermes without a direct clarification', async message => {
-    const { ask, router, voiceAnswer, sourceResolver, current, fetchImpl } = xperia(null);
+  it('preserves the question for planner fallback when the voice reader cannot read a period', async () => {
+    const { ask, router, worker, sourceResolver, fetchImpl } = xperia(null);
     router.route.mockResolvedValue({ type: 'nonconformity', restatement: '不適合', correctedQuestion: null });
-    const direct = vi.spyOn(voiceAnswer, 'directText');
-    fetchImpl.mockResolvedValue(new Response('data: {"type":"response.completed","response":{"status":"completed","output_text":"確認中"}}\n\n'));
-    const answer = await ask(message);
-    expect(direct).not.toHaveBeenCalled();
-    expect(current.findMany).not.toHaveBeenCalled();
-    expect(sourceResolver.resolveAndSearch).toHaveBeenCalledOnce();
-    if (message.includes('機械課')) {
-      expect(sourceResolver.resolveAndSearch.mock.calls[0]![2]).toMatchObject({
-        ambiguous: false, fields: expect.arrayContaining([expect.objectContaining({
-          field: 'originDepartmentName', selected: expect.objectContaining({ code: '110507051' })
-        })])
-      });
-    }
-    expect(fetchImpl).toHaveBeenCalledOnce();
-    expect(answer.needsClarification).toBe(false);
+    await ask('先週の不適合');
+    expect(worker.answer.mock.calls[0]![0]).toBe('先週の不適合');
+    expect(sourceResolver.resolveAndSearch).not.toHaveBeenCalled();
+    expect(fetchImpl).not.toHaveBeenCalled();
   });
 
   it('asks for an unresolved department without running Hermes or a broad search', async () => {
@@ -2830,18 +2827,42 @@ describe('voice questions', () => {
     expect(fixture.messages.at(-1)).toMatchObject({ role: 'assistant', content: '研削の今の予定ですね。G1は部品2です。' });
   });
 
-  it('skips the choice step for a non-direct voice type and goes to the answer path', async () => {
+  it.each(['nonconformity', 'record_search'])('uses the corrected %s question and the caller role for worker clarification', async type => {
     const fixture = dbFixture(true);
-    const fetchImpl = vi.fn().mockImplementation(async () => new Response(`data: ${JSON.stringify({ type: 'response.completed', response: {
-      status: 'completed', output_text: JSON.stringify({ message: '確認済みの回答', needsClarification: false }) } })}\n\n`));
-    const voice = voiceAnswer('nonconformity', false, null);
-    const service = new BusinessHermesConsultationService({ db: fixture.db as never, fetchImpl, voiceAnswer: voice as never,
-      config: { baseUrl: 'http://hermes.local', apiKey: 'secret', model: 'chat' } });
-    const result = await service.chat({ caller: testCaller, consultationId, message: '不適合番号7943の対策を教えて', voice: {} });
-    expect(result.message).not.toContain('下から選んでください');
-    expect(result.confirmation).toBeUndefined();
+    const fetchImpl = vi.fn();
+    const voice = voiceAnswer(type, false, null);
+    voice.route.mockResolvedValue({ ...route(type, false), question: '資料を探して' });
+    const worker = recordWorker();
+    worker.answer.mockResolvedValue({ status: 'clarification', answer: 'どの記録ですか。', recordIds: [], receipt: { planSource: 'planner' } });
+    const receiptLog = { append: vi.fn() };
+    const service = new BusinessHermesConsultationService({ db: fixture.db as never, fetchImpl, receiptLog, voiceAnswer: voice as never,
+      recordSearch: () => worker as never });
+    const result = await service.chat({ caller: testCaller, consultationId, message: '探して', voice: {} });
+    expect(worker.answer).toHaveBeenCalledWith('資料を探して', `voice:${consultationId}`, undefined, { principal: { kind: 'manager' } });
+    expect(result).toMatchObject({ status: 'ready', message: 'どの記録ですか。', needsClarification: true });
+    expect(receiptLog.append).toHaveBeenCalledWith(expect.objectContaining({
+      requestId: fixture.messages[0]?.id, hermesReceipt: { question: '資料を探して', planSource: 'planner' }
+    }));
     expect(voice.directText).not.toHaveBeenCalled();
-    expect(fetchImpl).toHaveBeenCalled();
+    expect(fetchImpl).not.toHaveBeenCalled();
+  });
+
+  it.each(['missing', 'disabled', 'error', 'busy'])('keeps %s search failures out of Hermes and no-result answers', async mode => {
+    const fixture = dbFixture(true);
+    const fetchImpl = vi.fn();
+    const worker = recordWorker();
+    worker.isEnabled.mockReturnValue(mode !== 'disabled');
+    if (mode === 'error') worker.answer.mockRejectedValue(new Error('検索に失敗しました。'));
+    if (mode === 'busy') worker.answer.mockResolvedValue({ status: 'unavailable', answer: '検索中です。', recordIds: [] });
+    const service = new BusinessHermesConsultationService({ db: fixture.db as never, fetchImpl,
+      voiceAnswer: voiceAnswer('nonconformity', false, null) as never, recordSearch: () => mode === 'missing' ? undefined : worker });
+    const result = await service.chat({ caller: testCaller, consultationId, message: '不適合を教えて', voice: {} });
+    expect(result.status).toBe('unavailable');
+    if (mode === 'busy') expect(result.message).toBe('検索中です。');
+    else expect(result.reasonCode).toBe(mode === 'disabled' ? 'HERMES_SEARCH_DISABLED' : 'HERMES_SEARCH_UNAVAILABLE');
+    if (mode === 'error') expect(result.message).toBe('検索に失敗しました。');
+    expect(fixture.messages.map(message => message.role)).toEqual(['user']);
+    expect(fetchImpl).not.toHaveBeenCalled();
   });
 
   it.each([
@@ -2856,19 +2877,21 @@ describe('voice questions', () => {
     { question: '切削油の加工手順を教えて', guide: undefined }
   ])('sends $question routed as a work instruction to the guide: $guide', async ({ question, guide }) => {
     const fixture = dbFixture(true);
-    const fetchImpl = vi.fn().mockImplementation(async () => new Response(`data: ${JSON.stringify({ type: 'response.completed', response: {
-      status: 'completed', output_text: JSON.stringify({ message: '通常の回答', needsClarification: false }) } })}\n\n`));
+    const fetchImpl = vi.fn();
+    const worker = recordWorker();
     const resolve = masterNamesSubjectResolver({ inventoryItems: ['超硬チップ', '切削油'], tools: [], instruments: ['ノギス 150mm'], riggingGear: [] });
     const voice = { ...voiceAnswer('work_instruction', false, null), route: vi.fn().mockResolvedValue({ ...route('work_instruction', false), question }) };
     const service = new BusinessHermesConsultationService({ db: fixture.db as never, fetchImpl, voiceAnswer: voice as never,
+      recordSearch: () => worker,
       operationGuide: KioskOperationGuideIndex.fromDirectory(fileURLToPath(new URL('../../../../../docs/kiosk-operation-guide', import.meta.url))),
       subjectResolver: { resolve: async (terms: string[]) => resolve(terms) },
       config: { baseUrl: 'http://hermes.local', apiKey: 'secret', model: 'chat' } });
     const result = await service.chat({ caller: testCaller, consultationId, message: question, voice: {} });
     expect(result.status).toBe('ready');
     expect((result as { guide?: { screen: string } }).guide?.screen).toBe(guide);
-    if (guide) expect(fetchImpl).not.toHaveBeenCalled();
-    else expect(fetchImpl).toHaveBeenCalled();
+    expect(fetchImpl).not.toHaveBeenCalled();
+    if (guide) expect(worker.answer).not.toHaveBeenCalled();
+    else expect(worker.answer.mock.calls[0]?.[0]).toBe(question);
   });
 
   it('answers a voice how-to from the guide right after another guide answer', async () => {

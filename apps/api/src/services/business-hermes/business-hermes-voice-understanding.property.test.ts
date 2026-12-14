@@ -79,26 +79,12 @@ describe('fast voice understanding', () => {
     expect((await voice.route({ message: '明日の研削の予定は', voice: {}, history: [] })).direct).toBe(false);
   });
 
-  it('answers nonconformities directly only when every word of the question was read', async () => {
-    const { db } = fixture();
+  it('leaves even a fully read record question to the search worker', async () => {
+    const { db, voice } = fixture();
     db.$queryRaw.mockImplementation(async ({ sql }) => sql.includes('SELECT DISTINCT "partNumber"') ? [{ value: 'MD000006698' }] : []);
-    const reader = new BusinessHermesVoiceUnderstanding(db as never);
-    expect((await reader.readConditions('nonconformity', '品番 MD000006698 の不適合は')).canAnswerDirectly).toBe(true);
-    for (const question of ['今週の品番 MD000006698 の不適合は', '先々月の品番 MD000006698 の不適合は',
-      '品番 MD000006698 の寸法不良は', '品番 MD000006698 の不適合の原因は', '品番 MD000006698 の機械加工の不適合は']) {
-      expect((await reader.readConditions('nonconformity', question)).canAnswerDirectly, question).toBeFalsy();
-    }
-  });
-
-  it('states the total when more records match than were read', async () => {
-    const { db } = fixture();
-    db.$queryRaw.mockImplementation(async ({ sql }) => sql.includes('SELECT DISTINCT "partNumber"') ? [{ value: 'MD000006698' }] : []);
-    Object.assign(db, { scawStfutekigoCurrent: {
-      findMany: vi.fn().mockResolvedValue([{ nonconformityNo: '001' }]), count: vi.fn().mockResolvedValue(12) } });
-    const reader = new BusinessHermesVoiceUnderstanding(db as never);
-    const message = '品番 MD000006698 の不適合1件';
-    const reading = await reader.readConditions('nonconformity', message);
-    expect(await reader.nonconformities(message, reading)).toContain('全12件のうち1件です');
+    const turn = await voice.route({ message: '品番 MD000006698 の不適合は', voice: {}, history: [] });
+    expect(turn).toMatchObject({ direct: false, reading: { conditions: { partNumber: 'MD000006698' } } });
+    expect(await voice.directText(turn, undefined)).toBeNull();
   });
 
   it('uses only completed LLM examples, including historical routes without a source, and caches them', async () => {
@@ -168,7 +154,7 @@ describe('fast voice understanding', () => {
     }), { numRuns: 20 });
   });
 
-  it('uses JST discovery dates including the year boundary, and keeps the recorded disposition', async () => {
+  it('reads JST discovery dates including the year boundary without executing a search', async () => {
     vi.useFakeTimers();
     try {
       vi.setSystemTime(new Date('2026-12-31T15:00:00Z'));
@@ -176,15 +162,9 @@ describe('fast voice understanding', () => {
       const reader = new BusinessHermesVoiceUnderstanding(db as never);
       const message = '先月の品番 MD000006698 の不適合の処置を３件';
       db.$queryRaw.mockImplementation(async ({ sql }) => sql.includes('SELECT DISTINCT "partNumber"') ? [{ value: 'MD000006698' }] : []);
-      const findMany = vi.fn().mockResolvedValue([{ nonconformityNo: '001', dispositionContent: '再加工' }]);
-      Object.assign(db, { scawStfutekigoCurrent: { findMany, count: vi.fn().mockResolvedValue(1) } });
       const { conditions, resolution } = await reader.readConditions('nonconformity', message);
       expect(resolution?.fields[0]?.status).toBe('resolved');
-      expect(await reader.nonconformities(message, { conditions, resolution })).toContain('処置は再加工');
-      expect(findMany).toHaveBeenCalledWith(expect.objectContaining({
-        where: { isPresentInLatestSnapshot: true, partNumber: 'MD000006698',
-          discoveredOn: { gte: new Date('2026-12-01T00:00:00Z'), lte: new Date('2026-12-31T23:59:59.999Z') } }, take: 3
-      }));
+      expect(conditions).toMatchObject({ partNumber: 'MD000006698', dateFrom: '2026-12-01', dateTo: '2026-12-31', limit: 3 });
       expect((await reader.readConditions('nonconformity', '今日の不適合')).conditions)
         .toMatchObject({ dateFrom: '2027-01-01', dateTo: '2027-01-01' });
     } finally {

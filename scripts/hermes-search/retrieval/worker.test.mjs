@@ -1388,3 +1388,60 @@ test('filtered no_result reports the filtered count rather than the full corpus 
     assert.notEqual(expected, records.length);
   }
 });
+
+test('a normal request uses a fast plan and the existing filtered execution, answer and session', async () => {
+  const unexpected = () => assert.fail('no planner or relevance call for a filter-only search');
+  const answering = createRetrievalAnswering({ records, catalog, planner: { plan: unexpected }, evaluate: unexpected });
+  const { result } = await completeRequest(answering, {
+    type: 'request', requestId: 'fast', question: 'North Shopの最近の不適合2件', principal: { kind: 'kiosk' }
+  });
+  assert.equal(result.status, 'completed');
+  assert.equal(result.receipt.planSource, 'fast');
+  assert.equal(result.receipt.timings.planSource, 'fast');
+  assert.ok(result.receipt.timings.fastPlanMs >= 0);
+  assert.ok(result.receipt.planMs >= 0);
+  assert.equal(result.receipt.jev, null);
+  assert.deepEqual(result.recordIds, ['nonconformity:rec-beta', 'nonconformity:rec-delta']);
+  assert.deepEqual(result.session.previousPlan.filters, result.receipt.plan.filters);
+  assert.match(result.answer, /該当3件のうち、新しい順に2件を表示しています。/u);
+  assert.match(result.answer, /paint drip/u);
+});
+
+test('unread words, rejected limits and context return to the ordinary planner with the original question', async () => {
+  const seen = [];
+  const answering = createRetrievalAnswering({ records, catalog, planner: {
+    plan(input) {
+      seen.push(input);
+      return { plan: listPlan(), receipt: { questionVersion: 'fallback' } };
+    }
+  } });
+  for (const [question, session, options] of [
+    ['先月の不適合の原因'], ['先月の不適合21件'], ['先月の不適合を古い順に'], ['先月の不適合', { previousPlan: listPlan() }],
+    ['先月の不適合', null, { pageContext: { path: '/', entity: { kind: 'partNumber', value: 'PN-ALPHA' } } }]
+  ]) {
+    const result = await answering.answer(question, session, options);
+    assert.equal(seen.at(-1).question, question);
+    assert.equal(result.receipt.planSource, 'planner');
+    assert.equal(result.receipt.jev.questionVersion, 'fallback');
+    assert.equal(result.receipt.timings.planSource, 'planner');
+    assert.ok(result.receipt.planMs >= 0);
+  }
+  assert.equal(seen.length, 5);
+});
+
+test('explicit search text in a fast plan still goes through relevance', async () => {
+  let judged = 0;
+  const answering = createRetrievalAnswering({ records, catalog,
+    planner: { plan: () => assert.fail('unexpected planning call') },
+    evaluate: async ({ questions }) => {
+      judged++;
+      assert.ok(Object.keys(questions).every(key => key.startsWith('candidate_')));
+      return { answers: Object.fromEntries(Object.keys(questions).map(key => [key, { type: 'noul', noul: 0.01 }])) };
+    }
+  });
+  const result = await answering.answer('「surface scratch」の不適合');
+  assert.equal(result.receipt.planSource, 'fast');
+  assert.ok(judged > 0);
+  assert.equal(result.receipt.outcome, 'no_result');
+  assert.deepEqual(result.recordIds, []);
+});

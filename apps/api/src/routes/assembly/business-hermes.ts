@@ -2,6 +2,7 @@ import type { FastifyInstance, FastifyRequest, FastifyReply } from 'fastify';
 import { z } from 'zod';
 
 import { authorizeRoles } from '../../lib/auth.js';
+import { logger } from '../../lib/logger.js';
 import { authorizeKioskClientKeyOrJwtRoles } from '../../lib/kiosk-document-auth.js';
 import {
   BUSINESS_HERMES_CHAT_SCOPES,
@@ -38,7 +39,7 @@ const chatBodySchema = z.object({
     option: z.string().trim().min(1).max(120)
   }).optional(),
   scanValue: z.string().trim().min(1).max(500).optional(),
-  // 研削アプリの声の質問。inputMode=voice のときは選択肢の段を飛ばし、業務 LLM で種類に振り分けて答える。
+  // 研削アプリの声の質問。inputMode=voice のときは選択肢の段を飛ばし、質問の種類に振り分けて答える。
   // 聞き違いの候補(例: 検索→研削)は振り分けの手がかりにだけ使う。
   inputMode: z.enum(['voice']).optional(),
   speechAlternatives: z.array(z.object({
@@ -47,9 +48,16 @@ const chatBodySchema = z.object({
       from: z.string().trim().min(1).max(40),
       to: z.string().trim().min(1).max(40)
     }).strict()).max(10)
-  }).strict()).max(3).optional()
+  }).strict()).max(3).optional(),
+  // 端末で測った長さ(ms)。speechEndToSendMs は話し終わりから送信までの全体で、transcribeMs を含む。
+  voiceTiming: z.object({
+    utteranceId: z.string().trim().min(1).max(100),
+    speechEndToSendMs: z.number().int().min(0).max(600_000),
+    transcribeMs: z.number().int().min(0).max(600_000)
+  }).strict().optional()
 }).strict().superRefine((body, ctx) => {
   if (body.speechAlternatives && !body.consultationId) ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['consultationId'], message: 'speechAlternatives requires consultation chat' });
+  if (body.voiceTiming && body.inputMode !== 'voice') ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['inputMode'], message: 'voiceTiming requires inputMode=voice' });
   if (body.inputMode && !body.consultationId) ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['consultationId'], message: 'inputMode requires consultation chat' });
   if (body.consultationId && !body.message) ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['message'], message: 'message is required for consultation chat' });
   if (!body.consultationId && !body.messages) ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['messages'], message: 'messages is required for legacy chat' });
@@ -169,6 +177,21 @@ export async function registerBusinessHermesRoutes(
     return { recorded: true };
   });
 
+  // 読み上げを始めた時の長さ。答えの後に届くので、同じ utteranceId の別の1行として記録し、集計で結び付ける。
+  app.post('/assembly/business-hermes/consultations/:id/voice-timing', {
+    preHandler: async (request, reply) => {
+      await authorizeConsultationWrite(request, reply);
+    }, config: { rateLimit: { max: 30, timeWindow: '1 minute' } }
+  }, async (request, reply) => {
+    const { id } = paramsSchema.parse(request.params);
+    const body = z.object({
+      utteranceId: z.string().trim().min(1).max(100),
+      ttsStartAfterResponseMs: z.number().int().min(0).max(600_000)
+    }).strict().parse(request.body);
+    logger.info({ kind: 'voice-timing-tts', consultationId: id, ...body }, 'Business Hermes voice timing');
+    return reply.code(204).send();
+  });
+
   app.post('/assembly/business-hermes/chat', {
     preHandler: async (request, reply) => {
       await authorizeConsultationWrite(request, reply);
@@ -187,17 +210,21 @@ export async function registerBusinessHermesRoutes(
         const clientDeviceId = caller.kind === 'device' ? caller.clientDeviceId : undefined;
         // 声の質問は答えを待たずに先に記録する(取りやめてすぐ言い直したときも、聞いた順に並ぶように)。失敗は記録側で warn だけ。
         if (body.inputMode === 'voice') void recordVoiceTurn({ consultationId: body.consultationId, message: body.message, askedAt: new Date(), speechAlternatives: body.speechAlternatives });
-        return await consultationService.chat({
+        const result = await consultationService.chat({
           caller,
           ...(clientDeviceId ? { clientDeviceId } : {}),
           consultationId: body.consultationId,
           message: body.message,
           selection: body.selection,
           scanValue: body.scanValue,
-          ...(body.inputMode === 'voice' ? { voice: { speechAlternatives: body.speechAlternatives } } : {}),
+          ...(body.inputMode === 'voice' ? { voice: { speechAlternatives: body.speechAlternatives, ...(body.voiceTiming ? { timing: body.voiceTiming } : {}) } } : {}),
           actor: request.user ? { userId: request.user.id, role: request.user.role } : undefined,
           signal: abortController.signal
         });
+        if (result.reasonCode === 'HERMES_SEARCH_DISABLED' || result.reasonCode === 'HERMES_SEARCH_UNAVAILABLE') {
+          return reply.code(503).send({ code: result.reasonCode, message: result.message });
+        }
+        return result;
       } finally {
         reply.raw.off('close', onClose);
       }
