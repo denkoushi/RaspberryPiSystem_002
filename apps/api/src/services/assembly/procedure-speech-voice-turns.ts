@@ -5,11 +5,33 @@ import { getSpeechIndex } from './procedure-speech-vocabulary.js';
 
 const PREVIOUS_TURN_WINDOW_MS = 120_000;
 
-type Alternative = { text: string; replacements: { from: string; to: string }[] };
+export type Alternative = { text: string; replacements: { from: string; to: string }[] };
+
+// Android は文字起こしの ID を返さない。質問と候補が完全一致する直近の1件だけを結ぶ。
+// 同一内容が並行して届いた場合は、別のターンに採点を付けずに捨てる。
+type Decision = { voiceTurnId: string; score?: Promise<string | undefined> };
+const pending = new Map<string, { decision: Decision | null }>();
+const turnKey = (text: string, alternatives: Alternative[] = []) => JSON.stringify([text, alternatives]);
+
+export function rememberSpeechDecision(text: string, alternatives: Alternative[] | undefined, decision: Decision | null) {
+  const key = turnKey(text, alternatives);
+  const existing = pending.get(key);
+  if (existing) {
+    existing.decision = null;
+    return;
+  }
+  if (!decision || pending.size >= 256) return;
+  const entry = { decision };
+  pending.set(key, entry);
+  setTimeout(() => {
+    if (pending.get(key) === entry) pending.delete(key);
+  }, 30_000).unref();
+}
 
 type VoiceTurnPrisma = {
   procedureSpeechVoiceTurn: {
     findFirst(args: { where: { consultationId: string }; orderBy: { createdAt: 'desc' } }): Promise<{ id: string; questionText: string; createdAt: Date } | null>;
+    update(args: { where: { id: string }; data: Record<string, unknown> }): Promise<unknown>;
     create(args: { data: Record<string, unknown> }): Promise<unknown>;
   };
 };
@@ -41,7 +63,7 @@ function dice(a: string, b: string): number {
 function unifyHomophones(text: string): string {
   const index = getSpeechIndex();
   if (!index) return normalize(text);
-  const match = matchReadings(text, index);
+  const match = matchReadings(text, index, true);
   return normalize(match.render(match.pairs));
 }
 
@@ -57,6 +79,9 @@ export async function recordVoiceQuestionTurn(
   try {
     const db = deps.prisma ?? (defaultPrisma as unknown as VoiceTurnPrisma);
     const at = input.askedAt ?? (deps.now ?? (() => new Date()))();
+    const key = turnKey(input.message, input.speechAlternatives);
+    const decision = pending.get(key)?.decision;
+    if (decision) pending.delete(key);
     const previous = await db.procedureSpeechVoiceTurn.findFirst({ where: { consultationId: input.consultationId }, orderBy: { createdAt: 'desc' } });
     const gap = previous ? at.getTime() - previous.createdAt.getTime() : null;
     const linked = previous && gap !== null && gap >= 0 && gap <= PREVIOUS_TURN_WINDOW_MS ? previous : null;
@@ -64,9 +89,11 @@ export async function recordVoiceQuestionTurn(
     const homophoneRephrase = linked ? isHomophoneRephrase(linked.questionText, input.message) : false;
     await db.procedureSpeechVoiceTurn.create({
       data: {
+        ...(decision && { id: decision.voiceTurnId }),
         consultationId: input.consultationId,
         questionText: input.message,
-        alternatives: input.speechAlternatives ?? undefined,
+        alternatives: homophoneRephrase && decision && !input.speechAlternatives?.length
+          ? { matched: true, candidates: [] } : input.speechAlternatives,
         previousTurnId: linked?.id ?? null,
         gapMs: linked ? gap : null,
         similarity,
@@ -74,7 +101,15 @@ export async function recordVoiceQuestionTurn(
         createdAt: at
       }
     });
-    logger.info({ previousTurnId: linked?.id ?? null, gapMs: linked ? gap : null, similarity, homophoneRephrase }, 'assembly_procedure_speech_voice_turn_recorded');
+    logger.info({ voiceTurnId: decision?.voiceTurnId, previousTurnId: linked?.id ?? null, gapMs: linked ? gap : null, similarity, homophoneRephrase }, 'assembly_procedure_speech_voice_turn_recorded');
+    // 先に質問を残して次の言い直しに備える。採点は先着・後着のどちらでも同じ行に保存。
+    if (decision?.score && input.speechAlternatives?.length) {
+      const llmText = await decision.score;
+      if (llmText) await db.procedureSpeechVoiceTurn.update({
+        where: { id: decision.voiceTurnId },
+        data: { alternatives: { candidates: input.speechAlternatives, llmText } }
+      });
+    }
   } catch (error) {
     logger.warn({ reason: error instanceof Error ? error.message : String(error) }, 'assembly_procedure_speech_voice_turn_record_failed');
   }

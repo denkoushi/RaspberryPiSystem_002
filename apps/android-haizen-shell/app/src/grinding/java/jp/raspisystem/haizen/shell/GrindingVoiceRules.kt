@@ -77,47 +77,97 @@ internal fun grindingFirstSentence(reply: String): String {
     return (if (end >= 0) text.substring(0, end) else text).trim()
 }
 
-/**
- * [shortSpeechSilenceMs] is the silence that ends a recording whose speech so far is shorter than
- * 1.5 s, so a pause after the first words of a question ("今日の研削の…") does not cut it off.
- */
-internal class GrindingSpeechDetector(private val shortSpeechSilenceMs: Int = 1_000) {
+internal fun interface GrindingTurn {
+    // A 20 ms read may not complete another 32 ms Silero window.
+    fun probability(samples: ShortArray): Float?
+}
+
+internal class GrindingSpeechDetector(
+    private val shortSpeechSilenceMs: Int = 1_000,
+    private val endSilenceMs: Int = 400,
+    private var turn: GrindingTurn? = null,
+    private val voiceThreshold: Float = 0.5f,
+    initialFallback: String? = null,
+    private val inferenceFailed: (Throwable) -> Unit = {}
+) {
     enum class End { SILENCE, LIMIT, NO_SPEECH }
 
     private val levels = ArrayList<Float>()
     private var above = 0
-    private var quiet = 0
     private var floor = 0f
-    private var speechStart = -1
-    private var lastVoice = -1
-    var hasSpeech = false
+    private var volumeStart = -1
+    private var volumeLast = 0
+    private var voicedWindows = 0
+    private var windowEnd = 0
+    private var speechStart = 0
+    private var spokenMs = 0
+    private var lastVoice = 0
+    var fallbackReason = initialFallback
         private set
+    /** Which rule ended the recording, e.g. silero_short_wait when speech under 1.5 s waited the long silence. */
+    var endRule: String? = null
+        private set
+    val usingSilero get() = turn != null
+    val hasSpeech get() = if (usingSilero) lastVoice > 0 else volumeStart >= 0
 
-    fun frame(db: Float): End? {
+    fun frame(db: Float, samples: ShortArray? = null): End? {
+        // Keep the original detector warm in case inference fails mid-question.
         levels.add(db)
-        if (levels.size >= 16) {
-            // Skip the first 100 ms and estimate the floor from the 15th percentile.
-            // The floor is fixed once speech is detected, so long speech cannot raise it.
-            if (!hasSpeech) {
-                val sorted = levels.subList(5, levels.size).sorted()
-                floor = sorted[sorted.size * 15 / 100]
+        val now = levels.size * 20
+        updateVolume(db, now)
+        val model = turn
+        if (model != null) {
+            val score = runCatching { model.probability(requireNotNull(samples)) }.getOrElse {
+                turn = null
+                fallbackReason = "inference_failed"
+                inferenceFailed(it)
+                if (lastVoice > 0) {
+                    volumeStart = if (volumeStart < 0) speechStart else minOf(volumeStart, speechStart)
+                    volumeLast = maxOf(volumeLast, lastVoice)
+                }
+                null
             }
-            val voice = db > floor + 10
-            above = if (voice) above + 1 else 0
-            quiet = if (voice) 0 else quiet + 1
-            if (above >= 3 && !hasSpeech) {
-                hasSpeech = true
-                speechStart = levels.size - 3
+            if (score != null) {
+                windowEnd += 32
+                voicedWindows = if (score >= voiceThreshold) voicedWindows + 1 else 0
+                if (voicedWindows > 0 && (hasSpeech || voicedWindows >= 2)) {
+                    if (!hasSpeech) speechStart = windowEnd - 64
+                    spokenMs += if (hasSpeech) 32 else 64 // Include both onset windows once.
+                    lastVoice = now
+                }
             }
-            if (voice) lastVoice = levels.size - 1
-            val spokenMs = (lastVoice - speechStart + 1) * 20
-            val silenceMs = if (spokenMs < 1_500) shortSpeechSilenceMs else 1_000
-            if (hasSpeech && quiet * 20 >= silenceMs) return End.SILENCE
         }
+        if (usingSilero && !hasSpeech && now >= 6_000 && volumeStart >= 0) {
+            turn = null
+            fallbackReason = "volume_only_speech"
+        }
+        if (!usingSilero && hasSpeech) {
+            val short = volumeLast - volumeStart < 1_500
+            if (now - volumeLast >= if (short) shortSpeechSilenceMs else 1_000) {
+                endRule = if (short) "volume_short_wait" else "volume_end_wait"
+                return End.SILENCE
+            }
+        }
+        val short = spokenMs < 1_500
         return when {
-            levels.size * 20 >= 15_000 -> End.LIMIT
-            !hasSpeech && levels.size * 20 >= 6_000 -> End.NO_SPEECH
+            now >= 15_000 -> End.LIMIT.also { endRule = "limit" }
+            !hasSpeech && now >= 6_000 -> End.NO_SPEECH.also { endRule = "no_speech" }
+            usingSilero && hasSpeech && now - lastVoice >= (if (short) shortSpeechSilenceMs else endSilenceMs) ->
+                End.SILENCE.also { endRule = if (short) "silero_short_wait" else "silero_end_wait" }
             else -> null
         }
+    }
+
+    private fun updateVolume(db: Float, now: Int) {
+        if (levels.size < 16) return
+        // Skip the first 100 ms and freeze the 15th percentile at speech onset.
+        if (volumeStart < 0) {
+            val sorted = levels.subList(5, levels.size).sorted()
+            floor = sorted[sorted.size * 15 / 100]
+        }
+        val voice = db > floor + 10
+        above = if (voice) above + 1 else 0
+        if (above >= 3 && volumeStart < 0) volumeStart = now - 60
+        if (voice) volumeLast = now
     }
 }

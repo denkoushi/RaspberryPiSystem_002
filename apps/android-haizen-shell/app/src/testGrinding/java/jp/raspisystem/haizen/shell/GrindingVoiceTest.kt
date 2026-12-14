@@ -3,6 +3,7 @@ package jp.raspisystem.haizen.shell
 import jp.raspisystem.haizen.shell.GrindingSpeechDetector.End
 import jp.raspisystem.haizen.shell.GrindingVoiceState.Gesture
 import jp.raspisystem.haizen.shell.GrindingVoiceState.Phase
+import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -131,5 +132,138 @@ class GrindingVoiceTest {
         repeat(749) { i -> assertNull(speaking.frame(if (i % 20 < 5) -55f else -38f)) }
         assertTrue(speaking.hasSpeech)
         assertEquals(End.LIMIT, speaking.frame(-38f))
+    }
+
+    private val pcm = ShortArray(320)
+    private var probability = 0f
+
+    private fun questionDetector(): GrindingSpeechDetector {
+        val window = GrindingVadWindow()
+        return GrindingSpeechDetector(shortSpeechSilenceMs = 2_000, turn = GrindingTurn {
+            window.append(it)?.let { probability }
+        })
+    }
+
+    @Test fun loudMachineryDoesNotExtendSileroRecording() {
+        val detector = questionDetector()
+        repeat(20) { assertNull(detector.frame(-55f, pcm)) }
+        probability = 0.5f
+        repeat(80) { assertNull(detector.frame(-20f, pcm)) }
+        probability = 0.49f
+        repeat(19) { assertNull(detector.frame(-20f, pcm)) }
+        assertEquals(End.SILENCE, detector.frame(-20f, pcm))
+        assertTrue(detector.usingSilero)
+    }
+
+    @Test fun shortQuestionKeepsListeningThroughOneSecondPause() {
+        val detector = questionDetector()
+        probability = 1f
+        repeat(74) { assertNull(detector.frame(-40f, pcm)) } // 46 windows, 1472 ms
+        probability = 0f
+        repeat(50) { assertNull(detector.frame(-60f, pcm)) }
+        assertTrue(detector.hasSpeech)
+        repeat(49) { assertNull(detector.frame(-60f, pcm)) }
+        assertEquals(End.SILENCE, detector.frame(-60f, pcm))
+    }
+
+    @Test fun firstWindowPastOneAndAHalfSecondsUses400ms() {
+        val detector = questionDetector()
+        probability = 1f
+        repeat(76) { assertNull(detector.frame(-40f, pcm)) } // 47 windows, 1504 ms
+        probability = 0f
+        repeat(19) { assertNull(detector.frame(-60f, pcm)) }
+        assertEquals(End.SILENCE, detector.frame(-60f, pcm))
+        assertEquals("silero_end_wait", detector.endRule)
+    }
+
+    @Test fun missingModelUsesOriginalVolumeTiming() {
+        val detector = GrindingSpeechDetector(2_000, turn = GrindingTurn { throw UnsatisfiedLinkError() })
+        repeat(16) { assertNull(detector.frame(-55f, pcm)) }
+        assertFalse(detector.usingSilero)
+        repeat(75) { assertNull(detector.frame(-35f, pcm)) }
+        repeat(49) { assertNull(detector.frame(-55f, pcm)) }
+        assertEquals(End.SILENCE, detector.frame(-55f, pcm))
+    }
+
+    @Test fun inferenceFailureKeepsSpeechAlreadyDetectedBySilero() {
+        var failed = false
+        val detector = GrindingSpeechDetector(2_000, turn = GrindingTurn {
+            if (failed) error("inference failed")
+            0.9f
+        })
+        repeat(20) { assertNull(detector.frame(-40f, pcm)) }
+        failed = true
+        repeat(99) { assertNull(detector.frame(-40f, pcm)) }
+        assertFalse(detector.usingSilero)
+        assertTrue(detector.hasSpeech)
+        assertEquals(End.SILENCE, detector.frame(-40f, pcm))
+    }
+
+    @Test fun inferenceFailureMergesEarlyVolumeNoiseAndRecentSileroSpeech() {
+        val window = GrindingVadWindow()
+        var failed = false
+        val detector = GrindingSpeechDetector(2_000, turn = GrindingTurn {
+            if (failed) error("inference failed")
+            window.append(it)?.let { probability }
+        })
+        repeat(16) { assertNull(detector.frame(-55f, pcm)) }
+        repeat(3) { assertNull(detector.frame(-20f, pcm)) }
+        repeat(65) { assertNull(detector.frame(-55f, pcm)) }
+        probability = 1f
+        repeat(40) { assertNull(detector.frame(-55f, pcm)) }
+        failed = true
+        repeat(49) { assertNull(detector.frame(-55f, pcm)) }
+        assertEquals("inference_failed", detector.fallbackReason)
+        assertEquals(End.SILENCE, detector.frame(-55f, pcm)) // Earlier start makes this a long turn.
+    }
+
+    @Test fun volumeOnlySpeechContinuesPastSixSecondsAndIsSent() {
+        val detector = questionDetector()
+        repeat(280) { assertNull(detector.frame(-55f, pcm)) }
+        repeat(25) { assertNull(detector.frame(-30f, pcm)) }
+        assertFalse(detector.usingSilero)
+        assertEquals("volume_only_speech", detector.fallbackReason)
+        repeat(99) { assertNull(detector.frame(-55f, pcm)) }
+        assertEquals(End.SILENCE, detector.frame(-55f, pcm))
+        assertTrue(detector.hasSpeech)
+    }
+
+    @Test fun shortSpeechExcludesThePauseBetweenTwoBursts() {
+        val detector = questionDetector()
+        probability = 1f
+        repeat(25) { assertNull(detector.frame(-40f, pcm)) }
+        probability = 0f
+        repeat(50) { assertNull(detector.frame(-60f, pcm)) }
+        probability = 1f
+        repeat(10) { assertNull(detector.frame(-40f, pcm)) }
+        probability = 0f
+        repeat(99) { assertNull(detector.frame(-60f, pcm)) }
+        assertEquals(End.SILENCE, detector.frame(-60f, pcm))
+        assertEquals("silero_short_wait", detector.endRule)
+    }
+
+    @Test fun twentyMsReadsPreserveContextAndPartialWindows() {
+        val window = GrindingVadWindow()
+        var offset = 0
+        for (read in 1..8) {
+            val actual = window.append(ShortArray(320) { ((read - 1) * 320 + it + 1).toShort() })
+            if (read in listOf(1, 3, 6)) {
+                assertNull(actual)
+            } else {
+                val expected = FloatArray(576) { maxOf(0, offset - 64 + it + 1) / 32768f }
+                assertArrayEquals(expected, requireNotNull(actual), 0f)
+                offset += 512
+            }
+        }
+    }
+
+    @Test fun sileroRetainsBothRecordingLimits() {
+        val quiet = questionDetector()
+        repeat(299) { assertNull(quiet.frame(-20f, pcm)) }
+        assertEquals(End.NO_SPEECH, quiet.frame(-20f, pcm))
+        val speaking = questionDetector()
+        probability = 1f
+        repeat(749) { assertNull(speaking.frame(-20f, pcm)) }
+        assertEquals(End.LIMIT, speaking.frame(-20f, pcm))
     }
 }
