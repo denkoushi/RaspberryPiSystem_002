@@ -8,7 +8,8 @@ network_mode: "tailscale"
 
 # ローカルネットワークで使用するIPアドレス
 local_network:
-  raspberrypi5_ip: "192.168.10.230"
+  # Pi5 の有線 LAN(eth0)。キオスクの Wi-Fi 自己回復が ping で確かめる(KB-454)。ルーターで固定割り当てにする
+  raspberrypi5_ip: "192.168.10.229"
   raspberrypi4_ip: "192.168.10.224"
   raspi4_robodrill01_ip: "192.168.10.236"
   raspi4_fjv60_80_ip: "192.168.10.12"
