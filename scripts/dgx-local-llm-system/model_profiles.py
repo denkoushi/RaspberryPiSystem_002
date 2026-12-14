@@ -47,7 +47,8 @@ class ModelProfile:
     served_alias: str
     enabled: bool
     manifest_path: str
-    censored: bool = True
+    # None: the manifest does not say; never present an unknown as censored.
+    censored: bool | None = None
     description_ja: str | None = None
     source_model_ref: str | None = None
     source_kind: str | None = None
@@ -130,7 +131,7 @@ def load_model_profile_manifest(path: Path) -> ModelProfile:
         backend=backend,
         served_alias=served_alias,
         enabled=bool(body.get("enabled", True)),
-        censored=body.get("censored") is not False,
+        censored=body["censored"] if isinstance(body.get("censored"), bool) else None,
         manifest_path=str(path),
         description_ja=_string(body.get("descriptionJa")),
         source_model_ref=_string(body.get("sourceModelRef")),
@@ -224,7 +225,8 @@ def validate_startable_profile(registry_root: str, profile_id: str) -> ModelProf
 
 
 def model_profile_to_api(profile: ModelProfile) -> dict[str, Any]:
-    status = "available" if profile.enabled and profile_storage_available(profile) else "unavailable"
+    storage_available = profile_storage_available(profile)
+    status = "available" if profile.enabled and storage_available else "unavailable"
     payload: dict[str, Any] = {
         "id": profile.id,
         "displayNameJa": profile.display_name_ja,
@@ -233,7 +235,6 @@ def model_profile_to_api(profile: ModelProfile) -> dict[str, Any]:
         "recommended": profile.recommended,
         "businessOrchestrationEligible": profile.business_orchestration_eligible,
         "enabled": profile.enabled,
-        "censored": profile.censored,
         "canonicalNames": list(profile.canonical_names),
         "legacyNames": list(profile.legacy_names),
         "status": status,
@@ -251,7 +252,9 @@ def model_profile_to_api(profile: ModelProfile) -> dict[str, Any]:
         "sourceKind": profile.source_kind,
         "storageLocation": profile.storage_location,
         "currentStorageLocation": profile.current_storage_location,
-        "storageStatus": profile.storage_status,
+        # Report the observed absence instead of the planned status the manifest declares.
+        "storageStatus": profile.storage_status if storage_available else "missing",
+        "censored": profile.censored,
         "modelFamily": profile.model_family,
         "format": profile.format,
         "quantization": profile.quantization,
