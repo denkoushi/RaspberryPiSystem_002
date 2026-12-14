@@ -75,7 +75,7 @@ export async function refreshSpeechVocabulary(load: () => Promise<Set<string>>, 
       }
     }
     current = await buildReadingIndex(words, questions);
-    // rss before/after shows the resident memory the dictionary adds (first build) in production logs.
+    // 子プロセス終了後、API に残る表の分を比較する。
     logger.info({ wordCount: words.size, readingCount: current.readings.size, buildMs: Math.round(performance.now() - started), rssBeforeMb, rssAfterMb: Math.round(process.memoryUsage().rss / 1e6) }, 'assembly_procedure_speech_vocabulary_built');
   } catch (error) {
     logger.warn({ err: error instanceof Error ? error.message.slice(0, 200) : 'unknown', buildMs: Math.round(performance.now() - started) }, 'assembly_procedure_speech_vocabulary_failed');

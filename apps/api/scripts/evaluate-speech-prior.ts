@@ -1,11 +1,14 @@
 import { readFileSync } from 'node:fs';
 import { getSpeechHintWords, SPEECH_CHAT_CONTEXT } from '../src/services/assembly/procedure-speech-hints.js';
-import { buildReadingIndex, PRIOR_MARGIN, speechCandidates } from '../src/services/assembly/procedure-speech-reading.js';
+import { PRIOR_MARGIN, speechCandidates } from '../src/services/assembly/procedure-speech-reading.js';
+import { getSpeechIndex, refreshSpeechVocabulary } from '../src/services/assembly/procedure-speech-vocabulary.js';
 
 // 画面の語彙と部署名だけで評価する。履歴や台本の文は索引に入れない。
 const words = new Set(getSpeechHintWords(SPEECH_CHAT_CONTEXT).filter(w => [...w].length >= 2));
 words.add('機械課');
-const index = await buildReadingIndex(words);
+await refreshSpeechVocabulary(async () => words);
+const index = getSpeechIndex();
+if (!index) throw new Error('読みの表を作成できませんでした');
 const department = {
   questions: ['機械課の最近の不適合を教えて。', '機械化を進める。'],
   holdout: ['機械課の担当者は誰？', '作業を機械化できる？']
