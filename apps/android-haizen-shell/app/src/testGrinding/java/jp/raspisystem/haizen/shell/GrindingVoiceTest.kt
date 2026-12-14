@@ -19,8 +19,10 @@ class GrindingVoiceTest {
         trace.transcribeSendMs = trace.elapsed(5710)
         trace.transcribeDoneMs = trace.elapsed(6310)
         trace.chatSendMs = trace.elapsed(6600)
-        assertEquals(mapOf("utteranceId" to "question", "speechEndToSendMs" to 900L, "transcribeMs" to 600L),
+        assertEquals(mapOf("utteranceId" to "question", "speechEndToSendMs" to 1300L, "transcribeMs" to 600L),
             trace.chatTiming())
+        trace.recording = trace.recording?.copy(lastVoiceMs = null)
+        assertEquals(900L, trace.chatTiming()["speechEndToSendMs"])
         val cancelled = trace.marks("cancelled", null)
         assertTrue(cancelled.containsKey("ttsStartMs"))
         assertNull(cancelled["ttsStartMs"])

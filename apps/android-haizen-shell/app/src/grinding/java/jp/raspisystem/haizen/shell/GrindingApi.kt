@@ -105,8 +105,13 @@ internal class GrindingApi(private val key: String) {
             .mapNotNull { response.opt(it) as? String }.firstOrNull { it.isNotBlank() } ?: if (timing != null) "" else throw Rejected()
     }
 
-    fun voiceTiming(id: String, utteranceId: String, marks: Map<String, Any?>, delay: Long?) {
-        val body = JSONObject().put("utteranceId", utteranceId).put("marks", JSONObject(marks))
+    fun voiceTiming(id: String?, utteranceId: String, marks: Map<String, Any?>, delay: Long?) {
+        val body = JSONObject().put("marks", JSONObject(marks))
+        if (id == null) {
+            postJson("assembly/procedure-documents/dictation/utterances/$utteranceId/marks", body, allowEmpty = true)
+            return
+        }
+        body.put("utteranceId", utteranceId)
         if (delay != null) body.put("ttsStartAfterResponseMs", delay)
         postJson("assembly/business-hermes/consultations/$id/voice-timing", body, allowEmpty = true)
     }

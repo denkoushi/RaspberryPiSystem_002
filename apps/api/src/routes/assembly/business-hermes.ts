@@ -2,6 +2,7 @@ import type { FastifyInstance, FastifyRequest, FastifyReply } from 'fastify';
 import { z } from 'zod';
 
 import { authorizeRoles } from '../../lib/auth.js';
+import { saveVoiceMarks, voiceMarks } from '../../services/voice-eval/voice-utterance-store.js';
 import { prisma } from '../../lib/prisma.js';
 import { assertConsultationWritable } from '../../services/business-hermes/business-hermes-consultation-owner.js';
 import { logger } from '../../lib/logger.js';
@@ -179,45 +180,26 @@ export async function registerBusinessHermesRoutes(
     return { recorded: true };
   });
 
-  const elapsed = z.number().int().min(0).max(600_000);
-  const voiceMarks = z.object({
-    recordStartAt: z.string().datetime({ offset: true }),
-    lastVoiceMs: elapsed.nullable(),
-    recordStopMs: elapsed.nullable(),
-    transcribeSendMs: elapsed.nullable(),
-    transcribeDoneMs: elapsed.nullable(),
-    chatSendMs: elapsed.nullable(),
-    answerReceivedMs: elapsed.nullable(),
-    ttsStartMs: elapsed.nullable(),
-    endReason: z.string().regex(/^[A-Z_]{1,32}$/),
-    endRule: z.string().regex(/^[a-z_]{1,32}$/).nullable(),
-    outcome: z.enum(['spoken', 'not_spoken', 'error', 'cancelled'])
-  }).strict();
-
   app.post('/assembly/business-hermes/consultations/:id/voice-timing', {
     preHandler: async (request, reply) => {
       await authorizeConsultationWrite(request, reply);
     }, config: { rateLimit: { max: 30, timeWindow: '1 minute' } }
   }, async (request, reply) => {
     const { id } = paramsSchema.parse(request.params);
-    const body = z.object({
-      utteranceId: z.string().trim().min(1).max(100),
-      ttsStartAfterResponseMs: elapsed.optional(),
-      marks: voiceMarks.optional()
-    }).strict().refine(value => value.ttsStartAfterResponseMs !== undefined || value.marks !== undefined).parse(request.body);
+    const ttsStartAfterResponseMs = z.number().int().min(0).max(600_000);
+    const body = z.union([
+      z.object({
+        utteranceId: z.string().uuid(),
+        ttsStartAfterResponseMs: ttsStartAfterResponseMs.optional(),
+        marks: voiceMarks
+      }).strict(),
+      z.object({ utteranceId: z.string().trim().min(1).max(100), ttsStartAfterResponseMs }).strict()
+    ]).parse(request.body);
     if (!await assertConsultationWritable(prisma, id, await consultationCaller(request))) {
       return reply.code(404).send({ code: 'BUSINESS_HERMES_CONSULTATION_NOT_FOUND' });
     }
     logger.info({ kind: 'voice-timing-tts', consultationId: id, ...body }, 'Business Hermes voice timing');
-    if (body.marks) {
-      // 計測の1行。保存に失敗しても端末には成功を返す(ログには上で残っている)。
-      const data = { consultationId: id, marks: body.marks };
-      await prisma.voiceUtteranceRecord.upsert({
-        where: { utteranceId: body.utteranceId },
-        create: { utteranceId: body.utteranceId, context: 'grinding-chat', ...data },
-        update: data
-      }).catch(error => logger.warn({ utteranceId: body.utteranceId, code: (error as { code?: string }).code }, 'voice utterance marks not stored'));
-    }
+    if ('marks' in body) await saveVoiceMarks(body.utteranceId, body.marks, id);
     return reply.code(204).send();
   });
 

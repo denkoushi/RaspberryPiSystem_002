@@ -305,7 +305,7 @@ describe('business Hermes routes', () => {
     expect(recordVoiceTurn).toHaveBeenCalledTimes(1);
 
     consultationService.chat.mockClear();
-    const timing = { utteranceId: 'utt-1', speechEndToSendMs: 900, transcribeMs: 600 };
+    const timing = { utteranceId: 'c281495e-5d32-4134-aac2-b32dcb17dcde', speechEndToSendMs: 900, transcribeMs: 600 };
     const timed = await send({ consultationId: id, message: '今日の検索の予定は', inputMode: 'voice', voiceTiming: timing });
     expect(timed.statusCode).toBe(200);
     expect(consultationService.chat.mock.calls[0]?.[0]).toEqual(expect.objectContaining({ voice: { speechAlternatives: undefined, timing } }));
@@ -317,9 +317,9 @@ describe('business Hermes routes', () => {
     });
     expect(tts.statusCode).toBe(204);
     const upsert = vi.spyOn(prisma.voiceUtteranceRecord, 'upsert').mockResolvedValue({} as never);
-    const postMarks = (marks?: object) => fixture.app.inject({
+    const postMarks = (marks?: object, utteranceId = timing.utteranceId) => fixture.app.inject({
       method: 'POST', url: `/assembly/business-hermes/consultations/${id}/voice-timing`,
-      headers: { authorization: `Bearer ${token}` }, payload: { utteranceId: timing.utteranceId, marks }
+      headers: { authorization: `Bearer ${token}` }, payload: { utteranceId, marks }
     });
     const marks = {
       recordStartAt: '2026-12-14T00:00:00Z', lastVoiceMs: 300, recordStopMs: 700,
@@ -330,12 +330,15 @@ describe('business Hermes routes', () => {
     expect(upsert).toHaveBeenCalledWith(expect.objectContaining({
       where: { utteranceId: timing.utteranceId }, update: { consultationId: id, marks }
     }));
+    expect((await postMarks(marks, 'utt-1')).statusCode).toBe(400);
     expect((await postMarks()).statusCode).toBe(400);
     for (const invalid of [
       { recordStartAt: 'now' }, { lastVoiceMs: -1 }, { chatSendMs: 0.5 }, { ttsStartMs: 600001 },
       { endReason: 'silence' }, { endRule: 'BAD' }, { outcome: 'unknown' }, { extra: true }, { recordStopMs: undefined }
     ]) expect((await postMarks({ ...marks, ...invalid })).statusCode).toBe(400);
     expect(upsert).toHaveBeenCalledTimes(1);
+    upsert.mockRejectedValueOnce(new Error('storage unavailable'));
+    expect((await postMarks(marks)).statusCode).toBe(204);
     vi.spyOn(prisma.clientDevice, 'findUnique').mockResolvedValue({ id: 'device-a' } as never);
     owner.mockResolvedValue({ createdByUserId: null, createdByClientDeviceId: 'device-b' } as never);
     const foreign = await fixture.app.inject({

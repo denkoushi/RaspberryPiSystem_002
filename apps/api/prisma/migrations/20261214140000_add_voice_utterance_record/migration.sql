@@ -1,4 +1,4 @@
-CREATE TABLE "VoiceUtteranceRecord" (
+CREATE TABLE "voice_utterance_records" (
     "utteranceId" TEXT NOT NULL,
     "consultationId" TEXT,
     "context" TEXT NOT NULL,
@@ -11,5 +11,5 @@ CREATE TABLE "VoiceUtteranceRecord" (
     "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
     "updatedAt" TIMESTAMP(3) NOT NULL,
 
-    CONSTRAINT "VoiceUtteranceRecord_pkey" PRIMARY KEY ("utteranceId")
+    CONSTRAINT "voice_utterance_records_pkey" PRIMARY KEY ("utteranceId")
 );

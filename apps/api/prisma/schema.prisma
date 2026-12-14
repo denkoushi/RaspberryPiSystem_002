@@ -7591,4 +7591,6 @@ model VoiceUtteranceRecord {
   referenceText  String?
   createdAt      DateTime @default(now())
   updatedAt      DateTime @updatedAt
+
+  @@map("voice_utterance_records")
 }

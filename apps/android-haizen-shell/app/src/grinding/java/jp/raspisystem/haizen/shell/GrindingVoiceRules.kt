@@ -192,11 +192,13 @@ internal class GrindingVoiceTiming(val utteranceId: String) {
 
     fun elapsed(now: Long) = now - requireNotNull(recording).start
 
-    fun chatTiming() = mapOf(
-        "utteranceId" to utteranceId,
-        "speechEndToSendMs" to (requireNotNull(chatSendMs) - requireNotNull(recording).recordStopMs),
-        "transcribeMs" to (requireNotNull(transcribeDoneMs) - requireNotNull(transcribeSendMs))
-    )
+    fun chatTiming() = with(requireNotNull(recording)) {
+        mapOf(
+            "utteranceId" to utteranceId,
+            "speechEndToSendMs" to (requireNotNull(chatSendMs) - (lastVoiceMs ?: recordStopMs)),
+            "transcribeMs" to (requireNotNull(transcribeDoneMs) - requireNotNull(transcribeSendMs))
+        )
+    }
 
     fun marks(outcome: String, ttsStartMs: Long?) = with(requireNotNull(recording)) {
         mapOf(

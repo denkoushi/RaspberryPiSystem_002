@@ -1,5 +1,6 @@
 import { chmod, mkdir, readdir, stat, unlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import type { FastifyReply, FastifyRequest } from 'fastify';
 import { z } from 'zod';
 
 import { logger } from '../../lib/logger.js';
@@ -7,6 +8,40 @@ import { prisma } from '../../lib/prisma.js';
 
 const uuid = z.string().uuid();
 const context = 'grinding-chat';
+
+const elapsed = z.number().int().min(0).max(600_000);
+export const voiceMarks = z.object({
+  recordStartAt: z.string().datetime({ offset: true }),
+  lastVoiceMs: elapsed.nullable(),
+  recordStopMs: elapsed.nullable(),
+  transcribeSendMs: elapsed.nullable(),
+  transcribeDoneMs: elapsed.nullable(),
+  chatSendMs: elapsed.nullable(),
+  answerReceivedMs: elapsed.nullable(),
+  ttsStartMs: elapsed.nullable(),
+  endReason: z.string().regex(/^[A-Z_]{1,32}$/),
+  endRule: z.string().regex(/^[a-z_]{1,32}$/).nullable(),
+  outcome: z.enum(['spoken', 'not_spoken', 'error', 'cancelled'])
+}).strict();
+
+export async function saveVoiceMarks(utteranceId: string, marks: z.infer<typeof voiceMarks>, consultationId?: string) {
+  const data = consultationId === undefined ? { marks } : { consultationId, marks };
+  try {
+    await prisma.voiceUtteranceRecord.upsert({
+      where: { utteranceId }, create: { utteranceId, context, ...data }, update: data
+    });
+  } catch (error) {
+    warn(utteranceId, 'marks', error);
+  }
+}
+
+export async function postVoiceMarks(request: FastifyRequest, reply: FastifyReply) {
+  const { utteranceId } = z.object({ utteranceId: uuid }).parse(request.params);
+  const { marks } = z.object({ marks: voiceMarks }).strict().parse(request.body);
+  logger.info({ kind: 'voice-timing', utteranceId, marks }, 'Grinding voice timing');
+  await saveVoiceMarks(utteranceId, marks);
+  return reply.code(204).send();
+}
 
 function warn(utteranceId: string, stage: string, error: unknown) {
   logger.warn({ utteranceId, stage, code: (error as NodeJS.ErrnoException)?.code }, 'voice utterance storage failed');
@@ -31,6 +66,7 @@ export async function pruneVoiceAudio(dir: string) {
       if (error.code !== 'ENOENT') throw error;
     });
   }
+  await prisma.voiceUtteranceRecord.deleteMany({ where: { createdAt: { lt: new Date(cutoff) } } });
 }
 
 async function saveAudio(utteranceId: string, audio: Buffer, speechEnd: string | null) {

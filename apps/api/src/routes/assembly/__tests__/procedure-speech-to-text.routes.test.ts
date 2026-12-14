@@ -284,6 +284,51 @@ describe('procedure meeting transcription routes', () => {
   });
 });
 
+describe('grinding voice marks without a consultation', () => {
+  const utteranceId = randomUUID();
+  const marks = {
+    recordStartAt: '2026-12-14T00:00:00Z', lastVoiceMs: 300, recordStopMs: 700,
+    transcribeSendMs: 710, transcribeDoneMs: null, chatSendMs: null, answerReceivedMs: null,
+    ttsStartMs: null, endReason: 'SILENCE', endRule: 'silero_end_wait', outcome: 'error'
+  };
+  const post = (id: string = utteranceId, value: object = marks) => app.inject({
+    method: 'POST', url: `${base}/utterances/${id}/marks`, payload: { marks: value }
+  });
+
+  beforeEach(() => {
+    vi.spyOn(prisma.voiceUtteranceRecord, 'upsert').mockResolvedValue({} as never);
+  });
+
+  it('logs and upserts only marks for the utterance', async () => {
+    register();
+    const info = vi.spyOn(logger, 'info');
+    expect((await post()).statusCode).toBe(204);
+    expect(info).toHaveBeenCalledWith(expect.objectContaining({ utteranceId, marks }), expect.any(String));
+    expect(prisma.voiceUtteranceRecord.upsert).toHaveBeenCalledExactlyOnceWith({
+      where: { utteranceId }, create: { utteranceId, context: 'grinding-chat', marks }, update: { marks }
+    });
+  });
+
+  it('rejects invalid IDs and malformed marks', async () => {
+    register();
+    expect((await post('utt-1')).statusCode).toBe(400);
+    expect((await post(utteranceId, { ...marks, recordStopMs: -1 })).statusCode).toBe(400);
+    expect(prisma.voiceUtteranceRecord.upsert).not.toHaveBeenCalled();
+  });
+
+  it('acknowledges logged marks even if storage fails', async () => {
+    register();
+    vi.mocked(prisma.voiceUtteranceRecord.upsert).mockRejectedValueOnce(new Error('storage unavailable'));
+    expect((await post()).statusCode).toBe(204);
+  });
+
+  it('requires kiosk write permission', async () => {
+    register(async () => { throw new ApiError(403, '権限がありません'); });
+    expect((await post()).statusCode).toBe(403);
+    expect(prisma.voiceUtteranceRecord.upsert).not.toHaveBeenCalled();
+  });
+});
+
 describe('grinding voice recordings', () => {
   let dir: string;
   const utteranceId = randomUUID();
@@ -295,6 +340,7 @@ describe('grinding voice recordings', () => {
     dir = await mkdtemp(join(tmpdir(), 'voice-eval-'));
     vi.stubEnv('VOICE_EVAL_STORAGE_DIR', dir);
     vi.spyOn(prisma.voiceUtteranceRecord, 'upsert').mockResolvedValue({} as never);
+    vi.spyOn(prisma.voiceUtteranceRecord, 'deleteMany').mockResolvedValue({ count: 0 });
     register();
   });
   afterEach(async () => {
@@ -330,6 +376,14 @@ describe('grinding voice recordings', () => {
     vi.stubEnv('VOICE_EVAL_STORAGE_DIR', join(dir, 'blocked'));
     expect((await send('grinding-chat', utteranceId)).statusCode).toBe(200);
     await vi.waitFor(() => expect(warn).toHaveBeenCalledWith(expect.objectContaining({ stage: 'audio' }), expect.any(String)));
+  });
+
+  it('deletes records created strictly before the 30-day cutoff even without audio', async () => {
+    vi.spyOn(Date, 'now').mockReturnValue(Date.parse('2026-12-14T12:00:00Z'));
+    await pruneVoiceAudio(dir);
+    expect(prisma.voiceUtteranceRecord.deleteMany).toHaveBeenCalledExactlyOnceWith({
+      where: { createdAt: { lt: new Date('2026-11-14T12:00:00Z') } }
+    });
   });
 
   it('prunes expired and excess recordings only', async () => {

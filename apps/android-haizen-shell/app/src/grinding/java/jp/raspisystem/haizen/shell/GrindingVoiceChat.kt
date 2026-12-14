@@ -199,13 +199,17 @@ internal class GrindingVoiceChat(
         val id = trace.consultationId
         val start = started?.let(trace::elapsed)
         val marks = trace.recording?.let { trace.marks(outcome, start) }
-        if (id == null || marks == null) {
+        if (marks == null) {
             Log.i("GrindingVoiceChat", "utteranceId=${trace.utteranceId} outcome=$outcome marks=$marks")
             return
         }
         val client = api
         val delay = start?.let { it - requireNotNull(trace.answerReceivedMs) }
-        worker.execute { runCatching { client.voiceTiming(id, trace.utteranceId, marks, delay) } }
+        worker.execute {
+            runCatching { client.voiceTiming(id, trace.utteranceId, marks, delay) }.onFailure {
+                Log.w("GrindingVoiceChat", "voice timing failed utteranceId=${trace.utteranceId} marks=$marks")
+            }
+        }
     }
 
     private fun end(status: String) {
