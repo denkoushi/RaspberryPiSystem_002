@@ -6,6 +6,9 @@ raspisys_historical_github_owners: []
 # - local: ローカルネットワークのIPを使用（緊急時のみ）
 network_mode: "tailscale"
 
+# このファイルを変えると Pi4 の部品(nfc / barcode / torque)も作り直して反映の対象になる(scripts/ci/classify_changes.py の PI4_KIOSK_RELEASE_FILES)。
+# キオスクの役割がここの値を端末のファイルに書くため。
+
 # ローカルネットワークで使用するIPアドレス
 local_network:
   # Pi5 の有線 LAN(eth0)。キオスクの Wi-Fi 自己回復が ping で確かめる(KB-454)。ルーターで固定割り当てにする
