@@ -262,7 +262,7 @@ describe('switch console overview', () => {
     });
   });
   it('keeps the censorship unknown when the DGX does not state it', async () => {
-    const test = setup(); delete test.profile.censored;
+    const test = setup(); Reflect.deleteProperty(test.profile, 'censored');
     expect((await test.svc.getOverview()).modelProfiles[0]).toMatchObject({ censored: null });
   });
   it('reclaims the active model memory for a switch through the existing start contract', async () => {

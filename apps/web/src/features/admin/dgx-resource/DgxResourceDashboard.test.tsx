@@ -78,6 +78,12 @@ describe('DGX switch console', () => {
     expect(row('Qwen3.8').queryByText('画像対応')).not.toBeInTheDocument();
     expect(screen.queryByText('検閲なしは個人用のため非表示')).not.toBeInTheDocument();
   });
+  it('keeps the running model listed even when its files are reported missing', async () => {
+    const data = overview();
+    data.modelProfiles[0] = { ...data.modelProfiles[0], unavailableKind: 'no_storage' };
+    mount(data); await loaded();
+    expect(row('モデル A').getByText('稼働中')).toBeInTheDocument();
+  });
   it('shows no censorship chip when the DGX does not state it', async () => {
     const data = overview();
     data.modelProfiles[1] = { ...data.modelProfiles[1], censored: null };

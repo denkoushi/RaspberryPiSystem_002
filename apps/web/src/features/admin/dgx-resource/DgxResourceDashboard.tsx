@@ -52,7 +52,7 @@ export function DgxResourceDashboard() {
   const running = overview?.business.llm.state === 'ok';
   const controlsDisabled = mutation.isPending || returning || overviewQuery.isError;
   // Models whose files are absent on the DGX cannot be started or deleted, so they are not listed.
-  const profiles = (overview?.modelProfiles ?? []).filter((profile) => profile.unavailableKind !== 'no_storage');
+  const profiles = (overview?.modelProfiles ?? []).filter((profile) => profile.isActive || profile.unavailableKind !== 'no_storage');
   const active = (profile: Profile) => running && profile.isActive && !returning;
   // Memory-limited models retain their meter, so the required space remains visible.
   const usable = profiles.filter((profile) => active(profile) || profile.startable || profile.unavailableKind === 'insufficient_memory');
