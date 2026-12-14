@@ -1,6 +1,6 @@
 import { parse } from 'csv-parse/sync';
 import { z } from 'zod';
-import pkg from '@prisma/client';
+import pkg, { type Prisma } from '@prisma/client';
 import { PrismaClientKnownRequestError } from '@prisma/client/runtime/client';
 import { prisma } from '../../../lib/prisma.js';
 import { ApiError } from '../../../lib/errors.js';
@@ -11,6 +11,34 @@ import { CsvRowMapper } from '../csv-row-mapper.js';
 import { assertInventoryNfcUidAvailable } from '../../../lib/nfc-uid-availability.js';
 
 const { EmployeeStatus } = pkg;
+
+// Prisma 7 の実行時 DMMF には isList がないため、全リレーションとの一致を単体テストで確認する。
+// where 直下の条件は AND。リストは空、1対1は参照なしの場合だけ削除する。
+const unreferencedEmployeeWhere = {
+  screenWatchSessions: { none: {} },
+  kioskInquiryReceiver: null,
+  kioskInquiryMessages: { none: {} },
+  loans: { none: {} },
+  inspectionRecords: { none: {} },
+  riggingInspectionRecords: { none: {} },
+  transactions: { none: {} },
+  partMeasurementSheetsWorker: { none: {} },
+  partMeasurementSheetsCreated: { none: {} },
+  partMeasurementSheetsFinalized: { none: {} },
+  selfInspectionLotEntries: { none: {} },
+  selfInspectionInspectorEntries: { none: {} },
+  selfInspectionMeasurementActorAuthentications: { none: {} },
+  selfInspectionRecordApprovals: { none: {} },
+  selfInspectionReductionApprover: null,
+  assemblyWorkSessionRecordApprovals: { none: {} },
+  assemblyWorkSessionOperatorAccesses: { none: {} },
+  torqueTrainingSessions: { none: {} },
+  torqueTrainingConfirmations: { none: {} },
+  workInstructionEditorAuthentications: { none: {} },
+  assemblyCheckSheetsCompleted: { none: {} },
+  assemblyCheckSheetStamps: { none: {} },
+  assemblyCheckSheetStampHistory: { none: {} }
+} satisfies Prisma.EmployeeWhereInput;
 
 const employeeCsvSchema = z.object({
   employeeCode: z.string().regex(/^\d{4}$/, '社員コードは数字4桁である必要があります（例: 0001）'),
@@ -136,25 +164,9 @@ export class EmployeeCsvImporter implements CsvImporter {
         where: { employeeCode: { in: missingPositions } }, select: { employeeCode: true, positionName: true },
       })).map(row => [row.employeeCode, row.positionName]) : []);
 
-      // replaceExisting=trueの場合: Loanレコードが存在しない従業員を削除
       if (replaceExisting) {
         try {
-          const loans = await tx.loan.findMany({
-            select: { employeeId: true }
-          });
-          const employeeIdsWithLoans = new Set(loans.map(l => l.employeeId).filter((id): id is string => id !== null));
-
-          if (employeeIdsWithLoans.size > 0) {
-            await tx.employee.deleteMany({
-              where: {
-                id: {
-                  notIn: Array.from(employeeIdsWithLoans)
-                }
-              }
-            });
-          } else {
-            await tx.employee.deleteMany();
-          }
+          await tx.employee.deleteMany({ where: unreferencedEmployeeWhere });
         } catch (error) {
           logger?.error({ err: error }, '[EmployeeCsvImporter] Error in deleteMany');
           throw error;

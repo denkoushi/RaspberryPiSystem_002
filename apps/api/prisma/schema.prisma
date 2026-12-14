@@ -290,7 +290,7 @@ model InspectionRecord {
   updatedAt             DateTime            @updatedAt
   measuringInstrument   MeasuringInstrument @relation(fields: [measuringInstrumentId], references: [id], onDelete: Cascade)
   loan                  Loan?               @relation(fields: [loanId], references: [id], onDelete: SetNull)
-  employee              Employee            @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+  employee              Employee            @relation(fields: [employeeId], references: [id], onDelete: Restrict)
   inspectionItem        InspectionItem      @relation(fields: [inspectionItemId], references: [id], onDelete: Cascade)
 
   @@index([measuringInstrumentId])
@@ -460,7 +460,7 @@ model RiggingInspectionRecord {
   updatedAt     DateTime         @updatedAt
   riggingGear   RiggingGear      @relation(fields: [riggingGearId], references: [id], onDelete: Cascade)
   loan          Loan?            @relation(fields: [loanId], references: [id], onDelete: SetNull)
-  employee      Employee         @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+  employee      Employee         @relation(fields: [employeeId], references: [id], onDelete: Restrict)
 
   @@index([riggingGearId])
   @@index([loanId])
