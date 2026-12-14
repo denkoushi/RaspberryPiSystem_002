@@ -1633,14 +1633,17 @@ class BusinessRoutingContractTests(unittest.TestCase):
             with self.subTest(kind=kind):
                 payload['messages'][0]['content'] = [{'type': kind, 'image_url': {'url': 'data:image/png;base64,AAAA'}}]
                 self.assertEqual(self.request(payload=payload)[0], 200 if kind == 'image_url' else 400)
-        for url in ('http://example.com/a.png', 'data:image/gif;base64,AAAA', 'data:secret', '', None):
+        for url in ('http://example.com/a.png', 'data:image/gif;base64,AAAA', 'data:secret', '', None,
+                    'data:image/png;base64,', 'data:image/png;base64,not base64!'):
             with self.subTest(url=url):
                 payload['messages'][0]['content'] = [{'type': 'image_url', 'image_url': {'url': url}}]
                 self.assertEqual(self.request(payload=payload)[0], 400)
+        payload['messages'][0]['content'] = [{'type': ['image_url'], 'image_url': {'url': 'data:secret'}}]
+        self.assertNotEqual(self.request(payload=payload)[0], 500)
         self.assertEqual(self.request(path='/v1/images/generations', payload=payload)[0], 400)
 
     def test_valid_data_url_images_are_forwarded_to_deepseek(self):
-        for mime, form in (('png', 'dict'), ('jpeg', 'str'), ('webp', 'dict')):
+        for mime, form in (('png', 'dict'), ('jpeg', 'str'), ('jpg', 'dict'), ('webp', 'dict')):
             url = f'data:image/{mime};base64,AAAA'
             content = [{'type': 'text', 'text': 'see'},
                        {'type': 'image_url', 'image_url': {'url': url} if form == 'dict' else url}]

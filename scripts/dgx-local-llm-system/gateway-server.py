@@ -37,6 +37,8 @@ DGX system-prod 用のローカル gateway。
 
 from __future__ import annotations
 
+import base64
+import binascii
 import os
 import re
 import json
@@ -485,16 +487,18 @@ def attest_private_sharing(config: GatewayConfig, runtime: dict) -> dict:
     return runtime
 
 
-def business_has_image(value) -> bool:
-    messages = value.get("messages", [])
-    return isinstance(messages, list) and any(
-        isinstance(message, dict) and isinstance(message.get("content"), list) and any(
-            isinstance(part, dict) and part.get("type") in {"image_url", "input_image", "image"}
-            for part in message["content"])
-        for message in messages)
+DEEPSEEK_IMAGE_URL_PREFIXES = ('data:image/png;base64,', 'data:image/jpeg;base64,', 'data:image/jpg;base64,',
+                               'data:image/webp;base64,')
 
 
-DEEPSEEK_IMAGE_URL_PREFIXES = ('data:image/png;base64,', 'data:image/jpeg;base64,', 'data:image/webp;base64,')
+def deepseek_image_url_supported(url) -> bool:
+    if not isinstance(url, str) or not url.startswith(DEEPSEEK_IMAGE_URL_PREFIXES):
+        return False
+    data = url.split(',', 1)[1]
+    try:
+        return bool(data) and bool(base64.b64decode(data, validate=True))
+    except (binascii.Error, ValueError):
+        return False
 
 
 def business_has_unsupported_image(value) -> bool:
@@ -506,12 +510,12 @@ def business_has_unsupported_image(value) -> bool:
         if not isinstance(content, list):
             continue
         for part in content:
-            if not isinstance(part, dict) or part.get("type") not in {"image_url", "input_image", "image"}:
+            kind = part.get("type") if isinstance(part, dict) else None
+            if not isinstance(kind, str) or kind not in {"image_url", "input_image", "image"}:
                 continue
             image = part.get("image_url")
             url = image.get("url") if isinstance(image, dict) else image
-            if (part.get("type") != "image_url" or not isinstance(url, str)
-                    or not url.startswith(DEEPSEEK_IMAGE_URL_PREFIXES)):
+            if kind != "image_url" or not deepseek_image_url_supported(url):
                 return True
     return False
 
