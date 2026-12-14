@@ -6,10 +6,12 @@ vi.mock('../../../lib/prisma.js', () => ({ prisma: {} }));
 
 import { isHomophoneRephrase, recordVoiceQuestionTurn } from '../procedure-speech-voice-turns.js';
 
-import { refreshSpeechVocabulary } from '../procedure-speech-vocabulary.js';
+import { ProcedureSpeechToTextService } from '../procedure-speech-to-text.service.js';
+import { speechCandidates } from '../procedure-speech-reading.js';
+import { getSpeechIndex, refreshSpeechVocabulary } from '../procedure-speech-vocabulary.js';
 
 beforeAll(async () => {
-  await refreshSpeechVocabulary(async () => new Set(['研削']));
+  await refreshSpeechVocabulary(async () => new Set(['研削', '検索', '機械課']));
 });
 
 type Row = { id: string; consultationId: string; questionText: string; createdAt: Date; [key: string]: unknown };
@@ -18,6 +20,9 @@ function fakeDb() {
   const rows: Row[] = [];
   const db = {
     procedureSpeechVoiceTurn: {
+      findMany: async () => [...rows].reverse(),
+      update: vi.fn(async ({ where, data }: { where: { id: string }; data: Record<string, unknown> }) =>
+        Object.assign(rows.find(r => r.id === where.id)!, data)),
       findFirst: vi.fn(async ({ where }: { where: { consultationId: string } }) =>
         [...rows].filter(r => r.consultationId === where.consultationId).sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime())[0] ?? null),
       create: vi.fn(async ({ data }: { data: Record<string, unknown> }) => {
@@ -66,6 +71,36 @@ describe('recordVoiceQuestionTurn', () => {
     const speechAlternatives = [{ text: '今日の検索の予定は？', replacements: [{ from: '研削', to: '検索' }] }];
     await recordVoiceQuestionTurn({ consultationId: 'c', message: '今日の研削の予定は？', speechAlternatives }, { prisma: db, now: () => at(0) });
     expect(rows[0].alternatives).toEqual(speechAlternatives);
+  });
+
+  it.each([true, false])('uses the LLM spelling on refresh (scored before chat = %s)', async early => {
+    const { db, rows } = fakeDb();
+    const heard = early ? '機械化の担当は' : '機械化の人数は';
+    const expected = heard.replace('機械化', '機械課');
+    const service = new ProcedureSpeechToTextService({
+      isHealthy: async () => true, transcribe: async () => heard
+    }, async () => [-5, -1]);
+    const result = await service.transcribe(Buffer.from('audio'), 'audio/webm', new AbortController().signal, 'grinding-chat');
+    if (early) await new Promise(resolve => setImmediate(resolve));
+    await recordVoiceQuestionTurn({ consultationId: 'c', message: result.text, speechAlternatives: result.alternatives }, { prisma: db });
+    expect(result.text).toBe(heard);
+    expect(rows[0].alternatives).toEqual({ candidates: result.alternatives, llmText: expected });
+    expect(db.procedureSpeechVoiceTurn.update).toHaveBeenCalledWith(expect.objectContaining({ where: { id: rows[0].id } }));
+    await refreshSpeechVocabulary(async () => new Set(['研削', '検索', '機械課']), db as never);
+    expect(speechCandidates(heard, getSpeechIndex()!).chosen.text).toBe(expected);
+  });
+
+  it('prefers the rephrase over the previous score when both spellings are in the index', async () => {
+    const { db } = fakeDb();
+    const service = new ProcedureSpeechToTextService({
+      isHealthy: async () => true, transcribe: async () => '検索の担当'
+    }, async () => [-1, -5]);
+    const result = await service.transcribe(Buffer.from('audio'), 'audio/webm', new AbortController().signal, 'grinding-chat');
+    await recordVoiceQuestionTurn({ consultationId: 'c', message: result.text, speechAlternatives: result.alternatives }, { prisma: db });
+    await recordVoiceQuestionTurn({ consultationId: 'c', message: '研削の担当',
+      speechAlternatives: [{ text: '検索の担当', replacements: [{ from: '研削', to: '検索' }] }] }, { prisma: db });
+    await refreshSpeechVocabulary(async () => new Set(['研削', '検索', '機械課']), db as never);
+    expect(speechCandidates('検索の担当', getSpeechIndex()!).chosen.text).toBe('研削の担当');
   });
 
   it('does not throw when the DB write fails', async () => {

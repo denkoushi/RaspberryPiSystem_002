@@ -43,7 +43,7 @@ export type DgxResourceOverview = {
     quantizationLabel: string | null;
     requiredBytes: number | null;
     fitAvailableBytes: number | null;
-    censored: boolean;
+    censored: boolean | null;
     unavailableKind: 'no_storage' | 'disabled' | 'insufficient_memory' | null;
     supportsVision: boolean;
     isActive: boolean;
@@ -293,7 +293,7 @@ export function createDgxResourceService(deps: DgxResourceServiceDeps): DgxResou
             ?? (profile.format && !['safetensors', 'gguf'].includes(profile.format.toLowerCase()) ? profile.format : null),
           requiredBytes: profile.startupFit?.requiredGiB != null ? profile.startupFit.requiredGiB * 1024 ** 3 : null,
           fitAvailableBytes: profile.startupFit?.availableGiB != null ? profile.startupFit.availableGiB * 1024 ** 3 : null,
-          censored: profile.censored ?? true, unavailableKind: unavailableKind(profile),
+          censored: profile.censored ?? null, unavailableKind: unavailableKind(profile),
           supportsVision: profileDeclaresVision(profile), isActive: profiles.activeProfileId === profile.id,
           isRecommended: profile.recommended,
           startupFit: profile.startupFit?.status === 'fits' ? 'fits' as const

@@ -1,6 +1,7 @@
 {
   "modelProfileId": "business_glm53_flash_fp4_tp2",
   "displayNameJa": "業務 GLM-5.3 Flash FP4 (2台 TP2)",
+  "censored": true,
   "descriptionJa": "Spark 1 の head と Spark 2 の worker を tensor parallel 2 で起動する業務モデル。",
   "backend": "blue",
   "servedAlias": "system-prod-primary",

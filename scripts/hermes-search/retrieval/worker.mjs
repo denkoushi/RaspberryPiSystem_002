@@ -15,7 +15,9 @@ import { execute, rankCandidates, openQmdVectorRanker, prepareLexicalCorpus } fr
 import { activePlannerQuestionVersion } from './flywheel-planner-version.mjs';
 import { createPlanner } from './planner-jev.mjs';
 import { createRelevanceJudge } from './relevance-jev.mjs';
-import { QUERY_PLAN_SCHEMA, validateQueryPlan } from './query-plan.mjs';
+import { applyDepartment, QUERY_PLAN_SCHEMA, validateQueryPlan } from './query-plan.mjs';
+import { structuralWords } from './structural-text.mjs';
+import { fastPlan, namedSources } from './fast-plan.mjs';
 import { previousIsoDay } from './period-parse.mjs';
 import { buildValueIndex, findCandidateValues } from './value-index.mjs';
 import { authorizedRecords, buildCorpusView, replaceCorpus, stampAnswer } from './corpus.mjs';
@@ -38,6 +40,8 @@ const COVERAGE_ORDER = {
   relevance: '関連度の高い順',
   source_order: 'ソース順',
 };
+// The fast plan only lists newest first. Leave other ordering to the planner.
+const ascendingTerms = structuralWords.filter(term => COVERAGE_ORDER.date_asc.startsWith(term));
 export const UNAVAILABLE_ANSWER = '検索に失敗しました。該当なしとは判断していません。';
 const TYPESAFE_FAILURE_CODES = new Set([
   'missing_credentials', 'transport_unavailable', 'upstream_http', 'invalid_json',
@@ -540,8 +544,14 @@ export function createRetrievalAnswering({
       }
       const refinePlan = refinedPlan(refineBase, options.refine, visibleCatalog, visibleValueIndex);
       if (refinePlan) previouslyShown = [];
-      // Natural-language turns decide whether to keep, replace, or drop the previous cause.
-      const planned = refinePlan ? { plan: refinePlan, timings: { planMs: 0 } } : await planner.plan({
+      const planningStarted = performance.now();
+      // Only a self-contained question can bypass the planner's context and carry decisions.
+      const fast = !refinePlan && !previousPlan && !options.pageContext && !options.refine
+        && !ascendingTerms.some(term => question.includes(term))
+        ? fastPlan(question, visibleCatalog, visibleValueIndex, undefined, options.sourceHint, options.department) : null;
+      const fastPlanMs = Math.round((performance.now() - planningStarted) * 10) / 10;
+      const planSource = refinePlan ? 'refine' : fast ? 'fast' : 'planner';
+      const planned = refinePlan || fast ? { plan: refinePlan ?? fast } : await planner.plan({
         question,
         previousPlan,
         catalog: visibleCatalog,
@@ -550,13 +560,14 @@ export function createRetrievalAnswering({
         shownCount: previouslyShown.length,
         ...(options.pageContext ? { pageContext: options.pageContext } : {}),
       });
+      const planMs = refinePlan ? 0 : Math.round((performance.now() - planningStarted) * 10) / 10;
       // Reject an unauthorized source even if a supplied planner attempts to select it.
       if (restricted && (planned.plan?.sources?.some((source) => !visibleSources.has(source))
         || planned.plan?.filters?.some((filter) => !visibleSources.has(filter.source)))) {
         return trialResult({ status: 'completed', answer: outOfScopeAnswer, recordIds: [], elapsedMs: elapsed(),
           previousPlan: null, plans, shownIds: previouslyShown, dataAsOf: view.dataAsOf });
       }
-      let searchPlan = selectedSourcePlan(planned.plan, visibleEntries);
+      let searchPlan = selectedSourcePlan(fast ? fast : applyDepartment(planned.plan, options.department), visibleEntries);
       const causeFilterDropped = !refinePlan && searchPlan?.causeCategory !== undefined && !view.causeById?.size;
       if (causeFilterDropped) {
         searchPlan = { ...searchPlan };
@@ -592,12 +603,14 @@ export function createRetrievalAnswering({
         ...(breakdownDropped ? { breakdownDropped: 'store_empty' } : {}),
         unresolved: Array.isArray(planned.plan?.unresolved) ? planned.plan.unresolved.map((item) => item?.term ?? null) : [],
         jev: planned.receipt ?? null,
-        planMs: planned.timings?.planMs ?? null,
+        planSource, planMs,
         ...(refinePlan ? { refine: { axis: options.refine.axis, field: options.refine.field, value: options.refine.value,
           ...(options.refine.planId !== undefined ? { planId: options.refine.planId } : {}),
         } } : {}),
         ...(options.pageContext ? { pageContext: planned.receipt?.pageContext ?? { used: false, ...options.pageContext.entity } } : {}),
         ...extra,
+        timings: { ...extra.timings, planMs, planSource, fastPlanMs,
+          ...(fast && options.sourceHint && !namedSources(question, visibleCatalog).length ? { sourceHinted: true } : {}) },
       });
       if (planned.plan?.diagnostics?.scope === 'out_of_scope') {
         return trialResult({
@@ -837,6 +850,8 @@ export async function completeRequest(answering, request) {
       ...(validRefine(request.refine) ? { refine: request.refine } : {}),
       ...(request.pageContext ? { pageContext: request.pageContext } : {}),
       ...(request.principal ? { principal: request.principal } : {}),
+      ...(request.department ? { department: request.department } : {}),
+      ...(typeof request.sourceHint === 'string' && request.sourceHint ? { sourceHint: request.sourceHint } : {}),
     };
     const result = await answering.answer(request.question, request.session ?? null, ...(Object.keys(options).length ? [options] : []));
     return { workerRequestId: requestId, stage: 'completed', result, elapsedMs: result.elapsedMs };

@@ -1,7 +1,7 @@
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import { authorizeKioskClientKeyOrJwtRoles } from '../../lib/kiosk-document-auth.js';
-import { HermesSearchTrialService, type HermesPrincipal } from '../../services/business-hermes/hermes-search-trial.service.js';
+import { HermesSearchTrialService, hermesPrincipal } from '../../services/business-hermes/hermes-search-trial.service.js';
 import { createReceiptLog, type ReceiptLog } from '../../services/business-hermes/hermes-search-receipt-log.js';
 
 const SAFE_DIAGNOSTIC_STAGES = new Set(['jev_query', 'worker_request']);
@@ -69,8 +69,8 @@ export async function registerHermesSearchTrialRoutes(
     if (!service.isEnabled()) return reply.code(503).send({code:'HERMES_SEARCH_DISABLED',message:'JEV記録検索は無効です。'});
     try {
       // The authorizer gives a registered kiosk key precedence over JWT, including when both are sent.
-      const kind = request.headers['x-client-key'] ? 'kiosk' : request.user!.role.toLowerCase() as HermesPrincipal['kind'];
-      const { receipt, ...answer } = await service.answer(question, sessionId, pageContext, { principal: { kind }, ...(refine ? { refine } : {}) });
+      const principal = hermesPrincipal(request.headers['x-client-key'] ? { kind: 'device' } : { kind: 'user', role: request.user!.role });
+      const { receipt, ...answer } = await service.answer(question, sessionId, pageContext, { principal, ...(refine ? { refine } : {}) });
       if (receipt) {
         // One line per answer with the question text and the planner decisions. Record text
         // is not included; the kiosk response never carries the receipt.

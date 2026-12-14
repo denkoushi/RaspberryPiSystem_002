@@ -103,7 +103,9 @@ export async function registerAssemblyRoutes(app: FastifyInstance): Promise<void
   const procedureSequenceService = new AssemblyProcedureSequenceService();
   const excelService = new AssemblyExcelExportService(sessionService);
   const businessHermesService = new BusinessHermesService();
-  const businessHermesConsultationService = new BusinessHermesConsultationService();
+  const hermesSearchTrial = new HermesSearchTrialService();
+  // Voice record searches answer through the same retrieval worker as typed searches.
+  const businessHermesConsultationService = new BusinessHermesConsultationService({ recordSearch: () => hermesSearchTrial });
 
   await registerBusinessHermesRoutes(app, {
     requireClientDevice,
@@ -111,7 +113,6 @@ export async function registerAssemblyRoutes(app: FastifyInstance): Promise<void
     consultationService: businessHermesConsultationService
   });
   await registerBusinessHermesMcpRoutes(app);
-  const hermesSearchTrial = new HermesSearchTrialService();
   await registerHermesSearchTrialRoutes(app, hermesSearchTrial);
 
   registerPhotoProcessAnnotationRoutes(app, { allowView, allowWriteKiosk });

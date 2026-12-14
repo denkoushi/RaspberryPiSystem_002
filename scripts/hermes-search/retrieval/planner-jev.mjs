@@ -4,7 +4,7 @@ import { defaultEvaluate } from './jev-evaluate.mjs';
 import { performance } from 'node:perf_hooks';
 import { catalogEntries, definitionForCatalog } from './catalog.mjs';
 import { CAUSE_CATEGORIES, CAUSE_CATEGORY_IDS } from './cause-categories.mjs';
-import { QUERY_PLAN_SCHEMA, hasAppliedHardFilter, shouldSkipRelevance } from './query-plan.mjs';
+import { DEFAULT_RESULT_LIMIT, QUERY_PLAN_SCHEMA, hasAppliedHardFilter, shouldSkipRelevance } from './query-plan.mjs';
 import { contentSpans, contentTokens, relevanceQuery, stripListedTerms } from './structural-text.mjs';
 import { enumeratedChoiceGroups, normalizeForMatch } from './value-index.mjs';
 import { nextIsoDay, parsePeriods, previousIsoDay, referenceDate } from './period-parse.mjs';
@@ -689,7 +689,7 @@ export function createPlanner({ evaluate = defaultEvaluate, questionVersion = DE
           diagnostics: { contentDecision: { jev } },
         }, catalog) ? '' : (carriedQuery || question.trim()),
         sort,
-        limit: limitExplicit ? Number(limitChoice) : 5,
+        limit: limitExplicit ? Number(limitChoice) : DEFAULT_RESULT_LIMIT,
         display: entries.flatMap((entry) => entry.fields.map((field) => field.key)),
         unresolved: outOfScope ? [] : unresolved,
         diagnostics: {

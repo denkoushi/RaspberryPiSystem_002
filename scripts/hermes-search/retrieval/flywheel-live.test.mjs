@@ -195,7 +195,8 @@ test('a row with a previous plan reaches the planner as the session it follows',
   const score = await createLiveScorer({ records, catalog, evaluate, env: { HERMES_RETRIEVAL_DENSE_PROVIDER: 'off', HERMES_FLYWHEEL_LEARNED_ENABLED: 'false' } });
   const previousPlan = { sources: ['nonconformity'], filters: [], semanticQuery: '傷', sort: null, limit: 5 };
   await score({ question: '他に何件ある？', previousPlan, previousShown: ['nonconformity:a1'] });
-  await score({ question: '最近の不適合を２件' });
+  // Leftover words keep the question off the fast plan, so it reaches the planner.
+  await score({ question: '最近の不適合の原因を２件' });
   assert.deepEqual(states[0].previous_plan, previousPlan);
   assert.equal('previous_plan' in states[1], false);
 });
