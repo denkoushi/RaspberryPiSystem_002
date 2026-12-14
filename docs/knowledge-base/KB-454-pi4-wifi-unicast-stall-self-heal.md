@@ -51,3 +51,5 @@
 - 見つけたこと: 自己回復が ping する Pi5 のアドレス `local_network.raspberrypi5_ip` が `192.168.10.230` のままで、今の Pi5(eth0)は `192.168.10.229` だった。このため Pi5 への確認は全台で常に失敗し、判定はゲートウェイの ping だけで決まっていた。`192.168.10.229` に直した。Pi5 は DHCP でアドレスを受けているので、ルーターで固定割り当てにする。
 - なぜ 2.4GHz にいたか: `raspberrypi4` からは `TP-Link_D2EC_5G_EXT`(ch44、電波 72%)も見えている。登録済みの Wi-Fi はどれも `autoconnect-priority` が 0 で、NetworkManager は接続中に別の Wi-Fi へ移らない。5GHz の接続は 2026-03 から使われておらず、2.4GHz に一度移ったまま戻っていなかった。2.4GHz は近くの別の AP(ch1・6・11)と重なっている。
 - 止まった理由そのもの(端末側か中継器側か)は未確定。
+- 端末で行ったこと(2026-12-14、ユーザー承認): `raspberrypi4` の `TP-Link_D2EC_5G_EXT` の `autoconnect-priority` を 10 にし、09:17 に 5GHz(ch44)へ切り替えた。Pi5 への ping は平均約25ms から約7ms になった。リポジトリの設定には無いので、SD カードを作り直したら入れ直す。
+- 版合わせ(同日、[KB-432](./KB-432-fjv-wifi-stall-kernel-firmware-align.md) と同じ手順): `raspberrypi4` と `raspi4-kensaku-stonebase01` だけカーネル 6.18.60・`firmware-brcm80211` rpt1 で、他の5台は 6.18.65・rpt3/rpt4 だった。2台に `linux-image-rpi-v8`・`linux-image-rpi-2712`・`firmware-brcm80211` を他と同じ版まで入れ(initramfs 作り直し済み)、22:00 JST の再起動を `systemd-run --on-calendar` で予約した。
