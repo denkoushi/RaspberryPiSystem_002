@@ -1042,14 +1042,14 @@ export class BusinessHermesConsultationService {
     // A voice turn right after a guide answer is judged here too when the branches above found nothing.
     if (!continuedFamilies && !retriedGuideFamilies && this.operationGuide.isEnabled()) retriedGuideFamilies = await voiceGuideFamilies(voiceTurn, this.operationGuide, question => this.resolveFamilies(question));
     // The guide takes precedence over a work instruction. Record searches use only the worker.
-    const { voiceText, departmentCandidate, recordRequest } = await prepareVoiceAnswer(this.voiceAnswer, voiceTurn, clientDeviceId, measurement, { messages: consultation.messages, option: pendingSourceCandidate ? selection?.option : undefined, guideFollowUp: Boolean(continuedFamilies || retriedGuideFamilies) });
+    const { voiceText, departmentCandidate, recordRequest, recordResult, recordFallback } = await prepareVoiceAnswer(this.voiceAnswer, voiceTurn, clientDeviceId, measurement, { messages: consultation.messages, option: pendingSourceCandidate ? selection?.option : undefined, guideFollowUp: Boolean(continuedFamilies || retriedGuideFamilies) }, { worker: this.deps.recordSearch?.(), caller, consultationId });
     let sourceGrounding = departmentCandidate;
     if (!recordRequest && !departmentCandidate && !scanValue && !directGuide && !directTrouble && !continuedFamilies && !retriedGuideFamilies && !voiceText) {
       sourceGrounding = this.deps.openJevGrounder
         ? await this.deps.openJevGrounder({ request: groundingRequest, references: storedEvidenceForCase,
           history: consultation.messages.slice(-8).map(({ role, content, recordIds }) => ({ role, content, recordIds })) })
         : firstQuestion && this.deps.openJevIntentSelector ? undefined
-          : await this.resolveSourceGrounding(groundingRequest, externalSignal, groundingContext, voiceTurn);
+          : await this.resolveSourceGrounding(groundingRequest, externalSignal, groundingContext, recordFallback ? undefined : voiceTurn);
     }
     if (externalSignal?.aborted) return this.failure(consultationId, 'HERMES_TIMEOUT');
     const displayedMessage = selection
@@ -1074,7 +1074,7 @@ export class BusinessHermesConsultationService {
       return this.askForSourceCandidate(consultationId, confirmation);
     }
     const context = { db: this.db, get: (id: string) => this.get(id), failure: (id: string, code: string) => this.failure(id, code), appendReceipt: (route: string, question: string) => this.appendRouteReceipt(route, false, true, question) };
-    if (recordRequest) return answerVoiceRecords(context, this.voiceAnswer, { worker: this.deps.recordSearch?.(), caller, consultationId, request: recordRequest, measurement, signal: externalSignal, receiptLog: this.deps.receiptLog ?? (this.deps.db ? undefined : voiceReceiptLog()), requestId: userMessage.id, title: firstQuestion ? recordRequest.question : undefined });
+    if (recordRequest && recordResult) return answerVoiceRecords(context, this.voiceAnswer, { result: recordResult, consultationId, request: recordRequest, measurement, signal: externalSignal, receiptLog: this.deps.receiptLog ?? (this.deps.db ? undefined : voiceReceiptLog()), requestId: userMessage.id, title: firstQuestion ? recordRequest.question : undefined });
     if (voiceTurn && voiceText) return this.voiceAnswer.store(context, consultationId, voiceText, voiceTurn, measurement, firstQuestion ? voiceTurn.question : undefined);
     if (directTrouble && intentQuestion) {
       return this.handleTroubleReport(consultationId, intentQuestion, clientDeviceId, measurement);

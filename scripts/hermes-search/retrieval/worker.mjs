@@ -17,7 +17,7 @@ import { createPlanner } from './planner-jev.mjs';
 import { createRelevanceJudge } from './relevance-jev.mjs';
 import { QUERY_PLAN_SCHEMA, validateQueryPlan } from './query-plan.mjs';
 import { structuralWords } from './structural-text.mjs';
-import { fastPlan } from './fast-plan.mjs';
+import { fastPlan, namedSources } from './fast-plan.mjs';
 import { previousIsoDay } from './period-parse.mjs';
 import { buildValueIndex, findCandidateValues } from './value-index.mjs';
 import { authorizedRecords, buildCorpusView, replaceCorpus, stampAnswer } from './corpus.mjs';
@@ -548,7 +548,7 @@ export function createRetrievalAnswering({
       // Only a self-contained question can bypass the planner's context and carry decisions.
       const fast = !refinePlan && !previousPlan && !options.pageContext && !options.refine
         && !ascendingTerms.some(term => question.includes(term))
-        ? fastPlan(question, visibleCatalog, visibleValueIndex) : null;
+        ? fastPlan(question, visibleCatalog, visibleValueIndex, undefined, options.sourceHint) : null;
       const fastPlanMs = Math.round((performance.now() - planningStarted) * 10) / 10;
       const planSource = refinePlan ? 'refine' : fast ? 'fast' : 'planner';
       const planned = refinePlan || fast ? { plan: refinePlan ?? fast } : await planner.plan({
@@ -609,7 +609,8 @@ export function createRetrievalAnswering({
         } } : {}),
         ...(options.pageContext ? { pageContext: planned.receipt?.pageContext ?? { used: false, ...options.pageContext.entity } } : {}),
         ...extra,
-        timings: { ...extra.timings, planMs, planSource, fastPlanMs },
+        timings: { ...extra.timings, planMs, planSource, fastPlanMs,
+          ...(fast && options.sourceHint && !namedSources(question, visibleCatalog).length ? { sourceHinted: true } : {}) },
       });
       if (planned.plan?.diagnostics?.scope === 'out_of_scope') {
         return trialResult({
@@ -849,6 +850,7 @@ export async function completeRequest(answering, request) {
       ...(validRefine(request.refine) ? { refine: request.refine } : {}),
       ...(request.pageContext ? { pageContext: request.pageContext } : {}),
       ...(request.principal ? { principal: request.principal } : {}),
+      ...(typeof request.sourceHint === 'string' && request.sourceHint ? { sourceHint: request.sourceHint } : {}),
     };
     const result = await answering.answer(request.question, request.session ?? null, ...(Object.keys(options).length ? [options] : []));
     return { workerRequestId: requestId, stage: 'completed', result, elapsedMs: result.elapsedMs };

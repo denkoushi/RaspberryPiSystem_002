@@ -29,9 +29,15 @@ function indexedTerms(text, entry, index) {
     && other.term.length > hit.term.length && other.term.includes(hit.term)));
 }
 
+export function namedSources(question, catalog) {
+  const text = normalizeForMatch(String(question).normalize('NFKC'));
+  return catalogEntries(catalog).filter(entry => text.includes(normalizeForMatch(entry.label)));
+}
+
 // Consume only the catalog, explicit search text, applied conditions and the
 // retrieval grammar. In particular, leftover text is never made a search term.
-export function fastPlan(question, catalog, valueIndex, now) {
+// sourceHint names the source only when the question itself names none.
+export function fastPlan(question, catalog, valueIndex, now, sourceHint) {
   let text = String(question).normalize('NFKC').trim();
   const quoted = text.match(/「[^「」]+」/gu) ?? [];
   if (quoted.length > 1) return null;
@@ -41,7 +47,9 @@ export function fastPlan(question, catalog, valueIndex, now) {
     text = text.replace(quoted[0], ' ');
   }
   text = normalizeForMatch(text);
-  const sources = catalogEntries(catalog).filter(entry => text.includes(normalizeForMatch(entry.label)));
+  const named = namedSources(text, catalog);
+  const sources = named.length ? named
+    : sourceHint ? catalogEntries(catalog).filter(entry => entry.id === sourceHint) : [];
   if (sources.length !== 1) return null;
   const entry = sources[0];
   const source = entry.id;

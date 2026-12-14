@@ -1407,6 +1407,21 @@ test('a normal request uses a fast plan and the existing filtered execution, ans
   assert.match(result.answer, /paint drip/u);
 });
 
+test('a source hint passed through the request plans a question that names no source', async () => {
+  const unexpected = () => assert.fail('no planner or relevance call for a hinted filter-only search');
+  const answering = createRetrievalAnswering({ records, catalog, planner: { plan: unexpected }, evaluate: unexpected });
+  const { result } = await completeRequest(answering, {
+    type: 'request', requestId: 'hint', question: 'North Shopの最近の2件', sourceHint: 'nonconformity'
+  });
+  assert.equal(result.receipt.planSource, 'fast');
+  assert.equal(result.receipt.timings.sourceHinted, true);
+  assert.deepEqual(result.recordIds, ['nonconformity:rec-beta', 'nonconformity:rec-delta']);
+  const named = await completeRequest(answering, {
+    type: 'request', requestId: 'named', question: 'North Shopの最近の不適合2件', sourceHint: 'nonconformity'
+  });
+  assert.equal(named.result.receipt.timings.sourceHinted, undefined);
+});
+
 test('unread words, rejected limits and context return to the ordinary planner with the original question', async () => {
   const seen = [];
   const answering = createRetrievalAnswering({ records, catalog, planner: {

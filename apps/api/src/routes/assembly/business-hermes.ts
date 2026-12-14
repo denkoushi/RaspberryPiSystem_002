@@ -210,7 +210,7 @@ export async function registerBusinessHermesRoutes(
         const clientDeviceId = caller.kind === 'device' ? caller.clientDeviceId : undefined;
         // 声の質問は答えを待たずに先に記録する(取りやめてすぐ言い直したときも、聞いた順に並ぶように)。失敗は記録側で warn だけ。
         if (body.inputMode === 'voice') void recordVoiceTurn({ consultationId: body.consultationId, message: body.message, askedAt: new Date(), speechAlternatives: body.speechAlternatives });
-        const result = await consultationService.chat({
+        return await consultationService.chat({
           caller,
           ...(clientDeviceId ? { clientDeviceId } : {}),
           consultationId: body.consultationId,
@@ -221,10 +221,6 @@ export async function registerBusinessHermesRoutes(
           actor: request.user ? { userId: request.user.id, role: request.user.role } : undefined,
           signal: abortController.signal
         });
-        if (result.reasonCode === 'HERMES_SEARCH_DISABLED' || result.reasonCode === 'HERMES_SEARCH_UNAVAILABLE') {
-          return reply.code(503).send({ code: result.reasonCode, message: result.message });
-        }
-        return result;
       } finally {
         reply.raw.off('close', onClose);
       }

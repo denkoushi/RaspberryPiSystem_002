@@ -72,3 +72,12 @@ test('does not absorb unknown text, another condition, ambiguous time or another
 test('rejects limits that fail query-plan validation without clamping', () => {
   for (const count of [0, 21, 100]) assert.equal(plan(`先月の不適合を${count}件`), null);
 });
+
+test('a source hint stands in only when the question names no source', () => {
+  const hinted = (question, hint) => fastPlan(question, catalog, index, '2026-01-10', hint);
+  assert.equal(plan('東工場製造部機械課の最近3件'), null);
+  assert.deepEqual(hinted('東工場製造部機械課の最近3件', 'nonconformity').sources, ['nonconformity']);
+  assert.deepEqual(hinted('手順書 溶接工程', 'nonconformity')?.sources ?? null, plan('手順書 溶接工程')?.sources ?? null);
+  assert.equal(hinted('東工場製造部機械課の最近3件', 'unknown_source'), null);
+  assert.equal(hinted('東工場製造部機械課の原因', 'nonconformity'), null);
+});

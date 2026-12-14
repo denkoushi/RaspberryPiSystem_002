@@ -53,20 +53,27 @@ export function withDepartment(question: string, candidate: BusinessHermesSource
   return normalized.slice(0, start) + candidate.value + rest;
 }
 
+// The worker catalog has no work instructions, so only these voice types are searched there.
+const VOICE_SOURCE_HINTS: Partial<Record<VoiceRoute['type'], string | null>> = { nonconformity: 'nonconformity', record_search: null };
+
+export function voiceRecordsReady(worker: VoiceRecordSearch | undefined): worker is VoiceRecordSearch {
+  return Boolean(worker?.isEnabled());
+}
+
+/** worker が無い・無効・失敗・混雑のときは null。呼ぶ側は今の経路で答える。 */
 export async function searchVoiceRecords(
-  worker: VoiceRecordSearch | undefined, question: string, consultationId: string, principal: HermesPrincipal,
-  measurement?: VoiceMeasurement
-): Promise<{ result: HermesTrialAnswer } | { code: string; message: string }> {
+  worker: VoiceRecordSearch, question: string, consultationId: string, principal: HermesPrincipal,
+  measurement?: VoiceMeasurement, sourceHint?: string | null
+): Promise<HermesTrialAnswer | null> {
   const started = performance.now();
   try {
-    if (!worker) return { code: 'HERMES_SEARCH_UNAVAILABLE', message: 'JEV記録検索を利用できません。' } as const;
-    if (!worker.isEnabled()) return { code: 'HERMES_SEARCH_DISABLED', message: 'JEV記録検索は無効です。' } as const;
-    const result = await worker.answer(question, `voice:${consultationId}`, undefined, { principal });
+    const result = await worker.answer(question, `voice:${consultationId}`, undefined, { principal, ...(sourceHint ? { sourceHint } : {}) });
     const source = result.receipt?.planSource;
     if (measurement && (source === 'fast' || source === 'planner' || source === 'refine')) measurement.planSource = source;
-    return { result };
+    return result.status === 'unavailable' ? null : result;
   } catch (error) {
-    return { code: 'HERMES_SEARCH_UNAVAILABLE', message: error instanceof Error ? error.message : '検索に失敗しました。' } as const;
+    logger.warn({ err: error, consultationId }, 'Voice record search failed; answering on the existing path');
+    return null;
   } finally {
     if (measurement) measurement.searchMs = Math.round(performance.now() - started);
   }
@@ -84,7 +91,8 @@ export async function prepareVoiceAnswer(
   clientDeviceId: string | undefined,
   measurement?: VoiceMeasurement,
   // option: the department chosen after a spoken record search asked back. guideFollowUp: the turn continues an operation guide.
-  pending?: { messages: Parameters<typeof selectedVoiceDepartment>[0]; option: string | undefined; guideFollowUp: boolean }
+  pending?: { messages: Parameters<typeof selectedVoiceDepartment>[0]; option: string | undefined; guideFollowUp: boolean },
+  records?: { worker: VoiceRecordSearch | undefined; caller: BusinessHermesConsultationCaller; consultationId: string }
 ) {
   const voiceText = turn?.direct ? await answer.directText(turn, clientDeviceId) : null;
   if (voiceText) markVoiceSentence(measurement);
@@ -92,7 +100,8 @@ export async function prepareVoiceAnswer(
   let departmentCandidate: BusinessHermesGroundedSearch | undefined;
   let recordTurn: AnswerTurn | undefined;
   const type = turn?.route?.type;
-  if (turn && (type === 'nonconformity' || type === 'work_instruction' || type === 'record_search')) {
+  const worker = records?.worker;
+  if (turn && type && type in VOICE_SOURCE_HINTS && voiceRecordsReady(worker)) {
     const department = resolution?.fields.find(field => field.field === 'originDepartmentName');
     if (resolution && department?.status === 'ambiguous') {
       departmentCandidate = { resolution: { ...resolution, request: turn.question, ambiguous: true }, conditions: null, result: null, evidence: [] };
@@ -101,9 +110,17 @@ export async function prepareVoiceAnswer(
       recordTurn = { question, route: turn.route };
     }
   }
-  const recordRequest = pending?.option ? selectedVoiceDepartment(pending.messages, pending.option)
+  const recordRequest = !voiceRecordsReady(worker) ? undefined : pending?.option ? selectedVoiceDepartment(pending.messages, pending.option)
     : pending?.guideFollowUp ? undefined : recordTurn;
-  return { voiceText, departmentCandidate, recordRequest };
+  const recordResult = recordRequest && records && voiceRecordsReady(worker) ? await searchVoiceRecords(worker, recordRequest.question,
+    records.consultationId, voicePrincipal(records.caller), measurement, VOICE_SOURCE_HINTS[recordRequest.route?.type ?? 'record_search']) : null;
+  // recordFallback: a record question the worker did not answer goes to the existing path as it is in production.
+  const recordType = type === 'nonconformity' || type === 'work_instruction' || type === 'record_search';
+  return { voiceText, departmentCandidate, recordRequest: recordResult ? recordRequest : undefined, recordResult, recordFallback: recordType && !recordResult };
+}
+
+function voicePrincipal(caller: BusinessHermesConsultationCaller): HermesPrincipal {
+  return { kind: caller.kind === 'device' ? 'kiosk' : caller.role === 'ADMIN' ? 'admin' : caller.role === 'MANAGER' ? 'manager' : 'viewer' };
 }
 
 export function resolveWithVoiceReading(
@@ -270,25 +287,18 @@ export function selectedVoiceDepartment(
   };
 }
 
-/** 声の記録検索を文字の記録検索と同じ worker で答える。worker が使えないときは文字検索と同じ失敗コードを返す。 */
+/** 声の記録検索を文字の記録検索と同じ worker で答えた結果を記録する。worker が使えないときは prepareVoiceAnswer が今の経路へ回す。 */
 export async function answerVoiceRecords<R, C>(context: StoreContext<R, C>, voiceAnswer: Pick<BusinessHermesVoiceAnswer, 'store'>, input: {
-  worker: VoiceRecordSearch | undefined; caller: BusinessHermesConsultationCaller; consultationId: string; request: AnswerTurn;
+  result: HermesTrialAnswer; consultationId: string; request: AnswerTurn;
   measurement?: VoiceMeasurement & { answerMessageId?: string }; signal?: AbortSignal; receiptLog?: Pick<ReceiptLog, 'append'>;
   requestId: string; title: string | undefined;
-}): Promise<R | VoiceReadyResponse<C> | (R & { message: string })> {
-  const { caller, consultationId, request, measurement } = input;
-  const kind = caller.kind === 'device' ? 'kiosk' : caller.role === 'ADMIN' ? 'admin' : caller.role === 'MANAGER' ? 'manager' : 'viewer';
-  const search = await searchVoiceRecords(input.worker, request.question, consultationId, { kind }, measurement);
+}): Promise<R | VoiceReadyResponse<C>> {
+  const { consultationId, request, measurement, result } = input;
   if (input.signal?.aborted) return context.failure(consultationId, 'HERMES_TIMEOUT');
-  if ('code' in search) return { ...await context.failure(consultationId, search.code), message: search.message };
-  const { result } = search;
   if (result.receipt) void input.receiptLog?.append({
     requestId: input.requestId, sessionId: consultationId, recordIds: result.recordIds,
     hermesReceipt: { ...result.receipt, question: request.question }
   });
-  if (result.status === 'unavailable') {
-    return { ...await context.failure(consultationId, 'HERMES_SEARCH_BUSY_OR_UNAVAILABLE'), message: result.answer };
-  }
   markVoiceSentence(measurement);
   return voiceAnswer.store(context, consultationId, result.answer, request, measurement, input.title, result);
 }

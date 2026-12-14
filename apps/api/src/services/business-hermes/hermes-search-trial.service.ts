@@ -18,6 +18,8 @@ export type HermesPrincipal = { kind: 'kiosk' | 'viewer' | 'manager' | 'admin' }
 type HermesAnswerOptions = {
   principal?: HermesPrincipal;
   refine?: { axis: 'organization' | 'month' | 'cause'; field: string; value: string; planId?: string };
+  /** 質問に情報源の名前が無いときに使う情報源の id(声の振り分けで分かった種類)。 */
+  sourceHint?: string;
 };
 type WorkerMemory = {
   heapUsedMb: number;
@@ -421,7 +423,7 @@ export class HermesSearchTrialService {
           reject: error => { clearTimeout(timeout); reject(error); },
         });
         this.child!.stdin.write(JSON.stringify({ type: 'request', requestId: id, question, session,
-          ...(options.refine ? { refine: options.refine } : {}),
+          ...(options.refine ? { refine: options.refine } : {}), ...(options.sourceHint ? { sourceHint: options.sourceHint } : {}),
           ...(pageContext ? { pageContext } : {}), ...(options.principal ? { principal: options.principal } : {}) }) + '\n');
         written = true;
       });

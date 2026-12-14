@@ -272,6 +272,21 @@ describe('HermesSearchTrialService retrieval switch', () => {
     } finally { service.close(); }
   });
 
+  it('sends a voice source hint in the retrieval worker stdin JSON', async () => {
+    const written: Array<Record<string, unknown>> = [];
+    spawnMock.mockImplementation(() => {
+      const child = fakeChild(workerResult);
+      const write = child.stdin.write;
+      child.stdin.write = line => { written.push(JSON.parse(line)); return write(line); };
+      return child;
+    });
+    const service = new HermesSearchTrialService(v2Settings());
+    try {
+      await service.answer('機械課の最近3件', 'voice-session', undefined, { principal: { kind: 'kiosk' }, sourceHint: 'nonconformity' });
+      expect(written.find(request => request.type === 'request')).toMatchObject({ question: '機械課の最近3件', sourceHint: 'nonconformity', principal: { kind: 'kiosk' } });
+    } finally { service.close(); }
+  });
+
   function holdingChild(memory?: Record<string, unknown>, autoApply = true) {
     const stdout = new EventEmitter() as EventEmitter & { setEncoding: (encoding: string) => void };
     stdout.setEncoding = () => {};

@@ -260,23 +260,6 @@ describe('business Hermes routes', () => {
     expect(tooLong.statusCode).not.toBe(200);
     expect(consultationService.chat).not.toHaveBeenCalled();
   });
-  it.each(['HERMES_SEARCH_UNAVAILABLE', 'HERMES_SEARCH_DISABLED'])('returns the text search 503 contract for %s', async code => {
-    const fixture = createApp();
-    vi.spyOn(prisma.clientDevice, 'findUnique').mockResolvedValue({ id: 'device-a' } as never);
-    const message = 'JEV記録検索を利用できません。';
-    const chat = vi.fn().mockResolvedValue({ status: 'unavailable', reasonCode: code, message });
-    await registerBusinessHermesRoutes(fixture.app, {
-      requireClientDevice: fixture.requireClientDevice, service: fixture.service,
-      consultationService: { chat } as never, recordVoiceTurn: vi.fn()
-    });
-    const response = await fixture.app.inject({
-      method: 'POST', url: '/assembly/business-hermes/chat', headers: { 'x-client-key': 'device-a' },
-      payload: { consultationId: '00000000-0000-0000-0000-000000000011', message: '不適合を探して', inputMode: 'voice' }
-    });
-    expect(response.statusCode).toBe(503);
-    expect(response.json()).toEqual({ code, message });
-  });
-
   it('accepts bounded voice alternatives only for consultation chat without changing the service call', async () => {
     const fixture = createApp();
     // 記録は待たない: 解決しない Promise でも答えは返る。

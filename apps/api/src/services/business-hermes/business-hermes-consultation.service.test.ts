@@ -2749,7 +2749,7 @@ describe('voice questions', () => {
       expect(findUnique).toHaveBeenCalledWith(expect.objectContaining({ where: { id: 'xperia-1' } }));
       expect(worker.answer).toHaveBeenCalledOnce();
       expect(worker.answer).toHaveBeenCalledWith('仙台工場製造部機械課の最近の不適合3件', `voice:${consultationId}`,
-        undefined, { principal: { kind: 'kiosk' } });
+        undefined, { principal: { kind: 'kiosk' }, sourceHint: 'nonconformity' });
       expect(current.findMany).not.toHaveBeenCalled();
       expect(router.route).not.toHaveBeenCalled();
       expect(fetchImpl).not.toHaveBeenCalled();
@@ -2838,7 +2838,8 @@ describe('voice questions', () => {
     const service = new BusinessHermesConsultationService({ db: fixture.db as never, fetchImpl, receiptLog, voiceAnswer: voice as never,
       recordSearch: () => worker as never });
     const result = await service.chat({ caller: testCaller, consultationId, message: '探して', voice: {} });
-    expect(worker.answer).toHaveBeenCalledWith('資料を探して', `voice:${consultationId}`, undefined, { principal: { kind: 'manager' } });
+    expect(worker.answer).toHaveBeenCalledWith('資料を探して', `voice:${consultationId}`, undefined,
+      { principal: { kind: 'manager' }, ...(type === 'nonconformity' ? { sourceHint: 'nonconformity' } : {}) });
     expect(result).toMatchObject({ status: 'ready', message: 'どの記録ですか。', needsClarification: true });
     expect(receiptLog.append).toHaveBeenCalledWith(expect.objectContaining({
       requestId: fixture.messages[0]?.id, hermesReceipt: { question: '資料を探して', planSource: 'planner' }
@@ -2847,22 +2848,28 @@ describe('voice questions', () => {
     expect(fetchImpl).not.toHaveBeenCalled();
   });
 
-  it.each(['missing', 'disabled', 'error', 'busy'])('keeps %s search failures out of Hermes and no-result answers', async mode => {
+  it.each(['missing', 'disabled', 'error', 'busy'])('answers on the existing path when the search is %s', async mode => {
     const fixture = dbFixture(true);
-    const fetchImpl = vi.fn();
+    const fetchImpl = vi.fn().mockResolvedValue(new Response('data: {"type":"response.completed","response":{"status":"completed","output_text":"確認中"}}\n\n'));
     const worker = recordWorker();
     worker.isEnabled.mockReturnValue(mode !== 'disabled');
     if (mode === 'error') worker.answer.mockRejectedValue(new Error('検索に失敗しました。'));
     if (mode === 'busy') worker.answer.mockResolvedValue({ status: 'unavailable', answer: '検索中です。', recordIds: [] });
-    const service = new BusinessHermesConsultationService({ db: fixture.db as never, fetchImpl,
-      voiceAnswer: voiceAnswer('nonconformity', false, null) as never, recordSearch: () => mode === 'missing' ? undefined : worker });
+    const sourceResolver = { resolveAndSearch: vi.fn(async (request: string) =>
+      ({ resolution: { request, fields: [], unresolvedConditions: [] }, conditions: null, result: null, evidence: [] })) };
+    const voice = voiceAnswer('nonconformity', false, null);
+    voice.route.mockResolvedValue({ ...route('nonconformity', false), question: '不適合を教えて',
+      reading: { resolution: { request: '不適合を教えて', fields: [], unresolvedConditions: [] } } });
+    const service = new BusinessHermesConsultationService({ db: fixture.db as never, fetchImpl, sourceResolver: sourceResolver as never,
+      voiceAnswer: voice as never, recordSearch: () => mode === 'missing' ? undefined : worker,
+      config: { baseUrl: 'http://hermes.local', apiKey: 'secret', model: 'chat' } });
     const result = await service.chat({ caller: testCaller, consultationId, message: '不適合を教えて', voice: {} });
-    expect(result.status).toBe('unavailable');
-    if (mode === 'busy') expect(result.message).toBe('検索中です。');
-    else expect(result.reasonCode).toBe(mode === 'disabled' ? 'HERMES_SEARCH_DISABLED' : 'HERMES_SEARCH_UNAVAILABLE');
-    if (mode === 'error') expect(result.message).toBe('検索に失敗しました。');
-    expect(fixture.messages.map(message => message.role)).toEqual(['user']);
-    expect(fetchImpl).not.toHaveBeenCalled();
+    expect(result).toMatchObject({ status: 'ready', message: '確認中' });
+    expect(worker.answer).toHaveBeenCalledTimes(mode === 'error' || mode === 'busy' ? 1 : 0);
+    // The same lookup as production: the voice reading is not handed to the resolver.
+    expect(sourceResolver.resolveAndSearch).toHaveBeenCalledOnce();
+    expect(sourceResolver.resolveAndSearch.mock.calls[0]).toHaveLength(2);
+    expect(fetchImpl).toHaveBeenCalledOnce();
   });
 
   it.each([
@@ -2877,7 +2884,7 @@ describe('voice questions', () => {
     { question: '切削油の加工手順を教えて', guide: undefined }
   ])('sends $question routed as a work instruction to the guide: $guide', async ({ question, guide }) => {
     const fixture = dbFixture(true);
-    const fetchImpl = vi.fn();
+    const fetchImpl = vi.fn().mockResolvedValue(new Response('data: {"type":"response.completed","response":{"status":"completed","output_text":"確認中"}}\n\n'));
     const worker = recordWorker();
     const resolve = masterNamesSubjectResolver({ inventoryItems: ['超硬チップ', '切削油'], tools: [], instruments: ['ノギス 150mm'], riggingGear: [] });
     const voice = { ...voiceAnswer('work_instruction', false, null), route: vi.fn().mockResolvedValue({ ...route('work_instruction', false), question }) };
@@ -2889,9 +2896,9 @@ describe('voice questions', () => {
     const result = await service.chat({ caller: testCaller, consultationId, message: question, voice: {} });
     expect(result.status).toBe('ready');
     expect((result as { guide?: { screen: string } }).guide?.screen).toBe(guide);
-    expect(fetchImpl).not.toHaveBeenCalled();
-    if (guide) expect(worker.answer).not.toHaveBeenCalled();
-    else expect(worker.answer.mock.calls[0]?.[0]).toBe(question);
+    // The worker has no work instructions, so a product procedure stays on the existing path.
+    expect(worker.answer).not.toHaveBeenCalled();
+    expect(fetchImpl).toHaveBeenCalledTimes(guide ? 0 : 1);
   });
 
   it('answers a voice how-to from the guide right after another guide answer', async () => {

@@ -23,7 +23,7 @@ export const voicePatterns = {
   },
   record_search: {
     description: '資料・事例など、記録を探す質問',
-    fields: records, restatement: '記録検索', examples: []
+    fields: records, restatement: '記録検索', examples: ['過去の事例を調べて', '砥石の交換の資料を探して', '手順書を探して']
   },
   operation_guide: {
     description: 'このシステムの画面やアプリの操作のやり方',
