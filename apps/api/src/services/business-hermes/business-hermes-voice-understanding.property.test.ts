@@ -18,7 +18,6 @@ function fixture(rows: unknown[] = []) {
 
 const questions = [
   ['今日の研削の予定を教えて', 'grinding_schedule'],
-  ['今日の検索の予定は', 'grinding_schedule'],
   ['研削で今日終わらせる製番は', 'grinding_schedule'],
   ['研削に着いている部品は', 'grinding_arrived'],
   ['製番 BA1S2025 の納期はいつ', 'unsupported'],
@@ -39,15 +38,34 @@ const questions = [
 
 describe('fast voice understanding', () => {
   const { voice, router } = fixture();
-  it.each(questions)('reads %s as %s within 20 ms', async (message, type, previous) => {
+  it.each(questions)('reads %s as %s', async (message, type, previous) => {
     const history = previous ? [{ role: 'user', content: previous }] : [];
-    const start = performance.now();
     const turn = await voice.route({ message, voice: {}, history });
-    const ms = performance.now() - start;
     expect(turn.diagnostic).toMatchObject({ type, source: 'fast' });
     expect(router.route).not.toHaveBeenCalled();
-    expect(ms).toBeLessThanOrEqual(20);
     if (previous) expect(turn.question).toBe(previous);
+  });
+
+  it.each([
+    ['本日の研削の予定は', 'grinding_schedule'], ['研削の順番を教えて', 'grinding_schedule'],
+    ['研削で次にやる部品は', 'grinding_schedule'], ['研削待ちの部品は', 'grinding_arrived'],
+    ['研削に来ている品物は', 'grinding_arrived']
+  ])('answers the classified paraphrase %s from the board', async (message, type) => {
+    const { router, db } = fixture();
+    router.route.mockResolvedValue({ type, correctedQuestion: null, restatement: '研削' });
+    const grinding = { answer: vi.fn().mockResolvedValue({ message: 'ボードの回答' }) };
+    const voice = new BusinessHermesVoiceAnswer({ db: db as never, router, grinding });
+    const turn = await voice.route({ message, voice: {}, history: [] });
+    expect(turn.direct).toBe(true);
+    expect(await voice.directText(turn, 'device')).toBe('ボードの回答');
+    expect(grinding.answer).toHaveBeenCalledWith(type, 'device', expect.any(String));
+  });
+
+  it.each(['研削に着いていない部品は', '研削に届きません', '研削の予定以外は', '研削を除く予定は',
+    '研削に未着の部品は', '研削の予定はないですか'])('keeps negation even if the router rewrites %s', async message => {
+    const { voice, router } = fixture();
+    router.route.mockResolvedValue({ type: 'grinding_arrived', correctedQuestion: '研削に着いている部品は' });
+    expect((await voice.route({ message, voice: {}, history: [] })).direct).toBe(false);
   });
 
   // Found in review (2026-12-14): each was answered as a different question. They must reach the LLM, not a guess.

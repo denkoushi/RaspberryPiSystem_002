@@ -2,6 +2,8 @@ import type { FastifyInstance, FastifyRequest, FastifyReply } from 'fastify';
 import { z } from 'zod';
 
 import { authorizeRoles } from '../../lib/auth.js';
+import { prisma } from '../../lib/prisma.js';
+import { assertConsultationWritable } from '../../services/business-hermes/business-hermes-consultation-owner.js';
 import { logger } from '../../lib/logger.js';
 import { authorizeKioskClientKeyOrJwtRoles } from '../../lib/kiosk-document-auth.js';
 import {
@@ -188,6 +190,9 @@ export async function registerBusinessHermesRoutes(
       utteranceId: z.string().trim().min(1).max(100),
       ttsStartAfterResponseMs: z.number().int().min(0).max(600_000)
     }).strict().parse(request.body);
+    if (!await assertConsultationWritable(prisma, id, await consultationCaller(request))) {
+      return reply.code(404).send({ code: 'BUSINESS_HERMES_CONSULTATION_NOT_FOUND' });
+    }
     logger.info({ kind: 'voice-timing-tts', consultationId: id, ...body }, 'Business Hermes voice timing');
     return reply.code(204).send();
   });

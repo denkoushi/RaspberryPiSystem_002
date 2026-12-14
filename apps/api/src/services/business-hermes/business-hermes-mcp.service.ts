@@ -1248,9 +1248,9 @@ export class BusinessHermesMcpService {
     const fields = definition.candidateFields.filter((field) => !voiceFields || voiceFields.includes(field.name));
     if (voiceFields?.includes('machineName')) fields.push({ name: 'machineName', source: 'ScawStFutekigoCurrent' });
     const pages = await Promise.all(fields.map(async (field) => {
-      // For speech, a changed final character can hide an otherwise shared department stem.
+      // Only the department suffix can be phonetic. A bare shared stem is not a department.
       const fieldTerms = !voiceFields ? terms : field.name === 'originDepartmentName'
-        ? [...new Set([...terms, ...terms.filter(t => /^\p{Script=Han}{3,}$/u.test(t)).map(t => t.slice(0, -1))])]
+        ? [...new Set([...terms, ...terms.filter(t => /化$/u.test(t)).map(t => t.slice(0, -1) + '課')])]
         : field.name === 'machineName' ? terms : terms.filter(t => /^[a-z0-9_-]+$/i.test(t));
       if (!fieldTerms.length) return { field, rows: [], truncated: false, fieldTerms };
       const column = Prisma.raw(`"${field.name}"`);
@@ -1275,7 +1275,10 @@ export class BusinessHermesMcpService {
     const candidates = pages.flatMap(({ field, rows, fieldTerms }) => rows.slice(0, MAX_SOURCE_CANDIDATE_VALUES).flatMap((row) => {
       const value = row.value?.trim() ?? '';
       if (!value) return [];
-      const matchedTerms = matchedCandidateTerms(value, fieldTerms);
+      const matchedTerms = voiceFields && field.name === 'originDepartmentName'
+        ? terms.filter(term => normalizedCandidateValue(value) === normalizedCandidateValue(term)
+          || (/(?:課|部|工場|係|室|センター|事業所|化)$/u.test(term) && value.includes(term.replace(/化$/u, '課'))))
+        : matchedCandidateTerms(value, fieldTerms);
       if (matchedTerms.length === 0) return [];
       const code = row.code?.trim() ?? '';
       return [{

@@ -44,6 +44,16 @@ function suggestionCandidates(valueIndex, source, field) {
   return values.length > 0 && values.length <= 8 ? [...values] : [];
 }
 
+// A confirmed voice selection must survive planner fallback, including plans carried from a previous turn.
+// The normal validator still checks the field and value against the caller's catalog and index.
+export function applyDepartment(plan, department) {
+  if (!department || !plan) return plan;
+  const field = 'originDepartmentName';
+  if (plan.sources?.length !== 1 || !Array.isArray(plan.filters)) return null;
+  const filters = plan.filters.filter(filter => filter.field !== field);
+  return { ...plan, filters: [...filters, { source: plan.sources[0], field, op: 'eq', values: [department.value] }] };
+}
+
 export function validateQueryPlan(plan, catalog, valueIndex) {
   let entries;
   try {

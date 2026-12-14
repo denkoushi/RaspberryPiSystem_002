@@ -15,7 +15,7 @@ import { execute, rankCandidates, openQmdVectorRanker, prepareLexicalCorpus } fr
 import { activePlannerQuestionVersion } from './flywheel-planner-version.mjs';
 import { createPlanner } from './planner-jev.mjs';
 import { createRelevanceJudge } from './relevance-jev.mjs';
-import { QUERY_PLAN_SCHEMA, validateQueryPlan } from './query-plan.mjs';
+import { applyDepartment, QUERY_PLAN_SCHEMA, validateQueryPlan } from './query-plan.mjs';
 import { structuralWords } from './structural-text.mjs';
 import { fastPlan, namedSources } from './fast-plan.mjs';
 import { previousIsoDay } from './period-parse.mjs';
@@ -548,7 +548,7 @@ export function createRetrievalAnswering({
       // Only a self-contained question can bypass the planner's context and carry decisions.
       const fast = !refinePlan && !previousPlan && !options.pageContext && !options.refine
         && !ascendingTerms.some(term => question.includes(term))
-        ? fastPlan(question, visibleCatalog, visibleValueIndex, undefined, options.sourceHint) : null;
+        ? fastPlan(question, visibleCatalog, visibleValueIndex, undefined, options.sourceHint, options.department) : null;
       const fastPlanMs = Math.round((performance.now() - planningStarted) * 10) / 10;
       const planSource = refinePlan ? 'refine' : fast ? 'fast' : 'planner';
       const planned = refinePlan || fast ? { plan: refinePlan ?? fast } : await planner.plan({
@@ -567,7 +567,7 @@ export function createRetrievalAnswering({
         return trialResult({ status: 'completed', answer: outOfScopeAnswer, recordIds: [], elapsedMs: elapsed(),
           previousPlan: null, plans, shownIds: previouslyShown, dataAsOf: view.dataAsOf });
       }
-      let searchPlan = selectedSourcePlan(planned.plan, visibleEntries);
+      let searchPlan = selectedSourcePlan(fast ? fast : applyDepartment(planned.plan, options.department), visibleEntries);
       const causeFilterDropped = !refinePlan && searchPlan?.causeCategory !== undefined && !view.causeById?.size;
       if (causeFilterDropped) {
         searchPlan = { ...searchPlan };
@@ -850,6 +850,7 @@ export async function completeRequest(answering, request) {
       ...(validRefine(request.refine) ? { refine: request.refine } : {}),
       ...(request.pageContext ? { pageContext: request.pageContext } : {}),
       ...(request.principal ? { principal: request.principal } : {}),
+      ...(request.department ? { department: request.department } : {}),
       ...(typeof request.sourceHint === 'string' && request.sourceHint ? { sourceHint: request.sourceHint } : {}),
     };
     const result = await answering.answer(request.question, request.session ?? null, ...(Object.keys(options).length ? [options] : []));

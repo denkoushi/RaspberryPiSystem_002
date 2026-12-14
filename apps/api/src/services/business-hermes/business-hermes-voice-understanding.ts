@@ -13,7 +13,7 @@ import type { VoiceRoute, VoiceRouteInput } from './business-hermes-voice-router
 
 type Example = { type: VoiceQuestionType; key: string; grams: Set<string> };
 type Match = { type: VoiceQuestionType; score: number; confidence: number };
-export type VoiceConditions = {
+type VoiceConditions = {
   originDepartmentName?: string;
   originDepartmentCode?: string;
   partNumber?: string;
@@ -30,7 +30,6 @@ export type VoiceConditions = {
 export type VoiceReading = {
   conditions: VoiceConditions;
   resolution?: BusinessHermesSourceResolution;
-  canAnswerDirectly?: boolean;
   /** Content words that neither the type's examples nor the read conditions explain. */
   unexplained?: string[];
 };
@@ -222,10 +221,7 @@ export class BusinessHermesVoiceUnderstanding {
     if (fields.includes('seiban') && seiban) conditions.seiban = seiban;
     if (!fields.some(field => (LOOKED_UP as readonly string[]).includes(field))) {
       if (type === 'complex' || type === 'unclear') return { conditions };
-      // The grinding answers read no condition: 明日, 切削 or a 製番 would be answered as a different question.
-      // Learned examples widen recognition (unexplained); only the seed examples define what the fixed answer covers.
-      return { conditions, unexplained: unexplained(text, this.keys(type)),
-        canAnswerDirectly: !unexplained(text, voicePatterns[type].examples.map(exampleKey)).length };
+      return { conditions, unexplained: unexplained(text, this.keys(type)) };
     }
     try {
       const [source, device] = await Promise.all([

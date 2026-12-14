@@ -2748,8 +2748,8 @@ describe('voice questions', () => {
       expect(messages.at(-1)).toMatchObject({ role: 'assistant', content: result.message });
       expect(findUnique).toHaveBeenCalledWith(expect.objectContaining({ where: { id: 'xperia-1' } }));
       expect(worker.answer).toHaveBeenCalledOnce();
-      expect(worker.answer).toHaveBeenCalledWith('仙台工場製造部機械課の最近の不適合3件', `voice:${consultationId}`,
-        undefined, { principal: { kind: 'kiosk' }, sourceHint: 'nonconformity' });
+      expect(worker.answer).toHaveBeenCalledWith('機械課の最近の不適合3件', `voice:${consultationId}`,
+        undefined, { principal: { kind: 'kiosk' }, sourceHint: 'nonconformity', department: { term: '機械課', value: '仙台工場製造部機械課' } });
       expect(current.findMany).not.toHaveBeenCalled();
       expect(router.route).not.toHaveBeenCalled();
       expect(fetchImpl).not.toHaveBeenCalled();
@@ -2778,7 +2778,7 @@ describe('voice questions', () => {
     const option = departments[1]!.value;
     await service.chat({ caller, consultationId, message: option, selection: { prompt: answer.confirmation!.prompt, option } });
     expect(worker.answer).toHaveBeenCalledOnce();
-    expect(worker.answer.mock.calls[0]![0]).toBe(option + 'の最近の不適合3件');
+    expect(worker.answer.mock.calls[0]![3]).toMatchObject({ department: { term: '機械課', value: option }, sourceHint: 'nonconformity' });
     expect(current.findMany).not.toHaveBeenCalled();
     expect(fetchImpl).not.toHaveBeenCalled();
     expect(sourceResolver.resolveAndSearch).not.toHaveBeenCalled();
@@ -2789,8 +2789,88 @@ describe('voice questions', () => {
     departments.splice(1);
     const answer = await ask('機械課の最近の不適合3件');
     expect(answer.needsClarification).toBe(false);
-    expect(worker.answer.mock.calls[0]![0]).toBe('三島工場製造部機械課の最近の不適合3件');
+    expect(worker.answer.mock.calls[0]![3].department).toEqual({ term: '機械課', value: '三島工場製造部機械課' });
     expect(fetchImpl).not.toHaveBeenCalled();
+  });
+
+  it.each([['三島', 0], ['三島工場', 0], ['仙台です。', 1]] as const)('completes a department choice by voice alone: %s', async (reply, index) => {
+    const { ask, departments, worker, messages, fetchImpl } = xperia(null);
+    const question = '機械化の最近の不適合3件';
+    const prompt = await ask(question);
+    expect(prompt.message).toMatch(/^(三島工場と仙台工場|仙台工場と三島工場)のどちらの機械課ですか。$/u);
+    expect(worker.answer).not.toHaveBeenCalled();
+    const result = await ask(reply);
+    const value = departments[index]!.value;
+    expect(worker.answer).toHaveBeenCalledWith(question, 'voice:' + consultationId, undefined, {
+      principal: { kind: 'kiosk' }, sourceHint: 'nonconformity', department: { value, term: '機械化' }
+    });
+    expect(messages.at(-2)?.confirmation).toMatchObject({ selection: { option: value } });
+    expect(result).toMatchObject({ needsClarification: false, message: '検索結果の本文です。' });
+    expect(fetchImpl).not.toHaveBeenCalled();
+  });
+
+  it.each(['生産管理', '品質'])('does not infer a department from %s alone', async word => {
+    const { ask, worker, departments, router } = xperia();
+    departments.splice(0, 2, { value: '三島工場' + word + '課', code: '123' });
+    router.route.mockResolvedValue({ type: 'nonconformity', correctedQuestion: null });
+    await ask(word + 'の最近の不適合3件');
+    expect(worker.answer.mock.calls[0]![3]).not.toHaveProperty('department');
+    await ask(word + '課の最近の不適合3件');
+    expect(worker.answer.mock.calls[1]![3].department.value).toBe(departments[0]!.value);
+  });
+
+  it('accepts an exact official department name without a suffix', async () => {
+    const { ask, departments, worker, router } = xperia();
+    departments.splice(0, 2, { value: '生産管理', code: '123' });
+    router.route.mockResolvedValue({ type: 'nonconformity', correctedQuestion: null });
+    await ask('生産管理の最近の不適合3件');
+    expect(worker.answer.mock.calls[0]![3].department).toEqual({ term: '生産管理', value: '生産管理' });
+  });
+
+  it('speaks the result before the detailed text and retains its ordered evidence for follow-ups', async () => {
+    const { ask, worker, fetchImpl, messages, sourceResolver } = xperia();
+    const answer = '発見日: 2026-12-03\n不適合内容: 寸法不良\n処置内容: 再検査\n\n発見日: 2026-11-27\n不適合内容: 傷';
+    const recordIds = ['nonconformity:2', 'nonconformity:1'];
+    worker.answer.mockResolvedValue({ status: 'completed', answer, recordIds, display: {
+      records: [['2026-12-03', '寸法不良'], ['2026-11-27', '傷']].map(([date, body], index) => ({
+        sourceLabel: '不適合', fields: [{ label: '発見日', role: 'date', value: date }, { label: '不適合内容', role: 'body', value: body },
+          ...(index ? [] : [{ label: '処置内容', role: 'body', value: '再検査' }])]
+      }))
+    } });
+    const result = await ask('最近の不適合2件');
+    expect(result.message).toBe('不適合は2件で、1件目は12月3日、寸法不良です。2件目は11月27日、傷。\n' + answer);
+    expect(result.recordIds).toEqual(recordIds);
+    expect(result.evidence).toMatchObject([{ id: '2', disposition: '再検査' }, { id: '1', condition: '傷' }]);
+    expect(messages.at(-1)?.evidence).toMatchObject({ items: result.evidence, recordIds, visible: false, visibleIds: [] });
+    worker.isEnabled.mockReturnValue(false);
+    sourceResolver.resolveAndSearch.mockResolvedValue({ resolution: { fields: [], unresolvedConditions: [] }, conditions: null, result: null, evidence: [] });
+    fetchImpl.mockResolvedValue(new Response('data: {"type":"response.completed","response":{"status":"completed","output_text":"再検査です。"}}\n\n'));
+    await ask('その不適合の処置は');
+    const payload = JSON.parse(JSON.parse(fetchImpl.mock.calls[0]![1].body).input[0].content);
+    expect(payload.displayedEvidence).toMatchObject([{ evidenceKey: recordIds[0], disposition: '再検査' }, { evidenceKey: recordIds[1] }]);
+  });
+
+  it('keeps the source and id of a voice record outside nonconformities', async () => {
+    const { ask, worker, router } = xperia();
+    router.route.mockResolvedValue({ type: 'record_search', correctedQuestion: null });
+    const recordIds = ['knowledge_procedure:p-1'];
+    worker.answer.mockResolvedValue({ status: 'completed', answer: '手順: 外観確認', recordIds,
+      display: { records: [{ sourceLabel: '手順書', fields: [{ label: '手順', role: 'body', value: '外観確認' }] }] } });
+    const result = await ask('手順書を探して');
+    expect(result.message).toMatch(/^手順書は1件で、1件目は外観確認です。/u);
+    expect(result.consultation.messages.at(-1)).toMatchObject({ recordIds, evidence: [{ kind: 'knowledge_procedure', id: 'p-1' }] });
+  });
+
+  it('logs one voice timing line if the consultation fails', async () => {
+    const { ask, router } = xperia();
+    const info = vi.spyOn(logger, 'info').mockImplementation(() => undefined);
+    try {
+      router.route.mockRejectedValue(new Error('offline'));
+      await expect(ask('どの資料かな')).rejects.toThrow('offline');
+      expect(info.mock.calls.filter(call => call[1] === 'Business Hermes voice timing')).toEqual([
+        [expect.objectContaining({ consultationId, status: 'error', firstSentenceMs: null }), 'Business Hermes voice timing']
+      ]);
+    } finally { info.mockRestore(); }
   });
 
   it('preserves the question for planner fallback when the voice reader cannot read a period', async () => {

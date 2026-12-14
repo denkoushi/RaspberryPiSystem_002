@@ -20,6 +20,7 @@ type HermesAnswerOptions = {
   refine?: { axis: 'organization' | 'month' | 'cause'; field: string; value: string; planId?: string };
   /** 質問に情報源の名前が無いときに使う情報源の id(声の振り分けで分かった種類)。 */
   sourceHint?: string;
+  department?: { value: string; term: string };
 };
 type WorkerMemory = {
   heapUsedMb: number;
@@ -44,13 +45,15 @@ type SearchDiagnostics = {
 };
 type SearchPlan = { mode: 'exact' | 'classified'; source?: string; args?: Record<string, unknown> };
 
-const answerDisplaySchema = z.object({
+const displaySchema = (voice: boolean) => z.object({
   records: z.array(z.object({
     sourceLabel: z.string().max(200),
     fields: z.array(z.object({
       label: z.string().max(200),
       value: z.string().max(100000),
-      role: z.enum(['identifier', 'date', 'organization', 'body']),
+      // The worker also shows identifying facets (part number/name). Keep the public display contract unchanged.
+      role: z.enum(['identifier', 'date', 'organization', 'body', 'facet'])
+        .refine(role => voice || role !== 'facet').transform(role => role === 'facet' ? 'identifier' as const : role),
     })).max(64),
   })).max(20),
   notices: z.array(z.string().max(2000)).max(8),
@@ -67,6 +70,9 @@ const answerDisplaySchema = z.object({
   coverage: z.object({ total: z.number().int().nonnegative(), shown: z.number().int().nonnegative() }).optional(),
   dataAsOf: z.string().max(16).regex(/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}$/u).nullable(),
 });
+
+const answerDisplaySchema = displaySchema(false);
+const voiceDisplaySchema = displaySchema(true);
 
 export type HermesTrialAnswer = {
   status: string;
@@ -414,6 +420,8 @@ export class HermesSearchTrialService {
     const session = stored && stored.expiresAt > now ? stored : { pending: null, searchRequest: null, searchState: null, jevDialogue: [], expiresAt: now };
     try {
       const result = await new Promise<HermesTrialAnswer>((resolve, reject) => {
+        const input = this.child?.stdin;
+        if (!input || input.destroyed || input.writableEnded || input.writable === false) throw new Error('検索 worker に接続できません。');
         const id = randomUUID();
         const timeout = setTimeout(() => {
           reject(new Error('検索の待ち時間を超えました。該当なしとは判断していません。'));
@@ -422,10 +430,21 @@ export class HermesSearchTrialService {
           resolve: value => { clearTimeout(timeout); resolve(value); },
           reject: error => { clearTimeout(timeout); reject(error); },
         });
-        this.child!.stdin.write(JSON.stringify({ type: 'request', requestId: id, question, session,
-          ...(options.refine ? { refine: options.refine } : {}), ...(options.sourceHint ? { sourceHint: options.sourceHint } : {}),
-          ...(pageContext ? { pageContext } : {}), ...(options.principal ? { principal: options.principal } : {}) }) + '\n');
+        const writeFailed = (error?: Error | null) => {
+          if (!error || !this.pendingMap.delete(id)) return;
+          clearTimeout(timeout);
+          this.releaseSlot();
+          reject(error);
+        };
         written = true;
+        try {
+          input.write(JSON.stringify({ type: 'request', requestId: id, question, session,
+            ...(options.refine ? { refine: options.refine } : {}), ...(options.sourceHint ? { sourceHint: options.sourceHint } : {}),
+            ...(options.department ? { department: options.department } : {}),
+            ...(pageContext ? { pageContext } : {}), ...(options.principal ? { principal: options.principal } : {}) }) + '\n', writeFailed);
+        } catch (error) {
+          writeFailed(error as Error);
+        }
       });
       const workerSession = (result as HermesTrialAnswer & { session?: Omit<TrialSession, 'expiresAt'> }).session;
       if (workerSession && (result.status === 'clarification' || result.status === 'completed')) {
@@ -433,7 +452,7 @@ export class HermesSearchTrialService {
       } else {
         this.sessions.delete(activeSessionId);
       }
-      const display = answerDisplaySchema.safeParse(result.display);
+      const display = (sessionId?.startsWith('voice:') ? voiceDisplaySchema : answerDisplaySchema).safeParse(result.display);
       return {
         status: result.status,
         answer: result.answer,

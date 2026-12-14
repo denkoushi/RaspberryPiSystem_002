@@ -9,8 +9,6 @@ import type { TextCompletionPort } from '../inference/ports/text-completion.port
 import { holdBusinessHermesRuntime } from './business-hermes-runtime-ready.js';
 import { voicePatterns, VOICE_QUESTION_TYPES, type VoiceQuestionType } from './business-hermes-voice-patterns.js';
 
-export { VOICE_QUESTION_TYPES, type VoiceQuestionType };
-
 export type VoiceRoute = {
   type: VoiceQuestionType;
   /** 受け取った質問の言い直し(20字ほど)。最初の一文に使う。 */

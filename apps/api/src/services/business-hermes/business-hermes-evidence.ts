@@ -1,7 +1,9 @@
+import { RETRIEVAL_SOURCE_IDS, type RetrievalSourceId } from './hermes-search-sources.js';
+
 type JsonRecord = Record<string, unknown>;
 
 export type ConsultationEvidence = {
-  kind: 'nonconformity' | 'work_instruction';
+  kind: RetrievalSourceId | 'work_instruction';
   id: string;
   title: string;
   partNumber: string;
@@ -38,12 +40,18 @@ export type ConsultationEvidence = {
 
 export const MAX_EVIDENCE = 24;
 
+function evidenceId(id: string) {
+  const separator = id.indexOf(':');
+  return separator > 0 && separator < id.length - 1 && !/[\r\n]/u.test(id)
+    && (id.startsWith('work_instruction:') || RETRIEVAL_SOURCE_IDS.some(source => id.startsWith(source + ':')));
+}
+
 export function asEvidenceIds(value: unknown): string[] {
   if (!Array.isArray(value)) return [];
   return [...new Set(value
     .filter((entry): entry is string => typeof entry === 'string')
     .map((entry) => entry.trim())
-    .filter((entry) => /^(?:nonconformity|work_instruction):.+$/.test(entry)))]
+    .filter(evidenceId))]
     .slice(0, MAX_EVIDENCE);
 }
 
@@ -54,7 +62,7 @@ export function requestedRecordIds(value: unknown): { ids: string[]; invalid: bo
   return {
     ids,
     invalid: ids.length !== value.length
-      || ids.some((id) => !/^(?:nonconformity|work_instruction):.+$/.test(id))
+      || ids.some((id) => !evidenceId(id))
       || new Set(ids).size !== ids.length
       || ids.length > MAX_EVIDENCE
   };
@@ -146,7 +154,7 @@ function projectDisplayFields(input: {
 
 export function rawEvidenceKey(value: JsonRecord): string | null {
   const kind = value.kind === 'work_instruction' || value.kind === 'work-instruction'
-    ? 'work_instruction' : value.kind === 'nonconformity' ? 'nonconformity' : null;
+    ? 'work_instruction' : RETRIEVAL_SOURCE_IDS.find(source => source === value.kind);
   const id = typeof value.id === 'string' ? value.id : typeof value.evidence_id === 'string' ? value.evidence_id : null;
   return kind && id ? `${kind}:${id}` : null;
 }
@@ -166,13 +174,20 @@ export function mergeEvidence(...groups: ReadonlyArray<ReadonlyArray<Consultatio
 }
 
 
-export function projectTrustedEvidence(raw: ReadonlyArray<JsonRecord>, activeAssetIds: ReadonlySet<string>): ConsultationEvidence[] {
+export function projectTrustedEvidence(raw: ReadonlyArray<JsonRecord>, activeAssetIds: ReadonlySet<string>, stored = false): ConsultationEvidence[] {
   const seen = new Set<string>();
   const result: ConsultationEvidence[] = [];
   for (const item of raw) {
     const kind = item.kind === 'work_instruction' || item.kind === 'work-instruction' ? 'work_instruction' : item.kind === 'nonconformity' ? 'nonconformity' : null;
     const id = typeof item.id === 'string' ? item.id : typeof item.evidence_id === 'string' ? item.evidence_id : null;
     const partNumber = typeof item.partNumber === 'string' ? item.partNumber : typeof item.part_number === 'string' ? item.part_number : '';
+    if (!kind && stored && id && typeof item.text === 'string' && typeof item.title === 'string') {
+      const source = RETRIEVAL_SOURCE_IDS.find(source => source === item.kind);
+      if (source && !seen.has(source + ':' + id)) {
+        seen.add(source + ':' + id);
+        result.push({ kind: source, id, title: item.title, partNumber, text: item.text.slice(0, 1500) });
+      }
+    }
     if (!kind || !id || seen.has(`${kind}:${id}`)) continue;
     const stepRaw = item.step ?? item.sourceStep ?? item.source_step;
     const step = typeof stepRaw === 'number' && Number.isSafeInteger(stepRaw) ? stepRaw : typeof stepRaw === 'string' && /^\d+$/.test(stepRaw) ? Number(stepRaw) : undefined;

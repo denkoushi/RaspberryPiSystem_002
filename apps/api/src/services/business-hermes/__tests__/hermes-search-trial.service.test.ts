@@ -275,15 +275,36 @@ describe('HermesSearchTrialService retrieval switch', () => {
   it('sends a voice source hint in the retrieval worker stdin JSON', async () => {
     const written: Array<Record<string, unknown>> = [];
     spawnMock.mockImplementation(() => {
-      const child = fakeChild(workerResult);
+      const child = fakeChild({ ...workerResult, display: { records: [{ sourceLabel: '不適合', fields: [
+        { label: '品番', value: 'MD1', role: 'facet' }, { label: '不適合内容', value: '傷', role: 'body' }
+      ] }], notices: [], dataAsOf: null } });
       const write = child.stdin.write;
       child.stdin.write = line => { written.push(JSON.parse(line)); return write(line); };
       return child;
     });
     const service = new HermesSearchTrialService(v2Settings());
     try {
-      await service.answer('機械課の最近3件', 'voice-session', undefined, { principal: { kind: 'kiosk' }, sourceHint: 'nonconformity' });
-      expect(written.find(request => request.type === 'request')).toMatchObject({ question: '機械課の最近3件', sourceHint: 'nonconformity', principal: { kind: 'kiosk' } });
+      const department = { value: '三島工場製造部機械課', term: '機械課' };
+      const response = await service.answer('機械課の最近3件', 'voice:session', undefined, { principal: { kind: 'kiosk' }, sourceHint: 'nonconformity', department });
+      expect(response.display?.records[0]?.fields).toMatchObject([{ label: '品番', value: 'MD1' }, { label: '不適合内容', value: '傷' }]);
+      expect(written.find(request => request.type === 'request')).toMatchObject({ question: '機械課の最近3件', department, sourceHint: 'nonconformity', principal: { kind: 'kiosk' } });
+    } finally { service.close(); }
+  });
+
+  it.each(['ENOENT', 'ECONNREFUSED'])('rejects a failed worker write immediately and frees its slot: %s', async code => {
+    const child = fakeChild(workerResult);
+    const write = child.stdin.write;
+    Object.assign(child.stdin, { write(line: string, callback?: (err: Error) => void) {
+      if (!callback) return write(line);
+      callback(Object.assign(new Error(code), { code }));
+      return false;
+    } });
+    spawnMock.mockReturnValue(child);
+    const service = new HermesSearchTrialService(v2Settings({ maxInflight: 1, maxQueue: 0 }));
+    try {
+      await expect(service.answer('不適合')).rejects.toMatchObject({ code });
+      child.stdin.write = write;
+      expect((await service.answer('不適合')).answer).toBe(workerResult.answer);
     } finally { service.close(); }
   });
 

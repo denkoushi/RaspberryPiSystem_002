@@ -6,7 +6,7 @@ export const voicePatterns = {
   grinding_schedule: {
     description: '研削の予定・研削の順番・研削で次にやる部品や製番',
     fields: board, restatement: '研削の今の予定',
-    examples: ['今日の研削の予定を教えて', '今日の検索の予定は', '研削で今日終わらせる製番は', '研削の予定は']
+    examples: ['今日の研削の予定を教えて', '研削で今日終わらせる製番は', '研削の予定は']
   },
   grinding_arrived: {
     description: '研削工程に着いている(届いている、待っている)部品',

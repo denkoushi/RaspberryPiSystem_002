@@ -1,6 +1,6 @@
 import { catalogEntries } from './catalog.mjs';
 import { nextIsoDay, parsePeriods, previousIsoDay } from './period-parse.mjs';
-import { DEFAULT_RESULT_LIMIT, QUERY_PLAN_SCHEMA, validateQueryPlan } from './query-plan.mjs';
+import { applyDepartment, DEFAULT_RESULT_LIMIT, QUERY_PLAN_SCHEMA, validateQueryPlan } from './query-plan.mjs';
 import { isParticleFragment, stripListedTerms, structuralWords } from './structural-text.mjs';
 import { findCandidateValues, hierarchyGroups, normalizeForMatch } from './value-index.mjs';
 
@@ -37,7 +37,7 @@ export function namedSources(question, catalog) {
 // Consume only the catalog, explicit search text, applied conditions and the
 // retrieval grammar. In particular, leftover text is never made a search term.
 // sourceHint names the source only when the question itself names none.
-export function fastPlan(question, catalog, valueIndex, now, sourceHint) {
+export function fastPlan(question, catalog, valueIndex, now, sourceHint, department) {
   let text = String(question).normalize('NFKC').trim();
   const quoted = text.match(/「[^「」]+」/gu) ?? [];
   if (quoted.length > 1) return null;
@@ -47,9 +47,15 @@ export function fastPlan(question, catalog, valueIndex, now, sourceHint) {
     text = text.replace(quoted[0], ' ');
   }
   text = normalizeForMatch(text);
+  if (department) {
+    const term = normalizeForMatch(department.term);
+    if (!term || !text.includes(term)) return null;
+    text = text.replace(term, ' ');
+  }
   const named = namedSources(text, catalog);
   const sources = named.length ? named
-    : sourceHint ? catalogEntries(catalog).filter(entry => entry.id === sourceHint) : [];
+    : catalogEntries(catalog).filter(entry => sourceHint ? entry.id === sourceHint
+      : department && entry.fields.some(field => field.key === 'originDepartmentName'));
   if (sources.length !== 1) return null;
   const entry = sources[0];
   const source = entry.id;
@@ -74,7 +80,7 @@ export function fastPlan(question, catalog, valueIndex, now, sourceHint) {
 
   const terms = indexedTerms(text, entry, valueIndex);
   for (const { field, values, term } of terms) {
-    if (!text.includes(term) || filters.some(filter => filter.field === field)) return null;
+    if ((department && field === 'originDepartmentName') || !text.includes(term) || filters.some(filter => filter.field === field)) return null;
     const label = normalizeForMatch(entry.fields.find(item => item.key === field).label);
     const start = text.indexOf(term);
     const before = text.slice(0, start).trimEnd();
@@ -82,14 +88,14 @@ export function fastPlan(question, catalog, valueIndex, now, sourceHint) {
     text = prefix + ' ' + text.slice(start + term.length);
     filters.push({ source, field, op: values.length === 1 ? 'eq' : 'in', values });
   }
-  if (!filters.length && !semanticQuery && !(date && counts.length)) return null;
+  if (!department && !filters.length && !semanticQuery && !(date && counts.length)) return null;
   const rest = stripListedTerms(text, semanticQuery ? [entry.label] : [entry.label, ...structuralWords]);
   if (!rest.split(/[\s、。,.!?]+/u).every(isParticleFragment)) return null;
-  const checked = validateQueryPlan({
+  const checked = validateQueryPlan(applyDepartment({
     schema: QUERY_PLAN_SCHEMA, sources: [source], filters, semanticQuery, limit,
     display: entry.fields.map(field => field.key), unresolved: [],
     sort: date && !semanticQuery ? { field: date.key, direction: 'desc' } : 'relevance',
     diagnostics: { limitExplicit: counts.length > 0, ...(semanticQuery ? { contentSpan: semanticQuery } : {}) },
-  }, catalog, valueIndex);
+  }, department), catalog, valueIndex);
   return checked.ok ? checked.plan : null;
 }

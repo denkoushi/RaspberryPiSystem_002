@@ -1460,3 +1460,16 @@ test('explicit search text in a fast plan still goes through relevance', async (
   assert.equal(result.receipt.outcome, 'no_result');
   assert.deepEqual(result.recordIds, []);
 });
+
+test('a spoken department filters results on both fast and planned requests', async () => {
+  const answering = createRetrievalAnswering({ records, catalog, planner: { plan: () => ({ plan: listPlan() }) } });
+  const request = { type: 'request', requestId: 'department', question: '機械化の最近の不適合2件',
+    department: { term: '機械化', value: 'North Shop' }, sourceHint: 'nonconformity' };
+  const { result } = await completeRequest(answering, request);
+  assert.equal(result.receipt.planSource, 'fast');
+  assert.deepEqual(result.recordIds, ['nonconformity:rec-beta', 'nonconformity:rec-delta']);
+  const next = await completeRequest(answering, { ...request, session: result.session });
+  assert.equal(next.result.receipt.planSource, 'planner');
+  assert.deepEqual(next.result.receipt.plan.filters.at(-1), result.receipt.plan.filters[0]);
+  assert.equal(next.result.receipt.plan.filters[0].field, 'discoveredOn');
+});

@@ -15,7 +15,7 @@ import { assertConsultationWritable, type BusinessHermesConsultationCaller, type
 import { BusinessHermesScanResolver, type BusinessHermesScanResolution } from './business-hermes-scan.service.js';
 import { BusinessHermesAnswerCache, CACHED_QUESTION_PREFIX, SOURCE_QUESTION_PREFIX, experienceSchema, EXPERIENCE_KIND } from './business-hermes-answer-cache.js';
 import { BusinessHermesPreparedAnswer } from './business-hermes-prepared-answer.js';
-import { BusinessHermesVoiceAnswer, answerVoiceRecords, voiceGuideFamilies, logVoiceTiming, markVoiceSentence, prepareVoiceAnswer, resolveWithVoiceReading, voiceReceiptLog, type VoiceRecordSearch, type VoiceTurn, type VoiceMeasurement, type BusinessHermesVoiceInput } from './business-hermes-voice-answer.js';
+import { departmentQuestion, spokenDepartmentSelection, BusinessHermesVoiceAnswer, answerVoiceRecords, voiceGuideFamilies, logVoiceTiming, markVoiceSentence, prepareVoiceAnswer, resolveWithVoiceReading, voiceReceiptLog, type VoiceRecordSearch, type VoiceTurn, type VoiceMeasurement, type BusinessHermesVoiceInput } from './business-hermes-voice-answer.js';
 import type { ReceiptLog } from './hermes-search-receipt-log.js';
 import {
   BusinessHermesMcpService,
@@ -819,9 +819,10 @@ export class BusinessHermesConsultationService {
     };
     const run = this.performChat(input.caller, input.consultationId, message, selection, scanValue, input.actor, controller.signal, measurement, input.clientDeviceId, input.voice);
     inFlight.set(input.consultationId, run);
+    let timingResult: BusinessHermesConsultationChatResponse | undefined;
     try {
       const result = await run;
-      if (input.voice) logVoiceTiming(input.consultationId, input.voice, measurement, receivedAt, result);
+      timingResult = result;
       const completed = { ...measurement, elapsedMs: performance.now() - started,
         questionToAnswerMs: Math.max(0, Date.now() - Date.parse(measurement.questionStartedAt ?? measurement.startedAt)),
         status: result.status, reasonCode: result.reasonCode ?? null,
@@ -848,6 +849,7 @@ export class BusinessHermesConsultationService {
       input.signal?.removeEventListener('abort', onAbort);
       if (activeControllers.get(input.consultationId) === controller) activeControllers.delete(input.consultationId);
       if (inFlight.get(input.consultationId) === run) inFlight.delete(input.consultationId);
+      if (input.voice) logVoiceTiming(input.consultationId, input.voice, measurement, receivedAt, timingResult);
     }
   }
 
@@ -874,8 +876,8 @@ export class BusinessHermesConsultationService {
     }
   }
 
-  private async askForSourceCandidate(consultationId: string, confirmation: BusinessHermesConsultationConfirmation): Promise<BusinessHermesConsultationChatResponse> {
-    const answer = '検索条件を確定するため、候補を選んでください。';
+  private async askForSourceCandidate(consultationId: string, confirmation: BusinessHermesConsultationConfirmation,
+    answer = '検索条件を確定するため、候補を選んでください。'): Promise<BusinessHermesConsultationChatResponse> {
     await this.db.businessHermesConsultationMessage.create({ data: {
       consultationId,
       role: 'assistant',
@@ -929,6 +931,7 @@ export class BusinessHermesConsultationService {
       return this.handleSignageApproval(consultation, pendingSignageConfirmation.signageProposal!, selection, actor);
     }
     const pendingSourceCandidate = lastMessage?.confirmation?.title === SOURCE_CANDIDATE_CONFIRMATION_TITLE ? lastMessage.confirmation : undefined;
+    if (voice && pendingSourceCandidate && !scanValue) selection ??= spokenDepartmentSelection(consultation.messages, pendingSourceCandidate, message);
     if (pendingSourceCandidate && selection && (selection.prompt !== pendingSourceCandidate.prompt
       || (pendingSourceCandidate.options && !pendingSourceCandidate.options.includes(selection.option)))) {
       return this.failure(consultationId, 'HERMES_INVALID_SELECTION');
@@ -1062,7 +1065,7 @@ export class BusinessHermesConsultationService {
     const userMessage = await this.db.businessHermesConsultationMessage.create({ data: { consultationId, role: 'user', content: displayedMessage, evidence: asJson(sourceGrounding?.evidence ?? []), ...(userConfirmation ? { confirmation: asJson(userConfirmation) } : {}),
       ...(measurement || sourceGrounding ? { searchDiagnostics: asJson([
         ...(measurement ? [{ ...measurement, status: 'pending' }] : []),
-        ...(sourceGrounding ? [{ ...groundingDiagnostic(sourceGrounding), ...(departmentCandidate ? { voiceRecord: true } : {}) }] : [])
+        ...(sourceGrounding ? [{ ...groundingDiagnostic(sourceGrounding), ...(departmentCandidate ? { voiceRecord: true, voiceType: voiceTurn?.route?.type } : {}) }] : [])
       ]) } : {})
     } });
     if (measurement) measurement.userMessageId = userMessage.id;
@@ -1071,7 +1074,7 @@ export class BusinessHermesConsultationService {
       const confirmation = sourceCandidateConfirmation(departmentCandidate, 'originDepartmentName');
       if (!confirmation) return this.failure(consultationId, 'HERMES_SEARCH_CONDITIONS_NOT_CONFIRMED');
       markVoiceSentence(measurement);
-      return this.askForSourceCandidate(consultationId, confirmation);
+      return this.askForSourceCandidate(consultationId, confirmation, departmentQuestion(confirmation.options));
     }
     const context = { db: this.db, get: (id: string) => this.get(id), failure: (id: string, code: string) => this.failure(id, code), appendReceipt: (route: string, question: string) => this.appendRouteReceipt(route, false, true, question) };
     if (recordRequest && recordResult) return answerVoiceRecords(context, this.voiceAnswer, { result: recordResult, consultationId, request: recordRequest, measurement, signal: externalSignal, receiptLog: this.deps.receiptLog ?? (this.deps.db ? undefined : voiceReceiptLog()), requestId: userMessage.id, title: firstQuestion ? recordRequest.question : undefined });
@@ -1258,11 +1261,11 @@ export class BusinessHermesConsultationService {
         const asset = assets.find((candidate) => candidate.id === entry.imageAssetId);
         return asset ? { ...entry, imageMimeType: asset.mimeType } : entry;
       });
-      const selectedStoredEvidence = projectTrustedEvidence(storedEvidenceCandidates as JsonRecord[], activeIds).map((entry) => {
+      const selectedStoredEvidence = projectTrustedEvidence(storedEvidenceCandidates as JsonRecord[], activeIds, true).map((entry) => {
         const asset = assets.find((candidate) => candidate.id === entry.imageAssetId);
         return asset ? { ...entry, imageMimeType: asset.mimeType } : entry;
       });
-      const selectedRecordStoredEvidence = projectTrustedEvidence(storedRecordCandidates as JsonRecord[], activeIds).map((entry) => {
+      const selectedRecordStoredEvidence = projectTrustedEvidence(storedRecordCandidates as JsonRecord[], activeIds, true).map((entry) => {
         const asset = assets.find((candidate) => candidate.id === entry.imageAssetId);
         return asset ? { ...entry, imageMimeType: asset.mimeType } : entry;
       });

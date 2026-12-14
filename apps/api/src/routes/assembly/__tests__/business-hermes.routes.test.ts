@@ -309,11 +309,20 @@ describe('business Hermes routes', () => {
     const timed = await send({ consultationId: id, message: '今日の検索の予定は', inputMode: 'voice', voiceTiming: timing });
     expect(timed.statusCode).toBe(200);
     expect(consultationService.chat.mock.calls[0]?.[0]).toEqual(expect.objectContaining({ voice: { speechAlternatives: undefined, timing } }));
+    const owner = vi.spyOn(prisma.businessHermesConsultation, 'findUnique')
+      .mockResolvedValue({ createdByUserId: 'manager', createdByClientDeviceId: null } as never);
     const tts = await fixture.app.inject({
       method: 'POST', url: `/assembly/business-hermes/consultations/${id}/voice-timing`, headers: { authorization: `Bearer ${token}` },
       payload: { utteranceId: 'utt-1', ttsStartAfterResponseMs: 120 }
     });
     expect(tts.statusCode).toBe(204);
+    vi.spyOn(prisma.clientDevice, 'findUnique').mockResolvedValue({ id: 'device-a' } as never);
+    owner.mockResolvedValue({ createdByUserId: null, createdByClientDeviceId: 'device-b' } as never);
+    const foreign = await fixture.app.inject({
+      method: 'POST', url: `/assembly/business-hermes/consultations/${id}/voice-timing`, headers: { 'x-client-key': 'device-a' },
+      payload: { utteranceId: 'utt-2', ttsStartAfterResponseMs: 120 }
+    });
+    expect(foreign.statusCode).toBe(403);
     const badTts = await fixture.app.inject({
       method: 'POST', url: `/assembly/business-hermes/consultations/${id}/voice-timing`, headers: { authorization: `Bearer ${token}` },
       payload: { utteranceId: 'utt-1', ttsStartAt: '2026-12-14T00:00:00Z' }

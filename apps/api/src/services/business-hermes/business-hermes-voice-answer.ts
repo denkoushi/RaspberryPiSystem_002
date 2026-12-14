@@ -1,5 +1,6 @@
-import type { PrismaClient } from '@prisma/client';
+import type { Prisma, PrismaClient } from '@prisma/client';
 
+import { projectTrustedEvidence, evidenceKey, type ConsultationEvidence } from './business-hermes-evidence.js';
 import { logger } from '../../lib/logger.js';
 import { REPETITION_LOOP_COVERAGE, repetitionCoverage } from '../assembly/procedure-speech-repetition.js';
 import type { BusinessHermesSourceCandidate, BusinessHermesSourceResolution, BusinessHermesGroundedSearch, BusinessHermesMcpService } from './business-hermes-mcp.service.js';
@@ -37,37 +38,22 @@ export type VoiceMeasurement = {
 };
 
 export type VoiceRecordSearch = Pick<HermesSearchTrialService, 'isEnabled' | 'answer'>;
-type AnswerTurn = { question: string; route: Pick<VoiceRoute, 'type'> | null };
+type AnswerTurn = { question: string; route: Pick<VoiceRoute, 'type'> | null; department?: { value: string; term: string } };
 
-export function withDepartment(question: string, candidate: BusinessHermesSourceCandidate) {
-  // Keep the original conditions, replacing just the matched department with its authorized full name.
-  const normalized = question.normalize('NFKC');
-  const upper = normalized.toUpperCase();
-  const term = [...candidate.matchedTerms].sort((a, b) => b.length - a.length)
-    .find(value => upper.includes(value.toUpperCase()));
-  if (!term || upper.includes(candidate.value.toUpperCase())) return question;
-  const start = upper.indexOf(term.toUpperCase());
-  const rest = normalized.slice(start + term.length);
-  // A partial match inside a longer word is not a license to discard or rewrite the rest of it.
-  if (/^[\p{Script=Han}\p{Script=Katakana}]/u.test(rest)) return candidate.value + ' ' + question;
-  return normalized.slice(0, start) + candidate.value + rest;
-}
-
-// The worker catalog has no work instructions, so only these voice types are searched there.
-const VOICE_SOURCE_HINTS: Partial<Record<VoiceRoute['type'], string | null>> = { nonconformity: 'nonconformity', record_search: null };
-
-export function voiceRecordsReady(worker: VoiceRecordSearch | undefined): worker is VoiceRecordSearch {
-  return Boolean(worker?.isEnabled());
+function departmentFilter(candidate: BusinessHermesSourceCandidate) {
+  return { value: candidate.value, term: [...candidate.matchedTerms].sort((a, b) => b.length - a.length)[0] ?? candidate.value };
 }
 
 /** worker が無い・無効・失敗・混雑のときは null。呼ぶ側は今の経路で答える。 */
-export async function searchVoiceRecords(
-  worker: VoiceRecordSearch, question: string, consultationId: string, principal: HermesPrincipal,
-  measurement?: VoiceMeasurement, sourceHint?: string | null
+async function searchVoiceRecords(
+  worker: VoiceRecordSearch, request: AnswerTurn, consultationId: string, principal: HermesPrincipal,
+  measurement?: VoiceMeasurement
 ): Promise<HermesTrialAnswer | null> {
   const started = performance.now();
   try {
-    const result = await worker.answer(question, `voice:${consultationId}`, undefined, { principal, ...(sourceHint ? { sourceHint } : {}) });
+    const { question, route, department } = request;
+    const result = await worker.answer(question, `voice:${consultationId}`, undefined, { principal,
+      ...(route?.type === 'nonconformity' ? { sourceHint: route.type } : {}), ...(department ? { department } : {}) });
     const source = result.receipt?.planSource;
     if (measurement && (source === 'fast' || source === 'planner' || source === 'refine')) measurement.planSource = source;
     return result.status === 'unavailable' ? null : result;
@@ -91,7 +77,7 @@ export async function prepareVoiceAnswer(
   clientDeviceId: string | undefined,
   measurement?: VoiceMeasurement,
   // option: the department chosen after a spoken record search asked back. guideFollowUp: the turn continues an operation guide.
-  pending?: { messages: Parameters<typeof selectedVoiceDepartment>[0]; option: string | undefined; guideFollowUp: boolean },
+  pending?: { messages: VoiceHistory; option: string | undefined; guideFollowUp: boolean },
   records?: { worker: VoiceRecordSearch | undefined; caller: BusinessHermesConsultationCaller; consultationId: string }
 ) {
   const voiceText = turn?.direct ? await answer.directText(turn, clientDeviceId) : null;
@@ -100,20 +86,19 @@ export async function prepareVoiceAnswer(
   let departmentCandidate: BusinessHermesGroundedSearch | undefined;
   let recordTurn: AnswerTurn | undefined;
   const type = turn?.route?.type;
-  const worker = records?.worker;
-  if (turn && type && type in VOICE_SOURCE_HINTS && voiceRecordsReady(worker)) {
+  const worker = records?.worker?.isEnabled() ? records.worker : undefined;
+  if (turn && worker && (type === 'nonconformity' || type === 'record_search')) {
     const department = resolution?.fields.find(field => field.field === 'originDepartmentName');
     if (resolution && department?.status === 'ambiguous') {
       departmentCandidate = { resolution: { ...resolution, request: turn.question, ambiguous: true }, conditions: null, result: null, evidence: [] };
     } else {
-      const question = department?.selected ? withDepartment(turn.question, department.selected) : turn.question;
-      recordTurn = { question, route: turn.route };
+      recordTurn = { question: turn.question, route: turn.route, department: department?.selected && departmentFilter(department.selected) };
     }
   }
-  const recordRequest = !voiceRecordsReady(worker) ? undefined : pending?.option ? selectedVoiceDepartment(pending.messages, pending.option)
+  const recordRequest = !worker ? undefined : pending?.option ? selectedVoiceDepartment(pending.messages, pending.option)
     : pending?.guideFollowUp ? undefined : recordTurn;
-  const recordResult = recordRequest && records && voiceRecordsReady(worker) ? await searchVoiceRecords(worker, recordRequest.question,
-    records.consultationId, voicePrincipal(records.caller), measurement, VOICE_SOURCE_HINTS[recordRequest.route?.type ?? 'record_search']) : null;
+  const recordResult = recordRequest && records && worker ? await searchVoiceRecords(worker, recordRequest,
+    records.consultationId, voicePrincipal(records.caller), measurement) : null;
   // recordFallback: a record question the worker did not answer goes to the existing path as it is in production.
   const recordType = type === 'nonconformity' || type === 'work_instruction' || type === 'record_search';
   return { voiceText, departmentCandidate, recordRequest: recordResult ? recordRequest : undefined, recordResult, recordFallback: recordType && !recordResult };
@@ -138,6 +123,14 @@ export function resolveWithVoiceReading(
 
 export const VOICE_UNSUPPORTED_ANSWER = 'この質問にはまだ声で答えられません。研削の予定、研削に着いている部品、不適合、作業要領、画面の操作なら答えられます。';
 export const VOICE_UNCLEAR_ANSWER = 'うまく聞き取れませんでした。もう一度、短く言ってください。';
+// The board is current, site-wide and positive. Check the utterance as well as any rewritten question.
+function outsideGrindingBoard(question: string) {
+  const text = question.normalize('NFKC').replace(/\s/gu, '').replaceAll('研削工程', '研削');
+  return /な(?:い|く|かった|し)|ません|ずに|以外|除[くいき]|未|無|じゃな|ではな/u.test(text)
+    || /[a-z0-9]|[年月週]|[昨明翌先後前一二三四五六七八九十]日|[火水木金土日]曜|あした|あす|きのう|午[前後]/iu.test(text)
+    || /切削|組[立付]|旋削|溶接|検査|工程|工場|[課係]|品番|図番|製番(?:付|つき|指定)/u.test(text);
+}
+
 const DIRECT_TYPES: ReadonlyArray<VoiceRoute['type']> = ['grinding_schedule', 'grinding_arrived', 'operation_guide', 'unclear', 'unsupported'];
 
 type StoreContext<R, C> = {
@@ -148,7 +141,7 @@ type StoreContext<R, C> = {
 };
 
 type VoiceReadyResponse<C> = {
-  status: 'ready'; message: string; evidence: never[]; evidenceVisible: false; evidenceVisibleIds: string[]; recordIds: string[];
+  status: 'ready'; message: string; evidence: ConsultationEvidence[]; evidenceVisible: false; evidenceVisibleIds: string[]; recordIds: string[];
   needsClarification: boolean; clarificationMessage: string | null; consultationId: string; consultation: C;
 };
 
@@ -215,7 +208,7 @@ export class BusinessHermesVoiceAnswer {
     }
     const type = route?.type;
     const direct = type === 'grinding_schedule' || type === 'grinding_arrived'
-      ? reading?.canAnswerDirectly === true || !reading
+      ? !outsideGrindingBoard(message) && !outsideGrindingBoard(question)
       : type !== undefined && DIRECT_TYPES.includes(type);
     return {
       route, question, reading,
@@ -242,10 +235,13 @@ export class BusinessHermesVoiceAnswer {
 
   async store<R, C>(context: StoreContext<R, C>, consultationId: string, answer: string, turn: AnswerTurn,
     measurement: { answerMessageId?: string } | undefined, title: string | undefined, search?: HermesTrialAnswer): Promise<R | VoiceReadyResponse<C>> {
+    const evidence = search ? voiceEvidence(search) : [];
+    const recordIds = evidence.map(evidenceKey);
     const needsClarification = search?.status === 'clarification';
     const route = `voice_${turn.route?.type ?? 'unknown'}`;
     const answerMessage = await context.db.businessHermesConsultationMessage.create({ data: {
-      consultationId, role: 'assistant', content: answer, evidence: [],
+      consultationId, role: 'assistant', content: answer,
+      evidence: search ? { items: evidence, visible: false, visibleIds: [], recordIds } as Prisma.InputJsonValue : [],
       searchDiagnostics: [{ kind: 'business-hermes-route-v1', route, direct: !search }]
     } });
     if (!search) context.appendReceipt(route, turn.question);
@@ -256,7 +252,7 @@ export class BusinessHermesVoiceAnswer {
       ...(turn.route?.type === 'unclear' ? {} : { openQuestions: [] }) } });
     const updated = await context.get(consultationId);
     if (!updated) return context.failure(consultationId, 'HERMES_CONSULTATION_NOT_FOUND');
-    return { status: 'ready' as const, message: answer, evidence: [], evidenceVisible: false, evidenceVisibleIds: [], recordIds: [],
+    return { status: 'ready' as const, message: answer, evidence, evidenceVisible: false, evidenceVisibleIds: [], recordIds,
       needsClarification, clarificationMessage: needsClarification ? answer : null, consultationId, consultation: updated };
   }
 }
@@ -271,20 +267,80 @@ function record(turn: VoiceTurn, measurement: Record<string, unknown> | undefine
   return turn;
 }
 
-// A choice following a spoken department question completes that same record search.
-export function selectedVoiceDepartment(
-  messages: ReadonlyArray<{ role: string; searchDiagnostics: ReadonlyArray<Record<string, unknown>> }>, option: string
-) {
+type VoiceHistory = ReadonlyArray<{ role: string; searchDiagnostics: ReadonlyArray<Record<string, unknown>> }>;
+
+function pendingVoiceSearch(messages: VoiceHistory) {
   const previous = messages.at(-2);
   if (previous?.role !== 'user') return;
-  const diagnostic = previous.searchDiagnostics.find(item =>
+  return previous.searchDiagnostics.find(item =>
     item.kind === 'business-hermes-source-resolution-v1' && item.voiceRecord === true);
+}
+
+export function spokenDepartmentSelection(messages: VoiceHistory, confirmation: { prompt: string; options?: readonly string[] }, message: string) {
+  if (!pendingVoiceSearch(messages)) return;
+  const term = message.normalize('NFKC').replace(/[\s。、!?]/gu, '').replace(/(?:です|でお願いします|お願いします)$/u, '');
+  if (!term) return;
+  const matches = confirmation.options?.filter(option => option.normalize('NFKC').includes(term));
+  if (matches?.length === 1) return { prompt: confirmation.prompt, option: matches[0]! };
+}
+
+export function departmentQuestion(options: readonly string[] = []) {
+  const factories = options.map(option => option.match(/^(.+?工場)/u)?.[1]);
+  const section = options[0]?.split(/工場|部/u).at(-1);
+  if (section && options.length === 2 && factories.every(Boolean) && new Set(factories).size === 2
+    && options.every(option => option.endsWith(section))) return factories.join('と') + 'のどちらの' + section + 'ですか。';
+  return options.join('、') + 'のどれですか。';
+}
+
+function selectedVoiceDepartment(messages: VoiceHistory, option: string): AnswerTurn | undefined {
+  const diagnostic = pendingVoiceSearch(messages);
   const resolution = diagnostic?.resolution as BusinessHermesSourceResolution | undefined;
   const department = resolution?.fields.find(field => field.field === 'originDepartmentName');
   const selected = department?.candidates.find(candidate => candidate.value === option);
   if (resolution && selected) return {
-    question: withDepartment(resolution.request, selected), route: { type: 'record_search' as const }
+    question: resolution.request, department: departmentFilter(selected),
+    route: { type: diagnostic?.voiceType === 'nonconformity' ? 'nonconformity' : 'record_search' }
   };
+}
+
+// Pair only records returned by the worker, in display order. Never infer IDs from the answer text.
+function voiceEvidence(result: HermesTrialAnswer) {
+  const records = result.display?.records;
+  const items = result.recordIds.map((key, index) => {
+    const record = records?.length === result.recordIds.length ? records[index] : undefined;
+    const fields = record?.fields ?? [];
+    const values = Object.fromEntries(fields.map(field => [field.label, field.value]));
+    const kind = key.split(':')[0]!;
+    const title = values.不適合番号 || values.手順書名 || record?.sourceLabel || kind;
+    return {
+      kind, id: key.slice(kind.length + 1), title, partNumber: values.品番, partName: values.品名, machineName: values.機械名,
+      nonconformityNo: values.不適合番号, discoveredOn: values.発見日, originDepartmentName: values.起因部署,
+      condition: values.不適合内容, remarks: values.備考, disposition: values.処置内容, correctiveContent: values.個別是正内容,
+      text: values.不適合内容 || fields.map(field => field.label + ': ' + field.value).join('\n') ||
+        (result.recordIds.length === 1 ? result.answer : title)
+    };
+  });
+  return projectTrustedEvidence(items, new Set(), true);
+}
+
+function spokenRecords(result: HermesTrialAnswer, request: AnswerTurn) {
+  const records = result.display?.records;
+  if (result.status !== 'completed' || !records?.length || result.receipt?.plan &&
+    (result.receipt.plan as { breakdown?: string }).breakdown) return result.answer;
+  const first = records[0]!;
+  const label = records.every(record => record.sourceLabel === first.sourceLabel) ? first.sourceLabel : '記録';
+  const department = request.department ? request.department.value + 'の' : '';
+  const total = result.display?.coverage?.total;
+  const count = total && total > records.length ? total + '件中' + records.length + '件を表示中' : records.length + '件';
+  const summaries = records.map(({ fields }, index) => {
+    const date = fields.find(field => field.role === 'date')?.value.replace(/^\d{4}-0?(\d+)-0?(\d+)$/u, '$1月$2日');
+    const body = fields.find(field => field.role === 'body' && field.value.trim())?.value.trim().split(/[。！？!?\r\n]/u)[0];
+    const detail = body && body.length > 48 ? body.slice(0, 48) + '…' : body;
+    const summary = [date, detail].filter(Boolean).join('、');
+    return summary ? (index + 1) + '件目は' + summary : '';
+  });
+  const lead = department + label + 'は' + count + (summaries[0] ? 'で、' + summaries[0] : '') + 'です';
+  return [lead, ...summaries.slice(1)].filter(Boolean).join('。') + '。\n' + result.answer;
 }
 
 /** 声の記録検索を文字の記録検索と同じ worker で答えた結果を記録する。worker が使えないときは prepareVoiceAnswer が今の経路へ回す。 */
@@ -300,22 +356,22 @@ export async function answerVoiceRecords<R, C>(context: StoreContext<R, C>, voic
     hermesReceipt: { ...result.receipt, question: request.question }
   });
   markVoiceSentence(measurement);
-  return voiceAnswer.store(context, consultationId, result.answer, request, measurement, input.title, result);
+  return voiceAnswer.store(context, consultationId, spokenRecords(result, request), request, measurement, input.title, result);
 }
 
 /** 声の質問1つの時間を1行に残す。端末で測った長さ(voiceTiming)があれば同じ行に載せる。 */
 export function logVoiceTiming(consultationId: string, voice: BusinessHermesVoiceInput,
   measurement: VoiceMeasurement & { userMessageId?: string; runId?: string }, receivedAt: string,
-  result: { status: string; message: string | null }) {
+  result?: { status: string; message: string | null }) {
   let firstSentenceMs: number | undefined;
-  if (result.status === 'ready' && result.message) {
+  if (result?.status === 'ready' && result.message) {
     markVoiceSentence(measurement);
     firstSentenceMs = measurement.voiceRoute?.firstSentenceMs ?? Math.max(0, Date.now() - Date.parse(receivedAt));
   }
   const route = measurement.voiceRoute;
   const timing = voice.timing;
   logger.info({
-    kind: 'voice-timing', utteranceId: timing?.utteranceId ?? null,
+    kind: 'voice-timing', status: result?.status ?? 'error', utteranceId: timing?.utteranceId ?? null,
     speechEndToSendMs: timing?.speechEndToSendMs ?? null, transcribeMs: timing?.transcribeMs ?? null,
     consultationId, userMessageId: measurement.userMessageId ?? null, runId: measurement.runId ?? null,
     receivedAt, routeMs: route ? Math.round(route.elapsedMs) : null, source: route?.source ?? null,

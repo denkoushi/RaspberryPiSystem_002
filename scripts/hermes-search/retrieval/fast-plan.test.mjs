@@ -81,3 +81,14 @@ test('a source hint stands in only when the question names no source', () => {
   assert.equal(hinted('東工場製造部機械課の最近3件', 'unknown_source'), null);
   assert.equal(hinted('東工場製造部機械課の原因', 'nonconformity'), null);
 });
+
+test('a confirmed department consumes only its spoken term and still requires an indexed value', () => {
+  const value = '東工場製造部機械課';
+  for (const term of ['機械化', '機械課', value]) {
+    const result = fastPlan(term + 'の最近の3件', catalog, index, undefined, 'nonconformity', { term, value });
+    assert.deepEqual(result.filters, [{ source: 'nonconformity', field: 'originDepartmentName', op: 'eq', values: [value] }]);
+    assert.equal(result.limit, 3);
+  }
+  assert.equal(fastPlan('機械課の不適合', catalog, index, undefined, null, { term: '機械課', value: '別の工場' }), null);
+  assert.equal(fastPlan('機械課の傷の不適合', catalog, index, undefined, null, { term: '機械課', value }), null);
+});
