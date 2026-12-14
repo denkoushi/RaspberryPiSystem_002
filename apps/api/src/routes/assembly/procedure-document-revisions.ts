@@ -26,7 +26,7 @@ import { AssemblyProcedureDocumentBlankService } from '../../services/assembly/a
 import { ProcedureMaterialPlacementService } from '../../services/assembly/procedure-material-placement.service.js';
 import { ProcedureDictationRewriteService } from '../../services/assembly/procedure-dictation-rewrite.service.js';
 import { documentSite } from '../../services/assembly/procedure-document-site.js';
-import { captureVoiceAudio, postVoiceMarks } from '../../services/voice-eval/voice-utterance-store.js';
+import { captureVoiceAudio, parseSpeechEnd, postVoiceMarks } from '../../services/voice-eval/voice-utterance-store.js';
 import { ProcedureSpeechToTextService, PROCEDURE_AUDIO_MAX_BYTES, procedureSpeechToTextError } from '../../services/assembly/procedure-speech-to-text.service.js';
 import { ProcedureLayoutSuggestionService } from '../../services/assembly/procedure-layout-suggestion.service.js';
 import { resolveMeetingTranscriptionProvider } from '../../services/inference/adapters/http-meeting-transcription.adapter.js';
@@ -198,8 +198,8 @@ export function registerAssemblyProcedureDocumentRevisionRoutes(
       }
       if (!audio?.length) throw procedureSpeechToTextError(400);
       // 研削アプリが録音を止めた規則(例: silero_short_wait = 1.5秒未満の話で長い無音を待った)。現場の録音で待ちを決めるための印。
-      const speechEnd = request.headers['x-grinding-speech-end'];
-      if (typeof speechEnd === 'string' && /^[a-z_]{1,32}$/.test(speechEnd)) {
+      const speechEnd = parseSpeechEnd(request.headers['x-grinding-speech-end']);
+      if (speechEnd) {
         request.log.info({ context: hintKey, speechEnd, audioBytes: audio.length }, 'assembly_procedure_speech_endpoint');
       }
       const saveTranscript = captureVoiceAudio(hintKey, request.headers['x-grinding-utterance-id'], audio, speechEnd);

@@ -341,6 +341,7 @@ describe('grinding voice recordings', () => {
     vi.stubEnv('VOICE_EVAL_STORAGE_DIR', dir);
     vi.spyOn(prisma.voiceUtteranceRecord, 'upsert').mockResolvedValue({} as never);
     vi.spyOn(prisma.voiceUtteranceRecord, 'deleteMany').mockResolvedValue({ count: 0 });
+    vi.spyOn(prisma.voiceUtteranceRecord, 'updateMany').mockResolvedValue({ count: 0 });
     register();
   });
   afterEach(async () => {
@@ -354,7 +355,7 @@ describe('grinding voice recordings', () => {
     const upsert = prisma.voiceUtteranceRecord.upsert;
     await vi.waitFor(() => expect(upsert).toHaveBeenCalledTimes(2));
     expect(upsert).toHaveBeenCalledWith(expect.objectContaining({
-      where: { utteranceId }, update: { audioPath, audioBytes: 5, speechEnd: 'limit', context: 'grinding-chat' }
+      where: { utteranceId }, update: { audioPath, audioBytes: 5, speechEnd: 'limit' }
     }));
     expect(upsert).toHaveBeenCalledWith(expect.objectContaining({ where: { utteranceId }, update: { transcript: '棚' } }));
     expect((await stat(dir)).mode & 0o777).toBe(0o700);
@@ -402,5 +403,17 @@ describe('grinding voice recordings', () => {
     expect(kept).toContain('other.wav');
     expect(kept).not.toContain(old);
     expect(kept).not.toContain(excess);
+    const [call] = vi.mocked(prisma.voiceUtteranceRecord.updateMany).mock.calls;
+    expect(call[0]).toEqual({
+      where: { audioPath: { in: expect.arrayContaining([join(dir, old), join(dir, excess)]) } },
+      data: { audioPath: null, audioBytes: null }
+    });
+    expect((call[0]!.where!.audioPath as { in: string[] }).in).toHaveLength(2);
+  });
+
+  it('retries a record write once when a concurrent write created the row first', async () => {
+    vi.mocked(prisma.voiceUtteranceRecord.upsert).mockRejectedValueOnce(Object.assign(new Error('unique'), { code: 'P2002' }));
+    expect((await send('grinding-chat', utteranceId)).statusCode).toBe(200);
+    await vi.waitFor(() => expect(prisma.voiceUtteranceRecord.upsert).toHaveBeenCalledTimes(3));
   });
 });

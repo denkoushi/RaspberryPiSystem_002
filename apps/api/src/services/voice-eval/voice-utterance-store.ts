@@ -1,13 +1,35 @@
 import { chmod, mkdir, readdir, stat, unlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import type { Prisma } from '@prisma/client';
 import type { FastifyReply, FastifyRequest } from 'fastify';
 import { z } from 'zod';
 
+import { DAY_MS } from '../../lib/jst-date.js';
 import { logger } from '../../lib/logger.js';
 import { prisma } from '../../lib/prisma.js';
 
 const uuid = z.string().uuid();
 const context = 'grinding-chat';
+// 研削アプリが録音を止めた規則(例: silero_short_wait)。ヘッダーの検査、保存、時刻の記録で同じ形を使う。
+const speechRule = z.string().regex(/^[a-z_]{1,32}$/);
+export function parseSpeechEnd(value: unknown): string | null {
+  const parsed = speechRule.safeParse(value);
+  return parsed.success ? parsed.data : null;
+}
+type RecordData = Partial<Omit<Prisma.VoiceUtteranceRecordCreateInput, 'utteranceId'>>;
+
+// 録音・文字起こし・時刻は同じ行へ別々に届く。行が無い所へ同時に来て一意制約で負けた側は、1回だけ更新でやり直す。
+async function upsertRecord(utteranceId: string, data: RecordData) {
+  const run = () => prisma.voiceUtteranceRecord.upsert({
+    where: { utteranceId }, create: { utteranceId, context, ...data }, update: data
+  });
+  try {
+    await run();
+  } catch (error) {
+    if ((error as { code?: string }).code !== 'P2002') throw error;
+    await run();
+  }
+}
 
 const elapsed = z.number().int().min(0).max(600_000);
 export const voiceMarks = z.object({
@@ -20,16 +42,14 @@ export const voiceMarks = z.object({
   answerReceivedMs: elapsed.nullable(),
   ttsStartMs: elapsed.nullable(),
   endReason: z.string().regex(/^[A-Z_]{1,32}$/),
-  endRule: z.string().regex(/^[a-z_]{1,32}$/).nullable(),
+  endRule: speechRule.nullable(),
   outcome: z.enum(['spoken', 'not_spoken', 'error', 'cancelled'])
 }).strict();
 
 export async function saveVoiceMarks(utteranceId: string, marks: z.infer<typeof voiceMarks>, consultationId?: string) {
   const data = consultationId === undefined ? { marks } : { consultationId, marks };
   try {
-    await prisma.voiceUtteranceRecord.upsert({
-      where: { utteranceId }, create: { utteranceId, context, ...data }, update: data
-    });
+    await upsertRecord(utteranceId, data);
   } catch (error) {
     warn(utteranceId, 'marks', error);
   }
@@ -48,7 +68,7 @@ function warn(utteranceId: string, stage: string, error: unknown) {
 }
 
 export async function pruneVoiceAudio(dir: string) {
-  const cutoff = Date.now() - 30 * 86_400_000;
+  const cutoff = Date.now() - 30 * DAY_MS;
   const files = [];
   for (const entry of await readdir(dir, { withFileTypes: true })) {
     if (!entry.isFile() || !entry.name.endsWith('.wav') || !uuid.safeParse(entry.name.slice(0, -4)).success) continue;
@@ -60,10 +80,18 @@ export async function pruneVoiceAudio(dir: string) {
     }
   }
   files.sort((a, b) => b.time - a.time);
+  const removed: string[] = [];
   for (const [index, file] of files.entries()) {
     if (index < 2000 && file.time >= cutoff) continue;
     await unlink(file.path).catch(error => {
       if (error.code !== 'ENOENT') throw error;
+    });
+    removed.push(file.path);
+  }
+  // 件数の上限で消した録音は、行に残る場所も外す(30日より新しい行が無いファイルを指さないように)。
+  if (removed.length) {
+    await prisma.voiceUtteranceRecord.updateMany({
+      where: { audioPath: { in: removed } }, data: { audioPath: null, audioBytes: null }
     });
   }
   await prisma.voiceUtteranceRecord.deleteMany({ where: { createdAt: { lt: new Date(cutoff) } } });
@@ -81,10 +109,7 @@ async function saveAudio(utteranceId: string, audio: Buffer, speechEnd: string |
     throw error;
   }
   void pruneVoiceAudio(dir).catch(error => warn(utteranceId, 'retention', error));
-  const data = { audioPath, audioBytes: audio.length, speechEnd, context };
-  await prisma.voiceUtteranceRecord.upsert({
-    where: { utteranceId }, create: { utteranceId, ...data }, update: data
-  });
+  await upsertRecord(utteranceId, { audioPath, audioBytes: audio.length, speechEnd });
 }
 
 export function captureVoiceAudio(hint: string | undefined, id: unknown, audio: Buffer, speechEnd: unknown) {
@@ -92,11 +117,8 @@ export function captureVoiceAudio(hint: string | undefined, id: unknown, audio: 
   const parsed = uuid.safeParse(id);
   if (!parsed.success) return;
   const utteranceId = parsed.data;
-  const rule = typeof speechEnd === 'string' && /^[a-z_]{1,32}$/.test(speechEnd) ? speechEnd : null;
-  void saveAudio(utteranceId, audio, rule).catch(error => warn(utteranceId, 'audio', error));
+  void saveAudio(utteranceId, audio, parseSpeechEnd(speechEnd)).catch(error => warn(utteranceId, 'audio', error));
   return (transcript: string) => {
-    void prisma.voiceUtteranceRecord.upsert({
-      where: { utteranceId }, create: { utteranceId, context, transcript }, update: { transcript }
-    }).catch(error => warn(utteranceId, 'transcript', error));
+    void upsertRecord(utteranceId, { transcript }).catch(error => warn(utteranceId, 'transcript', error));
   };
 }
