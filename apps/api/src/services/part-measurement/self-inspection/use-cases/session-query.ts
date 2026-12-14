@@ -38,7 +38,7 @@ import {
   resolveTemplateFixedCount,
   serializeSelfInspectionMode
 } from '../../self-inspection-config.js';
-import { assertSelfInspectionSessionActive } from '../../self-inspection-invalidation-errors.js';
+import { activeSelfInspectionSessionWhere, assertSelfInspectionSessionActive } from '../../self-inspection-invalidation-errors.js';
 import { resolveSeibanMachineDisplayNamesBatched } from '../../../production-schedule/seiban-machine-display-names.service.js';
 import { isMissingSeibanMachineName } from '../../../production-schedule/seiban-machine-name-state.js';
 import { LIST_SESSIONS_MAX } from './constants.js';
@@ -56,7 +56,7 @@ export async function listSelfInspectionSessions(query: {
   }
   const rows = await prisma.selfInspectionSession.findMany({
     where: {
-      invalidatedAt: null,
+      ...activeSelfInspectionSessionWhere,
       ...(productNo ? { productNo: { contains: productNo, mode: 'insensitive' } } : {}),
       ...(resourceCd ? { resourceCd: { equals: resourceCd, mode: 'insensitive' } } : {}),
       ...(query.processGroup ? { processGroup: query.processGroup } : {}),

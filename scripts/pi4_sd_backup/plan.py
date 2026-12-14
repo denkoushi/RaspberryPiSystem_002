@@ -53,6 +53,8 @@ ROOT_EXCLUDES = (
 RSYNC_COMMON = ("rsync", "-aH", "--numeric-ids", "--one-file-system", "--delete", "--delete-excluded")
 # The root filesystem carries ACLs and extended attributes; the FAT boot partition has none.
 RSYNC_PART_OPTIONS = {"boot": (), "root": ("-A", "-X")}
+# Kiosks are on Wi-Fi; a cap keeps one backup from filling the link for long.
+DEFAULT_RSYNC_BWLIMIT = 5000  # KiB/s, 0 means no cap
 # rsync exits 24 when a file vanished while it was read. A kiosk keeps running
 # during the backup, so that is expected; any other non-zero exit is a failure.
 RSYNC_OK_EXIT_CODES = (0, 24)
@@ -174,7 +176,14 @@ def mirror_path(mirror_root: Path | str, host: str, part: str) -> Path:
     return Path(mirror_root) / host / part
 
 
-def rsync_args(target: Target, part: str, destination: Path | str, *, ssh_user: str) -> list[str]:
+def rsync_args(
+    target: Target,
+    part: str,
+    destination: Path | str,
+    *,
+    ssh_user: str,
+    bwlimit: int = DEFAULT_RSYNC_BWLIMIT,
+) -> list[str]:
     """rsync run as root on the Pi5 that brings one mirror up to date with the card.
 
     Only ssh runs as the Pi5 deploy user, which holds the kiosk SSH key; rsync
@@ -184,11 +193,14 @@ def rsync_args(target: Target, part: str, destination: Path | str, *, ssh_user: 
 
     if part not in MIRRORED_PARTS:
         raise PlanError(f"unknown mirrored part: {part}")
+    if bwlimit < 0:
+        raise PlanError("rsync bwlimit must be non-negative")
     _check_ssh_user(ssh_user)
     host = f"[{target.address}]" if ":" in target.address else target.address
     excludes = [f"--exclude={path}" for path in ROOT_EXCLUDES] if part == "root" else []
     return [
         *RSYNC_COMMON,
+        *([f"--bwlimit={bwlimit}"] if bwlimit else []),
         *RSYNC_PART_OPTIONS[part],
         *excludes,
         "--rsync-path=sudo -n rsync",

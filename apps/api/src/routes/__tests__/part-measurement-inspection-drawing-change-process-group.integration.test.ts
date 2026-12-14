@@ -51,6 +51,7 @@ function validInspectionDrawingItems(label = 'L1') {
 
 async function cleanPartMeasurementTables() {
   await prisma.partMeasurementInspectionLabelSetting.deleteMany({});
+  await prisma.selfInspectionMeasurementValueRevision.deleteMany({});
   await prisma.selfInspectionRegistrationPolicyConfig.deleteMany({});
   await prisma.selfInspectionRecordApproval.deleteMany({});
   await prisma.selfInspectionMeasurementValue.deleteMany({});

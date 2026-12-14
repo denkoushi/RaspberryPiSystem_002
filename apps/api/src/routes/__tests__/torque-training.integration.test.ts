@@ -16,10 +16,14 @@ process.env.JWT_ACCESS_SECRET ??= 'test-access-secret-1234567890';
 process.env.JWT_REFRESH_SECRET ??= 'test-refresh-secret-1234567890';
 
 async function resetTorqueTrainingTestData(): Promise<void> {
+  await prisma.assemblyTorqueAgentEvent.deleteMany({});
   await prisma.assemblyTorqueRecord.deleteMany({});
   await prisma.assemblyTorqueWrenchConfirmation.deleteMany({});
   await prisma.assemblyWorkSessionOperatorAccess.deleteMany({});
   await prisma.assemblyWorkUnitInvalidation.deleteMany({});
+  await prisma.assemblyWorkSessionApproval.deleteMany({});
+  await prisma.assemblyAreaRestartLog.deleteMany({});
+  await prisma.assemblyCheckRecord.deleteMany({});
   await prisma.assemblyWorkSession.deleteMany({});
   await prisma.assemblyLotSerial.deleteMany({});
   await prisma.assemblyLot.deleteMany({});

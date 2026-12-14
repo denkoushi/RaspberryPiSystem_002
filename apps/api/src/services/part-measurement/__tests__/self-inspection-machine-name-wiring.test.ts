@@ -322,6 +322,9 @@ describe('self-inspection machine-name API wiring', () => {
 
     const result = await listSelfInspectionSessions({ status: 'in_progress' });
 
+    expect(mocks.prisma.selfInspectionSession.findMany).toHaveBeenCalledWith(expect.objectContaining({
+      where: expect.objectContaining({ supersededAt: null, invalidatedAt: null })
+    }));
     expect(mocks.resolveMachineNames).toHaveBeenCalledWith(['FS-1']);
     expect(result.sessions).toEqual([
       { id: 'session-missing', status: 'in_progress', machineName: '正本機種名' },

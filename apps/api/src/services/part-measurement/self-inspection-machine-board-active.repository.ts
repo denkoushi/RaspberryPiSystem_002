@@ -1,3 +1,4 @@
+import { activeSelfInspectionSessionWhere } from './self-inspection-invalidation-errors.js';
 import type {
   InspectionResult,
   PartMeasurementProcessGroup,
@@ -126,7 +127,7 @@ export async function fetchSelfInspectionMachineBoardActiveSessions(input: {
 } = {}): Promise<SelfInspectionMachineBoardActiveSessionList> {
   const limit = resolveLimit(input.limit);
   const now = new Date();
-  const where = { invalidatedAt: null, entries: { some: {} } };
+  const where = { ...activeSelfInspectionSessionWhere, entries: { some: {} } };
   const sessions = await prisma.selfInspectionSession.findMany({
     where: { ...where, completedAt: null },
     orderBy: [{ updatedAt: 'desc' }, { id: 'desc' }],
