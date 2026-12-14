@@ -1,3 +1,4 @@
+import { activeSelfInspectionSessionWhere } from '../../part-measurement/self-inspection-invalidation-errors.js';
 import { Prisma } from '@prisma/client';
 
 import { prisma } from '../../../lib/prisma.js';
@@ -69,7 +70,7 @@ export async function loadPartCoverage(sendDateYmd: string): Promise<PartCoverag
       select: { fhincd: true, resourceCd: true, fkojun: true, isActive: true, createdAt: true },
     }),
     prisma.selfInspectionSession.findMany({
-      where: { invalidatedAt: null, fseiban: { in: fseibans }, createdAt: { lt: until } },
+      where: { ...activeSelfInspectionSessionWhere, fseiban: { in: fseibans }, createdAt: { lt: until } },
       select: { fseiban: true, fhincd: true, scheduleResourceCd: true, resourceCd: true, completedAt: true, _count: { select: { entries: { where: { createdAt: { lt: until } } } } } },
     }),
   ]);

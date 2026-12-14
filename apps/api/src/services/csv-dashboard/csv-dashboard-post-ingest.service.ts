@@ -75,6 +75,11 @@ type ProductionScheduleStatusSync = {
   refreshSupersededRows: () => Promise<unknown>;
 };
 
+// DB 全体から再計算できるものだけ。ingestRunId ごとの同期・掃除は含めない。
+export const BATCH_POST_INGEST_DASHBOARD_IDS: ReadonlySet<string> = new Set([
+  PRODUCTION_SCHEDULE_DASHBOARD_ID,
+]);
+
 /**
  * Runs CSV dashboard side-effects that must occur after a successful ingest,
  * for both Gmail and manual upload paths (single place to extend).

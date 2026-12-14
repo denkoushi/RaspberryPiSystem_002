@@ -10,9 +10,9 @@ import {
   executeDgxModelStorageDelete, previewDgxModelStorageDelete,
   type DgxModelStorageDeleteExecuteResult, type DgxModelStorageDeletePreview,
 } from './dgx-resource.model-storage-delete.js';
-import { fetchJsonMetrics, probeV1Models } from './dgx-resource.probes.js';
+import { createTimeoutSignal, fetchJsonMetrics, probeV1Models } from './dgx-resource.probes.js';
 import { waitBusinessReadiness, type BusinessReadinessSnapshot } from './dgx-resource.scenario-readiness.js';
-import { enrichDgxModelProfilesStartupFit } from './dgx-resource.startup-fit.js';
+import { enrichDgxModelProfilesStartupFit, isVllmProfile } from './dgx-resource.startup-fit.js';
 import type { BusinessReturn, DgxResourceEvent, DgxResourceStateStore } from './dgx-resource.state-store.js';
 
 import type { LocalLlmGateway, LocalLlmRuntimeConfig } from '../local-llm-proxy.service.js';
@@ -39,7 +39,7 @@ export type DgxResourceOverview = {
     powerW: number | null;
   };
   modelProfiles: Array<ProfileLabel & {
-    backendLabel: 'vLLM' | 'llama.cpp' | '不明';
+    backendLabel: 'vLLM' | 'llama.cpp' | null;
     quantizationLabel: string | null;
     requiredBytes: number | null;
     fitAvailableBytes: number | null;
@@ -56,6 +56,7 @@ export type DgxResourceOverview = {
   }>;
   modelProfilesAvailable: boolean;
   businessReturn: BusinessReturn;
+  lastDgxChange: { at: string; message: string } | null;
   alerts: Array<{ id: string; messageJa: string }>;
 };
 
@@ -101,6 +102,17 @@ function displayName(profile: DgxBusinessModelProfile): string {
   return name && profile.displayNameJa !== profile.id ? name : '名称未登録のモデル';
 }
 
+const UNPREPARED_REASON = '準備ができていないため起動できません';
+function startFailureReason(error: unknown): string {
+  const body = error instanceof ApiError && error.details && typeof error.details === 'object'
+    ? String((error.details as { body?: unknown }).body ?? '') : '';
+  if (body.includes('business_deepseek_unprepared') || body.includes('business_qwen38_unprepared')) {
+    return `${UNPREPARED_REASON}。`;
+  }
+  if (body.includes('business_kit_layout_mismatch')) return `${UNPREPARED_REASON}(起動用の部品の配置が合っていません)。`;
+  return 'モデルを読み込めませんでした。DGX との接続や設定を確認して、もう一度お試しください。';
+}
+
 function unavailableKind(profile: DgxBusinessModelProfile): DgxResourceOverview['modelProfiles'][number]['unavailableKind'] {
   if (profile.storageStatus === 'missing') return 'no_storage';
   if (!profile.enabled || profile.status !== 'available') return 'disabled';
@@ -111,7 +123,8 @@ function unavailableKind(profile: DgxBusinessModelProfile): DgxResourceOverview[
 function unavailableReason(profile: DgxBusinessModelProfile): string | null {
   if (!profile.businessOrchestrationEligible) return '業務用ではありません';
   const kind = unavailableKind(profile);
-  return kind ? { no_storage: '保存先なし', disabled: '停止中', insufficient_memory: 'メモリ不足' }[kind] : null;
+  if (kind === 'disabled') return profile.enabled ? '停止中' : '無効';
+  return kind ? { no_storage: '保存先なし', insufficient_memory: 'メモリ不足' }[kind] : null;
 }
 
 export function createDgxResourceService(deps: DgxResourceServiceDeps): DgxResourceServicePort {
@@ -146,6 +159,23 @@ export function createDgxResourceService(deps: DgxResourceServiceDeps): DgxResou
       if (metrics) return metrics;
     }
     return undefined;
+  };
+  // 写真処理先の死活は API 再起動で消える観測フラグではなく、その場で確かめる。
+  // GET /embed は生きていれば 404 を返す(POST 専用のため)ので 404 も生存扱い。401/403 や不達は failed。
+  const probeEmbedding = async (): Promise<'ok' | 'failed' | null> => {
+    if (!env.PHOTO_TOOL_EMBEDDING_ENABLED || !env.PHOTO_TOOL_EMBEDDING_URL) return null;
+    const { signal, cleanup } = createTimeoutSignal(deps.probeTimeoutMs);
+    try {
+      const apiKey = env.PHOTO_TOOL_EMBEDDING_API_KEY;
+      const response = await deps.fetchImpl(env.PHOTO_TOOL_EMBEDDING_URL, {
+        method: 'GET', signal, ...(apiKey ? { headers: { Authorization: `Bearer ${apiKey}` } } : {}),
+      });
+      return response.ok || response.status === 404 ? 'ok' : 'failed';
+    } catch {
+      return 'failed';
+    } finally {
+      cleanup();
+    }
   };
   const collect = async (): Promise<BusinessReadinessSnapshot> => {
     const config = deps.getAdminLocalLlmRuntimeConfig();
@@ -188,8 +218,8 @@ export function createDgxResourceService(deps: DgxResourceServiceDeps): DgxResou
       if (!env.BUSINESS_DEEPSEEK_SWITCH_ENABLED) getBusinessProfileIntentStore().setFromOrchestration(profile.id);
       store.finishReturn(null);
       store.appendEvent(`「${displayName(profile)}」に切り替えました。`);
-    } catch {
-      const reason = 'モデルを読み込めませんでした。DGX との接続や設定を確認して、もう一度お試しください。';
+    } catch (error) {
+      const reason = startFailureReason(error);
       store.finishReturn(reason);
       store.appendEvent(`モデルを起動できませんでした。${reason}`);
     } finally {
@@ -200,9 +230,9 @@ export function createDgxResourceService(deps: DgxResourceServiceDeps): DgxResou
   return {
     getEvents: (limit) => store.getEvents(Math.min(limit, 20)),
     async getOverview() {
-      const [snapshot, metrics, canSelect, canSelectQwen] = await Promise.all([collect(), fetchMetrics(), selectionAvailable(),
+      const [snapshot, metrics, canSelect, canSelectQwen, embeddingProbe] = await Promise.all([collect(), fetchMetrics(), selectionAvailable(),
         env.BUSINESS_DEEPSEEK_SWITCH_ENABLED && env.BUSINESS_QWEN38_SWITCH_ENABLED
-          ? selectionAvailable('business_qwen38_flash_next_orcarouter_fp8_tp2') : Promise.resolve(false)]);
+          ? selectionAvailable('business_qwen38_flash_next_orcarouter_fp8_tp2') : Promise.resolve(false), probeEmbedding()]);
       const profiles = enrichDgxModelProfilesStartupFit(snapshot.modelProfiles, metrics);
       const intendedId = env.BUSINESS_DEEPSEEK_SWITCH_ENABLED ? profiles.activeRuntimeState?.selectedBusinessProfileId : resolveBusinessRuntimeStartProfile({
         businessRuntimeStartProfileId: env.INFERENCE_BUSINESS_RUNTIME_START_PROFILE_ID,
@@ -215,7 +245,20 @@ export function createDgxResourceService(deps: DgxResourceServiceDeps): DgxResou
       const activeProfile = label(profiles.activeProfileId);
       const intendedProfile = label(intendedId);
       const matchesIntent = intendedId ? profiles.activeProfileId === intendedId : null;
-      const embedding = readPhotoToolEmbeddingHealth();
+      const observedEmbedding = readPhotoToolEmbeddingHealth();
+      // 実処理の失敗記録は、処理先が応答するだけの確認で上書きしない。
+      const embedding = embeddingProbe && observedEmbedding.state !== 'failed' ? { ...observedEmbedding, state: embeddingProbe } : observedEmbedding;
+      const usedGiB = metrics?.memoryMetricSource === 'compute_apps_memtotal' && metrics.systemMemoryAvailableGiB != null && metrics.unifiedMemoryTotalGiB != null
+        ? Math.max(0, metrics.unifiedMemoryTotalGiB - metrics.systemMemoryAvailableGiB) : metrics?.unifiedMemoryUsedGiB;
+      const resourceState = profiles.resourceState;
+      const changedAt = resourceState ? Date.parse(resourceState.updatedAt) : Number.NaN;
+      const changedProfile = resourceState?.modelProfileId
+        ? profiles.available.find((item) => item.id === resourceState.modelProfileId) : undefined;
+      const changedName = changedProfile ? displayName(changedProfile)
+        : resourceState?.displayNameJa?.replace(/^業務\s*/, '').trim();
+      const lastDgxChange = resourceState?.owner === 'business' && resourceState.status === 'ready'
+        && Number.isFinite(changedAt) && resourceState.modelProfileId && changedName
+        ? { at: new Date(changedAt).toISOString(), message: `「${changedName}」に切り替わりました。` } : null;
       const businessReturn = store.getBusinessReturn();
       const state: DgxResourceOverview['business']['state'] = businessReturn.state === 'in_progress' ? 'returning'
         : snapshot.llmState === 'unconfigured' ? 'unconfigured'
@@ -235,18 +278,19 @@ export function createDgxResourceService(deps: DgxResourceServiceDeps): DgxResou
         metrics: {
           gpuName: metrics?.gpuName ?? null,
           modelMemBytes: metrics?.gpuProcessMemoryUsedGiB != null ? metrics.gpuProcessMemoryUsedGiB * 1024 ** 3 : null,
-          otherMemBytes: metrics?.unifiedMemoryUsedGiB != null && metrics.gpuProcessMemoryUsedGiB != null
-            ? Math.max(0, metrics.unifiedMemoryUsedGiB - metrics.gpuProcessMemoryUsedGiB) * 1024 ** 3 : null,
-          unifiedMemUsedBytes: metrics?.unifiedMemoryUsedGiB != null ? metrics.unifiedMemoryUsedGiB * 1024 ** 3 : null,
+          otherMemBytes: usedGiB != null && metrics?.gpuProcessMemoryUsedGiB != null
+            ? Math.max(0, usedGiB - metrics.gpuProcessMemoryUsedGiB) * 1024 ** 3 : null,
+          unifiedMemUsedBytes: usedGiB != null ? usedGiB * 1024 ** 3 : null,
           unifiedMemTotalBytes: metrics?.unifiedMemoryTotalGiB != null ? metrics.unifiedMemoryTotalGiB * 1024 ** 3 : null,
           gpuUtilPct: metrics?.gpuUtilPct ?? null, temperatureC: metrics?.gpuTemperatureC ?? null,
           powerW: metrics?.gpuPowerDrawW ?? null,
         },
         modelProfiles: profiles.available.filter((profile) => profile.businessOrchestrationEligible).map((profile) => ({
           id: profile.id, displayName: displayName(profile),
-          backendLabel: profile.runtimeProfile?.engine === 'vllm' ? 'vLLM' as const
-            : profile.runtimeProfile?.engine === 'llama.cpp' ? 'llama.cpp' as const : '不明' as const,
-          quantizationLabel: profile.quantization ?? profile.runtimeProfile?.vllm?.quantization ?? null,
+          backendLabel: isVllmProfile(profile) ? 'vLLM' as const
+            : profile.runtimeProfile?.engine === 'llama.cpp' ? 'llama.cpp' as const : null,
+          quantizationLabel: profile.quantization ?? profile.runtimeProfile?.vllm?.quantization
+            ?? (profile.format && !['safetensors', 'gguf'].includes(profile.format.toLowerCase()) ? profile.format : null),
           requiredBytes: profile.startupFit?.requiredGiB != null ? profile.startupFit.requiredGiB * 1024 ** 3 : null,
           fitAvailableBytes: profile.startupFit?.availableGiB != null ? profile.startupFit.availableGiB * 1024 ** 3 : null,
           censored: profile.censored ?? true, unavailableKind: unavailableKind(profile),
@@ -257,7 +301,7 @@ export function createDgxResourceService(deps: DgxResourceServiceDeps): DgxResou
           startable: canSelect && (profile.id !== 'business_qwen38_flash_next_orcarouter_fp8_tp2' || canSelectQwen) && switchProfileAllowed(profile.id) && unavailableReason(profile) === null, unavailableReasonJa: unavailableReason(profile),
           deletable: profile.deleteProtection?.canDelete === true && !profile.deleteProtection.protected && profiles.activeProfileId !== profile.id,
         })),
-        modelProfilesAvailable: profiles.status === 'ok', businessReturn, alerts,
+        modelProfilesAvailable: profiles.status === 'ok', businessReturn, lastDgxChange, alerts,
       };
     },
     async executeAction(body) {

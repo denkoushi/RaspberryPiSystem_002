@@ -17,7 +17,7 @@ describe('switch startup fit', () => {
   });
   it('adds measured process memory to startup free space before switching', () => {
     expect(buildDgxModelStartupFit(profile, { startupFreeMemoryGiB: 10, unifiedMemoryTotalGiB: 100, gpuProcessMemoryUsedGiB: 45 }, active, active.id))
-      .toMatchObject({ status: 'fits', requiredGiB: 50, availableGiB: 55 });
+      .toMatchObject({ status: 'fits', requiredGiB: 50, availableGiB: 70 });
   });
   it('falls back to the active model estimate, not the selected model estimate', () => {
     expect(buildDgxModelStartupFit(profile, { systemMemoryAvailableGiB: 5, unifiedMemoryTotalGiB: 100 }, active, active.id))
@@ -33,12 +33,20 @@ describe('switch startup fit', () => {
     expect(buildDgxModelStartupFit(profile, { freeMemoryGiB: 10 }, active, active.id)?.availableGiB).toBeUndefined();
     expect(buildDgxModelStartupFit({ ...profile, runtimeProfile: undefined }, { freeMemoryGiB: 10 })?.requiredGiB).toBeUndefined();
   });
+  it('does not reclaim more than is in use now, even with a large active estimate', () => {
+    // The active process has exited: only 10 GiB is in use, so the 60 GiB estimate must not be added.
+    expect(buildDgxModelStartupFit(profile, { startupFreeMemoryGiB: 90, gpuProcessMemoryUsedGiB: 0, unifiedMemoryTotalGiB: 100 }, active, active.id))
+      .toMatchObject({ status: 'fits', availableGiB: 100 });
+    expect(buildDgxModelStartupFit({ ...profile, runtimeProfile: { engine: 'vllm', vllm: { gpuMemoryUtilization: 0.95 } } },
+      { startupFreeMemoryGiB: 20, gpuProcessMemoryUsedGiB: 0, unifiedMemoryTotalGiB: 100 }, active, active.id))
+      .toMatchObject({ status: 'insufficient', availableGiB: 80 });
+  });
   it('keeps a zero measured process size and compares unrounded values', () => {
-    expect(buildDgxModelStartupFit(profile, { startupFreeMemoryGiB: 49.99, gpuProcessMemoryUsedGiB: 0, unifiedMemoryTotalGiB: 100 }, active, active.id))
+    expect(buildDgxModelStartupFit(profile, { startupFreeMemoryGiB: 49.99, gpuProcessMemoryUsedGiB: 0, unifiedMemoryTotalGiB: 100 }, { ...active, runtimeProfile: undefined }, active.id))
       .toMatchObject({ status: 'insufficient', availableGiB: 49.99 });
   });
   it.each([
-    { hostGiB: 35.2, status: 'fits', availableGiB: 113 },
+    { hostGiB: 35.2, status: 'fits', availableGiB: 110 },
     { hostGiB: undefined, status: 'insufficient', availableGiB: 77.8 },
   ])('checks switching with measured host memory of $hostGiB GiB', ({ hostGiB, status, availableGiB }) => {
     const candidate: DgxBusinessModelProfile = {
@@ -54,5 +62,12 @@ describe('switch startup fit', () => {
 
     expect(fit).toMatchObject({ status, availableGiB });
     expect(fit?.requiredGiB).toBeCloseTo(103.4);
+  });
+  it('treats a control-server profile with a vllm block as vLLM and frees the larger of measured and estimated memory', () => {
+    const glm: DgxBusinessModelProfile = { ...profile, runtimeProfile: { engine: 'control-server', vllm: { gpuMemoryUtilization: 0.85 } } };
+    const running: DgxBusinessModelProfile = { ...active, runtimeProfile: { engine: 'control-server', vllm: { gpuMemoryUtilization: 0.87 } } };
+    expect(buildDgxModelStartupFit(glm, { systemMemoryAvailableGiB: 4.6, unifiedMemoryTotalGiB: 121.6, gpuProcessMemoryUsedGiB: 76 }, running, running.id))
+      .toMatchObject({ status: 'fits' });
+    expect(buildDgxModelStartupFit({ ...profile, runtimeProfile: { engine: 'control-server' } }, { freeMemoryGiB: 10 })?.status).toBe('not_applicable');
   });
 });
