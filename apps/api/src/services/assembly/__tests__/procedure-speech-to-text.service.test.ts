@@ -64,7 +64,7 @@ describe('procedure speech to text service', () => {
         scoreMargin: 4
       });
       expect(scorer).toHaveBeenCalledExactlyOnceWith(['今日の検索の予定は?', '今日の研削の予定は?'], expect.any(AbortSignal));
-      expect(info).toHaveBeenCalledExactlyOnceWith({ context: 'grinding-chat', replacements: [{ from: '検索', to: '研削' }], chosen: 'replaced', chosenReplacements: [{ from: '検索', to: '研削' }], scoreMargin: 4, matchMs: expect.any(Number), wordCount: 6, recognitionMs: expect.any(Number), scoringMs: expect.any(Number) }, 'assembly_procedure_speech_homophone_candidate');
+      expect(info).toHaveBeenCalledExactlyOnceWith({ context: 'grinding-chat', resumed: false, replacements: [{ from: '検索', to: '研削' }], chosen: 'replaced', chosenReplacements: [{ from: '検索', to: '研削' }], scoreMargin: 4, matchMs: expect.any(Number), wordCount: 6, recognitionMs: expect.any(Number), scoringMs: expect.any(Number) }, 'assembly_procedure_speech_homophone_candidate');
     });
     it('keeps a genuine use of the word when the heard text scores better', async () => {
       expect(await say('製番で検索して', 'grinding-chat', favour('検索'))).toEqual({

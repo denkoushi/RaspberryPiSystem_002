@@ -6,6 +6,7 @@ import multipart from '@fastify/multipart';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { env } from '../../../config/env.js';
+import { logger } from '../../../lib/logger.js';
 import { prisma } from '../../../lib/prisma.js';
 import * as meetingAdapter from '../../../services/inference/adapters/http-meeting-transcription.adapter.js';
 import { ApiError } from '../../../lib/errors.js';
@@ -54,7 +55,19 @@ describe('procedure speech to text routes', () => {
     expect(result.statusCode).toBe(200);
     expect(port.transcribe).toHaveBeenCalledExactlyOnceWith(Buffer.from('AAAAA'), 'audio/webm', expect.any(AbortSignal), undefined);
   });
+  it.each([true, false])('logs resumed=%s once on successful grinding transcription', async resumed => {
+    register();
+    const info = vi.spyOn(logger, 'info').mockImplementation(() => {});
+    const fields = contextPart('grinding-chat') + (resumed ? contextPart('1', 'resumed') : '');
+    const payload = Buffer.concat([Buffer.from(fields), upload()]);
+    const result = await app.inject({ method: 'POST', url: `${base}/transcribe`, headers, payload });
+    expect(result.statusCode).toBe(200);
+    expect(info).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ context: 'grinding-chat', resumed }), 'assembly_procedure_speech_homophone_candidate');
+  });
   it.each([
+    upload(5, contextPart('grinding-chat') + contextPart('1', 'unknown')),
+    upload(5, contextPart('1', 'resumed') + contextPart('1', 'resumed')),
+    upload(5, contextPart('0', 'resumed')),
     upload(5, contextPart('procedure-assembly') + contextPart('procedure-grinding')),
     Buffer.concat([Buffer.from(contextPart('')), upload(5, contextPart('procedure-assembly'))]),
     upload(5, contextPart('a'.repeat(65))),

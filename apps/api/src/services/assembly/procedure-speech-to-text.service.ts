@@ -60,7 +60,7 @@ export class ProcedureSpeechToTextService {
     catch { return false; }
   }
 
-  async transcribe(audio: Buffer, contentType: string, signal: AbortSignal, hintKey?: string): Promise<{ text: string; alternatives?: { text: string; replacements: { from: string; to: string }[] }[]; scoreMargin?: number }> {
+  async transcribe(audio: Buffer, contentType: string, signal: AbortSignal, hintKey?: string, resumed = false): Promise<{ text: string; alternatives?: { text: string; replacements: { from: string; to: string }[] }[]; scoreMargin?: number }> {
     try {
       signal.throwIfAborted();
       if (audio.length > PROCEDURE_AUDIO_MAX_BYTES) throw procedureSpeechToTextError(413);
@@ -77,6 +77,11 @@ export class ProcedureSpeechToTextService {
       const recognitionMs = Math.round(performance.now() - recognitionStarted);
       signal.throwIfAborted();
       const heard = text.trim();
+      // Every grinding voice question leaves one line, so re-asks after a cut (resumed) can be counted.
+      const uncorrected = () => {
+        if (hintKey === 'grinding-chat') logger.info({ context: hintKey, resumed, chosen: 'unavailable', recognitionMs }, 'assembly_procedure_speech_homophone_candidate');
+        return { text: heard };
+      };
       try {
         const coverage = repetitionCoverage(heard);
         // Counts Whisper loops in production without keeping the words.
@@ -85,14 +90,14 @@ export class ProcedureSpeechToTextService {
       try {
         if (env.PROCEDURE_SPEECH_TO_TEXT_HINTS_ENABLED && hintKey === 'grinding-chat') {
           const index = this.getIndex();
-          if (!index || !index.readings.size) return { text: heard };
+          if (!index || !index.readings.size) return uncorrected();
           const started = performance.now();
           const { pairs, render } = matchReadings(heard, index);
           const matchMs = Math.round((performance.now() - started) * 100) / 100;
           const wordCount = index.words.size;
           // A slow match must not delay the answer: skip the correction and keep the heard text.
           if (matchMs > MATCH_BUDGET_MS || !pairs.length) {
-            logger.info({ context: hintKey, chosen: matchMs > MATCH_BUDGET_MS ? 'skipped' : 'none', recognitionMs, matchMs, wordCount }, 'assembly_procedure_speech_homophone_candidate');
+            logger.info({ context: hintKey, resumed, chosen: matchMs > MATCH_BUDGET_MS ? 'skipped' : 'none', recognitionMs, matchMs, wordCount }, 'assembly_procedure_speech_homophone_candidate');
             return { text: heard };
           }
           {
@@ -123,14 +128,14 @@ export class ProcedureSpeechToTextService {
                 if (!outcome && controller.signal.aborted) reason = 'timeout';
               }
               if (outcome) {
-                logger.info({ context: hintKey, replacements: pairs, chosen: outcome.best === 0 ? 'heard' : 'replaced', chosenReplacements: outcome.chosenReplacements, scoreMargin: outcome.scoreMargin, recognitionMs, matchMs, wordCount, scoringMs: Math.round(performance.now() - scoringStarted) }, 'assembly_procedure_speech_homophone_candidate');
+                logger.info({ context: hintKey, resumed, replacements: pairs, chosen: outcome.best === 0 ? 'heard' : 'replaced', chosenReplacements: outcome.chosenReplacements, scoreMargin: outcome.scoreMargin, recognitionMs, matchMs, wordCount, scoringMs: Math.round(performance.now() - scoringStarted) }, 'assembly_procedure_speech_homophone_candidate');
                 return outcome.result;
               }
               // A caller abort is not a scoring failure; the request ends as 499 below.
               if (!signal.aborted) logger.warn({ context: hintKey, reason, recognitionMs, scoringMs: Math.round(performance.now() - scoringStarted) }, 'assembly_procedure_speech_homophone_scoring_failed');
             }
             if (!signal.aborted) {
-              logger.info({ context: hintKey, replacements: pairs, chosen: 'heard', recognitionMs, matchMs, wordCount }, 'assembly_procedure_speech_homophone_candidate');
+              logger.info({ context: hintKey, resumed, replacements: pairs, chosen: 'heard', recognitionMs, matchMs, wordCount }, 'assembly_procedure_speech_homophone_candidate');
               const alternative = candidates[candidates.length - 1];
               return { text: base, alternatives: [alternative] };
             }
@@ -138,7 +143,7 @@ export class ProcedureSpeechToTextService {
         }
       } catch { /* Homophone correction must never interrupt dictation. */ }
       signal.throwIfAborted();
-      return { text: heard };
+      return uncorrected();
     } catch (error) {
       const status = signal.aborted ? 499 : error instanceof SpeechToTextUpstreamError && [400, 413, 429].includes(error.status) ? error.status : error instanceof ApiError ? error.statusCode : 503;
       const safe = procedureSpeechToTextError(status);

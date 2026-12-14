@@ -19,13 +19,13 @@ internal class GrindingVoiceChat(
     val state = GrindingVoiceState()
     private val worker = Executors.newCachedThreadPool() // A cancelled request must not delay the next question.
     private val assets = context.applicationContext.assets.also { assets ->
-        worker.execute { runCatching { GrindingOnnxTurn.preload(assets) } } // missing models: volume fallback
+        worker.execute { runCatching { GrindingOnnxTurn.preload(assets) } } // missing VAD: volume fallback
     }
-    private val messages = mutableListOf<Pair<Boolean, String>>() // true for the worker's question
+    private val messages get() = state.messages
     private var consultationId: String? = null
     private var consultationUsedAt = 0L
     private var recorder: GrindingRecorder? = null
-    private var attempt = 0
+    private var pending: GrindingApi? = null
     private var utterance: String? = null
     private var ready = false
     private var closed = false
@@ -38,34 +38,53 @@ internal class GrindingVoiceChat(
     fun showStatus(status: String) = screen.showVoice(messages, status, state.phase == GrindingVoiceState.Phase.RECORDING)
 
     fun start(key: String) {
+        stopRecorder()
         stopSpeech()
-        val id = ++attempt
         state.start()
         showStatus("聞いています")
         beeper.play(GrindingSound.READ)
-        // A question may pause after its first words; a picked number never does.
-        recorder = GrindingRecorder(
+        lateinit var current: GrindingRecorder
+        current = GrindingRecorder(
             shortSpeechSilenceMs = BuildConfig.GRINDING_QUESTION_START_SILENCE_MS,
             silenceMs = BuildConfig.GRINDING_QUESTION_END_SILENCE_MS,
-            turn = GrindingOnnxTurn(assets, worker)
+            turn = GrindingOnnxTurn(assets),
+            onResume = {
+                main.post {
+                    if (recorder === current) {
+                        state.resume(::cancelRequest, ::stopSpeech)
+                        showStatus("聞いています")
+                    }
+                }
+            }
         ) { result ->
-            main.post { if (id == attempt) recorded(key, result) }
-        }.also { it.start() }
+            main.post { if (recorder === current) recorded(key, result) }
+        }
+        recorder = current
+        current.start()
     }
 
     val speaking get() = utterance != null
 
-    fun cancel() {
-        if (!state.busy) return
-        ++attempt
+    private fun stopRecorder() {
         recorder?.cancel()
         recorder = null
+    }
+
+    private fun cancelRequest() {
+        pending?.cancel(worker)
+        pending = null
+    }
+
+    fun cancel() {
+        stopRecorder()
+        if (!state.busy) return
+        state.invalidate()
+        cancelRequest()
         if (foreground) beeper.play(GrindingSound.UNDO)
         end("取りやめました")
     }
 
     private fun recorded(key: String, result: Result<GrindingRecording?>) {
-        recorder = null
         if (result.isFailure) {
             state.recorded(false)
             beeper.play(GrindingSound.ERROR)
@@ -73,6 +92,7 @@ internal class GrindingVoiceChat(
             return
         }
         beeper.play(GrindingSound.VOICE_END)
+        recorder?.beepStarted()
         val wav = result.getOrNull()?.wav
         state.recorded(wav != null)
         if (wav == null) {
@@ -81,7 +101,9 @@ internal class GrindingVoiceChat(
         }
         showStatus("文字にしています")
         val api = GrindingApi(key)
-        request({ api.transcribe(wav) }) { transcript ->
+        pending = api
+        val resumed = state.resumed
+        request({ api.transcribe(wav, resumed) }) { transcript ->
             state.transcribed(transcript.text.isNotBlank())
             if (transcript.text.isBlank()) end("聞き取れませんでした") else ask(api, transcript.text, transcript.alternatives)
         }
@@ -103,27 +125,30 @@ internal class GrindingVoiceChat(
         request({ api.chat(id, question, voice = true, alternatives = alternatives) }) { reply ->
             consultationUsedAt = SystemClock.elapsedRealtime()
             messages.add(false to reply)
-            end("")
             val sentence = grindingFirstSentence(reply)
             if (foreground && ready && sentence.isNotBlank()) {
-                val speechId = attempt.toString()
+                val speechId = state.attempt.toString()
                 utterance = speechId
+                recorder?.speaking = true
                 if (tts.speak(sentence, TextToSpeech.QUEUE_FLUSH, null, speechId) != TextToSpeech.SUCCESS) stopSpeech()
             }
+            end("")
         }
     }
 
     private fun <T> request(call: () -> T, onSuccess: (T) -> Unit) {
-        val id = attempt
+        val id = state.attempt
         worker.execute {
             val result = runCatching(call)
             main.post {
-                if (id == attempt) result.fold(onSuccess) { end("送れませんでした") }
+                if (id == state.attempt) result.fold(onSuccess) { end("送れませんでした") }
             }
         }
     }
 
     private fun end(status: String) {
+        pending = null
+        if (!speaking) stopRecorder()
         state.finish()
         showStatus(status)
         finished()
@@ -150,6 +175,7 @@ internal class GrindingVoiceChat(
                 screen.highlightVoice(if (enabled) grindingFirstSentence(messages.last().second) else "")
                 if (!enabled) {
                     utterance = null
+                    stopRecorder()
                     finished()
                 }
             }
@@ -157,15 +183,16 @@ internal class GrindingVoiceChat(
     }
 
     fun stopSpeech() {
+        recorder?.speaking = false
         utterance = null
         if (ready) tts.stop()
         screen.highlightVoice("")
     }
 
     fun clear() {
-        ++attempt
-        recorder?.cancel()
-        recorder = null
+        stopRecorder()
+        state.invalidate()
+        cancelRequest()
         state.finish()
         stopSpeech()
         messages.clear()

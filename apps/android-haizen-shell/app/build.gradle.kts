@@ -75,6 +75,5 @@ dependencies {
     "grindingImplementation"("androidx.camera:camera-view:1.3.4")
     "grindingImplementation"("com.google.mlkit:barcode-scanning:17.2.0")
     "grindingImplementation"("com.microsoft.onnxruntime:onnxruntime-android:1.22.0")
-    "grindingImplementation"("net.sourceforge.jtransforms:jtransforms:2.4.0") { isTransitive = false }
     testImplementation("junit:junit:4.13.2")
 }

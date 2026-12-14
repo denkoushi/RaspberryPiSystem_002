@@ -6,6 +6,7 @@ import java.io.IOException
 import java.net.HttpURLConnection
 import java.net.URL
 import java.util.UUID
+import java.util.concurrent.Executor
 
 internal data class GrindingSpeechAlternative(val text: String, val replacements: List<Pair<String, String>>)
 internal data class GrindingTranscript(val text: String, val alternatives: List<GrindingSpeechAlternative> = emptyList())
@@ -59,9 +60,18 @@ internal class GrindingApi(private val key: String) {
         return entry.resourceCd
     }
 
-    fun transcribe(wav: ByteArray): GrindingTranscript {
+    @Volatile private var cancelled = false
+    @Volatile private var active: HttpURLConnection? = null
+
+    fun cancel(worker: Executor) {
+        cancelled = true
+        active?.let { connection -> worker.execute { connection.disconnect() } }
+    }
+
+    fun transcribe(wav: ByteArray, resumed: Boolean = false): GrindingTranscript {
         val boundary = UUID.randomUUID().toString()
         val header = "--$boundary\r\nContent-Disposition: form-data; name=\"context\"\r\n\r\ngrinding-chat\r\n" +
+            (if (resumed) "--$boundary\r\nContent-Disposition: form-data; name=\"resumed\"\r\n\r\n1\r\n" else "") +
             "--$boundary\r\nContent-Disposition: form-data; name=\"file\"; filename=\"voice.wav\"\r\n" +
             "Content-Type: audio/wav\r\n\r\n"
         val response = request("assembly/procedure-documents/dictation/transcribe",
@@ -110,18 +120,22 @@ internal class GrindingApi(private val key: String) {
             connection.connectTimeout = 5_000
             connection.readTimeout = timeout
             connection.setRequestProperty("x-client-key", key)
+            active = connection
+            if (cancelled) throw IOException()
             if (body != null) {
                 connection.requestMethod = "POST"
                 connection.doOutput = true
                 connection.setRequestProperty("Content-Type", contentType)
                 connection.outputStream.use { it.write(body) }
             }
+            if (cancelled) throw IOException()
             val status = connection.responseCode
             // 429 is a temporary refusal: keep the entry queued and send it again later.
             if (status != 429 && status in 300..499) throw Rejected(status)
             if (status !in 200..299) throw IOException("HTTP $status")
             return JSONObject(connection.inputStream.bufferedReader().use { it.readText() })
         } finally {
+            active = null
             connection.disconnect()
         }
     }

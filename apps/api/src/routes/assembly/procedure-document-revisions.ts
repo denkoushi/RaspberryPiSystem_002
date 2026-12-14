@@ -166,11 +166,14 @@ export function registerAssemblyProcedureDocumentRevisionRoutes(
       let audio: Buffer | null = null;
       let contentType = '';
       let hintKey: string | undefined;
+      let resumed = false;
       try {
-        for await (const part of request.parts({ limits: { fileSize: PROCEDURE_AUDIO_MAX_BYTES, files: 1, fields: 1, parts: 2, fieldSize: 64 } })) {
+        for await (const part of request.parts({ limits: { fileSize: PROCEDURE_AUDIO_MAX_BYTES, files: 1, fields: 2, parts: 3, fieldSize: 64 } })) {
           if (part.type === 'field') {
-            if (part.fieldname !== 'context' || hintKey !== undefined || part.valueTruncated || typeof part.value !== 'string') throw procedureSpeechToTextError(400);
-            hintKey = part.value;
+            if (part.valueTruncated || typeof part.value !== 'string') throw procedureSpeechToTextError(400);
+            if (part.fieldname === 'context' && hintKey === undefined) hintKey = part.value;
+            else if (part.fieldname === 'resumed' && !resumed && part.value === '1') resumed = true;
+            else throw procedureSpeechToTextError(400);
             continue;
           }
           if (part.fieldname !== 'file' || audio) throw procedureSpeechToTextError(400);
@@ -192,7 +195,7 @@ export function registerAssemblyProcedureDocumentRevisionRoutes(
         throw procedureSpeechToTextError(code === 'FST_REQ_FILE_TOO_LARGE' ? 413 : 400);
       }
       if (!audio?.length) throw procedureSpeechToTextError(400);
-      return await new ProcedureSpeechToTextService().transcribe(audio, contentType, abortController.signal, hintKey);
+      return await new ProcedureSpeechToTextService().transcribe(audio, contentType, abortController.signal, hintKey, resumed);
     } catch (error) {
       if (error instanceof ApiError && error.statusCode === 429) {
         reply.header('Retry-After', String((error.details as { retryAfter?: number } | undefined)?.retryAfter ?? 2));

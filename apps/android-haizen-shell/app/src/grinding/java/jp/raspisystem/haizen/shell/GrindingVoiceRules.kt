@@ -1,7 +1,5 @@
 package jp.raspisystem.haizen.shell
 
-import java.util.concurrent.Future
-
 internal class GrindingVoiceState {
     enum class Gesture { WAKE, START, CANCEL, CANCEL_AUTO, IGNORE }
     enum class Phase { READY, RECORDING, TRANSCRIBING, WAITING }
@@ -31,7 +29,31 @@ internal class GrindingVoiceState {
         }
     }
 
-    fun start() { phase = Phase.RECORDING }
+    val messages = mutableListOf<Pair<Boolean, String>>() // true for the worker's question
+    private var questionStart = 0
+    var attempt = 0
+        private set
+    var resumed = false
+        private set
+
+    fun invalidate() { attempt++ }
+
+    fun start() {
+        invalidate()
+        questionStart = messages.size
+        resumed = false
+        phase = Phase.RECORDING
+    }
+
+    fun resume(cancelRequest: () -> Unit, stopSpeech: () -> Unit) {
+        invalidate()
+        cancelRequest()
+        stopSpeech()
+        messages.subList(questionStart, messages.size).clear()
+        resumed = true
+        phase = Phase.RECORDING
+    }
+
     fun recorded(hasSpeech: Boolean) {
         phase = if (hasSpeech) Phase.TRANSCRIBING else Phase.READY
     }
@@ -79,9 +101,8 @@ internal fun grindingFirstSentence(reply: String): String {
     return (if (end >= 0) text.substring(0, end) else text).trim()
 }
 
-internal interface GrindingTurn {
+internal fun interface GrindingTurn {
     fun voice(samples: ShortArray): Boolean? // null until another 32 ms window is available
-    fun complete(): Future<Boolean>
 }
 
 internal class GrindingSpeechDetector(
@@ -89,7 +110,13 @@ internal class GrindingSpeechDetector(
     private val silenceMs: Int = 1_000,
     private var turn: GrindingTurn? = null
 ) {
-    enum class End { SILENCE, LIMIT, NO_SPEECH }
+    enum class End { SILENCE, LIMIT, NO_SPEECH, RESUMED }
+
+    private companion object {
+        // Ten successive 32 ms windows reject short bursts and residual speaker clicks.
+        const val RESUME_WINDOWS = 10
+        const val PRE_ROLL_MS = 300
+    }
 
     private val levels = ArrayList<Float>()
     private var above = 0
@@ -100,33 +127,55 @@ internal class GrindingSpeechDetector(
     private var volumeSpeech = false
     private var voicedWindows = 0
     private var turnVoiceMs = 0
-    private var pending: Future<Boolean>? = null
+    var listening = false
+        private set
+    private var vadMs = 0
+    private var cleanFromMs = 0
+    private var resumeStartMs = 0
+    var keepMs = 0
+        private set
+    val elapsedMs get() = levels.size * 20
     val hasSpeech get() = if (turn == null) volumeSpeech else turnVoiceMs > 0
     val lastVoiceMs get() = if (turn == null) (lastVoice + 1) * 20 else turnVoiceMs
 
-    fun frame(db: Float, samples: ShortArray? = null): End? {
+    fun frame(db: Float, samples: ShortArray? = null, beep: Boolean = false, speaking: Boolean = false): End? {
         // Keep the original detector current even if inference fails halfway through a question.
         val fallback = volumeFrame(db)
         val model = turn ?: return fallback
-        return runCatching {
-            val now = levels.size * 20
-            model.voice(requireNotNull(samples))?.let { voice ->
-                voicedWindows = if (voice) voicedWindows + 1 else 0
-                if (voice && (hasSpeech || voicedWindows >= 2)) {
-                    turnVoiceMs = now
-                    pending = null // A late prediction about the previous pause is obsolete.
-                }
-            }
-            val quietMs = now - turnVoiceMs
-            if (hasSpeech && quietMs >= 240) {
-                val decision = pending ?: model.complete().also { pending = it }
-                if ((decision.isDone && decision.get()) || quietMs >= 2_000) return End.SILENCE
-            }
-            limit()
-        }.getOrElse {
-            turn = null
-            fallback
+        val now = elapsedMs
+        if (listening && limit() != null) return End.LIMIT
+        if (listening && beep) {
+            voicedWindows = 0
+            cleanFromMs = now
+            return null
         }
+        vadMs += 20
+        val voice = runCatching { model.voice(requireNotNull(samples)) }.getOrElse {
+            turn = null
+            return if (listening) End.LIMIT else fallback
+        }
+        if (voice != null) voicedWindows = if (voice) voicedWindows + 1 else 0
+        if (listening) {
+            // During playback keep only the voiced run, never the preceding TTS audio.
+            if (voice == true && voicedWindows == 1) {
+                val windowStart = now - vadMs % 32 - 32 // 20 ms reads can run ahead of the last complete window.
+                resumeStartMs = maxOf(cleanFromMs, windowStart - if (speaking) 0 else PRE_ROLL_MS)
+            }
+            if (voicedWindows < RESUME_WINDOWS) return null
+            keepMs = now - resumeStartMs
+            listening = false
+            turnVoiceMs = now
+            return End.RESUMED
+        }
+        if (voice == true && (hasSpeech || voicedWindows >= 2)) turnVoiceMs = now
+        limit()?.let { return it }
+        if (hasSpeech && now - turnVoiceMs >= silenceMs) {
+            listening = true
+            voicedWindows = 0
+            cleanFromMs = now
+            return End.SILENCE
+        }
+        return null
     }
 
     private fun volumeFrame(db: Float): End? {
@@ -154,8 +203,9 @@ internal class GrindingSpeechDetector(
     }
 
     private fun limit(detected: Boolean = hasSpeech) = when {
-        levels.size * 20 >= 15_000 -> End.LIMIT
-        !detected && levels.size * 20 >= 6_000 -> End.NO_SPEECH
+        // Waiting consumes the same 15 s microphone budget so repeated pauses cannot extend a recording.
+        elapsedMs >= 15_000 -> End.LIMIT
+        !detected && elapsedMs >= 6_000 -> End.NO_SPEECH
         else -> null
     }
 }
