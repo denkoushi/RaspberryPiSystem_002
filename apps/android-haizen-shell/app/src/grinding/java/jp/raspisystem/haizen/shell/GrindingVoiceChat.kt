@@ -7,9 +7,14 @@ import android.os.SystemClock
 import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
 import android.util.Log
+import java.util.ArrayDeque
 import java.util.Locale
 import java.util.UUID
 import java.util.concurrent.Executors
+import java.util.concurrent.Future
+
+internal fun grindingAnswerRemainingMs(sentAt: Long, now: Long): Long =
+    (60_000L - (now - sentAt)).coerceAtLeast(0L)
 
 internal class GrindingVoiceChat(
     context: Context,
@@ -40,7 +45,12 @@ internal class GrindingVoiceChat(
     private var consultationId: String? = null
     private var consultationUsedAt = 0L
     private var recorder: GrindingRecorder? = null
-    private var attempt = 0
+    @Volatile private var attempt = 0
+    private val answerRequests = ArrayDeque<Long>()
+    private var poll: Future<*>? = null
+    private val timeout = Runnable { finishAnswer("時間がかかっています。画面で確かめてください", readAll = true) }
+    var waitingForAnswer = false
+        private set
     @Volatile private var timing: GrindingVoiceTiming? = null
     private lateinit var api: GrindingApi
     private var utterance: String? = null
@@ -55,6 +65,7 @@ internal class GrindingVoiceChat(
     fun showStatus(status: String) = screen.showVoice(messages, status, state.phase == GrindingVoiceState.Phase.RECORDING)
 
     fun start(key: String) {
+        stopWaiting()
         stopSpeech()
         val id = ++attempt
         state.start()
@@ -92,7 +103,9 @@ internal class GrindingVoiceChat(
     val speaking get() = utterance != null
 
     fun cancel() {
-        if (!state.busy) return
+        if (!state.busy && !waitingForAnswer) return
+        stopWaiting()
+        stopSpeech()
         report("cancelled")
         ++attempt
         recorder?.cancel()
@@ -156,30 +169,95 @@ internal class GrindingVoiceChat(
     private fun ask(api: GrindingApi, id: String, question: String, alternatives: List<GrindingSpeechAlternative>) {
         val trace = requireNotNull(timing)
         trace.consultationId = id
+        val current = attempt
         request({
-            trace.chatSendMs = trace.elapsed(SystemClock.elapsedRealtime())
-            api.chat(id, question, voice = true, alternatives = alternatives, timing = trace).also {
-                trace.answerReceivedMs = trace.elapsed(SystemClock.elapsedRealtime())
+            val sentAt = SystemClock.elapsedRealtime()
+            trace.chatSendMs = trace.elapsed(sentAt)
+            main.post {
+                if (current == attempt) main.postDelayed(timeout, grindingAnswerRemainingMs(sentAt, SystemClock.elapsedRealtime()))
             }
-        }) { reply ->
-            if (reply.isBlank()) {
+            val reply = api.chatReply(id, question, voice = true, alternatives = alternatives, timing = trace)
+            trace.answerReceivedMs = trace.elapsed(SystemClock.elapsedRealtime())
+            sentAt to reply
+        }) { (sentAt, reply) ->
+            consultationUsedAt = SystemClock.elapsedRealtime()
+            if (grindingAnswerRemainingMs(sentAt, consultationUsedAt) == 0L) {
+                timeout.run()
+                return@request
+            }
+            if (reply.message.isBlank()) {
                 report("not_spoken")
                 end("送れませんでした")
                 return@request
             }
-            consultationUsedAt = SystemClock.elapsedRealtime()
-            messages.add(false to reply)
-            end("")
-            val sentence = grindingFirstSentence(reply)
-            if (foreground && ready && sentence.isNotBlank()) {
-                val speechId = trace.utteranceId
-                utterance = speechId
-                if (tts.speak(sentence, TextToSpeech.QUEUE_FLUSH, null, speechId) != TextToSpeech.SUCCESS) {
-                    report("error")
-                    stopSpeech()
-                }
-            } else report("not_spoken")
+            waitingForAnswer = reply.pendingAnswerId != null
+            say(reply.message, trace.utteranceId)
+            reply.pendingAnswerId?.let { pollAnswer(current, api, id, it, sentAt) }
         }
+    }
+
+    private fun pollAnswer(current: Int, client: GrindingApi, id: String, pendingId: String, sentAt: Long) {
+        if (current != attempt || !waitingForAnswer) return
+        val now = SystemClock.elapsedRealtime()
+        val remaining = grindingAnswerRemainingMs(sentAt, now)
+        if (remaining == 0L) {
+            timeout.run()
+            return
+        }
+        // Fast failures and new questions share the same twelve GETs per rolling minute.
+        while (answerRequests.isNotEmpty() && now - answerRequests.first >= 60_000L) answerRequests.removeFirst()
+        if (answerRequests.size >= 12) {
+            main.postDelayed({ pollAnswer(current, client, id, pendingId, sentAt) },
+                answerRequests.first + 60_000L - now)
+            return
+        }
+        answerRequests.addLast(now)
+        poll = worker.submit {
+            if (current != attempt) return@submit
+            val answer = runCatching { client.voiceAnswer(id, pendingId, remaining) }.getOrNull()
+            main.post {
+                if (current != attempt || !waitingForAnswer) return@post
+                if (grindingAnswerRemainingMs(sentAt, SystemClock.elapsedRealtime()) == 0L) {
+                    timeout.run()
+                    return@post
+                }
+                when (answer) {
+                    is GrindingVoiceAnswer.Answer -> finishAnswer(answer.message)
+                    GrindingVoiceAnswer.Unavailable -> finishAnswer("答えを受け取れませんでした")
+                    GrindingVoiceAnswer.Pending -> pollAnswer(current, client, id, pendingId, sentAt)
+                    null -> main.postDelayed({ pollAnswer(current, client, id, pendingId, sentAt) }, 1_000L)
+                }
+            }
+        }
+    }
+
+    private fun stopWaiting() {
+        main.removeCallbacks(timeout)
+        waitingForAnswer = false
+        poll?.cancel(true)
+        poll = null
+    }
+
+    private fun finishAnswer(message: String, readAll: Boolean = false) {
+        ++attempt
+        stopWaiting()
+        // A timeout can also precede the initial chat response.
+        if (state.busy) report("error")
+        say(message, UUID.randomUUID().toString(), readAll)
+    }
+
+    private fun say(message: String, speechId: String, readAll: Boolean = false) {
+        messages.add(false to message)
+        end("")
+        val sentence = if (readAll) message else grindingFirstSentence(message)
+        if (foreground && ready && sentence.isNotBlank()) {
+            val previous = utterance
+            utterance = speechId
+            if (tts.speak(sentence, TextToSpeech.QUEUE_ADD, null, speechId) != TextToSpeech.SUCCESS) {
+                report("error", speechId)
+                utterance = previous
+            }
+        } else report("not_spoken", speechId)
     }
 
     private fun <T> request(call: () -> T, onSuccess: (T) -> Unit) {
@@ -218,6 +296,7 @@ internal class GrindingVoiceChat(
     }
 
     private fun end(status: String) {
+        if (!waitingForAnswer) main.removeCallbacks(timeout)
         state.finish()
         showStatus(status)
         finished()
@@ -267,6 +346,7 @@ internal class GrindingVoiceChat(
     }
 
     fun clear() {
+        stopWaiting()
         report("cancelled")
         ++attempt
         recorder?.cancel()

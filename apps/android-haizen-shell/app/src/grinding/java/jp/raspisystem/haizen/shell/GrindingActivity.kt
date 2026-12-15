@@ -264,7 +264,7 @@ class GrindingActivity : ComponentActivity() {
     private fun checkIdle() {
         main.removeCallbacks(idleCheck)
         val now = SystemClock.elapsedRealtime()
-        if (editingKey || voice.state.busy || voice.speaking || auto != Auto.IDLE) idle.active(now)
+        if (editingKey || voice.state.busy || voice.speaking || voice.waitingForAnswer || auto != Auto.IDLE) idle.active(now)
         if (idle.sleepIfIdle(now)) {
             voice.clear()
             if (cameraStarted) camera.stop()
