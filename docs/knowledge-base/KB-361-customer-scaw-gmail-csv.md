@@ -10,7 +10,7 @@ category: knowledge-base
 
 ## Context
 
-Gmail 件名 **`CustomerSCAW`** の CSV を専用 CsvDashboard（固定 ID `PRODUCTION_SCHEDULE_CUSTOMER_SCAW_DASHBOARD_ID`）で取り込み、生産日程 winner の **MH/SH 行**の `FHINMEI` と CSV の `FANKENMEI` を正規化照合して **`ProductionScheduleFseibanCustomerScaw`** に **source 単位で全置換**する。一覧 API 応答の **`customerName`** とキオスク順位ボードの表示に利用する。
+Gmail 件名 **`CustomerSCAW`** の CSV を専用 CsvDashboard（固定 ID `PRODUCTION_SCHEDULE_CUSTOMER_SCAW_DASHBOARD_ID`）で取り込み、生産日程 winner の **MH/SH 行**の `FHINMEI` と CSV の `FANKENMEI` を正規化照合して **`ProductionScheduleFseibanCustomerScaw`** に**取り込みごとに足していく**(既にある製番は残す。2026-12-15 までは source 単位で全置換)。一覧 API 応答の **`customerName`** とキオスク順位ボードの表示に利用する。
 
 ## Symptoms / 運用
 
@@ -24,6 +24,7 @@ Gmail 件名 **`CustomerSCAW`** の CSV を専用 CsvDashboard（固定 ID `PROD
 - 正規化: **NFKC + trim + 連続空白単一化 + 大文字化**（`customer-scaw-normalize.ts`）
 - 競合（同一製番・同一 MH/SH 行走査）: **後勝ち**
 - 同一 `FANKENMEI` が複数顧客に対応する場合: **`FANKENYMD`（UTC 日正規化・`parseCustomerScawFankenymdUtcDayMs`）と「着手日」**の **最短距離**で顧客を決定。**着手日**は同期パイプラインで **製番（`FSEIBAN`）単位の `MIN(ProductionScheduleOrderSupplement.plannedStartDate)`** を付与する（MH 行に部品側 JOIN だけだと **null が多く近傍が死ぬ**のを防ぐ）。**同距離**は **`FANKENYMD <= 着手日（UTC 日）`** を優先、**さらに同率**は **CSV 走査の後勝ち**（`scanIndex`）。**着手日が無い**、または **パース可能な `FANKENYMD` が候補に無い**ときは **後勝ち**のみ。
+- 取り込みごとに対応表へ足していき、前の回の製番は消さない。同じ製番が既にあれば、新しい CSV の値は捨てて先に入った客先名を残す（2026-12-15 変更）
 - 不一致（`FANKENMEI` 空・`Customer` 空・本体に一致する `FHINMEI` なし）は無視
 
 ## Fix / 実装境界
