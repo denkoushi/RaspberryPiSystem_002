@@ -16,6 +16,8 @@ import android.content.IntentFilter
 import android.content.pm.ApplicationInfo
 import android.content.pm.PackageManager
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
 import android.os.SystemClock
 import android.os.UserManager
 import android.provider.Settings
@@ -215,14 +217,19 @@ internal class Kiosk(private val activity: Activity, private val editKey: (() ->
                 }
             }
         })
-        val list = menu.listView
-        val close = Runnable { menu.dismiss() }
+        // A main-thread handler, not the list view: the view's queue did not run on the Xperia.
+        val handler = Handler(Looper.getMainLooper())
+        val close = Runnable { if (menu.isShowing) menu.dismiss() }
         fun resetTimeout() {
-            list.removeCallbacks(close)
-            list.postDelayed(close, 60_000L)
+            handler.removeCallbacks(close)
+            handler.postDelayed(close, 60_000L)
         }
-        list.setOnTouchListener { _, _ -> resetTimeout(); false }
+        menu.listView.setOnTouchListener { _, _ -> resetTimeout(); false }
         menu.setOnKeyListener { _, _, _ -> resetTimeout(); false }
+        menu.setOnDismissListener {
+            handler.removeCallbacks(close)
+            if (dialog === menu) dialog = null
+        }
         resetTimeout()
     }
 
