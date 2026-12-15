@@ -355,5 +355,9 @@ export async function interpretVoice(input: VoiceRouteInput, reader: BusinessHer
   const eligible = (supported.length ? supported : readingsByScore).map(r => r.candidate)
     .filter(c => !complete.length || complete.some(full => full.candidate.type === c.type));
   const decision = decide(input.message, eligible);
-  return { ...decision, candidateMs: performance.now() - started };
+  // A reading replaces the heard words only when it parses completely. A partial parse goes on with the words as heard.
+  const heard = readingsByScore.find(r => r.candidate.via === 'heard')?.candidate;
+  const best = decision.status === 'decided' && decision.best.source === 'subject' && decision.best.via !== 'heard' && heard
+    ? { ...decision.best, question: heard.question, via: heard.via } : decision.best;
+  return { ...decision, best, candidateMs: performance.now() - started };
 }
