@@ -1,4 +1,5 @@
 import { readProductionBuildConfig } from '../../config/productionBuildConfig';
+import { isKioskOfflineShellTerminal } from '../kiosk/offlineShell/registerKioskOfflineShell';
 
 let registrationRequested = false;
 let persistenceRequested = false;
@@ -34,7 +35,8 @@ export function registerMobileAppShell(pathname: string): void {
       .then(({ retainTabletDrawingOutbox }) => { retainTabletDrawingOutbox(); }).catch(() => {});
   }
   if (!isMobileAppShellPath(pathname) || !window.isSecureContext || !('serviceWorker' in navigator)) return;
-  if (!registrationRequested) {
+  // Terminals use the '/kiosk' offline worker; this '/kiosk/' scope would take over their reloads.
+  if (!registrationRequested && !isKioskOfflineShellTerminal()) {
     registrationRequested = true;
     try {
       void navigator.serviceWorker.register('/sw.js', { scope: '/kiosk/' }).catch(() => {});

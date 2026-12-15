@@ -164,7 +164,9 @@ export class ProcedureSpeechToTextService {
       signal.throwIfAborted();
       return { text: heard };
     } catch (error) {
-      const status = signal.aborted ? 499 : error instanceof SpeechToTextUpstreamError && [400, 413, 429].includes(error.status) ? error.status : error instanceof ApiError ? error.statusCode : 503;
+      // 上流が音声の形式を断った 415 は 400 として返す(研削アプリはこれで WAV に送り直す)。
+      const upstream = error instanceof SpeechToTextUpstreamError ? (error.status === 415 ? 400 : error.status) : null;
+      const status = signal.aborted ? 499 : upstream !== null && [400, 413, 429].includes(upstream) ? upstream : error instanceof ApiError ? error.statusCode : 503;
       const safe = procedureSpeechToTextError(status);
       if (status === 429 && error instanceof SpeechToTextUpstreamError) {
         const value = error.retryAfter;

@@ -47,12 +47,10 @@ describe('fast voice understanding', () => {
   });
 
   it.each([
-    ['本日の研削の予定は', 'grinding_schedule'], ['研削の順番を教えて', 'grinding_schedule'],
-    ['研削で次にやる部品は', 'grinding_schedule'], ['研削待ちの部品は', 'grinding_arrived'],
-    ['研削に来ている品物は', 'grinding_arrived']
+    ['研削の順番を教えて', 'grinding_schedule'],
+    ['研削で次にやる部品は', 'grinding_schedule'], ['研削待ちの部品は', 'grinding_arrived']
   ])('answers the classified paraphrase %s from the board', async (message, type) => {
     const { router, db } = fixture();
-    router.route.mockResolvedValue({ type, correctedQuestion: null, restatement: '研削' });
     const grinding = { answer: vi.fn().mockResolvedValue({ message: 'ボードの回答' }) };
     const voice = new BusinessHermesVoiceAnswer({ db: db as never, router, grinding });
     const turn = await voice.route({ message, voice: {}, history: [] });
@@ -62,31 +60,34 @@ describe('fast voice understanding', () => {
   });
 
   it.each(['研削に着いていない部品は', '研削に届きません', '研削の予定以外は', '研削を除く予定は',
-    '研削に未着の部品は', '研削の予定はないですか'])('keeps negation even if the router rewrites %s', async message => {
+    '研削に未着の部品は', '研削の予定はないですか'])('never returns a positive board answer to %s', async message => {
     const { voice, router } = fixture();
-    router.route.mockResolvedValue({ type: 'grinding_arrived', correctedQuestion: '研削に着いている部品は' });
-    expect((await voice.route({ message, voice: {}, history: [] })).direct).toBe(false);
+    const turn = await voice.route({ message, voice: {}, history: [] });
+    expect(turn.direct && turn.route?.type !== 'unsupported').toBe(false);
+    expect(router.route).not.toHaveBeenCalled();
   });
 
-  // Found in review (2026-12-14): each was answered as a different question. They must reach the LLM, not a guess.
+  // Found in review (2026-12-14): each was answered as a different question. Do not substitute a board or drop an unread condition.
   it.each([
     ['切削の予定は'], ['今日の切削の予定を教えて'], ['切削に着いている部品は'], ['組立に着いている部品は'],
     ['明日の研削の予定は'], ['製番 BA1S2025 の研削の予定は'], ['今週の不適合は'], ['先々月の不適合は'],
-    ['明日、研削', '今日の研削の予定は']
-  ])('sends %s to the LLM instead of answering another question', async (message, previous?: string) => {
+    ['明日、研削', '今日の研削の予定は'], ['本日の研削の予定は'], ['研削に来ている品物は']
+  ])('keeps the original scope of %s without an LLM guess', async (message, previous?: string) => {
     const { voice, router } = fixture();
     const turn = await voice.route({ message, voice: {}, history: previous ? [{ role: 'user', content: previous }] : [] });
-    expect(turn.diagnostic.source).toBe('llm');
-    expect(router.route).toHaveBeenCalledOnce();
+    expect(turn.question).toBe(message);
+    expect(turn.direct && turn.route?.type !== 'unsupported').toBe(false);
+    expect(router.route).not.toHaveBeenCalled();
   });
 
   it.each([
     ['明日の研削の予定は', 'grinding_schedule'], ['製番 BA1S2025 の研削の予定は', 'grinding_schedule'],
     ['切削の予定は', 'grinding_schedule'], ['組立に着いている部品は', 'grinding_arrived']
-  ])('does not give the fixed answer to %s even when the LLM chooses %s', async (message, type) => {
+  ])('does not give the fixed answer to %s even when an alternative suggests %s', async (message, type) => {
     const { voice, router } = fixture();
-    router.route.mockResolvedValue({ type, correctedQuestion: null, restatement: '研削' });
-    expect((await voice.route({ message, voice: {}, history: [] })).direct).toBe(false);
+    const text = type === 'grinding_arrived' ? '研削に着いている部品は' : '研削の予定は';
+    expect((await voice.route({ message, voice: { speechAlternatives: [{ text, replacements: [] }] }, history: [] })).direct).toBe(false);
+    expect(router.route).not.toHaveBeenCalled();
     expect((await voice.route({ message: '今日の研削の予定は', voice: {}, history: [] })).direct).toBe(true);
   });
 
@@ -123,9 +124,9 @@ describe('fast voice understanding', () => {
     }
     expect((await ask('先月の不適合は何件')).route?.type).toBe('complex');
     for (const question of ['在庫を登録する方法', '保存の仕方', 'タグを追加', '備品の貸出窓口']) {
-      expect((await ask(question)).diagnostic.source).toBe('llm');
+      expect((await ask(question)).diagnostic.source).toBe('subject');
     }
-    expect(router.route).toHaveBeenCalledTimes(4);
+    expect(router.route).not.toHaveBeenCalled();
     expect(findMany).toHaveBeenCalledOnce();
   });
 
@@ -148,18 +149,18 @@ describe('fast voice understanding', () => {
     expect((await ask('工場内の地図を開く')).diagnostic.source).toBe('fast');
     for (const question of ['持出履歴の画面の見方', '刃具の交換時期を登録', '棚卸の結果を印刷する',
       '工具の在庫の一覧を見る', '保存した写真を消す', '温度の記録を消す']) {
-      expect((await ask(question)).diagnostic.source).toBe('llm');
+      expect((await ask(question)).diagnostic.source).toBe('subject');
     }
   });
 
-  it('keeps the seeds available on a cache read failure and sends uncertain questions to the LLM', async () => {
+  it('keeps the seeds available on a cache read failure and declines uncertain questions locally', async () => {
     const { voice, findMany, router } = fixture();
     findMany.mockRejectedValueOnce(new Error('offline'));
     const ask = (message: string) => voice.route({ message, history: [], voice: {} });
     await ask('明日の天気は');
     expect((await ask('チップの登録手順は')).diagnostic.source).toBe('fast');
-    expect((await ask('続きはどうなった')).diagnostic).toMatchObject({ source: 'llm', type: 'complex' });
-    expect(router.route).toHaveBeenCalledOnce();
+    expect((await ask('続きはどうなった')).diagnostic).toMatchObject({ source: 'subject', type: 'unsupported' });
+    expect(router.route).not.toHaveBeenCalled();
   });
 
   it('does not confuse the requested count with an identifier, and keeps leading zeros', async () => {

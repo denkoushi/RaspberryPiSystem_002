@@ -13,7 +13,16 @@ import java.nio.ByteOrder
 import kotlin.math.log10
 import kotlin.math.sqrt
 
-internal data class GrindingCapture(val wav: ByteArray?, val recording: GrindingRecording)
+internal const val GRINDING_SAMPLE_RATE = 16_000
+
+internal data class GrindingCapture(val pcm: ByteArray?, val recording: GrindingRecording) {
+    val wav: ByteArray? get() = pcm?.let { wav(it) }
+
+    private fun wav(pcm: ByteArray): ByteArray = ByteBuffer.allocate(44 + pcm.size).order(ByteOrder.LITTLE_ENDIAN)
+        .put("RIFF".toByteArray()).putInt(36 + pcm.size).put("WAVEfmt ".toByteArray())
+        .putInt(16).putShort(1).putShort(1).putInt(GRINDING_SAMPLE_RATE).putInt(GRINDING_SAMPLE_RATE * 2).putShort(2).putShort(16)
+        .put("data".toByteArray()).putInt(pcm.size).put(pcm).array()
+}
 
 internal class GrindingRecorder(
     private val question: GrindingSpeechDetector? = null,
@@ -44,9 +53,9 @@ internal class GrindingRecorder(
     private fun record(): GrindingCapture? {
         val channel = AudioFormat.CHANNEL_IN_MONO
         val format = AudioFormat.ENCODING_PCM_16BIT
-        val capacity = AudioRecord.getMinBufferSize(RATE, channel, format)
-        val samples = ShortArray(RATE / 50)
-        val audio = AudioRecord(MediaRecorder.AudioSource.VOICE_RECOGNITION, RATE, channel, format,
+        val capacity = AudioRecord.getMinBufferSize(GRINDING_SAMPLE_RATE, channel, format)
+        val samples = ShortArray(GRINDING_SAMPLE_RATE / 50)
+        val audio = AudioRecord(MediaRecorder.AudioSource.VOICE_RECOGNITION, GRINDING_SAMPLE_RATE, channel, format,
             maxOf(capacity, samples.size * 2 * 8))
         try {
             if (cancelled) return null
@@ -81,7 +90,7 @@ internal class GrindingRecorder(
                     val stop = SystemClock.elapsedRealtime() - start
                     val recording = GrindingRecording(start, startAt, detector.lastVoiceFrame?.let { frameEnds[it] },
                         stop, reason, detector.endRule)
-                    return GrindingCapture(if (detector.hasSpeech) wav(pcm.toByteArray()) else null, recording)
+                    return GrindingCapture(if (detector.hasSpeech) pcm.toByteArray() else null, recording)
                 }
             }
             return null
@@ -93,11 +102,4 @@ internal class GrindingRecorder(
             }
         }
     }
-
-    private fun wav(pcm: ByteArray): ByteArray = ByteBuffer.allocate(44 + pcm.size).order(ByteOrder.LITTLE_ENDIAN)
-        .put("RIFF".toByteArray()).putInt(36 + pcm.size).put("WAVEfmt ".toByteArray())
-        .putInt(16).putShort(1).putShort(1).putInt(RATE).putInt(RATE * 2).putShort(2).putShort(16)
-        .put("data".toByteArray()).putInt(pcm.size).put(pcm).array()
-
-    private companion object { const val RATE = 16_000 }
 }

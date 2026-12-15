@@ -1,11 +1,13 @@
 import { randomUUID } from 'node:crypto';
 
 import { Prisma } from '@prisma/client';
+import sharp from 'sharp';
 
 import { prisma } from '../../lib/prisma.js';
+import { getFileStorageRuntime } from '../file-storage/file-storage-runtime.js';
 
 import { floorPositionOfBox, homographyFromJson } from './floor-calibration.js';
-import type { PalletVisionResult } from './pallet-vision.port.js';
+import type { PalletPerson, PalletVisionResult } from './pallet-vision.port.js';
 import { DEFAULT_TRACKER_CONFIG, trackStep } from './tracker.js';
 import type { Box, TrackObjectState } from './tracker.js';
 
@@ -26,10 +28,37 @@ function boxOf(value: unknown): Box {
   return value as Box;
 }
 
+async function maskPeople(fileKey: string, jpeg: Buffer, people: PalletPerson[]): Promise<number> {
+  if (!people.length) return jpeg.length;
+  const image = sharp(jpeg);
+  const { width, height } = await image.metadata();
+  const masks = people.map(({ box: [x1, y1, x2, y2] }) => {
+    // 余白は palletTrackingDraw.ts と同じ値（横 8%、縦 5%）。
+    const dx = (x2 - x1) * 0.08;
+    const dy = (y2 - y1) * 0.05;
+    const left = Math.max(0, Math.floor((x1 - dx) * width));
+    const top = Math.max(0, Math.floor((y1 - dy) * height));
+    const right = Math.min(width, Math.ceil((x2 + dx) * width));
+    const bottom = Math.min(height, Math.ceil((y2 + dy) * height));
+    return {
+      left, top,
+      input: { create: { width: right - left, height: bottom - top, channels: 3 as const, background: '#2b2e30' } },
+    };
+  });
+  const data = await image.composite(masks).jpeg().toBuffer();
+  await getFileStorageRuntime().store.writeBatch([{ key: fileKey, data, mode: 'replace', integrity: true }]);
+  return data.length;
+}
+
 /** 1コマの検出を追跡に反映し、検出を保存してコマを analyzed にする。 */
-export async function applyAnalysis(frame: {
-  id: string; cameraId: string; capturedAt: Date; camera: { floorCalibration: unknown };
-}, result: PalletVisionResult): Promise<void> {
+export async function applyAnalysis(frame: PendingFrame, result: PalletVisionResult, jpeg: Buffer): Promise<void> {
+  if (result.people?.length) {
+    // 置換後に DB が落ちても塗った写真を再解析しない。保存成功時だけ analyzed に進める。
+    await prisma.palletTrackingFrame.update({
+      where: { id: frame.id, status: 'pending' }, data: { status: 'failed', analyzedAt: new Date() },
+    });
+  }
+  const byteSize = result.people && await maskPeople(frame.fileKey, jpeg, result.people);
   const homography = homographyFromJson(frame.camera.floorCalibration);
   await prisma.$transaction(async (tx) => {
     await tx.$executeRaw`SELECT pg_advisory_xact_lock(${SEQ_LOCK_KEY})`;
@@ -80,7 +109,16 @@ export async function applyAnalysis(frame: {
         box: d.box as Prisma.InputJsonValue, score: d.score, load: d.load, xMm: floor[i]?.[0] ?? null, yMm: floor[i]?.[1] ?? null,
       })) });
     }
-    await tx.palletTrackingFrame.update({ where: { id: frame.id }, data: { status: 'analyzed', analyzedAt: new Date() } });
+    if (result.people?.length) {
+      await tx.palletTrackingPerson.createMany({ data: result.people.map((person) => ({
+        frameId: frame.id, cameraId: frame.cameraId, capturedAt: frame.capturedAt, ...person,
+      })) });
+    }
+    const analyzedAt = new Date();
+    await tx.palletTrackingFrame.update({
+      where: { id: frame.id },
+      data: { status: 'analyzed', analyzedAt, byteSize, peopleMaskedAt: result.people ? analyzedAt : null },
+    });
   }, { timeout: 30_000, maxWait: 10_000 });
 }
 
