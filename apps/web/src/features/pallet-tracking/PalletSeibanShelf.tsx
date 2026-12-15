@@ -112,7 +112,7 @@ export function PalletSeibanShelf({ links, onClose, hitAt, onHover, onDrop, onRe
         </button>)}
       </div>
       {links?.map(link => <span key={link.id} className="inline-flex h-[30px] shrink-0 items-center gap-2 rounded-full bg-white px-1 text-[15px] font-extrabold text-slate-950">
-        <span className="rounded-full px-2 font-mono" style={{ background: link.color }}>{link.seiban}</span>{link.partName}
+        <span className="rounded-full px-2 font-mono" style={{ background: link.color }}>{link.seiban}</span><span className="max-w-64 truncate">{link.partName}</span>
         <button type="button" aria-label={`${link.seiban} ${link.partName}を外す`} onClick={() => onRemove(link.id)}
           className="h-6 w-6 rounded-full bg-slate-950 text-white">✕</button>
       </span>)}

@@ -43,11 +43,20 @@ function tag(ctx: CanvasRenderingContext2D, text: string, color: string, x: numb
   return width;
 }
 
+const PART_TAG_MAX_TEXT = 220;
+
+function fitText(ctx: CanvasRenderingContext2D, text: string, max: number) {
+  if (ctx.measureText(text).width <= max) return text;
+  let end = text.length;
+  while (end > 1 && ctx.measureText(`${text.slice(0, end)}…`).width > max) end--;
+  return `${text.slice(0, end)}…`;
+}
+
 function partTags(ctx: CanvasRenderingContext2D, mark: PalletMark, w: number, h: number, left: number, right: number, top: number) {
   if (!mark.parts?.length) return;
   let y = Math.max(0, Math.min(top, h - mark.parts.length * 24));
   for (const part of mark.parts) {
-    const text = `${part.seiban} ${part.partName}`;
+    const text = fitText(ctx, `${part.seiban} ${part.partName}`, PART_TAG_MAX_TEXT);
     const width = ctx.measureText(text).width + 12;
     const x = right + width <= w ? right : Math.max(0, left - width);
     tag(ctx, text, part.color, x, y);
