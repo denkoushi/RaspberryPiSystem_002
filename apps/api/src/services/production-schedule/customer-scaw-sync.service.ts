@@ -7,7 +7,7 @@ import {
   loadCustomerScawSourceRowsFromIngest,
   loadMhShWinnerRowsForCustomerScaw,
   mapToCreateInputs,
-  runCustomerScawReplacementTransaction,
+  runCustomerScawMergeTransaction,
   type CustomerScawSyncResult,
 } from './customer-scaw-sync.pipeline.js';
 
@@ -18,7 +18,7 @@ export class ProductionScheduleCustomerScawSyncService {
     const { scanned, orderedRows } = await loadCustomerScawSourceRowsFromIngest(prisma, params.ingestRunId);
 
     if (orderedRows.length === 0) {
-      // 見出しだけの CSV などで行が無い回は、対応表を消さずに残す(次に中身のある CSV で置き換わる)。
+      // 見出しだけの CSV などで行が無い回は、対応表を消さずに残す(次に中身のある CSV で無い製番だけが足される)。
       const result: CustomerScawSyncResult = {
         csvRowsScanned: scanned,
         fankenmeiKeys: 0,
@@ -37,7 +37,7 @@ export class ProductionScheduleCustomerScawSyncService {
 
     const createInputs = mapToCreateInputs(fseibanToCustomer, PRODUCTION_SCHEDULE_CUSTOMER_SCAW_DASHBOARD_ID);
 
-    const result = await runCustomerScawReplacementTransaction(prisma, {
+    const result = await runCustomerScawMergeTransaction(prisma, {
       resultMeta: {
         csvRowsScanned: scanned,
         fankenmeiKeys: fankenmeiKeyToCandidates.size,
