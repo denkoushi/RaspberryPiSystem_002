@@ -129,8 +129,11 @@ class GrindingActivity : ComponentActivity() {
         }
     }
 
+    private val kiosk by lazy { Kiosk(this) { editKey() } }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        kiosk.configure()
         window.statusBarColor = android.graphics.Color.parseColor("#0f1115")
         window.navigationBarColor = window.statusBarColor
         volumeControlStream = AudioManager.STREAM_MUSIC
@@ -151,7 +154,8 @@ class GrindingActivity : ComponentActivity() {
         sensors = getSystemService(SensorManager::class.java)
         updater = AppUpdater(this, screen.update) { clientKey }
         batteryAlert = GrindingBatteryAlert(this, main).also { it.start() }
-        screen.title.setOnLongClickListener { editKey(); true }
+        // On a device-owner terminal the key is changed only from the admin menu.
+        screen.title.setOnLongClickListener { if (!kiosk.owner) editKey(); !kiosk.owner }
         outbox = GrindingOutbox(prefs.getString("pending", null)) { saved ->
             prefs.edit().putString("pending", saved).commit()
         }
@@ -230,6 +234,7 @@ class GrindingActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
+        kiosk.resume()
         voice.foreground = true
         voice.state.woke(SystemClock.elapsedRealtime())
         proximity?.let { sensors.registerListener(proximityEvents, it, SensorManager.SENSOR_DELAY_NORMAL) }
@@ -250,6 +255,7 @@ class GrindingActivity : ComponentActivity() {
     }
 
     override fun dispatchTouchEvent(event: MotionEvent): Boolean {
+        kiosk.touch(event)
         if (!idle.asleep) return super.dispatchTouchEvent(event)
         if (event.actionMasked == MotionEvent.ACTION_DOWN) wake()
         return true
@@ -585,6 +591,11 @@ class GrindingActivity : ComponentActivity() {
     private fun renderResults() {
         if (auto == Auto.COUNTDOWN) return // The next tick redraws the countdown; results show once it ends.
         screen.showResults(last, history, pendingUndos, ::undo)
+    }
+
+    override fun onStop() {
+        kiosk.dismiss()
+        super.onStop()
     }
 
     override fun onDestroy() {
