@@ -10,6 +10,18 @@ import java.util.UUID
 internal data class GrindingSpeechAlternative(val text: String, val replacements: List<Pair<String, String>>)
 internal data class GrindingTranscript(val text: String, val alternatives: List<GrindingSpeechAlternative> = emptyList())
 
+internal fun sendGrindingAudio(wav: ByteArray, webm: ByteArray?,
+    send: (ByteArray, String) -> GrindingTranscript): GrindingTranscript {
+    if (webm != null) {
+        try {
+            return send(webm, "webm")
+        } catch (e: GrindingApi.Rejected) {
+            if (e.status != 400 && e.status != 415) throw e
+        }
+    }
+    return send(wav, "wav")
+}
+
 internal class GrindingApi(private val key: String) {
     class Rejected(val status: Int? = null) : IOException()
 
@@ -59,13 +71,21 @@ internal class GrindingApi(private val key: String) {
         return entry.resourceCd
     }
 
-    fun transcribe(wav: ByteArray, endRule: String? = null, utteranceId: String? = null): GrindingTranscript {
+    fun warmUpSpeech() {
+        request("assembly/procedure-documents/dictation/speech-to-text")
+    }
+
+    fun transcribe(wav: ByteArray, endRule: String? = null, utteranceId: String? = null,
+        webm: ByteArray? = null): GrindingTranscript =
+        sendGrindingAudio(wav, webm) { audio, format -> uploadAudio(audio, format, endRule, utteranceId) }
+
+    private fun uploadAudio(audio: ByteArray, format: String, endRule: String?, utteranceId: String?): GrindingTranscript {
         val boundary = UUID.randomUUID().toString()
         val header = "--$boundary\r\nContent-Disposition: form-data; name=\"context\"\r\n\r\ngrinding-chat\r\n" +
-            "--$boundary\r\nContent-Disposition: form-data; name=\"file\"; filename=\"voice.wav\"\r\n" +
-            "Content-Type: audio/wav\r\n\r\n"
+            "--$boundary\r\nContent-Disposition: form-data; name=\"file\"; filename=\"voice.$format\"\r\n" +
+            "Content-Type: audio/$format\r\n\r\n"
         val response = request("assembly/procedure-documents/dictation/transcribe",
-            header.toByteArray() + wav + "\r\n--$boundary--\r\n".toByteArray(),
+            header.toByteArray() + audio + "\r\n--$boundary--\r\n".toByteArray(),
             "multipart/form-data; boundary=$boundary", 30_000,
             // Older APIs ignore the header, so the APK and the API can be deployed in either order.
             buildMap {
@@ -138,10 +158,11 @@ internal class GrindingApi(private val key: String) {
             // 429 is a temporary refusal: keep the entry queued and send it again later.
             if (status != 429 && status in 300..499) throw Rejected(status)
             if (status !in 200..299) throw IOException("HTTP $status")
-            if (allowEmpty && status == 204) return JSONObject()
-            return JSONObject(connection.inputStream.bufferedReader().use { it.readText() })
-        } finally {
+            val response = connection.inputStream.bufferedReader().use { it.readText() }
+            return if (allowEmpty && status == 204) JSONObject() else JSONObject(response)
+        } catch (e: Exception) {
             connection.disconnect()
+            throw e
         }
     }
 }
