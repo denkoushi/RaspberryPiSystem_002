@@ -1,7 +1,7 @@
 import { median } from '../../lib/number-utils';
 import { DAY_MS, JST_OFFSET_MS } from '../../lib/time-constants';
 
-import type { PalletTrackingFrame, PalletTrackingTimeline } from '../../api/client';
+import type { PalletTrackingFrame, PalletTrackingPerson, PalletTrackingTimeline } from '../../api/client';
 
 export const OBJECT_COLORS = ['#f5b83d', '#5cb8ff', '#c9a2ff', '#8fe0a5', '#ff9c8a', '#7fd6d0', '#e6a3c8', '#b8c46a'] as const;
 
@@ -32,7 +32,7 @@ export function staleThreshold(frames: readonly { t: number }[]): number {
 }
 
 export type Sample = { t: number; cam: number; x1: number; y1: number; x2: number; y2: number; load: number; xMm: number | null; yMm: number | null };
-export type FrameRef = { t: number; id: string };
+export type FrameRef = { t: number; id: string | null; people: PalletTrackingPerson[] };
 export type RangeMode = 'hour' | 'hours4' | 'today' | 'date';
 
 export function groupSamples(tl: Pick<PalletTrackingTimeline, 'objects' | 'samples'>): Sample[][] {
@@ -71,9 +71,14 @@ export function sampleAt(list: readonly Sample[], t: number, cam?: number, stale
 
 export function framesByCamera(frames: readonly PalletTrackingFrame[], cameraCount: number): FrameRef[][] {
   const out: FrameRef[][] = Array.from({ length: cameraCount }, () => []);
-  for (const [cam, t, id] of frames) out[cam]?.push({ t, id });
+  for (const [cam, t, id, people] of frames) out[cam]?.push({ t, id, people });
   for (const list of out) list.sort((a, b) => a.t - b.t);
   return out;
+}
+
+/** 古さの判定には全コマを使い、写真と骨格の選択・先読みだけ絞る。 */
+export function availableFrames(list: readonly FrameRef[]) {
+  return list.filter((frame) => frame.id !== null);
 }
 
 export function frameIndexAt(list: readonly FrameRef[], t: number): number {
@@ -82,7 +87,7 @@ export function frameIndexAt(list: readonly FrameRef[], t: number): number {
 
 export function upcomingFrameIds(list: readonly FrameRef[], t: number, count: number): string[] {
   const i = frameIndexAt(list, t);
-  return list.slice(i + 1, i + 1 + count).map((f) => f.id);
+  return list.slice(i + 1, i + 1 + count).flatMap((f) => f.id ? [f.id] : []);
 }
 
 /** 自動のカメラ: 選んだ物の、t 以前でいちばん新しい記録のカメラ。無ければ最初の記録、それも無ければ 0。 */

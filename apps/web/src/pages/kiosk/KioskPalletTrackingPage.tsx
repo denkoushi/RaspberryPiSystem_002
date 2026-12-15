@@ -8,6 +8,7 @@ import { drawCamera, drawMap } from '../../features/pallet-tracking/palletTracki
 import { PalletTrackingLanes } from '../../features/pallet-tracking/PalletTrackingLanes';
 import {
   autoCamera,
+  availableFrames,
   buildLanes,
   eventStarts,
   formatClock,
@@ -105,7 +106,7 @@ export function KioskPalletTrackingPage() {
   };
   const selGroup = useMemo(() => groups[sel] ?? [], [groups, sel]);
   const cam = camSel !== 'auto' && camSel < cameras.length ? camSel : autoCamera(selGroup, t);
-  const frames = frameLists[cam] ?? [];
+  const frames = useMemo(() => availableFrames(frameLists[cam] ?? []), [frameLists, cam]);
   const frame = frames[frameIndexAt(frames, t)];
   const frameId = frame && t - frame.t <= (stale[cam] ?? STALE_SEC) ? frame.id : null;
   const image = usePalletFrameImage(frameId, playing ? upcomingFrameIds(frames, t, 2) : []);
@@ -200,7 +201,7 @@ export function KioskPalletTrackingPage() {
     const src = tr ? sampleAt(groups[tr.from] ?? [], t, cam, stale) : null;
     const inset = tr && src ? { color: objectColor(objects[tr.from]), label: objects[tr.from].label, x1: src.x1, y1: src.y1, x2: src.x2, y2: src.y2 } : null;
     const caption = `${cameras[cam]?.name ?? ''}  ${formatClock(fromSec + t, true)}`;
-    return drawCamera(ctx, w, h, { image, caption, boxes, inset });
+    return drawCamera(ctx, w, h, { image, caption, boxes, inset, people: frame?.people });
   };
   const drawMapPane = (ctx: CanvasRenderingContext2D, w: number, h: number) => {
     const markers: MapMarker[] = [];

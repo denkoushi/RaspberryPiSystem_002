@@ -371,7 +371,7 @@ describe('procedure speech to text service', () => {
     expect(await service.isAvailable()).toBe(false);
   });
   it.each([
-    [400, 400, 'INVALID'], [413, 413, 'TOO_LARGE'], [429, 429, 'BUSY'],
+    [400, 400, 'INVALID'], [415, 400, 'INVALID'], [413, 413, 'TOO_LARGE'], [429, 429, 'BUSY'],
     [401, 503, 'UNAVAILABLE'], [411, 503, 'UNAVAILABLE'], [500, 503, 'UNAVAILABLE'], [503, 503, 'UNAVAILABLE']
   ])('maps upstream %s to %s', async (upstream, statusCode, code) => {
     vi.mocked(port.transcribe).mockRejectedValue(new SpeechToTextUpstreamError(upstream));

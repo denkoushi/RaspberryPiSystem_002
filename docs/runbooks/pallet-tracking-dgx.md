@@ -143,3 +143,22 @@ python3 -c "import json,base64;d=json.load(open('pallet.json'));print(d['modelId
 4. 第 5 節の 1 で `/embed` が前と同じ値に戻ったことを確かめる。
 
 キャッシュに足したフォルダは残して構わない(使われなくなるだけ)。12/13 の最初の配置で OWLv2 のキャッシュ(`models--google--owlv2-base-patch16-ensemble`)も置いたが、今は使わない。
+
+## 7. 映った人を塗って骨格だけを出す(2026-12-15 から)
+
+DGX が人を見つけて骨格(COCO 17 点)を返し、Pi5 は保存した写真の人の範囲を塗ってから、キオスクに出す。人を塗ったコマ(`pallet_tracking_frames.people_masked_at` が入ったコマ)だけがキオスクに出る。骨格の点は `pallet_tracking_people` に残り、写真と同じ保存期間で消える。
+
+- モデル: rtmlib の YOLOX-m(人の検出)+ RTMPose-m(骨格)、onnxruntime の CPU。軽いモデル(tiny / s)は画面の端で切れた人を見落としたので使わない。実測は DGX CPU 8 コアで 1 枚約 0.6 秒。
+- 骨格用の両モデルはイメージのビルド時に `https://download.openmmlab.com/` から取得し、`/opt/rtmlib-models/` に格納する。実行時はローカルの ONNX ファイルだけを読む。
+
+更新の順番: **DGX を先に**入れ替えて有効にし、その後に Pi5 を反映する。Pi5 だけ新しいと、人を塗ったコマが無いので、キオスクの写真とカメラ上の枠が出ない(地図は出る)。12/15 より前に撮ったコマは塗っていないので、新しい Pi5 では出ない。
+
+1. 第 3 節と同じ方法で `embedding-server.py` と `start-embedding-server.sh` を差し替える。
+2. イメージを作り直す: `docker build -f Dockerfile.embedding-eg2 -t system-prod-embedding-eg2:20261215 .`(リポジトリの `scripts/dgx-local-llm-system/` で)。
+3. `embedding-server.env` の `EMBEDDING_SERVER_IMAGE` を新しいタグにし、`PALLET_PERSON_POSE_ENABLED=true` を足す。`EMBEDDING_MEMORY_LIMIT` は 4g にする(骨格のモデルと onnxruntime で約 0.5GB 増える)。
+4. `./stop-embedding-server.sh && ./start-embedding-server.sh` で作り直す。
+5. 確かめ: 人の写った JPEG で `/pallet/analyze` を呼び、応答に `people` と `peopleModelId: "rtmpose-m+yolox-m"` があること。ログに `person pose failed` が出ていないこと。
+
+戻し方: `PALLET_PERSON_POSE_ENABLED` の行を消し、`EMBEDDING_SERVER_IMAGE` を前のタグに戻して作り直す。応答に `people` が無くなると、Pi5 は新しいコマを塗らず、キオスクに出さない。
+
+Pi5 を古い版に戻すと、旧 API は未加工のコマ(解析失敗・飛ばし・反映前)も配信するため、戻す前に `PALLET_TRACKING_ENABLED=false` にするか、キオスクの「パレット追跡」タブを使わないよう利用者に知らせる。

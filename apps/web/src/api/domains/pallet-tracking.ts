@@ -2,8 +2,12 @@ import { api } from '../http';
 
 export type PalletTrackingCamera = { id: string; name: string; calibrated: boolean };
 export type PalletTrackingObject = { id: string; label: string; firstSeenAt: string; lastSeenAt: string };
-/** [cameraIndex, tSec, frameId] */
-export type PalletTrackingFrame = [number, number, string];
+export type PalletTrackingPerson = {
+  box: [number, number, number, number];
+  keypoints: [number, number, number][];
+};
+/** frameId が null のコマは写真を配信しない。 */
+export type PalletTrackingFrame = [cameraIndex: number, tSec: number, frameId: string | null, people: PalletTrackingPerson[]];
 /** [objectIndex, cameraIndex, tSec, x1, y1, x2, y2, load, xMm, yMm] */
 export type PalletTrackingSample = [number, number, number, number, number, number, number, number, number | null, number | null];
 export type PalletTrackingEvents = {
@@ -29,7 +33,7 @@ export async function getPalletTrackingTimeline(params: { from: string; to: stri
 }
 
 export async function getPalletTrackingFrame(frameId: string): Promise<Blob> {
-  const { data } = await api.get<Blob>(`/kiosk/pallet-tracking/frames/${encodeURIComponent(frameId)}`, { responseType: 'blob' });
+  const { data } = await api.get<Blob>(`/kiosk/pallet-tracking/frames/${encodeURIComponent(frameId)}?v=masked`, { responseType: 'blob' });
   return data;
 }
 

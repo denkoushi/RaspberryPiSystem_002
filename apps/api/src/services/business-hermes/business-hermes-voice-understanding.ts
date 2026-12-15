@@ -30,6 +30,8 @@ type VoiceConditions = {
 
 export type VoiceReading = {
   conditions: VoiceConditions;
+  deviceScope?: string;
+  lookupFailed?: boolean;
   resolution?: BusinessHermesSourceResolution;
   /** Content words that neither the type's examples nor the read conditions explain. */
   unexplained?: string[];
@@ -58,6 +60,11 @@ function unexplained(text: string, keys: readonly string[], readable: readonly s
 }
 
 const NEGATION = /^(?:違う|ちがう|いや|いいえ|そうじゃなく(?:て)?|じゃなくて)$/u;
+export function cancelsVoiceChoice(message: string) {
+  const text = compact(message).replace(/(?:です|ください)$/u, '');
+  return NEGATION.test(text) || /^(?:やめて|取り消し|キャンセル)$/u.test(text);
+}
+
 const LOOKED_UP = ['partNumber', 'originDepartmentName', 'shootingTarget', 'nonconformityNo', 'machineName'] as const;
 
 const bigrams = charBigrams;
@@ -220,7 +227,10 @@ export class BusinessHermesVoiceUnderstanding {
     if (fields.includes('seiban') && seiban) conditions.seiban = seiban;
     if (!fields.some(field => (LOOKED_UP as readonly string[]).includes(field))) {
       if (type === 'complex' || type === 'unclear') return { conditions };
-      return { conditions, unexplained: unexplained(text, this.keys(type), subject) };
+      // Split adjacent dictionary words before grouping runs of kanji. Full coverage is
+      // still required by classifyVocabulary, including particles and qualifiers.
+      const remainder = [...subject].sort((a, b) => b.length - a.length).reduce((rest, word) => rest.replaceAll(word, ' '), text);
+      return { conditions, unexplained: unexplained(remainder, this.keys(type)) };
     }
     try {
       const [source, device] = await Promise.all([
@@ -234,11 +244,16 @@ export class BusinessHermesVoiceUnderstanding {
       ]);
       let resolution: BusinessHermesSourceResolution = { ...source, requestedLimit: conditions.limit ?? source.requestedLimit,
         ...(conditions.dateFrom ? { dateFrom: conditions.dateFrom, dateTo: conditions.dateTo } : {}) };
+      let deviceScope: string | undefined;
       const department = source.fields.find(f => f.field === 'originDepartmentName');
       if (department?.status === 'ambiguous' && !department.truncated) {
-        // A single matching department is not a choice; asking it back adds a turn without a decision.
-        const selected = department.candidates.length === 1 ? department.candidates[0] : selectDepartment(department.candidates, device);
-        if (selected) resolution = applySourceCandidateSelection(resolution, [selected]);
+        const byDevice = selectDepartment(department.candidates, device);
+        const selected = byDevice ?? (department.candidates.length === 1 ? department.candidates[0] : undefined);
+        if (selected) {
+          resolution = applySourceCandidateSelection(resolution, [selected]);
+          if (resolution.fields.some(f => f.field === department.field && f.status !== 'resolved')) return { conditions, lookupFailed: true };
+          deviceScope = byDevice?.value;
+        }
       }
       for (const { field, selected } of resolution.fields) {
         if (!selected || !fields.includes(field)) continue;
@@ -264,11 +279,10 @@ export class BusinessHermesVoiceUnderstanding {
       const keys = this.keys(type);
       if (vocabulary && (conditions.partNumber || conditions.nonconformityNo || (conditions.limit && voiceWords.count.test(text)))) keys.push('#');
       const unread = type === 'complex' ? [] : unexplained(text, keys, read, matched);
-      if (unread.length) return { conditions, resolution, unexplained: unread };
-      return { conditions, resolution };
+      return { conditions, resolution, deviceScope, ...(unread.length ? { unexplained: unread } : {}) };
     } catch (error) {
       logger.warn({ err: error }, 'Business Hermes voice candidate lookup failed');
-      return { conditions };
+      return { conditions, lookupFailed: true };
     }
   }
 }
@@ -294,7 +308,7 @@ export async function localVoiceRoute(input: VoiceRouteInput, reader?: BusinessH
   return {
     route: reading?.unexplained?.length ? null : route ?? null, reading, question,
     source: subject ? 'vocabulary' as const : 'fast' as const, confidence: subject && route && !reading?.unexplained?.length ? 1 : fast?.confidence ?? 0,
-    initial: type === 'nonconformity' && question === message ? reading : undefined,
+    subjects, type,
     get candidateMs() { return candidateMs; },
     readAfterRouting: (kind: VoiceQuestionType, text: string) =>
       kind === type && text === question ? reading : read(kind, text)
