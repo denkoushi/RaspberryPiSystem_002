@@ -100,7 +100,8 @@ describe('offline page reload script', () => {
   async function pageScript() {
     const { navigate } = setup(async () => { throw new TypeError('network'); });
     const body = await (await navigate('/kiosk').mock.calls[0][0]).text();
-    return /<script>([\s\S]*)<\/script>/.exec(body)![1];
+    const start = body.indexOf('<script>') + '<script>'.length;
+    return body.slice(start, body.lastIndexOf('</script>'));
   }
   async function run(results: Array<unknown>) {
     vi.useFakeTimers();
