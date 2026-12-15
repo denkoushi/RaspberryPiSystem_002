@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 
-import { BusinessHermesVoiceAnswer, VOICE_UNCLEAR_ANSWER } from './business-hermes-voice-answer.js';
+import { BusinessHermesVoiceAnswer, VOICE_UNCLEAR_ANSWER, VOICE_UNSUPPORTED_ANSWER } from './business-hermes-voice-answer.js';
 import { BusinessHermesGrindingAnswer } from './business-hermes-grinding-answer.js';
 
 const LOOP = '一つ目の内容は、数値が分からないとき、数値が分からないとき、数値が分からないときは、数値が分からないときが分からないとき、数値が分からないとき出すべきをしていま';
@@ -22,11 +22,11 @@ describe('BusinessHermesVoiceAnswer', () => {
     expect(measurement.voiceRoute).toMatchObject({ prebuilt: 'miss', answerMs: expect.any(Number) });
   });
 
-  it('asks the business LLM about a repetition loop and asks the speaker again when it is unclear', async () => {
+  it('asks the speaker again locally on a voice repetition loop', async () => {
     const { router, voice } = setup('unclear');
     const measurement: Record<string, unknown> = {};
     const turn = await voice.route({ message: LOOP, voice: {}, history: [], measurement });
-    expect(router.route).toHaveBeenCalledWith(expect.objectContaining({ repetitionLoop: true }));
+    expect(router.route).not.toHaveBeenCalled();
     expect(turn).toMatchObject({ direct: true, route: { type: 'unclear' }, diagnostic: { type: 'unclear', repetitionLoop: true } });
     expect(measurement.voiceRoute).toMatchObject({ repetitionLoop: true });
     expect(await voice.directText(turn, 'device-1')).toBe(VOICE_UNCLEAR_ANSWER);
@@ -47,18 +47,18 @@ describe('BusinessHermesVoiceAnswer', () => {
     expect(await voice.repetitionTurn({ message: LOOP, history: [] })).toMatchObject({ direct: true, route: { type: 'unclear' } });
   });
 
-  it('asks the business LLM for normal speech', async () => {
+  it('routes normal speech locally', async () => {
     const { router, voice } = setup();
     const turn = await voice.route({ message: '今日の研削の予定は', voice: {}, history: [] });
-    expect(router.route).toHaveBeenCalledOnce();
+    expect(router.route).not.toHaveBeenCalled();
     expect(turn.diagnostic).not.toHaveProperty('repetitionLoop');
     expect(await voice.directText(turn, 'device-1')).toBe('研削の予定です');
   });
 
-  it('answers speech the business LLM finds unclear without searching material', async () => {
+  it('answers unrecognized speech with the supported scope without searching material', async () => {
     const { voice } = setup('unclear');
     const turn = await voice.route({ message: 'えっと、あの、その', voice: {}, history: [] });
     expect(turn.direct).toBe(true);
-    expect(await voice.directText(turn, 'device-1')).toBe(VOICE_UNCLEAR_ANSWER);
+    expect(await voice.directText(turn, 'device-1')).toBe(VOICE_UNSUPPORTED_ANSWER);
   });
 });
