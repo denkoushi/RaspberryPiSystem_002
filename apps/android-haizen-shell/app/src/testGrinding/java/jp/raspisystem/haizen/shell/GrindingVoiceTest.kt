@@ -13,6 +13,96 @@ import org.junit.Test
 class GrindingVoiceTest {
     private val state = GrindingVoiceState()
 
+    @Test fun immediateReplyHasNoPendingAnswer() {
+        val fields = mapOf("message" to "完了です。")
+        assertEquals(GrindingChatReply("完了です。", null), grindingChatReply(fields::get))
+    }
+
+    @Test fun acknowledgementKeepsThePendingAnswerId() {
+        val fields = mapOf("message" to "調べます。", "pendingAnswerId" to "answer-1")
+        assertEquals(GrindingChatReply("調べます。", "answer-1"), grindingChatReply(fields::get))
+    }
+
+    @Test fun clarificationStillWorksWithBlankMessageAndPendingId() {
+        val fields = mapOf("message" to " ", "clarificationMessage" to "どの工程ですか？", "pendingAnswerId" to "")
+        assertEquals(GrindingChatReply("どの工程ですか？", null), grindingChatReply(fields::get))
+    }
+
+    @Test fun readyAnswerKeepsTheFullMessageForDisplay() {
+        val fields = mapOf("status" to "ready", "message" to "完了です。残りはありません。")
+        assertEquals(GrindingVoiceAnswer.Answer("完了です。残りはありません。"),
+            grindingVoiceAnswer(200, fields::get))
+    }
+
+    @Test fun failedAnswerIsAlsoFinal() {
+        val fields = mapOf("status" to "failed", "message" to "答えを用意できませんでした。")
+        assertEquals(GrindingVoiceAnswer.Answer("答えを用意できませんでした。"),
+            grindingVoiceAnswer(200, fields::get))
+    }
+
+    @Test fun noContentKeepsWaitingWithoutReadingABody() {
+        assertEquals(GrindingVoiceAnswer.Pending, grindingVoiceAnswer(204) { error("no body") })
+    }
+
+    @Test fun notFoundStopsWaitingWithoutReadingABody() {
+        assertEquals(GrindingVoiceAnswer.Unavailable, grindingVoiceAnswer(404) { error("no body") })
+    }
+
+    @Test(expected = java.io.IOException::class)
+    fun rateLimitIsNotAFinalAnswer() {
+        grindingVoiceAnswer(429) { null }
+    }
+
+    @Test fun permanentClientErrorsStopWaitingWithoutReadingABody() {
+        for (code in listOf(400, 401, 403, 408, 422, 499)) {
+            assertEquals(GrindingVoiceAnswer.Unavailable, grindingVoiceAnswer(code) { error("no body") })
+        }
+    }
+
+    @Test(expected = java.io.IOException::class)
+    fun serverFailureIsRetryable() {
+        grindingVoiceAnswer(503) { null }
+    }
+
+    @Test fun onlyTheAcknowledgementIsSpokenInFull() {
+        val message = "調べます。『次の工程』ですね。"
+        assertEquals(message, grindingReplySpeech(message, "answer-1"))
+        assertEquals("調べます", grindingReplySpeech(message, null))
+        assertEquals("完了です", grindingReplySpeech("完了です。残りはありません。", null))
+    }
+
+    @Test fun recordingDefersSpeechUntilSilenceOrCancellationButPauseDoesNotQueueSpeech() {
+        state.start()
+        assertTrue(grindingAnswerSpeechDeferred(state.phase, foreground = true))
+        assertFalse(grindingAnswerSpeechDeferred(state.phase, foreground = false))
+        state.recorded(false)
+        assertFalse(grindingAnswerSpeechDeferred(state.phase, foreground = true))
+        state.start()
+        state.finish()
+        assertFalse(grindingAnswerSpeechDeferred(state.phase, foreground = true))
+    }
+
+    @Test fun onlyTheActiveAnswerCanCompleteOrRetryAfterAnotherChat() {
+        assertEquals(540_000L, grindingPollRemainingMs("first", "first", 0L, 60_000L))
+        assertNull(grindingPollRemainingMs("first", null, 0L, 60_001L))
+        assertNull(grindingPollRemainingMs("first", "next", 0L, 60_002L))
+        assertNull(grindingPollRemainingMs("first", "next", 0L, 600_000L))
+    }
+
+    @Test fun chatRoundTripCountsTowardsTheTenMinuteLimit() {
+        val sentAt = 123_456L
+        assertEquals(600_000L, grindingAnswerRemainingMs(sentAt, sentAt))
+        assertEquals(593_000L, grindingAnswerRemainingMs(sentAt, sentAt + 7_000))
+        assertEquals(540_000L, grindingAnswerRemainingMs(sentAt, sentAt + 60_000))
+    }
+
+    @Test fun answerExpiresExactlyTenMinutesAfterChatSend() {
+        val sentAt = 123_456L
+        assertEquals(1L, grindingAnswerRemainingMs(sentAt, sentAt + 599_999))
+        assertEquals(0L, grindingAnswerRemainingMs(sentAt, sentAt + 600_000))
+        assertEquals(0L, grindingAnswerRemainingMs(sentAt, sentAt + 600_001))
+    }
+
     @Test fun questionTimingUsesOneRecordingOriginAndKeepsMissingMarks() {
         val trace = GrindingVoiceTiming("question")
         trace.recording = GrindingRecording(5000, "2026-12-14T00:00:00Z", 300, 700, End.SILENCE, "silero_end_wait")

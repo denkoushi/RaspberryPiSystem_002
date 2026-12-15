@@ -10,6 +10,33 @@ import java.util.UUID
 internal data class GrindingSpeechAlternative(val text: String, val replacements: List<Pair<String, String>>)
 internal data class GrindingTranscript(val text: String, val alternatives: List<GrindingSpeechAlternative> = emptyList())
 
+internal data class GrindingChatReply(val message: String, val pendingAnswerId: String?)
+
+internal fun grindingChatReply(field: (String) -> Any?): GrindingChatReply {
+    val message = sequenceOf("message", "clarificationMessage")
+        .mapNotNull { field(it) as? String }.firstOrNull { it.isNotBlank() }.orEmpty()
+    return GrindingChatReply(message, (field("pendingAnswerId") as? String)?.takeIf { it.isNotBlank() })
+}
+
+internal sealed class GrindingVoiceAnswer {
+    data class Answer(val message: String) : GrindingVoiceAnswer()
+    object Pending : GrindingVoiceAnswer()
+    object Unavailable : GrindingVoiceAnswer()
+}
+
+internal fun grindingVoiceAnswer(code: Int, field: (String) -> Any?): GrindingVoiceAnswer = when (code) {
+    200 -> {
+        val message = field("message") as? String
+        val status = field("status")
+        if ((status != "ready" && status != "failed") || message.isNullOrBlank()) throw IOException()
+        GrindingVoiceAnswer.Answer(message)
+    }
+    204 -> GrindingVoiceAnswer.Pending
+    429 -> throw IOException("HTTP $code")
+    in 400..499 -> GrindingVoiceAnswer.Unavailable
+    else -> throw IOException("HTTP $code")
+}
+
 // The Boolean says whether this upload is the one stored for the utterance.
 internal fun sendGrindingAudio(wav: ByteArray, webm: ByteArray?,
     send: (ByteArray, String, Boolean) -> GrindingTranscript): GrindingTranscript {
@@ -114,9 +141,13 @@ internal class GrindingApi(private val key: String) {
             .getJSONObject("consultation").getString("id")
 
     fun chat(id: String, text: String, voice: Boolean = false,
-        alternatives: List<GrindingSpeechAlternative> = emptyList(), timing: GrindingVoiceTiming? = null): String {
+        alternatives: List<GrindingSpeechAlternative> = emptyList(), timing: GrindingVoiceTiming? = null): String =
+        chatReply(id, text, voice, alternatives, timing).message
+
+    fun chatReply(id: String, text: String, voice: Boolean,
+        alternatives: List<GrindingSpeechAlternative>, timing: GrindingVoiceTiming?): GrindingChatReply {
         val body = JSONObject().put("consultationId", id).put("message", text)
-        if (voice) body.put("inputMode", "voice")
+        if (voice) body.put("inputMode", "voice").put("voiceLateAnswer", true)
         if (voice && alternatives.isNotEmpty()) {
             body.put("speechAlternatives", JSONArray(alternatives.take(3).map { alt ->
                 JSONObject().put("text", alt.text).put("replacements", JSONArray(alt.replacements.map {
@@ -125,9 +156,22 @@ internal class GrindingApi(private val key: String) {
             }))
         }
         if (voice && timing != null) body.put("voiceTiming", JSONObject(timing.chatTiming()))
-        val response = postJson("assembly/business-hermes/chat", body, 190_000)
-        return sequenceOf("message", "clarificationMessage")
-            .mapNotNull { response.opt(it) as? String }.firstOrNull { it.isNotBlank() } ?: if (timing != null) "" else throw Rejected()
+        val response = postJson("assembly/business-hermes/chat", body, if (voice) 60_000 else 190_000)
+        val reply = grindingChatReply(response::opt)
+        if (timing == null && reply.message.isBlank()) throw Rejected()
+        return reply
+    }
+
+    fun voiceAnswer(id: String, pendingAnswerId: String, remainingMs: Long): GrindingVoiceAnswer {
+        val waitMs = minOf(20_000L, remainingMs)
+        val path = "assembly/business-hermes/consultations/$id/voice-answers/$pendingAnswerId?waitMs=$waitMs"
+        val (code, body) = try {
+            exchange(path, timeout = minOf(remainingMs, 25_000L).toInt())
+        } catch (e: Rejected) {
+            return grindingVoiceAnswer(e.status ?: throw e) { null }
+        }
+        val fields = if (code == 200) JSONObject(body) else null
+        return grindingVoiceAnswer(code) { fields?.opt(it) }
     }
 
     fun voiceTiming(id: String?, utteranceId: String, marks: Map<String, Any?>, delay: Long?) {
@@ -148,6 +192,12 @@ internal class GrindingApi(private val key: String) {
         timeout: Int = 10_000, headers: Map<String, String> = emptyMap(), allowEmpty: Boolean = false,
         // Only the voice upload and its warm-up reuse the socket; other requests close it as before.
         keepAlive: Boolean = false): JSONObject {
+        val (status, response) = exchange(path, body, contentType, timeout, headers, keepAlive)
+        return if (allowEmpty && status == 204) JSONObject() else JSONObject(response)
+    }
+
+    private fun exchange(path: String, body: ByteArray? = null, contentType: String = "application/json",
+        timeout: Int, headers: Map<String, String> = emptyMap(), keepAlive: Boolean = false): Pair<Int, String> {
         val connection = URL("${BuildConfig.HAIZEN_ORIGIN}/api/$path").openConnection() as HttpURLConnection
         try {
             connection.instanceFollowRedirects = false
@@ -166,7 +216,7 @@ internal class GrindingApi(private val key: String) {
             if (status != 429 && status in 300..499) throw Rejected(status)
             if (status !in 200..299) throw IOException("HTTP $status")
             val response = connection.inputStream.bufferedReader().use { it.readText() }
-            return if (allowEmpty && status == 204) JSONObject() else JSONObject(response)
+            return status to response
         } catch (e: Exception) {
             connection.disconnect()
             throw e

@@ -264,7 +264,7 @@ class GrindingActivity : ComponentActivity() {
     private fun checkIdle() {
         main.removeCallbacks(idleCheck)
         val now = SystemClock.elapsedRealtime()
-        if (editingKey || voice.state.busy || voice.speaking || auto != Auto.IDLE) idle.active(now)
+        if (editingKey || voice.state.busy || voice.speaking || voice.waitingForAnswer || auto != Auto.IDLE) idle.active(now)
         if (idle.sleepIfIdle(now)) {
             voice.clear()
             if (cameraStarted) camera.stop()
@@ -306,7 +306,7 @@ class GrindingActivity : ComponentActivity() {
         val order = orders.filter { cooldown.accept(it, now) }.firstOrNull() ?: return
         idle.active(now)
         if (editingKey || clientKey.isEmpty() || auto != Auto.IDLE) return
-        voice.clear()
+        voice.clear(forScan = true)
         if (recentDone.isRecent(order, now) || outbox.hasPending(order, GrindingAction.COMPLETE, GrindingAction.UNDO, GrindingAction.UNDO_ARRIVAL)) return
         if (recentArrivals.isRecent(order, now) || outbox.hasPending(order, GrindingAction.ARRIVAL)) {
             screen.showNotice("さっき着を付けました", order, "#3a4252")
