@@ -195,7 +195,8 @@ internal class Kiosk(private val activity: Activity, private val editKey: (() ->
             } else if (index == 3) returnToLock() else {
                 unlock()
                 when (index) {
-                    0 -> activity.startActivity(Intent(Settings.ACTION_SETTINGS))
+                    // A task of its own, so Home brings this app back instead of the settings.
+                    0 -> activity.startActivity(Intent(Settings.ACTION_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
                     1 -> openHome()
                     2 -> {
                         openHome()
