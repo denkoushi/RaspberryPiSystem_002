@@ -1,10 +1,11 @@
-import { getMobilePlacementRegisteredShelves, getMobilePlacementShelfMachines } from '../../api/client';
+import { getPartShelfHistory, getMobilePlacementRegisteredShelves, getMobilePlacementShelfMachines } from '../../api/client';
 
 import { canUseMobileNetwork, mobileRequest } from './connectivity';
 
 type Shelves = Awaited<ReturnType<typeof getMobilePlacementRegisteredShelves>>;
 type Machines = Awaited<ReturnType<typeof getMobilePlacementShelfMachines>>;
 
+const HISTORY_KEY = 'mobile-placement-part-shelf-history-v1';
 const SHELVES_KEY = 'mobile-placement-registered-shelves-v1';
 const MACHINES_KEY = 'mobile-placement-shelf-machines-v1';
 const savedAtKey = (key: string) => `${key}-saved-at`;
@@ -24,6 +25,19 @@ const validShelves = (value: unknown): value is Shelves => Boolean(value && type
 const validMachines = (value: unknown): value is Machines => Boolean(value && typeof value === 'object' && 'machines' in value && Array.isArray(value.machines) &&
     value.machines.every((name: unknown) => typeof name === 'string') && 'landmarks' in value && Array.isArray(value.landmarks) &&
     value.landmarks.every((name: unknown) => typeof name === 'string'));
+
+type HistoryResponse = Awaited<ReturnType<typeof getPartShelfHistory>>;
+function validHistory(value: unknown): value is HistoryResponse {
+  if (!value || typeof value !== 'object' || !('history' in value) || !value.history ||
+      typeof value.history !== 'object' || Array.isArray(value.history)) return false;
+  return Object.values(value.history).every((rows) => Array.isArray(rows) && rows.every((row) =>
+    typeof row?.shelfCodeRaw === 'string' && Number.isInteger(row.count) && row.count > 0 &&
+    typeof row.lastPlacedAt === 'string' && Number.isFinite(Date.parse(row.lastPlacedAt))));
+}
+
+export const readCachedPartShelfHistory = () => readCache(HISTORY_KEY, validHistory);
+export const getCachedPartShelfHistory = () =>
+  withShelfCache(HISTORY_KEY, getPartShelfHistory, readCachedPartShelfHistory(), true);
 
 export const readCachedRegisteredShelves = () => readCache(SHELVES_KEY, validShelves);
 export const readRegisteredShelvesSavedAt = () => readCache(savedAtKey(SHELVES_KEY), (value): value is number => typeof value === 'number');
