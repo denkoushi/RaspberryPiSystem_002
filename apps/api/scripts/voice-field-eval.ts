@@ -7,7 +7,8 @@ import { pipeline } from 'node:stream/promises';
 import type { PrismaClient } from '@prisma/client';
 import { env } from '../src/config/env.js';
 import { getSpeechHintWords, SPEECH_CHAT_CONTEXT } from '../src/services/assembly/procedure-speech-hints.js';
-import { buildReadingIndex, speechCandidates } from '../src/services/assembly/procedure-speech-reading.js';
+import { buildReadingIndex } from '../src/services/assembly/procedure-speech-reading.js';
+import { correctSpeech, MATCH_BUDGET_MS } from '../src/services/assembly/procedure-speech-to-text.service.js';
 import { addSpeechVocabulary, getSpeechIndex, readSpeechVocabulary, refreshSpeechVocabulary } from '../src/services/assembly/procedure-speech-vocabulary.js';
 
 type Row = {
@@ -265,14 +266,10 @@ export async function understandOnMain(db?: PrismaClient, vocabulary?: Set<strin
     let message = original;
     let speechAlternatives;
     if (env.PROCEDURE_SPEECH_TO_TEXT_HINTS_ENABLED && index?.readings.size) {
-      const matchStart = performance.now();
-      const { chosen, ranked } = speechCandidates(original, index);
-      if (Math.round((performance.now() - matchStart) * 100) / 100 <= 100 && ranked.length >= 2) {
-        message = chosen.text;
-        // localVoiceRoute は候補の文だけを読む。元の聞き取りを先頭に残す。
-        speechAlternatives = ranked.filter(c => c !== chosen)
-          .sort((a, b) => Number(b.text === original) - Number(a.text === original))
-          .slice(0, 2).map(c => ({ text: c.text, replacements: [] }));
+      const correction = correctSpeech(original, index);
+      if ('alternatives' in correction) {
+        message = correction.chosen.text;
+        speechAlternatives = correction.alternatives;
       }
     }
     const { question, route, reading } = await localVoiceRoute({ message, speechAlternatives, previousQuestion }, reader);
@@ -285,7 +282,7 @@ export async function understandOnMain(db?: PrismaClient, vocabulary?: Set<strin
   };
 }
 
-export async function evaluateUnderstanding(cases: Case[], understand: Understand, budgetMs = 100) {
+export async function evaluateUnderstanding(cases: Case[], understand: Understand, budgetMs = MATCH_BUDGET_MS) {
   const expected = { answer: 0, clarify: 0, decline: 0 };
   const outcomes = { ...expected, llm: 0 };
   const times: number[] = [];

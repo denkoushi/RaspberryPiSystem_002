@@ -204,7 +204,7 @@ try {
     ? (await import(pathToFileURL(resolve(modulePath)).href)).understand
     : await understandOnMain(db, path ? fieldWords : undefined);
   console.log('understanding', { adapter: modulePath ?? 'main', db: modulePath ? 'external' : Boolean(db), vocabulary: path ? 'pi5' : 'hints' });
-  const cases = readCases(new URL('../../../scripts/analysis/voice-homophone/cases.jsonl', import.meta.url));
+  const cases = readCases(new URL('./voice-eval-cases.jsonl', import.meta.url));
   // 読みの無い業務語は読み照合で直せない(成盤→製番 など)。直しの候補として数える。
   const gaps = async (label: string, vocabulary: Set<string>) => {
     const read = new Set([...(await buildReadingIndex(vocabulary)).readings.values()].flat());
