@@ -6,9 +6,9 @@ import org.junit.Test
 class KioskRulesTest {
     @Test fun onlyCornerCountsAndTriggerResets() {
         val taps = CornerTaps()
-        repeat(4) { assertFalse(taps.down(47.9f, 0f, 0)) }
-        assertFalse(taps.down(48f, 1f, 100))
-        assertFalse(taps.down(1f, 48f, 200))
+        repeat(4) { assertFalse(taps.down(95.9f, 0f, 0)) }
+        assertFalse(taps.down(96f, 1f, 100))
+        assertFalse(taps.down(1f, 96f, 200))
         assertTrue(taps.down(0f, 0f, 3000))
         assertFalse(taps.down(1f, 1f, 3000))
     }

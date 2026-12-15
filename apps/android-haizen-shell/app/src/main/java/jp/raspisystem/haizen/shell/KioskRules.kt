@@ -6,11 +6,14 @@ import java.util.Base64
 import javax.crypto.SecretKeyFactory
 import javax.crypto.spec.PBEKeySpec
 
+// The window starts under the status bar, so the corner reaches below it to the app's title.
+private const val CORNER_DP = 96f
+
 internal class CornerTaps {
     private val times = ArrayDeque<Long>()
 
     fun down(xDp: Float, yDp: Float, time: Long): Boolean {
-        if (xDp < 0 || yDp < 0 || xDp >= 48 || yDp >= 48) return false
+        if (xDp < 0 || yDp < 0 || xDp >= CORNER_DP || yDp >= CORNER_DP) return false
         while (times.isNotEmpty() && time - times.first() > 3000) times.removeFirst()
         times.addLast(time)
         if (times.size < 5) return false
