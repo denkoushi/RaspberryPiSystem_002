@@ -288,10 +288,10 @@ model InspectionRecord {
   inspectedAt           DateTime
   createdAt             DateTime            @default(now())
   updatedAt             DateTime            @updatedAt
-  measuringInstrument   MeasuringInstrument @relation(fields: [measuringInstrumentId], references: [id], onDelete: Cascade)
+  measuringInstrument   MeasuringInstrument @relation(fields: [measuringInstrumentId], references: [id], onDelete: Restrict)
   loan                  Loan?               @relation(fields: [loanId], references: [id], onDelete: SetNull)
   employee              Employee            @relation(fields: [employeeId], references: [id], onDelete: Restrict)
-  inspectionItem        InspectionItem      @relation(fields: [inspectionItemId], references: [id], onDelete: Cascade)
+  inspectionItem        InspectionItem      @relation(fields: [inspectionItemId], references: [id], onDelete: Restrict)
 
   @@index([measuringInstrumentId])
   @@index([loanId])
@@ -458,7 +458,7 @@ model RiggingInspectionRecord {
   notes         String?
   createdAt     DateTime         @default(now())
   updatedAt     DateTime         @updatedAt
-  riggingGear   RiggingGear      @relation(fields: [riggingGearId], references: [id], onDelete: Cascade)
+  riggingGear   RiggingGear      @relation(fields: [riggingGearId], references: [id], onDelete: Restrict)
   loan          Loan?            @relation(fields: [loanId], references: [id], onDelete: SetNull)
   employee      Employee         @relation(fields: [employeeId], references: [id], onDelete: Restrict)
 
@@ -7573,9 +7573,27 @@ model PalletTrackingObject {
 
   camera     PalletTrackingCamera?     @relation(fields: [cameraId], references: [id], onDelete: SetNull)
   detections PalletTrackingDetection[]
+  partLinks  PalletTrackingPartLink[]
 
   @@index([cameraId, lastSeenAt])
   @@map("pallet_tracking_objects")
+}
+
+model PalletTrackingPartLink {
+  id        String   @id @default(uuid())
+  siteKey   String
+  objectId  String
+  partKey   String
+  seiban    String
+  partName  String
+  color     String
+  createdAt DateTime @default(now())
+
+  object PalletTrackingObject @relation(fields: [objectId], references: [id], onDelete: Cascade)
+
+  @@unique([siteKey, objectId, partKey])
+  @@index([siteKey, objectId, createdAt])
+  @@map("pallet_tracking_part_links")
 }
 
 model PalletTrackingDetection {

@@ -21,6 +21,28 @@ Windowsでは `gradlew.bat` を使用します。アプリ名は「配膳」、�
 `jp.raspisystem.haizen.shell` です。旧OCR計測スパイクとは別アプリになります。
 同じ署名鍵を保持して更新してください。
 
+## 端末の固定(管理者にする)
+
+1. 固定する前に USB デバッグを有効にし、そのままにします。無効だと、暗証番号を忘れたりアプリが落ち続けたりしたときに、初期化しか復旧手段がない場合があります。
+2. 次のコマンドでアプリを入れ、管理者にします。設定 → アカウントですべてのアカウントを外すのは、`dpm set-device-owner` の実行時だけです。実行後は Google アカウントを入れ直せます。
+
+   - phone は `jp.raspisystem.haizen.shell`
+   - viewer は `jp.raspisystem.haizen.viewer`
+   - grinding は `jp.raspisystem.haizen.grinding`
+
+   ```sh
+   adb install -r <APK>
+   adb shell dpm set-device-owner <applicationId>/jp.raspisystem.haizen.shell.KioskAdminReceiver
+   ```
+
+   電源ボタンの長押しがアシスタントになっている端末(Xperia など)は、固定中に電源メニューが出ません。`adb shell settings put global power_button_long_press 1` で電源メニューにします。
+
+3. アプリを開き、暗証番号を決めます。
+4. 管理メニューを開くには、左上の題名付近（96dp 四方）を3秒以内に5回押します。暗証番号を入力します。
+5. 通常の端末に戻すには「管理者を外す」を選び、「外す」を押します。
+
+debug 版で暗証番号を忘れたら、USB デバッグで `adb shell run-as <applicationId> rm shared_prefs/kiosk_pin.xml` を実行します。アプリを強制停止して開き直すと決め直せます。
+
 ## 研削端末
 
 `./gradlew testGrindingDebugUnitTest assembleGrindingDebug` で研削 APK をビルドします。

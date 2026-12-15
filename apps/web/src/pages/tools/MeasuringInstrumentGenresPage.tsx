@@ -4,6 +4,7 @@ import { useMeasuringInstrumentGenreMutations, useMeasuringInstrumentGenres } fr
 import { ProtectedImage } from '../../components/ProtectedImage';
 import { Button } from '../../components/ui/Button';
 import { Card } from '../../components/ui/Card';
+import { ErrorBanner } from '../../components/ui/ErrorBanner';
 import { Input } from '../../components/ui/Input';
 import { useConfirm } from '../../contexts/ConfirmContext';
 
@@ -51,7 +52,11 @@ export function MeasuringInstrumentGenresPage() {
       tone: 'danger'
     });
     if (!shouldDelete) return;
-    await mutations.remove.mutateAsync(genreId);
+    try {
+      await mutations.remove.mutateAsync(genreId);
+    } catch {
+      return;
+    }
     if (editingGenre?.id === genreId) {
       resetForm();
     }
@@ -93,6 +98,7 @@ export function MeasuringInstrumentGenresPage() {
       </Card>
 
       <Card title="計測機器ジャンル一覧（画像1〜2枚）">
+        <ErrorBanner error={mutations.remove.error} fallback="削除に失敗しました" />
         {isLoading ? (
           <p className="text-sm text-slate-700">読み込み中…</p>
         ) : sortedGenres.length === 0 ? (

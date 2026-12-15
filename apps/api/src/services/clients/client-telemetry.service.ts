@@ -6,6 +6,7 @@ import { PrismaClientKnownRequestError } from '@prisma/client/runtime/client';
 
 import { prisma } from '../../lib/prisma.js';
 import { ApiError } from '../../lib/errors.js';
+import { isForeignKeyViolation } from '../../lib/prisma-errors.js';
 import { logger } from '../../lib/logger.js';
 import { invalidateSiteDirectory } from '../../lib/site-directory.js';
 import { loadAlertsDispatcherConfig, resolveRouteKey } from '../alerts/alerts-config.js';
@@ -267,7 +268,7 @@ export async function updateClientDevice(params: {
     if (error instanceof PrismaClientKnownRequestError && error.code === 'P2025') {
       throw new ApiError(404, 'クライアントデバイスが見つかりません');
     }
-    if (error instanceof PrismaClientKnownRequestError && error.code === 'P2003') {
+    if (isForeignKeyViolation(error)) {
       throw new ApiError(400, '指定された拠点は登録されていません', undefined, 'UNKNOWN_SITE');
     }
     throw error;

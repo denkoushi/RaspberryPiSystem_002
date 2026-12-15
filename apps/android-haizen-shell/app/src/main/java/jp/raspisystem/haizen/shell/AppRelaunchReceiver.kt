@@ -8,7 +8,9 @@ import android.content.Intent
 class AppRelaunchReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         if (intent.action != Intent.ACTION_MY_PACKAGE_REPLACED) return
-        val launch = context.packageManager.getLaunchIntentForPackage(context.packageName) ?: return
+        val launch = if (Kiosk.locksHome(context))
+            Kiosk.homeIntent(context.packageName)
+        else context.packageManager.getLaunchIntentForPackage(context.packageName) ?: return
         try {
             context.startActivity(launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
         } catch (_: Exception) { /* Background start refused; someone opens the app by hand. */ }
