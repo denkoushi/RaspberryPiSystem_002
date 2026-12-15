@@ -1,0 +1,40 @@
+import { getResolvedClientKey } from '../../../api/client';
+import { readProductionBuildConfig } from '../../../config/productionBuildConfig';
+import { readCached } from '../grindingPlanningBoard/offline/usePlanningBoardOfflineConfig';
+
+export const KIOSK_OFFLINE_SHELL_SCOPE = '/kiosk';
+export const KIOSK_OFFLINE_SHELL_SCRIPT = '/kiosk-offline-sw.js';
+
+let syncRequested = false;
+
+// Terminals are recognized by the cached planning-board offline flag.
+export function isKioskOfflineShellTerminal(): boolean {
+  try {
+    return readCached(getResolvedClientKey());
+  } catch {
+    return false;
+  }
+}
+
+export function syncKioskOfflineShell(): void {
+  if (readProductionBuildConfig().isDevelopment || !window.isSecureContext || !('serviceWorker' in navigator)) return;
+  if (syncRequested) return;
+  syncRequested = true;
+  try {
+    const container = navigator.serviceWorker;
+    const origin = window.location.origin;
+    const enabled = isKioskOfflineShellTerminal();
+    // Phones keep the '/kiosk/' worker; on terminals it would win over the '/kiosk' scope.
+    const staleScope = enabled ? `${origin}/kiosk/` : `${origin}${KIOSK_OFFLINE_SHELL_SCOPE}`;
+    const unregisterStale = Promise.resolve(container.getRegistrations()).then((registrations) =>
+      Promise.all(registrations.filter((registration) => registration.scope === staleScope)
+        .map((registration) => registration.unregister())));
+    if (!enabled) {
+      void unregisterStale.catch(() => {});
+      return;
+    }
+    void unregisterStale.catch(() => {})
+      .then(() => container.register(KIOSK_OFFLINE_SHELL_SCRIPT, { scope: KIOSK_OFFLINE_SHELL_SCOPE }))
+      .catch(() => {});
+  } catch { /* Registration must never block the app. */ }
+}

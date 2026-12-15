@@ -8,7 +8,7 @@ const storageKey = (clientKey: string | null | undefined) => `kiosk.planning-boa
 
 // The last server answer is kept per terminal so the page starts in the right mode
 // (no remount when the answer arrives) and still freezes when opened while offline.
-function readCached(clientKey: string | null | undefined) {
+export function readCached(clientKey: string | null | undefined) {
   try {
     return window.localStorage.getItem(storageKey(clientKey)) === 'true';
   } catch {

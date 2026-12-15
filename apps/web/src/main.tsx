@@ -7,10 +7,13 @@ import '@digital-go-jp/design-tokens/dist/tokens.css';
 import { postClientLogs } from './api/domains/clients';
 import { AppErrorBoundary } from './components/AppErrorBoundary';
 import { initializeKioskErrorTelemetry } from './features/kiosk/errorTelemetry';
+import { syncKioskOfflineShell } from './features/kiosk/offlineShell/registerKioskOfflineShell';
 import { isKioskViewerPath } from './features/mobile-app-shell/registerMobileAppShell';
 import './index.css';
 
 initializeKioskErrorTelemetry(postClientLogs);
+
+if (window.location.pathname === '/kiosk' || window.location.pathname.startsWith('/kiosk/')) syncKioskOfflineShell();
 
 const queryClient = new QueryClient({
   defaultOptions: {

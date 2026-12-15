@@ -1,5 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+vi.mock('../../api/client', () => ({ getResolvedClientKey: () => 'terminal-1' }));
+
 let register: ReturnType<typeof vi.fn>;
 let persist: ReturnType<typeof vi.fn>;
 beforeEach(() => {
@@ -45,6 +47,13 @@ describe('mobile app shell registration', () => {
     registerMobileAppShell(path);
     expect(register).not.toHaveBeenCalled();
     expect(persist).not.toHaveBeenCalled();
+  });
+
+  it('skips the /sw.js registration on terminals with the offline-shell flag', async () => {
+    localStorage.setItem('kiosk.planning-board.offline-enabled:terminal-1', 'true');
+    const { registerMobileAppShell } = await import('./registerMobileAppShell');
+    registerMobileAppShell('/kiosk/mobile-placement');
+    expect(register).not.toHaveBeenCalled();
   });
 
   it('registers when SPA navigation first reaches a target', async () => {
