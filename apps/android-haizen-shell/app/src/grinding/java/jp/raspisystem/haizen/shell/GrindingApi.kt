@@ -10,16 +10,19 @@ import java.util.UUID
 internal data class GrindingSpeechAlternative(val text: String, val replacements: List<Pair<String, String>>)
 internal data class GrindingTranscript(val text: String, val alternatives: List<GrindingSpeechAlternative> = emptyList())
 
+// The Boolean says whether this upload is the one stored for the utterance.
 internal fun sendGrindingAudio(wav: ByteArray, webm: ByteArray?,
-    send: (ByteArray, String) -> GrindingTranscript): GrindingTranscript {
+    send: (ByteArray, String, Boolean) -> GrindingTranscript): GrindingTranscript {
     if (webm != null) {
         try {
-            return send(webm, "webm")
+            return send(webm, "webm", true)
         } catch (e: GrindingApi.Rejected) {
             if (e.status != 400 && e.status != 415) throw e
         }
+        // The rejected WebM is already stored under this utterance; do not store a second copy.
+        return send(wav, "wav", false)
     }
-    return send(wav, "wav")
+    return send(wav, "wav", true)
 }
 
 internal class GrindingApi(private val key: String) {
@@ -72,12 +75,14 @@ internal class GrindingApi(private val key: String) {
     }
 
     fun warmUpSpeech() {
-        request("assembly/procedure-documents/dictation/speech-to-text")
+        request("assembly/procedure-documents/dictation/speech-to-text", keepAlive = true)
     }
 
     fun transcribe(wav: ByteArray, endRule: String? = null, utteranceId: String? = null,
         webm: ByteArray? = null): GrindingTranscript =
-        sendGrindingAudio(wav, webm) { audio, format -> uploadAudio(audio, format, endRule, utteranceId) }
+        sendGrindingAudio(wav, webm) { audio, format, stored ->
+            uploadAudio(audio, format, endRule, utteranceId?.takeIf { stored })
+        }
 
     private fun uploadAudio(audio: ByteArray, format: String, endRule: String?, utteranceId: String?): GrindingTranscript {
         val boundary = UUID.randomUUID().toString()
@@ -91,7 +96,7 @@ internal class GrindingApi(private val key: String) {
             buildMap {
                 endRule?.let { put("x-grinding-speech-end", it) }
                 utteranceId?.let { put("x-grinding-utterance-id", it) }
-            })
+            }, keepAlive = true)
         val rows = response.optJSONArray("alternatives")
         val alternatives = List(rows?.length() ?: 0) { index ->
             val row = rows!!.getJSONObject(index)
@@ -140,7 +145,9 @@ internal class GrindingApi(private val key: String) {
         request(path, body.toString().toByteArray(Charsets.UTF_8), timeout = timeout, allowEmpty = allowEmpty)
 
     private fun request(path: String, body: ByteArray? = null, contentType: String = "application/json",
-        timeout: Int = 10_000, headers: Map<String, String> = emptyMap(), allowEmpty: Boolean = false): JSONObject {
+        timeout: Int = 10_000, headers: Map<String, String> = emptyMap(), allowEmpty: Boolean = false,
+        // Only the voice upload and its warm-up reuse the socket; other requests close it as before.
+        keepAlive: Boolean = false): JSONObject {
         val connection = URL("${BuildConfig.HAIZEN_ORIGIN}/api/$path").openConnection() as HttpURLConnection
         try {
             connection.instanceFollowRedirects = false
@@ -163,6 +170,8 @@ internal class GrindingApi(private val key: String) {
         } catch (e: Exception) {
             connection.disconnect()
             throw e
+        } finally {
+            if (!keepAlive) connection.disconnect()
         }
     }
 }

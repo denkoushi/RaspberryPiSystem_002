@@ -58,7 +58,7 @@ internal object GrindingOpusEncoder {
         var inputDone = false
         var track = -1
         var wroteAudio = false
-        val deadline = SystemClock.elapsedRealtime() + 2_000
+        val deadline = SystemClock.elapsedRealtime() + 1_000
         while (SystemClock.elapsedRealtime() < deadline) {
             val input = if (inputDone) -1 else codec.dequeueInputBuffer(0)
             if (input >= 0) {

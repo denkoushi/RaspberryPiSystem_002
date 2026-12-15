@@ -14,8 +14,8 @@ class GrindingAudioTest {
         fun attempt(encoded: ByteArray?, status: Int?): Int? {
             sent.clear()
             return try {
-                sendGrindingAudio(wav, encoded) { audio, format ->
-                    sent.add(format)
+                sendGrindingAudio(wav, encoded) { audio, format, stored ->
+                    sent.add(if (stored) format else "$format-unstored")
                     assertSame(if (format == "webm") webm else wav, audio)
                     if (status != null) throw GrindingApi.Rejected(status)
                     GrindingTranscript("研削")
@@ -34,7 +34,7 @@ class GrindingAudioTest {
         assertEquals(listOf("webm"), sent)
         for (status in listOf(400, 415)) {
             assertEquals(status, attempt(webm, status))
-            assertEquals(listOf("webm", "wav"), sent)
+            assertEquals(listOf("webm", "wav-unstored"), sent)
         }
     }
 }
