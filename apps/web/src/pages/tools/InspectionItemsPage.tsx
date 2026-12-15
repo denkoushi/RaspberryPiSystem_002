@@ -1,6 +1,5 @@
 import { FormEvent, useState } from 'react';
 
-import { getApiErrorMessage } from '../../api/errors';
 import {
   useGenreInspectionItems,
   useGenreInspectionItemMutations,
@@ -8,6 +7,7 @@ import {
 } from '../../api/hooks';
 import { Button } from '../../components/ui/Button';
 import { Card } from '../../components/ui/Card';
+import { ErrorBanner } from '../../components/ui/ErrorBanner';
 import { Input } from '../../components/ui/Input';
 import { useConfirm } from '../../contexts/ConfirmContext';
 
@@ -166,11 +166,7 @@ export function InspectionItemsPage() {
       </Card>
 
       <Card title="点検項目一覧">
-        {mutations.remove.error ? (
-          <p role="alert" className="mb-4 rounded-lg bg-red-600 p-4 text-sm font-semibold text-white">
-            {getApiErrorMessage(mutations.remove.error, '削除に失敗しました')}
-          </p>
-        ) : null}
+        <ErrorBanner error={mutations.remove.error} fallback="削除に失敗しました" />
         {!genreId ? (
           <p className="text-sm text-slate-600">ジャンルを選択してください。</p>
         ) : !items ? (
