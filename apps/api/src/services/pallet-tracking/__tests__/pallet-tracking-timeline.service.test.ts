@@ -5,6 +5,7 @@ vi.mock('../../../lib/prisma.js', () => ({ prisma: {} }));
 import { buildTimeline } from '../pallet-tracking-timeline.service.js';
 import type { TimelineRepository } from '../pallet-tracking-timeline.service.js';
 
+const person = { box: [0, 0, 1, 1], keypoints: Array(17).fill([0.1, 0.2, 0.5]) };
 const from = new Date('2026-12-14T00:00:00Z');
 const at = (sec: number) => new Date(from.getTime() + sec * 1000);
 const calibration = [[0, 0, 0, 0], [1, 0, 1000, 0], [1, 1, 1000, 1000], [0, 1, 0, 1000]]
@@ -18,7 +19,8 @@ function repo(over: Partial<TimelineRepository> = {}): TimelineRepository {
   return {
     listCameras: async () => [{ id: 'cam-a', name: 'A', floorCalibration: null }, { id: 'cam-b', name: 'B', floorCalibration: calibration }],
     listFrames: async () => [
-      { id: 'f1', cameraId: 'cam-b', capturedAt: at(5) }, { id: 'f2', cameraId: 'cam-a', capturedAt: at(10.04) },
+      { id: 'f1', cameraId: 'cam-b', capturedAt: at(5), peopleMaskedAt: at(6), people: [person] },
+      { id: 'f2', cameraId: 'cam-a', capturedAt: at(10.04), peopleMaskedAt: null, people: [] },
     ],
     listDetections: async () => [
       detection('obj-2', 3, 20, 20, 400), detection('obj-1', 7, 10, -50, 100), detection('obj-1', 7, 15, -50, 100),
@@ -32,7 +34,7 @@ describe('buildTimeline', () => {
     const result = await buildTimeline({ from, to: at(3600) }, repo(), at(7200));
     expect(result.cameras).toEqual([{ id: 'cam-a', name: 'A', calibrated: false }, { id: 'cam-b', name: 'B', calibrated: true }]);
     expect(result.objects.map((o) => [o.id, o.label])).toEqual([['obj-1', 'P7'], ['obj-2', 'P3']]);
-    expect(result.frames).toEqual([[1, 5, 'f1'], [0, 10, 'f2']]);
+    expect(result.frames).toEqual([[1, 5, 'f1', [person]], [0, 10, null, []]]);
     expect(result.samples[0]).toEqual([0, 1, 10, 0.1, 0.2, 0.3, 0.4, 0.123, 100, null]);
     expect(result.samples).toHaveLength(3);
     // obj-1 は時間帯の前から見えていたので「置かれた」は P2 だけ

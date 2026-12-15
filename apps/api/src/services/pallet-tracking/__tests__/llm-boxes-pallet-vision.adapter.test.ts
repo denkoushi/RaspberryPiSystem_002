@@ -18,19 +18,23 @@ function thumbOf(base: number, changed = 0): Buffer {
 
 function setup(thumbs: Array<number | Buffer>, now: () => number = () => 0) {
   const detect = vi.fn().mockResolvedValue([[0.1, 0.1, 0.5, 0.5]]);
-  const analyzeBoxes = vi.fn().mockResolvedValue(featureResult);
+  const analyzeBoxes = vi.fn(async (_jpeg: Buffer, boxes: unknown[]): Promise<PalletVisionResult> =>
+    boxes.length ? featureResult : { ...featureResult, detections: [] });
   const queue = [...thumbs];
   const thumbnail = vi.fn(async () => { const t = queue.shift() ?? 0; return typeof t === 'number' ? thumbOf(t) : t; });
   return { detect, analyzeBoxes, adapter: new LlmBoxesPalletVisionAdapter({ detect, features: { analyzeBoxes }, thumbnail, now }) };
 }
 
 describe('LlmBoxesPalletVisionAdapter', () => {
-  it('does not call DGX when the LLM finds no tray', async () => {
+  it('receives people from DGX when the LLM finds no tray', async () => {
     const { adapter, detect, analyzeBoxes } = setup([]);
     detect.mockResolvedValue([]);
+    const people = [{ box: [0, 0, 1, 1] as [number, number, number, number], score: 0.6, keypoints: Array(17).fill([0.1, 0.2, 0.5]) }];
+    analyzeBoxes.mockResolvedValue({ ...featureResult, detections: [], people });
     const result = await adapter.analyze(Buffer.from('a'));
     expect(result.detections).toEqual([]);
-    expect(analyzeBoxes).not.toHaveBeenCalled();
+    expect(analyzeBoxes).toHaveBeenCalledWith(Buffer.from('a'), [], undefined);
+    expect(result.people).toEqual(people);
   });
   it('sends the LLM boxes to DGX', async () => {
     const { adapter, analyzeBoxes } = setup([]);

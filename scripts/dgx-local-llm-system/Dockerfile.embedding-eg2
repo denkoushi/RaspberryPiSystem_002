@@ -4,3 +4,6 @@
 FROM python:3.12-slim
 RUN pip install --no-cache-dir torch==2.14.1 torchvision==0.29.1 --index-url https://download.pytorch.org/whl/cpu \
  && pip install --no-cache-dir sentence-transformers==6.1.0 transformers==5.19.0 pillow==12.3.0
+RUN pip install --no-cache-dir numpy==2.5.5 opencv-python-headless==5.1.0.95 onnxruntime==1.32.0 tqdm==4.70.1 \
+ && pip install --no-cache-dir --no-deps rtmlib==0.0.16 \
+ && python -c "from rtmlib import YOLOX, RTMPose"

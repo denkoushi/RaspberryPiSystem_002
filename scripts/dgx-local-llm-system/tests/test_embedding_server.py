@@ -251,6 +251,47 @@ class PalletAnalyzeTests(unittest.TestCase):
         module.PALLET_WORKER = module.PalletWorker(spawn=fake_spawner(handler), clock=lambda: 0.0)
         return module
 
+    def test_person_pose_without_pallets(self):
+        import numpy as np
+
+        module = self.enabled()
+        module.PALLET_PERSON_POSE_ENABLED = True
+        det = Mock(return_value=np.array([[-1, 10, 150, 110]]))
+        pose = Mock(return_value=(np.array([[[50, 75]] * 17]), np.full((1, 17), 0.75)))
+        module.pallet_pose_models = lambda: (det, pose)
+        status, body = request(module, "POST", "/pallet/analyze", {"jpegBase64": jpeg_b64(), "boxes": []})
+        self.assertEqual(status, 200)
+        result = json.loads(body)
+        self.assertEqual(result["peopleModelId"], "rtmpose-m+yolox-m")
+        self.assertEqual(result["people"], [{
+            "box": [0, 0.1, 0.75, 1], "score": 0.75, "keypoints": [[0.25, 0.75, 0.75]] * 17,
+        }])
+
+    def test_person_pose_disabled(self):
+        module = self.enabled()
+        module.pallet_pose_models = Mock()
+        result = module.analyze_pallet(base64.b64decode(jpeg_b64()), [[0, 0, 1, 1]])
+        module.pallet_pose_models.assert_not_called()
+        self.assertNotIn("people", result)
+        self.assertNotIn("peopleModelId", result)
+
+    def test_person_pose_failure_keeps_pallets(self):
+        module = self.enabled()
+        module.PALLET_PERSON_POSE_ENABLED = True
+        module.pallet_pose_models = Mock(side_effect=RuntimeError())
+        result = module.analyze_pallet(base64.b64decode(jpeg_b64()), [[0, 0, 1, 1]])
+        self.assertEqual(len(result["detections"]), 1)
+        self.assertNotIn("people", result)
+        self.assertNotIn("peopleModelId", result)
+
+    def test_no_person_does_not_pose_whole_image(self):
+        module = self.enabled()
+        module.PALLET_PERSON_POSE_ENABLED = True
+        pose = Mock()
+        module.pallet_pose_models = lambda: (lambda image: [], pose)
+        self.assertEqual(module.analyze_pallet(base64.b64decode(jpeg_b64()), [])["people"], [])
+        pose.assert_not_called()
+
     def test_disabled_returns_404(self):
         module = load_module()
         status, _ = request(module, "POST", "/pallet/analyze", {"jpegBase64": jpeg_b64()})

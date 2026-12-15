@@ -32,6 +32,7 @@ from __future__ import annotations
 import base64
 import json
 import math
+from functools import cache
 import os
 import sys
 import threading
@@ -58,6 +59,7 @@ if TRUNCATE_DIM is not None and TRUNCATE_DIM < 1:
     raise ValueError("EMBEDDING_TRUNCATE_DIM must be at least 1")
 
 PALLET_VISION_ENABLED = (os.environ.get("PALLET_VISION_ENABLED") or "").strip().lower() in ("1", "true", "yes", "on")
+PALLET_PERSON_POSE_ENABLED = (os.environ.get("PALLET_PERSON_POSE_ENABLED") or "").strip().lower() in ("1", "true", "yes", "on")
 PALLET_EMBED_HF_MODEL = (os.environ.get("PALLET_EMBED_HF_MODEL") or "facebook/dinov3-vitb16-pretrain-lvd1689m").strip()
 PALLET_TORCH_THREADS = int((os.environ.get("PALLET_TORCH_THREADS") or "8").strip())
 PALLET_MODEL_ID = "llm-boxes+dinov3-vitb16"
@@ -243,6 +245,47 @@ def check_pallet_image(jpeg: bytes) -> tuple[int, int]:
     return width, height
 
 
+@cache
+def pallet_pose_models():
+    # 子プロセスの初回だけ取得し、既存の永続ボリュームを使う。
+    os.environ["XDG_CACHE_HOME"] = "/root/.cache/huggingface"
+    from rtmlib import YOLOX, RTMPose
+
+    root = "https://download.openmmlab.com/mmpose/v1/projects/rtmposev1/onnx_sdk/"
+    det = YOLOX(
+        onnx_model=root + "yolox_m_8xb8-300e_humanart-c2c7a14a.zip",
+        model_input_size=(640, 640), backend="onnxruntime", device="cpu",
+    )
+    pose = RTMPose(
+        onnx_model=root + "rtmpose-m_simcc-body7_pt-body7_420e-256x192-e48f03d0_20230504.zip",
+        model_input_size=(192, 256), backend="onnxruntime", device="cpu",
+    )
+    return det, pose
+
+
+def pallet_people(image):
+    import numpy as np
+
+    det, pose = pallet_pose_models()
+    bgr = np.asarray(image)[:, :, ::-1].copy()
+    boxes = det(bgr)
+    if len(boxes) == 0:
+        return []
+    points, scores = pose(bgr, bboxes=boxes)
+    if points.shape != (len(boxes), 17, 2) or scores.shape != (len(boxes), 17):
+        raise ValueError("unexpected pose shape")
+    if not all(np.isfinite(a).all() for a in (boxes, points, scores)):
+        raise ValueError("non-finite pose")
+    xy = np.clip(points / image.size, 0, 1)
+    confidence = np.clip(scores, 0, 1)
+    keypoints = np.dstack((xy, confidence)).tolist()
+    # YOLOX は枠だけを返すため、人物の score は 17 点の平均信頼度とする。
+    return [
+        {"box": box, "score": float(confidence[i].mean()), "keypoints": keypoints[i]}
+        for i, box in enumerate(np.clip(np.asarray(boxes) / (image.size * 2), 0, 1).tolist())
+    ]
+
+
 def run_pallet_analysis(backend, jpeg: bytes, boxes: list[list[float]]) -> dict[str, object]:
     """子プロセスの中で動く本体。backend は embed を持つ。boxes は 0〜1 に正規化した枠。"""
     import numpy as np
@@ -268,7 +311,13 @@ def run_pallet_analysis(backend, jpeg: bytes, boxes: list[list[float]]) -> dict[
                 "embeddingBase64": base64.b64encode(vector.astype("<f4").tobytes()).decode("ascii"),
             }
         )
-    return {"modelId": PALLET_MODEL_ID, "width": width, "height": height, "detections": detections}
+    result = {"modelId": PALLET_MODEL_ID, "width": width, "height": height, "detections": detections}
+    if PALLET_PERSON_POSE_ENABLED:
+        try:
+            result.update(people=pallet_people(image), peopleModelId="rtmpose-m+yolox-m")
+        except Exception as exc:
+            print(f"[dgx-embedding-server] person pose failed: {type(exc).__name__}", file=sys.stderr)
+    return result
 
 
 def pallet_child_main(conn) -> None:
@@ -280,7 +329,7 @@ def pallet_child_main(conn) -> None:
         except (EOFError, OSError):
             return
         try:
-            if backend is None:
+            if backend is None and request[1]:
                 try:
                     backend = PalletBackend()
                 except Exception as exc:
@@ -390,8 +439,7 @@ def get_pallet_worker() -> PalletWorker:
 
 def analyze_pallet(jpeg: bytes, boxes: list[list[float]]) -> dict[str, object]:
     width, height = check_pallet_image(jpeg)
-    if not boxes:
-        # 枠が無ければ DINOv3 も子プロセスも使わない
+    if not boxes and not PALLET_PERSON_POSE_ENABLED:
         return {"modelId": PALLET_MODEL_ID, "width": width, "height": height, "detections": []}
     return get_pallet_worker().analyze(jpeg, boxes)
 

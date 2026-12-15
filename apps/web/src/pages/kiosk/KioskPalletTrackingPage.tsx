@@ -179,7 +179,7 @@ export function KioskPalletTrackingPage() {
     const src = tr ? sampleAt(groups[tr.from] ?? [], t, cam, stale) : null;
     const inset = tr && src ? { color: objectColor(objects[tr.from]), label: objects[tr.from].label, x1: src.x1, y1: src.y1, x2: src.x2, y2: src.y2 } : null;
     const caption = `${cameras[cam]?.name ?? ''}  ${formatClock(fromSec + t, true)}`;
-    return drawCamera(ctx, w, h, { image, caption, boxes, inset });
+    return drawCamera(ctx, w, h, { image, caption, boxes, inset, people: frame?.people });
   };
   const drawMapPane = (ctx: CanvasRenderingContext2D, w: number, h: number) => {
     const markers: MapMarker[] = [];

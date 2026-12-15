@@ -16,7 +16,10 @@ export const timelineQuerySchema = z.object({
 });
 
 export type TimelineCamera = { id: string; name: string; floorCalibration: unknown };
-export type TimelineFrameRow = { id: string; cameraId: string; capturedAt: Date };
+export type TimelineFrameRow = {
+  id: string; cameraId: string; capturedAt: Date; peopleMaskedAt: Date | null;
+  people: { box: unknown; keypoints: unknown }[];
+};
 export type TimelineDetectionRow = {
   cameraId: string; capturedAt: Date; objectId: string; box: unknown; load: number; xMm: number | null; yMm: number | null;
   object: { seq: number; firstSeenAt: Date; lastSeenAt: Date };
@@ -34,7 +37,12 @@ export const prismaTimelineRepository: TimelineRepository = {
     select: { id: true, name: true, floorCalibration: true }, orderBy: { createdAt: 'asc' },
   }),
   listFrames: (from, to) => prisma.palletTrackingFrame.findMany({
-    where: { capturedAt: { gte: from, lte: to } }, select: { id: true, cameraId: true, capturedAt: true }, orderBy: { capturedAt: 'asc' },
+    where: { capturedAt: { gte: from, lte: to } },
+    select: {
+      id: true, cameraId: true, capturedAt: true, peopleMaskedAt: true,
+      people: { select: { box: true, keypoints: true } },
+    },
+    orderBy: { capturedAt: 'asc' },
   }),
   listDetections: async (from, to) => {
     const rows = await prisma.palletTrackingDetection.findMany({
@@ -115,7 +123,9 @@ export async function buildTimeline(
     objects,
     frames: frames.flatMap((f) => {
       const camera = cameraIndex.get(f.cameraId);
-      return camera === undefined ? [] : [[camera, tSec(f.capturedAt), f.id] as [number, number, string]];
+      return camera === undefined ? [] : [
+        [camera, tSec(f.capturedAt), f.peopleMaskedAt ? f.id : null, f.people] as const,
+      ];
     }),
     samples: samples.map((s) => [s.object, s.camera, s.t, ...s.box, s.load, s.xMm, s.yMm]),
     events,

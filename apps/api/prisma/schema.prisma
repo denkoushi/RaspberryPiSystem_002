@@ -7530,6 +7530,8 @@ model PalletTrackingFrame {
   height     Int
   status     PalletTrackingFrameStatus @default(pending)
   analyzedAt DateTime?
+  peopleMaskedAt DateTime? @map("people_masked_at")
+  people     PalletTrackingPerson[]
 
   camera     PalletTrackingCamera      @relation(fields: [cameraId], references: [id], onDelete: Cascade)
   detections PalletTrackingDetection[]
@@ -7537,6 +7539,22 @@ model PalletTrackingFrame {
   @@index([cameraId, capturedAt])
   @@index([status, capturedAt])
   @@map("pallet_tracking_frames")
+}
+
+model PalletTrackingPerson {
+  id         String   @id @default(uuid())
+  frameId    String
+  cameraId   String
+  capturedAt DateTime
+  box        Json
+  score      Float
+  keypoints  Json
+
+  frame PalletTrackingFrame @relation(fields: [frameId], references: [id], onDelete: Cascade)
+
+  @@index([frameId])
+  @@index([cameraId, capturedAt])
+  @@map("pallet_tracking_people")
 }
 
 model PalletTrackingObject {

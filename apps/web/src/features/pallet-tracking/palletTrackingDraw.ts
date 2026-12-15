@@ -1,3 +1,5 @@
+import type { PalletTrackingPerson } from '../../api/client';
+
 export type CameraBox = { index: number; label: string; color: string; x1: number; y1: number; x2: number; y2: number; selected: boolean };
 export type CameraInset = { color: string; label: string; x1: number; y1: number; x2: number; y2: number };
 export type MapMarker = { index: number; label: string; color: string; x: number; y: number; selected: boolean };
@@ -29,11 +31,17 @@ function tag(ctx: CanvasRenderingContext2D, text: string, color: string, x: numb
   ctx.fillText(text, x + 6, y + 12);
 }
 
+const BONES = [
+  [5, 7], [7, 9], [6, 8], [8, 10], [5, 6], [5, 11], [6, 12],
+  [11, 12], [11, 13], [13, 15], [12, 14], [14, 16], [0, 5], [0, 6]
+];
+const PERSON_COLOR = '#d9ff3f';
+
 export function drawCamera(
   ctx: CanvasRenderingContext2D,
   w: number,
   h: number,
-  frame: { image: HTMLImageElement | null; caption: string; boxes: CameraBox[]; inset: CameraInset | null }
+  frame: { image: HTMLImageElement | null; caption: string; boxes: CameraBox[]; inset: CameraInset | null; people?: PalletTrackingPerson[] }
 ): Hit[] {
   const hits: Hit[] = [];
   ctx.fillStyle = '#2b2e30';
@@ -63,6 +71,39 @@ export function drawCamera(
     ctx.strokeRect(x, y, bw, bh);
     tag(ctx, b.label, b.color, x, Math.max(0, y - 22));
     hits.push([b.index, x + bw / 2, y + bh / 2]);
+  }
+  for (const { box: [x1, y1, x2, y2], keypoints } of frame.people ?? []) {
+    const dx = (x2 - x1) * 0.08;
+    const dy = (y2 - y1) * 0.05;
+    const left = ox + Math.max(0, x1 - dx) * iw;
+    const top = oy + Math.max(0, y1 - dy) * ih;
+    const right = ox + Math.min(1, x2 + dx) * iw;
+    const bottom = oy + Math.min(1, y2 + dy) * ih;
+    ctx.save();
+    ctx.strokeStyle = PERSON_COLOR;
+    ctx.lineWidth = 2;
+    ctx.strokeRect(left, top, right - left, bottom - top);
+    ctx.lineWidth = 3;
+    ctx.lineCap = 'round';
+    const points = keypoints.map(([x, y, score]) => score >= 0.3 ? { x: ox + x * iw, y: oy + y * ih } : null);
+    ctx.beginPath();
+    for (const [a, b] of BONES) {
+      const start = points[a];
+      const end = points[b];
+      if (!start || !end) continue;
+      ctx.moveTo(start.x, start.y);
+      ctx.lineTo(end.x, end.y);
+    }
+    ctx.stroke();
+    ctx.fillStyle = '#fff';
+    points.forEach((p, i) => {
+      if (!p || (i > 0 && i < 5)) return;
+      ctx.beginPath();
+      ctx.arc(p.x, p.y, i === 0 ? 4.5 : 3, 0, Math.PI * 2);
+      ctx.fill();
+    });
+    tag(ctx, '人', PERSON_COLOR, left, Math.max(0, top - 22));
+    ctx.restore();
   }
   const inset = frame.inset;
   if (inset) {

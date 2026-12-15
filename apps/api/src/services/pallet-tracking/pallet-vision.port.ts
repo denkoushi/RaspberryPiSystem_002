@@ -9,7 +9,14 @@ export type PalletVisionDetection = {
   embedding: Float32Array;
 };
 
+export type PalletPerson = {
+  box: Box;
+  score: number;
+  keypoints: [number, number, number][];
+};
+
 export type PalletVisionResult = {
+  people?: PalletPerson[];
   modelId: string;
   detections: PalletVisionDetection[];
   /** 変化の無いコマで前の結果を使い回したもの。確認(確定への加算・特徴の更新)には数えない */

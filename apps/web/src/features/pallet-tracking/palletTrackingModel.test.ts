@@ -78,7 +78,13 @@ describe('groupSamples / sampleAt', () => {
 });
 
 describe('frames', () => {
-  const lists = framesByCamera([[0, 30, 'c'], [0, 0, 'a'], [1, 10, 'x'], [0, 15, 'b']], 2);
+  const lists = framesByCamera([[0, 30, 'c', []], [0, 0, 'a', []], [1, 10, 'x', []], [0, 15, 'b', []]], 2);
+
+  it('keeps unavailable frames on the time axis without preloading them', () => {
+    const [list] = framesByCamera([[0, 0, 'a', []], [0, 5, null, []], [0, 10, 'b', []]], 1);
+    expect(list[frameIndexAt(list, 6)].id).toBeNull();
+    expect(upcomingFrameIds(list, 0, 2)).toEqual(['b']);
+  });
 
   it('groups per camera in time order', () => {
     expect(lists[0].map((f) => f.id)).toEqual(['a', 'b', 'c']);
