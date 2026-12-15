@@ -1,7 +1,8 @@
 import { assertMachineNfcUidAvailable } from '../../lib/nfc-uid-availability.js';
+import { isForeignKeyViolation } from '../../lib/prisma-errors.js';
 import { prisma } from '../../lib/prisma.js';
 import { ApiError } from '../../lib/errors.js';
-import { RiggingStatus, Prisma } from '@prisma/client';
+import { RiggingStatus, type Prisma } from '@prisma/client';
 
 export interface RiggingGearInput {
   name: string;
@@ -136,7 +137,7 @@ export class RiggingGearService {
         return tx.riggingGear.delete({ where: { id } });
       });
     } catch (error) {
-      if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2003') {
+      if (isForeignKeyViolation(error)) {
         throw new ApiError(409, '点検記録のある吊具は削除できません');
       }
       throw error;
