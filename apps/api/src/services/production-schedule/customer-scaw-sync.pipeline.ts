@@ -1,6 +1,6 @@
 /**
  * Gmail 件名 CustomerSCAW の CSV を取り込んだ実行について、MH/SH winner 行の FHINMEI と
- * FANKENMEI を正規化照合し `ProductionScheduleFseibanCustomerScaw` を source 単位で全置換する。
+ * FANKENMEI を正規化照合し `ProductionScheduleFseibanCustomerScaw` へ取り込みごとに足していく(前の回の製番は消さない)。
  */
 import { Prisma, type PrismaClient } from '@prisma/client';
 
@@ -192,7 +192,11 @@ export function buildFseibanToCustomerFromProductionRows(
   return out;
 }
 
-export async function runCustomerScawReplacementTransaction(
+/**
+ * 取り込みごとに対応表へ足していく。今回の CSV に無い製番の行は消さない。
+ * 同じ製番が既にあれば、客先名が同じでも違っても何もしない(先に入った値を残す。updatedAt も変えない)。
+ */
+export async function runCustomerScawMergeTransaction(
   client: PrismaClient,
   params: {
     resultMeta: Omit<CustomerScawSyncResult, 'upserted' | 'pruned'>;
@@ -201,50 +205,28 @@ export async function runCustomerScawReplacementTransaction(
 ): Promise<CustomerScawSyncResult> {
   return client.$transaction(
     async (tx) => {
-      const pruneResult = await tx.productionScheduleFseibanCustomerScaw.deleteMany({
-        where: { sourceCsvDashboardId: PRODUCTION_SCHEDULE_CUSTOMER_SCAW_DASHBOARD_ID },
-      });
-
-      let inserted = 0;
+      let changed = 0;
       for (let i = 0; i < params.createInputs.length; i += CREATE_MANY_CHUNK_SIZE) {
         const chunk = params.createInputs.slice(i, i + CREATE_MANY_CHUNK_SIZE);
         if (chunk.length === 0) continue;
-        const batch = await tx.productionScheduleFseibanCustomerScaw.createMany({ data: chunk });
-        inserted += batch.count;
-      }
-
-      if (inserted !== params.createInputs.length) {
-        throw new Error(
-          `[CustomerScawSync] insert count mismatch: expected ${params.createInputs.length}, got ${inserted}`
+        const values = Prisma.join(
+          chunk.map(
+            (row) =>
+              Prisma.sql`(gen_random_uuid()::text, ${row.sourceCsvDashboardId}, ${row.fseiban}, ${row.customerName}, now(), now())`
+          )
         );
+        changed += await tx.$executeRaw`
+          INSERT INTO "ProductionScheduleFseibanCustomerScaw"
+            ("id", "sourceCsvDashboardId", "fseiban", "customerName", "createdAt", "updatedAt")
+          VALUES ${values}
+          ON CONFLICT ("sourceCsvDashboardId", "fseiban") DO NOTHING
+        `;
       }
 
       return {
         ...params.resultMeta,
-        upserted: inserted,
-        pruned: pruneResult.count,
-      };
-    },
-    {
-      maxWait: REPLACEMENT_TX_MAX_WAIT_MS,
-      timeout: REPLACEMENT_TX_TIMEOUT_MS,
-    }
-  );
-}
-
-export async function runCustomerScawClearTransaction(
-  client: PrismaClient,
-  resultMeta: Omit<CustomerScawSyncResult, 'upserted' | 'pruned'>
-): Promise<CustomerScawSyncResult> {
-  return client.$transaction(
-    async (tx) => {
-      const pruneResult = await tx.productionScheduleFseibanCustomerScaw.deleteMany({
-        where: { sourceCsvDashboardId: PRODUCTION_SCHEDULE_CUSTOMER_SCAW_DASHBOARD_ID },
-      });
-      return {
-        ...resultMeta,
-        upserted: 0,
-        pruned: pruneResult.count,
+        upserted: changed,
+        pruned: 0,
       };
     },
     {
