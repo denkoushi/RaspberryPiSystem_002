@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { PrismaClientKnownRequestError } from '@prisma/client/runtime/client';
 
 import { ApiError } from '../../../lib/errors.js';
 import { prisma } from '../../../lib/prisma.js';
@@ -43,14 +44,18 @@ describe('InspectionItemService', () => {
   });
 
   it('update は対象がない場合404を返す', async () => {
-    vi.mocked(prisma.inspectionItem.update).mockRejectedValue(new Error('not found'));
+    vi.mocked(prisma.inspectionItem.update).mockRejectedValue(
+      new PrismaClientKnownRequestError('not found', { code: 'P2025', clientVersion: 'test' })
+    );
 
     await expect(service.update('missing', { name: '更新' })).rejects.toThrow(ApiError);
     await expect(service.update('missing', { name: '更新' })).rejects.toThrow('点検項目が見つかりません');
   });
 
   it('delete は対象がない場合404を返す', async () => {
-    vi.mocked(prisma.inspectionItem.delete).mockRejectedValue(new Error('not found'));
+    vi.mocked(prisma.inspectionItem.delete).mockRejectedValue(
+      new PrismaClientKnownRequestError('not found', { code: 'P2025', clientVersion: 'test' })
+    );
 
     await expect(service.delete('missing')).rejects.toThrow('点検項目が見つかりません');
   });

@@ -48,6 +48,7 @@ async function resetTorqueTrainingTestData(): Promise<void> {
   await prisma.torqueWrenchSettingHistory.deleteMany({});
   await prisma.torqueWrenchCapabilityGroupModel.deleteMany({});
   await prisma.torqueWrenchProfile.deleteMany({});
+  await prisma.inspectionRecord.deleteMany({});
   await prisma.measuringInstrument.deleteMany({});
   await prisma.torqueWrenchCapabilityGroup.deleteMany({});
   await prisma.torqueWrenchModel.deleteMany({});

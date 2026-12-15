@@ -221,6 +221,46 @@ describe('measuring instrument genres integration', () => {
     });
   });
 
+  it('点検記録がある間は計測機器・点検項目・ジャンルを削除できない', async () => {
+    const genre = await prisma.measuringInstrumentGenre.create({ data: { name: randomUUID() } });
+    const instrument = await prisma.measuringInstrument.create({
+      data: { name: '削除テスト', managementNumber: randomUUID(), genreId: genre.id }
+    });
+    const item = await prisma.inspectionItem.create({
+      data: { genreId: genre.id, name: '点検項目', content: '点検', criteria: 'OK', method: '目視', order: 1 }
+    });
+    const employee = await createTestEmployee();
+    recordEmployeeIds.push(employee.id);
+    const record = await prisma.inspectionRecord.create({
+      data: {
+        measuringInstrumentId: instrument.id, inspectionItemId: item.id,
+        employeeId: employee.id, result: 'PASS', inspectedAt: new Date()
+      }
+    });
+    // ジャンルの割り当てを外し、点検項目経由の連鎖削除も確認する。
+    await prisma.measuringInstrument.update({ where: { id: instrument.id }, data: { genreId: null } });
+    const targets = [
+      [`/api/measuring-instruments/${instrument.id}`, '点検記録のある計測機器は削除できません'],
+      [`/api/inspection-items/${item.id}`, '点検記録のある点検項目は削除できません'],
+      [`/api/measuring-instrument-genres/${genre.id}`, '点検記録のある点検項目を含むジャンルは削除できません']
+    ] as const;
+    for (const [url, message] of targets) {
+      const response = await app.inject({ method: 'DELETE', url, headers: createAuthHeader(adminToken) });
+      expect(response.statusCode).toBe(409);
+      expect(response.json().message).toBe(message);
+      expect(await prisma.inspectionRecord.findUnique({ where: { id: record.id } })).toEqual(record);
+    }
+
+    await prisma.inspectionRecord.delete({ where: { id: record.id } });
+    for (const [url] of targets) {
+      const response = await app.inject({ method: 'DELETE', url, headers: createAuthHeader(adminToken) });
+      expect(response.statusCode).toBe(200);
+    }
+    expect(await prisma.measuringInstrument.findUnique({ where: { id: instrument.id } })).toBeNull();
+    expect(await prisma.inspectionItem.findUnique({ where: { id: item.id } })).toBeNull();
+    expect(await prisma.measuringInstrumentGenre.findUnique({ where: { id: genre.id } })).toBeNull();
+  });
+
   it('stores uploaded genre images under PHOTO_STORAGE_DIR and serves them back', async () => {
     const tempStorageDir = await mkdtemp(path.join(tmpdir(), 'genre-image-storage-'));
     const previousFileStorageRoot = process.env.FILE_STORAGE_ROOT;

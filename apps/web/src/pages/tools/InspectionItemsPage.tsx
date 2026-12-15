@@ -7,6 +7,7 @@ import {
 } from '../../api/hooks';
 import { Button } from '../../components/ui/Button';
 import { Card } from '../../components/ui/Card';
+import { ErrorBanner } from '../../components/ui/ErrorBanner';
 import { Input } from '../../components/ui/Input';
 import { useConfirm } from '../../contexts/ConfirmContext';
 
@@ -80,7 +81,11 @@ export function InspectionItemsPage() {
       tone: 'danger'
     });
     if (!shouldDelete) return;
-    await mutations.remove.mutateAsync(id);
+    try {
+      await mutations.remove.mutateAsync(id);
+    } catch {
+      return;
+    }
     if (editingItem?.id === id) {
       resetForm();
     }
@@ -161,6 +166,7 @@ export function InspectionItemsPage() {
       </Card>
 
       <Card title="点検項目一覧">
+        <ErrorBanner error={mutations.remove.error} fallback="削除に失敗しました" />
         {!genreId ? (
           <p className="text-sm text-slate-600">ジャンルを選択してください。</p>
         ) : !items ? (
