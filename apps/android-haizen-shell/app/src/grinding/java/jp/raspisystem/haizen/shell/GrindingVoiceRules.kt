@@ -189,6 +189,7 @@ internal class GrindingVoiceTiming(val utteranceId: String) {
     @Volatile var transcribeDoneMs: Long? = null
     @Volatile var chatSendMs: Long? = null
     @Volatile var answerReceivedMs: Long? = null
+    @Volatile var lateAnswerReceivedMs: Long? = null
 
     fun elapsed(now: Long) = now - requireNotNull(recording).start
 
@@ -200,12 +201,13 @@ internal class GrindingVoiceTiming(val utteranceId: String) {
         )
     }
 
-    fun marks(outcome: String, ttsStartMs: Long?) = with(requireNotNull(recording)) {
+    fun marks(outcome: String, ttsStartMs: Long?, lateTtsStartMs: Long? = null) = with(requireNotNull(recording)) {
         mapOf(
             "recordStartAt" to recordStartAt, "lastVoiceMs" to lastVoiceMs,
             "recordStopMs" to recordStopMs, "transcribeSendMs" to transcribeSendMs,
             "transcribeDoneMs" to transcribeDoneMs, "chatSendMs" to chatSendMs,
             "answerReceivedMs" to answerReceivedMs, "ttsStartMs" to ttsStartMs,
+            "lateAnswerReceivedMs" to lateAnswerReceivedMs, "lateTtsStartMs" to lateTtsStartMs,
             "endReason" to end.name, "endRule" to endRule, "outcome" to outcome
         )
     }
