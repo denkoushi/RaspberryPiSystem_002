@@ -30,11 +30,11 @@ export function usePlanningBoardShelfWindow(columns: readonly SeibanShelfColumn[
       current.canScrollLeft === canScrollLeft && current.canScrollRight === canScrollRight
       ? current : { start, end, canScrollLeft, canScrollRight });
   }, []);
-  const scrollPage = (direction: -1 | 1) => {
+  const scrollPage = (direction: -1 | 1, behavior: ScrollBehavior = 'smooth') => {
     const element = viewport.current;
     if (!element) return;
     const columnsPerPage = Math.max(1, Math.floor(element.clientWidth / SHELF_COLUMN_STRIDE));
-    element.scrollBy({ left: direction * columnsPerPage * SHELF_COLUMN_STRIDE, behavior: 'smooth' });
+    element.scrollBy({ left: direction * columnsPerPage * SHELF_COLUMN_STRIDE, behavior });
   };
   useLayoutEffect(() => {
     const element = viewport.current;
