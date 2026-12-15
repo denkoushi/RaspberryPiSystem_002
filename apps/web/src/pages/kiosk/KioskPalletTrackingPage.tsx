@@ -79,7 +79,6 @@ export function KioskPalletTrackingPage() {
   const rangeSec = Math.max(1, tl ? (Date.parse(tl.to) - Date.parse(tl.from)) / 1000 : (range.toMs - range.fromMs) / 1000);
   const cameras = tl?.cameras ?? [];
   const objects = tl?.objects ?? [];
-  const { parts, change, failed } = usePalletPartLinks(objects, LIVE_REFRESH_MS);
   const hitAt = (x: number, y: number) => {
     const index = cameraDrop.current?.(x, y) ?? mapDrop.current?.(x, y);
     return index == null ? null : objects[index]?.id ?? null;
@@ -87,11 +86,16 @@ export function KioskPalletTrackingPage() {
   const groups = useMemo(() => (tl ? groupSamples(tl) : []), [tl]);
   const frameLists = useMemo(() => (tl ? framesByCamera(tl.frames, tl.cameras.length) : []), [tl]);
 
+  const lastFrame = Math.max(-1, ...frameLists.map((l) => l.at(-1)?.t ?? -1));
   if (at === null && tl && tl.from === fromIso) {
-    const lastFrame = Math.max(-1, ...frameLists.map((l) => l.at(-1)?.t ?? -1));
     setAt(fromSec + (lastFrame >= 0 ? lastFrame : rangeSec));
   }
   const t = clamp((at ?? fromSec + rangeSec) - fromSec, 0, rangeSec);
+
+  // 最新コマでは撮影後に結び付けた札もすぐに見せる。
+  const history = mode === 'date' || playing || Math.round(t * 1000) < Math.round(lastFrame * 1000);
+  const { parts, change, failure } = usePalletPartLinks(objects, LIVE_REFRESH_MS,
+    history ? Math.round((fromSec + t) * 1000) : undefined);
 
   const stale = useMemo(() => frameLists.map(staleThreshold), [frameLists]);
   const sel = selectedIndex(objects, selId);
@@ -190,7 +194,7 @@ export function KioskPalletTrackingPage() {
     const boxes: CameraBox[] = [];
     objects.forEach((_, i) => {
       const s = sampleAt(groups[i] ?? [], t, cam, stale);
-      if (s) boxes.push({ ...mark(i), x1: s.x1, y1: s.y1, x2: s.x2, y2: s.y2 });
+      if (s) boxes.push({ ...mark(i), currentFrame: s.t === frame?.t, x1: s.x1, y1: s.y1, x2: s.x2, y2: s.y2 });
     });
     const tr = events && sel >= 0 ? transferAt(events, sel, t) : null;
     const src = tr ? sampleAt(groups[tr.from] ?? [], t, cam, stale) : null;
@@ -274,7 +278,7 @@ export function KioskPalletTrackingPage() {
           ))}
         </div>
         <button type="button" aria-pressed={trailOn} className={clsx(BTN, trailOn && BTN_ON)} onClick={() => setTrailOn(!trailOn)}>軌跡</button>
-        {failed && <span role="alert" className="text-rose-300">結び付けの通信に失敗しました</span>}
+        {failure && <span role="alert" className="text-rose-300">{failure}</span>}
         <button type="button" aria-expanded={shelfOpen} className={clsx(BTN, 'ml-auto', shelfOpen && BTN_ON)} onClick={() => setShelfOpen(!shelfOpen)}>製番</button>
       </div>
       <PalletTrackingLanes lanes={lanes} loadPath={loadPath} color={color} fromSec={fromSec} rangeSec={rangeSec} t={t} onSeek={seek} />

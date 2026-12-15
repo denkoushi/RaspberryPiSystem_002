@@ -1,19 +1,26 @@
 import type { PalletPartLink } from '../../api/client';
 
 type PalletMark = { index: number; label: string; color: string; selected: boolean; hovered?: boolean; parts?: PalletPartLink[] };
-export type CameraBox = PalletMark & { x1: number; y1: number; x2: number; y2: number };
+export type CameraBox = PalletMark & { currentFrame: boolean; x1: number; y1: number; x2: number; y2: number };
 export type CameraInset = { color: string; label: string; x1: number; y1: number; x2: number; y2: number };
 export type MapMarker = PalletMark & { x: number; y: number };
-export type Hit = [index: number, x: number, y: number, width?: number, height?: number];
+export type Hit = [index: number, x: number, y: number, width?: number, height?: number, currentFrame?: boolean];
 
-export function partsByObject(links: readonly PalletPartLink[]) {
+export function partsByObject(links: readonly PalletPartLink[], atMs?: number) {
   const groups = new Map<string, PalletPartLink[]>();
   for (const link of links) {
+    if (atMs !== undefined && Date.parse(link.createdAt) > atMs) continue;
     const parts = groups.get(link.objectId) ?? [];
     parts.push(link);
     groups.set(link.objectId, parts);
   }
   return groups;
+}
+
+export function partCaption(part: PalletPartLink, siblings: readonly PalletPartLink[]) {
+  const duplicate = siblings.some(other => other.id !== part.id && other.objectId === part.objectId &&
+    other.seiban === part.seiban && other.partName === part.partName);
+  return duplicate ? `${part.partKey.split('\0')[1]} ${part.partName}` : part.partName;
 }
 
 const FONT = '"Hiragino Sans","Noto Sans JP",sans-serif';
@@ -48,7 +55,7 @@ const PART_TAG_MAX_TEXT = 220;
 function fitText(ctx: CanvasRenderingContext2D, text: string, max: number) {
   if (ctx.measureText(text).width <= max) return text;
   let end = text.length;
-  while (end > 1 && ctx.measureText(`${text.slice(0, end)}…`).width > max) end--;
+  while (end > 0 && ctx.measureText(`${text.slice(0, end)}…`).width > max) end--;
   return `${text.slice(0, end)}…`;
 }
 
@@ -56,7 +63,9 @@ function partTags(ctx: CanvasRenderingContext2D, mark: PalletMark, w: number, h:
   if (!mark.parts?.length) return;
   let y = Math.max(0, Math.min(top, h - mark.parts.length * 24));
   for (const part of mark.parts) {
-    const text = fitText(ctx, `${part.seiban} ${part.partName}`, PART_TAG_MAX_TEXT);
+    const max = Math.min(PART_TAG_MAX_TEXT, Math.max(left, w - right) - 12);
+    if (max < ctx.measureText('…').width) return;
+    const text = fitText(ctx, `${part.seiban} ${partCaption(part, mark.parts)}`, max);
     const width = ctx.measureText(text).width + 12;
     const x = right + width <= w ? right : Math.max(0, left - width);
     tag(ctx, text, part.color, x, y);
@@ -83,6 +92,7 @@ export function drawCamera(
   ctx.drawImage(image, ox, oy, iw, ih);
   ctx.font = `700 14px ${FONT}`;
   const boxes = [...frame.boxes].sort((a, b) => Number(a.selected) - Number(b.selected));
+  const tags: { box: CameraBox; left: number; right: number; top: number }[] = [];
   for (const b of boxes) {
     const x = ox + b.x1 * iw;
     const y = oy + b.y1 * ih;
@@ -98,8 +108,8 @@ export function drawCamera(
     ctx.strokeRect(x, y, bw, bh);
     const top = Math.max(0, y - 22);
     const width = tag(ctx, b.label, b.color, x, top);
-    partTags(ctx, b, w, h, x - 2, x + width + 2, top);
-    hits.push([b.index, x + bw / 2, y + bh / 2, bw, bh]);
+    if (b.parts?.length) tags.push({ box: b, left: x - 2, right: x + Math.max(bw, width) + 2, top });
+    hits.push([b.index, x + bw / 2, y + bh / 2, bw, bh, b.currentFrame]);
   }
   const inset = frame.inset;
   if (inset) {
@@ -130,6 +140,8 @@ export function drawCamera(
   ctx.fillRect(0, 0, ctx.measureText(frame.caption).width + 16, 28);
   ctx.fillStyle = '#fff';
   ctx.fillText(frame.caption, 8, 15);
+  ctx.font = `700 14px ${FONT}`;
+  for (const { box, left, right, top } of tags) partTags(ctx, box, w, h, left, right, top);
   return hits;
 }
 
@@ -180,11 +192,11 @@ export function drawMap(
 /** 大きなカメラ枠は中心から離れた端も対象。重なれば手前の枠を優先する。 */
 export function dropHit(hits: readonly Hit[], x: number, y: number): number | null {
   for (let i = hits.length - 1; i >= 0; i--) {
-    const [index, cx, cy, width, height] = hits[i]!;
-    if (width !== undefined && height !== undefined &&
+    const [index, cx, cy, width, height, currentFrame] = hits[i]!;
+    if (currentFrame !== false && width !== undefined && height !== undefined &&
       Math.abs(cx - x) <= width / 2 && Math.abs(cy - y) <= height / 2) return index;
   }
-  return nearestHit(hits, x, y);
+  return nearestHit(hits.filter(hit => hit[3] === undefined), x, y);
 }
 
 export function nearestHit(hits: readonly Hit[], x: number, y: number, radius = 45): number | null {

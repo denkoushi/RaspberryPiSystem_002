@@ -34,7 +34,7 @@ export async function getPalletTrackingFrame(frameId: string): Promise<Blob> {
 }
 
 export type PalletPart = { seiban: string; partName: string; color: string };
-export type PalletPartLink = PalletPart & { id: string; objectId: string };
+export type PalletPartLink = PalletPartInput & { id: string; createdAt: string };
 export type PalletPartInput = PalletPart & { objectId: string; partKey: string };
 
 const PART_LINKS = '/kiosk/pallet-tracking/part-links';

@@ -97,7 +97,7 @@ export const PlanningBoardSeibanShelfColumn = memo(function PlanningBoardSeibanS
             onPointerDown={dragPart}
             onPointerMove={dragPart ? moveDrag : undefined} onPointerUp={dragPart ? endDrag : undefined}
             onPointerCancel={dragPart ? cancelDrag : undefined} onLostPointerCapture={dragPart ? clearDrag : undefined}
-            className={clsx('grid grid-cols-[minmax(0,1fr)_auto] items-baseline gap-x-1.5 text-left text-slate-200', dragPart && 'cursor-grab touch-none select-none')}>
+            className={clsx('grid grid-cols-[minmax(0,1fr)_auto] items-baseline gap-x-1.5 text-left text-slate-200', dragPart && 'cursor-grab select-none', dragPart && (onPartPointerDown ? 'touch-pan-y' : 'touch-none'))}>
             <b className="min-w-0 text-sm leading-tight [overflow-wrap:anywhere]">{part.name}</b>
             <span className="col-span-2 row-start-2 font-mono text-xs text-slate-400">{part.code}</span>
             <span className="col-start-2 row-start-1 font-mono text-xs font-bold text-slate-400">×{part.quantity ?? '—'}</span>
@@ -124,7 +124,8 @@ export const PlanningBoardSeibanShelfColumn = memo(function PlanningBoardSeibanS
                   onPointerCancel={cancelDrag} onLostPointerCapture={clearDrag}
                   onContextMenu={event => event.preventDefault()}
                   onClick={() => clickTile(tile.item.itemId)}
-                  className={clsx('relative grid h-[18px] shrink-0 touch-none select-none place-items-center rounded-[5px] font-mono text-xs font-extrabold',
+                  className={clsx('relative grid h-[18px] shrink-0 select-none place-items-center rounded-[5px] font-mono text-xs font-extrabold',
+                    onPartPointerDown ? 'touch-pan-y' : 'touch-none',
                     connected.length > 1 ? 'w-[30px]' : 'w-11', visible.length > 1 && 'first:rounded-r-none last:rounded-l-none [&:not(:first-child):not(:last-child)]:rounded-none',
                     !tile.placed && !done && 'border-2 border-dashed', tile.placed && !done && tile.item.waitingForPair && 'opacity-[.45]',
                     tile.blinking && 'before:pointer-events-none before:absolute before:-inset-[3px] before:rounded-[7px] before:border-2 before:border-[#22c55e] before:shadow-[0_0_4px_#22c55e80] motion-safe:before:animate-day-goal-beacon',

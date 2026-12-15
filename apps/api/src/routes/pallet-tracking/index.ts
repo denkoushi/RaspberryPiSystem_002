@@ -3,6 +3,7 @@ import { z } from 'zod';
 
 import { authorizeRoles } from '../../lib/auth.js';
 import { ApiError } from '../../lib/errors.js';
+import { resolveLocationScopeContext } from '../../lib/location-scope-resolver.js';
 import { TERMINAL_ROUTE_RATE_LIMIT } from '../../lib/terminal-route-rate-limit.js';
 import {
   cameraCreateSchema, cameraIdSchema, cameraUpdateSchema, createCamera, deleteCamera, listCameras, listKioskCameras,
@@ -11,6 +12,11 @@ import {
 import { deletePartLink, listPartLinks, savePartLink } from '../../services/pallet-tracking/pallet-tracking-part-link.service.js';
 import { getTimeline } from '../../services/pallet-tracking/pallet-tracking-timeline.service.js';
 import { requireClientDevice } from '../kiosk/shared.js';
+
+async function partLinkSite(clientKey: unknown) {
+  const { clientDevice } = await requireClientDevice(clientKey);
+  return resolveLocationScopeContext(clientDevice).siteKey;
+}
 
 export async function registerPalletTrackingRoutes(app: FastifyInstance): Promise<void> {
   // キオスク(端末の鍵で認証)
@@ -23,16 +29,16 @@ export async function registerPalletTrackingRoutes(app: FastifyInstance): Promis
     return getTimeline(request.query);
   });
   app.get('/kiosk/pallet-tracking/part-links', async (request) => {
-    await requireClientDevice(request.headers['x-client-key']);
-    return listPartLinks(request.query);
+    const siteKey = await partLinkSite(request.headers['x-client-key']);
+    return listPartLinks(siteKey, request.query);
   });
   app.post('/kiosk/pallet-tracking/part-links', async (request) => {
-    await requireClientDevice(request.headers['x-client-key']);
-    return savePartLink(request.body);
+    const siteKey = await partLinkSite(request.headers['x-client-key']);
+    return savePartLink(siteKey, request.body);
   });
   app.delete('/kiosk/pallet-tracking/part-links/:id', async (request, reply) => {
-    await requireClientDevice(request.headers['x-client-key']);
-    await deletePartLink(request.params);
+    const siteKey = await partLinkSite(request.headers['x-client-key']);
+    await deletePartLink(siteKey, request.params);
     return reply.code(204).send();
   });
   // 再生(最大 30 倍)では 5 秒ごとのコマを続けて取るので、端末ごとに 1 分 600 回まで(TERMINAL_ROUTE_RATE_LIMIT)

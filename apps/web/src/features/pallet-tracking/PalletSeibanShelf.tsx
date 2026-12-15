@@ -10,6 +10,7 @@ import { PlanningBoardSeibanShelfColumn } from '../kiosk/grindingPlanningBoard/g
 import { SHELF_COLUMN_STRIDE, usePlanningBoardShelfWindow } from '../kiosk/grindingPlanningBoard/gantt/usePlanningBoardShelfWindow';
 import { pageZoom } from '../kiosk/grindingPlanningBoard/pageZoom';
 
+import { partCaption } from './palletTrackingDraw';
 import { usePalletShelfColumns } from './usePalletShelfColumns';
 
 import type { ShelfCategory } from './usePalletShelfColumns';
@@ -41,7 +42,7 @@ const optionClass = (on: boolean) => clsx('px-3 text-sm font-bold', on ? 'bg-sla
 
 export function PalletSeibanShelf({ links, onClose, hitAt, onHover, onDrop, onRemove }: Props) {
   const [category, setCategory] = useState<ShelfCategory>('grinding');
-  const [remaining, setRemaining] = useState(true);
+  const [remaining, setRemaining] = useState(false);
   const [mode, setMode] = useState<ShelfSearchMode>('製番');
   const [search, setSearch] = useState('');
   const [focus, setFocus] = useState<string | null>(null);
@@ -78,10 +79,15 @@ export function PalletSeibanShelf({ links, onClose, hitAt, onHover, onDrop, onRe
       part: { partKey: part.key, partName: part.name.trim() || part.code, seiban: column.seiban, color: operationSplitColor(column.color, 0) }
     };
   }, [viewport]);
-  const move = ({ pointerId, clientX: x, clientY: y }: PointerEvent) => {
+  const move = ({ pointerId, pointerType, clientX: x, clientY: y }: PointerEvent) => {
     const current = drag.current;
     if (!current || current.pointerId !== pointerId) return;
-    if (!current.active && Math.hypot(x - current.x, y - current.y) < 6) return;
+    if (!current.active) {
+      const dx = Math.abs(x - current.x);
+      const dy = Math.abs(y - current.y);
+      // タッチでは縦送りをブラウザに任せ、横に引いてからドラッグする。
+      if (pointerType === 'touch' ? dx < 12 || dx <= dy : Math.hypot(dx, dy) < 6) return;
+    }
     current.active = true;
     const zoom = pageZoom();
     setGhost({ x: x / zoom + 10, y: y / zoom - 34, part: current.part });
@@ -111,15 +117,18 @@ export function PalletSeibanShelf({ links, onClose, hitAt, onHover, onDrop, onRe
           {value === 'grinding' ? '研削' : '切削'}
         </button>)}
       </div>
-      {links?.map(link => <span key={link.id} className="inline-flex h-[30px] shrink-0 items-center gap-2 rounded-full bg-white px-1 text-[15px] font-extrabold text-slate-950">
-        <span className="rounded-full px-2 font-mono" style={{ background: link.color }}>{link.seiban}</span><span className="max-w-64 truncate">{link.partName}</span>
-        <button type="button" aria-label={`${link.seiban} ${link.partName}を外す`} onClick={() => onRemove(link.id)}
-          className="h-6 w-6 rounded-full bg-slate-950 text-white">✕</button>
-      </span>)}
+      {links?.map(link => {
+        const caption = partCaption(link, links);
+        return <span key={link.id} className="inline-flex h-[30px] shrink-0 items-center gap-2 rounded-full bg-white px-1 text-[15px] font-extrabold text-slate-950">
+          <span className="rounded-full px-2 font-mono" style={{ background: link.color }}>{link.seiban}</span><span className="max-w-64 truncate">{caption}</span>
+          <button type="button" aria-label={`${link.seiban} ${caption}を外す`} onClick={() => onRemove(link.id)}
+            className="h-6 w-6 rounded-full bg-slate-950 text-white">✕</button>
+        </span>;
+      })}
       <ShelfSearch searchMode={mode} setSearchMode={setMode} searchValue={search} changeSearchValue={value => { setFocus(null); setSearch(value); }} />
       {failed && <span role="alert" className="shrink-0 text-rose-300">製番の取得に失敗しました</span>}
       <div className={clsx(switchClass, 'ml-auto')}>
-        {[true, false].map(rest => <button key={String(rest)} type="button" aria-pressed={remaining === rest}
+        {[false, true].map(rest => <button key={String(rest)} type="button" aria-pressed={remaining === rest}
           onClick={() => setRemaining(rest)} className={optionClass(remaining === rest)}>{rest ? '残り' : 'すべて'}</button>)}
       </div>
     </div>

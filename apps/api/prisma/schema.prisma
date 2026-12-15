@@ -7560,6 +7560,7 @@ model PalletTrackingObject {
 
 model PalletTrackingPartLink {
   id        String   @id @default(uuid())
+  siteKey   String
   objectId  String
   partKey   String
   seiban    String
@@ -7569,7 +7570,8 @@ model PalletTrackingPartLink {
 
   object PalletTrackingObject @relation(fields: [objectId], references: [id], onDelete: Cascade)
 
-  @@unique([objectId, partKey])
+  @@unique([siteKey, objectId, partKey])
+  @@index([siteKey, objectId, createdAt])
   @@map("pallet_tracking_part_links")
 }
 
