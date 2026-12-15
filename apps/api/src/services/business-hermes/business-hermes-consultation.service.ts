@@ -1,3 +1,5 @@
+import { VoiceLateAnswers, VoiceLateTurn } from './business-hermes-voice-late-answer.js';
+import { persistLearningMeasurement, type LearningMeasurement, type InferenceMeasurement } from './business-hermes-consultation-measurement.js';
 import { recordConsultationFeedback } from './business-hermes-consultation-feedback.js';
 import { createHash, randomUUID } from 'node:crypto';
 import type { Prisma, PrismaClient } from '@prisma/client';
@@ -15,7 +17,7 @@ import { assertConsultationWritable, type BusinessHermesConsultationCaller, type
 import { BusinessHermesScanResolver, type BusinessHermesScanResolution } from './business-hermes-scan.service.js';
 import { BusinessHermesAnswerCache, CACHED_QUESTION_PREFIX, SOURCE_QUESTION_PREFIX, experienceSchema, EXPERIENCE_KIND } from './business-hermes-answer-cache.js';
 import { BusinessHermesPreparedAnswer } from './business-hermes-prepared-answer.js';
-import { askVoiceChoice, pendingVoiceChoice, VOICE_CHOICE_KIND, spokenVoiceSelection, selectVoiceTurn, voiceChoiceDiagnostics, voiceRecordSummary, voiceDisplayAnswer, voiceInferenceAvailable, storeUnavailableVoiceAnswer, BusinessHermesVoiceAnswer, answerVoiceRecords, voiceGuideFamilies, logVoiceTiming, snapshotVoicePrefetch, markVoiceSentence, prepareVoiceAnswer, resolveWithVoiceReading, voiceReceiptLog, type VoiceRecordSearch, type VoiceTurn, type VoiceMeasurement, type BusinessHermesVoiceInput } from './business-hermes-voice-answer.js';
+import { askVoiceChoice, pendingVoiceChoice, VOICE_CHOICE_KIND, spokenVoiceSelection, selectVoiceTurn, voiceChoiceDiagnostics, voiceRecordSummary, voiceDisplayAnswer, voiceInferenceAvailable, storeUnavailableVoiceAnswer, BusinessHermesVoiceAnswer, answerVoiceRecords, voiceGuideFamilies, logVoiceTiming, markVoiceSentence, prepareVoiceAnswer, resolveWithVoiceReading, voiceReceiptLog, type VoiceRecordSearch, type VoiceTurn, type BusinessHermesVoiceInput } from './business-hermes-voice-answer.js';
 import type { ReceiptLog } from './hermes-search-receipt-log.js';
 import {
   BusinessHermesMcpService,
@@ -118,6 +120,7 @@ export type BusinessHermesSelection = {
 };
 
 export type BusinessHermesConsultationChatResponse = {
+  pendingAnswerId?: string;
   status: 'ready' | 'unavailable';
   message: string | null;
   evidence: ReadonlyArray<ConsultationEvidence>;
@@ -162,34 +165,6 @@ type ConsultationDeps = {
 };
 
 type JsonRecord = Record<string, unknown>;
-
-// Private telemetry, never instructions or proof that the answer is correct.
-type InferenceMeasurement = {
-  conversationKey: string;
-  startedAt: string;
-  elapsedMs?: number;
-  runtimeReadyMs?: number;
-  searches?: Array<Record<string, unknown>>;
-};
-type LearningMeasurement = VoiceMeasurement & {
-  kind: 'business-hermes-learning-v1';
-  timingBoundary: 'server-through-response-assembly-v1';
-  runId: string;
-  userMessageId?: string;
-  answerMessageId?: string;
-  question?: string;
-  questionStartedAt?: string;
-  purpose?: string;
-  contextFingerprint?: string;
-  phase?: 'choice' | 'answer';
-  recipeId?: string;
-  recipeVersion: string;
-  prefetchStarted?: boolean;
-  answerCache?: 'offered' | 'hit' | 'fallback';
-  prefetch: 'none' | 'matched' | 'discarded' | 'adopted' | 'fallback';
-  inferences: InferenceMeasurement[];
-  sourceGuardFailure?: Record<string, unknown>;
-};
 
 const MAX_HISTORY = 40;
 const INTENT_CONFIRMATION_TITLE = '相談の目的';
@@ -321,7 +296,7 @@ const RECORD_NOT_AVAILABLE_MESSAGE = '記録を表示できませんでした。
 const SOURCE_CANDIDATE_CONFIRMATION_TITLE = '情報源候補の確認';
 
 const activeControllers = new Map<string, AbortController>();
-const inFlight = new Map<string, Promise<BusinessHermesConsultationChatResponse>>();
+const inFlight = new Map<string, { run: Promise<BusinessHermesConsultationChatResponse>; late?: VoiceLateTurn }>();
 
 // Business behavior belongs to the official SOUL/Context/Skill profile.
 // This instruction is only the application response and case-state contract.
@@ -682,6 +657,7 @@ export class BusinessHermesConsultationService {
   private readonly operationGuide: Pick<KioskOperationGuideIndex, 'matchStrength' | 'isEnabled' | 'search' | 'detail' | 'bestSection' | 'unknownTerms' | 'familiesForScreen' | 'familyMatchStrength'>;
   private readonly db: PrismaClient;
   private readonly deps: ConsultationDeps;
+  private readonly lateAnswers = new VoiceLateAnswers();
   private readonly voiceAnswer: NonNullable<ConsultationDeps['voiceAnswer']>;
   private readonly scanResolver?: Pick<BusinessHermesScanResolver, 'resolve'>;
   private readonly sourceResolver?: Pick<BusinessHermesMcpService, 'resolveAndSearch'>;
@@ -787,12 +763,16 @@ export class BusinessHermesConsultationService {
     return detail;
   }
 
+  waitVoiceAnswer(consultationId: string, id: string, caller: BusinessHermesConsultationCaller, waitMs: number, signal?: AbortSignal) {
+    return this.lateAnswers.wait(this.db, consultationId, id, caller, waitMs, signal);
+  }
+
   async cancel(consultationId: string, caller: BusinessHermesConsultationCaller): Promise<boolean> {
     if (!await assertConsultationWritable(this.db, consultationId, caller)) return false;
     const speculative = discardPrefetch(consultationId);
     const controller = activeControllers.get(consultationId);
     controller?.abort();
-    await inFlight.get(consultationId)?.catch(() => undefined);
+    await inFlight.get(consultationId)?.run.catch(() => undefined);
     return Boolean(controller || speculative);
   }
 
@@ -809,7 +789,11 @@ export class BusinessHermesConsultationService {
     const scanValue = input.scanValue === undefined ? undefined : input.scanValue.trim();
     if (input.scanValue !== undefined && (!scanValue || scanValue.length > 500)) return this.failure(input.consultationId, 'HERMES_INVALID_SCAN');
     const existing = inFlight.get(input.consultationId);
-    if (existing) return this.failure(input.consultationId, 'HERMES_CONSULTATION_BUSY');
+    if (existing?.late?.pending && !input.signal?.aborted) {
+      if (existing.late.inferring) activeControllers.get(input.consultationId)?.abort();
+      await existing.run.catch(() => undefined);
+    }
+    if (inFlight.has(input.consultationId)) return this.failure(input.consultationId, 'HERMES_CONSULTATION_BUSY');
     const controller = new AbortController();
     const onAbort = () => { controller.abort(); discardPrefetch(input.consultationId); };
     if (input.signal?.aborted) controller.abort();
@@ -818,41 +802,30 @@ export class BusinessHermesConsultationService {
     const started = performance.now();
     const measurement: LearningMeasurement = {
       kind: 'business-hermes-learning-v1', timingBoundary: 'server-through-response-assembly-v1', runId: randomUUID(), startedAt: input.voice ? receivedAt : new Date().toISOString(),
+      ...(input.voice?.voiceLateAnswer ? { voiceLateAnswer: false } : {}),
       recipeVersion: QUESTION_RECIPE_VERSION, prefetch: 'none', inferences: []
     };
-    const run = this.performChat(input.caller, input.consultationId, message, selection, scanValue, input.actor, controller.signal, measurement, input.clientDeviceId, input.voice);
-    inFlight.set(input.consultationId, run);
+    const late = input.voice?.voiceLateAnswer ? new VoiceLateTurn(this.lateAnswers) : undefined;
     let timingResult: BusinessHermesConsultationChatResponse | undefined;
-    try {
-      const result = await run;
+    const run = this.performChat(input.caller, input.consultationId, message, selection, scanValue, input.actor,
+      controller.signal, measurement, input.clientDeviceId, input.voice, late).then(async result => {
       timingResult = result;
-      const completed = { ...snapshotVoicePrefetch(measurement), elapsedMs: performance.now() - started,
-        questionToAnswerMs: Math.max(0, Date.now() - Date.parse(measurement.questionStartedAt ?? measurement.startedAt)),
-        status: result.status, reasonCode: result.reasonCode ?? null,
-        needsClarification: result.needsClarification };
-      if (measurement.userMessageId) {
-        try {
-          // Reuse the existing JSON column. Failures count too; never learn only
-          // from the surviving successful answers. No additional model call.
-          const currentMessage = await this.db.businessHermesConsultationMessage.findFirst({
-            where: { id: measurement.userMessageId, consultationId: input.consultationId, role: 'user' }
-          });
-          const priorDiagnostics = Array.isArray(currentMessage?.searchDiagnostics)
-            ? currentMessage.searchDiagnostics.flatMap((entry) => entry && typeof entry === 'object' && !Array.isArray(entry)
-              ? [entry as Record<string, unknown>] : []).filter((entry) => entry.kind !== 'business-hermes-learning-v1') : [];
-          await this.db.businessHermesConsultationMessage.update({
-            where: { id: measurement.userMessageId }, data: { searchDiagnostics: asJson([...priorDiagnostics, completed]) }
-          });
-        } catch (error) {
-          logger.warn({ err: error, consultationId: input.consultationId, runId: measurement.runId }, 'Business Hermes learning measurement not persisted');
-        }
+      if (measurement.voiceLateAnswer) {
+        measurement.lateAnswerMs = Math.max(0, Date.now() - Date.parse(receivedAt));
+        measurement.lateAnswerStatus = result.status === 'ready' ? 'ready' : controller.signal.aborted ? 'cancelled' : 'failed';
       }
+      await persistLearningMeasurement(this.db, input.consultationId, measurement, started, result);
       return result;
+    }).finally(() => {
+      if (activeControllers.get(input.consultationId) === controller) activeControllers.delete(input.consultationId);
+      if (inFlight.get(input.consultationId)?.run === run) inFlight.delete(input.consultationId);
+      if (input.voice) logVoiceTiming(input.consultationId, input.voice, measurement, receivedAt, timingResult);
+    });
+    inFlight.set(input.consultationId, { run, late });
+    try {
+      return await (late ? late.response(run) : run);
     } finally {
       input.signal?.removeEventListener('abort', onAbort);
-      if (activeControllers.get(input.consultationId) === controller) activeControllers.delete(input.consultationId);
-      if (inFlight.get(input.consultationId) === run) inFlight.delete(input.consultationId);
-      if (input.voice) logVoiceTiming(input.consultationId, input.voice, measurement, receivedAt, timingResult);
     }
   }
 
@@ -906,7 +879,7 @@ export class BusinessHermesConsultationService {
     };
   }
 
-  private async performChat(caller: BusinessHermesConsultationCaller, consultationId: string, message: string, selection?: BusinessHermesSelection, scanValue?: string, actor?: BusinessHermesConsultationActor, externalSignal?: AbortSignal, measurement?: LearningMeasurement, clientDeviceId?: string, voice?: BusinessHermesVoiceInput): Promise<BusinessHermesConsultationChatResponse> {
+  private async performChat(caller: BusinessHermesConsultationCaller, consultationId: string, message: string, selection?: BusinessHermesSelection, scanValue?: string, actor?: BusinessHermesConsultationActor, externalSignal?: AbortSignal, measurement?: LearningMeasurement, clientDeviceId?: string, voice?: BusinessHermesVoiceInput, late?: VoiceLateTurn): Promise<BusinessHermesConsultationChatResponse> {
     const { detail: consultation, choice: savedChoice } = await this.readPage(consultationId) ?? {};
     if (!consultation) return this.failure(consultationId, 'HERMES_CONSULTATION_NOT_FOUND');
     if (externalSignal?.aborted) return this.failure(consultationId, 'HERMES_TIMEOUT');
@@ -1201,7 +1174,8 @@ export class BusinessHermesConsultationService {
         const conversationKey = (await this.db.businessHermesConsultation.findUnique({ where: { id: consultationId }, select: { hermesConversationId: true } }))?.hermesConversationId ?? consultation.id;
         const inference: InferenceMeasurement = { conversationKey, startedAt: new Date().toISOString() };
         measurement?.inferences.push(inference);
-        parsed = await this.respond(requestInput, conversationKey, controller.signal, inference, Boolean(voice));
+        const respond = () => this.respond(requestInput, conversationKey, controller.signal, inference, Boolean(voice));
+        parsed = late ? await late.infer(consultation, voiceTurn?.question ?? message, measurement, controller.signal, respond) : await respond();
       }
       if (responseStatus(parsed) !== 'completed') return this.failure(consultationId, 'HERMES_INCOMPLETE');
       if (isKnownUpstreamFailureResponse(parsed)) return this.failure(consultationId, 'HERMES_UPSTREAM_UNAVAILABLE');

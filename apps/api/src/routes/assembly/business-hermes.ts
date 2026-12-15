@@ -45,6 +45,7 @@ const chatBodySchema = z.object({
   // 研削アプリの声の質問。inputMode=voice のときは選択肢の段を飛ばし、質問の種類に振り分けて答える。
   // 聞き違いの候補(例: 検索→研削)は振り分けの手がかりにだけ使う。
   inputMode: z.enum(['voice']).optional(),
+  voiceLateAnswer: z.boolean().optional(),
   speechAlternatives: z.array(z.object({
     text: z.string().trim().min(1).max(4_000),
     replacements: z.array(z.object({
@@ -59,6 +60,7 @@ const chatBodySchema = z.object({
     transcribeMs: voiceElapsedMs
   }).strict().optional()
 }).strict().superRefine((body, ctx) => {
+  if (body.voiceLateAnswer && body.inputMode !== 'voice') ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['inputMode'], message: 'voiceLateAnswer requires inputMode=voice' });
   if (body.speechAlternatives && !body.consultationId) ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['consultationId'], message: 'speechAlternatives requires consultation chat' });
   if (body.voiceTiming && body.inputMode !== 'voice') ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['inputMode'], message: 'voiceTiming requires inputMode=voice' });
   if (body.inputMode && !body.consultationId) ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['consultationId'], message: 'inputMode requires consultation chat' });
@@ -77,7 +79,7 @@ export type BusinessHermesRouteDeps = {
   service?: BusinessHermesService;
   chatService?: Pick<BusinessHermesChatService, 'chat'>;
   consultationService?: Pick<BusinessHermesConsultationService, 'list' | 'create' | 'get' | 'update' | 'chat' | 'cancel'>
-    & Partial<Pick<BusinessHermesConsultationService, 'getPage' | 'isEnabled' | 'feedback'>>;
+    & Partial<Pick<BusinessHermesConsultationService, 'getPage' | 'isEnabled' | 'feedback' | 'waitVoiceAnswer'>>;
   recordVoiceTurn?: typeof recordVoiceQuestionTurn;
 };
 
@@ -145,6 +147,27 @@ export async function registerBusinessHermesRoutes(
       : await consultationService.get(params.id);
     if (!consultation) return reply.code(404).send({ code: 'BUSINESS_HERMES_CONSULTATION_NOT_FOUND' });
     return { consultation };
+  });
+
+  app.get('/assembly/business-hermes/consultations/:id/voice-answers/:pendingAnswerId', {
+    preHandler: authorizeConsultation,
+    config: { rateLimit: { max: 12, timeWindow: '1 minute' } }
+  }, async (request, reply) => {
+    reply.header('Cache-Control', 'no-store');
+    const { id, pendingAnswerId } = paramsSchema.extend({ pendingAnswerId: z.string() }).parse(request.params);
+    const { waitMs } = z.object({ waitMs: z.coerce.number().int().nonnegative().default(20_000) }).parse(request.query);
+    const controller = new AbortController();
+    const onClose = () => controller.abort();
+    reply.raw.once('close', onClose);
+    try {
+      const answer = await consultationService.waitVoiceAnswer?.(id, pendingAnswerId, await consultationCaller(request),
+        waitMs, controller.signal);
+      if (answer === undefined) return reply.code(404).send({ code: 'BUSINESS_HERMES_VOICE_ANSWER_NOT_FOUND' });
+      if (answer === null) return reply.code(204).send();
+      return answer;
+    } finally {
+      reply.raw.off('close', onClose);
+    }
   });
 
   app.post('/assembly/business-hermes/consultations/:id/cancel', {
@@ -228,7 +251,11 @@ export async function registerBusinessHermesRoutes(
           message: body.message,
           selection: body.selection,
           scanValue: body.scanValue,
-          ...(body.inputMode === 'voice' ? { voice: { speechAlternatives: body.speechAlternatives, ...(body.voiceTiming ? { timing: body.voiceTiming } : {}) } } : {}),
+          ...(body.inputMode === 'voice' ? { voice: {
+            speechAlternatives: body.speechAlternatives,
+            ...(body.voiceLateAnswer ? { voiceLateAnswer: true } : {}),
+            ...(body.voiceTiming ? { timing: body.voiceTiming } : {})
+          } } : {}),
           actor: request.user ? { userId: request.user.id, role: request.user.role } : undefined,
           signal: abortController.signal
         });

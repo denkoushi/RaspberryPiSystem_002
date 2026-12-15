@@ -2717,6 +2717,7 @@ describe('voice questions', () => {
   }
 
   function xperia(siteKey: string | null = '研削') {
+    vi.mocked(availability.probeBusinessLocalLlmAvailability).mockResolvedValue(false);
     const { db, messages, row } = dbFixture(true);
     const device = { id: 'xperia-1', name: 'Xperia', siteKey, location: siteKey ? '研削 - Xperia' : '組立' };
     Object.assign(row, { createdByClientDeviceId: device.id });
@@ -3104,6 +3105,7 @@ describe('voice questions', () => {
 
   it('準備済みの音声相談は起動待ちなしで推論する', async () => {
     const { ask, noWake, fetchImpl } = xperia();
+    vi.mocked(availability.probeBusinessLocalLlmAvailability).mockResolvedValue(true);
     fetchImpl.mockResolvedValue(new Response('data: {"type":"response.completed","response":{"status":"completed","output_text":"先月は5件です。"}}\n\n'));
     expect((await ask('先月の不適合は何件')).message).toBe('先月は5件です。');
     expect(availability.probeBusinessLocalLlmAvailability).toHaveBeenCalledOnce();
@@ -3184,13 +3186,19 @@ describe('voice questions', () => {
     expect(fetchImpl).not.toHaveBeenCalled();
   });
 
-  it.each(['生産管理', '品質'])('does not infer a department from %s alone', async word => {
-    const { ask, worker, departments } = xperia();
+  it.each(['生産管理', '品質'])('does not search without a department when %s alone is unconfirmed', async word => {
+    const { ask, worker, departments, fetchImpl, noWake } = xperia();
     departments.splice(0, 2, { value: '三島工場' + word + '課', code: '123' });
-    await ask(word + 'の最近の不適合3件');
-    expect(worker.answer.mock.calls[0]![3]).not.toHaveProperty('department');
-    await ask(word + '課の最近の不適合3件');
-    expect(worker.answer.mock.calls[1]![3].department.value).toBe(departments[0]!.value);
+    const answer = await ask(word + 'の最近の不適合3件');
+    expect(answer.message).toBe('『' + word + '』はどれのことですか。');
+    expect(answer.confirmation?.options).toEqual([departments[0]!.value]);
+    expect(availability.probeBusinessLocalLlmAvailability).not.toHaveBeenCalled();
+    expect(worker.answer).not.toHaveBeenCalled();
+    expect(fetchImpl).not.toHaveBeenCalled();
+    await noWake();
+    await ask('1番');
+    expect(worker.answer).toHaveBeenCalledOnce();
+    expect(worker.answer.mock.calls[0]![3].department.value).toBe(departments[0]!.value);
   });
 
   it('accepts an exact official department name without a suffix', async () => {
@@ -3217,6 +3225,7 @@ describe('voice questions', () => {
     expect(messages.at(-1)?.evidence).toMatchObject({ items: result.evidence, recordIds, visible: false, visibleIds: [] });
     worker.isEnabled.mockReturnValue(false);
     sourceResolver.resolveAndSearch.mockResolvedValue({ resolution: { fields: [], unresolvedConditions: [] }, conditions: null, result: null, evidence: [] });
+    vi.mocked(availability.probeBusinessLocalLlmAvailability).mockResolvedValue(true);
     fetchImpl.mockResolvedValue(new Response('data: {"type":"response.completed","response":{"status":"completed","output_text":"再検査です。"}}\n\n'));
     await ask('その不適合の処置は');
     const payload = JSON.parse(JSON.parse(fetchImpl.mock.calls[0]![1].body).input[0].content);
@@ -3265,6 +3274,7 @@ describe('voice questions', () => {
 
   it('keeps the Hermes source lookup for a complex voice question', async () => {
     const { ask, sourceResolver, fetchImpl, router } = xperia();
+    vi.mocked(availability.probeBusinessLocalLlmAvailability).mockResolvedValue(true);
     fetchImpl.mockResolvedValue(new Response('data: {"type":"response.completed","response":{"status":"completed","output_text":"確認中"}}\n\n'));
     await ask('先月の不適合を工程ごとに集計して');
     expect(router.route).not.toHaveBeenCalled();
