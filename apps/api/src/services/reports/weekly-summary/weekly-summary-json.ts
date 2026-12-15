@@ -30,7 +30,7 @@ export function buildWeeklySummaryJson(data: WeeklySummaryPageData) {
   const few = thresholds.few;
   return {
     説明: {
-      週次サマリー: '自主検査・機種別自主検査状況・日常点検の週ごとのまとめ。同じ内容の PDF が人の閲覧用。',
+      週次サマリー: '自主検査・機種別自主検査状況・日常点検の週ごとのまとめと機器台帳。同じ内容の PDF が人の閲覧用。',
       期間: { 自主検査: labels.selfPeriod, 機種別自主検査状況: `${labels.asOf} 時点`, 日常点検: labels.dailyPeriod },
       日時: '日本時間(JST)',
       Cpk: `工程能力指数。測定箇所ごとに平均とばらつき(標準偏差)から計算する。品目の Cpk は測定箇所のうち最も低い値。${thresholds.cpk} 以上で、他の条件も満たせば検査頻度を減らせる。測定が1か所${few}個未満、または値がすべて同じなら null(計算できない)。片側公差では Cp は null。`,
@@ -102,6 +102,14 @@ export function buildWeeklySummaryJson(data: WeeklySummaryPageData) {
       })),
       吊り具: daily.g.map(({ k, nm, loc, c }) => ({ 管理番号: k, 名前: nm, 置き場: loc, 日ごと: byDay(c, RIGGING_LEGEND) })),
       計測機器: daily.k.map(({ k, nm, c }) => ({ 管理番号: k, 名前: nm, 日ごと: byDay(c, INSTRUMENT_LEGEND) })),
+    },
+    機器台帳: {
+      端末: data.ledger.clients.map(({ group, name, body, cpu, memory, storage, storageType, capacity }) => ({
+        区分: group, 端末: name, 本体: body, CPU: cpu, メモリ: memory, ストレージ: storage, 種類: storageType, 容量: capacity,
+      })),
+      ネットワーク機器: data.ledger.network.map(({ role, maker, model, spec }) => ({
+        役割: role, メーカー: maker, 型番: model, 規格: spec,
+      })),
     },
   };
 }

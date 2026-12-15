@@ -5,6 +5,11 @@ import { ApiError } from '../../lib/errors.js';
 import { prisma } from '../../lib/prisma.js';
 import type { FastifyInstance } from 'fastify';
 
+import {
+  listNetworkDevices,
+  networkEditSchema,
+  updateNetworkDevice
+} from '../../services/clients/network-device.service.js';
 import { applyPeripheralReports } from '../../services/clients/client-peripheral-state.service.js';
 import { parsePeripheralReports } from '../../services/clients/client-peripheral-state-policy.js';
 import { deliverTelemetryNotice } from '../../services/kiosk-inquiry/system-notice-sources.js';
@@ -91,6 +96,28 @@ export async function registerClientCoreRoutes(app: FastifyInstance): Promise<vo
     const { apiKey, ...publicClient } = client;
     void apiKey;
     return { client: publicClient };
+  });
+
+  const networkId = z.object({ id: z.string().uuid() });
+  app.get('/clients/network-devices', { preHandler: canManage }, async () => ({
+    devices: await listNetworkDevices()
+  }));
+
+  app.post('/clients/network-devices', { preHandler: canManage }, async request => {
+    const data = networkEditSchema.parse(request.body);
+    return prisma.networkDevice.create({ data, select: { id: true } });
+  });
+
+  app.put('/clients/network-devices/:id', { preHandler: canManage }, async request => {
+    const { id } = networkId.parse(request.params);
+    return updateNetworkDevice(id, networkEditSchema.parse(request.body));
+  });
+
+  app.delete('/clients/network-devices/:id', { preHandler: canManage }, async request => {
+    const { id } = networkId.parse(request.params);
+    const result = await prisma.networkDevice.deleteMany({ where: { id, bssid: null } });
+    if (!result.count) throw new ApiError(409, '手で追加した機器だけ削除できます。');
+    return { id };
   });
 
   app.post('/clients/status', async (request) => {

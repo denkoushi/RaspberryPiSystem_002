@@ -22,6 +22,7 @@ import { useAuth } from '../../contexts/AuthContext';
 
 import { ClientApiKey } from './ClientApiKey';
 import { hasOpenPeripheralAlert, PeripheralChips } from './ClientPeripheralChips';
+import { NetworkDevicesTab, Switch } from './NetworkDevicesTab';
 
 import type { ClientDevice, ClientLogLevel, ClientStatusEntry } from '../../api/client';
 
@@ -45,7 +46,7 @@ type ClientForm = {
 type ClientRow = { id: string; device: ClientDevice | null; status: ClientStatusEntry | null };
 
 type RowFilter = 'all' | 'online' | 'offline' | 'noSite' | 'error';
-type LeftTab = 'devices' | 'logs' | 'sites';
+type LeftTab = 'devices' | 'logs' | 'sites' | 'network';
 
 const FORM_FIELD_LABELS: Record<keyof ClientForm, string> = {
   name: '名前',
@@ -172,39 +173,6 @@ function LogLevelBadge({ level }: { level: ClientLogLevel }) {
     >
       {level}
     </span>
-  );
-}
-
-function Switch({
-  label,
-  ariaLabel,
-  checked,
-  onChange,
-  disabled = false
-}: {
-  label: string;
-  ariaLabel: string;
-  checked: boolean;
-  onChange: (checked: boolean) => void;
-  disabled?: boolean;
-}) {
-  return (
-    <label className={clsx('flex items-center justify-between gap-3 border-t border-slate-300 py-2 first:border-t-0', disabled ? 'cursor-not-allowed opacity-50' : 'cursor-pointer')}>
-      <span className="text-sm font-semibold text-slate-900">{label}</span>
-      <input
-        type="checkbox"
-        role="switch"
-        aria-label={ariaLabel}
-        checked={checked}
-        disabled={disabled}
-        onChange={(e) => onChange(e.target.checked)}
-        className="peer sr-only"
-      />
-      <span
-        aria-hidden="true"
-        className="relative h-6 w-10 shrink-0 rounded-full bg-slate-400 transition-colors after:absolute after:left-0.5 after:top-0.5 after:h-5 after:w-5 after:rounded-full after:bg-white after:transition-transform peer-checked:bg-emerald-600 peer-checked:after:translate-x-4 peer-focus-visible:ring-2 peer-focus-visible:ring-emerald-500 peer-focus-visible:ring-offset-2"
-      />
-    </label>
   );
 }
 
@@ -393,7 +361,8 @@ export function ClientsPage() {
   const tabs: Array<{ id: LeftTab; label: string }> = [
     { id: 'devices', label: '端末' },
     { id: 'logs', label: 'ログ' },
-    { id: 'sites', label: '拠点' }
+    { id: 'sites', label: '拠点' },
+    { id: 'network', label: 'ネットワーク機器' }
   ];
   const isLoading = clientsQuery.isLoading || statusQuery.isLoading;
   const status = selected?.status ?? null;
@@ -405,6 +374,29 @@ export function ClientsPage() {
         { label: '温度', value: status.temperature ?? null, unit: '°C', warnAt: 60, dangerAt: 70 }
       ]
     : [];
+
+  const tabList = (
+    <div role="tablist" aria-label="表示の切り替え" className="flex gap-1">
+      {tabs.map((item) => (
+        <button
+          key={item.id}
+          type="button"
+          role="tab"
+          aria-selected={tab === item.id}
+          onClick={() => setTab(item.id)}
+          className={clsx(
+            '-mb-px border-b-2 px-3 pb-2 pt-1.5 text-sm font-bold',
+            tab === item.id
+              ? 'border-slate-900 text-slate-900'
+              : 'border-transparent text-slate-600 hover:text-slate-900'
+          )}
+        >
+          {item.label}
+        </button>
+      ))}
+    </div>
+  );
+  if (tab === 'network') return <NetworkDevicesTab tabList={tabList} />;
 
   return (
     <div className="flex flex-col gap-3 lg:h-[calc(100dvh-5.5rem)]">
@@ -447,25 +439,7 @@ export function ClientsPage() {
       <div className="grid min-h-0 flex-1 gap-3 lg:grid-cols-[minmax(0,1fr)_25rem]">
         <section className="flex min-h-0 min-w-0 flex-col overflow-hidden rounded-xl bg-white text-slate-900 shadow-lg">
           <div className="flex flex-wrap items-center gap-x-1 gap-y-2 border-b border-slate-300 px-3 pt-2">
-            <div role="tablist" aria-label="表示の切り替え" className="flex gap-1">
-              {tabs.map((item) => (
-                <button
-                  key={item.id}
-                  type="button"
-                  role="tab"
-                  aria-selected={tab === item.id}
-                  onClick={() => setTab(item.id)}
-                  className={clsx(
-                    '-mb-px border-b-2 px-3 pb-2 pt-1.5 text-sm font-bold',
-                    tab === item.id
-                      ? 'border-slate-900 text-slate-900'
-                      : 'border-transparent text-slate-600 hover:text-slate-900'
-                  )}
-                >
-                  {item.label}
-                </button>
-              ))}
-            </div>
+            {tabList}
             <div className="ml-auto flex flex-wrap items-center gap-2 pb-2">
               {tab === 'devices' ? (
                 <Input

@@ -5,6 +5,9 @@ import { mobilePlacementQueryKeys } from '../../features/mobile-placement/mobile
 import { buildClientDevicesById } from '../../lib/signageTargetClientDevices';
 import {
   getClients,
+  getNetworkDevices,
+  saveNetworkDevice,
+  deleteNetworkDevice,
   getClientLogs,
   getClientStatuses,
   getClientAlerts,
@@ -128,4 +131,14 @@ export function useAcknowledgeAlert() {
       queryClient.invalidateQueries({ queryKey: clientsQueryKeys.alertsAll });
     }
   });
+}
+
+export function useNetworkDevices() {
+  const queryClient = useQueryClient();
+  const queryKey = clientsQueryKeys.networkDevices;
+  const query = useQuery({ queryKey, queryFn: getNetworkDevices });
+  const refresh = () => queryClient.invalidateQueries({ queryKey });
+  const save = useMutation({ mutationFn: saveNetworkDevice, onSuccess: refresh });
+  const remove = useMutation({ mutationFn: deleteNetworkDevice, onSuccess: refresh });
+  return { query, save, remove };
 }

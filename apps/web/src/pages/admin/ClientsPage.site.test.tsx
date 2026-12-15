@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const mutateAsync = vi.fn(async () => ({}));
 const createSiteAsync = vi.fn(async () => ({}));
+const saveNetwork = vi.fn(async () => 'device');
 const authUser = { role: 'ADMIN' };
 
 vi.mock('../../contexts/AuthContext', () => ({
@@ -10,6 +11,15 @@ vi.mock('../../contexts/AuthContext', () => ({
 }));
 
 vi.mock('../../api/hooks', () => ({
+  useNetworkDevices: () => ({
+    query: { data: [{
+      id: 'device', role: null, maker: 'TP-Link', model: 'Archer AX55', spec: 'Wi-Fi 6 AX3000',
+      automatic: true, included: true, ssid: 'TP-Link_D2EC_5G', clients: ['robodrill01'],
+      readOnly: { maker: true, model: true, spec: true }
+    }] },
+    save: { mutateAsync: saveNetwork, isPending: false },
+    remove: { isPending: false }
+  }),
   useClients: () => ({
     isError: false,
     isLoading: false,
@@ -102,6 +112,35 @@ describe('ClientsPage', () => {
     mutateAsync.mockClear();
     createSiteAsync.mockClear();
     authUser.role = 'ADMIN';
+  });
+
+  it('自動取得した欄は表示だけにし、役割と掲載設定を保存する', async () => {
+    render(<ClientsPage />);
+    fireEvent.click(screen.getByRole('tab', { name: 'ネットワーク機器' }));
+    const editor = within(screen.getByRole('complementary'));
+    expect(screen.getByText('1台')).toBeInTheDocument();
+    expect(editor.getByText('robodrill01')).toBeInTheDocument();
+    expect(editor.getByText('Archer AX55')).toBeInTheDocument();
+    expect(editor.getAllByRole('textbox')).toHaveLength(1);
+    expect(editor.queryByRole('button', { name: '削除' })).not.toBeInTheDocument();
+    fireEvent.change(editor.getByLabelText('役割'), { target: { value: '親機' } });
+    fireEvent.click(editor.getByRole('switch', { name: '台帳に載せる' }));
+    fireEvent.click(editor.getByRole('button', { name: '保存' }));
+    await waitFor(() => expect(saveNetwork).toHaveBeenCalledWith({
+      id: 'device', payload: { role: '親機', included: false }
+    }));
+  });
+
+  it('手動追加は4欄を入力でき、削除できる', async () => {
+    render(<ClientsPage />);
+    fireEvent.click(screen.getByRole('tab', { name: 'ネットワーク機器' }));
+    fireEvent.click(screen.getByRole('button', { name: '追加' }));
+    const editor = within(screen.getByRole('complementary'));
+    expect(editor.getAllByRole('textbox')).toHaveLength(4);
+    expect(editor.getByRole('button', { name: '削除' })).toBeInTheDocument();
+    fireEvent.change(editor.getByLabelText('型番'), { target: { value: 'RT-1' } });
+    fireEvent.click(editor.getByRole('button', { name: '保存' }));
+    await waitFor(() => expect(saveNetwork).toHaveBeenCalledWith({ id: undefined, payload: { model: 'RT-1' } }));
   });
 
   it('fetches and copies the key only after ADMIN requests it', async () => {

@@ -7598,3 +7598,38 @@ model VoiceUtteranceRecord {
 
   @@map("voice_utterance_records")
 }
+
+model ClientInventory {
+  clientId    String   @id
+  body        String?
+  cpu         String?
+  memory      String?
+  storage     String?
+  storageType String?
+  capacity    String?
+  manfid      String?
+  bssid       String?
+  frequency   Int?
+  receivedAt  DateTime
+  network     NetworkDevice? @relation(fields: [bssid], references: [bssid])
+
+  @@index([bssid])
+}
+
+model NetworkDevice {
+  id          String   @id @default(uuid())
+  bssid       String?  @unique
+  ssid        String?
+  autoMaker   String?
+  autoModel   String?
+  autoSpec    String?
+  modelNumber String?
+  deviceName  String?
+  lastSeenAt  DateTime?
+  role        String?
+  maker       String?
+  model       String?
+  spec        String?
+  included    Boolean  @default(true)
+  inventories ClientInventory[]
+}

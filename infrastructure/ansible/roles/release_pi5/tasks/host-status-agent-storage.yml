@@ -25,3 +25,10 @@
     - name: Report that the Pi5 storage health checks were not enabled
       ansible.builtin.debug:
         msg: Pi5 status-agent storage health was not enabled; the Pi5 release itself is unaffected.
+
+# The Pi5 unit runs directly from the checked-out release tree.
+- name: Verify the Pi5 device inventory module before starting the host status-agent
+  ansible.builtin.stat:
+    path: "{{ release_pi5_project_dir }}/clients/status-agent/device_inventory.py"
+  register: release_pi5_device_inventory
+  failed_when: not (release_pi5_device_inventory.stat.isreg | default(false))
