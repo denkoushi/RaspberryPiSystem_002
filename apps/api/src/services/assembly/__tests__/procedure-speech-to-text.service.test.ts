@@ -6,6 +6,7 @@ import { createHttpSpeechToTextAdapter, HttpSpeechToTextAdapter } from '../../in
 import * as inferenceRuntime from '../../inference/inference-runtime.js';
 import { SpeechToTextUpstreamError, type SpeechToTextPort } from '../../inference/ports/speech-to-text.port.js';
 import * as runtimeController from '../../inference/runtime/get-local-llm-runtime-controller.js';
+import { median } from '../../part-measurement/self-inspection-reduction/reduction-stats.js';
 import * as hints from '../procedure-speech-hints.js';
 import * as reading from '../procedure-speech-reading.js';
 import * as vocabulary from '../procedure-speech-vocabulary.js';
@@ -272,10 +273,10 @@ describe('procedure speech to text service', () => {
         result = reading.matchReadings(text, index);
         samples.push(performance.now() - start);
       }
-      const median = samples.sort((a, b) => a - b)[10]!;
-      console.info('matchMs', median);
+      const middle = median(samples);
+      console.info('matchMs', middle);
       expect(result.pairs).toEqual([{ start: 3, from: '検索', to: '研削' }]);
-      expect(median).toBeLessThan(5);
+      expect(middle).toBeLessThan(5);
     });
     it.each(['組立1課の予定', '検査の進捗は?', '研削の着の件数は?'])('does not score %s', async text => {
       const scorer = favour('研削');
