@@ -129,7 +129,7 @@ class GrindingActivity : ComponentActivity() {
         }
     }
 
-    private val kiosk by lazy { Kiosk(this) }
+    private val kiosk by lazy { Kiosk(this) { editKey() } }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -154,7 +154,8 @@ class GrindingActivity : ComponentActivity() {
         sensors = getSystemService(SensorManager::class.java)
         updater = AppUpdater(this, screen.update) { clientKey }
         batteryAlert = GrindingBatteryAlert(this, main).also { it.start() }
-        screen.title.setOnLongClickListener { editKey(); true }
+        // On a device-owner terminal the key is changed only from the admin menu.
+        screen.title.setOnLongClickListener { if (!kiosk.owner) editKey(); !kiosk.owner }
         outbox = GrindingOutbox(prefs.getString("pending", null)) { saved ->
             prefs.edit().putString("pending", saved).commit()
         }

@@ -26,7 +26,7 @@ import android.widget.LinearLayout
 
 class KioskAdminReceiver : DeviceAdminReceiver()
 
-internal class Kiosk(private val activity: Activity) {
+internal class Kiosk(private val activity: Activity, private val editKey: (() -> Unit)? = null) {
     private val policy = activity.getSystemService(DevicePolicyManager::class.java)
     private val pkg = activity.packageName
     private val admin = ComponentName(activity, KioskAdminReceiver::class.java)
@@ -121,12 +121,13 @@ internal class Kiosk(private val activity: Activity) {
 
     private fun pinDialog(setup: Boolean) {
         val changing = setup && prefs.contains("hash")
-        fun field() = EditText(activity).apply {
+        fun field(hint: String) = EditText(activity).apply {
+            this.hint = hint
             inputType = InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_VARIATION_PASSWORD
             isSaveEnabled = false
         }
-        val first = field()
-        val second = if (setup) field() else null
+        val first = field("暗証番号")
+        val second = if (setup) field("もう一度") else null
         val fields = LinearLayout(activity).apply {
             orientation = LinearLayout.VERTICAL
             addView(first)
@@ -185,9 +186,13 @@ internal class Kiosk(private val activity: Activity) {
     }
 
     private fun menu() {
-        val items = arrayOf("設定を開く", "ホーム画面を開く", "アプリを閉じる", "固定に戻す", "暗証番号を変える", "管理者を外す")
+        val items = arrayOf("設定を開く", "ホーム画面を開く", "アプリを閉じる", "固定に戻す", "暗証番号を変える", "管理者を外す") +
+            (if (editKey != null) arrayOf("クライアントキーを入れ直す") else emptyArray())
         show(AlertDialog.Builder(activity).setItems(items) { _, index ->
-            if (index == 3) returnToLock() else {
+            if (index == 6) {
+                returnToLock()
+                editKey?.invoke()
+            } else if (index == 3) returnToLock() else {
                 unlock()
                 when (index) {
                     0 -> activity.startActivity(Intent(Settings.ACTION_SETTINGS))
