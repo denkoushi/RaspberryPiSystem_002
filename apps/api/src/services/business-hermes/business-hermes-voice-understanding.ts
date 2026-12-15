@@ -229,7 +229,7 @@ export class BusinessHermesVoiceUnderstanding {
       if (type === 'complex' || type === 'unclear') return { conditions };
       // Split adjacent dictionary words before grouping runs of kanji. Full coverage is
       // still required by classifyVocabulary, including particles and qualifiers.
-      const remainder = subject.sort((a, b) => b.length - a.length).reduce((rest, word) => rest.replaceAll(word, ' '), text);
+      const remainder = [...subject].sort((a, b) => b.length - a.length).reduce((rest, word) => rest.replaceAll(word, ' '), text);
       return { conditions, unexplained: unexplained(remainder, this.keys(type)) };
     }
     try {
