@@ -18,6 +18,7 @@ import type { PrebuiltStatus } from './business-hermes-prebuilt-answer.js';
 import { BusinessHermesVoiceRouter, type VoiceRoute, type VoiceRouteInput } from './business-hermes-voice-router.js';
 
 export type BusinessHermesVoiceInput = {
+  voiceLateAnswer?: boolean;
   speechAlternatives?: VoiceRouteInput['speechAlternatives'];
   /** 端末で測った長さ(ms)。speechEndToSendMs は transcribeMs を含む。 */
   timing?: { utteranceId: string; speechEndToSendMs: number; transcribeMs: number };
@@ -39,6 +40,7 @@ export type VoiceTurn = {
 };
 
 export type VoiceMeasurement = {
+  voiceLateAnswer?: boolean;
   startedAt: string;
   voiceRoute?: VoiceTurn['diagnostic'];
   searchMs?: number;
@@ -494,6 +496,7 @@ export function logVoiceTiming(consultationId: string, voice: BusinessHermesVoic
   const timing = voice.timing;
   snapshotVoicePrefetch(measurement);
   logger.info({
+    voiceLateAnswer: measurement.voiceLateAnswer ?? false,
     kind: 'voice-timing', status: result?.status ?? 'error', utteranceId: timing?.utteranceId ?? null,
     speechEndToSendMs: timing?.speechEndToSendMs ?? null, transcribeMs: timing?.transcribeMs ?? null,
     consultationId, userMessageId: measurement.userMessageId ?? null, runId: measurement.runId ?? null,
