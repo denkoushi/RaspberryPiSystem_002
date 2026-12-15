@@ -33,6 +33,7 @@ async function maskPeople(fileKey: string, jpeg: Buffer, people: PalletPerson[])
   const image = sharp(jpeg);
   const { width, height } = await image.metadata();
   const masks = people.map(({ box: [x1, y1, x2, y2] }) => {
+    // 余白は palletTrackingDraw.ts と同じ値（横 8%、縦 5%）。
     const dx = (x2 - x1) * 0.08;
     const dy = (y2 - y1) * 0.05;
     const left = Math.max(0, Math.floor((x1 - dx) * width));
@@ -51,6 +52,12 @@ async function maskPeople(fileKey: string, jpeg: Buffer, people: PalletPerson[])
 
 /** 1コマの検出を追跡に反映し、検出を保存してコマを analyzed にする。 */
 export async function applyAnalysis(frame: PendingFrame, result: PalletVisionResult, jpeg: Buffer): Promise<void> {
+  if (result.people?.length) {
+    // 置換後に DB が落ちても塗った写真を再解析しない。保存成功時だけ analyzed に進める。
+    await prisma.palletTrackingFrame.update({
+      where: { id: frame.id, status: 'pending' }, data: { status: 'failed', analyzedAt: new Date() },
+    });
+  }
   const byteSize = result.people && await maskPeople(frame.fileKey, jpeg, result.people);
   const homography = homographyFromJson(frame.camera.floorCalibration);
   await prisma.$transaction(async (tx) => {

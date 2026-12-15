@@ -11,6 +11,8 @@ describe('parsePalletVisionResponse', () => {
     const person = { box: [0, 0.1, 0.5, 1], score: 0.6, keypoints: Array(17).fill([0.1, 0.2, 0.5]) };
     const parse = (people: unknown) => parsePalletVisionResponse({ ...base([good]), people });
     expect(parse([person]).people).toEqual([person]);
+    expect(parse(Array(30).fill(person)).people).toHaveLength(30);
+    expect(parse(Array(31).fill(person)).people).toBeUndefined();
     expect(parse([]).people).toEqual([]);
     expect(parsePalletVisionResponse(base([])).people).toBeUndefined();
     for (const invalid of [{ ...person, keypoints: [] }, { ...person, box: [0, 0, 0, 1] }, { ...person, score: NaN }]) {

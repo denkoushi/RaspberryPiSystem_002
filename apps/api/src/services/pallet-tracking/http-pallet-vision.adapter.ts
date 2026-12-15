@@ -13,7 +13,7 @@ const peopleSchema = z.array(z.object({
   box: z.tuple([unit, unit, unit, unit]).refine(([x1, y1, x2, y2]) => x1 < x2 && y1 < y2),
   score: unit,
   keypoints: z.array(z.tuple([unit, unit, unit])).length(17),
-}));
+})).max(30);
 const responseSchema = z.object({
   // 不正な人物データも推定失敗として扱う。空配列にすると未加工写真の配信を許してしまう。
   people: peopleSchema.optional().catch(undefined),

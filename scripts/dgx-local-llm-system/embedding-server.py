@@ -247,30 +247,40 @@ def check_pallet_image(jpeg: bytes) -> tuple[int, int]:
 
 @cache
 def pallet_pose_models():
-    # 子プロセスの初回だけ取得し、既存の永続ボリュームを使う。
-    os.environ["XDG_CACHE_HOME"] = "/root/.cache/huggingface"
-    from rtmlib import YOLOX, RTMPose
+    try:
+        from rtmlib import YOLOX, RTMPose
 
-    root = "https://download.openmmlab.com/mmpose/v1/projects/rtmposev1/onnx_sdk/"
-    det = YOLOX(
-        onnx_model=root + "yolox_m_8xb8-300e_humanart-c2c7a14a.zip",
-        model_input_size=(640, 640), backend="onnxruntime", device="cpu",
-    )
-    pose = RTMPose(
-        onnx_model=root + "rtmpose-m_simcc-body7_pt-body7_420e-256x192-e48f03d0_20230504.zip",
-        model_input_size=(192, 256), backend="onnxruntime", device="cpu",
-    )
-    return det, pose
+        det_path = os.environ.get("PALLET_POSE_DET_ONNX") or "/opt/rtmlib-models/yolox-m.onnx"
+        pose_path = os.environ.get("PALLET_POSE_ONNX") or "/opt/rtmlib-models/rtmpose-m.onnx"
+        if not os.path.isfile(det_path) or not os.path.isfile(pose_path):
+            raise FileNotFoundError("local pose models missing")
+        det = YOLOX(
+            onnx_model=det_path, score_thr=0.3,
+            model_input_size=(640, 640), backend="onnxruntime", device="cpu",
+        )
+        pose = RTMPose(
+            onnx_model=pose_path,
+            model_input_size=(192, 256), backend="onnxruntime", device="cpu",
+        )
+        return det, pose
+    except Exception as exc:
+        print(f"[dgx-embedding-server] person pose failed: {type(exc).__name__}", file=sys.stderr)
+        return None
 
 
 def pallet_people(image):
+    models = pallet_pose_models()
+    if models is None:
+        return None
     import numpy as np
 
-    det, pose = pallet_pose_models()
+    det, pose = models
     bgr = np.asarray(image)[:, :, ::-1].copy()
     boxes = det(bgr)
     if len(boxes) == 0:
         return []
+    if len(boxes) > 30:
+        raise ValueError("too many people")
     points, scores = pose(bgr, bboxes=boxes)
     if points.shape != (len(boxes), 17, 2) or scores.shape != (len(boxes), 17):
         raise ValueError("unexpected pose shape")
@@ -279,10 +289,16 @@ def pallet_people(image):
     xy = np.clip(points / image.size, 0, 1)
     confidence = np.clip(scores, 0, 1)
     keypoints = np.dstack((xy, confidence)).tolist()
+    bounds = np.clip(np.asarray(boxes) / (image.size * 2), 0, 1)
+    for i, box in enumerate(bounds):
+        joints = xy[i, confidence[i] >= 0.3]
+        if len(joints):
+            box[:2] = np.minimum(box[:2], joints.min(axis=0))
+            box[2:] = np.maximum(box[2:], joints.max(axis=0))
     # YOLOX は枠だけを返すため、人物の score は 17 点の平均信頼度とする。
     return [
         {"box": box, "score": float(confidence[i].mean()), "keypoints": keypoints[i]}
-        for i, box in enumerate(np.clip(np.asarray(boxes) / (image.size * 2), 0, 1).tolist())
+        for i, box in enumerate(bounds.tolist())
     ]
 
 
@@ -314,7 +330,9 @@ def run_pallet_analysis(backend, jpeg: bytes, boxes: list[list[float]]) -> dict[
     result = {"modelId": PALLET_MODEL_ID, "width": width, "height": height, "detections": detections}
     if PALLET_PERSON_POSE_ENABLED:
         try:
-            result.update(people=pallet_people(image), peopleModelId="rtmpose-m+yolox-m")
+            people = pallet_people(image)
+            if people is not None:
+                result.update(people=people, peopleModelId="rtmpose-m+yolox-m")
         except Exception as exc:
             print(f"[dgx-embedding-server] person pose failed: {type(exc).__name__}", file=sys.stderr)
     return result

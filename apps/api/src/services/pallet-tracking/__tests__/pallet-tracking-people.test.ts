@@ -45,7 +45,7 @@ describe('pallet frame masking', () => {
     await applyAnalysis(frame, { ...result, people: [person] }, await jpeg());
     const [write] = store.writeBatch.mock.calls[0][0];
     expect(write).toMatchObject({ key: frame.fileKey, mode: 'replace', integrity: true });
-    expect(store.writeBatch).toHaveBeenCalledBefore(frames.update);
+    expect(store.writeBatch).toHaveBeenCalledBefore(people.createMany);
     const pixels = await sharp(write.data).raw().toBuffer();
     const pixel = (x: number, y: number) => Array.from(pixels.subarray((400 * y + x) * 3, (400 * y + x) * 3 + 3));
     for (const [x, y] of [[200, 200], [92, 200], [308, 200], [200, 95], [200, 305]]) {
@@ -56,7 +56,7 @@ describe('pallet frame masking', () => {
     expect(people.createMany).toHaveBeenCalledWith({ data: [{
       ...person, frameId: frame.id, cameraId: frame.cameraId, capturedAt: frame.capturedAt,
     }] });
-    expect(frames.update.mock.calls[0][0].data).toMatchObject({ peopleMaskedAt: expect.any(Date), byteSize: write.data.length });
+    expect(frames.update.mock.calls[1][0].data).toMatchObject({ status: 'analyzed', peopleMaskedAt: expect.any(Date), byteSize: write.data.length });
   });
 
   it('marks zero people without recompressing', async () => {
@@ -85,7 +85,19 @@ describe('pallet frame masking', () => {
   it('never marks a frame when replacement fails', async () => {
     store.writeBatch.mockRejectedValue(new Error('storage'));
     await expect(applyAnalysis(frame, { ...result, people: [person] }, await jpeg())).rejects.toThrow('storage');
-    expect(frames.update).not.toHaveBeenCalled();
+    expect(frames.update).toHaveBeenCalledTimes(1);
+    expect(frames.update.mock.calls[0][0].data.status).toBe('failed');
+  });
+
+  it('leaves the frame out of the pending queue if the DB fails after masking', async () => {
+    people.createMany.mockRejectedValue(new Error('db'));
+    await expect(applyAnalysis(frame, { ...result, people: [person] }, await jpeg())).rejects.toThrow('db');
+    expect(frames.update).toHaveBeenCalledTimes(1);
+    expect(frames.update.mock.calls[0][0]).toMatchObject({
+      where: { id: frame.id, status: 'pending' }, data: { status: 'failed' },
+    });
+    expect(frames.update).toHaveBeenCalledBefore(store.writeBatch);
+    expect(store.writeBatch).toHaveBeenCalledBefore(people.createMany);
   });
 
   it('cascades retention deletion to people through the migration foreign key', async () => {

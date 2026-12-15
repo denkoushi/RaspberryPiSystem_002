@@ -73,6 +73,7 @@ export function drawCamera(
     hits.push([b.index, x + bw / 2, y + bh / 2]);
   }
   for (const { box: [x1, y1, x2, y2], keypoints } of frame.people ?? []) {
+    // 余白は pallet-tracking-analysis.ts と同じ値（横 8%、縦 5%）。
     const dx = (x2 - x1) * 0.08;
     const dy = (y2 - y1) * 0.05;
     const left = ox + Math.max(0, x1 - dx) * iw;

@@ -19,7 +19,7 @@ function repo(over: Partial<TimelineRepository> = {}): TimelineRepository {
   return {
     listCameras: async () => [{ id: 'cam-a', name: 'A', floorCalibration: null }, { id: 'cam-b', name: 'B', floorCalibration: calibration }],
     listFrames: async () => [
-      { id: 'f1', cameraId: 'cam-b', capturedAt: at(5), peopleMaskedAt: at(6), people: [person] },
+      { id: 'f1', cameraId: 'cam-b', capturedAt: at(5), peopleMaskedAt: at(6), people: [{ box: [0, 0.0004, 0.9999, 1], keypoints: Array(17).fill([0.1004, 0.1999, 0.5001]) }] },
       { id: 'f2', cameraId: 'cam-a', capturedAt: at(10.04), peopleMaskedAt: null, people: [] },
     ],
     listDetections: async () => [

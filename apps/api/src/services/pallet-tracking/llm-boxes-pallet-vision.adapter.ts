@@ -55,7 +55,14 @@ export class LlmBoxesPalletVisionAdapter implements PalletVisionPort {
         thumb && previous?.stable && this.now() - previous.analyzedAt <= maxAge
         && previous.thumb.length === thumb.length && countChangedPixels(previous.thumb, thumb) < CHANGED_PIXEL_COUNT
       ) {
-        return { ...previous.result, reused: true };
+        // 人は静止判定の対象外。今回の推定に失敗した写真は配信しない。
+        const { modelId, detections } = previous.result;
+        try {
+          const { people } = await this.deps.features.analyzeBoxes(jpeg, [], signal);
+          return { modelId, detections, reused: true, people };
+        } catch {
+          return { modelId, detections, reused: true };
+        }
       }
     }
     const analyzedAt = this.now();

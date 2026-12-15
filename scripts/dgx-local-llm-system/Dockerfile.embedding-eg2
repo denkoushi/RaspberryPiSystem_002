@@ -5,5 +5,19 @@ FROM python:3.12-slim
 RUN pip install --no-cache-dir torch==2.14.1 torchvision==0.29.1 --index-url https://download.pytorch.org/whl/cpu \
  && pip install --no-cache-dir sentence-transformers==6.1.0 transformers==5.19.0 pillow==12.3.0
 RUN pip install --no-cache-dir numpy==2.5.5 opencv-python-headless==5.1.0.95 onnxruntime==1.32.0 tqdm==4.70.1 \
- && pip install --no-cache-dir --no-deps rtmlib==0.0.16 \
- && python -c "from rtmlib import YOLOX, RTMPose"
+ && pip install --no-cache-dir --no-deps rtmlib==0.0.16
+
+RUN python - <<'PYTHON'
+from pathlib import Path
+from rtmlib.tools.file import download_checkpoint
+
+root = "https://download.openmmlab.com/mmpose/v1/projects/rtmposev1/onnx_sdk/"
+models = Path("/opt/rtmlib-models")
+models.mkdir(parents=True, exist_ok=True)
+for archive, name in (
+    ("yolox_m_8xb8-300e_humanart-c2c7a14a.zip", "yolox-m.onnx"),
+    ("rtmpose-m_simcc-body7_pt-body7_420e-256x192-e48f03d0_20230504.zip", "rtmpose-m.onnx"),
+):
+    path = Path(download_checkpoint(root + archive, dst_dir=str(models))).resolve(strict=True)
+    (models / name).symlink_to(path)
+PYTHON

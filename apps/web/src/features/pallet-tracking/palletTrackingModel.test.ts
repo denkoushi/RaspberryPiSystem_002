@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 
 import {
   autoCamera,
+  availableFrames,
   axisTicks,
   buildLanes,
   eventStarts,
@@ -80,10 +81,18 @@ describe('groupSamples / sampleAt', () => {
 describe('frames', () => {
   const lists = framesByCamera([[0, 30, 'c', []], [0, 0, 'a', []], [1, 10, 'x', []], [0, 15, 'b', []]], 2);
 
-  it('keeps unavailable frames on the time axis without preloading them', () => {
-    const [list] = framesByCamera([[0, 0, 'a', []], [0, 5, null, []], [0, 10, 'b', []]], 1);
-    expect(list[frameIndexAt(list, 6)].id).toBeNull();
+  it('uses the last masked photo and its skeleton without changing the timeline', () => {
+    const people = [{ box: [0, 0, 1, 1] as [number, number, number, number], keypoints: [] }];
+    const [all] = framesByCamera([[0, 0, 'a', people], [0, 5, null, []], [0, 10, 'b', []]], 1);
+    const list = availableFrames(all);
+    expect(all).toHaveLength(3);
+    expect(list[frameIndexAt(list, 6)]).toEqual({ id: 'a', t: 0, people });
     expect(upcomingFrameIds(list, 0, 2)).toEqual(['b']);
+  });
+
+  it('does not show a future photo when no masked frame is available yet', () => {
+    const [all] = framesByCamera([[0, 0, null, []], [0, 5, 'b', []]], 1);
+    expect(frameIndexAt(availableFrames(all), 4)).toBe(-1);
   });
 
   it('groups per camera in time order', () => {

@@ -7,6 +7,7 @@ import { drawCamera, drawMap } from '../../features/pallet-tracking/palletTracki
 import { PalletTrackingLanes } from '../../features/pallet-tracking/PalletTrackingLanes';
 import {
   autoCamera,
+  availableFrames,
   buildLanes,
   eventStarts,
   formatClock,
@@ -89,7 +90,7 @@ export function KioskPalletTrackingPage() {
   };
   const selGroup = useMemo(() => groups[sel] ?? [], [groups, sel]);
   const cam = camSel !== 'auto' && camSel < cameras.length ? camSel : autoCamera(selGroup, t);
-  const frames = frameLists[cam] ?? [];
+  const frames = useMemo(() => availableFrames(frameLists[cam] ?? []), [frameLists, cam]);
   const frame = frames[frameIndexAt(frames, t)];
   const frameId = frame && t - frame.t <= (stale[cam] ?? STALE_SEC) ? frame.id : null;
   const image = usePalletFrameImage(frameId, playing ? upcomingFrameIds(frames, t, 2) : []);

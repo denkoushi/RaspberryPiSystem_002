@@ -76,6 +76,11 @@ export function framesByCamera(frames: readonly PalletTrackingFrame[], cameraCou
   return out;
 }
 
+/** 古さの判定には全コマを使い、写真と骨格の選択・先読みだけ絞る。 */
+export function availableFrames(list: readonly FrameRef[]) {
+  return list.filter((frame) => frame.id !== null);
+}
+
 export function frameIndexAt(list: readonly FrameRef[], t: number): number {
   return lastAtOrBefore(list, t);
 }

@@ -124,7 +124,10 @@ export async function buildTimeline(
     frames: frames.flatMap((f) => {
       const camera = cameraIndex.get(f.cameraId);
       return camera === undefined ? [] : [
-        [camera, tSec(f.capturedAt), f.peopleMaskedAt ? f.id : null, f.people] as const,
+        [camera, tSec(f.capturedAt), f.peopleMaskedAt ? f.id : null, f.people.map(({ box, keypoints }) => ({
+          box: (box as number[]).map((v) => round(v, 3)),
+          keypoints: (keypoints as number[][]).map((point) => point.map((v) => round(v, 3))),
+        }))] as const,
       ];
     }),
     samples: samples.map((s) => [s.object, s.camera, s.t, ...s.box, s.load, s.xMm, s.yMm]),

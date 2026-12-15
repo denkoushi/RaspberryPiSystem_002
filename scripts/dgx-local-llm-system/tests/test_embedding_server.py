@@ -267,6 +267,37 @@ class PalletAnalyzeTests(unittest.TestCase):
             "box": [0, 0.1, 0.75, 1], "score": 0.75, "keypoints": [[0.25, 0.75, 0.75]] * 17,
         }])
 
+    def test_pose_extends_box_only_for_confident_joints(self):
+        import numpy as np
+
+        module = self.enabled()
+        module.PALLET_PERSON_POSE_ENABLED = True
+        det = Mock(return_value=np.array([[40, 20, 160, 80]]))
+        points = np.array([[[10, 90], [190, 5]] + [[0, 0]] * 15])
+        pose = Mock(return_value=(points, np.array([[0.3, 0.8] + [0.29] * 15])))
+        with patch.dict(sys.modules, rtmlib=SimpleNamespace(YOLOX=Mock(return_value=det), RTMPose=Mock(return_value=pose))), \
+                patch.dict(os.environ, PALLET_POSE_DET_ONNX=__file__, PALLET_POSE_ONNX=__file__):
+            result = module.analyze_pallet(base64.b64decode(jpeg_b64()), [])
+            self.assertEqual(sys.modules["rtmlib"].YOLOX.call_args.kwargs["score_thr"], 0.3)
+        self.assertEqual(result["people"][0]["box"], [0.05, 0.05, 0.95, 0.9])
+
+    def test_pose_load_failure_logged_once_keeps_pallets(self):
+        module = self.enabled()
+        module.PALLET_PERSON_POSE_ENABLED = True
+        with patch.dict(sys.modules, rtmlib=SimpleNamespace(YOLOX=Mock(), RTMPose=Mock())), \
+                patch.dict(os.environ, PALLET_POSE_ONNX="/missing/model.onnx"), patch("builtins.print") as log:
+            for _ in range(2):
+                result = module.analyze_pallet(base64.b64decode(jpeg_b64()), [[0, 0, 1, 1]])
+                self.assertNotIn("people", result)
+                self.assertEqual(len(result["detections"]), 1)
+            log.assert_called_once()
+
+    def test_too_many_people_does_not_return_partial_masks(self):
+        module = self.enabled()
+        module.PALLET_PERSON_POSE_ENABLED = True
+        module.pallet_pose_models = lambda: (lambda image: [[0, 0, 10, 10]] * 31, Mock())
+        self.assertNotIn("people", module.analyze_pallet(base64.b64decode(jpeg_b64()), []))
+
     def test_person_pose_disabled(self):
         module = self.enabled()
         module.pallet_pose_models = Mock()

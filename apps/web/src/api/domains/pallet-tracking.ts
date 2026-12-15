@@ -33,6 +33,6 @@ export async function getPalletTrackingTimeline(params: { from: string; to: stri
 }
 
 export async function getPalletTrackingFrame(frameId: string): Promise<Blob> {
-  const { data } = await api.get<Blob>(`/kiosk/pallet-tracking/frames/${encodeURIComponent(frameId)}`, { responseType: 'blob' });
+  const { data } = await api.get<Blob>(`/kiosk/pallet-tracking/frames/${encodeURIComponent(frameId)}?v=masked`, { responseType: 'blob' });
   return data;
 }
