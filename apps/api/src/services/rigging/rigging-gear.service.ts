@@ -1,7 +1,7 @@
 import { assertMachineNfcUidAvailable } from '../../lib/nfc-uid-availability.js';
 import { prisma } from '../../lib/prisma.js';
 import { ApiError } from '../../lib/errors.js';
-import { RiggingStatus, type Prisma } from '@prisma/client';
+import { RiggingStatus, Prisma } from '@prisma/client';
 
 export interface RiggingGearInput {
   name: string;
@@ -127,10 +127,19 @@ export class RiggingGearService {
   }
 
   async delete(id: string) {
-    return prisma.$transaction(async (tx) => {
-      await tx.riggingInspectionRecord.deleteMany({ where: { riggingGearId: id } });
-      await tx.riggingGearTag.deleteMany({ where: { riggingGearId: id } });
-      return tx.riggingGear.delete({ where: { id } });
-    });
+    try {
+      return await prisma.$transaction(async (tx) => {
+        if (await tx.riggingInspectionRecord.count({ where: { riggingGearId: id } })) {
+          throw new ApiError(409, '点検記録のある吊具は削除できません');
+        }
+        await tx.riggingGearTag.deleteMany({ where: { riggingGearId: id } });
+        return tx.riggingGear.delete({ where: { id } });
+      });
+    } catch (error) {
+      if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2003') {
+        throw new ApiError(409, '点検記録のある吊具は削除できません');
+      }
+      throw error;
+    }
   }
 }

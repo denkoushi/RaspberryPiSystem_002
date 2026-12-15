@@ -1,4 +1,5 @@
-import type { InspectionItem } from '@prisma/client';
+import { Prisma, type InspectionItem } from '@prisma/client';
+import { throwIfPrismaNotFound } from '../../lib/prisma-errors.js';
 import { prisma } from '../../lib/prisma.js';
 import { ApiError } from '../../lib/errors.js';
 
@@ -65,7 +66,11 @@ export class InspectionItemService {
     try {
       return await prisma.inspectionItem.delete({ where: { id } });
     } catch (error) {
-      throw new ApiError(404, '点検項目が見つかりません');
+      throwIfPrismaNotFound(error, '点検項目が見つかりません');
+      if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2003') {
+        throw new ApiError(409, '点検記録のある点検項目は削除できません');
+      }
+      throw error;
     }
   }
 }
