@@ -82,11 +82,11 @@ describe('kiosk offline Service Worker', () => {
     expect(body).not.toMatch(/<button|<input|<a /);
   });
 
-  it('returns the offline page after 15 s of silence', async () => {
+  it('returns the offline page after 8 s of silence', async () => {
     vi.useFakeTimers();
     const { navigate } = setup(() => new Promise<Response>(() => {}));
     const pending = navigate('/kiosk').mock.calls[0][0];
-    await vi.advanceTimersByTimeAsync(14_999);
+    await vi.advanceTimersByTimeAsync(7_999);
     let settled = false;
     void pending.then(() => { settled = true; });
     await Promise.resolve();

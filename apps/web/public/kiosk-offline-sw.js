@@ -1,18 +1,25 @@
 // Kiosk-only worker: network-first navigations, offline page only when the server is unreachable.
 // Nothing is cached; every response (including HTTP errors) passes through unchanged.
-const NAVIGATION_TIMEOUT_MS = 15_000;
+// A powered-off Pi5 never answers; a slow but alive one only costs one self-recovering detour.
+const NAVIGATION_TIMEOUT_MS = 8_000;
 
 const OFFLINE_HTML = `<!doctype html>
 <html lang="ja"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <style>
-html,body{margin:0;height:100%;background:#ffffff;font-family:sans-serif}
+html,body{margin:0;height:100%;background:#1e293b;font-family:sans-serif}
 .band{height:52px;display:flex;align-items:center;gap:24px;padding:0 24px;font-weight:700;font-size:26px;background:#fbbf24;color:#1c1300;box-sizing:border-box}
 .lost{font-size:28px;letter-spacing:0.05em}
 .since{margin-left:auto}
 </style></head><body>
-<div class="band" role="status"><span class="lost">圏外</span><span>つながっていません</span><span class="since">--:-- から</span></div>
+<div class="band" role="status"><span class="lost">圏外</span><span>つながっていません</span><span class="since"><span id="since">--:--</span> から</span></div>
 <script>
 (function () {
+  // Same as the app band: the time this terminal found Pi5 unreachable.
+  try {
+    document.getElementById('since').textContent = new Intl.DateTimeFormat('ja-JP', {
+      timeZone: 'Asia/Tokyo', hour: '2-digit', minute: '2-digit', hourCycle: 'h23'
+    }).format(Date.now());
+  } catch (e) {}
   var inFlight = false;
   var successes = 0;
   function probe() {

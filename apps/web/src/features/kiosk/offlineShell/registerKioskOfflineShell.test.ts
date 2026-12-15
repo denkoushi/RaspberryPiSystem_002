@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-vi.mock('../../../api/client', () => ({ getResolvedClientKey: () => 'terminal-1' }));
+vi.mock('../../../api/http', () => ({ getResolvedClientKey: () => 'terminal-1' }));
 
 const origin = window.location.origin;
 let register: ReturnType<typeof vi.fn>;
@@ -50,6 +50,30 @@ describe('kiosk offline shell registration', () => {
     expect(unregisterKiosk).toHaveBeenCalledOnce();
     expect(unregisterPhone).not.toHaveBeenCalled();
     expect(register).not.toHaveBeenCalled();
+  });
+
+  it('keeps the old worker when the new registration fails', async () => {
+    setFlag('true');
+    register.mockRejectedValue(new Error('offline'));
+    const { syncKioskOfflineShell } = await import('./registerKioskOfflineShell');
+    syncKioskOfflineShell();
+    await flush();
+    expect(unregisterPhone).not.toHaveBeenCalled();
+  });
+
+  it('follows a changed terminal setting when forced', async () => {
+    setFlag('false');
+    const { syncKioskOfflineShell } = await import('./registerKioskOfflineShell');
+    syncKioskOfflineShell();
+    await flush();
+    setFlag('true');
+    syncKioskOfflineShell();
+    await flush();
+    expect(register).not.toHaveBeenCalled();
+    syncKioskOfflineShell({ force: true });
+    await flush();
+    expect(register).toHaveBeenCalledExactlyOnceWith('/kiosk-offline-sw.js', { scope: '/kiosk' });
+    expect(unregisterPhone).toHaveBeenCalledOnce();
   });
 
   it('does nothing in development, insecure contexts or without serviceWorker', async () => {

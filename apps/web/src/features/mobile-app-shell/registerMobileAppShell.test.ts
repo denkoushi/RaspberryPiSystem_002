@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-vi.mock('../../api/client', () => ({ getResolvedClientKey: () => 'terminal-1' }));
+vi.mock('../../api/http', () => ({ getResolvedClientKey: () => 'terminal-1' }));
 
 let register: ReturnType<typeof vi.fn>;
 let persist: ReturnType<typeof vi.fn>;
