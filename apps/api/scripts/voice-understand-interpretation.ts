@@ -1,6 +1,7 @@
 import { env } from '../src/config/env.js';
 import { getSpeechHintWords, SPEECH_CHAT_CONTEXT } from '../src/services/assembly/procedure-speech-hints.js';
-import { buildReadingIndex, speechCandidates } from '../src/services/assembly/procedure-speech-reading.js';
+import { buildReadingIndex } from '../src/services/assembly/procedure-speech-reading.js';
+import { correctSpeech } from '../src/services/assembly/procedure-speech-to-text.service.js';
 import { addSpeechVocabulary, getSpeechIndex, readSpeechVocabulary, refreshSpeechVocabulary } from '../src/services/assembly/procedure-speech-vocabulary.js';
 import { BusinessHermesVoiceUnderstanding } from '../src/services/business-hermes/business-hermes-voice-understanding.js';
 import { interpretVoice } from '../src/services/business-hermes/business-hermes-voice-interpretation.js';
@@ -19,13 +20,12 @@ export async function understand({ heard, previousQuestion }: { heard: string; p
   const original = heard.trim();
   let message = original;
   let speechAlternatives;
+  // 本番の文字起こしと同じ聞き違いの直し(procedure-speech-to-text の correctSpeech)を通す。
   if (env.PROCEDURE_SPEECH_TO_TEXT_HINTS_ENABLED && index?.readings.size) {
-    const { chosen, ranked } = speechCandidates(original, index);
-    if (ranked.length >= 2) {
-      message = chosen.text;
-      speechAlternatives = ranked.filter(c => c !== chosen)
-        .sort((a, b) => Number(b.text === original) - Number(a.text === original))
-        .slice(0, 2).map(c => ({ text: c.text, replacements: [] }));
+    const correction = correctSpeech(original, index);
+    if ('chosen' in correction && correction.chosen) {
+      message = correction.chosen.text;
+      speechAlternatives = correction.alternatives;
     }
   }
   const d = await interpretVoice({ message, speechAlternatives, previousQuestion }, reader);
