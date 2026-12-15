@@ -1,7 +1,11 @@
 package jp.raspisystem.haizen.shell
 
 import android.app.Activity
+import android.app.PendingIntent
+import android.content.BroadcastReceiver
+import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageInstaller
 import android.net.Uri
 import android.os.Build
 import android.os.SystemClock
@@ -13,6 +17,7 @@ import androidx.core.content.FileProvider
 import org.json.JSONObject
 import java.io.File
 import java.io.IOException
+import java.lang.ref.WeakReference
 import java.net.HttpURLConnection
 import java.net.URL
 import java.util.concurrent.Executors
@@ -28,6 +33,7 @@ class AppUpdater(
     private var downloading = false
     private var available: AppUpdate.Version? = null
     private var pendingInstall: File? = null
+    private var managedInstall: File? = null
     private var closed = false
 
     init {
@@ -123,6 +129,21 @@ class AppUpdater(
     }
 
     private fun install(file: File) {
+        if (Kiosk.isOwner(activity)) {
+            managedInstall = file
+            pendingInstall = null
+            downloading = true
+            banner.isEnabled = false
+            executor.execute {
+                try {
+                    installManaged(file)
+                } catch (_: Exception) {
+                    // Leave the update available for the next tap.
+                    onUi { installFailed() }
+                }
+            }
+            return
+        }
         try {
             if (Build.VERSION.SDK_INT >= 26 && !activity.packageManager.canRequestPackageInstalls()) {
                 activity.startActivity(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
@@ -134,6 +155,38 @@ class AppUpdater(
                 .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK))
             pendingInstall = null
         } catch (_: Exception) { /* Retry on the next tap. */ }
+    }
+
+    internal fun installFailed() {
+        pendingInstall = managedInstall
+        managedInstall = null
+        downloading = false
+        banner.isEnabled = true
+    }
+
+    private fun installManaged(file: File) {
+        val installer = activity.packageManager.packageInstaller
+        val params = PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL)
+        params.setAppPackageName(activity.packageName)
+        if (Build.VERSION.SDK_INT >= 31)
+            params.setRequireUserAction(PackageInstaller.SessionParams.USER_ACTION_NOT_REQUIRED)
+        val id = installer.createSession(params)
+        try {
+            installer.openSession(id).use { session ->
+                session.openWrite("base.apk", 0, file.length()).use { output ->
+                    file.inputStream().use { it.copyTo(output) }
+                    session.fsync(output)
+                }
+                val flags = if (Build.VERSION.SDK_INT >= 31) PendingIntent.FLAG_MUTABLE else 0
+                val result = PendingIntent.getBroadcast(activity, id,
+                    Intent(activity, InstallResultReceiver::class.java), flags or PendingIntent.FLAG_ONE_SHOT)
+                InstallResultReceiver.pending = id to WeakReference(this)
+                session.commit(result.intentSender)
+            }
+        } catch (e: Exception) {
+            installer.abandonSession(id)
+            throw e
+        }
     }
 
     private fun <T> request(route: String, key: String, read: (HttpURLConnection) -> T): T {
@@ -156,5 +209,22 @@ class AppUpdater(
     fun close() {
         closed = true
         executor.shutdownNow()
+    }
+}
+
+class InstallResultReceiver : BroadcastReceiver() {
+    companion object {
+        @Volatile internal var pending: Pair<Int, WeakReference<AppUpdater>>? = null
+    }
+
+    override fun onReceive(context: Context, intent: Intent) {
+        val status = intent.getIntExtra(PackageInstaller.EXTRA_STATUS, PackageInstaller.STATUS_FAILURE)
+        val id = intent.getIntExtra(PackageInstaller.EXTRA_SESSION_ID, -1)
+        if (status == PackageInstaller.STATUS_PENDING_USER_ACTION) {
+            runCatching { context.packageManager.packageInstaller.abandonSession(id) }
+        }
+        val update = pending?.takeIf { it.first == id } ?: return
+        pending = null
+        if (status != PackageInstaller.STATUS_SUCCESS) update.second.get()?.installFailed()
     }
 }
