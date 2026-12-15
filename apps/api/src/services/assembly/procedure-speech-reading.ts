@@ -8,6 +8,7 @@ export type ReadingIndex = {
   lexicon: SpeechLexicon;
   words: Set<string>;
   readings: Map<string, string[]>;
+  prefixes: Set<string>;
   maxReadingLength: number;
   screen: Map<string, number>;
   sequences: Set<string>;
@@ -63,14 +64,13 @@ const kana = /^[ぁ-ゖァ-ヺー]+$/u;
 // Unknown kana have no IPADIC reading, but their surface gives the reading directly.
 function heardReading(token: Token) {
   const form = token.surface_form;
-  if (token.pos !== '名詞' && token.pos !== '接頭詞') return '';
   // 既知語の空文字は照合対象外。未知語だけが読み未定義。
   if (token.reading !== undefined) return token.reading;
   return kana.test(form) ? hiraganaToKatakana(form) : '';
 }
 
 type Span = { start: number; end: number };
-type Hit = Span & { from: string; forms: string[] };
+type Hit = Span & { from: string; forms: string[]; fragmented?: boolean };
 export type SpeechReplacement = { start: number; from: string; to: string };
 
 export function matchReadings(text: string, index: ReadingIndex, canonical = false) {
@@ -89,17 +89,38 @@ export function matchReadings(text: string, index: ReadingIndex, canonical = fal
       if (index.words.has(surface)) exact.push({ start: offsets[start], end: offsets[i + 1] });
     }
     let from = '';
-    let reading = '';
-    for (let i = start; i < Math.min(start + 4, tokens.length); i++) {
-      const part = heardReading(tokens[i]);
-      if (!part) break;
-      from += tokens[i].surface_form;
-      reading += part;
-      // A heard business word is still offered its same-reading business words; the score decides.
-      const business = index.readings.get(reading);
-      if (!business) continue;
-      const forms = canonical ? [reading] : business.filter(form => form !== from);
-      if (forms.length) hits.push({ start: offsets[start], end: offsets[i + 1], from, forms });
+    let primary = '';
+    let prefixes = [''];
+    for (let i = start; i < Math.min(start + 4, tokens.length) && prefixes.length; i++) {
+      const token = tokens[i];
+      if (token.pos !== '名詞' && token.pos !== '接頭詞') break;
+      const part = heardReading(token);
+      primary += part || '*';
+      const parts = [part, ...(token.alternatives ?? [])];
+      from += token.surface_form;
+      const exactWord = index.words.has(from);
+      const next = new Set<string>();
+      const forms = new Set<string>();
+      for (const prefix of prefixes) {
+        for (const piece of parts) {
+          if (!piece) continue;
+          const reading = prefix + piece;
+          if (index.prefixes.has(reading)) next.add(reading);
+          const business = index.readings.get(reading);
+          // 既に業務語なら最良経路の同音語だけを残す。
+          if (!business || (exactWord && reading !== primary)) continue;
+          if (canonical) {
+            if (!forms.size) forms.add(reading);
+          } else {
+            for (const form of business) if (form !== from) forms.add(form);
+          }
+        }
+      }
+      prefixes = [...next];
+      if (!forms.size) continue;
+      const fragmented = i > start && /^\p{Script=Han}+$/u.test(from)
+        && !tokens[start].knownLengths?.has(from.length) && !exactWord;
+      hits.push({ start: offsets[start], end: offsets[i + 1], from, forms: [...forms], fragmented });
     }
   }
   // ひらがなは語の境界をまたぐため、発話中で重なる語の品詞で判定する。
@@ -144,7 +165,9 @@ export function matchReadings(text: string, index: ReadingIndex, canonical = fal
     const base = score(hit.from);
     const options = hit.forms.map(to => {
       const pair = { start: hit.start, from: hit.from, to };
-      deltas.set(pair, score(to) - base);
+      // 一語の見出しがない漢字列と画面語全体の読みが一致した場合だけ、分割を弱い根拠にする。
+      const evidence = hit.fragmented && index.screen.get(to) === 2 ? 1 : 0;
+      deltas.set(pair, score(to) + evidence - base);
       return pair;
     }).sort((a, b) => deltas.get(b)! - deltas.get(a)!);
     const scores = [0, ...options.map(p => deltas.get(p)!)].sort((a, b) => b - a);

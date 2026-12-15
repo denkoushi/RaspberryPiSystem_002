@@ -9,7 +9,9 @@ import { prisma } from '../../../lib/prisma.js';
 import { registerClientCoreRoutes } from '../core.js';
 
 vi.mock('../../../lib/prisma.js', () => ({
-  prisma: { authSession: { findUnique: vi.fn(async ({ where }) => ({ userId: where.id, expiresAt: new Date(Date.now() + 86400000), revokedAt: null, id: where.id })) }, user: { findUnique: vi.fn() }, clientDevice: { findMany: vi.fn(), upsert: vi.fn(), update: vi.fn(), findUnique: vi.fn(), findFirst: vi.fn() } }
+  prisma: {
+    networkDevice: { findMany: vi.fn(), create: vi.fn(), updateMany: vi.fn(), deleteMany: vi.fn() },
+    authSession: { findUnique: vi.fn(async ({ where }) => ({ userId: where.id, expiresAt: new Date(Date.now() + 86400000), revokedAt: null, id: where.id })) }, user: { findUnique: vi.fn() }, clientDevice: { findMany: vi.fn(), upsert: vi.fn(), update: vi.fn(), findUnique: vi.fn(), findFirst: vi.fn() } }
 }));
 
 function tokenForUser(user: User): string {
@@ -40,6 +42,73 @@ describe('client registration routes', () => {
     vi.mocked(prisma.clientDevice.findUnique).mockResolvedValue({ canProxyOtherDevices: false } as never);
   });
   afterAll(async () => { await app.close(); });
+
+  describe('ネットワーク機器', () => {
+    const url = '/clients/network-devices';
+    const id = '11111111-1111-4111-8111-111111111111';
+
+    it('閲覧専用ユーザーは管理できない', async () => {
+      const token = tokenForUser({ id: 'viewer', username: 'viewer', role: 'VIEWER' } as User);
+      const result = await app.inject({ method: 'GET', url, headers: { authorization: `Bearer ${token}` } });
+      expect(result.statusCode).toBe(403);
+      expect(prisma.networkDevice.findMany).not.toHaveBeenCalled();
+    });
+
+    it('自動取得優先で表示し、接続中の端末名だけを返す', async () => {
+      vi.mocked(prisma.networkDevice.findMany).mockResolvedValue([{
+        id, bssid: 'aa:bb:cc:dd:ee:ff', ssid: 'test', included: true, role: '親機',
+        autoMaker: 'TP-Link', maker: '入力値', model: '手入力', autoSpec: 'Wi-Fi 6',
+        inventories: [{ clientId: 'pi' }]
+      }] as never);
+      vi.mocked(prisma.clientDevice.findMany).mockResolvedValue([
+        { statusClientId: 'pi', name: '端末A' }, { statusClientId: 'other', name: '端末B' }
+      ] as never);
+      const result = await app.inject({ method: 'GET', url });
+      expect(result.json().devices).toEqual([{
+        id, ssid: 'test', included: true, automatic: true, role: '親機',
+        maker: 'TP-Link', model: '手入力', spec: 'Wi-Fi 6', clients: ['端末A'],
+        readOnly: { maker: true, model: false, spec: true }
+      }]);
+    });
+
+    it('管理担当者が手入力で追加できる', async () => {
+      const token = tokenForUser({ id: 'manager', username: 'manager', role: 'MANAGER' } as User);
+      vi.mocked(prisma.networkDevice.create).mockResolvedValue({ id } as never);
+      const result = await app.inject({
+        method: 'POST', url, headers: { authorization: `Bearer ${token}` }, payload: { role: ' 親機 ' }
+      });
+      expect(result.json()).toEqual({ id });
+      expect(prisma.networkDevice.create).toHaveBeenCalledWith({ data: { role: '親機' }, select: { id: true } });
+    });
+
+    it.each(['bssid', 'ssid', 'autoMaker', 'autoModel', 'autoSpec'])('%s は追加・更新で指定できない', async field => {
+      const payload = { [field]: '入力' };
+      expect((await app.inject({ method: 'POST', url, payload })).statusCode).toBe(400);
+      expect((await app.inject({ method: 'PUT', url: `${url}/${id}`, payload })).statusCode).toBe(400);
+      expect(prisma.networkDevice.updateMany).not.toHaveBeenCalled();
+      expect(prisma.networkDevice.create).not.toHaveBeenCalled();
+    });
+
+    it('取得済みの欄を上書きせず、手入力と掲載設定は変更できる', async () => {
+      vi.mocked(prisma.networkDevice.updateMany).mockResolvedValueOnce({ count: 0 }).mockResolvedValueOnce({ count: 1 });
+      const edit = (payload: object) => app.inject({ method: 'PUT', url: `${url}/${id}`, payload });
+      expect((await edit({ maker: '', model: '変更', spec: '変更' })).statusCode).toBe(409);
+      expect(prisma.networkDevice.updateMany).toHaveBeenCalledWith({
+        where: { id, autoMaker: null, autoModel: null, autoSpec: null },
+        data: { maker: null, model: '変更', spec: '変更' }
+      });
+      const data = { role: '中継機', included: false };
+      expect((await edit(data)).statusCode).toBe(200);
+      expect(prisma.networkDevice.updateMany).toHaveBeenLastCalledWith({ where: { id }, data });
+    });
+
+    it.each([0, 1])('BSSID なしの行だけを削除する（該当 %i 件）', async count => {
+      vi.mocked(prisma.networkDevice.deleteMany).mockResolvedValue({ count });
+      const result = await app.inject({ method: 'DELETE', url: `${url}/${id}` });
+      expect(result.statusCode).toBe(count ? 200 : 409);
+      expect(prisma.networkDevice.deleteMany).toHaveBeenCalledWith({ where: { id, bssid: null } });
+    });
+  });
 
   it('ignores heartbeat location and lets managers update it through PUT', async () => {
     const heartbeat = await app.inject({ method: 'POST', url: '/clients/heartbeat', headers: { 'x-client-key': body.apiKey }, payload: { location: 'stale location' } });

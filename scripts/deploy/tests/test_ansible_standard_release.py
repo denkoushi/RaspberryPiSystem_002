@@ -872,7 +872,7 @@ class StandardReleaseAnsibleTests(unittest.TestCase):
                 )
             )
 
-        self.assertTrue(runtime_declarations)
+        self.assertIn((ROOT / "clients/status-agent/device_inventory.py", Path("device_inventory.py")), runtime_declarations)
         prepare_text = (
             ANSIBLE / "roles/release_kiosk/tasks/prepare.yml"
         ).read_text(encoding="utf-8")
@@ -3641,7 +3641,7 @@ class Pi5CanonicalStandardRouteTests(unittest.TestCase):
         variables["status_agent_client_key"] = "fixture-key"
         rendered = environment.from_string(
             (ANSIBLE / "templates/status-agent.conf.j2").read_text()
-        ).render(**variables, playbook_dir=str(ANSIBLE / "playbooks"))
+        ).render(**variables, group_names=["server"], playbook_dir=str(ANSIBLE / "playbooks"))
         agent_dir = ROOT / "clients/status-agent"
         sys.path.insert(0, str(agent_dir))
         try:
@@ -3662,6 +3662,7 @@ class Pi5CanonicalStandardRouteTests(unittest.TestCase):
                 "LOG_FILE": "/var/log/raspi-status-agent.log",
                 "STATUS_AGENT_LOG_SUCCESS": "0",
                 "NETWORK_HEALTH_ENABLED": "1",
+                "DEVICE_INVENTORY_ENABLED": "1",
                 "REQUEST_TIMEOUT": "10",
                 "TLS_SKIP_VERIFY": "1",
                 "STORAGE_HEALTH_ENABLED": "1",
@@ -3682,7 +3683,11 @@ class Pi5CanonicalStandardRouteTests(unittest.TestCase):
         )
         self.assertNotIn("TEMPERATURE_FILE", config)
         self.assertNotIn("STORAGE_HEALTH_KERNEL_LOG_SINCE", config)
-        storage_tasks = yaml.safe_load(self.task_text("host-status-agent-storage"))[0]["block"]
+        host_tasks = yaml.safe_load(self.task_text("host-status-agent-storage"))
+        module = host_tasks[1]["ansible.builtin.stat"]["path"]
+        self.assertEqual(module, "{{ release_pi5_project_dir }}/clients/status-agent/device_inventory.py")
+        self.assertEqual(agent["device_inventory"].__file__, str(agent_dir / "device_inventory.py"))
+        storage_tasks = host_tasks[0]["block"]
         self.assertEqual(
             storage_tasks[1]["loop"],
             [

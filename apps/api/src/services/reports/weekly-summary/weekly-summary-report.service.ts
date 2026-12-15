@@ -1,6 +1,8 @@
+import { prisma } from '../../../lib/prisma.js';
+import { networkFields } from '../../clients/network-device.service.js';
 import { getResourceNameMapByResourceCds } from '../../production-schedule/resource-master.service.js';
 import { loadDailyInspections } from './daily-inspection.service.js';
-import { buildWeeklySummaryPageData, type WeeklySummaryPageData } from './page-data.js';
+import { buildWeeklySummaryPageData, type DeviceLedger, type WeeklySummaryPageData } from './page-data.js';
 import { loadPartCoverage } from './part-coverage.service.js';
 import { loadSelfInspectionSummary } from './self-inspection.service.js';
 
@@ -13,11 +15,37 @@ const toDisplayName = (resourceCd: string, names: string[] | undefined): string 
   return /^\s/.test(rest) && rest.trim() ? rest.trim() : first;
 };
 
+export async function loadDeviceLedger(): Promise<DeviceLedger> {
+  const [devices, inventories, network] = await Promise.all([
+    prisma.clientDevice.findMany({
+      where: { statusClientId: { not: null } },
+      select: { name: true, statusClientId: true, isSignage: true },
+      orderBy: { name: 'asc' },
+    }),
+    prisma.clientInventory.findMany({
+      select: { clientId: true, body: true, cpu: true, memory: true, storage: true, storageType: true, capacity: true },
+    }),
+    prisma.networkDevice.findMany({ where: { included: true }, orderBy: [{ role: 'asc' }, { id: 'asc' }] }),
+  ]);
+  const byClient = new Map(inventories.map(({ clientId, ...fields }) => [clientId, fields]));
+  const clients: DeviceLedger['clients'] = [];
+  for (const { name, statusClientId, isSignage } of devices) {
+    if (!statusClientId) continue;
+    const fields = byClient.get(statusClientId);
+    if (!fields) continue;
+    // Ansible の status_agent_client_id 末尾の用途を参照する。
+    const group = isSignage ? 'サイネージ' : statusClientId.endsWith('-server') ? 'サーバー' : 'キオスク';
+    clients.push({ group, name, ...fields });
+  }
+  return { clients, network: network.map(networkFields) };
+}
+
 export async function loadWeeklySummaryPageData(sendDateYmd: string): Promise<WeeklySummaryPageData> {
-  const [self, coverage, daily] = await Promise.all([
+  const [self, coverage, daily, ledger] = await Promise.all([
     loadSelfInspectionSummary(sendDateYmd),
     loadPartCoverage(sendDateYmd),
     loadDailyInspections(sendDateYmd),
+    loadDeviceLedger(),
   ]);
   const resourceCds = [...new Set(self.parts.map((p) => p.insight.key.resourceCd))];
   const nameMap = await getResourceNameMapByResourceCds(resourceCds);
@@ -26,5 +54,5 @@ export async function loadWeeklySummaryPageData(sendDateYmd: string): Promise<We
     const name = toDisplayName(cd, nameMap[cd]);
     if (name) resourceNames.set(cd, name);
   }
-  return buildWeeklySummaryPageData({ self, coverage, daily }, sendDateYmd, resourceNames);
+  return buildWeeklySummaryPageData({ self, coverage, daily, ledger }, sendDateYmd, resourceNames);
 }

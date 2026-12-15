@@ -7,6 +7,7 @@ import { PrismaClientKnownRequestError } from '@prisma/client/runtime/client';
 import { prisma } from '../../lib/prisma.js';
 import { ApiError } from '../../lib/errors.js';
 import { isForeignKeyViolation } from '../../lib/prisma-errors.js';
+import { saveInventory } from './network-device.service.js';
 import { logger } from '../../lib/logger.js';
 import { invalidateSiteDirectory } from '../../lib/site-directory.js';
 import { loadAlertsDispatcherConfig, resolveRouteKey } from '../alerts/alerts-config.js';
@@ -287,6 +288,7 @@ export async function upsertClientStatus(params: {
     temperature?: number;
     uptimeSeconds?: number;
     lastBoot?: Date;
+    inventory?: unknown;
     logs?: ClientTelemetryLogEntry[];
   };
   requestId: string;
@@ -337,6 +339,14 @@ export async function upsertClientStatus(params: {
       lastSeen: now
     }
   });
+
+  if (metrics.inventory !== undefined) {
+    try {
+      await saveInventory(statusClientId, metrics.inventory, now);
+    } catch {
+      logger.warn({ clientId: statusClientId, requestId }, '[ClientTelemetry] 機器台帳の保存に失敗しました');
+    }
+  }
 
   const logEntries = (metrics.logs ?? [])
     .map(sanitizeClientTelemetryLogEntry)

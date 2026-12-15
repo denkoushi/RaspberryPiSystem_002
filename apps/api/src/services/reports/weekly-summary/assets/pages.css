@@ -8,11 +8,11 @@ h1{font-size:18pt;margin:0}
 .head>*{min-width:0}
 .pg{font-size:9pt;color:var(--sub);text-align:right}
 .head{column-gap:6px!important;display:grid;grid-template-columns:45mm 26mm 20mm 1fr 14mm 5mm;gap:8px;font-size:9pt;color:var(--sub);padding-bottom:4px;border-bottom:2px solid var(--ink)}
-.apx{width:100%;border-collapse:collapse;font-size:8.5pt;font-variant-numeric:tabular-nums;margin-top:6px}
-.apx th{font-weight:400;color:var(--sub);text-align:right;padding:2px 4px;border-bottom:2px solid var(--ink);white-space:nowrap}
-.apx td{text-align:right;padding:2px 4px;border-bottom:1px solid var(--line);white-space:nowrap}
+.apx,table.t{width:100%;border-collapse:collapse;font-size:8.5pt;font-variant-numeric:tabular-nums;margin-top:6px}
+.apx th,table.t th{font-weight:400;color:var(--sub);text-align:right;padding:2px 4px;border-bottom:2px solid var(--ink);white-space:nowrap}
+.apx td,table.t td{text-align:right;padding:2px 4px;border-bottom:1px solid var(--line);white-space:nowrap}
 .apx th:first-child,.apx td:first-child,.apx th:nth-child(2),.apx td:nth-child(2){text-align:left}
-.apx tr.g td{text-align:left;font-weight:700;font-size:9pt;padding-top:7px;border-bottom:1px solid var(--ink)}
+.apx tr.g td,table.t tr.g td{text-align:left;font-weight:700;font-size:9pt;padding-top:7px;border-bottom:1px solid var(--ink)}
 .apx tr.g small{font-weight:400;color:var(--sub);margin-left:6px}
 /* 詳細ページ */
 .dh{display:flex;justify-content:space-between;align-items:flex-end;gap:12px}
@@ -104,3 +104,7 @@ table.apx{table-layout:fixed;width:100%}table.apx th:nth-child(1){width:17%}tabl
 .cover h1{font-size:30pt}.toc{margin-top:9mm;border-top:2px solid var(--ink)}
 .toc a{display:grid;grid-template-columns:38mm 80mm 1fr 10mm;column-gap:3mm;align-items:baseline;color:inherit;text-decoration:none;border-bottom:1px solid var(--line);font-size:9.5pt;line-height:7mm;white-space:nowrap}
 .toc a>*{min-width:0}.toc a.l1{border-bottom-color:#9aa1a9;font-size:12.5pt;line-height:10mm}.toc a.l2 b{font-weight:400;padding-left:6mm}.toc a.w b{grid-column:1/3}.toc span{color:var(--sub);font-size:9pt}.toc i{font-style:normal;text-align:right;font-variant-numeric:tabular-nums}
+table.t{table-layout:fixed}
+table.t th,table.t td{text-align:left;padding:4px}
+table.t .n1{display:block}
+.ledger .ch{margin-top:6mm}

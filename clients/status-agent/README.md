@@ -135,6 +135,10 @@ vcgencmd get_throttled
 findmnt -no OPTIONS /
 ```
 
+### 機器台帳
+
+`DEVICE_INVENTORY_ENABLED=1`(Ansible が server・kiosk・signage で有効にする)のとき、起動後の最初の送信と、その後は1日1回、本体・CPU・メモリ・ストレージ(ルートの親デバイスの名前・製造元ID・容量・種類)と、無線でつないでいる親機(BSSID・SSID・周波数、`iw scan dump` のキャッシュにある WPS の型番と Wi-Fi の世代)を `inventory` として送ります。電波を出すスキャンや他の機器への問い合わせはしません。読めなかった項目は送りません。API はこれを週次サマリー巻末の「機器台帳」と、`/admin/clients` の「ネットワーク機器」タブに使います。親機の型番などで読めない欄は、そのタブで人が入れます。
+
 ### トラブルシューティング
 
 | 事象 | 対応 |
@@ -149,6 +153,7 @@ findmnt -no OPTIONS /
 ```
 clients/status-agent/
 ├── README.md
+├── device_inventory.py          # 機器台帳用の本体・ストレージ・親機の読み取り
 ├── storage_health.py            # SDカード予防保全ログの判定
 ├── terminal_agent_health.py     # 周辺機器の連続異常・episode判定
 ├── status-agent.py              # メトリクス収集 & 送信スクリプト

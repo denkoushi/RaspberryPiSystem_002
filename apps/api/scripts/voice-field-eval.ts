@@ -291,6 +291,8 @@ export async function evaluateUnderstanding(cases: Case[], understand: Understan
   let answered = 0;
   let correctAnswers = 0;
   let clarified = 0;
+  // 業務語の直しだけを見る: 正解の語が入ったか、入れてはいけない語を入れたか。
+  const words = { total: 0, right: 0, fixed: 0, broken: 0, still: [] as string[], brokenHeard: [] as string[] };
   const compact = (value: string) => normalize(value).replace(/\p{P}/gu, '');
   for (const item of cases) {
     for (const heard of item.heard) {
@@ -299,11 +301,21 @@ export async function evaluateUnderstanding(cases: Case[], understand: Understan
       expected[item.expect]++;
       outcomes[outcome]++;
       const interpreted = compact(text);
+      const wordsRight = (value: string) => (item.must ?? []).every(word => value.includes(compact(word)))
+        && !(item.mustNot ?? []).some(word => value.includes(compact(word)));
+      if (item.must?.length || item.mustNot?.length) {
+        const before = wordsRight(compact(heard));
+        const after = wordsRight(interpreted);
+        words.total++;
+        if (after) words.right++;
+        if (after && !before) words.fixed++;
+        if (!after && before) { words.broken++; words.brokenHeard.push(heard); }
+        if (!after && !before) words.still.push(heard);
+      }
       const matches = outcome === item.expect
         && (outcome !== 'answer' || (type === item.type &&
           Object.entries(item.conditions ?? {}).every(([key, value]) => conditions?.[key] === value)))
-        && (item.must ?? []).every(word => interpreted.includes(compact(word)))
-        && !(item.mustNot ?? []).some(word => interpreted.includes(compact(word)));
+        && wordsRight(interpreted);
       if (item.expect === 'answer' && outcome === 'answer') {
         answered++;
         if (matches) correctAnswers++;
@@ -319,7 +331,7 @@ export async function evaluateUnderstanding(cases: Case[], understand: Understan
     total: times.length, correct, accuracy: rate(correct, times.length), expected, outcomes,
     answered, answerRate: rate(answered, expected.answer), correctAnswers, correctAnswerRate: rate(correctAnswers, expected.answer),
     clarified, recall: rate(clarified, expected.clarify), precision: rate(clarified, outcomes.clarify),
-    unnecessary: outcomes.clarify - clarified,
+    unnecessary: outcomes.clarify - clarified, words,
     p95Ms: percentile(times, 0.95), maxMs: times.at(-1) ?? null, budgetMs, overBudget: times.filter(t => t > budgetMs).length,
     errors
   };
