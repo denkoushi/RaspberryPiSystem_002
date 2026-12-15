@@ -14,11 +14,15 @@ Pi4 は時計(電池)を持たない。Pi5 も時計の電池が無く、停電�
 Pi5 に chrony を入れ、上流は今までどおり pool(Debian 既定の chrony.conf のまま)にし、LAN(192.168.10.0/24)へだけ配る。
 chrony は自分が上流に合っていない間は「合っていない」と返すので、Pi4 側の timesyncd はそれを使わない。電池が付くまで `local stratum` は入れない(合っていない時計を配らないため)。
 Tailscale の ACL は kiosk→server が tcp:443 だけなので、Tailscale 経由では配らない。UFW も LAN からの UDP 123 だけ開ける。
-systemd-timesyncd は chrony と入れ替わりで外れる。Pi4 側を Pi5 に向ける変更は別の PR で行う。
+systemd-timesyncd は chrony と入れ替わりで外れる。
+
+Pi4 は `release_kiosk` の `host-timesyncd.yml` で、timesyncd の `NTP=` を「Pi5 の LAN の住所(`local_network.raspberrypi5_ip`、192.168.10.229)→ 0〜3.debian.pool.ntp.org」の順にする(`/etc/systemd/timesyncd.conf.d/50-raspi-pi5-first.conf`)。Tailscale の住所は使わない(ACL は kiosk→server が tcp:443 だけ)。`NTP=` を書くと既定の予備の一覧は使われなくなるので、pool も同じ行に並べる。Pi5 が止まっているか合っていないときは、timesyncd が次の pool へ進む。
 
 ## Delivery
 
-標準デプロイでは入らない。次の順に、それぞれまず `--check --diff`、次に本適用する。
+Pi4 側(`host-timesyncd.yml`)は標準の反映で届く(Pi4 の play の post_tasks。失敗しても反映は戻さず、知らせるだけ)。
+
+Pi5 側は標準デプロイでは入らない。次の順に、それぞれまず `--check --diff`、次に本適用する。
 
 1. `harden-server-ports.yml`(監視の許可ポートに `123/udp` を足す。TCP の 123 は許可しない)
 2. `prepare-pi5-time-server.yml` を `-e pi5_time_server_delivery_approved=true --limit raspberrypi5` で
@@ -30,11 +34,14 @@ systemd-timesyncd は chrony と入れ替わりで外れる。Pi4 側を Pi5 に
 1. `/etc/chrony/conf.d/raspi-time-server.conf` を消す
 2. `sudo apt install systemd-timesyncd`(chrony が外れる)
 3. `sudo ufw delete allow from 192.168.10.0/24 to any port 123 proto udp`
+4. Pi4 側は `/etc/systemd/timesyncd.conf.d/50-raspi-pi5-first.conf` を消して `systemctl restart systemd-timesyncd`(先に Ansible のタスクを外す)
 
 ## Validation / Open Items
 
 - ローカル検証: `python3 -m unittest scripts/ci/tests/test_pi5_time_server.py scripts/ci/tests/test_pi5_wifi_reconnect.py` は17件成功(時刻サーバー6件、Wi-Fi 再接続11件)。YAML の読み込みも成功。
-- 本番反映は未。反映後に Pi5 で `chronyc -n tracking` と `chronyc -n clients` を見て、LAN の Pi4 1台から読み取りで NTP の問い合わせに答えが返ることを確かめるまで、Pi4 側の PR は出さない。
+- Pi5 の本適用は 2026-12-15 08:45 JST(#3725 のあと、ok=9 changed=3 failed=0)。chrony は Stratum 3 で同期。kensaku-stonebase01(192.168.10.238)から Pi5 の 192.168.10.229 へ SNTP を1回送り、LI=0、stratum 3、ずれ -0.012 秒の答えが返った。
+- 2026-12-15 の読み取りでは、Pi4 の8台とも timesyncd が動き(chrony は無い)、`NTP=` の設定は無く、0〜3.debian.pool.ntp.org の予備だけで合わせていた。
+- Pi4 側の反映後は、各台で `timedatectl show-timesync -p ServerName --value` が 192.168.10.229 になることを確かめる。
 
 ## References
 
@@ -43,3 +50,4 @@ systemd-timesyncd は chrony と入れ替わりで外れる。Pi4 側を Pi5 に
 - [Tailscale ポリシー](../security/tailscale-policy.md)
 - [Ansible タスク](../../infrastructure/ansible/roles/server/tasks/time-server.yml)
 - [契約テスト](../../scripts/ci/tests/test_pi5_time_server.py)
+- [Pi4 のタスク](../../infrastructure/ansible/roles/release_kiosk/tasks/host-timesyncd.yml)

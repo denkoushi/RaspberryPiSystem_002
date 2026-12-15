@@ -196,3 +196,21 @@ def test_signage_kms_preflight_requires_both_installed_packages_and_honors_failu
     assert select.render(signage_kms_failed_marker={"skipped": True}) == "x11"
     for exists, expected in [(False, "kms"), (True, "x11")]:
         assert select.render(release_signage_display_mode="kms", signage_kms_failed_marker={"stat": {"exists": exists}}) == expected
+
+
+def test_kiosk_timesyncd_asks_pi5_lan_first_then_pool():
+    playbook = (ROOT / "infrastructure/ansible/playbooks/deploy-release-standard.yml").read_text()
+    assert playbook.index("tasks_from: host-hdmi-4kp60") < playbook.index("tasks_from: host-timesyncd")
+    assert playbook.index("tasks_from: host-timesyncd") < playbook.index("release_pi4_finished: true")
+    tasks = yaml.safe_load(_text("release_kiosk/tasks/host-timesyncd.yml"))
+    assert tasks[0]["rescue"]
+    copy = next(s for s in tasks[0]["block"] if "ansible.builtin.copy" in s)["ansible.builtin.copy"]
+    assert copy["dest"] == "/etc/systemd/timesyncd.conf.d/50-raspi-pi5-first.conf"
+    group_vars = yaml.safe_load((ROOT / "infrastructure/ansible/group_vars/all.yml").read_text())
+    rendered = Environment().from_string(copy["content"]).render(local_network=group_vars["local_network"])
+    ntp = next(line for line in rendered.splitlines() if line.startswith("NTP="))
+    servers = ntp.removeprefix("NTP=").split()
+    # The Tailscale ACL lets kiosks reach the Pi5 on tcp:443 only, so the LAN address must be first.
+    assert servers[0] == "192.168.10.229"
+    assert servers[1:] == [f"{i}.debian.pool.ntp.org" for i in range(4)]
+    assert "current_network" not in copy["content"]
