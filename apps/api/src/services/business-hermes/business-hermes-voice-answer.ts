@@ -190,6 +190,11 @@ export function resolveWithVoiceReading(
     : resolver.resolveAndSearch(request, context);
 }
 
+/** 聞き返しへの返事を、候補と突き合わせる形にそろえる(空白・記号を除き、文末の「です」を外す)。 */
+function spokenReply(message: string) {
+  return compactVoiceText(message).replace(/です$/u, '');
+}
+
 export const VOICE_UNSUPPORTED_ANSWER = 'この質問にはまだ声で答えられません。研削の予定、研削に着いている部品、不適合、作業要領、画面の操作なら答えられます。';
 export const VOICE_UNCLEAR_ANSWER = 'うまく聞き取れませんでした。もう一度、短く言ってください。';
 // The board is current, site-wide and positive. Check the utterance as well as any rewritten question.
@@ -247,7 +252,7 @@ export class BusinessHermesVoiceAnswer {
     pendingVoice?: PendingVoiceChoice; selection?: { option: string };
     records?: VoiceRecords; measurement?: Record<string, unknown> }): Promise<VoiceTurn> {
     const { message, voice, history, records, pendingVoice, selection } = input;
-    const reply = compactVoiceText(message).replace(/です$/u, '');
+    const reply = spokenReply(message);
     const filling = pendingVoice && !pendingVoice.options.length && pendingVoice.prompt === voiceQuestion({ ...pendingVoice, prompt: undefined })
       && !cancelsVoiceChoice(message);
     if (pendingVoice && (selection || filling)) {
@@ -580,7 +585,7 @@ export function voiceChoiceDiagnostics(choice: VoiceChoice | undefined, pendingV
     ...(choice ? [{ kind: VOICE_CHOICE_KIND, choice: { field: choice.field, options: choice.options, candidates: choice.candidates, ...(choice.noun ? { noun: choice.noun } : {}) } }] : []),
     ...(pendingVoice && voiceTurn?.decision?.confirmed ? [{
       kind: CONFIRMED_KIND, original: pendingVoice.original, field: pendingVoice.field, prompt: pendingVoice.prompt, reply: message,
-      option: selection?.option ?? compactVoiceText(message).replace(/です$/u, ''), question: confirmedQuestion(voiceTurn.decision.best), type: voiceTurn.route?.type,
+      option: selection?.option ?? spokenReply(message), question: confirmedQuestion(voiceTurn.decision.best), type: voiceTurn.route?.type,
       via: voiceTurn.decision.best.via, conditions: voiceTurn.reading?.conditions
     }] : [])
   ];
