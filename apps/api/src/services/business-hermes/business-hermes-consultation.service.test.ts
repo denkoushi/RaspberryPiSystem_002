@@ -2914,6 +2914,13 @@ describe('voice questions', () => {
     expect(worker.answer.mock.calls[0]![0]).toBe('品番 MD001の不適合3件');
   });
 
+  it('不足していた品番の返事の「でお願いします」を外して探す', async () => {
+    const { ask, worker } = xperia();
+    await ask('品番の不適合3件');
+    await ask('MD001でお願いします');
+    expect(worker.answer.mock.calls[0]![0]).toBe('品番 MD001の不適合3件');
+  });
+
   it('候補の照会失敗で条件なし検索をしない', async () => {
     const { ask, db, worker, sourceResolver, noWake } = xperia();
     Object.assign(db, { $queryRaw: vi.fn().mockRejectedValue(new Error('offline')) });
