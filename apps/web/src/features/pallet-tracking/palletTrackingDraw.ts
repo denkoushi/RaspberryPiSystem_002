@@ -1,7 +1,20 @@
-export type CameraBox = { index: number; label: string; color: string; x1: number; y1: number; x2: number; y2: number; selected: boolean };
+import type { PalletPartLink } from '../../api/client';
+
+type PalletMark = { index: number; label: string; color: string; selected: boolean; hovered?: boolean; parts?: PalletPartLink[] };
+export type CameraBox = PalletMark & { x1: number; y1: number; x2: number; y2: number };
 export type CameraInset = { color: string; label: string; x1: number; y1: number; x2: number; y2: number };
-export type MapMarker = { index: number; label: string; color: string; x: number; y: number; selected: boolean };
-export type Hit = [index: number, x: number, y: number];
+export type MapMarker = PalletMark & { x: number; y: number };
+export type Hit = [index: number, x: number, y: number, width?: number, height?: number];
+
+export function partsByObject(links: readonly PalletPartLink[]) {
+  const groups = new Map<string, PalletPartLink[]>();
+  for (const link of links) {
+    const parts = groups.get(link.objectId) ?? [];
+    parts.push(link);
+    groups.set(link.objectId, parts);
+  }
+  return groups;
+}
 
 const FONT = '"Hiragino Sans","Noto Sans JP",sans-serif';
 
@@ -27,6 +40,19 @@ function tag(ctx: CanvasRenderingContext2D, text: string, color: string, x: numb
   ctx.textAlign = 'left';
   ctx.textBaseline = 'middle';
   ctx.fillText(text, x + 6, y + 12);
+  return width;
+}
+
+function partTags(ctx: CanvasRenderingContext2D, mark: PalletMark, w: number, h: number, left: number, right: number, top: number) {
+  if (!mark.parts?.length) return;
+  let y = Math.max(0, Math.min(top, h - mark.parts.length * 24));
+  for (const part of mark.parts) {
+    const text = `${part.seiban} ${part.partName}`;
+    const width = ctx.measureText(text).width + 12;
+    const x = right + width <= w ? right : Math.max(0, left - width);
+    tag(ctx, text, part.color, x, y);
+    y += 24;
+  }
 }
 
 export function drawCamera(
@@ -53,16 +79,18 @@ export function drawCamera(
     const y = oy + b.y1 * ih;
     const bw = (b.x2 - b.x1) * iw;
     const bh = (b.y2 - b.y1) * ih;
-    if (b.selected) {
+    if (b.selected || b.hovered) {
       ctx.lineWidth = 7;
       ctx.strokeStyle = '#000a';
       ctx.strokeRect(x, y, bw, bh);
     }
-    ctx.lineWidth = b.selected ? 4 : 2;
-    ctx.strokeStyle = b.color;
+    ctx.lineWidth = b.hovered ? 5 : b.selected ? 4 : 2;
+    ctx.strokeStyle = b.hovered ? '#fff' : b.color;
     ctx.strokeRect(x, y, bw, bh);
-    tag(ctx, b.label, b.color, x, Math.max(0, y - 22));
-    hits.push([b.index, x + bw / 2, y + bh / 2]);
+    const top = Math.max(0, y - 22);
+    const width = tag(ctx, b.label, b.color, x, top);
+    partTags(ctx, b, w, h, x - 2, x + width + 2, top);
+    hits.push([b.index, x + bw / 2, y + bh / 2, bw, bh]);
   }
   const inset = frame.inset;
   if (inset) {
@@ -128,14 +156,26 @@ export function drawMap(
     const y = Y(mk.y);
     ctx.fillStyle = mk.color;
     ctx.fillRect(x - 13 * m, y - 11 * m, 26 * m, 22 * m);
-    ctx.lineWidth = mk.selected ? 3 : 1;
-    ctx.strokeStyle = mk.selected ? '#fff' : '#111';
+    ctx.lineWidth = mk.hovered ? 4 : mk.selected ? 3 : 1;
+    ctx.strokeStyle = mk.hovered || mk.selected ? '#fff' : '#111';
     ctx.strokeRect(x - 13 * m, y - 11 * m, 26 * m, 22 * m);
     ctx.fillStyle = '#111';
+    ctx.textAlign = 'center';
     ctx.fillText(mk.label, x, y + 1);
+    partTags(ctx, mk, w, h, x - 16 * m, x + 16 * m, y - 11 * m);
     hits.push([mk.index, x, y]);
   }
   return hits;
+}
+
+/** 大きなカメラ枠は中心から離れた端も対象。重なれば手前の枠を優先する。 */
+export function dropHit(hits: readonly Hit[], x: number, y: number): number | null {
+  for (let i = hits.length - 1; i >= 0; i--) {
+    const [index, cx, cy, width, height] = hits[i]!;
+    if (width !== undefined && height !== undefined &&
+      Math.abs(cx - x) <= width / 2 && Math.abs(cy - y) <= height / 2) return index;
+  }
+  return nearestHit(hits, x, y);
 }
 
 export function nearestHit(hits: readonly Hit[], x: number, y: number, radius = 45): number | null {

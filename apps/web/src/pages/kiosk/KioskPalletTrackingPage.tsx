@@ -2,6 +2,7 @@ import clsx from 'clsx';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import { usePalletTrackingTimeline } from '../../api/hooks';
+import { PalletSeibanShelf } from '../../features/pallet-tracking/PalletSeibanShelf';
 import { PalletTrackingCanvas } from '../../features/pallet-tracking/PalletTrackingCanvas';
 import { drawCamera, drawMap } from '../../features/pallet-tracking/palletTrackingDraw';
 import { PalletTrackingLanes } from '../../features/pallet-tracking/PalletTrackingLanes';
@@ -30,8 +31,10 @@ import {
   upcomingFrameIds
 } from '../../features/pallet-tracking/palletTrackingModel';
 import { usePalletFrameImage } from '../../features/pallet-tracking/usePalletFrameImage';
+import { usePalletPartLinks } from '../../features/pallet-tracking/usePalletPartLinks';
 import { clamp } from '../../lib/number-utils';
 
+import type { PalletDropTarget } from '../../features/pallet-tracking/PalletTrackingCanvas';
 import type { CameraBox, MapMarker } from '../../features/pallet-tracking/palletTrackingDraw';
 import type { RangeMode } from '../../features/pallet-tracking/palletTrackingModel';
 
@@ -55,6 +58,10 @@ export function KioskPalletTrackingPage() {
   const [playing, setPlaying] = useState(false);
   const [speed, setSpeed] = useState<number>(10);
   const [trailOn, setTrailOn] = useState(true);
+  const [shelfOpen, setShelfOpen] = useState(false);
+  const [hoverId, setHoverId] = useState<string | null>(null);
+  const cameraDrop = useRef<PalletDropTarget>(null);
+  const mapDrop = useRef<PalletDropTarget>(null);
   const [at, setAt] = useState<number | null>(null);
   const atRef = useRef(0);
 
@@ -72,6 +79,11 @@ export function KioskPalletTrackingPage() {
   const rangeSec = Math.max(1, tl ? (Date.parse(tl.to) - Date.parse(tl.from)) / 1000 : (range.toMs - range.fromMs) / 1000);
   const cameras = tl?.cameras ?? [];
   const objects = tl?.objects ?? [];
+  const { parts, change, failed } = usePalletPartLinks(objects, LIVE_REFRESH_MS);
+  const hitAt = (x: number, y: number) => {
+    const index = cameraDrop.current?.(x, y) ?? mapDrop.current?.(x, y);
+    return index == null ? null : objects[index]?.id ?? null;
+  };
   const groups = useMemo(() => (tl ? groupSamples(tl) : []), [tl]);
   const frameLists = useMemo(() => (tl ? framesByCamera(tl.frames, tl.cameras.length) : []), [tl]);
 
@@ -169,11 +181,16 @@ export function KioskPalletTrackingPage() {
     setAt(null);
     setPlaying(false);
   };
+  const mark = (index: number) => {
+    const object = objects[index]!;
+    return { index, label: object.label, color: objectColor(object), selected: index === sel,
+      hovered: hoverId === object.id, parts: parts.get(object.id) };
+  };
   const drawCameraPane = (ctx: CanvasRenderingContext2D, w: number, h: number) => {
     const boxes: CameraBox[] = [];
-    objects.forEach((o, i) => {
+    objects.forEach((_, i) => {
       const s = sampleAt(groups[i] ?? [], t, cam, stale);
-      if (s) boxes.push({ index: i, label: o.label, color: objectColor(o), x1: s.x1, y1: s.y1, x2: s.x2, y2: s.y2, selected: i === sel });
+      if (s) boxes.push({ ...mark(i), x1: s.x1, y1: s.y1, x2: s.x2, y2: s.y2 });
     });
     const tr = events && sel >= 0 ? transferAt(events, sel, t) : null;
     const src = tr ? sampleAt(groups[tr.from] ?? [], t, cam, stale) : null;
@@ -183,10 +200,10 @@ export function KioskPalletTrackingPage() {
   };
   const drawMapPane = (ctx: CanvasRenderingContext2D, w: number, h: number) => {
     const markers: MapMarker[] = [];
-    objects.forEach((o, i) => {
+    objects.forEach((_, i) => {
       const s = sampleAt(groups[i] ?? [], t, calibrated ? undefined : cam, stale);
       const p = s && mapPoint(s, calibrated, aspect);
-      if (p) markers.push({ index: i, label: o.label, color: objectColor(o), x: p.x, y: p.y, selected: i === sel });
+      if (p) markers.push({ ...mark(i), ...p });
     });
     const trail = trailOn
       ? selGroup
@@ -230,12 +247,12 @@ export function KioskPalletTrackingPage() {
           />
         </div>
       </header>
-      <div className="grid min-h-[300px] flex-1 grid-cols-[minmax(0,1.85fr)_minmax(0,1fr)] gap-2">
+      <div className={clsx('grid flex-1 grid-cols-[minmax(0,1.85fr)_minmax(0,1fr)] gap-2', shelfOpen ? 'min-h-0' : 'min-h-[300px]')}>
         <div className="relative min-h-0 overflow-hidden bg-[#2b2e30]">
-          <PalletTrackingCanvas label="カメラの静止画" draw={drawCameraPane} onPick={pick} />
+          <PalletTrackingCanvas label="カメラの静止画" draw={drawCameraPane} onPick={pick} dropRef={cameraDrop} />
         </div>
         <div className="relative min-h-0">
-          <PalletTrackingCanvas label="真上の地図" draw={drawMapPane} onPick={pick} />
+          <PalletTrackingCanvas label="真上の地図" draw={drawMapPane} onPick={pick} dropRef={mapDrop} />
         </div>
       </div>
       <div className="flex shrink-0 flex-wrap items-center gap-x-[18px] gap-y-2 px-1.5">
@@ -257,8 +274,13 @@ export function KioskPalletTrackingPage() {
           ))}
         </div>
         <button type="button" aria-pressed={trailOn} className={clsx(BTN, trailOn && BTN_ON)} onClick={() => setTrailOn(!trailOn)}>軌跡</button>
+        {failed && <span role="alert" className="text-rose-300">結び付けの通信に失敗しました</span>}
+        <button type="button" aria-expanded={shelfOpen} className={clsx(BTN, 'ml-auto', shelfOpen && BTN_ON)} onClick={() => setShelfOpen(!shelfOpen)}>製番</button>
       </div>
       <PalletTrackingLanes lanes={lanes} loadPath={loadPath} color={color} fromSec={fromSec} rangeSec={rangeSec} t={t} onSeek={seek} />
+      {shelfOpen && <PalletSeibanShelf links={parts.get(objects[sel]?.id ?? '')} onClose={() => setShelfOpen(false)}
+        hitAt={hitAt} onHover={setHoverId} onRemove={change}
+        onDrop={input => { setSelId(input.objectId); change(input); }} />}
     </div>
   );
 }
