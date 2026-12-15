@@ -2829,22 +2829,33 @@ describe('voice questions', () => {
     await noWake();
   }, 1000);
 
-  it('入れ替わった業務語を一文で聞き返し、選ばれた読みで質問を確定して記録する', async () => {
+  it.each([
+    ['その伝票', '伝票', 'T-123', 'target'],
+    ['あの製番', '製番', 'BA123', 'seiban'],
+    ['この品番', '品番', 'MD001', 'partNumber']
+  ])('部分的な読み同士なら語を替えず%sの識別値を聞き、返事を記録する', async (subject, noun, value, field) => {
     const { ask, messages, noWake, fetchImpl } = xperia();
-    const original = 'この伝票の検索の履歴はありますか';
-    const question = 'この伝票の研削の履歴はありますか';
+    const original = subject + 'の検索の履歴はありますか';
+    const question = original.replace(subject, noun + ' ' + value);
     vi.mocked(availability.probeBusinessLocalLlmAvailability).mockResolvedValue(false);
-    const prompt = await ask(original, [question]);
-    expect(prompt.needsClarification).toBe(true);
-    expect(prompt.message).toMatch(/^1番 (検索、2番 研削|研削、2番 検索) のどちらですか。番号で答えてください。$/u);
+    const prompt = await ask(original, [original.replace('検索', '研削')]);
+    expect(prompt).toMatchObject({ needsClarification: true, message: 'どの' + noun + 'ですか。' });
     expect(availability.probeBusinessLocalLlmAvailability).not.toHaveBeenCalled();
-    expect((await ask('研削です。')).message).toContain('いまは詳しく調べられません。');
+    expect((await ask(value + 'です。')).message).toContain('いまは詳しく調べられません。');
     expect(messages.at(-2)?.searchDiagnostics).toContainEqual(expect.objectContaining({
-      kind: 'business-hermes-voice-confirmed-v1', original, question, option: '研削', reply: '研削です。', via: 'speech', type: 'complex'
+      kind: 'business-hermes-voice-confirmed-v1', original, field, question, option: value, reply: value + 'です。', via: 'heard', type: 'complex'
     }));
     expect(fetchImpl).not.toHaveBeenCalled();
     await noWake();
   }, 1000);
+
+  it('操作の対象が欠けたときだけ識別値を聞く', async () => {
+    const { ask, noWake } = xperia();
+    vi.mocked(availability.probeBusinessLocalLlmAvailability).mockResolvedValue(false);
+    expect((await ask('検査の履歴はありますか')).message).toBe('どの検査ですか。');
+    expect((await ask('製番 AB123 の検査の履歴はありますか')).needsClarification).toBe(false);
+    await noWake();
+  });
 
   it('読み候補だけで得た品番は単独でも本人の確認を待つ', async () => {
     const { ask, worker, noWake } = xperia();
@@ -3024,14 +3035,21 @@ describe('voice questions', () => {
     expect(worker.answer).not.toHaveBeenCalled();
   });
 
-  it('同じ読みの語を番号で選べる', async () => {
+  it('以前に保存された同じ読みの語は引き続き番号で選べる', async () => {
     const { ask, messages } = xperia();
     vi.mocked(availability.probeBusinessLocalLlmAvailability).mockResolvedValue(false);
-    const prompt = await ask('この伝票の検索の履歴はありますか', ['この伝票の研削の履歴はありますか']);
-    const option = prompt.confirmation!.options![1]!;
-    expect(prompt.message).toContain('2番 ' + option);
+    const options = ['検索', '研削'];
+    const candidates = options.map((term, i) => ({
+      question: '伝票 T123 の' + term + 'の履歴はありますか', type: 'complex', via: i ? 'speech' : 'heard', conditions: {}
+    }));
+    const choice = { field: 'term', options, candidates };
+    const prompt = '1番 検索、2番 研削 のどちらですか。番号で答えてください。';
+    messages.push({ id: 'u', role: 'user', content: candidates[0]!.question, evidence: [], createdAt: new Date(),
+      searchDiagnostics: [{ kind: 'business-hermes-voice-choice-v1', choice }] },
+      { id: 'a', role: 'assistant', content: prompt, confirmation: { title: '情報源候補の確認', prompt, options },
+        evidence: [], createdAt: new Date() });
     await ask('2番');
-    expect(messages.at(-2)!.searchDiagnostics).toContainEqual(expect.objectContaining({ field: 'term', reply: '2番', option }));
+    expect(messages.at(-2)!.searchDiagnostics).toContainEqual(expect.objectContaining({ field: 'term', reply: '2番', option: options[1] }));
   });
 
   it('再開に必要な候補だけを保存し、getと応答でchoiceを公開しない', async () => {

@@ -241,7 +241,7 @@ export class BusinessHermesVoiceAnswer {
   }
 
   /** measurement には振り分けの種類と時間を voiceRoute として残す(本番の記録で前後を比べるため)。 */
-  async route(input: { message: string; voice: BusinessHermesVoiceInput; clientDeviceId?: string; history: ReadonlyArray<{ role: string; content: string; searchDiagnostics?: ReadonlyArray<Record<string, unknown>> }>; signal?: AbortSignal;
+  async route(input: { message: string; voice: BusinessHermesVoiceInput; clientDeviceId?: string; history: ReadonlyArray<{ role: string; content: string; recordIds?: readonly string[]; searchDiagnostics?: ReadonlyArray<Record<string, unknown>> }>; signal?: AbortSignal;
     pendingVoice?: PendingVoiceChoice; selection?: { option: string };
     records?: VoiceRecords; measurement?: Record<string, unknown> }): Promise<VoiceTurn> {
     const { message, voice, history, records, pendingVoice, selection } = input;
@@ -259,10 +259,10 @@ export class BusinessHermesVoiceAnswer {
     }
     const repetitionLoop = isRepetitionLoop(message);
     const previousQuestion = history.slice().reverse().find(entry => entry.role === 'user' && !isRepetitionLoop(entry.content))?.content;
-    const decision = await interpretVoice({ message, speechAlternatives: voice.speechAlternatives, previousQuestion, repetitionLoop },
-      this.understanding, input.clientDeviceId);
-    const turn = decisionTurn(decision, decision.candidateMs);
     const last = history.at(-1);
+    const decision = await interpretVoice({ message, speechAlternatives: voice.speechAlternatives, previousQuestion, repetitionLoop,
+      previousRecordIds: last?.role === 'assistant' ? last.recordIds : undefined }, this.understanding, input.clientDeviceId);
+    const turn = decisionTurn(decision, decision.candidateMs);
     const text = compactVoiceText(message);
     if (pendingVoice && cancelsVoiceChoice(message)) return record(retryTurn(turn), input.measurement);
     if (pendingVoice && decision.best.type === 'unclear') return record(retryTurn(turn, VOICE_UNCLEAR_ANSWER), input.measurement);
@@ -400,9 +400,10 @@ export function spokenVoiceSelection(choice: VoiceChoice, prompt: string, messag
   if (matches.length === 1 && term.length >= 2) return { prompt, option: matches[0]! };
 }
 
-export function voiceQuestion({ field, options, prompt }: VoiceChoice) {
+export function voiceQuestion({ field, options, prompt, noun }: VoiceChoice) {
   if (prompt) return prompt;
-  if (!options.length && field !== 'type' && field !== 'term') return 'どの' + fieldNames[field] + 'ですか。';
+  if (noun) return 'どの' + noun + 'ですか。';
+  if (!options.length && field !== 'type' && field !== 'term' && field !== 'target') return 'どの' + fieldNames[field] + 'ですか。';
   if (field === 'term') {
     const numbered = options.map((term, index) => {
       const description = termDescription(term);
@@ -573,7 +574,7 @@ export function voiceDisplayAnswer(answer: string, turn?: VoiceTurn, measurement
 export function voiceChoiceDiagnostics(choice: VoiceChoice | undefined, pendingVoice: PendingVoiceChoice | undefined,
   selection: { option: string; prompt: string } | undefined, message: string, voiceTurn?: VoiceTurn) {
   return [
-    ...(choice ? [{ kind: VOICE_CHOICE_KIND, choice: { field: choice.field, options: choice.options, candidates: choice.candidates } }] : []),
+    ...(choice ? [{ kind: VOICE_CHOICE_KIND, choice: { field: choice.field, options: choice.options, candidates: choice.candidates, ...(choice.noun ? { noun: choice.noun } : {}) } }] : []),
     ...(pendingVoice && voiceTurn?.decision?.confirmed ? [{
       kind: CONFIRMED_KIND, original: pendingVoice.original, field: pendingVoice.field, prompt: pendingVoice.prompt, reply: message,
       option: selection?.option ?? compactVoiceText(message).replace(/です$/u, ''), question: confirmedQuestion(voiceTurn.decision.best), type: voiceTurn.route?.type,
