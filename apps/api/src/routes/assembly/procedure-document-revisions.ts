@@ -202,7 +202,7 @@ export function registerAssemblyProcedureDocumentRevisionRoutes(
       if (speechEnd) {
         request.log.info({ context: hintKey, speechEnd, audioBytes: audio.length }, 'assembly_procedure_speech_endpoint');
       }
-      const saveTranscript = captureVoiceAudio(hintKey, request.headers['x-grinding-utterance-id'], audio, speechEnd);
+      const saveTranscript = captureVoiceAudio(hintKey, request.headers['x-grinding-utterance-id'], audio, speechEnd, contentType);
       let heard: string | undefined;
       const result = await new ProcedureSpeechToTextService().transcribe(audio, contentType, abortController.signal, hintKey,
         saveTranscript && (value => { heard = value; }));
