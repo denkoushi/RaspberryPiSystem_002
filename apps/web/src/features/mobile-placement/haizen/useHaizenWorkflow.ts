@@ -10,7 +10,9 @@ export type HaizenState = ReturnType<typeof useMobilePlacementPageState>;
 
 /** Serialize automatic verification so an older response cannot overwrite the latest pair. */
 export function useHaizenWorkflow(mp: HaizenState, enabled = true, verifiedPart?: { productNo: string; fseiban: string; fhincd: string; fhinmei: string }) {
-  const { transferOrder, actualOrder, actualFseiban, runSlipVerify, setOrderBarcode, scanField } = mp;
+  const { transferOrder, actualOrder, actualFseiban, runSlipVerify, setOrderBarcode } = mp;
+  // Scanning a shelf does not change the slip pair or invalidate its verification.
+  const scanField = mp.scanField === 'shelf' ? null : mp.scanField;
   const [retryCount, setRetryCount] = useState(0);
   const queue = useRef(Promise.resolve());
   const [verified, setVerified] = useState<typeof runSlipVerify | null>(null);

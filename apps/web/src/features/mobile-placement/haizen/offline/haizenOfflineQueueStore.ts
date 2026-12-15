@@ -1,6 +1,8 @@
 import { openDB, type IDBPDatabase } from 'idb';
 
-export type HaizenQueueRecord = {
+import type { ShelfPick } from '../../../../api/domains/mobile-placement';
+
+export type HaizenQueueRecord = ShelfPick & {
   clientRecordId: string;
   slipKind: 'manufacturing_order' | 'purchase_order';
   number: string;

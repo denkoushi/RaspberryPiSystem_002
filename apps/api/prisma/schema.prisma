@@ -730,6 +730,9 @@ model OrderPlacementEvent {
   shelfCodeRaw                 String
   manufacturingOrderBarcodeRaw String
   csvDashboardRowId            String?
+  suggestedShelfCodes          Json?                    @map("suggested_shelf_codes")
+  pickedVia                    String?                  @map("picked_via")
+  pickMs                       Int?                     @map("pick_ms")
   scheduleSnapshot             Json?
   /// 製造order配下の分配枝番号（1 始まり。履歴上は LEGACY も 1）
   branchNo                     Int                      @default(1)
