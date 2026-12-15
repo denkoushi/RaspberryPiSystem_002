@@ -315,8 +315,7 @@ export async function evaluateUnderstanding(cases: Case[], understand: Understan
       const matches = outcome === item.expect
         && (outcome !== 'answer' || (type === item.type &&
           Object.entries(item.conditions ?? {}).every(([key, value]) => conditions?.[key] === value)))
-        && (item.must ?? []).every(word => interpreted.includes(compact(word)))
-        && !(item.mustNot ?? []).some(word => interpreted.includes(compact(word)));
+        && wordsRight(interpreted);
       if (item.expect === 'answer' && outcome === 'answer') {
         answered++;
         if (matches) correctAnswers++;
