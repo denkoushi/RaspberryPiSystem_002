@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 
 import { resolveInventoryTag, type InventoryItem, type InventoryTag, type ResolvedInventoryTag } from '../api/client';
 import { inventoryKeys } from '../api/queryKeys/itemInventory';
+import { isKioskInputLocked } from '../features/kiosk/connectivity/kioskInputLock';
 import { resolveNfcRuntimeContract } from '../features/nfc/nfcRuntimeContract';
 
 import type { NfcStreamPolicy } from '../features/nfc/nfcPolicy';
@@ -75,6 +76,8 @@ function closeHubSocket() {
 }
 
 function notifySubscribers(event: NfcEvent, role: NfcSubscriberRole) {
+  // A tag read just before the lock can finish classifying after it.
+  if (isKioskInputLocked()) return;
   for (const subscriber of hub.subscribers) {
     if (subscriber.role === role) subscriber.setEvent(event);
   }
@@ -160,6 +163,7 @@ function startHubSocket(policy?: NfcStreamPolicy) {
       socket.onmessage = (message) => {
         const receivedAt = performance.now();
         if (generation !== hub.generation) return;
+        if (isKioskInputLocked()) return;
         try {
           const payload = JSON.parse(message.data) as Partial<NfcEvent>;
           if (typeof payload.uid !== 'string' || typeof payload.timestamp !== 'string') return;

@@ -308,13 +308,13 @@ describe('POST /api/imports/master/from-dropbox', () => {
     // 注意: 大規模CSVテストはemployeesのみをインポートするため、itemのクリーンアップは行わない
     // itemをクリーンアップすると、並列実行される他のテストに影響を与える
     beforeEach(async () => {
-      // 大規模CSVテストの前にemployeeをクリーンアップ
-      await prisma.employee.deleteMany({});
+      // 大規模CSVテストの前にemployeeをクリーンアップ(同じDBで先に動いたテストの点検記録が付いた社員は消せないので残す)
+      await prisma.employee.deleteMany({ where: { inspectionRecords: { none: {} } } });
     });
 
     afterEach(async () => {
       // 大規模CSVテスト後にemployeeをクリーンアップ
-      await prisma.employee.deleteMany({});
+      await prisma.employee.deleteMany({ where: { inspectionRecords: { none: {} } } });
     });
 
     it('should handle large CSV files (1000 rows)', async () => {
