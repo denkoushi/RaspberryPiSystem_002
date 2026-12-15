@@ -20,10 +20,11 @@ category: runbooks
 
 ## 前提(2026-12-11 に実機で確認)
 
-- Pi5・Pi4・Pi3 とも `systemd-timesyncd` が OS の既定のまま有効で、`2.debian.pool.ntp.org`(インターネット)に時刻を合わせる。Ansible はこの設定を管理していない(管理しているのは Zero 用の `watch-cam.yml` と `zero-edge.yml` だけ)。
+- Pi5 は chrony で `debian.pool.ntp.org`(インターネット)に時刻を合わせ、工場 LAN(192.168.10.0/24)へ時刻を配る(2026-12-15 から。KB-465)。Pi5 の時刻が上流に合っていない間は「合っていない」と答え、端末はそれを使わない。
+- Pi4 は `systemd-timesyncd` で、Pi5 の LAN の住所(192.168.10.229)に先に問い合わせ、答えが無いか合っていないときは `0〜3.debian.pool.ntp.org` へ進む(#3730 の反映から。`release_kiosk` の `host-timesyncd.yml`)。Pi3 は OS の既定のまま pool だけに合わせる。
 - Pi4 は時計(RTC)を持たない。起動直後は前回止めた時刻で動き、NTP に届いた時点で正しい時刻へ飛ぶ。
 - Pi5 は RTC を持つが、時計の電池を付けていないので、停電の間の時刻を保てない。2026-12-05 の停電明けは、止めた時刻(06:16 JST)から起動し、11:26:14 JST に NTP で直った(`journalctl -b -2`)。Docker と API もこの誤った時刻で立ち上がった。
-- 工場の LAN は LTE のホームルーター経由でインターネットに出る。復電後にインターネットが戻らないと、Pi5 も端末も時刻を合わせられない。
+- 工場の LAN は LTE のホームルーター経由でインターネットに出る。復電後にインターネットが戻らないと、Pi5 も端末も時刻を合わせられない(Pi5 に時計の電池が無いので、Pi5 が自分の時計のまま配ることはしない)。インターネットが戻れば、端末は Pi5 か pool のどちらかから合わせる。
 - UPS は無い。停電すると全台が電源断になる。
 - キオスクは Tailscale のアドレスで Pi5 を開く(`infrastructure/ansible/group_vars/all.yml` の `network_mode: "tailscale"`)。インターネットが切れたまま Tailscale が工場内で通じ続けるかは確かめていない。
 - `zero2w-*` は試作機なので、この手順の確認対象から外す。
@@ -86,10 +87,10 @@ category: runbooks
 
    ```bash
    timedatectl show -p NTPSynchronized -p TimeUSec
-   journalctl -b --no-pager -o short-iso | grep -m2 -E "Initial clock synchronization|Contacted time server"
+   chronyc -n tracking
    ```
 
-   `NTPSynchronized=yes` にならないときは、インターネット(LTE ルーター)を先に直す。時刻が合わないまま現場の作業を始めると、その間の記録の時刻がずれる。
+   2026-12-15 から Pi5 の時刻は chrony が合わせる(timesyncd は外れた)。`chronyc -n tracking` の `Leap status` が `Normal` なら上流に合っている。`NTPSynchronized=yes` にならないときは、インターネット(LTE ルーター)を先に直す。時刻が合わないまま現場の作業を始めると、その間の記録の時刻がずれる。
 3. 全端末が戻ったことを Pi5 で確かめる。Mac から Pi4 へは直接届かないので、Pi5 の DB の `"ClientStatus"`(`lastSeen` と `lastBoot` は UTC。+9時間で JST)と `tailscale status` を見る。
 4. 戻らない端末は、給電されたまま電源が切れている可能性がある(上の 2026-12-05 の例)。現地で電源を入れ直す。
 5. 停電明けの数分の記録を確かめる。Pi5 の時刻が合う前(起動から NTP 同期まで)に作られた記録は、時刻が止めた時点のまま入る。該当の時間帯に記録があれば、その件数と表を記録に残す。
