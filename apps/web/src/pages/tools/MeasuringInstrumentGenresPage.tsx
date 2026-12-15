@@ -1,5 +1,6 @@
 import { FormEvent, useMemo, useState } from 'react';
 
+import { getApiErrorMessage } from '../../api/errors';
 import { useMeasuringInstrumentGenreMutations, useMeasuringInstrumentGenres } from '../../api/hooks';
 import { ProtectedImage } from '../../components/ProtectedImage';
 import { Button } from '../../components/ui/Button';
@@ -51,7 +52,11 @@ export function MeasuringInstrumentGenresPage() {
       tone: 'danger'
     });
     if (!shouldDelete) return;
-    await mutations.remove.mutateAsync(genreId);
+    try {
+      await mutations.remove.mutateAsync(genreId);
+    } catch {
+      return;
+    }
     if (editingGenre?.id === genreId) {
       resetForm();
     }
@@ -93,6 +98,11 @@ export function MeasuringInstrumentGenresPage() {
       </Card>
 
       <Card title="計測機器ジャンル一覧（画像1〜2枚）">
+        {mutations.remove.error ? (
+          <p role="alert" className="mb-4 rounded-lg bg-red-600 p-4 text-sm font-semibold text-white">
+            {getApiErrorMessage(mutations.remove.error, '削除に失敗しました')}
+          </p>
+        ) : null}
         {isLoading ? (
           <p className="text-sm text-slate-700">読み込み中…</p>
         ) : sortedGenres.length === 0 ? (
