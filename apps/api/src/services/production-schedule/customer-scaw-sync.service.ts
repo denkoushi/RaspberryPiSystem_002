@@ -7,7 +7,7 @@ import {
   loadCustomerScawSourceRowsFromIngest,
   loadMhShWinnerRowsForCustomerScaw,
   mapToCreateInputs,
-  runCustomerScawReplacementTransaction,
+  runCustomerScawMergeTransaction,
   type CustomerScawSyncResult,
 } from './customer-scaw-sync.pipeline.js';
 
@@ -37,7 +37,7 @@ export class ProductionScheduleCustomerScawSyncService {
 
     const createInputs = mapToCreateInputs(fseibanToCustomer, PRODUCTION_SCHEDULE_CUSTOMER_SCAW_DASHBOARD_ID);
 
-    const result = await runCustomerScawReplacementTransaction(prisma, {
+    const result = await runCustomerScawMergeTransaction(prisma, {
       resultMeta: {
         csvRowsScanned: scanned,
         fankenmeiKeys: fankenmeiKeyToCandidates.size,
