@@ -1,0 +1,259 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>パレットと製番の結び付け</title>
+<meta name="claude:search" content="工場キオスクのパレット追跡画面のモック。カメラの静止画と真上の地図に写るパレットへ、下に出した製番の棚から部品をドラッグして落とすと、そのパレットに製番が結び付いて表示される。暗い配色のタッチ向け業務画面。">
+<style id="tw">*,:after,:before{--tw-border-spacing-x:0;--tw-border-spacing-y:0;--tw-translate-x:0;--tw-translate-y:0;--tw-rotate:0;--tw-skew-x:0;--tw-skew-y:0;--tw-scale-x:1;--tw-scale-y:1;--tw-pan-x: ;--tw-pan-y: ;--tw-pinch-zoom: ;--tw-scroll-snap-strictness:proximity;--tw-gradient-from-position: ;--tw-gradient-via-position: ;--tw-gradient-to-position: ;--tw-ordinal: ;--tw-slashed-zero: ;--tw-numeric-figure: ;--tw-numeric-spacing: ;--tw-numeric-fraction: ;--tw-ring-inset: ;--tw-ring-offset-width:0px;--tw-ring-offset-color:#fff;--tw-ring-color:rgba(59,130,246,.5);--tw-ring-offset-shadow:0 0 #0000;--tw-ring-shadow:0 0 #0000;--tw-shadow:0 0 #0000;--tw-shadow-colored:0 0 #0000;--tw-blur: ;--tw-brightness: ;--tw-contrast: ;--tw-grayscale: ;--tw-hue-rotate: ;--tw-invert: ;--tw-saturate: ;--tw-sepia: ;--tw-drop-shadow: ;--tw-backdrop-blur: ;--tw-backdrop-brightness: ;--tw-backdrop-contrast: ;--tw-backdrop-grayscale: ;--tw-backdrop-hue-rotate: ;--tw-backdrop-invert: ;--tw-backdrop-opacity: ;--tw-backdrop-saturate: ;--tw-backdrop-sepia: ;--tw-contain-size: ;--tw-contain-layout: ;--tw-contain-paint: ;--tw-contain-style: }::backdrop{--tw-border-spacing-x:0;--tw-border-spacing-y:0;--tw-translate-x:0;--tw-translate-y:0;--tw-rotate:0;--tw-skew-x:0;--tw-skew-y:0;--tw-scale-x:1;--tw-scale-y:1;--tw-pan-x: ;--tw-pan-y: ;--tw-pinch-zoom: ;--tw-scroll-snap-strictness:proximity;--tw-gradient-from-position: ;--tw-gradient-via-position: ;--tw-gradient-to-position: ;--tw-ordinal: ;--tw-slashed-zero: ;--tw-numeric-figure: ;--tw-numeric-spacing: ;--tw-numeric-fraction: ;--tw-ring-inset: ;--tw-ring-offset-width:0px;--tw-ring-offset-color:#fff;--tw-ring-color:rgba(59,130,246,.5);--tw-ring-offset-shadow:0 0 #0000;--tw-ring-shadow:0 0 #0000;--tw-shadow:0 0 #0000;--tw-shadow-colored:0 0 #0000;--tw-blur: ;--tw-brightness: ;--tw-contrast: ;--tw-grayscale: ;--tw-hue-rotate: ;--tw-invert: ;--tw-saturate: ;--tw-sepia: ;--tw-drop-shadow: ;--tw-backdrop-blur: ;--tw-backdrop-brightness: ;--tw-backdrop-contrast: ;--tw-backdrop-grayscale: ;--tw-backdrop-hue-rotate: ;--tw-backdrop-invert: ;--tw-backdrop-opacity: ;--tw-backdrop-saturate: ;--tw-backdrop-sepia: ;--tw-contain-size: ;--tw-contain-layout: ;--tw-contain-paint: ;--tw-contain-style: }/*! tailwindcss v3.4.19 | MIT License | https://tailwindcss.com*/*,:after,:before{box-sizing:border-box;border:0 solid #e5e7eb}:after,:before{--tw-content:""}:host,html{line-height:1.5;-webkit-text-size-adjust:100%;-moz-tab-size:4;-o-tab-size:4;tab-size:4;font-family:ui-sans-serif,system-ui,sans-serif,Apple Color Emoji,Segoe UI Emoji,Segoe UI Symbol,Noto Color Emoji;font-feature-settings:normal;font-variation-settings:normal;-webkit-tap-highlight-color:transparent}body{margin:0;line-height:inherit}hr{height:0;color:inherit;border-top-width:1px}abbr:where([title]){-webkit-text-decoration:underline dotted;text-decoration:underline dotted}h1,h2,h3,h4,h5,h6{font-size:inherit;font-weight:inherit}a{color:inherit;text-decoration:inherit}b,strong{font-weight:bolder}code,kbd,pre,samp{font-family:ui-monospace,SFMono-Regular,Menlo,Monaco,Consolas,Liberation Mono,Courier New,monospace;font-feature-settings:normal;font-variation-settings:normal;font-size:1em}small{font-size:80%}sub,sup{font-size:75%;line-height:0;position:relative;vertical-align:baseline}sub{bottom:-.25em}sup{top:-.5em}table{text-indent:0;border-color:inherit;border-collapse:collapse}button,input,optgroup,select,textarea{font-family:inherit;font-feature-settings:inherit;font-variation-settings:inherit;font-size:100%;font-weight:inherit;line-height:inherit;letter-spacing:inherit;color:inherit;margin:0;padding:0}button,select{text-transform:none}button,input:where([type=button]),input:where([type=reset]),input:where([type=submit]){-webkit-appearance:button;background-color:transparent;background-image:none}:-moz-focusring{outline:auto}:-moz-ui-invalid{box-shadow:none}progress{vertical-align:baseline}::-webkit-inner-spin-button,::-webkit-outer-spin-button{height:auto}[type=search]{-webkit-appearance:textfield;outline-offset:-2px}::-webkit-search-decoration{-webkit-appearance:none}::-webkit-file-upload-button{-webkit-appearance:button;font:inherit}summary{display:list-item}blockquote,dd,dl,figure,h1,h2,h3,h4,h5,h6,hr,p,pre{margin:0}fieldset{margin:0}fieldset,legend{padding:0}menu,ol,ul{list-style:none;margin:0;padding:0}dialog{padding:0}textarea{resize:vertical}input::-moz-placeholder,textarea::-moz-placeholder{opacity:1;color:#9ca3af}input::placeholder,textarea::placeholder{opacity:1;color:#9ca3af}[role=button],button{cursor:pointer}:disabled{cursor:default}audio,canvas,embed,iframe,img,object,svg,video{display:block;vertical-align:middle}img,video{max-width:100%;height:auto}[hidden]:where(:not([hidden=until-found])){display:none}.absolute{position:absolute}.relative{position:relative}.inset-0{inset:0}.bottom-0{bottom:0}.left-\[38\%\]{left:38%}.left-\[52\%\]{left:52%}.left-\[8\%\]{left:8%}.top-0{top:0}.top-\[10px\]{top:10px}.top-\[36px\]{top:36px}.col-span-2{grid-column:span 2/span 2}.col-start-2{grid-column-start:2}.row-start-1{grid-row-start:1}.row-start-2{grid-row-start:2}.ml-auto{margin-left:auto}.block{display:block}.flex{display:flex}.inline-flex{display:inline-flex}.grid{display:grid}.h-5{height:1.25rem}.h-6{height:1.5rem}.h-\[13px\]{height:13px}.h-\[16px\]{height:16px}.h-\[18px\]{height:18px}.h-\[30px\]{height:30px}.h-\[34px\]{height:34px}.h-\[380px\]{height:380px}.h-\[64px\]{height:64px}.h-full{height:100%}.min-h-0{min-height:0}.w-11{width:2.75rem}.w-28{width:7rem}.w-5{width:1.25rem}.w-6{width:1.5rem}.w-\[13px\]{width:13px}.w-\[14\%\]{width:14%}.w-\[22\%\]{width:22%}.w-\[228px\]{width:228px}.w-\[2px\]{width:2px}.w-\[30\%\]{width:30%}.w-\[30px\]{width:30px}.w-full{width:100%}.min-w-0{min-width:0}.min-w-\[76px\]{min-width:76px}.min-w-\[98px\]{min-width:98px}.flex-1{flex:1 1 0%}.flex-none{flex:none}.shrink-0{flex-shrink:0}.transform{transform:translate(var(--tw-translate-x),var(--tw-translate-y)) rotate(var(--tw-rotate)) skewX(var(--tw-skew-x)) skewY(var(--tw-skew-y)) scaleX(var(--tw-scale-x)) scaleY(var(--tw-scale-y))}.cursor-grab{cursor:grab}.touch-none{touch-action:none}.select-none{-webkit-user-select:none;-moz-user-select:none;user-select:none}.resize{resize:both}.grid-cols-\[1fr_auto\]{grid-template-columns:1fr auto}.grid-cols-\[minmax\(0\2c 1\.85fr\)_minmax\(0\2c 1fr\)\]{grid-template-columns:minmax(0,1.85fr) minmax(0,1fr)}.grid-cols-\[minmax\(0\2c 1fr\)_auto\]{grid-template-columns:minmax(0,1fr) auto}.flex-col{flex-direction:column}.flex-wrap{flex-wrap:wrap}.place-items-center{place-items:center}.items-center{align-items:center}.items-baseline{align-items:baseline}.gap-1{gap:.25rem}.gap-1\.5{gap:.375rem}.gap-2{gap:.5rem}.gap-\[3px\]{gap:3px}.gap-px{gap:1px}.gap-x-1\.5{-moz-column-gap:.375rem;column-gap:.375rem}.gap-x-\[18px\]{-moz-column-gap:18px;column-gap:18px}.gap-y-1\.5{row-gap:.375rem}.gap-y-2{row-gap:.5rem}.self-center{align-self:center}.overflow-hidden{overflow:hidden}.overflow-x-auto{overflow-x:auto}.overflow-y-auto{overflow-y:auto}.overflow-y-hidden{overflow-y:hidden}.truncate{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.rounded{border-radius:.25rem}.rounded-\[5px\]{border-radius:5px}.rounded-full{border-radius:9999px}.rounded-lg{border-radius:.5rem}.rounded-md{border-radius:.375rem}.rounded-sm{border-radius:.125rem}.rounded-t-\[7px\]{border-top-left-radius:7px;border-top-right-radius:7px}.border{border-width:1px}.border-2{border-width:2px}.border-b{border-bottom-width:1px}.border-dashed{border-style:dashed}.border-slate-600{--tw-border-opacity:1;border-color:rgb(71 85 105/var(--tw-border-opacity,1))}.border-slate-700{--tw-border-opacity:1;border-color:rgb(51 65 85/var(--tw-border-opacity,1))}.border-white\/70{border-color:hsla(0,0%,100%,.7)}.bg-\[\#17191b\]{--tw-bg-opacity:1;background-color:rgb(23 25 27/var(--tw-bg-opacity,1))}.bg-\[\#202326\]{--tw-bg-opacity:1;background-color:rgb(32 35 38/var(--tw-bg-opacity,1))}.bg-\[\#2b2e30\]{--tw-bg-opacity:1;background-color:rgb(43 46 48/var(--tw-bg-opacity,1))}.bg-amber-400{--tw-bg-opacity:1;background-color:rgb(251 191 36/var(--tw-bg-opacity,1))}.bg-green-400{--tw-bg-opacity:1;background-color:rgb(74 222 128/var(--tw-bg-opacity,1))}.bg-lime-300{--tw-bg-opacity:1;background-color:rgb(190 242 100/var(--tw-bg-opacity,1))}.bg-orange-400{--tw-bg-opacity:1;background-color:rgb(251 146 60/var(--tw-bg-opacity,1))}.bg-pink-400{--tw-bg-opacity:1;background-color:rgb(244 114 182/var(--tw-bg-opacity,1))}.bg-rose-400{--tw-bg-opacity:1;background-color:rgb(251 113 133/var(--tw-bg-opacity,1))}.bg-sky-400{--tw-bg-opacity:1;background-color:rgb(56 189 248/var(--tw-bg-opacity,1))}.bg-slate-200{--tw-bg-opacity:1;background-color:rgb(226 232 240/var(--tw-bg-opacity,1))}.bg-slate-900{--tw-bg-opacity:1;background-color:rgb(15 23 42/var(--tw-bg-opacity,1))}.bg-slate-950{--tw-bg-opacity:1;background-color:rgb(2 6 23/var(--tw-bg-opacity,1))}.bg-teal-300{--tw-bg-opacity:1;background-color:rgb(94 234 212/var(--tw-bg-opacity,1))}.bg-violet-400{--tw-bg-opacity:1;background-color:rgb(167 139 250/var(--tw-bg-opacity,1))}.bg-white{--tw-bg-opacity:1;background-color:rgb(255 255 255/var(--tw-bg-opacity,1))}.p-1{padding:.25rem}.p-2{padding:.5rem}.px-1{padding-left:.25rem;padding-right:.25rem}.px-1\.5{padding-left:.375rem;padding-right:.375rem}.px-2{padding-left:.5rem;padding-right:.5rem}.px-3{padding-left:.75rem;padding-right:.75rem}.py-0\.5{padding-top:.125rem;padding-bottom:.125rem}.pb-1{padding-bottom:.25rem}.pl-1{padding-left:.25rem}.pr-1{padding-right:.25rem}.pt-0\.5{padding-top:.125rem}.text-left{text-align:left}.text-right{text-align:right}.font-mono{font-family:ui-monospace,SFMono-Regular,Menlo,Monaco,Consolas,Liberation Mono,Courier New,monospace}.text-\[15px\]{font-size:15px}.text-\[17px\]{font-size:17px}.text-\[22px\]{font-size:22px}.text-lg{font-size:1.125rem;line-height:1.75rem}.text-sm{font-size:.875rem;line-height:1.25rem}.text-xs{font-size:.75rem;line-height:1rem}.font-bold{font-weight:700}.font-extrabold{font-weight:800}.tabular-nums{--tw-numeric-spacing:tabular-nums;font-variant-numeric:var(--tw-ordinal) var(--tw-slashed-zero) var(--tw-numeric-figure) var(--tw-numeric-spacing) var(--tw-numeric-fraction)}.leading-\[22px\]{line-height:22px}.leading-tight{line-height:1.25}.text-\[\#f1f2f0\]{--tw-text-opacity:1;color:rgb(241 242 240/var(--tw-text-opacity,1))}.text-slate-200{--tw-text-opacity:1;color:rgb(226 232 240/var(--tw-text-opacity,1))}.text-slate-400{--tw-text-opacity:1;color:rgb(148 163 184/var(--tw-text-opacity,1))}.text-slate-500{--tw-text-opacity:1;color:rgb(100 116 139/var(--tw-text-opacity,1))}.text-slate-950{--tw-text-opacity:1;color:rgb(2 6 23/var(--tw-text-opacity,1))}.text-white{--tw-text-opacity:1;color:rgb(255 255 255/var(--tw-text-opacity,1))}.shadow-\[0_0_0_1px_\#0006\]{--tw-shadow:0 0 0 1px #0006;--tw-shadow-colored:0 0 0 1px var(--tw-shadow-color);box-shadow:var(--tw-ring-offset-shadow,0 0 #0000),var(--tw-ring-shadow,0 0 #0000),var(--tw-shadow)}.shadow-\[3px_4px_0_-1px_rgba\(15\2c 23\2c 42\2c \.35\)\2c 4px_6px_10px_rgba\(0\2c 0\2c 0\2c \.6\)\]{--tw-shadow:3px 4px 0 -1px rgba(15,23,42,.35),4px 6px 10px rgba(0,0,0,.6);--tw-shadow-colored:3px 4px 0 -1px var(--tw-shadow-color),4px 6px 10px var(--tw-shadow-color);box-shadow:var(--tw-ring-offset-shadow,0 0 #0000),var(--tw-ring-shadow,0 0 #0000),var(--tw-shadow)}.filter{filter:var(--tw-blur) var(--tw-brightness) var(--tw-contrast) var(--tw-grayscale) var(--tw-hue-rotate) var(--tw-invert) var(--tw-saturate) var(--tw-sepia) var(--tw-drop-shadow)}.\[color-scheme\:dark\]{color-scheme:dark}</style>
+<style>
+:root{color-scheme:dark}
+html,body{margin:0;height:100%;background:#0b0c0d;overflow:hidden}
+#stage{position:absolute;left:0;top:0;width:1920px;height:1080px;transform-origin:0 0;font-family:system-ui,"Hiragino Sans","Noto Sans JP",sans-serif}
+.btn{height:40px;white-space:nowrap;border-radius:6px;border:1px solid #3a3f44;background:#202326;padding:0 14px}
+.btn.on{border-color:#f1f2f0;background:#f1f2f0;font-weight:700;color:#17191b}
+.sbtn{display:grid;place-items:center;height:30px;width:36px;border-radius:4px;border:1px solid #475569;color:#e2e8f0}
+.key{height:30px;width:40px;border-radius:6px;border:1px solid #475569;background:#1e293b;color:#fff;font-weight:700;font-family:ui-monospace,monospace}
+#ghost{position:fixed;pointer-events:none;z-index:200;display:none}
+</style>
+</head>
+<body>
+<div id="stage"></div>
+<div id="ghost"></div>
+<script>
+{
+const OBJ = ['#f5b83d','#5cb8ff','#c9a2ff','#8fe0a5','#ff9c8a'];
+const HEX = {'bg-sky-400':'#38bdf8','bg-amber-400':'#fbbf24','bg-violet-400':'#a78bfa','bg-green-400':'#4ade80','bg-pink-400':'#f472b6','bg-orange-400':'#fb923c','bg-teal-300':'#5eead4','bg-lime-300':'#bef264'};
+const pallets = [
+  {label:'P1', box:[.08,.52,.27,.80], map:[.18,.70]},
+  {label:'P2', box:[.33,.48,.50,.74], map:[.40,.62]},
+  {label:'P3', box:[.56,.55,.76,.86], map:[.64,.78]},
+  {label:'P4', box:[.70,.24,.84,.42], map:[.80,.30]},
+  {label:'P5', box:[.18,.20,.31,.36], map:[.24,.24]}
+];
+const T = (r, placed=false, late=false) => ({r, placed, late});
+const shelves = {
+  grinding: [
+    {s:'A1001', c:'bg-sky-400', m:'MX-100', due:'12/17', late:false, parts:[
+      {n:'ベース', code:'BS-1001', q:2, t:[[T('G1',true),T('G3',true)],[T('G1')]]},
+      {n:'シャフト', code:'SF-1002', q:4, t:[[T('G2',true,true)],[T('G2')]]}]},
+    {s:'A1002', c:'bg-amber-400', m:'MX-200', due:'12/16', late:true, parts:[
+      {n:'ブラケット', code:'BK-2001', q:1, t:[[T('G3')]]},
+      {n:'カバー', code:'CV-2002', q:2, t:[[T('G1',true)],[T('G4')]]}]},
+    {s:'A1003', c:'bg-violet-400', m:'LT-30', due:'12/19', late:false, parts:[
+      {n:'スピンドル', code:'SP-3001', q:1, t:[[T('G2',true),T('G4',true)]]},
+      {n:'スリーブ', code:'SL-3002', q:3, t:[[T('G4')],[T('G4')]]}]},
+    {s:'A1004', c:'bg-green-400', m:'MX-100', due:'12/22', late:false, parts:[
+      {n:'プレート', code:'PL-4001', q:2, t:[[T('G1')],[T('G1')]]}]},
+    {s:'A1005', c:'bg-pink-400', m:'RB-7', due:'12/24', late:false, parts:[
+      {n:'アーム', code:'AR-5001', q:1, t:[[T('G3',true)]]},
+      {n:'ピン', code:'PN-5002', q:6, t:[[T('G2')]]}]},
+    {s:'A1006', c:'bg-orange-400', m:'LT-30', due:'12/25', late:false, parts:[
+      {n:'フランジ', code:'FL-6001', q:2, t:[[T('G4')]]}]}
+  ],
+  cutting: [
+    {s:'B2001', c:'bg-teal-300', m:'MX-200', due:'12/16', late:false, parts:[
+      {n:'ハウジング', code:'HS-7001', q:1, t:[[T('M1',true),T('M2')]]},
+      {n:'ギア', code:'GR-7002', q:3, t:[[T('M3')]]}]},
+    {s:'B2002', c:'bg-lime-300', m:'RB-7', due:'12/18', late:false, parts:[
+      {n:'ブロック', code:'BL-8001', q:2, t:[[T('M2',true)],[T('M2')]]}]},
+    {s:'B2003', c:'bg-sky-400', m:'MX-100', due:'12/20', late:false, parts:[
+      {n:'ローラー', code:'RL-9001', q:4, t:[[T('M1')],[T('M4')]]}]}
+  ]
+};
+
+let open = false, cat = 'grinding', rest = true, sel = 1, hover = -1;
+const links = {}; // pallet index -> [{s,c,n}]
+let camHits = [], mapHits = [];
+
+const stage = document.getElementById('stage');
+const fit = () => { const k = Math.min(innerWidth/1920, innerHeight/1080); stage.style.transform = `scale(${k})`; stage.style.left = (innerWidth-1920*k)/2+'px'; stage.style.top = (innerHeight-1080*k)/2+'px'; window.__k = k; };
+
+const esc = s => String(s).replace(/[&<>"']/g, ch => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[ch]));
+const chev = d => `<svg class="h-5 w-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="${{up:'m6 15 6-6 6 6',down:'m6 9 6 6 6-6',left:'m15 6-6 6 6 6',right:'m9 6 6 6-6 6'}[d]}"/></svg>`;
+
+function tileHtml(col, pi, ui, ti, tile, unitLen) {
+  const color = HEX[col.c];
+  const style = tile.placed ? `background:${tile.late?'#fb7185':color};border-color:${color};color:${tile.late?'#fff':'#020617'}` : `background:transparent;border-color:${color};color:${color}`;
+  return `<button type="button" data-drag="${col.s}|${pi}" class="relative grid h-[18px] shrink-0 touch-none select-none place-items-center rounded-[5px] font-mono text-xs font-extrabold ${unitLen>1?'w-[30px]':'w-11'} ${tile.placed?'':'border-2 border-dashed'}" style="${style}">${tile.r}</button>`;
+}
+function columnHtml(col) {
+  const tiles = col.parts.flatMap(p => p.t.flat());
+  const placed = tiles.filter(t => t.placed).length;
+  const parts = col.parts.map((p, pi) => {
+    const units = p.t.map(u => u.filter(t => !rest || !t.placed)).filter(u => u.length);
+    if (!units.length) return '';
+    return `<div class="flex flex-col gap-[3px]">
+      <button type="button" data-drag="${col.s}|${pi}" class="grid cursor-grab touch-none select-none grid-cols-[minmax(0,1fr)_auto] items-baseline gap-x-1.5 text-left text-slate-200">
+        <b class="min-w-0 text-sm leading-tight">${esc(p.n)}</b>
+        <span class="col-span-2 row-start-2 font-mono text-xs text-slate-400">${esc(p.code)}</span>
+        <span class="col-start-2 row-start-1 font-mono text-xs font-bold text-slate-400">×${p.q}</span>
+      </button>
+      <div class="flex flex-wrap gap-1">${units.map((u, ui) => `<div class="flex gap-px">${u.map((t, ti) => tileHtml(col, pi, ui, ti, t, u.length)).join('')}</div>`).join('')}</div>
+    </div>`;
+  }).join('');
+  return `<div class="flex w-[228px] shrink-0 flex-col rounded-lg border border-slate-700 bg-slate-950">
+    <div class="grid shrink-0 grid-cols-[1fr_auto] gap-x-1.5 rounded-t-[7px] px-1.5 py-0.5 text-left text-slate-950 ${col.c}">
+      <b class="font-mono text-lg font-extrabold leading-[22px]">${col.s}</b><span class="self-center font-mono text-sm font-extrabold">${placed}/${tiles.length}</span>
+      <span class="truncate text-xs font-bold">${col.m}</span><span class="text-right font-mono text-xs font-bold ${col.late?'rounded bg-rose-400 px-1 text-white':''}">${col.due}</span>
+    </div>
+    <div class="flex min-h-0 flex-1 flex-col gap-1 overflow-y-auto px-1 pb-1 pt-0.5">${parts}</div>
+  </div>`;
+}
+
+function render() {
+  const cols = shelves[cat];
+  const mine = links[sel] || [];
+  stage.innerHTML = `
+  <div class="flex h-full flex-col gap-1.5 bg-[#17191b] p-2 text-[15px] tabular-nums text-[#f1f2f0]">
+    <header class="flex shrink-0 flex-wrap items-center gap-x-[18px] gap-y-1.5">
+      <h1 class="text-[17px] font-bold">カメラ1</h1>
+      <span>12/15 13:32 〜 14:32</span>
+      <div class="flex flex-wrap gap-1.5">${pallets.map((p, i) => `<button type="button" data-p="${i}" class="btn flex items-center gap-2 ${i===sel?'on':''}"><i class="h-[13px] w-[13px] flex-none shadow-[0_0_0_1px_#0006]" style="background:${OBJ[i]}"></i>${p.label}</button>`).join('')}</div>
+      <div class="ml-auto flex flex-wrap gap-1.5"><button class="btn on">直近1時間</button><button class="btn">4時間</button><button class="btn">今日</button><input type="date" class="btn [color-scheme:dark]"></div>
+    </header>
+    <div class="grid min-h-0 flex-1 grid-cols-[minmax(0,1.85fr)_minmax(0,1fr)] gap-2">
+      <div class="relative min-h-0 overflow-hidden bg-[#2b2e30]"><canvas id="cam" class="absolute inset-0 block h-full w-full"></canvas></div>
+      <div class="relative min-h-0"><canvas id="map" class="absolute inset-0 block h-full w-full"></canvas></div>
+    </div>
+    <div class="flex shrink-0 flex-wrap items-center gap-x-[18px] gap-y-2 px-1.5">
+      <span class="min-w-[98px] text-[22px] font-bold">14:32:05</span>
+      <div class="flex gap-1.5"><button class="btn">◀ 前</button><button class="btn min-w-[76px]">再生</button><button class="btn">次 ▶</button></div>
+      <div class="flex gap-1.5"><button class="btn">1倍</button><button class="btn on">10倍</button><button class="btn">30倍</button></div>
+      <div class="flex gap-1.5"><button class="btn on">自動</button><button class="btn">カメラ1</button></div>
+      <button class="btn on">軌跡</button>
+      <button type="button" id="shelfBtn" class="btn ml-auto ${open?'on':''}">製番</button>
+    </div>
+    <div class="relative h-[64px] shrink-0 rounded bg-[#202326]">
+      <div class="absolute left-[8%] top-[10px] h-[16px] w-[30%] rounded-sm" style="background:${OBJ[sel]}"></div>
+      <div class="absolute left-[52%] top-[10px] h-[16px] w-[22%] rounded-sm" style="background:${OBJ[sel]}"></div>
+      <div class="absolute left-[38%] top-[36px] h-[16px] w-[14%] rounded-sm border-2" style="border-color:${OBJ[sel]}"></div>
+      <div class="absolute bottom-0 top-0 w-[2px] bg-white" style="left:96%"></div>
+    </div>
+    ${open ? `
+    <section class="flex shrink-0 flex-col rounded-lg border border-slate-700 bg-slate-900">
+      <div class="flex h-[34px] items-center gap-1.5 border-b border-slate-700 px-1">
+        <button type="button" id="shelfClose" class="sbtn">${chev('down')}</button>
+        <div class="flex shrink-0 gap-1"><button class="sbtn">${chev('left')}</button><button class="sbtn">${chev('right')}</button></div>
+        <div class="flex h-[30px] shrink-0 overflow-hidden rounded-lg border border-slate-600">${[['grinding','研削'],['cutting','切削']].map(([k,l]) => `<button type="button" data-cat="${k}" class="px-3 text-sm font-bold ${cat===k?'bg-slate-200 text-slate-950':'text-slate-400'}">${l}</button>`).join('')}</div>
+        ${mine.map((l, j) => `<span class="inline-flex h-[30px] shrink-0 items-center gap-2 rounded-full bg-white pl-1 pr-1 text-[15px] font-extrabold text-slate-950"><span class="rounded-full px-2 font-mono ${l.c}">${l.s}</span>${esc(l.n)}<button type="button" data-unlink="${j}" class="h-6 w-6 rounded-full bg-slate-950 text-white">✕</button></span>`).join('')}
+        <div class="flex h-[30px] shrink-0 overflow-hidden rounded-lg border border-slate-600"><button class="bg-slate-200 px-3 text-sm font-bold text-slate-950">製番</button><button class="px-3 text-sm font-bold text-slate-400">機種名</button></div>
+        <div class="flex h-[30px] w-28 shrink-0 items-center rounded-md border border-slate-600 bg-slate-900 px-2 font-mono text-sm text-slate-500">—</div>
+        <div class="flex shrink-0 gap-1">${['1','2','3','4','5','6','7','8','9','0','⌫','↺'].map(k => `<button class="key">${k}</button>`).join('')}</div>
+        <div class="ml-auto flex h-[30px] shrink-0 overflow-hidden rounded-lg border border-slate-600">${[[true,'残り'],[false,'すべて']].map(([v,l]) => `<button type="button" data-rest="${v}" class="px-3 text-sm font-bold ${rest===v?'bg-slate-200 text-slate-950':'text-slate-400'}">${l}</button>`).join('')}</div>
+      </div>
+      <div class="flex h-[380px] min-h-0 gap-1 overflow-x-auto overflow-y-hidden p-1">${cols.map(columnHtml).join('')}</div>
+    </section>` : ''}
+  </div>`;
+  draw();
+}
+
+function prep(c) {
+  const r = c.getBoundingClientRect(), k = window.__k || 1, w = r.width / k, h = r.height / k, d = devicePixelRatio || 1;
+  c.width = Math.round(w * d * k); c.height = Math.round(h * d * k);
+  const ctx = c.getContext('2d'); ctx.setTransform(d * k, 0, 0, d * k, 0, 0); return {ctx, w, h};
+}
+function tag(ctx, text, bg, fg, x, y) {
+  ctx.font = '700 14px system-ui,sans-serif'; ctx.textBaseline = 'middle'; ctx.textAlign = 'left';
+  const tw = ctx.measureText(text).width + 12; ctx.fillStyle = bg; ctx.fillRect(x, y, tw, 22); ctx.fillStyle = fg; ctx.fillText(text, x + 6, y + 12); return tw;
+}
+function linkTags(ctx, i, x, y) {
+  let yy = y;
+  for (const l of links[i] || []) { tag(ctx, `${l.s} ${l.n}`, HEX[l.c], '#020617', x, yy); yy += 24; }
+}
+function draw() {
+  const cam = document.getElementById('cam'), map = document.getElementById('map');
+  { const {ctx, w, h} = prep(cam);
+    const g = ctx.createLinearGradient(0, 0, 0, h); g.addColorStop(0, '#3d4043'); g.addColorStop(1, '#5b5e5a');
+    ctx.fillStyle = g; ctx.fillRect(0, 0, w, h);
+    ctx.strokeStyle = '#ffffff14'; ctx.lineWidth = 1;
+    for (let i = 1; i < 12; i++) { ctx.beginPath(); ctx.moveTo(w * i / 12, h * .12); ctx.lineTo(w * (i / 12 - .5) * 1.4 + w / 2, h); ctx.stroke(); }
+    ctx.fillStyle = '#e4c25a'; ctx.fillRect(0, h * .92, w, 6);
+    camHits = [];
+    pallets.forEach((p, i) => {
+      const [x1, y1, x2, y2] = p.box, x = x1 * w, y = y1 * h, bw = (x2 - x1) * w, bh = (y2 - y1) * h;
+      ctx.fillStyle = '#8a6a43'; ctx.fillRect(x + bw * .04, y + bh * .55, bw * .92, bh * .4);
+      ctx.fillStyle = '#6f7378'; ctx.fillRect(x + bw * .14, y + bh * .12, bw * .32, bh * .45); ctx.fillRect(x + bw * .52, y + bh * .2, bw * .34, bh * .37);
+      const on = i === sel, hv = i === hover;
+      if (on || hv) { ctx.lineWidth = 7; ctx.strokeStyle = '#000a'; ctx.strokeRect(x, y, bw, bh); }
+      ctx.lineWidth = hv ? 5 : on ? 4 : 2; ctx.strokeStyle = hv ? '#fff' : OBJ[i]; ctx.strokeRect(x, y, bw, bh);
+      const tw = tag(ctx, p.label, OBJ[i], '#111', x, Math.max(0, y - 22));
+      linkTags(ctx, i, x + tw + 2, Math.max(0, y - 22));
+      camHits.push({i, x, y, w: bw, h: bh});
+    });
+    ctx.font = '600 14px system-ui,sans-serif'; ctx.fillStyle = '#000b'; ctx.fillRect(0, 0, 160, 28); ctx.fillStyle = '#fff'; ctx.textBaseline = 'middle'; ctx.fillText('カメラ1  14:32:05', 8, 15);
+  }
+  { const {ctx, w, h} = prep(map);
+    ctx.clearRect(0, 0, w, h); ctx.fillStyle = '#2b2f32'; ctx.fillRect(0, 0, w, h);
+    mapHits = [];
+    pallets.forEach((p, i) => {
+      const x = p.map[0] * w, y = p.map[1] * h, on = i === sel, hv = i === hover;
+      ctx.fillStyle = OBJ[i]; ctx.fillRect(x - 13, y - 11, 26, 22);
+      ctx.lineWidth = hv ? 4 : on ? 3 : 1; ctx.strokeStyle = hv || on ? '#fff' : '#111'; ctx.strokeRect(x - 13, y - 11, 26, 22);
+      ctx.fillStyle = '#111'; ctx.font = '700 13px system-ui,sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillText(p.label, x, y + 1);
+      linkTags(ctx, i, x + 16, y - 11);
+      mapHits.push({i, x: x - 30, y: y - 30, w: 60, h: 60});
+    });
+  }
+}
+
+function hitAt(cx, cy) {
+  for (const [id, hits] of [['cam', camHits], ['map', mapHits]]) {
+    const c = document.getElementById(id); if (!c) continue;
+    const r = c.getBoundingClientRect(), k = window.__k || 1, x = (cx - r.left) / k, y = (cy - r.top) / k;
+    if (x < 0 || y < 0 || x > r.width / k || y > r.height / k) continue;
+    const hit = [...hits].reverse().find(b => x >= b.x && x <= b.x + b.w && y >= b.y && y <= b.y + b.h);
+    if (hit) return hit.i;
+  }
+  return -1;
+}
+
+let drag = null;
+const ghost = document.getElementById('ghost');
+stage.addEventListener('pointerdown', e => {
+  const el = e.target.closest('[data-drag]'); if (!el || e.button !== 0) return;
+  const [s, pi] = el.dataset.drag.split('|'); const col = shelves[cat].find(c => c.s === s); const part = col.parts[+pi];
+  drag = {id: e.pointerId, x: e.clientX, y: e.clientY, active: false, link: {s, c: col.c, n: part.n}};
+  el.setPointerCapture(e.pointerId);
+});
+stage.addEventListener('pointermove', e => {
+  if (!drag || drag.id !== e.pointerId) return;
+  if (!drag.active && Math.hypot(e.clientX - drag.x, e.clientY - drag.y) < 6) return;
+  if (!drag.active) {
+    drag.active = true;
+    ghost.innerHTML = `<span class="inline-flex items-center gap-1.5 rounded-md border border-white/70 px-2 py-0.5 font-extrabold text-slate-950 shadow-[3px_4px_0_-1px_rgba(15,23,42,.35),4px_6px_10px_rgba(0,0,0,.6)] ${drag.link.c}" style="font-size:${17 * (window.__k||1)}px"><b class="font-mono">${drag.link.s}</b>${esc(drag.link.n)}</span>`;
+    ghost.style.display = 'block';
+  }
+  ghost.style.left = e.clientX + 10 + 'px'; ghost.style.top = e.clientY - 34 + 'px';
+  const h = hitAt(e.clientX, e.clientY); if (h !== hover) { hover = h; draw(); }
+});
+const endDrag = (e, drop) => {
+  if (!drag || drag.id !== e.pointerId) return;
+  const d = drag; drag = null; ghost.style.display = 'none';
+  const h = drop && d.active ? hitAt(e.clientX, e.clientY) : -1; hover = -1;
+  if (h >= 0) {
+    const list = links[h] || (links[h] = []);
+    if (!list.some(l => l.s === d.link.s && l.n === d.link.n)) list.push(d.link);
+    sel = h; render();
+  } else if (d.active) draw();
+};
+stage.addEventListener('pointerup', e => endDrag(e, true));
+stage.addEventListener('pointercancel', e => endDrag(e, false));
+
+stage.addEventListener('click', e => {
+  const t = e.target.closest('button'); if (!t) {
+    const c = e.target.closest('canvas'); if (c) { const h = hitAt(e.clientX, e.clientY); if (h >= 0) { sel = h; render(); } } return;
+  }
+  if (t.id === 'shelfBtn') { open = !open; render(); }
+  else if (t.id === 'shelfClose') { open = false; render(); }
+  else if (t.dataset.p) { sel = +t.dataset.p; render(); }
+  else if (t.dataset.cat) { cat = t.dataset.cat; render(); }
+  else if (t.dataset.rest) { rest = t.dataset.rest === 'true'; render(); }
+  else if (t.dataset.unlink) { links[sel].splice(+t.dataset.unlink, 1); render(); }
+});
+addEventListener('resize', () => { fit(); draw(); });
+fit(); render();
+}
+</script>
+</body>
+</html>
