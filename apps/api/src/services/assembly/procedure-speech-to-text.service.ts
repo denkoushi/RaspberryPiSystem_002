@@ -5,7 +5,7 @@ import { logger } from '../../lib/logger.js';
 import { createHttpSpeechToTextAdapter } from '../inference/adapters/http-speech-to-text.adapter.js';
 import { SpeechToTextUpstreamError, type SpeechToTextPort } from '../inference/ports/speech-to-text.port.js';
 import { PROCEDURE_SPEECH_HINTS, SPEECH_CHAT_CONTEXT, toWhisperPrompt } from './procedure-speech-hints.js';
-import { speechCandidates, type SpeechReplacement } from './procedure-speech-reading.js';
+import { speechCandidates, type ReadingIndex, type SpeechReplacement } from './procedure-speech-reading.js';
 import { rememberSpeechDecision, type Alternative } from './procedure-speech-voice-turns.js';
 import { getSpeechIndex } from './procedure-speech-vocabulary.js';
 import { REPETITION_LOOP_COVERAGE, repetitionCoverage } from './procedure-speech-repetition.js';
@@ -19,7 +19,7 @@ export function procedureSpeechToTextError(status: number): ApiError {
 }
 
 const SCORING_TIMEOUT_MS = 1500;
-const MATCH_BUDGET_MS = 100;
+export const MATCH_BUDGET_MS = 100;
 const CANDIDATE_EVENT = 'assembly_procedure_speech_homophone_candidate';
 let scoringBusy = false;
 
@@ -85,6 +85,22 @@ function pairsBetween(from: readonly SpeechReplacement[], to: readonly SpeechRep
   });
 }
 
+/** 文字起こしの後の聞き違いの直し。本番と声の評価が同じ手順を使う。 */
+export function correctSpeech(heard: string, index: ReadingIndex) {
+  const started = performance.now();
+  const candidates = speechCandidates(heard, index);
+  const matchMs = Math.round((performance.now() - started) * 100) / 100;
+  if (matchMs > MATCH_BUDGET_MS) return { reason: 'timeout' as const, matchMs };
+  if (candidates.ranked.length < 2) return { reason: 'none' as const, matchMs };
+  const { chosen, ranked } = candidates;
+  // 元の聞き取りを候補の先頭に残す。
+  const alternatives = ranked.filter(c => c !== chosen)
+    .sort((a, b) => Number(b.text === heard) - Number(a.text === heard))
+    .slice(0, 2).map(c => ({ text: c.text, replacements: pairsBetween(chosen.replacements, c.replacements) }));
+  return { ...candidates, matchMs, alternatives };
+}
+
+
 export class ProcedureSpeechToTextService {
   constructor(private readonly port?: SpeechToTextPort | null, private readonly scorer?: SpeechSentenceScorer | null, private readonly getIndex = getSpeechIndex) {}
 
@@ -132,14 +148,9 @@ export class ProcedureSpeechToTextService {
           if (!env.PROCEDURE_SPEECH_TO_TEXT_HINTS_ENABLED) return fallback('disabled');
           const index = this.getIndex();
           if (!index?.readings.size) return fallback('noIndex');
-          const started = performance.now();
-          const { pairs, ranked, chosen, toScore, priorMargin } = speechCandidates(heard, index);
-          const matchMs = Math.round((performance.now() - started) * 100) / 100;
-          if (matchMs > MATCH_BUDGET_MS) return fallback('timeout', matchMs);
-          if (ranked.length < 2) return fallback('none', matchMs);
-          const alternatives = ranked.filter(c => c !== chosen)
-            .sort((a, b) => Number(b.text === heard) - Number(a.text === heard))
-            .slice(0, 2).map(c => ({ text: c.text, replacements: pairsBetween(chosen.replacements, c.replacements) }));
+          const correction = correctSpeech(heard, index);
+          if (!('alternatives' in correction)) return fallback(correction.reason, correction.matchMs);
+          const { pairs, chosen, toScore, priorMargin, matchMs, alternatives } = correction;
           logger.info({
             ...fields, replacements: pairs, chosen: chosen.text === heard ? 'heard' : 'replaced', returned: chosen.text,
             chosenReplacements: chosen.replacements, decisionStage: toScore.length > 1 ? 'uncertain' : 'prior',

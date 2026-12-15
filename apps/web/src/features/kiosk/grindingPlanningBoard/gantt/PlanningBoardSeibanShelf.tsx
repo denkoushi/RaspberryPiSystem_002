@@ -26,14 +26,43 @@ import type { ShelfDropResolver, SeibanShelfHandle, ShelfPlacementActions, Shelf
 import type { GrindingPlanningBoardItem } from '@raspi-system/shared-types';
 import type { CSSProperties, PointerEvent, Ref, RefObject } from 'react';
 
-const EMPTY_SELECTED: ReadonlySet<string> = new Set();
+export const EMPTY_SELECTED: ReadonlySet<string> = new Set();
 const SEARCH_MODES = ['製番', '機種名'] as const;
 const SEARCH_KEY_CLASS = `h-[30px] w-10 ${PLANNING_BOARD_KEY_CLASS}`;
-const SCROLL_BUTTON_CLASS = 'grid h-[30px] w-9 place-items-center rounded border border-slate-600 text-slate-200 disabled:opacity-30';
+export const SCROLL_BUTTON_CLASS = 'grid h-[30px] w-9 place-items-center rounded border border-slate-600 text-slate-200 disabled:opacity-30';
 const CHEVRON_PATHS = { up: 'm6 15 6-6 6 6', down: 'm6 9 6 6 6-6', left: 'm15 6-6 6 6 6', right: 'm9 6 6 6-6 6' } as const;
-const Chevron = ({ direction }: { direction: keyof typeof CHEVRON_PATHS }) => <svg className="h-5 w-5" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+export const Chevron = ({ direction }: { direction: keyof typeof CHEVRON_PATHS }) => <svg className="h-5 w-5" viewBox="0 0 24 24" fill="none" stroke="currentColor"
   strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d={CHEVRON_PATHS[direction]} /></svg>;
 
+
+export type ShelfSearchMode = (typeof SEARCH_MODES)[number];
+
+export function filterShelfColumns(columns: readonly SeibanShelfColumn[], remaining: boolean, searchMode: ShelfSearchMode, searchValue: string) {
+  return columns.filter(column => {
+    if (remaining && !column.blinking && column.placed >= column.total) return false;
+    if (!searchValue) return true;
+    const searchText = searchMode === '製番' ? column.seiban : column.modelDigits;
+    return searchText.includes(searchValue);
+  });
+}
+
+export function ShelfSearch({ searchMode, setSearchMode, searchValue, changeSearchValue }: {
+  searchMode: ShelfSearchMode; setSearchMode: (mode: ShelfSearchMode) => void;
+  searchValue: string; changeSearchValue: (value: string) => void;
+}) {
+  return <>
+    <div className="flex h-[30px] shrink-0 overflow-hidden rounded-lg border border-slate-600">
+      {SEARCH_MODES.map(mode => <button key={mode} type="button" aria-pressed={searchMode === mode} onClick={() => setSearchMode(mode)}
+        className={clsx('px-3 text-sm font-bold', searchMode === mode ? 'bg-slate-200 text-slate-950' : 'text-slate-400')}>{mode}</button>)}
+    </div>
+    <div className={clsx('flex h-[30px] w-28 shrink-0 items-center overflow-hidden rounded-md border bg-slate-900 px-2 font-mono text-sm text-white',
+      searchValue ? 'border-emerald-400 ring-1 ring-emerald-400/20' : 'border-slate-700')}>
+      {searchValue ? <span className="truncate">{searchValue}</span> : <span className="text-slate-500">—</span>}
+    </div>
+    <KioskDigitTenkey value={searchValue} onChange={changeSearchValue} digits={ASCENDING_DIGIT_KEYS} maxLength={100}
+      showBackspace showReset resetLabel="↺" className="flex shrink-0 gap-1" keyClassName={SEARCH_KEY_CLASS} resetClassName={SEARCH_KEY_CLASS} />
+  </>;
+}
 
 function TopToggle({ className }: { className: string }) {
   const { topHidden, changeTopHidden } = usePersistedPlanningBoardTopHidden();
@@ -100,7 +129,7 @@ export const PlanningBoardSeibanShelf = memo(forwardRef<HTMLDivElement, Props>(f
   const [fontStep, changeFontStep] = usePersistedPlanningBoardGanttFontStep();
   const fontIndex = GANTT_FONT_STEPS.indexOf(fontStep as typeof GANTT_FONT_STEPS[number]);
   const [remaining, setRemaining] = useState(false);
-  const [searchMode, setSearchMode] = useState<(typeof SEARCH_MODES)[number]>('製番');
+  const [searchMode, setSearchMode] = useState<ShelfSearchMode>('製番');
   const [searchValue, setSearchValue] = useState('');
   const searching = Boolean(searchValue);
   // Only the entered-only shelf draws other pieces while searching, so the board is told nothing otherwise,
@@ -171,12 +200,7 @@ export const PlanningBoardSeibanShelf = memo(forwardRef<HTMLDivElement, Props>(f
   useLayoutEffect(() => { previousSelection.current = selectedBySeiban; }, [selectedBySeiban]);
   const highlightedBar = highlightedItemId ? bars.get(highlightedItemId) : undefined;
   const highlightedSeiban = highlightedBar && highlightedBar.item.kind !== 'test' ? highlightedBar.item.fseiban : null;
-  const visibleColumns = useMemo(() => columns.filter(column => {
-    if (remaining && !column.blinking && column.placed >= column.total) return false;
-    if (!searchValue) return true;
-    const searchText = searchMode === '製番' ? column.seiban : column.modelDigits;
-    return searchText.includes(searchValue);
-  }), [columns, remaining, searchMode, searchValue]);
+  const visibleColumns = useMemo(() => filterShelfColumns(columns, remaining, searchMode, searchValue), [columns, remaining, searchMode, searchValue]);
   const { viewport: shelfViewport, range: shelfWindow, reveal: revealSeiban, scrollPage } = usePlanningBoardShelfWindow(visibleColumns, open, focusedSeiban, highlightedSeiban ?? null, highlightedItemId);
   // Filtering can shorten the strip before the window measures the new content.
   const windowStart = Math.min(shelfWindow.start, visibleColumns.length);
@@ -451,16 +475,7 @@ export const PlanningBoardSeibanShelf = memo(forwardRef<HTMLDivElement, Props>(f
           disabled={unavailable || completion.disabled || completableSelected.length === 0}
           onClick={() => { const targets = completableSelected; setSelected(new Set()); void completion.onComplete?.(targets); }}
           className="grid h-[30px] w-[30px] shrink-0 place-items-center rounded-full border-2 border-emerald-400 bg-emerald-600/20 text-sm text-emerald-100 disabled:opacity-40">✓</button>}
-        <div className="flex h-[30px] shrink-0 overflow-hidden rounded-lg border border-slate-600">
-          {SEARCH_MODES.map(mode => <button key={mode} type="button" aria-pressed={searchMode === mode} onClick={() => setSearchMode(mode)}
-            className={clsx('px-3 text-sm font-bold', searchMode === mode ? 'bg-slate-200 text-slate-950' : 'text-slate-400')}>{mode}</button>)}
-        </div>
-        <div className={clsx('flex h-[30px] w-28 shrink-0 items-center overflow-hidden rounded-md border bg-slate-900 px-2 font-mono text-sm text-white',
-          searchValue ? 'border-emerald-400 ring-1 ring-emerald-400/20' : 'border-slate-700')}>
-          {searchValue ? <span className="truncate">{searchValue}</span> : <span className="text-slate-500">—</span>}
-        </div>
-        <KioskDigitTenkey value={searchValue} onChange={changeSearchValue} digits={ASCENDING_DIGIT_KEYS} maxLength={100}
-          showBackspace showReset resetLabel="↺" className="flex shrink-0 gap-1" keyClassName={SEARCH_KEY_CLASS} resetClassName={SEARCH_KEY_CLASS} />
+        <ShelfSearch searchMode={searchMode} setSearchMode={setSearchMode} searchValue={searchValue} changeSearchValue={changeSearchValue} />
         <div className="ml-4 flex shrink-0 items-center gap-2.5 empty:hidden">
           {seibanDrawer && <PlanningBoardSeibanDrawerButton count={seibanDrawer.registeredCount} onClick={seibanDrawer.onOpenDrawer} disabled={seibanDrawer.disabled} className="h-[30px] pr-1" badgeClassName="leading-4" />}
           {resourceActionsRef && <div ref={resourceActionsRef} className="flex shrink-0 items-center gap-2.5 empty:hidden" />}

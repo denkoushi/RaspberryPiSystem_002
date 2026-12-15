@@ -1,0 +1,69 @@
+{"id": "g01", "text": "今日の研削の予定は？", "expect": "answer", "type": "grinding_schedule", "conditions": {"period": "今日"}, "must": ["研削"], "heard": ["今日の検索の予定は", "今日の検索の予定は?"]}
+{"id": "g02", "text": "研削の着の件数は？", "expect": "answer", "type": "grinding_arrived", "must": ["研削"], "heard": ["検索の着の件数は", "検索の着の件数は?"]}
+{"id": "g03", "text": "研削の完の件数は？", "expect": "answer", "type": "complex", "must": ["研削"], "heard": ["検索の完の件数は", "検索の間の件数は", "検索の間の件数は?"]}
+{"id": "g04", "text": "研削の進捗はどうなってる？", "expect": "answer", "type": "grinding_schedule", "must": ["研削"], "heard": ["検査の進捗はどうなってる?", "検索の進捗はどうなってる?"]}
+{"id": "g05", "text": "研削工程でまだ着になっていないのは何件？", "expect": "answer", "type": "complex", "must": ["研削"], "heard": ["検査工程でまだ着になっていないのは、何件?", "検査工程でまだ着になっていないのは、何件、", "検索コードでまだ着になっていないのは、何件、", "検索工程でまだ気になっていないのは何件?", "研削工程でまだ着になっていないのは、何件?"]}
+{"id": "g06", "text": "今日研削が終わったのは何件？", "expect": "answer", "type": "complex", "conditions": {"period": "今日"}, "must": ["研削"], "heard": ["今日検査が終わったのは、何件?", "今日検索が終わったのは何件", "今日検索が終わったのは何件?", "資料検索が終わったのは、何件、"]}
+{"id": "g07", "text": "研削で未完了のものはある？", "expect": "answer", "type": "grinding_schedule", "must": ["研削"], "heard": ["検索で未完了のものはある", "検索で未完了のものはある?"]}
+{"id": "g08", "text": "研削の履歴を見せて。", "expect": "clarify", "must": ["研削"], "heard": ["検索の履歴を見せて"]}
+{"id": "g09", "text": "研削の次工程はどこ？", "expect": "clarify", "must": ["研削"], "heard": ["検索の事項程は、どこ?", "検索の技巧程は、どこ?", "検索の次工程は、どこ?", "検索の次工程はどこ?"]}
+{"id": "g10", "text": "この製番の研削は終わってる？", "expect": "clarify", "must": ["研削"], "heard": ["この製番の検索は終わってる", "この製番の検索は終わってる?"]}
+{"id": "g11", "text": "明日の研削は何件ある？", "expect": "answer", "type": "complex", "conditions": {"period": "明日"}, "must": ["研削"], "heard": ["明日の検索は何件ある", "明日の検索は何件ある?"]}
+{"id": "g12", "text": "研削待ちの伝票はどれ？", "expect": "answer", "type": "grinding_arrived", "must": ["研削"], "heard": ["検索待ちの伝票はどれ?", "検索待ちの勉強はどれ?", "検索待ちの年号はどれ?", "検索待ちの年表はどれ?"]}
+{"id": "g13", "text": "研削工程の今週の予定を教えて。", "expect": "answer", "type": "grinding_schedule", "conditions": {"period": "今週"}, "must": ["研削"], "heard": ["検索コードの今週の予定を教えて", "検索工程の今週の予定を教えて", "研削工程の今週の予定を教えて"]}
+{"id": "g14", "text": "研削が遅れているものはある？", "expect": "answer", "type": "grinding_schedule", "must": ["研削"], "heard": ["検索が遅れているものはある", "検索が遅れているものはある?"]}
+{"id": "g15", "text": "研削の完了予定はいつ？", "expect": "clarify", "must": ["研削"], "heard": ["検索の完了予定は、いつ?", "検索の完了予定はいつ?"]}
+{"id": "g16", "text": "検査の前に研削は終わる？", "expect": "clarify", "must": ["研削"], "heard": ["検査の前に検索は終わる?"]}
+{"id": "g17", "text": "研削の担当は誰？", "expect": "decline", "type": "unsupported", "must": ["研削"], "heard": ["検査の担当は誰?", "検索の担当は、誰?", "検索の担当は推移", "検索の担当は誰?"]}
+{"id": "g18", "text": "昨日の研削の実績は？", "expect": "answer", "type": "complex", "conditions": {"period": "昨日"}, "must": ["研削"], "heard": ["昨日の検索の実績は", "昨日の検索の実績は?", "機能の検索の実績は?"]}
+{"id": "g19", "text": "研削に回ってきた製番を教えて。", "expect": "answer", "type": "grinding_arrived", "must": ["研削"], "heard": ["検索に回ってきた製番を教えて"]}
+{"id": "g20", "text": "研削で一番急ぎのものはどれ？", "expect": "answer", "type": "grinding_schedule", "must": ["研削"], "heard": ["検索で、一番急ぎのものは、どれ?", "検索で一番急ぎのものはどれ?"]}
+{"id": "n01", "text": "製番で検索して。", "expect": "clarify", "must": ["検索"], "mustNot": ["研削"], "heard": ["製番で検索して"]}
+{"id": "n02", "text": "この伝票を検索して。", "expect": "clarify", "must": ["検索"], "mustNot": ["研削"], "heard": ["この伝票を検索して", "この勉強を検索して", "この年表を検索して", "この燃料を検索して"]}
+{"id": "n03", "text": "履歴を検索できる？", "expect": "clarify", "must": ["検索"], "mustNot": ["研削"], "heard": ["利益を検索できる", "履歴を検索できる", "履歴を検索できる?"]}
+{"id": "n04", "text": "ネットで検索してみて。", "expect": "decline", "type": "unsupported", "must": ["検索"], "mustNot": ["研削"], "heard": ["ネットで検索してみて"]}
+{"id": "n05", "text": "検索の仕方を教えて。", "expect": "answer", "type": "operation_guide", "must": ["検索"], "mustNot": ["研削"], "heard": ["検索の仕方を教えて"]}
+{"id": "o01", "text": "今日の検査の予定は？", "expect": "decline", "type": "unsupported", "mustNot": ["研削"], "heard": ["今日の検査の予定は", "今日の検査の予定は?"]}
+{"id": "o02", "text": "着の件数は何件？", "expect": "answer", "type": "grinding_arrived", "mustNot": ["研削"], "heard": ["着の件数は何件?", "着の件数は何件、"]}
+{"id": "o03", "text": "次工程はどこ？", "expect": "clarify", "mustNot": ["研削"], "heard": ["次工程は、どこ?", "次工程はどこ?"]}
+{"id": "o04", "text": "進捗を教えて。", "expect": "clarify", "mustNot": ["研削"], "heard": ["新職を教えて", "進捗を教えて"]}
+{"id": "o05", "text": "まだ完了していないものはある？", "expect": "clarify", "mustNot": ["研削"], "heard": ["まだ完了していないものはある", "まだ完了していないものはある?"]}
+{"id": "o06", "text": "この伝票の履歴を見せて。", "expect": "clarify", "mustNot": ["研削"], "heard": ["この件、ピオロリーキオミセチェ。", "この件、今日の理由、今日、みせいけ。", "この伝票の履歴を見せて", "この年表の履歴を見せて", "この年長の履歴を見せて", "この燃料の利益を見せて", "この燃料の履歴を見せて", "この電気をのリベキを見せて"]}
+{"id": "o07", "text": "明日は何件ある？", "expect": "clarify", "mustNot": ["研削"], "heard": ["明日は何件ある?", "明日は何件がある", "明日は何件がある?"]}
+{"id": "o08", "text": "昼休みは何時から？", "expect": "decline", "type": "unsupported", "mustNot": ["研削"], "heard": ["昼休みは何時から?"]}
+{"id": "h01", "text": "研削の今日の段取りはどうなってる？", "expect": "answer", "type": "grinding_schedule", "conditions": {"period": "今日"}, "must": ["研削"], "heard": ["新作の今日の段取りはどうなってる?", "検索の今日の段取りはどうなってる?"]}
+{"id": "h02", "text": "研削にまだ来ていない製番を教えて。", "expect": "answer", "type": "grinding_schedule", "must": ["研削"], "heard": ["検索にまだ着ていない、製番を教えて", "検索にまだ着ていない製番を教えて"]}
+{"id": "h03", "text": "研削で止まっているものはある？", "expect": "answer", "type": "grinding_arrived", "must": ["研削"], "heard": ["検索で止まっているものはある", "検索で止まっているものはある?"]}
+{"id": "h04", "text": "来週の研削の負荷はどれくらい？", "expect": "answer", "type": "complex", "conditions": {"period": "来週"}, "must": ["研削"], "heard": ["来週の検索の負荷はどれくらい?"]}
+{"id": "h05", "text": "研削の残りは何件？", "expect": "answer", "type": "complex", "must": ["研削"], "heard": ["検索の残りは、何件?", "検索の残りは、何件、", "検索の残りは何件?"]}
+{"id": "h06", "text": "研削から次に流れるのはどこ？", "expect": "clarify", "must": ["研削"], "heard": ["検索から次に流れるのは、どこ?", "検索から次に流れるのはどこ?"]}
+{"id": "h07", "text": "研削盤の空きはある？", "expect": "decline", "type": "unsupported", "must": ["研削"], "heard": ["検索版の空きはある", "検索版の空きはある?", "検索版の脇はある?", "検索版の訳はある"]}
+{"id": "h08", "text": "今週研削を終えた件数は？", "expect": "answer", "type": "complex", "conditions": {"period": "今週"}, "must": ["研削"], "heard": ["今週検索を終えた件数は", "今週検索を終えた件数は?"]}
+{"id": "h09", "text": "研削の予定を前倒しできる？", "expect": "decline", "type": "unsupported", "must": ["研削"], "heard": ["検索の予定を前倒しできる", "検索の予定を前倒しできる?"]}
+{"id": "h10", "text": "研削は午前中に終わりそう？", "expect": "clarify", "must": ["研削"], "heard": ["検索は午前中に終わりそう", "検索は午前中に終わりそう?"]}
+{"id": "h11", "text": "研削の着がまだのものを並べて。", "expect": "answer", "type": "grinding_schedule", "must": ["研削"], "heard": ["検査の着がまだのものを並べて", "検索の着がまだのものを並べて", "検索の着がまだのものを並べて、"]}
+{"id": "h12", "text": "研削に入る前の工程は？", "expect": "clarify", "must": ["研削"], "heard": ["検索に入る前の工程は", "検索に入る前の工程は?", "検索に入る前の工程は、"]}
+{"id": "h13", "text": "研削の工数はどれくらい？", "expect": "clarify", "must": ["研削"], "heard": ["検索の工数はどれくらい?", "検索の項数はどれくらい?"]}
+{"id": "h14", "text": "この伝票は研削済み？", "expect": "clarify", "must": ["研削"], "heard": ["この伝票は検索済み?", "この伝票は検索済み。", "この勉強は、検索済み?", "この年表は検索済み", "この年表は検索済み?", "この燃料は検索済み?"]}
+{"id": "h15", "text": "研削の段取り替えは何回ある？", "expect": "decline", "type": "unsupported", "must": ["研削"], "heard": ["検索の段取り替えは何回ある?", "検索の段取り替えは何回やる?", "検索の番乗り替えは何回ある?", "検索の難取り替えは何回ある?"]}
+{"id": "m01", "text": "製番を検索してほしい。", "expect": "clarify", "must": ["検索"], "mustNot": ["研削"], "heard": ["製番を検索してほしい"]}
+{"id": "m02", "text": "品番で検索できる？", "expect": "answer", "type": "operation_guide", "must": ["検索"], "mustNot": ["研削"], "heard": ["品満で検索できる?", "品番で検索できる", "品番で検索できる?"]}
+{"id": "m03", "text": "過去の記録を検索して。", "expect": "clarify", "must": ["検索"], "mustNot": ["研削"], "heard": ["過去の記憶を検索して", "過去の記録を検索して"]}
+{"id": "m04", "text": "図面を検索して見せて。", "expect": "decline", "type": "unsupported", "must": ["検索"], "mustNot": ["研削"], "heard": ["図面を検索してみせて"]}
+{"id": "m05", "text": "検索結果をもう一度出して。", "expect": "clarify", "must": ["検索"], "mustNot": ["研削"], "heard": ["検索結果をもう一度出して"]}
+{"id": "x01", "text": "製番の進み具合は？", "expect": "clarify", "mustNot": ["研削"], "heard": ["製番の進みぐらいは", "製番の進み具合は?", "製番の進めぐらいは、", "製番の進め具合は?"]}
+{"id": "x02", "text": "この部品はもう着いた？", "expect": "clarify", "mustNot": ["研削"], "heard": ["このビジンはもう着いた", "この備品はもう着いた", "この物質はもう着いた?", "この部品はもう着いた", "この部品はもう着いた?"]}
+{"id": "x03", "text": "今日の作業の残りは何件？", "expect": "clarify", "mustNot": ["研削"], "heard": ["今日の作業の残りは、何件", "今日の作業の残りは、何件?", "今日の作業の残りは、何件、", "今日の作業の残りは何件?"]}
+{"id": "x04", "text": "次は何をすればいい？", "expect": "answer", "type": "grinding_schedule", "mustNot": ["研削"], "heard": ["次は何をすればいい", "次は何をすればいい?"]}
+{"id": "x05", "text": "検査で不合格になったものはある？", "expect": "answer", "type": "nonconformity", "mustNot": ["研削"], "heard": ["検査で不動格になったものはある", "検査で不動格になったものはある?", "検査で不合格になったものはある", "検査で不合格になったものはある?"]}
+{"id": "d01", "text": "機械課の最近の不適合3件", "expect": "answer", "type": "nonconformity", "conditions": {"originDepartmentName": "機械課", "limit": 3}, "must": ["機械課"], "heard": ["機械化の最近の不適合3件"]}
+{"id": "d02", "text": "機械課の最近の不適合を教えて。", "expect": "answer", "type": "nonconformity", "conditions": {"originDepartmentName": "機械課"}, "must": ["機械課"], "heard": ["機械化の最近の不適合を教えて"]}
+{"id": "d03", "text": "機械化を進める。", "expect": "decline", "type": "unsupported", "must": ["機械化"], "mustNot": ["機械課"], "heard": ["機械化を進める"]}
+{"id": "d04", "text": "機械課の担当者は誰？", "expect": "decline", "type": "unsupported", "must": ["機械課"], "heard": ["機械化の担当者は誰"]}
+{"id": "d05", "text": "作業を機械化できる？", "expect": "decline", "type": "unsupported", "must": ["機械化"], "mustNot": ["機械課"], "heard": ["作業を機械化できる"]}
+{"id": "d06", "text": "品番 MD000006698 の不適合は", "expect": "answer", "type": "nonconformity", "conditions": {"partNumber": "MD000006698"}, "heard": ["品番MD000006698の不適合は"]}
+{"id": "d07", "text": "品番 0003203377 の切削の作業要領", "expect": "answer", "type": "work_instruction", "conditions": {"partNumber": "0003203377", "shootingTarget": "切削"}, "heard": ["品番0003203377の切削の作業要領"]}
+{"id": "d08", "text": "作業要領を見せて。", "expect": "clarify", "heard": ["作業要領を見せて"]}
+{"id": "d09", "text": "チップの登録手順は？", "expect": "answer", "type": "operation_guide", "heard": ["チップの登録手順は"]}
+{"id": "d10", "text": "明日の天気は？", "expect": "decline", "type": "unsupported", "heard": ["明日の天気は"]}
+{"id": "d11", "text": "今日の研削の予定は？", "expect": "answer", "type": "grinding_schedule", "conditions": {"period": "今日"}, "must": ["研削"], "heard": ["今日の検索の予定は"]}
