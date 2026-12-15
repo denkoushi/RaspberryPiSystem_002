@@ -306,7 +306,7 @@ class GrindingActivity : ComponentActivity() {
         val order = orders.filter { cooldown.accept(it, now) }.firstOrNull() ?: return
         idle.active(now)
         if (editingKey || clientKey.isEmpty() || auto != Auto.IDLE) return
-        voice.clear()
+        voice.clear(forScan = true)
         if (recentDone.isRecent(order, now) || outbox.hasPending(order, GrindingAction.COMPLETE, GrindingAction.UNDO, GrindingAction.UNDO_ARRIVAL)) return
         if (recentArrivals.isRecent(order, now) || outbox.hasPending(order, GrindingAction.ARRIVAL)) {
             screen.showNotice("さっき着を付けました", order, "#3a4252")

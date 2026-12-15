@@ -14,7 +14,16 @@ import java.util.concurrent.Executors
 import java.util.concurrent.Future
 
 internal fun grindingAnswerRemainingMs(sentAt: Long, now: Long): Long =
-    (60_000L - (now - sentAt)).coerceAtLeast(0L)
+    (10 * 60_000L - (now - sentAt)).coerceAtLeast(0L)
+
+internal fun grindingPollRemainingMs(pendingId: String, activeId: String?, sentAt: Long, now: Long): Long? =
+    if (pendingId == activeId) grindingAnswerRemainingMs(sentAt, now) else null
+
+internal fun grindingReplySpeech(message: String, pendingAnswerId: String?): String =
+    if (pendingAnswerId != null) message else grindingFirstSentence(message)
+
+internal fun grindingAnswerSpeechDeferred(phase: GrindingVoiceState.Phase, foreground: Boolean): Boolean =
+    foreground && phase == GrindingVoiceState.Phase.RECORDING
 
 internal class GrindingVoiceChat(
     context: Context,
@@ -48,9 +57,11 @@ internal class GrindingVoiceChat(
     @Volatile private var attempt = 0
     private val answerRequests = ArrayDeque<Long>()
     private var poll: Future<*>? = null
-    private val timeout = Runnable { finishAnswer("時間がかかっています。画面で確かめてください", readAll = true) }
-    var waitingForAnswer = false
-        private set
+    private val timeout = Runnable { finishAnswer("答えを受け取れませんでした") }
+    @Volatile private var pendingAnswerId: String? = null
+    val waitingForAnswer get() = pendingAnswerId != null
+    private var deferredSpeech: String? = null
+    private var voiceStatus = ""
     @Volatile private var timing: GrindingVoiceTiming? = null
     private lateinit var api: GrindingApi
     private var utterance: String? = null
@@ -62,10 +73,12 @@ internal class GrindingVoiceChat(
         main.post { if (!closed && status == TextToSpeech.SUCCESS) prepareSpeech() }
     }
 
-    fun showStatus(status: String) = screen.showVoice(messages, status, state.phase == GrindingVoiceState.Phase.RECORDING)
+    fun showStatus(status: String) {
+        voiceStatus = status
+        screen.showVoice(messages, status, state.phase == GrindingVoiceState.Phase.RECORDING)
+    }
 
     fun start(key: String) {
-        stopWaiting()
         stopSpeech()
         val id = ++attempt
         state.start()
@@ -103,8 +116,7 @@ internal class GrindingVoiceChat(
     val speaking get() = utterance != null
 
     fun cancel() {
-        if (!state.busy && !waitingForAnswer) return
-        stopWaiting()
+        if (!state.busy) return
         stopSpeech()
         report("cancelled")
         ++attempt
@@ -136,6 +148,7 @@ internal class GrindingVoiceChat(
             return
         }
         showStatus("文字にしています")
+        speakDeferredAnswer()
         val client = api
         request({
             val wav = checkNotNull(capture.wav)
@@ -169,37 +182,35 @@ internal class GrindingVoiceChat(
     private fun ask(api: GrindingApi, id: String, question: String, alternatives: List<GrindingSpeechAlternative>) {
         val trace = requireNotNull(timing)
         trace.consultationId = id
-        val current = attempt
+        // Only dispatching another chat supersedes the previous answer.
+        stopWaiting()
         request({
             val sentAt = SystemClock.elapsedRealtime()
             trace.chatSendMs = trace.elapsed(sentAt)
-            main.post {
-                if (current == attempt) main.postDelayed(timeout, grindingAnswerRemainingMs(sentAt, SystemClock.elapsedRealtime()))
-            }
             val reply = api.chatReply(id, question, voice = true, alternatives = alternatives, timing = trace)
             trace.answerReceivedMs = trace.elapsed(SystemClock.elapsedRealtime())
             sentAt to reply
         }) { (sentAt, reply) ->
             consultationUsedAt = SystemClock.elapsedRealtime()
-            if (grindingAnswerRemainingMs(sentAt, consultationUsedAt) == 0L) {
-                timeout.run()
-                return@request
-            }
             if (reply.message.isBlank()) {
                 report("not_spoken")
                 end("送れませんでした")
                 return@request
             }
-            waitingForAnswer = reply.pendingAnswerId != null
-            say(reply.message, trace.utteranceId)
-            reply.pendingAnswerId?.let { pollAnswer(current, api, id, it, sentAt) }
+            pendingAnswerId = reply.pendingAnswerId
+            messages.add(false to reply.message)
+            end("")
+            speak(grindingReplySpeech(reply.message, reply.pendingAnswerId), trace.utteranceId)
+            reply.pendingAnswerId?.let {
+                main.postDelayed(timeout, grindingAnswerRemainingMs(sentAt, SystemClock.elapsedRealtime()))
+                pollAnswer(api, id, it, sentAt)
+            }
         }
     }
 
-    private fun pollAnswer(current: Int, client: GrindingApi, id: String, pendingId: String, sentAt: Long) {
-        if (current != attempt || !waitingForAnswer) return
+    private fun pollAnswer(client: GrindingApi, id: String, pendingId: String, sentAt: Long) {
         val now = SystemClock.elapsedRealtime()
-        val remaining = grindingAnswerRemainingMs(sentAt, now)
+        val remaining = grindingPollRemainingMs(pendingId, pendingAnswerId, sentAt, now) ?: return
         if (remaining == 0L) {
             timeout.run()
             return
@@ -207,25 +218,25 @@ internal class GrindingVoiceChat(
         // Fast failures and new questions share the same twelve GETs per rolling minute.
         while (answerRequests.isNotEmpty() && now - answerRequests.first >= 60_000L) answerRequests.removeFirst()
         if (answerRequests.size >= 12) {
-            main.postDelayed({ pollAnswer(current, client, id, pendingId, sentAt) },
+            main.postDelayed({ pollAnswer(client, id, pendingId, sentAt) },
                 answerRequests.first + 60_000L - now)
             return
         }
         answerRequests.addLast(now)
         poll = worker.submit {
-            if (current != attempt) return@submit
+            if (pendingId != pendingAnswerId) return@submit
             val answer = runCatching { client.voiceAnswer(id, pendingId, remaining) }.getOrNull()
             main.post {
-                if (current != attempt || !waitingForAnswer) return@post
-                if (grindingAnswerRemainingMs(sentAt, SystemClock.elapsedRealtime()) == 0L) {
+                val left = grindingPollRemainingMs(pendingId, pendingAnswerId, sentAt, SystemClock.elapsedRealtime()) ?: return@post
+                if (left == 0L) {
                     timeout.run()
                     return@post
                 }
                 when (answer) {
                     is GrindingVoiceAnswer.Answer -> finishAnswer(answer.message)
                     GrindingVoiceAnswer.Unavailable -> finishAnswer("答えを受け取れませんでした")
-                    GrindingVoiceAnswer.Pending -> pollAnswer(current, client, id, pendingId, sentAt)
-                    null -> main.postDelayed({ pollAnswer(current, client, id, pendingId, sentAt) }, 1_000L)
+                    GrindingVoiceAnswer.Pending -> pollAnswer(client, id, pendingId, sentAt)
+                    null -> main.postDelayed({ pollAnswer(client, id, pendingId, sentAt) }, 1_000L)
                 }
             }
         }
@@ -233,23 +244,29 @@ internal class GrindingVoiceChat(
 
     private fun stopWaiting() {
         main.removeCallbacks(timeout)
-        waitingForAnswer = false
+        pendingAnswerId = null
         poll?.cancel(true)
         poll = null
     }
 
-    private fun finishAnswer(message: String, readAll: Boolean = false) {
-        ++attempt
+    private fun finishAnswer(message: String) {
         stopWaiting()
-        // A timeout can also precede the initial chat response.
-        if (state.busy) report("error")
-        say(message, UUID.randomUUID().toString(), readAll)
+        messages.add(false to message)
+        // A newer recording or transcription owns the current phase and status.
+        showStatus(if (state.busy) voiceStatus else "")
+        val sentence = grindingReplySpeech(message, null)
+        if (grindingAnswerSpeechDeferred(state.phase, foreground)) deferredSpeech = sentence
+        else speak(sentence, UUID.randomUUID().toString())
+        finished()
     }
 
-    private fun say(message: String, speechId: String, readAll: Boolean = false) {
-        messages.add(false to message)
-        end("")
-        val sentence = if (readAll) message else grindingFirstSentence(message)
+    private fun speakDeferredAnswer() {
+        val sentence = deferredSpeech ?: return
+        deferredSpeech = null
+        speak(sentence, UUID.randomUUID().toString())
+    }
+
+    private fun speak(sentence: String, speechId: String) {
         if (foreground && ready && sentence.isNotBlank()) {
             val previous = utterance
             utterance = speechId
@@ -296,9 +313,9 @@ internal class GrindingVoiceChat(
     }
 
     private fun end(status: String) {
-        if (!waitingForAnswer) main.removeCallbacks(timeout)
         state.finish()
         showStatus(status)
+        speakDeferredAnswer()
         finished()
     }
 
@@ -345,15 +362,20 @@ internal class GrindingVoiceChat(
         screen.highlightVoice("")
     }
 
-    fun clear() {
-        stopWaiting()
+    fun clear(forScan: Boolean = false) {
+        if (!forScan) stopWaiting()
         report("cancelled")
         ++attempt
         recorder?.cancel()
         recorder = null
         state.finish()
         stopSpeech()
-        messages.clear()
+        if (forScan && (waitingForAnswer || deferredSpeech != null)) {
+            speakDeferredAnswer()
+        } else {
+            deferredSpeech = null
+            messages.clear()
+        }
         screen.hideVoice()
     }
 

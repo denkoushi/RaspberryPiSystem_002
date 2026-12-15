@@ -32,7 +32,8 @@ internal fun grindingVoiceAnswer(code: Int, field: (String) -> Any?): GrindingVo
         GrindingVoiceAnswer.Answer(message)
     }
     204 -> GrindingVoiceAnswer.Pending
-    404 -> GrindingVoiceAnswer.Unavailable
+    429 -> throw IOException("HTTP $code")
+    in 400..499 -> GrindingVoiceAnswer.Unavailable
     else -> throw IOException("HTTP $code")
 }
 
@@ -167,8 +168,7 @@ internal class GrindingApi(private val key: String) {
         val (code, body) = try {
             exchange(path, timeout = minOf(remainingMs, 25_000L).toInt())
         } catch (e: Rejected) {
-            if (e.status != 404) throw e
-            return grindingVoiceAnswer(404) { null }
+            return grindingVoiceAnswer(e.status ?: throw e) { null }
         }
         val fields = if (code == 200) JSONObject(body) else null
         return grindingVoiceAnswer(code) { fields?.opt(it) }
