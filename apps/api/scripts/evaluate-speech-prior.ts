@@ -153,7 +153,8 @@ const fieldWords = new Set(words);
 if (path) {
   const production = new Set<string>();
   for (const hint of getSpeechHintWords(SPEECH_CHAT_CONTEXT)) addSpeechVocabulary(production, hint);
-  for (const line of readFileSync(path, 'utf8').trim().split(/\r?\n/)) {
+  // 先頭の列は空でもよい(psql の chr(9)||値 の出力)。先頭のタブを trim で消さない。
+  for (const line of readFileSync(path, 'utf8').split(/\r?\n/).filter(line => line.trim())) {
     const [, value] = line.split('\t');
     if (!value) throw new Error('語彙 TSV の第2列が空です');
     addSpeechVocabulary(production, value);
@@ -201,8 +202,8 @@ const db = !modulePath && process.env.DATABASE_URL ? (await import('../src/lib/p
 try {
   const understand: Understand = modulePath
     ? (await import(pathToFileURL(resolve(modulePath)).href)).understand
-    : await understandOnMain(db);
-  console.log('understanding', { adapter: modulePath ?? 'main', db: modulePath ? 'external' : Boolean(db) });
+    : await understandOnMain(db, path ? fieldWords : undefined);
+  console.log('understanding', { adapter: modulePath ?? 'main', db: modulePath ? 'external' : Boolean(db), vocabulary: path ? 'pi5' : 'hints' });
   const cases = readCases(new URL('../../../scripts/analysis/voice-homophone/cases.jsonl', import.meta.url));
   // 読みの無い業務語は読み照合で直せない(成盤→製番 など)。直しの候補として数える。
   const gaps = async (label: string, vocabulary: Set<string>) => {

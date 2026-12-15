@@ -249,12 +249,14 @@ export function fieldCases(dir: string, rows: Row[]): Case[] {
 }
 
 // 本番と同じく語彙索引と質問例は発話ごとの計測外で用意する。
-export async function understandOnMain(db?: PrismaClient): Promise<Understand> {
+export async function understandOnMain(db?: PrismaClient, vocabulary?: Set<string>): Promise<Understand> {
   const { BusinessHermesVoiceUnderstanding, localVoiceRoute } =
     await import('../src/services/business-hermes/business-hermes-voice-understanding.js');
   const reader = new BusinessHermesVoiceUnderstanding(db);
   const words = new Set<string>();
   for (const hint of getSpeechHintWords(SPEECH_CHAT_CONTEXT)) addSpeechVocabulary(words, hint);
+  // 本番の語の一覧の写し(SPEECH_VOCAB_TSV)があれば、本番と同じ索引で直す。
+  for (const word of vocabulary ?? []) words.add(word);
   if (db) await refreshSpeechVocabulary(() => readSpeechVocabulary(db), db);
   const index = db ? getSpeechIndex() : await buildReadingIndex(words);
   return async ({ heard, previousQuestion }) => {
