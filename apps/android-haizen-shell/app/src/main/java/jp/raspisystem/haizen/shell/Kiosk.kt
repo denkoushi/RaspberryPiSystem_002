@@ -34,14 +34,22 @@ internal class Kiosk(private val activity: Activity, private val editKey: (() ->
     private val admin = ComponentName(activity, KioskAdminReceiver::class.java)
     private val alias = ComponentName(pkg, "jp.raspisystem.haizen.shell.KioskHome")
     private val pm = activity.packageManager
-    private val prefs by lazy { activity.getSharedPreferences("kiosk_pin", Context.MODE_PRIVATE) }
+    private val prefs by lazy { pinPrefs(activity) }
     private val taps = CornerTaps()
     private var dialog: AlertDialog? = null
-    val owner get() = policy.isDeviceOwnerApp(pkg)
+    val owner get() = isOwner(activity)
 
     companion object {
         private var unlockedAt: Long? = null
         private const val TIMEOUT = 600_000L
+
+        fun isOwner(context: Context) =
+            context.getSystemService(DevicePolicyManager::class.java).isDeviceOwnerApp(context.packageName)
+
+        private fun pinPrefs(context: Context) = context.getSharedPreferences("kiosk_pin", Context.MODE_PRIVATE)
+
+        /** The HOME alias is enabled only once the device is owned and the PIN is set. */
+        fun locksHome(context: Context) = isOwner(context) && pinPrefs(context).contains("hash")
 
         fun homeIntent(pkg: String) = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME)
             .setPackage(pkg).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
@@ -238,7 +246,7 @@ internal class Kiosk(private val activity: Activity, private val editKey: (() ->
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         val launcher = pm.queryIntentActivities(home, PackageManager.MATCH_DEFAULT_ONLY)
             .map { it.activityInfo }.filter { it.packageName != pkg }
-            .maxByOrNull { it.applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_SYSTEM }
+            .maxByOrNull { it.applicationInfo.flags and ApplicationInfo.FLAG_SYSTEM }
         if (launcher == null) returnToLock()
         else activity.startActivity(home.setClassName(launcher.packageName, launcher.name))
     }

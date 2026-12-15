@@ -1,6 +1,5 @@
 package jp.raspisystem.haizen.shell
 
-import android.app.admin.DevicePolicyManager
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
@@ -9,7 +8,7 @@ import android.content.Intent
 class AppRelaunchReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         if (intent.action != Intent.ACTION_MY_PACKAGE_REPLACED) return
-        val launch = if (context.getSystemService(DevicePolicyManager::class.java).isDeviceOwnerApp(context.packageName))
+        val launch = if (Kiosk.locksHome(context))
             Kiosk.homeIntent(context.packageName)
         else context.packageManager.getLaunchIntentForPackage(context.packageName) ?: return
         try {

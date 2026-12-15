@@ -4,6 +4,7 @@
     <uses-feature android:name="android.hardware.camera" android:required="false"
         tools:replace="android:required" />
     <uses-feature android:name="android.hardware.camera.front" android:required="true" />
+    <!-- replace drops main's RecognitionService query, so main's other queries are repeated here. -->
     <queries tools:node="replace">
         <intent>
             <action android:name="android.intent.action.TTS_SERVICE" />

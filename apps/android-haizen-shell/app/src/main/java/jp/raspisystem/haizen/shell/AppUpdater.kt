@@ -2,7 +2,6 @@ package jp.raspisystem.haizen.shell
 
 import android.app.Activity
 import android.app.PendingIntent
-import android.app.admin.DevicePolicyManager
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
@@ -130,7 +129,7 @@ class AppUpdater(
     }
 
     private fun install(file: File) {
-        if (activity.getSystemService(DevicePolicyManager::class.java).isDeviceOwnerApp(activity.packageName)) {
+        if (Kiosk.isOwner(activity)) {
             managedInstall = file
             pendingInstall = null
             downloading = true
