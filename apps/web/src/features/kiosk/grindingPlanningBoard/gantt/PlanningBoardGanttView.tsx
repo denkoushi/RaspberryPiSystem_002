@@ -380,7 +380,7 @@ export const PlanningBoardGanttView = forwardRef<PlanningBoardGanttHandle, Plann
     const singleKey = singleMode ? `${singleResourceCd}:${scale}:${forward}:${homeKey}` : null; if (singleKey) { if (previousSingleKey.current !== singleKey) { viewport.current.scrollLeft = 0; viewport.current.scrollTop = 0; } previousSingleKey.current = singleKey; measureWindow(); return; }
     previousSingleKey.current = null; const previous = previousAxis.current;
     // A scale press starts near today so a 2- or 4-day span does not open on past days; data changes keep the position.
-    // The one-day scale never opens before the shift starts. Backward charts open an hour before now on the hour.
+    // The one-day scale never opens before the shift starts (「今日から」 ten minutes before it, to keep the gap). Backward charts open an hour before now on the hour.
     // 「今日から」 has nothing before now, so it opens ten minutes before the current ten-minute step and keeps the bars at the left edge.
     // Each new step also returns to that position, so an unattended board keeps following the clock.
     const nowMinute = ((layout.now ?? jstDay(new Date())) - layout.today) * 24 * 60;
@@ -388,7 +388,7 @@ export const PlanningBoardGanttView = forwardRef<PlanningBoardGanttHandle, Plann
     // Day fractions lose a little precision, so 14:00 can come out as 13:59.99…; the epsilon keeps it in the new step.
     const step = Math.floor(nowMinute / stepMinutes + 1e-6);
     const homeMinute = forward ? step * stepMinutes - 10 : (step - 1) * stepMinutes;
-    const home = layout.today + (scale === 1 ? Math.max(SHIFT_START_HOUR * 60, homeMinute) / (24 * 60) : forward || scale < 7 ? 0 : -3);
+    const home = layout.today + (scale === 1 ? Math.max(SHIFT_START_HOUR * 60 - (forward ? 10 : 0), homeMinute) / (24 * 60) : forward || scale < 7 ? 0 : -3);
     const firstDay = previous && previous.scale === scale && previous.forward === forward && previous.homeKey === homeKey && previous.step === step && previous.today === layout.today
       ? previous.start + viewport.current.scrollLeft / previous.dayWidth
       : home;

@@ -2548,7 +2548,7 @@ describe('forward PlanningBoardGanttView', () => {
     dragBar();
     expect(special.resourceMove.onResourceReorder).not.toHaveBeenCalled();
   });
-  it('fits six hours at the one-day scale, ticks every hour, and opens just before now but not before 8:00', () => {
+  it('fits six hours at the one-day scale, ticks every hour, and opens just before now but not before 7:50', () => {
     const sixHourDay = (1120 - 168) / (6 / 24);
     const at = (time: string) => ({ ...forwardProps(), scale: 1, layout: buildPlanningBoardGanttLayout({ items: [item()], mode: 'forward', allocation: 'alternate', view: 'resource',
       seibanOrder: [], resources: ['305'], dailyHoursByResource: {}, today: '2026-10-14', now: new Date(`2026-10-14T${time}:00+09:00`), scale: 1 }) });
@@ -2557,7 +2557,7 @@ describe('forward PlanningBoardGanttView', () => {
     expect(screen.getAllByText('13時').length).toBeGreaterThan(0);
     unmount();
     render(<PlanningBoardGanttView {...at('07:30')} />);
-    expect(screen.getByLabelText('ガントの日付と工程').scrollLeft).toBeCloseTo(sixHourDay * 8 / 24);
+    expect(screen.getByLabelText('ガントの日付と工程').scrollLeft).toBeCloseTo(sixHourDay * (7 + 50 / 60) / 24);
   });
   it('keeps the backward chart opening an hour before now on the hour', () => {
     // The backward layout carries no clock of its own, so the chart reads the system time.
