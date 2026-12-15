@@ -316,6 +316,8 @@ async function decide(reader: BusinessHermesVoiceUnderstanding, original: string
   const best = candidates[0]!;
   const result = { original, candidates, best, confirmed: confirmed.length > 0 };
   if (best.type === 'unsupported') return { ...result, status: 'unsupported' };
+  // 名簿の照会が失敗したときは、どの語でも確かめられないので、語を聞き返す前に照会の失敗を伝える。
+  if (candidates.some(c => c.reading.lookupFailed)) return clarify(original, candidates, 'type', [], '条件を確認できませんでした。もう一度言ってください。');
   const term = unverified(best);
   if (term) {
     const prompt = '『' + term.word + '』はどれのことですか。';
@@ -327,7 +329,6 @@ async function decide(reader: BusinessHermesVoiceUnderstanding, original: string
     }
     return clarify(original, candidates, field, options, prompt);
   }
-  if (candidates.some(c => c.reading.lookupFailed)) return clarify(original, candidates, 'type', [], '条件を確認できませんでした。もう一度言ってください。');
   for (const field of ['term', 'type', ...voicePatterns[best.type].fields] as const) {
     if (confirmed.includes(field)) continue;
     const options = [...new Set(candidates.flatMap(c => values(c, field)))];

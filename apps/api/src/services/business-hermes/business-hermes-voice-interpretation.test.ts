@@ -80,10 +80,10 @@ describe('voice condition verification', () => {
     });
   });
 
-  it('names the unknown word when lookup fails', async () => {
+  it('reports the failed lookup before asking about an unread word', async () => {
     const reader = new BusinessHermesVoiceUnderstanding({ $queryRaw: async () => { throw new Error('offline'); } } as never);
     const { choice } = await interpretVoice({ message: '山田工業の最近の不適合3件' }, reader);
-    expect(choice).toMatchObject({ prompt: '『山田工業』はどれのことですか。', options: [] });
+    expect(choice).toMatchObject({ prompt: '条件を確認できませんでした。もう一度言ってください。', options: [] });
   });
 
   it.each(['去年', '先々週', '一昨年', '先 々 週', '一 昨 年'])('preserves %s for the record planner', async period => {

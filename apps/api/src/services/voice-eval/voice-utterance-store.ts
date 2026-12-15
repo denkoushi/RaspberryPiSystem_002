@@ -32,6 +32,8 @@ async function upsertRecord(utteranceId: string, data: RecordData) {
 }
 
 export const voiceElapsedMs = z.number().int().min(0).max(600_000);
+// 後から届く答えは chat の後、最長10分待つ(API の待ちの記録の寿命)。録音開始から数えるので、録音と文字起こしの分を足して15分まで受ける。
+const voiceLateElapsedMs = z.number().int().min(0).max(900_000);
 export const voiceMarks = z.object({
   recordStartAt: z.string().datetime({ offset: true }),
   lastVoiceMs: voiceElapsedMs.nullable(),
@@ -41,6 +43,9 @@ export const voiceMarks = z.object({
   chatSendMs: voiceElapsedMs.nullable(),
   answerReceivedMs: voiceElapsedMs.nullable(),
   ttsStartMs: voiceElapsedMs.nullable(),
+  // 「調べます」の後から届いた答え(pendingAnswerId)を受け取った時刻と、その読み上げを始めた時刻。古い端末は送らない。
+  lateAnswerReceivedMs: voiceLateElapsedMs.nullable().optional(),
+  lateTtsStartMs: voiceLateElapsedMs.nullable().optional(),
   endReason: z.string().regex(/^[A-Z_]{1,32}$/),
   endRule: speechRule.nullable(),
   outcome: z.enum(['spoken', 'not_spoken', 'error', 'cancelled'])

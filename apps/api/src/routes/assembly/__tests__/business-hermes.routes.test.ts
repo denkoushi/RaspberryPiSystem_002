@@ -330,13 +330,16 @@ describe('business Hermes routes', () => {
     expect(upsert).toHaveBeenCalledWith(expect.objectContaining({
       where: { utteranceId: timing.utteranceId }, update: { consultationId: id, marks }
     }));
+    const lateMarks = { ...marks, ttsStartMs: 2100, outcome: 'spoken', lateAnswerReceivedMs: 612000, lateTtsStartMs: 612150 };
+    expect((await postMarks(lateMarks)).statusCode).toBe(204);
+    expect(upsert).toHaveBeenLastCalledWith(expect.objectContaining({ update: { consultationId: id, marks: lateMarks } }));
     expect((await postMarks(marks, 'utt-1')).statusCode).toBe(400);
     expect((await postMarks()).statusCode).toBe(400);
     for (const invalid of [
       { recordStartAt: 'now' }, { lastVoiceMs: -1 }, { chatSendMs: 0.5 }, { ttsStartMs: 600001 },
-      { endReason: 'silence' }, { endRule: 'BAD' }, { outcome: 'unknown' }, { extra: true }, { recordStopMs: undefined }
+      { endReason: 'silence' }, { endRule: 'BAD' }, { lateAnswerReceivedMs: -1 }, { lateTtsStartMs: 900001 }, { outcome: 'unknown' }, { extra: true }, { recordStopMs: undefined }
     ]) expect((await postMarks({ ...marks, ...invalid })).statusCode).toBe(400);
-    expect(upsert).toHaveBeenCalledTimes(1);
+    expect(upsert).toHaveBeenCalledTimes(2);
     upsert.mockRejectedValueOnce(new Error('storage unavailable'));
     expect((await postMarks(marks)).statusCode).toBe(204);
     vi.spyOn(prisma.clientDevice, 'findUnique').mockResolvedValue({ id: 'device-a' } as never);
