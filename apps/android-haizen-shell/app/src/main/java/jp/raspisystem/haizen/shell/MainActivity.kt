@@ -94,8 +94,11 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    private val kiosk by lazy { Kiosk(this) }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        kiosk.configure()
         window.addFlags(WindowManager.LayoutParams.FLAG_FULLSCREEN or WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         WebView.setWebContentsDebuggingEnabled(BuildConfig.DEBUG)
         webView = WebView(this)
@@ -163,7 +166,7 @@ class MainActivity : ComponentActivity() {
                 }
                 fileCallback = callback
                 try {
-                    fileLauncher.launch(params.createIntent())
+                    fileLauncher.launch(params.createIntent().also { kiosk.allowChooser(it) })
                 } catch (_: ActivityNotFoundException) {
                     fileCallback = null
                     callback.onReceiveValue(null)
@@ -202,6 +205,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
+        kiosk.resume()
         if (::appUpdater.isInitialized) appUpdater.onResume()
         if (BuildConfig.HAIZEN_VIEWER) {
             LocalDataPrefetchWorker.fetchOnce(this)
@@ -223,6 +227,7 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun dispatchTouchEvent(event: MotionEvent): Boolean {
+        kiosk.touch(event)
         if (!BuildConfig.HAIZEN_VIEWER || !nightShown) return super.dispatchTouchEvent(event)
         if (event.actionMasked == MotionEvent.ACTION_DOWN) {
             nightIdle.wake(SystemClock.elapsedRealtime())
@@ -449,6 +454,11 @@ class MainActivity : ComponentActivity() {
         // owns that request; cancel only a running recognizer here.
         if (speechRecognizer != null) cancelSpeech()
         super.onPause()
+    }
+
+    override fun onStop() {
+        kiosk.dismiss()
+        super.onStop()
     }
 
     override fun onDestroy() {

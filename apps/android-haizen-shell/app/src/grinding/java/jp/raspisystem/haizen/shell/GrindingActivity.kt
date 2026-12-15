@@ -129,8 +129,11 @@ class GrindingActivity : ComponentActivity() {
         }
     }
 
+    private val kiosk by lazy { Kiosk(this) }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        kiosk.configure()
         window.statusBarColor = android.graphics.Color.parseColor("#0f1115")
         window.navigationBarColor = window.statusBarColor
         volumeControlStream = AudioManager.STREAM_MUSIC
@@ -230,6 +233,7 @@ class GrindingActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
+        kiosk.resume()
         voice.foreground = true
         voice.state.woke(SystemClock.elapsedRealtime())
         proximity?.let { sensors.registerListener(proximityEvents, it, SensorManager.SENSOR_DELAY_NORMAL) }
@@ -250,6 +254,7 @@ class GrindingActivity : ComponentActivity() {
     }
 
     override fun dispatchTouchEvent(event: MotionEvent): Boolean {
+        kiosk.touch(event)
         if (!idle.asleep) return super.dispatchTouchEvent(event)
         if (event.actionMasked == MotionEvent.ACTION_DOWN) wake()
         return true
@@ -585,6 +590,11 @@ class GrindingActivity : ComponentActivity() {
     private fun renderResults() {
         if (auto == Auto.COUNTDOWN) return // The next tick redraws the countdown; results show once it ends.
         screen.showResults(last, history, pendingUndos, ::undo)
+    }
+
+    override fun onStop() {
+        kiosk.dismiss()
+        super.onStop()
     }
 
     override fun onDestroy() {
