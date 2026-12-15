@@ -26,7 +26,7 @@ beforeEach(() => {
 afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals(); vi.restoreAllMocks(); });
 
 it('locks while offline and unlocks once connected again', async () => {
-  render(<KioskConnectivityStatus hidden={false} pathname="/kiosk/tag" />);
+  render(<KioskConnectivityStatus hidden={false} />);
   await advance(20_000);
   expect(isKioskInputLocked()).toBe(false);
   disconnect();
@@ -37,19 +37,25 @@ it('locks while offline and unlocks once connected again', async () => {
   expect(isKioskInputLocked()).toBe(false);
 });
 
-it('locks on the hidden planning board screen but not on phone screens', async () => {
+it('covers every layer while locked, with the band on top unless the screen shows its own', async () => {
   disconnect();
-  const view = render(<KioskConnectivityStatus hidden pathname="/kiosk/production-schedule/planning" />);
+  const view = render(<KioskConnectivityStatus hidden />);
   await advance(100_000);
   expect(isKioskInputLocked()).toBe(true);
-  view.rerender(<KioskConnectivityStatus hidden pathname="/kiosk/mobile-placement/" />);
-  expect(isKioskInputLocked()).toBe(false);
+  const cover = document.body.querySelector('[data-testid="kiosk-input-lock"]');
+  expect(cover?.parentElement).toBe(document.body);
+  expect(cover?.className).toContain('z-[2147483647]');
+  expect(cover?.textContent).toBe('');
+  view.rerender(<KioskConnectivityStatus hidden={false} />);
+  expect(cover?.textContent).toContain('圏外');
   view.unmount();
+  expect(document.body.querySelector('[data-testid="kiosk-input-lock"]')).toBeNull();
+  expect(isKioskInputLocked()).toBe(false);
 });
 
 it('keeps key events from reaching other listeners while locked, and drops NFC and serial scans', async () => {
   disconnect();
-  const view = render(<KioskConnectivityStatus hidden={false} pathname="/kiosk/tag" />);
+  const view = render(<KioskConnectivityStatus hidden={false} />);
   await advance(100_000);
   const other = vi.fn();
   window.addEventListener('keydown', other, true);
@@ -66,6 +72,9 @@ it('keeps key events from reaching other listeners while locked, and drops NFC a
   expect(onScan).not.toHaveBeenCalled();
 
   view.unmount();
+  // A reconnect replays recent scans; the one dropped while locked must not arrive now.
+  sockets[0]?.onmessage?.(message);
+  expect(onScan).not.toHaveBeenCalled();
   window.dispatchEvent(new KeyboardEvent('keydown', { key: 'a' }));
   expect(other).toHaveBeenCalledTimes(1);
   window.removeEventListener('keydown', other, true);

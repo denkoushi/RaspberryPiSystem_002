@@ -109,7 +109,7 @@ export function KioskLayout() {
       )}
     >
       {planningBoardRoute && <div id={PLANNING_BOARD_BANNER_SLOT} className="relative z-[100] shrink-0" />}
-      <KioskConnectivityStatus pathname={location.pathname} hidden={planningBoardRoute || hasOwnOfflineIndicator(location.pathname)} />
+      <KioskConnectivityStatus hidden={planningBoardRoute || hasOwnOfflineIndicator(location.pathname)} />
       {/* 設定変更を監視してリダイレクト */}
       <KioskRedirect />
       <InventoryNfcRouter />

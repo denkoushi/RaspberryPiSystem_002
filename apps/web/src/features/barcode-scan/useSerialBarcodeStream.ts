@@ -68,7 +68,7 @@ export function useSerialBarcodeStream(
       try {
         socket = new WebSocket(resolvedUrl);
         socket.onmessage = (message) => {
-          if (!isMounted || isKioskInputLocked()) return;
+          if (!isMounted) return;
           try {
             const payload = JSON.parse(message.data) as BarcodeAgentStreamPayload;
             if (payload.type !== 'barcodeScan' || typeof payload.text !== 'string') {
@@ -94,6 +94,8 @@ export function useSerialBarcodeStream(
               lastProcessedEventIdRef.current = eventId;
               persistEventId(eventId);
             }
+            // Mark it handled before dropping it, so a reconnect's replay cannot deliver it after the lock.
+            if (isKioskInputLocked()) return;
             onScanRef.current(text);
           } catch {
             // ignore malformed payload

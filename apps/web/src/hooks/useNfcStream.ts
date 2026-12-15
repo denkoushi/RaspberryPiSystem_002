@@ -76,6 +76,8 @@ function closeHubSocket() {
 }
 
 function notifySubscribers(event: NfcEvent, role: NfcSubscriberRole) {
+  // A tag read just before the lock can finish classifying after it.
+  if (isKioskInputLocked()) return;
   for (const subscriber of hub.subscribers) {
     if (subscriber.role === role) subscriber.setEvent(event);
   }

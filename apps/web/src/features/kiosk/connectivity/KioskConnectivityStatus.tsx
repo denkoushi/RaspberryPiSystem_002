@@ -1,4 +1,5 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useSyncExternalStore } from 'react';
+import { createPortal } from 'react-dom';
 
 import { api } from '../../../api/client';
 import { createPlanningBoardConnectivity } from '../grindingPlanningBoard/offline/planningBoardConnectivity';
@@ -6,7 +7,7 @@ import { PLANNING_BOARD_NO_CACHE_HEADERS } from '../grindingPlanningBoard/offlin
 import { usePlanningBoardOfflineConfig } from '../grindingPlanningBoard/offline/usePlanningBoardOfflineConfig';
 
 import { KIOSK_CONNECTIVITY_BAND_HEIGHT, KioskConnectivityBand } from './KioskConnectivityBand';
-import { hasOwnOfflineIndicator, setKioskInputLocked, useKioskInputLocked } from './kioskInputLock';
+import { setKioskInputLocked, useKioskInputLocked } from './kioskInputLock';
 
 import type { BoardOfflineConfig } from '../grindingPlanningBoard/offline/planningBoardOfflineConfig';
 
@@ -14,12 +15,12 @@ import type { BoardOfflineConfig } from '../grindingPlanningBoard/offline/planni
  * Offline band for the kiosk screens. Stays mounted while hidden (the planning board shows its own band),
  * so moving between screens keeps the state and the time the connection was lost.
  */
-export function KioskConnectivityStatus({ hidden, pathname = '' }: { hidden: boolean; pathname?: string }) {
+export function KioskConnectivityStatus({ hidden }: { hidden: boolean }) {
   const config = usePlanningBoardOfflineConfig();
-  return config.enabled ? <Monitor config={config} hidden={hidden} pathname={pathname} /> : null;
+  return config.enabled ? <Monitor config={config} hidden={hidden} /> : null;
 }
 
-function Monitor({ config, hidden, pathname }: { config: BoardOfflineConfig; hidden: boolean; pathname: string }) {
+function Monitor({ config, hidden }: { config: BoardOfflineConfig; hidden: boolean }) {
   const lastSuccessAt = useRef(Date.now());
   const runtime = useMemo(() => ({
     lifecycle: 0,
@@ -56,13 +57,12 @@ function Monitor({ config, hidden, pathname }: { config: BoardOfflineConfig; hid
 
   // Refreshing lasts only until the effect above reports it; counting it avoids a frame without the band.
   const offline = phase === 'offline' || phase === 'refreshing';
-  // Phone and viewer screens keep working from their own stored data, so only the other screens stop taking input.
-  const lock = offline && !hasOwnOfflineIndicator(pathname);
+  // Only Pi4 kiosks enable this monitor, so every screen they open stops taking input while offline,
+  // including the phone screens reachable from them. Focus is left alone: blurring would commit half-typed values.
   useLayoutEffect(() => {
-    setKioskInputLocked(lock);
-    if (lock && document.activeElement instanceof HTMLElement) document.activeElement.blur();
+    setKioskInputLocked(offline);
     return () => { setKioskInputLocked(false); };
-  }, [lock]);
+  }, [offline]);
   const locked = useKioskInputLocked();
   const shown = !hidden && (offline || recoveredUntil !== null);
   // Same contract as the phone band: the layout and the phones' fixed frames start below this height.
@@ -75,13 +75,12 @@ function Monitor({ config, hidden, pathname }: { config: BoardOfflineConfig; hid
   const since = useRef<number | null>(null);
   if (!offline) since.current = null;
   else if (since.current === null) since.current = lastSuccessAt.current;
-  const cover = locked ? <div className="fixed inset-0 z-[1000]" aria-hidden /> : null;
-  if (!shown) return cover;
+  const band = <KioskConnectivityBand offline={offline} since={since.current} sinceLabel="から" />;
+  // While locked, the cover sits above every layer (assembly sheets and dialogs reach z-1200) and carries the band.
+  if (locked) return createPortal(<div className="fixed inset-0 z-[2147483647]" data-testid="kiosk-input-lock">
+    {!hidden && <div className="absolute inset-x-0 top-0">{band}</div>}
+  </div>, document.body);
+  if (!shown) return null;
   // Below dialogs (z-50), so the band never covers their close buttons.
-  return <>
-    <div className="fixed inset-x-0 top-0 z-[45]">
-      <KioskConnectivityBand offline={offline} since={since.current} sinceLabel="から" />
-    </div>
-    {cover}
-  </>;
+  return <div className="fixed inset-x-0 top-0 z-[45]">{band}</div>;
 }
