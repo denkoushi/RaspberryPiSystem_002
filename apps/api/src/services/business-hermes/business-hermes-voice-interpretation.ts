@@ -57,6 +57,11 @@ function heardInput(input: VoiceRouteInput) {
   return { ...input, message: first.text, speechAlternatives: [{ text: input.message, replacements: [] }, ...other] };
 }
 
+// Leave relative dates outside READABLE_PERIODS in the original question for the record planner.
+const relativeTime = new Intl.RelativeTimeFormat('ja', { numeric: 'auto' });
+const relativePeriods = new Set((['day', 'week', 'month', 'year'] as const).flatMap(unit =>
+  [-2, -1, 0, 1, 2].map(offset => relativeTime.format(offset, unit))));
+
 function readings(input: VoiceRouteInput) {
   const texts = new Map<string, Candidate['via']>([[input.message, 'heard']]);
   if (!input.repetitionLoop) {
@@ -398,10 +403,19 @@ export async function interpretVoice(input: VoiceRouteInput & { previousRecordId
     const words = businessTerms(text);
     // A roster value introduced only by a reading is a possible condition, not a subject.
     const known = via === 'heard' ? words.size > 0 : [...words].some(word => businessWords.has(word));
-    const type = garbled ? 'unclear' : local.route?.type ?? (local.type === 'operation_guide' ? local.type :
+    const guessed = garbled ? 'unclear' : local.route?.type ?? (local.type === 'operation_guide' ? local.type :
       fallback(message, local.subjects, known, input.repetitionLoop));
-    const reading = local.reading && type === local.type ? local.reading :
-      await local.readAfterRouting(type, question) ?? { conditions: {} };
+    const guessedReading = local.reading && guessed === local.type ? local.reading :
+      await local.readAfterRouting(guessed, question) ?? { conditions: {} };
+    // Lookup-backed readings have an empty resolution even without a roster.
+    // Leave bare field names to missingSlot, but never silently drop an unverified value.
+    const fields: readonly Slot[] = voicePatterns[guessed].fields;
+    const unverified = !local.route && guessedReading.resolution
+      && !guessedReading.resolution.fields.some(field => field.candidates.length || field.selected)
+      && guessedReading.unexplained?.some(word => !fields.some(field => fieldNames[field] === word)
+        && !(fields.includes('period') && relativePeriods.has(word)));
+    const type: VoiceQuestionType = unverified ? 'complex' : guessed;
+    const reading = unverified ? { conditions: {} } : guessedReading;
     const source = local.route ? local.source : 'subject';
     // Rank by a complete parse, then by explained slots. A score never resolves a disputed slot.
     const candidate: Candidate = { question, via, type, reading, source, score: 0, confidence: local.confidence };
