@@ -7,6 +7,7 @@ import type { BusinessHermesConsultationChatResponse as ChatResponse, BusinessHe
 import type { VoiceMeasurement } from './business-hermes-voice-answer.js';
 
 const lifetimeMs = 10 * 60_000;
+export const MAX_VOICE_LATE_WAIT_MS = 25_000;
 type Answer = { status: 'failed'; message: string } | (Pick<ChatResponse,
   'needsClarification' | 'clarificationMessage' | 'confirmation' | 'recordIds' | 'recordView' | 'guide' |
   'evidence' | 'evidenceVisible' | 'evidenceVisibleIds'> & { status: 'ready'; message: string });
@@ -62,7 +63,8 @@ export class VoiceLateAnswers {
     }
     const entry = this.entries.get(id);
     if (!entry || entry.consultationId !== consultationId || Date.now() >= entry.expiresAt) return undefined;
-    if (!entry.answer && waitMs > 0 && !signal?.aborted) {
+    const boundedWaitMs = Math.min(Math.max(Number.isFinite(waitMs) ? waitMs : 0, 0), MAX_VOICE_LATE_WAIT_MS);
+    if (!entry.answer && boundedWaitMs > 0 && !signal?.aborted) {
       await new Promise<void>(resolve => {
         const resume = () => {
           clearTimeout(timer);
@@ -70,7 +72,7 @@ export class VoiceLateAnswers {
           entry.waiters.delete(resume);
           resolve();
         };
-        const timer = setTimeout(resume, waitMs);
+        const timer = setTimeout(resume, boundedWaitMs);
         entry.waiters.add(resume);
         signal?.addEventListener('abort', resume, { once: true });
       });
