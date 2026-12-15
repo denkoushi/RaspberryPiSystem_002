@@ -47,7 +47,7 @@ function setup(deny?: 'view' | 'write') {
     },
   };
   const store = { delete: vi.fn(async () => { expect(inTransaction).toBe(false); }) };
-  const service = new ProcedureVideoService(db as never, store as never, {} as never, {} as never);
+  const service = new ProcedureVideoService(db as never, store as never, {} as never);
   const app = Fastify(); apps.push(app); registerErrorHandler(app);
   registerProcedureVideoRoutes(app, { service, allowView: async () => { if (deny === 'view') throw new ApiError(403, '閲覧禁止'); }, allowWriteKiosk: async () => { if (deny === 'write') throw new ApiError(403, '更新禁止'); } });
   return { app, db, row, video, store, contents: () => ({ comments, scenes }) };

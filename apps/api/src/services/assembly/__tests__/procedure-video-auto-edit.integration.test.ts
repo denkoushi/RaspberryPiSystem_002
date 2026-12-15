@@ -27,7 +27,7 @@ function deferred() {
   const promise = new Promise<void>((done) => { resolve = done; });
   return { promise, resolve };
 }
-function service(client = db) { return new ProcedureVideoService(client, { delete: vi.fn() } as never, {} as never, {} as never); }
+function service(client = db) { return new ProcedureVideoService(client, { delete: vi.fn() } as never, {} as never); }
 async function fixture(withSuggestion = true) {
   const video = await db.procedureVideo.create({ data: {
     title: prefix, gmailDedupeKey: `${prefix}-${randomUUID()}`, status: 'READY', receivedAt: new Date(),

@@ -61,8 +61,9 @@ export function isValueWithinTolerance(
   }
   const lower = item.lowerLimit;
   const upper = item.upperLimit;
-  const lo = lower.lessThanOrEqualTo(upper) ? lower : upper;
-  const hi = lower.lessThanOrEqualTo(upper) ? upper : lower;
+  const ordered = lower.lessThanOrEqualTo(upper);
+  const lo = ordered ? lower : upper;
+  const hi = ordered ? upper : lower;
   return decimalValue.greaterThanOrEqualTo(lo) && decimalValue.lessThanOrEqualTo(hi);
 }
 
@@ -172,7 +173,7 @@ export function resolveRequiredEntryCountForCompletion(session: SessionForEntryC
 }
 
 export function enrichSessionEntryCountFields<
-  T extends SessionForEntryCountPolicy & { completedEntryCount?: number }
+  T extends SessionForEntryCountPolicy
 >(session: T) {
   const requiredEntryCount = resolveRequiredEntryCountForCompletion(session);
   return {
@@ -229,17 +230,7 @@ export type ExistingMeasurementReviewValue = {
   approvalComment: string | null;
 };
 
-export type NormalizedMeasurementValue = {
-  templateItemId: string;
-  value: Prisma.Decimal | null;
-  judgementResult: InspectionResult | null;
-  reviewStatus: SelfInspectionMeasurementReviewStatus;
-  outOfToleranceAcknowledgedAt: Date | null;
-  approvedAt: Date | null;
-  approvedByUserId: string | null;
-  approvedByUsername: string | null;
-  approvalComment: string | null;
-};
+export type NormalizedMeasurementValue = ExistingMeasurementReviewValue;
 
 export type { InspectorEntryValueCompletionSource } from './inspector-slot-state.js';
 export { buildInspectorMeasurementCompletion } from './inspector-slot-state.js';
