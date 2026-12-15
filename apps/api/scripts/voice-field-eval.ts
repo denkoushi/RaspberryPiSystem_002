@@ -4,7 +4,12 @@ import { chmodSync, existsSync, lstatSync, mkdirSync, readFileSync, realpathSync
 import { dirname, join, resolve, sep } from 'node:path';
 import { homedir } from 'node:os';
 import { pipeline } from 'node:stream/promises';
-import { SPEECH_CHAT_CONTEXT } from '../src/services/assembly/procedure-speech-hints.js';
+import type { PrismaClient } from '@prisma/client';
+import { env } from '../src/config/env.js';
+import { getSpeechHintWords, SPEECH_CHAT_CONTEXT } from '../src/services/assembly/procedure-speech-hints.js';
+import { buildReadingIndex } from '../src/services/assembly/procedure-speech-reading.js';
+import { correctSpeech, MATCH_BUDGET_MS } from '../src/services/assembly/procedure-speech-to-text.service.js';
+import { addSpeechVocabulary, getSpeechIndex, readSpeechVocabulary, refreshSpeechVocabulary } from '../src/services/assembly/procedure-speech-vocabulary.js';
 
 type Row = {
   utteranceId: string;
@@ -203,5 +208,119 @@ export function metrics(rows: Row[], words: Iterable<string>) {
       endRule: Object.fromEntries(rules), labeled, unlabeled: rows.length - labeled,
       cutCount: cuts.length, cutRate: rate(cuts.length, labeled), cuts
     }
+  };
+}
+
+export type Understanding = {
+  text: string;
+  outcome: 'answer' | 'clarify' | 'decline' | 'llm';
+  type?: string;
+  conditions?: Record<string, unknown>;
+  options?: string[];
+  ms: number;
+};
+export type Understand = (input: { heard: string; previousQuestion?: string }) => Promise<Understanding>;
+
+type Label = {
+  text: string;
+  expect: Exclude<Understanding['outcome'], 'llm'>;
+  type?: string;
+  conditions?: Record<string, unknown>;
+  must?: string[];
+  mustNot?: string[];
+};
+type Case = Label & { id: string; heard: string[] };
+
+export function readCases(path: URL): Case[] {
+  return readFileSync(path, 'utf8').split(/\r?\n/).filter(Boolean).map(line => JSON.parse(line));
+}
+
+export function fieldCases(dir: string, rows: Row[]): Case[] {
+  const path = join(dir, 'labels.jsonl');
+  if (!existsSync(path)) return [];
+  const labels = new Map<string, Label>();
+  for (const line of readFileSync(path, 'utf8').split(/\r?\n/).filter(Boolean)) {
+    const { utteranceId, ...label } = JSON.parse(line);
+    labels.set(utteranceId, label);
+  }
+  return rows.flatMap(({ utteranceId: id, heardTranscript, transcript }) => {
+    const label = labels.get(id);
+    return label ? [{ ...label, id, heard: [heardTranscript ?? transcript ?? ''] }] : [];
+  });
+}
+
+// 本番と同じく語彙索引と質問例は発話ごとの計測外で用意する。
+export async function understandOnMain(db?: PrismaClient, vocabulary?: Set<string>): Promise<Understand> {
+  const { BusinessHermesVoiceUnderstanding, localVoiceRoute } =
+    await import('../src/services/business-hermes/business-hermes-voice-understanding.js');
+  const reader = new BusinessHermesVoiceUnderstanding(db);
+  const words = new Set<string>();
+  for (const hint of getSpeechHintWords(SPEECH_CHAT_CONTEXT)) addSpeechVocabulary(words, hint);
+  // 本番の語の一覧の写し(SPEECH_VOCAB_TSV)があれば、本番と同じ索引で直す。
+  for (const word of vocabulary ?? []) words.add(word);
+  if (db) await refreshSpeechVocabulary(() => readSpeechVocabulary(db), db);
+  const index = db ? getSpeechIndex() : await buildReadingIndex(words);
+  return async ({ heard, previousQuestion }) => {
+    const start = performance.now();
+    const original = heard.trim();
+    let message = original;
+    let speechAlternatives;
+    if (env.PROCEDURE_SPEECH_TO_TEXT_HINTS_ENABLED && index?.readings.size) {
+      const correction = correctSpeech(original, index);
+      if ('alternatives' in correction) {
+        message = correction.chosen.text;
+        speechAlternatives = correction.alternatives;
+      }
+    }
+    const { question, route, reading } = await localVoiceRoute({ message, speechAlternatives, previousQuestion }, reader);
+    const type = route?.type;
+    const department = reading?.resolution?.fields.find(f => f.field === 'originDepartmentName');
+    const options = (type === 'nonconformity' || type === 'record_search') && department?.status === 'ambiguous'
+      ? department.candidates.map(c => c.value) : undefined;
+    const outcome = !route ? 'llm' : type === 'unsupported' ? 'decline' : type === 'unclear' || options ? 'clarify' : 'answer';
+    return { text: question, outcome, type, conditions: reading?.conditions, options, ms: performance.now() - start };
+  };
+}
+
+export async function evaluateUnderstanding(cases: Case[], understand: Understand, budgetMs = MATCH_BUDGET_MS) {
+  const expected = { answer: 0, clarify: 0, decline: 0 };
+  const outcomes = { ...expected, llm: 0 };
+  const times: number[] = [];
+  const errors = [];
+  let correct = 0;
+  let answered = 0;
+  let correctAnswers = 0;
+  let clarified = 0;
+  const compact = (value: string) => normalize(value).replace(/\p{P}/gu, '');
+  for (const item of cases) {
+    for (const heard of item.heard) {
+      const { text, outcome, type, conditions, ms } = await understand({ heard });
+      times.push(ms);
+      expected[item.expect]++;
+      outcomes[outcome]++;
+      const interpreted = compact(text);
+      const matches = outcome === item.expect
+        && (outcome !== 'answer' || (type === item.type &&
+          Object.entries(item.conditions ?? {}).every(([key, value]) => conditions?.[key] === value)))
+        && (item.must ?? []).every(word => interpreted.includes(compact(word)))
+        && !(item.mustNot ?? []).some(word => interpreted.includes(compact(word)));
+      if (item.expect === 'answer' && outcome === 'answer') {
+        answered++;
+        if (matches) correctAnswers++;
+      }
+      if (item.expect === 'clarify' && outcome === 'clarify') clarified++;
+      if (matches) correct++;
+      else if (errors.length < 20) errors.push({ id: item.id, heard, text, outcome, type: type ?? null });
+    }
+  }
+  times.sort((a, b) => a - b);
+  const rate = (n: number, total: number) => total ? n / total : null;
+  return {
+    total: times.length, correct, accuracy: rate(correct, times.length), expected, outcomes,
+    answered, answerRate: rate(answered, expected.answer), correctAnswers, correctAnswerRate: rate(correctAnswers, expected.answer),
+    clarified, recall: rate(clarified, expected.clarify), precision: rate(clarified, outcomes.clarify),
+    unnecessary: outcomes.clarify - clarified,
+    p95Ms: percentile(times, 0.95), maxMs: times.at(-1) ?? null, budgetMs, overBudget: times.filter(t => t > budgetMs).length,
+    errors
   };
 }

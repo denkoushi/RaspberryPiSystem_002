@@ -28,6 +28,7 @@ export async function resetAssemblyTorqueTables(): Promise<void> {
   await prisma.torqueWrenchCapabilityGroup.deleteMany({});
   await prisma.torqueWrenchProfile.deleteMany({});
   await prisma.torqueWrenchModel.deleteMany({});
+  await prisma.inspectionRecord.deleteMany({});
   await prisma.measuringInstrument.deleteMany({});
   await prisma.clientDevice.deleteMany({});
   await prisma.user.deleteMany({});

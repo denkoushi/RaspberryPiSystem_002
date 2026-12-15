@@ -1,8 +1,7 @@
 import type { FastifyInstance } from 'fastify';
-import { PrismaClientKnownRequestError } from '@prisma/client/runtime/client';
 import { authorizeRoles } from '../../../lib/auth.js';
 import { ApiError } from '../../../lib/errors.js';
-import { throwIfPrismaNotFound } from '../../../lib/prisma-errors.js';
+import { isForeignKeyViolation, throwIfPrismaNotFound } from '../../../lib/prisma-errors.js';
 import { ItemService } from '../../../services/tools/item.service.js';
 import { LoanService } from '../../../services/tools/loan.service.js';
 import { itemParamsSchema } from './schemas.js';
@@ -31,7 +30,7 @@ export function registerItemDeleteRoute(app: FastifyInstance, itemService: ItemS
       // P2003エラー（外部キー制約違反）をより分かりやすいメッセージに変換
       // このエラーは通常発生しない（データベースの外部キー制約がON DELETE SET NULLに設定されているため）
       // ただし、データベースの設定が正しく適用されていない場合に発生する可能性がある
-      if (error instanceof PrismaClientKnownRequestError && error.code === 'P2003') {
+      if (isForeignKeyViolation(error)) {
         request.log.error({
           itemId: params.id,
           errorCode: error.code,

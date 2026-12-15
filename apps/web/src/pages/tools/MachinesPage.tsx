@@ -6,6 +6,7 @@ import { getApiErrorMessage } from '../../api/errors';
 import { useMachineMutations, useMachines, useMachineResourceChoices } from '../../api/hooks';
 import { Button } from '../../components/ui/Button';
 import { Card } from '../../components/ui/Card';
+import { ErrorBanner } from '../../components/ui/ErrorBanner';
 import { Input } from '../../components/ui/Input';
 import { useConfirm } from '../../contexts/ConfirmContext';
 import { getNfcEventKey } from '../../features/nfc/nfcEventKey';
@@ -268,7 +269,7 @@ export function MachinesPage() {
             </p>
           </div>
         ) : null}
-        {tagError ? <p role="alert" className="mb-4 rounded-lg bg-red-600 p-4 text-sm font-semibold text-white">{tagError}</p> : null}
+        <ErrorBanner message={tagError} />
         {isLoading ? (
           <p className="text-sm font-semibold text-slate-700">読み込み中...</p>
         ) : (

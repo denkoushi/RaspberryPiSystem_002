@@ -41,6 +41,7 @@ function createRunner(store: HaizenOfflineQueueStore) {
     let response: Awaited<ReturnType<typeof registerOrderPlacement>>;
     try {
       response = await mobileRequest(() => registerOrderPlacement({
+        suggestedShelfCodes: record.suggestedShelfCodes, pickedVia: record.pickedVia, pickMs: record.pickMs,
         shelfCodeRaw: record.shelfCode, manufacturingOrderBarcodeRaw: record.number,
         clientRecordId: record.clientRecordId, slipKind: record.slipKind, placedAt: record.scannedAt, branchNo: record.branchNo
       }, MOBILE_REQUEST_TIMEOUT_MS));

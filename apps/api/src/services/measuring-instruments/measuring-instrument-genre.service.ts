@@ -1,4 +1,5 @@
 import type { MeasuringInstrumentGenre } from '@prisma/client';
+import { isForeignKeyViolation, throwIfPrismaNotFound } from '../../lib/prisma-errors.js';
 import { prisma } from '../../lib/prisma.js';
 import { ApiError } from '../../lib/errors.js';
 
@@ -73,8 +74,12 @@ export class MeasuringInstrumentGenreService {
     }
     try {
       return await prisma.measuringInstrumentGenre.delete({ where: { id } });
-    } catch {
-      throw new ApiError(404, '計測機器ジャンルが見つかりません');
+    } catch (error) {
+      throwIfPrismaNotFound(error, '計測機器ジャンルが見つかりません');
+      if (isForeignKeyViolation(error)) {
+        throw new ApiError(409, '点検記録のある点検項目を含むジャンルは削除できません');
+      }
+      throw error;
     }
   }
 }
