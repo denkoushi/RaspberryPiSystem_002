@@ -27,6 +27,14 @@ class KioskRulesTest {
         assertNotNull(rule.create("01234567", "01234567"))
     }
 
+    @Test fun clockRollbackExpiresExcessiveWait() {
+        val rule = KioskPin(blockedUntil = 40_000)
+        val saved = rule.create("0123", "0123")!!
+        assertFalse(rule.verify("0123", saved, 10_000))
+        assertTrue(rule.verify("0123", saved, 9_999))
+        assertEquals(0L, rule.blockedUntil)
+    }
+
     @Test fun freshSaltAndConsecutiveFailures() {
         val rule = KioskPin()
         val saved = rule.create("0123", "0123")!!

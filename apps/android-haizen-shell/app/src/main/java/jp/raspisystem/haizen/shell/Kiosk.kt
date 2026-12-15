@@ -3,7 +3,9 @@ package jp.raspisystem.haizen.shell
 import android.Manifest
 import android.app.Activity
 import android.app.ActivityManager
+import android.app.AlarmManager
 import android.app.AlertDialog
+import android.app.PendingIntent
 import android.app.admin.DeviceAdminReceiver
 import android.app.admin.DevicePolicyManager
 import android.app.admin.SystemUpdatePolicy
@@ -11,13 +13,11 @@ import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import android.content.pm.ApplicationInfo
 import android.content.pm.PackageManager
 import android.os.Build
-import android.os.Handler
-import android.os.Looper
 import android.os.SystemClock
 import android.os.UserManager
-import android.provider.MediaStore
 import android.provider.Settings
 import android.text.InputType
 import android.view.MotionEvent
@@ -39,13 +39,18 @@ internal class Kiosk(private val activity: Activity, private val editKey: (() ->
 
     companion object {
         private var unlockedAt: Long? = null
-        private val timer = Handler(Looper.getMainLooper())
         private const val TIMEOUT = 600_000L
 
-        private fun endBreak() {
-            unlockedAt = null
-            timer.removeCallbacksAndMessages(null)
-        }
+        fun homeIntent(pkg: String) = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME)
+            .setPackage(pkg).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+    }
+
+    private val alarms = activity.getSystemService(AlarmManager::class.java)
+    private fun relock() = PendingIntent.getActivity(activity, 0, homeIntent(pkg), PendingIntent.FLAG_IMMUTABLE)
+
+    private fun endBreak() {
+        unlockedAt = null
+        alarms.cancel(relock())
     }
 
     fun configure() {
@@ -55,18 +60,22 @@ internal class Kiosk(private val activity: Activity, private val editKey: (() ->
                 policy.setPermissionGrantState(admin, pkg, permission, DevicePolicyManager.PERMISSION_GRANT_STATE_GRANTED)
         }
         if (!prefs.contains("hash")) return
-        allowChooser(Intent(Intent.ACTION_GET_CONTENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*"))
+        allowChooser()
         if (Build.VERSION.SDK_INT >= 28) {
-            val flags = DevicePolicyManager.LOCK_TASK_FEATURE_SYSTEM_INFO or
+            var flags = DevicePolicyManager.LOCK_TASK_FEATURE_SYSTEM_INFO or
                 DevicePolicyManager.LOCK_TASK_FEATURE_GLOBAL_ACTIONS
+            if (Build.VERSION.SDK_INT >= 30)
+                flags = flags or DevicePolicyManager.LOCK_TASK_FEATURE_BLOCK_ACTIVITY_START_IN_TASK
             if (policy.getLockTaskFeatures(admin) != flags) policy.setLockTaskFeatures(admin, flags)
         }
-        if (pm.getComponentEnabledSetting(alias) != PackageManager.COMPONENT_ENABLED_STATE_ENABLED)
+        if (pm.getComponentEnabledSetting(alias) != PackageManager.COMPONENT_ENABLED_STATE_ENABLED) {
             setHomeEnabled(true)
-        policy.addPersistentPreferredActivity(admin, IntentFilter(Intent.ACTION_MAIN).apply {
-            addCategory(Intent.CATEGORY_HOME)
-            addCategory(Intent.CATEGORY_DEFAULT)
-        }, alias)
+            policy.clearPackagePersistentPreferredActivities(admin, pkg)
+            policy.addPersistentPreferredActivity(admin, IntentFilter(Intent.ACTION_MAIN).apply {
+                addCategory(Intent.CATEGORY_HOME)
+                addCategory(Intent.CATEGORY_DEFAULT)
+            }, alias)
+        }
         policy.addUserRestriction(admin, UserManager.DISALLOW_SAFE_BOOT)
         val update = policy.systemUpdatePolicy
         if (update?.installWindowStart != 60 || update.installWindowEnd != 240)
@@ -79,11 +88,15 @@ internal class Kiosk(private val activity: Activity, private val editKey: (() ->
         pm.setComponentEnabledSetting(alias, state, PackageManager.DONT_KILL_APP)
     }
 
-    fun allowChooser(chooser: Intent) {
-        if (!owner || !prefs.contains("hash")) return
-        val packages = listOf(chooser, Intent(MediaStore.ACTION_IMAGE_CAPTURE))
-            .flatMap { pm.queryIntentActivities(it, 0) }
-            .map { it.activityInfo.packageName }.toSet() + pkg
+    private fun allowChooser() {
+        val packages = mutableSetOf(pkg)
+        if (BuildConfig.FLAVOR == "phone") {
+            val chooser = Intent(Intent.ACTION_GET_CONTENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*")
+            for (result in pm.queryIntentActivities(chooser, 0)) {
+                val info = result.activityInfo
+                if (info.applicationInfo.flags and ApplicationInfo.FLAG_SYSTEM != 0) packages.add(info.packageName)
+            }
+        }
         if (policy.getLockTaskPackages(admin).toSet() != packages)
             policy.setLockTaskPackages(admin, packages.toTypedArray())
     }
@@ -175,25 +188,20 @@ internal class Kiosk(private val activity: Activity, private val editKey: (() ->
 
     private fun unlock() {
         if (locked()) activity.stopLockTask()
-        unlockedAt = SystemClock.elapsedRealtime()
-        val app = activity.applicationContext
-        val launch = Intent(activity, activity.javaClass)
-            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
-        timer.postDelayed({
-            if (app.getSystemService(DevicePolicyManager::class.java).isDeviceOwnerApp(app.packageName))
-                app.startActivity(launch)
-        }, TIMEOUT)
+        val now = SystemClock.elapsedRealtime()
+        unlockedAt = now
+        alarms.setAndAllowWhileIdle(AlarmManager.ELAPSED_REALTIME_WAKEUP, now + TIMEOUT, relock())
     }
 
     private fun menu() {
         val items = arrayOf("設定を開く", "ホーム画面を開く", "アプリを閉じる", "固定に戻す", "暗証番号を変える", "管理者を外す") +
             (if (editKey != null) arrayOf("クライアントキーを入れ直す") else emptyArray())
-        show(AlertDialog.Builder(activity).setItems(items) { _, index ->
+        val menu = show(AlertDialog.Builder(activity).setItems(items) { _, index ->
             if (index == 6) {
                 returnToLock()
                 editKey?.invoke()
             } else if (index == 3) returnToLock() else {
-                unlock()
+                if (index in 0..2) unlock()
                 when (index) {
                     // A task of its own, so Home brings this app back instead of the settings.
                     0 -> activity.startActivity(Intent(Settings.ACTION_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
@@ -207,6 +215,15 @@ internal class Kiosk(private val activity: Activity, private val editKey: (() ->
                 }
             }
         })
+        val list = menu.listView
+        val close = Runnable { menu.dismiss() }
+        fun resetTimeout() {
+            list.removeCallbacks(close)
+            list.postDelayed(close, 60_000L)
+        }
+        list.setOnTouchListener { _, _ -> resetTimeout(); false }
+        menu.setOnKeyListener { _, _, _ -> resetTimeout(); false }
+        resetTimeout()
     }
 
     private fun openHome() {
@@ -224,6 +241,7 @@ internal class Kiosk(private val activity: Activity, private val editKey: (() ->
             .setOnCancelListener { returnToLock() }
             .setNegativeButton("戻る") { _, _ -> returnToLock() }
             .setPositiveButton("外す") { _, _ ->
+                if (locked()) activity.stopLockTask()
                 endBreak()
                 policy.clearPackagePersistentPreferredActivities(admin, pkg)
                 setHomeEnabled(false)

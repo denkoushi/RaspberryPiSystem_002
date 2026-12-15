@@ -166,7 +166,7 @@ class MainActivity : ComponentActivity() {
                 }
                 fileCallback = callback
                 try {
-                    fileLauncher.launch(params.createIntent().also { kiosk.allowChooser(it) })
+                    fileLauncher.launch(params.createIntent())
                 } catch (_: ActivityNotFoundException) {
                     fileCallback = null
                     callback.onReceiveValue(null)
@@ -277,6 +277,7 @@ class MainActivity : ComponentActivity() {
     private fun trustedPage() = !isDestroyed && trusted(webView.url)
 
     private fun openExternal(uri: Uri) {
+        if (kiosk.owner) return
         try {
             startActivity(Intent(Intent.ACTION_VIEW, uri).addCategory(Intent.CATEGORY_BROWSABLE))
         } catch (_: ActivityNotFoundException) {

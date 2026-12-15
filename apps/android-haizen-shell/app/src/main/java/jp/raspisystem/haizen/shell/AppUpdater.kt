@@ -34,6 +34,7 @@ class AppUpdater(
     private var downloading = false
     private var available: AppUpdate.Version? = null
     private var pendingInstall: File? = null
+    private var managedInstall: File? = null
     private var closed = false
 
     init {
@@ -130,6 +131,7 @@ class AppUpdater(
 
     private fun install(file: File) {
         if (activity.getSystemService(DevicePolicyManager::class.java).isDeviceOwnerApp(activity.packageName)) {
+            managedInstall = file
             pendingInstall = null
             downloading = true
             banner.isEnabled = false
@@ -157,6 +159,8 @@ class AppUpdater(
     }
 
     internal fun installFailed() {
+        pendingInstall = managedInstall
+        managedInstall = null
         downloading = false
         banner.isEnabled = true
     }

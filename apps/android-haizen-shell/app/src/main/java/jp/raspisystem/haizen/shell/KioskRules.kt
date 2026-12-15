@@ -30,6 +30,7 @@ internal class KioskPin(var failures: Int = 0, var blockedUntil: Long = 0) {
     }
 
     fun verify(pin: String, saved: String, now: Long): Boolean {
+        if (blockedUntil - now > 30_000) blockedUntil = 0
         if (now < blockedUntil) return false
         val bytes = Base64.getDecoder().decode(saved)
         val valid = MessageDigest.isEqual(bytes.copyOfRange(16, bytes.size),

@@ -23,17 +23,23 @@ Windowsでは `gradlew.bat` を使用します。アプリ名は「配膳」、�
 
 ## 端末の固定(管理者にする)
 
-1. 設定 → アカウントで端末のアカウントをすべて外します。
-2. phone は `jp.raspisystem.haizen.shell`、viewer は `jp.raspisystem.haizen.viewer`、grinding は `jp.raspisystem.haizen.grinding` を使います。次の順で実行し、起動して暗証番号を決めます。
+1. 固定する前に USB デバッグを有効にし、そのままにします。無効だと、暗証番号を忘れたりアプリが落ち続けたりしたときに、初期化しか復旧手段がない場合があります。
+2. 次のコマンドでアプリを入れ、管理者にします。設定 → アカウントですべてのアカウントを外すのは、`dpm set-device-owner` の実行時だけです。実行後は Google アカウントを入れ直せます。
+
+   - phone は `jp.raspisystem.haizen.shell`
+   - viewer は `jp.raspisystem.haizen.viewer`
+   - grinding は `jp.raspisystem.haizen.grinding`
 
    ```sh
    adb install -r <APK>
    adb shell dpm set-device-owner <applicationId>/jp.raspisystem.haizen.shell.KioskAdminReceiver
    ```
 
-3. 一時解除するには左上を3秒以内に5回押し、暗証番号を入力します。
-4. 通常の端末に戻すには管理メニューで「管理者を外す」を選びます。
-5. 暗証番号を忘れた場合は debug 版で USB デバッグを使い、`adb shell run-as <applicationId> rm shared_prefs/kiosk_pin.xml` を実行します。アプリを強制停止して開き直すと決め直せます。
+3. アプリを開き、暗証番号を決めます。
+4. 管理メニューを開くには、左上の題名付近（96dp 四方）を3秒以内に5回押します。暗証番号を入力します。
+5. 通常の端末に戻すには「管理者を外す」を選び、「外す」を押します。
+
+debug 版で暗証番号を忘れたら、USB デバッグで `adb shell run-as <applicationId> rm shared_prefs/kiosk_pin.xml` を実行します。アプリを強制停止して開き直すと決め直せます。
 
 ## 研削端末
 
