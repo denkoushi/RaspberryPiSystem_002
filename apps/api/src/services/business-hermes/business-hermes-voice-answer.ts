@@ -190,9 +190,9 @@ export function resolveWithVoiceReading(
     : resolver.resolveAndSearch(request, context);
 }
 
-/** 聞き返しへの返事を、候補と突き合わせる形にそろえる(空白・記号を除き、文末の「です」を外す)。 */
+/** 聞き返しへの返事を、候補と突き合わせる形にそろえる(空白・記号を除き、文末の「です」「でお願いします」「お願いします」を外す)。 */
 function spokenReply(message: string) {
-  return compactVoiceText(message).replace(/です$/u, '');
+  return compactVoiceText(message).replace(/(?:です|でお願いします|お願いします)$/u, '');
 }
 
 export const VOICE_UNSUPPORTED_ANSWER = 'この質問にはまだ声で答えられません。研削の予定、研削に着いている部品、不適合、作業要領、画面の操作なら答えられます。';
@@ -394,7 +394,7 @@ export function pendingVoiceChoice(messages: ReadonlyArray<{ role: string; conte
 }
 
 export function spokenVoiceSelection(choice: VoiceChoice, prompt: string, message: string) {
-  const term = compactVoiceText(message).replace(/(?:です|でお願いします|お願いします)$/u, '');
+  const term = spokenReply(message);
   if (!term || cancelsVoiceChoice(message)) return;
   const exact = choice.options.find(option => compactVoiceText(option) === term);
   if (exact) return { prompt, option: exact };
