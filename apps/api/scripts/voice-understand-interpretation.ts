@@ -1,14 +1,18 @@
 import { env } from '../src/config/env.js';
 import { getSpeechHintWords, SPEECH_CHAT_CONTEXT } from '../src/services/assembly/procedure-speech-hints.js';
 import { buildReadingIndex, speechCandidates } from '../src/services/assembly/procedure-speech-reading.js';
-import { addSpeechVocabulary } from '../src/services/assembly/procedure-speech-vocabulary.js';
+import { addSpeechVocabulary, getSpeechIndex, readSpeechVocabulary, refreshSpeechVocabulary } from '../src/services/assembly/procedure-speech-vocabulary.js';
 import { BusinessHermesVoiceUnderstanding } from '../src/services/business-hermes/business-hermes-voice-understanding.js';
 import { interpretVoice } from '../src/services/business-hermes/business-hermes-voice-interpretation.js';
 
-const reader = new BusinessHermesVoiceUnderstanding(undefined);
+// VOICE_UNDERSTAND_DB=1 と DATABASE_URL で、本番と同じく部署などの照会と読みの索引を DB から取る。
+const db = process.env.VOICE_UNDERSTAND_DB === '1' && process.env.DATABASE_URL
+  ? (await import('../src/lib/prisma.js')).prisma : undefined;
+const reader = new BusinessHermesVoiceUnderstanding(db);
 const words = new Set<string>();
 for (const hint of getSpeechHintWords(SPEECH_CHAT_CONTEXT)) addSpeechVocabulary(words, hint);
-const index = await buildReadingIndex(words);
+if (db) await refreshSpeechVocabulary(() => readSpeechVocabulary(db), db);
+const index = db ? getSpeechIndex() : await buildReadingIndex(words);
 
 export async function understand({ heard, previousQuestion }: { heard: string; previousQuestion?: string }) {
   const start = performance.now();

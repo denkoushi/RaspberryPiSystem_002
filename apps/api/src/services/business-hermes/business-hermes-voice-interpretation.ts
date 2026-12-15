@@ -1,3 +1,4 @@
+import { isHallucination } from '../assembly/procedure-meeting-live/hallucination.js';
 import { questionTerms } from '../assembly/kiosk-operation-guide.service.js';
 import { getSpeechHintWords, SPEECH_CHAT_CONTEXT } from '../assembly/procedure-speech-hints.js';
 import { speechCandidates } from '../assembly/procedure-speech-reading.js';
@@ -21,13 +22,19 @@ type Candidate = {
   confidence: number;
 };
 
+export const fieldNames: Record<Slot, string> = {
+  originDepartmentName: '部署', partNumber: '品番', nonconformityNo: voiceWords.number, machineName: voiceWords.machine,
+  shootingTarget: '撮影対象', period: '期間', limit: '件数', seiban: '製番'
+};
+
 export type VoiceChoice = {
-  original: string;
-  candidates: Candidate[];
   field: Slot | 'type' | 'term';
   options: string[];
-  confirmed: string[];
+  candidates: (Pick<Candidate, 'question' | 'type' | 'via'> & Pick<VoiceReading, 'conditions'>)[];
+  prompt?: string;
 };
+
+export type PendingVoiceChoice = VoiceChoice & { original: string; confirmed: string[]; repeated: boolean };
 
 export type VoiceDecision = {
   status: 'decided' | 'clarify' | 'unsupported';
@@ -84,6 +91,7 @@ function fallback(message: string, subjects: VoiceQuestionType[], known: boolean
   const hints = definitions.filter(d => d.requestHints.some(h => text.includes(h)));
   const comparison = voiceWords.complex.test(text);
   if (loop && !comparison) return 'unclear';
+  if (!known && !subjects.length && !hints.length && /[:：]$/u.test(text) && !/[\p{Script=Han}A-Z0-9]/u.test(text)) return 'unclear';
   if (subjects.length > 1 || (comparison && known)) return 'complex';
   const subject = subjects[0] ?? hints[0]?.kind;
   if (subject === 'nonconformity' || subject === 'record_search' || subject === 'work_instruction' ||
@@ -157,13 +165,48 @@ function markDisputedTerms([first, ...others]: Interpretation[]) {
   }
 }
 
+export function termDescription(term: string) {
+  const meaning = definitions.flatMap(d => d.fields).find(f => f.meaning.startsWith(term + '。'))?.meaning;
+  return meaning?.split('。')[1];
+}
+
+const narrow = '候補が多いので、もう少し詳しく言ってください。';
+
+function clarify(original: string, candidates: Candidate[], field: VoiceChoice['field'], options: string[], prompt?: string): VoiceDecision {
+  const saved = candidates.map(({ question, type, via, reading }) => ({ question, type, via, conditions: reading.conditions }));
+  return { original, candidates, best: candidates[0]!, status: 'clarify', choice: { field, options, candidates: saved, prompt } };
+}
+
+function missingSlot(candidate: Candidate, original: string) {
+  // A complex question goes to inference with its own wording; asking for one slot would not answer it.
+  if (candidate.type === 'complex' || candidate.type === 'unclear') return;
+  const pattern = voicePatterns[candidate.type];
+  const text = compactVoiceText(candidate.question);
+  const requested = [compactVoiceText(original), text];
+  const fields = pattern.fields.filter(field => !pattern.qualifiers.some(word => word === fieldNames[field]));
+  const named = fields.find(field => !values(candidate, field).length && (
+    requested.some(s => field === 'limit' ? /\d+件/u.test(s) : s.includes(fieldNames[field]))
+    || (field === 'period' && candidate.reading.resolution?.unresolvedConditions.includes('date'))));
+  if (named) return named;
+  if (!('requireAny' in pattern) || !pattern.requireAny.every(key => key in fieldNames)
+    || fields.some(field => values(candidate, field).length)) return;
+  // A free search phrase or a procedure title can itself be the search target.
+  const rest = [...pattern.subject.flat(), ...pattern.qualifiers, ...voiceWords.phrasing]
+    .sort((a, b) => b.length - a.length).reduce((s, word) => s.replaceAll(word, ''), text);
+  if (!rest && !pattern.examples.some(example => compactVoiceText(example) === text)) return fields[0];
+}
+
 function decide(original: string, candidates: Candidate[], confirmed: string[] = []): VoiceDecision {
   const best = candidates[0]!;
   const result = { original, candidates, best, confirmed: confirmed.length > 0 };
   if (best.type === 'unsupported') return { ...result, status: 'unsupported' };
+  if (candidates.some(c => c.reading.lookupFailed)) return clarify(original, candidates, 'type', [], '条件を確認できませんでした。もう一度言ってください。');
   for (const field of ['term', 'type', ...voicePatterns[best.type].fields] as const) {
     if (confirmed.includes(field)) continue;
     const options = [...new Set(candidates.flatMap(c => values(c, field)))];
+    if (options.length > 5 || candidates.some(c => c.reading.resolution?.fields.some(f => f.field === field && f.truncated))) {
+      return clarify(original, candidates, field, [], narrow);
+    }
     if (!options.length) continue;
     if (field === 'originDepartmentName' && options.length > 1) {
       const scoped = candidates.filter(c => c.reading.deviceScope);
@@ -172,36 +215,108 @@ function decide(original: string, candidates: Candidate[], confirmed: string[] =
     if (options.length === 1) {
       const value = options[0]!;
       const matching = candidates.filter(c => values(c, field).includes(value));
-      if (field === 'type' || field === 'term' || matching.some(c => literal(original, c, field, value) ||
+      if (field === 'type' || field === 'term' || matching.some(c =>
+        (!c.reading.resolution?.fields.some(f => f.field === field && f.status === 'ambiguous') && literal(original, c, field, value)) ||
         (field === 'originDepartmentName' && c.reading.deviceScope === value))) {
         if (!matching.includes(best)) return decide(original, matching, confirmed);
         continue;
       }
     }
-    return { ...result, status: 'clarify', choice: { original, candidates, field, options: options.slice(0, 5), confirmed } };
+    return clarify(original, candidates, field, options);
   }
+  const missing = missingSlot(best, original);
+  if (missing) return clarify(original, candidates, missing, []);
   return { ...result, status: 'decided' };
 }
 
-export function confirmVoiceChoice(choice: VoiceChoice, option?: string): VoiceDecision {
-  const { field, original, candidates, confirmed } = choice;
-  if (!option || !choice.options.includes(option)) return { original, best: candidates[0]!, candidates, status: 'clarify', choice };
-  const matches = candidates.filter(c => values(c, field).includes(option)).map(candidate => {
-    const { reading } = candidate;
-    const resolution = reading.resolution;
-    const selected = resolution?.fields.find(f => f.field === field && f.status === 'ambiguous')
-      ?.candidates.find(c => c.value === option);
-    if (!resolution || !selected) return candidate;
-    const conditions = { ...reading.conditions, [field]: selected.value };
-    if (field === 'originDepartmentName' && selected.code) conditions.originDepartmentCode = selected.code;
-    return { ...candidate, reading: { ...reading, conditions, resolution: applySourceCandidateSelection(resolution, [selected]) } };
-  });
-  return decide(original, matches, [...confirmed, field]);
+// Recheck the authorized candidates on resume. Never persist a roster or trust an old selection.
+function selectValue(candidate: Candidate, field: string, value: string) {
+  const { reading } = candidate;
+  const resolution = reading.resolution;
+  if (!resolution) return true;
+  const targets = resolution.fields.filter(f => f.field === field && f.status === 'ambiguous');
+  if (!targets.length) return true;
+  const selected = targets.flatMap(f => f.candidates.filter(c => c.value === value));
+  const updated = applySourceCandidateSelection(resolution, selected);
+  if (updated.fields.some(f => f.field === field && f.status !== 'resolved')) return false;
+  reading.resolution = updated;
+  Object.assign(reading.conditions, { [field]: value });
+  if (field === 'originDepartmentName' && selected[0]?.code) reading.conditions.originDepartmentCode = selected[0].code;
+  return true;
+}
+
+export async function confirmVoiceChoice(choice: PendingVoiceChoice, option: string, reader: BusinessHermesVoiceUnderstanding, deviceId?: string) {
+  const { field, original, confirmed } = choice;
+  const filling = !choice.options.length && field !== 'term' && field !== 'type';
+  const candidates = await Promise.all(choice.candidates.map(async ({ question, type, via, conditions }): Promise<Candidate> => {
+    if (filling) {
+      const label = fieldNames[field];
+      const value = field === 'period' || field === 'limit' ? option : label + ' ' + option;
+      question = question.includes(label) ? question.replace(label, () => value) : value + 'の' + question;
+    }
+    const reading = await reader.readConditions(type, question, deviceId);
+    const candidate: Candidate = { question, type, via, reading, source: 'subject', confidence: 0, score: 0 };
+    for (const key of voicePatterns[type].fields) {
+      if (!confirmed.includes(key)) continue;
+      const value = conditions[key];
+      if (value === undefined || !selectValue(candidate, key, String(value)) || reading.conditions[key] !== value) reading.lookupFailed = true;
+    }
+    return candidate;
+  }));
+  if (field === 'term') markDisputedTerms(candidates.map(candidate => {
+    const text = compactVoiceText(candidate.question);
+    return { candidate, text, words: businessTerms(text), hasSubject: false };
+  }));
+  if (filling) {
+    const matches = candidates.filter(c => values(c, field).some(value => compactVoiceText(value) === option));
+    if (!matches.length) return;
+    const current = decide(original, matches, confirmed);
+    if (current.choice?.field === field || matches.some(c => c.reading.lookupFailed ||
+      c.reading.resolution?.fields.some(f => f.field === field && f.status === 'ambiguous'))) return current;
+    return { ...current, confirmed: true };
+  }
+  const current = decide(original, candidates, confirmed);
+  if (current.choice?.field !== field || !current.choice.options.includes(option)) {
+    return current.choice ? current : clarify(original, candidates, field, [], '候補が変わりました。もう一度言ってください。');
+  }
+  const matches = candidates.filter(c => values(c, field).includes(option));
+  if (!matches.length || !matches.every(c => selectValue(c, field, option))) return clarify(original, candidates, field, [], narrow);
+  return { ...decide(original, matches, [...confirmed, field]), confirmed: true };
+}
+
+// The record worker has a dedicated department filter. Other DB choices must be in its question.
+export function confirmedQuestion({ question, reading }: Candidate) {
+  for (const { field, selected, candidates } of reading.resolution?.fields ?? []) {
+    if (!selected || field === 'originDepartmentName') continue;
+    const text = question.normalize('NFKC');
+    const upper = text.toUpperCase();
+    if (upper.includes(selected.value.toUpperCase())) {
+      // More than one complete identifier can be present in the same utterance.
+      const alternatives = candidates.map(c => c.value.toUpperCase()).filter(value => upper.includes(value));
+      if (alternatives.length > 1) {
+        const start = Math.min(...alternatives.map(v => upper.indexOf(v)));
+        const end = Math.max(...alternatives.map(v => upper.indexOf(v) + v.length));
+        const rest = alternatives.reduce((s, v) => s.replace(v, ''), upper.slice(start, end));
+        if (/^[\s\p{P}\p{Script=Hiragana}]*$/u.test(rest)) question = text.slice(0, start) + selected.value + text.slice(end);
+        else for (const value of alternatives) {
+          if (!selected.value.toUpperCase().includes(value)) question = question.replace(text.slice(upper.indexOf(value), upper.indexOf(value) + value.length), '');
+        }
+      }
+      continue;
+    }
+    const term = [...selected.matchedTerms].sort((a, b) => b.length - a.length)
+      .find(t => t && upper.includes(t.toUpperCase()));
+    const at = term ? upper.indexOf(term.toUpperCase()) : -1;
+    question = term ? text.slice(0, at) + selected.value + text.slice(at + term.length)
+      : text + ' ' + fieldNames[field as Slot] + ' ' + selected.value;
+  }
+  return question;
 }
 
 export async function interpretVoice(input: VoiceRouteInput, reader: BusinessHermesVoiceUnderstanding, deviceId?: string) {
   const started = performance.now();
-  const texts = readings(input);
+  const garbled = isHallucination(input.message);
+  const texts = readings(garbled ? { ...input, repetitionLoop: true } : input);
   // Two explicit periods in a single utterance also represent two possible readings.
   const periods = READABLE_PERIODS.filter(period => input.message.includes(period));
   if (periods.length > 1 && !voiceWords.complex.test(input.message)) {
@@ -220,7 +335,7 @@ export async function interpretVoice(input: VoiceRouteInput, reader: BusinessHer
     const words = businessTerms(text);
     // A roster value introduced only by a reading is a possible condition, not a subject.
     const known = via === 'heard' ? words.size > 0 : [...words].some(word => businessWords.has(word));
-    const type = local.route?.type ?? (local.type === 'operation_guide' ? local.type :
+    const type = garbled ? 'unclear' : local.route?.type ?? (local.type === 'operation_guide' ? local.type :
       fallback(message, local.subjects, known, input.repetitionLoop));
     const reading = local.reading && type === local.type ? local.reading :
       await local.readAfterRouting(type, question) ?? { conditions: {} };

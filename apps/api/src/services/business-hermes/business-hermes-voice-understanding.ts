@@ -31,6 +31,7 @@ type VoiceConditions = {
 export type VoiceReading = {
   conditions: VoiceConditions;
   deviceScope?: string;
+  lookupFailed?: boolean;
   resolution?: BusinessHermesSourceResolution;
   /** Content words that neither the type's examples nor the read conditions explain. */
   unexplained?: string[];
@@ -59,6 +60,11 @@ function unexplained(text: string, keys: readonly string[], readable: readonly s
 }
 
 const NEGATION = /^(?:違う|ちがう|いや|いいえ|そうじゃなく(?:て)?|じゃなくて)$/u;
+export function cancelsVoiceChoice(message: string) {
+  const text = compact(message).replace(/(?:です|ください)$/u, '');
+  return NEGATION.test(text) || /^(?:やめて|取り消し|キャンセル)$/u.test(text);
+}
+
 const LOOKED_UP = ['partNumber', 'originDepartmentName', 'shootingTarget', 'nonconformityNo', 'machineName'] as const;
 
 const bigrams = charBigrams;
@@ -242,9 +248,12 @@ export class BusinessHermesVoiceUnderstanding {
       const department = source.fields.find(f => f.field === 'originDepartmentName');
       if (department?.status === 'ambiguous' && !department.truncated) {
         const byDevice = selectDepartment(department.candidates, device);
-        deviceScope = byDevice?.value;
         const selected = byDevice ?? (department.candidates.length === 1 ? department.candidates[0] : undefined);
-        if (selected) resolution = applySourceCandidateSelection(resolution, [selected]);
+        if (selected) {
+          resolution = applySourceCandidateSelection(resolution, [selected]);
+          if (resolution.fields.some(f => f.field === department.field && f.status !== 'resolved')) return { conditions, lookupFailed: true };
+          deviceScope = byDevice?.value;
+        }
       }
       for (const { field, selected } of resolution.fields) {
         if (!selected || !fields.includes(field)) continue;
@@ -273,7 +282,7 @@ export class BusinessHermesVoiceUnderstanding {
       return { conditions, resolution, deviceScope, ...(unread.length ? { unexplained: unread } : {}) };
     } catch (error) {
       logger.warn({ err: error }, 'Business Hermes voice candidate lookup failed');
-      return { conditions };
+      return { conditions, lookupFailed: true };
     }
   }
 }

@@ -148,7 +148,7 @@ describe('voice record prefetch', () => {
 
   it.each(['ready', 'unavailable', 'rejected', 'abort', 'abort-during-save'])('commits only after successful storage: %s', async outcome => {
     const { ask, prepare, commit } = fixture();
-    const prepared = await prepare(await ask('品番の不適合は'));
+    const prepared = await prepare(await ask('昨日のあの不適合の件は'));
     const controller = new AbortController();
     if (outcome === 'abort') controller.abort();
     const store = vi.fn(async () => {
@@ -173,7 +173,7 @@ describe('voice record prefetch', () => {
       if (outcome === 'error') throw new Error('worker failed');
       return { status: 'unavailable', receipt: { planSource: 'planner' }, answer: '', recordIds: [], elapsedMs: 1, confirmationPending: null };
     });
-    expect(await prepare(await ask('品番の不適合は'))).toMatchObject({ recordFallback: true, recordResult: null });
+    expect(await prepare(await ask('昨日のあの不適合の件は'))).toMatchObject({ recordFallback: true, recordResult: null });
     expect(worker.answer).toHaveBeenCalledOnce();
     expect(measurement).toMatchObject({ voicePrefetch: 'failed', voicePrefetchMs: expect.any(Number) });
     if (outcome === 'unavailable') expect(measurement.voicePrefetchPlanSource).toBe('planner');

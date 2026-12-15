@@ -15,7 +15,7 @@ import { assertConsultationWritable, type BusinessHermesConsultationCaller, type
 import { BusinessHermesScanResolver, type BusinessHermesScanResolution } from './business-hermes-scan.service.js';
 import { BusinessHermesAnswerCache, CACHED_QUESTION_PREFIX, SOURCE_QUESTION_PREFIX, experienceSchema, EXPERIENCE_KIND } from './business-hermes-answer-cache.js';
 import { BusinessHermesPreparedAnswer } from './business-hermes-prepared-answer.js';
-import { askVoiceChoice, pendingVoiceChoice, spokenVoiceSelection, selectVoiceTurn, voiceChoiceDiagnostics, voiceInstructionSummary, voiceDisplayAnswer, voiceInferenceAvailable, storeUnavailableVoiceAnswer, BusinessHermesVoiceAnswer, answerVoiceRecords, voiceGuideFamilies, logVoiceTiming, snapshotVoicePrefetch, markVoiceSentence, prepareVoiceAnswer, resolveWithVoiceReading, voiceReceiptLog, type VoiceRecordSearch, type VoiceTurn, type VoiceMeasurement, type BusinessHermesVoiceInput } from './business-hermes-voice-answer.js';
+import { askVoiceChoice, pendingVoiceChoice, VOICE_CHOICE_KIND, spokenVoiceSelection, selectVoiceTurn, voiceChoiceDiagnostics, voiceRecordSummary, voiceDisplayAnswer, voiceInferenceAvailable, storeUnavailableVoiceAnswer, BusinessHermesVoiceAnswer, answerVoiceRecords, voiceGuideFamilies, logVoiceTiming, snapshotVoicePrefetch, markVoiceSentence, prepareVoiceAnswer, resolveWithVoiceReading, voiceReceiptLog, type VoiceRecordSearch, type VoiceTurn, type VoiceMeasurement, type BusinessHermesVoiceInput } from './business-hermes-voice-answer.js';
 import type { ReceiptLog } from './hermes-search-receipt-log.js';
 import {
   BusinessHermesMcpService,
@@ -732,11 +732,13 @@ export class BusinessHermesConsultationService {
     return detail;
   }
 
-  async get(id: string): Promise<BusinessHermesConsultationDetail | null> {
-    return this.getPage(id);
-  }
+  get(id: string) { return this.getPage(id); }
 
   async getPage(id: string, messageCursor?: string): Promise<BusinessHermesConsultationDetail | null> {
+    return (await this.readPage(id, messageCursor))?.detail ?? null;
+  }
+
+  private async readPage(id: string, messageCursor?: string) {
     if (messageCursor) {
       const cursorMessage = await this.db.businessHermesConsultationMessage.findFirst({ where: { id: messageCursor, consultationId: id }, select: { id: true } });
       if (!cursorMessage) return null;
@@ -754,7 +756,7 @@ export class BusinessHermesConsultationService {
     const messages = [...(hasMore ? row.messages.slice(0, MAX_HISTORY) : row.messages)].reverse();
     const detail = this.toDetail({ ...row, messages });
     detail.messagesNextCursor = hasMore ? detail.messages[0]?.id ?? null : null;
-    return detail;
+    return { detail, choice: pendingVoiceChoice(messages) };
   }
 
   private isConfigured(): boolean {
@@ -905,7 +907,7 @@ export class BusinessHermesConsultationService {
   }
 
   private async performChat(caller: BusinessHermesConsultationCaller, consultationId: string, message: string, selection?: BusinessHermesSelection, scanValue?: string, actor?: BusinessHermesConsultationActor, externalSignal?: AbortSignal, measurement?: LearningMeasurement, clientDeviceId?: string, voice?: BusinessHermesVoiceInput): Promise<BusinessHermesConsultationChatResponse> {
-    const consultation = await this.get(consultationId);
+    const { detail: consultation, choice: savedChoice } = await this.readPage(consultationId) ?? {};
     if (!consultation) return this.failure(consultationId, 'HERMES_CONSULTATION_NOT_FOUND');
     if (externalSignal?.aborted) return this.failure(consultationId, 'HERMES_TIMEOUT');
     const sourceRefinement = (this.answerCache.isEnabled?.() ?? Boolean(this.deps.answerCache?.candidates))
@@ -932,13 +934,11 @@ export class BusinessHermesConsultationService {
       return this.handleSignageApproval(consultation, pendingSignageConfirmation.signageProposal!, selection, actor);
     }
     const pendingSourceCandidate = lastMessage?.confirmation?.title === SOURCE_CANDIDATE_CONFIRMATION_TITLE ? lastMessage.confirmation : undefined;
-    const pendingVoice = pendingSourceCandidate && !scanValue ? pendingVoiceChoice(consultation.messages) : undefined;
+    const pendingVoice = pendingSourceCandidate && !scanValue ? savedChoice : undefined;
+    if (pendingVoice && selection) voice ??= {};
     if (voice && pendingVoice && pendingSourceCandidate) selection ??= spokenVoiceSelection(pendingVoice, pendingSourceCandidate.prompt, message);
-    if (pendingVoice && selection && !pendingVoice.options.includes(selection.option)) {
-      return this.failure(consultationId, 'HERMES_INVALID_SELECTION');
-    }
     if (pendingSourceCandidate && selection && (selection.prompt !== pendingSourceCandidate.prompt
-      || (pendingSourceCandidate.options && !pendingSourceCandidate.options.includes(selection.option)))) {
+      || (pendingVoice ?? pendingSourceCandidate).options?.includes(selection.option) === false)) {
       return this.failure(consultationId, 'HERMES_INVALID_SELECTION');
     }
     const directGuide = Boolean(pendingIntent && selection && intentQuestion
@@ -1163,6 +1163,7 @@ export class BusinessHermesConsultationService {
     const timeout = setTimeout(onAbort, Math.max(500, Math.min(300_000, timeoutMs ?? 180_000)));
     try {
       let parsed: JsonRecord | null = null;
+      const ready = voice && !sourceGrounding ? voiceInferenceAvailable() : undefined;
       const selectedCachedQuestion = pendingIntent && selection?.option.startsWith(CACHED_QUESTION_PREFIX)
         ? selection.option.slice(CACHED_QUESTION_PREFIX.length)
         : voice && voiceTurn && !pendingVoice && !voiceTurn.reading?.deviceScope ? voiceTurn.question : null;
@@ -1194,9 +1195,9 @@ export class BusinessHermesConsultationService {
         }
         logger.info({ consultationId, event: parsed ? 'matched' : 'fallback', recipeVersion: QUESTION_RECIPE_VERSION }, 'Business Hermes prefetch');
       }
-      if (!parsed && voice) parsed = voiceInstructionSummary(voiceTurn, sourceGrounding);
+      if (!parsed && voice) parsed = voiceRecordSummary(voiceTurn, sourceGrounding);
       if (!parsed) {
-        if (voice && !await voiceInferenceAvailable()) return storeUnavailableVoiceAnswer(this.voiceAnswer, context, consultationId, message, voiceTurn, measurement, firstQuestion, controller.signal);
+        if (voice && !await (ready ?? voiceInferenceAvailable())) return storeUnavailableVoiceAnswer(this.voiceAnswer, context, consultationId, message, voiceTurn, measurement, firstQuestion, controller.signal);
         const conversationKey = (await this.db.businessHermesConsultation.findUnique({ where: { id: consultationId }, select: { hermesConversationId: true } }))?.hermesConversationId ?? consultation.id;
         const inference: InferenceMeasurement = { conversationKey, startedAt: new Date().toISOString() };
         measurement?.inferences.push(inference);
@@ -1777,7 +1778,7 @@ export class BusinessHermesConsultationService {
           const learned = Array.isArray(message.searchDiagnostics) ? message.searchDiagnostics.find((entry) => entry?.kind === EXPERIENCE_KIND) : null;
           return learned && experienceSchema.safeParse(learned).success ? { feedback: learned.verdict === 'helpful' || learned.verdict === 'unhelpful' ? learned.verdict : 'pending' as const } : {};
         })(),
-        searchDiagnostics: Array.isArray(message.searchDiagnostics) ? message.searchDiagnostics.filter((entry) => entry?.kind !== 'business-hermes-learning-v1' && entry?.kind !== EXPERIENCE_KIND) : [],
+        searchDiagnostics: Array.isArray(message.searchDiagnostics) ? message.searchDiagnostics.filter((entry) => entry?.kind !== 'business-hermes-learning-v1' && entry?.kind !== EXPERIENCE_KIND && entry?.kind !== VOICE_CHOICE_KIND) : [],
         createdAt: iso(message.createdAt)
       }))
     };

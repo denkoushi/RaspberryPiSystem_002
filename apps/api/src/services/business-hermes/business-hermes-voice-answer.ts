@@ -9,10 +9,10 @@ import { createReceiptLog, type ReceiptLog } from './hermes-search-receipt-log.j
 import { isOperationHowToQuestion, type KioskOperationGuideIndex } from '../assembly/kiosk-operation-guide.service.js';
 import type { GuideFamily } from '../assembly/kiosk-operation-guide-subject.js';
 import type { BusinessHermesConsultationCaller } from './business-hermes-consultation-owner.js';
-import { interpretVoice, confirmVoiceChoice, type VoiceDecision, type VoiceChoice } from './business-hermes-voice-interpretation.js';
-import { voicePatterns } from './business-hermes-voice-patterns.js';
-import { compactVoiceText, isRepetitionLoop } from './business-hermes-voice-vocabulary.js';
-import { BusinessHermesVoiceUnderstanding, type VoiceReading } from './business-hermes-voice-understanding.js';
+import { interpretVoice, confirmVoiceChoice, confirmedQuestion, fieldNames, termDescription, type PendingVoiceChoice, type VoiceDecision, type VoiceChoice } from './business-hermes-voice-interpretation.js';
+import { voicePatterns, voiceWords } from './business-hermes-voice-patterns.js';
+import { compactVoiceText, isRepetitionLoop, vocabularySubject } from './business-hermes-voice-vocabulary.js';
+import { cancelsVoiceChoice, BusinessHermesVoiceUnderstanding, type VoiceReading } from './business-hermes-voice-understanding.js';
 import { BusinessHermesGrindingAnswer } from './business-hermes-grinding-answer.js';
 import type { PrebuiltStatus } from './business-hermes-prebuilt-answer.js';
 import { BusinessHermesVoiceRouter, type VoiceRoute, type VoiceRouteInput } from './business-hermes-voice-router.js';
@@ -29,6 +29,7 @@ export type VoiceTurn = {
   question: string;
   /** 検索を経ずに決まった答えを返す種類か。 */
   direct: boolean;
+  retry?: string;
   reading?: VoiceReading;
   decision?: VoiceDecision;
   prefetch?: RecordPrefetch;
@@ -50,7 +51,7 @@ export type VoiceMeasurement = {
 };
 
 export type VoiceRecordSearch = Pick<HermesSearchTrialService, 'isEnabled' | 'answer'>;
-type AnswerTurn = { question: string; route: Pick<VoiceRoute, 'type'> | null; deviceScope?: string; department?: { value: string; term: string } };
+type AnswerTurn = { question: string; retry?: string; route: Pick<VoiceRoute, 'type'> | null; deviceScope?: string; department?: { value: string; term: string } };
 
 type VoiceRecords = { worker: VoiceRecordSearch | undefined; caller: BusinessHermesConsultationCaller; consultationId: string };
 type RecordPrefetch = {
@@ -157,12 +158,12 @@ export async function prepareVoiceAnswer(
   records?: VoiceRecords
 ) {
   const choice = turn?.decision?.choice;
-  const voiceText = !choice && turn?.direct ? await answer.directText(turn, clientDeviceId) : null;
+  const voiceText = turn?.retry ?? (!choice && turn?.direct ? await answer.directText(turn, clientDeviceId) : null);
   if (voiceText) markVoiceSentence(measurement);
   const type = turn?.route?.type;
   const worker = records?.worker?.isEnabled() ? records.worker : undefined;
   const department = turn?.reading?.resolution?.fields.find(field => field.field === 'originDepartmentName')?.selected;
-  const recordRequest = !choice && !guideFollowUp && turn && worker && (type === 'nonconformity' || type === 'record_search')
+  const recordRequest = !voiceText && !choice && !guideFollowUp && turn && worker && (type === 'nonconformity' || type === 'record_search')
     ? { question: turn.question, route: turn.route, deviceScope: turn.reading?.deviceScope, department: department && departmentFilter(department) }
     : undefined;
   const prefetched = await useRecordPrefetch(turn, recordRequest, measurement);
@@ -213,7 +214,7 @@ type VoiceReadyResponse<C> = {
 
 function decisionTurn(decision: VoiceDecision, elapsedMs: number): VoiceTurn {
   const { type, reading, source, confidence } = decision.best;
-  const question = decision.choice ? decision.original : decision.best.question;
+  const question = decision.choice ? decision.original : decision.confirmed ? confirmedQuestion(decision.best) : decision.best.question;
   const correctedQuestion = question !== decision.original ? question : null;
   const direct = type === 'grinding_schedule' || type === 'grinding_arrived'
     ? !outsideGrindingBoard(decision.original) && !outsideGrindingBoard(question)
@@ -240,14 +241,53 @@ export class BusinessHermesVoiceAnswer {
   }
 
   /** measurement には振り分けの種類と時間を voiceRoute として残す(本番の記録で前後を比べるため)。 */
-  async route(input: { message: string; voice: BusinessHermesVoiceInput; clientDeviceId?: string; history: ReadonlyArray<{ role: string; content: string }>; signal?: AbortSignal;
+  async route(input: { message: string; voice: BusinessHermesVoiceInput; clientDeviceId?: string; history: ReadonlyArray<{ role: string; content: string; searchDiagnostics?: ReadonlyArray<Record<string, unknown>> }>; signal?: AbortSignal;
+    pendingVoice?: PendingVoiceChoice; selection?: { option: string };
     records?: VoiceRecords; measurement?: Record<string, unknown> }): Promise<VoiceTurn> {
-    const { message, voice, history, records } = input;
+    const { message, voice, history, records, pendingVoice, selection } = input;
+    const reply = compactVoiceText(message).replace(/です$/u, '');
+    const filling = pendingVoice && !pendingVoice.options.length && pendingVoice.prompt === voiceQuestion({ ...pendingVoice, prompt: undefined })
+      && !cancelsVoiceChoice(message);
+    if (pendingVoice && (selection || filling)) {
+      const started = performance.now();
+      const decision = await confirmVoiceChoice(pendingVoice, selection?.option ?? reply, this.understanding, input.clientDeviceId);
+      if (decision) {
+        const resumed = decisionTurn(decision, performance.now() - started);
+        const repeated = pendingVoice.repeated && decision.choice && voiceQuestion(decision.choice) === pendingVoice.prompt;
+        return record(repeated ? retryTurn(resumed) : resumed, input.measurement);
+      }
+    }
     const repetitionLoop = isRepetitionLoop(message);
     const previousQuestion = history.slice().reverse().find(entry => entry.role === 'user' && !isRepetitionLoop(entry.content))?.content;
     const decision = await interpretVoice({ message, speechAlternatives: voice.speechAlternatives, previousQuestion, repetitionLoop },
       this.understanding, input.clientDeviceId);
     const turn = decisionTurn(decision, decision.candidateMs);
+    const last = history.at(-1);
+    const text = compactVoiceText(message);
+    if (pendingVoice && cancelsVoiceChoice(message)) return record(retryTurn(turn), input.measurement);
+    if (pendingVoice && decision.best.type === 'unclear') return record(retryTurn(turn, VOICE_UNCLEAR_ANSWER), input.measurement);
+    const fragment = decision.best.type === 'unsupported' ||
+      (decision.best.type === 'complex' && !voiceWords.complex.test(text) && !vocabularySubject({ message }).length);
+    if (pendingVoice && !decision.choice && decision.best.source === 'subject'
+      && fragment && !/[はかてす？?]$/u.test(message)) {
+      // A fragment that did not form a new question may be prompted once more.
+      if (pendingVoice.repeated) return record(retryTurn(turn), input.measurement);
+      return record(decisionTurn({ ...decision, choice: pendingVoice, status: 'clarify' }, decision.candidateMs), input.measurement);
+    }
+    if (pendingVoice?.repeated && decision.choice && voiceQuestion(decision.choice) === last?.content) {
+      return record(retryTurn(turn), input.measurement);
+    }
+    if (last?.role === 'assistant' && last.searchDiagnostics?.some(item => item.kind === 'business-hermes-route-v1'
+      && item.direct === false && (item.route === 'voice_nonconformity' || item.route === 'voice_record_search'))
+      && !decision.choice && text.length <= 20 && fragment) {
+      if (/^(?:第?[\d一二三四五六七八九十]+(?:件目|番目)|(?:もっと|もう少し)?詳しく|(?:その|この|前の|次の|同じ|続き|詳細))/u.test(text)) {
+        const best = { ...decision.best, type: 'record_search' as const, question: message, reading: { conditions: {} } };
+        return record(decisionTurn({ ...decision, status: 'decided', best }, decision.candidateMs), input.measurement);
+      }
+      if (decision.status === 'unsupported' && decision.best.source === 'subject') {
+        return record(retryTurn(turn, 'どの件についてですか。'), input.measurement);
+      }
+    }
     if (repetitionLoop) turn.diagnostic.repetitionLoop = true;
     if (!decision.choice && !turn.route?.correctedQuestion && decision.best.source === 'subject' && decision.best.type === 'nonconformity'
       && records?.worker?.isEnabled() && !input.signal?.aborted) {
@@ -294,7 +334,7 @@ export class BusinessHermesVoiceAnswer {
     measurement: { answerMessageId?: string } | undefined, title: string | undefined, search?: HermesTrialAnswer): Promise<R | VoiceReadyResponse<C>> {
     const evidence = search ? voiceEvidence(search) : [];
     const recordIds = evidence.map(evidenceKey);
-    const needsClarification = search?.status === 'clarification';
+    const needsClarification = Boolean(turn.retry) || search?.status === 'clarification';
     const route = `voice_${turn.route?.type ?? 'unknown'}`;
     const answerMessage = await context.db.businessHermesConsultationMessage.create({ data: {
       consultationId, role: 'assistant', content: answer,
@@ -306,7 +346,7 @@ export class BusinessHermesVoiceAnswer {
     await context.db.businessHermesConsultation.update({ where: { id: consultationId }, data: {
       // An unclear turn keeps Hermes's open question so the next answer still continues it; a garbled text never becomes the title.
       ...(title && turn.route?.type !== 'unclear' ? { title: title.slice(0, 200) } : {}),
-      ...(turn.route?.type === 'unclear' ? {} : { openQuestions: [] }) } });
+      ...(turn.route?.type === 'unclear' && !turn.retry ? {} : { openQuestions: [] }) } });
     const updated = await context.get(consultationId);
     if (!updated) return context.failure(consultationId, 'HERMES_CONSULTATION_NOT_FOUND');
     return { status: 'ready' as const, message: answer, evidence, evidenceVisible: false, evidenceVisibleIds: [], recordIds,
@@ -321,27 +361,55 @@ function record(turn: VoiceTurn, measurement: Record<string, unknown> | undefine
   return turn;
 }
 
-export function pendingVoiceChoice(messages: ReadonlyArray<{ role: string; searchDiagnostics: ReadonlyArray<Record<string, unknown>> }>) {
+function retryTurn(turn: VoiceTurn, retry = 'もう一度言ってください。'): VoiceTurn {
+  return { ...turn, retry, direct: true, decision: undefined, route: { type: 'unclear', correctedQuestion: null, restatement: voicePatterns.unclear.restatement },
+    diagnostic: { ...turn.diagnostic, type: 'unclear' } };
+}
+
+export const VOICE_CHOICE_KIND = 'business-hermes-voice-choice-v1';
+const CONFIRMED_KIND = 'business-hermes-voice-confirmed-v1';
+
+export function pendingVoiceChoice(messages: ReadonlyArray<{ role: string; content: string; searchDiagnostics: unknown }>): PendingVoiceChoice | undefined {
   const previous = messages.at(-2);
-  if (previous?.role !== 'user') return;
-  return previous.searchDiagnostics.find(item => item.kind === 'business-hermes-voice-choice-v1')?.choice as VoiceChoice | undefined;
+  if (previous?.role !== 'user' || !Array.isArray(previous.searchDiagnostics)) return;
+  const choice = previous.searchDiagnostics.find(item => item?.kind === VOICE_CHOICE_KIND)?.choice as VoiceChoice | undefined;
+  if (!choice) return;
+  const repeated = messages.at(-3)?.content === messages.at(-1)?.content;
+  let original = previous.content;
+  const confirmed: string[] = [];
+  for (let i = messages.length - 2; i >= 0; i -= 2) {
+    const user = messages[i]!;
+    const answer = Array.isArray(user.searchDiagnostics) && user.searchDiagnostics.find(item => item?.kind === CONFIRMED_KIND);
+    if (answer) { confirmed.push(answer.field); original = answer.original; }
+    else if (messages[i - 1]?.content !== messages[i + 1]?.content) { original = user.content; break; }
+  }
+  return { ...choice, original, confirmed, repeated, prompt: messages.at(-1)?.content };
 }
 
 export function spokenVoiceSelection(choice: VoiceChoice, prompt: string, message: string) {
   const term = compactVoiceText(message).replace(/(?:です|でお願いします|お願いします)$/u, '');
-  if (!term) return;
+  if (!term || cancelsVoiceChoice(message)) return;
   const exact = choice.options.find(option => compactVoiceText(option) === term);
   if (exact) return { prompt, option: exact };
-  if (choice.options.length === 1 && term === 'はい') return { prompt, option: choice.options[0]! };
+  const ordinal = term.match(/^([1-5])番(?:目)?$/u);
+  const index = ordinal ? Number(ordinal[1]) - 1 : /^(最初|前のほう)$/u.test(term) ? 0
+    : /^(最後|後の(?:ほう|方))$/u.test(term) ? choice.options.length - 1
+    : choice.options.length === 1 && /^(はい|そう|それで)$/u.test(term) ? 0 : -1;
+  if (choice.options[index]) return { prompt, option: choice.options[index] };
   const matches = choice.options.filter(option => compactVoiceText(option).includes(term));
   if (matches.length === 1 && term.length >= 2) return { prompt, option: matches[0]! };
 }
 
-export function resumeVoiceChoice(choice: VoiceChoice, option: string | undefined, measurement?: Record<string, unknown>) {
-  return record(decisionTurn(confirmVoiceChoice(choice, option), 0), measurement);
-}
-
-export function voiceQuestion({ field, options }: VoiceChoice) {
+export function voiceQuestion({ field, options, prompt }: VoiceChoice) {
+  if (prompt) return prompt;
+  if (!options.length && field !== 'type' && field !== 'term') return 'どの' + fieldNames[field] + 'ですか。';
+  if (field === 'term') {
+    const numbered = options.map((term, index) => {
+      const description = termDescription(term);
+      return (index + 1) + '番 ' + term + (description ? '（' + description + '）' : '');
+    });
+    return numbered.join('、') + (options.length === 2 ? ' のどちらですか。' : ' のどれですか。') + '番号で答えてください。';
+  }
   if (options.length === 1) return options[0] + 'でよいですか。';
   if (field === 'originDepartmentName') {
     const factories = options.map(option => option.match(/^(.+?工場)/u)?.[1]);
@@ -488,9 +556,9 @@ export function storeUnavailableVoiceAnswer<R, C>(
     turn ?? { question: message, route: null }, measurement, firstQuestion ? message : undefined);
 }
 
-export function voiceInstructionSummary(turn?: VoiceTurn, grounding?: BusinessHermesGroundedSearch) {
-  if (!grounding?.conditions || !grounding.result || turn?.route?.type !== 'work_instruction'
-    || turn.diagnostic.source !== 'vocabulary') return null;
+export function voiceRecordSummary(turn?: VoiceTurn, grounding?: BusinessHermesGroundedSearch) {
+  if (!grounding?.conditions || !grounding.result || !turn?.route ||
+    !['nonconformity', 'work_instruction', 'record_search'].includes(turn.route.type)) return null;
   const summary = groundedAnswerMessage(grounding, { recordCount: grounding.evidence.length, recordView: 'detail' });
   return summary ? { status: 'completed', output_text: JSON.stringify({ message: summary, needsClarification: false }) } : null;
 }
@@ -502,13 +570,13 @@ export function voiceDisplayAnswer(answer: string, turn?: VoiceTurn, measurement
   return displayAnswer;
 }
 
-export function voiceChoiceDiagnostics(choice: VoiceChoice | undefined, pendingVoice: VoiceChoice | undefined,
-  selection: { option: string } | undefined, message: string, voiceTurn?: VoiceTurn) {
+export function voiceChoiceDiagnostics(choice: VoiceChoice | undefined, pendingVoice: PendingVoiceChoice | undefined,
+  selection: { option: string; prompt: string } | undefined, message: string, voiceTurn?: VoiceTurn) {
   return [
-    ...(choice ? [{ kind: 'business-hermes-voice-choice-v1', choice }] : []),
-    ...(pendingVoice && selection && voiceTurn?.decision?.status === 'decided' ? [{
-      kind: 'business-hermes-voice-confirmed-v1', original: pendingVoice.original, reply: message,
-      option: selection.option, question: voiceTurn.question, type: voiceTurn.route?.type,
+    ...(choice ? [{ kind: VOICE_CHOICE_KIND, choice: { field: choice.field, options: choice.options, candidates: choice.candidates } }] : []),
+    ...(pendingVoice && voiceTurn?.decision?.confirmed ? [{
+      kind: CONFIRMED_KIND, original: pendingVoice.original, field: pendingVoice.field, prompt: pendingVoice.prompt, reply: message,
+      option: selection?.option ?? compactVoiceText(message).replace(/です$/u, ''), question: confirmedQuestion(voiceTurn.decision.best), type: voiceTurn.route?.type,
       via: voiceTurn.decision.best.via, conditions: voiceTurn.reading?.conditions
     }] : [])
   ];
@@ -524,12 +592,12 @@ export function askVoiceChoice<R>(choice: VoiceChoice, measurement: VoiceMeasure
 export async function selectVoiceTurn(
   answer: Pick<BusinessHermesVoiceAnswer, 'route'> & Partial<Pick<BusinessHermesVoiceAnswer, 'repetitionTurn'>>,
   input: Omit<Parameters<BusinessHermesVoiceAnswer['route']>[0], 'voice'> & {
-    voice?: BusinessHermesVoiceInput; pendingVoice?: VoiceChoice; selection?: { option: string }; scanValue?: string;
+    voice?: BusinessHermesVoiceInput; scanValue?: string;
     canRoute: () => boolean;
   }
 ) {
   const { pendingVoice, voice, selection, scanValue, message, history, signal, measurement, clientDeviceId, records } = input;
-  if (pendingVoice && (voice || selection)) return resumeVoiceChoice(pendingVoice, selection?.option, measurement);
+  if (pendingVoice && (voice || selection)) return answer.route({ ...input, voice: voice ?? {} });
   if (selection || scanValue) return undefined;
   if (voice) return input.canRoute() ? answer.route({ message, voice, clientDeviceId, history, signal, measurement, records }) : undefined;
   // A garbled Whisper loop is asked again on the other paths too; the app does not mark every voice question yet.
