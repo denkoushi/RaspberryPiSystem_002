@@ -57,10 +57,13 @@ internal class GrindingVoiceChat(
     @Volatile private var attempt = 0
     private val answerRequests = ArrayDeque<Long>()
     private var poll: Future<*>? = null
-    private val timeout = Runnable { finishAnswer("答えを受け取れませんでした") }
+    private val timeout = Runnable { finishAnswer("答えを受け取れませんでした", received = false) }
     @Volatile private var pendingAnswerId: String? = null
     val waitingForAnswer get() = pendingAnswerId != null
     private var deferredSpeech: String? = null
+    private var deferredSpeechId: String? = null
+    // The question whose real answer arrives after "調べます"; its marks are sent again with the late times.
+    @Volatile private var late: GrindingLateMarks? = null
     private var voiceStatus = ""
     @Volatile private var timing: GrindingVoiceTiming? = null
     private lateinit var api: GrindingApi
@@ -184,6 +187,7 @@ internal class GrindingVoiceChat(
         trace.consultationId = id
         // Only dispatching another chat supersedes the previous answer.
         stopWaiting()
+        late = null
         request({
             val sentAt = SystemClock.elapsedRealtime()
             trace.chatSendMs = trace.elapsed(sentAt)
@@ -198,6 +202,7 @@ internal class GrindingVoiceChat(
                 return@request
             }
             pendingAnswerId = reply.pendingAnswerId
+            if (reply.pendingAnswerId != null) late = GrindingLateMarks(trace)
             messages.add(false to reply.message)
             end("")
             speak(grindingReplySpeech(reply.message, reply.pendingAnswerId), trace.utteranceId)
@@ -249,21 +254,31 @@ internal class GrindingVoiceChat(
         poll = null
     }
 
-    private fun finishAnswer(message: String) {
+    private fun finishAnswer(message: String, received: Boolean = true) {
         stopWaiting()
         messages.add(false to message)
         // A newer recording or transcription owns the current phase and status.
         showStatus(if (state.busy) voiceStatus else "")
         val sentence = grindingReplySpeech(message, null)
-        if (grindingAnswerSpeechDeferred(state.phase, foreground)) deferredSpeech = sentence
-        else speak(sentence, UUID.randomUUID().toString())
+        val speechId = UUID.randomUUID().toString()
+        late?.let {
+            if (received) {
+                it.trace.lateAnswerReceivedMs = it.trace.elapsed(SystemClock.elapsedRealtime())
+                it.speechId = speechId
+            } else late = null
+        }
+        if (grindingAnswerSpeechDeferred(state.phase, foreground)) {
+            deferredSpeech = sentence
+            deferredSpeechId = speechId
+        } else speak(sentence, speechId)
         finished()
     }
 
     private fun speakDeferredAnswer() {
         val sentence = deferredSpeech ?: return
         deferredSpeech = null
-        speak(sentence, UUID.randomUUID().toString())
+        speak(sentence, deferredSpeechId ?: UUID.randomUUID().toString())
+        deferredSpeechId = null
     }
 
     private fun speak(sentence: String, speechId: String) {
@@ -293,11 +308,16 @@ internal class GrindingVoiceChat(
     // The TTS callback can race with cancellation on the main thread.
     @Synchronized
     private fun report(outcome: String, speechId: String? = null, started: Long? = null) {
+        late?.let { if (speechId != null && it.speechId == speechId) return reportLate(it, outcome, started) }
         val trace = timing ?: return
         if (speechId != null && speechId != trace.utteranceId) return
         timing = null
         val id = trace.consultationId
         val start = started?.let(trace::elapsed)
+        late?.takeIf { it.trace === trace }?.let {
+            it.outcome = outcome
+            it.ttsStartMs = start
+        }
         val marks = trace.recording?.let { trace.marks(outcome, start) }
         if (marks == null) {
             Log.i("GrindingVoiceChat", "utteranceId=${trace.utteranceId} outcome=$outcome marks=$marks")
@@ -308,6 +328,21 @@ internal class GrindingVoiceChat(
         worker.execute {
             runCatching { client.voiceTiming(id, trace.utteranceId, marks, delay) }.onFailure {
                 Log.w("GrindingVoiceChat", "voice timing failed utteranceId=${trace.utteranceId} marks=$marks")
+            }
+        }
+    }
+
+    // Sends the question's marks again under the same utteranceId; the API keeps the latest copy.
+    private fun reportLate(pending: GrindingLateMarks, outcome: String, started: Long?) {
+        late = null
+        val trace = pending.trace
+        val first = pending.outcome ?: return
+        if (trace.recording == null) return
+        val marks = trace.marks(first, pending.ttsStartMs, started?.takeIf { outcome == "spoken" }?.let(trace::elapsed))
+        val client = api
+        worker.execute {
+            runCatching { client.voiceTiming(trace.consultationId, trace.utteranceId, marks, null) }.onFailure {
+                Log.w("GrindingVoiceChat", "late voice timing failed utteranceId=${trace.utteranceId} marks=$marks")
             }
         }
     }
@@ -363,7 +398,10 @@ internal class GrindingVoiceChat(
     }
 
     fun clear(forScan: Boolean = false) {
-        if (!forScan) stopWaiting()
+        if (!forScan) {
+            stopWaiting()
+            late = null
+        }
         report("cancelled")
         ++attempt
         recorder?.cancel()
@@ -374,6 +412,7 @@ internal class GrindingVoiceChat(
             speakDeferredAnswer()
         } else {
             deferredSpeech = null
+            deferredSpeechId = null
             messages.clear()
         }
         screen.hideVoice()
@@ -387,4 +426,10 @@ internal class GrindingVoiceChat(
     }
 
     private companion object { const val CONSULTATION_REUSE_MS = 10 * 60 * 1000L }
+}
+
+private class GrindingLateMarks(val trace: GrindingVoiceTiming) {
+    @Volatile var outcome: String? = null
+    @Volatile var ttsStartMs: Long? = null
+    @Volatile var speechId: String? = null
 }

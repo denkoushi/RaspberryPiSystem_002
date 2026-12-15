@@ -122,6 +122,13 @@ class GrindingVoiceTest {
         assertEquals(2120L, spoken["ttsStartMs"])
         assertEquals(2000L, spoken["answerReceivedMs"])
         assertNull(cancelled["answerReceivedMs"])
+        assertTrue(spoken.containsKey("lateAnswerReceivedMs"))
+        assertNull(spoken["lateTtsStartMs"])
+        trace.lateAnswerReceivedMs = trace.elapsed(15000)
+        val late = trace.marks("spoken", trace.elapsed(7120), trace.elapsed(15200))
+        assertEquals(10000L, late["lateAnswerReceivedMs"])
+        assertEquals(10200L, late["lateTtsStartMs"])
+        assertEquals(2120L, late["ttsStartMs"])
     }
 
     private fun cover(now: Long, asleep: Boolean = false, blocked: Boolean = false): Gesture {
