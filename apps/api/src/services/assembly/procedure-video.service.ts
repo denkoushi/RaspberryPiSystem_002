@@ -20,7 +20,6 @@ import type { ProcedureMaterialVideo } from './procedure-material-gmail-packet-r
 import { lockByTextKey } from '../../lib/advisory-lock.js';
 import { isMissingFileError } from '../../lib/fs-errors.js';
 import { runAssemblyTransaction } from './assembly-transaction.js';
-import { AssemblyTemplateAccessService } from './assembly-template-access.service.js';
 
 export const procedureVideoLinksInclude = {
   orderBy: [{ pageIndex: 'asc' as const }, { sortOrder: 'asc' as const }],
@@ -70,7 +69,6 @@ export class ProcedureVideoService {
   constructor(
     private readonly db = defaultPrisma,
     private readonly store: DurableFileStorePort = getFileStorageRuntime().store,
-    private readonly access = new AssemblyTemplateAccessService(),
     private readonly transcoder: ProcedureVideoTranscoderPort = new FfmpegProcedureVideoTranscoderAdapter(),
   ) {}
 
