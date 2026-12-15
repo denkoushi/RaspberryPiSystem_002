@@ -161,7 +161,7 @@ export async function registerBusinessHermesRoutes(
     reply.raw.once('close', onClose);
     try {
       const answer = await consultationService.waitVoiceAnswer?.(id, pendingAnswerId, await consultationCaller(request),
-        Math.min(waitMs, 25_000), controller.signal);
+        waitMs, controller.signal);
       if (answer === undefined) return reply.code(404).send({ code: 'BUSINESS_HERMES_VOICE_ANSWER_NOT_FOUND' });
       if (answer === null) return reply.code(204).send();
       return answer;

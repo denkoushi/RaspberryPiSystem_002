@@ -63,7 +63,10 @@ export class VoiceLateAnswers {
     }
     const entry = this.entries.get(id);
     if (!entry || entry.consultationId !== consultationId || Date.now() >= entry.expiresAt) return undefined;
-    const boundedWaitMs = Math.min(Math.max(Number.isFinite(waitMs) ? waitMs : 0, 0), MAX_VOICE_LATE_WAIT_MS);
+    // Compare, not Math.min: a guarded value is what static analysis accepts as bounded.
+    let boundedWaitMs = 0;
+    if (waitMs > 0 && waitMs <= MAX_VOICE_LATE_WAIT_MS) boundedWaitMs = waitMs;
+    else if (waitMs > MAX_VOICE_LATE_WAIT_MS) boundedWaitMs = MAX_VOICE_LATE_WAIT_MS;
     if (!entry.answer && boundedWaitMs > 0 && !signal?.aborted) {
       await new Promise<void>(resolve => {
         const resume = () => {
