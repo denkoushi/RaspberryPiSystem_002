@@ -1,6 +1,7 @@
 import { useEffect, useRef } from 'react';
 
 import { readProductionBuildConfig } from '../../config/productionBuildConfig';
+import { isKioskInputLocked } from '../kiosk/connectivity/kioskInputLock';
 export type BarcodeAgentStreamPayload = {
   type: string;
   text: string;
@@ -67,7 +68,7 @@ export function useSerialBarcodeStream(
       try {
         socket = new WebSocket(resolvedUrl);
         socket.onmessage = (message) => {
-          if (!isMounted) return;
+          if (!isMounted || isKioskInputLocked()) return;
           try {
             const payload = JSON.parse(message.data) as BarcodeAgentStreamPayload;
             if (payload.type !== 'barcodeScan' || typeof payload.text !== 'string') {

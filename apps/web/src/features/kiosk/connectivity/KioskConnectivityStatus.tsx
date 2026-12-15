@@ -6,6 +6,7 @@ import { PLANNING_BOARD_NO_CACHE_HEADERS } from '../grindingPlanningBoard/offlin
 import { usePlanningBoardOfflineConfig } from '../grindingPlanningBoard/offline/usePlanningBoardOfflineConfig';
 
 import { KIOSK_CONNECTIVITY_BAND_HEIGHT, KioskConnectivityBand } from './KioskConnectivityBand';
+import { hasOwnOfflineIndicator, setKioskInputLocked, useKioskInputLocked } from './kioskInputLock';
 
 import type { BoardOfflineConfig } from '../grindingPlanningBoard/offline/planningBoardOfflineConfig';
 
@@ -13,12 +14,12 @@ import type { BoardOfflineConfig } from '../grindingPlanningBoard/offline/planni
  * Offline band for the kiosk screens. Stays mounted while hidden (the planning board shows its own band),
  * so moving between screens keeps the state and the time the connection was lost.
  */
-export function KioskConnectivityStatus({ hidden }: { hidden: boolean }) {
+export function KioskConnectivityStatus({ hidden, pathname = '' }: { hidden: boolean; pathname?: string }) {
   const config = usePlanningBoardOfflineConfig();
-  return config.enabled ? <Monitor config={config} hidden={hidden} /> : null;
+  return config.enabled ? <Monitor config={config} hidden={hidden} pathname={pathname} /> : null;
 }
 
-function Monitor({ config, hidden }: { config: BoardOfflineConfig; hidden: boolean }) {
+function Monitor({ config, hidden, pathname }: { config: BoardOfflineConfig; hidden: boolean; pathname: string }) {
   const lastSuccessAt = useRef(Date.now());
   const runtime = useMemo(() => ({
     lifecycle: 0,
@@ -55,6 +56,14 @@ function Monitor({ config, hidden }: { config: BoardOfflineConfig; hidden: boole
 
   // Refreshing lasts only until the effect above reports it; counting it avoids a frame without the band.
   const offline = phase === 'offline' || phase === 'refreshing';
+  // Phone and viewer screens keep working from their own stored data, so only the other screens stop taking input.
+  const lock = offline && !hasOwnOfflineIndicator(pathname);
+  useLayoutEffect(() => {
+    setKioskInputLocked(lock);
+    if (lock && document.activeElement instanceof HTMLElement) document.activeElement.blur();
+    return () => { setKioskInputLocked(false); };
+  }, [lock]);
+  const locked = useKioskInputLocked();
   const shown = !hidden && (offline || recoveredUntil !== null);
   // Same contract as the phone band: the layout and the phones' fixed frames start below this height.
   useLayoutEffect(() => {
@@ -66,9 +75,13 @@ function Monitor({ config, hidden }: { config: BoardOfflineConfig; hidden: boole
   const since = useRef<number | null>(null);
   if (!offline) since.current = null;
   else if (since.current === null) since.current = lastSuccessAt.current;
-  if (!shown) return null;
+  const cover = locked ? <div className="fixed inset-0 z-[1000]" aria-hidden /> : null;
+  if (!shown) return cover;
   // Below dialogs (z-50), so the band never covers their close buttons.
-  return <div className="fixed inset-x-0 top-0 z-[45]">
-    <KioskConnectivityBand offline={offline} since={since.current} sinceLabel="から" />
-  </div>;
+  return <>
+    <div className="fixed inset-x-0 top-0 z-[45]">
+      <KioskConnectivityBand offline={offline} since={since.current} sinceLabel="から" />
+    </div>
+    {cover}
+  </>;
 }

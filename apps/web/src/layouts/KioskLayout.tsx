@@ -14,6 +14,7 @@ import {
 } from '../constants/viewportLayout';
 import { KIOSK_ASSEMBLY_ARRIVAL_PATH, KIOSK_ASSEMBLY_CHECK_SHEETS_PATH, KIOSK_ASSEMBLY_MANUALS_PATH, KIOSK_ASSEMBLY_MANUALS_WORKSHOP_PATH, KIOSK_ASSEMBLY_PHOTO_PROCESS_DRAFT_PATH } from '../features/assembly/assemblyRoutes';
 import { KioskConnectivityStatus } from '../features/kiosk/connectivity/KioskConnectivityStatus';
+import { hasOwnOfflineIndicator } from '../features/kiosk/connectivity/kioskInputLock';
 import { PLANNING_BOARD_BANNER_SLOT } from '../features/kiosk/grindingPlanningBoard/offline/PlanningBoardConnectivityBanner';
 import { useInventoryOutboxReplay } from '../features/kiosk/inventory/offline/useInventoryOutboxReplay';
 import { InventoryNfcRouter } from '../features/kiosk/InventoryNfcRouter';
@@ -41,13 +42,6 @@ import type { TimedHoverRevealCloseReason } from '../hooks/useTimedHoverReveal';
 
 function proveKioskNfcReady(signal: AbortSignal) {
   return proveNfcRuntimeReady(resolveNfcRuntimeContract(), { signal });
-}
-
-// Phone and viewer screens show their own offline marks and lay out their own top band.
-const OWN_OFFLINE_INDICATOR_PREFIXES = ['/kiosk/mobile-placement', '/kiosk/inventory/haizen', '/kiosk/purchase-order-lookup', '/kiosk/viewer'];
-function hasOwnOfflineIndicator(pathname: string) {
-  const path = pathname.replace(/\/$/, '');
-  return OWN_OFFLINE_INDICATOR_PREFIXES.some((prefix) => path === prefix || path.startsWith(`${prefix}/`));
 }
 
 export function KioskLayout() {
@@ -115,7 +109,7 @@ export function KioskLayout() {
       )}
     >
       {planningBoardRoute && <div id={PLANNING_BOARD_BANNER_SLOT} className="relative z-[100] shrink-0" />}
-      <KioskConnectivityStatus hidden={planningBoardRoute || hasOwnOfflineIndicator(location.pathname)} />
+      <KioskConnectivityStatus pathname={location.pathname} hidden={planningBoardRoute || hasOwnOfflineIndicator(location.pathname)} />
       {/* 設定変更を監視してリダイレクト */}
       <KioskRedirect />
       <InventoryNfcRouter />
