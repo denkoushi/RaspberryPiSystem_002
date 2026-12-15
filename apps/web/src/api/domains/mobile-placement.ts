@@ -234,7 +234,7 @@ export async function snapFseibanTokens(payload: { tokens: string[]; text?: stri
 /** 部品配膳（製造order番号・棚のみ。Item は更新しない） */
 export type ShelfPick = {
   suggestedShelfCodes?: string[];
-  pickedVia?: 'tile' | 'scan' | 'voice';
+  pickedVia?: 'tile' | 'scan' | 'voice' | 'picker' | null;
   pickMs?: number | null;
 };
 

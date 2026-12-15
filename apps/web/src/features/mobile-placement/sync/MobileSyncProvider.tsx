@@ -34,7 +34,6 @@ export function MobileSyncProvider({ children }: { children: ReactNode }) {
     const cleanup = [
       haizen.onSent(() => {
         invalidateShelves();
-        void client.invalidateQueries({ queryKey: mobilePlacementQueryKeys.partShelfHistory });
         void client.invalidateQueries({ queryKey: mobilePlacementQueryKeys.orderPlacementBranchesAll });
       }),
       shelf.onSent(invalidateShelves),

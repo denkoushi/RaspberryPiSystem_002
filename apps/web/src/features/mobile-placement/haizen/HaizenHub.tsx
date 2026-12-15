@@ -164,7 +164,7 @@ export function HaizenHub({ mp, sheet, setSheet, shelves, branches, onNavigate, 
   const placeDisabled = !hasPlaceSlip || selectedBranchNo === null;
   const listDisabled = tab === 'verify' ? verifyDisabled : placeDisabled;
   const readyAt = useRef<number | null>(null);
-  const lastPick = useRef<Partial<Record<'place' | 'verify', ShelfPick>>>({});
+  const lastPick = useRef<Partial<Record<'place' | 'verify', ShelfPick & { code: string }>>>({});
   useEffect(() => {
     readyAt.current = listDisabled || shelves.isLoading || shelves.isError ? null : performance.now();
   }, [tab, listDisabled, activeNumber, activeBranchNo, shelves.isLoading, shelves.isError]);
@@ -182,8 +182,12 @@ export function HaizenHub({ mp, sheet, setSheet, shelves, branches, onNavigate, 
     // Saved on the phone first; the send continues in the background so a weak link never holds the button.
     const clientRecordId = createHaizenClientRecordId();
     if (tab === 'verify' && !flow.resumed) void mp.linkLastVerifyRecord(clientRecordId).catch(() => console.warn('Verify record could not be linked'));
+    const last = lastPick.current[tab];
+    const pick = last?.code === activeShelfCode ? last : null;
     const sending = queue.submit({
-      pickMs: null, ...lastPick.current[tab],
+      suggestedShelfCodes: pick?.pickedVia === 'picker' ? undefined : priorityShelfCodes.slice(0, 5),
+      pickedVia: pick?.pickedVia ?? null,
+      pickMs: pick?.pickMs ?? null,
       clientRecordId, slipKind: tab === 'verify' || placeSlip?.kind === 'mo' ? 'manufacturing_order' : 'purchase_order',
       number: activeNumber, shelfCode: activeShelfCode, scannedAt: tab === 'verify' ? verifyScannedAt : scannedAt, branchNo: activeBranchNo
     });
@@ -222,7 +226,7 @@ export function HaizenHub({ mp, sheet, setSheet, shelves, branches, onNavigate, 
   const priorityShelfCodes = rankPartShelves(history, tab === 'verify' ? verifyShelves : registeredShelves);
   const pickShelf = (code: string, pickedVia: ShelfPick['pickedVia']) => {
     lastPick.current[tab] = {
-      suggestedShelfCodes: priorityShelfCodes.slice(0, 5),
+      code,
       pickedVia,
       pickMs: readyAt.current === null ? null : Math.round(performance.now() - readyAt.current)
     };
@@ -359,7 +363,7 @@ export function HaizenHub({ mp, sheet, setSheet, shelves, branches, onNavigate, 
     </div>
     {sheet === 'shelves' && <HaizenShelfPhotoPicker wide={embedded} shelfCounts={tab === 'verify' && targetFseiban ? scheduleShelfCounts : undefined} shelves={shelves.data?.shelves ?? []} previousShelfCodes={previousShelfCodes}
       loading={shelves.isLoading} error={shelves.isError} onRetry={() => void shelves.refetch()} selected={activeShelfCode}
-      onSelect={selectTile} onVoiceSelect={selectVoice} onClose={() => setSheet(null)}
+      onSelect={(code) => pickShelf(code, 'picker')} onClose={() => setSheet(null)}
       onScan={() => { setSheet(null); mp.setScanField('shelf'); }} onMaster={onShelfMaster} />}
     {((sheet === 'menu' && onNavigate) || sheet === 'inputs') && <HaizenSheet title={sheet === 'menu' ? 'ほかの画面' : '部品番号・手入力'} onClose={() => setSheet(null)}>
       {sheet === 'menu' && onNavigate && <div className="grid grid-cols-2 gap-2">

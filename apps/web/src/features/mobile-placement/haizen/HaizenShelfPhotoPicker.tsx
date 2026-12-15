@@ -143,6 +143,7 @@ export function HaizenShelfPhotoList({ priorityShelfCodes, onVoiceSelect, shelfC
             {machineName ?? 'その他'}<small className={`text-xs ${hp.muted}`}>{group.length}棚</small>
           </h3>}
           {group.map((s) => <HaizenShelfPhotoTile key={s.shelfCodeRaw} shelf={s} compact={compact}
+            priority={compact && priorityShelfCodes?.includes(s.shelfCodeRaw)}
             selected={selected === s.shelfCodeRaw} previous={s.shelfCodeRaw === previousShelfCodes[0]}
             count={shelfCounts?.[s.shelfCodeRaw]} disabled={disabled} onClick={() => {
               setSpeechFilter(null);
@@ -171,17 +172,18 @@ export function HaizenShelfPhotoList({ priorityShelfCodes, onVoiceSelect, shelfC
   </>;
 }
 
-export function HaizenShelfPhotoTile({ shelf: s, compact, selected, previous, count, disabled, onClick }: {
+export function HaizenShelfPhotoTile({ shelf: s, priority, compact, selected, previous, count, disabled, onClick }: {
   shelf: RegisteredShelfEntryDto;
   compact: boolean;
   selected: boolean;
+  priority?: boolean;
   previous?: boolean;
   count?: number;
   disabled?: boolean;
   onClick: () => void;
 }) {
   return <button type="button" aria-label={`棚 ${[s.machineName, s.direction, s.displayLabel].filter(Boolean).join(' ') || '写真'}`} aria-pressed={selected} disabled={disabled}
-    data-machine={s.machineName} className={`relative overflow-hidden rounded-[14px] ${compact ? "border-[3px] border-[var(--hp-panel)]" : "border-2 border-[var(--hp-line)]"} bg-[var(--hp-panel)] text-left aria-pressed:border-[var(--hp-shelf)]`}
+    data-machine={priority ? undefined : s.machineName} className={`relative overflow-hidden rounded-[14px] ${compact ? "border-[3px] border-[var(--hp-panel)]" : "border-2 border-[var(--hp-line)]"} bg-[var(--hp-panel)] text-left aria-pressed:border-[var(--hp-shelf)]`}
     onClick={onClick}>
     <span className="relative block">
       <ShelfPhoto shelf={s} label={s.direction || s.displayLabel || '棚'} className="aspect-[4/3] w-full" />

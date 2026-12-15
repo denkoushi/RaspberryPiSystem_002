@@ -21,6 +21,7 @@ import { useRegisteredShelves } from '../useRegisteredShelves';
 import { verifyRecordStore } from '../verify-records/verifyRecordStore';
 
 import { HaizenHub } from './HaizenHub';
+import { HaizenShelfPhotoList } from './HaizenShelfPhotoPicker';
 import { haizenOfflineQueueStore } from './offline/haizenOfflineQueueStore';
 
 import type { HaizenHubSheet } from './HaizenHub';
@@ -147,8 +148,8 @@ describe('part shelf history', () => {
   it.each(['mo', 'po'] as const)('uses cached history and local %s data offline', async (kind) => {
     vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(false);
     localStorage.setItem('mobile-placement-part-shelf-history-v1', JSON.stringify({ history }));
-    vi.spyOn(mobileLocalDataStore, 'listScheduleByProductNo').mockResolvedValue([{ fhincd: 'PART1' } as never]);
-    vi.spyOn(mobileLocalDataStore, 'lookupPurchase').mockResolvedValue({ rows: [{ purchasePartCodeRaw: 'PART1' }] } as never);
+    vi.spyOn(mobileLocalDataStore, 'listScheduleByProductNo').mockResolvedValue([{ fhincd: 'PART1-001' } as never]);
+    vi.spyOn(mobileLocalDataStore, 'lookupPurchase').mockResolvedValue({ rows: [{ purchasePartCodeRaw: 'PART1(A)-002' }] } as never);
     mount();
     typePlaceSlip(kind);
     fireEvent.click(screen.getByRole('button', { name: '分配1' }));
@@ -161,6 +162,44 @@ describe('part shelf history', () => {
     await waitFor(async () => expect((await haizenOfflineQueueStore.list())[0]).toMatchObject({
       shelfCode: 'A-04', pickedVia: 'tile', pickMs: expect.any(Number), suggestedShelfCodes: ['A-04', 'A-03']
     }));
+  });
+
+  it('updates suggestions after sync and records them when reusing the shelf', async () => {
+    vi.mocked(getPartShelfHistory).mockResolvedValue({ history });
+    const read = vi.spyOn(mobileLocalDataStore, 'listScheduleByProductNo').mockResolvedValue([]);
+    const versions = vi.spyOn(mobileLocalDataStore, 'versions').mockResolvedValue({});
+    const subscribe = vi.spyOn(mobileLocalDataStore, 'subscribe');
+    mount();
+    typePlaceSlip();
+    await chooseShelf();
+    fireEvent.click(screen.getByRole('button', { name: 'ここに置く' }));
+    await waitFor(() => expect(registerOrderPlacement).toHaveBeenCalledOnce());
+    typePlaceSlip('mo', 'NEXT');
+    fireEvent.click(screen.getByRole('button', { name: '分配1' }));
+    await waitFor(() => expect(read).toHaveBeenCalledWith('NEXT'));
+    read.mockResolvedValue([{ fhincd: 'PART1' } as never]);
+    versions.mockResolvedValue({ schedule: { version: 'v2' } as never });
+    await act(async () => { subscribe.mock.calls.at(-1)?.[0](); });
+    await waitFor(() => expect(firstTile()).toHaveAccessibleName('棚 研削 南'));
+    fireEvent.click(screen.getByRole('button', { name: 'ここに置く' }));
+    await waitFor(() => expect(registerOrderPlacement).toHaveBeenLastCalledWith(expect.objectContaining({
+      shelfCodeRaw: 'A-03', suggestedShelfCodes: ['A-04', 'A-03'], pickedVia: null, pickMs: null
+    }), 3000));
+    expect(getPartShelfHistory).toHaveBeenCalledOnce();
+  });
+
+  it('jumps to the first non-priority shelf for the machine', () => {
+    render(<QueryClientProvider client={new QueryClient()}><HaizenShelfPhotoList compact shelves={['A', 'B', 'C'].map((code) => ({
+      shelfCodeRaw: code, machineName: 'M', displayLabel: code, isStructured: true
+    }))} previousShelfCodes={[]} priorityShelfCodes={['C']} selected="" loading={false}
+      error={false} onRetry={vi.fn()} onSelect={vi.fn()} /></QueryClientProvider>);
+    const tile = screen.getByRole('button', { name: '棚 M A' });
+    const grid = tile.parentElement!;
+    grid.scrollTo = vi.fn();
+    vi.spyOn(tile, 'getBoundingClientRect').mockReturnValue({ top: 120 } as DOMRect);
+    expect(firstTile()).toHaveAccessibleName('棚 M C');
+    fireEvent.click(screen.getByRole('button', { name: 'M' }));
+    expect(grid.scrollTo).toHaveBeenCalledWith({ top: 120, behavior: 'auto' });
   });
 
   it('times the last selection from enablement, including a full-screen tile', async () => {
@@ -176,7 +215,7 @@ describe('part shelf history', () => {
     now.mockReturnValue(800);
     fireEvent.click(screen.getByRole('button', { name: 'ここに置く' }));
     await waitFor(() => expect(registerOrderPlacement).toHaveBeenCalledWith(expect.objectContaining({
-      shelfCodeRaw: 'A-04', pickedVia: 'tile', pickMs: 430
+      shelfCodeRaw: 'A-04', pickedVia: 'picker', pickMs: 430, suggestedShelfCodes: undefined
     }), 3000));
   });
 

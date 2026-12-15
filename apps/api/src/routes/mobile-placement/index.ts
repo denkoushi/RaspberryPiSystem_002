@@ -106,9 +106,9 @@ const verifySlipMatchBodySchema = z
   });
 
 const registerOrderPlacementBodySchema = z.object({
-  suggestedShelfCodes: z.array(z.string().trim().min(1)).max(5).nullish(),
-  pickedVia: z.enum(['tile', 'scan', 'voice']).nullish(),
-  pickMs: z.number().int().min(0).max(2147483647).nullish(),
+  suggestedShelfCodes: z.array(z.string().trim().min(1)).max(5).nullish().catch(undefined),
+  pickedVia: z.enum(['tile', 'scan', 'voice', 'picker']).nullish().catch(undefined),
+  pickMs: z.number().int().min(0).max(2147483647).nullish().catch(undefined),
   branchNo: z.number().int().min(0).max(5).optional(),
   shelfCodeRaw: z.string().min(1),
   manufacturingOrderBarcodeRaw: z.string().min(1),

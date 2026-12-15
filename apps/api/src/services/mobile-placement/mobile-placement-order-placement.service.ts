@@ -1,4 +1,6 @@
 import { Prisma } from '@prisma/client';
+import { normalizePurchaseFhinCdForMatching } from '@raspi-system/slip-match-core';
+
 import { prisma } from '../../lib/prisma.js';
 import { ApiError } from '../../lib/errors.js';
 import { logger } from '../../lib/logger.js';
@@ -13,21 +15,51 @@ type PartShelfUsage = { shelfCodeRaw: string; count: number; lastPlacedAt: Date 
 
 export async function listPartShelfHistory() {
   const rows = await prisma.$queryRaw<(PartShelfUsage & { fhincd: string })[]>`
-    SELECT BTRIM("scheduleSnapshot"->>'FHINCD') AS fhincd, "shelfCodeRaw",
-           COUNT(*)::int AS count, MAX("placedAt") AS "lastPlacedAt"
-    FROM "OrderPlacementEvent"
+    -- Branches removed from a shelf (part search) are normal pick-ups, so their placements still count.
+    -- Per branch, in registration order, keep only events that were the newest placement when registered.
+    WITH events AS (
+      SELECT e.slip_kind AS kind, e."manufacturingOrderBarcodeRaw" AS slip, e."branchNo" AS branch,
+             e."shelfCodeRaw", e."placedAt",
+             BTRIM(e."scheduleSnapshot"->>'FHINCD') AS fhincd,
+             ROW_NUMBER() OVER registration AS seq,
+             MAX(e."placedAt") OVER registration AS latest
+      FROM "OrderPlacementEvent" e
+      WINDOW registration AS (
+        PARTITION BY e.slip_kind, e."manufacturingOrderBarcodeRaw", e."branchNo"
+        ORDER BY e."createdAt", e."actionType" = 'MOVE_BRANCH', e.id
+        ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW
+      )
+    ), accepted AS (
+      SELECT *, LAG("shelfCodeRaw") OVER (PARTITION BY kind, slip, branch ORDER BY seq) AS previous
+      FROM events WHERE "placedAt" = latest
+    ), placements AS (
+      SELECT *, LEAD("placedAt") OVER (PARTITION BY kind, slip, branch ORDER BY seq) AS moved_at
+      FROM accepted WHERE previous IS DISTINCT FROM "shelfCodeRaw"
+    )
+    SELECT fhincd, "shelfCodeRaw", COUNT(*)::int AS count, MAX("placedAt") AS "lastPlacedAt"
+    FROM placements
     WHERE "placedAt" >= CURRENT_TIMESTAMP - INTERVAL '365 days'
-      AND BTRIM("scheduleSnapshot"->>'FHINCD') <> ''
+      AND fhincd <> '' AND (moved_at IS NULL OR moved_at > "placedAt" + INTERVAL '10 minutes')
     GROUP BY 1, 2
   `;
   const history: Record<string, PartShelfUsage[]> = Object.create(null);
-  for (const { fhincd, ...usage } of rows) (history[fhincd] ??= []).push(usage);
+  for (const { fhincd, ...usage } of rows) {
+    const code = normalizePurchaseFhinCdForMatching(fhincd);
+    if (!code) continue;
+    const shelves = history[code] ??= [];
+    const existing = shelves.find((row) => row.shelfCodeRaw === usage.shelfCodeRaw);
+    if (!existing) shelves.push(usage);
+    else {
+      existing.count += usage.count;
+      if (existing.lastPlacedAt < usage.lastPlacedAt) existing.lastPlacedAt = usage.lastPlacedAt;
+    }
+  }
   return history;
 }
 
 export type RegisterOrderPlacementInput = {
   suggestedShelfCodes?: string[] | null;
-  pickedVia?: 'tile' | 'scan' | 'voice' | null;
+  pickedVia?: 'tile' | 'scan' | 'voice' | 'picker' | null;
   pickMs?: number | null;
   clientDeviceId: string;
   shelfCodeRaw: string;
