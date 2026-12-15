@@ -48,3 +48,20 @@ it('uses the utterance boundaries for screen hints and confirmed neighbors', asy
   const canonical = matchReadings('遅れている', index, true);
   expect(canonical.render(canonical.pairs)).toBe('遅れている');
 }, 15_000);
+
+it('uses alternate readings without treating a dictionary word as fragments', async () => {
+  const index = await buildReadingIndex(new Set(['何件', '製番', '研削', '研削工程', '機械課']));
+  for (const [heard, expected] of [
+    ['今日の分は何県ですか', '今日の分は何件ですか'],
+    ['成盤を確認', '製番を確認'],
+    ['検索工程の確認', '研削工程の確認']
+  ]) {
+    const result = speechCandidates(heard, index);
+    expect(result.chosen.text, heard).toBe(expected);
+    expect(result.toScore).toEqual([]);
+    expect(result.priorMargin).toBe(3);
+  }
+  for (const text of ['製番で検索して', '作業を機械化できる', '何件']) {
+    expect(speechCandidates(text, index).chosen.text).toBe(text);
+  }
+}, 15_000);

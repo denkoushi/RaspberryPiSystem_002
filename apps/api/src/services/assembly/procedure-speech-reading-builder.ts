@@ -127,13 +127,15 @@ async function build(words: Set<string>, questions: string[], hints: string[]): 
   }
 
   // 「機械 + 化」などの直積は作らず、業務語の読みを構成できる部分だけを引く。
+  const prefixes = new Set<string>();
   const parts = new Set<string>();
   for (const reading of readings.keys()) {
     for (let i = 0; i < reading.length; i++) {
+      if (i) prefixes.add(reading.slice(0, i));
       for (let j = i + 1; j <= reading.length; j++) parts.add(reading.slice(i, j));
     }
   }
-  return { lexicon: compactLexicon(tokenizer, parts), readings, maxReadingLength, screen, sequences, history };
+  return { lexicon: compactLexicon(tokenizer, parts), prefixes, readings, maxReadingLength, screen, sequences, history };
 }
 
 process.once('message', async ({ words, questions, hints }: {

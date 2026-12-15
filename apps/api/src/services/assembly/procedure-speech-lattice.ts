@@ -34,13 +34,19 @@ export type SpeechLexicon = {
   unknown: { always: boolean; group: boolean; entries: { id: number; cost: number }[] }[];
 };
 
-export type SpeechToken = { surface_form: string; pos: string; reading?: string };
-type Path = { id: number; cost: number; previous?: Path; token?: SpeechToken };
+export type SpeechToken = {
+  surface_form: string;
+  pos: string;
+  reading?: string;
+  alternatives?: string[];
+  knownLengths?: Set<number>;
+};
+type Path = { start: number; id: number; cost: number; previous?: Path; token?: SpeechToken };
 
 function segment(sentence: string, lexicon: SpeechLexicon): SpeechToken[] {
   const { costs, categories } = lexicon;
   const chars = [...sentence];
-  const ends: Path[][] = [[{ id: 0, cost: 0 }]];
+  const ends: Path[][] = [[{ start: 0, id: 0, cost: 0 }]];
   // 同点は先着順。開始位置順、同一見出しでは IPADIC の登録順を維持する。
   function connect(start: number, end: number, id: number, cost: number, token?: SpeechToken) {
     let best = Infinity;
@@ -52,12 +58,12 @@ function segment(sentence: string, lexicon: SpeechLexicon): SpeechToken[] {
         previous = path;
       }
     }
-    (ends[end] ??= []).push({ id, cost: best, previous, token });
+    (ends[end] ??= []).push({ start, id, cost: best, previous, token });
   }
 
   for (let start = 0; start < chars.length; start++) {
     const first = chars[start].charCodeAt(0);
-    let known = false;
+    const lengths = new Set<number>();
     // 先頭文字別の可変長レコード。長さ各8bit、連接ID、符号付きコスト、残りの表記、読み。
     const entries = row(lexicon.entries, first);
     for (let p = 0; p < entries.length;) {
@@ -70,17 +76,17 @@ function segment(sentence: string, lexicon: SpeechLexicon): SpeechToken[] {
       let j = 0;
       while (j < length && chars[start + 1 + j]?.charCodeAt(0) === (entries[suffix + j] & 0xffff)) j++;
       if (j !== length) continue;
-      known = true;
       const end = start + 1 + length;
+      lengths.add(length + 1);
       connect(start, end, id, cost, {
         surface_form: chars.slice(start, end).join(''), pos: lexicon.pos[id],
-        reading: String.fromCharCode(...entries.subarray(p - size, p))
+        knownLengths: lengths, reading: String.fromCharCode(...entries.subarray(p - size, p))
       });
     }
 
     const category = categories[first];
     const unknown = lexicon.unknown[category];
-    if (known && !unknown.always) continue;
+    if (lengths.size && !unknown.always) continue;
     let end = start + 1;
     if (unknown.group) {
       while (end < chars.length && categories[chars[end].charCodeAt(0)] === category) end++;
@@ -89,13 +95,27 @@ function segment(sentence: string, lexicon: SpeechLexicon): SpeechToken[] {
     // kuromoji の未知語は単独なら1文字、連結したときだけ UTF-16 の長さで格納される。
     const last = end === start + 1 ? end : start + surface_form.length;
     for (const { id, cost } of unknown.entries) {
-      connect(start, last, id, cost, { surface_form, pos: lexicon.pos[id] });
+      connect(start, last, id, cost, { surface_form, pos: lexicon.pos[id], knownLengths: lengths });
     }
   }
   const eos = ends.length;
   connect(eos - 1, eos, 0, 0);
   const tokens: SpeechToken[] = [];
-  for (let path = ends[eos][0].previous; path?.token; path = path.previous) tokens.push(path.token);
+  let end = eos - 1;
+  for (let path = ends[eos][0].previous; path?.token; path = path.previous) {
+    const token = path.token;
+    // 最良経路の境界は固定し、同じ終端・表記の名詞と接頭詞の読みだけを拾う。
+    const alternatives = new Set<string>();
+    for (const other of ends[end]) {
+      const t = other.token;
+      if (other.start === path.start && t?.reading && t.surface_form === token.surface_form && t.reading !== token.reading) {
+        alternatives.add(t.reading);
+      }
+    }
+    if (alternatives.size) token.alternatives = [...alternatives];
+    tokens.push(token);
+    end = path.start;
+  }
   return tokens.reverse();
 }
 
