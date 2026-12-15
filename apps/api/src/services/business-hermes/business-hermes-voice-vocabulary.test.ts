@@ -60,11 +60,11 @@ describe('voice vocabulary', () => {
 
   it.each(['品番の不適合は', '不適合', '不適合の原因', '記録', '作業要領', '手順書を探して',
     '研削の次は', '研削を終わらせる', '研削の予定と不適合', '研削の予定をこっそり教えて'])(
-    'defers an incomplete or conflicting subject directly to the LLM: %s', async message => {
+    'does not claim a complete vocabulary match for: %s', async message => {
       const { ask, db, router } = fixture();
-      expect((await ask(message)).diagnostic.source).toBe('llm');
+      expect((await ask(message)).diagnostic.source).toBe('subject');
       expect(db.businessHermesConsultationMessage.findMany).not.toHaveBeenCalled();
-      expect(router.route).toHaveBeenCalledOnce();
+      expect(router.route).not.toHaveBeenCalled();
     });
 
   it('uses a shooting target from the roster', async () => {
@@ -75,29 +75,29 @@ describe('voice vocabulary', () => {
     });
   });
 
-  it('leaves 検索 to the LLM without substituting 研削', async () => {
+  it('leaves 検索 unchanged without substituting 研削', async () => {
     const { ask, router } = fixture();
-    expect((await ask('検索の予定は')).diagnostic.source).toBe('llm');
-    expect(router.route).toHaveBeenCalledWith(expect.objectContaining({ message: '検索の予定は' }));
+    expect((await ask('検索の予定は')).diagnostic.source).toBe('subject');
+    expect(router.route).not.toHaveBeenCalled();
   });
 
-  it('falls back to the LLM on unexplained words even after matching the vocabulary', async () => {
+  it('rejects unexplained words even after matching the vocabulary', async () => {
     const { ask, router } = fixture();
     const spy = vi.spyOn(BusinessHermesVoiceUnderstanding.prototype, 'readConditions')
       .mockResolvedValueOnce({ conditions: {}, unexplained: ['未解決'] });
     try {
-      expect((await ask('研削の予定')).diagnostic.source).toBe('llm');
-      expect(router.route).toHaveBeenCalledOnce();
+      expect((await ask('研削の予定')).diagnostic.source).toBe('subject');
+      expect(router.route).not.toHaveBeenCalled();
     } finally { spy.mockRestore(); }
   });
 
-  it('reuses the example reading when the LLM returns the same question and type', async () => {
+  it('does not reroute an unexplained example through the LLM', async () => {
     const { router, ask } = fixture();
-    router.route.mockResolvedValue({ type: 'operation_guide', correctedQuestion: null });
     const spy = vi.spyOn(BusinessHermesVoiceUnderstanding.prototype, 'readConditions')
       .mockResolvedValueOnce({ conditions: {}, unexplained: ['未解決'] });
     try {
-      expect((await ask('チップの登録手順は')).diagnostic.source).toBe('llm');
+      expect((await ask('チップの登録手順は')).diagnostic.source).toBe('subject');
+      expect(router.route).not.toHaveBeenCalled();
       expect(spy).toHaveBeenCalledOnce();
     } finally { spy.mockRestore(); }
   });
@@ -110,33 +110,32 @@ describe('voice vocabulary', () => {
     });
   });
 
-  it.each(['機械課の最近の不適合3件', '機械課のあの件を調べて'])('asks back for %s without speculating', async message => {
+  it.each(['機械課の最近の不適合3件', '機械課のあの不適合を調べて'])('asks back for %s without speculating', async message => {
     const { db, ask, prepare, worker, router } = fixture();
     db.$queryRaw.mockImplementation(async ({ sql }) => sql.includes('SELECT DISTINCT "originDepartmentName"')
       ? [{ value: '三島工場製造部機械課' }, { value: '仙台工場製造部機械課' }] : []);
-    router.route.mockResolvedValue({ type: 'nonconformity', correctedQuestion: null });
     const turn = await ask(message);
-    expect(turn.diagnostic).toMatchObject({ source: message.includes('不適合') ? 'vocabulary' : 'llm', type: 'nonconformity' });
-    expect((await prepare(turn)).departmentCandidate?.resolution.ambiguous).toBe(true);
+    expect(turn.diagnostic).toMatchObject({ source: message.includes('最近') ? 'vocabulary' : 'subject', type: 'nonconformity' });
+    expect((await prepare(turn)).choice?.field).toBe('originDepartmentName');
+    expect(router.route).not.toHaveBeenCalled();
     expect(worker.answer).not.toHaveBeenCalled();
   });
 });
 
 describe('voice record prefetch', () => {
-  it('starts during inference and adopts one search with the same department', async () => {
+  it('starts after local interpretation and adopts one search with the same department', async () => {
     const { router, db, worker, commit, ask, prepare, measurement } = fixture();
     const message = '機械課で起きた不適合の例を見せて';
     db.$queryRaw.mockImplementation(async ({ sql }) => sql.includes('SELECT DISTINCT "originDepartmentName"')
       ? [{ value: '三島工場製造部機械課' }] : []);
-    let finish!: (result: unknown) => void;
-    router.route.mockReturnValue(new Promise(resolve => { finish = resolve; }));
+    router.route.mockReturnValue(new Promise(() => {}));
     const pending = ask(message);
     await vi.waitFor(() => expect(worker.answer).toHaveBeenCalledOnce());
     expect(worker.answer).toHaveBeenCalledWith(message, 'voice:a', undefined, expect.objectContaining({
       principal: { kind: 'kiosk' }, sourceHint: 'nonconformity', department: { term: '機械課', value: '三島工場製造部機械課' }
     }));
     expect(commit).not.toHaveBeenCalled();
-    finish({ type: 'nonconformity', correctedQuestion: null });
+    expect(router.route).not.toHaveBeenCalled();
     const prepared = await prepare(await pending);
     expect(prepared.recordResult?.answer).toBe('先回り');
     expect(worker.answer).toHaveBeenCalledOnce();
@@ -148,8 +147,7 @@ describe('voice record prefetch', () => {
   });
 
   it.each(['ready', 'unavailable', 'rejected', 'abort', 'abort-during-save'])('commits only after successful storage: %s', async outcome => {
-    const { router, ask, prepare, commit } = fixture();
-    router.route.mockResolvedValue({ type: 'nonconformity', correctedQuestion: null });
+    const { ask, prepare, commit } = fixture();
     const prepared = await prepare(await ask('品番の不適合は'));
     const controller = new AbortController();
     if (outcome === 'abort') controller.abort();
@@ -170,8 +168,7 @@ describe('voice record prefetch', () => {
   });
 
   it.each(['unavailable', 'error'])('falls back without retrying a matching %s search', async outcome => {
-    const { ask, router, worker, prepare, measurement } = fixture();
-    router.route.mockResolvedValue({ type: 'nonconformity', correctedQuestion: null });
+    const { ask, worker, prepare, measurement } = fixture();
     worker.answer.mockImplementationOnce(async () => {
       if (outcome === 'error') throw new Error('worker failed');
       return { status: 'unavailable', receipt: { planSource: 'planner' }, answer: '', recordIds: [], elapsedMs: 1, confirmationPending: null };
@@ -189,6 +186,7 @@ describe('voice record prefetch', () => {
       finish = () => resolve({ status: 'completed', receipt: { planSource: 'fast' }, answer: '', recordIds: [], elapsedMs: 1, confirmationPending: null });
     }));
     const turn = await ask('昨日のあの不適合の件は');
+    turn.route!.type = 'complex';
     await prepare(turn);
     logVoiceTiming('a', {}, measurement, measurement.startedAt);
     expect(measurement.voicePrefetchElapsedAtResponseMs).toEqual(expect.any(Number));
@@ -201,7 +199,9 @@ describe('voice record prefetch', () => {
 
   it('discards the search on another type without committing its session', async () => {
     const { ask, prepare, commit, measurement, worker } = fixture();
-    expect((await prepare(await ask('昨日のあの不適合の件は'))).recordResult).toBeNull();
+    const turn = await ask('昨日のあの不適合の件は');
+    turn.route!.type = 'complex';
+    expect((await prepare(turn)).recordResult).toBeNull();
     expect(worker.answer).toHaveBeenCalledOnce();
     expect(commit).not.toHaveBeenCalled();
     expect(measurement).toMatchObject({ voicePrefetch: 'discarded', voicePrefetchPlanSource: 'fast', voicePrefetchMs: expect.any(Number) });
@@ -213,8 +213,9 @@ describe('voice record prefetch', () => {
     const { router, ask, prepare, commit, worker, db, measurement } = fixture();
     db.$queryRaw.mockImplementation(async ({ sql }) => sql.includes('SELECT DISTINCT "originDepartmentName"')
       ? [{ value: '三島工場製造部機械課' }] : []);
-    router.route.mockResolvedValue({ type: 'nonconformity', correctedQuestion: change === 'correction' ? '機械課の不適合' : null });
+    expect(router.route).not.toHaveBeenCalled();
     const turn = await ask('機械課のあの不適合の件は');
+    if (change === 'correction') turn.route!.correctedQuestion = '機械課の不適合';
     if (change === 'department') turn.prefetch!.department = { term: '機械課', value: '仙台工場製造部機械課' };
     expect((await prepare(turn)).recordResult?.answer).toBe('本検索');
     expect(worker.answer).toHaveBeenCalledTimes(2);
@@ -235,7 +236,9 @@ describe('voice record prefetch', () => {
       options!.prefetch!.skipped = true;
       return { status: 'unavailable', answer: '', recordIds: [], elapsedMs: 0, confirmationPending: null };
     });
-    await prepare(await ask('昨日のあの不適合の件は'));
+    const turn = await ask('昨日のあの不適合の件は');
+    turn.route!.type = 'complex';
+    await prepare(turn);
     expect(measurement.voicePrefetch).toBe('none');
     expect(measurement.voicePrefetchMs).toBeUndefined();
   });
@@ -261,7 +264,7 @@ it('reads the roster for TSV evaluation when connected', async () => {
   expect(result).toMatchObject({ roster: '名簿あり', coverage: 1, matched: 1 });
 });
 
-it.each([undefined, '0'])('schedules a shadow only after a vocabulary answer (setting %s)', async setting => {
+it.each([undefined, '0'])('never schedules an LLM shadow after a vocabulary answer (setting %s)', async setting => {
   vi.stubEnv('BUSINESS_HERMES_VOICE_SHADOW_ROUTE', setting);
   const info = vi.spyOn(logger, 'info').mockImplementation(() => undefined);
   try {
@@ -270,11 +273,7 @@ it.each([undefined, '0'])('schedules a shadow only after a vocabulary answer (se
     logVoiceTiming('a', {}, Object.assign(measurement, { userMessageId: 'm' }), measurement.startedAt, { status: 'ready', message: '回答' });
     expect(router.route).not.toHaveBeenCalled();
     await new Promise(resolve => setImmediate(resolve));
-    expect(router.route).toHaveBeenCalledTimes(setting === '0' ? 0 : 1);
-    const lines = info.mock.calls.filter(call => call[1] === 'Business Hermes voice shadow route');
-    expect(lines).toHaveLength(setting === '0' ? 0 : 1);
-    if (!setting) expect(lines[0]?.[0]).toMatchObject({
-      consultationId: 'a', userMessageId: 'm', vocabularyType: 'grinding_schedule', llmType: 'complex', llmMs: expect.any(Number)
-    });
+    expect(router.route).not.toHaveBeenCalled();
+    expect(info.mock.calls.filter(call => call[1] === 'Business Hermes voice shadow route')).toHaveLength(0);
   } finally { info.mockRestore(); vi.unstubAllEnvs(); }
 });
