@@ -20,6 +20,7 @@ internal class GrindingVoiceChat(
 ) {
     val state = GrindingVoiceState()
     private val worker = Executors.newCachedThreadPool() // A cancelled request must not delay the next question.
+    private val cacheDir = context.applicationContext.cacheDir
     private val assets = context.applicationContext.assets
     @Volatile private var loadFailed = false
     private var retried = false
@@ -79,11 +80,13 @@ internal class GrindingVoiceChat(
             BuildConfig.GRINDING_QUESTION_END_SILENCE_MS,
             turn, BuildConfig.GRINDING_QUESTION_VOICE_THRESHOLD, reason
         ) { Log.w("GrindingVoiceChat", "Silero inference failed: $it", it) }
-        api = GrindingApi(key)
+        val client = GrindingApi(key)
+        api = client
         timing = GrindingVoiceTiming(UUID.randomUUID().toString())
         recorder = GrindingRecorder(detector) { result ->
             main.post { if (id == attempt) recorded(result) }
         }.also { it.start() }
+        worker.execute { runCatching { client.warmUpSpeech() } }
     }
 
     val speaking get() = utterance != null
@@ -112,9 +115,9 @@ internal class GrindingVoiceChat(
         val capture = result.getOrNull()
         trace.recording = capture?.recording
         trace.consultationId = consultationId?.takeIf { SystemClock.elapsedRealtime() - consultationUsedAt < CONSULTATION_REUSE_MS }
-        val wav = capture?.wav
-        state.recorded(wav != null)
-        if (wav == null) {
+        val pcm = capture?.pcm
+        state.recorded(pcm != null)
+        if (pcm == null) {
             report("not_spoken")
             end("聞き取れませんでした")
             return
@@ -122,8 +125,10 @@ internal class GrindingVoiceChat(
         showStatus("文字にしています")
         val client = api
         request({
+            val wav = checkNotNull(capture.wav)
+            val webm = GrindingOpusEncoder.encode(pcm, cacheDir)
             trace.transcribeSendMs = trace.elapsed(SystemClock.elapsedRealtime())
-            client.transcribe(wav, capture.recording.endRule, trace.utteranceId).also {
+            client.transcribe(wav, capture.recording.endRule, trace.utteranceId, webm).also {
                 trace.transcribeDoneMs = trace.elapsed(SystemClock.elapsedRealtime())
             }
         }) { transcript ->

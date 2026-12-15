@@ -225,7 +225,7 @@ export class PalletTrackingScheduler {
       return 'failed';
     }
     try {
-      await applyAnalysis(frame, result);
+      await applyAnalysis(frame, result, bytes);
     } catch (error) {
       // 保存できなかった結果は使い回さない(次のコマで解析し直して、新しい物を作れるようにする)
       vision.forget?.(frame.cameraId);

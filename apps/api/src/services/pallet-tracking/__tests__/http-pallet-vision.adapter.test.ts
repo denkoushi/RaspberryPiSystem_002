@@ -7,6 +7,21 @@ const base = (detections: unknown[]) => ({ modelId: 'm', width: 1280, height: 72
 const good = { box: [128, 72, 640, 360], score: 0.4, load: 0.1, embeddingBase64: embedding([1, 0, 0]) };
 
 describe('parsePalletVisionResponse', () => {
+  it('preserves normalised people and distinguishes zero people from failed inference', () => {
+    const person = { box: [0, 0.1, 0.5, 1], score: 0.6, keypoints: Array(17).fill([0.1, 0.2, 0.5]) };
+    const parse = (people: unknown) => parsePalletVisionResponse({ ...base([good]), people });
+    expect(parse([person]).people).toEqual([person]);
+    expect(parse(Array(30).fill(person)).people).toHaveLength(30);
+    expect(parse(Array(31).fill(person)).people).toBeUndefined();
+    expect(parse([]).people).toEqual([]);
+    expect(parsePalletVisionResponse(base([])).people).toBeUndefined();
+    for (const invalid of [{ ...person, keypoints: [] }, { ...person, box: [0, 0, 0, 1] }, { ...person, score: NaN }]) {
+      const result = parse([person, invalid]);
+      expect(result.people).toBeUndefined();
+      expect(result.detections).toHaveLength(1);
+    }
+  });
+
   it('normalises boxes and decodes embeddings', () => {
     const result = parsePalletVisionResponse(base([good]));
     expect(result.detections[0].box).toEqual([0.1, 0.1, 0.5, 0.5]);

@@ -10,6 +10,8 @@ const featureResult: PalletVisionResult = {
   detections: [{ box: [0.1, 0.1, 0.5, 0.5], score: 1, load: 0.2, embedding: new Float32Array([1, 0]) }],
 };
 
+const people = [{ box: [0, 0, 1, 1] as [number, number, number, number], score: 0.6, keypoints: Array(17).fill([0.1, 0.2, 0.5]) }];
+
 function thumbOf(base: number, changed = 0): Buffer {
   const b = Buffer.alloc(64 * 36, base);
   for (let i = 0; i < changed; i += 1) b[1000 + i] = base + 60;
@@ -18,25 +20,53 @@ function thumbOf(base: number, changed = 0): Buffer {
 
 function setup(thumbs: Array<number | Buffer>, now: () => number = () => 0) {
   const detect = vi.fn().mockResolvedValue([[0.1, 0.1, 0.5, 0.5]]);
-  const analyzeBoxes = vi.fn().mockResolvedValue(featureResult);
+  const analyzeBoxes = vi.fn(async (_jpeg: Buffer, boxes: unknown[]): Promise<PalletVisionResult> =>
+    boxes.length ? featureResult : { ...featureResult, detections: [] });
   const queue = [...thumbs];
   const thumbnail = vi.fn(async () => { const t = queue.shift() ?? 0; return typeof t === 'number' ? thumbOf(t) : t; });
   return { detect, analyzeBoxes, adapter: new LlmBoxesPalletVisionAdapter({ detect, features: { analyzeBoxes }, thumbnail, now }) };
 }
 
 describe('LlmBoxesPalletVisionAdapter', () => {
-  it('does not call DGX when the LLM finds no tray', async () => {
+  it('receives people from DGX when the LLM finds no tray', async () => {
     const { adapter, detect, analyzeBoxes } = setup([]);
     detect.mockResolvedValue([]);
+    analyzeBoxes.mockResolvedValue({ ...featureResult, detections: [], people });
     const result = await adapter.analyze(Buffer.from('a'));
     expect(result.detections).toEqual([]);
-    expect(analyzeBoxes).not.toHaveBeenCalled();
+    expect(analyzeBoxes).toHaveBeenCalledWith(Buffer.from('a'), [], undefined);
+    expect(result.people).toEqual(people);
   });
   it('sends the LLM boxes to DGX', async () => {
     const { adapter, analyzeBoxes } = setup([]);
     expect(await adapter.analyze(Buffer.from('a'))).toBe(featureResult);
     expect(analyzeBoxes.mock.calls[0][1]).toEqual([[0.1, 0.1, 0.5, 0.5]]);
   });
+  it('refreshes people from the current JPEG while reusing pallets', async () => {
+    const { adapter, analyzeBoxes, detect } = setup([]);
+    const opts = { cameraId: 'c1' };
+    await adapter.analyze(Buffer.from('a'), undefined, opts);
+    await adapter.analyze(Buffer.from('b'), undefined, opts);
+    analyzeBoxes.mockResolvedValueOnce({ ...featureResult, detections: [], people });
+    const signal = new AbortController().signal;
+    const result = await adapter.analyze(Buffer.from('c'), signal, opts);
+    expect(analyzeBoxes).toHaveBeenLastCalledWith(Buffer.from('c'), [], signal);
+    expect(result).toEqual({ ...featureResult, reused: true, people });
+    expect(detect).toHaveBeenCalledTimes(2);
+  });
+
+  it('drops previous people on pose failure and still reuses pallets', async () => {
+    const { adapter, analyzeBoxes } = setup([]);
+    analyzeBoxes.mockResolvedValue({ ...featureResult, people });
+    const analyze = () => adapter.analyze(Buffer.from('a'), undefined, { cameraId: 'c1' });
+    await analyze();
+    await analyze();
+    analyzeBoxes.mockRejectedValueOnce(new Error('pose'));
+    const result = await analyze();
+    expect(result).not.toHaveProperty('people');
+    expect(result).toEqual({ ...featureResult, reused: true });
+  });
+
   it('reuses the previous result without calling the LLM once two real analyses agreed', async () => {
     const { adapter, detect } = setup([100, 101, 102]);
     const first = await adapter.analyze(Buffer.from('a'), undefined, { cameraId: 'c1' });

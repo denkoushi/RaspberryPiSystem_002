@@ -4,6 +4,7 @@ import { useEffect } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { resolveInventoryTag, type InventoryItem, type InventoryTag } from '../api/client';
+import { setKioskInputLocked } from '../features/kiosk/connectivity/kioskInputLock';
 import { getNfcWsCandidates } from '../features/nfc/nfcEventSource';
 import { resolveNfcStreamPolicy } from '../features/nfc/nfcPolicy';
 
@@ -214,4 +215,23 @@ it('delivers cached ITEM then QUANTITY to subscriber effects in order after a bl
     await waitFor(() => expect(received).toEqual([item.uid, quantity.uid]));
     expect(resolveInventoryTag).toHaveBeenCalledOnce();
   } finally { hook.unmount(); client.clear(); vi.unstubAllGlobals(); vi.unstubAllEnvs(); }
+});
+
+describe('NFC events while the kiosk input is locked', () => {
+  it('drops them instead of delivering them later', async () => {
+    setUserAgent('Mozilla/5.0 (X11; Linux armv7l) Chrome/120');
+    vi.stubEnv('VITE_AGENT_WS_MODE', 'local');
+    let socket: { close: ReturnType<typeof vi.fn>; onmessage?: (message: MessageEvent) => void } = { close: vi.fn() };
+    vi.stubGlobal('WebSocket', vi.fn().mockImplementation(function () { socket = { close: vi.fn() }; return socket; }));
+    const hook = renderHook(() => useNfcStream(true));
+    const send = () => act(async () => { socket.onmessage?.({ data: JSON.stringify({ uid: 'u1', eventId: 901, timestamp: new Date(Date.now() + 1000).toISOString() }) } as MessageEvent); });
+    try {
+      setKioskInputLocked(true);
+      await send();
+      expect(hook.result.current).toBeNull();
+      setKioskInputLocked(false);
+      await send();
+      await waitFor(() => expect(hook.result.current?.uid).toBe('u1'));
+    } finally { setKioskInputLocked(false); hook.unmount(); vi.unstubAllGlobals(); vi.unstubAllEnvs(); }
+  });
 });
