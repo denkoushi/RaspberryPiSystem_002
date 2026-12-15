@@ -194,7 +194,7 @@ export function buildFseibanToCustomerFromProductionRows(
 
 /**
  * 取り込みごとに対応表へ足していく。今回の CSV に無い製番の行は消さない。
- * 同じ製番・同じ客先名は何もしない(updatedAt も変えない)。客先名が違うときは今回の値で上書きする。
+ * 同じ製番が既にあれば、客先名が同じでも違っても何もしない(先に入った値を残す。updatedAt も変えない)。
  */
 export async function runCustomerScawMergeTransaction(
   client: PrismaClient,
@@ -219,9 +219,7 @@ export async function runCustomerScawMergeTransaction(
           INSERT INTO "ProductionScheduleFseibanCustomerScaw"
             ("id", "sourceCsvDashboardId", "fseiban", "customerName", "createdAt", "updatedAt")
           VALUES ${values}
-          ON CONFLICT ("sourceCsvDashboardId", "fseiban") DO UPDATE
-          SET "customerName" = EXCLUDED."customerName", "updatedAt" = now()
-          WHERE "ProductionScheduleFseibanCustomerScaw"."customerName" IS DISTINCT FROM EXCLUDED."customerName"
+          ON CONFLICT ("sourceCsvDashboardId", "fseiban") DO NOTHING
         `;
       }
 

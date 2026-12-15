@@ -175,12 +175,31 @@ describe('ProductionScheduleCustomerScawSyncService', () => {
       expect(rows[0]?.updatedAt.getTime()).toBe(first?.updatedAt.getTime());
     });
 
-    it('同じ製番で客先名が変わると今回の値で上書きする', async () => {
+    it('同じ製番が既にあれば、客先名が違っても新しい CSV の値は捨てて先の値を残す', async () => {
       await syncCsv(1, [{ fankenmei: 'ALPHA UNIT', customer: '甲社' }]);
       const result = await syncCsv(2, [{ fankenmei: 'ALPHA UNIT', customer: '丙社' }]);
 
+      expect(result).toMatchObject({ upserted: 0, pruned: 0 });
+      expect((await readScawRows()).map((r) => [r.fseiban, r.customerName])).toEqual([['SCAW-A', '甲社']]);
+    });
+
+    it('既にある製番を残したまま、次の CSV の新しい製番を足す', async () => {
+      await syncCsv(1, [{ fankenmei: 'ALPHA UNIT', customer: '甲社' }]);
+      const result = await syncCsv(2, [{ fankenmei: 'BETA UNIT', customer: '乙社' }]);
+
       expect(result).toMatchObject({ upserted: 1, pruned: 0 });
-      expect((await readScawRows()).map((r) => [r.fseiban, r.customerName])).toEqual([['SCAW-A', '丙社']]);
+      expect((await readScawRows()).map((r) => [r.fseiban, r.customerName])).toEqual([
+        ['SCAW-A', '甲社'],
+        ['SCAW-B', '乙社'],
+      ]);
+    });
+
+    it('CSV に行があっても一致する製番が無い回は、対応表を残す', async () => {
+      await syncCsv(1, [{ fankenmei: 'ALPHA UNIT', customer: '甲社' }]);
+      const result = await syncCsv(2, [{ fankenmei: 'NO MATCH UNIT', customer: '丁社' }]);
+
+      expect(result).toMatchObject({ matchedFseibans: 0, upserted: 0, pruned: 0 });
+      expect((await readScawRows()).map((r) => [r.fseiban, r.customerName])).toEqual([['SCAW-A', '甲社']]);
     });
   });
 });
