@@ -8,7 +8,15 @@ import type { PalletVisionResult } from './pallet-vision.port.js';
 import type { Box } from './tracker.js';
 
 const finite = z.number().finite();
+const unit = finite.min(0).max(1);
+const peopleSchema = z.array(z.object({
+  box: z.tuple([unit, unit, unit, unit]).refine(([x1, y1, x2, y2]) => x1 < x2 && y1 < y2),
+  score: unit,
+  keypoints: z.array(z.tuple([unit, unit, unit])).length(17),
+})).max(30);
 const responseSchema = z.object({
+  // 不正な人物データも推定失敗として扱う。空配列にすると未加工写真の配信を許してしまう。
+  people: peopleSchema.optional().catch(undefined),
   modelId: z.string().min(1),
   width: finite.positive(),
   height: finite.positive(),
@@ -35,6 +43,7 @@ export function parsePalletVisionResponse(json: unknown): PalletVisionResult {
   let dim = 0;
   return {
     modelId,
+    people: parsed.data.people,
     detections: detections.map((d) => {
       const [x1, y1, x2, y2] = d.box;
       if (x2 <= x1 || y2 <= y1) throw new PalletVisionError('invalid_response');

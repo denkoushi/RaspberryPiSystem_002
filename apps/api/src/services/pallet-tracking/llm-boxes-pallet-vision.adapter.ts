@@ -55,16 +55,22 @@ export class LlmBoxesPalletVisionAdapter implements PalletVisionPort {
         thumb && previous?.stable && this.now() - previous.analyzedAt <= maxAge
         && previous.thumb.length === thumb.length && countChangedPixels(previous.thumb, thumb) < CHANGED_PIXEL_COUNT
       ) {
-        return { ...previous.result, reused: true };
+        // 人は静止判定の対象外。今回の推定に失敗した写真は配信しない。
+        const { modelId, detections } = previous.result;
+        try {
+          const { people } = await this.deps.features.analyzeBoxes(jpeg, [], signal);
+          return { modelId, detections, reused: true, people };
+        } catch {
+          return { modelId, detections, reused: true };
+        }
       }
     }
     const analyzedAt = this.now();
     const boxes = await this.detect(jpeg, signal);
-    const result: PalletVisionResult = boxes.length === 0
-      ? { modelId: LLM_BOXES_MODEL_ID, detections: [] }
-      : await this.deps.features.analyzeBoxes(jpeg, boxes, signal);
+    // パレットが無いコマでも人の推定は必要。
+    const result = await this.deps.features.analyzeBoxes(jpeg, boxes, signal);
     // 入れ直す前の DGX は渡した枠を無視して自分で検出する。枠ごとに 1 つ返す今の版でなければ使わない
-    if (boxes.length > 0 && (result.modelId !== LLM_BOXES_MODEL_ID || result.detections.length !== boxes.length)) {
+    if (result.modelId !== LLM_BOXES_MODEL_ID || result.detections.length !== boxes.length) {
       if (cameraId) this.last.delete(cameraId);
       throw new PalletVisionError('model_mismatch');
     }

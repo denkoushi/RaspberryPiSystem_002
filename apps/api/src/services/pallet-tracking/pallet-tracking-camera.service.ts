@@ -154,8 +154,8 @@ export async function listKioskCameras() {
 }
 
 export async function readPalletFrame(id: string): Promise<Buffer> {
-  const row = await prisma.palletTrackingFrame.findUnique({ where: { id }, select: { fileKey: true } });
-  if (!row) throw new ApiError(404, '写真がありません');
+  const row = await prisma.palletTrackingFrame.findUnique({ where: { id }, select: { fileKey: true, peopleMaskedAt: true } });
+  if (!row?.peopleMaskedAt) throw new ApiError(404, '写真がありません');
   try {
     return await getFileStorageRuntime().store.read(row.fileKey, { verifyIntegrity: true });
   } catch (error) {
