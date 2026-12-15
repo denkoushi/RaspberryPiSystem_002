@@ -29,6 +29,8 @@ vi.mock('../../../lib/prisma.js', () => ({
       update: vi.fn(),
       findMany: vi.fn(),
     },
+    clientInventory: { upsert: vi.fn() },
+    networkDevice: { upsert: vi.fn() },
     clientStatus: { upsert: vi.fn(), findMany: vi.fn() },
     clientLog: {
       createMany: vi.fn(),
@@ -96,9 +98,53 @@ describe('client-telemetry.service', () => {
       clientId: 'raspi4-status-only', hostname: 'pi4', ipAddress: '192.0.2.1',
       cpuUsage: 0, memoryUsage: 0, diskUsage: 0
     } });
+    expect(prisma.clientInventory.upsert).not.toHaveBeenCalled();
+    expect(prisma.networkDevice.upsert).not.toHaveBeenCalled();
     expect(prisma.clientDevice.update).toHaveBeenCalledWith({
       where: { apiKey: 'registered-key' },
       data: { lastSeenAt: expect.any(Date) }
+    });
+  });
+
+  describe('機器台帳の状態報告', () => {
+    const report = (inventory: unknown) => upsertClientStatus({
+      clientKey: 'key', requestId: 'r', deliverNotice: deliverTelemetryNotice,
+      metrics: { clientId: 'pi', hostname: 'pi', ipAddress: '192.0.2.1', cpuUsage: 0, memoryUsage: 0, diskUsage: 0, inventory }
+    });
+    beforeEach(() => {
+      vi.mocked(prisma.clientDevice.findUnique).mockResolvedValue({ id: 'device', statusClientId: 'pi' } as never);
+      vi.mocked(prisma.clientDevice.update).mockResolvedValue({ id: 'device' } as never);
+      vi.mocked(prisma.clientStatus.upsert).mockResolvedValue({ id: 'status' } as never);
+    });
+
+    it('接続先を BSSID で集約し、端末と同じ受信時刻で保存する', async () => {
+      const bssid = 'aa:bb:cc:dd:ee:ff';
+      const { receivedAt } = await report({
+        body: 'Raspberry Pi 4 Model B', memory: '4GB', storageType: 'microSD',
+        wifi: { bssid: bssid.toUpperCase(), maker: 'TP-Link', model: 'Archer AX55', spec: 'Wi-Fi 6 AX3000', frequency: 5180 }
+      });
+      expect(prisma.networkDevice.upsert).toHaveBeenCalledWith(expect.objectContaining({
+        where: { bssid }, update: { autoMaker: 'TP-Link', autoModel: 'Archer AX55', autoSpec: 'Wi-Fi 6 AX3000', lastSeenAt: receivedAt }
+      }));
+      expect(prisma.clientInventory.upsert).toHaveBeenCalledWith(expect.objectContaining({
+        where: { clientId: 'pi' }, update: { body: 'Raspberry Pi 4 Model B', cpu: null, memory: '4GB', storage: null, storageType: 'microSD', capacity: null, manfid: null, bssid, frequency: 5180, receivedAt }
+      }));
+    });
+
+    it('無線未接続の報告で紐付けを解除する', async () => {
+      await report({ body: 'Raspberry Pi 5 Model B', wifi: null });
+      expect(prisma.networkDevice.upsert).not.toHaveBeenCalled();
+      expect(prisma.clientInventory.upsert).toHaveBeenCalledWith(expect.objectContaining({
+        update: expect.objectContaining({ bssid: null, frequency: null })
+      }));
+    });
+
+    it('不正な報告や台帳の障害で状態報告を止めない', async () => {
+      await report({ wifi: { bssid: 'invalid' } });
+      expect(prisma.clientInventory.upsert).not.toHaveBeenCalled();
+      vi.mocked(prisma.clientInventory.upsert).mockRejectedValueOnce(new Error('failed'));
+      expect((await report({ memory: '8GB' })).response.statusId).toBe('status');
+      expect(prisma.clientInventory.upsert).toHaveBeenCalledOnce();
     });
   });
 

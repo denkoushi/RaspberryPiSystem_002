@@ -63,7 +63,21 @@ export type PageLayout = {
   numeric: NumericSegment[][];
   daily: { machines: Span[]; riggings: Span[]; instruments: Span[] };
 };
+export type DeviceLedger = {
+  clients: {
+    group: 'サーバー' | 'キオスク' | 'サイネージ';
+    name: string;
+    body: string | null;
+    cpu: string | null;
+    memory: string | null;
+    storage: string | null;
+    storageType: string | null;
+    capacity: string | null;
+  }[];
+  network: { role: string | null; maker: string | null; model: string | null; spec: string | null }[];
+};
 export type WeeklySummaryPageData = {
+  ledger: DeviceLedger;
   self: { periodDays: number; parts: PagePart[] };
   coverage: { machines: CoverageMachine[] };
   daily: DailyPageData;
@@ -73,7 +87,8 @@ export type WeeklySummaryPageData = {
   layout: PageLayout;
 };
 /** 並べ替え・統計・ページ分けの前の形(見本の JSON から作るときもこの形)。 */
-export type RawPageData = Omit<WeeklySummaryPageData, 'self' | 'layout' | 'thresholds'> & {
+export type RawPageData = Omit<WeeklySummaryPageData, 'self' | 'layout' | 'thresholds' | 'ledger'> & {
+  ledger?: DeviceLedger;
   self: { periodDays: number; cpkThreshold: number; parts: (PartBase & { items: RawItem[] })[] };
 };
 
@@ -128,6 +143,7 @@ export function assembleWeeklySummaryPageData(raw: RawPageData): WeeklySummaryPa
   const d = raw.daily;
   return {
     ...raw,
+    ledger: raw.ledger ?? { clients: [], network: [] },
     self: { periodDays: raw.self.periodDays, parts },
     thresholds: {
       cpk: raw.self.cpkThreshold,
@@ -188,7 +204,7 @@ const mapCells = <S extends string>(cells: Record<string, S>, codes: Record<S, s
   Object.fromEntries(Object.entries(cells).map(([day, state]) => [day, codes[state as S]]));
 
 export function buildWeeklySummaryPageData(
-  input: { self: SelfInspectionSummary; coverage: PartCoverage; daily: DailyInspections },
+  input: { self: SelfInspectionSummary; coverage: PartCoverage; daily: DailyInspections; ledger?: DeviceLedger },
   sendDateYmd: string,
   resourceNames: ReadonlyMap<string, string>,
 ): WeeklySummaryPageData {
@@ -213,6 +229,7 @@ export function buildWeeklySummaryPageData(
         })),
       })),
     },
+    ledger: input.ledger,
     coverage: { machines: toCoverage(input.coverage) },
     daily: {
       days: daily.days,

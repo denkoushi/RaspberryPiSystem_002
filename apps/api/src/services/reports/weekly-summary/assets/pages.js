@@ -281,6 +281,25 @@ LAY.daily.riggings.forEach(sp=>{if(sp.end<=sp.start)return;
 LAY.daily.instruments.forEach(sp=>{if(sp.end<=sp.start)return;
   add(dailySec(`<h1>計測機器持出状況</h1>${lg(['r','t'])}${tbl(group(I.k.slice(sp.start,sp.end),x=>x.nm).map(x=>({...x,b:esc(x.k)})),4.35,48,39.5)}`),dailyKey.k,LB.dailyPeriod)});
 
+/* 機器台帳 */
+const ledgerRow=cells=>`<tr>${cells.map(v=>`<td><span class="n1">${esc(v)}</span></td>`).join('')}</tr>`;
+const ledgerTable=(heads,widths,rows)=>`<table class="t">
+<colgroup>${widths.map(w=>`<col style="width:${w}%">`).join('')}</colgroup>
+<thead><tr>${heads.map(h=>`<th><span class="n1">${h}</span></th>`).join('')}</tr></thead>
+<tbody>${rows}</tbody></table>`;
+const deviceRows=['サーバー','キオスク','サイネージ'].map(group=>{
+  const rows=PD.ledger.clients.filter(x=>x.group===group);
+  if(!rows.length)return '';
+  return `<tr class="g"><td colspan="7">${group}</td></tr>`+
+    rows.map(x=>ledgerRow([x.name,x.body,x.cpu,x.memory,x.storage,x.storageType,x.capacity])).join('');
+}).join('');
+const networkRows=PD.ledger.network.map(x=>ledgerRow([x.role,x.maker,x.model,x.spec])).join('');
+add(`<section class="page insp-p"><h1>機器台帳</h1><div class="ledger">
+${ledgerTable(['端末','本体','CPU','メモリ','ストレージ','種類','容量'],[21,22,22,7,13,9,6],deviceRows)}
+<div class="ch">ネットワーク機器</div>
+${ledgerTable(['役割','メーカー','型番','規格'],[22,23,30,25],networkRows)}
+</div>${foot(LB.asOf)}</section>`,'機器台帳',LB.asOf);
+
 /* 番号を振り、目次(表紙)を作る */
 const N=pages.length,firstPage={};
 pages.forEach((pg,i)=>{if(pg.first)firstPage[pg.part]=i+1});
@@ -295,6 +314,8 @@ root.innerHTML=cover.join('')+pages.map((pg,i)=>fillFoot(fillPP(pg.html,j=>first
 /* 枠に収まらない長い文字だけ、収まるまで小さくする */
 const shrink=(e,r)=>[e,...e.querySelectorAll('*')].map(x=>[x,parseFloat(getComputedStyle(x).fontSize)*r]).forEach(([x,v])=>{x.style.fontSize=`${v}px`});
 for(const e of root.querySelectorAll('.n0,.n1,.toc a>*,.abr>*,.il,.fv,.name small,.m2'))for(let i=0;i<20&&e.scrollWidth>e.clientWidth+1;i++)shrink(e,Math.min(.95,e.clientWidth/e.scrollWidth));
+const ledger=root.querySelector('.ledger'),available=ledger.nextElementSibling.getBoundingClientRect().top-ledger.getBoundingClientRect().top-4;
+if(ledger.offsetHeight>available)ledger.style.zoom=available/ledger.offsetHeight;
 for(const s of root.querySelectorAll('section.cov')){const foot=s.querySelector('.foot'),t=s.querySelector('table');
   for(let i=0;i<20&&t.getBoundingClientRect().bottom>foot.getBoundingClientRect().top-4;i++)s.querySelectorAll('tr.nm .vn').forEach(e=>shrink(e,.9))}
 /* 詳細の行と数値データの表で、隣の文字と重なったら、重ならなくなるまで小さくする */

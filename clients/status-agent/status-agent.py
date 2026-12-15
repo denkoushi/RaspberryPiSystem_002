@@ -30,6 +30,11 @@ try:
 except Exception:  # optional observations must never stop status reporting
     network_health = None
 
+try:
+    import device_inventory
+except Exception:
+    device_inventory = None
+
 SCRIPT_DIR = Path(__file__).resolve().parent
 DEFAULT_STORAGE_HEALTH_STATE_FILE = Path("/run/raspi-status-agent/storage-health-last-run")
 DEFAULT_CONFIG_PATHS = [
@@ -295,6 +300,8 @@ def build_payload(config: Dict[str, str], *, force_storage_health: bool = False)
     logs.extend(os_update_health.collect_logs(config))
     if network_health is not None:
         network_health.append_log(config, logs)
+    if device_inventory is not None and storage_health.is_truthy(config.get("DEVICE_INVENTORY_ENABLED")):
+        device_inventory.append_if_due(payload)
     payload["logs"] = logs
 
     return payload
@@ -388,6 +395,8 @@ def main() -> int:
             return 0
 
         post_payload(config, payload)
+        if device_inventory is not None and "inventory" in payload:
+            device_inventory.mark_delivered()
         terminal_agent_health.mark_logs_delivered(config, list(payload.get("logs", [])))
         os_update_health.mark_logs_delivered(config, list(payload.get("logs", [])))
         storage_health.mark_wear_logs_delivered(config, list(payload.get("logs", [])))

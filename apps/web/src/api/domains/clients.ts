@@ -268,3 +268,32 @@ export async function importMasterSingle(payload: ImportMasterSinglePayload) {
   });
   return data;
 }
+
+export type NetworkField = 'role' | 'maker' | 'model' | 'spec';
+export type NetworkEdit = Partial<Record<NetworkField, string>> & { included?: boolean };
+export type NetworkDevice = Record<NetworkField, string | null> & {
+  id: string;
+  automatic: boolean;
+  ssid: string | null;
+  readOnly: Record<Exclude<NetworkField, 'role'>, boolean>;
+  included: boolean;
+  clients: string[];
+};
+
+const networkPath = '/clients/network-devices';
+
+export async function getNetworkDevices() {
+  const { data } = await api.get<{ devices: NetworkDevice[] }>(networkPath);
+  return data.devices;
+}
+
+export async function saveNetworkDevice({ id, payload }: { id?: string; payload: NetworkEdit }) {
+  const { data } = id
+    ? await api.put<{ id: string }>(`${networkPath}/${id}`, payload)
+    : await api.post<{ id: string }>(networkPath, payload);
+  return data.id;
+}
+
+export async function deleteNetworkDevice(id: string) {
+  await api.delete(`${networkPath}/${id}`);
+}
