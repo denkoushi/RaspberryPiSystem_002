@@ -20,6 +20,7 @@ vi.mock('../../lib/prisma.js', () => ({ prisma: {
   authSession: { findUnique: vi.fn() },
   palletTrackingCamera: { findMany: vi.fn(), findUnique: vi.fn(), create: vi.fn(), update: vi.fn(), delete: vi.fn() },
   palletTrackingFrame: { groupBy: vi.fn(), findMany: vi.fn(), findUnique: vi.fn(), deleteMany: vi.fn() },
+  palletTrackingPartLink: { findMany: vi.fn(), upsert: vi.fn(), deleteMany: vi.fn() },
   palletTrackingDetection: { findMany: vi.fn() },
 } }));
 vi.mock('../../services/file-storage/file-storage-runtime.js', () => ({ getFileStorageRuntime: () => ({ store: { read: vi.fn(), delete: vi.fn() } }) }));
@@ -42,7 +43,7 @@ beforeEach(async () => {
   vi.mocked(prisma.palletTrackingFrame.groupBy).mockResolvedValue([] as never);
   app = Fastify();
   app.setErrorHandler((error, _request, reply) => {
-    reply.code(error instanceof ZodError ? 400 : (error as ApiError).statusCode ?? 500).send({ message: 'error' });
+    reply.code(error instanceof ZodError ? 400 : (error as ApiError).statusCode ?? 500).send({ message: 'error', code: (error as ApiError).code });
   });
   await registerPalletTrackingRoutes(app);
   await app.ready();
@@ -59,6 +60,62 @@ describe('pallet tracking routes', () => {
     const response = await app.inject({ method: 'GET', url });
     expect(response.statusCode).toBe(401);
     expect(prisma.palletTrackingCamera.findMany).not.toHaveBeenCalled();
+  });
+
+  describe('part-links', () => {
+    const table = prisma.palletTrackingPartLink;
+    const url = '/kiosk/pallet-tracking/part-links';
+    const objectId = '11111111-1111-4111-8111-111111111111';
+    const id = '22222222-2222-4222-8222-222222222222';
+    const payload = { objectId, partKey: 'A1\0BS\0P1', seiban: 'A1', partName: '台', color: '#abcdef' };
+    const get = { method: 'GET' as const, url: url + '?objectIds=' + objectId };
+    const post = { method: 'POST' as const, url, payload };
+    const remove = { method: 'DELETE' as const, url: url + '/' + id };
+    const headers = { 'x-client-key': 'device' };
+    const device = (siteKey: string | null) => {
+      vi.mocked(requireClientDevice).mockResolvedValue({
+        clientDevice: { name: 'device', location: 'A/terminal', siteKey, id: 'device', apiKey: 'device' }
+      } as never);
+    };
+
+    it.each([get, post, remove])('requires a device key for $method', async request => {
+      vi.mocked(requireClientDevice).mockRejectedValue(new ApiError(401, 'unauthorized'));
+      expect((await app.inject(request)).statusCode).toBe(401);
+      expect(requireClientDevice).toHaveBeenCalledWith(undefined);
+    });
+
+    it.each([get, post, remove])('requires an explicit site for $method', async request => {
+      device(null);
+      const response = await app.inject({ ...request, headers });
+      expect(response.statusCode).toBe(409);
+      expect(response.json().code).toBe('SITE_NOT_ASSIGNED');
+      expect(table.findMany).not.toHaveBeenCalled();
+      expect(table.upsert).not.toHaveBeenCalled();
+      expect(table.deleteMany).not.toHaveBeenCalled();
+    });
+
+    it('only lists and deletes the link from the device site', async () => {
+      const row = { ...payload, id, siteKey: 'A', partKey: '["A1","BS","P1"]', createdAt: new Date() };
+      vi.mocked(table.upsert).mockResolvedValue(row);
+      vi.mocked(table.findMany).mockImplementation(async args =>
+        (args?.where?.siteKey === row.siteKey ? [row] : []) as never);
+      vi.mocked(table.deleteMany).mockImplementation(async args =>
+        ({ count: args?.where?.siteKey === row.siteKey && args.where.id === id ? 1 : 0 }));
+      device('A');
+      expect((await app.inject({ ...post, headers })).statusCode).toBe(200);
+      expect(requireClientDevice).toHaveBeenCalledWith('device');
+      expect(table.upsert).toHaveBeenCalledWith(expect.objectContaining({
+        create: expect.objectContaining({ siteKey: 'A', objectId })
+      }));
+      device('B');
+      expect((await app.inject({ ...get, headers })).json()).toEqual([]);
+      expect((await app.inject({ ...remove, headers })).statusCode).toBe(404);
+      device('A');
+      expect((await app.inject({ ...get, headers })).json()).toMatchObject([
+        { ...payload, id, createdAt: row.createdAt.toISOString() }
+      ]);
+      expect((await app.inject({ ...remove, headers })).statusCode).toBe(204);
+    });
   });
 
   it('requires an admin for the admin routes', async () => {
