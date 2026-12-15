@@ -2003,7 +2003,7 @@ model ProductionScheduleSeibanMachineNameSupplement {
   @@index([fseiban], map: "PSSeibanMachNmSup_idx_fseiban")
 }
 
-/// Gmail 件名 `CustomerSCAW` 由来。FANKENMEI と MH/SH 行の FHINMEI を正規化照合し、取り込みごとに足していき、既にある製番は残す(2026-12-15 から。前は source 単位で全置換)。
+/// Gmail 件名 `CustomerSCAW` 由来。FANKENMEI と MH/SH 行の FHINMEI を正規化照合し、同一製番は後勝ちで顧客名を紐付け（source 単位で全置換）。
 model ProductionScheduleFseibanCustomerScaw {
   id                   String   @id @default(uuid())
   sourceCsvDashboardId String
