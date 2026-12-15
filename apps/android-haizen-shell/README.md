@@ -35,6 +35,8 @@ Windowsでは `gradlew.bat` を使用します。アプリ名は「配膳」、�
    adb shell dpm set-device-owner <applicationId>/jp.raspisystem.haizen.shell.KioskAdminReceiver
    ```
 
+   電源ボタンの長押しがアシスタントになっている端末(Xperia など)は、固定中に電源メニューが出ません。`adb shell settings put global power_button_long_press 1` で電源メニューにします。
+
 3. アプリを開き、暗証番号を決めます。
 4. 管理メニューを開くには、左上の題名付近（96dp 四方）を3秒以内に5回押します。暗証番号を入力します。
 5. 通常の端末に戻すには「管理者を外す」を選び、「外す」を押します。
