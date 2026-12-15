@@ -1,0 +1,42 @@
+---
+# The Pi4 kiosks have no real-time clock and set their time only from 0-3.debian.pool.ntp.org
+# (the systemd-timesyncd fallback). When the factory internet line is down they cannot set it at
+# all. The Pi5 serves NTP to the factory LAN (KB-465, roles/server/tasks/time-server.yml), so ask
+# it first and keep the Debian pool after it.
+# The LAN address is used on purpose: the Tailscale ACL lets kiosks reach the Pi5 on tcp:443 only.
+# timesyncd tries the servers in order until one answers, and skips a server that reports itself
+# unsynchronized, so a Pi5 that has not reached its own upstream yet is passed over.
+# Imported as a post_task of the Pi4 play in playbooks/deploy-release-standard.yml, after the release
+# lifecycle, so a failure here never rolls back the kiosk; it only reports.
+- name: Ask the Pi5 for the time before the internet pool
+  block:
+    - name: Ensure the timesyncd drop-in directory exists
+      ansible.builtin.file:
+        path: /etc/systemd/timesyncd.conf.d
+        state: directory
+        owner: root
+        group: root
+        mode: "0755"
+
+    # NTP= replaces the fallback list, so the pool is named here again after the Pi5.
+    - name: Install the timesyncd drop-in
+      ansible.builtin.copy:
+        dest: /etc/systemd/timesyncd.conf.d/50-raspi-pi5-first.conf
+        owner: root
+        group: root
+        mode: "0644"
+        content: |
+          # Managed by Ansible (roles/release_kiosk/tasks/host-timesyncd.yml).
+          [Time]
+          NTP={{ local_network.raspberrypi5_ip }} 0.debian.pool.ntp.org 1.debian.pool.ntp.org 2.debian.pool.ntp.org 3.debian.pool.ntp.org
+      register: release_kiosk_timesyncd_dropin
+
+    - name: Restart timesyncd only when its drop-in changed
+      ansible.builtin.systemd:
+        name: systemd-timesyncd
+        state: restarted
+      when: release_kiosk_timesyncd_dropin.changed
+  rescue:
+    - name: Report that the Pi5 time source was not applied
+      ansible.builtin.debug:
+        msg: "The Pi5 time source was not applied on {{ inventory_hostname }}; the Pi4 release itself is unaffected."
