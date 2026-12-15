@@ -2764,7 +2764,7 @@ describe('voice questions', () => {
     const { ask, departments, worker, noWake, fetchImpl, messages } = xperia(null);
     departments.splice(1);
     vi.spyOn(speechVocabulary, 'getSpeechIndex').mockReturnValue({
-      words: new Set(['機械課']), readings: new Map([['キカイカ', ['機械課']]]), maxReadingLength: 4,
+      words: new Set(['機械課']), readings: new Map([['キカイカ', ['機械課']]]), prefixes: new Set(['キ', 'キカ', 'キカイ']), maxReadingLength: 4,
       screen: new Map(), sequences: new Set(), history: new Map(), lexicon: {} as never
     });
     vi.spyOn(lattice, 'speechTokens').mockReturnValue([
