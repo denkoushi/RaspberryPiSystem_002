@@ -23,9 +23,9 @@ import { registerAssemblyProcedureDocumentRevisionRoutes } from '../procedure-do
 const base = '/assembly/procedure-documents/dictation';
 let app: ReturnType<typeof Fastify>;
 const port = { isHealthy: vi.fn(), transcribe: vi.fn() };
-function upload(size = 5, extra = '', field = 'file') {
+function upload(size = 5, extra = '', field = 'file', type = 'audio/webm') {
   return Buffer.concat([
-    Buffer.from(`--test-boundary\r\nContent-Disposition: form-data; name="${field}"; filename="private-name.webm"\r\nContent-Type: audio/webm\r\n\r\n`),
+    Buffer.from(`--test-boundary\r\nContent-Disposition: form-data; name="${field}"; filename="private-name.webm"\r\nContent-Type: ${type}\r\n\r\n`),
     Buffer.alloc(size, 65), Buffer.from(`\r\n${extra}--test-boundary--\r\n`)
   ]);
 }
@@ -333,8 +333,8 @@ describe('grinding voice marks without a consultation', () => {
 describe('grinding voice recordings', () => {
   let dir: string;
   const utteranceId = randomUUID();
-  const send = (context: string, id?: string, size = 5) => app.inject({
-    method: 'POST', url: `${base}/transcribe`, payload: upload(size, contextPart(context)),
+  const send = (context: string, id?: string, size = 5, type = 'audio/webm') => app.inject({
+    method: 'POST', url: `${base}/transcribe`, payload: upload(size, contextPart(context), 'file', type),
     headers: { ...headers, 'x-grinding-speech-end': 'limit', ...(id && { 'x-grinding-utterance-id': id }) }
   });
   beforeEach(async () => {
@@ -352,7 +352,7 @@ describe('grinding voice recordings', () => {
 
   it('stores the original bytes and transcript independently', async () => {
     expect((await send('grinding-chat', utteranceId)).statusCode).toBe(200);
-    const audioPath = join(dir, utteranceId + '.wav');
+    const audioPath = join(dir, utteranceId + '.webm');
     const upsert = prisma.voiceUtteranceRecord.upsert;
     await vi.waitFor(() => expect(upsert).toHaveBeenCalledTimes(2));
     expect(upsert).toHaveBeenCalledWith(expect.objectContaining({
@@ -361,6 +361,15 @@ describe('grinding voice recordings', () => {
     expect(upsert).toHaveBeenCalledWith(expect.objectContaining({ where: { utteranceId }, update: { transcript: '棚', heardTranscript: '棚' } }));
     expect((await stat(dir)).mode & 0o777).toBe(0o700);
     expect((await stat(audioPath)).mode & 0o777).toBe(0o600);
+    expect(await readFile(audioPath)).toEqual(Buffer.from('AAAAA'));
+  });
+
+  it('keeps the WAV extension for WAV uploads', async () => {
+    expect((await send('grinding-chat', utteranceId, 5, 'audio/wav')).statusCode).toBe(200);
+    const audioPath = join(dir, utteranceId + '.wav');
+    await vi.waitFor(() => expect(prisma.voiceUtteranceRecord.upsert).toHaveBeenCalledWith(expect.objectContaining({
+      where: { utteranceId }, update: { audioPath, audioBytes: 5, speechEnd: 'limit' }
+    })));
     expect(await readFile(audioPath)).toEqual(Buffer.from('AAAAA'));
   });
 
@@ -401,7 +410,7 @@ describe('grinding voice recordings', () => {
 
   it('prunes expired and excess recordings only', async () => {
     const old = randomUUID() + '.wav';
-    const excess = randomUUID() + '.wav';
+    const excess = randomUUID() + '.webm';
     for (const [name, days] of [[old, 31], [excess, 1], ['other.wav', 31]] as const) {
       const path = join(dir, name);
       await writeFile(path, '');

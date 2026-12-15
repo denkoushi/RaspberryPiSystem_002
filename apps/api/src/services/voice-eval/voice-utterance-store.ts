@@ -71,7 +71,8 @@ export async function pruneVoiceAudio(dir: string) {
   const cutoff = Date.now() - 30 * DAY_MS;
   const files = [];
   for (const entry of await readdir(dir, { withFileTypes: true })) {
-    if (!entry.isFile() || !entry.name.endsWith('.wav') || !uuid.safeParse(entry.name.slice(0, -4)).success) continue;
+    const stem = entry.name.replace(/\.(wav|webm)$/, '');
+    if (!entry.isFile() || stem === entry.name || !uuid.safeParse(stem).success) continue;
     const path = join(dir, entry.name);
     try {
       files.push({ path, time: (await stat(path)).mtimeMs });
@@ -97,9 +98,10 @@ export async function pruneVoiceAudio(dir: string) {
   await prisma.voiceUtteranceRecord.deleteMany({ where: { createdAt: { lt: new Date(cutoff) } } });
 }
 
-async function saveAudio(utteranceId: string, audio: Buffer, speechEnd: string | null) {
+async function saveAudio(utteranceId: string, audio: Buffer, speechEnd: string | null, contentType: string) {
   const dir = resolve(process.env.VOICE_EVAL_STORAGE_DIR || '/app/storage/voice-eval');
-  const audioPath = resolve(dir, basename(utteranceId) + '.wav');
+  // 研削アプリは Opus(WebM)で送る。古いアプリと Opus の無い端末は WAV のまま。
+  const audioPath = resolve(dir, basename(utteranceId) + (contentType === 'audio/webm' ? '.webm' : '.wav'));
   // utteranceId は UUID と確かめ済みだが、保存先がこのフォルダの直下から出ないことをここでも確かめる。
   if (!audioPath.startsWith(dir + sep)) throw new Error('voice audio path escapes the storage directory');
   await mkdir(dir, { recursive: true, mode: 0o700 });
@@ -114,12 +116,12 @@ async function saveAudio(utteranceId: string, audio: Buffer, speechEnd: string |
   await upsertRecord(utteranceId, { audioPath, audioBytes: audio.length, speechEnd });
 }
 
-export function captureVoiceAudio(hint: string | undefined, id: unknown, audio: Buffer, speechEnd: unknown) {
+export function captureVoiceAudio(hint: string | undefined, id: unknown, audio: Buffer, speechEnd: unknown, contentType: string) {
   if (hint !== SPEECH_CHAT_CONTEXT) return;
   const parsed = uuid.safeParse(id);
   if (!parsed.success) return;
   const utteranceId = parsed.data;
-  void saveAudio(utteranceId, audio, parseSpeechEnd(speechEnd)).catch(error => warn(utteranceId, 'audio', error));
+  void saveAudio(utteranceId, audio, parseSpeechEnd(speechEnd), contentType).catch(error => warn(utteranceId, 'audio', error));
   return (transcript: string, heardTranscript?: string) => {
     void upsertRecord(utteranceId, { transcript, heardTranscript: heardTranscript ?? null }).catch(error => warn(utteranceId, 'transcript', error));
   };

@@ -10,6 +10,21 @@ import java.util.UUID
 internal data class GrindingSpeechAlternative(val text: String, val replacements: List<Pair<String, String>>)
 internal data class GrindingTranscript(val text: String, val alternatives: List<GrindingSpeechAlternative> = emptyList())
 
+// The Boolean says whether this upload is the one stored for the utterance.
+internal fun sendGrindingAudio(wav: ByteArray, webm: ByteArray?,
+    send: (ByteArray, String, Boolean) -> GrindingTranscript): GrindingTranscript {
+    if (webm != null) {
+        try {
+            return send(webm, "webm", true)
+        } catch (e: GrindingApi.Rejected) {
+            if (e.status != 400 && e.status != 415) throw e
+        }
+        // The rejected WebM is already stored under this utterance; do not store a second copy.
+        return send(wav, "wav", false)
+    }
+    return send(wav, "wav", true)
+}
+
 internal class GrindingApi(private val key: String) {
     class Rejected(val status: Int? = null) : IOException()
 
@@ -59,19 +74,29 @@ internal class GrindingApi(private val key: String) {
         return entry.resourceCd
     }
 
-    fun transcribe(wav: ByteArray, endRule: String? = null, utteranceId: String? = null): GrindingTranscript {
+    fun warmUpSpeech() {
+        request("assembly/procedure-documents/dictation/speech-to-text", keepAlive = true)
+    }
+
+    fun transcribe(wav: ByteArray, endRule: String? = null, utteranceId: String? = null,
+        webm: ByteArray? = null): GrindingTranscript =
+        sendGrindingAudio(wav, webm) { audio, format, stored ->
+            uploadAudio(audio, format, endRule, utteranceId?.takeIf { stored })
+        }
+
+    private fun uploadAudio(audio: ByteArray, format: String, endRule: String?, utteranceId: String?): GrindingTranscript {
         val boundary = UUID.randomUUID().toString()
         val header = "--$boundary\r\nContent-Disposition: form-data; name=\"context\"\r\n\r\ngrinding-chat\r\n" +
-            "--$boundary\r\nContent-Disposition: form-data; name=\"file\"; filename=\"voice.wav\"\r\n" +
-            "Content-Type: audio/wav\r\n\r\n"
+            "--$boundary\r\nContent-Disposition: form-data; name=\"file\"; filename=\"voice.$format\"\r\n" +
+            "Content-Type: audio/$format\r\n\r\n"
         val response = request("assembly/procedure-documents/dictation/transcribe",
-            header.toByteArray() + wav + "\r\n--$boundary--\r\n".toByteArray(),
+            header.toByteArray() + audio + "\r\n--$boundary--\r\n".toByteArray(),
             "multipart/form-data; boundary=$boundary", 30_000,
             // Older APIs ignore the header, so the APK and the API can be deployed in either order.
             buildMap {
                 endRule?.let { put("x-grinding-speech-end", it) }
                 utteranceId?.let { put("x-grinding-utterance-id", it) }
-            })
+            }, keepAlive = true)
         val rows = response.optJSONArray("alternatives")
         val alternatives = List(rows?.length() ?: 0) { index ->
             val row = rows!!.getJSONObject(index)
@@ -120,7 +145,9 @@ internal class GrindingApi(private val key: String) {
         request(path, body.toString().toByteArray(Charsets.UTF_8), timeout = timeout, allowEmpty = allowEmpty)
 
     private fun request(path: String, body: ByteArray? = null, contentType: String = "application/json",
-        timeout: Int = 10_000, headers: Map<String, String> = emptyMap(), allowEmpty: Boolean = false): JSONObject {
+        timeout: Int = 10_000, headers: Map<String, String> = emptyMap(), allowEmpty: Boolean = false,
+        // Only the voice upload and its warm-up reuse the socket; other requests close it as before.
+        keepAlive: Boolean = false): JSONObject {
         val connection = URL("${BuildConfig.HAIZEN_ORIGIN}/api/$path").openConnection() as HttpURLConnection
         try {
             connection.instanceFollowRedirects = false
@@ -138,10 +165,13 @@ internal class GrindingApi(private val key: String) {
             // 429 is a temporary refusal: keep the entry queued and send it again later.
             if (status != 429 && status in 300..499) throw Rejected(status)
             if (status !in 200..299) throw IOException("HTTP $status")
-            if (allowEmpty && status == 204) return JSONObject()
-            return JSONObject(connection.inputStream.bufferedReader().use { it.readText() })
-        } finally {
+            val response = connection.inputStream.bufferedReader().use { it.readText() }
+            return if (allowEmpty && status == 204) JSONObject() else JSONObject(response)
+        } catch (e: Exception) {
             connection.disconnect()
+            throw e
+        } finally {
+            if (!keepAlive) connection.disconnect()
         }
     }
 }
