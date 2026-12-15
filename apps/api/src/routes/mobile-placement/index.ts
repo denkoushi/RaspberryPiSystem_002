@@ -20,7 +20,7 @@ import { registerOrderTrailRoutes } from './order-trail.js';
 import { registerMobilePlacementScheduleRoute } from './schedule-list.js';
 import { registerMobilePlacementScheduleSeibansRoutes } from './schedule-seibans.js';
 import { registerPlacement, resolveItemByBarcode } from '../../services/mobile-placement/mobile-placement.service.js';
-import { registerOrderPlacement } from '../../services/mobile-placement/mobile-placement-order-placement.service.js';
+import { listPartShelfHistory, registerOrderPlacement } from '../../services/mobile-placement/mobile-placement-order-placement.service.js';
 import { registerEdgeScan } from '../../services/mobile-placement/edge-scan.service.js';
 import {
   deleteOrderPlacementBranch,
@@ -106,6 +106,9 @@ const verifySlipMatchBodySchema = z
   });
 
 const registerOrderPlacementBodySchema = z.object({
+  suggestedShelfCodes: z.array(z.string().trim().min(1)).max(5).nullish(),
+  pickedVia: z.enum(['tile', 'scan', 'voice']).nullish(),
+  pickMs: z.number().int().min(0).max(2147483647).nullish(),
   branchNo: z.number().int().min(0).max(5).optional(),
   shelfCodeRaw: z.string().min(1),
   manufacturingOrderBarcodeRaw: z.string().min(1),
@@ -182,6 +185,11 @@ export async function registerMobilePlacementRoutes(app: FastifyInstance): Promi
   /**
    * 登録済み棚番候補（`MobilePlacementShelf` + 構造化メタ）
    */
+  app.get('/mobile-placement/part-shelf-history', { config: { rateLimit: TERMINAL_ROUTE_RATE_LIMIT } }, async (request) => {
+    await requireClientDevice(request.headers['x-client-key']);
+    return { history: await listPartShelfHistory() };
+  });
+
   app.get('/mobile-placement/registered-shelves', { config: { rateLimit: TERMINAL_ROUTE_RATE_LIMIT } }, async (request) => {
     await requireClientDevice(request.headers['x-client-key']);
     // Shelf choice must keep working even if the resource links cannot be read.
@@ -493,6 +501,9 @@ export async function registerMobilePlacementRoutes(app: FastifyInstance): Promi
     const body = registerOrderPlacementBodySchema.parse(request.body);
     const identity = resolveCredentialIdentity(clientDevice);
     const result = await registerOrderPlacement({
+      suggestedShelfCodes: body.suggestedShelfCodes,
+      pickedVia: body.pickedVia,
+      pickMs: body.pickMs,
       clientDeviceId: identity.clientDeviceId,
       shelfCodeRaw: body.shelfCodeRaw,
       manufacturingOrderBarcodeRaw: body.manufacturingOrderBarcodeRaw,

@@ -23,10 +23,13 @@ import { HaizenSlipButton } from './HaizenSlipButton';
 import { playHaizenSound, unlockHaizenSound } from './haizenSounds';
 import { createHaizenClientRecordId } from './offline/haizenOfflineQueueStore';
 import { useHaizenOfflineQueue } from './offline/useHaizenOfflineQueue';
+import { rankPartShelves } from './partShelfOrder';
 import { formatScheduleDate, scheduleDateColor, scheduleDetailPath } from './scheduleDisplay';
 import { useHaizenWorkflow } from './useHaizenWorkflow';
+import { usePartShelfHistory } from './usePartShelfHistory';
 
 import type { HaizenState } from './useHaizenWorkflow';
+import type { ShelfPick } from '../../../api/domains/mobile-placement';
 import type { ScanFrameCapture } from '../../barcode-scan/scanFrameCapture';
 import type { useOrderPlacementBranches } from '../useOrderPlacementBranches';
 import type { useRegisteredShelves } from '../useRegisteredShelves';
@@ -157,6 +160,17 @@ export function HaizenHub({ mp, sheet, setSheet, shelves, branches, onNavigate, 
     if (selection) mp.selectShelf(selection.shelfCode);
     retakeSelection.current = null;
   };
+  const verifyDisabled = flow.result !== 'ok' || verifyBranchNo === null;
+  const placeDisabled = !hasPlaceSlip || selectedBranchNo === null;
+  const listDisabled = tab === 'verify' ? verifyDisabled : placeDisabled;
+  const readyAt = useRef<number | null>(null);
+  const lastPick = useRef<Partial<Record<'place' | 'verify', ShelfPick>>>({});
+  useEffect(() => {
+    readyAt.current = listDisabled || shelves.isLoading || shelves.isError ? null : performance.now();
+  }, [tab, listDisabled, activeNumber, activeBranchNo, shelves.isLoading, shelves.isError]);
+  useEffect(() => { delete lastPick.current.place; }, [placeSlip]);
+  useEffect(() => { delete lastPick.current.verify; }, [mp.transferOrder, flow.result]);
+
   const put = () => {
     if (!activeNumber?.trim() || activeBranchNo === null || !activeShelfCode.trim() ||
       selectedBranch?.shelfCodeRaw === activeShelfCode || (activeBranchNo === 0 ? hasNumbered : hasNone) ||
@@ -169,6 +183,7 @@ export function HaizenHub({ mp, sheet, setSheet, shelves, branches, onNavigate, 
     const clientRecordId = createHaizenClientRecordId();
     if (tab === 'verify' && !flow.resumed) void mp.linkLastVerifyRecord(clientRecordId).catch(() => console.warn('Verify record could not be linked'));
     const sending = queue.submit({
+      pickMs: null, ...lastPick.current[tab],
       clientRecordId, slipKind: tab === 'verify' || placeSlip?.kind === 'mo' ? 'manufacturing_order' : 'purchase_order',
       number: activeNumber, shelfCode: activeShelfCode, scannedAt: tab === 'verify' ? verifyScannedAt : scannedAt, branchNo: activeBranchNo
     });
@@ -202,6 +217,21 @@ export function HaizenHub({ mp, sheet, setSheet, shelves, branches, onNavigate, 
   const verifyShelves = hasLinkedShelves && !showAllVerifyShelves
     ? registeredShelves.filter((shelf) => linkedShelves.includes(shelf) || shelf.shelfCodeRaw === previousShelfCodes[0] || shelf.shelfCodeRaw === verifyShelfCode)
     : registeredShelves;
+  const history = usePartShelfHistory(tab === 'place' ? placeSlip : null,
+    tab === 'verify' && flow.result === 'ok' ? slipDetails?.expected?.fhincd : undefined);
+  const priorityShelfCodes = rankPartShelves(history, tab === 'verify' ? verifyShelves : registeredShelves);
+  const pickShelf = (code: string, pickedVia: ShelfPick['pickedVia']) => {
+    lastPick.current[tab] = {
+      suggestedShelfCodes: priorityShelfCodes.slice(0, 5),
+      pickedVia,
+      pickMs: readyAt.current === null ? null : Math.round(performance.now() - readyAt.current)
+    };
+    if (tab === 'verify') setVerifyShelfCode(code);
+    else mp.selectShelf(code);
+    if (sheet === 'shelves') setSheet(null);
+  };
+  const selectTile = (code: string) => pickShelf(code, 'tile');
+  const selectVoice = (code: string) => pickShelf(code, 'voice');
   const clearActual = () => {
     mp.setActualOrder(''); mp.setActualFseiban(''); mp.setActualPart('');
     mp.resetSlipResult(); mp.resetActualSlipOcrFeedback();
@@ -281,15 +311,17 @@ export function HaizenHub({ mp, sheet, setSheet, shelves, branches, onNavigate, 
           <section aria-label="棚の写真" className="flex min-h-0 flex-1 flex-col pt-1">
             <HaizenShelfPhotoList key={`${mp.transferOrder}:${verifyBranchNo}:${previousShelfCodes.join()}`} compact wide={embedded} shelves={verifyShelves} previousShelfCodes={previousShelfCodes} shelfCounts={targetFseiban ? scheduleShelfCounts : undefined}
               allShelvesToggle={hasLinkedShelves ? { pressed: showAllVerifyShelves, onToggle: () => setShowAllVerifyShelves((show) => !show) } : undefined}
-              loading={shelves.isLoading} error={shelves.isError} onRetry={() => void shelves.refetch()} selected={verifyShelfCode} onSelect={setVerifyShelfCode}
-              disabled={flow.result !== 'ok' || verifyBranchNo === null} onScan={() => mp.setScanField('shelf')} onExpand={() => setSheet('shelves')} />
+              loading={shelves.isLoading} error={shelves.isError} onRetry={() => void shelves.refetch()} selected={verifyShelfCode} onSelect={selectTile} onVoiceSelect={selectVoice}
+              priorityShelfCodes={tab === 'verify' ? priorityShelfCodes : undefined}
+              disabled={verifyDisabled} onScan={() => mp.setScanField('shelf')} onExpand={() => setSheet('shelves')} />
           </section>
         </Activity>
         <Activity mode={tab === 'place' ? 'visible' : 'hidden'}>
           <section aria-label="棚の写真" className="flex min-h-0 flex-1 flex-col pt-1">
             <HaizenShelfPhotoList key={`${placeSlip?.number}:${selectedBranchNo}:${branchSelectionVersion}:${previousShelfCodes.join()}`} compact wide={embedded} shelves={shelves.data?.shelves ?? []} previousShelfCodes={previousShelfCodes}
-              loading={shelves.isLoading} error={shelves.isError} onRetry={() => void shelves.refetch()} selected={mp.shelfCode} onSelect={mp.selectShelf}
-              disabled={!hasPlaceSlip || selectedBranchNo === null} onScan={() => mp.setScanField('shelf')} onExpand={() => setSheet('shelves')}>
+              loading={shelves.isLoading} error={shelves.isError} onRetry={() => void shelves.refetch()} selected={mp.shelfCode} onSelect={selectTile} onVoiceSelect={selectVoice}
+              priorityShelfCodes={tab === 'place' ? priorityShelfCodes : undefined}
+              disabled={placeDisabled} onScan={() => mp.setScanField('shelf')} onExpand={() => setSheet('shelves')}>
               {hasPlaceSlip && branches.branchStatus === 'loading' && <p className={`text-[11px] ${hp.muted}`}>分配一覧を読み込み中…</p>}
             </HaizenShelfPhotoList>
           </section>
@@ -327,7 +359,7 @@ export function HaizenHub({ mp, sheet, setSheet, shelves, branches, onNavigate, 
     </div>
     {sheet === 'shelves' && <HaizenShelfPhotoPicker wide={embedded} shelfCounts={tab === 'verify' && targetFseiban ? scheduleShelfCounts : undefined} shelves={shelves.data?.shelves ?? []} previousShelfCodes={previousShelfCodes}
       loading={shelves.isLoading} error={shelves.isError} onRetry={() => void shelves.refetch()} selected={activeShelfCode}
-      onSelect={(code) => { if (tab === 'verify') setVerifyShelfCode(code); else mp.selectShelf(code); setSheet(null); }} onClose={() => setSheet(null)}
+      onSelect={selectTile} onVoiceSelect={selectVoice} onClose={() => setSheet(null)}
       onScan={() => { setSheet(null); mp.setScanField('shelf'); }} onMaster={onShelfMaster} />}
     {((sheet === 'menu' && onNavigate) || sheet === 'inputs') && <HaizenSheet title={sheet === 'menu' ? 'ほかの画面' : '部品番号・手入力'} onClose={() => setSheet(null)}>
       {sheet === 'menu' && onNavigate && <div className="grid grid-cols-2 gap-2">
@@ -374,6 +406,12 @@ export function HaizenHub({ mp, sheet, setSheet, shelves, branches, onNavigate, 
         if (tab === 'place' && (mp.scanField === 'transferOrder' || mp.scanField === 'placePurchaseOrder')) {
           if (text.trim()) playHaizenSound('decide');
           readPlaceSlip(mp.scanField === 'placePurchaseOrder' ? 'po' : 'mo', text, retakeSelection.current); mp.setScanField(null);
+        } else if (mp.scanField === 'shelf') {
+          if (text.trim()) {
+            playHaizenSound('decide');
+            pickShelf(text.trim(), 'scan');
+          }
+          mp.setScanField(null);
         } else mp.onScanSuccess(text);
       }} onAbort={() => { retakeSelection.current = null; mp.setScanField(null); }} />
   </div>;

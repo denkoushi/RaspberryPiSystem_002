@@ -12,6 +12,7 @@ import { HaizenConnectionNotice } from './HaizenConnectionNotice';
 import { HaizenHeader } from './HaizenHeader';
 import { HaizenShelfPhotoViewer } from './HaizenShelfPhotoViewer';
 import { matchShelfBySpeech } from './matchShelfBySpeech';
+import { prioritizeShelves } from './partShelfOrder';
 
 import type { RegisteredShelfEntryDto } from '../registeredShelves';
 
@@ -19,6 +20,7 @@ import type { RegisteredShelfEntryDto } from '../registeredShelves';
 let speechActive = false;
 
 type ShelfPhotoListProps = {
+  onVoiceSelect?: (code: string) => void;
   shelfCounts?: Record<string, number>;
   shelves: RegisteredShelfEntryDto[]; previousShelfCodes: string[]; selected: string;
   loading: boolean; error: boolean; onRetry: () => void; onSelect: (code: string) => void;
@@ -26,7 +28,8 @@ type ShelfPhotoListProps = {
 };
 
 /** Machine chips and the scrollable photo grid; shared by the full-screen picker and the 配膳 tab. */
-export function HaizenShelfPhotoList({ shelfCounts, shelves, previousShelfCodes, selected, loading, error, onRetry, onSelect, wide = false, compact = false, onView, disabled = false, onExpand, onScan, children, renderHeader, notice, allShelvesToggle }: ShelfPhotoListProps & {
+export function HaizenShelfPhotoList({ priorityShelfCodes, onVoiceSelect, shelfCounts, shelves, previousShelfCodes, selected, loading, error, onRetry, onSelect, wide = false, compact = false, onView, disabled = false, onExpand, onScan, children, renderHeader, notice, allShelvesToggle }: ShelfPhotoListProps & {
+  priorityShelfCodes?: string[];
   onScan?: () => void; compact?: boolean; onView?: (shelf: RegisteredShelfEntryDto) => void;
   /** Dims the grid until the 移動票 is read. */ disabled?: boolean;
   /** Shows a button that opens the full-screen picker. */ onExpand?: () => void;
@@ -42,8 +45,8 @@ export function HaizenShelfPhotoList({ shelfCounts, shelves, previousShelfCodes,
   const listeningRef = useRef(false);
   const mounted = useRef(true);
   const [speechFilter, setSpeechFilter] = useState<{ text: string; codes: string[] } | null>(null);
-  const latest = useRef({ shelves, previousShelfCodes, onSelect, disabled });
-  useEffect(() => { latest.current = { shelves, previousShelfCodes, onSelect, disabled }; }, [shelves, previousShelfCodes, onSelect, disabled]);
+  const latest = useRef({ shelves, previousShelfCodes, onSelect, onVoiceSelect, disabled });
+  useEffect(() => { latest.current = { shelves, previousShelfCodes, onSelect, onVoiceSelect, disabled }; }, [shelves, previousShelfCodes, onSelect, onVoiceSelect, disabled]);
   const shelfKey = shelves.map((s) => s.shelfCodeRaw).join('\n');
   useEffect(() => { setSpeechFilter(null); }, [shelfKey]);
   useEffect(() => {
@@ -69,7 +72,7 @@ export function HaizenShelfPhotoList({ shelfCounts, shelves, previousShelfCodes,
       const match = matchShelfBySpeech(spoken.texts, current.shelves, current.previousShelfCodes);
       if (match?.shelves.length === 1) {
         setFilter('all');
-        current.onSelect(match.shelves[0].shelfCodeRaw);
+        (current.onVoiceSelect ?? current.onSelect)(match.shelves[0].shelfCodeRaw);
       } else if (match) {
         setFilter('all');
         setSpeechFilter({ text: match.text, codes: match.shelves.map((s) => s.shelfCodeRaw) });
@@ -103,6 +106,11 @@ export function HaizenShelfPhotoList({ shelfCounts, shelves, previousShelfCodes,
     const group = groups.get(name) ?? [];
     group.push(shelf);
     groups.set(name, group);
+  }
+  if (compact && priorityShelfCodes?.length) {
+    const prioritized = prioritizeShelves([...groups.values()].flat(), priorityShelfCodes);
+    groups.clear();
+    groups.set(null, prioritized);
   }
   const pad = compact ? '' : 'px-3.5';
   const grid = useRef<HTMLDivElement>(null);

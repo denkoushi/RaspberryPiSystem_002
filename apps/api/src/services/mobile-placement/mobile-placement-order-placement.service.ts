@@ -9,7 +9,26 @@ import { findPurchaseOrderLookupRows } from '../purchase-order-lookup/purchase-o
 import { invalidateMobileDataVersions } from './mobile-local-data.service.js';
 import { normalizeSlipToken } from './mobile-placement-slip-match.js';
 
+type PartShelfUsage = { shelfCodeRaw: string; count: number; lastPlacedAt: Date };
+
+export async function listPartShelfHistory() {
+  const rows = await prisma.$queryRaw<(PartShelfUsage & { fhincd: string })[]>`
+    SELECT BTRIM("scheduleSnapshot"->>'FHINCD') AS fhincd, "shelfCodeRaw",
+           COUNT(*)::int AS count, MAX("placedAt") AS "lastPlacedAt"
+    FROM "OrderPlacementEvent"
+    WHERE "placedAt" >= CURRENT_TIMESTAMP - INTERVAL '365 days'
+      AND BTRIM("scheduleSnapshot"->>'FHINCD') <> ''
+    GROUP BY 1, 2
+  `;
+  const history: Record<string, PartShelfUsage[]> = Object.create(null);
+  for (const { fhincd, ...usage } of rows) (history[fhincd] ??= []).push(usage);
+  return history;
+}
+
 export type RegisterOrderPlacementInput = {
+  suggestedShelfCodes?: string[] | null;
+  pickedVia?: 'tile' | 'scan' | 'voice' | null;
+  pickMs?: number | null;
   clientDeviceId: string;
   shelfCodeRaw: string;
   manufacturingOrderBarcodeRaw: string;
@@ -53,6 +72,11 @@ export async function registerOrderPlacement(input: RegisterOrderPlacementInput)
     const replay = await findReplay(input.clientRecordId);
     if (replay) return replay;
   }
+  const pick = {
+    suggestedShelfCodes: input.suggestedShelfCodes ?? undefined,
+    pickedVia: input.pickedVia,
+    pickMs: input.pickMs
+  };
   const slipKind = input.slipKind ?? 'manufacturing_order';
   const shelf = normalizeSlipToken(input.shelfCodeRaw);
   const orderScan = normalizeSlipToken(input.manufacturingOrderBarcodeRaw);
@@ -193,6 +217,7 @@ export async function registerOrderPlacement(input: RegisterOrderPlacementInput)
             return { event, branchState: state, resolvedRowId: state.csvDashboardRowId, action: 'unchanged' as const };
           }
           const event = await tx.orderPlacementEvent.create({ data: {
+            ...pick,
             clientDeviceId: input.clientDeviceId, clientRecordId: input.clientRecordId, placedAt,
             shelfCodeRaw: shelfStored, manufacturingOrderBarcodeRaw: manufacturingOrderStored,
             branchNo: state.branchNo, slipKind: state.slipKind,
@@ -226,6 +251,7 @@ export async function registerOrderPlacement(input: RegisterOrderPlacementInput)
 
       const createdEv = await tx.orderPlacementEvent.create({
         data: {
+          ...pick,
           clientDeviceId: input.clientDeviceId,
           clientRecordId: input.clientRecordId,
           slipKind,

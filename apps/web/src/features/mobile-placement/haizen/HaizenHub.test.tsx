@@ -4,7 +4,7 @@ import { useState } from 'react';
 import { MemoryRouter, Route, Routes, useNavigate } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { getOrderPlacementBranches, getMobilePlacementShelfMachines, moveOrderPlacementBranch, registerOrderPlacement, verifyMobilePlacementSlipMatch } from '../../../api/client';
+import { getPartShelfHistory, getOrderPlacementBranches, getMobilePlacementShelfMachines, moveOrderPlacementBranch, registerOrderPlacement, verifyMobilePlacementSlipMatch } from '../../../api/client';
 import { api } from '../../../api/http';
 import { resetMobileConnectivityForTests, mobileRequest, MOBILE_REQUEST_TIMEOUT_MS, canUseMobileNetwork } from '../connectivity';
 import { isHaizenNativeAvailable } from '../haizenNative';
@@ -34,7 +34,7 @@ const shelfOptions = vi.hoisted(() => ({ extra: false }));
 vi.mock('../../../api/hooks/schedule-seibans', () => ({ scheduleSeibanQueryKey: ['mobile-placement', 'schedule-seibans'], useScheduleSeiban: () => ({ data: mocks.schedule, dataUpdatedAt: mocks.scheduleReadAt, refetch: mocks.scheduleRefetch }) }));
 vi.mock('../local-data/mobileLocalDataSync', () => ({ syncMobileLocalData: vi.fn() }));
 vi.mock('../../../api/client', () => ({
-  getOrderPlacementBranches: vi.fn(), getMobilePlacementShelfMachines: vi.fn(),
+  getPartShelfHistory: vi.fn(), getOrderPlacementBranches: vi.fn(), getMobilePlacementShelfMachines: vi.fn(),
   moveOrderPlacementBranch: vi.fn(), registerOrderPlacement: vi.fn(),
   verifyMobilePlacementSlipMatch: vi.fn(), snapFseibanTokens: vi.fn(), getMobilePlacementShelfPhoto: vi.fn()
 }));
@@ -109,6 +109,7 @@ beforeEach(async () => {
   mocks.realBranches = false; mocks.branches = []; mocks.branchError = false; mocks.branchLoading = false; mocks.branchFetching = false;
   vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(true);
   window.dispatchEvent(new Event('online'));
+  vi.mocked(getPartShelfHistory).mockResolvedValue({ history: {} });
   vi.mocked(getMobilePlacementShelfMachines).mockResolvedValue({ machines: ['50013_540AP'], landmarks: ['電気室'] });
   for (const record of await verifyRecordStore.list()) await verifyRecordStore.remove(record);
   for (const record of await shelfOfflineQueueStore.list()) await shelfOfflineQueueStore.remove(record.id);
@@ -118,6 +119,81 @@ beforeEach(async () => {
 });
 
 afterEach(() => { resetSyncSchedulerForTests(); resetMobileConnectivityForTests(); vi.restoreAllMocks(); });
+
+describe('part shelf history', () => {
+  const history = { PART1: [
+    { shelfCodeRaw: 'A-04', count: 1, lastPlacedAt: '2026-12-10T12:00:00.000Z' },
+    { shelfCodeRaw: 'A-03', count: 4, lastPlacedAt: '2026-12-09T12:00:00.000Z' }
+  ] };
+  const firstTile = () => screen.getAllByRole('button', { name: /^棚 / })[0];
+
+  it('uses the verified part and records the final QR selection without clearing the match', async () => {
+    vi.mocked(getPartShelfHistory).mockResolvedValue({ history });
+    mount();
+    expect(firstTile()).toHaveAccessibleName('棚 50013_540AP 北');
+    typeSlips();
+    await screen.findByRole('status', { name: '一致' });
+    await waitFor(() => expect(firstTile()).toHaveAccessibleName('棚 研削 南'));
+    fireEvent.click(firstTile());
+    fireEvent.click(screen.getByRole('button', { name: 'QR' }));
+    mocks.scanValue = 'A-03';
+    fireEvent.click(screen.getByText('scan'));
+    fireEvent.click(screen.getByRole('button', { name: 'ここに置く' }));
+    await waitFor(() => expect(registerOrderPlacement).toHaveBeenCalledWith(expect.objectContaining({
+      shelfCodeRaw: 'A-03', pickedVia: 'scan', pickMs: expect.any(Number), suggestedShelfCodes: ['A-04', 'A-03']
+    }), 3000));
+  });
+
+  it.each(['mo', 'po'] as const)('uses cached history and local %s data offline', async (kind) => {
+    vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(false);
+    localStorage.setItem('mobile-placement-part-shelf-history-v1', JSON.stringify({ history }));
+    vi.spyOn(mobileLocalDataStore, 'listScheduleByProductNo').mockResolvedValue([{ fhincd: 'PART1' } as never]);
+    vi.spyOn(mobileLocalDataStore, 'lookupPurchase').mockResolvedValue({ rows: [{ purchasePartCodeRaw: 'PART1' }] } as never);
+    mount();
+    typePlaceSlip(kind);
+    fireEvent.click(screen.getByRole('button', { name: '分配1' }));
+    await waitFor(() => expect(firstTile()).toHaveAccessibleName('棚 研削 南'));
+    expect(getPartShelfHistory).not.toHaveBeenCalled();
+    expect(kind === 'mo' ? mobileLocalDataStore.listScheduleByProductNo : mobileLocalDataStore.lookupPurchase)
+      .toHaveBeenCalledWith('0002178005');
+    fireEvent.click(firstTile());
+    fireEvent.click(screen.getByRole('button', { name: 'ここに置く' }));
+    await waitFor(async () => expect((await haizenOfflineQueueStore.list())[0]).toMatchObject({
+      shelfCode: 'A-04', pickedVia: 'tile', pickMs: expect.any(Number), suggestedShelfCodes: ['A-04', 'A-03']
+    }));
+  });
+
+  it('times the last selection from enablement, including a full-screen tile', async () => {
+    mount();
+    typePlaceSlip();
+    const now = vi.spyOn(performance, 'now').mockReturnValue(100);
+    fireEvent.click(screen.getByRole('button', { name: '分配1' }));
+    now.mockReturnValue(200);
+    fireEvent.click(firstTile());
+    fireEvent.click(screen.getByRole('button', { name: '大きい画面で選ぶ' }));
+    now.mockReturnValue(530);
+    fireEvent.click(within(screen.getByRole('dialog', { name: '棚を選ぶ' })).getByRole('button', { name: '棚 研削 南' }));
+    now.mockReturnValue(800);
+    fireEvent.click(screen.getByRole('button', { name: 'ここに置く' }));
+    await waitFor(() => expect(registerOrderPlacement).toHaveBeenCalledWith(expect.objectContaining({
+      shelfCodeRaw: 'A-04', pickedVia: 'tile', pickMs: 430
+    }), 3000));
+  });
+
+  it('records an unambiguous spoken shelf as voice', async () => {
+    window.HaizenNative = { isAvailable: () => true, scanFseiban: vi.fn(), isSpeechAvailable: () => true,
+      startSpeech: vi.fn(), stopSpeech: vi.fn() };
+    mount();
+    typePlaceSlip();
+    fireEvent.click(screen.getByRole('button', { name: '分配1' }));
+    fireEvent.click(screen.getByRole('button', { name: '声で棚を選ぶ' }));
+    await act(async () => window.__haizenNativeSpeechResult?.({ status: 'ok', texts: ['研削 南'] }));
+    fireEvent.click(screen.getByRole('button', { name: 'ここに置く' }));
+    await waitFor(() => expect(registerOrderPlacement).toHaveBeenCalledWith(expect.objectContaining({
+      shelfCodeRaw: 'A-04', pickedVia: 'voice'
+    }), 3000));
+  });
+});
 
 describe('Haizen hub', () => {
   it('saves landmarks when opening the hub without visiting shelf master', async () => {
@@ -282,7 +358,7 @@ describe('Haizen hub', () => {
     expect(screen.queryByRole('button', { name: '写真から読む' })).not.toBeInTheDocument();
     await chooseShelf();
     fireEvent.click(screen.getByRole('button', { name: 'ここに置く' }));
-    await waitFor(() => expect(registerOrderPlacement).toHaveBeenCalledWith({ shelfCodeRaw: 'A-03', manufacturingOrderBarcodeRaw: '0002178005', slipKind: 'manufacturing_order', clientRecordId: expect.any(String), placedAt: expect.any(String), branchNo: 1 }, 3000));
+    await waitFor(() => expect(registerOrderPlacement).toHaveBeenCalledWith({ suggestedShelfCodes: [], pickedVia: 'tile', pickMs: expect.any(Number), shelfCodeRaw: 'A-03', manufacturingOrderBarcodeRaw: '0002178005', slipKind: 'manufacturing_order', clientRecordId: expect.any(String), placedAt: expect.any(String), branchNo: 1 }, 3000));
     await screen.findByText(/分配1を置きました/);
     expect(screen.getByRole('button', { name: '移動票を読む' })).toBeInTheDocument();
     expect(screen.queryByText('先に票を読む')).not.toBeInTheDocument();
@@ -322,6 +398,7 @@ describe('Haizen hub', () => {
     expect(screen.getByRole('button', { name: '移動票を読む' })).not.toHaveTextContent('0002178005');
     expect(screen.queryByRole('button', { name: 'ここに置く' })).not.toBeInTheDocument();
     await waitFor(() => expect(registerOrderPlacement).toHaveBeenCalledExactlyOnceWith({
+      suggestedShelfCodes: [], pickedVia: 'tile', pickMs: expect.any(Number),
       shelfCodeRaw: 'A-03', manufacturingOrderBarcodeRaw: '0002178005', slipKind: 'manufacturing_order',
       clientRecordId: expect.any(String), placedAt: expect.stringMatching(/^\d{4}-\d{2}-\d{2}T/), branchNo: 2
     }, 3000));
@@ -656,7 +733,7 @@ describe('Haizen hub', () => {
     expect(verifyMobilePlacementSlipMatch).not.toHaveBeenCalled();
     expect(localStorage.getItem('haizen-tab')).toBe('place');
     fireEvent.click(screen.getByRole('button', { name: 'ここに置く' }));
-    await waitFor(() => expect(registerOrderPlacement).toHaveBeenCalledWith({ shelfCodeRaw: 'A-03', manufacturingOrderBarcodeRaw: '0002178005', slipKind: 'manufacturing_order', clientRecordId: expect.any(String), placedAt: expect.any(String), branchNo: 1 }, 3000));
+    await waitFor(() => expect(registerOrderPlacement).toHaveBeenCalledWith({ suggestedShelfCodes: [], pickedVia: 'tile', pickMs: expect.any(Number), shelfCodeRaw: 'A-03', manufacturingOrderBarcodeRaw: '0002178005', slipKind: 'manufacturing_order', clientRecordId: expect.any(String), placedAt: expect.any(String), branchNo: 1 }, 3000));
   });
   it('restores the last tab', () => {
     localStorage.setItem('haizen-tab', 'place');

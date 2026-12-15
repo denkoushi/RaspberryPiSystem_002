@@ -1,5 +1,6 @@
 export const mobilePlacementQueryKeys = {
   all: ['mobile-placement'] as const,
+  partShelfHistory: ['mobile-placement', 'part-shelf-history'] as const,
   registeredShelves: ['mobile-placement', 'registered-shelves'] as const,
   haizenTargetDevices: ['mobile-placement', 'haizen-target-devices'] as const,
   orderPlacementBranchesAll: ['mobile-placement', 'order-placement-branches'] as const,

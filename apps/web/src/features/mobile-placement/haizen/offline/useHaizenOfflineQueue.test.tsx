@@ -42,6 +42,15 @@ beforeEach(() => {
 afterEach(() => { resetSyncSchedulerForTests(); resetMobileConnectivityForTests(); vi.restoreAllMocks(); vi.useRealTimers(); });
 
 describe('haizen offline queue', () => {
+  it('replays the original suggestions, method and duration from storage', async () => {
+    const store = createHaizenOfflineQueueStore();
+    const pick = { suggestedShelfCodes: ['A', 'B'], pickedVia: 'voice' as const, pickMs: 740 };
+    await store.put({ ...record, ...pick, status: 'pending' });
+    await haizenOutboxRunner(store).flush();
+    expect(registerOrderPlacement).toHaveBeenCalledWith(expect.objectContaining(pick), 3000);
+    expect(await store.list()).toEqual([]);
+  });
+
   it('flushes pending placements after the background probe recovers without an online event', async () => {
     vi.useFakeTimers();
     vi.mocked(api.get).mockResolvedValue({ status: 200 });
