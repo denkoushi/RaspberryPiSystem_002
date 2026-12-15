@@ -1,6 +1,7 @@
 import { assertMachineNfcUidAvailable } from '../../lib/nfc-uid-availability.js';
 import { Prisma } from '@prisma/client';
 import type { MeasuringInstrument, MeasuringInstrumentStatus } from '@prisma/client';
+import { isForeignKeyViolation, throwIfPrismaNotFound } from '../../lib/prisma-errors.js';
 import { prisma } from '../../lib/prisma.js';
 import { ApiError } from '../../lib/errors.js';
 
@@ -157,7 +158,12 @@ export class MeasuringInstrumentService {
     try {
       return await prisma.measuringInstrument.delete({ where: { id } });
     } catch (error) {
-      throw new ApiError(404, '計測機器が見つかりません');
+      throwIfPrismaNotFound(error, '計測機器が見つかりません');
+      if (isForeignKeyViolation(error)) {
+        const count = await prisma.inspectionRecord.count({ where: { measuringInstrumentId: id } });
+        throw new ApiError(409, count > 0 ? '点検記録のある計測機器は削除できません' : '関連する記録があるため削除できません');
+      }
+      throw error;
     }
   }
 }

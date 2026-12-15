@@ -1,5 +1,6 @@
 import { Prisma, type PrismaClient } from '@prisma/client';
 import { ApiError } from '../../../lib/errors.js';
+import { isForeignKeyViolation } from '../../../lib/prisma-errors.js';
 import { isSerializationFailure } from '../../../lib/serialization-failure.js';
 import { PRODUCTION_SCHEDULE_DASHBOARD_ID } from '../constants.js';
 import { buildMaxProductNoWinnerCondition } from '../row-resolver/index.js';
@@ -155,7 +156,7 @@ export async function resolveSessakuPieceItemKeys(client: SessakuPieceClient, it
 }
 export function sessakuPieceConflict(error: unknown, options: { preserveSerializationFailure?: boolean } = {}): never {
   if (options.preserveSerializationFailure && isSerializationFailure(error)) throw error;
-  if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2003') {
+  if (isForeignKeyViolation(error)) {
     throw new ApiError(409, '片が参照されています。再読み込みしてください', undefined, 'PIECE_REFERENCED');
   }
   if (isSerializationFailure(error) || (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002')) {

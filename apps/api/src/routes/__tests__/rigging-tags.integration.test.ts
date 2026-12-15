@@ -3,7 +3,7 @@ import { randomUUID } from 'node:crypto';
 
 import { buildServer } from '../../app.js';
 import { prisma } from '../../lib/prisma.js';
-import { createAuthHeader, createTestUser } from './helpers.js';
+import { createAuthHeader, createTestEmployee, createTestUser } from './helpers.js';
 
 process.env.DATABASE_URL ??= 'postgresql://postgres:postgres@localhost:5432/borrow_return';
 process.env.JWT_ACCESS_SECRET ??= 'test-access-secret-1234567890';
@@ -20,6 +20,7 @@ describe('rigging gear tag routes integration', () => {
 
   beforeEach(async () => {
     await prisma.riggingGearTag.deleteMany();
+    await prisma.riggingInspectionRecord.deleteMany();
     await prisma.riggingGear.deleteMany();
     await prisma.clientDevice.deleteMany({ where: { name: { startsWith: 'Rigging Tag Test Client ' } } });
 
@@ -49,6 +50,30 @@ describe('rigging gear tag routes integration', () => {
     expect(response.statusCode).toBe(200);
     return response.json().riggingGear as { id: string };
   }
+
+  it('点検記録がある間は吊具を削除できず、タグも残る', async () => {
+    const gear = await createRiggingGear();
+    const tag = await prisma.riggingGearTag.create({
+      data: { riggingGearId: gear.id, rfidTagUid: randomUUID() }
+    });
+    const employee = await createTestEmployee();
+    const record = await prisma.riggingInspectionRecord.create({
+      data: { riggingGearId: gear.id, employeeId: employee.id, result: 'PASS', inspectedAt: new Date() }
+    });
+    const url = `/api/rigging-gears/${gear.id}`;
+    const headers = createAuthHeader(adminToken);
+    const blocked = await app.inject({ method: 'DELETE', url, headers });
+    expect(blocked.statusCode).toBe(409);
+    expect(blocked.json().message).toBe('点検記録のある吊具は削除できません');
+    expect(await prisma.riggingInspectionRecord.findUnique({ where: { id: record.id } })).toEqual(record);
+    expect(await prisma.riggingGearTag.findUnique({ where: { id: tag.id } })).toEqual(tag);
+
+    await prisma.riggingInspectionRecord.delete({ where: { id: record.id } });
+    const deleted = await app.inject({ method: 'DELETE', url, headers });
+    expect(deleted.statusCode).toBe(200);
+    expect(await prisma.riggingGear.findUnique({ where: { id: gear.id } })).toBeNull();
+    expect(await prisma.riggingGearTag.findUnique({ where: { id: tag.id } })).toBeNull();
+  });
 
   it('POST /api/rigging-gears/:id/tags creates a tag and replaces on second POST', async () => {
     const gear = await createRiggingGear(adminToken);

@@ -27,6 +27,13 @@ export async function replaceMobilePlacementShelfOrder(shelfCodes: string[]) {
   return data;
 }
 
+export type PartShelfUsage = { shelfCodeRaw: string; count: number; lastPlacedAt: string };
+
+export async function getPartShelfHistory() {
+  const { data } = await api.get<{ history: Record<string, PartShelfUsage[]> }>('/mobile-placement/part-shelf-history');
+  return data;
+}
+
 export async function getMobilePlacementRegisteredShelves() {
   const { data } = await api.get<{ shelves: RegisteredShelfEntryDto[] }>('/mobile-placement/registered-shelves');
   return data;
@@ -225,7 +232,13 @@ export async function snapFseibanTokens(payload: { tokens: string[]; text?: stri
 }
 
 /** 部品配膳（製造order番号・棚のみ。Item は更新しない） */
-export async function registerOrderPlacement(payload: {
+export type ShelfPick = {
+  suggestedShelfCodes?: string[];
+  pickedVia?: 'tile' | 'scan' | 'voice' | 'picker' | null;
+  pickMs?: number | null;
+};
+
+export async function registerOrderPlacement(payload: ShelfPick & {
   branchNo?: number;
   shelfCodeRaw: string;
   manufacturingOrderBarcodeRaw: string;

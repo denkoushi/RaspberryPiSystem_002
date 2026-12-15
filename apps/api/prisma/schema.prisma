@@ -288,10 +288,10 @@ model InspectionRecord {
   inspectedAt           DateTime
   createdAt             DateTime            @default(now())
   updatedAt             DateTime            @updatedAt
-  measuringInstrument   MeasuringInstrument @relation(fields: [measuringInstrumentId], references: [id], onDelete: Cascade)
+  measuringInstrument   MeasuringInstrument @relation(fields: [measuringInstrumentId], references: [id], onDelete: Restrict)
   loan                  Loan?               @relation(fields: [loanId], references: [id], onDelete: SetNull)
   employee              Employee            @relation(fields: [employeeId], references: [id], onDelete: Restrict)
-  inspectionItem        InspectionItem      @relation(fields: [inspectionItemId], references: [id], onDelete: Cascade)
+  inspectionItem        InspectionItem      @relation(fields: [inspectionItemId], references: [id], onDelete: Restrict)
 
   @@index([measuringInstrumentId])
   @@index([loanId])
@@ -458,7 +458,7 @@ model RiggingInspectionRecord {
   notes         String?
   createdAt     DateTime         @default(now())
   updatedAt     DateTime         @updatedAt
-  riggingGear   RiggingGear      @relation(fields: [riggingGearId], references: [id], onDelete: Cascade)
+  riggingGear   RiggingGear      @relation(fields: [riggingGearId], references: [id], onDelete: Restrict)
   loan          Loan?            @relation(fields: [loanId], references: [id], onDelete: SetNull)
   employee      Employee         @relation(fields: [employeeId], references: [id], onDelete: Restrict)
 
@@ -730,6 +730,9 @@ model OrderPlacementEvent {
   shelfCodeRaw                 String
   manufacturingOrderBarcodeRaw String
   csvDashboardRowId            String?
+  suggestedShelfCodes          Json?                    @map("suggested_shelf_codes")
+  pickedVia                    String?                  @map("picked_via")
+  pickMs                       Int?                     @map("pick_ms")
   scheduleSnapshot             Json?
   /// 製造order配下の分配枝番号（1 始まり。履歴上は LEGACY も 1）
   branchNo                     Int                      @default(1)
