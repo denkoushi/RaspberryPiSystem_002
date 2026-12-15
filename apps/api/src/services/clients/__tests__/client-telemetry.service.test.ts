@@ -127,7 +127,7 @@ describe('client-telemetry.service', () => {
         where: { bssid }, update: { autoMaker: 'TP-Link', autoModel: 'Archer AX55', autoSpec: 'Wi-Fi 6 AX3000', lastSeenAt: receivedAt }
       }));
       expect(prisma.clientInventory.upsert).toHaveBeenCalledWith(expect.objectContaining({
-        where: { clientId: 'pi' }, update: { body: 'Raspberry Pi 4 Model B', memory: '4GB', storageType: 'microSD', bssid, frequency: 5180, receivedAt }
+        where: { clientId: 'pi' }, update: { body: 'Raspberry Pi 4 Model B', cpu: null, memory: '4GB', storage: null, storageType: 'microSD', capacity: null, manfid: null, bssid, frequency: 5180, receivedAt }
       }));
     });
 

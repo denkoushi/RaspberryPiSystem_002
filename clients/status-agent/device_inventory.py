@@ -79,9 +79,13 @@ def parse_bss(dump: str, bssid: str) -> dict:
         wps = False
         for line in entry.splitlines():
             stripped = line.strip()
-            if not stripped.startswith("*"):
-                wps = stripped == "WPS:"
-            elif wps:
+            # 実機の iw は WPS の最初の項目を見出しと同じ行に出す(例 "WPS:\t * Version: 1.0")。
+            if stripped.startswith("WPS:"):
+                wps = True
+                stripped = stripped[4:].strip()
+            elif not stripped.startswith("*"):
+                wps = False
+            if stripped.startswith("*") and wps:
                 label, _, value = stripped[1:].partition(":")
                 if value.strip():
                     fields[label.strip()] = value.strip()[:255]
@@ -104,7 +108,11 @@ def read_wifi(interfaces, run=storage_health.run_command) -> dict | None:
         if not (interface / "wireless").is_dir() and not (interface / "phy80211").exists():
             continue
         iw = ["iw", "dev", interface.name]
-        link = parse_link(run([*iw, "link"], 2).stdout)
+        result = run([*iw, "link"], 2)
+        if result.returncode != 0:
+            # 読めなかったときは未接続と区別し、wifi を送らない(API は前回の接続先を残す)。
+            raise OSError(f"iw link failed: {result.returncode}")
+        link = parse_link(result.stdout)
         if link:
             # scan dump は既存のキャッシュのみ。スキャン開始コマンドは使わない。
             dump = run([*iw, "scan", "dump"], 2).stdout

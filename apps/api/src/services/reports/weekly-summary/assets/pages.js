@@ -289,6 +289,7 @@ const ledgerTable=(heads,widths,rows)=>`<table class="t">
 <tbody>${rows}</tbody></table>`;
 const deviceRows=['サーバー','キオスク','サイネージ'].map(group=>{
   const rows=PD.ledger.clients.filter(x=>x.group===group);
+  if(!rows.length)return '';
   return `<tr class="g"><td colspan="7">${group}</td></tr>`+
     rows.map(x=>ledgerRow([x.name,x.body,x.cpu,x.memory,x.storage,x.storageType,x.capacity])).join('');
 }).join('');

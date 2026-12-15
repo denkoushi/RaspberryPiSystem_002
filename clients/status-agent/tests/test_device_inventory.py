@@ -19,7 +19,7 @@ DUMP = """BSS 12:34:56:AB:CD:EF(on wlan0) -- associated
         HT capabilities:
         VHT capabilities:
         HE capabilities:
-        WPS:
+        WPS:	 * Version: 1.0
                  * Manufacturer: TP-Link
                  * Model: Archer AX55
                  * Model Number: 1
@@ -62,6 +62,13 @@ class DeviceInventoryTest(unittest.TestCase):
             self.assertIsNone(data["maker"])
         self.assertIsNone(inventory.parse_bss(DUMP, "aa:bb:cc:dd:ee:01")["spec"])
         self.assertEqual(inventory.parse_bss(DUMP, "aa:bb:cc:dd:ee:02"), {})
+
+    def test_failed_link_is_not_reported_as_disconnected(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            (Path(tmp) / "wireless").mkdir()
+            run = lambda args, timeout: CommandResult(args, 127, "", "timeout")
+            with self.assertRaises(OSError):
+                inventory.read_wifi([Path(tmp)], run)
 
     def test_disconnected_wifi_skips_dump(self):
         with tempfile.TemporaryDirectory() as tmp, patch("storage_health.run_command") as run:

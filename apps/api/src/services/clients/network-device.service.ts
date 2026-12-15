@@ -48,8 +48,15 @@ export async function saveInventory(clientId: string, report: unknown, receivedA
       });
     }
     // wifi 省略は取得失敗、明示的な null は未接続。
+    // 本体・ストレージは毎回まるごと置き換える(読めなかった欄に前の部品の値を残さない)。
     const values = {
-      ...hardware,
+      body: hardware.body ?? null,
+      cpu: hardware.cpu ?? null,
+      memory: hardware.memory ?? null,
+      storage: hardware.storage ?? null,
+      storageType: hardware.storageType ?? null,
+      capacity: hardware.capacity ?? null,
+      manfid: hardware.manfid ?? null,
       bssid: wifi === null ? null : wifi?.bssid,
       frequency: wifi === undefined ? undefined : wifi?.frequency ?? null,
       receivedAt
