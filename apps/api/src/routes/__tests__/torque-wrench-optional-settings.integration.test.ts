@@ -73,6 +73,7 @@ async function resetOptionalSettingsRouteData(): Promise<void> {
   await prisma.torqueWrenchCapabilityGroupModel.deleteMany({});
   await prisma.torqueWrenchCapabilityGroup.deleteMany({});
   await prisma.torqueWrenchProfile.deleteMany({});
+  await prisma.inspectionRecord.deleteMany({});
   await prisma.measuringInstrument.deleteMany({});
   await prisma.torqueWrenchModel.deleteMany({});
   await prisma.clientDevice.deleteMany({});

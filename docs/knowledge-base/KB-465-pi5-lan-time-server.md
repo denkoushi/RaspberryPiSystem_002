@@ -42,6 +42,7 @@ Pi5 側は標準デプロイでは入らない。次の順に、それぞれま�
 - Pi5 の本適用は 2026-12-15 08:45 JST(#3725 のあと、ok=9 changed=3 failed=0)。chrony は Stratum 3 で同期。kensaku-stonebase01(192.168.10.238)から Pi5 の 192.168.10.229 へ SNTP を1回送り、LI=0、stratum 3、ずれ -0.012 秒の答えが返った。
 - 2026-12-15 の読み取りでは、Pi4 の8台とも timesyncd が動き(chrony は無い)、`NTP=` の設定は無く、0〜3.debian.pool.ntp.org の予備だけで合わせていた。
 - Pi4 側の反映後は、各台で `timedatectl show-timesync -p ServerName --value` が 192.168.10.229 になることを確かめる。
+- Pi4 側(#3730)は 2026-12-15 13:30 JST に8台へ反映(failed=0)。読み取りで、8台とも drop-in が入り `NTPSynchronized=yes`。7台は `ServerName` が 192.168.10.229。raspi4-assembly-02 はモバイルルーターにつながり LAN の外(192.168.100.107)なので、Pi5 に届かず 0.debian.pool.ntp.org を使っている(作りどおり)。
 
 ## References
 
