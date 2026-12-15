@@ -1,8 +1,7 @@
 import type { FastifyInstance } from 'fastify';
-import { PrismaClientKnownRequestError } from '@prisma/client/runtime/client';
 import { authorizeRoles } from '../../../lib/auth.js';
 import { ApiError } from '../../../lib/errors.js';
-import { throwIfPrismaNotFound } from '../../../lib/prisma-errors.js';
+import { isForeignKeyViolation, throwIfPrismaNotFound } from '../../../lib/prisma-errors.js';
 import { EmployeeService } from '../../../services/tools/employee.service.js';
 import { LoanService } from '../../../services/tools/loan.service.js';
 import { employeeParamsSchema } from './schemas.js';
@@ -29,7 +28,7 @@ export function registerEmployeeDeleteRoute(app: FastifyInstance, employeeServic
     } catch (error) {
       throwIfPrismaNotFound(error, '従業員が見つかりません');
       // 点検記録やトルク講習記録などの外部キーは従業員の削除を制限する。
-      if (error instanceof PrismaClientKnownRequestError && error.code === 'P2003') {
+      if (isForeignKeyViolation(error)) {
         request.log.error({
           employeeId: params.id,
           errorCode: error.code,
