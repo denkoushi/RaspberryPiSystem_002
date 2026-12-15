@@ -4,10 +4,12 @@ import type { PrismaClient } from '@prisma/client';
 import { ApiError } from '../../lib/errors.js';
 import { assertConsultationWritable, type BusinessHermesConsultationCaller } from './business-hermes-consultation-owner.js';
 import type { BusinessHermesConsultationChatResponse as ChatResponse, BusinessHermesConsultationDetail } from './business-hermes-consultation.service.js';
-import { markVoiceSentence, type VoiceMeasurement } from './business-hermes-voice-answer.js';
+import type { VoiceMeasurement } from './business-hermes-voice-answer.js';
 
 const lifetimeMs = 10 * 60_000;
-type Answer = { status: 'ready' | 'failed'; message: string };
+type Answer = { status: 'failed'; message: string } | (Pick<ChatResponse,
+  'needsClarification' | 'clarificationMessage' | 'confirmation' | 'recordIds' | 'recordView' | 'guide' |
+  'evidence' | 'evidenceVisible' | 'evidenceVisibleIds'> & { status: 'ready'; message: string });
 const failed: Answer = { status: 'failed', message: '答えを用意できませんでした。もう一度聞いてください。' };
 type Entry = {
   consultationId: string;
@@ -20,7 +22,7 @@ function notify(entry: Entry) {
   for (const resume of entry.waiters) resume();
 }
 
-// Keep only the spoken answer, never the full consultation or the inference promise.
+// Keep only the answer and its display fields, never the full consultation or the inference promise.
 export class VoiceLateAnswers {
   private readonly entries = new Map<string, Entry>();
 
@@ -41,7 +43,12 @@ export class VoiceLateAnswers {
     const entry = this.entries.get(id);
     if (!entry) return;
     const message = result?.message ?? result?.clarificationMessage;
-    entry.answer = result?.status === 'ready' && message ? { status: 'ready', message } : failed;
+    if (result?.status === 'ready' && message) {
+      const { needsClarification, clarificationMessage, confirmation, recordIds, recordView, guide,
+        evidence, evidenceVisible, evidenceVisibleIds } = result;
+      entry.answer = { status: 'ready', message, needsClarification, clarificationMessage, confirmation,
+        recordIds, recordView, guide, evidence, evidenceVisible, evidenceVisibleIds };
+    } else entry.answer = failed;
     notify(entry);
   }
 
@@ -80,6 +87,7 @@ export class VoiceLateTurn {
   private acknowledge!: (response: ChatResponse) => void;
   private readonly acknowledgement = new Promise<ChatResponse>(resolve => { this.acknowledge = resolve; });
   inferring = false;
+  get pending() { return Boolean(this.id); }
 
   constructor(private readonly answers: VoiceLateAnswers) {}
 
@@ -94,14 +102,16 @@ export class VoiceLateTurn {
     return Promise.race([this.acknowledgement, completed]);
   }
 
-  async infer<T>(consultation: BusinessHermesConsultationDetail, restatement: string | undefined,
+  async infer<T>(consultation: BusinessHermesConsultationDetail, question: string,
     measurement: VoiceMeasurement | undefined, signal: AbortSignal, respond: () => Promise<T>): Promise<T> {
     signal.throwIfAborted();
     this.id = this.answers.create(consultation.id);
     this.inferring = true;
-    if (measurement) measurement.voiceLateAnswer = true;
-    markVoiceSentence(measurement);
-    const subject = restatement?.trim();
+    if (measurement) {
+      measurement.voiceLateAnswer = true;
+      measurement.acknowledgementMs = Math.max(0, Date.now() - Date.parse(measurement.startedAt));
+    }
+    const subject = question.trim();
     this.acknowledge({
       status: 'ready', message: subject && subject.length <= 30 ? `調べます。『${subject}』ですね。` : '調べます。',
       pendingAnswerId: this.id, consultationId: consultation.id, consultation,

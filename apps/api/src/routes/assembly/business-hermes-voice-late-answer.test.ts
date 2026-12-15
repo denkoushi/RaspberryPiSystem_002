@@ -13,6 +13,8 @@ import { registerBusinessHermesRoutes } from './business-hermes.js';
 const base = '/assembly/business-hermes';
 const question = '先月と今月の件数を比較して';
 const answer = '先月より3件少ないです。';
+const readyAnswer = { status: 'ready', message: answer, needsClarification: false, clarificationMessage: null,
+  evidence: [], evidenceVisible: false, evidenceVisibleIds: [], recordIds: [] };
 const completed = { status: 'completed', output_text: answer };
 const failed = { status: 'failed', message: '答えを用意できませんでした。もう一度聞いてください。' };
 const tick = () => new Promise<void>(resolve => setImmediate(resolve));
@@ -44,9 +46,11 @@ async function setup() {
   const ready = vi.spyOn(availability, 'probeBusinessLocalLlmAvailability').mockResolvedValue(true);
   const inference = Promise.withResolvers<typeof completed>();
   const generate = vi.fn().mockReturnValue(inference.promise);
-  const route = vi.fn().mockResolvedValue({
-    question, route: { type: 'complex', restatement: '月別の件数比較', correctedQuestion: null },
-    direct: false, diagnostic: { type: 'complex', elapsedMs: 1, corrected: false }
+  const route = vi.fn().mockImplementation(async ({ measurement, message }) => {
+    const diagnostic = { type: 'complex', elapsedMs: 1, corrected: message !== question };
+    measurement.voiceRoute = diagnostic;
+    return { question, route: { type: 'complex', restatement: '集計・比較', correctedQuestion: diagnostic.corrected ? question : null },
+      direct: false, diagnostic };
   });
   const voice = { route, directText: vi.fn(), store: BusinessHermesVoiceAnswer.prototype.store };
   const records = vi.fn();
@@ -121,19 +125,23 @@ describe('voice late answers', () => {
   it('終わらない推論でも受付を返し、明示取り消しで失敗を返す', async () => {
     const { chat, generate, get, cancel, info } = await setup();
     generate.mockReturnValue(new Promise(() => {}));
-    const body = await chat(true);
+    const body = await chat(true, '先月と今月の件数を比較');
     expect(generate).toHaveBeenCalledOnce();
-    expect(body.message).toBe('調べます。『月別の件数比較』ですね。');
+    expect(body.message).toBe(`調べます。『${question}』ですね。`);
     expect(body.pendingAnswerId).toMatch(/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/);
-    expect(info).toHaveBeenCalledWith(expect.objectContaining({ kind: 'voice-timing', voiceLateAnswer: true }), expect.any(String));
+    expect(info).not.toHaveBeenCalledWith(expect.objectContaining({ kind: 'voice-timing' }), expect.any(String));
     expect((await cancel()).json()).toEqual({ cancelled: true });
+    expect(info).toHaveBeenCalledWith(expect.objectContaining({
+      kind: 'voice-timing', voiceLateAnswer: true, firstSentenceMs: null, lateAnswerStatus: 'cancelled'
+    }), expect.any(String));
     const response = await get(body.pendingAnswerId, 0);
     expect(response.statusCode).toBe(200);
     expect(response.json()).toEqual(failed);
   }, 2000);
 
   it('待ち受け中に保存した答えを返し、再取得でき、計測に印を残す', async () => {
-    const { chat, get, inference, messages, waiting } = await setup();
+    vi.useFakeTimers({ toFake: ['Date'] });
+    const { chat, get, inference, messages, waiting, info } = await setup();
     const { pendingAnswerId } = await chat(true);
     expect(messages.map(m => m.content)).toEqual([question]);
     let returned = false;
@@ -141,14 +149,20 @@ describe('voice late answers', () => {
     await waiting.promise;
     await tick();
     expect(returned).toBe(false);
+    vi.setSystemTime(Date.now() + 1500);
     inference.resolve(completed);
     const response = await pending;
+    expect(info).toHaveBeenCalledWith(expect.objectContaining({
+      kind: 'voice-timing', acknowledgementMs: 0, firstSentenceMs: 1500, lateAnswerMs: 1500, lateAnswerStatus: 'ready'
+    }), expect.any(String));
     expect(response.statusCode).toBe(200);
-    expect(response.json()).toEqual({ status: 'ready', message: answer });
+    expect(response.json()).toEqual(readyAnswer);
     expect((await get(pendingAnswerId, 0)).json()).toEqual(response.json());
     expect(messages.map(m => m.content)).toEqual([question, answer]);
     expect(messages[0]?.searchDiagnostics).toContainEqual(expect.objectContaining({
-      kind: 'business-hermes-learning-v1', voiceLateAnswer: true, answerMessageId: messages[1]?.id
+      kind: 'business-hermes-learning-v1', voiceLateAnswer: true, answerMessageId: messages[1]?.id,
+      acknowledgementMs: 0, lateAnswerMs: 1500, lateAnswerStatus: 'ready',
+      voiceRoute: expect.objectContaining({ firstSentenceMs: 1500 })
     }));
   }, 2000);
 
@@ -168,14 +182,28 @@ describe('voice late answers', () => {
     expect(response.body).toBe('');
     inference.resolve(completed);
     await tick();
-    expect((await get(pendingAnswerId, 0)).json()).toEqual({ status: 'ready', message: answer });
+    expect((await get(pendingAnswerId, 0)).json()).toEqual(readyAnswer);
+  });
+
+  it.each([true, false])('聞き返しの印と選択肢をGETでも保つ (選択肢 %s)', async withOptions => {
+    const { chat, get, inference } = await setup();
+    const { pendingAnswerId } = await chat(true);
+    const message = 'どちらの期間ですか。';
+    const confirmation = withOptions ? { prompt: message, options: ['今月', '先月'] } : undefined;
+    inference.resolve({ status: 'completed', output_text: JSON.stringify({ message, needsClarification: true, confirmation }) });
+    expect((await get(pendingAnswerId)).json()).toEqual({
+      ...readyAnswer, message, needsClarification: true, clarificationMessage: withOptions ? null : message, confirmation
+    });
   });
 
   it('推論エラーは読み上げ用の失敗文だけを返す', async () => {
-    const { chat, get, inference } = await setup();
+    const { chat, get, inference, info } = await setup();
     const { pendingAnswerId } = await chat(true);
     inference.reject(new Error('upstream error'));
     const response = await get(pendingAnswerId);
+    expect(info).toHaveBeenCalledWith(expect.objectContaining({
+      kind: 'voice-timing', firstSentenceMs: null, lateAnswerStatus: 'failed', lateAnswerMs: expect.any(Number)
+    }), expect.any(String));
     expect(response.statusCode).toBe(200);
     expect(response.json()).toEqual(failed);
   });
@@ -251,6 +279,29 @@ describe('voice late answers', () => {
     }
   });
 
+  it('保存中の次の質問は保存完了まで待ってから受ける', async () => {
+    const { chat, get, db, generate, inference } = await setup();
+    const saving = Promise.withResolvers<void>();
+    const resume = Promise.withResolvers<void>();
+    const update = db.businessHermesConsultation.update;
+    vi.spyOn(db.businessHermesConsultation, 'update').mockImplementationOnce(async args => {
+      saving.resolve();
+      await resume.promise;
+      return update(args);
+    });
+    const first = await chat(true);
+    inference.resolve(completed);
+    await saving.promise;
+    const next = chat(true, '今月の件数は');
+    await tick();
+    expect(generate).toHaveBeenCalledOnce();
+    expect(generate.mock.calls[0]![0].signal.aborted).toBe(false);
+    resume.resolve();
+    const second = await next;
+    expect(second.pendingAnswerId).toBeDefined();
+    for (const turn of [first, second]) expect((await get(turn.pendingAnswerId)).json()).toEqual(readyAnswer);
+  });
+
   it('次の質問で前の推論を中断し、遅れて届いても保存しない', async () => {
     const { chat, get, generate, inference, messages } = await setup();
     const first = await chat(true);
@@ -259,7 +310,7 @@ describe('voice late answers', () => {
     expect(generate.mock.calls[0]![0].signal.aborted).toBe(true);
     expect(second.pendingAnswerId).not.toBe(first.pendingAnswerId);
     expect((await get(first.pendingAnswerId, 0)).json()).toEqual(failed);
-    expect((await get(second.pendingAnswerId)).json()).toEqual({ status: 'ready', message: answer });
+    expect((await get(second.pendingAnswerId)).json()).toEqual(readyAnswer);
     inference.resolve({ status: 'completed', output_text: '取り消した答え' });
     await tick();
     expect(messages.map(m => m.content)).toEqual([question, '今月の件数は', answer]);

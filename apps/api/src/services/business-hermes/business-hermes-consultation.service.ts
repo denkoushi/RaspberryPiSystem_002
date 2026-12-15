@@ -789,8 +789,8 @@ export class BusinessHermesConsultationService {
     const scanValue = input.scanValue === undefined ? undefined : input.scanValue.trim();
     if (input.scanValue !== undefined && (!scanValue || scanValue.length > 500)) return this.failure(input.consultationId, 'HERMES_INVALID_SCAN');
     const existing = inFlight.get(input.consultationId);
-    if (existing?.late?.inferring && !input.signal?.aborted) {
-      activeControllers.get(input.consultationId)?.abort();
+    if (existing?.late?.pending && !input.signal?.aborted) {
+      if (existing.late.inferring) activeControllers.get(input.consultationId)?.abort();
       await existing.run.catch(() => undefined);
     }
     if (inFlight.has(input.consultationId)) return this.failure(input.consultationId, 'HERMES_CONSULTATION_BUSY');
@@ -806,22 +806,26 @@ export class BusinessHermesConsultationService {
       recipeVersion: QUESTION_RECIPE_VERSION, prefetch: 'none', inferences: []
     };
     const late = input.voice?.voiceLateAnswer ? new VoiceLateTurn(this.lateAnswers) : undefined;
+    let timingResult: BusinessHermesConsultationChatResponse | undefined;
     const run = this.performChat(input.caller, input.consultationId, message, selection, scanValue, input.actor,
       controller.signal, measurement, input.clientDeviceId, input.voice, late).then(async result => {
+      timingResult = result;
+      if (measurement.voiceLateAnswer) {
+        measurement.lateAnswerMs = Math.max(0, Date.now() - Date.parse(receivedAt));
+        measurement.lateAnswerStatus = result.status === 'ready' ? 'ready' : controller.signal.aborted ? 'cancelled' : 'failed';
+      }
       await persistLearningMeasurement(this.db, input.consultationId, measurement, started, result);
       return result;
     }).finally(() => {
       if (activeControllers.get(input.consultationId) === controller) activeControllers.delete(input.consultationId);
       if (inFlight.get(input.consultationId)?.run === run) inFlight.delete(input.consultationId);
+      if (input.voice) logVoiceTiming(input.consultationId, input.voice, measurement, receivedAt, timingResult);
     });
     inFlight.set(input.consultationId, { run, late });
-    let timingResult: BusinessHermesConsultationChatResponse | undefined;
     try {
-      timingResult = await (late ? late.response(run) : run);
-      return timingResult;
+      return await (late ? late.response(run) : run);
     } finally {
       input.signal?.removeEventListener('abort', onAbort);
-      if (input.voice) logVoiceTiming(input.consultationId, input.voice, measurement, receivedAt, timingResult);
     }
   }
 
@@ -1171,7 +1175,7 @@ export class BusinessHermesConsultationService {
         const inference: InferenceMeasurement = { conversationKey, startedAt: new Date().toISOString() };
         measurement?.inferences.push(inference);
         const respond = () => this.respond(requestInput, conversationKey, controller.signal, inference, Boolean(voice));
-        parsed = late ? await late.infer(consultation, voiceTurn?.route?.restatement, measurement, controller.signal, respond) : await respond();
+        parsed = late ? await late.infer(consultation, voiceTurn?.question ?? message, measurement, controller.signal, respond) : await respond();
       }
       if (responseStatus(parsed) !== 'completed') return this.failure(consultationId, 'HERMES_INCOMPLETE');
       if (isKnownUpstreamFailureResponse(parsed)) return this.failure(consultationId, 'HERMES_UPSTREAM_UNAVAILABLE');

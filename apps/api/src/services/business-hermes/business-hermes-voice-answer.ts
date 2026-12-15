@@ -40,6 +40,9 @@ export type VoiceTurn = {
 };
 
 export type VoiceMeasurement = {
+  acknowledgementMs?: number;
+  lateAnswerMs?: number;
+  lateAnswerStatus?: 'ready' | 'failed' | 'cancelled';
   voiceLateAnswer?: boolean;
   startedAt: string;
   voiceRoute?: VoiceTurn['diagnostic'];
@@ -491,9 +494,9 @@ export async function answerVoiceRecords<R extends { status: string }, C>(contex
 /** 声の質問1つの時間を1行に残す。端末で測った長さ(voiceTiming)があれば同じ行に載せる。 */
 export function logVoiceTiming(consultationId: string, voice: BusinessHermesVoiceInput,
   measurement: VoiceMeasurement & { userMessageId?: string; runId?: string }, receivedAt: string,
-  result?: { status: string; message: string | null }) {
+  result?: { status: string; message: string | null; clarificationMessage?: string | null }) {
   let firstSentenceMs: number | undefined;
-  if (result?.status === 'ready' && result.message) {
+  if (result?.status === 'ready' && (result.message || result.clarificationMessage)) {
     markVoiceSentence(measurement);
     firstSentenceMs = measurement.voiceRoute?.firstSentenceMs ?? Math.max(0, Date.now() - Date.parse(receivedAt));
   }
@@ -502,6 +505,8 @@ export function logVoiceTiming(consultationId: string, voice: BusinessHermesVoic
   snapshotVoicePrefetch(measurement);
   logger.info({
     voiceLateAnswer: measurement.voiceLateAnswer ?? false,
+    acknowledgementMs: measurement.acknowledgementMs, lateAnswerMs: measurement.lateAnswerMs,
+    lateAnswerStatus: measurement.lateAnswerStatus,
     kind: 'voice-timing', status: result?.status ?? 'error', utteranceId: timing?.utteranceId ?? null,
     speechEndToSendMs: timing?.speechEndToSendMs ?? null, transcribeMs: timing?.transcribeMs ?? null,
     consultationId, userMessageId: measurement.userMessageId ?? null, runId: measurement.runId ?? null,

@@ -3190,11 +3190,13 @@ describe('voice questions', () => {
     const { ask, worker, departments, fetchImpl, noWake } = xperia();
     departments.splice(0, 2, { value: '三島工場' + word + '課', code: '123' });
     const answer = await ask(word + 'の最近の不適合3件');
-    expect(answer.message).toBe('いまは詳しく調べられません。' + VOICE_UNSUPPORTED_ANSWER);
+    expect(answer.message).toBe('『' + word + '』はどれのことですか。');
+    expect(answer.confirmation?.options).toEqual([departments[0]!.value]);
+    expect(availability.probeBusinessLocalLlmAvailability).not.toHaveBeenCalled();
     expect(worker.answer).not.toHaveBeenCalled();
     expect(fetchImpl).not.toHaveBeenCalled();
     await noWake();
-    await ask(word + '課の最近の不適合3件');
+    await ask('1番');
     expect(worker.answer).toHaveBeenCalledOnce();
     expect(worker.answer.mock.calls[0]![3].department.value).toBe(departments[0]!.value);
   });

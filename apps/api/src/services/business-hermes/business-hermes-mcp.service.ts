@@ -1162,14 +1162,14 @@ export class BusinessHermesMcpService {
    * native Hermes, not a model-created alias or a business-data catalogue.
    */
   async resolveSourceCandidates(request: string, context?: Readonly<Record<string, unknown>>,
-    voiceFields?: readonly string[]): Promise<BusinessHermesSourceResolution> {
+    voiceFields?: readonly string[], partial = false): Promise<BusinessHermesSourceResolution> {
     const normalizedRequest = text(request, MAX_QUERY_CHARS) ?? '';
-    const terms = sourceCandidateTerms(normalizedRequest);
+    const terms = partial && normalizedRequest ? [normalizedRequest] : sourceCandidateTerms(normalizedRequest);
     if (terms.length === 0) {
       return buildSourceResolution(normalizedRequest, terms, [], new Set());
     }
     const [nonconformity, workInstruction] = await Promise.all([
-      this.readNonconformityCandidates(terms, voiceFields),
+      this.readNonconformityCandidates(terms, voiceFields, partial),
       !voiceFields || voiceFields.includes('shootingTarget') ? this.readWorkInstructionCandidates(terms) : null
     ]);
     const candidates = [...nonconformity.candidates, ...(workInstruction?.candidates ?? [])];
@@ -1242,7 +1242,7 @@ export class BusinessHermesMcpService {
     return { resolution, conditions, result, evidence };
   }
 
-  private async readNonconformityCandidates(terms: ReadonlyArray<string>, voiceFields?: readonly string[]): Promise<{
+  private async readNonconformityCandidates(terms: ReadonlyArray<string>, voiceFields?: readonly string[], partial = false): Promise<{
     candidates: BusinessHermesSourceCandidate[];
     truncatedFields: ReadonlySet<string>;
   }> {
@@ -1252,13 +1252,13 @@ export class BusinessHermesMcpService {
     if (voiceFields?.includes('machineName')) fields.push({ name: 'machineName', source: 'ScawStFutekigoCurrent' });
     const pages = await Promise.all(fields.map(async (field) => {
       // Only the department suffix can be phonetic. A bare shared stem is not a department.
-      const fieldTerms = !voiceFields ? terms : field.name === 'originDepartmentName'
+      const fieldTerms = !voiceFields || partial ? terms : field.name === 'originDepartmentName'
         ? [...new Set([...terms, ...terms.filter(t => /化$/u.test(t)).map(t => t.slice(0, -1) + '課')])]
         : field.name === 'machineName' ? terms : terms.filter(t => /^[a-z0-9_-]+$/i.test(t));
       if (!fieldTerms.length) return { field, rows: [], truncated: false, fieldTerms };
       const column = Prisma.raw(`"${field.name}"`);
       const codeColumn = field.codeField ? Prisma.raw(`"${field.codeField}"`) : Prisma.raw('NULL');
-      const patterns = voiceFields && field.name !== 'originDepartmentName'
+      const patterns = voiceFields && !partial && field.name !== 'originDepartmentName'
         ? Prisma.sql`UPPER(${column}) IN (${Prisma.join(fieldTerms.map(normalizedCandidateValue))})`
         : Prisma.join(fieldTerms.map((term) => Prisma.sql`${column} ILIKE ${`%${escapeLikePrefix(term)}%`} ESCAPE '\\'`), ' OR ');
       const rows = await this.db.$queryRaw<Array<{ value: string | null; code: string | null }>>(Prisma.sql`
@@ -1278,7 +1278,7 @@ export class BusinessHermesMcpService {
     const candidates = pages.flatMap(({ field, rows, fieldTerms }) => rows.slice(0, MAX_SOURCE_CANDIDATE_VALUES).flatMap((row) => {
       const value = row.value?.trim() ?? '';
       if (!value) return [];
-      const matchedTerms = voiceFields && field.name === 'originDepartmentName'
+      const matchedTerms = voiceFields && !partial && field.name === 'originDepartmentName'
         ? terms.filter(term => normalizedCandidateValue(value) === normalizedCandidateValue(term)
           || (/(?:課|部|工場|係|室|センター|事業所|化)$/u.test(term) && value.includes(term.replace(/化$/u, '課'))))
         : matchedCandidateTerms(value, fieldTerms);

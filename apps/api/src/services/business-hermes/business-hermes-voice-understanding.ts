@@ -65,7 +65,7 @@ export function cancelsVoiceChoice(message: string) {
   return NEGATION.test(text) || /^(?:やめて|取り消し|キャンセル)$/u.test(text);
 }
 
-const LOOKED_UP = ['partNumber', 'originDepartmentName', 'shootingTarget', 'nonconformityNo', 'machineName'] as const;
+export const LOOKED_UP = ['partNumber', 'originDepartmentName', 'shootingTarget', 'nonconformityNo', 'machineName'] as const;
 
 const bigrams = charBigrams;
 
@@ -213,9 +213,37 @@ export class BusinessHermesVoiceUnderstanding {
     } : null };
   }
 
+  // Partial matches are suggestions only. Re-run this lookup when a choice is resumed.
+  async suggest(word: string, fields: readonly string[]) {
+    fields = LOOKED_UP.filter(field => fields.includes(field));
+    if (!this.sources || !this.db || !fields.length) return [];
+    try {
+      const result = await this.sources.resolveSourceCandidates(word, undefined, fields, true);
+      const suggestions = result.fields.filter(f => fields.includes(f.field)).map(f => ({
+        ...f, status: 'ambiguous' as const, selected: undefined,
+        candidates: f.candidates.filter(c => compact(c.value).includes(word)).map(c => ({ ...c, matchedTerms: [word] }))
+      })).filter(f => f.candidates.length);
+      if (suggestions.length || !fields.includes('originDepartmentName') || !this.db.employee) return suggestions;
+      const rows = await this.db.employee.findMany({
+        where: { OR: [{ department: { contains: word } }, { section: { contains: word } }] },
+        distinct: ['department', 'section'], select: { department: true, section: true }, take: 6
+      });
+      const names = [...new Set(rows.flatMap(row => [row.department, row.section])
+        .filter((name): name is string => Boolean(name && compact(name).includes(word))))];
+      const field = 'originDepartmentName';
+      const kind = 'nonconformity' as const;
+      return names.length ? [{ field, kind, status: 'ambiguous' as const, truncated: rows.length >= 6,
+        candidates: names.map(value => ({ value, field, kind, source: 'Employee', matchedTerms: [word] })) }] : [];
+    } catch (error) {
+      logger.warn({ err: error }, 'Business Hermes voice suggestions unavailable');
+      return [];
+    }
+  }
+
   async readConditions(type: VoiceQuestionType, question: string, clientDeviceId?: string, vocabulary = false): Promise<VoiceReading> {
-    const subject = vocabulary ? vocabularyWords(type) : [];
     const fields: readonly string[] = voicePatterns[type].fields;
+    const lookup = LOOKED_UP.some(field => fields.includes(field));
+    const subject = vocabulary || lookup ? vocabularyWords(type) : [];
     const text = question.normalize('NFKC').toUpperCase();
     const conditions: VoiceConditions = {};
     if (fields.includes('limit')) conditions.limit = requestedResultLimit(text);
@@ -225,7 +253,7 @@ export class BusinessHermesVoiceUnderstanding {
     }
     const seiban = text.match(/製番\s*([A-Z0-9][A-Z0-9_-]{2,})/)?.[1];
     if (fields.includes('seiban') && seiban) conditions.seiban = seiban;
-    if (!fields.some(field => (LOOKED_UP as readonly string[]).includes(field))) {
+    if (!lookup) {
       if (type === 'complex' || type === 'unclear') return { conditions };
       // Split adjacent dictionary words before grouping runs of kanji. Full coverage is
       // still required by classifyVocabulary, including particles and qualifiers.
@@ -278,11 +306,11 @@ export class BusinessHermesVoiceUnderstanding {
       ...(conditions.partNumber ? ['品番'] : []), ...(conditions.nonconformityNo ? [voiceWords.number] : [])];
       const keys = this.keys(type);
       if (vocabulary && (conditions.partNumber || conditions.nonconformityNo || (conditions.limit && voiceWords.count.test(text)))) keys.push('#');
-      const unread = type === 'complex' ? [] : unexplained(text, keys, read, matched);
+      const unread = unexplained(text, keys, read, matched);
       return { conditions, resolution, deviceScope, ...(unread.length ? { unexplained: unread } : {}) };
     } catch (error) {
       logger.warn({ err: error }, 'Business Hermes voice candidate lookup failed');
-      return { conditions, lookupFailed: true };
+      return { conditions, lookupFailed: true, unexplained: unexplained(text, this.keys(type), subject) };
     }
   }
 }

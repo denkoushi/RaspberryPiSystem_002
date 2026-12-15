@@ -150,7 +150,8 @@ export async function registerBusinessHermesRoutes(
   });
 
   app.get('/assembly/business-hermes/consultations/:id/voice-answers/:pendingAnswerId', {
-    preHandler: authorizeConsultation
+    preHandler: authorizeConsultation,
+    config: { rateLimit: { max: 12, timeWindow: '1 minute' } }
   }, async (request, reply) => {
     reply.header('Cache-Control', 'no-store');
     const { id, pendingAnswerId } = paramsSchema.extend({ pendingAnswerId: z.string() }).parse(request.params);
