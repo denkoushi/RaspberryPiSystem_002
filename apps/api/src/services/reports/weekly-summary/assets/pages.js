@@ -141,19 +141,19 @@ const foot=per=>`<div class="foot"><span></span><b class="fper">${esc(per)}</b><
 const measure=html=>{root.innerHTML=fillFoot(fillPP(html,()=>'00'));return root.firstElementChild};
 /* 中身を置ける下の端。フッターの手前(-4px)と、ページ下の余白の上端の、高いほう */
 const bottomLimit=s=>Math.min(s.querySelector('.foot').getBoundingClientRect().top-4,s.getBoundingClientRect().bottom-parseFloat(getComputedStyle(s).paddingBottom));
-/* 項目を上から詰め、置ける下の端からあふれる最初の項目で次のページに送る。見出しだけがページ末に残らない */
-function flow(items,wrap,host){
+/* 項目を上から詰め、置ける下の端からあふれる最初の項目で次のページに送る。見出しだけがページ末に残らない。join はページに載せる項目から中身を作る */
+function flow(items,wrap,host,join=xs=>xs.map(x=>x.html).join('')){
   const out=[];let s=0;
   while(!out.length||s<items.length){
     const rest=items.slice(s),k=out.length,rep=rest.length&&!rest[0].h&&rest[0].head?rest[0].head:'';
     let cut=rest.length;
     if(rest.length){
-      const sec=measure(wrap(k,rep+rest.map((x,i)=>x.html.replace(/^<(\w+)/,`<$1 data-fi="${i}"`)).join('')));
+      const sec=measure(wrap(k,rep+join(rest.map((x,i)=>({...x,html:x.html.replace(/^<(\w+)/,`<$1 data-fi="${i}"`)})))));
       const lim=bottomLimit(sec),cont=host(sec);
-      for(let i=0;i<rest.length;i++)if(cont.querySelector(`:scope>[data-fi="${i}"]`).getBoundingClientRect().bottom>lim){cut=i;break}
+      for(let i=0;i<rest.length;i++)if(cont.querySelector(`[data-fi="${i}"]`).getBoundingClientRect().bottom>lim){cut=i;break}
       if(cut<rest.length){cut=Math.max(cut,1);while(cut>1&&rest[cut-1].h)cut--;if(cut===1&&rest[0].h&&rest.length>1)cut=2}
     }
-    out.push(wrap(k,rep+rest.slice(0,cut).map(x=>x.html).join('')));s+=cut;
+    out.push(wrap(k,rep+join(rest.slice(0,cut))));s+=cut;
   }
   return out;
 }
@@ -283,24 +283,21 @@ LAY.daily.riggings.forEach(sp=>{if(sp.end<=sp.start)return;
 LAY.daily.instruments.forEach(sp=>{if(sp.end<=sp.start)return;
   add(dailySec(`<h1>計測機器持出状況</h1>${lg(['r','t'])}${tbl(group(I.k.slice(sp.start,sp.end),x=>x.nm).map(x=>({...x,b:esc(x.k)})),4.35,48,39.5)}`),dailyKey.k,LB.dailyPeriod)});
 
-/* 機器台帳 */
+/* 機器台帳(入りきらない行は次のページへ続ける) */
 const ledgerRow=cells=>`<tr>${cells.map(v=>`<td><span class="n1">${esc(v)}</span></td>`).join('')}</tr>`;
 const ledgerTable=(heads,widths,rows)=>`<table class="t">
 <colgroup>${widths.map(w=>`<col style="width:${w}%">`).join('')}</colgroup>
 <thead><tr>${heads.map(h=>`<th><span class="n1">${h}</span></th>`).join('')}</tr></thead>
 <tbody>${rows}</tbody></table>`;
-const deviceRows=['サーバー','キオスク','サイネージ'].map(group=>{
+const DEV=[['端末','本体','CPU','メモリ','ストレージ','種類','容量'],[21,22,22,7,13,9,6]],NET=[['役割','メーカー','型番','規格'],[22,23,30,25]];
+const ledgerItems=[...['サーバー','キオスク','サイネージ'].flatMap(group=>{
   const rows=PD.ledger.clients.filter(x=>x.group===group);
-  if(!rows.length)return '';
-  return `<tr class="g"><td colspan="7">${group}</td></tr>`+
-    rows.map(x=>ledgerRow([x.name,x.body,x.cpu,x.memory,x.storage,x.storageType,x.capacity])).join('');
-}).join('');
-const networkRows=PD.ledger.network.map(x=>ledgerRow([x.role,x.maker,x.model,x.spec])).join('');
-add(`<section class="page insp-p"><h1>機器台帳</h1><div class="ledger">
-${ledgerTable(['端末','本体','CPU','メモリ','ストレージ','種類','容量'],[21,22,22,7,13,9,6],deviceRows)}
-<div class="ch">ネットワーク機器</div>
-${ledgerTable(['役割','メーカー','型番','規格'],[22,23,30,25],networkRows)}
-</div>${foot(LB.asOf)}</section>`,'機器台帳',LB.asOf);
+  return rows.length?[{t:DEV,h:true,html:`<tr class="g"><td colspan="7">${group}</td></tr>`},...rows.map(x=>({t:DEV,html:ledgerRow([x.name,x.body,x.cpu,x.memory,x.storage,x.storageType,x.capacity])}))]:[];
+}),{t:NET,h:true,html:'<div class="ch">ネットワーク機器</div>'},...PD.ledger.network.map(x=>({t:NET,html:ledgerRow([x.role,x.maker,x.model,x.spec])}))];
+const ledgerJoin=xs=>{const d=xs.filter(x=>x.t===DEV),n=xs.filter(x=>x.t===NET);
+  return (d.length?ledgerTable(...DEV,d.map(x=>x.html).join('')):'')+(n.length?n.filter(x=>x.h).map(x=>x.html).join('')+ledgerTable(...NET,n.filter(x=>!x.h).map(x=>x.html).join('')):'')};
+flow(ledgerItems,(k,inner)=>`<section class="page insp-p"><h1>機器台帳</h1><div class="ledger">${inner}</div>${foot(LB.asOf)}</section>`,s=>s,ledgerJoin)
+  .forEach((h,k)=>add(h,k?null:'機器台帳',LB.asOf));
 
 /* 番号を振り、目次(表紙)を作る */
 const N=pages.length,firstPage={};
@@ -316,8 +313,6 @@ root.innerHTML=cover.join('')+pages.map((pg,i)=>fillFoot(fillPP(pg.html,j=>first
 /* 枠に収まらない長い文字だけ、収まるまで小さくする */
 const shrink=(e,r)=>[e,...e.querySelectorAll('*')].map(x=>[x,parseFloat(getComputedStyle(x).fontSize)*r]).forEach(([x,v])=>{x.style.fontSize=`${v}px`});
 for(const e of root.querySelectorAll('.n0,.n1,.toc a>*,.abr>*,.il,.fv,.name small,.m2'))for(let i=0;i<20&&e.scrollWidth>e.clientWidth+1;i++)shrink(e,Math.min(.95,e.clientWidth/e.scrollWidth));
-const ledger=root.querySelector('.ledger'),available=bottomLimit(ledger.parentElement)-ledger.getBoundingClientRect().top;
-if(ledger.offsetHeight>available)ledger.style.zoom=available/ledger.offsetHeight;
 for(const s of root.querySelectorAll('section.cov')){const t=s.querySelector('table');
   for(let i=0;i<20&&t.getBoundingClientRect().bottom>bottomLimit(s);i++)s.querySelectorAll('tr.nm .vn').forEach(e=>shrink(e,.9))}
 /* 詳細の行と数値データの表で、隣の文字と重なったら、重ならなくなるまで小さくする */
@@ -331,3 +326,6 @@ window.weeklyOverlaps=s=>[...[...s.querySelectorAll('.apx tbody td+td')].map(b=>
 window.weeklyClipped=s=>[...s.querySelectorAll('.irow')].filter(r=>{const b=r.getBoundingClientRect().bottom;return [...r.firstElementChild.querySelectorAll('.ilh,.it,.is,.id')].some(e=>lines(e).some(x=>x.bottom>b-1))});
 for(let i=0;i<12;i++){const o=window.weeklyClipped(root);if(!o.length)break;o.forEach(r=>r.querySelectorAll('.ilh,.is,.id').forEach(e=>shrink(e,.95)))}
 for(let i=0;i<24;i++){const o=new Set(window.weeklyOverlaps(root).flat());if(!o.size)break;o.forEach(e=>shrink(e,.95))}
+/* 斜線のマスは、グラデーションだと PDF でページ全体の画像になるので、マスの大きさが決まってから線で描く */
+for(const e of root.querySelectorAll('.q-before')){const w=e.clientWidth,h=e.clientHeight;let d='';for(let x=-h;x<w;x+=4*Math.SQRT2)d+=`M${x.toFixed(2)} ${h}L${(x+h).toFixed(2)} 0`;
+  e.innerHTML=`<svg width="${w}" height="${h}" style="display:block"><path d="${d}" stroke="#aeb6be" stroke-width="1"/></svg>`}
