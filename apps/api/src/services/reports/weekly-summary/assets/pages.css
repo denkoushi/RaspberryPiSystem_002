@@ -103,7 +103,7 @@ table.apx{table-layout:fixed;width:100%}table.apx th:nth-child(1){width:17%}tabl
 .abr{display:grid;grid-template-columns:64mm 44mm 1fr;font-size:10pt;padding:3px 0;border-bottom:1px solid var(--line)}
 .cover h1{font-size:30pt}.toc{margin-top:9mm;border-top:2px solid var(--ink)}
 .toc a{display:grid;grid-template-columns:38mm 80mm 1fr 10mm;column-gap:3mm;align-items:baseline;color:inherit;text-decoration:none;border-bottom:1px solid var(--line);font-size:9.5pt;line-height:7mm;white-space:nowrap}
-.toc a>*{min-width:0}.toc a.l1{border-bottom-color:#9aa1a9;font-size:12.5pt;line-height:10mm}.toc a.l2 b{font-weight:400;padding-left:6mm}.toc a.w b{grid-column:1/3}.toc span{color:var(--sub);font-size:9pt}.toc i{font-style:normal;text-align:right;font-variant-numeric:tabular-nums}
+.toc a>*{min-width:0}.toc a.l1{border-bottom-color:#9aa1a9;font-size:12.5pt;line-height:10mm}.toc a.l2{height:calc(7mm + 1px)}.toc a.l2 b{font-weight:400;padding-left:6mm}.toc a.w b{grid-column:1/3}.toc span{color:var(--sub);font-size:9pt}.toc i{font-style:normal;text-align:right;font-variant-numeric:tabular-nums}
 table.t{table-layout:fixed}
 table.t th,table.t td{text-align:left;padding:4px}
 table.t .n1{display:block}

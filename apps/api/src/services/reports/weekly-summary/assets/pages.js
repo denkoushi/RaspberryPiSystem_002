@@ -318,8 +318,8 @@ const shrink=(e,r)=>[e,...e.querySelectorAll('*')].map(x=>[x,parseFloat(getCompu
 for(const e of root.querySelectorAll('.n0,.n1,.toc a>*,.abr>*,.il,.fv,.name small,.m2'))for(let i=0;i<20&&e.scrollWidth>e.clientWidth+1;i++)shrink(e,Math.min(.95,e.clientWidth/e.scrollWidth));
 const ledger=root.querySelector('.ledger'),available=bottomLimit(ledger.parentElement)-ledger.getBoundingClientRect().top;
 if(ledger.offsetHeight>available)ledger.style.zoom=available/ledger.offsetHeight;
-for(const s of root.querySelectorAll('section.cov')){const foot=s.querySelector('.foot'),t=s.querySelector('table');
-  for(let i=0;i<20&&t.getBoundingClientRect().bottom>foot.getBoundingClientRect().top-4;i++)s.querySelectorAll('tr.nm .vn').forEach(e=>shrink(e,.9))}
+for(const s of root.querySelectorAll('section.cov')){const t=s.querySelector('table');
+  for(let i=0;i<20&&t.getBoundingClientRect().bottom>bottomLimit(s);i++)s.querySelectorAll('tr.nm .vn').forEach(e=>shrink(e,.9))}
 /* 詳細の行と数値データの表で、隣の文字と重なったら、重ならなくなるまで小さくする */
 const lines=e=>{const g=document.createRange();g.selectNodeContents(e);return [...g.getClientRects()]};
 const hits=(a,b,w=1)=>lines(a).some(x=>lines(b).some(y=>Math.min(x.right,y.right)-Math.max(x.left,y.left)>w&&Math.min(x.bottom,y.bottom)-Math.max(x.top,y.top)>5));
