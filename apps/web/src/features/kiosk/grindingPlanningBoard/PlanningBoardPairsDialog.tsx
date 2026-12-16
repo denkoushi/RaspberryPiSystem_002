@@ -43,7 +43,8 @@ export function PlanningBoardPairsDialog({ plant = 'mishima', onClose }: { plant
   const availableSuggestions = suggestions.data?.suggestions.filter(({ partCode }) => !partnerByCode.has(partCode)) ?? [];
   const second = registeredPartner ?? (secondChoice === undefined ? availableSuggestions[0] ?? null : secondChoice);
   const options = availableSuggestions.length ? availableSuggestions : search.hits;
-  const candidateCodes = plant === 'sendai' && candidates.data
+  // Pairs are shared by both plants, so list only this plant's parts. An empty Mishima list keeps every pair removable.
+  const candidateCodes = candidates.data && (plant === 'sendai' || candidates.data.parts.length)
     ? new Set(candidates.data.parts.map(({ partCode }) => partCode)) : null;
   const listedCodes = new Set(status.data?.parts.map(({ partCode }) => partCode));
   const statusParts = [...(status.data?.parts ?? []), ...(registered.data?.pairs ?? []).flatMap((pair) => [
