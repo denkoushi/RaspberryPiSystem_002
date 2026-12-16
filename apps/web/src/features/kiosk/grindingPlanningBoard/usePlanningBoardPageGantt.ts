@@ -10,7 +10,7 @@ import { usePlanningBoardGantt } from './gantt/usePlanningBoardGantt';
 import { mergeVisibleResourceOrder } from './mergeVisibleResourceOrder';
 import { usePlanningBoardOffline } from './offline/planningBoardOfflineContext';
 import { planningBoardEnteredOrderActions } from './planningBoardEnteredOrderActions';
-import { appendResourceOrderHistory, applyOptimisticOverride, EMPTY_ORDER, todayJst } from './planningBoardPageModel';
+import { appendResourceOrderHistory, applyOptimisticOverride, EMPTY_ORDER, todayJst, withExpectedMount } from './planningBoardPageModel';
 import { planningBoardPair, planningBoardResourceMatches } from './planningBoardTwoMachine';
 import { sortMixedPlanningBoardLane, compareProcessOrder, resolveGrindingPlanningBoardSortDueDate, resolveGrindingPlanningBoardResource, sortGrindingPlanningBoardItems } from './sortGrindingPlanningBoardItems';
 import { isPendingPlanningTestBar, usePlanningBoardTestBars } from './usePlanningBoardTestBars';
@@ -241,7 +241,7 @@ export function usePlanningBoardPageGantt({
           const moved = context.item(item);
           return gate.run(() => updateResourceMoveAsync({ ...(scheduleSource == null ? {} : { scheduleSource }), sourceRevision: context.sourceRevision,
             ...context.laneGuard(category, [resolveGrindingPlanningBoardResource(moved, 'alternate'), targetResource]),
-            move: { itemId: moved.itemId, itemRevision: moved.itemRevision, overrideVersion: moved.version, resourceCd: targetResource },
+            move: withExpectedMount({ itemId: moved.itemId, itemRevision: moved.itemRevision, overrideVersion: moved.version, resourceCd: targetResource }, item),
             items: members.map((member) => { const current = context.item(member!);
               return { itemId: current.itemId, itemRevision: current.itemRevision, overrideVersion: current.version }; }) }));
         },

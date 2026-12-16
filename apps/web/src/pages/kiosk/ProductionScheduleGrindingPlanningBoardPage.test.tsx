@@ -2498,7 +2498,7 @@ describe('ProductionScheduleGrindingPlanningBoardPage', () => {
     expect(laneIds('584')).toEqual(['c', 'a', 'd']);
     expect(laneIds(previousResource)).toEqual(['b']);
     expect(mocks.resourceMove).toHaveBeenCalledExactlyOnceWith({ scheduleSource: 'both', sourceRevision: 'board-1',
-      move: { itemId: 'a', resourceCd: '584', itemRevision: 'revision-a', overrideVersion: 2 },
+      move: { itemId: 'a', resourceCd: '584', itemRevision: 'revision-a', overrideVersion: 2, expectedMountedResourceCd: null },
       items: [
         { itemId: 'c', itemRevision: 'revision-c', overrideVersion: 2 },
         { itemId: 'a', itemRevision: 'revision-a', overrideVersion: 2 },
@@ -2622,7 +2622,7 @@ describe('ProductionScheduleGrindingPlanningBoardPage', () => {
     await waitFor(() => expect(screen.getByRole('button', { name: '↶ 戻す' })).toBeEnabled());
     if (scenario === 'empty lane') {
       expect(mocks.resourceMove).toHaveBeenCalledExactlyOnceWith({ scheduleSource: 'both', sourceRevision: 'board-1',
-        move: { itemId: 'a', resourceCd: '584', itemRevision: 'revision-a', overrideVersion: 2 },
+        move: { itemId: 'a', resourceCd: '584', itemRevision: 'revision-a', overrideVersion: 2, expectedMountedResourceCd: null },
         items: [{ itemId: 'a', itemRevision: 'revision-a', overrideVersion: 2 }] });
       expect(mocks.overrides).not.toHaveBeenCalled();
       expect(mocks.resourceOrderBulk).not.toHaveBeenCalled();

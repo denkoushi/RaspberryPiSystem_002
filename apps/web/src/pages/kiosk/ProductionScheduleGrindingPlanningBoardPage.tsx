@@ -23,7 +23,7 @@ import { usePlanningBoardOfflineConfig } from '../../features/kiosk/grindingPlan
 import { PlanningBoardBulkEditDialog } from '../../features/kiosk/grindingPlanningBoard/PlanningBoardBulkEditDialog';
 import { PlanningBoardDuePanels } from '../../features/kiosk/grindingPlanningBoard/PlanningBoardDuePanels';
 import { PlanningBoardNonconformitiesProvider } from '../../features/kiosk/grindingPlanningBoard/planningBoardNonconformities';
-import { EMPTY_ITEMS, EMPTY_ORDER, planningBoardOverrideResources, refreshedPlanningEditorItems, todayJst, addUtcDays, displayedDue, defaultDueDateFor, applyOptimisticOverride, planningBoardItemCategory, appendResourceOrderHistory } from '../../features/kiosk/grindingPlanningBoard/planningBoardPageModel';
+import { EMPTY_ITEMS, EMPTY_ORDER, planningBoardOverrideResources, refreshedPlanningEditorItems, todayJst, addUtcDays, displayedDue, defaultDueDateFor, applyOptimisticOverride, planningBoardItemCategory, appendResourceOrderHistory, withExpectedMount } from '../../features/kiosk/grindingPlanningBoard/planningBoardPageModel';
 import { PlanningBoardPageView } from '../../features/kiosk/grindingPlanningBoard/PlanningBoardPageView';
 import { runPieceOpMutation } from '../../features/kiosk/grindingPlanningBoard/planningBoardPieceOps';
 import { PieceOperationBlockedError, PlanningBoardPiecesContext, usePlanningBoardPieceActions, usePlanningBoardPieceFocus } from '../../features/kiosk/grindingPlanningBoard/PlanningBoardPiecePopover';
@@ -414,6 +414,7 @@ export function PlanningBoardPage() {
       const item = originals.find((candidate) => candidate.itemId === request.itemId);
       return !item || !canMoveResource(item, request.resourceCd ?? item.originalResourceCd ?? '');
     })) return false;
+    const seenRequests = requests.map((request) => withExpectedMount(request, originals.find((candidate) => candidate.itemId === request.itemId) ?? {}));
     const patches = new Map(requests.map((request) => [request.itemId, request]));
     const moveResources = planningBoardOverrideResources(originals, patches);
     return enqueueWrite({
@@ -425,7 +426,7 @@ export function PlanningBoardPage() {
       }) }),
       save: async (context) => updateOverridesAsync({ sourceRevision: snapshot?.sourceRevision ?? context.sourceRevision,
         ...context.laneGuard(category, moveResources),
-        items: requests.map((request) => {
+        items: seenRequests.map((request) => {
           const original = originals.find((candidate) => candidate.itemId === request.itemId);
           if (!original) throw new Error('Missing planning board item');
           const item = context.item(original);

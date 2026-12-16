@@ -186,7 +186,7 @@ export interface GrindingPlanningBoardResourceMoveRequest {
   sourceRevision: string;
   laneCategory?: GrindingPlanningBoardCategory;
   laneRevisions?: GrindingPlanningBoardLaneRevisions;
-  move: { itemId: string; itemRevision: string; overrideVersion?: number; resourceCd: string };
+  move: { itemId: string; itemRevision: string; overrideVersion?: number; resourceCd: string; expectedMountedResourceCd?: string | null };
   items: { itemId: string; itemRevision: string; overrideVersion?: number }[];
 }
 

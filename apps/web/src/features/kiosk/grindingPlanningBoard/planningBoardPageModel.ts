@@ -121,6 +121,12 @@ export type PendingDueScopeUpdate = {
   responseScopeRevision: string | null;
 };
 
+/** A move or removal drops the mount, so it carries the mount the user saw; a screen that missed another screen's mount is refused instead of erasing it. */
+export function withExpectedMount<T extends Pick<GrindingPlanningBoardOverrideItemRequest, 'mountedResourceCd' | 'resourceCd' | 'entered'>>(request: T, seen: { mountedResourceCd?: string | null }): T & { expectedMountedResourceCd?: string | null } {
+  if (request.mountedResourceCd !== undefined || (request.resourceCd === undefined && request.entered !== false)) return request;
+  return { ...request, expectedMountedResourceCd: seen.mountedResourceCd ?? null };
+}
+
 export function applyOptimisticOverride(
   item: GrindingPlanningBoardItem,
   request: GrindingPlanningBoardOverrideItemRequest

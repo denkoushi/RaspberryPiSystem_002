@@ -1012,6 +1012,15 @@ describe('resource move route', () => {
       expect(mocks.rewarm).toHaveBeenCalledOnce();
     } finally { await app.close(); }
   });
+  it.each([null, '305'])('keeps the mount the screen saw (%s) on the move', async (expectedMountedResourceCd) => {
+    const app = await createApp(async () => ({ id: 'device-1' }));
+    mocks.updateResourceMove.mockResolvedValue({ sourceRevision: 'board', items: [] });
+    const body = { ...payload, move: { ...payload.move, expectedMountedResourceCd } };
+    try {
+      expect((await app.inject({ method: 'PUT', url: '/kiosk/production-schedule/grinding-planning-board/resource-move', payload: body })).statusCode).toBe(200);
+      expect(mocks.updateResourceMove).toHaveBeenCalledExactlyOnceWith({ ...body, siteKey: 'site-a' });
+    } finally { await app.close(); }
+  });
   it.each([[], [item, item], [{ ...item, itemId: 'other' }], [{ ...item, itemRevision: 'different' }], Array(2001).fill(item)])('rejects invalid destination items %#', async (items) => {
     const app = await createApp(async () => ({ id: 'device-1' }));
     try {

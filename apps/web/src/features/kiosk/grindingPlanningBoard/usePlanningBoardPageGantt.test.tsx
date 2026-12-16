@@ -205,6 +205,15 @@ describe('gantt atomic resource move', () => {
     expect(h.refresh).toHaveBeenCalledExactlyOnceWith(true, 'source-0');
     h.unmount();
   });
+  it('sends the mount the user saw with the move, not the one the queue shows when it saves', async () => {
+    const h = moveSetup();
+    const seen = { ...h.fixture.items[0]!, mountedResourceCd: null };
+    h.fixture.items[0]!.mountedResourceCd = h.fixture.items[0]!.effectiveResourceCd;
+    act(() => h.result.current.page.moveResourceInGantt(seen, '301', h.fixture.items[1]!, 'before'));
+    expect(h.move.mock.calls[0][0].move).toMatchObject({ itemId: seen.itemId, resourceCd: '301', expectedMountedResourceCd: null });
+    await h.finish();
+    h.unmount();
+  });
   it('rolls back both optimistic fields and leaves history unchanged on failure', async () => {
     const h = moveSetup(); const item = h.fixture.items[0]!;
     act(() => h.result.current.page.moveResourceInGantt(item, '301', h.fixture.items[1]!, 'before'));

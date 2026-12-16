@@ -195,7 +195,8 @@ const resourceMoveBodySchema = z.object({
     itemId: z.string().min(1).max(2_000),
     itemRevision: z.string().min(1).max(200),
     overrideVersion: z.number().int().min(0).optional(),
-    resourceCd: z.string().trim().min(1).max(20)
+    resourceCd: z.string().trim().min(1).max(20),
+    expectedMountedResourceCd: z.string().trim().min(1).max(20).nullable().optional()
   }),
   items: z.array(z.object({
     itemId: z.string().min(1).max(2_000),
