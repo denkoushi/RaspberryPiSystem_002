@@ -1,5 +1,7 @@
 import { isAxiosError, type AxiosError } from 'axios';
 
+import { getApiErrorMessage } from '../../../api/errors';
+
 import { PieceOperationBlockedError } from './planningBoardPieceOps';
 
 export const planningBoardStaleWriteMessage = 'ほかの変更と重なったため保存しませんでした';
@@ -12,7 +14,8 @@ export function planningBoardWriteErrorMessage(error: unknown, fallback: string)
   if (error instanceof PieceOperationBlockedError && error.failure) return error.message;
   const conflict = isPlanningBoardWriteConflict(error) ? error.response?.data : undefined;
   if (conflict?.errorCode?.startsWith('STALE_') || conflict?.message?.includes('再読み込みしてください')) return planningBoardStaleWriteMessage;
-  // 400 は入力そのものが断られている(過去の日付など)。時間をおいても通らないので、サーバーの理由を出す。
-  const rejected = isAxiosError<{ message?: string }>(error) && error.response?.status === 400 ? error.response.data : undefined;
-  return conflict?.message ?? rejected?.message ?? fallback;
+  // 400 は入力そのものが断られている(過去の日付など)。時間をおいても通らないので、409 と同じくサーバーの理由を出す。
+  const status = isAxiosError(error) ? error.response?.status : undefined;
+  if (status !== 409 && status !== 400) return fallback;
+  return getApiErrorMessage(error, fallback, { responseMessageOnly: true });
 }

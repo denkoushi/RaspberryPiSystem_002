@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { planningBoardStaleWriteMessage, planningBoardWriteErrorMessage } from '../planningBoardWriteConflict';
 
 const fallback = '保存できませんでした。時間をおいて再試行してください。';
-const axiosError = (status: number, data?: { errorCode?: string; message?: string }) => ({ isAxiosError: true, response: { status, data } });
+const axiosError = (status: number, data?: { errorCode?: string; message?: unknown }) => ({ isAxiosError: true, response: { status, data } });
 
 describe('planningBoardWriteErrorMessage', () => {
   it('shows the server reason for a rejected request (400)', () => {
@@ -16,6 +16,7 @@ describe('planningBoardWriteErrorMessage', () => {
   });
   it.each([
     ['400 without a message', axiosError(400)],
+    ['400 with a non-string message', axiosError(400, { message: { detail: 'x' } })],
     ['500 with a message', axiosError(500, { message: 'Internal Server Error' })],
     ['403 with a message', axiosError(403, { message: 'forbidden' })],
     ['network error', new Error('Network Error')],
