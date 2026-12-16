@@ -139,7 +139,9 @@ const fillFoot=(h,t='')=>h.replaceAll(FOOT,t);
 const fillPP=(h,f)=>h.replace(/\u0001(\d+)\u0001/g,(_,i)=>f(+i));
 const foot=per=>`<div class="foot"><span></span><b class="fper">${esc(per)}</b><span>${FOOT}</span></div>`;
 const measure=html=>{root.innerHTML=fillFoot(fillPP(html,()=>'00'));return root.firstElementChild};
-/* 項目を上から詰め、フッターの手前(-4px)からあふれる最初の項目で次のページに送る。見出しだけがページ末に残らない */
+/* 中身を置ける下の端。フッターの手前(-4px)と、ページ下の余白の上端の、高いほう */
+const bottomLimit=s=>Math.min(s.querySelector('.foot').getBoundingClientRect().top-4,s.getBoundingClientRect().bottom-parseFloat(getComputedStyle(s).paddingBottom));
+/* 項目を上から詰め、置ける下の端からあふれる最初の項目で次のページに送る。見出しだけがページ末に残らない */
 function flow(items,wrap,host){
   const out=[];let s=0;
   while(!out.length||s<items.length){
@@ -147,7 +149,7 @@ function flow(items,wrap,host){
     let cut=rest.length;
     if(rest.length){
       const sec=measure(wrap(k,rep+rest.map((x,i)=>x.html.replace(/^<(\w+)/,`<$1 data-fi="${i}"`)).join('')));
-      const lim=sec.querySelector('.foot').getBoundingClientRect().top-4,cont=host(sec);
+      const lim=bottomLimit(sec),cont=host(sec);
       for(let i=0;i<rest.length;i++)if(cont.querySelector(`:scope>[data-fi="${i}"]`).getBoundingClientRect().bottom>lim){cut=i;break}
       if(cut<rest.length){cut=Math.max(cut,1);while(cut>1&&rest[cut-1].h)cut--;if(cut===1&&rest[0].h&&rest.length>1)cut=2}
     }
@@ -314,10 +316,10 @@ root.innerHTML=cover.join('')+pages.map((pg,i)=>fillFoot(fillPP(pg.html,j=>first
 /* 枠に収まらない長い文字だけ、収まるまで小さくする */
 const shrink=(e,r)=>[e,...e.querySelectorAll('*')].map(x=>[x,parseFloat(getComputedStyle(x).fontSize)*r]).forEach(([x,v])=>{x.style.fontSize=`${v}px`});
 for(const e of root.querySelectorAll('.n0,.n1,.toc a>*,.abr>*,.il,.fv,.name small,.m2'))for(let i=0;i<20&&e.scrollWidth>e.clientWidth+1;i++)shrink(e,Math.min(.95,e.clientWidth/e.scrollWidth));
-const ledger=root.querySelector('.ledger'),available=ledger.nextElementSibling.getBoundingClientRect().top-ledger.getBoundingClientRect().top-4;
+const ledger=root.querySelector('.ledger'),available=bottomLimit(ledger.parentElement)-ledger.getBoundingClientRect().top;
 if(ledger.offsetHeight>available)ledger.style.zoom=available/ledger.offsetHeight;
-for(const s of root.querySelectorAll('section.cov')){const foot=s.querySelector('.foot'),t=s.querySelector('table');
-  for(let i=0;i<20&&t.getBoundingClientRect().bottom>foot.getBoundingClientRect().top-4;i++)s.querySelectorAll('tr.nm .vn').forEach(e=>shrink(e,.9))}
+for(const s of root.querySelectorAll('section.cov')){const t=s.querySelector('table');
+  for(let i=0;i<20&&t.getBoundingClientRect().bottom>bottomLimit(s);i++)s.querySelectorAll('tr.nm .vn').forEach(e=>shrink(e,.9))}
 /* 詳細の行と数値データの表で、隣の文字と重なったら、重ならなくなるまで小さくする */
 const lines=e=>{const g=document.createRange();g.selectNodeContents(e);return [...g.getClientRects()]};
 const hits=(a,b,w=1)=>lines(a).some(x=>lines(b).some(y=>Math.min(x.right,y.right)-Math.max(x.left,y.left)>w&&Math.min(x.bottom,y.bottom)-Math.max(x.top,y.top)>5));
