@@ -95,6 +95,99 @@ describe('screen watch peer', () => {
     await vi.advanceTimersByTimeAsync(1999); expect(handlers.delay).not.toHaveBeenCalled();
     await vi.advanceTimersByTimeAsync(1); expect(handlers.delay).toHaveBeenCalledWith(.12);
   });
+  it('scales a capture larger than 1080p down to 1080p', async () => {
+    const peer = makePeer('target'); const pc = MockPeerConnection.instances[0];
+    const { track, stream } = mockStream(); track.getSettings = () => ({ width: 3840, height: 2160 });
+    await peer.offer(stream);
+    expect(pc.sender.setParameters).toHaveBeenCalledWith(expect.objectContaining({
+      encodings: [{ maxFramerate: 15, maxBitrate: 1_500_000, scaleResolutionDownBy: 2 }]
+    }));
+  });
+  it('drops to about 720p while the line stays thin and returns once it stays wide', async () => {
+    const peer = makePeer('target'); const pc = MockPeerConnection.instances[0];
+    let bps = 400_000;
+    pc.getStats.mockImplementation(async () => new Map<string, Record<string, unknown>>([
+      ['transport', { type: 'transport', selectedCandidatePairId: 'selected' }],
+      ['selected', { type: 'candidate-pair', id: 'selected', availableOutgoingBitrate: bps }]
+    ]));
+    await peer.offer(mockStream().stream); pc.sender.setParameters.mockClear();
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(pc.sender.setParameters).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(pc.sender.setParameters).toHaveBeenCalledOnce();
+    expect(pc.parameters.encodings[0].scaleResolutionDownBy).toBe(1.5);
+    bps = 800_000;
+    await vi.advanceTimersByTimeAsync(20_000);
+    expect(pc.sender.setParameters).toHaveBeenCalledOnce();
+    bps = 2_000_000;
+    await vi.advanceTimersByTimeAsync(4000);
+    expect(pc.sender.setParameters).toHaveBeenCalledOnce();
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(pc.sender.setParameters).toHaveBeenCalledTimes(2);
+    expect(pc.parameters.encodings[0].scaleResolutionDownBy).toBe(1);
+  });
+  it.each([
+    [3840, 2160, 2, 3],
+    [1366, 768, 1, 1.0671875]
+  ])('on a thin line sends a %sx%s capture at no more than 1280x720', async (width, height, base, thin) => {
+    const peer = makePeer('target'); const pc = MockPeerConnection.instances[0];
+    pc.getStats.mockResolvedValue(new Map<string, Record<string, unknown>>([
+      ['transport', { type: 'transport', selectedCandidatePairId: 'selected' }],
+      ['selected', { type: 'candidate-pair', id: 'selected', availableOutgoingBitrate: 400_000 }]
+    ]));
+    const { track, stream } = mockStream(); track.getSettings = () => ({ width, height });
+    await peer.offer(stream);
+    expect(pc.parameters.encodings[0].scaleResolutionDownBy ?? 1).toBe(base);
+    await vi.advanceTimersByTimeAsync(12_000);
+    expect(pc.parameters.encodings[0].scaleResolutionDownBy).toBeCloseTo(thin);
+  });
+  it('never shrinks a capture that is already 720p', async () => {
+    const peer = makePeer('target'); const pc = MockPeerConnection.instances[0];
+    pc.getStats.mockResolvedValue(new Map<string, Record<string, unknown>>([
+      ['transport', { type: 'transport', selectedCandidatePairId: 'selected' }],
+      ['selected', { type: 'candidate-pair', id: 'selected', availableOutgoingBitrate: 400_000 }]
+    ]));
+    const { track, stream } = mockStream(); track.getSettings = () => ({ width: 1280, height: 720 });
+    await peer.offer(stream); pc.sender.setParameters.mockClear();
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(pc.sender.setParameters).not.toHaveBeenCalled();
+  });
+  it('counts only consecutive readings and retries a rejected switch', async () => {
+    const peer = makePeer('target'); const pc = MockPeerConnection.instances[0];
+    const rates: (number | undefined)[] = [400_000, 400_000, 400_000, 400_000, 400_000, undefined, 400_000, 400_000, 400_000];
+    pc.getStats.mockImplementation(async () => new Map<string, Record<string, unknown>>([
+      ['transport', { type: 'transport', selectedCandidatePairId: 'selected' }],
+      ['selected', { type: 'candidate-pair', id: 'selected', availableOutgoingBitrate: rates.length ? rates.shift() : 400_000 }]
+    ]));
+    await peer.offer(mockStream().stream); pc.sender.setParameters.mockClear();
+    pc.sender.setParameters.mockRejectedValueOnce(new DOMException('busy', 'InvalidStateError'));
+    await vi.advanceTimersByTimeAsync(16_000);
+    expect(pc.sender.setParameters).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(pc.sender.setParameters).toHaveBeenCalledOnce();
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(pc.sender.setParameters).toHaveBeenCalledTimes(2);
+    expect(pc.parameters.encodings[0].scaleResolutionDownBy).toBe(1.5);
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(pc.sender.setParameters).toHaveBeenCalledTimes(2);
+  });
+  it('stops adapting after close', async () => {
+    const peer = makePeer('target'); const pc = MockPeerConnection.instances[0];
+    await peer.offer(mockStream().stream); peer.close(); pc.getStats.mockClear();
+    await vi.advanceTimersByTimeAsync(20_000);
+    expect(pc.getStats).not.toHaveBeenCalled();
+  });
+  it('keeps full size on a fast line, including the slow start of the estimate', async () => {
+    const peer = makePeer('target'); const pc = MockPeerConnection.instances[0];
+    const rates = [300_000, 300_000, 300_000];
+    pc.getStats.mockImplementation(async () => new Map<string, Record<string, unknown>>([
+      ['transport', { type: 'transport', selectedCandidatePairId: 'selected' }],
+      ['selected', { type: 'candidate-pair', id: 'selected', availableOutgoingBitrate: rates.shift() ?? 1_500_000 }]
+    ]));
+    await peer.offer(mockStream().stream); pc.sender.setParameters.mockClear();
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(pc.sender.setParameters).not.toHaveBeenCalled();
+  });
   it.each([[undefined, '—'], [NaN, '—'], [-1, '—'], [.12, '0.1秒'], [0, '0.0秒']])('formats delay %s', (seconds, text) => {
     expect(formatDelay(seconds as number | undefined)).toBe(text);
   });
