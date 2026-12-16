@@ -96,7 +96,8 @@ vi.mock('../../api/hooks', () => ({
           { agent: 'nfc', state: 'disconnected', alertOpen: true },
           { agent: 'barcode', state: 'disconnected', alertOpen: true, stale: true },
           { agent: 'torque', state: 'disconnected', alertOpen: false }
-        ]
+        ],
+        inventory: { body: null, cpu: null, memory: null, storage: null, storageType: null, capacity: null }
       }
     ]
   }),

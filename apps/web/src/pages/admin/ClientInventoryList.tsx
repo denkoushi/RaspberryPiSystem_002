@@ -17,7 +17,7 @@ export function ClientInventoryList({ inventory }: { inventory: ClientInventory 
       {FIELDS.map(([label, key]) => (
         <div key={key}>
           <dt className="text-xs font-semibold text-slate-700">{label}</dt>
-          <dd className="break-words text-sm font-bold">{inventory[key] ?? '-'}</dd>
+          <dd className="break-words text-sm font-bold">{inventory[key] || '-'}</dd>
         </div>
       ))}
     </dl>
