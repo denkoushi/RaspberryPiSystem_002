@@ -277,7 +277,7 @@ export async function mutatePlanningTestBar(params: GrindingPlanningBoardTestBar
   return withBoard(params.siteKey, params, params.dueSource, async (tx, tests, readLane) => {
     const row = await tx.productionScheduleGrindingPlanningBoardTestBar.findFirst({ where: { id: params.id, csvDashboardId: PRODUCTION_SCHEDULE_DASHBOARD_ID, siteKey: params.siteKey } });
     if (!row) throw new ApiError(404, 'テスト加工がありません', undefined, 'TEST_BAR_NOT_FOUND');
-    if (row.version !== params.expectedVersion || (params.action !== 'restore' && row.deletedAt)) throw new ApiError(409, 'テスト加工が更新されています。再読み込みしてください', undefined, 'STALE_TEST_BAR');
+    if (row.version !== params.expectedVersion || (params.action === 'restore') !== Boolean(row.deletedAt)) throw new ApiError(409, 'テスト加工が更新されています。再読み込みしてください', undefined, 'STALE_TEST_BAR');
     if (row.completedAt && (action === 'mount' || action === 'unmount')) throw new ApiError(409, '完了済みの工程は変更できません', undefined, 'COMPLETED_ITEM');
     const changesOrder = (params.action === 'restore' && !row.completedAt) || params.action === 'incomplete';
     const current = await readLane(row.resourceCd, [], changesOrder || Boolean(params.laneRevisions));
