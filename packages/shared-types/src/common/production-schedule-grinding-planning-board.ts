@@ -231,6 +231,14 @@ export interface GrindingPlanningBoardLoadResponse {
 /** SHA-256 revisions keyed by effective resource CD. */
 export type GrindingPlanningBoardLaneRevisions = Record<string, string>;
 
+/**
+ * Key of one lane in GrindingPlanningBoardLaneRevisions. The API and the kiosk must build it
+ * the same way, or every save to that lane is rejected as stale (409). Mirrors the DB function
+ * planning_board_lane_resource_cd().
+ */
+export const grindingPlanningBoardLaneKey = (resource: string | null | undefined): string =>
+  resource?.trim().toUpperCase() || '未設定';
+
 export interface GrindingPlanningBoardResponse {
   dueSource?: 'excel' | 'scaw';
   pieceCapabilities?: { createEnabled: boolean; includePieces: boolean };
