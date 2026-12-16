@@ -250,7 +250,7 @@ export function registerSelfInspectionRoutes(app: FastifyInstance, deps: PartMea
       { preHandler: canWrite },
       async (request) => {
         const { plant } = z.object({ plant: productionSchedulePlantSchema.optional() }).parse(request.query);
-        return selfInspectionService.listPendingOutOfToleranceReviews(plant);
+        return selfInspectionService.listPendingOutOfToleranceReviews(resolveSelfInspectionPlant(request, plant));
       }
     );
 

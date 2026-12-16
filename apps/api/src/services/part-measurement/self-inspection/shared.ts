@@ -1,4 +1,4 @@
-import { getResourceCategoryPolicy, isProductionScheduleGrindingResourceCd } from '../../production-schedule/policies/resource-category-policy.service.js';
+import { getResourceCategoryPolicy, isProductionScheduleGrindingResourceCd, normalizeProductionScheduleResourceCd, type ResourceCategoryPolicy } from '../../production-schedule/policies/resource-category-policy.service.js';
 import type { ProductionSchedulePlant } from '@raspi-system/shared-types';
 import { getSendaiResourceCds } from '../../production-schedule/resource-master.service.js';
 import { Prisma } from '@prisma/client';
@@ -24,6 +24,11 @@ export type SelfInspectionTemplate = Prisma.PartMeasurementTemplateGetPayload<{
   include: typeof partMeasurementTemplateFullInclude;
 }>;
 
+/** 資源CDから自主検査の工程区分を決める。 */
+export function processGroupForResourceCd(resourceCd: string, policy: ResourceCategoryPolicy) {
+  return isProductionScheduleGrindingResourceCd(resourceCd, policy) ? 'GRINDING' as const : 'CUTTING' as const;
+}
+
 // 三島の兄弟資源への切替とは区別し、仙台では日程行の資源のまま三島の図面を使う。
 export async function usesMishimaInspectionDrawing(
   resourceCd: string,
@@ -31,10 +36,10 @@ export async function usesMishimaInspectionDrawing(
 ) {
   if (resourceCd === normalizeText(template.resourceCd)) return false;
   const sendai = await getSendaiResourceCds();
-  if (!sendai.has(resourceCd.toUpperCase())) return false;
+  if (!sendai.has(normalizeProductionScheduleResourceCd(resourceCd))) return false;
   const policy = await getResourceCategoryPolicy({});
-  const processGroup = isProductionScheduleGrindingResourceCd(resourceCd, policy) ? 'GRINDING' : 'CUTTING';
-  if (sendai.has(normalizeText(template.resourceCd).toUpperCase()) || template.processGroup !== processGroup) {
+  const processGroup = processGroupForResourceCd(resourceCd, policy);
+  if (sendai.has(normalizeProductionScheduleResourceCd(template.resourceCd ?? '')) || template.processGroup !== processGroup) {
     throw new ApiError(400, '日程行の工程に対応する三島の検査図面を選択してください');
   }
   return true;

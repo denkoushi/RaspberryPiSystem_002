@@ -5,7 +5,7 @@ import type { PartMeasurementProcessGroup, Prisma, SelfInspectionMode } from '@p
 import { prisma } from '../../../lib/prisma.js';
 import {
   getResourceCategoryPolicy,
-  isProductionScheduleGrindingResourceCd
+  normalizeProductionScheduleResourceCd
 } from '../../production-schedule/policies/resource-category-policy.service.js';
 import { resolveProductionSchedulePlannedQuantity } from '../../production-schedule/self-inspection-schedule-eligibility.js';
 import { partMeasurementTemplateFullInclude } from '../part-measurement-template-include.js';
@@ -18,7 +18,8 @@ import {
   serializeProcessGroup,
   templateConfigFromTemplate,
   type SelfInspectionStatusDto,
-  type SelfInspectionTemplate
+  type SelfInspectionTemplate,
+  processGroupForResourceCd
 } from './shared.js';
 import { loadPendingReviewCountsBySessionIds } from './serialization.js';
 import { confirmedEntriesCountSelect, isConfirmed } from './entry-persistence-status.js';
@@ -156,8 +157,8 @@ export async function ensureSelfInspectionTemplatesForRows(
     const fhincd = normalizeText(String(fields.partCode ?? ''));
     const fkojun = normalizeText(String(fields.processOrder ?? ''));
     if (!resourceCd || !fhincd) continue;
-    const processGroup = isProductionScheduleGrindingResourceCd(resourceCd, cache.policy) ? 'GRINDING' : 'CUTTING';
-    const lookupResource = cache.sendaiResourceCds?.has(resourceCd.toUpperCase()) ? '' : resourceCd;
+    const processGroup = processGroupForResourceCd(resourceCd, cache.policy);
+    const lookupResource = cache.sendaiResourceCds?.has(normalizeProductionScheduleResourceCd(resourceCd)) ? '' : resourceCd;
     const key = templateKeyForRow(fhincd, processGroup, lookupResource, fkojun);
     const legacyKey = templateKeyForRow(fhincd, processGroup, lookupResource, '');
     const alreadyResolved = fkojun
@@ -424,9 +425,7 @@ export async function buildLeaderboardDecorations(
     if (!resourceCd || !fhincd || !productNo || !fhinmei || !fseiban) {
       return emptyLeaderboardSelfInspectionDecoration(row.id);
     }
-    const processGroup = isProductionScheduleGrindingResourceCd(resourceCd, activeCache.policy)
-      ? 'GRINDING'
-      : 'CUTTING';
+    const processGroup = processGroupForResourceCd(resourceCd, activeCache.policy);
     const candidates = pickByTemplateFkojunPreference(fkojun, (fk) =>
       activeCache.mishimaCandidates?.get(templateKeyForRow(fhincd, processGroup, '', fk))
     )?.filter((candidate) => plannedQuantity != null && tryResolveExpectedEntryCount(candidate, plannedQuantity) != null);
