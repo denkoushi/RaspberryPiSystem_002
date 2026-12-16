@@ -1,5 +1,6 @@
 import { Prisma } from '@prisma/client';
 import { getSendaiResourceCds } from '../resource-master.service.js';
+import { planningPlantScope } from '../grinding-planning-board/shared.js';
 import {
   SelfInspectionService,
   createSelfInspectionDecorationCache,
@@ -147,10 +148,7 @@ export async function listSelfInspectionEligibleProductionScheduleRows(
   if (params.plant === 'sendai' && !sendai?.size) {
     return { page, pageSize, rows: [], hasMore: false };
   }
-  const plantWhere = sendai?.size
-    ? Prisma.sql`AND UPPER(BTRIM("CsvDashboardRow"."rowData"->>'FSIGENCD'))
-        ${params.plant === 'sendai' ? Prisma.sql`IN` : Prisma.sql`NOT IN`} (${Prisma.join([...sendai])})`
-    : Prisma.empty;
+  const plantWhere = sendai ? planningPlantScope(sendai, params.plant).where() : Prisma.empty;
   const decorationCache = await createSelfInspectionDecorationCache({
     siteKey: params.siteKey,
     resourceCds: params.plant === 'sendai' ? [] : params.resourceCds,
