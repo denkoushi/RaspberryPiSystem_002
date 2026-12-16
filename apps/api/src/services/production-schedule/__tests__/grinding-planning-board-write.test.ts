@@ -330,6 +330,28 @@ describe('atomic resource move with real item projection', () => {
     }
   });
 
+  it('refuses a resource move whose mount expectation is stale, before anything is deleted', async () => {
+    mocks.cutting.mockReturnValue(true);
+    const mounts = mocks.tx.productionScheduleGrindingPlanningBoardMount;
+    try {
+      mocks.source.readWinnerRowsByIds.mockResolvedValue([row, other]);
+      mocks.source.readWinnerRowsByFseibans.mockResolvedValue([row, other]);
+      mocks.source.readRowDetails.mockResolvedValue(new Map([['row', detail], ['other', detail]]));
+      mocks.tx.$queryRaw.mockResolvedValue([{ id: 'row' }, { id: 'other' }]);
+      const moved = project().find((item) => item.itemId === itemKey)!, neighbour = project().find((item) => item.itemId === otherKey)!;
+      const move = (expectedMountedResourceCd?: string | null) => updateGrindingPlanningBoardResourceMove({ siteKey: 'site', sourceRevision: 'board', scheduleSource: 'general',
+        move: { ...ref(moved), resourceCd: '581', ...(expectedMountedResourceCd === undefined ? {} : { expectedMountedResourceCd }) }, items: [ref(moved), ref(neighbour)] });
+      mounts.findUnique.mockResolvedValue({ resourceCd: '305' });
+      await expect(move(null)).rejects.toMatchObject({ statusCode: 409, code: 'STALE_PLANNING_BOARD_ITEM' });
+      expect(mounts.deleteMany).not.toHaveBeenCalled();
+      await expect(move('305')).resolves.toBeDefined();
+      expect(mounts.deleteMany).toHaveBeenCalledOnce();
+    } finally {
+      mocks.cutting.mockReturnValue(false);
+      mounts.findUnique.mockResolvedValue(null);
+    }
+  });
+
   it('matches legacy filtered-source order including an excluded destination slot after the old rank clears', async () => {
     const hidden = { ...other, id: 'hidden', rowData: { ...other.rowData, FSEIBAN: 'H' } };
     const hiddenKey = buildGrindingPlanningBoardRowItemId(hidden.rowData);

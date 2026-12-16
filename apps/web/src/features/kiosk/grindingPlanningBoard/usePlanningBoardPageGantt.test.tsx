@@ -205,13 +205,22 @@ describe('gantt atomic resource move', () => {
     expect(h.refresh).toHaveBeenCalledExactlyOnceWith(true, 'source-0');
     h.unmount();
   });
-  it('sends the mount the user saw with the move, not the one the queue shows when it saves', async () => {
-    const h = moveSetup();
-    const seen = { ...h.fixture.items[0]!, mountedResourceCd: null };
-    h.fixture.items[0]!.mountedResourceCd = h.fixture.items[0]!.effectiveResourceCd;
-    act(() => h.result.current.page.moveResourceInGantt(seen, '301', h.fixture.items[1]!, 'before'));
-    expect(h.move.mock.calls[0][0].move).toMatchObject({ itemId: seen.itemId, resourceCd: '301', expectedMountedResourceCd: null });
-    await h.finish();
+  it('sends the mount seen at grab time with the move, not the one the current items show at drop time', async () => {
+    const fixture = productionFixture(4, 2);
+    fixture.items = fixture.items.map((item, index) => ({ ...item, specialDue: null, ...(index === 0 ? { mountedResourceCd: item.effectiveResourceCd } : {}) }));
+    const grabbedUnmounted = moveSetup({ data: boardData(fixture) });
+    act(() => grabbedUnmounted.result.current.page.moveResourceInGantt(fixture.items[0]!, '301', fixture.items[1]!, 'before', undefined, { mountedResourceCd: null }));
+    expect(grabbedUnmounted.move.mock.calls[0][0].move).toMatchObject({ resourceCd: '301', expectedMountedResourceCd: null });
+    grabbedUnmounted.unmount();
+    const pressed = moveSetup({ data: boardData(fixture) });
+    act(() => pressed.result.current.page.moveResourceInGantt(fixture.items[0]!, '301', fixture.items[1]!, 'before'));
+    expect(pressed.move.mock.calls[0][0].move).toMatchObject({ expectedMountedResourceCd: fixture.items[0]!.effectiveResourceCd });
+    pressed.unmount();
+  });
+  it('keeps the grab-time mount on the override fallback used across special-due bands', () => {
+    const h = moveSetup(); h.fixture.items[1]!.specialDue = { kind: 'today', expiresAt: '2026-11-05T17:00:00+09:00' };
+    act(() => h.result.current.page.moveResourceInGantt(h.fixture.items[0]!, '301', h.fixture.items[1]!, 'before', undefined, { mountedResourceCd: null }));
+    expect(h.enqueueOverrides.mock.calls[0][1][0]).toMatchObject({ resourceCd: '301', expectedMountedResourceCd: null });
     h.unmount();
   });
   it('rolls back both optimistic fields and leaves history unchanged on failure', async () => {

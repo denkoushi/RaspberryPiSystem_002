@@ -18,9 +18,9 @@ export function allowedForwardDropResources(bar: GanttBar, lanes: readonly Forwa
 }
 
 export function placeForwardBar(bar: GanttBar, drop: NonNullable<ForwardDragPreview['drop']>,
-  reorder?: ForwardReorder, move?: ForwardMove) {
+  reorder?: ForwardReorder, move?: ForwardMove, grabbed?: { mountedResourceCd?: string | null }) {
   if (drop.resource !== bar.resource && bar.item.kind !== 'test' && drop.bar?.item.kind !== 'test') {
-    move?.(bar.item, drop.resource, drop.bar?.item ?? null, drop.placement);
+    move?.(bar.item, drop.resource, drop.bar?.item ?? null, drop.placement, undefined, grabbed);
   } else if (drop.bar) {
     reorder?.(bar.item, drop.bar.item, drop.placement);
   }

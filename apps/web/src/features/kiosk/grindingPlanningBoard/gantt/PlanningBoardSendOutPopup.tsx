@@ -19,6 +19,7 @@ import type { PlanningBoardGanttResourceMove } from './planningBoardGanttViewTyp
 import type { SendOutRow } from './planningBoardLateStars';
 import type { ForwardDragLane } from './planningBoardSingleResourceWindows';
 import type { ForwardDragStore } from './usePlanningBoardSharedDrag';
+import type { GrindingPlanningBoardItem } from '@raspi-system/shared-types';
 import type { MouseEvent, RefObject } from 'react';
 
 export function PlanningBoardSendOutButton({ label, count, open, onToggle }: {
@@ -39,7 +40,7 @@ type DragOptions = PlanningBoardGanttResourceMove & {
   onStart: () => void;
 };
 type Pending = {
-  id: string; pointerId: number; x: number; y: number; allowed?: ReadonlySet<string>;
+  id: string; grabbed: { mountedResourceCd: string | null }; pointerId: number; x: number; y: number; allowed?: ReadonlySet<string>;
 };
 
 const columns = ['', '処理日', '予定', '製番', '機種名', '製造オーダ番号', '品番', '品名', '処理先', '数量', '着', '工順', '納期'];
@@ -161,7 +162,7 @@ export function PlanningBoardSendOutPopup({ label, resource, rows, today, chipsB
               if (event.button !== 0 || event.isPrimary === false || pending.current) return;
               suppressClick.current = false;
               if (!draggable) return;
-              pending.current = { id: item.itemId, pointerId: event.pointerId, x: event.clientX, y: event.clientY };
+              pending.current = { id: item.itemId, grabbed: { mountedResourceCd: (item as GrindingPlanningBoardItem).mountedResourceCd ?? null }, pointerId: event.pointerId, x: event.clientX, y: event.clientY };
               event.currentTarget.setPointerCapture?.(event.pointerId);
             }}
             onPointerMove={(event) => {
@@ -186,7 +187,7 @@ export function PlanningBoardSendOutPopup({ label, resource, rows, today, chipsB
               if (current.allowed) invalidateForwardDropCache();
               const drop = current.allowed && current.id === item.itemId ? dropAt(event.clientX, event.clientY, bar, current.allowed) : null;
               cancel();
-              if (drop && drag && gate.attempt()) placeForwardBar(bar, drop, drag.onResourceReorder, drag.onResourceMove);
+              if (drop && drag && gate.attempt()) placeForwardBar(bar, drop, drag.onResourceReorder, drag.onResourceMove, current.grabbed);
             }}
             onPointerCancel={cancel} onLostPointerCapture={cancel}>
             <td aria-hidden="true" className={clsx('text-base tracking-[-3px] text-slate-400', draggable && 'touch-none')}>{draggable && '⋮⋮'}</td>

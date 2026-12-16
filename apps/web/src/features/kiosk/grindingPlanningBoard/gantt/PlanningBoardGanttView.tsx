@@ -157,7 +157,7 @@ export const PlanningBoardGanttView = forwardRef<PlanningBoardGanttHandle, Plann
       },
       onTogglePin: (original: GrindingPlanningBoardItem) => latest.current.interaction.onTogglePin?.(normalItem(original)),
       onResourceReorder: ((original, target, ...args) => { markMoved(original.itemId); latest.current.onResourceReorder?.(item(original), item(target), ...args); }) as ForwardReorder,
-      onResourceMove: ((original, resource, target, ...args) => { markMoved(original.itemId); latest.current.onResourceMove?.(normalItem(original), resource, target && normalItem(target), ...args); }) as ForwardMove,
+      onResourceMove: ((original, resource, target, placement, fromShelf, grabbed) => { markMoved(original.itemId); latest.current.onResourceMove?.(normalItem(original), resource, target && normalItem(target), placement, fromShelf, grabbed ?? (original as GrindingPlanningBoardItem)); }) as ForwardMove,
       canMoveResource: (original: GrindingPlanningBoardItem, resource: string) => latest.current.canMoveResource?.(normalItem(original), resource) ?? false
     };
   }, []);

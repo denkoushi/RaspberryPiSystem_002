@@ -122,8 +122,13 @@ export type PendingDueScopeUpdate = {
 };
 
 /** A move or removal drops the mount, so it carries the mount the user saw; a screen that missed another screen's mount is refused instead of erasing it. */
-export function withExpectedMount<T extends Pick<GrindingPlanningBoardOverrideItemRequest, 'mountedResourceCd' | 'resourceCd' | 'entered'>>(request: T, seen: { mountedResourceCd?: string | null }): T & { expectedMountedResourceCd?: string | null } {
-  if (request.mountedResourceCd !== undefined || (request.resourceCd === undefined && request.entered !== false)) return request;
+export function withExpectedMount<T extends Pick<GrindingPlanningBoardOverrideItemRequest, 'mountedResourceCd' | 'resourceCd' | 'entered' | 'expectedMountedResourceCd'>>(
+  request: T, seen: { mountedResourceCd?: string | null; effectiveResourceCd?: string | null; originalResourceCd?: string | null }
+): T & { expectedMountedResourceCd?: string | null } {
+  if (request.mountedResourceCd !== undefined || request.expectedMountedResourceCd !== undefined) return request;
+  // Same rule as the server: a null resource means back to the original.
+  const resourceChanged = request.resourceCd !== undefined && (request.resourceCd ?? seen.originalResourceCd) !== seen.effectiveResourceCd;
+  if (!resourceChanged && request.entered !== false) return request;
   return { ...request, expectedMountedResourceCd: seen.mountedResourceCd ?? null };
 }
 

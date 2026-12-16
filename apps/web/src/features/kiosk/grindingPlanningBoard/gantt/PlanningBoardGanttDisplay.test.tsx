@@ -1420,7 +1420,7 @@ describe('two-machine forward dragging', () => {
     expect(screen.getAllByTestId('planning-gantt-drag-ghost')).toHaveLength(1);
     end(source);
     expect(onResourceMove).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ itemId: sourceId }), resource,
-      expect.objectContaining({ itemId: targetId }), 'before');
+      expect.objectContaining({ itemId: targetId }), 'before', undefined, expect.anything());
     expect(onResourceReorder).not.toHaveBeenCalled();
     expect(screen.queryByTestId('planning-gantt-insertion')).toBeNull();
     expect(screen.queryByTestId('planning-gantt-drag-arrow')).toBeNull();
@@ -1437,7 +1437,7 @@ describe('two-machine forward dragging', () => {
     // Do not advance rAF: the destination preview has not been published yet.
     fireEvent.pointerUp(source, { clientX: 10000, clientY: 430 });
     expect(onResourceMove).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ itemId: 'item-0000' }), '022',
-      expect.objectContaining({ itemId: 'item-0001' }), 'after');
+      expect.objectContaining({ itemId: 'item-0001' }), 'after', undefined, expect.anything());
     act(() => { vi.advanceTimersByTime(50); });
     expect(screen.queryByTestId('planning-gantt-drag-ghost')).toBeNull();
     expect(screen.queryByTestId('planning-gantt-insertion')).toBeNull();
@@ -1504,7 +1504,7 @@ describe('two-machine forward dragging', () => {
     expect(insertion.closest('[data-gantt-window-row]')).toBe(target.closest('[data-gantt-window-row]'));
     expect(parseFloat(insertion.style.transform.slice('translate3d('.length))).toBeCloseTo(parseFloat(target.style.left) + parseFloat(target.style.width) + 2);
     end(source, 10000);
-    expect(onResourceMove).toHaveBeenCalledExactlyOnceWith(items[0], '022', items[1], 'after');
+    expect(onResourceMove).toHaveBeenCalledExactlyOnceWith(items[0], '022', items[1], 'after', undefined, expect.anything());
   });
 
   it('moves to an empty partner pane', () => {
@@ -1515,7 +1515,7 @@ describe('two-machine forward dragging', () => {
     begin(source, lane);
     expect(screen.getByTestId('planning-gantt-insertion').closest('[data-gantt-window-row]')).toBe(lane);
     end(source);
-    expect(onResourceMove).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ itemId: 'item-0000' }), '022', null, 'after');
+    expect(onResourceMove).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ itemId: 'item-0000' }), '022', null, 'after', undefined, expect.anything());
   });
 
   it('keeps a test bar in its original pane', () => {
@@ -1559,7 +1559,7 @@ describe('two-machine forward dragging', () => {
     expect(screen.getAllByTestId('planning-gantt-drag-ghost')).toHaveLength(1);
     end(source);
     expect(onResourceMove).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ itemId: sourceId }), resource,
-      expect.objectContaining({ itemId: targetId }), 'before');
+      expect.objectContaining({ itemId: targetId }), 'before', undefined, expect.anything());
     expect(onResourceReorder).not.toHaveBeenCalled();
   });
 
@@ -1591,7 +1591,7 @@ describe('two-machine forward dragging', () => {
     const source = bar(items[0]!.itemId);
     begin(source, bar(items[1]!.itemId)); end(source);
     expect(canMoveResource).toHaveBeenCalledWith(items[0], '022');
-    if (allowed) expect(onResourceMove).toHaveBeenCalledExactlyOnceWith(items[0], '022', items[1], 'before');
+    if (allowed) expect(onResourceMove).toHaveBeenCalledExactlyOnceWith(items[0], '022', items[1], 'before', undefined, expect.anything());
     else expect(onResourceMove).not.toHaveBeenCalled();
   });
 
@@ -1640,7 +1640,7 @@ describe('two-machine forward dragging', () => {
     expect(screen.getByTestId('planning-gantt-drag-arrow')).toBeInTheDocument();
     expect(screen.getAllByTestId('planning-gantt-drag-ghost')).toHaveLength(1);
     end(source, 0);
-    expect(onResourceMove).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ itemId: 'item-0000' }), '022', expect.objectContaining({ itemId: 'item-0001' }), 'before');
+    expect(onResourceMove).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ itemId: 'item-0000' }), '022', expect.objectContaining({ itemId: 'item-0001' }), 'before', undefined, expect.anything());
   });
 
   it.each(['alternate', 'original'] as const)('honors the page allocation guard (%s)', allocation => {
@@ -1667,7 +1667,7 @@ describe('two-machine forward dragging', () => {
     }
     render(<QueryClientProvider client={new QueryClient()}><Page /></QueryClientProvider>);
     const source = bar('item-0000'); begin(source, bar('item-0001')); end(source);
-    if (allocation === 'alternate') expect(onResourceMove).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ itemId: 'item-0000' }), '022', expect.objectContaining({ itemId: 'item-0001' }), 'before');
+    if (allocation === 'alternate') expect(onResourceMove).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ itemId: 'item-0000' }), '022', expect.objectContaining({ itemId: 'item-0001' }), 'before', undefined, expect.anything());
     else {
       expect(onResourceMove).not.toHaveBeenCalled();
       expect(screen.queryByTestId('planning-gantt-insertion')).toBeNull();

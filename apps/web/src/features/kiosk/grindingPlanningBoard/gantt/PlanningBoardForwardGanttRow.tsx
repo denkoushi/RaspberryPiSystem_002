@@ -40,10 +40,10 @@ import type { GrindingPlanningBoardBar, GrindingPlanningBoardItem, GrindingPlann
 import type { ComponentProps, PointerEvent, ReactElement, ReactNode } from 'react';
 
 export type ForwardReorder = (item: GrindingPlanningBoardBar, target: GrindingPlanningBoardBar, placement: GrindingPlanningBoardResourceOrderPlacement, fromShelf?: true) => void;
-export type ForwardMove = (item: GrindingPlanningBoardItem, resource: string, target: GrindingPlanningBoardItem | null, placement: GrindingPlanningBoardResourceOrderPlacement, fromShelf?: true) => void;
+export type ForwardMove = (item: GrindingPlanningBoardItem, resource: string, target: GrindingPlanningBoardItem | null, placement: GrindingPlanningBoardResourceOrderPlacement, fromShelf?: true, grabbed?: { mountedResourceCd?: string | null }) => void;
 type Drop = { rowKey?: string; resource: string; bar: GanttBar | null; placement: GrindingPlanningBoardResourceOrderPlacement; left: number; replace?: boolean };
 export type ForwardDragPreview = { rowKey?: string; source?: 'queue' | 'shelf' | 'shelf-selection'; bar: GanttBar; x: number; y: number; allowed: ReadonlySet<string>; drop: Drop | null };
-type Drag = { bar: GanttBar; x: number; y: number; tapCancelled: boolean; longPressed: boolean; selected: boolean; pointerId: number; element: HTMLButtonElement; moved: boolean; ids?: ReadonlySet<string>; allowed?: ReadonlySet<string> };
+type Drag = { bar: GanttBar; grabbed: { mountedResourceCd: string | null }; x: number; y: number; tapCancelled: boolean; longPressed: boolean; selected: boolean; pointerId: number; element: HTMLButtonElement; moved: boolean; ids?: ReadonlySet<string>; allowed?: ReadonlySet<string> };
 /** 1台・2台の折り返した行だけが持つ表示。 */
 type FoldedRowDisplay = { window: SingleResourceWindow; ticks: SingleRowTicks; sendOutButton?: ReactNode };
 type Props = {
@@ -433,7 +433,7 @@ export const PlanningBoardForwardGanttRow = memo(function PlanningBoardForwardGa
                 dragPointer.current = { x: event.clientX, y: event.clientY };
                 setHeldItemId(bar.item.itemId);
                 suppressClick.current = false;
-                drag.current = { bar, x: event.clientX, y: event.clientY, tapCancelled: false, longPressed: false, selected, pointerId: event.pointerId, element: event.currentTarget, moved: false, ids: entryDrag?.idsFor(bar.item.itemId) };
+                drag.current = { bar, grabbed: { mountedResourceCd: (bar.item as GrindingPlanningBoardItem).mountedResourceCd ?? null }, x: event.clientX, y: event.clientY, tapCancelled: false, longPressed: false, selected, pointerId: event.pointerId, element: event.currentTarget, moved: false, ids: entryDrag?.idsFor(bar.item.itemId) };
                 if (!pinMode && !entryDrag?.only) longPressTimer.current = setTimeout(() => {
                   const pending = drag.current;
                   if (!pending || pending.tapCancelled) return;
@@ -455,7 +455,7 @@ export const PlanningBoardForwardGanttRow = memo(function PlanningBoardForwardGa
                 if (pending.moved && !disabled && !dragDisabled && !pinMode && resourceView && gate.attempt()) {
                   if (entryDrag?.finish(pending.bar.item.itemId, pending.ids, drop, event.clientX, event.clientY)) return;
                   if (!drop && shelfReturn?.(pending.bar, event.clientX, event.clientY)) return;
-                  if (drop) placeForwardBar(pending.bar, drop, onResourceReorder, onResourceMove);
+                  if (drop) placeForwardBar(pending.bar, drop, onResourceReorder, onResourceMove, pending.grabbed);
                 }
               }}
               onPointerCancel={() => { suppressClick.current = true; clear(); }}
