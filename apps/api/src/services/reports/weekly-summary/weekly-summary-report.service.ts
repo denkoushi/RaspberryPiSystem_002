@@ -1,5 +1,5 @@
 import { prisma } from '../../../lib/prisma.js';
-import { networkFields } from '../../clients/network-device.service.js';
+import { loadClientInventories, networkFields } from '../../clients/network-device.service.js';
 import { getResourceNameMapByResourceCds } from '../../production-schedule/resource-master.service.js';
 import { loadDailyInspections } from './daily-inspection.service.js';
 import { buildWeeklySummaryPageData, type DeviceLedger, type WeeklySummaryPageData } from './page-data.js';
@@ -16,18 +16,15 @@ const toDisplayName = (resourceCd: string, names: string[] | undefined): string 
 };
 
 export async function loadDeviceLedger(): Promise<DeviceLedger> {
-  const [devices, inventories, network] = await Promise.all([
+  const [devices, byClient, network] = await Promise.all([
     prisma.clientDevice.findMany({
       where: { statusClientId: { not: null } },
       select: { name: true, statusClientId: true, isSignage: true },
       orderBy: { name: 'asc' },
     }),
-    prisma.clientInventory.findMany({
-      select: { clientId: true, body: true, cpu: true, memory: true, storage: true, storageType: true, capacity: true },
-    }),
+    loadClientInventories(),
     prisma.networkDevice.findMany({ where: { included: true }, orderBy: [{ role: 'asc' }, { id: 'asc' }] }),
   ]);
-  const byClient = new Map(inventories.map(({ clientId, ...fields }) => [clientId, fields]));
   const clients: DeviceLedger['clients'] = [];
   for (const { name, statusClientId, isSignage } of devices) {
     if (!statusClientId) continue;

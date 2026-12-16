@@ -129,3 +129,12 @@ export async function updateNetworkDevice(id: string, data: z.infer<typeof netwo
   if (!result.count) throw new ApiError(409, '機器が存在しないか、自動取得した欄が含まれています。');
   return { id };
 }
+
+/** 端末が報告した本体とストレージの型番を clientId ごとに返す。週次サマリーの機器台帳と管理画面で同じ値を使う。 */
+export async function loadClientInventories(clientIds?: string[]) {
+  const rows = await prisma.clientInventory.findMany({
+    ...(clientIds ? { where: { clientId: { in: clientIds } } } : {}),
+    select: { clientId: true, body: true, cpu: true, memory: true, storage: true, storageType: true, capacity: true },
+  });
+  return new Map(rows.map(({ clientId, ...inventory }) => [clientId, inventory]));
+}

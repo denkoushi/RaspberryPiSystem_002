@@ -21,6 +21,7 @@ import { Input } from '../../components/ui/Input';
 import { useAuth } from '../../contexts/AuthContext';
 
 import { ClientApiKey } from './ClientApiKey';
+import { ClientInventoryList } from './ClientInventoryList';
 import { hasOpenPeripheralAlert, PeripheralChips } from './ClientPeripheralChips';
 import { NetworkDevicesTab, Switch } from './NetworkDevicesTab';
 
@@ -773,6 +774,7 @@ export function ClientsPage() {
                     ))}
                   </dl>
                 ) : null}
+                <ClientInventoryList inventory={status?.inventory} />
               </div>
 
               <div className="min-h-0 flex-1 space-y-4 overflow-auto px-4 py-3">
