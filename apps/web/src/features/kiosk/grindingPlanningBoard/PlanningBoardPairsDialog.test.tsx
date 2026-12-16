@@ -81,6 +81,15 @@ it('limits registered parts to Sendai candidates only after they load', async ()
   expect(status.getByRole('button', { name: `${label(foot1)} ⇄ ${label(foot2)}を削除` })).toBeInTheDocument();
 });
 
+it('limits registered parts to Mishima candidates once they load', async () => {
+  const sendaiPart = { partName: '仙台の部品', partCode: 'SD000000001' };
+  pairs.push({ id: 'sendai', ...pairFields(sendaiPart, { ...sendaiPart, partCode: 'SD000000002' }) });
+  const { status } = openDialog();
+  expect(await status.findByRole('button', { name: `${label(stand1)} ⇄ ${label(stand2)}を削除` })).toBeInTheDocument();
+  expect(status.queryByText(label(sendaiPart))).toBeNull();
+  expect(status.queryByRole('button', { name: new RegExp(sendaiPart.partCode) })).toBeNull();
+});
+
 it('selects the highest ranked available suggestion and registers the pair', async () => {
   api.suggestions.mockResolvedValue({ suggestions: [
     { ...stand1, seibanCount: 250 },

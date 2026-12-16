@@ -123,6 +123,7 @@ const overridesBodySchema = z.object({
     resourceCd: z.string().max(20).nullable().optional(),
     mountedResourceCd: z.string().trim().min(1).max(20).nullable().optional(),
     mountedPalletNo: palletNoSchema.nullable().optional(),
+    expectedMountedResourceCd: z.string().trim().min(1).max(20).nullable().optional(),
     due: dueSchema.optional(),
     specialDue: specialDueSchema.nullable().optional(),
     entered: z.boolean().optional(),

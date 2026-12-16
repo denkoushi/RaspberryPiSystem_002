@@ -103,6 +103,8 @@ export interface GrindingPlanningBoardMountTimingResponse {
 export interface GrindingPlanningBoardOverrideItemRequest {
   mountedResourceCd?: string | null;
   mountedPalletNo?: number | null;
+  /** The mount this screen showed when it decided; a different current mount rejects the write as stale. Omitted by older screens. */
+  expectedMountedResourceCd?: string | null;
   itemId: string;
   itemRevision: string;
   overrideVersion?: number;

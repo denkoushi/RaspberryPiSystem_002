@@ -32,11 +32,12 @@ import type { PlanningBoardGanttHandle, PlanningBoardGanttProps } from './planni
 import type { ForwardDragLane } from './planningBoardSingleResourceWindows';
 import type { SharedForwardDrag } from './usePlanningBoardSharedDrag';
 import type { SharedShelfInteraction, ShelfDropResolver, ShelfPlacementActions, SeibanShelfHandle, ShelfSelection } from './usePlanningBoardShelfInteraction';
-import type { GrindingPlanningBoardBar } from '@raspi-system/shared-types';
+import type { GrindingPlanningBoardBar, ProductionSchedulePlant } from '@raspi-system/shared-types';
 
 const EMPTY_SEIBAN_ORDER: readonly string[] = [];
 
 type Props = PlanningBoardGanttProps & {
+  plant?: ProductionSchedulePlant;
   valueSheetResource?: string | null;
   testBarResources?: readonly string[];
   testBarInsertion?: { active: boolean; setActive: (active: boolean) => void };
@@ -403,7 +404,7 @@ export const PlanningBoardGanttDisplay = forwardRef<PlanningBoardGanttHandle, Pr
     : <PlanningBoardGanttView {...shared} ref={viewRef} />;
   return <>
     {props.category === 'grinding' || props.category === 'cutting'
-      ? <PlanningBoardDayGoalProvider key={props.category} category={props.category} today={props.layout.today}
+      ? <PlanningBoardDayGoalProvider key={`${props.plant ?? 'mishima'}:${props.category}`} plant={props.plant} category={props.category} today={props.layout.today}
         now={props.layout.now ?? jstDay(new Date())}>{gantt}</PlanningBoardDayGoalProvider>
       : gantt}
     {testDialog && (testDialog.legacyResources ? legacyAvailable : insertionAvailable && insertion?.active) && props.testBarControls && <PlanningBoardTestBarDialog sequence={props.testBarControls.nextSequence} resource={testDialog.resource} legacyResources={testDialog.legacyResources}

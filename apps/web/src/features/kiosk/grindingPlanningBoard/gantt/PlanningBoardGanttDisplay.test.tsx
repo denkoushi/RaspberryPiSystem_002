@@ -1738,6 +1738,43 @@ it('hides the day goal by default and follows the device setting without remount
   }
 });
 
+it('keeps a separate day goal for each plant so switching plants never hides the mark', () => {
+  const mishimaKey = 'kiosk.planning-board.day-goal:grinding';
+  const sendaiKey = 'kiosk.planning-board.day-goal:grinding:sendai';
+  const sendai = (): ReturnType<typeof props> => {
+    const values = props('forward', true);
+    const fixture = productionFixture(3, 1);
+    const items = fixture.items.slice(0, 1).map((item) => ({ ...item, itemId: 'sendai-0000',
+      originalResourceCd: 'S01', specialDue: null, requiredMinutes: 60, orderPinned: false }));
+    const layout = buildPlanningBoardGanttLayout({ ...fixture.options, items, resources: ['S01'], mode: 'forward' });
+    return { ...values, layout, resourceLanes: ['S01', 'S02'], singleResourceCd: 'S01+S02' };
+  };
+  localStorage.removeItem(mishimaKey);
+  localStorage.removeItem(sendaiKey);
+  localStorage.setItem(DAY_GOAL_STORAGE_KEY, JSON.stringify({ schemaVersion: 1, enabled: true }));
+  try {
+    const mishima = props('forward', true);
+    const markIn = (region: string) => within(screen.getByRole('region', { name: region })).queryByRole('button', { name: '今日の分の終わり' });
+    const { rerender } = render(<PlanningBoardGanttDisplay {...mishima} category="grinding" />);
+    expect(markIn('021')).toBeInTheDocument();
+    const mishimaGoal = localStorage.getItem(mishimaKey);
+    expect(JSON.parse(mishimaGoal!)).toMatchObject({ rowKey: '021' });
+
+    rerender(<PlanningBoardGanttDisplay {...sendai()} plant="sendai" category="grinding" />);
+    expect(markIn('S01')).toBeInTheDocument();
+    expect(JSON.parse(localStorage.getItem(sendaiKey)!)).toMatchObject({ rowKey: 'S01', anchor: { itemId: 'sendai-0000' } });
+    expect(localStorage.getItem(mishimaKey)).toBe(mishimaGoal);
+
+    rerender(<PlanningBoardGanttDisplay {...mishima} plant="mishima" category="grinding" />);
+    expect(markIn('021')).toBeInTheDocument();
+    expect(localStorage.getItem(mishimaKey)).toBe(mishimaGoal);
+  } finally {
+    localStorage.removeItem(mishimaKey);
+    localStorage.removeItem(sendaiKey);
+    localStorage.removeItem(DAY_GOAL_STORAGE_KEY);
+  }
+});
+
 it('holds one day goal for 500ms, moves it to the other machine and saves on release', () => {
   class Pointer extends MouseEvent { readonly pointerId = 1; }
   const grindingKey = 'kiosk.planning-board.day-goal:grinding';

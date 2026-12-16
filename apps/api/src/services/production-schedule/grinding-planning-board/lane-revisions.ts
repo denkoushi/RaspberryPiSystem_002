@@ -1,17 +1,17 @@
 import { createHash } from 'node:crypto';
 
 import type { GrindingPlanningBoardBar, GrindingPlanningBoardCategory, GrindingPlanningBoardItem, GrindingPlanningBoardLaneRevisions, GrindingPlanningBoardTestBar } from '@raspi-system/shared-types';
+import { grindingPlanningBoardLaneKey as laneKey } from '@raspi-system/shared-types';
 
 import { ApiError } from '../../../lib/errors.js';
 import type { CurrentProjection } from './shared.js';
-import { normalizeGrindingPlanningBoardResourceCd, sortGrindingPlanningBoardProjectionItems } from '../grinding-planning-board-projection.js';
+import { sortGrindingPlanningBoardProjectionItems } from '../grinding-planning-board-projection.js';
 import { isCategoryResource } from './shared.js';
 import { stateOrder } from './state.js';
 
 export const planningBarResource = (item: GrindingPlanningBoardBar) =>
   item.kind === 'test' ? item.resourceCd : item.effectiveResourceCd ?? item.originalResourceCd;
 
-const laneKey = (resource: string | null) => normalizeGrindingPlanningBoardResourceCd(resource) ?? '未設定';
 const hashLane = (value: unknown) => createHash('sha256').update(JSON.stringify(value)).digest('hex');
 export const emptyPlanningLaneRevision = hashLane([]);
 

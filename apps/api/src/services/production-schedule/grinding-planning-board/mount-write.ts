@@ -1,6 +1,7 @@
 import { Prisma } from '@prisma/client';
 import type { GrindingPlanningBoardItem } from '@raspi-system/shared-types';
 import { prisma } from '../../../lib/prisma.js';
+import { ApiError } from '../../../lib/errors.js';
 import { PRODUCTION_SCHEDULE_DASHBOARD_ID } from '../constants.js';
 import { type planningPlantScope, STRING_TRIM_CHARACTERS, type CurrentProjection, type OverrideRequest } from './shared.js';
 
@@ -70,4 +71,12 @@ export async function writePlanningBoardMounts(client: Prisma.TransactionClient,
       where: { sourceRowId_itemKey: key }, create: { ...key, ...values, ...timing }, update: { ...values, ...timing }
     });
   }
+}
+
+export async function assertExpectedMount(client: Prisma.TransactionClient, item: Pick<GrindingPlanningBoardItem, 'sourceRowId' | 'itemId' | 'effectiveResourceCd'>, expected: string | null | undefined): Promise<void> {
+  if (expected === undefined) return;
+  // Same visibility rule as the board read: a mount on another machine is not shown.
+  const mount = await client.productionScheduleGrindingPlanningBoardMount.findUnique({ where: { sourceRowId_itemKey: { sourceRowId: item.sourceRowId, itemKey: item.itemId } }, select: { resourceCd: true } });
+  const shown = mount && mount.resourceCd === item.effectiveResourceCd ? mount.resourceCd : null;
+  if (shown !== expected) throw new ApiError(409, '取り付け状態が更新されています。再読み込みしてください', undefined, 'STALE_PLANNING_BOARD_ITEM');
 }
