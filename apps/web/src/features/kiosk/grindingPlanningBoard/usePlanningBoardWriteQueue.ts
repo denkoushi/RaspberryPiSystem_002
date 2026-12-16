@@ -234,8 +234,12 @@ export function usePlanningBoardWriteQueue(options: Options) {
   const display = useMemo(() => {
     const current = state.current;
     if (current.scope !== options.scope) return { items: options.items, order: options.order, uncheckedFseibans: options.uncheckedFseibans ?? [] };
+    const sourceItems = read?.items ?? options.items;
+    // With nothing saved locally, the source list is already the projection;
+    // keeping its identity also lets sharePlanningBoardItems return at once.
+    const nothingSaved = current.pieceSets.size === 0 && current.confirmed.size === 0 && current.mountTimings.size === 0;
     let result: PlanningBoardWriteDisplay = {
-      items: [...current.pieceSets.values()].reduce<PlanningBoardDisplayItem[]>((items, saved) => withPieceOpResult(items, saved), read?.items ?? options.items).map((item) => {
+      items: nothingSaved ? sourceItems : [...current.pieceSets.values()].reduce<PlanningBoardDisplayItem[]>((items, saved) => withPieceOpResult(items, saved), sourceItems).map((item) => {
         const saved = current.confirmed.get(item.itemId)?.item;
         const base = saved ? savedFields(item, saved) : item;
         return applySavedMountTiming(base, current.mountTimings.get(item.itemId));

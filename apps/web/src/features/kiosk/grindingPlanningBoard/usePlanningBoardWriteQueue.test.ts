@@ -209,6 +209,16 @@ describe('planning board background writes', () => {
     h.unmount();
   });
 
+  it('passes the read list through unchanged while nothing is saved locally', async () => {
+    const h = renderHook(() => usePlanningBoardWriteQueue({ scope: 'idle', items, order: [], sourceRevision: 'r',
+      refresh: async () => {}, onStart: vi.fn(), onSuccess: vi.fn(), onError: vi.fn() }));
+    expect(h.result.current.items).toBe(items);
+    await act(async () => { h.result.current.enqueue({ label: '資源CD', itemIds: [], seibans: [],
+      apply: (display) => display, save: async () => ({}) }); });
+    expect(h.result.current.items).toBe(items);
+    h.unmount();
+  });
+
   it('keeps distinct start and success labels for an atomic move', async () => {
     const start = vi.fn(), success = vi.fn();
     const h = renderHook(() => usePlanningBoardWriteQueue({ scope: 'labels', items, order: [], sourceRevision: 'r',
