@@ -7,7 +7,7 @@ import { PrismaClientKnownRequestError } from '@prisma/client/runtime/client';
 import { prisma } from '../../lib/prisma.js';
 import { ApiError } from '../../lib/errors.js';
 import { isForeignKeyViolation } from '../../lib/prisma-errors.js';
-import { saveInventory } from './network-device.service.js';
+import { loadClientInventories, saveInventory } from './network-device.service.js';
 import { logger } from '../../lib/logger.js';
 import { invalidateSiteDirectory } from '../../lib/site-directory.js';
 import { loadAlertsDispatcherConfig, resolveRouteKey } from '../alerts/alerts-config.js';
@@ -459,13 +459,7 @@ export async function getClientStatusesWithLatestLogs(requestId: string) {
     ? await prisma.alert.findMany({ where: { id: { in: alertIds }, acknowledged: false }, select: { id: true } })
     : [];
   const openAlertIds = new Set(openAlerts.map((alert) => alert.id));
-  const inventoryRows = clientIds.length > 0
-    ? await prisma.clientInventory.findMany({
-      where: { clientId: { in: clientIds } },
-      select: { clientId: true, body: true, cpu: true, memory: true, storage: true, storageType: true, capacity: true }
-    })
-    : [];
-  const inventoryByClientId = new Map(inventoryRows.map(({ clientId, ...inventory }) => [clientId, inventory]));
+  const inventoryByClientId = clientIds.length > 0 ? await loadClientInventories(clientIds) : new Map();
 
   return {
     requestId,
