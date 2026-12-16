@@ -242,6 +242,39 @@ describe('PlanningBoardResourceView resource chip drag', () => {
     expect(onReorder).toHaveBeenCalledWith(sourceItem, targetItem, 'after');
   });
 
+  it('投入済みと未投入の棒は特別納期が同じでも並べ替え先にしない(API と同じ帯で比べる)', () => {
+    const onReorder = vi.fn();
+    const sourceItem = { ...item('a', '305'), entered: true };
+    const targetItem = item('b', '305');
+    render(
+      <PlanningBoardResourceView
+        items={[sourceItem, targetItem]}
+        seibanOrder={['26-1041']}
+        resources={['305']}
+        resourceNameMap={{}}
+        allocation="alternate"
+        selectedItemIds={new Set()}
+        onToggleItem={vi.fn()}
+        onResourceClick={vi.fn()}
+        onResourceReorder={onReorder}
+      />
+    );
+    const source = screen.getAllByRole('button', { name: '資源CD 305を変更' })[0]!;
+    const pane = source.closest('[data-planning-board-resource-pane]')!;
+    const targetRow = screen.getByTestId('planning-board-item-b');
+    Object.defineProperty(document, 'elementsFromPoint', {
+      configurable: true,
+      value: vi.fn(() => [targetRow])
+    });
+    vi.spyOn(targetRow, 'getBoundingClientRect').mockReturnValue({ top: 100, bottom: 140, height: 40 } as DOMRect);
+
+    fireEvent.pointerDown(source, { pointerId: 5, button: 0, clientX: 10, clientY: 10 });
+    fireEvent.pointerMove(pane, { pointerId: 5, clientX: 10, clientY: 21 });
+    fireEvent.pointerUp(pane, { pointerId: 5, clientX: 10, clientY: 130 });
+
+    expect(onReorder).not.toHaveBeenCalled();
+  });
+
   it('特別納期モードは行本体・納期・badgeだけをtoggleし、既存controlでは発火しない', () => {
     const sourceItem = { ...item('a', '305'), specialDue: { kind: 'today' as const, expiresAt: '2099-09-12T00:00:00.000Z' } };
     const onSpecialDueClick = vi.fn();

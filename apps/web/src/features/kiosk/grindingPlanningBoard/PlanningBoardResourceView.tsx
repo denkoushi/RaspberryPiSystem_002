@@ -7,6 +7,7 @@ import { formatResourceCdWithJapaneseNames } from '../leaderOrderBoard/formatRes
 import { usePlanningBoardOffline } from './offline/planningBoardOfflineContext';
 import { pageZoom } from './pageZoom';
 import { PlanningBoardItemTable } from './PlanningBoardItemTable';
+import { samePlanningBoardReorderBand } from './planningBoardReorderBand';
 import { resolveGrindingPlanningBoardResource, sortGrindingPlanningBoardItems, sortPlanningBoardResources } from './sortGrindingPlanningBoardItems';
 import { usePlanningBoardPaneOrder } from './usePlanningBoardPaneOrder';
 
@@ -78,10 +79,6 @@ type PendingResourceDrag = {
 };
 
 const RESOURCE_PANE_SELECTOR = '[data-planning-board-resource-pane]';
-
-function specialDueBand(item: GrindingPlanningBoardItem): string | null {
-  return item.specialDue?.expiresAt ?? null;
-}
 
 function resourcePaneAtPoint(
   clientX: number,
@@ -228,7 +225,7 @@ export function PlanningBoardResourceView({
     const targetItem = row == null
       ? null
       : items.find((candidate) => candidate.itemId === row.dataset.planningBoardItemId) ?? null;
-    const sameSpecialDueBand = targetItem == null || specialDueBand(targetItem) === specialDueBand(drag.item);
+    const sameSpecialDueBand = targetItem == null || samePlanningBoardReorderBand(targetItem, drag.item);
     const placement = row == null || targetItem == null || targetItem.itemId === drag.item.itemId || targetItem.isCompleted
       || !sameSpecialDueBand
       ? null
@@ -411,7 +408,7 @@ export function PlanningBoardResourceView({
     const targetItem = targetRow == null
       ? null
       : items.find((candidate) => candidate.itemId === targetRow.dataset.planningBoardItemId) ?? null;
-    const shouldReorder = isSamePaneDrop && targetItem != null && targetItem.itemId !== item.itemId && !targetItem.isCompleted && specialDueBand(targetItem) === specialDueBand(item);
+    const shouldReorder = isSamePaneDrop && targetItem != null && targetItem.itemId !== item.itemId && !targetItem.isCompleted && samePlanningBoardReorderBand(targetItem, item);
     const shouldDrop = isDrag && targetResource != null && targetResource !== sourceResource;
     const placement = targetRow == null
       ? null
