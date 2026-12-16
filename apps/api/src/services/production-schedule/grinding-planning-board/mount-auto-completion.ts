@@ -47,8 +47,8 @@ async function readHeads(tx: Prisma.TransactionClient, siteKey: string, state: P
   const mountedKeys = new Set((await tx.productionScheduleGrindingPlanningBoardMount.findMany({
     where: { ...activeMounts, siteKey, resourceCd: { in: resourceCds } }, select: { itemKey: true, resourceCd: true }
   })).map(({ itemKey, resourceCd }) => `${resourceCd}\0${itemKey}`));
-  const inboundKeys = [];
-  for (const resource of resourceCds) inboundKeys.push(...await readLaneCandidateKeys(tx, siteKey, [resource], []));
+  // One read for every machine: the keys only feed an IN list, so the union matches reading machine by machine.
+  const inboundKeys = await readLaneCandidateKeys(tx, siteKey, resourceCds, []);
   // Hidden seibans are not on the gantt, so they never hold a mounted bar back.
   const hidden = new Set(await readStateUncheckedFseibans(state, tx));
   const order = stateOrder(state).filter((fseiban) => !hidden.has(fseiban));
