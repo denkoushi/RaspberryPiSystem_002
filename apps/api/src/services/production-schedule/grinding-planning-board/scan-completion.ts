@@ -9,7 +9,7 @@ import { listScheduleRowsByProductNo } from '../production-schedule-lookup.servi
 import { setSessakuPieceCompletion } from '../sessaku-pieces/sessaku-pieces.service.js';
 import { alignPlanningBoardMountTiming } from './mount-auto-completion.js';
 import { ensurePlanningBoardState } from './state.js';
-import { discoverGrindingScanSourceRowIds, grindingScanItems, readGrindingScanArrivalState, readRecordedArrivalKeys } from './write-scan-arrival.js';
+import { discoverGrindingScanSourceRowIds, grindingScanItems, readGrindingScanArrivalState, readRecordedArrivals } from './write-scan-arrival.js';
 import { resolveCurrentProjectionInTransaction } from './write.js';
 
 // The candidate list and the completion write read the board the same way, piece overrides included.
@@ -58,12 +58,8 @@ export async function readGrindingScanNext(productNo: string, siteKey: string) {
   // row (the arrival read may see a piece's parent); other rows by their own recorded arrival.
   const open = (await firstGrindingItems(productNo, siteKey))
     .filter((item) => !isCompleted(item) && compareProcessOrder(item.processOrder, state.processOrder) === 0);
-  const others = open.filter((item) => item.sourceRowId !== state.sourceRowId);
-  const recorded = others.length
-    ? await readRecordedArrivalKeys(siteKey, others.flatMap((item) => [item.itemId, item.parentItemId ?? item.itemId]))
-    : new Set<string>();
-  const candidates = open.filter((item) => item.sourceRowId === state.sourceRowId
-    || recorded.has(item.itemId) || recorded.has(item.parentItemId ?? item.itemId)).map(toCandidate);
+  const hasArrival = await readRecordedArrivals(siteKey, open.filter((item) => item.sourceRowId !== state.sourceRowId));
+  const candidates = open.filter((item) => item.sourceRowId === state.sourceRowId || hasArrival(item)).map(toCandidate);
   return { productNo, next: candidates.length ? 'complete' as const : 'none' as const, candidates };
 }
 
