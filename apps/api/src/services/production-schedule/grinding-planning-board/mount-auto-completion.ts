@@ -27,7 +27,11 @@ type TestMount = ProductionScheduleGrindingPlanningBoardTestBar;
 
 type PresenceCutoff = Date | null;
 
-/** Like the board list, rows gone from the production schedule are not on the gantt. Read before taking locks; it moves at most daily. */
+/**
+ * Like the board list, rows gone from the production schedule are not on the gantt. The cutoff moves at most daily, so
+ * timing reads it once before taking locks. A row's completion rereads it under its locks: with an older cutoff a row gone
+ * meanwhile would still head its lane and be completed.
+ */
 async function readPresenceCutoff(): Promise<PresenceCutoff> {
   return (await readScheduleRowPresence()).cutoff;
 }
@@ -121,16 +125,17 @@ export async function updatePlanningBoardMountTiming({ siteKey, itemId, sourceRo
   }, { timeout: 30_000 });
 }
 
-async function completeMount(siteKey: string, mount: Mount, item: GrindingPlanningBoardItem, now: Date, presenceCutoff: PresenceCutoff) {
+async function completeMount(siteKey: string, mount: Mount, item: GrindingPlanningBoardItem, now: Date) {
   const verifyMount: MountCompletionGuard = async (tx, sourceRowId) => {
     // Completion already holds the board and source-row locks. Recheck after
     // waiting for other writes, never committing on a stale lane or mount.
-    const [state, matching] = await Promise.all([
+    const [state, matching, { cutoff }] = await Promise.all([
       readState(tx, siteKey),
-      tx.productionScheduleGrindingPlanningBoardMount.count({ where: mountWhere(siteKey, mount) })
+      tx.productionScheduleGrindingPlanningBoardMount.count({ where: mountWhere(siteKey, mount) }),
+      readScheduleRowPresence(tx)
     ]);
     if (sourceRowId === mount.sourceRowId && matching) {
-      const head = (await readHeads(tx, siteKey, state, [mount.resourceCd], presenceCutoff)).get(mount.resourceCd);
+      const head = (await readHeads(tx, siteKey, state, [mount.resourceCd], cutoff)).get(mount.resourceCd);
       if (isMountedItem(head?.item, mount) && elapsed(now, mount.countingStartedAt!, head?.minutes)) return;
     }
     throw new ApiError(409, '取り付けまたは加工順が更新されています', undefined, 'STALE_PLANNING_BOARD_MOUNT');
@@ -179,6 +184,7 @@ function isMountedTest(item: GrindingPlanningBoardBar | undefined, mount: TestMo
     item.mountedResourceCd === mount.resourceCd;
 }
 
+// An older cutoff keeps more rows on the lane, so it can only hold a test bar back, never complete it early.
 async function completeTestMount(mount: TestMount, now: Date, presenceCutoff: PresenceCutoff): Promise<boolean> {
   return prisma.$transaction(async (tx) => {
     const state = await lockState(tx, mount.siteKey);
@@ -279,7 +285,7 @@ export async function runPlanningBoardMountAutoCompletion(now?: Date): Promise<v
       let completed = false;
       for (const { mount, item } of ready) {
         try {
-          await completeMount(siteKey, mount, item, now ?? new Date(), presenceCutoff);
+          await completeMount(siteKey, mount, item, now ?? new Date());
           completed = true;
         } catch (error) {
           logger.warn({ err: error, siteKey, itemId: item.itemId }, 'Planning board mount completion failed');
