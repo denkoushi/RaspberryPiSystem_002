@@ -1,3 +1,4 @@
+import { productionSchedulePlantSchema } from '../../services/production-schedule/plant.js';
 import type { FastifyReply, FastifyRequest } from 'fastify';
 import type { MultipartFile } from '@fastify/multipart';
 import type { SelfInspectionMode } from '@prisma/client';
@@ -379,6 +380,7 @@ export const selfInspectionSessionResolveBodySchema = z.object({
 });
 
 export const listSelfInspectionSessionsQuerySchema = z.object({
+  plant: productionSchedulePlantSchema.optional(),
   productNo: z.string().max(120).optional(),
   resourceCd: z.string().max(120).optional(),
   processGroup: processGroupSchema.optional(),
@@ -493,6 +495,7 @@ export const selfInspectionRecordApprovalStateSchema = z.enum([
 ]);
 
 export const listSelfInspectionRecordApprovalsQuerySchema = z.object({
+  plant: productionSchedulePlantSchema.optional(),
   productNo: z.string().max(120).optional(),
   resourceCd: z.string().max(120).optional(),
   processGroup: processGroupSchema.optional(),
@@ -534,6 +537,7 @@ export const invalidateSelfInspectionItemBodySchema = z.object({
 });
 
 export const listSelfInspectionInvalidationsQuerySchema = z.object({
+  plant: productionSchedulePlantSchema.optional(),
   productNo: z.string().trim().max(120).optional(),
   resourceCd: z.string().trim().max(120).optional()
 });

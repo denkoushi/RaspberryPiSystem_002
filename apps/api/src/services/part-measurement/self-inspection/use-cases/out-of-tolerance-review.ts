@@ -1,3 +1,4 @@
+import type { ProductionSchedulePlant } from '@raspi-system/shared-types';
 import { ApiError } from '../../../../lib/errors.js';
 import { prisma } from '../../../../lib/prisma.js';
 import { resetSelfInspectionMachineBoardScheduleRowCaches } from '../../self-inspection-machine-board-cache-invalidation.js';
@@ -20,6 +21,7 @@ import {
   lockSessionRow
 } from '../mutation-guards.js';
 import {
+  inspectionResourceFilter,
   enrichSessionEntryCountFields,
   resolveStatus,
   serializeProcessGroup,
@@ -31,13 +33,17 @@ import {
   serializeSessionSummary
 } from '../serialization.js';
 
-export async function listPendingSelfInspectionOutOfToleranceReviews() {
+export async function listPendingSelfInspectionOutOfToleranceReviews(plant?: ProductionSchedulePlant) {
   const rows = await prisma.selfInspectionMeasurementValue.findMany({
     where: {
       reviewStatus: 'PENDING',
       entry: {
         ...confirmedWhere,
-        session: { ...activeSelfInspectionSessionWhere, recordApprovalWorkflowStartedAt: null }
+        session: {
+          ...activeSelfInspectionSessionWhere,
+          recordApprovalWorkflowStartedAt: null,
+          ...(plant ? { resourceCd: await inspectionResourceFilter(plant) } : {})
+        }
       }
     },
     include: {

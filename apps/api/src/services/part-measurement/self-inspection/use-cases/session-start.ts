@@ -13,6 +13,7 @@ import { lockSelfInspectionItemBusinessKey } from '../../self-inspection-item-lo
 import { selfInspectionInvalidationConflict } from '../../self-inspection-invalidation-errors.js';
 import {
   buildSessionBusinessKey,
+  usesMishimaInspectionDrawing,
   hasInspectionDrawingTemplate,
   normalizeText,
   resolveExpectedEntryCount,
@@ -79,18 +80,20 @@ export async function resolveOrCreateSelfInspectionSession(
   if (!fseiban) {
     throw new ApiError(400, '製番が必要です');
   }
+  const sharedDrawing = await usesMishimaInspectionDrawing(resourceCd, template);
+  const scheduleResourceCd = sharedDrawing ? resourceCd : template.resourceCd;
   const scheduleRowData = await verifyProductionScheduleRowOrThrow(scheduleRowId, {
     productNo,
     fseiban,
     fhincd,
-    resourceCd: template.resourceCd
+    resourceCd: scheduleResourceCd
   });
   const scheduleFkojun = normalizeText(String(readProductionScheduleRowKeyFields(scheduleRowData).processOrder ?? ''));
   if (!isTemplateFkojunUsableForSchedule(template.fkojun, scheduleFkojun)) {
     throw new ApiError(400, '自主検査テンプレートの工順が日程行と一致しません');
   }
   let actualResourceTemplate = template;
-  if (resourceCd !== normalizeText(template.resourceCd)) {
+  if (!sharedDrawing && resourceCd !== normalizeText(template.resourceCd)) {
     if (!template.siblingGroupId) {
       throw new ApiError(400, '選択した資源はこの自主検査テンプレートに登録されていません');
     }
@@ -136,7 +139,7 @@ export async function resolveOrCreateSelfInspectionSession(
   const sessionBusinessKey = buildSessionBusinessKey({
     productNo,
     processGroup: input.processGroup,
-    resourceCd: template.resourceCd,
+    resourceCd: scheduleResourceCd,
     scheduleRowId
   });
 
@@ -162,7 +165,7 @@ export async function resolveOrCreateSelfInspectionSession(
         templateId: actualResourceTemplate.id,
         productNo,
         processGroup: input.processGroup,
-        scheduleResourceCd: template.resourceCd,
+        scheduleResourceCd,
         resourceCd,
         scheduleRowId,
         fseiban,

@@ -1,3 +1,4 @@
+import { PartMeasurementTemplateCandidateService } from '../part-measurement-template-candidate.service.js';
 import { activeSelfInspectionSessionWhere } from '../self-inspection-invalidation-errors.js';
 import type { PartMeasurementProcessGroup, Prisma, SelfInspectionMode } from '@prisma/client';
 
@@ -58,6 +59,8 @@ export type SelfInspectionSessionForDecoration = {
 };
 
 export type SelfInspectionDecorationCache = {
+  sendaiResourceCds?: Set<string>;
+  mishimaCandidates?: Map<string, SelfInspectionTemplate[]>;
   policy: Awaited<ReturnType<typeof getResourceCategoryPolicy>>;
   templateByKey: Map<string, SelfInspectionTemplate>;
   /** 検索済みの行キー(見つからなかったキーも含む)。同じキーを繰り返し検索しない。 */
@@ -99,6 +102,7 @@ async function loadActiveResourceCdsBySiblingGroupIds(groupIds: string[]) {
 export async function createSelfInspectionDecorationCache(scope?: {
   siteKey?: string;
   resourceCds?: string[];
+  sendaiResourceCds?: Set<string>;
 }): Promise<SelfInspectionDecorationCache> {
   const policy = await getResourceCategoryPolicy({ siteKey: scope?.siteKey });
   const normalizedResourceCds = (scope?.resourceCds ?? [])
@@ -131,6 +135,8 @@ export async function createSelfInspectionDecorationCache(scope?: {
   }
   return {
     policy,
+    sendaiResourceCds: scope?.sendaiResourceCds,
+    mishimaCandidates: scope?.sendaiResourceCds ? new Map() : undefined,
     templateByKey,
     searchedTemplateKeys: new Set(),
     resourceCdsBySiblingGroupId,
@@ -151,33 +157,38 @@ export async function ensureSelfInspectionTemplatesForRows(
     const fkojun = normalizeText(String(fields.processOrder ?? ''));
     if (!resourceCd || !fhincd) continue;
     const processGroup = isProductionScheduleGrindingResourceCd(resourceCd, cache.policy) ? 'GRINDING' : 'CUTTING';
-    const key = templateKeyForRow(fhincd, processGroup, resourceCd, fkojun);
-    const legacyKey = templateKeyForRow(fhincd, processGroup, resourceCd, '');
+    const lookupResource = cache.sendaiResourceCds?.has(resourceCd.toUpperCase()) ? '' : resourceCd;
+    const key = templateKeyForRow(fhincd, processGroup, lookupResource, fkojun);
+    const legacyKey = templateKeyForRow(fhincd, processGroup, lookupResource, '');
     const alreadyResolved = fkojun
       ? cache.templateByKey.has(key) || cache.searchedTemplateKeys.has(key)
       : cache.templateByKey.has(key) || cache.searchedTemplateKeys.has(legacyKey);
     if (!alreadyResolved && !missingKeys.has(key)) {
-      missingKeys.set(key, { fhincd, processGroup, resourceCd, fkojun });
+      missingKeys.set(key, { fhincd, processGroup, resourceCd: lookupResource, fkojun });
     }
   }
   if (missingKeys.size === 0) {
     return;
   }
-  const templates = await prisma.partMeasurementTemplate.findMany({
-    where: {
-      isActive: true,
-      templateScope: 'THREE_KEY',
-      OR: [...missingKeys.values()].map((key) => ({
-        fhincd: key.fhincd,
-        processGroup: key.processGroup,
-        resourceCd: key.resourceCd,
-        OR: templateFkojunLookupOrder(key.fkojun).flatMap((fk) =>
-          fk ? [{ fkojun: fk }] : [{ fkojun: '' }, { fkojun: null }]
-        )
-      }))
-    },
-    include: partMeasurementTemplateFullInclude
-  });
+  const templates = cache.sendaiResourceCds
+    ? await new PartMeasurementTemplateCandidateService().listMishimaInspectionCandidates(
+        [...missingKeys.values()], cache.sendaiResourceCds
+      )
+    : await prisma.partMeasurementTemplate.findMany({
+        where: {
+          isActive: true,
+          templateScope: 'THREE_KEY',
+          OR: [...missingKeys.values()].map((key) => ({
+            fhincd: key.fhincd,
+            processGroup: key.processGroup,
+            resourceCd: key.resourceCd,
+            OR: templateFkojunLookupOrder(key.fkojun).flatMap((fk) =>
+              fk ? [{ fkojun: fk }] : [{ fkojun: '' }, { fkojun: null }]
+            )
+          }))
+        },
+        include: partMeasurementTemplateFullInclude
+      });
   for (const [key, missing] of missingKeys) {
     cache.searchedTemplateKeys.add(key);
     cache.searchedTemplateKeys.add(templateKeyForRow(missing.fhincd, missing.processGroup, missing.resourceCd, ''));
@@ -186,11 +197,19 @@ export async function ensureSelfInspectionTemplatesForRows(
     if (!hasInspectionDrawingTemplate(template)) {
       continue;
     }
+    if (cache.mishimaCandidates) {
+      const key = templateKeyForRow(template.fhincd, template.processGroup, '', template.fkojun);
+      const candidates = cache.mishimaCandidates.get(key) ?? [];
+      if (!candidates.some((candidate) => candidate.id === template.id)) candidates.push(template);
+      cache.mishimaCandidates.set(key, candidates);
+      continue;
+    }
     cache.templateByKey.set(
       templateKeyForRow(template.fhincd, template.processGroup, template.resourceCd, template.fkojun),
       template
     );
   }
+  if (cache.mishimaCandidates) return;
   const groupResources = await loadActiveResourceCdsBySiblingGroupIds(
     templates.map((template) => template.siblingGroupId ?? '')
   );
@@ -300,6 +319,7 @@ type LeaderboardSelfInspectionDecoration = {
   selfInspectionTemplateId: string | null;
   selfInspectionStatus: SelfInspectionStatusDto | null;
   selfInspectionEntryPath: string | null;
+  selfInspectionTemplateCandidates?: Array<{ id: string; name: string; resourceCd: string }>;
   selfInspectionResourceCds?: string[];
   selfInspectionResourceCd?: string | null;
   resolvedPlannedQuantity?: number | null;
@@ -409,7 +429,10 @@ export async function buildLeaderboardDecorations(
     const processGroup = isProductionScheduleGrindingResourceCd(resourceCd, activeCache.policy)
       ? 'GRINDING'
       : 'CUTTING';
-    const template = pickByTemplateFkojunPreference(fkojun, (fk) =>
+    const candidates = pickByTemplateFkojunPreference(fkojun, (fk) =>
+      activeCache.mishimaCandidates?.get(templateKeyForRow(fhincd, processGroup, '', fk))
+    )?.filter((candidate) => plannedQuantity != null && tryResolveExpectedEntryCount(candidate, plannedQuantity) != null);
+    const template = candidates?.[0] ?? pickByTemplateFkojunPreference(fkojun, (fk) =>
       activeCache.templateByKey.get(templateKeyForRow(fhincd, processGroup, resourceCd, fk))
     );
     if (!template || !hasInspectionDrawingTemplate(template)) {
@@ -428,7 +451,10 @@ export async function buildLeaderboardDecorations(
       id: row.id,
       hasSelfInspectionDrawing: true,
       selfInspectionTemplateId: template.id,
-      selfInspectionResourceCds: template.siblingGroupId
+      selfInspectionTemplateCandidates: candidates && candidates.length > 1
+        ? candidates.map(({ id, name, resourceCd }) => ({ id, name, resourceCd }))
+        : undefined,
+      selfInspectionResourceCds: candidates ? [resourceCd] : template.siblingGroupId
         ? activeCache.resourceCdsBySiblingGroupId.get(template.siblingGroupId) ?? [template.resourceCd]
         : [template.resourceCd],
       selfInspectionResourceCd: null,

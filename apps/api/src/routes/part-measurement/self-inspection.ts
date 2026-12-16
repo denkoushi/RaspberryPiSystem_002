@@ -1,3 +1,4 @@
+import { productionSchedulePlantSchema } from '../../services/production-schedule/plant.js';
 import type { FastifyInstance } from 'fastify';
 import { apiProcessGroupToPrisma } from '../../services/part-measurement/part-measurement-process-group.adapter.js';
 import { z } from 'zod';
@@ -66,6 +67,8 @@ const selfInspectionRegistrationPolicyRateLimit = { max: 10, timeWindow: '1 minu
 
 export const resolveSelfInspectionNfcTagBodySchema = z.object({ uid: z.string().min(1).max(200) });
 
+const kioskPlant = productionSchedulePlantSchema.default('mishima');
+
 export function registerSelfInspectionRoutes(app: FastifyInstance, deps: PartMeasurementRouteDeps): void {
   const {
     allowView,
@@ -123,7 +126,9 @@ export function registerSelfInspectionRoutes(app: FastifyInstance, deps: PartMea
       { preHandler: allowView },
       async (request) => {
         const query = listSelfInspectionInvalidationsQuerySchema.parse(request.query ?? {});
-        return selfInspectionItemLifecycleService.list(query);
+        return selfInspectionItemLifecycleService.list({
+          ...query, plant: request.user ? query.plant : kioskPlant.parse(query.plant)
+        });
       }
     );
 
@@ -207,6 +212,7 @@ export function registerSelfInspectionRoutes(app: FastifyInstance, deps: PartMea
     app.get('/part-measurement/self-inspection/sessions', { preHandler: allowView }, async (request) => {
       const query = listSelfInspectionSessionsQuerySchema.parse(request.query);
       return selfInspectionService.listSessions({
+        plant: request.user ? query.plant : kioskPlant.parse(query.plant),
         productNo: query.productNo,
         resourceCd: query.resourceCd,
         processGroup: query.processGroup ? apiProcessGroupToPrisma(query.processGroup) : undefined,
@@ -217,6 +223,7 @@ export function registerSelfInspectionRoutes(app: FastifyInstance, deps: PartMea
     app.get('/part-measurement/self-inspection/record-approvals', { preHandler: allowView }, async (request) => {
       const query = listSelfInspectionRecordApprovalsQuerySchema.parse(request.query);
       return selfInspectionService.listRecordApprovalSessions({
+        plant: request.user ? query.plant : kioskPlant.parse(query.plant),
         productNo: query.productNo,
         resourceCd: query.resourceCd,
         processGroup: query.processGroup ? apiProcessGroupToPrisma(query.processGroup) : undefined,
@@ -238,7 +245,10 @@ export function registerSelfInspectionRoutes(app: FastifyInstance, deps: PartMea
     app.get(
       '/part-measurement/self-inspection/out-of-tolerance-reviews',
       { preHandler: canWrite },
-      async () => selfInspectionService.listPendingOutOfToleranceReviews()
+      async (request) => {
+        const { plant } = z.object({ plant: productionSchedulePlantSchema.optional() }).parse(request.query);
+        return selfInspectionService.listPendingOutOfToleranceReviews(plant);
+      }
     );
 
     app.get(

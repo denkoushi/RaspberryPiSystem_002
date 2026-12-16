@@ -1,3 +1,4 @@
+import type { ProductionSchedulePlant } from '@raspi-system/shared-types';
 import type { PartMeasurementProcessGroup } from '@prisma/client';
 
 import { ApiError } from '../../../../lib/errors.js';
@@ -15,6 +16,7 @@ import {
 import {
   buildInspectorMeasurementCompletion,
   enrichSessionEntryCountFields,
+  inspectionResourceFilter,
   normalizeText,
   resolveStatus,
   serializeProcessGroup,
@@ -45,6 +47,7 @@ import { LIST_SESSIONS_MAX } from './constants.js';
 
 export async function listSelfInspectionSessions(query: {
   productNo?: string;
+  plant?: ProductionSchedulePlant;
   resourceCd?: string;
   processGroup?: PartMeasurementProcessGroup;
   status?: SelfInspectionStatusDto;
@@ -57,6 +60,7 @@ export async function listSelfInspectionSessions(query: {
   const rows = await prisma.selfInspectionSession.findMany({
     where: {
       ...activeSelfInspectionSessionWhere,
+      ...(query.plant ? { AND: { resourceCd: await inspectionResourceFilter(query.plant) } } : {}),
       ...(productNo ? { productNo: { contains: productNo, mode: 'insensitive' } } : {}),
       ...(resourceCd ? { resourceCd: { equals: resourceCd, mode: 'insensitive' } } : {}),
       ...(query.processGroup ? { processGroup: query.processGroup } : {}),

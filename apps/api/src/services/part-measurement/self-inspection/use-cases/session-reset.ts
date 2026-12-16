@@ -10,7 +10,7 @@ import { partMeasurementTemplateFullInclude } from '../../part-measurement-templ
 import { resetSelfInspectionMachineBoardScheduleRowCaches } from '../../self-inspection-machine-board-cache-invalidation.js';
 import { assertSelfInspectionSessionActive } from '../../self-inspection-invalidation-errors.js';
 import { lockSelfInspectionItemBusinessKey } from '../../self-inspection-item-lock.repository.js';
-import { findByTemplateFkojunPreference, isTemplateFkojunUsableForSchedule } from '../../template-fkojun-preference.js';
+import { findByTemplateFkojunPreference, isTemplateFkojunUsableForSchedule, templateFkojunLookupOrder } from '../../template-fkojun-preference.js';
 import {
   assertSelfInspectionResetConfirmation,
   buildRestartPayloadFromSessionSnapshot,
@@ -21,7 +21,7 @@ import {
   templateConfigFromTemplateForReset
 } from '../../self-inspection-reset-preflight.js';
 import { lockSessionRow } from '../mutation-guards.js';
-import { buildSessionBusinessKey, normalizeText } from '../shared.js';
+import { buildSessionBusinessKey, inspectionResourceFilter, normalizeText, usesMishimaInspectionDrawing } from '../shared.js';
 import { serializeResetNewSession } from '../serialization.js';
 import { readProductionScheduleRowKeyFields } from '../../../production-schedule/production-schedule-snapshot-fields.js';
 
@@ -59,7 +59,7 @@ export async function resetSelfInspectionSession(
     await lockSessionRow(tx, sessionId);
     const lockedSession = await tx.selfInspectionSession.findUnique({
       where: { id: sessionId },
-      include: { template: { select: { fkojun: true } } }
+      include: { template: { select: { fkojun: true, resourceCd: true, processGroup: true } } }
     });
     if (!lockedSession) throw new ApiError(404, '自主検査セッションが見つかりません');
     assertSelfInspectionSessionActive(lockedSession);
@@ -98,23 +98,43 @@ export async function resetSelfInspectionSession(
       throw new ApiError(400, '指示数が補助データにないためリセットできません');
     }
 
-    const findActiveTemplate = (fkojunWhere: Array<{ fkojun: string | null }>) =>
-      tx.partMeasurementTemplate.findFirst({
+    const where = {
+      fhincd: lockedSession.fhincd.trim(),
+      processGroup: lockedSession.processGroup,
+      isActive: true,
+      templateScope: 'THREE_KEY' as const
+    };
+    const sharedDrawing = lockedSession.template.resourceCd &&
+      await usesMishimaInspectionDrawing(lockedSession.resourceCd, lockedSession.template);
+    let activeTemplate;
+    if (sharedDrawing) {
+      const candidates = await tx.partMeasurementTemplate.findMany({
         where: {
-          fhincd: lockedSession.fhincd.trim(),
-          processGroup: lockedSession.processGroup,
-          resourceCd: lockedSession.resourceCd,
-          OR: fkojunWhere,
-          isActive: true,
-          templateScope: 'THREE_KEY'
+          ...where,
+          resourceCd: await inspectionResourceFilter('mishima'),
+          OR: [...templateFkojunLookupOrder(scheduleFkojun).map((fkojun) => ({ fkojun })), { fkojun: null }]
         },
         orderBy: { version: 'desc' },
         include: partMeasurementTemplateFullInclude
       });
-    // 日程行の工順に一致する専用版があればそれを使い、無いときだけ共通版(工順なし)にする
-    const activeTemplate = await findByTemplateFkojunPreference(scheduleFkojun, (fk) =>
-      findActiveTemplate(fk ? [{ fkojun: fk }] : [{ fkojun: '' }, { fkojun: null }])
-    );
+      const drawings = candidates.filter(hasInspectionDrawingTemplateForReset);
+      activeTemplate = drawings.find((drawing) => drawing.id === lockedSession.templateId)
+        ?? drawings.find((drawing) => normalizeText(drawing.fkojun) === scheduleFkojun)
+        ?? drawings[0];
+    } else {
+      // 日程行の工順に一致する専用版があればそれを使い、無いときだけ共通版(工順なし)にする
+      activeTemplate = await findByTemplateFkojunPreference(scheduleFkojun, (fk) =>
+        tx.partMeasurementTemplate.findFirst({
+          where: {
+            ...where,
+            resourceCd: lockedSession.resourceCd,
+            OR: fk ? [{ fkojun: fk }] : [{ fkojun: '' }, { fkojun: null }]
+          },
+          orderBy: { version: 'desc' },
+          include: partMeasurementTemplateFullInclude
+        })
+      );
+    }
     if (!activeTemplate || !hasInspectionDrawingTemplateForReset(activeTemplate)) {
       throw new ApiError(400, '有効な自主検査図面テンプレートがないためリセットできません');
     }

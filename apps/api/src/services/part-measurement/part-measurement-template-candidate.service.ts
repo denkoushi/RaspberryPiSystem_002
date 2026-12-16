@@ -37,7 +37,38 @@ export type TemplateCandidateRow = {
   };
 };
 
+// 自主検査は図面付きの THREE_KEY のみ。日程のページ単位で取得した同一品番・工程・工順の候補を並べる。
+function compareInspectionDrawingCandidates(
+  a: TemplateCandidateRow['template'],
+  b: TemplateCandidateRow['template']
+) {
+  return compareCandidates(
+    { matchKind: 'exact_resource', version: a.version, updatedAtMs: a.updatedAt.getTime() },
+    { matchKind: 'exact_resource', version: b.version, updatedAtMs: b.updatedAt.getTime() }
+  );
+}
+
 export class PartMeasurementTemplateCandidateService {
+  async listMishimaInspectionCandidates(
+    keys: Array<Pick<ListTemplateCandidatesInput, 'fhincd' | 'processGroup' | 'fkojun'>>,
+    sendaiResourceCds: Set<string>
+  ) {
+    const templates = await prisma.partMeasurementTemplate.findMany({
+      where: productionPartMeasurementTemplateWhere({
+        isActive: true,
+        templateScope: 'THREE_KEY',
+        resourceCd: { notIn: [...sendaiResourceCds], mode: 'insensitive' },
+        OR: keys.map(({ fhincd, processGroup, fkojun }) => ({
+          fhincd,
+          processGroup,
+          OR: templateFkojunLookupOrder(fkojun).map((fk) => fkojunWhere(fk))
+        }))
+      }),
+      include: partMeasurementTemplateFullInclude
+    });
+    return templates.sort(compareInspectionDrawingCandidates);
+  }
+
   async listCandidates(input: ListTemplateCandidatesInput): Promise<TemplateCandidateRow[]> {
     const fhincdNorm = normalizeFhincd(input.fhincd);
     if (fhincdNorm.length === 0) {

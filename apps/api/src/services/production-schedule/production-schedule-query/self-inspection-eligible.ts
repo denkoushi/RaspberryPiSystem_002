@@ -1,3 +1,5 @@
+import { Prisma } from '@prisma/client';
+import { getSendaiResourceCds } from '../resource-master.service.js';
 import {
   SelfInspectionService,
   createSelfInspectionDecorationCache,
@@ -69,6 +71,7 @@ export async function enrichProductionScheduleRowsForSelfInspectionCandidate(
         ...row,
         plannedQuantity: decoration?.resolvedPlannedQuantity ?? row.plannedQuantity ?? null,
         hasSelfInspectionDrawing: decoration?.hasSelfInspectionDrawing ?? false,
+        selfInspectionTemplateCandidates: decoration?.selfInspectionTemplateCandidates,
         selfInspectionTemplateId: decoration?.selfInspectionTemplateId ?? null,
         selfInspectionStatus: decoration?.selfInspectionStatus ?? null,
         selfInspectionEntryPath: decoration?.selfInspectionEntryPath ?? null,
@@ -140,9 +143,18 @@ export async function listSelfInspectionEligibleProductionScheduleRows(
   }
 
   const { baseWhere, queryWhere, siteScopedGlobalRankLocation } = filters;
+  const sendai = params.plant ? await getSendaiResourceCds() : undefined;
+  if (params.plant === 'sendai' && !sendai?.size) {
+    return { page, pageSize, rows: [], hasMore: false };
+  }
+  const plantWhere = sendai?.size
+    ? Prisma.sql`AND UPPER(BTRIM("CsvDashboardRow"."rowData"->>'FSIGENCD'))
+        ${params.plant === 'sendai' ? Prisma.sql`IN` : Prisma.sql`NOT IN`} (${Prisma.join([...sendai])})`
+    : Prisma.empty;
   const decorationCache = await createSelfInspectionDecorationCache({
     siteKey: params.siteKey,
-    resourceCds: params.resourceCds
+    resourceCds: params.plant === 'sendai' ? [] : params.resourceCds,
+    sendaiResourceCds: params.plant === 'sendai' ? sendai : undefined
   });
   const eligibleCollected: ProductionScheduleRow[] = [];
   const seenRowIds = new Set<string>();
@@ -155,7 +167,7 @@ export async function listSelfInspectionEligibleProductionScheduleRows(
     scanIterations += 1;
     const rawRows = await fetchProductionScheduleDashboardRowsRawPage({
       baseWhere,
-      queryWhere,
+      queryWhere: Prisma.sql`${queryWhere} ${plantWhere}`,
       locationKey: params.locationKey,
       siteScopedGlobalRankLocation,
       offset: scheduleOffset,

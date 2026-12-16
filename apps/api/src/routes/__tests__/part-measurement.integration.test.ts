@@ -1,3 +1,4 @@
+import { listSelfInspectionEligibleProductionScheduleRows } from '../../services/production-schedule/production-schedule-query.service.js';
 import { Prisma } from '@prisma/client';
 import { execFile } from 'child_process';
 import { randomUUID } from 'node:crypto';
@@ -336,6 +337,101 @@ describe('part-measurement templates API', () => {
   afterAll(async () => {
     if (closeServer) {
       await closeServer();
+    }
+  });
+
+  it('filters inspection rows by resource master and starts Sendai with a Mishima drawing', async () => {
+    const suffix = randomUUID().slice(0, 8).toUpperCase();
+    const fhincd = `FH-${suffix}`;
+    const sendai = `A-${suffix}`;
+    const mishima = `B-${suffix}`;
+    const master = await prisma.productionScheduleResourceMaster.create({
+      data: { resourceCd: sendai, resourceName: '仙台', resourceClassCd: 'M', resourceGroupCd: 'S-01' }
+    });
+    const ids: string[] = [];
+    try {
+      const template = await prisma.partMeasurementTemplate.create({
+        data: {
+          name: '三島図面', fhincd, resourceCd: mishima, processGroup: 'CUTTING',
+          visualTemplate: { create: {
+            name: '図面', searchDigits: '', drawingImageRelativePath: '/drawing.png'
+          } },
+          items: { create: validInspectionDrawingItems() }
+        }
+      });
+      const productNos = [`S${suffix}`, `M${suffix}`, `X${suffix}`];
+      for (const [index, resourceCd] of [sendai, mishima, `C-${suffix}`].entries()) {
+        const productNo = productNos[index];
+        const id = await seedProductionScheduleRow({ productNo, fseiban: suffix, fhincd, resourceCd });
+        ids.push(id);
+        await prisma.productionScheduleFkojunstMailStatus.create({
+          data: {
+            csvDashboardId: PRODUCTION_SCHEDULE_DASHBOARD_ID, csvDashboardRowId: id,
+            sourceCsvDashboardId: PRODUCTION_SCHEDULE_DASHBOARD_ID, fkojun: '10',
+            fkoteicd: resourceCd, fsezono: productNo, statusCode: 'S', sourceUpdatedAt: new Date()
+          }
+        });
+      }
+      const list = async (plant?: 'sendai' | 'mishima') => (await listSelfInspectionEligibleProductionScheduleRows({
+        plant, productNos, queryText: '', resourceCds: [], assignedOnlyCds: [], locationKey: 'test',
+        page: 1, pageSize: 10, hasNoteOnly: false, hasDueDateOnly: false
+      })).rows;
+      const rows = await list('sendai');
+      expect(rows).toHaveLength(1);
+      expect(rows[0]).toMatchObject({
+        id: ids[0], selfInspectionTemplateId: template.id, selfInspectionResourceCds: [sendai]
+      });
+      expect(rows[0].selfInspectionEntryPath).toContain(`resourceCd=${sendai}`);
+      const local = await list('mishima');
+      expect(local.map((row) => row.id)).toEqual([ids[1]]);
+      expect(local[0].selfInspectionTemplateId).toBe(template.id);
+      expect(await list()).toEqual(local);
+
+      const service = new SelfInspectionService();
+      const session = await service.resolveOrCreateSession({
+        scheduleRowId: ids[0], templateId: template.id, productNo: productNos[0],
+        processGroup: 'CUTTING', resourceCd: sendai, fseiban: suffix, fhincd, fhinmei: '自主検査品'
+      });
+      expect(session).toMatchObject({ resourceCd: sendai, templateId: template.id });
+      const query = { productNo: productNos[0] };
+      expect((await service.listSessions({ ...query, plant: 'mishima' })).sessions).toHaveLength(0);
+      expect((await service.listSessions({ ...query, plant: 'sendai' })).sessions).toHaveLength(1);
+      expect((await service.listSessions(query)).sessions).toHaveLength(1);
+    } finally {
+      await prisma.selfInspectionSession.deleteMany({ where: { scheduleRowId: { in: ids } } });
+      await prisma.csvDashboardRow.deleteMany({ where: { id: { in: ids } } });
+      await prisma.productionScheduleResourceMaster.delete({ where: { id: master.id } });
+    }
+  });
+
+  it('resets a Sendai session with its current Mishima drawing', async () => {
+    const suffix = randomUUID().slice(0, 8).toUpperCase();
+    const row = { productNo: `S${suffix}`, fseiban: suffix, fhincd: `FH-${suffix}`, resourceCd: `A-${suffix}` };
+    const scheduleRowId = await seedProductionScheduleRow(row);
+    const master = await prisma.productionScheduleResourceMaster.create({
+      data: { resourceCd: row.resourceCd, resourceName: '仙台', resourceClassCd: 'M', resourceGroupCd: 'S-01' }
+    });
+    try {
+      const template = await prisma.partMeasurementTemplate.create({
+        data: {
+          name: '三島図面', fhincd: row.fhincd, resourceCd: `B-${suffix}`, processGroup: 'CUTTING',
+          visualTemplate: { create: { name: '図面', searchDigits: '', drawingImageRelativePath: '/drawing.png' } },
+          items: { create: validInspectionDrawingItems() }
+        }
+      });
+      const service = new SelfInspectionService();
+      const session = await service.resolveOrCreateSession({
+        ...row, scheduleRowId, templateId: template.id, processGroup: 'CUTTING', fhinmei: '自主検査品'
+      });
+      const { newSession } = await service.resetSession(session.id, {
+        confirmDestructiveReset: true, confirmCompletedSessionReset: false, requestId: randomUUID(), authMode: 'bearer'
+      });
+      expect(newSession.id).not.toBe(session.id);
+      expect(newSession).toMatchObject({ resourceCd: row.resourceCd, templateId: template.id });
+    } finally {
+      await prisma.selfInspectionSession.deleteMany({ where: { scheduleRowId } });
+      await prisma.csvDashboardRow.delete({ where: { id: scheduleRowId } });
+      await prisma.productionScheduleResourceMaster.delete({ where: { id: master.id } });
     }
   });
 

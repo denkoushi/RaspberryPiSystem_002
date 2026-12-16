@@ -12,6 +12,7 @@ import {
   useSelfInspectionRegistrationPolicy,
   useUpdateSelfInspectionRegistrationPolicy
 } from '../../api/hooks';
+import { useKioskPlant } from '../../features/kiosk/plant/useKioskPlant';
 import { SelfInspectionRecordApprovalDetail } from '../../features/part-measurement/selfInspectionRecordApproval/SelfInspectionRecordApprovalDetail';
 import { SelfInspectionRecordApprovalList } from '../../features/part-measurement/selfInspectionRecordApproval/SelfInspectionRecordApprovalList';
 import { SelfInspectionRecordApprovalToolbar } from '../../features/part-measurement/selfInspectionRecordApproval/SelfInspectionRecordApprovalToolbar';
@@ -73,7 +74,8 @@ export function KioskSelfInspectionRecordApprovalPage() {
   const requireMeasuringInstrumentTag =
     registrationPolicyQuery.data?.requireMeasuringInstrumentTag ?? false;
 
-  const listParams = buildSelfInspectionRecordApprovalListParams(filter, productNo, resourceCd);
+  const [plant] = useKioskPlant();
+  const listParams = { ...buildSelfInspectionRecordApprovalListParams(filter, productNo, resourceCd), plant };
   // The API hook accepts the domain's parameter model. Keeping this value as a
   // variable also lets the completed_records scope flow through older clients
   // during a rolling web/API deployment.
@@ -83,6 +85,7 @@ export function KioskSelfInspectionRecordApprovalPage() {
   // Invalidations remain warm even while the user is viewing ordinary records.
   const invalidationListQuery = useSelfInspectionInvalidations(
     {
+      plant,
       productNo: productNo.trim() || undefined,
       resourceCd: resourceCd.trim() || undefined
     },

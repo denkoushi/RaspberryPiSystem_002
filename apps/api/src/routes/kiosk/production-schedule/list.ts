@@ -1,3 +1,4 @@
+import { productionSchedulePlantSchema } from '../../../services/production-schedule/plant.js';
 import type { FastifyInstance } from 'fastify';
 
 import { listProductionScheduleRows } from '../../../services/production-schedule/production-schedule-query.service.js';
@@ -10,6 +11,10 @@ import {
 import { resolveProductionScheduleAssignmentLocationKey } from './resolve-assignment-location-key.js';
 import { TERMINAL_ROUTE_RATE_LIMIT } from '../../../lib/terminal-route-rate-limit.js';
 
+const listQuerySchema = productionScheduleQuerySchema.extend({
+  plant: productionSchedulePlantSchema.default('mishima')
+});
+
 const LEADERBOARD_PAGE_SIZE_HARD_CAP = 900;
 
 export async function registerProductionScheduleListRoute(
@@ -21,7 +26,7 @@ export async function registerProductionScheduleListRoute(
     const locationScopeContext = deps.resolveLocationScopeContext(clientDevice);
     const deviceScopeKey = locationScopeContext.deviceScopeKey;
 
-    const query = productionScheduleQuerySchema.parse(request.query);
+    const query = listQuerySchema.parse(request.query);
     const page = query.page ?? 1;
     const requestedPageSize = query.pageSize ?? 400;
     const pageSize = query.responseProfile === 'leaderboard'
@@ -61,6 +66,7 @@ export async function registerProductionScheduleListRoute(
       // 自主検査候補一覧は `listSelfInspectionEligibleProductionScheduleRows` が OFFSET 付きダッシュボード SQL で走査する。
       // leaderboard プロファイル（page/offset 非対応）は使わない。
       responseProfile: query.selfInspectionEligibleOnly === true ? 'full' : query.responseProfile,
+      ...(query.selfInspectionEligibleOnly ? { plant: query.plant } : {}),
       selfInspectionEligibleOnly: query.selfInspectionEligibleOnly === true
     });
 
