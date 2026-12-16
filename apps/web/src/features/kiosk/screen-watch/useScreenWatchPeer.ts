@@ -30,6 +30,19 @@ export const stopStream = (stream: MediaStream) => stream.getTracks().forEach(tr
 export const formatDelay = (seconds: number | undefined) =>
   seconds !== undefined && Number.isFinite(seconds) && seconds >= 0 ? `${seconds.toFixed(1)}秒` : '—';
 
+/** The candidate pair in use, with a fallback for stats that do not name the selected pair. */
+function selectedPair(stats: RTCStatsReport): RTCIceCandidatePairStats | undefined {
+  let selected: string | undefined;
+  stats.forEach(stat => { if (stat.type === 'transport') selected = stat.selectedCandidatePairId; });
+  let pair: RTCIceCandidatePairStats | undefined;
+  stats.forEach(stat => {
+    if (stat.type === 'candidate-pair' && (selected ? stat.id === selected : stat.selected || (stat.nominated && stat.state === 'succeeded'))) {
+      pair = stat;
+    }
+  });
+  return pair;
+}
+
 type Signal = { description?: RTCSessionDescriptionInit; candidate?: RTCIceCandidateInit };
 type PeerEvents = {
   stream: (stream: MediaStream) => void;
@@ -150,15 +163,7 @@ export class ScreenWatchPeer {
     try {
       const stats = await this.pc.getStats();
       if (this.closed) return;
-      let selected: string | undefined;
-      stats.forEach(stat => { if (stat.type === 'transport') selected = stat.selectedCandidatePairId; });
-      let rtt: number | undefined;
-      stats.forEach(stat => {
-        if (stat.type === 'candidate-pair' && (selected ? stat.id === selected : stat.selected || (stat.nominated && stat.state === 'succeeded'))) {
-          rtt = stat.currentRoundTripTime;
-        }
-      });
-      this.events.delay(rtt);
+      this.events.delay(selectedPair(stats)?.currentRoundTripTime);
     } catch { /* Stats can be unavailable while negotiation is in progress. */ }
     finally { this.readingStats = false; }
   }
@@ -170,14 +175,7 @@ export class ScreenWatchPeer {
     try {
       const stats = await this.pc.getStats();
       if (this.closed) return;
-      let selected: string | undefined;
-      stats.forEach(stat => { if (stat.type === 'transport') selected = stat.selectedCandidatePairId; });
-      let bps: number | undefined;
-      stats.forEach(stat => {
-        if (stat.type === 'candidate-pair' && (selected ? stat.id === selected : stat.selected || (stat.nominated && stat.state === 'succeeded'))) {
-          bps = stat.availableOutgoingBitrate;
-        }
-      });
+      const bps = selectedPair(stats)?.availableOutgoingBitrate;
       if (bps === undefined || !Number.isFinite(bps)) {
         // A gap breaks the run: only consecutive readings may switch the size.
         this.thinSamples = 0;
