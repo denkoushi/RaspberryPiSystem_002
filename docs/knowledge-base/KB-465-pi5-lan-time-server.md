@@ -43,6 +43,7 @@ Pi5 側は標準デプロイでは入らない。次の順に、それぞれま�
 - 2026-12-15 の読み取りでは、Pi4 の8台とも timesyncd が動き(chrony は無い)、`NTP=` の設定は無く、0〜3.debian.pool.ntp.org の予備だけで合わせていた。
 - Pi4 側の反映後は、各台で `timedatectl show-timesync -p ServerName --value` が 192.168.10.229 になることを確かめる。
 - Pi4 側(#3730)は 2026-12-15 13:30 JST に8台へ反映(failed=0)。読み取りで、8台とも drop-in が入り `NTPSynchronized=yes`。7台は `ServerName` が 192.168.10.229。raspi4-assembly-02 はモバイルルーターにつながり LAN の外(192.168.100.107)なので、Pi5 に届かず 0.debian.pool.ntp.org を使っている(作りどおり)。
+- 2026-12-16 09:53〜09:55 JST、#3742・#3743 の反映後に kensaku-stonebase01 から Pi5 への通信だけをふさぐ練習をした(30分後に自動で戻すタイマー付き。手で戻し、ふさぎもタイマーも残っていないことを確かめた)。開いたままの画面は1分以内に「圏外、つながっていません」の帯が出て操作を受け付けず、再読み込みしても帯だけのページになり、通信を戻すと約45秒で触らずに元の画面へ戻った。止まっている間の再起動は試していない。詳細は [power-outage-and-restart.md](../runbooks/power-outage-and-restart.md) の「2026-12-16 の練習」。
 
 ## References
 
