@@ -41,7 +41,7 @@ const unreferencedEmployeeWhere = {
 } satisfies Prisma.EmployeeWhereInput;
 
 const employeeCsvSchema = z.object({
-  employeeCode: z.string().regex(/^\d{4,5}$/, '社員コードは数字4桁か5桁である必要があります（例: 0001、99001）'),
+  employeeCode: z.string().regex(/^(?:\d{4}|[1-9]\d{4})$/, '社員コードは数字4桁か、先頭が0でない数字5桁である必要があります（例: 0001、99001）'),
   lastName: z.string().min(1, '苗字は必須です'),
   firstName: z.string().min(1, '名前は必須です'),
   nfcTagUid: z.string().optional(),
@@ -55,7 +55,8 @@ const employeeCsvSchema = z.object({
 type EmployeeCsvRow = z.infer<typeof employeeCsvSchema>;
 
 function normalizeNameKana(value: string): string | null {
-  const normalized = value.normalize('NFKC').trim().replace(/[\s\u3000]+/g, '\u3000');
+  const normalized = value.normalize('NFKC').trim().replace(/[\s\u3000]+/g, '\u3000')
+    .replace(/[\u3041-\u3096]/g, char => String.fromCharCode(char.charCodeAt(0) + 0x60));
   return normalized || null;
 }
 

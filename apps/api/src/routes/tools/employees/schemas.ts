@@ -4,7 +4,7 @@ import pkg from '@prisma/client';
 const { EmployeeStatus } = pkg;
 
 export const employeeBodySchema = z.object({
-  employeeCode: z.string().regex(/^\d{4,5}$/, '社員コードは数字4桁か5桁である必要があります（例: 0001、99001）'),
+  employeeCode: z.string().regex(/^(?:\d{4}|[1-9]\d{4})$/, '社員コードは数字4桁か、先頭が0でない数字5桁である必要があります（例: 0001、99001）'),
   // 後方互換性のため、displayNameも受け入れる（優先度: lastName/firstName > displayName）
   displayName: z.string().min(1).optional(),
   lastName: z.string().min(1, '苗字は必須です').optional(),
@@ -25,7 +25,7 @@ export const employeeBodySchema = z.object({
 
 // 更新時は既存データがあるため、lastName/firstNameの制約は不要
 export const employeeUpdateSchema = z.object({
-  employeeCode: z.string().regex(/^\d{4,5}$/, '社員コードは数字4桁か5桁である必要があります（例: 0001、99001）').optional(),
+  employeeCode: z.string().regex(/^(?:\d{4}|[1-9]\d{4})$/, '社員コードは数字4桁か、先頭が0でない数字5桁である必要があります（例: 0001、99001）').optional(),
   displayName: z.string().min(1).optional(),
   lastName: z.string().min(1, '苗字は必須です').optional(),
   firstName: z.string().min(1, '名前は必須です').optional(),

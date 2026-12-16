@@ -134,8 +134,8 @@ export function MasterImportPage() {
         title="従業員CSV (employees.csv)"
         description="USBメモリ上の employees.csv をPCにコピーした後、以下から選択してアップロードしてください。"
         formatSpec={{
-          required: 'employeeCode（数字4桁か5桁、例: 0001）, lastName（苗字）, firstName（名前）',
-          optional: 'nfcTagUid, department, contact, status',
+          required: 'employeeCode（数字4桁か、先頭が0でない5桁、例: 0001）, lastName（苗字）, firstName（名前）',
+          optional: 'nfcTagUid, department, contact, status, nameKana（フリガナ）',
           note: 'displayName（氏名）は lastName + firstName で自動生成されます。CSVには含めません。'
         }}
       />

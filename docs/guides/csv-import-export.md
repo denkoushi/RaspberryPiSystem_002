@@ -407,7 +407,7 @@ FHINCD,FSEIBAN,ProductNo,FSIGENCD,FHINMEI,FSIGENSHOYORYO,FKOJUN
 
 | 列名 | 形式 | 説明 | 例 |
 |------|------|------|-----|
-| `employeeCode` | 数字4桁か5桁 | 社員コード（一意、写真番号に対応。派遣・出向者は5桁） | `0001`, `0123`, `99001` |
+| `employeeCode` | 数字4桁か、先頭が0でない5桁 | 社員コード（一意、写真番号に対応。派遣・出向者は5桁） | `0001`, `0123`, `99001` |
 | `lastName` | 文字列 | 苗字 | `山田` |
 | `firstName` | 文字列 | 名前 | `太郎` |
 
@@ -417,6 +417,7 @@ FHINCD,FSEIBAN,ProductNo,FSIGENCD,FHINMEI,FSIGENSHOYORYO,FKOJUN
 |------|------|------|-----|
 | `department` | 文字列 | 所属部署 | `製造部` |
 | `positionName`（別名: `職位`） | 文字列 | 人事データの職位名。列なしは既存値を保持、空欄は削除 | `主任` |
+| `nameKana`（別名: `フリガナ`） | 文字列 | フリガナ。半角カナ・ひらがなは全角カタカナに、姓と名の間は全角スペース1つにそろえる。列なしは既存値を保持、空欄は削除 | `ヤマダ　タロウ` |
 | `nfcTagUid` | 文字列 | NFCタグUID（14文字の16進数） | `<nfc-uid>`（実在タグの UID に置き換える） |
 | `status` | 文字列 | ステータス（`ACTIVE` / `INACTIVE` / `SUSPENDED`、未指定時は`ACTIVE`） | `ACTIVE` |
 
@@ -433,7 +434,7 @@ employeeCode,lastName,firstName,department,nfcTagUid,status
 
 #### バリデーションルール
 
-- `employeeCode`: 数字4桁か5桁のみ（`/^\d{4,5}$/`）
+- `employeeCode`: 数字4桁か、先頭が0でない数字5桁のみ（`/^(?:\d{4}|[1-9]\d{4})$/`）。先頭0の5桁は4桁の番号（例: 開発者番号 9999）と取り違えるため受け付けない
 - `lastName`: 1文字以上（必須）
 - `firstName`: 1文字以上（必須）
 - `nfcTagUid`: 既存の従業員・工具・計測機器・吊具で使用されていないこと
@@ -634,7 +635,7 @@ equipmentManagementNumber,name,shortName,classification,operatingStatus,ncManual
 
 ### バリデーションエラー
 
-- `社員コードは数字4桁か5桁である必要があります（例: 0001、99001）`: `employeeCode`の形式が不正
+- `社員コードは数字4桁か、先頭が0でない数字5桁である必要があります（例: 0001、99001）`: `employeeCode`の形式が不正
 - `苗字は必須です`: `lastName`が空
 - `名前は必須です`: `firstName`が空
 - `管理番号はTO + 数字4桁である必要があります（例: TO0001）`: `itemCode`の形式が不正
