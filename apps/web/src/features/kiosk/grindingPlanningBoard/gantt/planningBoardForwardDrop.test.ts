@@ -198,6 +198,14 @@ describe('forward drop hit-test cache', () => {
     expect(drop(60, 10)?.resource).toBe('307');
   });
 
+  it.each(['all' as const, 'only' as const, undefined])('shows no same-machine target across the entered band, as the API refuses it (%s)', (mode) => {
+    const entered = { item: { itemId: 'e', kind: 'row', entered: true }, resource: '306', start: 5, end: 6 } as unknown as GanttBar;
+    const waiting = { item: { itemId: 'w', kind: 'row' }, resource: '306', start: 5, end: 6 } as unknown as GanttBar;
+    const lane: ForwardDragLane = { resource: '306', bars: [bar('a', '306', 1, 2), bar('b', '306', 3, 4)] };
+    expect(forwardDropInLane(150, entered, lane, [lane], 0, 100, undefined, mode)).toBeNull();
+    expect(forwardDropInLane(150, waiting, lane, [lane], 0, 100, undefined, mode)?.bar?.item.itemId).toBe('b');
+  });
+
   it.each([['only' as const, '306'], [undefined, null]])('lets a test bar drop into another machine only with an entry mode (%s)', (mode, expected) => {
     const test = { item: { itemId: 't', kind: 'test' }, resource: '305', start: 0, end: 1 } as unknown as GanttBar;
     expect(findForwardDrop(60, 10, test, allowed, forwardDropBoard(viewport), lanes, 0, 100, undefined, mode)?.resource ?? null).toBe(expected);

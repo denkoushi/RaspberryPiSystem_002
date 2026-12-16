@@ -39,5 +39,12 @@ export function forwardDueLabel(due: string | null): string | null {
 export function canReorderForwardBars(source: GanttBar, target: GanttBar): boolean {
   return source.item.itemId !== target.item.itemId && source.resource === target.resource &&
     !source.arrivalPending && !target.arrivalPending && !source.item.isCompleted && !target.item.isCompleted &&
-    planningBoardRankBand(source.item) === planningBoardRankBand(target.item);
+    sameReorderBand(source.item, target.item);
+}
+
+// Normal bars use the API's band (write.ts): entered bars are their own band ahead of special-due expiries.
+// Test bars keep their own band rule; they are saved through the test-bar order instead.
+function sameReorderBand(source: GanttBar['item'], target: GanttBar['item']): boolean {
+  const enteredBand = source.kind !== 'test' && target.kind !== 'test';
+  return planningBoardRankBand(source, enteredBand) === planningBoardRankBand(target, enteredBand);
 }
