@@ -221,6 +221,8 @@ async function autoSplitLocked(runner: Prisma.TransactionClient, params: AutoUni
       lastLockedCandidate = selected.at(-1);
       return selected.map((row) => row.parentId);
     }, async (parentIds) => {
+      // Nothing was selected, so the page query could only come back empty (parentId = ANY('{}')).
+      if (!parentIds.length) return finishWindow();
       // Orders may be unregistered before the board lock; they must not be split or cached as rejected.
       const lockedOrder = await readBoardOrder(runner, params.siteKey, runnerDeadline);
       const lockedCandidateOrder = candidateOrder(lockedOrder);

@@ -410,7 +410,7 @@ describe('automatic unit split', () => {
     } finally { release(); await first; }
   });
   it('omits fingerprints from lock discovery while retaining them on the first page', async () => {
-    mocks.query.mockResolvedValue([]);
+    mocks.query.mockResolvedValueOnce([{ id: 'source', fseiban: 'S', parentId: 'row:locked' }]).mockResolvedValue([]);
     mocks.batch.mockImplementationOnce(async (_tx, ids, work) => { const parents = await ids(); return work(parents); });
     await autoSplitSessakuUnits({ siteKey: 'lock-without-fingerprints' });
     const [lock, page] = mocks.query.mock.calls.map(([sql]) => sql.sql as string);
@@ -419,6 +419,13 @@ describe('automatic unit split', () => {
     expect(lock).not.toContain('"inputVersion"');
     expect(page).toContain('input_versions AS MATERIALIZED');
     expect(page).toContain('AS "inputVersion"');
+  });
+  it('skips the page query when lock discovery selects no parent', async () => {
+    mocks.query.mockResolvedValue([]);
+    mocks.batch.mockImplementationOnce(async (_tx, ids, work) => work(await ids()));
+    expect(await autoSplitSessakuUnits({ siteKey: 'nothing-to-lock' })).toEqual({ splitCount: 0, skippedCount: 0, hasMore: false });
+    expect(mocks.query.mock.calls.map(([sql]) => (sql.sql as string).includes('AS lock_candidates'))).toEqual([true]);
+    expect(mocks.state).toHaveBeenCalledTimes(1);
   });
   function boundedDiscovery(rows: Array<{ id: string; fseiban: string; parentId: string; inputVersion: string }>) {
     mocks.batch.mockImplementation(async (_tx, ids, work) => work(await ids()));
@@ -787,6 +794,7 @@ describe('automatic unit split', () => {
     }
   });
   it('warns and retains a retry after a candidate statement timeout, then splits the tail', async () => {
+    mocks.batch.mockImplementationOnce(async (_tx, _ids, work) => work(['row:timeout']));
     mocks.query.mockRejectedValueOnce(Object.assign(new Error('statement timeout'), { code: 'P2010', meta: { code: '57014' } }));
     expect(await autoSplitSessakuUnits({ siteKey: 'statement-cancelled' })).toEqual({ splitCount: 0, skippedCount: 0, hasMore: true });
     expect(mocks.warn).toHaveBeenCalledWith(expect.objectContaining({ event: 'sessaku_piece.auto_unit_split_candidate_timeout' }), expect.any(String));
@@ -833,6 +841,7 @@ describe('automatic unit split', () => {
   });
   it('queries candidates with the capped LIMIT on every request, including consecutive empty results', async () => {
     mocks.query.mockResolvedValue([]);
+    for (let call = 0; call < 3; call++) mocks.batch.mockImplementationOnce(async (_tx, _ids, work) => work(['row:empty']));
     for (const siteKey of ['site', 'site', 'other']) {
       expect(await autoSplitSessakuUnits({ siteKey })).toEqual({ splitCount: 0, skippedCount: 0, hasMore: false });
     }
@@ -852,6 +861,8 @@ describe('automatic unit split', () => {
       plannedQuantity: stage === 'projection' ? 1 : 3 }));
     const sqlRows = mocks.items.map((item) => ({ id: item.sourceRowId, fseiban: 'S', parentId: item.itemId }));
     mocks.query.mockImplementation(async (sql) => sqlRows.filter((row) => !sqlExcludedParents(sql).has(row.parentId)));
+    // The locked parents still come from discovery when the projection loses them.
+    mocks.batch.mockImplementation(async (_tx, _ids, work) => work(sqlRows.map((row) => row.parentId)));
     if (stage === 'missing-projection') mocks.items = [];
     const locked = stage.startsWith('locked');
     if (locked) mocks.split.mockRejectedValue(new ApiError(409, 'ineligible', undefined,
@@ -1044,6 +1055,7 @@ describe('automatic unit split', () => {
       expect(mocks.query.mock.calls[1][0].sql).not.toContain('JSONB_TO_RECORDSET');
     });
   it('keeps candidate lock waits retryable', async () => {
+    mocks.batch.mockImplementationOnce(async (_tx, _ids, work) => work(['row:lock-wait']));
     mocks.query.mockRejectedValueOnce(Object.assign(new Error('lock timeout'), { code: 'P2010', meta: { code: '55P03' } }));
     expect(await autoSplitSessakuUnits({ siteKey: 'candidate-lock' })).toEqual({ splitCount: 0, skippedCount: 0, hasMore: true });
     expect(mocks.warn).not.toHaveBeenCalled();
