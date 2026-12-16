@@ -23,7 +23,13 @@ export type ProductionSchedulePlant = (typeof PRODUCTION_SCHEDULE_PLANTS)[number
 
 export const DEFAULT_PRODUCTION_SCHEDULE_CUTTING_EXCLUDED_RESOURCE_CDS = ['10', 'MSZ'] as const;
 
-const grindingResourceCdSet = new Set<string>([...PRODUCTION_SCHEDULE_GRINDING_RESOURCE_CDS, ...PRODUCTION_SCHEDULE_SENDAI_GRINDING_RESOURCE_CDS]);
+/** 三島と仙台の研削の機械を合わせた一覧。工程区分の判定はこれを使う。 */
+export const PRODUCTION_SCHEDULE_ALL_PLANTS_GRINDING_RESOURCE_CDS = [
+  ...PRODUCTION_SCHEDULE_GRINDING_RESOURCE_CDS,
+  ...PRODUCTION_SCHEDULE_SENDAI_GRINDING_RESOURCE_CDS
+] as const;
+
+const grindingResourceCdSet = new Set<string>(PRODUCTION_SCHEDULE_ALL_PLANTS_GRINDING_RESOURCE_CDS);
 
 export type ProductionScheduleResourceCategory = 'grinding' | 'cutting';
 
