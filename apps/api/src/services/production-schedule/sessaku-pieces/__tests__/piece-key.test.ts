@@ -59,8 +59,9 @@ describe('piece identity and scoped generation', () => {
     await readSessakuPieceGeneration(client, { fseibans: ['A'] });
     const query = queryRaw.mock.calls[0][0] as Prisma.Sql;
     expect(query.values).toContainEqual(['A']);
-    expect(query.text).toContain('SELECT DISTINCT COALESCE(r."rowData"');
-    expect(query.text).toContain('(s."fseiban", s."fhincd", s."fsigencd", s."fkojun", s."productNo") IN');
+    expect(query.text).toContain('AND EXISTS (');
+    expect(query.text).toContain('COALESCE(r."rowData"->>\'ProductNo\', \'\') = s."productNo"');
+    expect(query.text).toContain('r."rowData"->>\'FSEIBAN\' IS NOT NULL');
     expect(query.text).toContain('SELECT "sourcePieceSetId" FROM parents');
     expect(query.text).toContain('source."pieceSetId"');
     await readSessakuPieceGeneration(client, { fseibans: [] });

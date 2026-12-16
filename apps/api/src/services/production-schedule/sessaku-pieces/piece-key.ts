@@ -170,14 +170,17 @@ export type SessakuPieceGenerationScope = { fseibans: readonly string[] };
 
 export async function readSessakuPieceGeneration(client: Pick<SessakuPieceClient, '$queryRaw'>, scope?: SessakuPieceGenerationScope): Promise<string> {
   // Progress reads all processes of the selected seibans, regardless of display category.
-  // Winner selection preserves logical-key partitions, so DISTINCT raw keys avoids ranking/hydration.
+  // Winner selection preserves logical-key partitions, so any raw row with the same key avoids ranking/hydration.
+  // Probe the logical-key index per parent: collecting every row of the selected seibans read their rowData
+  // (about 200ms per check in production, 600ms under a generic plan) for the same result.
   const parentScope = scope ? Prisma.sql`AND s."fseiban" = ANY(${[...scope.fseibans]}::text[])
-    AND (s."fseiban", s."fhincd", s."fsigencd", s."fkojun", s."productNo") IN (
-    SELECT DISTINCT COALESCE(r."rowData"->>'FSEIBAN', ''), COALESCE(r."rowData"->>'FHINCD', ''),
-      COALESCE(r."rowData"->>'FSIGENCD', ''), COALESCE(r."rowData"->>'FKOJUN', ''), COALESCE(r."rowData"->>'ProductNo', '')
-    FROM "CsvDashboardRow" r
+    AND EXISTS (
+    SELECT 1 FROM "CsvDashboardRow" r
     WHERE r."csvDashboardId" = ${PRODUCTION_SCHEDULE_DASHBOARD_ID}
-      AND r."rowData"->>'FSEIBAN' = ANY(${[...scope.fseibans]}::text[])
+      AND COALESCE(r."rowData"->>'FSEIBAN', '') = s."fseiban" AND COALESCE(r."rowData"->>'FHINCD', '') = s."fhincd"
+      AND COALESCE(r."rowData"->>'FSIGENCD', '') = s."fsigencd" AND COALESCE(r."rowData"->>'FKOJUN', '') = s."fkojun"
+      AND COALESCE(r."rowData"->>'ProductNo', '') = s."productNo"
+      AND r."rowData"->>'FSEIBAN' IS NOT NULL
   )` : Prisma.empty;
   const referencedSets = scope ? Prisma.sql`
       UNION SELECT "sourcePieceSetId" FROM parents WHERE "sourcePieceSetId" IS NOT NULL
