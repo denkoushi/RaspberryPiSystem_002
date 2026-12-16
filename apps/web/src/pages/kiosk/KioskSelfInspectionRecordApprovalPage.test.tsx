@@ -288,6 +288,30 @@ describe('KioskSelfInspectionRecordApprovalPage', () => {
     expect(nfcState.enabledCalls.at(-1)).toBe(false);
   });
 
+  it('drops the selected record and the URL-opened record when the plant is switched', async () => {
+    localStorage.removeItem('kiosk-plant');
+    const mishima = makeSession('mishima-1');
+    const sendai = makeSession('sendai-1');
+    mockUseSelfInspectionRecordApprovals.mockImplementation((params: { plant?: string }) => ({
+      data: { sessions: params.plant === 'sendai' ? [sendai] : [mishima], listLimit: 200, truncated: false },
+      isLoading: false
+    }));
+    mockUseSelfInspectionRecordApprovalSession.mockImplementation((id: string | null) => ({
+      data: id === sendai.id ? makeDetail(sendai) : id === mishima.id ? makeDetail(mishima) : null,
+      isLoading: false
+    }));
+
+    renderPage('/kiosk/part-measurement/self-inspection/record-approvals?sessionId=mishima-url');
+    expect(mockUseSelfInspectionRecordApprovalSession).toHaveBeenLastCalledWith('mishima-url', expect.anything());
+
+    fireEvent.click(screen.getByRole('button', { name: '三島' }));
+    await waitFor(() => {
+      expect(mockUseSelfInspectionRecordApprovalSession).toHaveBeenLastCalledWith('sendai-1', expect.anything());
+    });
+    expect(screen.getByRole('button', { name: '仙台' })).toBeInTheDocument();
+    localStorage.removeItem('kiosk-plant');
+  });
+
   it('shows truncation only when the API reports more than 200 records', async () => {
     const session = makeSession('truncated');
     mockUseSelfInspectionRecordApprovals.mockReturnValue({

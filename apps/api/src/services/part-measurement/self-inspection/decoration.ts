@@ -194,9 +194,6 @@ export async function ensureSelfInspectionTemplatesForRows(
     cache.searchedTemplateKeys.add(templateKeyForRow(missing.fhincd, missing.processGroup, missing.resourceCd, ''));
   }
   for (const template of templates) {
-    if (!hasInspectionDrawingTemplate(template)) {
-      continue;
-    }
     if (cache.mishimaCandidates) {
       const key = templateKeyForRow(template.fhincd, template.processGroup, '', template.fkojun);
       const candidates = cache.mishimaCandidates.get(key) ?? [];
@@ -204,6 +201,7 @@ export async function ensureSelfInspectionTemplatesForRows(
       cache.mishimaCandidates.set(key, candidates);
       continue;
     }
+    if (!hasInspectionDrawingTemplate(template)) continue;
     cache.templateByKey.set(
       templateKeyForRow(template.fhincd, template.processGroup, template.resourceCd, template.fkojun),
       template

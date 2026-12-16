@@ -12,6 +12,7 @@ import {
   useSelfInspectionRegistrationPolicy,
   useUpdateSelfInspectionRegistrationPolicy
 } from '../../api/hooks';
+import { KioskPlantToggleButton } from '../../features/kiosk/plant/KioskPlantToggleButton';
 import { useKioskPlant } from '../../features/kiosk/plant/useKioskPlant';
 import { SelfInspectionRecordApprovalDetail } from '../../features/part-measurement/selfInspectionRecordApproval/SelfInspectionRecordApprovalDetail';
 import { SelfInspectionRecordApprovalList } from '../../features/part-measurement/selfInspectionRecordApproval/SelfInspectionRecordApprovalList';
@@ -43,9 +44,12 @@ export function KioskSelfInspectionRecordApprovalPage() {
   const [filter, setFilter] = useState<SelfInspectionRecordApprovalFilter>('active');
   const [productNo, setProductNo] = useState('');
   const [resourceCd, setResourceCd] = useState('');
+  const [plant, changePlant] = useKioskPlant();
+  const [openedPlant] = useState(plant);
+  // URL で開いた記録は、開いたときの工場の間だけ一覧外でも選んだままにする。
   const requestedSessionId = useMemo(
-    () => new URLSearchParams(location.search).get('sessionId'),
-    [location.search]
+    () => (plant === openedPlant ? new URLSearchParams(location.search).get('sessionId') : null),
+    [location.search, openedPlant, plant]
   );
   const [selectedId, setSelectedId] = useState<string | null>(() => requestedSessionId);
 
@@ -74,7 +78,6 @@ export function KioskSelfInspectionRecordApprovalPage() {
   const requireMeasuringInstrumentTag =
     registrationPolicyQuery.data?.requireMeasuringInstrumentTag ?? false;
 
-  const [plant] = useKioskPlant();
   const listParams = { ...buildSelfInspectionRecordApprovalListParams(filter, productNo, resourceCd), plant };
   // The API hook accepts the domain's parameter model. Keeping this value as a
   // variable also lets the completed_records scope flow through older clients
@@ -309,6 +312,13 @@ export function KioskSelfInspectionRecordApprovalPage() {
     sessions
   ]);
 
+  const shownPlantRef = useRef(plant);
+  useEffect(() => {
+    if (shownPlantRef.current === plant) return;
+    shownPlantRef.current = plant;
+    handleSelect(null);
+  }, [handleSelect, plant]);
+
   return (
     <div className="flex min-h-0 flex-1 flex-col gap-3 bg-slate-800 p-3 text-white">
       <SelfInspectionRecordApprovalToolbar
@@ -328,6 +338,7 @@ export function KioskSelfInspectionRecordApprovalPage() {
         policyMessage={policyMessage}
         onOpenPolicyDialog={handleOpenPolicyDialog}
         showPolicyControl={filter !== 'invalidated'}
+        plantControl={<KioskPlantToggleButton plant={plant} onPlantChange={changePlant} />}
       />
 
       <div className="grid min-h-0 flex-1 gap-3 lg:grid-cols-[22rem_1fr]">

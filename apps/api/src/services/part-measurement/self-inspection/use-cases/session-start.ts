@@ -184,6 +184,9 @@ export async function resolveOrCreateSelfInspectionSession(
     if (startedSession.resourceCd !== resourceCd) {
       throw new ApiError(409, `この日程は資源 ${startedSession.resourceCd} で自主検査が始まっています`);
     }
+    if (sharedDrawing && startedSession.templateId !== actualResourceTemplate.id) {
+      throw new ApiError(409, 'この日程は別の図面で自主検査が始まっています');
+    }
     return startedSession;
   });
 

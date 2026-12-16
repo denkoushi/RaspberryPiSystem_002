@@ -21,7 +21,7 @@ import {
   templateConfigFromTemplateForReset
 } from '../../self-inspection-reset-preflight.js';
 import { lockSessionRow } from '../mutation-guards.js';
-import { buildSessionBusinessKey, inspectionResourceFilter, normalizeText, usesMishimaInspectionDrawing } from '../shared.js';
+import { buildSessionBusinessKey, normalizeText, usesMishimaInspectionDrawing } from '../shared.js';
 import { serializeResetNewSession } from '../serialization.js';
 import { readProductionScheduleRowKeyFields } from '../../../production-schedule/production-schedule-snapshot-fields.js';
 
@@ -111,7 +111,7 @@ export async function resetSelfInspectionSession(
       const candidates = await tx.partMeasurementTemplate.findMany({
         where: {
           ...where,
-          resourceCd: await inspectionResourceFilter('mishima'),
+          resourceCd: lockedSession.template.resourceCd,
           OR: [...templateFkojunLookupOrder(scheduleFkojun).map((fkojun) => ({ fkojun })), { fkojun: null }]
         },
         orderBy: { version: 'desc' },

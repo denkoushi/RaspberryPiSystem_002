@@ -340,6 +340,17 @@ describe('part-measurement templates API', () => {
     }
   });
 
+  function createMishimaDrawing(fhincd: string, resourceCd: string, version = 1, siblingGroupId?: string) {
+    return prisma.partMeasurementTemplate.create({
+      data: {
+        name: '三島図面', fhincd, resourceCd, version, processGroup: 'CUTTING',
+        ...(siblingGroupId ? { siblingGroup: { connect: { id: siblingGroupId } } } : {}),
+        visualTemplate: { create: { name: '図面', searchDigits: '', drawingImageRelativePath: '/drawing.png' } },
+        items: { create: validInspectionDrawingItems() }
+      }
+    });
+  }
+
   it('filters inspection rows by resource master and starts Sendai with a Mishima drawing', async () => {
     const suffix = randomUUID().slice(0, 8).toUpperCase();
     const fhincd = `FH-${suffix}`;
@@ -350,15 +361,7 @@ describe('part-measurement templates API', () => {
     });
     const ids: string[] = [];
     try {
-      const template = await prisma.partMeasurementTemplate.create({
-        data: {
-          name: '三島図面', fhincd, resourceCd: mishima, processGroup: 'CUTTING',
-          visualTemplate: { create: {
-            name: '図面', searchDigits: '', drawingImageRelativePath: '/drawing.png'
-          } },
-          items: { create: validInspectionDrawingItems() }
-        }
-      });
+      const template = await createMishimaDrawing(fhincd, mishima);
       const productNos = [`S${suffix}`, `M${suffix}`, `X${suffix}`];
       for (const [index, resourceCd] of [sendai, mishima, `C-${suffix}`].entries()) {
         const productNo = productNos[index];
@@ -387,6 +390,14 @@ describe('part-measurement templates API', () => {
       expect(local[0].selfInspectionTemplateId).toBe(template.id);
       expect(await list()).toEqual(local);
 
+      const group = await prisma.partMeasurementTemplateSiblingGroup.create({
+        data: { displayName: '三島共通', fhincd, processGroup: 'CUTTING', templates: { connect: { id: template.id } } }
+      });
+      const sibling = await createMishimaDrawing(fhincd, `D-${suffix}`, 2, group.id);
+      const [merged] = await list('sendai');
+      expect(merged.selfInspectionTemplateId).toBe(sibling.id);
+      expect(merged.selfInspectionTemplateCandidates).toBeUndefined();
+
       const service = new SelfInspectionService();
       const session = await service.resolveOrCreateSession({
         scheduleRowId: ids[0], templateId: template.id, productNo: productNos[0],
@@ -404,36 +415,53 @@ describe('part-measurement templates API', () => {
     }
   });
 
-  it('resets a Sendai session with its current Mishima drawing', async () => {
-    const suffix = randomUUID().slice(0, 8).toUpperCase();
-    const row = { productNo: `S${suffix}`, fseiban: suffix, fhincd: `FH-${suffix}`, resourceCd: `A-${suffix}` };
-    const scheduleRowId = await seedProductionScheduleRow(row);
-    const master = await prisma.productionScheduleResourceMaster.create({
-      data: { resourceCd: row.resourceCd, resourceName: '仙台', resourceClassCd: 'M', resourceGroupCd: 'S-01' }
-    });
-    try {
-      const template = await prisma.partMeasurementTemplate.create({
-        data: {
-          name: '三島図面', fhincd: row.fhincd, resourceCd: `B-${suffix}`, processGroup: 'CUTTING',
-          visualTemplate: { create: { name: '図面', searchDigits: '', drawingImageRelativePath: '/drawing.png' } },
-          items: { create: validInspectionDrawingItems() }
+  it.each(['current', 'new version', 'other resource only', 'conflicting start'])(
+    'handles a Sendai session with a Mishima drawing: %s', async (scenario) => {
+      const suffix = randomUUID().slice(0, 8).toUpperCase();
+      const row = { productNo: `S${suffix}`, fseiban: suffix, fhincd: `FH-${suffix}`, resourceCd: `A-${suffix}` };
+      const scheduleRowId = await seedProductionScheduleRow(row);
+      const master = await prisma.productionScheduleResourceMaster.create({
+        data: { resourceCd: row.resourceCd, resourceName: '仙台', resourceClassCd: 'M', resourceGroupCd: 'S-01' }
+      });
+      try {
+        const template = await createMishimaDrawing(row.fhincd, `B-${suffix}`);
+        const service = new SelfInspectionService();
+        const start = (templateId: string) => service.resolveOrCreateSession({
+          ...row, scheduleRowId, templateId, processGroup: 'CUTTING', fhinmei: '自主検査品'
+        });
+        const session = await start(template.id);
+        const other = await createMishimaDrawing(row.fhincd, `C-${suffix}`, 3);
+        if (scenario === 'conflicting start') {
+          await expect(start(other.id)).rejects.toMatchObject({
+            statusCode: 409, message: 'この日程は別の図面で自主検査が始まっています'
+          });
+          return;
         }
-      });
-      const service = new SelfInspectionService();
-      const session = await service.resolveOrCreateSession({
-        ...row, scheduleRowId, templateId: template.id, processGroup: 'CUTTING', fhinmei: '自主検査品'
-      });
-      const { newSession } = await service.resetSession(session.id, {
-        confirmDestructiveReset: true, confirmCompletedSessionReset: false, requestId: randomUUID(), authMode: 'bearer'
-      });
-      expect(newSession.id).not.toBe(session.id);
-      expect(newSession).toMatchObject({ resourceCd: row.resourceCd, templateId: template.id });
-    } finally {
-      await prisma.selfInspectionSession.deleteMany({ where: { scheduleRowId } });
-      await prisma.csvDashboardRow.delete({ where: { id: scheduleRowId } });
-      await prisma.productionScheduleResourceMaster.delete({ where: { id: master.id } });
+
+        const reset = () => service.resetSession(session.id, {
+          confirmDestructiveReset: true, confirmCompletedSessionReset: false, requestId: randomUUID(), authMode: 'bearer'
+        });
+        let expected = template;
+        if (scenario !== 'current') {
+          await prisma.partMeasurementTemplate.update({ where: { id: template.id }, data: { isActive: false } });
+          if (scenario === 'other resource only') {
+            await expect(reset()).rejects.toMatchObject({
+              statusCode: 400, message: '有効な自主検査図面テンプレートがないためリセットできません'
+            });
+            return;
+          }
+          expected = await createMishimaDrawing(row.fhincd, template.resourceCd, 2);
+        }
+        const { newSession } = await reset();
+        expect(newSession.id).not.toBe(session.id);
+        expect(newSession).toMatchObject({ resourceCd: row.resourceCd, templateId: expected.id });
+      } finally {
+        await prisma.selfInspectionSession.deleteMany({ where: { scheduleRowId } });
+        await prisma.csvDashboardRow.delete({ where: { id: scheduleRowId } });
+        await prisma.productionScheduleResourceMaster.delete({ where: { id: master.id } });
+      }
     }
-  });
+  );
 
   it('requires the active edit lock holder to cancel a draft sheet', async () => {
     const owner = await createTestClientDevice();

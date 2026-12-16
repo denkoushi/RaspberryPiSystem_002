@@ -7,6 +7,8 @@ import {
 } from '../../api/hooks';
 import { Button } from '../../components/ui/Button';
 import { useAuth } from '../../contexts/AuthContext';
+import { KioskPlantToggleButton } from '../../features/kiosk/plant/KioskPlantToggleButton';
+import { useKioskPlant } from '../../features/kiosk/plant/useKioskPlant';
 import { kioskSelfInspectionSessionPath } from '../../features/part-measurement/selfInspectionRoutes';
 
 function formatDateTime(raw: string | null): string {
@@ -27,7 +29,8 @@ function readApiErrorMessage(error: unknown): string {
 export function SelfInspectionOutOfToleranceReviewsPage() {
   const { user } = useAuth();
   const canApprove = user?.role === 'ADMIN' || user?.role === 'MANAGER';
-  const reviewsQuery = useSelfInspectionOutOfToleranceReviews({ enabled: canApprove });
+  const [plant, changePlant] = useKioskPlant();
+  const reviewsQuery = useSelfInspectionOutOfToleranceReviews({ enabled: canApprove, plant });
   const approveMutation = useApproveSelfInspectionOutOfToleranceReview();
   const [commentsBySessionId, setCommentsBySessionId] = useState<Record<string, string>>({});
   const [errorBySessionId, setErrorBySessionId] = useState<Record<string, string | null>>({});
@@ -58,7 +61,10 @@ export function SelfInspectionOutOfToleranceReviewsPage() {
   return (
     <div className="space-y-4">
       <div>
-        <h1 className="text-xl font-bold">自主検査 公差外レビュー</h1>
+        <div className="flex items-center gap-3">
+          <h1 className="text-xl font-bold">自主検査 公差外レビュー</h1>
+          <KioskPlantToggleButton plant={plant} onPlantChange={changePlant} />
+        </div>
         <p className="text-sm text-white/65">
           公差外の測定値を確認し、現場リーダー承認の証跡を残して自主検査を完了します。
         </p>

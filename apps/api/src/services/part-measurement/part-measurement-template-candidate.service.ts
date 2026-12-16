@@ -1,5 +1,6 @@
 import type { PartMeasurementProcessGroup } from '@prisma/client';
 
+import { hasInspectionDrawingTemplate } from './self-inspection/shared.js';
 import { prisma } from '../../lib/prisma.js';
 import { fkojunWhere, normalizeFkojun } from './production-three-key-template-read.js';
 import { normalizePartMeasurementResourceCd as normalizeResourceCd } from './part-measurement-resource-cd.js';
@@ -66,7 +67,16 @@ export class PartMeasurementTemplateCandidateService {
       }),
       include: partMeasurementTemplateFullInclude
     });
-    return templates.sort(compareInspectionDrawingCandidates);
+    // 工順の優先判定は日程行ごとに行うため、ここでは同じ工順内で最新版を残す。
+    const seen = new Set<string>();
+    return templates.sort(compareInspectionDrawingCandidates).filter((template) => {
+      if (!hasInspectionDrawingTemplate(template)) return false;
+      if (!template.siblingGroupId) return true;
+      const key = JSON.stringify([template.fhincd, template.processGroup, normalizeFkojun(template.fkojun), template.siblingGroupId]);
+      if (seen.has(key)) return false;
+      seen.add(key);
+      return true;
+    });
   }
 
   async listCandidates(input: ListTemplateCandidatesInput): Promise<TemplateCandidateRow[]> {

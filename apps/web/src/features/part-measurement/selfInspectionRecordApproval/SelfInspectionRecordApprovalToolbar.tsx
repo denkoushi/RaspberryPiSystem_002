@@ -9,6 +9,8 @@ import {
   type SelfInspectionRecordApprovalFilter
 } from './selfInspectionRecordApprovalViewModel';
 
+import type { ReactNode } from 'react';
+
 type SelfInspectionRecordApprovalToolbarProps = {
   filter: SelfInspectionRecordApprovalFilter;
   onFilterChange: (filter: SelfInspectionRecordApprovalFilter) => void;
@@ -23,6 +25,7 @@ type SelfInspectionRecordApprovalToolbarProps = {
   policyMessage: string | null;
   onOpenPolicyDialog: () => void;
   showPolicyControl: boolean;
+  plantControl?: ReactNode;
 };
 
 export function SelfInspectionRecordApprovalToolbar({
@@ -38,13 +41,15 @@ export function SelfInspectionRecordApprovalToolbar({
   policyUpdatePending,
   policyMessage,
   onOpenPolicyDialog,
-  showPolicyControl
+  showPolicyControl,
+  plantControl
 }: SelfInspectionRecordApprovalToolbarProps) {
   const policyDisabled = policyLoading || policyUpdatePending;
 
   return (
     <div className="flex min-h-[60px] flex-wrap items-center gap-2.5 rounded-lg border border-white/15 bg-slate-900/70 py-2 pl-4 pr-2">
       <h1 className="mr-2 whitespace-nowrap text-[22px] font-black tracking-[0.03em]">検査記録確認</h1>
+      {plantControl}
 
       <div
         className="flex h-11 items-stretch gap-1 rounded-lg border border-white/10 bg-slate-950/45 p-[3px]"
