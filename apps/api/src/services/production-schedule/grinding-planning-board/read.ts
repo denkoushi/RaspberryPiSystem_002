@@ -160,7 +160,8 @@ type PlanningPayloadContext = Awaited<ReturnType<typeof preparePlanningPayload>>
 async function findReusablePlanningPayload(context: PlanningPayloadContext): Promise<ReusablePlanningPayload | undefined> {
   const { params, reusablePayloads, filterFingerprint, generationBeforeRead } = context;
   const candidate = reusablePayloads.get(filterFingerprint);
-  // generationBeforeRead was read in this request, so a second read here would only narrow a few milliseconds.
+  // generationBeforeRead was read at the start of this request, so the payload is current as of that read.
+  // A second read only narrowed the window of that read (about 300ms in production) and turned it into a 409.
   return candidate && candidate.siteKey === params.siteKey && candidate.expiresAtMs > Date.now() &&
     candidate.generationToken === generationBeforeRead.generationToken ? candidate : undefined;
 }
@@ -264,8 +265,7 @@ const planningRewarms = new WeakMap<LeaderboardShellSnapshotStore, Map<string, P
 
 export async function warmGrindingPlanningBoardPayload(params: PlanningPayloadRequest): Promise<void> {
   const context = await preparePlanningPayload(params, createGrindingPlanningBoardPerformance('grinding-planning-board/startup-warmup'));
-  // Not yet used by a terminal: lastUsedAtMs 0 until a real read touches it (see rewarmPlanningPayloads).
-  if (!await findReusablePlanningPayload(context)) await getOrBuildPlanningPayload(context, 0);
+  if (!await findReusablePlanningPayload(context)) await getOrBuildPlanningPayload(context);
 }
 
 const isCompletedList = (entry: ReusablePlanningPayload) => entry.request.completionFilter === 'complete';
@@ -277,8 +277,7 @@ async function rewarmPlanningPayloads(siteKey: string, store: LeaderboardShellSn
   // The startup warmup alone fills the board slots, so the last used single-seiban completed list gets its own.
   // Each plant has its own slots, so terminals on one plant do not push the other plant's boards out.
   const entries = PRODUCTION_SCHEDULE_PLANTS.flatMap((plant) => {
-    // Sendai is opened rarely, so its startup-only boards are not rebuilt after every write.
-    const onPlant = candidates.filter(([, entry]) => entry.request.plant === plant && (plant === 'mishima' || entry.lastUsedAtMs > 0));
+    const onPlant = candidates.filter(([, entry]) => entry.request.plant === plant);
     return [
       ...onPlant.filter(([, entry]) => !isCompletedList(entry)).slice(0, MAX_PLANNING_REWARM_ENTRIES),
       ...onPlant.filter(([, entry]) => isCompletedList(entry) && entry.request.requestedFseibans?.length === 1).slice(0, 1)

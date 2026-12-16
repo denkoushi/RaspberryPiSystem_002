@@ -27,12 +27,12 @@ export function createGrindingPlanningBoardStartupWarmup(options: {
         WHERE "csvDashboardId" = ${PRODUCTION_SCHEDULE_DASHBOARD_ID}
         ORDER BY "siteKey"
       `);
-      for (const { siteKey } of sites) {
+      // Each terminal remembers its plant, so both plants start warm. Every site's Mishima first: most terminals use it.
+      for (const plant of PRODUCTION_SCHEDULE_PLANTS) for (const { siteKey } of sites) {
         if (!siteKey.trim()) continue;
         // The page starts in resource/incomplete with a separate load request.
         // Categories are client-side switches, not persisted in board state.
-        // Each terminal remembers its plant, so both plants start warm. Mishima first: most terminals use it.
-        for (const plant of PRODUCTION_SCHEDULE_PLANTS) for (const category of ['grinding', 'cutting', 'all'] as const) {
+        for (const category of ['grinding', 'cutting', 'all'] as const) {
           if (stopped) return;
           try {
             await warmGrindingPlanningBoardPayload({

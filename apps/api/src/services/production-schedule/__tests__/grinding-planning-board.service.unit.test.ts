@@ -134,7 +134,6 @@ import {
 import * as planningSource from '../grinding-planning-board/planning-source.js';
 import * as loadSummary from '../grinding-planning-board-load-summary.js';
 import { createGrindingPlanningBoardStartupWarmup } from '../grinding-planning-board/startup-warmup.js';
-import { warmGrindingPlanningBoardPayload } from '../grinding-planning-board/read.js';
 import { clearLeaderboardCanonicalRowCacheForTests } from '../leaderboard/leaderboard-canonical-row-cache.js';
 import { readPlanningSnapshotGenerationToken, reusablePlanningPayloads } from '../grinding-planning-board/state.js';
 
@@ -1270,19 +1269,21 @@ describe('grinding planning board service orchestration', () => {
         expect(mocks.prisma.$queryRaw.mock.calls.filter(([sql]) => JSON.stringify(sql).includes('effectiveItems'))).toHaveLength(2);
         expect(create).not.toHaveBeenCalled();
         expect(mocks.findMaterialArrivalStatusByPart).not.toHaveBeenCalled();
-        for (const category of ['grinding', 'cutting', 'all'] as const) {
+        for (const plant of ['mishima', 'sendai'] as const) for (const category of ['grinding', 'cutting', 'all'] as const) {
           vi.mocked(planningSource.readPlanningSource).mockClear();
           mocks.projectGrindingPlanningBoard.mockClear();
           mocks.prisma.$queryRaw.mockClear();
           const response = await getGrindingPlanningBoard({
-            siteKey: 'site-a', category, view: 'resource', completionFilter: 'incomplete',
+            siteKey: 'site-a', plant, category, view: 'resource', completionFilter: 'incomplete',
             includeLoad: false, includePieces: true, snapshotStore
           });
-          await getGrindingPlanningBoardLoad({ siteKey: 'site-a', category });
-          expect(response.items).toHaveLength(1);
+          await getGrindingPlanningBoardLoad({ siteKey: 'site-a', plant, category });
+          expect(response.items).toHaveLength(plant === 'mishima' ? 1 : 0);
           expect(response.load).toEqual([]);
           expect(planningSource.readPlanningSource).not.toHaveBeenCalled();
           expect(mocks.projectGrindingPlanningBoard).not.toHaveBeenCalled();
+          // The fixture rows are on a Mishima machine, so Sendai only proves the cache hit.
+          if (plant === 'sendai') continue;
           const queries = mocks.prisma.$queryRaw.mock.calls.filter(([sql]) => !JSON.stringify(sql).includes('string_agg('));
           expect(queries).toHaveLength(3);
           expect(queries.filter((query) => JSON.stringify(query).includes('ProductionScheduleMissingStandardHoursProcess'))).toHaveLength(1);
@@ -1524,23 +1525,6 @@ describe('grinding planning board service orchestration', () => {
         const rewarmed = [...reusablePlanningPayloads.get(snapshotStore)!.values()].filter((entry) => entry.generationToken === token);
         expect(rewarmed.filter((entry) => entry.request.plant === 'mishima')).toHaveLength(3);
         expect(rewarmed.filter((entry) => entry.request.plant === 'sendai')).toHaveLength(1);
-      } finally { vi.useRealTimers(); }
-    });
-
-    it('does not rebuild sendai boards that only the startup warmup made', async () => {
-      vi.useFakeTimers();
-      try {
-        const snapshotStore = createStore();
-        const params = { ...request, snapshotStore, includeLoad: false };
-        await warmGrindingPlanningBoardPayload({ ...params, plant: 'sendai' });
-        await warmGrindingPlanningBoardPayload({ ...params, plant: 'mishima' });
-        changeGeneration();
-        const pending = scheduleGrindingPlanningBoardRewarm(params);
-        await vi.advanceTimersByTimeAsync(200);
-        await pending;
-        const token = await readPlanningSnapshotGenerationToken(params.siteKey);
-        const rewarmed = [...reusablePlanningPayloads.get(snapshotStore)!.values()].filter((entry) => entry.generationToken === token);
-        expect(rewarmed.map((entry) => entry.request.plant)).toEqual(['mishima']);
       } finally { vi.useRealTimers(); }
     });
 

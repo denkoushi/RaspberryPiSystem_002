@@ -46,7 +46,7 @@ describe('grinding planning board startup warmup', () => {
     expect(mocks.query).toHaveBeenCalledTimes(1);
     expect(mocks.query.mock.calls[0]![0].sql).toContain('UNION');
     expect(mocks.query.mock.calls[0]![0].sql).toContain('ProductionScheduleGrindingPlanningBoardOverride');
-    expect(calls).toEqual(['persisted-site', 'override-site'].flatMap((site) => ['mishima', 'sendai'].flatMap((plant) =>
+    expect(calls).toEqual(['mishima', 'sendai'].flatMap((plant) => ['persisted-site', 'override-site'].flatMap((site) =>
       ['grinding', 'cutting', 'all'].flatMap((category) => [`${site}:${plant}:${category}:payload`, `${site}:${plant}:${category}:load`]))));
     expect(mocks.payload).toHaveBeenCalledWith(expect.objectContaining({
       view: 'resource', completionFilter: 'incomplete', includeLoad: false, includePieces: true
