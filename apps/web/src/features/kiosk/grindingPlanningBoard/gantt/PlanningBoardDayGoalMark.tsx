@@ -10,6 +10,7 @@ import { FOLDED_BAR_TOP, NORMAL_BAR_TOP } from './planningBoardGanttGeometry';
 
 import type { GanttRow } from './planningBoardGanttLayout';
 import type { SingleResourceWindow } from './planningBoardSingleResourceWindows';
+import type { ProductionSchedulePlant } from '@raspi-system/shared-types';
 
 type GoalRow = { key: string; source: GanttRow; window?: SingleResourceWindow };
 type GoalPane = {
@@ -85,11 +86,12 @@ function atX(x: number, element: HTMLDivElement, pane: GoalPane, row: GoalRow): 
   return { pane, row, time: dayGoalClockTime(axisTime, row.window) };
 }
 
-export function PlanningBoardDayGoalProvider({ category, today, now, children }: {
-  category: 'grinding' | 'cutting'; today: number; now: number; children: ReactNode;
+export function PlanningBoardDayGoalProvider({ plant = 'mishima', category, today, now, children }: {
+  plant?: ProductionSchedulePlant; category: 'grinding' | 'cutting'; today: number; now: number; children: ReactNode;
 }) {
   const [enabled] = usePersistedPlanningBoardDayGoal();
-  const storageKey = `kiosk.planning-board.day-goal:${category}`;
+  // Mishima keeps the key it used before the plant switch; each plant has its own machines to carry the mark.
+  const storageKey = `kiosk.planning-board.day-goal:${category}${plant === 'sendai' ? ':sendai' : ''}`;
   const [saved, setSaved] = useState(() => loadGoal(storageKey));
   const goal = useMemo(() => saved ?? initialDayGoal(today), [saved, today]);
   const [panes, setPanes] = useState<GoalPane[]>([]);
