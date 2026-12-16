@@ -1,7 +1,7 @@
 import { vi } from 'vitest';
 
 export function mockStream() {
-  const track = { stop: vi.fn(), onended: null, contentHint: '', readyState: 'live' };
+  const track = { stop: vi.fn(), onended: null, contentHint: '', readyState: 'live', getSettings: (): MediaTrackSettings => ({ width: 1920, height: 1080 }) };
   const stream = { getTracks: () => [track], getVideoTracks: () => [track] } as unknown as MediaStream;
   return { track, stream };
 }

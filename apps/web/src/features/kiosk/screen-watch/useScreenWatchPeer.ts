@@ -7,8 +7,9 @@ const frameRate = 15;
 /** A 4K kiosk sends twice the data per frame for no gain on the viewer's screen. */
 const maxWidth = 1920;
 const maxHeight = 1080;
-/** On a thin line send about 720p: a whole-screen change arrives sooner than at full size. */
-const thinLineScale = 1.5;
+/** On a thin line send at most 1280x720: a whole-screen change arrives sooner than at full size. */
+const thinWidth = 1280;
+const thinHeight = 720;
 const thinLineBps = 600_000;
 const wideLineBps = 1_000_000;
 /** Consecutive 2-second samples before switching, so one noisy reading never flips the size. */
@@ -47,6 +48,7 @@ export class ScreenWatchPeer {
   private readingStats = false;
   private sender?: RTCRtpSender;
   private baseScale = 1;
+  private thinScale = 1;
   private thinLine = false;
   private thinSamples = 0;
   private wideSamples = 0;
@@ -83,8 +85,10 @@ export class ScreenWatchPeer {
     if (!track || track.readyState === 'ended') throw new Error('Capture ended');
     track.onended = () => this.end(false);
     const sender = this.pc.addTrack(track, stream);
-    const settings = track.getSettings?.() ?? {};
-    this.baseScale = Math.max(1, (settings.width ?? 0) / maxWidth, (settings.height ?? 0) / maxHeight);
+    const { width = 0, height = 0 } = track.getSettings();
+    this.baseScale = Math.max(1, width / maxWidth, height / maxHeight);
+    // A capture already at 720p or smaller is never shrunk further.
+    this.thinScale = width && height ? Math.max(1, width / thinWidth, height / thinHeight) : this.baseScale * 1.5;
     const parameters = sender.getParameters();
     if (parameters.encodings?.length) {
       for (const encoding of parameters.encodings) {
@@ -170,17 +174,25 @@ export class ScreenWatchPeer {
       stats.forEach(stat => { if (stat.type === 'transport') selected = stat.selectedCandidatePairId; });
       let bps: number | undefined;
       stats.forEach(stat => {
-        if (stat.type === 'candidate-pair' && stat.id === selected) bps = stat.availableOutgoingBitrate;
+        if (stat.type === 'candidate-pair' && (selected ? stat.id === selected : stat.selected || (stat.nominated && stat.state === 'succeeded'))) {
+          bps = stat.availableOutgoingBitrate;
+        }
       });
-      if (bps === undefined || !Number.isFinite(bps) || ++this.lineSamples <= warmUpSamples) return;
+      if (bps === undefined || !Number.isFinite(bps)) {
+        // A gap breaks the run: only consecutive readings may switch the size.
+        this.thinSamples = 0;
+        this.wideSamples = 0;
+        return;
+      }
+      if (++this.lineSamples <= warmUpSamples) return;
       this.thinSamples = bps < thinLineBps ? this.thinSamples + 1 : 0;
       this.wideSamples = bps > wideLineBps ? this.wideSamples + 1 : 0;
       const next = this.thinLine ? this.wideSamples < samplesToSwitch : this.thinSamples >= samplesToSwitch;
-      if (next === this.thinLine) return;
+      if (next === this.thinLine || this.thinScale === this.baseScale) return;
       const parameters = this.sender.getParameters();
       if (!parameters.encodings?.length) return;
       for (const encoding of parameters.encodings) {
-        encoding.scaleResolutionDownBy = this.baseScale * (next ? thinLineScale : 1);
+        encoding.scaleResolutionDownBy = next ? this.thinScale : this.baseScale;
       }
       await this.sender.setParameters(parameters);
       if (this.closed) return;
