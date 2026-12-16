@@ -6,6 +6,7 @@ import type { ColumnDefinition } from '../../csv-dashboard/csv-dashboard.types.j
 import { buildUpdateDiff } from '../diff/master-data-diff.js';
 import { CsvImportConfigService } from '../csv-import-config.service.js';
 import { CsvRowMapper } from '../csv-row-mapper.js';
+import { SENDAI_MACHINE_NUMBER_PREFIX } from '../../tools/machine-factory.js';
 
 const machineCsvSchema = z.object({
   equipmentManagementNumber: z.string().min(1, '設備管理番号は必須です'),
@@ -89,7 +90,7 @@ export class MachineCsvImporter implements CsvImporter {
       if (replaceExisting) {
         // CSVに残る加工機は更新し、CSVにない資源CDの設定を保持する。
         await tx.machine.deleteMany({
-          where: { equipmentManagementNumber: { not: { startsWith: 'SENDAI:' }, notIn: machineRows.map((row) => row.equipmentManagementNumber.trim()) } },
+          where: { equipmentManagementNumber: { not: { startsWith: SENDAI_MACHINE_NUMBER_PREFIX }, notIn: machineRows.map((row) => row.equipmentManagementNumber.trim()) } },
         });
       }
       for (const row of machineRows) {

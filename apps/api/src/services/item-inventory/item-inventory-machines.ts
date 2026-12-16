@@ -1,4 +1,4 @@
-import { resolveMachineFactory } from '../tools/machine-factory.js';
+import { isSendaiMachineNumber, resolveMachineFactory, sendaiMachineNumber } from '../tools/machine-factory.js';
 import type { ProductionSchedulePlant } from '../production-schedule/plant.js';
 import { toUpperTrimmedCode } from '../../lib/string-normalize.js';
 import { getSendaiResourceCds, isSendaiResourceGroupCd } from '../production-schedule/resource-master.service.js';
@@ -11,7 +11,7 @@ const machineSelect = { id: true, name: true, shortName: true, equipmentManageme
 type MachineSite = { resourceCd: string | null; equipmentManagementNumber: string };
 
 function inPlant(machine: MachineSite, sendai: ReadonlySet<string>, plant: ProductionSchedulePlant) {
-  if (plant === 'mishima' && machine.equipmentManagementNumber?.startsWith('SENDAI:')) return false;
+  if (plant === 'mishima' && isSendaiMachineNumber(machine.equipmentManagementNumber)) return false;
   return resolveMachineFactory(machine.resourceCd, sendai) === (plant === 'sendai' ? 'SENDAI' : 'MISHIMA');
 }
 
@@ -32,7 +32,7 @@ async function createMissingSendaiMachines(db: PrismaClient, sendai: Set<string>
   for (const row of resources) {
     const resourceCd = toUpperTrimmedCode(row.resourceCd);
     if (!isSendaiResourceGroupCd(row.resourceGroupCd) || !missing.delete(resourceCd)) continue;
-    const base = `SENDAI:${resourceCd}`;
+    const base = sendaiMachineNumber(resourceCd);
     let number = base;
     for (let n = 2; numbers.has(number); n++) number = `${base}:${n}`;
     numbers.add(number);

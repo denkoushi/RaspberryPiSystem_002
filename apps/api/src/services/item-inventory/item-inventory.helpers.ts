@@ -2,9 +2,16 @@ import { randomUUID } from 'node:crypto';
 import { Prisma, PrismaClient } from '@prisma/client';
 import { ApiError } from '../../lib/errors.js';
 import { isSerializationFailure } from '../../lib/serialization-failure.js';
+import type { ProductionSchedulePlant } from '../production-schedule/plant.js';
 import { normalizeInventoryUnit } from './inventory-area.js';
 
-export function assertShelfPlant(actual: string, plant = 'mishima') {
+export const DEFAULT_INVENTORY_PLANT = 'mishima' as const;
+
+export function compartmentInPlant(plant: ProductionSchedulePlant) {
+  return { drawer: { shelf: { plant } } };
+}
+
+export function assertShelfPlant(actual: string, plant: string = DEFAULT_INVENTORY_PLANT) {
   if (actual !== plant) {
     throw new ApiError(400, actual === 'sendai' ? '仙台の棚の品物です' : '三島の棚の品物です', undefined, 'INVENTORY_PLANT_MISMATCH');
   }
