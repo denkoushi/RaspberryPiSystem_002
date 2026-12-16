@@ -35,7 +35,8 @@ const override = (overrideDueDateSetAt: Date | null, cleared = false) => ({
 beforeEach(() => {
   vi.clearAllMocks();
   vi.useFakeTimers({ toFake: ['Date'] });
-  vi.setSystemTime(new Date('2026-11-01T03:00:00Z'));
+  // After excelChangedAt, so a due saved now is newer than the Excel date (as in production).
+  vi.setSystemTime(new Date('2026-11-10T03:00:00Z'));
   mocks.tx.$transaction.mockImplementation(async (callback) => callback(mocks.tx));
   mocks.tx.csvDashboardRow.findMany.mockResolvedValue([row]);
   mocks.tx.productionScheduleDScheduleMinutes.findUnique.mockResolvedValue({ partsCompleteDate: new Date('2026-11-13'), excelChangedAt });
@@ -66,16 +67,16 @@ describe('scope due override priority', () => {
   });
 
   it('writes the timestamp when the requested date equals an inactive stored date and resets the effective-date rank', async () => {
-    mocks.tx.productionScheduleGrindingPlanningBoardOverride.findMany.mockResolvedValue([override(null)]);
+    mocks.tx.productionScheduleGrindingPlanningBoardOverride.findMany.mockResolvedValue([{ ...override(null), overrideDueDate: new Date('2026-11-12') }]);
     const before = await getGrindingPlanningBoardDueScope(params);
     const started = Date.now();
     await updateGrindingPlanningBoardDueScope({ ...params, request: {
-      scope: { kind: 'seiban' }, dueDate: '2026-11-02', sourceGenerationToken: before.sourceGenerationToken, scopeRevision: before.scopeRevision
+      scope: { kind: 'seiban' }, dueDate: '2026-11-12', sourceGenerationToken: before.sourceGenerationToken, scopeRevision: before.scopeRevision
     } });
     const write = mocks.tx.productionScheduleGrindingPlanningBoardOverride.upsert.mock.calls[0][0];
     for (const data of [write.create, write.update]) {
       expect(data.overrideDueDateSetAt.getTime()).toBeGreaterThanOrEqual(started);
-      expect(data.overrideDueDate).toEqual(new Date('2026-11-02'));
+      expect(data.overrideDueDate).toEqual(new Date('2026-11-12'));
       expect(data.alternateRank).toBeNull();
     }
   });
@@ -92,12 +93,12 @@ describe('scope due override priority', () => {
   });
 
   it.each([
-    { name: 'a past date without a stored scope date', stored: null, date: '2026-10-25', rejected: true },
-    { name: 'a date earlier than the stored past date', stored: '2026-10-20', date: '2026-10-15', rejected: true },
-    { name: 'postponing a stored past date', stored: '2026-10-20', date: '2026-10-25', rejected: false },
-    { name: 'today', stored: null, date: '2026-11-01', rejected: false },
-    { name: 'postponing the past original seiban date shown before any scope date', stored: null, original: '2026-10-20', date: '2026-10-25', rejected: false },
-    { name: 'a date earlier than the past original seiban date', stored: null, original: '2026-10-20', date: '2026-10-15', rejected: true }
+    { name: 'a past date without a stored scope date', stored: null, date: '2026-11-05', rejected: true },
+    { name: 'a date earlier than the stored past date', stored: '2026-11-08', date: '2026-11-06', rejected: true },
+    { name: 'postponing a stored past date', stored: '2026-11-08', date: '2026-11-09', rejected: false },
+    { name: 'today', stored: null, date: '2026-11-10', rejected: false },
+    { name: 'postponing the past original seiban date shown before any scope date', stored: null, original: '2026-11-08', date: '2026-11-09', rejected: false },
+    { name: 'a date earlier than the past original seiban date', stored: null, original: '2026-11-08', date: '2026-11-06', rejected: true }
   ])('rejects past dates like the per-item due: $name', async ({ stored, original, date, rejected }) => {
     if (original) mocks.tx.productionScheduleSeibanDueDate.findUnique.mockResolvedValue({ dueDate: new Date(original), updatedAt: new Date('2026-10-01') });
     mocks.tx.productionScheduleGrindingPlanningBoardDueScope.findMany.mockResolvedValue(stored == null ? [] : [{ scopeKind: 'seiban', processingType: null, scopeKey: 'seiban', dueDate: new Date(stored), version: 1 }]);
