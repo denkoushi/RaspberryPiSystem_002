@@ -158,14 +158,11 @@ async function preparePlanningPayload(params: PlanningPayloadRequest, perf: Retu
 type PlanningPayloadContext = Awaited<ReturnType<typeof preparePlanningPayload>>;
 
 async function findReusablePlanningPayload(context: PlanningPayloadContext): Promise<ReusablePlanningPayload | undefined> {
-  const { params, perf, reusablePayloads, filterFingerprint, generationBeforeRead, pieceScope } = context;
+  const { params, reusablePayloads, filterFingerprint, generationBeforeRead } = context;
   const candidate = reusablePayloads.get(filterFingerprint);
-  if (candidate && candidate.siteKey === params.siteKey && candidate.expiresAtMs > Date.now() &&
-    candidate.generationToken === generationBeforeRead.generationToken) {
-    const generation = await perf.measure('generationSnapshot', () => readPlanningSnapshotGenerationToken(params.siteKey, pieceScope));
-    if (candidate.generationToken === generation) return candidate;
-  }
-  return undefined;
+  // generationBeforeRead was read in this request, so a second read here would only narrow a few milliseconds.
+  return candidate && candidate.siteKey === params.siteKey && candidate.expiresAtMs > Date.now() &&
+    candidate.generationToken === generationBeforeRead.generationToken ? candidate : undefined;
 }
 
 async function buildPlanningPayload(context: PlanningPayloadContext): Promise<{ orderedIds: readonly string[]; payload: PlanningSnapshotPayload }> {
