@@ -290,7 +290,7 @@ describe('usePlanningBoardCompletion without pieces', () => {
     expect(h.result.current.displayItems[0]?.mountedResourceCd).toBe('305');
     expect(h.result.current.completionPendingItemIds.has(entry.itemId)).toBe(true);
     expect(saveMount).toHaveBeenCalledExactlyOnceWith({ sourceRevision: 'board-revision', items: [{
-      itemId: entry.itemId, itemRevision: entry.itemRevision, overrideVersion: entry.version, mountedResourceCd: '305'
+      itemId: entry.itemId, itemRevision: entry.itemRevision, overrideVersion: entry.version, mountedResourceCd: '305', expectedMountedResourceCd: null
     }] });
     await act(async () => { resolve(); await write; });
     const mounted = { ...entry, mountedResourceCd: '305' };
@@ -317,7 +317,7 @@ describe('usePlanningBoardCompletion without pieces', () => {
     act(() => { write = h.result.current.mountActions.setPallet(entry, '305', 12); });
     expect(h.result.current.displayItems[0]).toMatchObject({ mountedResourceCd: '305', mountedPalletNo: 12 });
     expect(saveMount).toHaveBeenCalledExactlyOnceWith({ sourceRevision: 'board-revision', items: [{
-      itemId: entry.itemId, itemRevision: entry.itemRevision, overrideVersion: entry.version, mountedResourceCd: '305', mountedPalletNo: 12
+      itemId: entry.itemId, itemRevision: entry.itemRevision, overrideVersion: entry.version, mountedResourceCd: '305', mountedPalletNo: 12, expectedMountedResourceCd: '305'
     }] });
     await act(async () => { await write; });
   });

@@ -102,6 +102,7 @@ export function usePlanningBoardCompletion({ data, boardQuery, category, plant, 
         const overlay = { resourceCd: mountedResourceCd, palletNo: palletNo ?? null, siteKey: data.siteKey, itemRevision: target.itemRevision };
         setMountOverlay((previous) => new Map(previous).set(item.itemId, overlay));
         await saveMount({ sourceRevision, items: [{ itemId: target.itemId, itemRevision: target.itemRevision, overrideVersion: target.version, mountedResourceCd,
+          expectedMountedResourceCd: current.mountedResourceCd ?? null,
           ...(palletNo !== undefined ? { mountedPalletNo: palletNo } : {}) }] });
         return overlay;
       }, { affectsLoad: false, wait: true });
