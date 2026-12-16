@@ -6,7 +6,7 @@ import {
   createKioskGrindingPlanningBoardPair, deleteKioskGrindingPlanningBoardPair,
   getKioskGrindingPlanningBoardPairCandidates, getKioskGrindingPlanningBoardPairs,
   getKioskGrindingPlanningBoardPairStatus, getKioskGrindingPlanningBoardPairSuggestions,
-  type GrindingPlanningBoardPairPart
+  type PlanningBoardPlant, type GrindingPlanningBoardPairPart
 } from '../../../api/domains/production-schedule/grinding-planning-board';
 import { productionScheduleQueryKeys } from '../../../api/queryKeys/productionSchedule';
 import { Dialog } from '../../../components/ui/Dialog';
@@ -18,17 +18,17 @@ function partLabel(part: GrindingPlanningBoardPairPart) {
   return `${part.partName} ${part.partCode}`;
 }
 
-export function PlanningBoardPairsDialog({ onClose }: { onClose: () => void }) {
+export function PlanningBoardPairsDialog({ plant = 'mishima', onClose }: { plant?: PlanningBoardPlant; onClose: () => void }) {
   const [first, setFirst] = useState<GrindingPlanningBoardPairPart | null>(null);
   const [secondChoice, setSecondChoice] = useState<GrindingPlanningBoardPairPart | null>();
   const [pending, setPending] = useState(false);
   const [failed, setFailed] = useState(false);
   const { frozen, gate, enabled, refreshRead } = usePlanningBoardOffline();
   const client = useQueryClient();
-  const pairsKey = ['kiosk-grinding-planning-board-pairs', useId()] as const;
+  const pairsKey = ['kiosk-grinding-planning-board-pairs', plant, useId()] as const;
   const registered = useQuery({ queryKey: pairsKey, queryFn: getKioskGrindingPlanningBoardPairs, enabled: !frozen });
-  const candidates = useQuery({ queryKey: [...pairsKey, 'candidates'], queryFn: getKioskGrindingPlanningBoardPairCandidates, enabled: !frozen });
-  const status = useQuery({ queryKey: [...pairsKey, 'status'], queryFn: getKioskGrindingPlanningBoardPairStatus, enabled: !frozen });
+  const candidates = useQuery({ queryKey: [...pairsKey, 'candidates'], queryFn: () => getKioskGrindingPlanningBoardPairCandidates(plant), enabled: !frozen });
+  const status = useQuery({ queryKey: [...pairsKey, 'status'], queryFn: () => getKioskGrindingPlanningBoardPairStatus(plant), enabled: !frozen });
   const search = usePlanningBoardPartSearch(candidates.data?.parts);
   const partnerByCode = new Map(registered.data?.pairs.flatMap((pair) => [
     [pair.firstPartCode, { id: pair.id, partCode: pair.secondPartCode, partName: pair.secondPartName }] as const,
@@ -37,17 +37,18 @@ export function PlanningBoardPairsDialog({ onClose }: { onClose: () => void }) {
   const firstCode = first?.partCode ?? '';
   const registeredPartner = partnerByCode.get(firstCode);
   const suggestions = useQuery({
-    queryKey: [...pairsKey, 'suggestions', firstCode], queryFn: () => getKioskGrindingPlanningBoardPairSuggestions(firstCode),
+    queryKey: [...pairsKey, 'suggestions', firstCode], queryFn: () => getKioskGrindingPlanningBoardPairSuggestions(firstCode, plant),
     enabled: Boolean(firstCode) && !registeredPartner && !frozen
   });
   const availableSuggestions = suggestions.data?.suggestions.filter(({ partCode }) => !partnerByCode.has(partCode)) ?? [];
   const second = registeredPartner ?? (secondChoice === undefined ? availableSuggestions[0] ?? null : secondChoice);
   const options = availableSuggestions.length ? availableSuggestions : search.hits;
+  const candidateCodes = new Set(candidates.data?.parts.map(({ partCode }) => partCode));
   const listedCodes = new Set(status.data?.parts.map(({ partCode }) => partCode));
   const statusParts = [...(status.data?.parts ?? []), ...(registered.data?.pairs ?? []).flatMap((pair) => [
     { partCode: pair.firstPartCode, partName: pair.firstPartName, seibanCount: 0 },
     { partCode: pair.secondPartCode, partName: pair.secondPartName, seibanCount: 0 }
-  ]).filter(({ partCode }) => !listedCodes.has(partCode))];
+  ]).filter(({ partCode }) => candidateCodes.has(partCode) && !listedCodes.has(partCode))];
   const pairedCount = statusParts.filter(({ partCode }) => partnerByCode.has(partCode)).length;
   const disabled = pending || frozen || !registered.data;
   const canSave = first && second && !disabled && !suggestions.isLoading && !registeredPartner && !partnerByCode.has(second.partCode);

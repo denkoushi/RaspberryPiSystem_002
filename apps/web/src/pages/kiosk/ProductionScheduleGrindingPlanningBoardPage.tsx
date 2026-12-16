@@ -34,6 +34,7 @@ import { PlanningBoardToolbar } from '../../features/kiosk/grindingPlanningBoard
 import { planningBoardResourceMatches } from '../../features/kiosk/grindingPlanningBoard/planningBoardTwoMachine';
 import { isPlanningBoardWriteConflict, planningBoardStaleWriteMessage, planningBoardWriteErrorMessage } from '../../features/kiosk/grindingPlanningBoard/planningBoardWriteConflict';
 import { resolveGrindingPlanningBoardResource, sortGrindingPlanningBoardItems } from '../../features/kiosk/grindingPlanningBoard/sortGrindingPlanningBoardItems';
+import { usePersistedPlanningBoardChoice } from '../../features/kiosk/grindingPlanningBoard/usePersistedPlanningBoardChoice';
 import { usePersistedPlanningBoardScawMode } from '../../features/kiosk/grindingPlanningBoard/usePersistedPlanningBoardScawMode';
 import { usePlanningBoardArrival } from '../../features/kiosk/grindingPlanningBoard/usePlanningBoardArrival';
 import { usePlanningBoardCategory } from '../../features/kiosk/grindingPlanningBoard/usePlanningBoardCategory';
@@ -54,6 +55,7 @@ import { isVisibleByArrival } from '../../features/kiosk/isVisibleByArrival';
 import { useUnsavedChangesGuard } from '../../features/navigation/useUnsavedChangesGuard';
 import { useSingleFlight } from '../../hooks/useSingleFlight';
 
+import type { PlanningBoardPlant } from '../../api/domains/production-schedule/grinding-planning-board';
 import type { OrderPreview, ResourceOrderSnapshot, ResourceOrderHistory, DueMode, ResourceChoice, FeedbackKind, DuePickerState, PendingDueScopeUpdate } from '../../features/kiosk/grindingPlanningBoard/planningBoardPageModel';
 import type { PlanningBoardSeibanDrawerHandle } from '../../features/kiosk/grindingPlanningBoard/PlanningBoardSeibanDrawerController';
 import type { PlanningBoardAllocation, PlanningBoardStatus } from '../../features/kiosk/grindingPlanningBoard/types';
@@ -64,7 +66,10 @@ import type {
 
 export function ProductionScheduleGrindingPlanningBoardPage() { return <PlanningBoardOfflineProvider config={usePlanningBoardOfflineConfig()}><PlanningBoardPage /></PlanningBoardOfflineProvider>; }
 
+const isPlant = (value: unknown): value is PlanningBoardPlant => value === 'mishima' || value === 'sendai';
+
 export function PlanningBoardPage() {
+  const [plant, changePlant] = usePersistedPlanningBoardChoice<PlanningBoardPlant>('kiosk-planning-board-plant', 'plant', 'mishima', isPlant);
   const offline = usePlanningBoardOffline(); const { gate } = offline;
   const { category, changeCategory } = usePlanningBoardCategory();
   const { scheduleSource, changeScheduleSource } = usePlanningBoardScheduleSource();
@@ -129,7 +134,7 @@ export function PlanningBoardPage() {
   const queryClient = useQueryClient();
   const pieceMutations = useKioskSessakuPieceMutations(dueSource, true);
   const boardRefreshPaused = editorOpen || Boolean(orderPreview);
-  const { boardQuery, loadQuery, resourcesQuery, dueDetailQuery } = usePlanningBoardPageQueries({ scheduleSource, category, view, completionFilter: status, dueSource, includePieces: true },
+  const { boardQuery, loadQuery, resourcesQuery, dueDetailQuery } = usePlanningBoardPageQueries({ plant, scheduleSource, category, view, completionFilter: status, dueSource, includePieces: true },
     { refetchIntervalMs: boardRefreshPaused ? false : undefined, dueDetailFseiban });
   const { mutateAsync: updatePinsAsync } = useUpdateKioskGrindingPlanningBoardPins({ invalidateOnSuccess: false, dueSource });
   const { mutateAsync: updateOverridesAsync } = useUpdateKioskGrindingPlanningBoardOverrides({ invalidateOnSuccess: false, dueSource });
@@ -176,12 +181,12 @@ export function PlanningBoardPage() {
     notify(planningBoardWriteErrorMessage(error, '保存できませんでした。時間をおいて再試行してください。'), 'error');
   }, [notify]);
 
-  const { response, data } = usePlanningBoardPageData(boardQuery.data, `${category}:${scheduleSource}:${view}:${status}:${dueSource}`);
-  const { chainItems, onChainPartChange } = usePlanningBoardPageChainItems({ scheduleSource, category, view, completionFilter: status, dueSource }, data?.items);
+  const { response, data } = usePlanningBoardPageData(boardQuery.data, `${plant}:${category}:${scheduleSource}:${view}:${status}:${dueSource}`);
+  const { chainItems, onChainPartChange } = usePlanningBoardPageChainItems({ plant, scheduleSource, category, view, completionFilter: status, dueSource }, data?.items);
   const scopeReady = boardQuery.scopeReady; const bulkReady = scopeReady && boardQuery.isComplete;
   const interactionLocked = !scopeReady || Boolean(orderPreview);
   const sourceRevision = data?.sourceRevision ?? '';
-  const rankScopeKey = `${data?.siteKey ?? ''}\0${category}\0${scheduleSource}\0${status}`;
+  const rankScopeKey = `${data?.siteKey ?? ''}\0${plant}\0${category}\0${scheduleSource}\0${status}`;
   const rankMutationReady = Boolean(
     data && data.category === category && data.view === view &&
     boardQuery.hasStableData &&
@@ -215,7 +220,7 @@ export function PlanningBoardPage() {
     onError: handleError
   });
   const { enqueue: enqueueWrite, hasPendingSeiban, runItemWrite, hasPendingItem, exclusiveItemIds, acceptRefreshedState, recoverConflict } = writeQueue;
-  const scopeChanges = useRef(new Map<'source' | 'category' | 'status' | 'allocation' | 'due', () => void>());
+  const scopeChanges = useRef(new Map<'plant' | 'source' | 'category' | 'status' | 'allocation' | 'due', () => void>());
   const requestScopeChange = (key: Parameters<typeof scopeChanges.current.set>[0], change: () => void) => {
     if (offline.frozen && !gate.attempt()) return;
     if (writeQueue.pending) {
@@ -240,14 +245,14 @@ export function PlanningBoardPage() {
   }, [setCompletionNotice]);
   const onIncomplete = useCallback(() => setCompletionNotice(null), [setCompletionNotice]);
   const { displayItems: liveDisplayItems, hiddenCompletedItems, completionPendingParentIds, completionPendingItemIds, toggleCompletion, mountActions, clearPieceCompletion } = usePlanningBoardCompletion({
-    data: response, boardQuery, category, scheduleSource, queuedItems, applyArrival, status, interactionLocked, bulkReady, writePending: writeQueue.blocked, runItemWrite, hasPendingItem, exclusiveItemIds, currentItemsRef,
+    data: response, boardQuery, category, plant, scheduleSource, queuedItems, applyArrival, status, interactionLocked, bulkReady, writePending: writeQueue.blocked, runItemWrite, hasPendingItem, exclusiveItemIds, currentItemsRef,
     completePiece: pieceMutations.completion.mutateAsync, completePieceOp: pieceMutations.opCompletion?.mutateAsync, saveMount: updateOverridesAsync, notify, onCompleted, onIncomplete
   });
-  const displayItems = useFrozenValue(liveDisplayItems); const shelfCompletion = usePlanningBoardShelfCompletion({ scheduleSource, category, view, completionFilter: status, dueSource }, displayItems, hiddenCompletedItems, toggleCompletion, completionPendingItemIds, !bulkReady || interactionLocked || writeQueue.blocked, bulkReady);
+  const displayItems = useFrozenValue(liveDisplayItems); const shelfCompletion = usePlanningBoardShelfCompletion({ plant, scheduleSource, category, view, completionFilter: status, dueSource }, displayItems, hiddenCompletedItems, toggleCompletion, completionPendingItemIds, !bulkReady || interactionLocked || writeQueue.blocked, bulkReady);
   const arrivalItems = useMemo(() => displayItems.filter((item) => isVisibleByArrival(item, arrivalFilterEnabled)), [displayItems, arrivalFilterEnabled]); const ganttItems = useMemo(() => displayItems.filter((item) => view === 'seiban' && focusedFseiban ? item.fseiban === focusedFseiban : activeFseibans.has(item.fseiban)), [displayItems, view, focusedFseiban, activeFseibans]);
 
   const chipParts = useMemo(() => collectPlanningBoardProcessChipParts(displayItems), [displayItems]);
-  const chipsQuery = usePlanningBoardPageChips(chipParts, scheduleSource);
+  const chipsQuery = usePlanningBoardPageChips(chipParts, scheduleSource, plant);
   const chipData = usePlanningBoardQueryData(chipsQuery.data);
   const chipsByPart = useMemo(() => buildPlanningBoardProcessChipsByPart(displayItems, chipsQuery.isError ? undefined : chipData?.chipsByPartKey), [displayItems, chipsQuery.isError, chipData]);
   const placementByPart = useMemo(() => buildPlanningBoardPlacementByPart(arrivalItems), [arrivalItems]);
@@ -524,7 +529,7 @@ export function PlanningBoardPage() {
       due: { kind: 'date', date } }], '納期');
   }, [allocation, data, enqueueOverrides, rankMutationReady, scopeReady, writeBlocked, gate]);
 
-  const historyScope = `${data?.siteKey ?? ''}:${category}:${scheduleSource}:${arrivalFilterEnabled}`;
+  const historyScope = `${data?.siteKey ?? ''}:${plant}:${category}:${scheduleSource}:${arrivalFilterEnabled}`;
   const rememberResourceOrder = useCallback((id: number, snapshot: ResourceOrderSnapshot, shelfItemId?: string) => {
     setResourceOrderHistory((history) => {
       const previous = history.find((entry) => entry.id === id);
@@ -685,6 +690,14 @@ export function PlanningBoardPage() {
         onChangeOrderMethod={changeOrderMethod} onApplyOrder={applyResourceOrder} onCancelOrder={() => { if (gate.attempt()) setOrderPreview(null); }}
         onProposeOrder={proposeResourceOrder} onSortDue={sortResourceOrdersByDue} onUndoOrder={undoResourceOrder}
         orderDisabled={orderActionsDisabled} canUndoOrder={Boolean(lastResourceOrder)} overlapCount={ganttLayout.overlapCount} onNextOverlap={gantt.scrollToNextOverlap}
+        plant={plant} onPlantChange={(value) => requestScopeChange('plant', () => {
+          if (value === plant) return;
+          changePlant(value);
+          setOpenInitialized(false);
+          setFocusedSeiban(null);
+          setFocusedFseiban(null);
+          setSelectedItemIdsByCategory({});
+        })}
         scheduleSource={scheduleSource} category={category} view={view} onScheduleSourceChange={(value) => requestScopeChange('source', () => changeScheduleSource(value))}
         status={status} allocation={allocation}
         selectedCount={toolbarSelectedItems.length}
@@ -745,6 +758,7 @@ export function PlanningBoardPage() {
       />
       <PlanningBoardSeibanDrawerController
         ref={drawerRef}
+        plant={plant}
         category={category}
         registeredFseibans={registeredFseibans}
         selectedFseibans={activeFseibans}

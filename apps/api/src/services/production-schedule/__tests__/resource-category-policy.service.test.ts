@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   filterProductionScheduleResourceCdsByCategoryWithPolicy,
   getResourceCategoryPolicy,
+  isProductionScheduleGrindingResourceCd,
   isProductionScheduleCuttingResourceCd,
   isProductionScheduleExcludedCuttingResourceCd,
   resolveResourceCategorySiteResolution,
@@ -22,6 +23,22 @@ vi.mock('../../../lib/prisma.js', () => ({
 describe('resource-category-policy.service', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+  });
+
+  it('classifies the 19 Sendai grinders and retains the Mishima categories', async () => {
+    vi.mocked(prisma.productionScheduleResourceCategoryConfig.findUnique).mockResolvedValue(null);
+    const policy = await getResourceCategoryPolicy({ siteKey: 'shared' });
+    const sendai = 'BKPL BKSH BGE4P CDGC COG CPSG1 CPSG6 CSG CSG1 CSG2 CSG3 CSG4 CSG5 CSVR D3N D7N DAUTG DCHG DGOP'.split(' ');
+    const mishima = '305 581 582 583 584 585 586 587 588 589'.split(' ');
+    for (const cd of [...sendai, ...mishima]) {
+      expect(isProductionScheduleGrindingResourceCd(cd, policy)).toBe(true);
+      expect(isProductionScheduleCuttingResourceCd(cd, policy)).toBe(false);
+    }
+    for (const cd of ['021', 'A5M']) {
+      expect(isProductionScheduleGrindingResourceCd(cd, policy)).toBe(false);
+      expect(isProductionScheduleCuttingResourceCd(cd, policy)).toBe(true);
+    }
+    expect(isProductionScheduleCuttingResourceCd('MSZ', policy)).toBe(false);
   });
 
   it('uses default cutting exclusions when no config exists', async () => {

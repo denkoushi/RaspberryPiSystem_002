@@ -579,6 +579,20 @@ describe('テスト加工の順番と選択', () => {
     await writes[1]!.save({ sourceRevision: 'r3', item: (item) => item, laneGuard: () => ({}) });
     expect(api.mutate).toHaveBeenLastCalledWith(made.itemId, 'restore', expect.objectContaining({ sourceRevision: 'r3', restoreAfterItemId: expected }));
   });
+  it('keeps the shared write response on the current plant and drops it on a switch', () => {
+    const mishima = testBar();
+    const sendai = testBar({ itemId: 'test:sendai', resourceCd: 'BKPL' });
+    const { data } = optimisticBoard([]);
+    const { result, rerender } = renderHook(({ scope }) => usePlanningBoardTestBars({
+      scope, data: { ...data, resources: scope === 'sendai' ? ['BKPL'] : ['300'] },
+      enqueue: vi.fn(), remember: vi.fn(), disabled: false
+    }), { initialProps: { scope: 'sendai' } });
+    act(() => result.current.accept({ sourceRevision: 'r2', testBars: [mishima, sendai] }));
+    expect(result.current.bars).toEqual([sendai]);
+    rerender({ scope: 'mishima' });
+    expect(result.current.bars).toEqual([]);
+  });
+
   it.each(['complete', 'delete', 'create'] as const)('uses the refreshed version for %s after an overlay is superseded', async (action) => {
     const original = testBar();
     const saved = testBar({ version: 2, itemRevision: 'test:r2' });

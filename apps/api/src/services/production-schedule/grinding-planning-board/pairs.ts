@@ -4,8 +4,9 @@ import { ApiError } from '../../../lib/errors.js';
 import { retryOnSerializationFailure, rethrowWriteConflict } from '../../../lib/serialization-failure.js';
 import { prisma } from '../../../lib/prisma.js';
 import { PRODUCTION_SCHEDULE_DASHBOARD_ID } from '../constants.js';
-import { STATIC_GRINDING_RESOURCE_CDS } from '../policies/resource-category-policy.service.js';
-import { STRING_TRIM_CHARACTERS } from './shared.js';
+import { getSendaiResourceCds } from '../resource-master.service.js';
+import { GRINDING_RESOURCE_CDS } from '../policies/resource-category-policy.service.js';
+import { planningPlantScope, type PlanningBoardPlant, STRING_TRIM_CHARACTERS } from './shared.js';
 
 const pairScope = (siteKey: string) => ({ csvDashboardId: PRODUCTION_SCHEDULE_DASHBOARD_ID, siteKey });
 const pairSelect = { id: true, firstPartCode: true, firstPartName: true, secondPartCode: true, secondPartName: true } as const;
@@ -14,7 +15,11 @@ type PairPart = { partCode: string; partName: string };
 type CountedPairPart = PairPart & { seibanCount: number };
 const PAIR_STATUS_NAME_TERMS = ['足', '脚', 'スタンド'] as const;
 
-const grindingRows = () => Prisma.sql`
+// Pair definitions are shared. Only the rows behind the pickers and counts are plant-specific.
+const grindingRows = async (plant?: PlanningBoardPlant) => {
+  const scope = plant && planningPlantScope(await getSendaiResourceCds(), plant);
+  const codes = scope ? GRINDING_RESOURCE_CDS.filter(scope.includes) : GRINDING_RESOURCE_CDS;
+  return Prisma.sql`
   WITH grinding_rows AS (
     SELECT BTRIM("rowData"->>'FSEIBAN', ${STRING_TRIM_CHARACTERS}) AS fseiban,
       BTRIM("rowData"->>'FKOJUN', ${STRING_TRIM_CHARACTERS}) AS process_order,
@@ -23,9 +28,10 @@ const grindingRows = () => Prisma.sql`
     FROM "CsvDashboardRow"
     WHERE "csvDashboardId" = ${PRODUCTION_SCHEDULE_DASHBOARD_ID}
       AND "supersededAt" IS NULL
-      AND BTRIM("rowData"->>'FSIGENCD', ${STRING_TRIM_CHARACTERS}) IN (${Prisma.join(STATIC_GRINDING_RESOURCE_CDS)})
+      AND UPPER(BTRIM("rowData"->>'FSIGENCD', ${STRING_TRIM_CHARACTERS})) IN (${codes.length ? Prisma.join(codes) : Prisma.sql`NULL`})
   )
 `;
+};
 
 export function readPlanningPairs(siteKey: string) {
   return prisma.productionScheduleGrindingPlanningBoardPair.findMany({
@@ -48,7 +54,7 @@ export async function createPlanningPair(siteKey: string, pair: Omit<PlanningPai
       throw new ApiError(409, 'すでに組に入っている品番です', undefined, 'PLANNING_PAIR_PART_IN_USE');
     }
     const present = await tx.$queryRaw<PairPart[]>(Prisma.sql`
-      ${grindingRows()}
+      ${await grindingRows()}
       SELECT DISTINCT part_code AS "partCode", part_name AS "partName"
       FROM grinding_rows
       WHERE (part_code, part_name) IN ((${firstPartCode}, ${firstPartName}), (${secondPartCode}, ${secondPartName}))
@@ -77,9 +83,9 @@ export async function deletePlanningPair(siteKey: string, id: string) {
   return { deleted: count > 0 };
 }
 
-export async function getPlanningPairCandidates() {
+export async function getPlanningPairCandidates(plant: PlanningBoardPlant = 'mishima') {
   const parts = await prisma.$queryRaw<PairPart[]>(Prisma.sql`
-    ${grindingRows()}
+    ${await grindingRows(plant)}
     SELECT DISTINCT part_name AS "partName", part_code AS "partCode"
     FROM grinding_rows
     WHERE part_code <> '' AND part_name <> ''
@@ -88,9 +94,9 @@ export async function getPlanningPairCandidates() {
   return { parts };
 }
 
-export async function getPlanningPairStatus() {
+export async function getPlanningPairStatus(plant: PlanningBoardPlant = 'mishima') {
   const parts = await prisma.$queryRaw<CountedPairPart[]>(Prisma.sql`
-    ${grindingRows()}
+    ${await grindingRows(plant)}
     SELECT part_name AS "partName", part_code AS "partCode",
       COUNT(DISTINCT fseiban) FILTER (WHERE fseiban NOT IN ('', '********'))::int AS "seibanCount"
     FROM grinding_rows
@@ -101,9 +107,9 @@ export async function getPlanningPairStatus() {
   return { parts };
 }
 
-export async function getPlanningPairSuggestions(partCode: string) {
+export async function getPlanningPairSuggestions(partCode: string, plant: PlanningBoardPlant = 'mishima') {
   const rows = await prisma.$queryRaw<(CountedPairPart & { selectedName?: string | null })[]>(Prisma.sql`
-    ${grindingRows()}, selected AS (
+    ${await grindingRows(plant)}, selected AS (
       SELECT DISTINCT fseiban, process_order FROM grinding_rows
       WHERE part_code = ${partCode} AND fseiban NOT IN ('', '********') AND process_order <> ''
     )

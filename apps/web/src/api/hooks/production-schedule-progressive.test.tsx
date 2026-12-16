@@ -109,8 +109,8 @@ describe('useKioskGrindingPlanningBoardProgressive', () => {
     mocks.updateOrder.mockResolvedValue({ sourceRevision: 'revision-2', seibanOrder: ['26-1041'] });
     const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     const hook = renderHook(() => ({
-      board: useKioskGrindingPlanningBoardProgressive({ category: 'grinding', view: 'seiban' }),
-      load: useKioskGrindingPlanningBoardLoad('grinding'),
+      board: useKioskGrindingPlanningBoardProgressive({ category: 'grinding', view: 'seiban', plant: 'sendai' }),
+      load: useKioskGrindingPlanningBoardLoad('grinding', undefined, true, 'sendai'),
       mutation: useUpdateKioskGrindingPlanningBoardSeibanOrder()
     }), { wrapper: wrapper(client) });
     await waitFor(() => expect(hook.result.current.board.scopeReady).toBe(true));
@@ -130,7 +130,7 @@ describe('useKioskGrindingPlanningBoardProgressive', () => {
     const beforeMutation = mocks.getLoad.mock.calls.length;
     await act(async () => { await hook.result.current.mutation.mutateAsync({ sourceRevision: 'revision-1', fseibans: ['26-1041'] }); });
     await waitFor(() => expect(mocks.getLoad.mock.calls.length).toBeGreaterThan(beforeMutation));
-    expect(mocks.getLoad).toHaveBeenCalledWith('grinding', undefined);
+    expect(mocks.getLoad).toHaveBeenCalledWith('grinding', undefined, 'sendai');
   });
 
   it('初回ページを先にreadyにし、続きは640件ずつ順次要求する', async () => {

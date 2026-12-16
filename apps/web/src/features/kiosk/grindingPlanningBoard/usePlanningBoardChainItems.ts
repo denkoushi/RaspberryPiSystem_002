@@ -14,7 +14,7 @@ export const planningBoardChainCompletedKey = [...productionScheduleQueryKeys.gr
 export const planningBoardShelfCompletedKey = ['kiosk-grinding-planning-board-shelf-completed'] as const;
 
 export function planningBoardCompletedQueryParams(params: KioskGrindingPlanningBoardQuery, fseibans: string[]): KioskGrindingPlanningBoardQuery {
-  return { scheduleSource: params.scheduleSource, category: params.category, view: 'resource', dueSource: params.dueSource,
+  return { plant: params.plant, scheduleSource: params.scheduleSource, category: params.category, view: 'resource', dueSource: params.dueSource,
     fseibans, completionFilter: 'complete', includePieces: true };
 }
 

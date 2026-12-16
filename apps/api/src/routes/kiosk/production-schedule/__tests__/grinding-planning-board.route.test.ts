@@ -402,6 +402,21 @@ describe('grinding planning board route scope', () => {
     } finally { await app.close(); }
   });
 
+  it.each(['', '/load'])('accepts plant separately from the authenticated site for %s', async suffix => {
+    const app = await createApp(async () => ({ id: 'device-1' }));
+    const service = suffix ? mocks.getLoad : mocks.get;
+    service.mockResolvedValue({});
+    const url = `/kiosk/production-schedule/grinding-planning-board${suffix}?siteKey=foreign&plant=`;
+    try {
+      for (const plant of ['mishima', 'sendai']) {
+        expect((await app.inject({ method: 'GET', url: url + plant })).statusCode).toBe(200);
+        expect(service).toHaveBeenLastCalledWith(expect.objectContaining({ siteKey: 'site-a', plant }));
+      }
+      expect((await app.inject({ method: 'GET', url: url + 'both' })).statusCode).toBe(400);
+      expect(service).toHaveBeenCalledTimes(2);
+    } finally { await app.close(); }
+  });
+
   it.each(['', '/load'])('validates scheduleSource and defaults to both for %s', async (suffix) => {
     const app = await createApp(async () => ({ id: 'device-1' }));
     const service = suffix ? mocks.getLoad : mocks.get;

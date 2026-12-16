@@ -1,8 +1,9 @@
-import type { Prisma } from '@prisma/client';
+import { getSendaiResourceCds } from '../resource-master.service.js';
+import { Prisma } from '@prisma/client';
 import type { GrindingPlanningBoardItem } from '@raspi-system/shared-types';
 import { prisma } from '../../../lib/prisma.js';
 import { PRODUCTION_SCHEDULE_DASHBOARD_ID } from '../constants.js';
-import { STRING_TRIM_CHARACTERS, type CurrentProjection, type OverrideRequest } from './shared.js';
+import { planningPlantScope, type PlanningBoardPlant, STRING_TRIM_CHARACTERS, type CurrentProjection, type OverrideRequest } from './shared.js';
 
 export async function attachPlanningBoardCompletionBlinks(client: Prisma.TransactionClient, items: readonly GrindingPlanningBoardItem[]): Promise<void> {
   const completed = items.filter((item) => item.isCompleted);
@@ -27,12 +28,14 @@ export async function attachPlanningBoardCompletionBlinks(client: Prisma.Transac
 }
 
 /** Seibans whose completion blink is still active. */
-export async function readUndismissedMountSeibans(): Promise<Array<{ fseiban: string }>> {
+export async function readUndismissedMountSeibans(plant?: PlanningBoardPlant): Promise<Array<{ fseiban: string }>> {
+  const scope = planningPlantScope(await getSendaiResourceCds(), plant);
   return prisma.$queryRaw<Array<{ fseiban: string }>>`
     SELECT DISTINCT BTRIM(r."rowData"->>'FSEIBAN', ${STRING_TRIM_CHARACTERS}) AS "fseiban"
     FROM "ProductionScheduleGrindingPlanningBoardCompletionBlink" b
     JOIN "CsvDashboardRow" r ON r."id" = b."sourceRowId"
     WHERE r."csvDashboardId" = ${PRODUCTION_SCHEDULE_DASHBOARD_ID} AND b."dismissedAt" IS NULL
+      ${scope.where(Prisma.sql`r."rowData"->>'FSIGENCD'`)}
   `;
 }
 

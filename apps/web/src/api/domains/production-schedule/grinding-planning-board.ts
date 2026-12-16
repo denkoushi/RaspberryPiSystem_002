@@ -1,6 +1,6 @@
 import { api } from '../../http';
 
-import type { GrindingPlanningBoardTestBarAction, GrindingPlanningBoardTestBarPartCandidatesResponse, GrindingPlanningBoardTestBarCreateRequest, GrindingPlanningBoardTestBarMutationRequest, GrindingPlanningBoardTestBarMutationResponse ,
+import type { ProductionSchedulePlant, GrindingPlanningBoardTestBarAction, GrindingPlanningBoardTestBarPartCandidatesResponse, GrindingPlanningBoardTestBarCreateRequest, GrindingPlanningBoardTestBarMutationRequest, GrindingPlanningBoardTestBarMutationResponse ,
   SessakuPieceOpsConfigureRequest, SessakuPieceOpsClearRequest, SessakuPieceOpSplitRequest, SessakuPieceOpMergeRequest, SessakuPiecesAutoUnitSplitResponse, SessakuPieceOpCompletionRequest, SessakuPiecesSplitRequest, SessakuPiecesMergeRequest, SessakuPieceCompletionRequest, SessakuPiecesMutationResponse,
   GrindingPlanningBoardFirstProcessArrivalRequest,
   GrindingPlanningBoardFirstProcessArrivalResponse,
@@ -54,7 +54,10 @@ export async function getKioskGrindingPlanningBoardProcessChips(body: GrindingPl
   return { chipsByPartKey };
 }
 
+export type PlanningBoardPlant = ProductionSchedulePlant;
+
 export type KioskGrindingPlanningBoardQuery = {
+  plant?: PlanningBoardPlant;
   scheduleSource?: GrindingPlanningBoardScheduleSource;
   includePieces?: boolean;
   includeMountedSeibans?: boolean;
@@ -71,6 +74,7 @@ export type KioskGrindingPlanningBoardQuery = {
 export async function getKioskGrindingPlanningBoard(params: KioskGrindingPlanningBoardQuery) {
   const { data } = await api.get<GrindingPlanningBoardResponse>('/kiosk/production-schedule/grinding-planning-board', {
     params: {
+      ...(params.plant == null ? {} : { plant: params.plant }),
       ...(params.dueSource == null ? {} : { dueSource: params.dueSource }),
       ...(params.scheduleSource == null ? {} : { scheduleSource: params.scheduleSource }),
       category: params.category,
@@ -88,9 +92,9 @@ export async function getKioskGrindingPlanningBoard(params: KioskGrindingPlannin
   return data;
 }
 
-export async function getKioskGrindingPlanningBoardLoad(category: GrindingPlanningBoardCategory, scheduleSource?: GrindingPlanningBoardScheduleSource) {
+export async function getKioskGrindingPlanningBoardLoad(category: GrindingPlanningBoardCategory, scheduleSource?: GrindingPlanningBoardScheduleSource, plant?: PlanningBoardPlant) {
   const { data } = await api.get<GrindingPlanningBoardLoadResponse>('/kiosk/production-schedule/grinding-planning-board/load', {
-    params: { category, ...(scheduleSource == null ? {} : { scheduleSource }) }
+    params: { category, ...(plant == null ? {} : { plant }), ...(scheduleSource == null ? {} : { scheduleSource }) }
   });
   return data;
 }
@@ -122,6 +126,7 @@ export async function getKioskGrindingPlanningBoardSnapshot(params: KioskGrindin
 }
 
 export async function getKioskGrindingPlanningBoardSeibanCandidates(params: {
+  plant?: PlanningBoardPlant;
   category: GrindingPlanningBoardCategory;
   completionFilter?: 'all' | 'incomplete';
 }) {
@@ -308,16 +313,16 @@ export async function getKioskGrindingPlanningBoardPairs() {
   return (await api.get<{ pairs: GrindingPlanningBoardPair[] }>(pairsPath)).data;
 }
 
-export async function getKioskGrindingPlanningBoardPairCandidates() {
-  return (await api.get<{ parts: GrindingPlanningBoardPairPart[] }>(`${pairsPath}/candidates`)).data;
+export async function getKioskGrindingPlanningBoardPairCandidates(plant?: PlanningBoardPlant) {
+  return (await api.get<{ parts: GrindingPlanningBoardPairPart[] }>(`${pairsPath}/candidates`, { params: { plant } })).data;
 }
 
-export async function getKioskGrindingPlanningBoardPairStatus() {
-  return (await api.get<{ parts: CountedPairPart[] }>(`${pairsPath}/status`)).data;
+export async function getKioskGrindingPlanningBoardPairStatus(plant?: PlanningBoardPlant) {
+  return (await api.get<{ parts: CountedPairPart[] }>(`${pairsPath}/status`, { params: { plant } })).data;
 }
 
-export async function getKioskGrindingPlanningBoardPairSuggestions(partCode: string) {
-  return (await api.get<{ suggestions: CountedPairPart[] }>(`${pairsPath}/suggestions`, { params: { partCode } })).data;
+export async function getKioskGrindingPlanningBoardPairSuggestions(partCode: string, plant?: PlanningBoardPlant) {
+  return (await api.get<{ suggestions: CountedPairPart[] }>(`${pairsPath}/suggestions`, { params: { partCode, plant } })).data;
 }
 
 export async function createKioskGrindingPlanningBoardPair(pair: Omit<GrindingPlanningBoardPair, 'id'>) {

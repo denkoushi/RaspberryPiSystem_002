@@ -38,8 +38,9 @@ export type PlanningBoardTestBarControls = {
   reorder?: (item: GrindingPlanningBoardBar, target: GrindingPlanningBoardBar, placement: 'before' | 'after', fromShelf?: true) => void;
   disabled: boolean;
 };
-export function usePlanningBoardTestBars({ data, items = data?.items ?? [], enqueue, remember, disabled, testBarTiming }: {
+export function usePlanningBoardTestBars({ data, scope, items = data?.items ?? [], enqueue, remember, disabled, testBarTiming }: {
   data: Omit<GrindingPlanningBoardResponse, 'snapshotId' | 'nextCursor'> | undefined;
+  scope?: string;
   items?: GrindingPlanningBoardItem[];
   enqueue: ReturnType<typeof usePlanningBoardWriteQueue>['enqueue'];
   testBarTiming?: ReturnType<typeof usePlanningBoardWriteQueue>['testBarTiming'];
@@ -51,7 +52,7 @@ export function usePlanningBoardTestBars({ data, items = data?.items ?? [], enqu
   const refreshCandidates = () => {
     void queryClient?.invalidateQueries({ queryKey: productionScheduleQueryKeys.grindingPlanningBoardTestBarPartCandidates().slice(0, 1) });
   };
-  const [overlay, setOverlay] = useState<{ siteKey: string; stale: Set<string>; revision: string; bars: GrindingPlanningBoardTestBar[]; next: number; read: NonNullable<typeof testBarTiming>['read'] } | null>(null);
+  const [overlay, setOverlay] = useState<{ siteKey: string; scope?: string; stale: Set<string>; revision: string; bars: GrindingPlanningBoardTestBar[]; next: number; read: NonNullable<typeof testBarTiming>['read'] } | null>(null);
   const [pending, setPending] = useState<Array<{ id: number; siteKey: string; apply: (bars: GrindingPlanningBoardTestBar[]) => GrindingPlanningBoardTestBar[]; next?: number }>>([]);
   useEffect(() => { setPending([]); }, [data?.siteKey]);
   const pendingId = useRef(0);
@@ -60,7 +61,7 @@ export function usePlanningBoardTestBars({ data, items = data?.items ?? [], enqu
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const read = testBarTiming?.read;
   const sourceRevision = read?.board.sourceRevision ?? data?.sourceRevision;
-  const activeOverlay = overlay && data && sourceRevision && overlay.siteKey === data.siteKey && (!read || overlay.read === read) &&
+  const activeOverlay = overlay && data && sourceRevision && overlay.siteKey === data.siteKey && overlay.scope === scope && (!read || overlay.read === read) &&
     (overlay.stale.has(sourceRevision) || overlay.revision === sourceRevision || isOlderPlanningBoardRevision(sourceRevision, overlay.revision)) ? overlay : null;
   const latest = useRef({ data, activeOverlay, read }); latest.current = { data, activeOverlay, read };
   const acknowledged = useRef<{ siteKey: string | undefined; result: PlanningBoardWriteResult; read: typeof read } | null>(null);
@@ -74,10 +75,14 @@ export function usePlanningBoardTestBars({ data, items = data?.items ?? [], enqu
   const nextSequence = Math.max(activeOverlay?.next ?? read?.board.nextTestBarSequence ?? data?.nextTestBarSequence ?? 1, ...pendingHere.map((write) => write.next ?? 1));
   const accept = (result: PlanningBoardWriteResult) => {
     if (!result.testBars) return;
+    // Writes return all test bars for the site. Keep only lanes from the current board.
+    const board = latest.current.data;
+    const resources = board?.resources && new Set([...board.resources, ...(board.testBars ?? []).map(bar => bar.resourceCd)]);
+    const bars = resources ? result.testBars.filter(bar => resources.has(bar.resourceCd)) : result.testBars;
     acknowledged.current = { siteKey: latest.current.data?.siteKey, result, read: latest.current.read };
     if (offlineEnabled) void refreshRead('load').catch(() => undefined);
-    setOverlay((previous) => ({ siteKey: latest.current.data?.siteKey ?? '', stale: new Set([...previous?.stale ?? [], sourceRevision ?? '', previous?.revision ?? '']),
-      revision: result.sourceRevision ?? '', bars: result.testBars!, read: latest.current.read,
+    setOverlay((previous) => ({ scope, siteKey: latest.current.data?.siteKey ?? '', stale: new Set([...previous?.stale ?? [], sourceRevision ?? '', previous?.revision ?? '']),
+      revision: result.sourceRevision ?? '', bars, read: latest.current.read,
       next: result.nextTestBarSequence ?? latest.current.activeOverlay?.next ?? nextSequence }));
   };
   const mutate = (item: GrindingPlanningBoardTestBar, action: GrindingPlanningBoardTestBarAction, onSaved?: (result: GrindingPlanningBoardTestBarMutationResponse) => void, changes: Pick<GrindingPlanningBoardTestBarMutationRequest, 'restoreAfterItemId' | 'minutes' | 'partName' | 'mountedPalletNo'> = {}) => {

@@ -73,7 +73,7 @@ it('selects the highest ranked available suggestion and registers the pair', asy
   fireEvent.click(first);
 
   expect(await candidates.findByRole('button', { name: `${label(foot2)} 190製番` })).toHaveAttribute('aria-pressed', 'true');
-  expect(api.suggestions).toHaveBeenCalledWith(foot1.partCode);
+  expect(api.suggestions).toHaveBeenCalledWith(foot1.partCode, 'mishima');
   expect(candidates.queryByRole('button', { name: /250製番/ })).not.toBeInTheDocument();
   expect(screen.getByRole('button', { name: `2つ目 ${label(foot2)}` })).toBeEnabled();
   fireEvent.click(candidates.getByRole('button', { name: `${label(table)} 41製番` }));
@@ -97,7 +97,7 @@ it('uses kana and code keys in the fallback candidates and resets from the first
   fireEvent.click(screen.getByRole('button', { name: 'て', exact: true }));
   expect(candidates.queryByRole('button', { name: label(foot1) })).not.toBeInTheDocument();
   fireEvent.click(tableButton);
-  await waitFor(() => expect(api.suggestions).toHaveBeenCalledWith(table.partCode));
+  await waitFor(() => expect(api.suggestions).toHaveBeenCalledWith(table.partCode, 'mishima'));
   fireEvent.click(screen.getByRole('button', { name: '全部消す' }));
   fireEvent.click(screen.getByRole('button', { name: '英数' }));
   for (const key of 'MD00423') fireEvent.click(screen.getByRole('button', { name: key, exact: true }));
@@ -126,6 +126,6 @@ it('shows pair coverage and opens registered pairs from either list', async () =
   fireEvent.click(status.getByRole('button', { name: `${label(stand2)} ⇄ ${label(stand1)}` }));
   expect(screen.getByRole('button', { name: `1つ目 ${label(stand2)}` })).toBeEnabled();
   expect(screen.getByRole('button', { name: `2つ目 ${label(stand1)}` })).toBeDisabled();
-  expect(api.suggestions).not.toHaveBeenCalledWith(stand1.partCode);
-  expect(api.suggestions).not.toHaveBeenCalledWith(stand2.partCode);
+  expect(api.suggestions).not.toHaveBeenCalledWith(stand1.partCode, 'mishima');
+  expect(api.suggestions).not.toHaveBeenCalledWith(stand2.partCode, 'mishima');
 });

@@ -9,6 +9,7 @@ vi.mock('../policies/resource-category-policy.service.js', () => ({
 }));
 
 import { readRanks, readWinnerRowsByFseibans } from '../grinding-planning-board/source.js';
+import { planningPlantScope } from '../grinding-planning-board/shared.js';
 import { readPlanningSource } from '../grinding-planning-board/planning-source.js';
 import { fetchLeaderboardPlanningScopedParentRowIds } from '../leaderboard/leaderboard-row-selection.service.js';
 import { clearLeaderboardMaterializedWinnerCacheForTests } from '../leaderboard/leaderboard-materialized-winner-cache.js';
@@ -123,6 +124,9 @@ describe('planning source bounded winner scope', () => {
     queries.length = 0;
     expect(await readPlanningSource(params)).toEqual(source);
     expect(queries).toHaveLength(1); // Scope selection runs again, while both projections hit the cache.
+    const scoped = await readPlanningSource({ ...params, plantScope: planningPlantScope(new Set(['100']), 'mishima') });
+    expect(scoped.progressRows.map(row => row.rowId)).toEqual(['c', 'd']);
+    expect(queries.at(-1)?.values).toContainEqual(['100']);
     manualCompletion = false;
     const next = await readPlanningSource({ ...params, leaderboardGenerationToken: 'generation-b' });
     expect(next.progressRows[0]).toMatchObject({ rowId: 'a', isCompleted: false });

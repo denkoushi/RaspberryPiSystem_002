@@ -6,6 +6,7 @@ import { PLANNING_BOARD_MAX_DUE_OFFSET_DAYS } from '@raspi-system/shared-types';
 import { ApiError } from '../../../lib/errors.js';
 import { prisma } from '../../../lib/prisma.js';
 import { getResourceCategoryPolicy, isProductionScheduleCuttingResourceCd, isProductionScheduleGrindingResourceCd, normalizeProductionScheduleResourceCd } from '../policies/resource-category-policy.service.js';
+import { productionSchedulePlantSchema, type ProductionSchedulePlant } from '../plant.js';
 import { PRODUCTION_SCHEDULE_LOGICAL_KEY_COLUMNS, PRODUCTION_SCHEDULE_ROW_KEY_COLUMNS } from '../row-resolver/constants.js';
 import { buildGrindingPlanningBoardLogicalKey as buildProjectionLogicalKey, buildGrindingPlanningBoardRowItemId } from '../grinding-planning-board-projection.js';
 import type { GrindingPlanningBoardProjectionRanks, GrindingPlanningBoardProgressRow, GrindingPlanningBoardProjectionRow, GrindingPlanningBoardProjectionRowDetail } from '../grinding-planning-board-projection-input.types.js';
@@ -17,6 +18,18 @@ export const STRING_TRIM_CHARACTERS = '\u0009\u000a\u000b\u000c\u000d\u0020\u00a
 export const DEFAULT_PAGE_SIZE = 160;
 export const MAX_PAGE_SIZE = 640;
 export const MAX_ALTERNATE_RANK = 2_147_483_647;
+export const planningBoardPlantSchema = productionSchedulePlantSchema;
+export type PlanningBoardPlant = ProductionSchedulePlant;
+
+// マスタ未登録の行も従来どおり三島で扱う。列の候補と異なり、マスタへの登録は行の表示条件にしない。
+export function planningPlantScope(sendai: ReadonlySet<string>, plant: PlanningBoardPlant = 'mishima') {
+  const isSendai = plant === 'sendai';
+  const includes = (cd: string) => sendai.has(normalizeProductionScheduleResourceCd(cd)) === isSendai;
+  const where = (resource = Prisma.sql`"CsvDashboardRow"."rowData"->>'FSIGENCD'`) => Prisma.sql`
+    AND (UPPER(BTRIM(COALESCE(${resource}, ''), ${STRING_TRIM_CHARACTERS})) = ANY(${[...sendai]}::text[])) = ${isSendai}`;
+  return { includes, where };
+}
+
 export type ReusablePlanningPayload = {
   siteKey: string;
   generationToken: string;
@@ -25,6 +38,7 @@ export type ReusablePlanningPayload = {
   expiresAtMs: number;
   lastUsedAtMs: number;
   request: {
+    plant: PlanningBoardPlant;
     scheduleSource?: GrindingPlanningBoardScheduleSource;
     dueSource?: 'excel' | 'scaw';
     category: GrindingPlanningBoardCategory;

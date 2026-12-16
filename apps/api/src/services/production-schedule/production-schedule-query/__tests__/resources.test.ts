@@ -61,6 +61,14 @@ describe('production schedule resource codes cache', () => {
     });
   });
 
+  it('looks up Sendai names only when requested by the board', async () => {
+    vi.mocked(getSendaiResourceCds).mockResolvedValue(new Set(['BKPL', 'A5M']));
+    const result = await listProductionScheduleResources({ plant: 'sendai' });
+    expect(result.resources).toEqual(['BKPL', 'A5M']);
+    expect(getResourceNameMapByResourceCds).toHaveBeenCalledWith(['BKPL', 'A5M']);
+    expect((await listProductionScheduleResources({})).resources).toEqual(['R01', 'R02']);
+  });
+
   it('drops Sendai resources but keeps codes missing from the master', async () => {
     vi.mocked(prisma.$queryRaw).mockResolvedValue([{ resourceCd: 'R01' }, { resourceCd: 'a5m ' }, { resourceCd: 'NOMASTER' }]);
     vi.mocked(getSendaiResourceCds).mockResolvedValue(new Set(['A5M']));

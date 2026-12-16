@@ -1,4 +1,4 @@
-import { keepPreviousData, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   useCallback,
   useEffect,
@@ -31,12 +31,12 @@ import type {
   GrindingPlanningBoardResponse
 } from '@raspi-system/shared-types';
 
-export function useKioskGrindingPlanningBoardProcessChips(parts: GrindingPlanningBoardProcessChipsRequest['parts'], scheduleSource?: GrindingPlanningBoardScheduleSource, enabled = true) {
+export function useKioskGrindingPlanningBoardProcessChips(parts: GrindingPlanningBoardProcessChipsRequest['parts'], scheduleSource?: GrindingPlanningBoardScheduleSource, enabled = true, plant?: KioskGrindingPlanningBoardQuery['plant']) {
   return useQuery({
-    queryKey: productionScheduleQueryKeys.grindingPlanningBoardProcessChips(parts, scheduleSource),
+    queryKey: productionScheduleQueryKeys.grindingPlanningBoardProcessChips(parts, scheduleSource, plant),
     queryFn: () => getKioskGrindingPlanningBoardProcessChips({ parts }, scheduleSource),
     enabled: enabled && parts.length > 0,
-    placeholderData: keepPreviousData,
+    placeholderData: (previous, query) => !plant || query?.queryKey.at(-1) === plant ? previous : undefined,
     refetchOnWindowFocus: false,
     refetchInterval: LEADER_BOARD_SCHEDULE_REFETCH_MS
   });
@@ -58,14 +58,15 @@ export function useKioskGrindingPlanningBoard(
     refetchInterval: options?.refetchIntervalMs ?? 30000,
     staleTime: options?.staleTime,
     refetchOnWindowFocus: options?.refetchOnWindowFocus,
-    placeholderData: (previousData) => previousData
+    placeholderData: (previousData, previousQuery) =>
+      (previousQuery?.queryKey[1] as KioskGrindingPlanningBoardQuery | undefined)?.plant === params?.plant ? previousData : undefined
   });
 }
 
-export function useKioskGrindingPlanningBoardLoad(category: GrindingPlanningBoardCategory, scheduleSource?: GrindingPlanningBoardScheduleSource, enabled = true) {
+export function useKioskGrindingPlanningBoardLoad(category: GrindingPlanningBoardCategory, scheduleSource?: GrindingPlanningBoardScheduleSource, enabled = true, plant?: KioskGrindingPlanningBoardQuery['plant']) {
   return useQuery({
-    queryKey: productionScheduleQueryKeys.grindingPlanningBoardLoad(category, scheduleSource),
-    queryFn: () => getKioskGrindingPlanningBoardLoad(category, scheduleSource),
+    queryKey: productionScheduleQueryKeys.grindingPlanningBoardLoad(category, scheduleSource, plant),
+    queryFn: () => getKioskGrindingPlanningBoardLoad(category, scheduleSource, plant),
     enabled,
     refetchOnWindowFocus: false,
     staleTime: LEADER_BOARD_LEADER_PHASED_STALE_MS
@@ -120,7 +121,8 @@ export function useKioskGrindingPlanningBoardProgressive(
   const loadUnaffectedRevisionRef = useRef<{ paramsKey: string; revision: string } | null>(null);
   const paramsKey = useMemo(() => JSON.stringify(params ?? null), [params]);
   const mergedParamsKeyRef = useRef<string | null>(null);
-  const [mergedData, setMergedData] = useState<GrindingPlanningBoardResponse>();
+  const [merged, setMerged] = useState<{ data: GrindingPlanningBoardResponse; plant?: KioskGrindingPlanningBoardQuery['plant'] }>();
+  const mergedData = merged?.plant === params?.plant ? merged?.data : undefined;
   const displayedRef = useRef<{ paramsKey: string; data: GrindingPlanningBoardResponse; complete: boolean } | undefined>(undefined);
   const completeDataRef = useRef(new Map<string, { signature: string; data: GrindingPlanningBoardResponse }>());
   type Settlement = { paramsKey: string; updatedAt: number; data: GrindingPlanningBoardResponse | undefined; isError: boolean; error: unknown };
@@ -240,7 +242,7 @@ export function useKioskGrindingPlanningBoardProgressive(
       const complete = data.nextCursor == null;
       mergedParamsKeyRef.current = paramsKey;
       displayedRef.current = { paramsKey, data, complete };
-      setMergedData(data);
+      setMerged({ data, plant: stableParams?.plant });
       setIsComplete(complete);
       if (complete) {
         const cache = completeDataRef.current;
@@ -370,7 +372,7 @@ export function useKioskGrindingPlanningBoardSnapshot(
 }
 
 export function useKioskGrindingPlanningBoardSeibanCandidates(
-  params: { category: GrindingPlanningBoardCategory; completionFilter: 'all' | 'incomplete' } | undefined,
+  params: { plant?: KioskGrindingPlanningBoardQuery['plant']; category: GrindingPlanningBoardCategory; completionFilter: 'all' | 'incomplete' } | undefined,
   options?: { enabled?: boolean }
 ) {
   return useQuery({
@@ -379,7 +381,7 @@ export function useKioskGrindingPlanningBoardSeibanCandidates(
     enabled: (options?.enabled ?? true) && Boolean(params),
     placeholderData: (previousData, previousQuery) => {
       const previousParams = previousQuery?.queryKey?.[2] as typeof params;
-      return previousParams?.category === params?.category ? previousData : undefined;
+      return previousParams?.category === params?.category && previousParams?.plant === params?.plant ? previousData : undefined;
     },
     refetchInterval: 30000,
     refetchOnWindowFocus: false

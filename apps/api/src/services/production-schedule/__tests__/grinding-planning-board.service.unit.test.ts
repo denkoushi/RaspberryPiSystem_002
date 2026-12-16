@@ -909,6 +909,66 @@ describe('grinding planning board service orchestration', () => {
     ]);
   });
 
+  it('keeps Mishima unchanged with mixed rows and separates Sendai lanes, loads and snapshots', async () => {
+    const projection = await vi.importActual<typeof import('../grinding-planning-board-projection.js')>('../grinding-planning-board-projection.js');
+    const policy = await vi.importActual<typeof import('../policies/resource-category-policy.service.js')>('../policies/resource-category-policy.service.js');
+    mocks.projectGrindingPlanningBoard.mockImplementation(projection.projectGrindingPlanningBoard);
+    mocks.getResourceCategoryPolicy.mockResolvedValue({ grindingResourceCds: [...policy.GRINDING_RESOURCE_CDS], cuttingExcludedResourceCds: [] });
+    mocks.isProductionScheduleGrindingResourceCd.mockImplementation(policy.isProductionScheduleGrindingResourceCd);
+    mocks.isProductionScheduleCuttingResourceCd.mockImplementation(policy.isProductionScheduleCuttingResourceCd);
+    const master = [
+      { resourceCd: '305', resourceGroupCd: null }, { resourceCd: '021', resourceGroupCd: 'M-1' },
+      { resourceCd: 'BKPL', resourceGroupCd: ' s-1 ' }, { resourceCd: 'A5M', resourceGroupCd: 'S-2' }
+    ];
+    mocks.prisma.productionScheduleResourceMaster.findMany.mockResolvedValue(master);
+    const rows = master.map(({ resourceCd }) => ({ ...mocks.sourceRow, id: 'plant-' + resourceCd,
+      rowData: { ...mocks.sourceRow.rowData, FSIGENCD: resourceCd, FSIGENSHOYORYO: '30' } }));
+    let input = rows.slice(0, 2);
+    const [detail] = await mocks.prisma.csvDashboardRow.findMany();
+    const source = vi.spyOn(planningSource, 'readPlanningSource').mockImplementation(async () => ({
+      baseWhere: {} as never, generationToken: 'plants', rows: input, details: new Map(input.map(row => [row.id, detail])), progressRows: []
+    }));
+    const raw = mocks.prisma.$queryRaw.getMockImplementation()!;
+    mocks.prisma.$queryRaw.mockImplementation(async (sql, ...values) => JSON.stringify(sql).includes('effectiveItems')
+      ? input.map(({ rowData }) => ({ originalResourceCd: rowData.FSIGENCD, effectiveResourceCd: rowData.FSIGENCD,
+        itemCount: 1n, unknownItemCount: 0n, requiredMinutesSum: 30 })) : raw(sql, ...values));
+    const snapshotStore = createInMemoryLeaderboardShellSnapshotStore({ defaultTtlMs: 60_000 });
+    const params = { siteKey: 'site-a', category: 'all' as const, view: 'resource' as const, snapshotStore };
+    try {
+      const baseline = await getGrindingPlanningBoard(params);
+      expect(baseline.resources).toEqual(['021', '305']);
+      expect(baseline.items).toHaveLength(2);
+      expect(baseline.load.map(row => row.resourceCd)).toEqual(['021', '305']);
+      input = rows;
+      mocks.readGrindingPlanningBoardSnapshotGenerationToken.mockResolvedValue('mixed');
+      const legacy = await getGrindingPlanningBoard(params);
+      const mishima = await getGrindingPlanningBoard({ ...params, plant: 'mishima' });
+      for (const board of [legacy, mishima]) {
+        expect(board.resources).toEqual(baseline.resources);
+        expect(board.items).toEqual(baseline.items);
+        expect(board.load).toEqual(baseline.load);
+      }
+      expect(source).toHaveBeenCalledTimes(2);
+      const sendai = await getGrindingPlanningBoard({ ...params, plant: 'sendai' });
+      expect(sendai.resources).toEqual(['A5M', 'BKPL']);
+      expect(sendai.siteKey).toBe(mishima.siteKey);
+      expect(sendai.registeredFseibans).toEqual(mishima.registeredFseibans);
+      const fingerprint = (id: string) => snapshotStore.get(id)!.filterFingerprint;
+      expect(fingerprint(legacy.snapshotId)).toBe(fingerprint(mishima.snapshotId));
+      expect(fingerprint(sendai.snapshotId)).not.toBe(fingerprint(mishima.snapshotId));
+      expect(reusablePlanningPayloads.get(snapshotStore)?.get(fingerprint(sendai.snapshotId))?.request.plant).toBe('sendai');
+      await expect(getGrindingPlanningBoard({ ...params, snapshotId: sendai.snapshotId, cursor: 1 })).rejects.toMatchObject({ statusCode: 409 });
+      for (const [category, cd] of [['grinding', 'BKPL'], ['cutting', 'A5M']] as const) {
+        const query = { ...params, plant: 'sendai' as const, category };
+        const board = await getGrindingPlanningBoard(query);
+        expect(board.resources).toEqual([cd]);
+        expect(board.items.map(item => item.effectiveResourceCd)).toEqual([cd]);
+        expect(board.load.map(row => row.resourceCd)).toEqual([cd]);
+        expect((await getGrindingPlanningBoardLoad(query)).load).toEqual(board.load);
+      }
+    } finally { source.mockRestore(); }
+  });
+
   it('projects both categories, excludes invalid resources, and retains policy maps in snapshots', async () => {
     const actual = await vi.importActual<typeof import('../grinding-planning-board-projection.js')>('../grinding-planning-board-projection.js');
     mocks.projectGrindingPlanningBoard.mockImplementation(actual.projectGrindingPlanningBoard);
