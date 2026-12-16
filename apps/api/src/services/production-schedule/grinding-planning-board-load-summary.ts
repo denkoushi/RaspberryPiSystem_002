@@ -26,6 +26,13 @@ import { chunk } from '../../lib/chunk.js';
 import { addPlanningTestBarLoad } from './grinding-planning-board-load-test-bars.js';
 import { readWithoutJit, type JitControlledClient, type JitControlledQueryClient } from './grinding-planning-board-load-without-jit.js';
 
+/**
+ * A piece's denominator for splitting its row's minutes, as the board does: the row's order quantity, or for a
+ * linked later-process piece set (by set or by piece) without one, the set's quantity.
+ */
+const PIECE_TOTAL_QUANTITY_SQL = Prisma.sql`CASE WHEN pc."id" IS NULL THEN NULL ELSE COALESCE("supplement"."plannedQuantity",
+          CASE WHEN ps."sourcePieceSetId" IS NOT NULL OR pc."sourcePieceId" IS NOT NULL THEN ps."plannedQuantity" END) END AS "pieceTotalQuantity"`;
+
 export type GrindingPlanningBoardLoadSummaryRow = {
   /** Stable logical item id. Duplicate rows with this id are counted once. */
   itemId: string;
@@ -319,9 +326,7 @@ async function readAggregatedLoadSummary(params: {
         ${SESSAKU_PIECE_INCLUDE_SETUP_SQL},
         op_bars.*,
         "supplement"."plannedQuantity", pc."id" AS "pieceId", pc."quantity" AS "pieceQuantity", ps."quantityWarning",
-        -- A linked later-process piece set without its own order quantity splits by the set's quantity, as the board does.
-        CASE WHEN pc."id" IS NULL THEN NULL ELSE COALESCE("supplement"."plannedQuantity",
-          CASE WHEN ps."sourcePieceSetId" IS NOT NULL OR pc."sourcePieceId" IS NOT NULL THEN ps."plannedQuantity" END) END AS "pieceTotalQuantity"
+        ${PIECE_TOTAL_QUANTITY_SQL}
       FROM "CsvDashboardRow"
       LEFT JOIN "ProductionScheduleProgress" AS "p"
         ON "p"."csvDashboardRowId" = "CsvDashboardRow"."id"
@@ -552,8 +557,7 @@ async function readBaseGrindingPlanningBoardLoadSummary(
         op_bars.*,
         pc."id" AS "pieceId", pc."quantity" AS "pieceQuantity", ps."quantityWarning",
         "supplement"."plannedQuantity" AS "plannedQuantity",
-        CASE WHEN pc."id" IS NULL THEN NULL ELSE COALESCE("supplement"."plannedQuantity",
-          CASE WHEN ps."sourcePieceSetId" IS NOT NULL OR pc."sourcePieceId" IS NOT NULL THEN ps."plannedQuantity" END) END AS "pieceTotalQuantity"
+        ${PIECE_TOTAL_QUANTITY_SQL}
       FROM "CsvDashboardRow"
       LEFT JOIN "ProductionScheduleProgress" AS "p"
         ON "p"."csvDashboardRowId" = "CsvDashboardRow"."id"
