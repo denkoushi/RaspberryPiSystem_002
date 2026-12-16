@@ -17,6 +17,7 @@ import { isMachineSectionAssigned } from '../d-schedule-minutes/machine-section-
 import type { BoardDueSource } from '../d-schedule-minutes/resolve-board-due-date.js';
 import { type ProductionScheduleGrindingPlanningBoardOverride } from '@prisma/client';
 import type { GrindingPlanningBoardResourceMinutesResponse, GrindingPlanningBoardScheduleSource, GrindingPlanningBoardCategory, GrindingPlanningBoardItem, GrindingPlanningBoardLoad, GrindingPlanningBoardLoadResponse, GrindingPlanningBoardResponse, GrindingPlanningBoardView } from '@raspi-system/shared-types';
+import { PRODUCTION_SCHEDULE_PLANTS } from '@raspi-system/shared-types';
 import { ApiError } from '../../../lib/errors.js';
 import { prisma } from '../../../lib/prisma.js';
 import { logger } from '../../../lib/logger.js';
@@ -157,14 +158,12 @@ async function preparePlanningPayload(params: PlanningPayloadRequest, perf: Retu
 type PlanningPayloadContext = Awaited<ReturnType<typeof preparePlanningPayload>>;
 
 async function findReusablePlanningPayload(context: PlanningPayloadContext): Promise<ReusablePlanningPayload | undefined> {
-  const { params, perf, reusablePayloads, filterFingerprint, generationBeforeRead, pieceScope } = context;
+  const { params, reusablePayloads, filterFingerprint, generationBeforeRead } = context;
   const candidate = reusablePayloads.get(filterFingerprint);
-  if (candidate && candidate.siteKey === params.siteKey && candidate.expiresAtMs > Date.now() &&
-    candidate.generationToken === generationBeforeRead.generationToken) {
-    const generation = await perf.measure('generationSnapshot', () => readPlanningSnapshotGenerationToken(params.siteKey, pieceScope));
-    if (candidate.generationToken === generation) return candidate;
-  }
-  return undefined;
+  // generationBeforeRead was read at the start of this request, so the payload is current as of that read.
+  // A second read only narrowed the window of that read (about 300ms in production) and turned it into a 409.
+  return candidate && candidate.siteKey === params.siteKey && candidate.expiresAtMs > Date.now() &&
+    candidate.generationToken === generationBeforeRead.generationToken ? candidate : undefined;
 }
 
 async function buildPlanningPayload(context: PlanningPayloadContext): Promise<{ orderedIds: readonly string[]; payload: PlanningSnapshotPayload }> {
@@ -276,10 +275,14 @@ async function rewarmPlanningPayloads(siteKey: string, store: LeaderboardShellSn
     .filter(([, entry]) => entry.siteKey === siteKey && entry.expiresAtMs > Date.now())
     .sort((a, b) => b[1].lastUsedAtMs - a[1].lastUsedAtMs);
   // The startup warmup alone fills the board slots, so the last used single-seiban completed list gets its own.
-  const entries = [
-    ...candidates.filter(([, entry]) => !isCompletedList(entry)).slice(0, MAX_PLANNING_REWARM_ENTRIES),
-    ...candidates.filter(([, entry]) => isCompletedList(entry) && entry.request.requestedFseibans?.length === 1).slice(0, 1)
-  ];
+  // Each plant has its own slots, so terminals on one plant do not push the other plant's boards out.
+  const entries = PRODUCTION_SCHEDULE_PLANTS.flatMap((plant) => {
+    const onPlant = candidates.filter(([, entry]) => entry.request.plant === plant);
+    return [
+      ...onPlant.filter(([, entry]) => !isCompletedList(entry)).slice(0, MAX_PLANNING_REWARM_ENTRIES),
+      ...onPlant.filter(([, entry]) => isCompletedList(entry) && entry.request.requestedFseibans?.length === 1).slice(0, 1)
+    ];
+  });
   for (const [previousFingerprint, entry] of entries) {
     try {
       const { requestedFseibans, ...request } = entry.request;

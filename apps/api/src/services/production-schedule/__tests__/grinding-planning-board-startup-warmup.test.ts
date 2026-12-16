@@ -29,9 +29,9 @@ describe('grinding planning board startup warmup', () => {
   it('delays discovery, deduplicates persisted sites in SQL, and warms each request sequentially once', async () => {
     const calls: string[] = [];
     let active = 0;
-    const track = (kind: string) => async ({ siteKey, category }: { siteKey: string; category: string }) => {
+    const track = (kind: string) => async ({ siteKey, plant, category }: { siteKey: string; plant?: string; category: string }) => {
       expect(active++).toBe(0);
-      calls.push(`${siteKey}:${category}:${kind}`);
+      calls.push(`${siteKey}:${plant}:${category}:${kind}`);
       await Promise.resolve();
       active--;
     };
@@ -46,8 +46,8 @@ describe('grinding planning board startup warmup', () => {
     expect(mocks.query).toHaveBeenCalledTimes(1);
     expect(mocks.query.mock.calls[0]![0].sql).toContain('UNION');
     expect(mocks.query.mock.calls[0]![0].sql).toContain('ProductionScheduleGrindingPlanningBoardOverride');
-    expect(calls).toEqual(['persisted-site', 'override-site'].flatMap((site) =>
-      ['grinding', 'cutting', 'all'].flatMap((category) => [`${site}:${category}:payload`, `${site}:${category}:load`])));
+    expect(calls).toEqual(['mishima', 'sendai'].flatMap((plant) => ['persisted-site', 'override-site'].flatMap((site) =>
+      ['grinding', 'cutting', 'all'].flatMap((category) => [`${site}:${plant}:${category}:payload`, `${site}:${plant}:${category}:load`]))));
     expect(mocks.payload).toHaveBeenCalledWith(expect.objectContaining({
       view: 'resource', completionFilter: 'incomplete', includeLoad: false, includePieces: true
     }));
@@ -89,8 +89,8 @@ describe('grinding planning board startup warmup', () => {
     await vi.advanceTimersByTimeAsync(45_000);
     await expect(warmup.stop()).resolves.toBeUndefined();
     expect(mocks.warn).toHaveBeenCalledTimes(2);
-    expect(mocks.payload).toHaveBeenCalledTimes(6);
-    expect(mocks.load).toHaveBeenCalledTimes(6);
+    expect(mocks.payload).toHaveBeenCalledTimes(12);
+    expect(mocks.load).toHaveBeenCalledTimes(12);
   });
 
   it.each(['query', 'payload', 'load'] as const)('drains an active %s on shutdown without starting subsequent work', async (stage) => {
