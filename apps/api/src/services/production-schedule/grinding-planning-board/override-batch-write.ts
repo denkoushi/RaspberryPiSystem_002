@@ -87,6 +87,8 @@ export async function writeRankOverrides(
   const saved = await client.productionScheduleGrindingPlanningBoardOverride.findMany({ where: {
     csvDashboardId: PRODUCTION_SCHEDULE_DASHBOARD_ID, siteKey: changed[0]!.siteKey, itemKey: { in: changed.map((row) => row.itemKey) }
   } });
+  // A missing row would hand back a stale version and revision as if saved; abort the transaction instead.
+  if (saved.length !== changed.length) throw new Error(`planning board rank write read back ${saved.length} of ${changed.length} rows`);
   for (const row of saved) overrides.set(row.itemKey, row);
   return overrides;
 }

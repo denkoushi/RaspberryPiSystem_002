@@ -13,7 +13,8 @@ const databaseName = (() => {
     return '';
   }
 })();
-const hasDedicatedDatabase = Boolean(testDatabaseUrl) && !['borrow_return', 'postgres', 'template1'].includes(databaseName);
+// Writes shared dashboard and master rows: run only against a database whose name marks it as a test database.
+const hasDedicatedDatabase = Boolean(testDatabaseUrl) && /test/i.test(databaseName) && !['borrow_return', 'postgres', 'template1'].includes(databaseName);
 const originalDatabaseUrl = process.env.DATABASE_URL;
 let dbClient: import('@prisma/client').PrismaClient | undefined;
 let boardService: typeof import('../grinding-planning-board.service.js') | undefined;
