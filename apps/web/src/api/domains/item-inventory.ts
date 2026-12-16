@@ -114,13 +114,13 @@ export type InventoryHistoryEntry = {
 export type InventoryMovementTransaction = Omit<InventoryHistoryEntry, 'inventoryItem' | 'compartment'>
   & Partial<Pick<InventoryHistoryEntry, 'inventoryItem' | 'compartment'>>;
 
-export async function resolveInventoryTag(uid: string) {
-  const { data } = await api.get<{ tag: ResolvedInventoryTag | null }>('/item-inventory/tags/resolve', { params: { uid } });
+export async function resolveInventoryTag(uid: string, plant: ProductionSchedulePlant = 'mishima') {
+  const { data } = await api.get<{ tag: ResolvedInventoryTag | null }>('/item-inventory/tags/resolve', { params: { plant, uid } });
   return data.tag;
 }
 
-export async function resolveInventoryLabelNumber(labelNumber: string) {
-  const { data } = await api.get<{ tag: InventoryTag }>(`/item-inventory/compartments/by-label/${labelNumber}`);
+export async function resolveInventoryLabelNumber(labelNumber: string, plant: ProductionSchedulePlant = 'mishima') {
+  const { data } = await api.get<{ tag: InventoryTag }>(`/item-inventory/compartments/by-label/${labelNumber}`, { params: { plant } });
   return data.tag;
 }
 
@@ -141,23 +141,23 @@ export async function readInventoryPhotoRegion(input: InventoryPhotoSource & { p
   return data;
 }
 
-export async function setInventoryReorderPoint(id: string, reorderPoint: number | null, accessPassword?: string) {
-  const { data } = await api.put(`/item-inventory/compartments/${id}/reorder-point`, { reorderPoint }, { headers: inventorySettingsHeaders(accessPassword) });
+export async function setInventoryReorderPoint(id: string, reorderPoint: number | null, accessPassword?: string, plant: ProductionSchedulePlant = 'mishima') {
+  const { data } = await api.put(`/item-inventory/compartments/${id}/reorder-point`, { plant, reorderPoint }, { headers: inventorySettingsHeaders(accessPassword) });
   return data;
 }
 
-export async function setInventoryOrdered(id: string, ordered: boolean, accessPassword?: string) {
-  const { data } = await api.put(`/item-inventory/compartments/${id}/ordered`, { ordered }, { headers: inventorySettingsHeaders(accessPassword) });
+export async function setInventoryOrdered(id: string, ordered: boolean, accessPassword?: string, plant: ProductionSchedulePlant = 'mishima') {
+  const { data } = await api.put(`/item-inventory/compartments/${id}/ordered`, { plant, ordered }, { headers: inventorySettingsHeaders(accessPassword) });
   return data;
 }
 
-export async function restockInventoryCompartment(input: { id: string; quantity: number; idempotencyKey: string }, accessPassword?: string) {
-  const { data } = await api.post<{ transaction: InventoryMovementTransaction; replayed: boolean }>(`/item-inventory/compartments/${input.id}/restock`, { quantity: input.quantity, idempotencyKey: input.idempotencyKey }, { headers: inventorySettingsHeaders(accessPassword) });
+export async function restockInventoryCompartment(input: { id: string; quantity: number; idempotencyKey: string }, accessPassword?: string, plant: ProductionSchedulePlant = 'mishima') {
+  const { data } = await api.post<{ transaction: InventoryMovementTransaction; replayed: boolean }>(`/item-inventory/compartments/${input.id}/restock`, { plant, quantity: input.quantity, idempotencyKey: input.idempotencyKey }, { headers: inventorySettingsHeaders(accessPassword) });
   return data;
 }
 
-export async function getInventoryItems(plant: ProductionSchedulePlant = 'mishima') {
-  const { data } = await api.get<{ items: InventoryItem[] }>('/item-inventory/items', { params: { plant } });
+export async function getInventoryItems(plant: ProductionSchedulePlant = 'mishima', catalog = false) {
+  const { data } = await api.get<{ items: InventoryItem[] }>('/item-inventory/items', { params: { plant, catalog: catalog || undefined } });
   return data.items;
 }
 
@@ -240,8 +240,8 @@ export async function updateInventoryItemDetails(itemId: string, details: Partia
   return data;
 }
 
-export async function getInventoryTags() {
-  const { data } = await api.get<{ tags: InventoryTag[] }>('/item-inventory/tags');
+export async function getInventoryTags(plant: ProductionSchedulePlant = 'mishima') {
+  const { data } = await api.get<{ tags: InventoryTag[] }>('/item-inventory/tags', { params: { plant } });
   return data.tags;
 }
 
@@ -294,15 +294,16 @@ export async function reorderInventoryItemPhotos(itemId: string, photoIds: strin
   return data.result;
 }
 
-export async function getInventoryHistory(limit = 100, compartmentId?: string) {
+export async function getInventoryHistory(limit = 100, compartmentId?: string, plant: ProductionSchedulePlant = 'mishima') {
   const { data } = await api.get<{ history: InventoryHistoryEntry[] }>('/item-inventory/history', {
-    params: compartmentId ? { limit, compartmentId } : { limit },
+    params: { limit, compartmentId, plant },
   });
   return data.history;
 }
 
-export async function getInventoryImportMessages(accessPassword?: string) {
+export async function getInventoryImportMessages(accessPassword?: string, plant: ProductionSchedulePlant = 'mishima') {
   const { data } = await api.get<{ messages: Array<{ id: string; gmailMessageId: string; outcome: string; errorMessage: string | null; updatedAt: string }> }>('/item-inventory/import-messages', {
+    params: { plant },
     headers: inventorySettingsHeaders(accessPassword)
   });
   return data.messages;
@@ -313,8 +314,8 @@ export async function ingestInventoryMail(messageId?: string) {
   return data.result;
 }
 
-export async function setInventoryImportMessageDismissed(id: string, dismissed: boolean, accessPassword?: string) {
-  const { data } = await api.put(`/item-inventory/import-messages/${id}/dismissed`, { dismissed }, {
+export async function setInventoryImportMessageDismissed(id: string, dismissed: boolean, accessPassword?: string, plant: ProductionSchedulePlant = 'mishima') {
+  const { data } = await api.put(`/item-inventory/import-messages/${id}/dismissed`, { plant, dismissed }, {
     headers: inventorySettingsHeaders(accessPassword)
   });
   return data;
@@ -343,8 +344,8 @@ export async function registerInventoryImport(id: string, input: {
   toolName?: string;
   workMaterial?: string;
   toolSize?: string;
-}, accessPassword?: string) {
-  const { data } = await api.post<{ result: { mode: 'NEW_ITEM' | 'EXISTING_ITEM'; item: Omit<InventoryItemSummary, 'photos'>; compartment?: { id: string; labelNumber: number } } }>(`/item-inventory/imports/${id}/register`, input, {
+}, accessPassword?: string, plant: ProductionSchedulePlant = 'mishima') {
+  const { data } = await api.post<{ result: { mode: 'NEW_ITEM' | 'EXISTING_ITEM'; item: Omit<InventoryItemSummary, 'photos'>; compartment?: { id: string; labelNumber: number } } }>(`/item-inventory/imports/${id}/register`, { ...input, plant }, {
     headers: inventorySettingsHeaders(accessPassword)
   });
   return data.result;
@@ -356,8 +357,8 @@ export async function bindInventoryCompartment(input: {
   drawerId: string;
   itemTagUid: string;
   initialQuantity: number;
-}, accessPassword?: string) {
-  const { data } = await api.post<{ result: unknown }>('/item-inventory/compartments', input, {
+}, accessPassword?: string, plant: ProductionSchedulePlant = 'mishima') {
+  const { data } = await api.post<{ result: unknown }>('/item-inventory/compartments', { ...input, plant }, {
     headers: inventorySettingsHeaders(accessPassword)
   });
   return data.result;
@@ -377,8 +378,8 @@ export async function renameInventoryArea(from: string, to: string, accessPasswo
   return data;
 }
 
-export async function createInventoryDrawer(input: { shelfId: string; drawerNumber: number }, accessPassword?: string) {
-  const { data } = await api.post('/item-inventory/locations/drawers', input, {
+export async function createInventoryDrawer(input: { shelfId: string; drawerNumber: number }, accessPassword?: string, plant: ProductionSchedulePlant = 'mishima') {
+  const { data } = await api.post('/item-inventory/locations/drawers', { ...input, plant }, {
     headers: inventorySettingsHeaders(accessPassword)
   });
   return data;
@@ -425,22 +426,25 @@ export async function processInventoryTouchTransaction(input: {
   return data;
 }
 
-export async function deleteInventoryDrawer(id: string, accessPassword?: string) {
+export async function deleteInventoryDrawer(id: string, accessPassword?: string, plant: ProductionSchedulePlant = 'mishima') {
   const { data } = await api.delete<{ result: { id: string } }>(`/item-inventory/drawers/${id}`, {
+    params: { plant },
     headers: inventorySettingsHeaders(accessPassword)
   });
   return data.result;
 }
 
-export async function deleteInventoryShelf(id: string, accessPassword?: string) {
+export async function deleteInventoryShelf(id: string, accessPassword?: string, plant: ProductionSchedulePlant = 'mishima') {
   const { data } = await api.delete<{ result: { id: string } }>(`/item-inventory/shelves/${id}`, {
+    params: { plant },
     headers: inventorySettingsHeaders(accessPassword)
   });
   return data.result;
 }
 
-export async function deleteInventoryTag(id: string, accessPassword?: string) {
+export async function deleteInventoryTag(id: string, accessPassword?: string, plant: ProductionSchedulePlant = 'mishima') {
   const { data } = await api.delete<{ result: { id: string } }>(`/item-inventory/tags/${id}`, {
+    params: { plant },
     headers: inventorySettingsHeaders(accessPassword)
   });
   return data.result;
@@ -460,8 +464,8 @@ export async function restoreInventoryImport(id: string, accessPassword?: string
   return data.result;
 }
 
-export async function cancelInventoryTransaction(id: string, accessPassword?: string) {
-  const { data } = await api.post<{ transaction: InventoryMovementTransaction }>(`/item-inventory/transactions/${id}/cancel`, undefined, {
+export async function cancelInventoryTransaction(id: string, accessPassword?: string, plant: ProductionSchedulePlant = 'mishima') {
+  const { data } = await api.post<{ transaction: InventoryMovementTransaction }>(`/item-inventory/transactions/${id}/cancel`, { plant }, {
     headers: inventorySettingsHeaders(accessPassword)
   });
   return data;
@@ -470,22 +474,23 @@ export async function cancelInventoryTransaction(id: string, accessPassword?: st
 export async function correctInventoryStock(
   input: { compartmentId: string; desiredQuantity: number; expectedBeforeQuantity?: number; note?: string },
   accessPassword?: string,
+  plant: ProductionSchedulePlant = 'mishima',
 ) {
-  const { data } = await api.post<{ transaction: InventoryHistoryEntry }>('/item-inventory/corrections', input, {
+  const { data } = await api.post<{ transaction: InventoryHistoryEntry }>('/item-inventory/corrections', { ...input, plant }, {
     headers: inventorySettingsHeaders(accessPassword)
   });
   return data;
 }
 
-export async function moveInventoryCompartment(id: string, drawerId: string, accessPassword?: string) {
-  const { data } = await api.put(`/item-inventory/compartments/${id}/location`, { drawerId }, {
+export async function moveInventoryCompartment(id: string, drawerId: string, accessPassword?: string, plant: ProductionSchedulePlant = 'mishima') {
+  const { data } = await api.put(`/item-inventory/compartments/${id}/location`, { plant, drawerId }, {
     headers: inventorySettingsHeaders(accessPassword)
   });
   return data;
 }
 
-export async function replaceInventoryItemTag(id: string, uid: string, accessPassword?: string) {
-  const { data } = await api.put(`/item-inventory/compartments/${id}/tag`, { uid }, {
+export async function replaceInventoryItemTag(id: string, uid: string, accessPassword?: string, plant: ProductionSchedulePlant = 'mishima') {
+  const { data } = await api.put(`/item-inventory/compartments/${id}/tag`, { plant, uid }, {
     headers: inventorySettingsHeaders(accessPassword)
   });
   return data;

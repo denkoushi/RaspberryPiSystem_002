@@ -42,7 +42,7 @@ function makeDb(options: { stock?: number; reorderPoint?: number | null; reorder
     inventoryItem: { findUnique: vi.fn() },
     inventoryDrawer: { findUnique: vi.fn() },
     inventoryCompartment: {
-      findUnique: vi.fn(async ({ where }: { where: { id: string } }) => (where.id === state.compartment.id ? { ...state.compartment } : null)),
+      findUnique: vi.fn(async ({ where }: { where: { id: string } }) => (where.id === state.compartment.id ? { ...state.compartment, drawer: { shelf: { plant: 'mishima' } } } : null)),
       update: vi.fn(async ({ data }: { data: { stockQuantity?: number; lastIssuedAt?: Date | null } }) => {
         Object.assign(state.compartment, data);
         return { ...state.compartment };
@@ -71,6 +71,16 @@ beforeEach(() => {
 });
 
 describe('processTransaction tag validation', () => {
+  it.each([false, true])('rejects cross-plant issues and restocks before writing (restock=%s)', async restock => {
+    const { db, tx, state } = makeDb();
+    await expect(processTouchTransaction(db as never, { plant: 'sendai', compartmentId: 'comp-1', quantity: 1, restock }))
+      .rejects.toThrow('三島の棚の品物です');
+    tx.inventoryCompartment.findUnique.mockResolvedValueOnce({ ...state.compartment, drawer: { shelf: { plant: 'sendai' } } });
+    await expect(processTouchTransaction(db as never, { compartmentId: 'comp-1', quantity: 1, restock }))
+      .rejects.toThrow('仙台の棚の品物です');
+    expect(tx.inventoryCompartment.update).not.toHaveBeenCalled();
+  });
+
   it('requires the restock tag before starting a transaction when restocking', async () => {
     const { db } = makeDb();
     await expect(processTransaction(db as never, { itemTagUid: 'item-uid', quantityTagUid: 'qty-uid', restock: true, restockTagUid: '  ' }))

@@ -158,6 +158,22 @@ describe('ItemInventoryGmailIngestionService', () => {
     expect(payloadCreate.mock.calls[0][0].data.manifest.location).toBe(' 30041R_2ＭＦ-Ｐ ');
   });
 
+  it('retains Sendai on errors before a payload exists', async () => {
+    const { db, messageStore } = createFakeDb(new Map());
+    const gmail = {
+      searchMessagesAll: vi.fn().mockResolvedValue(['sendai']),
+      getMessage: vi.fn().mockResolvedValue({ payload: { headers: [
+        { name: 'From', value: 'sender@thkintechs.co.jp' },
+        { name: 'Authentication-Results', value: 'mx.google.com; dmarc=pass' },
+        { name: 'Subject', value: '[ItemlistRaspi-photo-sendai]' },
+      ] } }),
+    };
+    resolvePacketMock.mockRejectedValueOnce(new Error('missing'));
+    const service = new ItemInventoryGmailIngestionService(vi.fn().mockResolvedValue(gmail), db as never);
+    await service.runOnce({ config: config(), allowWait: true });
+    expect(messageStore.get('sendai')).toMatchObject({ outcome: 'RETRYABLE', errorMessage: '[仙台] missing' });
+  });
+
   it('keeps a dismissed payload dismissed on same-message and same-content resends', async () => {
     const payload = { id: 'dismissed-payload', status: 'DISMISSED' };
     const { db, payloadCreate } = createFakeDb(new Map([['original', {

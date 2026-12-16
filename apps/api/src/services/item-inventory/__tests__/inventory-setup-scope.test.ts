@@ -82,7 +82,7 @@ describe('import message dismissal', () => {
   it('preserves the record and outcome, hides it and restores it', async () => {
     const record = { id: 'message', outcome: 'RETRYABLE', dismissedAt: null as Date | null };
     const db = { inventoryImportMessage: {
-      findUnique: vi.fn().mockResolvedValue(record),
+      findFirst: vi.fn().mockResolvedValue(record),
       update: vi.fn(async ({ data }: any) => Object.assign(record, data)),
       findMany: vi.fn(async ({ where }: any) => record.dismissedAt === where.dismissedAt ? [record] : []),
     } };
@@ -93,7 +93,7 @@ describe('import message dismissal', () => {
     expect(await service.listImportMessages()).toEqual([]);
     await service.setImportMessageDismissed('message', false);
     expect(await service.listImportMessages()).toEqual([record]);
-    db.inventoryImportMessage.findUnique.mockResolvedValue(null);
+    db.inventoryImportMessage.findFirst.mockResolvedValue(null);
     await expect(service.setImportMessageDismissed('missing', true)).rejects.toMatchObject({ statusCode: 404 });
   });
 });

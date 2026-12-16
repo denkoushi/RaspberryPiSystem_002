@@ -93,7 +93,7 @@ function InventoryScreen({ onPlantChange, queuedEventKeyRef }: {
   const machineOptional = (tag: InventoryTag | null) => Boolean(departmentsQuery.isSuccess && !departmentsQuery.isFetching && tag?.compartment && departmentsQuery.data?.includes(splitArea(tag.compartment.area).machine));
   const machinesQuery = useInventoryMachines();
   const machines = machinesQuery.data ?? [];
-  const machineRequired = plant === 'sendai' || machines.length > 0;
+  const machineRequired = machines.length > 0;
   const machinesLoading = machinesQuery.data === undefined && machinesQuery.isLoading;
   const [machineId, setMachineId] = useState<string | null>(null);
   const machineRef = useRef<string | null>(null);
@@ -106,7 +106,14 @@ function InventoryScreen({ onPlantChange, queuedEventKeyRef }: {
     return () => window.clearTimeout(timer);
   }, [machineNudge]);
   const selectMachine = (id: string | null) => {
-    machineRef.current = id && machines.some(machine => machine.id === id) ? id : null;
+    if (id && !machines.some(machine => machine.id === id)) {
+      setMessage(plant === 'sendai' ? '三島の加工機です' : '仙台の加工機です');
+      setMessageKind('error');
+      playInventoryTone('error');
+      return;
+    }
+    if (id) setMessageKind('info');
+    machineRef.current = id;
     setMachineId(machineRef.current);
   };
   const canIssue = (allowNfcRestock = true) => {
@@ -385,14 +392,14 @@ function InventoryScreen({ onPlantChange, queuedEventKeyRef }: {
     setNumberBusy(true);
     setNumberError(null);
     try {
-      const tag = await resolveInventoryLabelNumber(numberInput);
+      const tag = await resolveInventoryLabelNumber(numberInput, plant);
       if (!mountedRef.current || generation !== numberLookupRef.current) return;
       if (!tag?.compartment) { setNumberError('この番号の品物はありません'); return; }
       // Feed the resolved ITEM through exactly the same queue as an item-tag scan.
       eventQueueRef.current.push({ uid: tag.uid, timestamp: new Date().toISOString(), inventoryTag: tag });
       await drainEventsRef.current();
     } catch (error) {
-      if (mountedRef.current && generation === numberLookupRef.current) setNumberError((error as { response?: { status?: number } })?.response?.status === 404 ? 'この番号の品物はありません' : '通信できませんでした');
+      if (mountedRef.current && generation === numberLookupRef.current) setNumberError((error as { response?: { status?: number } })?.response?.status === 404 ? 'この番号の品物はありません' : isClientError(error) ? messageFromError(error) : '通信できませんでした');
     } finally { if (mountedRef.current) setNumberBusy(false); }
   };
   const pickPending = useCallback((candidate: InventoryImportSummary) => navigate('/kiosk/inventory/settings', { state: { importId: candidate.id } }), [navigate]);

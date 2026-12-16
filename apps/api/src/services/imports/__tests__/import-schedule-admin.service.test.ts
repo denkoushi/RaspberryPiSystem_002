@@ -96,6 +96,15 @@ describe('ImportScheduleAdminService', () => {
     ).rejects.toMatchObject({ statusCode: 409 });
   });
 
+  it.each(['[ItemlistRaspi-photo]', '[ItemlistRaspi-photo-sendai]'])('saves the dedicated inventory schedule for %s', async source => {
+    const store = { load: vi.fn(async () => createBaseConfig()), save: vi.fn(async () => {}) };
+    const service = new ImportScheduleAdminService(store, () => ({ reload: vi.fn(), runImport: vi.fn() }));
+    const targets = [{ type: 'itemInventoryGmail' as const, source }];
+    const result = await service.createSchedule({ id: 'inventory-photo', provider: 'gmail', targets, schedule: '0 5 * * *' });
+    expect(result.schedule.targets).toEqual(targets);
+    expect(store.save).toHaveBeenCalledWith(expect.objectContaining({ csvImports: expect.arrayContaining([result.schedule]) }));
+  });
+
   it('createSchedule: Gmailの予約件名へ一致するフォールバック件名を拒否する', async () => {
     const config = createBaseConfig();
     const store = {

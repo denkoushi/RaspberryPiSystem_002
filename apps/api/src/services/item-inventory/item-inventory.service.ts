@@ -24,19 +24,19 @@ export class ItemInventoryService {
 
   private async serializable<T>(work: (tx: Prisma.TransactionClient) => Promise<T>): Promise<T> { return runSerializable(this.db, work); }
 
-  async setReorderPoint(id: string, reorderPoint: number | null) { return setReorderPoint(this.db, id, reorderPoint); }
+  async setReorderPoint(id: string, reorderPoint: number | null, plant?: ProductionSchedulePlant) { return setReorderPoint(this.db, id, reorderPoint, plant); }
 
-  async setOrdered(id: string, ordered: boolean) { return setOrdered(this.db, id, ordered); }
+  async setOrdered(id: string, ordered: boolean, plant?: ProductionSchedulePlant) { return setOrdered(this.db, id, ordered, plant); }
 
-  async resolveTag(uid: string) { return resolveTag(this.db, uid); }
+  async resolveTag(uid: string, plant?: ProductionSchedulePlant) { return resolveTag(this.db, uid, plant); }
 
   async listMachines(clientId: string, plant?: ProductionSchedulePlant) { return listMachines(this.db, clientId, plant); }
 
   async saveMachineOrder(clientId: string, machineIds: string[], plant?: ProductionSchedulePlant) { return saveMachineOrder(this.db, clientId, machineIds, plant); }
 
-  async resolveCompartmentByLabelNumber(labelNumber: number) { return resolveCompartmentByLabelNumber(this.db, labelNumber); }
+  async resolveCompartmentByLabelNumber(labelNumber: number, plant?: ProductionSchedulePlant) { return resolveCompartmentByLabelNumber(this.db, labelNumber, plant); }
 
-  async listTags() { return listTags(this.db); }
+  async listTags(plant?: ProductionSchedulePlant) { return listTags(this.db, plant); }
 
   async listLocations(plant?: ProductionSchedulePlant) { return listLocations(this.db, plant); }
 
@@ -55,15 +55,15 @@ export class ItemInventoryService {
   }
 
 
-  async listItems(plant?: ProductionSchedulePlant) { return listItems(this.db, plant); }
+  async listItems(plant?: ProductionSchedulePlant, catalog = false) { return listItems(this.db, plant, catalog); }
 
   async deleteItem(itemId: string, plant?: ProductionSchedulePlant) { return deleteItem(this.db, itemId, plant); }
 
-  async deleteDrawer(id: string) { return deleteDrawer(this.db, id); }
+  async deleteDrawer(id: string, plant?: ProductionSchedulePlant) { return deleteDrawer(this.db, id, plant); }
 
-  async deleteShelf(id: string) { return deleteShelf(this.db, id); }
+  async deleteShelf(id: string, plant?: ProductionSchedulePlant) { return deleteShelf(this.db, id, plant); }
 
-  async deleteTag(id: string) { return deleteTag(this.db, id); }
+  async deleteTag(id: string, plant?: ProductionSchedulePlant) { return deleteTag(this.db, id, plant); }
 
   async dismissImport(id: string) { return dismissImport(this.db, id); }
 
@@ -88,11 +88,11 @@ export class ItemInventoryService {
 
   async reorderInventoryItemPhotos(itemId: string, photoIds: string[]) { return reorderInventoryItemPhotos(this.db, itemId, photoIds); }
 
-  async setImportMessageDismissed(id: string, dismissed: boolean) { return setImportMessageDismissed(this.db, id, dismissed); }
+  async setImportMessageDismissed(id: string, dismissed: boolean, plant?: ProductionSchedulePlant) { return setImportMessageDismissed(this.db, id, dismissed, plant); }
 
-  async listImportMessages() { return listImportMessages(this.db); }
+  async listImportMessages(plant?: ProductionSchedulePlant) { return listImportMessages(this.db, plant); }
 
-  async listHistory(limit = 100, filter: { compartmentId?: string } = {}) { return listHistory(this.db, limit, filter); }
+  async listHistory(limit = 100, filter: { plant?: ProductionSchedulePlant; compartmentId?: string } = {}) { return listHistory(this.db, limit, filter); }
 
   /** Pre-registered choices plus values already used, for each field offered in the kiosk pop-up. */
   async listToolFieldOptions(scope: InventoryToolScope = 'default'): Promise<Record<InventoryOptionField, string[]>> { return listToolFieldOptions(this.db, scope); }
@@ -133,13 +133,14 @@ export class ItemInventoryService {
   /** Rename an area (every shelf in it). Drawers, compartments, stock and tags stay attached. */
   async renameArea(from: string, to: string, plant?: ProductionSchedulePlant) { return renameArea(this.db, from, to, plant); }
 
-  async createDrawer(shelfId: string, drawerNumber: number) { return createDrawer(this.db, shelfId, drawerNumber); }
+  async createDrawer(shelfId: string, drawerNumber: number, plant?: ProductionSchedulePlant) { return createDrawer(this.db, shelfId, drawerNumber, plant); }
 
   async upsertQuantityTag(uid: string, quantity: number) { return upsertQuantityTag(this.db, uid, quantity); }
 
   async upsertRestockTag(uid: string) { return upsertRestockTag(this.db, uid); }
 
   async registerImport(input: {
+    plant?: ProductionSchedulePlant;
     payloadId: string;
     mode: 'NEW_ITEM' | 'EXISTING_ITEM';
     itemId?: string;
@@ -160,6 +161,7 @@ export class ItemInventoryService {
   }) { return registerImport(this.db, input); }
 
   async bindCompartment(input: {
+    plant?: ProductionSchedulePlant;
     itemId: string;
     shelfId: string;
     drawerId: string;
@@ -201,17 +203,17 @@ export class ItemInventoryService {
     }>,
   ) { return processStockTransaction(this.db, input, resolveMovement); }
 
-  async cancelTransaction(id: string, actor: InventoryActor, options: { allowAnyClient?: boolean } = {}) { return cancelTransaction(this.db, id, actor, options); }
+  async cancelTransaction(id: string, actor: InventoryActor, options: { plant?: ProductionSchedulePlant; allowAnyClient?: boolean } = {}) { return cancelTransaction(this.db, id, actor, options); }
 
   async correctStock(
     compartmentId: string,
     desiredQuantity: number,
     actor: InventoryActor,
     note?: string,
-    options: { expectedBeforeQuantity?: number } = {},
+    options: { plant?: ProductionSchedulePlant; expectedBeforeQuantity?: number } = {},
   ) { return correctStock(this.db, compartmentId, desiredQuantity, actor, note, options); }
 
-  async moveLocation(compartmentId: string, drawerId: string, actor: InventoryActor) { return moveLocation(this.db, compartmentId, drawerId, actor); }
+  async moveLocation(compartmentId: string, drawerId: string, actor: InventoryActor, plant?: ProductionSchedulePlant) { return moveLocation(this.db, compartmentId, drawerId, actor, plant); }
 
-  async replaceItemTag(compartmentId: string, uid: string, actor: InventoryActor) { return replaceItemTag(this.db, compartmentId, uid, actor); }
+  async replaceItemTag(compartmentId: string, uid: string, actor: InventoryActor, plant?: ProductionSchedulePlant) { return replaceItemTag(this.db, compartmentId, uid, actor, plant); }
 }

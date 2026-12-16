@@ -21,7 +21,7 @@ function mockDb() {
     measuringInstrumentTag: { findFirst: vi.fn().mockResolvedValue(null) },
     riggingGearTag: { findFirst: vi.fn().mockResolvedValue(null) },
     inventoryNfcTag: { findUnique: vi.fn().mockResolvedValue(null) },
-    inventoryCompartment: { findUnique: vi.fn().mockResolvedValue({ id: 'c', inventoryItemId: 'i', stockQuantity: 5 }), update: vi.fn().mockResolvedValue({ stockQuantity: 3 }) },
+    inventoryCompartment: { findUnique: vi.fn().mockResolvedValue({ id: 'c', inventoryItemId: 'i', stockQuantity: 5, drawer: { shelf: { plant: 'mishima' } } }), update: vi.fn().mockResolvedValue({ stockQuantity: 3 }) },
     inventoryTransaction: { findUnique: vi.fn(), findFirst: vi.fn(), create: vi.fn(async ({ data }) => data) },
     $queryRaw: vi.fn(),
     $transaction: vi.fn(),
@@ -77,6 +77,7 @@ describe('kiosk inventory machines', () => {
   });
 
   it('checks the selected plant before issuing stock', async () => {
+    db.inventoryCompartment.findUnique.mockResolvedValue({ id: 'c', inventoryItemId: 'i', stockQuantity: 5, drawer: { shelf: { plant: 'sendai' } } });
     const input = { plant: 'sendai' as const, compartmentId: 'c', quantity: 2, machineId: 's' };
     await expect(processTouchTransaction(db as never, input)).rejects.toMatchObject({ statusCode: 400 });
     db.machine.findUnique.mockResolvedValue({ resourceCd: ' s001 ' });
@@ -115,9 +116,16 @@ describe('kiosk inventory machines', () => {
     expect(await resolveTag(db as never, 'uid')).toMatchObject({ kind: 'MACHINE' });
   });
 
-  it('resolves Sendai tags independently of plant', async () => {
+  it('never lists retired SENDAI numbers in Mishima', async () => {
+    db.machine.findMany.mockResolvedValue([{ id: 'old', resourceCd: 'OLD', equipmentManagementNumber: 'SENDAI:OLD' }]);
+    db.kioskInventoryMachineOrder.findMany.mockResolvedValue([]);
+    expect(await listMachines(db as never, 'd')).toEqual([]);
+  });
+
+  it('resolves Sendai tags only in Sendai', async () => {
     db.machineNfcTag.findUnique.mockResolvedValue({ machine: { id: 'm', resourceCd: ' s001 ' } });
-    expect(await resolveTag(db as never, 'uid')).toMatchObject({ kind: 'MACHINE', machine: { id: 'm' } });
+    await expect(resolveTag(db as never, 'uid')).rejects.toThrow('仙台の加工機です');
+    expect(await resolveTag(db as never, 'uid', 'sendai')).toMatchObject({ kind: 'MACHINE', machine: { id: 'm' } });
   });
 
   it('rejects Sendai order IDs before deleting the order', async () => {

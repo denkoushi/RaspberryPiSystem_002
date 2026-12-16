@@ -99,7 +99,7 @@ export class ImportScheduleAdminService {
     for (const target of schedule.targets ?? []) {
       // csvDashboards targets store a dashboard UUID, not a Gmail subject.
       // machineSignalGmail は予約済みの件名そのものを使う専用の取り込みなので、予約チェックの対象外。
-      if (target.type !== 'csvDashboards' && target.type !== 'machineSignalGmail' && target.type !== 'procedureMaterialGmail' && target.type !== 'dScheduleMinutesGmail') {
+      if (target.type !== 'csvDashboards' && target.type !== 'machineSignalGmail' && target.type !== 'procedureMaterialGmail' && target.type !== 'dScheduleMinutesGmail' && target.type !== 'itemInventoryGmail') {
         assertCsvGmailSubjectPatternAllowed(target.source);
       }
     }

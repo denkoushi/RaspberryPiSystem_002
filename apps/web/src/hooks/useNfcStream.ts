@@ -3,9 +3,11 @@ import { useEffect, useState } from 'react';
 import { resolveInventoryTag, type InventoryItem, type InventoryTag, type ResolvedInventoryTag } from '../api/client';
 import { inventoryKeys } from '../api/queryKeys/itemInventory';
 import { isKioskInputLocked } from '../features/kiosk/connectivity/kioskInputLock';
+import { inventoryPlantKey } from '../features/kiosk/inventory/inventoryPlant';
 import { resolveNfcRuntimeContract } from '../features/nfc/nfcRuntimeContract';
 
 import type { NfcStreamPolicy } from '../features/nfc/nfcPolicy';
+import type { ProductionSchedulePlant } from '@raspi-system/shared-types';
 import type { QueryClient } from '@tanstack/react-query';
 
 export interface NfcEvent {
@@ -16,13 +18,15 @@ export interface NfcEvent {
   type?: string;
   eventId?: number;
   eventKey?: string;
+  inventoryPlant?: ProductionSchedulePlant;
   inventoryTag?: ResolvedInventoryTag;
+  inventoryPlantError?: string;
   inventoryTagNeedsRefresh?: boolean;
   inventoryTagFromCache?: boolean;
 }
 
 type NfcSubscriberRole = 'legacy' | 'inventory';
-type NfcSubscriber = { role: NfcSubscriberRole; suppressInventoryRouting: boolean; inventoryQueryClient?: QueryClient; setEvent: (event: NfcEvent | null) => void };
+type NfcSubscriber = { role: NfcSubscriberRole; suppressInventoryRouting: boolean; inventoryPlant?: ProductionSchedulePlant; inventoryQueryClient?: QueryClient; setEvent: (event: NfcEvent | null) => void };
 
 const isBrowser = typeof window !== 'undefined';
 const LAST_EVENT_ID_KEY = 'kiosk-last-event-id';
@@ -85,10 +89,10 @@ function notifySubscribers(event: NfcEvent, role: NfcSubscriberRole) {
 
 const tagIndexes = new WeakMap<InventoryTag[], Map<string, InventoryTag>>();
 
-function cachedInventoryEvent(event: NfcEvent): NfcEvent | null {
+function cachedInventoryEvent(event: NfcEvent, plant: ProductionSchedulePlant): NfcEvent | null {
   const client = [...hub.subscribers].find((subscriber) => subscriber.role === 'inventory' && subscriber.inventoryQueryClient)?.inventoryQueryClient;
-  if (!client || client.getQueryState(inventoryKeys.tagsAll)?.status !== 'success') return null;
-  const tags = client.getQueryData<InventoryTag[]>(inventoryKeys.tagsAll);
+  if (!client || client.getQueryState(inventoryPlantKey(inventoryKeys.tagsAll, plant))?.status !== 'success') return null;
+  const tags = client.getQueryData<InventoryTag[]>(inventoryPlantKey(inventoryKeys.tagsAll, plant));
   if (!tags) return null;
   let index = tagIndexes.get(tags);
   if (!index) {
@@ -99,7 +103,7 @@ function cachedInventoryEvent(event: NfcEvent): NfcEvent | null {
   if (!tag) return null;
   if (tag.kind !== 'ITEM') return { ...event, inventoryTag: tag };
   if (!tag.compartment) return { ...event, inventoryTag: tag, inventoryTagFromCache: true };
-  const items = client.getQueryData<InventoryItem[]>(inventoryKeys.itemsAll);
+  const items = client.getQueryData<InventoryItem[]>(inventoryPlantKey(inventoryKeys.itemsAll, plant));
   const item = items?.find((entry) => entry.compartments.some((compartment) => compartment.id === tag.compartment?.id));
   const compartment = item?.compartments.find((entry) => entry.id === tag.compartment?.id);
   const complete = compartment && item && Array.isArray(item.photos) && Number.isFinite(compartment.stockQuantity);
@@ -117,23 +121,32 @@ function enqueueEvent(event: NfcEvent, generation: number) {
   hub.classificationQueue = hub.classificationQueue
     .then(async () => {
       if (generation !== hub.generation || hub.subscribers.size === 0) return;
-      const hasInventorySubscriber = [...hub.subscribers].some((subscriber) => subscriber.role === 'inventory');
-      if (suppressInventoryRouting || !hasInventorySubscriber) {
+      const subscribers = [...hub.subscribers].filter(subscriber => subscriber.role === 'inventory');
+      const inventory = subscribers.find(subscriber => subscriber.inventoryPlant) ?? subscribers[0];
+      if (suppressInventoryRouting || !inventory) {
         notifySubscribers(event, 'legacy');
         return;
       }
+      const plant = inventory.inventoryPlant ?? 'mishima';
+      const scan = inventory.inventoryPlant ? { ...event, inventoryPlant: plant } : event;
       try {
-        const cached = cachedInventoryEvent(event);
+        const cached = cachedInventoryEvent(scan, plant);
         if (cached) {
           notifySubscribers(cached, 'inventory');
           return;
         }
-        const inventoryTag = await resolveInventoryTag(event.uid);
+        const inventoryTag = plant === 'sendai' ? await resolveInventoryTag(event.uid, plant) : await resolveInventoryTag(event.uid);
         if (generation !== hub.generation || hub.subscribers.size === 0) return;
-        notifySubscribers(inventoryTag ? { ...event, inventoryTag } : event, inventoryTag ? 'inventory' : 'legacy');
-      } catch {
+        notifySubscribers(inventoryTag ? { ...scan, inventoryTag } : event, inventoryTag ? 'inventory' : 'legacy');
+      } catch (error) {
+        if (generation !== hub.generation) return;
+        const data = (error as { response?: { data?: { errorCode?: string; message?: string } } })?.response?.data;
+        if (data?.errorCode === 'INVENTORY_PLANT_MISMATCH') {
+          notifySubscribers({ ...scan, inventoryPlantError: data.message }, 'inventory');
+          return;
+        }
         // Inventory lookup failure must not block the existing NFC flows.
-        if (generation === hub.generation) notifySubscribers(event, 'legacy');
+        notifySubscribers(event, 'legacy');
       }
     })
     // Let subscriber effects consume each scan before delivering the next one.
@@ -209,9 +222,10 @@ function startHubSocket(policy?: NfcStreamPolicy) {
 export function useNfcStream(
   enabled = false,
   policy?: NfcStreamPolicy,
-  options: { role?: NfcSubscriberRole; suppressInventoryRouting?: boolean; inventoryQueryClient?: QueryClient } = {},
+  options: { role?: NfcSubscriberRole; suppressInventoryRouting?: boolean; inventoryPlant?: ProductionSchedulePlant; inventoryQueryClient?: QueryClient } = {},
 ) {
   const [event, setEvent] = useState<NfcEvent | null>(null);
+  const inventoryPlant = options.inventoryPlant;
   const inventoryQueryClient = options.inventoryQueryClient;
   const role = options.role ?? 'legacy';
   const suppressInventoryRouting = options.suppressInventoryRouting ?? false;
@@ -221,7 +235,7 @@ export function useNfcStream(
       setEvent(null);
       return;
     }
-    const subscriber: NfcSubscriber = { role, suppressInventoryRouting, inventoryQueryClient, setEvent };
+    const subscriber: NfcSubscriber = { role, suppressInventoryRouting, inventoryPlant, inventoryQueryClient, setEvent };
     hub.subscribers.add(subscriber);
     startHubSocket(policy);
     return () => {
@@ -229,7 +243,7 @@ export function useNfcStream(
       setEvent(null);
       if (hub.subscribers.size === 0) closeHubSocket();
     };
-  }, [enabled, policy, role, suppressInventoryRouting, inventoryQueryClient]);
+  }, [enabled, policy, role, suppressInventoryRouting, inventoryPlant, inventoryQueryClient]);
 
   return event;
 }

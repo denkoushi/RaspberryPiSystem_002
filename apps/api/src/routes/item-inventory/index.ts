@@ -144,6 +144,7 @@ async function actor(request: FastifyRequest) {
 }
 
 const registerBody = z.object({
+  plant: productionSchedulePlantSchema.optional(),
   mode: z.enum(['NEW_ITEM', 'EXISTING_ITEM']),
   itemId: z.string().guid().optional(),
   name: z.string().max(200).optional(),
@@ -212,13 +213,13 @@ export function registerItemInventoryRoutes(app: FastifyInstance): void {
   });
 
   app.get('/item-inventory/tags/resolve', { preHandler: [read] }, async (request) => {
-    const query = uidQuery.parse(request.query ?? {});
-    return { tag: await services.inventory.resolveTag(query.uid) };
+    const query = uidQuery.extend(plantQuery.shape).parse(request.query ?? {});
+    return { tag: await services.inventory.resolveTag(query.uid, query.plant) };
   });
 
   app.get('/item-inventory/compartments/by-label/:labelNumber', { preHandler: [read] }, async (request) => {
     const { labelNumber } = labelNumberParams.parse(request.params);
-    return { tag: await services.inventory.resolveCompartmentByLabelNumber(labelNumber) };
+    return { tag: await services.inventory.resolveCompartmentByLabelNumber(labelNumber, plantQuery.parse(request.query).plant) };
   });
 
   app.get('/item-inventory/dashboard', { preHandler: [read] }, async (request) => {
@@ -279,7 +280,7 @@ export function registerItemInventoryRoutes(app: FastifyInstance): void {
     const body = itemDetailsBody.parse(request.body ?? {});
     return { item: await services.inventory.updateItemDetails(id, body) };
   });
-  app.get('/item-inventory/tags', { preHandler: [read] }, async () => ({ tags: await services.inventory.listTags() }));
+  app.get('/item-inventory/tags', { preHandler: [read] }, async (request) => ({ tags: await services.inventory.listTags(plantQuery.parse(request.query).plant) }));
   app.get('/item-inventory/locations', { preHandler: [read] }, async (request) => ({ locations: await services.inventory.listLocations(plantQuery.parse(request.query).plant) }));
   app.get('/item-inventory/machine-optional-departments', { preHandler: [read] }, async () => ({ departments: await services.inventory.listMachineOptionalDepartments() }));
   app.put('/item-inventory/machine-optional-departments', { preHandler: [authorizeManageOrKiosk] }, async (request) => {
@@ -287,23 +288,26 @@ export function registerItemInventoryRoutes(app: FastifyInstance): void {
     return services.inventory.setDepartmentMachineRequired(body.department, body.machineRequired);
   });
 
-  app.get('/item-inventory/items', { preHandler: [read] }, async (request) => ({ items: await services.inventory.listItems(plantQuery.parse(request.query).plant) }));
+  app.get('/item-inventory/items', { preHandler: [read] }, async (request) => {
+    const { plant, catalog } = plantQuery.extend({ catalog: z.literal('true').optional() }).parse(request.query);
+    return { items: await services.inventory.listItems(plant, catalog === 'true') };
+  });
   app.get('/item-inventory/history', { preHandler: [read] }, async (request) => {
-    const query = z.object({
+    const query = plantQuery.extend({
       limit: z.coerce.number().int().min(1).max(500).default(100),
       compartmentId: z.string().guid().optional(),
     }).parse(request.query ?? {});
-    return { history: await services.inventory.listHistory(query.limit, { compartmentId: query.compartmentId }) };
+    return { history: await services.inventory.listHistory(query.limit, { compartmentId: query.compartmentId, plant: query.plant }) };
   });
   // The daily screen lists pending candidates without the settings password; registering still needs it.
   app.get('/item-inventory/import-summaries', { preHandler: [read] }, async (request) => ({ imports: await services.inventory.listPendingImportSummaries(plantQuery.parse(request.query).plant) }));
   app.get('/item-inventory/imports', { preHandler: [authorizeManageOrKiosk] }, async (request) => ({ imports: await services.inventory.listPendingImports(plantQuery.parse(request.query).plant) }));
-  app.get('/item-inventory/import-messages', { preHandler: [authorizeManageOrKiosk] }, async () => ({ messages: await services.inventory.listImportMessages() }));
+  app.get('/item-inventory/import-messages', { preHandler: [authorizeManageOrKiosk] }, async (request) => ({ messages: await services.inventory.listImportMessages(plantQuery.parse(request.query).plant) }));
 
   app.put('/item-inventory/import-messages/:id/dismissed', { preHandler: [authorizeManageOrKiosk] }, async (request) => {
     const { id } = idParams.parse(request.params);
-    const { dismissed } = z.object({ dismissed: z.boolean() }).parse(request.body ?? {});
-    return { message: await services.inventory.setImportMessageDismissed(id, dismissed) };
+    const { dismissed, plant } = plantQuery.extend({ dismissed: z.boolean() }).parse(request.body ?? {});
+    return { message: await services.inventory.setImportMessageDismissed(id, dismissed, plant) };
   });
 
   app.post('/item-inventory/transactions', { preHandler: [writeOrKiosk] }, async (request) => {
@@ -320,12 +324,12 @@ export function registerItemInventoryRoutes(app: FastifyInstance): void {
 
   app.post('/item-inventory/transactions/:id/cancel', { preHandler: [cancelWrite] }, async (request) => {
     const { id } = idParams.parse(request.params);
-    const transaction = await services.inventory.cancelTransaction(id, await actor(request), { allowAnyClient: adminAuthorizedRequests.has(request) });
+    const transaction = await services.inventory.cancelTransaction(id, await actor(request), { plant: plantQuery.parse(request.body ?? {}).plant, allowAnyClient: adminAuthorizedRequests.has(request) });
     return { transaction: { ...transaction, createdAt: transaction.createdAt.toISOString() } };
   });
 
   app.post('/item-inventory/corrections', { preHandler: [correctionWrite] }, async (request) => {
-    const body = z.object({
+    const body = plantQuery.extend({
       compartmentId: z.string().guid(),
       desiredQuantity: z.number().int().min(0),
       expectedBeforeQuantity: z.number().int().min(0).optional(),
@@ -336,7 +340,7 @@ export function registerItemInventoryRoutes(app: FastifyInstance): void {
       body.desiredQuantity,
       await actor(request),
       body.note,
-      { expectedBeforeQuantity: body.expectedBeforeQuantity },
+      { plant: body.plant, expectedBeforeQuantity: body.expectedBeforeQuantity },
     );
     return { transaction: { ...transaction, createdAt: transaction.createdAt.toISOString() } };
   });
@@ -350,8 +354,8 @@ export function registerItemInventoryRoutes(app: FastifyInstance): void {
     return await services.inventory.renameArea(body.from, body.to, body.plant);
   });
   app.post('/item-inventory/locations/drawers', { preHandler: [authorizeManageOrKiosk] }, async (request) => {
-    const body = z.object({ shelfId: z.string().guid(), drawerNumber: z.number().int().min(1) }).parse(request.body ?? {});
-    return { drawer: await services.inventory.createDrawer(body.shelfId, body.drawerNumber) };
+    const body = plantQuery.extend({ shelfId: z.string().guid(), drawerNumber: z.number().int().min(1) }).parse(request.body ?? {});
+    return { drawer: await services.inventory.createDrawer(body.shelfId, body.drawerNumber, body.plant) };
   });
   app.post('/item-inventory/tags/quantity', { preHandler: [authorizeManageOrKiosk] }, async (request) => {
     const body = z.object({ uid: z.string().trim().min(1).max(256), quantity: z.number().int().min(1) }).parse(request.body ?? {});
@@ -364,15 +368,15 @@ export function registerItemInventoryRoutes(app: FastifyInstance): void {
 
   app.delete('/item-inventory/drawers/:id', { preHandler: [authorizeManageOrKiosk] }, async (request) => {
     const { id } = idParams.parse(request.params);
-    return { result: await services.inventory.deleteDrawer(id) };
+    return { result: await services.inventory.deleteDrawer(id, plantQuery.parse(request.query).plant) };
   });
   app.delete('/item-inventory/shelves/:id', { preHandler: [authorizeManageOrKiosk] }, async (request) => {
     const { id } = idParams.parse(request.params);
-    return { result: await services.inventory.deleteShelf(id) };
+    return { result: await services.inventory.deleteShelf(id, plantQuery.parse(request.query).plant) };
   });
   app.delete('/item-inventory/tags/:id', { preHandler: [authorizeManageOrKiosk] }, async (request) => {
     const { id } = idParams.parse(request.params);
-    return { result: await services.inventory.deleteTag(id) };
+    return { result: await services.inventory.deleteTag(id, plantQuery.parse(request.query).plant) };
   });
   app.post('/item-inventory/imports/:id/dismiss', { preHandler: [authorizeManageOrKiosk] }, async (request) => {
     const { id } = idParams.parse(request.params);
@@ -461,7 +465,7 @@ export function registerItemInventoryRoutes(app: FastifyInstance): void {
   });
 
   app.post('/item-inventory/compartments', { preHandler: [authorizeManageOrKiosk] }, async (request) => {
-    const body = z.object({
+    const body = plantQuery.extend({
       itemId: z.string().guid(),
       shelfId: z.string().guid(),
       drawerId: z.string().guid(),
@@ -480,32 +484,32 @@ export function registerItemInventoryRoutes(app: FastifyInstance): void {
 
   app.put('/item-inventory/compartments/:id/reorder-point', { preHandler: [authorizeManageOrKiosk] }, async (request) => {
     const { id } = compartmentParams.parse(request.params);
-    const { reorderPoint } = z.object({ reorderPoint: z.number().int().min(0).max(2147483647).nullable() }).parse(request.body ?? {});
-    return { compartment: await services.inventory.setReorderPoint(id, reorderPoint) };
+    const { reorderPoint, plant } = plantQuery.extend({ reorderPoint: z.number().int().min(0).max(2147483647).nullable() }).parse(request.body ?? {});
+    return { compartment: await services.inventory.setReorderPoint(id, reorderPoint, plant) };
   });
 
   app.put('/item-inventory/compartments/:id/ordered', { preHandler: [authorizeManageOrKiosk] }, async (request) => {
     const { id } = compartmentParams.parse(request.params);
-    const { ordered } = z.object({ ordered: z.boolean() }).parse(request.body ?? {});
-    return { compartment: await services.inventory.setOrdered(id, ordered) };
+    const { ordered, plant } = plantQuery.extend({ ordered: z.boolean() }).parse(request.body ?? {});
+    return { compartment: await services.inventory.setOrdered(id, ordered, plant) };
   });
 
   app.post('/item-inventory/compartments/:id/restock', { preHandler: [authorizeManageOrKiosk] }, async (request) => {
     const { id } = compartmentParams.parse(request.params);
-    const body = z.object({ quantity: z.number().int().min(1).max(999999), idempotencyKey: z.string().trim().min(1).max(200).optional() }).parse(request.body ?? {});
+    const body = plantQuery.extend({ quantity: z.number().int().min(1).max(999999), idempotencyKey: z.string().trim().min(1).max(200).optional() }).parse(request.body ?? {});
     const result = await services.inventory.processTouchTransaction({ ...body, compartmentId: id, restock: true, actor: await actor(request) });
     return { ...result, transaction: { ...result.transaction, createdAt: result.transaction.createdAt.toISOString() } };
   });
 
   app.put('/item-inventory/compartments/:id/location', { preHandler: [authorizeManageOrKiosk] }, async (request) => {
     const { id } = compartmentParams.parse(request.params);
-    const body = z.object({ drawerId: z.string().guid() }).parse(request.body ?? {});
-    return { transaction: await services.inventory.moveLocation(id, body.drawerId, await actor(request)) };
+    const body = plantQuery.extend({ drawerId: z.string().guid() }).parse(request.body ?? {});
+    return { transaction: await services.inventory.moveLocation(id, body.drawerId, await actor(request), body.plant) };
   });
   app.put('/item-inventory/compartments/:id/tag', { preHandler: [authorizeManageOrKiosk] }, async (request) => {
     const { id } = compartmentParams.parse(request.params);
-    const body = z.object({ uid: z.string().trim().min(1).max(256) }).parse(request.body ?? {});
-    return { tag: await services.inventory.replaceItemTag(id, body.uid, await actor(request)) };
+    const body = plantQuery.extend({ uid: z.string().trim().min(1).max(256) }).parse(request.body ?? {});
+    return { tag: await services.inventory.replaceItemTag(id, body.uid, await actor(request), body.plant) };
   });
 
   app.post('/item-inventory/ingest', { preHandler: [manage] }, async (request, reply) => {

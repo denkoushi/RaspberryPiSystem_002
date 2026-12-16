@@ -70,7 +70,9 @@ export function useInventoryNfcQueue({
           if (!event) continue;
           let tag: ResolvedInventoryTag | null;
           try {
-            tag = event.inventoryTag ?? await resolveInventoryTag(event.uid);
+            const samePlant = !event.inventoryPlant || event.inventoryPlant === plant;
+            if (samePlant && event.inventoryPlantError) throw new Error(event.inventoryPlantError);
+            tag = (samePlant ? event.inventoryTag : null) ?? await resolveInventoryTag(event.uid, plant);
           } catch (error) {
             if (eventQueueRef.current[0] !== event) continue;
             eventQueueRef.current.shift();
@@ -93,7 +95,6 @@ export function useInventoryNfcQueue({
           if (tag.kind === 'MACHINE') {
             if (!flow.restockMode && flow.selectedTag?.compartment && !editingRef.current) {
               selectMachine(tag.machine.id);
-              setMessageKind('info');
             }
             continue;
           }
@@ -133,7 +134,7 @@ export function useInventoryNfcQueue({
               const cachedTag = itemTag;
               const generation = verificationGenerationRef.current;
               setRefreshingTag(Boolean(event.inventoryTagNeedsRefresh));
-              const verification = resolveInventoryTag(event.uid).then((latest) => {
+              const verification = resolveInventoryTag(event.uid, plant).then((latest) => {
                 if (!mountedRef.current || generation !== verificationGenerationRef.current) return false;
                 const unchanged = latest?.kind === 'ITEM' && Boolean(latest.compartment) && latest.compartment?.id === cachedTag.compartment?.id;
                 selectTag(latest?.kind === 'ITEM' && latest.compartment ? latest : null);
@@ -149,11 +150,11 @@ export function useInventoryNfcQueue({
                   }
                 }
                 return unchanged;
-              }).catch(() => {
+              }).catch((error) => {
                 if (!mountedRef.current || generation !== verificationGenerationRef.current) return false;
-                if (!Number.isFinite(cachedTag.compartment!.stockQuantity)) {
+                if (isClientError(error) || !Number.isFinite(cachedTag.compartment!.stockQuantity)) {
                   selectTag(null);
-                  setMessage('通信できませんでした');
+                  setMessage(isClientError(error) ? messageFromError(error) : '通信できませんでした');
                   setMessageKind('error');
                   playInventoryTone('error');
                   return false;
@@ -208,7 +209,7 @@ export function useInventoryNfcQueue({
             if (touchRoute) {
               let latestQuantity;
               try {
-                latestQuantity = await resolveInventoryTag(tag.uid);
+                latestQuantity = await resolveInventoryTag(tag.uid, plant);
               } catch (error) {
                 if (!isRetryableInventoryError(error)) throw error;
                 if (!Number.isInteger(tag.quantity) || !tag.quantity || tag.quantity <= 0 || tag.quantity > 999999) throw error;

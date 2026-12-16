@@ -98,7 +98,7 @@ export function InventoryRegistrationTab({ accessPassword, registration, setRegi
   const candidateIndex = candidates.findIndex((entry) => entry.id === candidate?.id);
   const chooseCandidate = (id: string) => { setSelectedId(id); setDone(null); setUndoMessageId(null); setCandidatesOpen(false); };
   useEffect(() => { setPhotoPage((page) => Math.min(page, lastPhotoPage)); }, [lastPhotoPage]);
-  const itemsQuery = useInventoryItems(draft.mode !== null);
+  const itemsQuery = useInventoryItems(draft.mode !== null, true);
   const selectedItem = itemsQuery.data?.find((item) => item.id === draft.itemId);
   const optionScope = splitArea(draft.mode === 'EXISTING_ITEM' ? selectedItem?.compartments[0]?.area ?? '' : draft.area).machine === '生産技術課' ? 'seigi' : 'default';
   const waitingForTag = draft.mode === 'NEW_ITEM' && Boolean(draft.drawerId) && !draft.itemTagUid;

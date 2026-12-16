@@ -4,6 +4,12 @@ import { ApiError } from '../../lib/errors.js';
 import { isSerializationFailure } from '../../lib/serialization-failure.js';
 import { normalizeInventoryUnit } from './inventory-area.js';
 
+export function assertShelfPlant(actual: string, plant = 'mishima') {
+  if (actual !== plant) {
+    throw new ApiError(400, actual === 'sendai' ? '仙台の棚の品物です' : '三島の棚の品物です', undefined, 'INVENTORY_PLANT_MISMATCH');
+  }
+}
+
 export const UNIT_NAME_MAX_LENGTH = 20;
 
 export const COMPARTMENT_LOOKUP_INCLUDE = {

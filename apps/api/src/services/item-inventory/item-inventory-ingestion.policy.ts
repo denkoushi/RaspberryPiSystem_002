@@ -2,6 +2,7 @@ import type { BackupConfig } from '../backup/backup-config.js';
 import { ITEM_INVENTORY_GMAIL_SUBJECT_TOKENS } from '../gmail/gmail-subject-reservation.policy.js';
 import { extractEmailAddress } from '../gmail/gmail-from-address.js';
 
+export const SENDAI_IMPORT_ERROR_PREFIX = '[仙台] ';
 export const ITEM_INVENTORY_IMPORT_JOB_TYPE = 'ITEM_INVENTORY_GMAIL';
 export const ITEM_INVENTORY_RETRY_DELAY_MS = 5 * 60 * 1000;
 export const ITEM_INVENTORY_BATCH_LIMIT = 20;
