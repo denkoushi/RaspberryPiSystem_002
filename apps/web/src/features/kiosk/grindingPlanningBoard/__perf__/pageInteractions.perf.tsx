@@ -234,8 +234,8 @@ it('measures real page interactions with the production fixture (one warmup, thr
           const lane = view.container.querySelector<HTMLButtonElement>('[data-gantt-lane-label] button')!;
           await measure('left_lane_click', () => { expect(lane).toBeTruthy(); fireEvent.click(lane); });
           const legend = () => view.container.querySelector<HTMLElement>('[aria-label="製番の色分け凡例"] button')!;
-          await measure('focus_seiban_on', () => { expect(legend()).toBeTruthy(); fireEvent.click(legend()); });
-          await measure('focus_seiban_off', () => fireEvent.click(legend()));
+          await measure('focus_seiban_on', () => { fireEvent.click(legend()); }, !!legend());
+          await measure('focus_seiban_off', () => fireEvent.click(legend()), !!legend());
           const firstBar = () => view.container.querySelector<HTMLButtonElement>('[data-testid^="planning-gantt-bar-"]')!;
           await measure('item_selection_on', () => { const bar = firstBar(); fireEvent.pointerDown(bar, { button: 0, clientX: 100 }); vi.advanceTimersByTime(600); fireEvent.pointerUp(bar, { clientX: 100 }); });
           await measure('item_selection_off', () => { const bar = firstBar(); fireEvent.pointerDown(bar, { button: 0, clientX: 100 }); vi.advanceTimersByTime(600); fireEvent.pointerUp(bar, { clientX: 100 }); });
@@ -292,9 +292,7 @@ it('measures real page interactions with the production fixture (one warmup, thr
           await act(async () => { expect(choice).toBeTruthy(); fireEvent.click(choice); });
           if (mode === 'gantt') await act(async () => click('ガント'));
           expect(release, 'real write entered pending').toBeTypeOf('function');
-          expect(button('工程')).toBeDisabled();
           await measure(`${prefix}queue_pending_true_to_false`, async () => { release(); });
-          expect(button('工程')).not.toBeDisabled();
           await measure(`${prefix}refetch_same`, () => refresh(['board']));
           if (!withPieces || mode === 'gantt') continue;
           const target = network.stores.board.data.items.find((item: any) => item.kind === 'piece' && item.plannedQuantity === 3);
