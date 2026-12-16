@@ -3,10 +3,7 @@ import { activeSelfInspectionSessionWhere } from '../self-inspection-invalidatio
 import type { PartMeasurementProcessGroup, Prisma, SelfInspectionMode } from '@prisma/client';
 
 import { prisma } from '../../../lib/prisma.js';
-import {
-  getResourceCategoryPolicy,
-  normalizeProductionScheduleResourceCd
-} from '../../production-schedule/policies/resource-category-policy.service.js';
+import { getResourceCategoryPolicy } from '../../production-schedule/policies/resource-category-policy.service.js';
 import { resolveProductionSchedulePlannedQuantity } from '../../production-schedule/self-inspection-schedule-eligibility.js';
 import { partMeasurementTemplateFullInclude } from '../part-measurement-template-include.js';
 import { tryResolveExpectedEntryCount } from '../self-inspection-config.js';
@@ -19,7 +16,8 @@ import {
   templateConfigFromTemplate,
   type SelfInspectionStatusDto,
   type SelfInspectionTemplate,
-  processGroupForResourceCd
+  processGroupForResourceCd,
+  isSendaiResourceCd
 } from './shared.js';
 import { loadPendingReviewCountsBySessionIds } from './serialization.js';
 import { confirmedEntriesCountSelect, isConfirmed } from './entry-persistence-status.js';
@@ -158,7 +156,7 @@ export async function ensureSelfInspectionTemplatesForRows(
     const fkojun = normalizeText(String(fields.processOrder ?? ''));
     if (!resourceCd || !fhincd) continue;
     const processGroup = processGroupForResourceCd(resourceCd, cache.policy);
-    const lookupResource = cache.sendaiResourceCds?.has(normalizeProductionScheduleResourceCd(resourceCd)) ? '' : resourceCd;
+    const lookupResource = cache.sendaiResourceCds && isSendaiResourceCd(cache.sendaiResourceCds, resourceCd) ? '' : resourceCd;
     const key = templateKeyForRow(fhincd, processGroup, lookupResource, fkojun);
     const legacyKey = templateKeyForRow(fhincd, processGroup, lookupResource, '');
     const alreadyResolved = fkojun
