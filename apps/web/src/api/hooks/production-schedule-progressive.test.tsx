@@ -633,13 +633,39 @@ describe('useKioskGrindingPlanningBoardProgressive', () => {
       if (ids && shown.at(-1) !== ids) shown.push(ids);
       return board;
     }, { wrapper: wrapper() });
-    await waitFor(() => expect(mocks.getBoard).toHaveBeenCalledTimes(2));
-    await act(async () => { pages[0].resolve(response([item('2')], '800')); });
-    await act(async () => { pages[1].resolve(response([item('3')], '1440')); });
-    await act(async () => { pages[2].resolve(response([item('4')], null)); });
-    await waitFor(() => expect(hook.result.current.isComplete).toBe(true));
-    now.mockRestore();
+    try {
+      await waitFor(() => expect(mocks.getBoard).toHaveBeenCalledTimes(2));
+      await act(async () => { pages[0].resolve(response([item('2')], '800')); });
+      await act(async () => { pages[1].resolve(response([item('3')], '1440')); });
+      await act(async () => { pages[2].resolve(response([item('4')], null)); });
+      await waitFor(() => expect(hook.result.current.isComplete).toBe(true));
+    } finally {
+      now.mockRestore();
+    }
     expect(shown).toEqual(['1', '1,2', '1,2,3', '1,2,3,4']);
+  });
+
+  it('飛ばしたページは、次のページが遅れても1秒たてば出す', async () => {
+    const now = vi.spyOn(performance, 'now').mockReturnValue(0);
+    const slow = deferred<GrindingPlanningBoardResponse>();
+    mocks.getBoard
+      .mockResolvedValueOnce(response([item('1')], '160'))
+      .mockResolvedValueOnce(response([item('2')], '800'))
+      .mockReturnValueOnce(slow.promise);
+    try {
+      const hook = renderHook(
+        () => useKioskGrindingPlanningBoardProgressive({ category: 'grinding', view: 'seiban' }),
+        { wrapper: wrapper() }
+      );
+      await waitFor(() => expect(mocks.getBoard).toHaveBeenCalledTimes(3));
+      expect(hook.result.current.data?.items.map((entry) => entry.itemId)).toEqual(['1']);
+      await waitFor(() => expect(hook.result.current.data?.items.map((entry) => entry.itemId)).toEqual(['1', '2']), { timeout: 3000 });
+      expect(hook.result.current.isComplete).toBe(false);
+      await act(async () => { slow.resolve(response([item('3')], null)); });
+      await waitFor(() => expect(hook.result.current.isComplete).toBe(true));
+    } finally {
+      now.mockRestore();
+    }
   });
 
   it('続きの取得が途中で失敗したときは、まだ出していない取れた分を出してから失敗を示す', async () => {
@@ -670,8 +696,11 @@ describe('useKioskGrindingPlanningBoardProgressive', () => {
       ({ completionFilter }: { completionFilter: 'all' | 'incomplete' }) => useKioskGrindingPlanningBoardProgressive({ category: 'grinding', view: 'seiban', completionFilter }),
       { initialProps: { completionFilter: 'incomplete' }, wrapper: wrapper() }
     );
-    await waitFor(() => expect(hook.result.current.data?.items).toHaveLength(2));
-    now.mockRestore();
+    try {
+      await waitFor(() => expect(hook.result.current.data?.items).toHaveLength(2));
+    } finally {
+      now.mockRestore();
+    }
     hook.rerender({ completionFilter: 'all' });
     await waitFor(() => expect(hook.result.current.isPlaceholderData).toBe(true));
     expect(hook.result.current.data?.items.map((entry) => entry.itemId)).toEqual(['1', '2']);

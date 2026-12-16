@@ -246,11 +246,14 @@ export function useKioskGrindingPlanningBoardProgressive(
     let cursor = initial.nextCursor;
     let previousCursor = -1;
     let hasUnpublishedItems = false;
+    let flushTimer: ReturnType<typeof setTimeout> | undefined;
 
     const keepComplete = displayedRef.current?.paramsKey === paramsKey && displayedRef.current.complete;
     const publish = (data = { ...initial, items, nextCursor: cursor }) => {
       const complete = data.nextCursor == null;
       hasUnpublishedItems = false;
+      clearTimeout(flushTimer);
+      flushTimer = undefined;
       mergedParamsKeyRef.current = paramsKey;
       displayedRef.current = { paramsKey, data, complete };
       setMerged({ data, plant: stableParams?.plant });
@@ -315,15 +318,22 @@ export function useKioskGrindingPlanningBoardProgressive(
           cursor = page.nextCursor;
           hasUnpublishedItems = true;
           // Each publish re-renders the whole board, so a page that arrives
-          // within a second of the last committed one waits for the next.
-          if (cursor == null || (!keepComplete
-            && performance.now() - mergedCommittedAtRef.current >= PROGRESSIVE_PUBLISH_INTERVAL_MS)) {
+          // within a second of the last committed one is held until that second
+          // has passed or a later page arrives, whichever comes first.
+          const elapsed = performance.now() - mergedCommittedAtRef.current;
+          if (cursor == null || (!keepComplete && elapsed >= PROGRESSIVE_PUBLISH_INTERVAL_MS)) {
             publish();
+          } else if (!keepComplete && flushTimer == null) {
+            flushTimer = setTimeout(() => {
+              flushTimer = undefined;
+              if (!cancelled && runId === runIdRef.current && hasUnpublishedItems) publish();
+            }, PROGRESSIVE_PUBLISH_INTERVAL_MS - elapsed);
           }
           if (cursor == null) staleRefetchCountRef.current = 0;
         }
       } catch (error) {
         if (!cancelled && runId === runIdRef.current) {
+          if (!keepComplete && hasUnpublishedItems) publish();
           if (
             isStalePlanningBoardSnapshotError(error) &&
             staleRefetchCountRef.current < 2
@@ -333,7 +343,6 @@ export function useKioskGrindingPlanningBoardProgressive(
             return;
           }
           const failure = normalizeLeaderboardContinueFailure(error);
-          if (!keepComplete && hasUnpublishedItems) publish();
           setAppendError(failure);
           if (!keepComplete) setIsComplete(false);
           setSettlement({ paramsKey, updatedAt: query.dataUpdatedAt, data: displayedRef.current?.data, isError: true, error: failure });
@@ -345,6 +354,7 @@ export function useKioskGrindingPlanningBoardProgressive(
     })();
     return () => {
       cancelled = true;
+      clearTimeout(flushTimer);
       if (appendRunningRef.current === runId) appendRunningRef.current = null;
       syncedSignatureRef.current = null;
       if (runId === runIdRef.current) setIsAppending(false);
