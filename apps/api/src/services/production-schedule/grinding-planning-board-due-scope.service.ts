@@ -22,6 +22,7 @@ import { resolveBoardDueDate } from './d-schedule-minutes/resolve-board-due-date
 import { buildGrindingPlanningBoardRowItemId, isGrindingPlanningBoardDueOverrideActive } from './grinding-planning-board-projection.js';
 import { ensurePlanningBoardState, lockState } from './grinding-planning-board/state.js';
 import { resolvePieceOverrideBase } from './grinding-planning-board/piece-override-base.js';
+import { resolvePlanningBoardDueRequest } from './grinding-planning-board/shared.js';
 import { acquireProductionScheduleParentRowLockInTransaction } from './order-assignment/production-schedule-parent-row-lock.service.js';
 
 type DbClient = Prisma.TransactionClient | typeof prisma;
@@ -312,6 +313,18 @@ export async function getGrindingPlanningBoardDueScope(params: { siteKey: string
 }
 
 // dueSetAt is null when the request clears the due: clearing returns the card to the Excel date.
+// The date the scope currently shows (same fallbacks as buildAlternateDetail).
+function currentScopeDueDate(before: { scopes: readonly ScopeRow[]; originalProcessing: ReadonlyMap<string, Date>; originalSeiban: { dueDate: Date | null } | null }, scope: GrindingPlanningBoardDueScope): Date | null {
+  const seibanDue = before.scopes.find((row) => row.scopeKind === 'seiban')?.dueDate ?? null;
+  const originalSeibanDue = before.originalSeiban?.dueDate ?? null;
+  if (scope.kind === 'seiban') return seibanDue ?? originalSeibanDue;
+  const processingType = scope.processingType.trim();
+  const planning = before.scopes.find((row) => row.scopeKind === 'processing' && (row.processingType ?? '') === processingType);
+  return planning?.dueDate
+    ?? (planning !== undefined ? seibanDue ?? originalSeibanDue : before.originalProcessing.get(processingType) ?? seibanDue ?? originalSeibanDue)
+    ?? originalSeibanDue;
+}
+
 type TargetWrite = { itemKey: string; parentKey: string; nextDueDate?: Date | null; dueDateCleared?: boolean | null; resetRank: boolean; dueOverrideActive: boolean; dueSetAt: Date | null };
 
 function buildWriteTargets(params: { before: Awaited<ReturnType<typeof readSnapshotParts>>; scope: GrindingPlanningBoardDueScope; dueDate: Date | null; scopesAfter: readonly ScopeRow[] }): TargetWrite[] {
@@ -420,6 +433,10 @@ export async function updateGrindingPlanningBoardDueScope(params: { siteKey: str
         .filter((row) => !(scope.kind === 'seiban' && dueDate == null && row.scopeKind === 'processing'))
         .map((row) => ({ ...row }));
       const existing = scopesAfter.find((row) => row.scopeKey === key);
+      // Same past-date rule as the per-item due on the board: keep or postpone a past date, but never move it further into the past.
+      if (dueDate != null) {
+        resolvePlanningBoardDueRequest({ request: { kind: 'date', date: params.request.dueDate.trim() }, currentEffectiveDueDate: dateText(currentScopeDueDate(before, scope)), originalDueDate: null });
+      }
       if (existing) existing.dueDate = dueDate;
       else scopesAfter.push({ id: '', csvDashboardId: PRODUCTION_SCHEDULE_DASHBOARD_ID, siteKey: params.siteKey, fseiban, scopeKey: key, scopeKind: scope.kind, processingType: scope.kind === 'processing' ? scope.processingType : null, dueDate, version: 1, createdAt: new Date(0), updatedAt: new Date(0) });
       const targets = buildWriteTargets({ before, scope, dueDate, scopesAfter });

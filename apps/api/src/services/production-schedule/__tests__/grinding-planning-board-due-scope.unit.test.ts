@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { buildGrindingPlanningBoardRowItemId } from '../grinding-planning-board-projection.js';
 import { getGrindingPlanningBoardDueScope, updateGrindingPlanningBoardDueScope } from '../grinding-planning-board-due-scope.service.js';
 
@@ -34,15 +34,22 @@ const override = (overrideDueDateSetAt: Date | null, cleared = false) => ({
 
 beforeEach(() => {
   vi.clearAllMocks();
+  vi.useFakeTimers({ toFake: ['Date'] });
+  vi.setSystemTime(new Date('2026-11-01T03:00:00Z'));
   mocks.tx.$transaction.mockImplementation(async (callback) => callback(mocks.tx));
   mocks.tx.csvDashboardRow.findMany.mockResolvedValue([row]);
   mocks.tx.productionScheduleDScheduleMinutes.findUnique.mockResolvedValue({ partsCompleteDate: new Date('2026-11-13'), excelChangedAt });
   mocks.tx.productionScheduleGrindingPlanningBoardDueScope.findMany.mockResolvedValue([]);
+  mocks.tx.productionScheduleSeibanDueDate.findUnique.mockResolvedValue(null);
   mocks.tx.productionScheduleGrindingPlanningBoardOverride.findMany.mockResolvedValue([]);
   mocks.tx.productionScheduleOrderSupplement.findMany.mockResolvedValue([{ csvDashboardRowId: 'row', plannedEndDate: new Date('2026-11-20') }]);
   mocks.original.mockResolvedValue({ fseiban: 'S', dueDate: new Date('2026-11-13'), parts: [{
     fhincd: 'P', processingType: 'processing', plannedStartDate: null, plannedEndDate: new Date('2026-11-20'), processes: [{ rowId: 'row' }]
   }] });
+});
+
+afterEach(() => {
+  vi.useRealTimers();
 });
 
 describe('scope due override priority', () => {
@@ -82,5 +89,28 @@ describe('scope due override priority', () => {
     } });
     const write = mocks.tx.productionScheduleGrindingPlanningBoardOverride.upsert.mock.calls[0][0];
     for (const data of [write.create, write.update]) expect(data.overrideDueDateSetAt).toBeNull();
+  });
+
+  it.each([
+    { name: 'a past date without a stored scope date', stored: null, date: '2026-10-25', rejected: true },
+    { name: 'a date earlier than the stored past date', stored: '2026-10-20', date: '2026-10-15', rejected: true },
+    { name: 'postponing a stored past date', stored: '2026-10-20', date: '2026-10-25', rejected: false },
+    { name: 'today', stored: null, date: '2026-11-01', rejected: false },
+    { name: 'postponing the past original seiban date shown before any scope date', stored: null, original: '2026-10-20', date: '2026-10-25', rejected: false },
+    { name: 'a date earlier than the past original seiban date', stored: null, original: '2026-10-20', date: '2026-10-15', rejected: true }
+  ])('rejects past dates like the per-item due: $name', async ({ stored, original, date, rejected }) => {
+    if (original) mocks.tx.productionScheduleSeibanDueDate.findUnique.mockResolvedValue({ dueDate: new Date(original), updatedAt: new Date('2026-10-01') });
+    mocks.tx.productionScheduleGrindingPlanningBoardDueScope.findMany.mockResolvedValue(stored == null ? [] : [{ scopeKind: 'seiban', processingType: null, scopeKey: 'seiban', dueDate: new Date(stored), version: 1 }]);
+    const before = await getGrindingPlanningBoardDueScope(params);
+    const write = updateGrindingPlanningBoardDueScope({ ...params, request: {
+      scope: { kind: 'seiban' }, dueDate: date, sourceGenerationToken: before.sourceGenerationToken, scopeRevision: before.scopeRevision
+    } });
+    if (rejected) {
+      await expect(write).rejects.toMatchObject({ statusCode: 400, code: 'PAST_DUE_DATE' });
+      expect(mocks.tx.productionScheduleGrindingPlanningBoardDueScope.upsert).not.toHaveBeenCalled();
+    } else {
+      await write;
+      expect(mocks.tx.productionScheduleGrindingPlanningBoardDueScope.upsert).toHaveBeenCalled();
+    }
   });
 });

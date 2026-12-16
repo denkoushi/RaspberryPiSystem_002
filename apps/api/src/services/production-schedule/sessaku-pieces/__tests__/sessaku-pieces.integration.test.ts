@@ -1970,7 +1970,7 @@ describeDatabase('sessaku pieces persistence and concurrency', () => {
     'saves a quantity-added piece with its current placement: %s',
     async (operation) => {
       const hasParentOverride = operation !== 'bulk order without a parent override';
-      const parentDue = '2026-12-20';
+      const parentDue = '2099-12-20';
       const dueSetAt = new Date('2026-11-30T00:00:00Z');
       const expiresAt = new Date('2099-01-01T00:00:00Z');
       const parentId = (await parent()).itemId;
@@ -2001,7 +2001,7 @@ describeDatabase('sessaku pieces persistence and concurrency', () => {
         itemId: item.itemId, itemRevision: item.itemRevision, overrideVersion: item.version
       });
       const request = { siteKey: site, sourceRevision: before.sourceRevision };
-      const newDue = '2026-12-25';
+      const newDue = '2099-12-25';
       if (operation === 'order') {
         await updateGrindingPlanningBoardResourceOrder({ ...request, ...reference(added),
           targetItemId: target.itemId, targetItemRevision: target.itemRevision, targetOverrideVersion: target.version,
