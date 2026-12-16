@@ -1,4 +1,4 @@
-import { GRINDING_PLANNING_BOARD_RESOURCE_ORDER_ITEM_LIMIT as RESOURCE_ORDER_ITEM_LIMIT, isUnitPiece, planningBoardRankBand } from '@raspi-system/shared-types';
+import { GRINDING_PLANNING_BOARD_RESOURCE_ORDER_ITEM_LIMIT as RESOURCE_ORDER_ITEM_LIMIT, isUnitPiece } from '@raspi-system/shared-types';
 import { useMemo, useRef } from 'react';
 
 import { isVisibleByArrival } from '../isVisibleByArrival';
@@ -11,6 +11,7 @@ import { mergeVisibleResourceOrder } from './mergeVisibleResourceOrder';
 import { usePlanningBoardOffline } from './offline/planningBoardOfflineContext';
 import { planningBoardEnteredOrderActions } from './planningBoardEnteredOrderActions';
 import { appendResourceOrderHistory, applyOptimisticOverride, EMPTY_ORDER, todayJst } from './planningBoardPageModel';
+import { samePlanningBoardReorderBand } from './planningBoardReorderBand';
 import { planningBoardPair, planningBoardResourceMatches } from './planningBoardTwoMachine';
 import { sortMixedPlanningBoardLane, compareProcessOrder, resolveGrindingPlanningBoardSortDueDate, resolveGrindingPlanningBoardResource, sortGrindingPlanningBoardItems } from './sortGrindingPlanningBoardItems';
 import { isPendingPlanningTestBar, usePlanningBoardTestBars } from './usePlanningBoardTestBars';
@@ -218,7 +219,7 @@ export function usePlanningBoardPageGantt({
     if (before[0]!.itemIds.length > RESOURCE_ORDER_ITEM_LIMIT || before[1]!.itemIds.length >= RESOURCE_ORDER_ITEM_LIMIT) {
       notify(`移動する対象は資源ごとに${RESOURCE_ORDER_ITEM_LIMIT}件までです。表示を確認してください。`, 'error'); return;
     }
-    const sameBand = !target || planningBoardRankBand(item, true) === planningBoardRankBand(target, true);
+    const sameBand = !target || samePlanningBoardReorderBand(item, target);
     const proposed = [...before[1]!.itemIds];
     proposed.splice(target ? proposed.indexOf(target.itemId) + (placement === 'after' ? 1 : 0) : proposed.length, 0, item.itemId);
     const id = ++resourceOrderHistoryId.current;

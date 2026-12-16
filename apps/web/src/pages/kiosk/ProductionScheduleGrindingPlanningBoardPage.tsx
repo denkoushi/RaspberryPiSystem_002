@@ -1,4 +1,4 @@
-import { PLANNING_BOARD_MAX_DUE_OFFSET_DAYS, planningBoardRankBand } from '@raspi-system/shared-types';
+import { PLANNING_BOARD_MAX_DUE_OFFSET_DAYS } from '@raspi-system/shared-types';
 import { useQueryClient } from '@tanstack/react-query';
 import { isAxiosError } from 'axios';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
@@ -29,6 +29,7 @@ import { runPieceOpMutation } from '../../features/kiosk/grindingPlanningBoard/p
 import { PieceOperationBlockedError, PlanningBoardPiecesContext, usePlanningBoardPieceActions, usePlanningBoardPieceFocus } from '../../features/kiosk/grindingPlanningBoard/PlanningBoardPiecePopover';
 import { buildPlanningBoardPlacementByPart, buildPlanningBoardProcessChipsByPart, collectPlanningBoardProcessChipParts } from '../../features/kiosk/grindingPlanningBoard/planningBoardProcessChipData';
 import { PlanningBoardPlacementContext, PlanningBoardProcessChipsContext } from '../../features/kiosk/grindingPlanningBoard/planningBoardProcessChips';
+import { samePlanningBoardReorderBand } from '../../features/kiosk/grindingPlanningBoard/planningBoardReorderBand';
 import { PlanningBoardSeibanDrawerController } from '../../features/kiosk/grindingPlanningBoard/PlanningBoardSeibanDrawerController';
 import { PlanningBoardToolbar } from '../../features/kiosk/grindingPlanningBoard/PlanningBoardToolbar';
 import { planningBoardResourceMatches } from '../../features/kiosk/grindingPlanningBoard/planningBoardTwoMachine';
@@ -544,7 +545,7 @@ export function PlanningBoardPage() {
     const resource = resolveGrindingPlanningBoardResource(item, allocation);
     if (!gate.attempt()) return; if (!data || !scopeReady || !rankMutationReady || writeBlocked || allocation === 'original' || item.standardHoursMissing || targetItem.standardHoursMissing || item.isCompleted || targetItem.isCompleted ||
       !resource || resource !== resolveGrindingPlanningBoardResource(targetItem, allocation) ||
-      planningBoardRankBand(item, true) !== planningBoardRankBand(targetItem, true) ||
+      !samePlanningBoardReorderBand(item, targetItem) ||
       hasPendingSeiban(item.fseiban, true) || hasPendingSeiban(targetItem.fseiban, true)) return;
     const affected = currentItemsRef.current.filter((candidate) => resolveGrindingPlanningBoardResource(candidate, allocation) === resource);
     const before = snapshotResourceOrder(resource);
@@ -561,7 +562,7 @@ export function PlanningBoardPage() {
         if (!source || !target) return display;
         const ordered = sortGrindingPlanningBoardItems(display.items.filter((candidate) =>
           resolveGrindingPlanningBoardResource(candidate, allocation) === resolveGrindingPlanningBoardResource(source, allocation) &&
-          planningBoardRankBand(candidate, true) === planningBoardRankBand(source, true)), display.order, 'resource', 'alternate');
+          samePlanningBoardReorderBand(candidate, source)), display.order, 'resource', 'alternate');
         const from = ordered.findIndex((candidate) => candidate.itemId === source.itemId);
         if (from < 0 || !ordered.some((candidate) => candidate.itemId === target.itemId)) return display;
         const [moved] = ordered.splice(from, 1);
