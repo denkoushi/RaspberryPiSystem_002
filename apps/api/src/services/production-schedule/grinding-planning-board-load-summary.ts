@@ -71,6 +71,8 @@ export type ReadGrindingPlanningBoardLoadSummaryParams = {
 type LoadSummarySourceRow = OpBarSummaryFields & {
   includeSetup?: boolean;
   pieceId?: string | null; pieceQuantity?: number | null; quantityWarning?: string | null;
+  /** Denominator for splitting the row's minutes over a piece; the board's piece total. */
+  pieceTotalQuantity?: number | null;
   id: string;
   fseiban: string | null;
   fhinCd: string | null;
@@ -185,8 +187,9 @@ function toSummaryRow(
         requiredMinutes: resolved.requiredMinutes, requiredMinutesKnown: resolved.requiredMinutes != null,
         isCompleted: row.isCompleted || resolved.isCompleted };
     }
-    const minutes = row.plannedQuantity != null && row.plannedQuantity > 0 && row.quantityWarning !== 'INVALID_PLANNED_QUANTITY' && row.requiredMinutes != null && row.requiredMinutes > 0
-      ? row.requiredMinutes * (row.pieceQuantity ?? 0) / row.plannedQuantity : null; return { itemId, sourceRowId: row.id, kind: 'piece', originalResourceCd,
+    const total = row.pieceTotalQuantity ?? null;
+    const minutes = total != null && total > 0 && row.quantityWarning !== 'INVALID_PLANNED_QUANTITY' && row.requiredMinutes != null && row.requiredMinutes > 0
+      ? row.requiredMinutes * (row.pieceQuantity ?? 0) / total : null; return { itemId, sourceRowId: row.id, kind: 'piece', originalResourceCd,
       effectiveResourceCd,
       ...resolveRequiredMinutes({ originalMinutes: minutes, originalKnown: minutes != null,
         quantity: row.pieceQuantity ?? null, includeSetup: row.includeSetup, effectiveResourceCd, fhincd: row.fhinCd ?? '' }, settings), isCompleted: row.isCompleted };
@@ -315,7 +318,10 @@ async function readAggregatedLoadSummary(params: {
         END AS "requiredMinutes",
         ${SESSAKU_PIECE_INCLUDE_SETUP_SQL},
         op_bars.*,
-        "supplement"."plannedQuantity", pc."id" AS "pieceId", pc."quantity" AS "pieceQuantity", ps."quantityWarning"
+        "supplement"."plannedQuantity", pc."id" AS "pieceId", pc."quantity" AS "pieceQuantity", ps."quantityWarning",
+        -- A linked later-process piece set without its own order quantity splits by the set's quantity, as the board does.
+        CASE WHEN pc."id" IS NULL THEN NULL ELSE COALESCE("supplement"."plannedQuantity",
+          CASE WHEN ps."sourcePieceSetId" IS NOT NULL OR pc."sourcePieceId" IS NOT NULL THEN ps."plannedQuantity" END) END AS "pieceTotalQuantity"
       FROM "CsvDashboardRow"
       LEFT JOIN "ProductionScheduleProgress" AS "p"
         ON "p"."csvDashboardRowId" = "CsvDashboardRow"."id"
@@ -346,8 +352,8 @@ async function readAggregatedLoadSummary(params: {
         CASE WHEN b."pieceId" IS NULL THEN b."plannedQuantity" ELSE b."pieceQuantity" END AS "quantity",
         'row'::text AS "itemKind",
         CASE WHEN b."pieceId" IS NULL THEN b."requiredMinutes"
-          WHEN b."requiredMinutes" > 0 AND b."plannedQuantity" > 0 AND COALESCE(b."quantityWarning", '') <> 'INVALID_PLANNED_QUANTITY'
-          THEN b."requiredMinutes" * b."pieceQuantity" / b."plannedQuantity" ELSE NULL END AS "requiredMinutes"
+          WHEN b."requiredMinutes" > 0 AND b."pieceTotalQuantity" > 0 AND COALESCE(b."quantityWarning", '') <> 'INVALID_PLANNED_QUANTITY'
+          THEN b."requiredMinutes" * b."pieceQuantity" / b."pieceTotalQuantity" ELSE NULL END AS "requiredMinutes"
       FROM "baseRows" AS b
     ),
     "deduplicatedItems" AS (
@@ -545,7 +551,9 @@ async function readBaseGrindingPlanningBoardLoadSummary(
         ${SESSAKU_PIECE_INCLUDE_SETUP_SQL},
         op_bars.*,
         pc."id" AS "pieceId", pc."quantity" AS "pieceQuantity", ps."quantityWarning",
-        "supplement"."plannedQuantity" AS "plannedQuantity"
+        "supplement"."plannedQuantity" AS "plannedQuantity",
+        CASE WHEN pc."id" IS NULL THEN NULL ELSE COALESCE("supplement"."plannedQuantity",
+          CASE WHEN ps."sourcePieceSetId" IS NOT NULL OR pc."sourcePieceId" IS NOT NULL THEN ps."plannedQuantity" END) END AS "pieceTotalQuantity"
       FROM "CsvDashboardRow"
       LEFT JOIN "ProductionScheduleProgress" AS "p"
         ON "p"."csvDashboardRowId" = "CsvDashboardRow"."id"
