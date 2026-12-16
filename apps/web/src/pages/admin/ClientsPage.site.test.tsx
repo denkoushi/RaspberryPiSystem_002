@@ -70,7 +70,15 @@ vi.mock('../../api/hooks', () => ({
           { agent: 'nfc', state: 'connected', alertOpen: false },
           { agent: 'barcode', state: 'disconnected', alertOpen: false, acknowledged: true },
           { agent: 'torque', state: 'standby', alertOpen: false }
-        ]
+        ],
+        inventory: {
+          body: 'Raspberry Pi 4 Model B',
+          cpu: 'Cortex-A72 4コア 1.8GHz',
+          memory: '4GB',
+          storage: 'SD32G',
+          storageType: 'microSD',
+          capacity: '32GB'
+        }
       },
       {
         clientId: 'raspi5-server',
@@ -312,6 +320,17 @@ describe('ClientsPage', () => {
     fireEvent.click(screen.getByRole('button', { name: /raspi5-server/ }));
     expect(settings().getByText('台帳にない端末です（稼働状況のみ）。')).toBeInTheDocument();
     expect(settings().queryByRole('button', { name: '保存' })).not.toBeInTheDocument();
+  });
+
+  it('shows the reported model and storage only for a device that reported them', () => {
+    render(<ClientsPage />);
+    fireEvent.click(screen.getByRole('button', { name: /raspi4-sessaku-01/ }));
+    expect(settings().getByText('本体').nextSibling).toHaveTextContent('Raspberry Pi 4 Model B');
+    expect(settings().getByText('ストレージ').nextSibling).toHaveTextContent('SD32G');
+    expect(settings().getByText('種類').nextSibling).toHaveTextContent('microSD');
+    expect(settings().getByText('容量').nextSibling).toHaveTextContent('32GB');
+    fireEvent.click(screen.getByRole('button', { name: /raspi5-server/ }));
+    expect(settings().queryByText('本体')).not.toBeInTheDocument();
   });
 
   it('shows one chip per peripheral with its state and counts open disconnections as errors', () => {

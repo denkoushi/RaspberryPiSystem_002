@@ -120,6 +120,17 @@ export interface ClientStatusEntry {
   stale: boolean;
   latestLogs: Array<Pick<ClientLogEntry, 'level' | 'message' | 'createdAt'>>;
   peripherals?: ClientPeripheralStatus[];
+  inventory?: ClientInventory | null;
+}
+
+/** 端末が報告した本体とストレージの型番（週次サマリーの機器台帳と同じ値） */
+export interface ClientInventory {
+  body: string | null;
+  cpu: string | null;
+  memory: string | null;
+  storage: string | null;
+  storageType: string | null;
+  capacity: string | null;
 }
 
 export async function getClientStatuses() {

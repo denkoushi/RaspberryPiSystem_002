@@ -459,6 +459,13 @@ export async function getClientStatusesWithLatestLogs(requestId: string) {
     ? await prisma.alert.findMany({ where: { id: { in: alertIds }, acknowledged: false }, select: { id: true } })
     : [];
   const openAlertIds = new Set(openAlerts.map((alert) => alert.id));
+  const inventoryRows = clientIds.length > 0
+    ? await prisma.clientInventory.findMany({
+      where: { clientId: { in: clientIds } },
+      select: { clientId: true, body: true, cpu: true, memory: true, storage: true, storageType: true, capacity: true }
+    })
+    : [];
+  const inventoryByClientId = new Map(inventoryRows.map(({ clientId, ...inventory }) => [clientId, inventory]));
 
   return {
     requestId,
@@ -489,7 +496,8 @@ export async function getClientStatusesWithLatestLogs(requestId: string) {
         lastSeen,
         stale,
         latestLogs: groupedLogs.get(status.clientId) ?? [],
-        peripherals
+        peripherals,
+        inventory: inventoryByClientId.get(status.clientId) ?? null
       };
     })
   };

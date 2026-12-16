@@ -29,7 +29,7 @@ vi.mock('../../../lib/prisma.js', () => ({
       update: vi.fn(),
       findMany: vi.fn(),
     },
-    clientInventory: { upsert: vi.fn() },
+    clientInventory: { upsert: vi.fn(), findMany: vi.fn(async () => []) },
     networkDevice: { upsert: vi.fn() },
     clientStatus: { upsert: vi.fn(), findMany: vi.fn() },
     clientLog: {
@@ -269,6 +269,19 @@ describe('client status stale threshold', () => {
     const result = await getClientStatusesWithLatestLogs('req-threshold');
 
     expect(result.clients.map((client) => client.stale)).toEqual(expected);
+  });
+
+  it('attaches the reported hardware inventory, or null when none was reported', async () => {
+    vi.mocked(prisma.clientStatus.findMany).mockResolvedValue(
+      ['pi4', 'mac'].map((clientId) => ({ clientId, lastSeen: new Date() })) as never
+    );
+    vi.mocked(prisma.clientLog.findMany).mockResolvedValue([]);
+    const inventory = { body: 'Raspberry Pi 4 Model B', cpu: 'Cortex-A72', memory: '4GB', storage: 'SD32G', storageType: 'microSD', capacity: '32GB' };
+    vi.mocked(prisma.clientInventory.findMany).mockResolvedValueOnce([{ clientId: 'pi4', ...inventory }] as never);
+
+    const result = await getClientStatusesWithLatestLogs('req-inventory');
+
+    expect(result.clients.map((client) => client.inventory)).toEqual([inventory, null]);
   });
 });
 
