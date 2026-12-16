@@ -25,12 +25,18 @@ const ACTOR = 'planning-board-mount-scheduler';
 type Mount = ProductionScheduleGrindingPlanningBoardMount;
 type TestMount = ProductionScheduleGrindingPlanningBoardTestBar;
 
-async function readHeads(tx: Prisma.TransactionClient, siteKey: string, state: PlanningState, resources: Iterable<string>) {
+type PresenceCutoff = Date | null;
+
+/** Like the board list, rows gone from the production schedule are not on the gantt. Read before taking locks; it moves at most daily. */
+async function readPresenceCutoff(): Promise<PresenceCutoff> {
+  return (await readScheduleRowPresence()).cutoff;
+}
+
+async function readHeads(tx: Prisma.TransactionClient, siteKey: string, state: PlanningState, resources: Iterable<string>, presenceCutoff: PresenceCutoff) {
   const resourceCds = [...resources];
   const heads = new Map<string, { item: GrindingPlanningBoardBar; minutes: number | null }>();
   if (!resourceCds.length) return heads;
-  // Like the board list, rows gone from the production schedule are not on the gantt.
-  const [overrides, { cutoff: presenceCutoff }] = await Promise.all([readOverrides(tx, siteKey), readScheduleRowPresence(tx)]);
+  const overrides = await readOverrides(tx, siteKey);
   // Every bar of the machine's lane, entered or not, in the order the gantt shows. The head is the first bar that counts
   // (entered, a test bar, or mounted on this machine); unentered bars without a mount ahead of it are skipped.
   // The projection carries no mounts for normal bars, so read them here.
@@ -78,6 +84,7 @@ function elapsed(now: Date, started: Date, minutes: number | null | undefined): 
 
 export async function updatePlanningBoardMountTiming({ siteKey, itemId, sourceRowId, expectedCountingStartedAt, countingStartedAt }: GrindingPlanningBoardMountTimingRequest & { siteKey: string }, now?: Date): Promise<GrindingPlanningBoardMountTimingResponse> {
   const stale = () => new ApiError(409, '取り付けまたは加工順が更新されています', undefined, 'STALE_PLANNING_BOARD_MOUNT');
+  const presenceCutoff = await readPresenceCutoff();
   return prisma.$transaction(async (tx) => {
     const state = await lockState(tx, siteKey);
     const expected = new Date(expectedCountingStartedAt);
@@ -93,7 +100,7 @@ export async function updatePlanningBoardMountTiming({ siteKey, itemId, sourceRo
       });
     }
     if (!mount?.countingStartedAt) throw stale();
-    const head = (await readHeads(tx, siteKey, state, [mount.resourceCd])).get(mount.resourceCd);
+    const head = (await readHeads(tx, siteKey, state, [mount.resourceCd], presenceCutoff)).get(mount.resourceCd);
     if (!head || !('itemKey' in mount ? isMountedItem(head.item, mount) : isMountedTest(head.item, mount))) throw stale();
     if (head.minutes == null) throw new ApiError(409, '標準工数が不明です', undefined, 'PLANNING_BOARD_MOUNT_MINUTES_UNKNOWN');
     const minimum = earliestPlanningBoardCountingStart((now ?? new Date()).getTime(), head.minutes);
@@ -114,7 +121,7 @@ export async function updatePlanningBoardMountTiming({ siteKey, itemId, sourceRo
   }, { timeout: 30_000 });
 }
 
-async function completeMount(siteKey: string, mount: Mount, item: GrindingPlanningBoardItem, now: Date) {
+async function completeMount(siteKey: string, mount: Mount, item: GrindingPlanningBoardItem, now: Date, presenceCutoff: PresenceCutoff) {
   const verifyMount: MountCompletionGuard = async (tx, sourceRowId) => {
     // Completion already holds the board and source-row locks. Recheck after
     // waiting for other writes, never committing on a stale lane or mount.
@@ -123,7 +130,7 @@ async function completeMount(siteKey: string, mount: Mount, item: GrindingPlanni
       tx.productionScheduleGrindingPlanningBoardMount.count({ where: mountWhere(siteKey, mount) })
     ]);
     if (sourceRowId === mount.sourceRowId && matching) {
-      const head = (await readHeads(tx, siteKey, state, [mount.resourceCd])).get(mount.resourceCd);
+      const head = (await readHeads(tx, siteKey, state, [mount.resourceCd], presenceCutoff)).get(mount.resourceCd);
       if (isMountedItem(head?.item, mount) && elapsed(now, mount.countingStartedAt!, head?.minutes)) return;
     }
     throw new ApiError(409, '取り付けまたは加工順が更新されています', undefined, 'STALE_PLANNING_BOARD_MOUNT');
@@ -172,10 +179,10 @@ function isMountedTest(item: GrindingPlanningBoardBar | undefined, mount: TestMo
     item.mountedResourceCd === mount.resourceCd;
 }
 
-async function completeTestMount(mount: TestMount, now: Date): Promise<boolean> {
+async function completeTestMount(mount: TestMount, now: Date, presenceCutoff: PresenceCutoff): Promise<boolean> {
   return prisma.$transaction(async (tx) => {
     const state = await lockState(tx, mount.siteKey);
-    const head = (await readHeads(tx, mount.siteKey, state, [mount.resourceCd])).get(mount.resourceCd);
+    const head = (await readHeads(tx, mount.siteKey, state, [mount.resourceCd], presenceCutoff)).get(mount.resourceCd);
     if (!head || !isMountedTest(head.item, mount) || !elapsed(now, mount.countingStartedAt!, head.minutes)) return false;
     const saved = await tx.productionScheduleGrindingPlanningBoardTestBar.updateMany({
       where: testMountWhere(mount),
@@ -191,7 +198,7 @@ function nextCountingStart(mount: Mount | TestMount, observedAt: Date) {
   return mount.countingStartedAt ?? new Date(Math.max(mount.mountedAt!.getTime(), observedAt.getTime()));
 }
 
-async function alignMountTiming(siteKey: string, now?: Date, mounts?: readonly Mount[], startOnly = false) {
+async function alignMountTiming(siteKey: string, presenceCutoff: PresenceCutoff, now?: Date, mounts?: readonly Mount[], startOnly = false) {
   return prisma.$transaction(async (tx) => {
     const siteMounts = mounts ?? await tx.productionScheduleGrindingPlanningBoardMount.findMany({
       where: { ...activeMounts, siteKey }
@@ -202,7 +209,7 @@ async function alignMountTiming(siteKey: string, now?: Date, mounts?: readonly M
     if (!siteMounts.length && !testMounts.length) return { ready, readyTests };
     // Read without the board lock. Completion rechecks under the locks.
     const state = await readState(tx, siteKey);
-    const heads = await readHeads(tx, siteKey, state, new Set([...siteMounts, ...testMounts].map(({ resourceCd }) => resourceCd)));
+    const heads = await readHeads(tx, siteKey, state, new Set([...siteMounts, ...testMounts].map(({ resourceCd }) => resourceCd)), presenceCutoff);
     const observedAt = now ?? new Date();
     for (const mount of siteMounts) {
       const head = heads.get(mount.resourceCd);
@@ -239,7 +246,7 @@ async function alignMountTiming(siteKey: string, now?: Date, mounts?: readonly M
 /** Starts counting for a mount that just became its machine's head, without completing or stopping anything. */
 export async function alignPlanningBoardMountTiming(siteKey: string): Promise<void> {
   try {
-    await alignMountTiming(siteKey, undefined, undefined, true);
+    await alignMountTiming(siteKey, await readPresenceCutoff(), undefined, undefined, true);
   } catch (error) {
     logger.warn({ err: error, siteKey }, 'Planning board mount timing failed');
   }
@@ -258,13 +265,21 @@ export async function runPlanningBoardMountAutoCompletion(now?: Date): Promise<v
     else bySite.set(mount.siteKey, [mount]);
   }
   for (const { siteKey } of testSites) if (!bySite.has(siteKey)) bySite.set(siteKey, []);
+  if (!bySite.size) return;
+  let presenceCutoff: PresenceCutoff;
+  try {
+    presenceCutoff = await readPresenceCutoff();
+  } catch (error) {
+    logger.warn({ err: error }, 'Planning board mount timing failed');
+    return;
+  }
   for (const [siteKey, siteMounts] of bySite) {
     try {
-      const { ready, readyTests } = await alignMountTiming(siteKey, now, siteMounts);
+      const { ready, readyTests } = await alignMountTiming(siteKey, presenceCutoff, now, siteMounts);
       let completed = false;
       for (const { mount, item } of ready) {
         try {
-          await completeMount(siteKey, mount, item, now ?? new Date());
+          await completeMount(siteKey, mount, item, now ?? new Date(), presenceCutoff);
           completed = true;
         } catch (error) {
           logger.warn({ err: error, siteKey, itemId: item.itemId }, 'Planning board mount completion failed');
@@ -272,12 +287,12 @@ export async function runPlanningBoardMountAutoCompletion(now?: Date): Promise<v
       }
       for (const mount of readyTests) {
         try {
-          if (await completeTestMount(mount, now ?? new Date())) completed = true;
+          if (await completeTestMount(mount, now ?? new Date(), presenceCutoff)) completed = true;
         } catch (error) {
           logger.warn({ err: error, siteKey, itemId: `test:${mount.id}` }, 'Planning board mount completion failed');
         }
       }
-      if (completed) await alignMountTiming(siteKey, now);
+      if (completed) await alignMountTiming(siteKey, presenceCutoff, now);
     } catch (error) {
       logger.warn({ err: error, siteKey }, 'Planning board mount timing failed');
     }

@@ -25,7 +25,9 @@ vi.mock('../grinding-planning-board/source.js', () => ({
     [...new Set(items.map(({ sourceRowId }) => sourceRowId))]
       .filter((id) => !(scope?.presenceCutoff && mocks.gone.has(id))).map((id) => ({ id }))
 }));
-vi.mock('../schedule-row-presence.service.js', () => ({ readScheduleRowPresence: mocks.presence }));
+vi.mock('../schedule-row-presence.service.js', async (original) => ({
+  ...await original<typeof import('../schedule-row-presence.service.js')>(), readScheduleRowPresence: mocks.presence
+}));
 vi.mock('../grinding-planning-board/state.js', () => ({
   lockState: mocks.lockState, readState: async () => ({}), readStateUncheckedFseibans: async () => [], stateOrder: () => ['S']
 }));
