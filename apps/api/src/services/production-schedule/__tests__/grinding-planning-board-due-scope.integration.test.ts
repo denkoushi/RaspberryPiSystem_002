@@ -214,7 +214,7 @@ async function addRows(fixture: Fixture, specs: readonly RowSpec[]): Promise<str
       resourceCd: data.FSIGENCD!,
       processOrder: data.FKOJUN!,
       plannedQuantity: 5,
-      plannedEndDate: date(spec.plannedEndDate === undefined ? spec.dueDate ?? '2026-09-20' : spec.plannedEndDate)
+      plannedEndDate: date(spec.plannedEndDate === undefined ? spec.dueDate ?? '2099-09-20' : spec.plannedEndDate)
     }))
   });
   await db().productionScheduleRowNote.createMany({
@@ -223,7 +223,7 @@ async function addRows(fixture: Fixture, specs: readonly RowSpec[]): Promise<str
       csvDashboardRowId: id,
       note: 'due scope fixture',
       processingType: spec.processingType,
-      dueDate: date(spec.noteDueDate === undefined ? spec.dueDate ?? '2026-09-20' : spec.noteDueDate)
+      dueDate: date(spec.noteDueDate === undefined ? spec.dueDate ?? '2099-09-20' : spec.noteDueDate)
     }))
   });
   const processingRows = created.filter(({ spec }) => spec.processingType);
@@ -511,9 +511,9 @@ describeIntegration('grinding planning board due scope API and writeback integra
   it('updates every raw winner regardless of category/completion filters, keeps original tables unchanged, and isolates sites', async () => {
     const fixture = await createFixture();
     const [visibleRow, cuttingRow, excludedRow] = await addRows(fixture, [
-      { fseiban: fixture.fseiban, fhincd: `${fixture.prefix}-VISIBLE`, productNo: '1', resourceCd: '305', processOrder: '1', dueDate: '2026-09-20', rank: 3, alternateRank: 3 },
-      { fseiban: fixture.fseiban, fhincd: `${fixture.prefix}-CUTTING`, productNo: '2', resourceCd: '1', processOrder: '2', dueDate: '2026-09-20' },
-      { fseiban: fixture.fseiban, fhincd: `${fixture.prefix}-EXCLUDED`, productNo: '3', resourceCd: '10', processOrder: '3', dueDate: '2026-09-20', completed: true, externallyCompleted: true }
+      { fseiban: fixture.fseiban, fhincd: `${fixture.prefix}-VISIBLE`, productNo: '1', resourceCd: '305', processOrder: '1', dueDate: '2099-09-20', rank: 3, alternateRank: 3 },
+      { fseiban: fixture.fseiban, fhincd: `${fixture.prefix}-CUTTING`, productNo: '2', resourceCd: '1', processOrder: '2', dueDate: '2099-09-20' },
+      { fseiban: fixture.fseiban, fhincd: `${fixture.prefix}-EXCLUDED`, productNo: '3', resourceCd: '10', processOrder: '3', dueDate: '2099-09-20', completed: true, externallyCompleted: true }
     ]);
     const sourceBefore = await captureSource(fixture);
     const initial = await getDueDetail(fixture.devices[0]!, fixture.fseiban);
@@ -521,89 +521,89 @@ describeIntegration('grinding planning board due scope API and writeback integra
     expect(initial.original.dueDate).toBeNull();
     expect(otherSiteInitial.alternate.parts).toHaveLength(initial.alternate.parts.length);
 
-    await putDueScope(fixture.devices[0]!, fixture.fseiban, initial, { kind: 'seiban' }, '2026-09-25');
+    await putDueScope(fixture.devices[0]!, fixture.fseiban, initial, { kind: 'seiban' }, '2099-09-25');
     const after = await getDueDetail(fixture.devices[0]!, fixture.fseiban);
-    expect(after.alternate.dueDate).toBe('2026-09-25');
+    expect(after.alternate.dueDate).toBe('2099-09-25');
     expect(after.sourceGenerationToken).toBeTruthy();
     const overrideRows = await db().productionScheduleGrindingPlanningBoardOverride.findMany({ where: { siteKey: fixture.devices[0]!.siteKey }, select: { itemKey: true, overrideDueDate: true } });
-    expect(overrideRows.filter((row) => row.overrideDueDate?.toISOString().startsWith('2026-09-25'))).toHaveLength(3);
+    expect(overrideRows.filter((row) => row.overrideDueDate?.toISOString().startsWith('2099-09-25'))).toHaveLength(3);
     expect(await db().productionScheduleGrindingPlanningBoardOverride.count({ where: { siteKey: fixture.devices[1]!.siteKey } })).toBe(0);
     expect((await getDueDetail(fixture.devices[1]!, fixture.fseiban)).alternate.dueDate).toBeNull();
 
     const board = await getMainBoard(fixture.devices[0]!);
-    expect(itemFor(board, (item) => item.sourceRowId === visibleRow).effectiveDueDate).toBe('2026-09-25');
+    expect(itemFor(board, (item) => item.sourceRowId === visibleRow).effectiveDueDate).toBe('2099-09-25');
     expect(board.items.some((item) => item.sourceRowId === cuttingRow || item.sourceRowId === excludedRow)).toBe(false);
     expect(await captureSource(fixture)).toEqual(sourceBefore);
   });
 
   it('protects original processing dues, falls back from a cleared processing scope to planning seiban, and releases all planning processing on seiban clear', async () => {
-    const fixture = await createFixture({ originalSeibanDue: '2026-09-20', originalProcessing: { P1: '2026-09-21' } });
+    const fixture = await createFixture({ originalSeibanDue: '2099-09-20', originalProcessing: { P1: '2099-09-21' } });
     const [processingRow, secondProcessingRow, ordinaryRow] = await addRows(fixture, [
       // Match the existing due-management writeback state: an original P1
-      // processing due of 2026-09-21 is reflected in the row note as well.
-      { fseiban: fixture.fseiban, fhincd: `${fixture.prefix}-P1`, productNo: '1', resourceCd: '305', processOrder: '1', processingType: 'P1', dueDate: '2026-09-21' },
-      { fseiban: fixture.fseiban, fhincd: `${fixture.prefix}-P2`, productNo: '2', resourceCd: '305', processOrder: '2', processingType: 'P2', dueDate: '2026-09-20' },
-      { fseiban: fixture.fseiban, fhincd: `${fixture.prefix}-ORDINARY`, productNo: '3', resourceCd: '305', processOrder: '3', dueDate: '2026-09-20' }
+      // processing due of 2099-09-21 is reflected in the row note as well.
+      { fseiban: fixture.fseiban, fhincd: `${fixture.prefix}-P1`, productNo: '1', resourceCd: '305', processOrder: '1', processingType: 'P1', dueDate: '2099-09-21' },
+      { fseiban: fixture.fseiban, fhincd: `${fixture.prefix}-P2`, productNo: '2', resourceCd: '305', processOrder: '2', processingType: 'P2', dueDate: '2099-09-20' },
+      { fseiban: fixture.fseiban, fhincd: `${fixture.prefix}-ORDINARY`, productNo: '3', resourceCd: '305', processOrder: '3', dueDate: '2099-09-20' }
     ]);
     const device = fixture.devices[0]!;
     const original = await getDueDetail(device, fixture.fseiban);
     const legacyOriginal = await getLegacyDueDetail(device, fixture.fseiban);
     expect(normalizeWireDates(original.original)).toEqual(normalizeWireDates(legacyOriginal));
     expect(original.original.processingTypeDueDates).toEqual(expect.arrayContaining([
-      { processingType: 'P1', dueDate: '2026-09-21' },
+      { processingType: 'P1', dueDate: '2099-09-21' },
       { processingType: 'P2', dueDate: null }
     ]));
 
-    await putDueScope(device, fixture.fseiban, original, { kind: 'seiban' }, '2026-10-05');
+    await putDueScope(device, fixture.fseiban, original, { kind: 'seiban' }, '2099-10-05');
     const afterSeiban = await getDueDetail(device, fixture.fseiban);
-    await putDueScope(device, fixture.fseiban, afterSeiban, { kind: 'processing', processingType: 'P1' }, '2026-10-01');
+    await putDueScope(device, fixture.fseiban, afterSeiban, { kind: 'processing', processingType: 'P1' }, '2099-10-01');
     const processingSet = await getDueDetail(device, fixture.fseiban);
-    expect(partFor(processingSet.alternate, `${fixture.prefix}-P1`).effectiveDueDate).toBe('2026-10-01');
-    expect(partFor(processingSet.alternate, `${fixture.prefix}-P2`).effectiveDueDate).toBe('2026-10-05');
-    expect(partFor(processingSet.alternate, `${fixture.prefix}-ORDINARY`).effectiveDueDate).toBe('2026-10-05');
+    expect(partFor(processingSet.alternate, `${fixture.prefix}-P1`).effectiveDueDate).toBe('2099-10-01');
+    expect(partFor(processingSet.alternate, `${fixture.prefix}-P2`).effectiveDueDate).toBe('2099-10-05');
+    expect(partFor(processingSet.alternate, `${fixture.prefix}-ORDINARY`).effectiveDueDate).toBe('2099-10-05');
 
-    await putDueScope(device, fixture.fseiban, processingSet, { kind: 'processing', processingType: 'P2' }, '2026-10-02');
+    await putDueScope(device, fixture.fseiban, processingSet, { kind: 'processing', processingType: 'P2' }, '2099-10-02');
     const processingBoth = await getDueDetail(device, fixture.fseiban);
-    expect(partFor(processingBoth.alternate, `${fixture.prefix}-P2`).effectiveDueDate).toBe('2026-10-02');
+    expect(partFor(processingBoth.alternate, `${fixture.prefix}-P2`).effectiveDueDate).toBe('2099-10-02');
 
-    await putDueScope(device, fixture.fseiban, processingBoth, { kind: 'seiban' }, '2026-10-06');
+    await putDueScope(device, fixture.fseiban, processingBoth, { kind: 'seiban' }, '2099-10-06');
     const processingProtected = await getDueDetail(device, fixture.fseiban);
-    expect(partFor(processingProtected.alternate, `${fixture.prefix}-P1`).effectiveDueDate).toBe('2026-10-01');
-    expect(partFor(processingProtected.alternate, `${fixture.prefix}-P2`).effectiveDueDate).toBe('2026-10-02');
-    expect(partFor(processingProtected.alternate, `${fixture.prefix}-ORDINARY`).effectiveDueDate).toBe('2026-10-06');
+    expect(partFor(processingProtected.alternate, `${fixture.prefix}-P1`).effectiveDueDate).toBe('2099-10-01');
+    expect(partFor(processingProtected.alternate, `${fixture.prefix}-P2`).effectiveDueDate).toBe('2099-10-02');
+    expect(partFor(processingProtected.alternate, `${fixture.prefix}-ORDINARY`).effectiveDueDate).toBe('2099-10-06');
 
     await putDueScope(device, fixture.fseiban, processingProtected, { kind: 'processing', processingType: 'P1' }, '');
     const processingCleared = await getDueDetail(device, fixture.fseiban);
-    expect(partFor(processingCleared.alternate, `${fixture.prefix}-P1`).effectiveDueDate).toBe('2026-10-06');
-    expect((processingCleared.alternate.processingTypeDueDates ?? []).find((entry) => entry.processingType === 'P1')?.dueDate).toBe('2026-10-06');
+    expect(partFor(processingCleared.alternate, `${fixture.prefix}-P1`).effectiveDueDate).toBe('2099-10-06');
+    expect((processingCleared.alternate.processingTypeDueDates ?? []).find((entry) => entry.processingType === 'P1')?.dueDate).toBe('2099-10-06');
 
     // A single processing clear explicitly releases the original processing
     // protection for the next planning-seiban set; P2 remains protected by
     // its active planning processing scope.
-    await putDueScope(device, fixture.fseiban, processingCleared, { kind: 'seiban' }, '2026-10-07');
+    await putDueScope(device, fixture.fseiban, processingCleared, { kind: 'seiban' }, '2099-10-07');
     const singleClearReseeded = await getDueDetail(device, fixture.fseiban);
-    expect(partFor(singleClearReseeded.alternate, `${fixture.prefix}-P1`).effectiveDueDate).toBe('2026-10-07');
-    expect(partFor(singleClearReseeded.alternate, `${fixture.prefix}-P2`).effectiveDueDate).toBe('2026-10-02');
-    expect(partFor(singleClearReseeded.alternate, `${fixture.prefix}-ORDINARY`).effectiveDueDate).toBe('2026-10-07');
+    expect(partFor(singleClearReseeded.alternate, `${fixture.prefix}-P1`).effectiveDueDate).toBe('2099-10-07');
+    expect(partFor(singleClearReseeded.alternate, `${fixture.prefix}-P2`).effectiveDueDate).toBe('2099-10-02');
+    expect(partFor(singleClearReseeded.alternate, `${fixture.prefix}-ORDINARY`).effectiveDueDate).toBe('2099-10-07');
 
     await putDueScope(device, fixture.fseiban, singleClearReseeded, { kind: 'processing', processingType: 'P2' }, '');
     const allProcessingCleared = await getDueDetail(device, fixture.fseiban);
-    expect(partFor(allProcessingCleared.alternate, `${fixture.prefix}-P2`).effectiveDueDate).toBe('2026-10-07');
+    expect(partFor(allProcessingCleared.alternate, `${fixture.prefix}-P2`).effectiveDueDate).toBe('2099-10-07');
 
     await putDueScope(device, fixture.fseiban, allProcessingCleared, { kind: 'seiban' }, '');
     const fullyCleared = await getDueDetail(device, fixture.fseiban);
-    expect(partFor(fullyCleared.alternate, `${fixture.prefix}-P1`).effectiveDueDate).toBe('2026-09-21');
-    expect(partFor(fullyCleared.alternate, `${fixture.prefix}-P2`).effectiveDueDate).toBe('2026-09-20');
-    expect(partFor(fullyCleared.alternate, `${fixture.prefix}-ORDINARY`).effectiveDueDate).toBe('2026-09-20');
-    expect((fullyCleared.alternate.processingTypeDueDates ?? []).find((entry) => entry.processingType === 'P1')?.dueDate).toBe('2026-09-21');
-    expect((await db().productionScheduleSeibanProcessingDueDate.findUnique({ where: { csvDashboardId_fseiban_processingType: { csvDashboardId: PRODUCTION_SCHEDULE_DASHBOARD_ID, fseiban: fixture.fseiban, processingType: 'P1' } } }))?.dueDate.toISOString().slice(0, 10)).toBe('2026-09-21');
+    expect(partFor(fullyCleared.alternate, `${fixture.prefix}-P1`).effectiveDueDate).toBe('2099-09-21');
+    expect(partFor(fullyCleared.alternate, `${fixture.prefix}-P2`).effectiveDueDate).toBe('2099-09-20');
+    expect(partFor(fullyCleared.alternate, `${fixture.prefix}-ORDINARY`).effectiveDueDate).toBe('2099-09-20');
+    expect((fullyCleared.alternate.processingTypeDueDates ?? []).find((entry) => entry.processingType === 'P1')?.dueDate).toBe('2099-09-21');
+    expect((await db().productionScheduleSeibanProcessingDueDate.findUnique({ where: { csvDashboardId_fseiban_processingType: { csvDashboardId: PRODUCTION_SCHEDULE_DASHBOARD_ID, fseiban: fixture.fseiban, processingType: 'P1' } } }))?.dueDate.toISOString().slice(0, 10)).toBe('2099-09-21');
 
     // A null processing tombstone must not disable the original processing
     // protection when a planning seiban value is set again.
-    await putDueScope(device, fixture.fseiban, fullyCleared, { kind: 'seiban' }, '2026-10-10');
+    await putDueScope(device, fixture.fseiban, fullyCleared, { kind: 'seiban' }, '2099-10-10');
     const reseeded = await getDueDetail(device, fixture.fseiban);
-    expect(partFor(reseeded.alternate, `${fixture.prefix}-P1`).effectiveDueDate).toBe('2026-09-21');
-    expect(partFor(reseeded.alternate, `${fixture.prefix}-P2`).effectiveDueDate).toBe('2026-10-10');
+    expect(partFor(reseeded.alternate, `${fixture.prefix}-P1`).effectiveDueDate).toBe('2099-09-21');
+    expect(partFor(reseeded.alternate, `${fixture.prefix}-P2`).effectiveDueDate).toBe('2099-10-10');
     await putDueScope(device, fixture.fseiban, reseeded, { kind: 'seiban' }, '');
     const releasedAgain = await getDueDetail(device, fixture.fseiban);
 
@@ -618,21 +618,21 @@ describeIntegration('grinding planning board due scope API and writeback integra
 
     // Once the planning overlays are released, later original-data changes
     // must be visible without another planning write.
-    await db().productionScheduleSeibanProcessingDueDate.update({ where: { csvDashboardId_fseiban_processingType: { csvDashboardId: PRODUCTION_SCHEDULE_DASHBOARD_ID, fseiban: fixture.fseiban, processingType: 'P1' } }, data: { dueDate: date('2026-09-22')! } });
-    await db().productionScheduleRowNote.update({ where: { csvDashboardRowId: processingRow }, data: { dueDate: date('2026-09-22') } });
-    await db().productionScheduleRowNote.update({ where: { csvDashboardRowId: secondProcessingRow }, data: { dueDate: date('2026-09-24') } });
-    await db().productionScheduleRowNote.update({ where: { csvDashboardRowId: ordinaryRow }, data: { dueDate: date('2026-09-24') } });
+    await db().productionScheduleSeibanProcessingDueDate.update({ where: { csvDashboardId_fseiban_processingType: { csvDashboardId: PRODUCTION_SCHEDULE_DASHBOARD_ID, fseiban: fixture.fseiban, processingType: 'P1' } }, data: { dueDate: date('2099-09-22')! } });
+    await db().productionScheduleRowNote.update({ where: { csvDashboardRowId: processingRow }, data: { dueDate: date('2099-09-22') } });
+    await db().productionScheduleRowNote.update({ where: { csvDashboardRowId: secondProcessingRow }, data: { dueDate: date('2099-09-24') } });
+    await db().productionScheduleRowNote.update({ where: { csvDashboardRowId: ordinaryRow }, data: { dueDate: date('2099-09-24') } });
     const followedOriginal = await getDueDetail(device, fixture.fseiban);
-    expect(partFor(followedOriginal.alternate, `${fixture.prefix}-P1`).effectiveDueDate).toBe('2026-09-22');
+    expect(partFor(followedOriginal.alternate, `${fixture.prefix}-P1`).effectiveDueDate).toBe('2099-09-22');
     const followedBoard = await getMainBoard(device);
-    expect(itemFor(followedBoard, (item) => item.sourceRowId === processingRow).effectiveDueDate).toBe('2026-09-22');
-    expect(itemFor(followedBoard, (item) => item.sourceRowId === secondProcessingRow).effectiveDueDate).toBe('2026-09-24');
-    expect(itemFor(followedBoard, (item) => item.sourceRowId === ordinaryRow).effectiveDueDate).toBe('2026-09-24');
+    expect(itemFor(followedBoard, (item) => item.sourceRowId === processingRow).effectiveDueDate).toBe('2099-09-22');
+    expect(itemFor(followedBoard, (item) => item.sourceRowId === secondProcessingRow).effectiveDueDate).toBe('2099-09-24');
+    expect(itemFor(followedBoard, (item) => item.sourceRowId === ordinaryRow).effectiveDueDate).toBe('2099-09-24');
     expect(releasedAgain.scopeRevision).not.toBe(reseeded.scopeRevision);
   });
 
   it('clears a processing scope to the CSV planned end date without mutating original dues, and leaves an unset CSV date unset', async () => {
-    const fixture = await createFixture({ originalProcessing: { P1: '2026-09-21' } });
+    const fixture = await createFixture({ originalProcessing: { P1: '2099-09-21' } });
     const [rowId] = await addRows(fixture, [{
       fseiban: fixture.fseiban,
       fhincd: `${fixture.prefix}-CSV-FALLBACK`,
@@ -640,19 +640,19 @@ describeIntegration('grinding planning board due scope API and writeback integra
       resourceCd: '305',
       processOrder: '1',
       processingType: 'P1',
-      dueDate: '2026-09-21',
-      plannedEndDate: '2026-09-30',
+      dueDate: '2099-09-21',
+      plannedEndDate: '2099-09-30',
       alternateRank: 5
     }]);
     const device = fixture.devices[0]!;
     const originalSource = await captureSource(fixture);
     const initial = await getDueDetail(device, fixture.fseiban);
-    expect(initial.original.processingTypeDueDates).toEqual([{ processingType: 'P1', dueDate: '2026-09-21' }]);
+    expect(initial.original.processingTypeDueDates).toEqual([{ processingType: 'P1', dueDate: '2099-09-21' }]);
 
-    await putDueScope(device, fixture.fseiban, initial, { kind: 'processing', processingType: 'P1' }, '2026-10-01');
+    await putDueScope(device, fixture.fseiban, initial, { kind: 'processing', processingType: 'P1' }, '2099-10-01');
     const setBoard = await getMainBoard(device);
     const setItem = itemFor(setBoard, (item) => item.sourceRowId === rowId);
-    expect(setItem.effectiveDueDate).toBe('2026-10-01');
+    expect(setItem.effectiveDueDate).toBe('2099-10-01');
     await db().productionScheduleGrindingPlanningBoardOverride.update({
       where: { csvDashboardId_siteKey_itemKey: { csvDashboardId: PRODUCTION_SCHEDULE_DASHBOARD_ID, siteKey: device.siteKey, itemKey: setItem.itemId } },
       data: { alternateRank: 5 }
@@ -662,29 +662,29 @@ describeIntegration('grinding planning board due scope API and writeback integra
     await putDueScope(device, fixture.fseiban, beforeClear, { kind: 'processing', processingType: 'P1' }, '');
     const cleared = await getDueDetail(device, fixture.fseiban);
     const clearedBoard = await getMainBoard(device);
-    expect(partFor(cleared.alternate, `${fixture.prefix}-CSV-FALLBACK`).effectiveDueDate).toBe('2026-09-30');
-    expect(itemFor(clearedBoard, (item) => item.sourceRowId === rowId).effectiveDueDate).toBe('2026-09-30');
+    expect(partFor(cleared.alternate, `${fixture.prefix}-CSV-FALLBACK`).effectiveDueDate).toBe('2099-09-30');
+    expect(itemFor(clearedBoard, (item) => item.sourceRowId === rowId).effectiveDueDate).toBe('2099-09-30');
     expect(itemFor(clearedBoard, (item) => item.sourceRowId === rowId).alternateRank).toBeNull();
-    expect(cleared.original.processingTypeDueDates).toEqual([{ processingType: 'P1', dueDate: '2026-09-21' }]);
+    expect(cleared.original.processingTypeDueDates).toEqual([{ processingType: 'P1', dueDate: '2099-09-21' }]);
 
     await putPlanningRank(device, clearedBoard, itemFor(clearedBoard, (item) => item.sourceRowId === rowId), 7);
     const rankOnlyBoard = await getMainBoard(device);
-    expect(itemFor(rankOnlyBoard, (item) => item.sourceRowId === rowId)).toMatchObject({ effectiveDueDate: '2026-09-30', alternateRank: 7 });
+    expect(itemFor(rankOnlyBoard, (item) => item.sourceRowId === rowId)).toMatchObject({ effectiveDueDate: '2099-09-30', alternateRank: 7 });
     await putPlanningResource(device, rankOnlyBoard, itemFor(rankOnlyBoard, (item) => item.sourceRowId === rowId), '581');
     const resourceOnlyBoard = await getMainBoard(device);
-    expect(itemFor(resourceOnlyBoard, (item) => item.sourceRowId === rowId)).toMatchObject({ effectiveDueDate: '2026-09-30', effectiveResourceCd: '581', alternateRank: null });
+    expect(itemFor(resourceOnlyBoard, (item) => item.sourceRowId === rowId)).toMatchObject({ effectiveDueDate: '2099-09-30', effectiveResourceCd: '581', alternateRank: null });
     await putPlanningRank(device, resourceOnlyBoard, itemFor(resourceOnlyBoard, (item) => item.sourceRowId === rowId), 9);
     const rankReseatedBoard = await getMainBoard(device);
-    expect(itemFor(rankReseatedBoard, (item) => item.sourceRowId === rowId)).toMatchObject({ effectiveDueDate: '2026-09-30', effectiveResourceCd: '581', alternateRank: 9 });
+    expect(itemFor(rankReseatedBoard, (item) => item.sourceRowId === rowId)).toMatchObject({ effectiveDueDate: '2099-09-30', effectiveResourceCd: '581', alternateRank: 9 });
 
     await putPlanningOverride(device, rankReseatedBoard, itemFor(rankReseatedBoard, (item) => item.sourceRowId === rowId), { kind: 'restore' });
     const restored = await getDueDetail(device, fixture.fseiban);
     const restoredBoard = await getMainBoard(device);
-    expect(partFor(restored.alternate, `${fixture.prefix}-CSV-FALLBACK`).effectiveDueDate).toBe('2026-09-21');
-    expect(itemFor(restoredBoard, (item) => item.sourceRowId === rowId)).toMatchObject({ effectiveDueDate: '2026-09-21', effectiveResourceCd: '581', alternateRank: null });
+    expect(partFor(restored.alternate, `${fixture.prefix}-CSV-FALLBACK`).effectiveDueDate).toBe('2099-09-21');
+    expect(itemFor(restoredBoard, (item) => item.sourceRowId === rowId)).toMatchObject({ effectiveDueDate: '2099-09-21', effectiveResourceCd: '581', alternateRank: null });
     expect(await captureSource(fixture)).toEqual(originalSource);
 
-    const unsetFixture = await createFixture({ originalProcessing: { P1: '2026-09-21' } });
+    const unsetFixture = await createFixture({ originalProcessing: { P1: '2099-09-21' } });
     const [unsetRowId] = await addRows(unsetFixture, [{
       fseiban: unsetFixture.fseiban,
       fhincd: `${unsetFixture.prefix}-CSV-UNSET`,
@@ -692,7 +692,7 @@ describeIntegration('grinding planning board due scope API and writeback integra
       resourceCd: '305',
       processOrder: '1',
       processingType: 'P1',
-      dueDate: '2026-09-21',
+      dueDate: '2099-09-21',
       plannedEndDate: null,
       splits: [{ dueDate: null, rank: 6, alternateRank: 5 }]
     }]);
@@ -700,7 +700,7 @@ describeIntegration('grinding planning board due scope API and writeback integra
     expect((await db().productionScheduleOrderSupplement.findUniqueOrThrow({ where: { csvDashboardRowId: unsetRowId }, select: { plannedEndDate: true } })).plannedEndDate).toBeNull();
     const unsetSource = await captureSource(unsetFixture);
     const unsetInitial = await getDueDetail(unsetDevice, unsetFixture.fseiban);
-    await putDueScope(unsetDevice, unsetFixture.fseiban, unsetInitial, { kind: 'processing', processingType: 'P1' }, '2026-10-01');
+    await putDueScope(unsetDevice, unsetFixture.fseiban, unsetInitial, { kind: 'processing', processingType: 'P1' }, '2099-10-01');
     const unsetBeforeClear = await getDueDetail(unsetDevice, unsetFixture.fseiban);
     await putDueScope(unsetDevice, unsetFixture.fseiban, unsetBeforeClear, { kind: 'processing', processingType: 'P1' }, '');
     const unsetCleared = await getDueDetail(unsetDevice, unsetFixture.fseiban);
@@ -716,26 +716,26 @@ describeIntegration('grinding planning board due scope API and writeback integra
     const unsetRestoredBoard = await getMainBoard(unsetDevice);
     // Since #2570 this item is the parent row (legacy split dates and ranks are ignored), so restore
     // drops the override and shows the row's original due, like the CSV-fallback row above.
-    expect(itemFor(unsetRestoredBoard, (item) => item.sourceRowId === unsetRowId)).toMatchObject({ effectiveDueDate: '2026-09-21', alternateRank: null });
+    expect(itemFor(unsetRestoredBoard, (item) => item.sourceRowId === unsetRowId)).toMatchObject({ effectiveDueDate: '2099-09-21', alternateRank: null });
     expect(await captureSource(unsetFixture)).toEqual(unsetSource);
   });
 
   it('changes only the parent due and rank while ignoring all legacy dates and overrides', async () => {
     const fixture = await createFixture();
-    const [rowId] = await addRows(fixture, [{ fseiban: fixture.fseiban, fhincd: `${fixture.prefix}-LEGACY`, productNo: '1', resourceCd: '305', processOrder: '1', dueDate: '2026-09-20', rank: 3, alternateRank: 3, splits: [{ dueDate: '2026-09-21', rank: 4, alternateRank: 4 }, { dueDate: null, rank: 6, alternateRank: 7, overrideDueDate: '2026-09-23' }] }]);
+    const [rowId] = await addRows(fixture, [{ fseiban: fixture.fseiban, fhincd: `${fixture.prefix}-LEGACY`, productNo: '1', resourceCd: '305', processOrder: '1', dueDate: '2099-09-20', rank: 3, alternateRank: 3, splits: [{ dueDate: '2099-09-21', rank: 4, alternateRank: 4 }, { dueDate: null, rank: 6, alternateRank: 7, overrideDueDate: '2099-09-23' }] }]);
     const device = fixture.devices[0]!;
     const legacyBefore = await db().productionScheduleGrindingPlanningBoardOverride.findMany({ where: { siteKey: device.siteKey, itemKey: { startsWith: 'split:' } }, orderBy: { itemKey: 'asc' } });
     const initialBoard = await getMainBoard(device);
     expect(initialBoard.items).toHaveLength(1);
     const parent = itemFor(initialBoard, (item) => item.sourceRowId === rowId);
-    expect(parent).toMatchObject({ kind: 'row', effectiveDueDate: '2026-09-20', alternateRank: 3 });
-    await putDueScope(device, fixture.fseiban, await getDueDetail(device, fixture.fseiban), { kind: 'seiban' }, '2026-09-20');
+    expect(parent).toMatchObject({ kind: 'row', effectiveDueDate: '2099-09-20', alternateRank: 3 });
+    await putDueScope(device, fixture.fseiban, await getDueDetail(device, fixture.fseiban), { kind: 'seiban' }, '2099-09-20');
     expect(itemFor(await getMainBoard(device), (item) => item.sourceRowId === rowId).alternateRank).toBe(3);
-    for (const due of ['2026-09-25', '2026-09-26', '']) {
+    for (const due of ['2099-09-25', '2099-09-26', '']) {
       await putDueScope(device, fixture.fseiban, await getDueDetail(device, fixture.fseiban), { kind: 'seiban' }, due);
       const board = await getMainBoard(device);
       expect(board.items).toHaveLength(1);
-      expect(itemFor(board, (item) => item.sourceRowId === rowId)).toMatchObject({ effectiveDueDate: due || '2026-09-20', alternateRank: null });
+      expect(itemFor(board, (item) => item.sourceRowId === rowId)).toMatchObject({ effectiveDueDate: due || '2099-09-20', alternateRank: null });
     }
     expect(await db().productionScheduleGrindingPlanningBoardOverride.findMany({ where: { siteKey: device.siteKey, itemKey: { startsWith: 'split:' } }, orderBy: { itemKey: 'asc' } })).toEqual(legacyBefore);
   });
@@ -743,22 +743,22 @@ describeIntegration('grinding planning board due scope API and writeback integra
   it('preserves rank for same effective due dates, including plannedEndDate, and clears it only on an effective change', async () => {
     const fixture = await createFixture();
     const [plannedEndRow, ordinaryRow] = await addRows(fixture, [
-      { fseiban: fixture.fseiban, fhincd: `${fixture.prefix}-PLANNED-END`, productNo: '1', resourceCd: '305', processOrder: '1', noteDueDate: null, plannedEndDate: '2026-09-20', rank: 3, alternateRank: 3 },
-      { fseiban: fixture.fseiban, fhincd: `${fixture.prefix}-NOTE`, productNo: '2', resourceCd: '305', processOrder: '2', dueDate: '2026-09-20', rank: 4, alternateRank: 4 }
+      { fseiban: fixture.fseiban, fhincd: `${fixture.prefix}-PLANNED-END`, productNo: '1', resourceCd: '305', processOrder: '1', noteDueDate: null, plannedEndDate: '2099-09-20', rank: 3, alternateRank: 3 },
+      { fseiban: fixture.fseiban, fhincd: `${fixture.prefix}-NOTE`, productNo: '2', resourceCd: '305', processOrder: '2', dueDate: '2099-09-20', rank: 4, alternateRank: 4 }
     ]);
     const device = fixture.devices[0]!;
     const initialBoard = await getMainBoard(device);
     const plannedEndItem = itemFor(initialBoard, (item) => item.sourceRowId === plannedEndRow);
     const ordinaryItem = itemFor(initialBoard, (item) => item.sourceRowId === ordinaryRow);
     const initial = await getDueDetail(device, fixture.fseiban);
-    await putDueScope(device, fixture.fseiban, initial, { kind: 'seiban' }, '2026-09-20');
+    await putDueScope(device, fixture.fseiban, initial, { kind: 'seiban' }, '2099-09-20');
     const sameDateBoard = await getMainBoard(device);
-    expect(itemFor(sameDateBoard, (item) => item.itemId === plannedEndItem.itemId).effectiveDueDate).toBe('2026-09-20');
+    expect(itemFor(sameDateBoard, (item) => item.itemId === plannedEndItem.itemId).effectiveDueDate).toBe('2099-09-20');
     expect(itemFor(sameDateBoard, (item) => item.itemId === plannedEndItem.itemId).alternateRank).toBe(3);
     expect(itemFor(sameDateBoard, (item) => item.itemId === ordinaryItem.itemId).alternateRank).toBe(4);
 
     const changed = await getDueDetail(device, fixture.fseiban);
-    await putDueScope(device, fixture.fseiban, changed, { kind: 'seiban' }, '2026-09-21');
+    await putDueScope(device, fixture.fseiban, changed, { kind: 'seiban' }, '2099-09-21');
     const changedBoard = await getMainBoard(device);
     expect(itemFor(changedBoard, (item) => item.itemId === plannedEndItem.itemId).alternateRank).toBeNull();
     expect(itemFor(changedBoard, (item) => item.itemId === ordinaryItem.itemId).alternateRank).toBeNull();
@@ -766,40 +766,40 @@ describeIntegration('grinding planning board due scope API and writeback integra
 
   it('restores parent overrides without clearing an unchanged rank and rejects stale parent writes with legacy records', async () => {
     const fixture = await createFixture();
-    const [rowId] = await addRows(fixture, [{ fseiban: fixture.fseiban, fhincd: `${fixture.prefix}-RESTORE`, productNo: '1', resourceCd: '305', processOrder: '1', dueDate: '2026-09-20', alternateRank: 5, splits: [{ dueDate: null, rank: 6, alternateRank: 5, overrideDueDate: '2026-09-25' }] }]);
+    const [rowId] = await addRows(fixture, [{ fseiban: fixture.fseiban, fhincd: `${fixture.prefix}-RESTORE`, productNo: '1', resourceCd: '305', processOrder: '1', dueDate: '2099-09-20', alternateRank: 5, splits: [{ dueDate: null, rank: 6, alternateRank: 5, overrideDueDate: '2099-09-25' }] }]);
     const device = fixture.devices[0]!;
     const initialBoard = await getMainBoard(device);
     const parent = itemFor(initialBoard, (item) => item.sourceRowId === rowId);
     await putPlanningOverride(device, initialBoard, parent, { kind: 'restore' });
     const restoredBoard = await getMainBoard(device);
     const restored = itemFor(restoredBoard, (item) => item.sourceRowId === rowId);
-    expect(restored).toMatchObject({ effectiveDueDate: '2026-09-20', alternateRank: 5 });
-    await putDueScope(device, fixture.fseiban, await getDueDetail(device, fixture.fseiban), { kind: 'seiban' }, '2026-09-26');
+    expect(restored).toMatchObject({ effectiveDueDate: '2099-09-20', alternateRank: 5 });
+    await putDueScope(device, fixture.fseiban, await getDueDetail(device, fixture.fseiban), { kind: 'seiban' }, '2099-09-26');
     await putPlanningRankExpectConflict(device, restoredBoard, restored, 5);
-    expect(itemFor(await getMainBoard(device), (item) => item.sourceRowId === rowId)).toMatchObject({ effectiveDueDate: '2026-09-26', alternateRank: null });
+    expect(itemFor(await getMainBoard(device), (item) => item.sourceRowId === rowId)).toMatchObject({ effectiveDueDate: '2099-09-26', alternateRank: null });
   });
 
   it('returns 409 and leaves no partial writes for stale target and source snapshots, while legacy insertion and deletion do not invalidate snapshots', async () => {
     const staleFixture = await createFixture();
-    await addRows(staleFixture, [{ fseiban: staleFixture.fseiban, fhincd: `${staleFixture.prefix}-STALE`, productNo: '1', resourceCd: '305', processOrder: '1', dueDate: '2026-09-20' }]);
+    await addRows(staleFixture, [{ fseiban: staleFixture.fseiban, fhincd: `${staleFixture.prefix}-STALE`, productNo: '1', resourceCd: '305', processOrder: '1', dueDate: '2099-09-20' }]);
     const staleDevice = staleFixture.devices[0]!;
     const staleSnapshot = await getDueDetail(staleDevice, staleFixture.fseiban);
-    await putDueScope(staleDevice, staleFixture.fseiban, staleSnapshot, { kind: 'seiban' }, '2026-09-25');
-    await putDueScopeExpectConflict(staleDevice, staleFixture.fseiban, staleSnapshot, { kind: 'seiban' }, '2026-09-26');
-    expect(await db().productionScheduleGrindingPlanningBoardDueScope.count({ where: { siteKey: staleDevice.siteKey, fseiban: staleFixture.fseiban, dueDate: date('2026-09-25') } })).toBe(1);
+    await putDueScope(staleDevice, staleFixture.fseiban, staleSnapshot, { kind: 'seiban' }, '2099-09-25');
+    await putDueScopeExpectConflict(staleDevice, staleFixture.fseiban, staleSnapshot, { kind: 'seiban' }, '2099-09-26');
+    expect(await db().productionScheduleGrindingPlanningBoardDueScope.count({ where: { siteKey: staleDevice.siteKey, fseiban: staleFixture.fseiban, dueDate: date('2099-09-25') } })).toBe(1);
 
     const rawFixture = await createFixture();
-    const [rawRow] = await addRows(rawFixture, [{ fseiban: rawFixture.fseiban, fhincd: `${rawFixture.prefix}-RAW`, productNo: '1', resourceCd: '305', processOrder: '1', dueDate: '2026-09-20' }]);
+    const [rawRow] = await addRows(rawFixture, [{ fseiban: rawFixture.fseiban, fhincd: `${rawFixture.prefix}-RAW`, productNo: '1', resourceCd: '305', processOrder: '1', dueDate: '2099-09-20' }]);
     const rawDevice = rawFixture.devices[0]!;
     const rawSnapshot = await getDueDetail(rawDevice, rawFixture.fseiban);
     const rawBefore = await db().csvDashboardRow.findUniqueOrThrow({ where: { id: rawRow }, select: { rowData: true } });
     await db().csvDashboardRow.update({ where: { id: rawRow }, data: { rowData: { ...(rawBefore.rowData as Record<string, unknown>), FHINMEI: 'changed source' } } });
-    await putDueScopeExpectConflict(rawDevice, rawFixture.fseiban, rawSnapshot, { kind: 'seiban' }, '2026-09-25');
+    await putDueScopeExpectConflict(rawDevice, rawFixture.fseiban, rawSnapshot, { kind: 'seiban' }, '2099-09-25');
     expect(await db().productionScheduleGrindingPlanningBoardDueScope.count({ where: { siteKey: rawDevice.siteKey, fseiban: rawFixture.fseiban } })).toBe(0);
     expect(await db().productionScheduleGrindingPlanningBoardOverride.count({ where: { siteKey: rawDevice.siteKey } })).toBe(0);
 
-    const fingerprintFixture = await createFixture({ originalSeibanDue: '2026-09-20' });
-    const [fingerprintRow] = await addRows(fingerprintFixture, [{ fseiban: fingerprintFixture.fseiban, fhincd: `${fingerprintFixture.prefix}-FINGERPRINT`, productNo: '1', resourceCd: '305', processOrder: '1', processingType: 'P1', dueDate: '2026-09-20' }]);
+    const fingerprintFixture = await createFixture({ originalSeibanDue: '2099-09-20' });
+    const [fingerprintRow] = await addRows(fingerprintFixture, [{ fseiban: fingerprintFixture.fseiban, fhincd: `${fingerprintFixture.prefix}-FINGERPRINT`, productNo: '1', resourceCd: '305', processOrder: '1', processingType: 'P1', dueDate: '2099-09-20' }]);
     const fingerprintDevice = fingerprintFixture.devices[0]!;
     const noteBefore = await db().productionScheduleRowNote.findUniqueOrThrow({ where: { csvDashboardRowId: fingerprintRow }, select: { updatedAt: true } });
     const supplementBefore = await db().productionScheduleOrderSupplement.findUniqueOrThrow({ where: { csvDashboardRowId: fingerprintRow }, select: { updatedAt: true } });
@@ -821,16 +821,16 @@ describeIntegration('grinding planning board due scope API and writeback integra
       const currentSnapshot = await getDueDetail(fingerprintDevice, fingerprintFixture.fseiban);
       expect(currentSnapshot.sourceGenerationToken).toBe(fingerprintSnapshot.sourceGenerationToken);
       expect(currentSnapshot.scopeRevision).not.toBe(staleSnapshot.scopeRevision);
-      await putDueScopeExpectConflict(fingerprintDevice, fingerprintFixture.fseiban, staleSnapshot, { kind: 'seiban' }, '2026-09-25');
+      await putDueScopeExpectConflict(fingerprintDevice, fingerprintFixture.fseiban, staleSnapshot, { kind: 'seiban' }, '2099-09-25');
       expect(await db().productionScheduleGrindingPlanningBoardDueScope.count({ where: { siteKey: fingerprintDevice.siteKey, fseiban: fingerprintFixture.fseiban } })).toBe(0);
       expect(await db().productionScheduleGrindingPlanningBoardOverride.count({ where: { siteKey: fingerprintDevice.siteKey } })).toBe(0);
       latestFingerprintSnapshot = currentSnapshot;
     };
 
-    await db().productionScheduleRowNote.update({ where: { csvDashboardRowId: fingerprintRow }, data: { dueDate: date('2026-09-22'), updatedAt: noteBefore.updatedAt } });
+    await db().productionScheduleRowNote.update({ where: { csvDashboardRowId: fingerprintRow }, data: { dueDate: date('2099-09-22'), updatedAt: noteBefore.updatedAt } });
     await expectFingerprintConflict(latestFingerprintSnapshot);
 
-    await db().productionScheduleOrderSupplement.update({ where: { csvDashboardRowId: fingerprintRow }, data: { plannedEndDate: date('2026-09-22'), updatedAt: supplementBefore.updatedAt } });
+    await db().productionScheduleOrderSupplement.update({ where: { csvDashboardRowId: fingerprintRow }, data: { plannedEndDate: date('2099-09-22'), updatedAt: supplementBefore.updatedAt } });
     await expectFingerprintConflict(latestFingerprintSnapshot);
 
     await db().productionSchedulePartProcessingType.update({ where: { csvDashboardId_fhincd: { csvDashboardId: PRODUCTION_SCHEDULE_DASHBOARD_ID, fhincd: `${fingerprintFixture.prefix}-FINGERPRINT` } }, data: { processingType: 'P2', updatedAt: processingBefore.updatedAt } });
@@ -839,26 +839,26 @@ describeIntegration('grinding planning board due scope API and writeback integra
     await db().productionScheduleProgress.update({ where: { csvDashboardRowId: fingerprintRow }, data: { isCompleted: true, updatedAt: progressBaseline.updatedAt } });
     await expectFingerprintConflict(latestFingerprintSnapshot);
 
-    await db().productionScheduleSeibanDueDate.update({ where: { csvDashboardId_fseiban: { csvDashboardId: PRODUCTION_SCHEDULE_DASHBOARD_ID, fseiban: fingerprintFixture.fseiban } }, data: { dueDate: date('2026-09-22')!, updatedAt: originalSeibanBefore.updatedAt } });
+    await db().productionScheduleSeibanDueDate.update({ where: { csvDashboardId_fseiban: { csvDashboardId: PRODUCTION_SCHEDULE_DASHBOARD_ID, fseiban: fingerprintFixture.fseiban } }, data: { dueDate: date('2099-09-22')!, updatedAt: originalSeibanBefore.updatedAt } });
     await expectFingerprintConflict(latestFingerprintSnapshot);
 
     const addedFixture = await createFixture();
-    const [addedRow] = await addRows(addedFixture, [{ fseiban: addedFixture.fseiban, fhincd: `${addedFixture.prefix}-ADD`, productNo: '1', resourceCd: '305', processOrder: '1', dueDate: '2026-09-20' }]);
+    const [addedRow] = await addRows(addedFixture, [{ fseiban: addedFixture.fseiban, fhincd: `${addedFixture.prefix}-ADD`, productNo: '1', resourceCd: '305', processOrder: '1', dueDate: '2099-09-20' }]);
     const addedDevice = addedFixture.devices[0]!;
     const addedSnapshot = await getDueDetail(addedDevice, addedFixture.fseiban);
     const addedSplit = await db().productionScheduleOrderSplit.create({ data: { csvDashboardId: PRODUCTION_SCHEDULE_DASHBOARD_ID, parentCsvDashboardRowId: addedRow, splitNo: 1, splitQuantity: 1 }, select: { id: true } });
     addedFixture.splitIds.push(addedSplit.id);
-    await putDueScope(addedDevice, addedFixture.fseiban, addedSnapshot, { kind: 'seiban' }, '2026-09-25');
+    await putDueScope(addedDevice, addedFixture.fseiban, addedSnapshot, { kind: 'seiban' }, '2099-09-25');
     expect(await db().productionScheduleGrindingPlanningBoardDueScope.count({ where: { siteKey: addedDevice.siteKey, fseiban: addedFixture.fseiban } })).toBe(1);
     expect(await db().productionScheduleGrindingPlanningBoardOverride.count({ where: { siteKey: addedDevice.siteKey } })).toBe(1);
 
     const deletedFixture = await createFixture();
-    const [deletedRow] = await addRows(deletedFixture, [{ fseiban: deletedFixture.fseiban, fhincd: `${deletedFixture.prefix}-DELETE`, productNo: '1', resourceCd: '305', processOrder: '1', dueDate: '2026-09-20', splits: [{}] }]);
+    const [deletedRow] = await addRows(deletedFixture, [{ fseiban: deletedFixture.fseiban, fhincd: `${deletedFixture.prefix}-DELETE`, productNo: '1', resourceCd: '305', processOrder: '1', dueDate: '2099-09-20', splits: [{}] }]);
     const deletedDevice = deletedFixture.devices[0]!;
     const deletedSnapshot = await getDueDetail(deletedDevice, deletedFixture.fseiban);
     const deletedSplitId = deletedFixture.splitIds[0]!;
     await db().productionScheduleOrderSplit.delete({ where: { id: deletedSplitId } });
-    await putDueScope(deletedDevice, deletedFixture.fseiban, deletedSnapshot, { kind: 'seiban' }, '2026-09-25');
+    await putDueScope(deletedDevice, deletedFixture.fseiban, deletedSnapshot, { kind: 'seiban' }, '2099-09-25');
     expect(await db().productionScheduleGrindingPlanningBoardDueScope.count({ where: { siteKey: deletedDevice.siteKey, fseiban: deletedFixture.fseiban } })).toBe(1);
     expect(await db().productionScheduleGrindingPlanningBoardOverride.count({ where: { siteKey: deletedDevice.siteKey } })).toBe(1);
     expect(deletedRow).toBeTruthy();
