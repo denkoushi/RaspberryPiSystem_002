@@ -18,7 +18,8 @@ export const fallbackPlanningSnapshotStore = createInMemoryLeaderboardShellSnaps
 });
 // Retain completed payloads independently of cursor TTL, isolated per store.
 export const REUSABLE_PLANNING_PAYLOAD_TTL_MS = 12 * 60 * 60 * 1000;
-export const MAX_REUSABLE_PLANNING_PAYLOADS = 16;
+// Startup warms 3 categories × 2 plants per site; four sites in production (2026-12) need 24.
+export const MAX_REUSABLE_PLANNING_PAYLOADS = 32;
 export const reusablePlanningPayloads = new WeakMap<LeaderboardShellSnapshotStore, Map<string, ReusablePlanningPayload>>();
 
 export function stateOrder(state: { seibanOrder: Prisma.JsonValue }): string[] {

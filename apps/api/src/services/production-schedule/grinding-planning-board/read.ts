@@ -17,6 +17,7 @@ import { isMachineSectionAssigned } from '../d-schedule-minutes/machine-section-
 import type { BoardDueSource } from '../d-schedule-minutes/resolve-board-due-date.js';
 import { type ProductionScheduleGrindingPlanningBoardOverride } from '@prisma/client';
 import type { GrindingPlanningBoardResourceMinutesResponse, GrindingPlanningBoardScheduleSource, GrindingPlanningBoardCategory, GrindingPlanningBoardItem, GrindingPlanningBoardLoad, GrindingPlanningBoardLoadResponse, GrindingPlanningBoardResponse, GrindingPlanningBoardView } from '@raspi-system/shared-types';
+import { PRODUCTION_SCHEDULE_PLANTS } from '@raspi-system/shared-types';
 import { ApiError } from '../../../lib/errors.js';
 import { prisma } from '../../../lib/prisma.js';
 import { logger } from '../../../lib/logger.js';
@@ -266,7 +267,8 @@ const planningRewarms = new WeakMap<LeaderboardShellSnapshotStore, Map<string, P
 
 export async function warmGrindingPlanningBoardPayload(params: PlanningPayloadRequest): Promise<void> {
   const context = await preparePlanningPayload(params, createGrindingPlanningBoardPerformance('grinding-planning-board/startup-warmup'));
-  if (!await findReusablePlanningPayload(context)) await getOrBuildPlanningPayload(context);
+  // Not yet used by a terminal: lastUsedAtMs 0 until a real read touches it (see rewarmPlanningPayloads).
+  if (!await findReusablePlanningPayload(context)) await getOrBuildPlanningPayload(context, 0);
 }
 
 const isCompletedList = (entry: ReusablePlanningPayload) => entry.request.completionFilter === 'complete';
@@ -276,10 +278,15 @@ async function rewarmPlanningPayloads(siteKey: string, store: LeaderboardShellSn
     .filter(([, entry]) => entry.siteKey === siteKey && entry.expiresAtMs > Date.now())
     .sort((a, b) => b[1].lastUsedAtMs - a[1].lastUsedAtMs);
   // The startup warmup alone fills the board slots, so the last used single-seiban completed list gets its own.
-  const entries = [
-    ...candidates.filter(([, entry]) => !isCompletedList(entry)).slice(0, MAX_PLANNING_REWARM_ENTRIES),
-    ...candidates.filter(([, entry]) => isCompletedList(entry) && entry.request.requestedFseibans?.length === 1).slice(0, 1)
-  ];
+  // Each plant has its own slots, so terminals on one plant do not push the other plant's boards out.
+  const entries = PRODUCTION_SCHEDULE_PLANTS.flatMap((plant) => {
+    // Sendai is opened rarely, so its startup-only boards are not rebuilt after every write.
+    const onPlant = candidates.filter(([, entry]) => entry.request.plant === plant && (plant === 'mishima' || entry.lastUsedAtMs > 0));
+    return [
+      ...onPlant.filter(([, entry]) => !isCompletedList(entry)).slice(0, MAX_PLANNING_REWARM_ENTRIES),
+      ...onPlant.filter(([, entry]) => isCompletedList(entry) && entry.request.requestedFseibans?.length === 1).slice(0, 1)
+    ];
+  });
   for (const [previousFingerprint, entry] of entries) {
     try {
       const { requestedFseibans, ...request } = entry.request;

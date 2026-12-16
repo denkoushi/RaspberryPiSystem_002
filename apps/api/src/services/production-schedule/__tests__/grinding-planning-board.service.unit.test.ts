@@ -134,6 +134,7 @@ import {
 import * as planningSource from '../grinding-planning-board/planning-source.js';
 import * as loadSummary from '../grinding-planning-board-load-summary.js';
 import { createGrindingPlanningBoardStartupWarmup } from '../grinding-planning-board/startup-warmup.js';
+import { warmGrindingPlanningBoardPayload } from '../grinding-planning-board/read.js';
 import { clearLeaderboardCanonicalRowCacheForTests } from '../leaderboard/leaderboard-canonical-row-cache.js';
 import { readPlanningSnapshotGenerationToken, reusablePlanningPayloads } from '../grinding-planning-board/state.js';
 
@@ -1265,8 +1266,8 @@ describe('grinding planning board service orchestration', () => {
         warmup.start();
         await vi.advanceTimersByTimeAsync(45_000);
         await warmup.stop();
-        expect(planningSource.readPlanningSource).toHaveBeenCalledTimes(3);
-        expect(mocks.prisma.$queryRaw.mock.calls.filter(([sql]) => JSON.stringify(sql).includes('effectiveItems'))).toHaveLength(1);
+        expect(planningSource.readPlanningSource).toHaveBeenCalledTimes(6);
+        expect(mocks.prisma.$queryRaw.mock.calls.filter(([sql]) => JSON.stringify(sql).includes('effectiveItems'))).toHaveLength(2);
         expect(create).not.toHaveBeenCalled();
         expect(mocks.findMaterialArrivalStatusByPart).not.toHaveBeenCalled();
         for (const category of ['grinding', 'cutting', 'all'] as const) {
@@ -1504,6 +1505,45 @@ describe('grinding planning board service orchestration', () => {
       } finally { vi.useRealTimers(); }
     });
 
+    it('gives each plant its own rewarm slots', async () => {
+      vi.useFakeTimers();
+      try {
+        const snapshotStore = createStore();
+        const params = { ...request, snapshotStore, includeLoad: false };
+        await getGrindingPlanningBoard({ ...params, plant: 'sendai' });
+        vi.advanceTimersByTime(10);
+        for (const filter of [{ view: 'resource' as const }, { category: 'all' as const }, { completionFilter: 'incomplete' as const }, { category: 'cutting' as const }]) {
+          await getGrindingPlanningBoard({ ...params, plant: 'mishima', ...filter });
+          vi.advanceTimersByTime(10);
+        }
+        changeGeneration();
+        const pending = scheduleGrindingPlanningBoardRewarm(params);
+        await vi.advanceTimersByTimeAsync(200);
+        await pending;
+        const token = await readPlanningSnapshotGenerationToken(params.siteKey);
+        const rewarmed = [...reusablePlanningPayloads.get(snapshotStore)!.values()].filter((entry) => entry.generationToken === token);
+        expect(rewarmed.filter((entry) => entry.request.plant === 'mishima')).toHaveLength(3);
+        expect(rewarmed.filter((entry) => entry.request.plant === 'sendai')).toHaveLength(1);
+      } finally { vi.useRealTimers(); }
+    });
+
+    it('does not rebuild sendai boards that only the startup warmup made', async () => {
+      vi.useFakeTimers();
+      try {
+        const snapshotStore = createStore();
+        const params = { ...request, snapshotStore, includeLoad: false };
+        await warmGrindingPlanningBoardPayload({ ...params, plant: 'sendai' });
+        await warmGrindingPlanningBoardPayload({ ...params, plant: 'mishima' });
+        changeGeneration();
+        const pending = scheduleGrindingPlanningBoardRewarm(params);
+        await vi.advanceTimersByTimeAsync(200);
+        await pending;
+        const token = await readPlanningSnapshotGenerationToken(params.siteKey);
+        const rewarmed = [...reusablePlanningPayloads.get(snapshotStore)!.values()].filter((entry) => entry.generationToken === token);
+        expect(rewarmed.map((entry) => entry.request.plant)).toEqual(['mishima']);
+      } finally { vi.useRealTimers(); }
+    });
+
     it('swallows background errors and allows a later rewarm to retry', async () => {
       const params = { ...request, snapshotStore: createStore() };
       await getGrindingPlanningBoard(params);
@@ -1643,24 +1683,24 @@ describe('grinding planning board service orchestration', () => {
       expect(mocks.prisma.$queryRaw).toHaveBeenCalled();
     });
 
-    it.each([false, true])('evicts the least recently used payload on entry seventeen (touch oldest: %s)', async (touchOldest) => {
+    it.each([false, true])('evicts the least recently used payload on entry thirty-three (touch oldest: %s)', async (touchOldest) => {
       const snapshotStore = createInMemoryLeaderboardShellSnapshotStore({ defaultTtlMs: 5 * 60_000 });
       const params = { category: 'grinding' as const, view: 'seiban' as const, includeLoad: false, snapshotStore };
       const first = await getGrindingPlanningBoard({ ...params, siteKey: 'site-0' });
-      for (let index = 1; index < 16; index += 1) {
+      for (let index = 1; index < 32; index += 1) {
         vi.advanceTimersByTime(1);
         await getGrindingPlanningBoard({ ...params, siteKey: `site-${index}` });
       }
       if (touchOldest) await getGrindingPlanningBoard({ ...params, siteKey: 'site-0' });
-      await getGrindingPlanningBoard({ ...params, siteKey: 'site-16' });
-      expect(mocks.projectGrindingPlanningBoard).toHaveBeenCalledTimes(17);
+      await getGrindingPlanningBoard({ ...params, siteKey: 'site-32' });
+      expect(mocks.projectGrindingPlanningBoard).toHaveBeenCalledTimes(33);
       // Evicting a reusable payload must not invalidate active cursors.
       await getGrindingPlanningBoard({ ...params, siteKey: 'site-0', snapshotId: first.snapshotId });
-      await getGrindingPlanningBoard({ ...params, siteKey: 'site-16' });
+      await getGrindingPlanningBoard({ ...params, siteKey: 'site-32' });
       if (touchOldest) await getGrindingPlanningBoard({ ...params, siteKey: 'site-0' });
-      expect(mocks.projectGrindingPlanningBoard).toHaveBeenCalledTimes(17);
+      expect(mocks.projectGrindingPlanningBoard).toHaveBeenCalledTimes(33);
       await getGrindingPlanningBoard({ ...params, siteKey: touchOldest ? 'site-1' : 'site-0' });
-      expect(mocks.projectGrindingPlanningBoard).toHaveBeenCalledTimes(18);
+      expect(mocks.projectGrindingPlanningBoard).toHaveBeenCalledTimes(34);
     });
   });
 

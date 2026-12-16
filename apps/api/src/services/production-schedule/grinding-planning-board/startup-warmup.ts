@@ -5,6 +5,7 @@ import { PRODUCTION_SCHEDULE_DASHBOARD_ID } from '../constants.js';
 import type { LeaderboardShellSnapshotStore } from '../leaderboard/leaderboard-shell-snapshot.store.js';
 import { getGrindingPlanningBoardLoad, warmGrindingPlanningBoardPayload } from './read.js';
 import { notifyGrindingPlanningBoardWarmed } from './warm-listener.js';
+import { PRODUCTION_SCHEDULE_PLANTS } from '@raspi-system/shared-types';
 
 export function createGrindingPlanningBoardStartupWarmup(options: {
   enabled: boolean;
@@ -30,22 +31,23 @@ export function createGrindingPlanningBoardStartupWarmup(options: {
         if (!siteKey.trim()) continue;
         // The page starts in resource/incomplete with a separate load request.
         // Categories are client-side switches, not persisted in board state.
-        for (const category of ['grinding', 'cutting', 'all'] as const) {
+        // Each terminal remembers its plant, so both plants start warm. Mishima first: most terminals use it.
+        for (const plant of PRODUCTION_SCHEDULE_PLANTS) for (const category of ['grinding', 'cutting', 'all'] as const) {
           if (stopped) return;
           try {
             await warmGrindingPlanningBoardPayload({
-              siteKey, category, view: 'resource', completionFilter: 'incomplete',
+              siteKey, plant, category, view: 'resource', completionFilter: 'incomplete',
               includeLoad: false, includePieces: true, snapshotStore: options.snapshotStore
             });
-            if (category === 'grinding') await notifyGrindingPlanningBoardWarmed(siteKey);
+            if (plant === 'mishima' && category === 'grinding') await notifyGrindingPlanningBoardWarmed(siteKey);
           } catch (error) {
-            logger.warn({ err: error, siteKey, category }, 'Grinding planning board startup payload warmup failed');
+            logger.warn({ err: error, siteKey, plant, category }, 'Grinding planning board startup payload warmup failed');
           }
           if (stopped) return;
           try {
-            await getGrindingPlanningBoardLoad({ siteKey, category });
+            await getGrindingPlanningBoardLoad({ siteKey, plant, category });
           } catch (error) {
-            logger.warn({ err: error, siteKey, category }, 'Grinding planning board startup load warmup failed');
+            logger.warn({ err: error, siteKey, plant, category }, 'Grinding planning board startup load warmup failed');
           }
         }
       }
