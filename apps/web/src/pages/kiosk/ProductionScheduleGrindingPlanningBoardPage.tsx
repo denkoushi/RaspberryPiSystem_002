@@ -1,4 +1,4 @@
-import { PLANNING_BOARD_MAX_DUE_OFFSET_DAYS } from '@raspi-system/shared-types';
+import { PLANNING_BOARD_MAX_DUE_OFFSET_DAYS, planningBoardRankBand } from '@raspi-system/shared-types';
 import { useQueryClient } from '@tanstack/react-query';
 import { isAxiosError } from 'axios';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
@@ -544,7 +544,7 @@ export function PlanningBoardPage() {
     const resource = resolveGrindingPlanningBoardResource(item, allocation);
     if (!gate.attempt()) return; if (!data || !scopeReady || !rankMutationReady || writeBlocked || allocation === 'original' || item.standardHoursMissing || targetItem.standardHoursMissing || item.isCompleted || targetItem.isCompleted ||
       !resource || resource !== resolveGrindingPlanningBoardResource(targetItem, allocation) ||
-      (item.specialDue?.expiresAt ?? null) !== (targetItem.specialDue?.expiresAt ?? null) ||
+      planningBoardRankBand(item, true) !== planningBoardRankBand(targetItem, true) ||
       hasPendingSeiban(item.fseiban, true) || hasPendingSeiban(targetItem.fseiban, true)) return;
     const affected = currentItemsRef.current.filter((candidate) => resolveGrindingPlanningBoardResource(candidate, allocation) === resource);
     const before = snapshotResourceOrder(resource);
@@ -561,7 +561,7 @@ export function PlanningBoardPage() {
         if (!source || !target) return display;
         const ordered = sortGrindingPlanningBoardItems(display.items.filter((candidate) =>
           resolveGrindingPlanningBoardResource(candidate, allocation) === resolveGrindingPlanningBoardResource(source, allocation) &&
-          (candidate.specialDue?.expiresAt ?? null) === (source.specialDue?.expiresAt ?? null)), display.order, 'resource', 'alternate');
+          planningBoardRankBand(candidate, true) === planningBoardRankBand(source, true)), display.order, 'resource', 'alternate');
         const from = ordered.findIndex((candidate) => candidate.itemId === source.itemId);
         if (from < 0 || !ordered.some((candidate) => candidate.itemId === target.itemId)) return display;
         const [moved] = ordered.splice(from, 1);

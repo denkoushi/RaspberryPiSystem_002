@@ -1,3 +1,4 @@
+import { planningBoardRankBand } from '@raspi-system/shared-types';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 
 
@@ -79,8 +80,9 @@ type PendingResourceDrag = {
 
 const RESOURCE_PANE_SELECTOR = '[data-planning-board-resource-pane]';
 
+/** API の並べ替え(write.ts)と同じ帯。投入済みは特別納期の帯より前の別の帯になる。 */
 function specialDueBand(item: GrindingPlanningBoardItem): string | null {
-  return item.specialDue?.expiresAt ?? null;
+  return planningBoardRankBand(item, true);
 }
 
 function resourcePaneAtPoint(
