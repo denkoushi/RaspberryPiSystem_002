@@ -164,6 +164,7 @@ const registerBody = z.object({
 });
 
 const DASHBOARD_WEEKS = { '4': 4, '12': 12, '26': 26, '52': 52 } as const;
+const DASHBOARD_WEEK_KEYS = Object.keys(DASHBOARD_WEEKS) as [keyof typeof DASHBOARD_WEEKS, ...(keyof typeof DASHBOARD_WEEKS)[]];
 const plantQuery = z.object({ plant: productionSchedulePlantSchema.default(DEFAULT_INVENTORY_PLANT) });
 const transactionBody = z.object({
   itemTagUid: z.string().trim().min(1).max(256),
@@ -225,7 +226,7 @@ export function registerItemInventoryRoutes(app: FastifyInstance): void {
   });
 
   app.get('/item-inventory/dashboard', { preHandler: [read] }, async (request) => {
-    const query = plantQuery.extend({ weeks: z.enum(['4', '12', '26', '52']).default('12'), machine: z.string().trim().min(1).max(400).optional() }).parse(request.query ?? {});
+    const query = plantQuery.extend({ weeks: z.enum(DASHBOARD_WEEK_KEYS).default('12'), machine: z.string().trim().min(1).max(400).optional() }).parse(request.query ?? {});
     return services.inventory.dashboard(DASHBOARD_WEEKS[query.weeks], query.machine, query.plant);
   });
   const scopeSchema = z.enum(['default', 'seigi']).default('default');

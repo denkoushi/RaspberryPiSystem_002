@@ -55,11 +55,11 @@ import {
 import { NfcPrompt } from '../../features/kiosk/inventory/NfcPrompt';
 import { useInventoryNfcQueue } from '../../features/kiosk/inventory/useInventoryNfcQueue';
 import { KioskPlantToggleButton } from '../../features/kiosk/plant/KioskPlantToggleButton';
+import { KIOSK_PLANT_NAMES } from '../../features/kiosk/plant/plantNames';
 import { useKioskPlant } from '../../features/kiosk/plant/useKioskPlant';
 import { getNfcEventKey } from '../../features/nfc/nfcEventKey';
 import { useNfcStream, type NfcEvent } from '../../hooks/useNfcStream';
 
-const PLANT_NAMES = { mishima: '三島', sendai: '仙台' } as const;
 
 // Scans read during a failed operation are dropped even when they arrive after this page was left and reopened.
 let failedOperationAt = -Infinity;
@@ -109,7 +109,7 @@ function InventoryScreen({ onPlantChange, queuedEventKeyRef }: {
   const selectMachine = (id: string | null) => {
     if (id && !machines.some(machine => machine.id === id)) {
       const otherPlant = plant === 'sendai' ? 'mishima' : 'sendai';
-      setMessage(`${PLANT_NAMES[otherPlant]}の加工機です`);
+      setMessage(`${KIOSK_PLANT_NAMES[otherPlant]}の加工機です`);
       setMessageKind('error');
       playInventoryTone('error');
       return;
