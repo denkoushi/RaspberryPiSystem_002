@@ -44,6 +44,34 @@ describe('EmployeeCsvImporter position column', () => {
     const service = importer(); await service.import(await service.parse(Buffer.from('employeeCode,lastName,firstName,positionName\n0001,山田,太郎,主事\n')), false);
     expect(mocks.create).toHaveBeenCalledWith({ data: expect.objectContaining({ positionName: '主事' }) });
   });
+  it.each(['nameKana', 'フリガナ'])('imports the optional %s column as full-width katakana', async column => {
+    const service = importer();
+    await service.import(await service.parse(Buffer.from(`employeeCode,lastName,firstName,${column}\n0001,山田,太郎,ｺｳﾔﾏ ﾏｻﾄｼ\n`)), false);
+    expect(mocks.update).toHaveBeenCalledWith({ where: { employeeCode: '0001' }, data: { nameKana: 'コウヤマ　マサトシ' } });
+  });
+  it('creates an employee with normalized nameKana', async () => {
+    mocks.findUnique.mockResolvedValue(null);
+    const service = importer(); await service.import(await service.parse(Buffer.from('employeeCode,lastName,firstName,フリガナ\n0001,山田,太郎,ｺｳﾔﾏ ﾏｻﾄｼ\n')), false);
+    expect(mocks.create).toHaveBeenCalledWith({ data: expect.objectContaining({ nameKana: 'コウヤマ　マサトシ' }) });
+  });
+  it('leaves nameKana untouched when the CSV has no kana column', async () => {
+    const service = importer(); await service.import(await service.parse(Buffer.from('employeeCode,lastName,firstName\n0001,山田,太郎\n')), false);
+    expect(mocks.update).not.toHaveBeenCalled();
+  });
+  it('clears nameKana when the column is blank', async () => {
+    mocks.findUnique.mockResolvedValue({ id: 'e1', employeeCode: '0001', displayName: '山田太郎', lastName: '山田', firstName: '太郎', positionName: null, nameKana: 'ヤマダ　タロウ',
+      department: null, section: null, nfcTagUid: null, status: 'ACTIVE' });
+    const service = importer(); await service.import(await service.parse(Buffer.from('employeeCode,lastName,firstName,フリガナ\n0001,山田,太郎,\n')), false);
+    expect(mocks.update).toHaveBeenCalledWith({ where: { employeeCode: '0001' }, data: { nameKana: null } });
+  });
+  it('creates an employee with a five-digit code', async () => {
+    mocks.findUnique.mockResolvedValue(null);
+    const service = importer(); await service.import(await service.parse(Buffer.from('employeeCode,lastName,firstName\n99001,山田,太郎\n')), false);
+    expect(mocks.create).toHaveBeenCalledWith({ data: expect.objectContaining({ employeeCode: '99001' }) });
+  });
+  it.each(['123', '123456', '9900A'])('rejects the employee code %s', async code => {
+    await expect(importer().parse(Buffer.from(`employeeCode,lastName,firstName\n${code},山田,太郎\n`))).rejects.toThrow();
+  });
   it.each(['職位', null])('adds the optional definition to older configured imports (%s)', async column => {
     config.getEffectiveConfig.mockResolvedValue({ columnDefinitions: ['employeeCode', 'lastName', 'firstName'].map((internalName, order) => ({
       internalName, displayName: internalName, csvHeaderCandidates: [internalName], dataType: 'string', order,

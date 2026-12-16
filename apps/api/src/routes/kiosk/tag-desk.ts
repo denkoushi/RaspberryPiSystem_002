@@ -49,7 +49,7 @@ const unlinkBody = z.object({
 
 const optionalText = z.string().trim().max(200).optional().nullable().transform((v) => (v ? v : null));
 const employeeCreateBody = z.object({
-  employeeCode: z.string().regex(/^\d{4}$/, '社員コードは数字4桁です（例: 0001）'),
+  employeeCode: z.string().regex(/^\d{4,5}$/, '社員コードは数字4桁か5桁です（例: 0001、99001）'),
   lastName: z.string().trim().min(1, '苗字は必須です'),
   firstName: z.string().trim().min(1, '名前は必須です'),
   department: optionalText,

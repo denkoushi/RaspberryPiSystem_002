@@ -407,7 +407,7 @@ FHINCD,FSEIBAN,ProductNo,FSIGENCD,FHINMEI,FSIGENSHOYORYO,FKOJUN
 
 | 列名 | 形式 | 説明 | 例 |
 |------|------|------|-----|
-| `employeeCode` | 数字4桁 | 社員コード（一意、写真番号に対応） | `0001`, `0123` |
+| `employeeCode` | 数字4桁か5桁 | 社員コード（一意、写真番号に対応。派遣・出向者は5桁） | `0001`, `0123`, `99001` |
 | `lastName` | 文字列 | 苗字 | `山田` |
 | `firstName` | 文字列 | 名前 | `太郎` |
 
@@ -433,7 +433,7 @@ employeeCode,lastName,firstName,department,nfcTagUid,status
 
 #### バリデーションルール
 
-- `employeeCode`: 数字4桁のみ（`/^\d{4}$/`）
+- `employeeCode`: 数字4桁か5桁のみ（`/^\d{4,5}$/`）
 - `lastName`: 1文字以上（必須）
 - `firstName`: 1文字以上（必須）
 - `nfcTagUid`: 既存の従業員・工具・計測機器・吊具で使用されていないこと
@@ -634,7 +634,7 @@ equipmentManagementNumber,name,shortName,classification,operatingStatus,ncManual
 
 ### バリデーションエラー
 
-- `社員コードは数字4桁である必要があります（例: 0001）`: `employeeCode`の形式が不正
+- `社員コードは数字4桁か5桁である必要があります（例: 0001、99001）`: `employeeCode`の形式が不正
 - `苗字は必須です`: `lastName`が空
 - `名前は必須です`: `firstName`が空
 - `管理番号はTO + 数字4桁である必要があります（例: TO0001）`: `itemCode`の形式が不正
