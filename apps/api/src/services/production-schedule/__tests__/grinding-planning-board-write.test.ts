@@ -187,6 +187,15 @@ describe('atomic resource move with real item projection', () => {
     }
   });
 
+  it.each(['582', '583'])('rejects the retired machine %s even while it stays in the resource master', async (to) => {
+    overrides.clear();
+    mocks.tx.productionScheduleResourceMaster.findMany.mockResolvedValue([{ resourceCd: '305' }, { resourceCd: '581' }, { resourceCd: to }]);
+    const [item] = project();
+    const change = updateGrindingPlanningBoardOverrides({ siteKey: 'site', sourceRevision: 'board', items: [{ ...ref(item!), resourceCd: to }] });
+    await expect(change).rejects.toMatchObject({ statusCode: 400, code: 'UNKNOWN_RESOURCE' });
+    expect(mocks.tx.productionScheduleGrindingPlanningBoardOverride.upsert).not.toHaveBeenCalled();
+  });
+
   it('matches overrides then bulk, checks the moving revision only before the override, and takes union locks once', async () => {
     const before = new Map(overrides);
     const items = project(); const moved = items.find((item) => item.itemId === itemKey)!;

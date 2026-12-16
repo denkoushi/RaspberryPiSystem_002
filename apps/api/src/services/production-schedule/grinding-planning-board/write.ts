@@ -29,6 +29,7 @@ import { lockPlanningSourceRows } from './source-row-lock.js';
 import { writePlanningBoardMounts } from './mount-write.js';
 import { readResourcePlantCodes } from '../resource-master.service.js';
 import { readOverrides, readRanks, readRowCompletionFlags, readRowDetails, readWinnerRowsByFseibans, readWinnerRowsByIds } from './source.js';
+import { RETIRED_PLANNING_BOARD_RESOURCE_CDS } from './retired-resources.js';
 import { assertBoardRevision, boardRevision, ensurePlanningBoardState, getOrCreateState, lockState, readState, readStateUncheckedFseibans, stateUncheckedFseibans, stateOrder } from './state.js';
 
 export async function readLivePieceKeys(client: Prisma.TransactionClient, rowIds: readonly string[]): Promise<SessakuPieceLogicalKey[]> {
@@ -60,8 +61,10 @@ export async function resolveCurrentProjectionInTransaction(params: { dueSource?
     params.siteKey,
     params.includeAllOverrides ? undefined : [...new Set([...params.itemIds, ...pieceItemIds, ...parentItemIds])]
   );
-  const { codes: masterResourceCds, sendai: sendaiResourceCds } = params.placementOnly
+  const { codes, sendai: sendaiResourceCds } = params.placementOnly
     ? { codes: new Set<string>(), sendai: new Set<string>() } : await readResourcePlantCodes(params.client);
+  // Retired machines stay in the resource master but are not write targets.
+  const masterResourceCds = new Set([...codes].filter((cd) => !RETIRED_PLANNING_BOARD_RESOURCE_CDS.has(cd)));
   const progressScope = params.preloaded?.progressScope ?? [];
   const completionFlags = progressScope.length ? await readRowCompletionFlags(params.client, progressScope.map((row) => row.id)) : undefined;
   const progressRows: GrindingPlanningBoardProgressRow[] = (progressScope.length ? [...rows, ...progressScope] : rows).flatMap((row) => {

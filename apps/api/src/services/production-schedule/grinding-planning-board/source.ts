@@ -7,6 +7,7 @@ import { chunkLeaderboardRowIdsForHydrate } from '../leaderboard/leaderboard-dis
 import { getResourceCategoryPolicy, normalizeProductionScheduleResourceCd } from '../policies/resource-category-policy.service.js';
 import { PRODUCTION_SCHEDULE_DASHBOARD_ID } from '../constants.js';
 import { readResourcePlantCodes } from '../resource-master.service.js';
+import { RETIRED_PLANNING_BOARD_RESOURCE_CDS } from './retired-resources.js';
 import { buildPartKey, isGrindingPlanningBoardRowCompleted } from '../grinding-planning-board-projection.js';
 import type { GrindingPlanningBoardProjectionRanks } from '../grinding-planning-board-projection-input.types.js';
 import { buildMaxProductNoLogicalKeyPartitionExprs, buildMaxProductNoRankedRowsSql, buildMaxProductNoWinnerCondition } from '../row-resolver/index.js';
@@ -238,8 +239,7 @@ export async function readMasterResourceCds(client: DbClient): Promise<Set<strin
   return new Set(rows.map((row) => normalizeProductionScheduleResourceCd(row.resourceCd)).filter(Boolean));
 }
 
-// 研削の 582・583 は撤去済み。資源マスタに残っていてもボードの機械に出さない。
-export const RETIRED_PLANNING_BOARD_RESOURCE_CDS: ReadonlySet<string> = new Set(['582', '583']);
+export { RETIRED_PLANNING_BOARD_RESOURCE_CDS };
 
 export async function readPlanningResourceCandidates(client: DbClient, plant?: PlanningBoardPlant) {
   const { codes, sendai } = await readResourcePlantCodes(client);
