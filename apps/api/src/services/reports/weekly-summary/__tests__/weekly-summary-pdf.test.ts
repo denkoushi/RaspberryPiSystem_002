@@ -211,16 +211,28 @@ describe.runIf(BROWSER)('weekly summary PDF (real browser)', () => {
     const data = { ...makePageData(EMPTY), ledger: { clients, network } };
     const pdf = await renderWeeklySummaryPdf(await browserPool.getSharedChromium(), data);
     const page = await (await browserPool.getSharedChromium()).newPage();
-    await page.setContent(buildWeeklySummaryHtml(data));
-    const ledger = (await page.evaluate(`(() => { const t = [...document.querySelectorAll('.ledger')]; return { pages: t.length, rows: t.reduce((a, e) => a + e.querySelectorAll('tbody tr:not(.g)').length, 0), zoom: t.some((e) => e.style.zoom) }; })()`)) as { pages: number; rows: number; zoom: boolean };
-    await page.close();
-    expect(pageCount(pdf)).toBeGreaterThan(2);
-    expect(ledger).toEqual({ pages: expect.any(Number), rows: clients.length + network.length, zoom: false });
-    expect(ledger.pages).toBeGreaterThan(1);
+    try {
+      await page.setContent(buildWeeklySummaryHtml(data));
+      // 続きのページも、最初の行の上に分類の見出し(キオスク などの行か「ネットワーク機器」)がある
+      const ledger = (await page.evaluate(`(() => { const t = [...document.querySelectorAll('.ledger')]; return { pages: t.length, rows: t.reduce((a, e) => a + e.querySelectorAll('tbody tr:not(.g)').length, 0), zoom: t.some((e) => e.style.zoom), headed: t.every((e) => { const f = e.querySelector('tbody tr, .ch'); return f.matches('tr.g, .ch'); }) }; })()`)) as Record<string, unknown>;
+      expect(pageCount(pdf)).toBeGreaterThan(2);
+      expect(ledger).toEqual({ pages: expect.any(Number), rows: clients.length + network.length, zoom: false, headed: true });
+      expect(ledger.pages).toBeGreaterThan(2);
+    } finally {
+      await page.close();
+    }
   }, 120_000);
   it('(j) 「検査図面登録前に加工」の斜線があっても、PDF にページ全体の画像が入らない', async () => {
     const { pdf } = await renderReal(NORMAL);
-    expect(buildWeeklySummaryHtml(makePageData(NORMAL))).toContain('q-before');
+    const page = await (await browserPool.getSharedChromium()).newPage();
+    try {
+      await page.setContent(buildWeeklySummaryHtml(makePageData(NORMAL)));
+      const marks = (await page.evaluate(`[...document.querySelectorAll('section .q-before')].map((e) => e.querySelectorAll('svg path').length)`)) as number[];
+      expect(marks.length).toBeGreaterThan(0);
+      expect(marks.every((n) => n === 1)).toBe(true);
+    } finally {
+      await page.close();
+    }
     expect(pdf.toString('latin1')).not.toMatch(/\/Subtype\s*\/Image/);
   }, 120_000);
 });

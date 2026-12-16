@@ -291,11 +291,12 @@ const ledgerTable=(heads,widths,rows)=>`<table class="t">
 <tbody>${rows}</tbody></table>`;
 const DEV=[['端末','本体','CPU','メモリ','ストレージ','種類','容量'],[21,22,22,7,13,9,6]],NET=[['役割','メーカー','型番','規格'],[22,23,30,25]];
 const ledgerItems=[...['サーバー','キオスク','サイネージ'].flatMap(group=>{
-  const rows=PD.ledger.clients.filter(x=>x.group===group);
-  return rows.length?[{t:DEV,h:true,html:`<tr class="g"><td colspan="7">${group}</td></tr>`},...rows.map(x=>({t:DEV,html:ledgerRow([x.name,x.body,x.cpu,x.memory,x.storage,x.storageType,x.capacity])}))]:[];
-}),{t:NET,h:true,html:'<div class="ch">ネットワーク機器</div>'},...PD.ledger.network.map(x=>({t:NET,html:ledgerRow([x.role,x.maker,x.model,x.spec])}))];
-const ledgerJoin=xs=>{const d=xs.filter(x=>x.t===DEV),n=xs.filter(x=>x.t===NET);
-  return (d.length?ledgerTable(...DEV,d.map(x=>x.html).join('')):'')+(n.length?n.filter(x=>x.h).map(x=>x.html).join('')+ledgerTable(...NET,n.filter(x=>!x.h).map(x=>x.html).join('')):'')};
+  const rows=PD.ledger.clients.filter(x=>x.group===group),g=`<tr class="g"><td colspan="7">${group}</td></tr>`;
+  return rows.length?[{t:DEV,h:true,html:g},...rows.map(x=>({t:DEV,grp:g,html:ledgerRow([x.name,x.body,x.cpu,x.memory,x.storage,x.storageType,x.capacity])}))]:[];
+}),...(()=>{const g='<div class="ch">ネットワーク機器</div>';return PD.ledger.network.length?[{t:NET,h:true,html:g},...PD.ledger.network.map(x=>({t:NET,grp:g,html:ledgerRow([x.role,x.maker,x.model,x.spec])}))]:[]})()];
+/* 続きのページの先頭には、分類の見出しをもう一度置く。端末が1台も無ければ、端末の表は見出しの行だけ出す */
+const ledgerJoin=xs=>{const ys=xs.length&&!xs[0].h&&xs[0].grp?[{t:xs[0].t,h:true,html:xs[0].grp},...xs]:xs,d=ys.filter(x=>x.t===DEV),n=ys.filter(x=>x.t===NET);
+  return (d.length||!PD.ledger.clients.length?ledgerTable(...DEV,d.map(x=>x.html).join('')):'')+(n.length?n.filter(x=>x.h).map(x=>x.html).join('')+ledgerTable(...NET,n.filter(x=>!x.h).map(x=>x.html).join('')):'')};
 flow(ledgerItems,(k,inner)=>`<section class="page insp-p"><h1>機器台帳</h1><div class="ledger">${inner}</div>${foot(LB.asOf)}</section>`,s=>s,ledgerJoin)
   .forEach((h,k)=>add(h,k?null:'機器台帳',LB.asOf));
 
