@@ -111,9 +111,10 @@ export async function readPlanningSnapshotGenerationDetails(siteKey: string, pie
       _max: { updatedAt: true }
     }),
     prisma.$queryRaw<Array<{ fingerprint: string; missingStandardHoursGeneration: string; mountFingerprint: string; completionBlinkFingerprint: string }>>(Prisma.sql`
-      SELECT md5(COALESCE(string_agg(
-        jsonb_build_array("itemKey", "overrideResourceCd")::text, ',' ORDER BY "itemKey" COLLATE "C"
-      ), '')) AS "fingerprint",
+      -- Order-independent: sorting ~20k rows for string_agg cost ~45ms per check in production (2026-12).
+      SELECT COUNT(*)::text || ':' || COALESCE(SUM(hashtextextended(
+        jsonb_build_array("itemKey", "overrideResourceCd")::text, 0
+      )), 0)::text AS "fingerprint",
       (SELECT md5(COALESCE(string_agg(
           jsonb_build_array("itemKey", "sourceRowId", "resourceCd", "palletNo", "siteKey", "countingStartedAt")::text, ',' ORDER BY "sourceRowId", "itemKey" COLLATE "C"
         ), '')) FROM "ProductionScheduleGrindingPlanningBoardMount") || ':' ||

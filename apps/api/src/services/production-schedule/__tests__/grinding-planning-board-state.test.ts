@@ -120,13 +120,12 @@ describe('load generation token', () => {
     expect(after.generationToken).not.toBe(before.generationToken);
   });
 
-  it('uses one scoped, ordered SQL fingerprint including null resource rows', async () => {
+  it('uses one scoped, order-independent SQL fingerprint including null resource rows', async () => {
     await readPlanningLoadGenerationToken('site-a');
     expect(mocks.prisma.$queryRaw).toHaveBeenCalledTimes(1);
     const [query] = mocks.prisma.$queryRaw.mock.calls[0] as [Prisma.Sql];
-    expect(query.sql).toContain('md5(COALESCE(string_agg(');
-    expect(query.sql).toContain('jsonb_build_array("itemKey", "overrideResourceCd")::text');
-    expect(query.sql).toContain('ORDER BY "itemKey" COLLATE "C"');
+    expect(query.sql).toContain('COUNT(*)::text || \':\' || COALESCE(SUM(hashtextextended(');
+    expect(query.sql).toContain('jsonb_build_array("itemKey", "overrideResourceCd")::text, 0');
     expect(query.sql).toContain('"csvDashboardId" = ? AND "siteKey" = ?');
     for (const prefix of ['row:', 'piece:', 'pieceops:']) expect(query.sql).toContain(`"itemKey" LIKE '${prefix}%'`);
     expect(query.values).toEqual([PRODUCTION_SCHEDULE_DASHBOARD_ID, 'site-a', PRODUCTION_SCHEDULE_ORDER_SUPPLEMENT_DASHBOARD_ID,
