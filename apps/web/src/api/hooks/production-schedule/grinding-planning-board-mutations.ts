@@ -50,10 +50,16 @@ import type {
 
 const planningBoardCapacityKey = productionScheduleQueryKeys.planningBoardResourceCapacityAll;
 
-export function useUpdateKioskGrindingPlanningBoardOverrides(options?: { invalidateOnSuccess?: boolean; dueSource?: 'excel' | 'scaw' }) {
+type PlanningBoardDueSource = 'excel' | 'scaw';
+
+// Sends the board's due source only when the terminal set one, so the API keeps its 'excel' default otherwise.
+function withDueSource<T extends object>(payload: T, dueSource: PlanningBoardDueSource | undefined): T & { dueSource?: PlanningBoardDueSource } {
+  return dueSource == null ? payload : { ...payload, dueSource };
+}
+export function useUpdateKioskGrindingPlanningBoardOverrides(options?: { invalidateOnSuccess?: boolean; dueSource?: PlanningBoardDueSource }) {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: (payload: GrindingPlanningBoardOverridesRequest) => updateKioskGrindingPlanningBoardOverrides({ ...payload, ...(options?.dueSource == null ? {} : { dueSource: options.dueSource }) }),
+    mutationFn: (payload: GrindingPlanningBoardOverridesRequest) => updateKioskGrindingPlanningBoardOverrides(withDueSource(payload, options?.dueSource)),
     onSuccess: () => {
       if (options?.invalidateOnSuccess === false) return;
       void queryClient.invalidateQueries({ queryKey: productionScheduleQueryKeys.grindingPlanningBoardAll });
@@ -61,10 +67,10 @@ export function useUpdateKioskGrindingPlanningBoardOverrides(options?: { invalid
   });
 }
 
-export function useUpdateKioskGrindingPlanningBoardPins(options?: { invalidateOnSuccess?: boolean; dueSource?: 'excel' | 'scaw' }) {
+export function useUpdateKioskGrindingPlanningBoardPins(options?: { invalidateOnSuccess?: boolean; dueSource?: PlanningBoardDueSource }) {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: (payload: GrindingPlanningBoardPinsRequest) => updateKioskGrindingPlanningBoardPins({ ...payload, ...(options?.dueSource == null ? {} : { dueSource: options.dueSource }) }),
+    mutationFn: (payload: GrindingPlanningBoardPinsRequest) => updateKioskGrindingPlanningBoardPins(withDueSource(payload, options?.dueSource)),
     onSuccess: () => {
       if (options?.invalidateOnSuccess === false) return;
       void queryClient.invalidateQueries({ queryKey: productionScheduleQueryKeys.grindingPlanningBoardAll });
@@ -72,10 +78,10 @@ export function useUpdateKioskGrindingPlanningBoardPins(options?: { invalidateOn
   });
 }
 
-export function useUpdateKioskGrindingPlanningBoardRank(options?: { invalidateOnSuccess?: boolean; dueSource?: 'excel' | 'scaw' }) {
+export function useUpdateKioskGrindingPlanningBoardRank(options?: { invalidateOnSuccess?: boolean; dueSource?: PlanningBoardDueSource }) {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: (payload: GrindingPlanningBoardRankRequest) => updateKioskGrindingPlanningBoardRank({ ...payload, ...(options?.dueSource == null ? {} : { dueSource: options.dueSource }) }),
+    mutationFn: (payload: GrindingPlanningBoardRankRequest) => updateKioskGrindingPlanningBoardRank(withDueSource(payload, options?.dueSource)),
     onSuccess: (_result: GrindingPlanningBoardRankResponse) => {
       if (options?.invalidateOnSuccess === false) return;
       void queryClient.invalidateQueries({ queryKey: productionScheduleQueryKeys.grindingPlanningBoardAll });
@@ -83,10 +89,10 @@ export function useUpdateKioskGrindingPlanningBoardRank(options?: { invalidateOn
   });
 }
 
-export function useUpdateKioskGrindingPlanningBoardResourceOrder(options?: { invalidateOnSuccess?: boolean; dueSource?: 'excel' | 'scaw' }) {
+export function useUpdateKioskGrindingPlanningBoardResourceOrder(options?: { invalidateOnSuccess?: boolean; dueSource?: PlanningBoardDueSource }) {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: (payload: GrindingPlanningBoardResourceOrderRequest) => updateKioskGrindingPlanningBoardResourceOrder({ ...payload, ...(options?.dueSource == null ? {} : { dueSource: options.dueSource }) }),
+    mutationFn: (payload: GrindingPlanningBoardResourceOrderRequest) => updateKioskGrindingPlanningBoardResourceOrder(withDueSource(payload, options?.dueSource)),
     onSuccess: (_result: GrindingPlanningBoardResourceOrderResponse) => {
       if (options?.invalidateOnSuccess === false) return;
       void queryClient.invalidateQueries({ queryKey: productionScheduleQueryKeys.grindingPlanningBoardAll });
@@ -94,10 +100,10 @@ export function useUpdateKioskGrindingPlanningBoardResourceOrder(options?: { inv
   });
 }
 
-export function useUpdateKioskGrindingPlanningBoardResourceMove(options?: { invalidateOnSuccess?: boolean; dueSource?: 'excel' | 'scaw' }) {
+export function useUpdateKioskGrindingPlanningBoardResourceMove(options?: { invalidateOnSuccess?: boolean; dueSource?: PlanningBoardDueSource }) {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: (payload: GrindingPlanningBoardResourceMoveRequest) => updateKioskGrindingPlanningBoardResourceMove({ ...payload, ...(options?.dueSource == null ? {} : { dueSource: options.dueSource }) }),
+    mutationFn: (payload: GrindingPlanningBoardResourceMoveRequest) => updateKioskGrindingPlanningBoardResourceMove(withDueSource(payload, options?.dueSource)),
     onSuccess: () => {
       if (options?.invalidateOnSuccess === false) return;
       void queryClient.invalidateQueries({ queryKey: productionScheduleQueryKeys.grindingPlanningBoardAll });
@@ -105,10 +111,10 @@ export function useUpdateKioskGrindingPlanningBoardResourceMove(options?: { inva
   });
 }
 
-export function useUpdateKioskGrindingPlanningBoardResourceOrderBulk(options?: { invalidateOnSuccess?: boolean; dueSource?: 'excel' | 'scaw' }) {
+export function useUpdateKioskGrindingPlanningBoardResourceOrderBulk(options?: { invalidateOnSuccess?: boolean; dueSource?: PlanningBoardDueSource }) {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: (payload: GrindingPlanningBoardResourceOrderBulkRequest) => updateKioskGrindingPlanningBoardResourceOrderBulk({ ...payload, ...(options?.dueSource == null ? {} : { dueSource: options.dueSource }) }),
+    mutationFn: (payload: GrindingPlanningBoardResourceOrderBulkRequest) => updateKioskGrindingPlanningBoardResourceOrderBulk(withDueSource(payload, options?.dueSource)),
     onSuccess: (_result: GrindingPlanningBoardResourceOrderResponse) => {
       if (options?.invalidateOnSuccess === false) return;
       void queryClient.invalidateQueries({ queryKey: productionScheduleQueryKeys.grindingPlanningBoardAll });
@@ -138,7 +144,7 @@ export function useUpdateKioskGrindingPlanningBoardSeibanChecks(options?: { inva
   });
 }
 
-export function useUpdateKioskGrindingPlanningBoardDueScope(options?: { invalidateOnSuccess?: boolean; dueSource?: 'excel' | 'scaw' }) {
+export function useUpdateKioskGrindingPlanningBoardDueScope(options?: { invalidateOnSuccess?: boolean; dueSource?: PlanningBoardDueSource }) {
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: ({
@@ -147,7 +153,7 @@ export function useUpdateKioskGrindingPlanningBoardDueScope(options?: { invalida
     }: {
       fseiban: string;
       payload: GrindingPlanningBoardDueScopeRequest;
-    }) => updateKioskGrindingPlanningBoardDueScope(fseiban, { ...payload, ...(options?.dueSource == null ? {} : { dueSource: options.dueSource }) }),
+    }) => updateKioskGrindingPlanningBoardDueScope(fseiban, withDueSource(payload, options?.dueSource)),
     onSuccess: (_data, variables) => {
       if (options?.invalidateOnSuccess === false) return;
       void queryClient.invalidateQueries({ queryKey: productionScheduleQueryKeys.grindingPlanningBoardDueDetail(variables.fseiban) });
@@ -191,17 +197,17 @@ export function useUpdateKioskGrindingPlanningBoardResourceCapacity(options?: { 
   });
 }
 
-export function useUpdateKioskGrindingPlanningBoardArrival(dueSource?: 'excel' | 'scaw') {
+export function useUpdateKioskGrindingPlanningBoardArrival(dueSource?: PlanningBoardDueSource) {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: (payload: GrindingPlanningBoardArrivalRequest & { recorded: boolean }) => updateKioskGrindingPlanningBoardArrival({ ...payload, ...(dueSource == null ? {} : { dueSource }) }),
+    mutationFn: (payload: GrindingPlanningBoardArrivalRequest & { recorded: boolean }) => updateKioskGrindingPlanningBoardArrival(withDueSource(payload, dueSource)),
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: productionScheduleQueryKeys.grindingPlanningBoardAll });
     }
   });
 }
 
-export function useKioskSessakuPieceMutations(dueSource?: 'excel' | 'scaw', boardManaged = false) {
+export function useKioskSessakuPieceMutations(dueSource?: PlanningBoardDueSource, boardManaged = false) {
   const client = useQueryClient();
   const onSuccess = () => {
     if (!boardManaged) {
@@ -209,28 +215,28 @@ export function useKioskSessakuPieceMutations(dueSource?: 'excel' | 'scaw', boar
       void client.invalidateQueries({ queryKey: productionScheduleQueryKeys.grindingPlanningBoardLoadAll });
     }
   };
-  const split = useMutation({ mutationFn: (payload: SessakuPiecesSplitRequest) => splitKioskSessakuPieces({ ...payload, ...(dueSource == null ? {} : { dueSource }) }), retry: false, onSuccess });
-  const merge = useMutation({ mutationFn: (payload: SessakuPiecesMergeRequest) => mergeKioskSessakuPieces({ ...payload, ...(dueSource == null ? {} : { dueSource }) }), retry: false, onSuccess });
+  const split = useMutation({ mutationFn: (payload: SessakuPiecesSplitRequest) => splitKioskSessakuPieces(withDueSource(payload, dueSource)), retry: false, onSuccess });
+  const merge = useMutation({ mutationFn: (payload: SessakuPiecesMergeRequest) => mergeKioskSessakuPieces(withDueSource(payload, dueSource)), retry: false, onSuccess });
   const completion = useMutation({ mutationFn: ({ pieceId, ...payload }: SessakuPieceCompletionRequest & { pieceId: string }) =>
-    setKioskSessakuPieceCompletion(pieceId, { ...payload, ...(dueSource == null ? {} : { dueSource }) }), retry: false, onSuccess });
+    setKioskSessakuPieceCompletion(pieceId, withDueSource(payload, dueSource)), retry: false, onSuccess });
   const opCompletion = useMutation({ mutationFn: ({ pieceId, opNo, ...payload }: SessakuPieceCompletionRequest & { pieceId: string; opNo: number }) =>
-    setKioskSessakuPieceOpCompletion(pieceId, opNo, { ...payload, ...(dueSource == null ? {} : { dueSource }) }), retry: false, onSuccess });
-  const opSplit = useMutation({ mutationFn: (payload: SessakuPieceOpSplitRequest) => splitKioskSessakuPieceOps({ ...payload, ...(dueSource == null ? {} : { dueSource }) }), retry: false, onSuccess });
-  const opMerge = useMutation({ mutationFn: (payload: SessakuPieceOpMergeRequest) => mergeKioskSessakuPieceOps({ ...payload, ...(dueSource == null ? {} : { dueSource }) }), retry: false, onSuccess });
+    setKioskSessakuPieceOpCompletion(pieceId, opNo, withDueSource(payload, dueSource)), retry: false, onSuccess });
+  const opSplit = useMutation({ mutationFn: (payload: SessakuPieceOpSplitRequest) => splitKioskSessakuPieceOps(withDueSource(payload, dueSource)), retry: false, onSuccess });
+  const opMerge = useMutation({ mutationFn: (payload: SessakuPieceOpMergeRequest) => mergeKioskSessakuPieceOps(withDueSource(payload, dueSource)), retry: false, onSuccess });
   return { split, merge, completion, opCompletion, opSplit, opMerge };
 }
 
-export function useUpdateKioskGrindingPlanningBoardFirstProcessArrival(dueSource?: 'excel' | 'scaw') {
+export function useUpdateKioskGrindingPlanningBoardFirstProcessArrival(dueSource?: PlanningBoardDueSource) {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: (payload: GrindingPlanningBoardFirstProcessArrivalRequest) => updateKioskGrindingPlanningBoardFirstProcessArrival({ ...payload, ...(dueSource == null ? {} : { dueSource }) }),
+    mutationFn: (payload: GrindingPlanningBoardFirstProcessArrivalRequest) => updateKioskGrindingPlanningBoardFirstProcessArrival(withDueSource(payload, dueSource)),
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: productionScheduleQueryKeys.grindingPlanningBoardAll });
     }
   });
 }
 
-export function useConfigureKioskSessakuPieceOps(dueSource?: 'excel' | 'scaw', boardManaged = false) {
+export function useConfigureKioskSessakuPieceOps(dueSource?: PlanningBoardDueSource, boardManaged = false) {
   const client = useQueryClient();
   const invalidateBoard = () => {
     void client.invalidateQueries({

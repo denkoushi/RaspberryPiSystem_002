@@ -162,7 +162,7 @@ export function useOfflineCandidates(params: { plant?: PlanningBoardPlant; categ
   const request = useRequest();
   return useOfflineRead('candidates', params, (signal) => request<GrindingPlanningBoardSeibanCandidatesResponse>(`${base}/seiban-candidates`, signal, (data) => Array.isArray(data.candidates), params), options?.enabled);
 }
-export function useOfflineDueDetail(fseiban: string | null, dueSource?: 'excel' | 'scaw') {
+export function useOfflineDueDetail(fseiban: string | null, dueSource?: import('@raspi-system/shared-types').GrindingPlanningBoardDueScopeRequest['dueSource']) {
   const request = useRequest();
   return useOfflineRead('due-detail', [fseiban, dueSource ?? null], (signal) => request<GrindingPlanningBoardDueScopeSnapshot>(`${base}/seiban/${encodeURIComponent(fseiban!)}/due-detail`, signal, (data) => data.alternate?.fseiban === fseiban && data.original?.fseiban === fseiban, dueSource ? { dueSource } : undefined), !!fseiban, 300_000, true);
 }

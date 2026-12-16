@@ -211,7 +211,7 @@ export async function updateKioskGrindingPlanningBoardSeibanChecks(payload: Grin
   return data;
 }
 
-export async function getKioskGrindingPlanningBoardDueDetail(fseiban: string, dueSource?: 'excel' | 'scaw') {
+export async function getKioskGrindingPlanningBoardDueDetail(fseiban: string, dueSource?: import('@raspi-system/shared-types').GrindingPlanningBoardDueScopeRequest['dueSource']) {
   const { data } = await api.get<GrindingPlanningBoardDueScopeSnapshot>(
     `/kiosk/production-schedule/grinding-planning-board/seiban/${encodeURIComponent(fseiban)}/due-detail`,
     dueSource ? { params: { dueSource } } : undefined

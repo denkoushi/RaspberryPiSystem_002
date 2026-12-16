@@ -389,7 +389,9 @@ function buildWriteTargets(params: { dueSource: BoardDueSource; before: Awaited<
     const manualUpdatedAt = boardManualUpdatedAt(note?.dueDate, rowProcessingType == null ? undefined : originalProcessingRows.get(rowProcessingType), originalSeiban);
     const baseText = resolveBoardDueDate({ source: params.dueSource, itemOverride: null, manualDueDate: dateText(note?.dueDate), manualUpdatedAt, excelDueDate: dateText(excelDue?.partsCompleteDate), excelChangedAt: excelDue?.excelChangedAt ?? null, scawPlannedEndDate: dateText(supplementMap.get(row.id)?.plannedEndDate) });
     const base = baseText ? dateValue(baseText) : null;
-    const active = activeDueOverride(placement, excelDue, params.dueSource);
+    // Whether to stamp the timestamp is judged by the Excel rule on every terminal: SCAW treats every override as active,
+    // and skipping the stamp there would leave the override inactive for terminals that show the Excel date.
+    const active = activeDueOverride(placement, excelDue, 'excel');
     const nextDueDate = processingClearFallsBackToCsv ? null : nextParentDate;
     const dueDateCleared = processingClearFallsBackToCsv ? true : params.scope.kind === 'processing' || params.scope.kind === 'seiban' ? false : placement?.dueDateCleared ?? null;
     // Compare the dates the board shows before and after, with the same rule as the bar,

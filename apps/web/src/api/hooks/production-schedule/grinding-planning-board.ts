@@ -388,7 +388,7 @@ export function useKioskGrindingPlanningBoardSeibanCandidates(
   });
 }
 
-export function useKioskGrindingPlanningBoardDueDetail(fseiban: string | null, dueSource?: 'excel' | 'scaw') {
+export function useKioskGrindingPlanningBoardDueDetail(fseiban: string | null, dueSource?: import('@raspi-system/shared-types').GrindingPlanningBoardDueScopeRequest['dueSource']) {
   return useQuery({
     queryKey: productionScheduleQueryKeys.grindingPlanningBoardDueDetail(fseiban, dueSource),
     queryFn: () => getKioskGrindingPlanningBoardDueDetail(fseiban ?? '', dueSource),

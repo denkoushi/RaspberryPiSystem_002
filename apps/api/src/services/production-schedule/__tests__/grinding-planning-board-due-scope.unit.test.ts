@@ -132,15 +132,18 @@ describe('due source of the seiban due panel', () => {
   });
 
   it.each([
-    { dueSource: 'excel' as const, writes: true },
-    { dueSource: 'scaw' as const, writes: false }
-  ])('judges the stored override by $dueSource when writing', async ({ dueSource, writes }) => {
+    // excel: the bar moves from Excel 11-13 to 11-20, so the rank resets. scaw: the bar already shows 11-20, so it keeps rank 5.
+    { dueSource: 'excel' as const, rank: null },
+    { dueSource: 'scaw' as const, rank: 5 }
+  ])('stamps the timestamp on every terminal and resets the rank only when the $dueSource bar moves', async ({ dueSource, rank }) => {
     mocks.tx.productionScheduleGrindingPlanningBoardOverride.findMany.mockResolvedValue([beforeExcel()]);
     const before = await getGrindingPlanningBoardDueScope({ ...params, dueSource });
     await updateGrindingPlanningBoardDueScope({ ...params, request: {
       dueSource, scope: { kind: 'seiban' }, dueDate: '2026-11-20', sourceGenerationToken: before.sourceGenerationToken, scopeRevision: before.scopeRevision
     } });
-    expect(mocks.tx.productionScheduleGrindingPlanningBoardOverride.upsert.mock.calls.length > 0).toBe(writes);
+    const upsert = mocks.tx.productionScheduleGrindingPlanningBoardOverride.upsert;
+    expect(upsert).toHaveBeenCalled();
+    expect(upsert.mock.calls[0][0].update).toMatchObject({ overrideDueDateSetAt: expect.any(Date), alternateRank: rank });
   });
 });
 
