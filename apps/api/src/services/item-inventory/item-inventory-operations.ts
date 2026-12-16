@@ -102,7 +102,10 @@ export async function listLocations(db: PrismaClient, plant: ProductionScheduleP
 export async function listItems(db: PrismaClient, plant: ProductionSchedulePlant = DEFAULT_INVENTORY_PLANT, catalog = false) {
   const inPlant = compartmentInPlant(plant);
   const items = await db.inventoryItem.findMany({
-    where: catalog ? { deletedAt: null } : { deletedAt: null, compartments: { some: inPlant } },
+    // Items without any compartment were always listed; they stay with Mishima.
+    where: catalog ? { deletedAt: null } : { deletedAt: null, ...(plant === DEFAULT_INVENTORY_PLANT
+      ? { OR: [{ compartments: { some: inPlant } }, { compartments: { none: {} } }] }
+      : { compartments: { some: inPlant } }) },
     orderBy: [{ name: 'asc' }, { itemCode: 'asc' }],
     include: {
       photos: {
@@ -259,9 +262,16 @@ export async function listImportMessages(db: PrismaClient, plant: ProductionSche
   return db.inventoryImportMessage.findMany({ where: { dismissedAt: null, ...messageScope(plant) }, orderBy: { updatedAt: 'desc' }, take: 100 });
 }
 
+// Deleted items leave transactions without a compartment; they stay in Mishima's history as before.
+function historyScope(plant: ProductionSchedulePlant, compartmentId?: string): Prisma.InventoryTransactionWhereInput {
+  const inPlant = { compartment: compartmentInPlant(plant) };
+  if (compartmentId) return { compartmentId, ...inPlant };
+  return plant === DEFAULT_INVENTORY_PLANT ? { OR: [{ compartmentId: null }, inPlant] } : inPlant;
+}
+
 export async function listHistory(db: PrismaClient, limit = 100, filter: { plant?: ProductionSchedulePlant; compartmentId?: string } = {}) {
   return db.inventoryTransaction.findMany({
-    where: { compartmentId: filter.compartmentId, compartment: compartmentInPlant(filter.plant ?? DEFAULT_INVENTORY_PLANT) },
+    where: historyScope(filter.plant ?? DEFAULT_INVENTORY_PLANT, filter.compartmentId),
     orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
     take: Math.min(Math.max(limit, 1), 500),
     include: TRANSACTION_INCLUDE,

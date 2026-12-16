@@ -699,7 +699,10 @@ describe('ItemInventoryService history', () => {
     await service.listHistory(100);
 
     expect(findMany.mock.calls[0][0]).toMatchObject({ where: { compartmentId: 'compartment-1' }, take: 3, include: { inventoryItem: true, compartment: { include: { drawer: { include: { shelf: true } } } } } });
-    expect(findMany.mock.calls[1][0].where).toEqual({ compartment: { drawer: { shelf: { plant: 'mishima' } } } });
+    expect(findMany.mock.calls[0][0].where).toEqual({ compartmentId: 'compartment-1', compartment: { drawer: { shelf: { plant: 'mishima' } } } });
+    expect(findMany.mock.calls[1][0].where).toEqual({ OR: [{ compartmentId: null }, { compartment: { drawer: { shelf: { plant: 'mishima' } } } }] });
+    await service.listHistory(100, { plant: 'sendai' });
+    expect(findMany.mock.calls[2][0].where).toEqual({ compartment: { drawer: { shelf: { plant: 'sendai' } } } });
   });
 });
 
@@ -1098,7 +1101,9 @@ describe('inventory plant scope', () => {
     const service = new ItemInventoryService({ inventoryItem, inventoryShelf, inventoryImportPayload } as never);
     await service.listItems(plant);
     expect(inventoryItem.findMany.mock.calls[0][0]).toMatchObject({
-      where: { deletedAt: null, compartments: { some: inPlant } },
+      where: expected === 'mishima'
+        ? { deletedAt: null, OR: [{ compartments: { some: inPlant } }, { compartments: { none: {} } }] }
+        : { deletedAt: null, compartments: { some: inPlant } },
       include: { compartments: { where: inPlant } },
     });
     await service.listLocations(plant);
