@@ -2,6 +2,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   useCallback,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState
@@ -98,6 +99,8 @@ export type KioskGrindingPlanningBoardProgressiveResult = {
   appendError: unknown;
 };
 
+const PROGRESSIVE_PUBLISH_INTERVAL_MS = 1000;
+
 /**
  * 初回ページを先に表示し、同じスナップショットの残りだけを順次追補する。
  * 同じ条件の全件表示後は、次の全件がそろうまで表示中のスナップショットを保持する。
@@ -123,6 +126,12 @@ export function useKioskGrindingPlanningBoardProgressive(
   const mergedParamsKeyRef = useRef<string | null>(null);
   const [merged, setMerged] = useState<{ data: GrindingPlanningBoardResponse; plant?: KioskGrindingPlanningBoardQuery['plant'] }>();
   const mergedData = merged?.plant === params?.plant ? merged?.data : undefined;
+  // Stamped when a published page has been committed, so a slow render does not
+  // make the next already-fetched page look late.
+  const mergedCommittedAtRef = useRef(Number.NEGATIVE_INFINITY);
+  useLayoutEffect(() => {
+    mergedCommittedAtRef.current = performance.now();
+  }, [merged]);
   const displayedRef = useRef<{ paramsKey: string; data: GrindingPlanningBoardResponse; complete: boolean } | undefined>(undefined);
   const completeDataRef = useRef(new Map<string, { signature: string; data: GrindingPlanningBoardResponse }>());
   type Settlement = { paramsKey: string; updatedAt: number; data: GrindingPlanningBoardResponse | undefined; isError: boolean; error: unknown };
@@ -236,10 +245,12 @@ export function useKioskGrindingPlanningBoardProgressive(
     let items = [...initial.items];
     let cursor = initial.nextCursor;
     let previousCursor = -1;
+    let hasUnpublishedItems = false;
 
     const keepComplete = displayedRef.current?.paramsKey === paramsKey && displayedRef.current.complete;
     const publish = (data = { ...initial, items, nextCursor: cursor }) => {
       const complete = data.nextCursor == null;
+      hasUnpublishedItems = false;
       mergedParamsKeyRef.current = paramsKey;
       displayedRef.current = { paramsKey, data, complete };
       setMerged({ data, plant: stableParams?.plant });
@@ -302,7 +313,13 @@ export function useKioskGrindingPlanningBoardProgressive(
           items = [...items, ...pageItems];
           previousCursor = nextCursor;
           cursor = page.nextCursor;
-          if (!keepComplete || cursor == null) publish();
+          hasUnpublishedItems = true;
+          // Each publish re-renders the whole board, so a page that arrives
+          // within a second of the last committed one waits for the next.
+          if (cursor == null || (!keepComplete
+            && performance.now() - mergedCommittedAtRef.current >= PROGRESSIVE_PUBLISH_INTERVAL_MS)) {
+            publish();
+          }
           if (cursor == null) staleRefetchCountRef.current = 0;
         }
       } catch (error) {
@@ -316,6 +333,7 @@ export function useKioskGrindingPlanningBoardProgressive(
             return;
           }
           const failure = normalizeLeaderboardContinueFailure(error);
+          if (!keepComplete && hasUnpublishedItems) publish();
           setAppendError(failure);
           if (!keepComplete) setIsComplete(false);
           setSettlement({ paramsKey, updatedAt: query.dataUpdatedAt, data: displayedRef.current?.data, isError: true, error: failure });
