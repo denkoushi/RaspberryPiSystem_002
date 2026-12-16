@@ -10,7 +10,7 @@ const mocks = vi.hoisted(() => ({
   findMany: vi.fn(), findFirst: vi.fn(), count: vi.fn(), updateMany: vi.fn(), project: vi.fn(), testBars: vi.fn(),
   lockState: vi.fn(async () => ({ id: 'board' })), lockSourceRows: vi.fn(async () => undefined),
   testTable: { findMany: vi.fn(), findFirst: vi.fn(), updateMany: vi.fn() }, boardTable: { update: vi.fn() },
-  row: vi.fn(), piece: vi.fn(), op: vi.fn(), warn: vi.fn()
+  row: vi.fn(), piece: vi.fn(), op: vi.fn(), warn: vi.fn(), presence: vi.fn(), gone: new Map<string, Date>()
 }));
 vi.mock('../../../lib/prisma.js', () => {
   const tables = { productionScheduleGrindingPlanningBoardMount: mocks,
@@ -19,7 +19,16 @@ vi.mock('../../../lib/prisma.js', () => {
 });
 vi.mock('../../../lib/logger.js', () => ({ logger: { warn: mocks.warn } }));
 vi.mock('../grinding-planning-board/source.js', () => ({
-  readOverrides: async () => new Map(), readLaneCandidateKeys: async () => [{}], readWinnerRowsByFseibans: async () => []
+  readOverrides: async () => new Map(), readLaneCandidateKeys: async () => [{}],
+  // A row gone from the production schedule since a day is dropped only by a presence cutoff at or after that day.
+  readWinnerRowsByFseibans: async (_client: unknown, _order: unknown, scope?: { presenceCutoff?: Date | null }) =>
+    [...new Set(items.map(({ sourceRowId }) => sourceRowId))].filter((id) => {
+      const goneSince = mocks.gone.get(id);
+      return !(goneSince && scope?.presenceCutoff && scope.presenceCutoff >= goneSince);
+    }).map((id) => ({ id }))
+}));
+vi.mock('../schedule-row-presence.service.js', async (original) => ({
+  ...await original<typeof import('../schedule-row-presence.service.js')>(), readScheduleRowPresence: mocks.presence
 }));
 vi.mock('../grinding-planning-board/state.js', () => ({
   lockState: mocks.lockState, readState: async () => ({}), readStateUncheckedFseibans: async () => [], stateOrder: () => ['S']
@@ -98,8 +107,11 @@ beforeEach(() => {
     return { count: 1 };
   });
   mocks.testBars.mockImplementation(async () => ({ testBars: [...tests, ...mountedTests.map(projectPlanningTestBar)] }));
-  mocks.project.mockImplementation(async () => ({
-    byItemId: new Map(items.map((item) => [item.itemId, item])), resourceMinutes: {
+  mocks.gone.clear();
+  mocks.presence.mockResolvedValue({ key: '1970-01-01', cutoff: date(0) });
+  mocks.project.mockImplementation(async ({ preloaded }: { preloaded: { rows: Array<{ id: string }> } }) => ({
+    byItemId: new Map(items.filter(({ sourceRowId }) => preloaded.rows.some(({ id }) => id === sourceRowId))
+      .map((item) => [item.itemId, item])), resourceMinutes: {
       ownSourceResourceCds: ['1'], values: [{ resourceCd: '1', fhincd: 'P', setupMinutes: 2 }]
     }
   }));
@@ -185,6 +197,33 @@ it.each(['not head', 'stale expectation', 'concurrent change'] as const)('reject
     statusCode: 409, code: 'STALE_PLANNING_BOARD_MOUNT'
   });
   expect(mocks.testTable.updateMany).toHaveBeenCalledTimes(reason === 'concurrent change' ? 1 : 0);
+});
+
+it('passes over a mounted head gone from the production schedule, like the board list', async () => {
+  const [gone, next] = items = [bar('gone', 1), bar('next', 2)];
+  mounts = [mount(gone!, { countingStartedAt: date(0) }), mount(next!)];
+  mocks.gone.set('gone', date(0));
+  await tick(date(1));
+  expect(mounts.map((mark) => mark.countingStartedAt)).toEqual([null, date(1)]);
+  await tick(date(10));
+  expect(gone!.isCompleted).toBe(false);
+  expect(next!.isCompleted).toBe(true);
+  expect(mocks.presence).toHaveBeenCalled();
+});
+
+it('rereads the presence cutoff under the completion locks', async () => {
+  const gone = bar('gone', 1);
+  items = [gone];
+  mounts = [mount(gone, { countingStartedAt: date(0) })];
+  // The day's last ingest finishes after the timing pass read the cutoff: the elapsed head is now gone from the schedule.
+  mocks.gone.set('gone', date(60));
+  mocks.presence.mockResolvedValueOnce({ key: '1970-01-01', cutoff: date(0) }).mockResolvedValue({ key: '1970-01-01', cutoff: date(60) });
+  await tick(date(30));
+  expect(mocks.row).toHaveBeenCalledOnce();
+  expect(gone.isCompleted).toBe(false);
+  expect(mocks.warn).toHaveBeenCalledWith(expect.objectContaining({
+    err: expect.objectContaining({ code: 'STALE_PLANNING_BOARD_MOUNT' })
+  }), expect.any(String));
 });
 
 it('does not wait behind unentered unmarked work for an unentered mount', async () => {

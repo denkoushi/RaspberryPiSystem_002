@@ -63,6 +63,19 @@ describe('test bar resource change in entered order saves', () => {
     expect(mocks.tx.productionScheduleGrindingPlanningBoardTestBar.update).not.toHaveBeenCalled();
   });
 
+  it('rejects a move to a cutting resource of the other plant', async () => {
+    mocks.tx.productionScheduleResourceMaster.findMany.mockResolvedValue([{ resourceCd: '021', resourceGroupCd: 'M1' }, { resourceCd: '091', resourceGroupCd: 'S-01' }]);
+    await expect(save('091')).rejects.toMatchObject({ statusCode: 400, code: 'RESOURCE_PLANT_MISMATCH' });
+    expect(mocks.tx.productionScheduleGrindingPlanningBoardTestBar.update).not.toHaveBeenCalled();
+  });
+
+  it('rejects restoring a test bar that is not deleted', async () => {
+    mocks.tx.productionScheduleGrindingPlanningBoardTestBar.findFirst.mockResolvedValue(testRow);
+    await expect(mutatePlanningTestBar({ id: 'tb', siteKey: 'site', sourceRevision: 'board', expectedVersion: 1, action: 'restore' }))
+      .rejects.toMatchObject({ statusCode: 409, code: 'STALE_TEST_BAR' });
+    expect(mocks.tx.productionScheduleGrindingPlanningBoardTestBar.update).not.toHaveBeenCalled();
+  });
+
   it('mounts a test bar, keeps its clock for a pallet edit, and clears the mount on unmount and completion', async () => {
     let row = { ...testRow, mountedAt: null as Date | null, countingStartedAt: null as Date | null, palletNo: null as number | null };
     const table = mocks.tx.productionScheduleGrindingPlanningBoardTestBar;
