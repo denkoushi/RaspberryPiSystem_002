@@ -748,7 +748,7 @@ describeIntegration('grinding planning board lightweight load summary integratio
     }
   });
 
-  it('splits a linked later-process piece set by its own quantity when the row has none, as the board does', async () => {
+  it.each(['set', 'piece'] as const)('splits a later-process piece set linked by its %s by its own quantity when the row has none, as the board does', async (link) => {
     const fixture = await createFixture();
     const [row, sourceRow] = fixture.rows.filter((entry) => ['A', 'D'].some((suffix) => String(entry.data.FHINCD).endsWith(`-${suffix}`)));
     row!.data = { ...row!.data, FSIGENSHOYORYO: '7' };
@@ -756,9 +756,12 @@ describeIntegration('grinding planning board lightweight load summary integratio
     await db().productionScheduleOrderSupplement.deleteMany({ where: { csvDashboardRowId: row!.id } });
     const key = (entry: SummaryRow) => ({ csvDashboardId: PRODUCTION_SCHEDULE_DASHBOARD_ID, fseiban: entry.data.FSEIBAN!, fhincd: entry.data.FHINCD!,
       fsigencd: entry.data.FSIGENCD!, productNo: entry.data.ProductNo ?? '', fkojun: entry.data.FKOJUN! });
-    const source = await db().productionScheduleSessakuPieceSet.create({ data: { ...key(sourceRow!), plannedQuantity: 7, nextPosition: 1 } });
+    const source = await db().productionScheduleSessakuPieceSet.create({ data: { ...key(sourceRow!), plannedQuantity: 7, nextPosition: 2,
+      pieces: { create: [{ quantity: 7, position: 1 }] } }, include: { pieces: true } });
+    const sourcePieceId = link === 'piece' ? source.pieces[0]!.id : null;
     const later = await db().productionScheduleSessakuPieceSet.create({ data: { ...key(row!), plannedQuantity: 7, nextPosition: 3,
-      sourcePieceSetId: source.id, pieces: { create: [{ quantity: 3, position: 1 }, { quantity: 4, position: 2 }] } } });
+      sourcePieceSetId: link === 'set' ? source.id : null,
+      pieces: { create: [{ quantity: 3, position: 1, sourcePieceId }, { quantity: 4, position: 2, sourcePieceId }] } } });
     try {
       const params = { client: db(), siteKey: fixture.siteKey, category: 'grinding' as const,
         isResourceInCategory: (resourceCd: string) => resourceCd.startsWith('G-') };
