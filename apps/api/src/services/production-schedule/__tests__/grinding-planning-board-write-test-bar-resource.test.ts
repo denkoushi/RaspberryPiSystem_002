@@ -4,12 +4,12 @@ import { mutatePlanningTestBar } from '../grinding-planning-board/test-bars.js';
 import type { GrindingPlanningBoardTestBarAction } from '@raspi-system/shared-types';
 
 const mocks = vi.hoisted(() => ({
-  tx: { productionScheduleGrindingPlanningBoardState: { update: vi.fn(), findUniqueOrThrow: vi.fn().mockResolvedValue({ id: 'board' }) }, $queryRaw: vi.fn().mockResolvedValue([]), $transaction: vi.fn(),
+  tx: { productionScheduleResourceMaster: { findMany: vi.fn().mockResolvedValue([]) }, productionScheduleGrindingPlanningBoardState: { update: vi.fn(), findUniqueOrThrow: vi.fn().mockResolvedValue({ id: 'board' }) }, $queryRaw: vi.fn().mockResolvedValue([]), $transaction: vi.fn(),
     productionScheduleGrindingPlanningBoardTestBar: { findMany: vi.fn(), findFirst: vi.fn(), findUniqueOrThrow: vi.fn(), update: vi.fn() },
     productionScheduleSessakuPieceSet: { findMany: vi.fn().mockResolvedValue([]) } },
   source: { readWinnerRowsByIds: vi.fn(), readWinnerRowsByFseibans: vi.fn().mockResolvedValue([]), readWinnerRowsByLogicalKeyFseibans: vi.fn(),
     readLaneCandidateKeys: vi.fn().mockResolvedValue([]), readWinnerProgressRows: vi.fn().mockResolvedValue([]),
-    readRowDetails: vi.fn(), readRanks: vi.fn(), readOverrides: vi.fn(), readMasterResourceCds: vi.fn() }
+    readRowDetails: vi.fn(), readRanks: vi.fn(), readOverrides: vi.fn() }
 }));
 vi.mock('../../../lib/prisma.js', () => ({ prisma: mocks.tx }));
 vi.mock('../grinding-planning-board/source.js', () => mocks.source);
@@ -44,7 +44,7 @@ describe('test bar resource change in entered order saves', () => {
     mocks.source.readRowDetails.mockResolvedValue(new Map());
     mocks.source.readRanks.mockResolvedValue({ rows: new Map() });
     mocks.source.readOverrides.mockResolvedValue(new Map());
-    mocks.source.readMasterResourceCds.mockResolvedValue(new Set(['021', '022', '305']));
+    mocks.tx.productionScheduleResourceMaster.findMany.mockResolvedValue([{ resourceCd: '021' }, { resourceCd: '022' }, { resourceCd: '305' }]);
     mocks.tx.$transaction.mockImplementation(async (callback) => callback(mocks.tx));
     mocks.tx.productionScheduleGrindingPlanningBoardState.update.mockResolvedValue({ id: 'board', version: 2, seibanOrder: [] });
     mocks.tx.productionScheduleGrindingPlanningBoardTestBar.findMany.mockResolvedValue([testRow]);

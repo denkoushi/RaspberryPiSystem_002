@@ -13,15 +13,23 @@ export function isSendaiResourceGroupCd(groupCd: string | null | undefined): boo
   return normalizeGroupCd(groupCd).startsWith(SENDAI_RESOURCE_GROUP_PREFIX);
 }
 
-export async function getSendaiResourceCds(): Promise<Set<string>> {
-  const rows = await prisma.productionScheduleResourceMaster.findMany({
+export async function readResourcePlantCodes(client: Pick<typeof prisma, 'productionScheduleResourceMaster'>) {
+  const rows = await client.productionScheduleResourceMaster.findMany({
     select: { resourceCd: true, resourceGroupCd: true }
   });
-  return new Set(
-    rows
-      .filter((row) => isSendaiResourceGroupCd(row.resourceGroupCd))
-      .map((row) => normalizeResourceCd(row.resourceCd))
-  );
+  const codes = new Set<string>();
+  const sendai = new Set<string>();
+  for (const row of rows) {
+    const cd = normalizeResourceCd(row.resourceCd);
+    if (!cd) continue;
+    codes.add(cd);
+    if (isSendaiResourceGroupCd(row.resourceGroupCd)) sendai.add(cd);
+  }
+  return { codes, sendai };
+}
+
+export async function getSendaiResourceCds(): Promise<Set<string>> {
+  return (await readResourcePlantCodes(prisma)).sendai;
 }
 
 export async function getResourceNameMapByResourceCds(resourceCds: string[]): Promise<ProductionScheduleResourceNameMap> {

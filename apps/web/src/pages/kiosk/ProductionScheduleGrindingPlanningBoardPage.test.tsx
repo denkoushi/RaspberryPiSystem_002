@@ -1490,7 +1490,7 @@ describe('ProductionScheduleGrindingPlanningBoardPage', () => {
     localStorage.removeItem('kiosk-planning-board-entered-view');
     localStorage.removeItem(LARGE_SCREEN_STORAGE_KEY);
     localStorage.removeItem(CATEGORY_STORAGE_KEY);
-    localStorage.removeItem('kiosk-planning-board-plant');
+    localStorage.removeItem('kiosk-plant');
     localStorage.removeItem(SCHEDULE_SOURCE_STORAGE_KEY);
     for (const category of ['grinding', 'cutting', 'all']) localStorage.removeItem(`kiosk.planning-board.single-resource:site-1:${category}`);
     mocks.pieceCompletion.mockReset(); mocks.pieceSplit.mockReset(); mocks.pieceMerge.mockReset(); mocks.opSplit.mockReset(); mocks.opMerge.mockReset(); mocks.opClear.mockReset(); mocks.opConfigure.mockReset();
@@ -2257,27 +2257,34 @@ describe('ProductionScheduleGrindingPlanningBoardPage', () => {
     }
   });
 
+  it('follows plant changes and removal in another tab', () => {
+    render(<ProductionScheduleGrindingPlanningBoardPage />);
+    const key = 'kiosk-plant';
+    localStorage.setItem(key, JSON.stringify({ schemaVersion: 1, plant: 'sendai' }));
+    act(() => { window.dispatchEvent(new StorageEvent('storage', { key })); });
+    expect(screen.getByRole('button', { name: '仙台' })).toBeInTheDocument();
+    localStorage.removeItem(key);
+    act(() => { window.dispatchEvent(new StorageEvent('storage', { key })); });
+    expect(screen.getByRole('button', { name: '三島' })).toBeInTheDocument();
+  });
+
   it.each([null, '{broken', '{"schemaVersion":1,"plant":"both"}'])('defaults to Mishima and restores Sendai after remount (stored=%s)', saved => {
-    const key = 'kiosk-planning-board-plant';
+    const key = 'kiosk-plant';
     if (saved) localStorage.setItem(key, saved);
     const page = render(<ProductionScheduleGrindingPlanningBoardPage />);
-    const group = screen.getByRole('group', { name: '工場' });
-    expect(group.previousElementSibling).toHaveAccessibleName('製番登録ペインを開く');
-    const buttons = within(group).getAllByRole('button');
-    expect(buttons.map(button => button.textContent)).toEqual(['三島', '仙台']);
-    expect(buttons[0]).toHaveAttribute('aria-pressed', 'true');
+    const button = screen.getByRole('button', { name: '三島' });
+    expect(button.previousElementSibling).toHaveAccessibleName('製番登録ペインを開く');
+    expect(screen.queryByRole('button', { name: '仙台' })).toBeNull();
     expect(mocks.snapshot).toHaveBeenLastCalledWith(expect.objectContaining({ plant: 'mishima' }), expect.anything());
-    fireEvent.click(buttons[1]);
-    expect(buttons[0]).toHaveAttribute('aria-pressed', 'false');
-    expect(buttons[1]).toHaveAttribute('aria-pressed', 'true');
+    fireEvent.click(button);
+    expect(button).toHaveAccessibleName('仙台');
     expect(JSON.parse(localStorage.getItem(key)!)).toEqual({ schemaVersion: 1, plant: 'sendai' });
     expect(mocks.snapshot).toHaveBeenLastCalledWith(expect.objectContaining({ plant: 'sendai' }), expect.anything());
     expect(mocks.load).toHaveBeenLastCalledWith('grinding', 'both', true, 'sendai');
     expect(mocks.candidates).toHaveBeenLastCalledWith(expect.objectContaining({ plant: 'sendai' }), expect.anything());
     page.unmount();
     render(<ProductionScheduleGrindingPlanningBoardPage />);
-    expect(screen.getByRole('button', { name: '仙台' })).toHaveAttribute('aria-pressed', 'true');
-    fireEvent.click(screen.getByRole('button', { name: '三島' }));
+    fireEvent.click(screen.getByRole('button', { name: '仙台' }));
     expect(JSON.parse(localStorage.getItem(key)!)).toEqual({ schemaVersion: 1, plant: 'mishima' });
   });
 

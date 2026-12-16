@@ -42,17 +42,17 @@ export async function readPlanningSource(params: {
   siteKey: string;
   category: GrindingPlanningBoardCategory;
   fseibans: readonly string[];
-  plantScope?: ReturnType<typeof planningPlantScope>;
+  plantScope?: ReturnType<typeof planningPlantScope> | Promise<ReturnType<typeof planningPlantScope>>;
   leaderboardGenerationToken?: string;
 }): Promise<PlanningSource> {
   const generationToken = params.leaderboardGenerationToken ?? await readGrindingPlanningBoardSnapshotGenerationToken();
   const order = uniqueFseibans(params.fseibans);
-  const [{ baseWhere, winnerRowIds }, { presence, policy }] = await Promise.all([
+  const [{ baseWhere, winnerRowIds }, { presence, policy }, plantScope] = await Promise.all([
     resolveLeaderboardMaterializedWinnersWithGenerationCache(prisma, { generationToken }),
     (async () => ({
       presence: await readScheduleRowPresence(),
       policy: order.length ? await getResourceCategoryPolicy({ siteKey: params.siteKey }) : undefined
-    }))()
+    }))(), params.plantScope
   ]);
   if (!policy) {
     return { baseWhere, generationToken, rows: [], details: new Map(), progressRows: [] };
@@ -63,7 +63,7 @@ export async function readPlanningSource(params: {
     leaderboardMaterializedBaseWhere: dashboardWhere,
     winnerRowIds,
     queryWhere: Prisma.sql`AND ("CsvDashboardRow"."rowData"->>'FSEIBAN') IN (${Prisma.join(order)})
-      ${params.plantScope?.where() ?? Prisma.empty}`,
+      ${plantScope?.where() ?? Prisma.empty}`,
     categoryCondition: buildResourceCategoryCondition(params.category === 'all' ? undefined : params.category, policy),
     completionFilter: 'all'
   });
@@ -125,7 +125,7 @@ export async function readPlanningSource(params: {
     rows: identityRows.map((row) => ({ id: row.id, rowData: row.rowData, updatedAt: row.updatedAt })),
     details,
     pieceSets,
-    progressRows: buildPlanningProgressRows(progressRows, policy.cuttingExcludedResourceCds, params.plantScope)
+    progressRows: buildPlanningProgressRows(progressRows, policy.cuttingExcludedResourceCds, plantScope)
   };
 }
 

@@ -2,6 +2,8 @@ import { useCallback, useMemo, useState } from 'react';
 
 import { planningBoardResourceAvailable } from '../planningBoardTwoMachine';
 
+import type { ProductionSchedulePlant } from '@raspi-system/shared-types';
+
 function readResource(key: string): string | null {
   try {
     const value: unknown = JSON.parse(localStorage.getItem(key) ?? 'null');
@@ -11,8 +13,8 @@ function readResource(key: string): string | null {
   return null;
 }
 
-export function usePersistedPlanningBoardSingleResource(scope: string, resources: readonly string[]) {
-  const key = `kiosk.planning-board.single-resource:${scope}`;
+export function usePersistedPlanningBoardSingleResource(scope: string, resources: readonly string[], plant: ProductionSchedulePlant = 'mishima') {
+  const key = `kiosk.planning-board.single-resource:${scope}${plant === 'sendai' ? ':sendai' : ''}`;
   const [saved, setSaved] = useState(() => ({ key, resourceCd: readResource(key) }));
   const stored = useMemo(() => saved.key === key ? saved.resourceCd : readResource(key), [key, saved]);
   const resourceCd = stored && planningBoardResourceAvailable(stored, resources) ? stored : null;

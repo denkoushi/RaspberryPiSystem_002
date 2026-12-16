@@ -90,6 +90,7 @@ export type CurrentProjection = {
   progressRows: GrindingPlanningBoardProgressRow[];
   policy: Awaited<ReturnType<typeof getResourceCategoryPolicy>>;
   masterResourceCds: Set<string>;
+  sendaiResourceCds: Set<string>;
 };
 
 export function asRowData(value: unknown): RowData {

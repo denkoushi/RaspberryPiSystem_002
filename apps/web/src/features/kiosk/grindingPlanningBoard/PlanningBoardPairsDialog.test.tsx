@@ -51,14 +51,35 @@ beforeEach(() => {
   });
 });
 
-function openDialog() {
+function openDialog(plant: 'mishima' | 'sendai' = 'mishima') {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  render(<QueryClientProvider client={client}><PlanningBoardPairsDialog onClose={vi.fn()} /></QueryClientProvider>);
+  render(<QueryClientProvider client={client}><PlanningBoardPairsDialog plant={plant} onClose={vi.fn()} /></QueryClientProvider>);
   return {
     candidates: within(screen.getByRole('group', { name: '品番候補' })),
     status: within(screen.getByRole('group', { name: '組の有無' }))
   };
 }
+
+it('keeps registered pairs removable in Mishima without imported rows', async () => {
+  api.candidates.mockResolvedValue({ parts: [] });
+  api.status.mockResolvedValue({ parts: [] });
+  const { status } = openDialog();
+  fireEvent.click(await status.findByRole('button', { name: `${label(stand1)} ⇄ ${label(stand2)}を削除` }));
+  await waitFor(() => expect(api.remove).toHaveBeenCalledWith('registered'));
+});
+
+it('limits registered parts to Sendai candidates only after they load', async () => {
+  let finish!: () => void;
+  api.candidates.mockReturnValue(new Promise(resolve => { finish = () => resolve({ parts: [foot1, foot2] }); }));
+  api.status.mockResolvedValue({ parts: [] });
+  pairs.push({ id: 'sendai', ...pairFields(foot1, foot2) });
+  const { status } = openDialog('sendai');
+  const name = `${label(stand1)} ⇄ ${label(stand2)}を削除`;
+  expect(await status.findByRole('button', { name })).toBeInTheDocument();
+  finish();
+  await waitFor(() => expect(status.queryByRole('button', { name })).toBeNull());
+  expect(status.getByRole('button', { name: `${label(foot1)} ⇄ ${label(foot2)}を削除` })).toBeInTheDocument();
+});
 
 it('selects the highest ranked available suggestion and registers the pair', async () => {
   api.suggestions.mockResolvedValue({ suggestions: [

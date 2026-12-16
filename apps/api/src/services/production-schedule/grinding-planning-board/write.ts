@@ -27,7 +27,8 @@ import { isGrindingPlanningBoardSpecialDueKind, resolveGrindingPlanningBoardSpec
 import { assertItemRevision, MAX_ALTERNATE_RANK, asRowData, isCategoryResource, normalizeUniqueFseibans, resourceOrderLaneCd, resolvePlanningBoardDueRequest, type AppliedOverrides, type CurrentProjection, type OverrideRequest, type PersistedSpecialDue, type PlanningState, type WinnerRow, valueAsString, ymd } from './shared.js';
 import { lockPlanningSourceRows } from './source-row-lock.js';
 import { writePlanningBoardMounts } from './mount-write.js';
-import { readMasterResourceCds, readOverrides, readRanks, readRowCompletionFlags, readRowDetails, readWinnerRowsByFseibans, readWinnerRowsByIds } from './source.js';
+import { readResourcePlantCodes } from '../resource-master.service.js';
+import { readOverrides, readRanks, readRowCompletionFlags, readRowDetails, readWinnerRowsByFseibans, readWinnerRowsByIds } from './source.js';
 import { assertBoardRevision, boardRevision, ensurePlanningBoardState, getOrCreateState, lockState, readState, readStateUncheckedFseibans, stateUncheckedFseibans, stateOrder } from './state.js';
 
 export async function readLivePieceKeys(client: Prisma.TransactionClient, rowIds: readonly string[]): Promise<SessakuPieceLogicalKey[]> {
@@ -59,7 +60,8 @@ export async function resolveCurrentProjectionInTransaction(params: { dueSource?
     params.siteKey,
     params.includeAllOverrides ? undefined : [...new Set([...params.itemIds, ...pieceItemIds, ...parentItemIds])]
   );
-  const masterResourceCds = params.placementOnly ? new Set<string>() : await readMasterResourceCds(params.client);
+  const { codes: masterResourceCds, sendai: sendaiResourceCds } = params.placementOnly
+    ? { codes: new Set<string>(), sendai: new Set<string>() } : await readResourcePlantCodes(params.client);
   const progressScope = params.preloaded?.progressScope ?? [];
   const completionFlags = progressScope.length ? await readRowCompletionFlags(params.client, progressScope.map((row) => row.id)) : undefined;
   const progressRows: GrindingPlanningBoardProgressRow[] = (progressScope.length ? [...rows, ...progressScope] : rows).flatMap((row) => {
@@ -82,7 +84,7 @@ export async function resolveCurrentProjectionInTransaction(params: { dueSource?
     if (!item) throw new ApiError(409, '対象アイテムが消滅または工程区分が変わりました。再読み込みしてください', undefined, 'STALE_PLANNING_BOARD_ITEM');
     if (!params.sourceRowIds.includes(item.sourceRowId)) throw new ApiError(409, 'CSVの勝者行が更新されています。再読み込みしてください', undefined, 'STALE_PLANNING_BOARD_ITEM');
   }
-  return { dueSource: params.dueSource, resourceMinutes, state, byItemId, overrides, rows, details, ranks, pieceSets, progressRows, policy: params.policy, masterResourceCds };
+  return { dueSource: params.dueSource, resourceMinutes, state, byItemId, overrides, rows, details, ranks, pieceSets, progressRows, policy: params.policy, masterResourceCds, sendaiResourceCds };
 }
 
 function sameDate(a: Date | null | undefined, b: Date | null | undefined): boolean { return ymd(a) === ymd(b); }
@@ -159,6 +161,10 @@ async function applyOverridesInTransaction(params: { entryOrder?: true; lockedCu
         const sourceCategory: GrindingPlanningBoardCategory = isProductionScheduleGrindingResourceCd(item.originalResourceCd ?? '', params.policy) ? 'grinding' : 'cutting';
         if (!current.masterResourceCds.has(candidate)) throw new ApiError(400, '資源マスタに存在しない資源CDです', undefined, 'UNKNOWN_RESOURCE');
         if (!isCategoryResource(candidate, sourceCategory, params.policy)) throw new ApiError(400, '同じ工程区分の資源CDを指定してください', undefined, 'RESOURCE_CATEGORY_MISMATCH');
+        const original = normalizeProductionScheduleResourceCd(item.originalResourceCd ?? '');
+        if (current.sendaiResourceCds.has(original) !== current.sendaiResourceCds.has(candidate)) {
+          throw new ApiError(400, '同じ工場の資源CDを指定してください', undefined, 'RESOURCE_PLANT_MISMATCH');
+        }
         // Applying the original resource to an already-original item is a true
         // no-op. Preserve an existing override when it already represents the
         // effective value; explicit null remains the restore operation.

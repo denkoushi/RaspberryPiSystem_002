@@ -17,7 +17,7 @@ import { usePersistedPlanningBoardSingleResource } from './usePersistedPlanningB
 import type { PlanningBoardTestBarControls } from '../usePlanningBoardTestBars';
 import type { GanttLayoutOptions } from './planningBoardGanttLayout';
 import type { PlanningBoardGanttHandle } from './PlanningBoardGanttView';
-import type { GrindingPlanningBoardResourceDailyHours } from '@raspi-system/shared-types';
+import type { GrindingPlanningBoardResourceDailyHours, ProductionSchedulePlant } from '@raspi-system/shared-types';
 
 const DEFAULT_CAPACITY = {};
 const EMPTY_ITEMS: GanttLayoutOptions['items'] = [];
@@ -26,6 +26,7 @@ export function usePlanningBoardGantt(options: Omit<GanttLayoutOptions, 'scale' 
   enabled: boolean;
   machineSelectionLocked?: boolean;
   enteredOrderSupported?: boolean;
+  plant?: ProductionSchedulePlant;
   preferenceScope: string;
 }) {
   const { gate, enabled: offlineEnabled, refreshRead } = usePlanningBoardOffline();
@@ -73,7 +74,7 @@ export function usePlanningBoardGantt(options: Omit<GanttLayoutOptions, 'scale' 
     } catch { /* Storage is optional. */ }
     return paneResources;
   }, [enabled, preferenceScope, paneResources]);
-  const { resourceCd: singleResourceCd, changeResource } = usePersistedPlanningBoardSingleResource(preferenceScope, paneResources);
+  const { resourceCd: singleResourceCd, changeResource } = usePersistedPlanningBoardSingleResource(preferenceScope, paneResources, options.plant);
   const [singleResourcePickerAnchor, setSingleResourcePickerAnchor] = useState<HTMLElement | null>(null);
   const closeSingleResourcePicker = useCallback(() => setSingleResourcePickerAnchor(null), []);
   const openSingleResourcePicker = useCallback((anchor: HTMLElement) => setSingleResourcePickerAnchor((current) => current === anchor ? null : anchor), []);

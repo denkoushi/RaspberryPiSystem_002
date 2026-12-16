@@ -851,7 +851,9 @@ describe('grinding planning board service orchestration', () => {
     const params = { siteKey: 'site-a', category: 'cutting' as const, view: 'resource' as const,
       completionFilter: 'complete' as const, includeLoad: false, includeMountedSeibans: true };
     try {
+      mocks.prisma.productionScheduleResourceMaster.findMany.mockClear();
       const withVisible = await getGrindingPlanningBoard({ ...params, fseibans: ['VISIBLE'] });
+      expect(mocks.prisma.productionScheduleResourceMaster.findMany).toHaveBeenCalledTimes(1);
       expect(withVisible.seibanOrder).toEqual(['VISIBLE', 'MOUNTED']);
       const mountedOnly = await getGrindingPlanningBoard(params);
       expect(mountedOnly.seibanOrder).toEqual(['MOUNTED']);

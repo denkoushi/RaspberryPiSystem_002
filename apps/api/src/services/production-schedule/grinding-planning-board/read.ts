@@ -128,10 +128,10 @@ async function preparePlanningPayload(params: PlanningPayloadRequest, perf: Retu
   const completionFilter = params.completionFilter ?? 'all';
   const includeLoad = params.includeLoad !== false;
   const includeMountedSeibans = params.includeMountedSeibans && includesCutting(params.category) && completionFilter === 'complete';
-  const mounted = includeMountedSeibans && order.length ? readUndismissedMountSeibans(params.plant) : []; // An undismissed blink outlives its seiban's column.
+  const mountScope = includeMountedSeibans && order.length ? readPlanningResourceCandidates(prisma, params.plant) : undefined;
   // Capture the other source generations while resolving the selected piece parents,
   // so a schedule-source update during selection still invalidates the final token.
-  const selection = Promise.all([mounted, readScheduleSourceExcludedFseibans(params.scheduleSource, includeLoad ? undefined : order)]).then(([mounts, excludedFseibans]) => {
+  const selection = Promise.all([mountScope?.then(readUndismissedMountSeibans) ?? [], readScheduleSourceExcludedFseibans(params.scheduleSource, includeLoad ? undefined : order)]).then(([mounts, excludedFseibans]) => {
     const excluded = new Set(excludedFseibans);
     const requested = includeMountedSeibans || requestedFseibans ? new Set([...(requestedFseibans ?? []), ...mounts.map(({ fseiban }) => fseiban)]) : undefined;
     const selected = order.filter((value) => (!requested || requested.has(value)) && !excluded.has(value));
@@ -151,7 +151,7 @@ async function preparePlanningPayload(params: PlanningPayloadRequest, perf: Retu
     reusablePlanningPayloads.set(store, reusablePayloads);
   }
   const request: ReusablePlanningPayload['request'] = { plant: params.plant ?? 'mishima', scheduleSource: params.scheduleSource ?? 'both', dueSource: params.dueSource ?? 'excel', category: params.category, view: params.view, requestedFseibans, completionFilter, includeLoad, includePieces: params.includePieces ?? false, includeMountedSeibans };
-  return { params, perf, stateForRead, generationBeforeRead, pieceScope, order, selected, excludedFseibans, completionFilter, includeLoad, includeLaneRevisions, filterFingerprint, store, reusablePayloads, request };
+  return { mountScope, params, perf, stateForRead, generationBeforeRead, pieceScope, order, selected, excludedFseibans, completionFilter, includeLoad, includeLaneRevisions, filterFingerprint, store, reusablePayloads, request };
 }
 
 type PlanningPayloadContext = Awaited<ReturnType<typeof preparePlanningPayload>>;
@@ -169,10 +169,9 @@ async function findReusablePlanningPayload(context: PlanningPayloadContext): Pro
 
 async function buildPlanningPayload(context: PlanningPayloadContext): Promise<{ orderedIds: readonly string[]; payload: PlanningSnapshotPayload }> {
   const { params, perf, stateForRead, generationBeforeRead, order, selected, excludedFseibans, completionFilter, includeLoad, includeLaneRevisions, pieceScope } = context;
-  const plantScope = await perf.measure('resources', () => readPlanningResourceCandidates(prisma, params.plant));
-  // Source uses up to two concurrent reads. Leave one slot for these two reads in sequence.
-  const [source, { names, missingStandardHoursRows }] = await Promise.all([
-    perf.measure('source', () => readPlanningSource({ plantScope, siteKey: params.siteKey, category: params.category, fseibans: selected, leaderboardGenerationToken: generationBeforeRead.leaderboardGenerationToken })),
+  const scope = context.mountScope ?? perf.measure('resources', () => readPlanningResourceCandidates(prisma, params.plant));
+  const [plantScope, source, { names, missingStandardHoursRows }] = await Promise.all([scope,
+    perf.measure('source', () => readPlanningSource({ plantScope: scope, siteKey: params.siteKey, category: params.category, fseibans: selected, leaderboardGenerationToken: generationBeforeRead.leaderboardGenerationToken })),
     (async () => ({ names: await perf.measure('machineNames', () => resolveSeibanMachineDisplayNamesBatched(order)), missingStandardHoursRows: await perf.measure('missingStandardHours', () => readMissingStandardHoursBoardRows(prisma)) }))()
   ]);
   // The resource-minutes reader already fans out to three reads internally.
@@ -182,7 +181,7 @@ async function buildPlanningPayload(context: PlanningPayloadContext): Promise<{ 
   if (includesCutting(params.category)) await attachPlanningBoardCompletionBlinks(prisma, filtered);
   // includeLoad always aggregates pieces, regardless of the board projection includePieces flag.
   const [loadPresence, loadWinners] = includeLoad ? await Promise.all([readScheduleRowPresence(), resolveLeaderboardMaterializedWinnersWithGenerationCache(prisma, { generationToken: source.generationToken })]) : [];
-  const loadSummary = includeLoad ? await perf.measure('loadSummary', () => readGrindingPlanningBoardLoadSummary({
+  const [tests, loadSummary] = await Promise.all([readPlanningTestBars(prisma, params.siteKey), includeLoad ? perf.measure('loadSummary', () => readGrindingPlanningBoardLoadSummary({
     resourceMinutes,
     missingStandardHoursRows,
     rowPresenceCutoff: loadPresence?.cutoff,
@@ -200,8 +199,8 @@ async function buildPlanningPayload(context: PlanningPayloadContext): Promise<{ 
       readGenerationToken: () => readPlanningLoadGenerationToken(params.siteKey, pieceScope),
       performance: perf
     }
-  })) : { load: [], unknownRequiredMinutesCount: 0 };
-  const [resources, tests] = [plantScope.resources(params.category, projection.policy), await readPlanningTestBars(prisma, params.siteKey)];
+  })) : { load: [], unknownRequiredMinutesCount: 0 }]);
+  const resources = plantScope.resources(params.category, projection.policy);
   const generation = await perf.measure('generationAfter', () => readPlanningSnapshotGenerationToken(params.siteKey, pieceScope));
   if (generation !== generationBeforeRead.generationToken) {
     throw new ApiError(409, '一覧の元データが更新されています。再読み込みしてください', undefined, 'STALE_PLANNING_BOARD_SNAPSHOT');

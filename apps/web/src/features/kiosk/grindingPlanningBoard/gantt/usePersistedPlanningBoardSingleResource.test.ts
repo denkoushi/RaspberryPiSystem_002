@@ -7,6 +7,18 @@ const key = (scope: string) => `kiosk.planning-board.single-resource:${scope}`;
 describe('usePersistedPlanningBoardSingleResource', () => {
   beforeEach(() => localStorage.clear());
   afterEach(() => vi.restoreAllMocks());
+  it('preserves the legacy Mishima selection when changing Sendai machines', () => {
+    localStorage.setItem(key('site:all'), JSON.stringify({ schemaVersion: 1, resourceCd: '305' }));
+    const { result, rerender } = renderHook(({ plant }: { plant: 'mishima' | 'sendai' }) =>
+      usePersistedPlanningBoardSingleResource('site:all', ['305', 'BKPL'], plant), { initialProps: { plant: 'sendai' } });
+    expect(result.current.resourceCd).toBeNull();
+    act(() => result.current.changeResource('BKPL'));
+    expect(JSON.parse(localStorage.getItem(key('site:all:sendai'))!).resourceCd).toBe('BKPL');
+    rerender({ plant: 'mishima' });
+    expect(result.current.resourceCd).toBe('305');
+    rerender({ plant: 'sendai' });
+    expect(result.current.resourceCd).toBe('BKPL');
+  });
   it('persists per site/category, restores on mount and removes the key on exit', () => {
     const first = renderHook(() => usePersistedPlanningBoardSingleResource('site:cutting', ['305', '306']));
     expect(first.result.current.resourceCd).toBeNull();

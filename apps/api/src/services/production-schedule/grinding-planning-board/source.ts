@@ -6,7 +6,7 @@ import type { GrindingPlanningBoardCategory } from '@raspi-system/shared-types';
 import { chunkLeaderboardRowIdsForHydrate } from '../leaderboard/leaderboard-display-row-scope.js';
 import { getResourceCategoryPolicy, normalizeProductionScheduleResourceCd } from '../policies/resource-category-policy.service.js';
 import { PRODUCTION_SCHEDULE_DASHBOARD_ID } from '../constants.js';
-import { isSendaiResourceGroupCd } from '../resource-master.service.js';
+import { readResourcePlantCodes } from '../resource-master.service.js';
 import { buildPartKey, isGrindingPlanningBoardRowCompleted } from '../grinding-planning-board-projection.js';
 import type { GrindingPlanningBoardProjectionRanks } from '../grinding-planning-board-projection-input.types.js';
 import { buildMaxProductNoLogicalKeyPartitionExprs, buildMaxProductNoRankedRowsSql, buildMaxProductNoWinnerCondition } from '../row-resolver/index.js';
@@ -242,15 +242,7 @@ export async function readMasterResourceCds(client: DbClient): Promise<Set<strin
 export const RETIRED_PLANNING_BOARD_RESOURCE_CDS: ReadonlySet<string> = new Set(['582', '583']);
 
 export async function readPlanningResourceCandidates(client: DbClient, plant?: PlanningBoardPlant) {
-  const master = await client.productionScheduleResourceMaster.findMany({ select: { resourceCd: true, resourceGroupCd: true } });
-  const codes = new Set<string>();
-  const sendai = new Set<string>();
-  for (const row of master) {
-    const cd = normalizeProductionScheduleResourceCd(row.resourceCd);
-    if (!cd) continue;
-    codes.add(cd);
-    if (isSendaiResourceGroupCd(row.resourceGroupCd)) sendai.add(cd);
-  }
+  const { codes, sendai } = await readResourcePlantCodes(client);
   const scope = planningPlantScope(sendai, plant);
   const candidates = [...codes].filter((cd) => scope.includes(cd) && !RETIRED_PLANNING_BOARD_RESOURCE_CDS.has(cd));
   const resources = (category: GrindingPlanningBoardCategory, policy: Awaited<ReturnType<typeof getResourceCategoryPolicy>>) =>

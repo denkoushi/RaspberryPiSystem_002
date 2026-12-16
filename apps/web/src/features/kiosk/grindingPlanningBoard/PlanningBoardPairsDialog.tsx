@@ -43,12 +43,13 @@ export function PlanningBoardPairsDialog({ plant = 'mishima', onClose }: { plant
   const availableSuggestions = suggestions.data?.suggestions.filter(({ partCode }) => !partnerByCode.has(partCode)) ?? [];
   const second = registeredPartner ?? (secondChoice === undefined ? availableSuggestions[0] ?? null : secondChoice);
   const options = availableSuggestions.length ? availableSuggestions : search.hits;
-  const candidateCodes = new Set(candidates.data?.parts.map(({ partCode }) => partCode));
+  const candidateCodes = plant === 'sendai' && candidates.data
+    ? new Set(candidates.data.parts.map(({ partCode }) => partCode)) : null;
   const listedCodes = new Set(status.data?.parts.map(({ partCode }) => partCode));
   const statusParts = [...(status.data?.parts ?? []), ...(registered.data?.pairs ?? []).flatMap((pair) => [
     { partCode: pair.firstPartCode, partName: pair.firstPartName, seibanCount: 0 },
     { partCode: pair.secondPartCode, partName: pair.secondPartName, seibanCount: 0 }
-  ]).filter(({ partCode }) => candidateCodes.has(partCode) && !listedCodes.has(partCode))];
+  ]).filter(({ partCode }) => (!candidateCodes || candidateCodes.has(partCode)) && !listedCodes.has(partCode))];
   const pairedCount = statusParts.filter(({ partCode }) => partnerByCode.has(partCode)).length;
   const disabled = pending || frozen || !registered.data;
   const canSave = first && second && !disabled && !suggestions.isLoading && !registeredPartner && !partnerByCode.has(second.partCode);

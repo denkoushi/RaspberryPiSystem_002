@@ -170,7 +170,7 @@ describe('PlanningBoardToolbar forward controls', () => {
     expect(trigger).toHaveTextContent(initial);
     expect(trigger).toHaveClass('min-h-11', 'bg-slate-100');
     expect(trigger.parentElement?.previousElementSibling).toBe(label === '区分'
-      ? screen.getByRole('group', { name: '工場' })
+      ? screen.getByRole('button', { name: '三島' })
       : screen.getByRole('button', { name: '区分' }).parentElement);
     for (const [value, optionLabel] of options) {
       fireEvent.click(trigger);

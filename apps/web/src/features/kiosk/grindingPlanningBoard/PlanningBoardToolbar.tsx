@@ -2,6 +2,8 @@ import clsx from 'clsx';
 import { useEffect, useLayoutEffect, useRef, useState, useTransition } from 'react';
 import { createPortal } from 'react-dom';
 
+import { KioskPlantToggleButton } from '../plant/KioskPlantToggleButton';
+
 import { PlanningBoardPinIcon } from './gantt/PlanningBoardPinIcon';
 import { PlanningBoardSeibanDrawerButton } from './gantt/planningBoardSeibanDrawer';
 import { GANTT_SCALES, ganttScaleLabel } from './gantt/usePersistedPlanningBoardGanttScale';
@@ -263,10 +265,7 @@ export function PlanningBoardToolbar({
     <div className="relative">
     <div ref={toolbar} data-planning-board-toolbar className="[&_button[aria-disabled=true]]:opacity-55 flex group-data-[top-hidden]/board:hidden h-[66px] min-w-0 flex-nowrap items-center gap-2 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden rounded-lg border border-slate-800 bg-slate-925 px-2 py-1.5">
       <PlanningBoardSeibanDrawerButton count={registeredCount} onClick={onOpenDrawer} disabled={Boolean(orderPreview)} className="min-h-11 pr-2" />
-      <SegmentGroup ariaLabel="工場">
-        <SegmentButton disabled={scopeDisabled} pressed={plant === 'mishima'} onClick={() => onPlantChange?.('mishima')}>三島</SegmentButton>
-        <SegmentButton disabled={scopeDisabled} pressed={plant === 'sendai'} onClick={() => onPlantChange?.('sendai')}>仙台</SegmentButton>
-      </SegmentGroup>
+      <KioskPlantToggleButton plant={plant} disabled={scopeDisabled} onPlantChange={onPlantChange} />
       <PlanningBoardDropdown ariaLabel="区分" value={scheduleSource}
         closedLabel={scheduleSource === 'both' ? '一般・D社' : scheduleSource === 'general' ? '一般' : 'D社'}
         options={SCHEDULE_SOURCE_OPTIONS}
