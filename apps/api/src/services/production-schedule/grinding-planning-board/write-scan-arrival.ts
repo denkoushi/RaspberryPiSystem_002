@@ -114,12 +114,19 @@ export async function readGrindingScanArrivalState(scanned: string, siteKey: str
   if (!source) return null;
   const item = await resolveGrindingScanArrivalItem(prisma, siteKey, source);
   if (!item) return null;
-  const where = { csvDashboardId: PRODUCTION_SCHEDULE_DASHBOARD_ID, siteKey, itemKey: { in: [...new Set([item.itemId, arrivalItemKey(item)])] } };
+  const recorded = await readRecordedArrivalKeys(siteKey, [item.itemId, arrivalItemKey(item)]);
+  return { itemId: item.itemId, sourceRowId: item.sourceRowId, processOrder: item.processOrder,
+    arrived: recorded.has(item.itemId) || recorded.has(arrivalItemKey(item)) };
+}
+
+/** Item keys among `itemKeys` with a recorded arrival: a scan or board press, or an arrived first process. */
+export async function readRecordedArrivalKeys(siteKey: string, itemKeys: readonly string[]) {
+  const where = { csvDashboardId: PRODUCTION_SCHEDULE_DASHBOARD_ID, siteKey, itemKey: { in: [...new Set(itemKeys)] } };
   const [manual, firstProcess] = await Promise.all([
-    prisma.productionScheduleGrindingPlanningBoardArrival.findFirst({ where, select: { id: true } }),
-    prisma.productionScheduleGrindingPlanningBoardFirstProcessArrival.findFirst({ where: { ...where, state: 'arrived' }, select: { id: true } })
+    prisma.productionScheduleGrindingPlanningBoardArrival.findMany({ where, select: { itemKey: true } }),
+    prisma.productionScheduleGrindingPlanningBoardFirstProcessArrival.findMany({ where: { ...where, state: 'arrived' }, select: { itemKey: true } })
   ]);
-  return { itemId: item.itemId, sourceRowId: item.sourceRowId, processOrder: item.processOrder, arrived: Boolean(manual || firstProcess) };
+  return new Set([...manual, ...firstProcess].map((entry) => entry.itemKey));
 }
 
 type GrindingArrivalResult =

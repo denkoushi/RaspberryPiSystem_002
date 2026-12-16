@@ -6,8 +6,8 @@ const mocks = vi.hoisted(() => ({
     $transaction: vi.fn(),
     $executeRaw: vi.fn(),
     haizenScanEvent: { findUnique: vi.fn(), create: vi.fn(), update: vi.fn() },
-    productionScheduleGrindingPlanningBoardArrival: { findFirst: vi.fn(), create: vi.fn(), deleteMany: vi.fn() },
-    productionScheduleGrindingPlanningBoardFirstProcessArrival: { upsert: vi.fn(), findFirst: vi.fn(), findUnique: vi.fn(), updateMany: vi.fn(), deleteMany: vi.fn() }
+    productionScheduleGrindingPlanningBoardArrival: { findFirst: vi.fn(), findMany: vi.fn(), create: vi.fn(), deleteMany: vi.fn() },
+    productionScheduleGrindingPlanningBoardFirstProcessArrival: { upsert: vi.fn(), findFirst: vi.fn(), findMany: vi.fn(), findUnique: vi.fn(), updateMany: vi.fn(), deleteMany: vi.fn() }
   },
   lookup: vi.fn(), bySeiban: vi.fn(), purchases: vi.fn(), rows: vi.fn(), discover: vi.fn(), projection: vi.fn(), pieces: vi.fn(),
   pieceLocks: vi.fn(), stateLock: vi.fn(), parentLock: vi.fn(), ensureState: vi.fn(), enrich: vi.fn(), policy: vi.fn(), complete: vi.fn(), completePiece: vi.fn(), align: vi.fn()
@@ -58,6 +58,8 @@ beforeEach(() => {
   mocks.enrich.mockResolvedValue([{ isFirstProcess: false }]);
   arrival.findFirst.mockResolvedValue(null);
   arrival.create.mockResolvedValue({ id: 'created' });
+  arrival.findMany.mockResolvedValue([]);
+  first.findMany.mockResolvedValue([]);
 });
 
 describe('grinding arrival scans', () => {
@@ -367,8 +369,12 @@ describe('touch-free scan decision', () => {
     first.upsert.mockImplementation(async ({ create }) => { keys.add(create.itemKey); return create; });
     const find = async ({ where }: { where: { itemKey: string | { in: string[] } } }) =>
       (typeof where.itemKey === 'string' ? [where.itemKey] : where.itemKey.in).some((key) => keys.has(key)) ? { id: 'a' } : null;
+    const findMany = async ({ where }: { where: { itemKey: { in: string[] } } }) =>
+      where.itemKey.in.filter((key) => keys.has(key)).map((itemKey) => ({ itemKey }));
     arrival.findFirst.mockImplementation(find as never);
-    first.findFirst.mockImplementation(find as never);
+    arrival.findMany.mockImplementation(findMany as never);
+    first.findMany.mockImplementation(findMany as never);
+    return keys;
   };
   const scan = () => applyGrindingPlanningBoardScanArrival({ ...input, manufacturingOrderBarcodeRaw: order });
 
@@ -378,7 +384,7 @@ describe('touch-free scan decision', () => {
     expect(await next()).toEqual({ productNo: order, next: 'arrival', candidates: [] });
     await scan();
     expect(await next()).toEqual({ productNo: order, next: 'complete', candidates: [{ rowId: 'r', resourceCd: 'G1', processOrder: '20' }] });
-    expect(first.findFirst).toHaveBeenCalledWith(expect.objectContaining({ where: expect.objectContaining({ state: 'arrived' }) }));
+    expect(first.findMany).toHaveBeenCalledWith(expect.objectContaining({ where: expect.objectContaining({ state: 'arrived' }) }));
   });
 
   it('asks for the arrival of the next process once the first is complete', async () => {
@@ -412,6 +418,17 @@ describe('touch-free scan decision', () => {
     expect(await next()).toEqual({ productNo: order, next: 'complete', candidates: [{ rowId: 'g1', resourceCd: 'G1', processOrder: '20' }] });
     project(at('g1', '20', true), onG2);
     expect(await next()).toEqual({ productNo: order, next: 'arrival', candidates: [] });
+  });
+
+  it('also offers a row on another machine of the same process when its arrival was recorded on the board', async () => {
+    const keys = recorded();
+    mocks.policy.mockResolvedValue({ grindingResourceCds: ['G1', 'G2'], cuttingExcludedResourceCds: [] });
+    project(at('g1', '20'), { ...at('g2', '20'), originalResourceCd: 'G2' });
+    await scan();
+    keys.add('g2');
+    expect(await next()).toEqual({ productNo: order, next: 'complete', candidates: [
+      { rowId: 'g1', resourceCd: 'G1', processOrder: '20' }, { rowId: 'g2', resourceCd: 'G2', processOrder: '20' }
+    ] });
   });
 
   it('matches a split row by its source row when the arrival read sees the parent', async () => {
