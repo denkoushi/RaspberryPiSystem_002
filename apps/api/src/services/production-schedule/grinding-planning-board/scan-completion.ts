@@ -34,13 +34,15 @@ const completionRowId = (item: GrindingPlanningBoardItem) => item.pieceId ? item
 const isCompleted = (item: GrindingPlanningBoardItem) => item.pieceId
   ? item.manualIsCompleted || item.completionSource === 'import' : item.isCompleted;
 
+const toCandidate = (item: GrindingPlanningBoardItem) => ({
+  rowId: completionRowId(item),
+  resourceCd: normalizeProductionScheduleResourceCd(item.originalResourceCd ?? ''),
+  processOrder: item.processOrder
+});
+
 export async function listGrindingCompletionCandidates(productNo: string, siteKey: string) {
   const items = await firstGrindingItems(productNo, siteKey);
-  return { productNo, candidates: items.filter((item) => !isCompleted(item)).map((item) => ({
-    rowId: completionRowId(item),
-    resourceCd: normalizeProductionScheduleResourceCd(item.originalResourceCd ?? ''),
-    processOrder: item.processOrder
-  })) };
+  return { productNo, candidates: items.filter((item) => !isCompleted(item)).map(toCandidate) };
 }
 
 /**
@@ -51,9 +53,12 @@ export async function readGrindingScanNext(productNo: string, siteKey: string) {
   const state = await readGrindingScanArrivalState(productNo, siteKey);
   if (!state) return { productNo, next: 'none' as const, candidates: [] };
   if (!state.arrived) return { productNo, next: 'arrival' as const, candidates: [] };
-  // Only the arrived process may be completed without a touch; later processes still need their own arrival.
-  const candidates = (await listGrindingCompletionCandidates(productNo, siteKey)).candidates
-    .filter((candidate) => compareProcessOrder(candidate.processOrder, state.processOrder) === 0);
+  // Only the arrived row may be completed without a touch: later processes, and another machine's row of the
+  // same process, still need their own arrival. The source row is the key both reads share (pieces included).
+  const candidates = (await firstGrindingItems(productNo, siteKey))
+    .filter((item) => !isCompleted(item) && item.sourceRowId === state.sourceRowId
+      && compareProcessOrder(item.processOrder, state.processOrder) === 0)
+    .map(toCandidate);
   return { productNo, next: candidates.length ? 'complete' as const : 'none' as const, candidates };
 }
 

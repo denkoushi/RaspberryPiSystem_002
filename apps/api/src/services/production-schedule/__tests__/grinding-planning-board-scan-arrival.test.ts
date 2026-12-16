@@ -402,6 +402,30 @@ describe('touch-free scan decision', () => {
     expect(await next()).toEqual({ productNo: order, next: 'none', candidates: [] });
   });
 
+  it('offers only the arrived row when another machine has the same process order', async () => {
+    recorded();
+    mocks.policy.mockResolvedValue({ grindingResourceCds: ['G1', 'G2'], cuttingExcludedResourceCds: [] });
+    const onG2 = { ...at('g2', '20'), originalResourceCd: 'G2' };
+    project(at('g1', '20'), onG2);
+    await scan();
+    expect(arrival.create).toHaveBeenCalledExactlyOnceWith({ data: expect.objectContaining({ itemKey: 'g1' }) });
+    expect(await next()).toEqual({ productNo: order, next: 'complete', candidates: [{ rowId: 'g1', resourceCd: 'G1', processOrder: '20' }] });
+    project(at('g1', '20', true), onG2);
+    expect(await next()).toEqual({ productNo: order, next: 'arrival', candidates: [] });
+  });
+
+  it('matches a split row by its source row when the arrival read sees the parent', async () => {
+    recorded();
+    const parent = { ...at('parent', '20'), sourceRowId: 'split' };
+    const piece = { ...parent, itemId: 'piece:x', parentItemId: 'parent', pieceId: 'x', piecePosition: 1, manualIsCompleted: false };
+    const other = { ...at('z-other', '20'), sourceRowId: 'z-other' };
+    project(parent, other);
+    await scan();
+    mocks.projection.mockResolvedValueOnce({ byItemId: new Map([['parent', parent], ['z-other', other]]) })
+      .mockResolvedValueOnce({ byItemId: new Map([['piece:x', piece], ['z-other', other]]) });
+    expect(await next()).toEqual({ productNo: order, next: 'complete', candidates: [{ rowId: 'piece:x', resourceCd: 'G1', processOrder: '20' }] });
+  });
+
   it('treats a first-process arrival recorded on the parent as arrived', async () => {
     recorded();
     mocks.enrich.mockResolvedValue([{ isFirstProcess: true }]);
