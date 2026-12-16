@@ -213,6 +213,15 @@ function toDateTextDetail(detail: PresentedDueManagementSeibanDetail) {
   };
 }
 
+// The due a processing type shows: its saved scope date, else the saved seiban date, else the original processing/seiban due.
+// Shared by the detail view (buildAlternateDetail) and the past-date check (currentScopeDueDate) so both read the same value.
+function scopedProcessingDueDate(params: { planning: ScopeRow | undefined; activeSeibanDue: Date | null; baseSeibanDue: Date | null; originalProcessingDue: Date | undefined }): Date | null {
+  const { planning, activeSeibanDue, baseSeibanDue, originalProcessingDue } = params;
+  return planning?.dueDate
+    ?? (planning !== undefined ? activeSeibanDue ?? baseSeibanDue : originalProcessingDue ?? activeSeibanDue ?? baseSeibanDue)
+    ?? baseSeibanDue;
+}
+
 function buildAlternateDetail(params: { excelDue: ExcelDue | null; pieceSets: ReadonlyMap<string, SessakuPieceSet>; original: DueManagementSeibanDetail; scopes: readonly ScopeRow[]; originalProcessing: ReadonlyMap<string, Date>; rows: readonly TargetRow[]; baseDueByRowId: ReadonlyMap<string, TargetBaseDue>; overrides: readonly ProductionScheduleGrindingPlanningBoardOverride[] }): PresentedDueManagementSeibanDetail {
   const original = cloneDetail(params.original);
   const rowById = new Map(params.rows.map((row) => [row.id, row]));
@@ -229,9 +238,7 @@ function buildAlternateDetail(params: { excelDue: ExcelDue | null; pieceSets: Re
   for (const processingType of [...processingTypes].filter(Boolean)) {
     const planning = processing.get(processingType);
     const originalDue = params.originalProcessing.get(processingType);
-    const effective = planning?.dueDate
-      ?? (planning !== undefined ? activeSeibanDue ?? original.dueDate : originalDue ?? activeSeibanDue ?? original.dueDate)
-      ?? original.dueDate;
+    const effective = scopedProcessingDueDate({ planning, activeSeibanDue, baseSeibanDue: original.dueDate, originalProcessingDue: originalDue });
     if (effective != null) processingDueDateMap.set(processingType, effective);
   }
 
@@ -320,9 +327,7 @@ function currentScopeDueDate(before: { scopes: readonly ScopeRow[]; originalProc
   if (scope.kind === 'seiban') return seibanDue ?? originalSeibanDue;
   const processingType = scope.processingType.trim();
   const planning = before.scopes.find((row) => row.scopeKind === 'processing' && (row.processingType ?? '') === processingType);
-  return planning?.dueDate
-    ?? (planning !== undefined ? seibanDue ?? originalSeibanDue : before.originalProcessing.get(processingType) ?? seibanDue ?? originalSeibanDue)
-    ?? originalSeibanDue;
+  return scopedProcessingDueDate({ planning, activeSeibanDue: seibanDue, baseSeibanDue: originalSeibanDue, originalProcessingDue: before.originalProcessing.get(processingType) });
 }
 
 type TargetWrite = { itemKey: string; parentKey: string; nextDueDate?: Date | null; dueDateCleared?: boolean | null; resetRank: boolean; dueOverrideActive: boolean; dueSetAt: Date | null };
