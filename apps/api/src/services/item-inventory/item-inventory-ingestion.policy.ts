@@ -17,7 +17,9 @@ export function buildItemInventoryGmailSearchQuery(
 ): string {
   const allowed = new Set<string>(ITEM_INVENTORY_GMAIL_SUBJECT_TOKENS);
   const tokens = config.subjectTokens.filter((token) => allowed.has(token));
-  const effective = tokens.length > 0 ? tokens : [...ITEM_INVENTORY_GMAIL_SUBJECT_TOKENS];
+  // Existing schedules stored only the original token. They collect mail for both plants.
+  const effective = !tokens.length || tokens.includes(ITEM_INVENTORY_GMAIL_SUBJECT_TOKENS[0])
+    ? ITEM_INVENTORY_GMAIL_SUBJECT_TOKENS : tokens;
   const subject = effective.map((token) => `subject:"${escapeGmailQuotedSearchValue(token)}"`).join(' OR ');
   const clauses = [`(${subject})`, 'in:inbox', 'is:unread'];
   if (config.fromEmail?.trim()) clauses.push(`from:${config.fromEmail.trim()}`);

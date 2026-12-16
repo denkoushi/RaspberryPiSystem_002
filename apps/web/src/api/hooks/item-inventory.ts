@@ -1,6 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useMemo } from 'react';
 
+import { inventoryPlantKey, useInventoryPlant } from '../../features/kiosk/inventory/inventoryPlant';
 import { captureSetupPinSession, sendSetupRequest } from '../../features/kiosk/inventory/setup/setupPinSession';
 import {
   setInventoryReorderPoint, setInventoryOrdered, restockInventoryCompartment,
@@ -64,9 +65,15 @@ import { inventoryKeys, itemInventoryQueryKeys } from '../queryKeys/itemInventor
 
 import type { InventoryToolScope } from '@raspi-system/shared-types';
 
-export function useInventoryItems(enabled = true) { return useQuery({ queryKey: inventoryKeys.itemsAll, queryFn: getInventoryItems, enabled }); }
+export function useInventoryItems(enabled = true) {
+  const plant = useInventoryPlant();
+  return useQuery({ queryKey: inventoryPlantKey(inventoryKeys.itemsAll, plant), queryFn: () => getInventoryItems(plant), enabled });
+}
 export function useInventoryMachineOptionalDepartments() { return useQuery({ queryKey: inventoryKeys.machineOptionalDepartmentsAll, queryFn: getInventoryMachineOptionalDepartments }); }
-export function useInventoryLocations() { return useQuery({ queryKey: inventoryKeys.locationsAll, queryFn: getInventoryLocations }); }
+export function useInventoryLocations() {
+  const plant = useInventoryPlant();
+  return useQuery({ queryKey: inventoryPlantKey(inventoryKeys.locationsAll, plant), queryFn: () => getInventoryLocations(plant) });
+}
 export function useInventoryToolFieldOptions(enabled = true, scope: InventoryToolScope = 'default') { return useQuery({ queryKey: [...inventoryKeys.toolFieldOptionsAll, scope], queryFn: () => getInventoryToolFieldOptions(scope), enabled }); }
 export function useInventoryToolFieldValues(accessPassword: string, enabled = true, setup = false, scope: InventoryToolScope = 'default') {
   const session = useMemo(() => setup ? captureSetupPinSession(accessPassword) : null, [accessPassword, setup]);
@@ -75,14 +82,16 @@ export function useInventoryToolFieldValues(accessPassword: string, enabled = tr
 export function useInventoryUnits() { return useQuery({ queryKey: inventoryKeys.unitsAll, queryFn: getInventoryUnits }); }
 export function useInventoryTags(refetchInterval?: number, enabled = true) { return useQuery({ queryKey: inventoryKeys.tagsAll, queryFn: getInventoryTags, refetchInterval, enabled }); }
 export function useInventoryImportSummaries() {
+  const plant = useInventoryPlant();
   // Mail is ingested every five minutes; a kiosk left on the list picks new candidates up.
-  return useQuery({ queryKey: inventoryKeys.importSummariesAll, queryFn: getInventoryImportSummaries, refetchInterval: 60_000 });
+  return useQuery({ queryKey: inventoryPlantKey(inventoryKeys.importSummariesAll, plant), queryFn: () => getInventoryImportSummaries(plant), refetchInterval: 60_000 });
 }
 export function useInventoryImports(accessPassword?: string, setup = false) {
+  const plant = useInventoryPlant();
   const session = useMemo(() => setup ? captureSetupPinSession(accessPassword ?? '') : null, [accessPassword, setup]);
   return useQuery({
-    queryKey: session ? itemInventoryQueryKeys.importsSetup(session.generation) : inventoryKeys.importsAll,
-    queryFn: () => session ? sendSetupRequest(session, () => getInventoryImports(accessPassword)) : getInventoryImports(accessPassword)
+    queryKey: inventoryPlantKey(session ? itemInventoryQueryKeys.importsSetup(session.generation) : inventoryKeys.importsAll, plant),
+    queryFn: () => session ? sendSetupRequest(session, () => getInventoryImports(accessPassword, plant)) : getInventoryImports(accessPassword, plant)
   });
 }
 export function useInventoryImportMessages(accessPassword?: string, setup = false) {
@@ -115,16 +124,18 @@ function invalidateInventory(queryClient: ReturnType<typeof useQueryClient>) {
 }
 
 export function useInventoryMutations(accessPassword?: string, setup = false) {
+  const plant = useInventoryPlant();
   const session = useMemo(() => setup ? captureSetupPinSession(accessPassword ?? '') : null, [accessPassword, setup]);
   const send = <T,>(request: () => Promise<T>) => session ? sendSetupRequest(session, request) : request();
   const queryClient = useQueryClient();
-  const importsKey = session ? itemInventoryQueryKeys.importsSetup(session.generation) : inventoryKeys.importsAll;
+  const itemsKey = inventoryPlantKey(inventoryKeys.itemsAll, plant);
+  const importsKey = inventoryPlantKey(session ? itemInventoryQueryKeys.importsSetup(session.generation) : inventoryKeys.importsAll, plant);
   const invalidate = () => invalidateInventory(queryClient);
   const invalidateStock = () => {
     for (const key of [inventoryKeys.historyAll, inventoryKeys.locationsAll, inventoryKeys.tagsAll]) void queryClient.invalidateQueries({ queryKey: key });
   };
   const updateStock = ({ transaction }: { transaction: InventoryMovementTransaction }) => {
-    queryClient.setQueryData<InventoryItem[]>(inventoryKeys.itemsAll, (items) => items?.map((item) => ({
+    queryClient.setQueriesData<InventoryItem[]>({ queryKey: inventoryKeys.itemsAll }, (items) => items?.map((item) => ({
       ...item,
       compartments: item.compartments.map((compartment) => compartment.id === transaction.compartmentId ? {
         ...compartment,
@@ -182,18 +193,18 @@ export function useInventoryMutations(accessPassword?: string, setup = false) {
       mutationFn: ({ itemId, photoId }: { itemId: string; photoId: string }) => send(() => deleteInventoryItemPhoto(itemId, photoId, accessPassword)),
       onMutate: async ({ itemId, photoId }) => {
         await queryClient.cancelQueries({ queryKey: inventoryKeys.itemsAll });
-        const previous = queryClient.getQueryData<InventoryItem[]>(inventoryKeys.itemsAll);
-        queryClient.setQueryData<InventoryItem[]>(inventoryKeys.itemsAll, (current) => current?.map((item) => (
+        const previous = queryClient.getQueryData<InventoryItem[]>(itemsKey);
+        queryClient.setQueryData<InventoryItem[]>(itemsKey, (current) => current?.map((item) => (
           item.id === itemId ? { ...item, photos: item.photos.filter((photo) => photo.id !== photoId).map((photo, index) => ({ ...photo, photoIndex: index + 1 })) } : item
         )));
         return { previous };
       },
       onError: (_error, _variables, context) => {
-        if (context?.previous) queryClient.setQueryData(inventoryKeys.itemsAll, context.previous);
+        if (context?.previous) queryClient.setQueryData(itemsKey, context.previous);
       },
       onSettled: () => { void queryClient.invalidateQueries({ queryKey: inventoryKeys.itemsAll }); },
     }),
-    deleteItem: useMutation({ mutationFn: (itemId: string) => send(() => deleteInventoryItem(itemId, accessPassword)), onSuccess: invalidate }),
+    deleteItem: useMutation({ mutationFn: (itemId: string) => send(() => deleteInventoryItem(itemId, accessPassword, plant)), onSuccess: invalidate }),
     rotateItemPhoto: useMutation({
       mutationFn: ({ itemId, photoId }: { itemId: string; photoId: string }) => send(() => rotateInventoryItemPhoto(itemId, photoId, accessPassword)),
       onSettled: () => { void queryClient.invalidateQueries({ queryKey: inventoryKeys.itemsAll }); },
@@ -202,8 +213,8 @@ export function useInventoryMutations(accessPassword?: string, setup = false) {
       mutationFn: ({ itemId, photoIds }: { itemId: string; photoIds: string[] }) => send(() => reorderInventoryItemPhotos(itemId, photoIds, accessPassword)),
       onMutate: async ({ itemId, photoIds }) => {
         await queryClient.cancelQueries({ queryKey: inventoryKeys.itemsAll });
-        const previous = queryClient.getQueryData<InventoryItem[]>(inventoryKeys.itemsAll);
-        queryClient.setQueryData<InventoryItem[]>(inventoryKeys.itemsAll, (current) => current?.map((item) => {
+        const previous = queryClient.getQueryData<InventoryItem[]>(itemsKey);
+        queryClient.setQueryData<InventoryItem[]>(itemsKey, (current) => current?.map((item) => {
           if (item.id !== itemId) return item;
           const photosById = new Map(item.photos.map((photo) => [photo.id, photo]));
           if (photoIds.length !== item.photos.length || new Set(photoIds).size !== item.photos.length || photoIds.some((id) => !photosById.has(id))) return item;
@@ -212,7 +223,7 @@ export function useInventoryMutations(accessPassword?: string, setup = false) {
         return { previous };
       },
       onError: (_error, _variables, context) => {
-        if (context?.previous) queryClient.setQueryData(inventoryKeys.itemsAll, context.previous);
+        if (context?.previous) queryClient.setQueryData(itemsKey, context.previous);
       },
       onSettled: () => { void queryClient.invalidateQueries({ queryKey: inventoryKeys.itemsAll }); },
     }),
@@ -224,9 +235,9 @@ export function useInventoryMutations(accessPassword?: string, setup = false) {
     deleteShelf: useMutation({ mutationFn: (id: string) => send(() => deleteInventoryShelf(id, accessPassword)), onSuccess: invalidate }),
     deleteTag: useMutation({ mutationFn: (id: string) => send(() => deleteInventoryTag(id, accessPassword)), onSuccess: invalidate }),
     bindCompartment: useMutation({ mutationFn: (input: Parameters<typeof bindInventoryCompartment>[0]) => send(() => bindInventoryCompartment(input, accessPassword)), onSuccess: invalidate }),
-    createShelf: useMutation({ mutationFn: (input: Parameters<typeof createInventoryShelf>[0]) => send(() => createInventoryShelf(input, accessPassword)), onSuccess: invalidate }),
+    createShelf: useMutation({ mutationFn: (input: Parameters<typeof createInventoryShelf>[0]) => send(() => createInventoryShelf({ ...input, plant }, accessPassword)), onSuccess: invalidate }),
     setDepartmentMachineRequired: useMutation({ mutationFn: (input: Parameters<typeof setInventoryDepartmentMachineRequired>[0]) => send(() => setInventoryDepartmentMachineRequired(input, accessPassword)), onSuccess: () => queryClient.invalidateQueries({ queryKey: inventoryKeys.machineOptionalDepartmentsAll }) }),
-    renameArea: useMutation({ mutationFn: ({ from, to }: { from: string; to: string }) => send(() => renameInventoryArea(from, to, accessPassword)), onSuccess: invalidate }),
+    renameArea: useMutation({ mutationFn: ({ from, to }: { from: string; to: string }) => send(() => renameInventoryArea(from, to, accessPassword, plant)), onSuccess: invalidate }),
     createDrawer: useMutation({ mutationFn: (input: Parameters<typeof createInventoryDrawer>[0]) => send(() => createInventoryDrawer(input, accessPassword)), onSuccess: invalidate }),
     quantityTag: useMutation({ mutationFn: (input: Parameters<typeof registerInventoryQuantityTag>[0]) => send(() => registerInventoryQuantityTag(input, accessPassword)), onSuccess: invalidate }),
     restockTag: useMutation({ mutationFn: (uid: string) => send(() => registerInventoryRestockTag(uid, accessPassword)), onSuccess: invalidate }),
@@ -264,8 +275,9 @@ export function useInventoryMutations(accessPassword?: string, setup = false) {
 }
 
 export function useInventoryDashboard(weeks: number, machine: string | undefined, accessPassword?: string) {
-  return useQuery({ queryKey: itemInventoryQueryKeys.dashboard(weeks, machine), placeholderData: previous => previous,
-    queryFn: () => getInventoryDashboard(weeks, machine, accessPassword) });
+  const plant = useInventoryPlant();
+  return useQuery({ queryKey: inventoryPlantKey(itemInventoryQueryKeys.dashboard(weeks, machine), plant), placeholderData: previous => previous,
+    queryFn: () => getInventoryDashboard(weeks, machine, accessPassword, plant) });
 }
 export function useInventoryValueVariants(accessPassword?: string, scope: InventoryToolScope = 'default') {
   return useQuery({ queryKey: [...inventoryKeys.variantsAll, scope],
@@ -273,5 +285,6 @@ export function useInventoryValueVariants(accessPassword?: string, scope: Invent
 }
 
 export function useInventoryMachines() {
-  return useQuery({ queryKey: inventoryKeys.machinesAll, queryFn: getInventoryMachines });
+  const plant = useInventoryPlant();
+  return useQuery({ queryKey: inventoryPlantKey(inventoryKeys.machinesAll, plant), queryFn: () => getInventoryMachines(plant) });
 }

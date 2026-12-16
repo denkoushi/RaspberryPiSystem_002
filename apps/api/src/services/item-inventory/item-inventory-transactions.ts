@@ -1,4 +1,5 @@
-import { assertMishimaMachine } from './item-inventory-machines.js';
+import type { ProductionSchedulePlant } from '../production-schedule/plant.js';
+import { assertPlantMachine } from './item-inventory-machines.js';
 import { Prisma, PrismaClient, InventoryNfcTagKind, InventoryTransactionAction } from '@prisma/client';
 import { ApiError } from '../../lib/errors.js';
 import { TRANSACTION_INCLUDE, positiveInteger, nonNegativeInteger, assertNfcUidAvailable, runSerializable } from './item-inventory.helpers.js';
@@ -92,6 +93,7 @@ export async function processTransaction(db: PrismaClient, input: {
   quantityTagUid: string;
   restockTagUid?: string;
   restock: boolean;
+  plant?: ProductionSchedulePlant;
   machineId?: string;
   idempotencyKey?: string;
   actor?: InventoryActor;
@@ -123,6 +125,7 @@ export async function processTouchTransaction(db: PrismaClient, input: {
   quantity: number;
   restock?: boolean;
   expectedBeforeQuantity?: number;
+  plant?: ProductionSchedulePlant;
   machineId?: string;
   idempotencyKey?: string;
   actor?: InventoryActor;
@@ -139,7 +142,7 @@ export async function processTouchTransaction(db: PrismaClient, input: {
 
 export async function processStockTransaction(
   db: PrismaClient,
-  input: { machineId?: string; restock?: boolean; expectedCompartmentId?: string; expectedBeforeQuantity?: number; idempotencyKey?: string; actor?: InventoryActor },
+  input: { plant?: ProductionSchedulePlant; machineId?: string; restock?: boolean; expectedCompartmentId?: string; expectedBeforeQuantity?: number; idempotencyKey?: string; actor?: InventoryActor },
   resolveMovement: (tx: Prisma.TransactionClient) => Promise<{
     compartmentId: string;
     quantity: number;
@@ -154,7 +157,7 @@ export async function processStockTransaction(
         const prior = await tx.inventoryTransaction.findFirst({ where: { clientId: input.actor.clientId, idempotencyKey: input.idempotencyKey }, include: TRANSACTION_INCLUDE });
         if (prior) return { transaction: prior, replayed: true };
       }
-      if (input.machineId) await assertMishimaMachine(tx, input.machineId);
+      if (input.machineId) await assertPlantMachine(tx, input.machineId, input.plant);
       const movement = await resolveMovement(tx);
       await tx.$queryRaw(Prisma.sql`SELECT "id" FROM "InventoryCompartment" WHERE "id" = ${movement.compartmentId} FOR UPDATE`);
       if (input.expectedCompartmentId !== undefined && input.expectedCompartmentId !== movement.compartmentId) {
@@ -288,6 +291,7 @@ export async function moveLocation(db: PrismaClient, compartmentId: string, draw
     const compartment = await tx.inventoryCompartment.findUnique({ where: { id: compartmentId }, include: { drawer: { include: { shelf: true } } } });
     const drawer = await tx.inventoryDrawer.findUnique({ where: { id: drawerId }, include: { shelf: true } });
     if (!compartment || !drawer) throw new ApiError(404, '在庫区画または移動先が見つかりません');
+    if (compartment.drawer.shelf.plant !== drawer.shelf.plant) throw new ApiError(400, '別の工場の棚には移動できません');
     await tx.inventoryCompartment.update({ where: { id: compartmentId }, data: { drawerId } });
     return tx.inventoryTransaction.create({
       data: {

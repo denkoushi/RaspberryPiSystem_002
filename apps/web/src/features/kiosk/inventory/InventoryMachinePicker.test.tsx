@@ -57,7 +57,7 @@ describe('InventoryMachinePicker', () => {
     fireEvent(a, down);
     fireEvent.pointerMove(a, { clientX: 10, clientY: 10 });
     fireEvent.pointerUp(a);
-    await waitFor(() => expect(saveInventoryMachineOrder).toHaveBeenCalledWith(['b', 'a']));
+    await waitFor(() => expect(saveInventoryMachineOrder).toHaveBeenCalledWith(['b', 'a'], 'mishima'));
     const group = screen.getByRole('group', { name: '使う加工機' });
     await waitFor(() => expect(within(group).getAllByRole('button')[0]).toHaveTextContent(fail ? 'A' : 'B'));
     if (fail) expect(onError).toHaveBeenCalled();

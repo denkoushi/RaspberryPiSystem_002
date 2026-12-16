@@ -48,14 +48,14 @@ describe('InventoryDashboardTab', () => {
     expect(screen.getByTitle('ドリル / ﾄﾞﾘﾙ')).toHaveTextContent('2表記');
     expect(screen.queryByRole('img', { name: '月ごとの金額グラフ' })).not.toBeInTheDocument();
     expect(screen.getByRole('meter')).toHaveAttribute('aria-valuenow', '0');
-    expect(getInventoryDashboard).toHaveBeenCalledWith(12, undefined, '2520');
+    expect(getInventoryDashboard).toHaveBeenCalledWith(12, undefined, '2520', 'mishima');
   });
   it('refetches selected period and machine, and toggles dimension', async () => {
     mount(); await screen.findByRole('region', { name: '持出', exact: true });
     fireEvent.click(screen.getByRole('button', { name: '4週' }));
-    await waitFor(() => expect(getInventoryDashboard).toHaveBeenLastCalledWith(4, undefined, '2520'));
+    await waitFor(() => expect(getInventoryDashboard).toHaveBeenLastCalledWith(4, undefined, '2520', 'mishima'));
     fireEvent.change(screen.getByLabelText('棚の場所'), { target: { value: 'A' } });
-    await waitFor(() => expect(getInventoryDashboard).toHaveBeenLastCalledWith(4, 'A', '2520'));
+    await waitFor(() => expect(getInventoryDashboard).toHaveBeenLastCalledWith(4, 'A', '2520', 'mishima'));
     await screen.findByRole('button', { name: 'メーカー' });
     fireEvent.click(screen.getByRole('button', { name: 'メーカー' }));
     expect(screen.getByRole('heading', { name: 'メーカー別の持出' })).toBeInTheDocument();

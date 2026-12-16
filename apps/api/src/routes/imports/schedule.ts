@@ -24,11 +24,11 @@ const csvImportTargetSchema = z.object({
   if (target.type === 'dScheduleMinutesGmail' && target.source !== D_SCHEDULE_MINUTES_GMAIL_SUBJECT) {
     ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['source'], message: `件名は${D_SCHEDULE_MINUTES_GMAIL_SUBJECT}で固定です` });
   }
-  if (target.type === 'itemInventoryGmail' && target.source !== ITEM_INVENTORY_GMAIL_SUBJECT_TOKENS[0]) {
+  if (target.type === 'itemInventoryGmail' && !ITEM_INVENTORY_GMAIL_SUBJECT_TOKENS.some(token => token === target.source.trim())) {
     ctx.addIssue({
       code: z.ZodIssueCode.custom,
       path: ['source'],
-      message: `Raspberry Pi在庫写真メールの件名は${ITEM_INVENTORY_GMAIL_SUBJECT_TOKENS[0]}で固定です`,
+      message: `Raspberry Pi在庫写真メールの件名は${ITEM_INVENTORY_GMAIL_SUBJECT_TOKENS.join(' または ')}です`,
     });
   }
   if (target.type === 'procedureMaterialGmail' && target.source !== PROCEDURE_MATERIAL_GMAIL_SUBJECT_TOKENS[0]) {

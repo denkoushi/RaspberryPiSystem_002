@@ -5,6 +5,7 @@ import { saveInventoryMachineOrder, type InventoryMachine } from '../../../api/c
 import { PinIcon } from './InventoryIcons';
 import { inventoryMachineLabel } from './inventoryMachineLabel';
 import { messageFromError } from './inventoryPageModel';
+import { useInventoryPlant } from './inventoryPlant';
 import { invEyebrow } from './inventoryUi';
 
 // 語の途中では折り返さず、語と語の間で折り返す。1語が枠より長いときだけ語の中で折る。
@@ -16,6 +17,7 @@ export function InventoryMachinePicker({ machines, selectedId, editing, onEditin
   machines: InventoryMachine[]; selectedId: string | null; editing: boolean; onEditing: (value: boolean) => void;
   onSelect: (id: string) => void; nudge: boolean; disabled: boolean; onError: (message: string) => void; onOrderSaved: (machines: InventoryMachine[]) => void;
 }) {
+  const plant = useInventoryPlant();
   const [order, setOrder] = useState<InventoryMachine[] | null>(null);
   const machinesKey = JSON.stringify(machines);
   const [orderSource, setOrderSource] = useState(machinesKey);
@@ -37,7 +39,7 @@ export function InventoryMachinePicker({ machines, selectedId, editing, onEditin
     if (cancel) { setOrder(current.before); return; }
     if (current.before.every((machine, index) => machine.id === current.order[index]?.id)) return;
     setSaving(true);
-    try { await saveInventoryMachineOrder(current.order.map(machine => machine.id)); onOrderSaved(current.order); setOrder(null); }
+    try { await saveInventoryMachineOrder(current.order.map(machine => machine.id), plant); onOrderSaved(current.order); setOrder(null); }
     catch (error) { setOrder(current.before); onError(messageFromError(error)); }
     finally { setSaving(false); }
   };

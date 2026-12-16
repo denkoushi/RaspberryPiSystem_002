@@ -1,3 +1,4 @@
+import type { ProductionSchedulePlant } from '../production-schedule/plant.js';
 import { ApiError } from '../../lib/errors.js';
 
 export const ASSEMBLY_PROCEDURE_GMAIL_SUBJECT = 'DocumentASM';
@@ -17,12 +18,14 @@ export const WORK_INSTRUCTION_GMAIL_SUBJECT_TOKENS = [
 ] as const;
 export const ITEM_INVENTORY_GMAIL_SUBJECT_TOKENS = [
   '[ItemlistRaspi-photo]',
+  '[ItemlistRaspi-photo-sendai]',
 ] as const;
 
 export const PROCEDURE_MATERIAL_APP_GMAIL_SUBJECT = 'ProcedureMaterial';
 export const PROCEDURE_MATERIAL_GMAIL_SUBJECT_TOKENS = ['[Procedure-material]'] as const;
 
 const RESERVED_GMAIL_SUBJECTS = [
+  ...ITEM_INVENTORY_GMAIL_SUBJECT_TOKENS.map(subject => ({ subject, owner: '在庫写真' })),
   { subject: D_SCHEDULE_MINUTES_GMAIL_SUBJECT, owner: 'D社日程会議議事録' },
   { subject: PROCEDURE_MATERIAL_APP_GMAIL_SUBJECT, owner: '要領書の素材（アプリ）' },
   { subject: PROCEDURE_MATERIAL_GMAIL_SUBJECT_TOKENS[0], owner: '要領書の素材' },
@@ -81,12 +84,17 @@ export function isWorkInstructionGmailSubject(subject: string): boolean {
   );
 }
 
-/** Return true for the inventory token and its optional variable suffix. */
-export function isItemInventoryGmailSubject(subject: string): boolean {
+export function itemInventoryGmailPlant(subject: string): ProductionSchedulePlant | null {
   const normalized = subject.normalize('NFC').trim();
-  return ITEM_INVENTORY_GMAIL_SUBJECT_TOKENS.some((token) =>
+  const token = ITEM_INVENTORY_GMAIL_SUBJECT_TOKENS.find(token =>
     normalized === token || normalized.startsWith(`${token} `) || normalized.startsWith(`${token}\t`)
   );
+  if (!token) return null;
+  return token === ITEM_INVENTORY_GMAIL_SUBJECT_TOKENS[1] ? 'sendai' : 'mishima';
+}
+
+export function isItemInventoryGmailSubject(subject: string): boolean {
+  return itemInventoryGmailPlant(subject) !== null;
 }
 
 export function isProcedureMaterialAppGmailSubject(subject: string): boolean {

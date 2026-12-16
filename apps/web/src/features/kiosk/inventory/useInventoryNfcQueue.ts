@@ -4,12 +4,13 @@ import { resolveInventoryTag } from '../../../api/client';
 import { inventoryKeys } from '../../../api/queryKeys/itemInventory';
 
 import { isClientError, messageFromError, playInventoryTone } from './inventoryPageModel';
+import { inventoryPlantKey, useInventoryPlant } from './inventoryPlant';
 import { INVENTORY_QUEUE_FULL_MESSAGE } from './offline/inventoryOfflineQueueStore';
 import { isRetryableInventoryError } from './offline/inventoryOutboxRunner';
 import { useInventoryOfflineQueue } from './offline/useInventoryOfflineQueue';
 
 import type { InventoryQueueInput } from './offline/inventoryOfflineQueueStore';
-import type { InventoryMovementTransaction, InventoryTag, ResolvedInventoryTag } from '../../../api/client';
+import type { InventoryItem, InventoryMovementTransaction, InventoryTag, ResolvedInventoryTag } from '../../../api/client';
 import type { useInventoryMutations } from '../../../api/hooks';
 import type { NfcEvent } from '../../../hooks/useNfcStream';
 import type { QueryClient } from '@tanstack/react-query';
@@ -55,6 +56,7 @@ export function useInventoryNfcQueue({
   verificationGenerationRef, setRefreshingTag,
   runOperation, mutations, completeMovement, handleTouchError,
 }: Options) {
+  const plant = useInventoryPlant();
   const outbox = useInventoryOfflineQueue(setMessage, setMessageKind);
   const canIssueRef = useRef(canIssue);
   canIssueRef.current = canIssue;
@@ -114,13 +116,21 @@ export function useInventoryNfcQueue({
               playInventoryTone('error');
               continue;
             }
-            selectTag(tag);
+            let itemTag = tag;
+            if (event.inventoryTagNeedsRefresh && !Number.isFinite(tag.compartment.stockQuantity)) {
+              const id = tag.compartment.id;
+              const items = queryClient.getQueryData<InventoryItem[]>(inventoryPlantKey(inventoryKeys.itemsAll, plant));
+              const item = items?.find(row => row.compartments.some(c => c.id === id));
+              const cached = item?.compartments.find(c => c.id === id);
+              if (item && cached) itemTag = { ...tag, compartment: { ...cached, item } };
+            }
+            selectTag(itemTag);
             setQuantityError(null);
             setLastTransaction((current) => current?.compartmentId === tag.compartment?.id ? current : null);
             setMessage(flow.restockMode ? '数量NFCタグを読み取って補充してください' : '数量NFCタグを読み取ってください');
             setMessageKind('info');
             if ((event.inventoryTagFromCache || event.inventoryTagNeedsRefresh) && !selectionVerificationRef.current) {
-              const cachedTag = tag;
+              const cachedTag = itemTag;
               const generation = verificationGenerationRef.current;
               setRefreshingTag(Boolean(event.inventoryTagNeedsRefresh));
               const verification = resolveInventoryTag(event.uid).then((latest) => {
@@ -204,7 +214,7 @@ export function useInventoryNfcQueue({
                 if (!Number.isInteger(tag.quantity) || !tag.quantity || tag.quantity <= 0 || tag.quantity > 999999) throw error;
                 return queueMovement({
                   route: 'touchTransaction', createdAt,
-                  body: { compartmentId: compartment.id, quantity: tag.quantity, restock,
+                  body: { plant, compartmentId: compartment.id, quantity: tag.quantity, restock,
                     machineId: restock ? undefined : machineRef.current ?? undefined, idempotencyKey },
                 }, await outbox.hasPending());
               }
@@ -217,13 +227,13 @@ export function useInventoryNfcQueue({
               }
               request = {
                 route: 'touchTransaction', createdAt,
-                body: { compartmentId: compartment.id, quantity: latestQuantity.quantity, restock,
+                body: { plant, compartmentId: compartment.id, quantity: latestQuantity.quantity, restock,
                   machineId: restock ? undefined : machineRef.current ?? undefined, idempotencyKey },
               };
             } else {
               request = {
                 route: 'transaction', createdAt,
-                body: { itemTagUid: selected.uid, expectedCompartmentId: compartment.id, quantityTagUid: tag.uid,
+                body: { plant, itemTagUid: selected.uid, expectedCompartmentId: compartment.id, quantityTagUid: tag.uid,
                   restockTagUid: flow.restockTagUid ?? undefined, restock, idempotencyKey,
                   machineId: restock ? undefined : machineRef.current ?? undefined },
               };

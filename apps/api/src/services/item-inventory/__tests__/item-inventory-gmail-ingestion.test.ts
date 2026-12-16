@@ -131,7 +131,10 @@ describe('ItemInventoryGmailIngestionService', () => {
     expect(gmail.trashMessage).toHaveBeenCalledWith('processing-message');
   });
 
-  it('stores a full-width location as the half-width area but keeps the raw manifest', async () => {
+  it.each([
+    ['[ItemlistRaspi-photo] 2', 'mishima'],
+    ['[ItemlistRaspi-photo-sendai] 2', 'sendai'],
+  ])('stores the plant and normalized area but keeps the raw manifest for %s', async (subject, plant) => {
     const records = new Map([['full-width-message', { gmailMessageId: 'full-width-message', outcome: 'PROCESSING', nextRetryAt: null, updatedAt: new Date() }]]);
     const { db, payloadCreate } = createFakeDb(records);
     const jpeg = await sharp({ create: { width: 1, height: 1, channels: 3, background: 'white' } }).jpeg().toBuffer();
@@ -140,7 +143,7 @@ describe('ItemInventoryGmailIngestionService', () => {
     savePhotoMock.mockResolvedValue({ relativePath: '/api/storage/photos/2026/09/photo.jpg' });
     const gmail = {
       searchMessagesAll: vi.fn(),
-      getMessage: vi.fn().mockResolvedValue({ payload: { headers: [{ name: 'From', value: 'sender@thkintechs.co.jp' }, { name: 'Authentication-Results', value: 'mx.google.com; spf=pass; dkim=pass; dmarc=pass' }, { name: 'Subject', value: '[ItemlistRaspi-photo] 2' }] } }),
+      getMessage: vi.fn().mockResolvedValue({ payload: { headers: [{ name: 'From', value: 'sender@thkintechs.co.jp' }, { name: 'Authentication-Results', value: 'mx.google.com; spf=pass; dkim=pass; dmarc=pass' }, { name: 'Subject', value: subject }] } }),
       getAttachment: vi.fn(),
       markAsRead: vi.fn().mockResolvedValue(undefined),
       trashMessage: vi.fn().mockResolvedValue(undefined),
@@ -149,6 +152,8 @@ describe('ItemInventoryGmailIngestionService', () => {
 
     await service.retryRecord('full-width-message', { config: config(), allowWait: true });
 
+    expect(payloadCreate.mock.calls[0][0].data.plant).toBe(plant);
+    expect(db.inventoryImportPayload.findUnique).toHaveBeenCalledWith({ where: { plant_contentHash: { plant, contentHash: validPacket.contentHash } } });
     expect(payloadCreate.mock.calls[0][0].data.area).toBe('30041R_2MF-P');
     expect(payloadCreate.mock.calls[0][0].data.manifest.location).toBe(' 30041R_2ＭＦ-Ｐ ');
   });
@@ -170,7 +175,7 @@ describe('ItemInventoryGmailIngestionService', () => {
     const service = new ItemInventoryGmailIngestionService(vi.fn().mockResolvedValue(gmail), db as never);
     await expect(service.runOnce({ config: config(), allowWait: true })).resolves.toMatchObject({ duplicate: 1, pending: 0 });
     expect(gmail.getMessage).toHaveBeenCalledExactlyOnceWith('resent');
-    expect(db.inventoryImportPayload.findUnique).toHaveBeenCalledWith({ where: { contentHash: validPacket.contentHash } });
+    expect(db.inventoryImportPayload.findUnique).toHaveBeenCalledWith({ where: { plant_contentHash: { plant: 'mishima', contentHash: validPacket.contentHash } } });
     expect(payloadCreate).not.toHaveBeenCalled();
     expect(payload.status).toBe('DISMISSED');
     expect(gmail.trashMessage).toHaveBeenCalledWith('resent');

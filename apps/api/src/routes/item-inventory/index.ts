@@ -1,3 +1,4 @@
+import { productionSchedulePlantSchema } from '../../services/production-schedule/plant.js';
 import { overlayRegionBBoxSchema } from '@raspi-system/shared-types';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { z } from 'zod';
@@ -160,12 +161,14 @@ const registerBody = z.object({
   toolSize: z.string().max(100).optional(),
 });
 
+const plantQuery = z.object({ plant: productionSchedulePlantSchema.default('mishima') });
 const transactionBody = z.object({
   itemTagUid: z.string().trim().min(1).max(256),
   expectedCompartmentId: z.string().guid().optional(),
   quantityTagUid: z.string().trim().min(1).max(256),
   restockTagUid: z.string().trim().min(1).max(256).optional(),
   restock: z.boolean().default(false),
+  plant: productionSchedulePlantSchema.optional(),
   machineId: z.string().guid().optional(),
   idempotencyKey: z.string().trim().min(1).max(200).optional(),
 });
@@ -174,6 +177,7 @@ const touchTransactionBody = z.object({
   quantity: z.number().int().min(1).max(999999),
   restock: z.boolean().default(false),
   expectedBeforeQuantity: z.number().int().min(0).optional(),
+  plant: productionSchedulePlantSchema.optional(),
   machineId: z.string().guid().optional(),
   idempotencyKey: z.string().trim().min(1).max(200).optional(),
 });
@@ -197,13 +201,13 @@ export function registerItemInventoryRoutes(app: FastifyInstance): void {
 
   app.get('/item-inventory/machines', async (request) => {
     const { clientDevice } = await requireClientDevice(request.headers['x-client-key']);
-    return { machines: await services.inventory.listMachines(clientDevice.id) };
+    return { machines: await services.inventory.listMachines(clientDevice.id, plantQuery.parse(request.query).plant) };
   });
 
   app.put('/item-inventory/machines/order', async (request) => {
     const { clientDevice } = await requireClientDevice(request.headers['x-client-key']);
-    const { machineIds } = z.object({ machineIds: z.array(z.string().guid()) }).parse(request.body);
-    await services.inventory.saveMachineOrder(clientDevice.id, machineIds);
+    const { machineIds, plant } = plantQuery.extend({ machineIds: z.array(z.string().guid()) }).parse(request.body);
+    await services.inventory.saveMachineOrder(clientDevice.id, machineIds, plant);
     return { success: true };
   });
 
@@ -218,8 +222,8 @@ export function registerItemInventoryRoutes(app: FastifyInstance): void {
   });
 
   app.get('/item-inventory/dashboard', { preHandler: [read] }, async (request) => {
-    const query = z.object({ weeks: z.enum(['4', '12', '26', '52']).default('12'), machine: z.string().trim().min(1).max(400).optional() }).parse(request.query ?? {});
-    return services.inventory.dashboard(Number(query.weeks), query.machine);
+    const query = plantQuery.extend({ weeks: z.enum(['4', '12', '26', '52']).default('12'), machine: z.string().trim().min(1).max(400).optional() }).parse(request.query ?? {});
+    return services.inventory.dashboard(Number(query.weeks), query.machine, query.plant);
   });
   const scopeSchema = z.enum(['default', 'seigi']).default('default');
   const scopeQuery = z.object({ scope: scopeSchema });
@@ -276,14 +280,14 @@ export function registerItemInventoryRoutes(app: FastifyInstance): void {
     return { item: await services.inventory.updateItemDetails(id, body) };
   });
   app.get('/item-inventory/tags', { preHandler: [read] }, async () => ({ tags: await services.inventory.listTags() }));
-  app.get('/item-inventory/locations', { preHandler: [read] }, async () => ({ locations: await services.inventory.listLocations() }));
+  app.get('/item-inventory/locations', { preHandler: [read] }, async (request) => ({ locations: await services.inventory.listLocations(plantQuery.parse(request.query).plant) }));
   app.get('/item-inventory/machine-optional-departments', { preHandler: [read] }, async () => ({ departments: await services.inventory.listMachineOptionalDepartments() }));
   app.put('/item-inventory/machine-optional-departments', { preHandler: [authorizeManageOrKiosk] }, async (request) => {
     const body = z.object({ department: z.string().trim().min(1).max(200), machineRequired: z.boolean() }).parse(request.body);
     return services.inventory.setDepartmentMachineRequired(body.department, body.machineRequired);
   });
 
-  app.get('/item-inventory/items', { preHandler: [read] }, async () => ({ items: await services.inventory.listItems() }));
+  app.get('/item-inventory/items', { preHandler: [read] }, async (request) => ({ items: await services.inventory.listItems(plantQuery.parse(request.query).plant) }));
   app.get('/item-inventory/history', { preHandler: [read] }, async (request) => {
     const query = z.object({
       limit: z.coerce.number().int().min(1).max(500).default(100),
@@ -292,8 +296,8 @@ export function registerItemInventoryRoutes(app: FastifyInstance): void {
     return { history: await services.inventory.listHistory(query.limit, { compartmentId: query.compartmentId }) };
   });
   // The daily screen lists pending candidates without the settings password; registering still needs it.
-  app.get('/item-inventory/import-summaries', { preHandler: [read] }, async () => ({ imports: await services.inventory.listPendingImportSummaries() }));
-  app.get('/item-inventory/imports', { preHandler: [authorizeManageOrKiosk] }, async () => ({ imports: await services.inventory.listPendingImports() }));
+  app.get('/item-inventory/import-summaries', { preHandler: [read] }, async (request) => ({ imports: await services.inventory.listPendingImportSummaries(plantQuery.parse(request.query).plant) }));
+  app.get('/item-inventory/imports', { preHandler: [authorizeManageOrKiosk] }, async (request) => ({ imports: await services.inventory.listPendingImports(plantQuery.parse(request.query).plant) }));
   app.get('/item-inventory/import-messages', { preHandler: [authorizeManageOrKiosk] }, async () => ({ messages: await services.inventory.listImportMessages() }));
 
   app.put('/item-inventory/import-messages/:id/dismissed', { preHandler: [authorizeManageOrKiosk] }, async (request) => {
@@ -338,12 +342,12 @@ export function registerItemInventoryRoutes(app: FastifyInstance): void {
   });
 
   app.post('/item-inventory/locations/shelves', { preHandler: [authorizeManageOrKiosk] }, async (request) => {
-    const body = z.object({ area: z.string().trim().min(1).max(200), shelfNumber: z.number().int().min(1) }).parse(request.body ?? {});
-    return { shelf: await services.inventory.createShelf(body.area, body.shelfNumber) };
+    const body = plantQuery.extend({ area: z.string().trim().min(1).max(200), shelfNumber: z.number().int().min(1) }).parse(request.body ?? {});
+    return { shelf: await services.inventory.createShelf(body.area, body.shelfNumber, body.plant) };
   });
   app.put('/item-inventory/locations/areas', { preHandler: [authorizeManageOrKiosk] }, async (request) => {
-    const body = z.object({ from: z.string().trim().min(1).max(200), to: z.string().trim().min(1).max(200) }).parse(request.body ?? {});
-    return await services.inventory.renameArea(body.from, body.to);
+    const body = plantQuery.extend({ from: z.string().trim().min(1).max(200), to: z.string().trim().min(1).max(200) }).parse(request.body ?? {});
+    return await services.inventory.renameArea(body.from, body.to, body.plant);
   });
   app.post('/item-inventory/locations/drawers', { preHandler: [authorizeManageOrKiosk] }, async (request) => {
     const body = z.object({ shelfId: z.string().guid(), drawerNumber: z.number().int().min(1) }).parse(request.body ?? {});
@@ -447,7 +451,7 @@ export function registerItemInventoryRoutes(app: FastifyInstance): void {
 
   app.delete('/item-inventory/items/:id', { preHandler: [authorizeManageOrKiosk] }, async (request) => {
     const { id } = idParams.parse(request.params);
-    return { result: await services.inventory.deleteItem(id) };
+    return { result: await services.inventory.deleteItem(id, plantQuery.parse(request.query).plant) };
   });
 
   app.put('/item-inventory/items/:itemId/photos/order', { preHandler: [authorizeManageOrKiosk] }, async (request) => {

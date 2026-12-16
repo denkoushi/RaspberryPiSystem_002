@@ -136,7 +136,7 @@ describe('inventory setup mutations', () => {
       wrapper: ({ children }: { children: ReactNode }) => <QueryClientProvider client={client}>{children}</QueryClientProvider>,
     });
     await waitFor(() => expect(result.current.isSuccess).toBe(true));
-    expect(apiFunction).toHaveBeenCalledWith(...(apiFunction === getInventoryToolFieldValues ? ['2520', 'default'] : ['2520']));
+    expect(apiFunction).toHaveBeenCalledWith(...(apiFunction === getInventoryToolFieldValues ? ['2520', 'default'] : apiFunction === getInventoryImports ? ['2520', 'mishima'] : ['2520']));
     clearSetupPin();
     rememberSetupPin('2520');
     await act(async () => {
@@ -158,7 +158,7 @@ describe('inventory setup mutations', () => {
         wrapper: ({ children }: { children: ReactNode }) => <QueryClientProvider client={client}>{children}</QueryClientProvider>,
       });
       await waitFor(() => expect(result.current.isError).toBe(true));
-      expect(apiFunction).toHaveBeenCalledWith(...(apiFunction === getInventoryToolFieldValues ? ['2520', 'default'] : ['2520']));
+      expect(apiFunction).toHaveBeenCalledWith(...(apiFunction === getInventoryToolFieldValues ? ['2520', 'default'] : apiFunction === getInventoryImports ? ['2520', 'mishima'] : ['2520']));
       expect(readSetupPin()).toBeNull();
       unmount();
       client.clear();
@@ -184,7 +184,7 @@ describe('inventory setup mutations', () => {
     });
     await waitFor(() => expect(result.current.query.isError).toBe(true));
     await act(async () => { await result.current.mutations.deleteTag.mutateAsync('tag').catch(() => undefined); });
-    expect(getInventoryImports).toHaveBeenCalledWith('2520');
+    expect(getInventoryImports).toHaveBeenCalledWith('2520', 'mishima');
     expect(deleteInventoryTag).toHaveBeenCalledWith('tag', '2520');
     expect(readSetupPin()).toBe('2520');
   });

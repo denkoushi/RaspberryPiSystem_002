@@ -4,12 +4,16 @@ import { resolveTag } from '../item-inventory-operations.js';
 import { processTouchTransaction, processTransaction, cancelTransaction } from '../item-inventory-transactions.js';
 import { assertNfcUidAvailable } from '../item-inventory.helpers.js';
 
-vi.mock('../../production-schedule/resource-master.service.js', () => ({ getSendaiResourceCds: vi.fn(async () => new Set(['S001'])) }));
+vi.mock('../../production-schedule/resource-master.service.js', async importOriginal => ({
+  ...await importOriginal<typeof import('../../production-schedule/resource-master.service.js')>(),
+  getSendaiResourceCds: vi.fn(async () => new Set(['S001'])),
+}));
 
 function mockDb() {
   const db = {
     clientDevice: { findUnique: vi.fn().mockResolvedValue({ resourceCd: null }) },
-    machine: { findMany: vi.fn(), findUnique: vi.fn().mockResolvedValue({ resourceCd: null }) },
+    productionScheduleResourceMaster: { findMany: vi.fn() },
+    machine: { createMany: vi.fn(), findMany: vi.fn(), findUnique: vi.fn().mockResolvedValue({ resourceCd: null }) },
     machineNfcTag: { findUnique: vi.fn().mockResolvedValue(null) },
     kioskInventoryMachineOrder: { findMany: vi.fn(), deleteMany: vi.fn(), createMany: vi.fn() },
     employee: { findFirst: vi.fn().mockResolvedValue(null) },
@@ -39,6 +43,46 @@ describe('kiosk inventory machines', () => {
     expect(db.kioskInventoryMachineOrder.findMany).toHaveBeenCalledWith(expect.objectContaining({ where: { clientDeviceId: 'd' }, orderBy: { position: 'asc' } }));
   });
 
+  it.each([false, true])('creates one machine per missing normalized Sendai code, number collision=%s', async collision => {
+    const original = { id: 'm', name: '三島', equipmentManagementNumber: collision ? 'SENDAI:S001' : 'M1', resourceCd: null };
+    const machines: unknown[] = [original];
+    db.machine.findMany.mockImplementation(async () => [...machines]);
+    db.machine.createMany.mockImplementation(async ({ data }) => {
+      machines.push(...data.map((m: object) => ({ id: 's', shortName: null, ...m })));
+      return { count: data.length };
+    });
+    db.kioskInventoryMachineOrder.findMany.mockResolvedValue([]);
+    db.productionScheduleResourceMaster.findMany.mockResolvedValue([
+      { resourceCd: 'S001', resourceGroupCd: 'M-1', resourceName: '対象外' },
+      { resourceCd: ' s001 ', resourceGroupCd: ' S-1 ', resourceName: '旋盤' },
+      { resourceCd: 'S001', resourceGroupCd: 'S-2', resourceName: '別名' },
+    ]);
+    const equipmentManagementNumber = collision ? 'SENDAI:S001:2' : 'SENDAI:S001';
+    const data = [{ name: '旋盤', resourceCd: 'S001', equipmentManagementNumber }];
+    for (let i = 0; i < 2; i++) {
+      expect(await listMachines(db as never, 'd', 'sendai')).toEqual([{ id: 's', name: '旋盤', shortName: null, equipmentManagementNumber }]);
+    }
+    expect(db.machine.createMany).toHaveBeenCalledTimes(1);
+    expect(db.machine.createMany).toHaveBeenCalledWith({ data, skipDuplicates: true });
+    expect(machines).toHaveLength(2);
+    expect(machines[0]).toEqual(original);
+  });
+
+  it('only replaces Sendai positions and refuses Mishima machines in Sendai', async () => {
+    db.machine.findMany.mockResolvedValue([{ id: 'm', resourceCd: null }, { id: 's', resourceCd: 'S001' }]);
+    await saveMachineOrder(db as never, 'd', ['s'], 'sendai');
+    expect(db.kioskInventoryMachineOrder.deleteMany).toHaveBeenCalledWith({ where: { clientDeviceId: 'd', machineId: { in: ['s'] } } });
+    await expect(saveMachineOrder(db as never, 'd', ['m'], 'sendai')).rejects.toMatchObject({ statusCode: 400 });
+    expect(db.kioskInventoryMachineOrder.deleteMany).toHaveBeenCalledTimes(1);
+  });
+
+  it('checks the selected plant before issuing stock', async () => {
+    const input = { plant: 'sendai' as const, compartmentId: 'c', quantity: 2, machineId: 's' };
+    await expect(processTouchTransaction(db as never, input)).rejects.toMatchObject({ statusCode: 400 });
+    db.machine.findUnique.mockResolvedValue({ resourceCd: ' s001 ' });
+    await expect(processTouchTransaction(db as never, input)).resolves.toMatchObject({ transaction: { action: 'ISSUE', machineId: 's' } });
+  });
+
   it('lists Mishima machines for a terminal without a site', async () => {
     db.clientDevice.findUnique.mockResolvedValue({ siteKey: null });
     db.machine.findMany.mockResolvedValue([{ id: 'm', name: 'M', shortName: null, equipmentManagementNumber: '1', resourceCd: null }]);
@@ -50,8 +94,7 @@ describe('kiosk inventory machines', () => {
   it('replaces the order for this device only and supports clearing it', async () => {
     db.machine.findMany.mockResolvedValue([{ id: 'B' }, { id: 'A' }]);
     await saveMachineOrder(db as never, 'd', ['B', 'A']);
-    expect(db.machine.findMany).toHaveBeenCalledWith(expect.objectContaining({ where: { id: { in: ['B', 'A'] } } }));
-    expect(db.kioskInventoryMachineOrder.deleteMany).toHaveBeenCalledWith({ where: { clientDeviceId: 'd' } });
+    expect(db.kioskInventoryMachineOrder.deleteMany).toHaveBeenCalledWith({ where: { clientDeviceId: 'd', machineId: { in: ['B', 'A'] } } });
     expect(db.kioskInventoryMachineOrder.createMany).toHaveBeenCalledWith({ data: [{ clientDeviceId: 'd', machineId: 'B', position: 0 }, { clientDeviceId: 'd', machineId: 'A', position: 1 }] });
     db.machine.findMany.mockResolvedValue([]);
     await saveMachineOrder(db as never, 'd', []);
@@ -72,9 +115,9 @@ describe('kiosk inventory machines', () => {
     expect(await resolveTag(db as never, 'uid')).toMatchObject({ kind: 'MACHINE' });
   });
 
-  it('hides Sendai machine tags', async () => {
+  it('resolves Sendai tags independently of plant', async () => {
     db.machineNfcTag.findUnique.mockResolvedValue({ machine: { id: 'm', resourceCd: ' s001 ' } });
-    expect(await resolveTag(db as never, 'uid')).toBeNull();
+    expect(await resolveTag(db as never, 'uid')).toMatchObject({ kind: 'MACHINE', machine: { id: 'm' } });
   });
 
   it('rejects Sendai order IDs before deleting the order', async () => {

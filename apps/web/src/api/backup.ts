@@ -49,6 +49,7 @@ export interface CsvImportTarget {
 
 export const PROCEDURE_MATERIAL_GMAIL_SUBJECT_TOKEN = '[Procedure-material]';
 export const ITEM_INVENTORY_GMAIL_SUBJECT_TOKEN = '[ItemlistRaspi-photo]';
+export const ITEM_INVENTORY_GMAIL_SUBJECT_TOKENS = [ITEM_INVENTORY_GMAIL_SUBJECT_TOKEN, '[ItemlistRaspi-photo-sendai]'] as const;
 /** 設備稼働ログ（信号灯センサーの日報）のメール件名。専用の取り込みが使う固定値 */
 export const MACHINE_SIGNAL_GMAIL_SUBJECT = 'AirGridFlexSignal';
 

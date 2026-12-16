@@ -6,6 +6,7 @@ import {
   assertCsvGmailSubjectPatternAllowed,
   canCsvSubjectPatternMatchReservedSubject,
   isItemInventoryGmailSubject,
+  itemInventoryGmailPlant,
   isProcedureMaterialGmailSubject,
   isProcedureMaterialAppGmailSubject,
   getProcedureMaterialSubjectHint,
@@ -13,6 +14,20 @@ import {
 } from '../gmail-subject-reservation.policy.js';
 
 describe('gmail-subject-reservation.policy', () => {
+  it.each([
+    ['[ItemlistRaspi-photo]', 'mishima'],
+    ['[ItemlistRaspi-photo-sendai]', 'sendai'],
+  ])('reserves the entire token %s and accepts the stored configuration', (token, plant) => {
+    expect(itemInventoryGmailPlant(token)).toBe(plant);
+    expect(itemInventoryGmailPlant(` ${token}\t123`)).toBe(plant);
+    expect(itemInventoryGmailPlant(`${token}x`)).toBeNull();
+    expect(canCsvSubjectPatternMatchReservedSubject(token)).toBe(true);
+    expect(isProcedureMaterialGmailSubject(token)).toBe(false);
+    expect(isWorkInstructionGmailSubject(token)).toBe(false);
+    const config = { ...defaultBackupConfig, itemInventoryGmailIngest: { enabled: true, subjectTokens: [token] } };
+    expect(BackupConfigSchema.parse(config).itemInventoryGmailIngest?.subjectTokens).toEqual([token]);
+  });
+
   it.each([
     ASSEMBLY_PROCEDURE_GMAIL_SUBJECT,
     'documentasm',
@@ -78,6 +93,7 @@ describe('gmail-subject-reservation.policy', () => {
   });
 
   it.each([
+    '[ItemlistRaspi-photo-sendai] 3 snapshot',
     '[ItemlistRaspi-photo]',
     '[ItemlistRaspi-photo] 2 snapshot',
     '  [ItemlistRaspi-photo]\t2 snapshot',
@@ -86,6 +102,7 @@ describe('gmail-subject-reservation.policy', () => {
   });
 
   it.each([
+    '[ItemlistRaspi-photo-sendai]-backup',
     '[ItemlistRaspi-photo]-backup',
     'Re: [ItemlistRaspi-photo] 2 snapshot',
     'prefix [ItemlistRaspi-photo] 2 snapshot',

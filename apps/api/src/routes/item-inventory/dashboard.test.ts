@@ -47,11 +47,14 @@ describe('inventory dashboard and variant routes', () => {
     const response = await request(`dashboard?weeks=${weeks}&machine=A`);
     expect(response.statusCode).toBe(200);
     expect(response.json()).toEqual({ weeks: [], totalIssued: 0 });
-    expect(inventory.dashboard).toHaveBeenCalledWith(weeks, 'A');
+    expect(inventory.dashboard).toHaveBeenCalledWith(weeks, 'A', 'mishima');
   });
   it('defaults period and rejects invalid query', async () => {
     expect((await request('dashboard')).statusCode).toBe(200);
-    expect(inventory.dashboard).toHaveBeenCalledWith(12, undefined);
+    expect(inventory.dashboard).toHaveBeenCalledWith(12, undefined, 'mishima');
+    expect((await request('dashboard?plant=sendai')).statusCode).toBe(200);
+    expect(inventory.dashboard).toHaveBeenCalledWith(12, undefined, 'sendai');
+    expect((await request('dashboard?plant=unknown')).statusCode).toBe(400);
     expect((await request('dashboard?weeks=5')).statusCode).toBe(400);
     expect((await request('dashboard?machine=')).statusCode).toBe(400);
   });

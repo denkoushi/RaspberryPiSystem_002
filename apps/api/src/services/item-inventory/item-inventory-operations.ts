@@ -1,5 +1,4 @@
-import { resolveMachineFactory } from '../tools/machine-factory.js';
-import { getSendaiResourceCds } from '../production-schedule/resource-master.service.js';
+import type { ProductionSchedulePlant } from '../production-schedule/plant.js';
 import { aggregateInventoryDashboard, dashboardPeriod } from './inventory-dashboard.js';
 import { Prisma, PrismaClient, InventoryImportPayloadStatus, InventoryNfcTagKind } from '@prisma/client';
 import { ApiError } from '../../lib/errors.js';
@@ -19,7 +18,6 @@ export async function resolveTag(db: PrismaClient, uid: string) {
   if (!tag) {
     const machineTag = await db.machineNfcTag.findUnique({ where: { uid: uid.trim() }, include: { machine: true } });
     if (!machineTag) return null;
-    if (resolveMachineFactory(machineTag.machine.resourceCd, await getSendaiResourceCds()) !== 'MISHIMA') return null;
     const { id, name, shortName } = machineTag.machine;
     return { kind: 'MACHINE' as const, machine: { id, name, shortName } };
   }
@@ -62,8 +60,9 @@ export async function listTags(db: PrismaClient) {
   }));
 }
 
-export async function listLocations(db: PrismaClient) {
+export async function listLocations(db: PrismaClient, plant: ProductionSchedulePlant = 'mishima') {
   const shelves = await db.inventoryShelf.findMany({
+    where: { plant },
     orderBy: [{ area: 'asc' }, { shelfNumber: 'asc' }],
     include: {
       drawers: {
@@ -90,9 +89,10 @@ export async function listLocations(db: PrismaClient) {
   }));
 }
 
-export async function listItems(db: PrismaClient) {
+export async function listItems(db: PrismaClient, plant: ProductionSchedulePlant = 'mishima') {
+  const inPlant = { drawer: { shelf: { plant } } };
   const items = await db.inventoryItem.findMany({
-    where: { deletedAt: null },
+    where: { deletedAt: null, compartments: { some: inPlant } },
     orderBy: [{ name: 'asc' }, { itemCode: 'asc' }],
     include: {
       photos: {
@@ -100,6 +100,7 @@ export async function listItems(db: PrismaClient) {
         select: { id: true, inventoryItemId: true, photoUrl: true, originalFilename: true, photoIndex: true, createdAt: true },
       },
       compartments: {
+        where: inPlant,
         include: { drawer: { include: { shelf: true } }, itemTag: true },
         orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
       },
@@ -114,17 +115,18 @@ export async function listItems(db: PrismaClient) {
   }));
 }
 
-export async function deleteItem(db: PrismaClient, itemId: string) {
-  return db.$transaction(async (tx) => {
+export async function deleteItem(db: PrismaClient, itemId: string, plant: ProductionSchedulePlant = 'mishima') {
+  return runSerializable(db, async (tx) => {
     const item = await tx.inventoryItem.findUnique({ where: { id: itemId } });
     if (!item) throw new ApiError(404, '登録済みアイテムが見つかりません');
     if (item.deletedAt) throw new ApiError(409, 'このアイテムは既に削除されています');
 
     const compartments = await tx.inventoryCompartment.findMany({
       where: { inventoryItemId: itemId },
-      select: { id: true },
+      select: { id: true, drawer: { select: { shelf: { select: { plant: true } } } } },
     });
-    const compartmentIds = compartments.map(({ id }) => id);
+    const compartmentIds = compartments.filter(c => c.drawer.shelf.plant === plant).map(c => c.id);
+    if (!compartmentIds.length && compartments.length) throw new ApiError(404, '在庫区画が見つかりません');
     if (compartmentIds.length > 0) {
       // Only item tags point at these compartments. Quantity/restock tags
       // have no compartmentId and therefore remain untouched.
@@ -132,9 +134,11 @@ export async function deleteItem(db: PrismaClient, itemId: string) {
         where: { compartmentId: { in: compartmentIds } },
         data: { compartmentId: null },
       });
-      await tx.inventoryCompartment.deleteMany({ where: { inventoryItemId: itemId } });
+      await tx.inventoryCompartment.deleteMany({ where: { id: { in: compartmentIds } } });
     }
-    await tx.inventoryItem.update({ where: { id: itemId }, data: { deletedAt: new Date() } });
+    if (compartmentIds.length === compartments.length) {
+      await tx.inventoryItem.update({ where: { id: itemId }, data: { deletedAt: new Date() } });
+    }
     return { id: itemId };
   });
 }
@@ -194,18 +198,18 @@ export async function changeImportStatus(db: PrismaClient, id: string, expectedS
   });
 }
 
-export async function listPendingImports(db: PrismaClient) {
+export async function listPendingImports(db: PrismaClient, plant: ProductionSchedulePlant = 'mishima') {
   return db.inventoryImportPayload.findMany({
-    where: { status: InventoryImportPayloadStatus.PENDING },
+    where: { plant, status: InventoryImportPayloadStatus.PENDING },
     orderBy: { createdAt: 'asc' },
     include: { photos: { orderBy: { photoIndex: 'asc' } }, messages: { orderBy: { createdAt: 'desc' }, take: 1 } },
   });
 }
 
 /** Pending candidates for the kiosk item list: newest first, one thumbnail each, no manifest or mail details. */
-export async function listPendingImportSummaries(db: PrismaClient) {
+export async function listPendingImportSummaries(db: PrismaClient, plant: ProductionSchedulePlant = 'mishima') {
   const payloads = await db.inventoryImportPayload.findMany({
-    where: { status: InventoryImportPayloadStatus.PENDING },
+    where: { plant, status: InventoryImportPayloadStatus.PENDING },
     orderBy: { createdAt: 'desc' },
     select: {
       id: true,
@@ -243,16 +247,17 @@ export async function listHistory(db: PrismaClient, limit = 100, filter: { compa
   });
 }
 
-export async function dashboard(db: PrismaClient, weeks: number, machine?: string, now = new Date()) {
+export async function dashboard(db: PrismaClient, weeks: number, machine?: string, now = new Date(), plant: ProductionSchedulePlant = 'mishima') {
+  const inPlant = { drawer: { shelf: { plant } } };
   const period = dashboardPeriod(weeks, now);
   const [items, issues] = await Promise.all([
     db.inventoryItem.findMany({
-      where: { deletedAt: null },
+      where: { deletedAt: null, compartments: { some: inPlant } },
       select: { id: true, name: true, toolName: true, maker: true, unit: true, unitPrice: true,
-        compartments: { select: { labelNumber: true, stockQuantity: true, drawer: { select: { shelf: { select: { area: true } } } } } } },
+        compartments: { where: inPlant, select: { labelNumber: true, stockQuantity: true, drawer: { select: { shelf: { select: { area: true } } } } } } },
     }),
     db.inventoryTransaction.findMany({
-      where: { action: 'ISSUE', createdAt: { gte: period.previousStart, lte: period.end }, inventoryItem: { deletedAt: null } },
+      where: { compartment: inPlant, action: 'ISSUE', createdAt: { gte: period.previousStart, lte: period.end }, inventoryItem: { deletedAt: null } },
       select: { inventoryItemId: true, delta: true, createdAt: true, machineId: true, machine: { select: { name: true, shortName: true } }, reversedBy: { select: { id: true } },
         compartment: { select: { drawer: { select: { shelf: { select: { area: true } } } } } } },
     }),
@@ -301,29 +306,29 @@ export async function updateItemDetails(db: PrismaClient, itemId: string, input:
   return db.inventoryItem.update({ where: { id: itemId }, data: data as never });
 }
 
-export async function createShelf(db: PrismaClient, area: string, shelfNumber: number) {
+export async function createShelf(db: PrismaClient, area: string, shelfNumber: number, plant: ProductionSchedulePlant = 'mishima') {
   const trimmedArea = normalizeInventoryArea(area);
   if (!trimmedArea) throw new ApiError(400, 'エリアを指定してください');
   positiveInteger(shelfNumber, '棚番号');
   return db.inventoryShelf.upsert({
-    where: { area_shelfNumber: { area: trimmedArea, shelfNumber } },
-    create: { area: trimmedArea, shelfNumber },
+    where: { plant_area_shelfNumber: { plant, area: trimmedArea, shelfNumber } },
+    create: { plant, area: trimmedArea, shelfNumber },
     update: {},
   });
 }
 
 /** Rename an area (every shelf in it). Drawers, compartments, stock and tags stay attached. */
-export async function renameArea(db: PrismaClient, from: string, to: string) {
+export async function renameArea(db: PrismaClient, from: string, to: string, plant: ProductionSchedulePlant = 'mishima') {
   const source = normalizeInventoryArea(from);
   const target = normalizeInventoryArea(to);
   if (!source || !target) throw new ApiError(400, 'エリアを指定してください');
   if (source === target) return { renamed: 0, area: target };
   return db.$transaction(async (tx) => {
-    const shelves = await tx.inventoryShelf.findMany({ where: { area: source }, select: { shelfNumber: true } });
+    const shelves = await tx.inventoryShelf.findMany({ where: { plant, area: source }, select: { shelfNumber: true } });
     if (shelves.length === 0) throw new ApiError(404, 'エリアが見つかりません');
-    const clash = await tx.inventoryShelf.findFirst({ where: { area: target, shelfNumber: { in: shelves.map((shelf) => shelf.shelfNumber) } } });
+    const clash = await tx.inventoryShelf.findFirst({ where: { plant, area: target, shelfNumber: { in: shelves.map((shelf) => shelf.shelfNumber) } } });
     if (clash) throw new InventoryConflictError(`「${target}」には同じ番号の棚があります（棚${clash.shelfNumber}）`);
-    const result = await tx.inventoryShelf.updateMany({ where: { area: source }, data: { area: target } });
+    const result = await tx.inventoryShelf.updateMany({ where: { plant, area: source }, data: { area: target } });
     return { renamed: result.count, area: target };
   });
 }

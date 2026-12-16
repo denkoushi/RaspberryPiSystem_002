@@ -1,9 +1,9 @@
 import { Prisma } from '@prisma/client';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-vi.mock('../item-inventory-machines.js', () => ({ assertMishimaMachine: vi.fn() }));
+vi.mock('../item-inventory-machines.js', () => ({ assertPlantMachine: vi.fn() }));
 
-import { assertMishimaMachine } from '../item-inventory-machines.js';
+import { assertPlantMachine } from '../item-inventory-machines.js';
 import { InventoryConflictError, InventoryInsufficientStockError } from '../item-inventory.errors.js';
 import {
   setReorderPoint,
@@ -67,7 +67,7 @@ function p2002() {
 }
 
 beforeEach(() => {
-  vi.mocked(assertMishimaMachine).mockReset();
+  vi.mocked(assertPlantMachine).mockReset();
 });
 
 describe('processTransaction tag validation', () => {
@@ -186,13 +186,13 @@ describe('processTouchTransaction quantity bounds', () => {
   it('checks the machine and stores its id on the transaction', async () => {
     const { db, tx } = makeDb();
     const result = await processTouchTransaction(db as never, { compartmentId: 'comp-1', quantity: 1, machineId: 'm-1' });
-    expect(assertMishimaMachine).toHaveBeenCalledWith(tx, 'm-1');
+    expect(assertPlantMachine).toHaveBeenCalledWith(tx, 'm-1', undefined);
     expect(result.transaction).toMatchObject({ machineId: 'm-1' });
   });
 
   it('stops before touching stock when the machine is not allowed', async () => {
     const { db, tx, state } = makeDb();
-    vi.mocked(assertMishimaMachine).mockRejectedValueOnce(Object.assign(new Error('三島工場以外の加工機は指定できません'), { statusCode: 400 }));
+    vi.mocked(assertPlantMachine).mockRejectedValueOnce(Object.assign(new Error('選択した工場以外の加工機は指定できません'), { statusCode: 400 }));
     await expect(processTouchTransaction(db as never, { compartmentId: 'comp-1', quantity: 1, machineId: 'sendai' }))
       .rejects.toMatchObject({ statusCode: 400 });
     expect(tx.$queryRaw).not.toHaveBeenCalled();

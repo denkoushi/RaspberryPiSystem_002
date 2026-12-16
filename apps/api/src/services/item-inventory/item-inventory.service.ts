@@ -1,3 +1,4 @@
+import type { ProductionSchedulePlant } from '../production-schedule/plant.js';
 import { listMachines, saveMachineOrder } from './item-inventory-machines.js';
 import type { InventoryToolScope, InventoryVariantField } from '@raspi-system/shared-types';
 import { Prisma, PrismaClient, InventoryImportPayloadStatus } from '@prisma/client';
@@ -29,15 +30,15 @@ export class ItemInventoryService {
 
   async resolveTag(uid: string) { return resolveTag(this.db, uid); }
 
-  async listMachines(clientId: string) { return listMachines(this.db, clientId); }
+  async listMachines(clientId: string, plant?: ProductionSchedulePlant) { return listMachines(this.db, clientId, plant); }
 
-  async saveMachineOrder(clientId: string, machineIds: string[]) { return saveMachineOrder(this.db, clientId, machineIds); }
+  async saveMachineOrder(clientId: string, machineIds: string[], plant?: ProductionSchedulePlant) { return saveMachineOrder(this.db, clientId, machineIds, plant); }
 
   async resolveCompartmentByLabelNumber(labelNumber: number) { return resolveCompartmentByLabelNumber(this.db, labelNumber); }
 
   async listTags() { return listTags(this.db); }
 
-  async listLocations() { return listLocations(this.db); }
+  async listLocations(plant?: ProductionSchedulePlant) { return listLocations(this.db, plant); }
 
   async listMachineOptionalDepartments(): Promise<string[]> {
     const rows = await this.db.inventoryMachineOptionalDepartment.findMany({ orderBy: { department: 'asc' } });
@@ -54,9 +55,9 @@ export class ItemInventoryService {
   }
 
 
-  async listItems() { return listItems(this.db); }
+  async listItems(plant?: ProductionSchedulePlant) { return listItems(this.db, plant); }
 
-  async deleteItem(itemId: string) { return deleteItem(this.db, itemId); }
+  async deleteItem(itemId: string, plant?: ProductionSchedulePlant) { return deleteItem(this.db, itemId, plant); }
 
   async deleteDrawer(id: string) { return deleteDrawer(this.db, id); }
 
@@ -70,10 +71,10 @@ export class ItemInventoryService {
 
   private async changeImportStatus(id: string, expectedStatus: InventoryImportPayloadStatus, status: InventoryImportPayloadStatus) { return changeImportStatus(this.db, id, expectedStatus, status); }
 
-  async listPendingImports() { return listPendingImports(this.db); }
+  async listPendingImports(plant?: ProductionSchedulePlant) { return listPendingImports(this.db, plant); }
 
   /** Pending candidates for the kiosk item list: newest first, one thumbnail each, no manifest or mail details. */
-  async listPendingImportSummaries() { return listPendingImportSummaries(this.db); }
+  async listPendingImportSummaries(plant?: ProductionSchedulePlant) { return listPendingImportSummaries(this.db, plant); }
 
   async rotateImportPhoto(payloadId: string, photoId: string) { return rotateImportPhoto(this.db, payloadId, photoId); }
 
@@ -107,7 +108,7 @@ export class ItemInventoryService {
   /** Only a choice no item uses can be removed; otherwise it would come back from the items. */
   async deleteToolFieldValue(field: InventoryOptionField, value: string, scope: InventoryToolScope = 'default') { return deleteToolFieldValue(this.db, field, value, scope); }
 
-  async dashboard(weeks: number, machine?: string, now = new Date()) { return dashboard(this.db, weeks, machine, now); }
+  async dashboard(weeks: number, machine?: string, plant?: ProductionSchedulePlant, now = new Date()) { return dashboard(this.db, weeks, machine, now, plant); }
 
   async toolValueVariants(scope: InventoryToolScope = 'default') { return toolValueVariants(this.db, scope); }
 
@@ -127,10 +128,10 @@ export class ItemInventoryService {
   /** Change one item's name and tool information; fields left out stay as they are. */
   async updateItemDetails(itemId: string, input: Partial<Record<InventoryOptionField, string>> & { unitPrice?: number | null }) { return updateItemDetails(this.db, itemId, input); }
 
-  async createShelf(area: string, shelfNumber: number) { return createShelf(this.db, area, shelfNumber); }
+  async createShelf(area: string, shelfNumber: number, plant?: ProductionSchedulePlant) { return createShelf(this.db, area, shelfNumber, plant); }
 
   /** Rename an area (every shelf in it). Drawers, compartments, stock and tags stay attached. */
-  async renameArea(from: string, to: string) { return renameArea(this.db, from, to); }
+  async renameArea(from: string, to: string, plant?: ProductionSchedulePlant) { return renameArea(this.db, from, to, plant); }
 
   async createDrawer(shelfId: string, drawerNumber: number) { return createDrawer(this.db, shelfId, drawerNumber); }
 
@@ -173,6 +174,7 @@ export class ItemInventoryService {
     quantityTagUid: string;
     restockTagUid?: string;
     restock: boolean;
+    plant?: ProductionSchedulePlant;
     machineId?: string;
     idempotencyKey?: string;
     actor?: InventoryActor;
@@ -183,6 +185,7 @@ export class ItemInventoryService {
     quantity: number;
     restock?: boolean;
     expectedBeforeQuantity?: number;
+    plant?: ProductionSchedulePlant;
     machineId?: string;
     idempotencyKey?: string;
     actor?: InventoryActor;

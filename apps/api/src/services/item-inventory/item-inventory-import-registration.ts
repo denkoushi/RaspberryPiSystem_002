@@ -102,7 +102,7 @@ export async function registerImport(db: PrismaClient, input: {
 
     const cleanName = input.name?.trim() || `ItemlistRaspi ${currentPayload.sourceItemId}`;
     const drawer = await tx.inventoryDrawer.findUnique({ where: { id: input.drawerId }, include: { shelf: true } });
-    if (!drawer || drawer.shelfId !== input.shelfId) throw new ApiError(400, '棚と引き出しの組み合わせが不正です');
+    if (!drawer || drawer.shelfId !== input.shelfId || drawer.shelf.plant !== currentPayload.plant) throw new ApiError(400, '棚と引き出しの組み合わせが不正です');
     // The mail location names the machine; shelves are named by machine + direction and may
     // serve other machines too, so any shelf may be chosen. The item keeps the machine in `area`.
     await assertNfcUidAvailable(cleanUid, tx);

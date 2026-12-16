@@ -8,7 +8,7 @@ import { prisma as defaultPrisma } from '../../lib/prisma.js';
 import { PhotoStorage } from '../../lib/photo-storage.js';
 import type { BackupConfig } from '../backup/backup-config.js';
 import type { GmailMessage } from '../backup/gmail-api-client.js';
-import { isItemInventoryGmailSubject } from '../gmail/gmail-subject-reservation.policy.js';
+import { ITEM_INVENTORY_GMAIL_SUBJECT_TOKENS, itemInventoryGmailPlant } from '../gmail/gmail-subject-reservation.policy.js';
 import { getGmailMessageFrom, ItemInventoryManifestError, resolveItemInventoryGmailPacket } from './item-inventory-gmail-packet-resolver.js';
 import { buildItemInventoryGmailSearchQuery, extractEmail, ITEM_INVENTORY_BATCH_LIMIT, ITEM_INVENTORY_RETRY_DELAY_MS } from './item-inventory-ingestion.policy.js';
 import type { ItemInventoryAttachmentClient } from './item-inventory-gmail-packet-resolver.js';
@@ -102,7 +102,7 @@ export class ItemInventoryGmailIngestionService {
         ? [options.messageId]
         : await gmail.searchMessagesAll(buildItemInventoryGmailSearchQuery(options.config.itemInventoryGmailIngest ?? {
           enabled: false,
-          subjectTokens: ['[ItemlistRaspi-photo]'],
+          subjectTokens: [...ITEM_INVENTORY_GMAIL_SUBJECT_TOKENS],
         }));
       const cleanupRecords = options.messageId ? [] : await this.db.inventoryImportMessage.findMany({
         where: {
@@ -184,7 +184,8 @@ export class ItemInventoryGmailIngestionService {
       return 'retryable';
     }
     const subject = message.payload?.headers?.find((header) => header.name.toLowerCase() === 'subject')?.value ?? '';
-    if (!isItemInventoryGmailSubject(subject)) {
+    const plant = itemInventoryGmailPlant(subject);
+    if (!plant) {
       await this.db.inventoryImportMessage.update({ where: { gmailMessageId: messageId }, data: { outcome: 'INVALID', errorMessage: '件名トークンが一致しません' } });
       return 'skipped';
     }
@@ -202,7 +203,8 @@ export class ItemInventoryGmailIngestionService {
       await this.recordRetry(messageId, messageText, invalid ? '添付を修正して再試行できます' : undefined);
       return 'retryable';
     }
-    const duplicate = await this.db.inventoryImportPayload.findUnique({ where: { contentHash: packet.contentHash } });
+    const where = { plant_contentHash: { plant, contentHash: packet.contentHash } };
+    const duplicate = await this.db.inventoryImportPayload.findUnique({ where });
     if (duplicate) {
       await this.db.inventoryImportMessage.update({
         where: { gmailMessageId: messageId },
@@ -221,6 +223,7 @@ export class ItemInventoryGmailIngestionService {
       }
       const payload = await this.db.inventoryImportPayload.create({
         data: {
+          plant,
           contentHash: packet.contentHash,
           sourceSystem: packet.manifest.source.system,
           sourceList: packet.manifest.source.list,
@@ -239,7 +242,7 @@ export class ItemInventoryGmailIngestionService {
       // A unique race means another worker already accepted the same payload.
       const raced = error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002';
       if (raced) {
-        const payload = await this.db.inventoryImportPayload.findUnique({ where: { contentHash: packet.contentHash } });
+        const payload = await this.db.inventoryImportPayload.findUnique({ where });
         if (payload) {
           return this.acknowledgeSuccessfulMessage(gmail, messageId, 'DUPLICATE', payload.id);
         }
