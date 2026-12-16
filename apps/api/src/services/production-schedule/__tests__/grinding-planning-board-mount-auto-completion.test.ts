@@ -229,7 +229,7 @@ it('rereads the presence cutoff under the completion locks', async () => {
   }), expect.any(String));
 });
 
-it('reads lane candidates for every mounted machine in one call, with the same keys as machine by machine', async () => {
+it('reads lane candidates for every mounted machine in one call and passes them to the winner read', async () => {
   const [first, second] = items = [bar('first', 1), bar('second', 2, { effectiveResourceCd: '2', originalResourceCd: '2' })];
   mounts = [mount(first!), mount(second!, { resourceCd: '2' })];
   await tick(date(1));
