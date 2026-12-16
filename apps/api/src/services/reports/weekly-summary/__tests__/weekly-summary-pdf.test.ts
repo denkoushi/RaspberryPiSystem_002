@@ -178,4 +178,24 @@ describe.runIf(BROWSER)('weekly summary PDF (real browser)', () => {
     expect(clipped).toBe(0);
     expect(broken).toBeGreaterThan(0);
   }, 120_000);
+  it('(h) 目次が伸びて表紙の下にかかる件数でも、どのページも下の余白に入り込まない', async () => {
+    const context = await (await browserPool.getSharedChromium()).newContext({ viewport: { width: 900, height: 1200 }, serviceWorkers: 'block' });
+    try {
+      const intruded: string[] = [];
+      for (let parts = 18; parts <= 34; parts++) {
+        const page = await context.newPage();
+        await page.route('**/*', (r) => r.abort());
+        await page.setContent(buildWeeklySummaryHtml(makePageData({ ...NORMAL, parts, itemsPerPart: 1, points: 3 })), { waitUntil: 'load' });
+        const pages = (await page.evaluate(`[...document.querySelectorAll('section.page')].flatMap((s, i) => {
+          const limit = s.getBoundingClientRect().bottom - parseFloat(getComputedStyle(s).paddingBottom);
+          return [...s.children].some((c) => !c.classList.contains('foot') && c.getBoundingClientRect().bottom > limit + 0.5) ? [i + 1] : [];
+        })`)) as number[];
+        if (pages.length) intruded.push(`${parts}件: ${pages.join(',')}ページ目`);
+        await page.close();
+      }
+      expect(intruded).toEqual([]);
+    } finally {
+      await context.close();
+    }
+  }, 120_000);
 });
