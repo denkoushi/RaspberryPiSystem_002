@@ -10,6 +10,7 @@ import { PRODUCTION_SCHEDULE_DASHBOARD_ID } from '../constants.js';
 import { getGrindingPlanningBoardResourceCapacity } from '../grinding-planning-board-resource-capacity.service.js';
 import { getResourceCategoryPolicy } from '../policies/resource-category-policy.service.js';
 import { setProductionScheduleRowCompletionIntent } from '../production-schedule-command.service.js';
+import { readScheduleRowPresence } from '../schedule-row-presence.service.js';
 import { runSessakuPieceOperation } from '../sessaku-pieces/piece-audit.js';
 import { setSessakuPieceCompletion, setSessakuPieceOpCompletion } from '../sessaku-pieces/sessaku-pieces.service.js';
 import { isCategoryResource, type MountCompletionGuard, type PlanningState } from './shared.js';
@@ -28,7 +29,8 @@ async function readHeads(tx: Prisma.TransactionClient, siteKey: string, state: P
   const resourceCds = [...resources];
   const heads = new Map<string, { item: GrindingPlanningBoardBar; minutes: number | null }>();
   if (!resourceCds.length) return heads;
-  const overrides = await readOverrides(tx, siteKey);
+  // Like the board list, rows gone from the production schedule are not on the gantt.
+  const [overrides, { cutoff: presenceCutoff }] = await Promise.all([readOverrides(tx, siteKey), readScheduleRowPresence(tx)]);
   // Every bar of the machine's lane, entered or not, in the order the gantt shows. The head is the first bar that counts
   // (entered, a test bar, or mounted on this machine); unentered bars without a mount ahead of it are skipped.
   // The projection carries no mounts for normal bars, so read them here.
@@ -41,7 +43,7 @@ async function readHeads(tx: Prisma.TransactionClient, siteKey: string, state: P
   const hidden = new Set(await readStateUncheckedFseibans(state, tx));
   const order = stateOrder(state).filter((fseiban) => !hidden.has(fseiban));
   const [rows, { testBars }, policy, resourceCapacity] = await Promise.all([
-    readWinnerRowsByFseibans(tx, order, { resourceCds, inboundKeys }),
+    readWinnerRowsByFseibans(tx, order, { resourceCds, inboundKeys, presenceCutoff }),
     readPlanningTestBars(tx, siteKey),
     getResourceCategoryPolicy({ siteKey }, tx),
     getGrindingPlanningBoardResourceCapacity({ siteKey }, tx)
