@@ -1,4 +1,4 @@
-import { GRINDING_PLANNING_BOARD_RESOURCE_ORDER_ITEM_LIMIT as RESOURCE_ORDER_ITEM_LIMIT, isUnitPiece } from '@raspi-system/shared-types';
+import { GRINDING_PLANNING_BOARD_RESOURCE_ORDER_ITEM_LIMIT as RESOURCE_ORDER_ITEM_LIMIT, isUnitPiece, planningBoardRankBand } from '@raspi-system/shared-types';
 import { useMemo, useRef } from 'react';
 
 import { isVisibleByArrival } from '../isVisibleByArrival';
@@ -218,7 +218,7 @@ export function usePlanningBoardPageGantt({
     if (before[0]!.itemIds.length > RESOURCE_ORDER_ITEM_LIMIT || before[1]!.itemIds.length >= RESOURCE_ORDER_ITEM_LIMIT) {
       notify(`移動する対象は資源ごとに${RESOURCE_ORDER_ITEM_LIMIT}件までです。表示を確認してください。`, 'error'); return;
     }
-    const sameBand = !target || (item.specialDue?.expiresAt ?? null) === (target.specialDue?.expiresAt ?? null);
+    const sameBand = !target || planningBoardRankBand(item, true) === planningBoardRankBand(target, true);
     const proposed = [...before[1]!.itemIds];
     proposed.splice(target ? proposed.indexOf(target.itemId) + (placement === 'after' ? 1 : 0) : proposed.length, 0, item.itemId);
     const id = ++resourceOrderHistoryId.current;
