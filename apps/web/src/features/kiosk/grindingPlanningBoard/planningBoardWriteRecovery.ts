@@ -1,3 +1,5 @@
+import { grindingPlanningBoardLaneKey } from '@raspi-system/shared-types';
+
 import type { PlanningBoardWrite } from './usePlanningBoardWriteQueue';
 import type { GrindingPlanningBoardLaneRevisions, GrindingPlanningBoardResponse } from '@raspi-system/shared-types';
 
@@ -37,7 +39,7 @@ export async function waitForPlanningBoardRead(read: () => Promise<unknown>, sig
   }
 }
 
-export const laneKey = (resource: string | null) => resource?.trim().toUpperCase() || '未設定';
+export const laneKey = grindingPlanningBoardLaneKey;
 
 export function requireViewedLanes(required: Set<string>, keys: Iterable<string>, viewed: GrindingPlanningBoardLaneRevisions | undefined) {
   for (const key of keys) if (viewed?.[key]) required.add(key);
