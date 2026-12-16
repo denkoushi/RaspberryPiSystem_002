@@ -222,7 +222,8 @@ const dueScopeRequestSchema = z.object({
   sourceGenerationToken: z.string().min(1).max(16_384),
   scopeRevision: z.string().regex(/^[0-9a-f]{64}$/),
   scope: dueScopeSchema,
-  dueDate: z.string().max(20)
+  dueDate: z.string().max(20),
+  dueSource: grindingPlanningBoardDueSourceSchema
 });
 
 const seibanParamSchema = z.object({
@@ -368,7 +369,8 @@ export async function registerProductionScheduleGrindingPlanningBoardRoute(
     const { clientDevice } = await deps.requireClientDevice(request.headers['x-client-key']);
     const scope = deps.resolveLocationScopeContext(clientDevice);
     const params = seibanParamSchema.parse(request.params);
-    return getGrindingPlanningBoardDueScope({ siteKey: scope.siteKey, deviceScopeKey: scope.deviceScopeKey, fseiban: params.fseiban });
+    const query = z.object({ dueSource: grindingPlanningBoardDueSourceSchema }).parse(request.query);
+    return getGrindingPlanningBoardDueScope({ siteKey: scope.siteKey, deviceScopeKey: scope.deviceScopeKey, fseiban: params.fseiban, dueSource: query.dueSource });
   });
 
   app.put('/kiosk/production-schedule/grinding-planning-board/seiban/:fseiban/due-scope', { config: { rateLimit: TERMINAL_ROUTE_RATE_LIMIT } }, async (request) => {

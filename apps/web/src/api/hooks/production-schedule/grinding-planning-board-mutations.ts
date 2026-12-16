@@ -138,7 +138,7 @@ export function useUpdateKioskGrindingPlanningBoardSeibanChecks(options?: { inva
   });
 }
 
-export function useUpdateKioskGrindingPlanningBoardDueScope(options?: { invalidateOnSuccess?: boolean }) {
+export function useUpdateKioskGrindingPlanningBoardDueScope(options?: { invalidateOnSuccess?: boolean; dueSource?: 'excel' | 'scaw' }) {
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: ({
@@ -147,7 +147,7 @@ export function useUpdateKioskGrindingPlanningBoardDueScope(options?: { invalida
     }: {
       fseiban: string;
       payload: GrindingPlanningBoardDueScopeRequest;
-    }) => updateKioskGrindingPlanningBoardDueScope(fseiban, payload),
+    }) => updateKioskGrindingPlanningBoardDueScope(fseiban, { ...payload, ...(options?.dueSource == null ? {} : { dueSource: options.dueSource }) }),
     onSuccess: (_data, variables) => {
       if (options?.invalidateOnSuccess === false) return;
       void queryClient.invalidateQueries({ queryKey: productionScheduleQueryKeys.grindingPlanningBoardDueDetail(variables.fseiban) });

@@ -392,6 +392,23 @@ describe('grinding planning board route scope', () => {
     } finally { await app.close(); }
   });
 
+  it('passes dueSource to the due-detail read and the due-scope write', async () => {
+    const app = await createApp(async () => ({ id: 'device-1' }));
+    mocks.getDueScope.mockResolvedValue({});
+    mocks.updateDueScope.mockResolvedValue({ success: true });
+    mocks.rewarm.mockResolvedValue(undefined);
+    const base = '/kiosk/production-schedule/grinding-planning-board/seiban/ORDER-A';
+    const body = { sourceGenerationToken: 'generation', scopeRevision: 'a'.repeat(64), scope: { kind: 'seiban' }, dueDate: '2026-10-20' };
+    try {
+      expect((await app.inject({ method: 'GET', url: `${base}/due-detail?dueSource=scaw` })).statusCode).toBe(200);
+      expect(mocks.getDueScope).toHaveBeenLastCalledWith(expect.objectContaining({ fseiban: 'ORDER-A', dueSource: 'scaw' }));
+      expect((await app.inject({ method: 'GET', url: `${base}/due-detail` })).statusCode).toBe(200);
+      expect(mocks.getDueScope).toHaveBeenLastCalledWith(expect.objectContaining({ dueSource: 'excel' }));
+      expect((await app.inject({ method: 'PUT', url: `${base}/due-scope`, payload: { ...body, dueSource: 'scaw' } })).statusCode).toBe(200);
+      expect(mocks.updateDueScope).toHaveBeenLastCalledWith(expect.objectContaining({ request: expect.objectContaining({ dueSource: 'scaw' }) }));
+    } finally { await app.close(); }
+  });
+
   it.each(writes)('does not schedule rewarm after a failed $path write', async ({ path, write, payload }) => {
     const app = await createApp(async () => ({ id: 'device-1' }));
     write.mockRejectedValueOnce(Object.assign(new Error('stale write'), { statusCode: 409 }));

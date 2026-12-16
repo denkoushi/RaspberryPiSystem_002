@@ -251,6 +251,9 @@ describe('productionScheduleQueryKeys', () => {
     expect(productionScheduleQueryKeys.grindingPlanningBoardDueDetail(null)).toEqual(
       ['kiosk-grinding-planning-board-due-detail', null]
     );
+    expect(productionScheduleQueryKeys.grindingPlanningBoardDueDetail('order-1', 'scaw')).toEqual(
+      ['kiosk-grinding-planning-board-due-detail', 'order-1', 'scaw']
+    );
   });
 
   it('preserves leaderboardShell values and arity', () => {

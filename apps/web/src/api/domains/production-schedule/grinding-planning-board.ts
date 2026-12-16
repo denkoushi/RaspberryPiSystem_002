@@ -211,9 +211,10 @@ export async function updateKioskGrindingPlanningBoardSeibanChecks(payload: Grin
   return data;
 }
 
-export async function getKioskGrindingPlanningBoardDueDetail(fseiban: string) {
+export async function getKioskGrindingPlanningBoardDueDetail(fseiban: string, dueSource?: 'excel' | 'scaw') {
   const { data } = await api.get<GrindingPlanningBoardDueScopeSnapshot>(
-    `/kiosk/production-schedule/grinding-planning-board/seiban/${encodeURIComponent(fseiban)}/due-detail`
+    `/kiosk/production-schedule/grinding-planning-board/seiban/${encodeURIComponent(fseiban)}/due-detail`,
+    dueSource ? { params: { dueSource } } : undefined
   );
   return data;
 }

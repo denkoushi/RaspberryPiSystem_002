@@ -77,8 +77,8 @@ export const productionScheduleQueryKeys = {
     ['kiosk-grinding-planning-board', 'snapshot', params] as const,
   grindingPlanningBoardSeibanCandidates: (params?: Parameters<typeof getKioskGrindingPlanningBoardSeibanCandidates>[0]) =>
     ['kiosk-grinding-planning-board', 'seiban-candidates', params] as const,
-  grindingPlanningBoardDueDetail: (fseiban: string | null) =>
-    ['kiosk-grinding-planning-board-due-detail', fseiban] as const,
+  grindingPlanningBoardDueDetail: (fseiban: string | null, dueSource?: 'excel' | 'scaw') =>
+    (dueSource ? ['kiosk-grinding-planning-board-due-detail', fseiban, dueSource] : ['kiosk-grinding-planning-board-due-detail', fseiban]) as readonly unknown[],
   planningBoardResourceMinutesAll: ['kiosk-planning-board-resource-minutes'] as const,
   planningBoardResourceCapacityAll: ['kiosk-planning-board-resource-capacity'] as const,
   leaderboardShellAll: ['kiosk-production-schedule', 'leaderboard-shell'] as const,

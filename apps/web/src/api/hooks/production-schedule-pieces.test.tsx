@@ -5,13 +5,13 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { planningBoardDataQueries, productionScheduleQueryKeys } from '../queryKeys/productionSchedule';
 
 import { useKioskGrindingPlanningBoardLoad, useKioskGrindingPlanningBoardProgressive } from './production-schedule/grinding-planning-board';
-import { useUpdateKioskGrindingPlanningBoardOverrides, useKioskSessakuPieceMutations } from './production-schedule/grinding-planning-board-mutations';
+import { useUpdateKioskGrindingPlanningBoardDueScope, useUpdateKioskGrindingPlanningBoardOverrides, useKioskSessakuPieceMutations } from './production-schedule/grinding-planning-board-mutations';
 
 import type { GrindingPlanningBoardResponse } from '@raspi-system/shared-types';
 import type { ReactNode } from 'react';
 
-const mocks = vi.hoisted(() => ({ split: vi.fn(), merge: vi.fn(), completion: vi.fn(), opCompletion: vi.fn(), overrides: vi.fn(), board: vi.fn(), load: vi.fn() }));
-vi.mock('../client', () => ({ updateKioskGrindingPlanningBoardOverrides: mocks.overrides, splitKioskSessakuPieces: mocks.split, mergeKioskSessakuPieces: mocks.merge, setKioskSessakuPieceCompletion: mocks.completion, setKioskSessakuPieceOpCompletion: mocks.opCompletion, getKioskGrindingPlanningBoard: mocks.board, getKioskGrindingPlanningBoardLoad: mocks.load }));
+const mocks = vi.hoisted(() => ({ split: vi.fn(), merge: vi.fn(), completion: vi.fn(), opCompletion: vi.fn(), overrides: vi.fn(), dueScope: vi.fn(), board: vi.fn(), load: vi.fn() }));
+vi.mock('../client', () => ({ updateKioskGrindingPlanningBoardOverrides: mocks.overrides, updateKioskGrindingPlanningBoardDueScope: mocks.dueScope, splitKioskSessakuPieces: mocks.split, mergeKioskSessakuPieces: mocks.merge, setKioskSessakuPieceCompletion: mocks.completion, setKioskSessakuPieceOpCompletion: mocks.opCompletion, getKioskGrindingPlanningBoard: mocks.board, getKioskGrindingPlanningBoardLoad: mocks.load }));
 
 function setup() {
   const client = new QueryClient({ defaultOptions: { mutations: { retry: 3, retryDelay: 0 } } });
@@ -63,6 +63,17 @@ describe('piece mutations', () => {
     const { pieceId, ...payload } = completion;
     expect(mocks.completion).toHaveBeenCalledWith(pieceId, { ...payload, dueSource: 'scaw' });
     expect(mocks.opCompletion).toHaveBeenCalledWith(pieceId, 20, { ...payload, dueSource: 'scaw' });
+  });
+
+  it('sends the displayed due source on the seiban due scope write', async () => {
+    const client = new QueryClient();
+    const h = renderHook(() => useUpdateKioskGrindingPlanningBoardDueScope({ invalidateOnSuccess: false, dueSource: 'scaw' }), {
+      wrapper: ({ children }: { children: ReactNode }) => <QueryClientProvider client={client}>{children}</QueryClientProvider>
+    });
+    mocks.dueScope.mockResolvedValue({ success: true });
+    const payload = { sourceGenerationToken: 'g', scopeRevision: 'r', scope: { kind: 'seiban' as const }, dueDate: '2026-11-02' };
+    await act(async () => { await h.result.current.mutateAsync({ fseiban: 'S', payload }); });
+    expect(mocks.dueScope).toHaveBeenCalledWith('S', { ...payload, dueSource: 'scaw' });
   });
 
   it('invalidates board and load after completion', async () => {

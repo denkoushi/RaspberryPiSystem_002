@@ -85,6 +85,34 @@ describe('scope due override priority', () => {
   });
 });
 
+describe('due source of the seiban due panel', () => {
+  // The override was set before the Excel update (11-08): inactive for excel, always active for scaw.
+  const beforeExcel = () => override(new Date('2026-11-07'));
+  const processingScope = [{ scopeKind: 'processing', processingType: 'processing', scopeKey: 'processing:processing', dueDate: null, version: 1 }];
+
+  it.each([
+    { dueSource: 'excel' as const, expected: '2026-11-13' },
+    { dueSource: 'scaw' as const, expected: '2026-11-02' }
+  ])('reads an override set before the Excel update as $dueSource does', async ({ dueSource, expected }) => {
+    mocks.tx.productionScheduleGrindingPlanningBoardOverride.findMany.mockResolvedValue([beforeExcel()]);
+    mocks.tx.productionScheduleGrindingPlanningBoardDueScope.findMany.mockResolvedValue(processingScope);
+    const snapshot = await getGrindingPlanningBoardDueScope({ ...params, dueSource });
+    expect(snapshot.alternate.parts[0].effectiveDueDate).toBe(expected);
+  });
+
+  it.each([
+    { dueSource: 'excel' as const, writes: true },
+    { dueSource: 'scaw' as const, writes: false }
+  ])('judges the stored override by $dueSource when writing', async ({ dueSource, writes }) => {
+    mocks.tx.productionScheduleGrindingPlanningBoardOverride.findMany.mockResolvedValue([beforeExcel()]);
+    const before = await getGrindingPlanningBoardDueScope({ ...params, dueSource });
+    await updateGrindingPlanningBoardDueScope({ ...params, request: {
+      dueSource, scope: { kind: 'seiban' }, dueDate: '2026-11-02', sourceGenerationToken: before.sourceGenerationToken, scopeRevision: before.scopeRevision
+    } });
+    expect(mocks.tx.productionScheduleGrindingPlanningBoardOverride.upsert.mock.calls.length > 0).toBe(writes);
+  });
+});
+
 describe('clearing a processing due resets the rank only when the shown date changes', () => {
   const upsert = mocks.tx.productionScheduleGrindingPlanningBoardOverride.upsert;
   beforeEach(() => {
