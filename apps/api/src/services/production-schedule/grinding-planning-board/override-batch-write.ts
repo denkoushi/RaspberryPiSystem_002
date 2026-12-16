@@ -65,14 +65,21 @@ export function changedRankOverride(
   siteKey: string, overrides: CurrentProjection['overrides'], itemKey: string,
   parentItemId: string | null | undefined, alternateRank: number
 ): OverrideBatchRow | undefined {
+  const values = changedOverrideValues(itemKey, overrides.get(itemKey), rankOverride(overrides, itemKey, parentItemId, alternateRank));
+  return values && { id: randomUUID(), siteKey, itemKey, ...values };
+}
+
+/** The item's placement (its own or the parent piece's) with only the rank replaced. */
+export function rankOverride(
+  overrides: CurrentProjection['overrides'], itemKey: string, parentItemId: string | null | undefined, alternateRank: number
+): NextOverride {
   const placement = resolvePieceOverrideBase(overrides, itemKey, parentItemId);
-  const values = changedOverrideValues(itemKey, overrides.get(itemKey), {
+  return {
     overrideResourceCd: placement?.overrideResourceCd ?? null, overrideDueDate: placement?.overrideDueDate ?? null,
     dueDateCleared: placement?.dueDateCleared ?? null, alternateRank,
     specialDueKind: placement?.specialDueKind ?? null, specialDueExpiresAt: placement?.specialDueExpiresAt ?? null,
     overrideDueDateSetAt: placement?.overrideDueDateSetAt, orderPinned: placement?.orderPinned
-  });
-  return values && { id: randomUUID(), siteKey, itemKey, ...values };
+  };
 }
 
 export async function writeRankOverrides(
