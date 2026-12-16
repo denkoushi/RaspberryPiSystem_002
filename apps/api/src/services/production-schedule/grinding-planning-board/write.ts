@@ -121,6 +121,13 @@ function savedLaneRevisions(lane: CheckedLanes | undefined, overrides: ReadonlyM
   return savedPlanningLaneRevisions(lane.current, projected.values(), testBars ?? [], lane.resources, lane.category);
 }
 
+/** A move must stay within the plant of the original machine (codes already normalized). */
+function assertSamePlant(current: Pick<CurrentProjection, 'sendaiResourceCds'>, originalCd: string, candidateCd: string): void {
+  if (current.sendaiResourceCds.has(originalCd) !== current.sendaiResourceCds.has(candidateCd)) {
+    throw new ApiError(400, '同じ工場の資源CDを指定してください', undefined, 'RESOURCE_PLANT_MISMATCH');
+  }
+}
+
 async function applyOverridesInTransaction(params: { entryOrder?: true; lockedCurrent?: CurrentProjection; dueSource?: 'excel' | 'scaw'; pieceKeys: readonly SessakuPieceLogicalKey[]; client: Prisma.TransactionClient; siteKey: string; sourceRevision: string; laneCategory?: GrindingPlanningBoardCategory; laneRevisions?: GrindingPlanningBoardLaneRevisions; testRanks?: readonly OverrideRequest[]; requests: readonly OverrideRequest[]; sourceRowIds: ReadonlyMap<string, string>; policy: Awaited<ReturnType<typeof getResourceCategoryPolicy>>; workCalendarModeByResource: ReadonlyMap<string, WorkCalendarMode> }): Promise<AppliedOverrides & { lanes?: CheckedLanes }> {
   const rowsToLock = Array.from(new Set(params.sourceRowIds.values())).sort();
   const itemIds = params.requests.map((request) => request.itemId);
@@ -161,10 +168,7 @@ async function applyOverridesInTransaction(params: { entryOrder?: true; lockedCu
         const sourceCategory: GrindingPlanningBoardCategory = isProductionScheduleGrindingResourceCd(item.originalResourceCd ?? '', params.policy) ? 'grinding' : 'cutting';
         if (!current.masterResourceCds.has(candidate)) throw new ApiError(400, '資源マスタに存在しない資源CDです', undefined, 'UNKNOWN_RESOURCE');
         if (!isCategoryResource(candidate, sourceCategory, params.policy)) throw new ApiError(400, '同じ工程区分の資源CDを指定してください', undefined, 'RESOURCE_CATEGORY_MISMATCH');
-        const original = normalizeProductionScheduleResourceCd(item.originalResourceCd ?? '');
-        if (current.sendaiResourceCds.has(original) !== current.sendaiResourceCds.has(candidate)) {
-          throw new ApiError(400, '同じ工場の資源CDを指定してください', undefined, 'RESOURCE_PLANT_MISMATCH');
-        }
+        assertSamePlant(current, normalizeProductionScheduleResourceCd(item.originalResourceCd ?? ''), candidate);
         // Applying the original resource to an already-original item is a true
         // no-op. Preserve an existing override when it already represents the
         // effective value; explicit null remains the restore operation.
@@ -281,6 +285,7 @@ export async function updateGrindingPlanningBoardOverrides(params: GrindingPlann
               request.resourceCd !== undefined && (!resourceCd || !applied.current.masterResourceCds.has(resourceCd) || !isCategoryResource(resourceCd, 'cutting', policy))) {
             throw new ApiError(400, 'テスト加工の順番を指定してください', undefined, 'INVALID_TEST_BAR_RANK');
           }
+          assertSamePlant(applied.current, normalizeProductionScheduleResourceCd(bar.resourceCd), resourceCd);
           if (request.alternateRank !== bar.alternateRank || resourceCd !== bar.resourceCd) await client.productionScheduleGrindingPlanningBoardTestBar.update({
             where: { id: bar.itemId.slice(5) }, data: { alternateRank: request.alternateRank, resourceCd, version: { increment: 1 }, updatedAt: nameUsedAt.get(bar.itemId.slice(5)), ...(resourceCd !== bar.resourceCd ? clearedTestBarMount : {}) }
           });
