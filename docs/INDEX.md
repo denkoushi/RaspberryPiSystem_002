@@ -2125,3 +2125,4 @@ APIの概要と詳細。
 - 配膳スマホの日程・製番からの照合: [ExecPlan](./plans/mobile-placement-schedule-execplan.md)
 - [Pi4 kiosk screen session account](plans/kiosk-unprivileged-session-execplan.md) — Optional screen account, disabled mechanism delivery, trial, physical verification, and gradual rollout.
 - [週次サマリーの PDF を毎週メールで送る](plans/20261201-weekly-summary-pdf-mail.md)
+- [製番ボードの全体調査と直し(2026-12)](plans/grinding-planning-board-audit-2026-12/execplan.md) — 不整合・バグ・拡張しやすさ・速度の調査結果と、作業 A〜I の進捗。
