@@ -25,7 +25,7 @@ export interface NfcEvent {
   inventoryTagFromCache?: boolean;
 }
 
-type NfcSubscriberRole = 'legacy' | 'inventory';
+type NfcSubscriberRole = 'legacy' | 'inventory' | 'inventory-error';
 type NfcSubscriber = { role: NfcSubscriberRole; suppressInventoryRouting: boolean; inventoryPlant?: ProductionSchedulePlant; inventoryQueryClient?: QueryClient; setEvent: (event: NfcEvent | null) => void };
 
 const isBrowser = typeof window !== 'undefined';
@@ -141,8 +141,10 @@ function enqueueEvent(event: NfcEvent, generation: number) {
       } catch (error) {
         if (generation !== hub.generation) return;
         const data = (error as { response?: { data?: { errorCode?: string; message?: string } } })?.response?.data;
-        if (data?.errorCode === 'INVENTORY_PLANT_MISMATCH') {
-          notifySubscribers({ ...scan, inventoryPlantError: data.message }, 'inventory');
+        // Only the inventory screen subscribes to errors. It may have closed during resolution.
+        if (data?.errorCode === 'INVENTORY_PLANT_MISMATCH' && data.message &&
+            [...hub.subscribers].some(subscriber => subscriber.role === 'inventory-error')) {
+          notifySubscribers({ ...scan, inventoryPlantError: data.message }, 'inventory-error');
           return;
         }
         // Inventory lookup failure must not block the existing NFC flows.
@@ -237,7 +239,8 @@ export function useNfcStream(
     }
     const subscriber: NfcSubscriber = { role, suppressInventoryRouting, inventoryPlant, inventoryQueryClient, setEvent };
     hub.subscribers.add(subscriber);
-    startHubSocket(policy);
+    // Error delivery depends on the router's lookup and never needs its own connection.
+    if (role !== 'inventory-error') startHubSocket(policy);
     return () => {
       hub.subscribers.delete(subscriber);
       setEvent(null);

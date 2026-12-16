@@ -19,6 +19,7 @@ describe('gmail-subject-reservation.policy', () => {
     ['[ItemlistRaspi-photo-sendai]', 'sendai'],
   ])('reserves the entire token %s and accepts the stored configuration', (token, plant) => {
     expect(itemInventoryGmailPlant(token)).toBe(plant);
+    expect(itemInventoryGmailPlant(`${token} 123`)).toBe(plant);
     expect(itemInventoryGmailPlant(` ${token}\t123`)).toBe(plant);
     expect(itemInventoryGmailPlant(`${token}x`)).toBeNull();
     expect(canCsvSubjectPatternMatchReservedSubject(token)).toBe(true);

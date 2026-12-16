@@ -16,10 +16,11 @@ export const GMAIL_SUBJECT_PATTERN_RESERVED_CODE = 'GMAIL_SUBJECT_PATTERN_RESERV
 export const WORK_INSTRUCTION_GMAIL_SUBJECT_TOKENS = [
   '[Kakou-Dandori-photo]',
 ] as const;
-export const ITEM_INVENTORY_GMAIL_SUBJECT_TOKENS = [
-  '[ItemlistRaspi-photo]',
-  '[ItemlistRaspi-photo-sendai]',
+const ITEM_INVENTORY_GMAIL_SUBJECTS = [
+  { token: '[ItemlistRaspi-photo]', plant: 'mishima' },
+  { token: '[ItemlistRaspi-photo-sendai]', plant: 'sendai' },
 ] as const;
+export const ITEM_INVENTORY_GMAIL_SUBJECT_TOKENS = ITEM_INVENTORY_GMAIL_SUBJECTS.map(({ token }) => token);
 
 export const PROCEDURE_MATERIAL_APP_GMAIL_SUBJECT = 'ProcedureMaterial';
 export const PROCEDURE_MATERIAL_GMAIL_SUBJECT_TOKENS = ['[Procedure-material]'] as const;
@@ -86,11 +87,9 @@ export function isWorkInstructionGmailSubject(subject: string): boolean {
 
 export function itemInventoryGmailPlant(subject: string): ProductionSchedulePlant | null {
   const normalized = subject.normalize('NFC').trim();
-  const token = ITEM_INVENTORY_GMAIL_SUBJECT_TOKENS.find(token =>
+  return ITEM_INVENTORY_GMAIL_SUBJECTS.find(({ token }) =>
     normalized === token || normalized.startsWith(`${token} `) || normalized.startsWith(`${token}\t`)
-  );
-  if (!token) return null;
-  return token === ITEM_INVENTORY_GMAIL_SUBJECT_TOKENS[1] ? 'sendai' : 'mishima';
+  )?.plant ?? null;
 }
 
 export function isItemInventoryGmailSubject(subject: string): boolean {

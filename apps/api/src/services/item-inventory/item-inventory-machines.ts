@@ -4,7 +4,7 @@ import { toUpperTrimmedCode } from '../../lib/string-normalize.js';
 import { getSendaiResourceCds, isSendaiResourceGroupCd } from '../production-schedule/resource-master.service.js';
 import type { Prisma, PrismaClient } from '@prisma/client';
 import { ApiError } from '../../lib/errors.js';
-import { runSerializable } from './item-inventory.helpers.js';
+import { DEFAULT_INVENTORY_PLANT, inventoryPlantMismatch, runSerializable } from './item-inventory.helpers.js';
 
 const machineSelect = { id: true, name: true, shortName: true, equipmentManagementNumber: true } as const;
 
@@ -42,7 +42,7 @@ async function createMissingSendaiMachines(db: PrismaClient, sendai: Set<string>
   if (data.length) return db.machine.createMany({ data, skipDuplicates: true });
 }
 
-export async function listMachines(db: PrismaClient, clientDeviceId: string, plant: ProductionSchedulePlant = 'mishima') {
+export async function listMachines(db: PrismaClient, clientDeviceId: string, plant: ProductionSchedulePlant = DEFAULT_INVENTORY_PLANT) {
   const readMachines = () => db.machine.findMany({
     select: { ...machineSelect, resourceCd: true }, orderBy: [{ name: 'asc' }, { id: 'asc' }],
   });
@@ -64,7 +64,7 @@ export async function listMachines(db: PrismaClient, clientDeviceId: string, pla
   return [...saved, ...byId.values()];
 }
 
-export async function saveMachineOrder(db: PrismaClient, clientDeviceId: string, machineIds: string[], plant: ProductionSchedulePlant = 'mishima') {
+export async function saveMachineOrder(db: PrismaClient, clientDeviceId: string, machineIds: string[], plant: ProductionSchedulePlant = DEFAULT_INVENTORY_PLANT) {
   if (new Set(machineIds).size !== machineIds.length) throw new ApiError(400, '加工機IDが重複しています');
   await runSerializable(db, async tx => {
     const machines = await tx.machine.findMany({ select: { id: true, resourceCd: true, equipmentManagementNumber: true } });
@@ -78,7 +78,7 @@ export async function saveMachineOrder(db: PrismaClient, clientDeviceId: string,
   });
 }
 
-export async function assertPlantMachine(db: Prisma.TransactionClient, machineId: string, plant: ProductionSchedulePlant = 'mishima') {
+export async function assertPlantMachine(db: Prisma.TransactionClient, machineId: string, plant: ProductionSchedulePlant = DEFAULT_INVENTORY_PLANT) {
   const machine = await db.machine.findUnique({ where: { id: machineId }, select: { resourceCd: true, equipmentManagementNumber: true } });
   if (!machine) throw new ApiError(400, '加工機が見つかりません');
   await checkMachinePlant(machine, plant);
@@ -87,8 +87,9 @@ export async function assertPlantMachine(db: Prisma.TransactionClient, machineId
 export async function checkMachinePlant(machine: MachineSite, plant: ProductionSchedulePlant) {
   const sendai = await getSendaiResourceCds();
   if (!inPlant(machine, sendai, plant)) {
-    if (inPlant(machine, sendai, plant === 'sendai' ? 'mishima' : 'sendai')) {
-      throw new ApiError(400, plant === 'sendai' ? '三島の加工機です' : '仙台の加工機です', undefined, 'INVENTORY_PLANT_MISMATCH');
+    const otherPlant = plant === 'sendai' ? 'mishima' : 'sendai';
+    if (inPlant(machine, sendai, otherPlant)) {
+      throw inventoryPlantMismatch(otherPlant, '加工機');
     }
     throw new ApiError(400, '選択した工場以外の加工機は指定できません');
   }

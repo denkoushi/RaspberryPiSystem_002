@@ -83,6 +83,39 @@ describe('NFC stream isolation', () => {
     hook.unmount();
   });
 
+  it('delivers plant mismatches to legacy unless the inventory screen is listening', async () => {
+    setUserAgent('Mozilla/5.0 (X11; Linux armv7l) Chrome/120');
+    vi.stubEnv('VITE_AGENT_WS_MODE', 'local');
+    let socket: { close: ReturnType<typeof vi.fn>; onmessage?: (message: MessageEvent) => void } = { close: vi.fn() };
+    vi.stubGlobal('WebSocket', vi.fn().mockImplementation(function () { socket = { close: vi.fn() }; return socket; }));
+    const message = '仙台の加工機です';
+    vi.mocked(resolveInventoryTag).mockRejectedValue({ response: { data: { errorCode: 'INVENTORY_PLANT_MISMATCH', message } } });
+    const hook = renderHook((open: boolean) => ({
+      legacy: useNfcStream(true),
+      router: useNfcStream(true, undefined, { role: 'inventory', inventoryPlant: 'mishima' }),
+      screen: useNfcStream(open, undefined, { role: 'inventory-error' }),
+    }), { initialProps: false });
+    const scan = async (eventId: number) => act(async () => {
+      const event = { uid: 'machine', eventId, timestamp: new Date(Date.now() + 1000).toISOString() };
+      socket.onmessage?.({ data: JSON.stringify(event) } as MessageEvent);
+    });
+    try {
+      await scan(98);
+      await waitFor(() => expect(hook.result.current.legacy?.eventId).toBe(98));
+      expect(hook.result.current.legacy?.inventoryPlantError).toBeUndefined();
+      expect(hook.result.current.router).toBeNull();
+      hook.rerender(true);
+      await scan(99);
+      await waitFor(() => expect(hook.result.current.screen).toMatchObject({ eventId: 99, inventoryPlantError: message }));
+      expect(hook.result.current.legacy?.eventId).toBe(98);
+      expect(hook.result.current.router).toBeNull();
+    } finally {
+      hook.unmount();
+      vi.unstubAllGlobals();
+      vi.unstubAllEnvs();
+    }
+  });
+
   it('shares one socket and dispatches inventory tags without leaking them to legacy handlers', async () => {
     setUserAgent('Mozilla/5.0 (X11; Linux armv7l) AppleWebKit/537.36 Chrome/120 Safari/537.36');
     (import.meta as unknown as { env: Record<string, string | undefined> }).env.VITE_AGENT_WS_MODE = 'local';

@@ -57,8 +57,9 @@ import { useInventoryNfcQueue } from '../../features/kiosk/inventory/useInventor
 import { KioskPlantToggleButton } from '../../features/kiosk/plant/KioskPlantToggleButton';
 import { useKioskPlant } from '../../features/kiosk/plant/useKioskPlant';
 import { getNfcEventKey } from '../../features/nfc/nfcEventKey';
+import { useNfcStream, type NfcEvent } from '../../hooks/useNfcStream';
 
-import type { NfcEvent } from '../../hooks/useNfcStream';
+const PLANT_NAMES = { mishima: '三島', sendai: '仙台' } as const;
 
 // Scans read during a failed operation are dropped even when they arrive after this page was left and reopened.
 let failedOperationAt = -Infinity;
@@ -107,7 +108,8 @@ function InventoryScreen({ onPlantChange, queuedEventKeyRef }: {
   }, [machineNudge]);
   const selectMachine = (id: string | null) => {
     if (id && !machines.some(machine => machine.id === id)) {
-      setMessage(plant === 'sendai' ? '三島の加工機です' : '仙台の加工機です');
+      const otherPlant = plant === 'sendai' ? 'mishima' : 'sendai';
+      setMessage(`${PLANT_NAMES[otherPlant]}の加工機です`);
       setMessageKind('error');
       playInventoryTone('error');
       return;
@@ -336,6 +338,13 @@ function InventoryScreen({ onPlantChange, queuedEventKeyRef }: {
     eventQueueRef.current.push(event);
     void drainEventsRef.current();
   }, [routeState?.inventoryNfcEvent, queuedEventKeyRef]);
+
+  const plantError = useNfcStream(true, undefined, { role: 'inventory-error' });
+  useEffect(() => {
+    if (!plantError || (plantError.receivedAt !== undefined && plantError.receivedAt <= failedOperationAt)) return;
+    eventQueueRef.current.push(plantError);
+    void drainEventsRef.current();
+  }, [plantError]);
 
   useEffect(() => {
     // Counting or picking by touch can take a while; do not reset under the worker's hands.

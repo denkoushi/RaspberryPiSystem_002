@@ -13,6 +13,7 @@ import { ApiError } from '../../lib/errors.js';
 import { requireClientDevice } from '../kiosk/shared.js';
 import { BackupConfigLoader } from '../../services/backup/backup-config.loader.js';
 import { getItemInventoryServices } from '../../services/item-inventory/item-inventory-service.factory.js';
+import { DEFAULT_INVENTORY_PLANT } from '../../services/item-inventory/item-inventory.helpers.js';
 import { INVENTORY_OPTION_FIELDS } from '../../services/item-inventory/item-inventory.service.js';
 import {
   SHARED_DUE_MANAGEMENT_PASSWORD_LOCATION,
@@ -162,7 +163,8 @@ const registerBody = z.object({
   toolSize: z.string().max(100).optional(),
 });
 
-const plantQuery = z.object({ plant: productionSchedulePlantSchema.default('mishima') });
+const DASHBOARD_WEEKS = { '4': 4, '12': 12, '26': 26, '52': 52 } as const;
+const plantQuery = z.object({ plant: productionSchedulePlantSchema.default(DEFAULT_INVENTORY_PLANT) });
 const transactionBody = z.object({
   itemTagUid: z.string().trim().min(1).max(256),
   expectedCompartmentId: z.string().guid().optional(),
@@ -224,7 +226,7 @@ export function registerItemInventoryRoutes(app: FastifyInstance): void {
 
   app.get('/item-inventory/dashboard', { preHandler: [read] }, async (request) => {
     const query = plantQuery.extend({ weeks: z.enum(['4', '12', '26', '52']).default('12'), machine: z.string().trim().min(1).max(400).optional() }).parse(request.query ?? {});
-    return services.inventory.dashboard(Number(query.weeks), query.machine, query.plant);
+    return services.inventory.dashboard(DASHBOARD_WEEKS[query.weeks], query.machine, query.plant);
   });
   const scopeSchema = z.enum(['default', 'seigi']).default('default');
   const scopeQuery = z.object({ scope: scopeSchema });

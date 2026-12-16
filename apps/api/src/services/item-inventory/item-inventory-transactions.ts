@@ -2,7 +2,7 @@ import type { ProductionSchedulePlant } from '../production-schedule/plant.js';
 import { assertPlantMachine } from './item-inventory-machines.js';
 import { Prisma, PrismaClient, InventoryNfcTagKind, InventoryTransactionAction } from '@prisma/client';
 import { ApiError } from '../../lib/errors.js';
-import { assertShelfPlant, compartmentInPlant, DEFAULT_INVENTORY_PLANT, TRANSACTION_INCLUDE, positiveInteger, nonNegativeInteger, assertNfcUidAvailable, runSerializable } from './item-inventory.helpers.js';
+import { assertShelfPlant, DEFAULT_INVENTORY_PLANT, TRANSACTION_INCLUDE, positiveInteger, nonNegativeInteger, assertNfcUidAvailable, runSerializable } from './item-inventory.helpers.js';
 import { InventoryInsufficientStockError, InventoryConflictError } from './item-inventory.errors.js';
 import type { InventoryActor } from './item-inventory.errors.js';
 
@@ -18,8 +18,9 @@ export async function setReorderPoint(db: PrismaClient, compartmentId: string, r
   }
   return runSerializable(db, async (tx) => {
     await tx.$queryRaw(Prisma.sql`SELECT "id" FROM "InventoryCompartment" WHERE "id" = ${compartmentId} FOR UPDATE`);
-    const compartment = await tx.inventoryCompartment.findUnique({ where: { id: compartmentId, ...compartmentInPlant(plant) } });
+    const compartment = await tx.inventoryCompartment.findUnique({ where: { id: compartmentId }, include: TRANSACTION_INCLUDE.compartment.include });
     if (!compartment) throw new ApiError(404, '在庫区画が見つかりません');
+    assertShelfPlant(compartment.drawer.shelf.plant, plant);
     return tx.inventoryCompartment.update({ where: { id: compartmentId }, data: {
       reorderPoint, ...reorderStateAfterChange(compartment.stockQuantity, reorderPoint),
     } });
@@ -29,8 +30,9 @@ export async function setReorderPoint(db: PrismaClient, compartmentId: string, r
 export async function setOrdered(db: PrismaClient, compartmentId: string, ordered: boolean, plant: ProductionSchedulePlant = DEFAULT_INVENTORY_PLANT) {
   return runSerializable(db, async (tx) => {
     await tx.$queryRaw(Prisma.sql`SELECT "id" FROM "InventoryCompartment" WHERE "id" = ${compartmentId} FOR UPDATE`);
-    const compartment = await tx.inventoryCompartment.findUnique({ where: { id: compartmentId, ...compartmentInPlant(plant) } });
+    const compartment = await tx.inventoryCompartment.findUnique({ where: { id: compartmentId }, include: TRANSACTION_INCLUDE.compartment.include });
     if (!compartment) throw new ApiError(404, '在庫区画が見つかりません');
+    assertShelfPlant(compartment.drawer.shelf.plant, plant);
     if (ordered && (compartment.reorderPoint == null || compartment.stockQuantity > compartment.reorderPoint)) {
       throw new ApiError(400, '在庫が発注点以下のときだけ発注済みにできます');
     }
@@ -223,8 +225,10 @@ export async function cancelTransaction(db: PrismaClient, id: string, actor: Inv
       throw new InventoryConflictError('この端末の直前の取引だけ取消できます');
     }
     await tx.$queryRaw(Prisma.sql`SELECT "id" FROM "InventoryCompartment" WHERE "id" = ${original.compartmentId} FOR UPDATE`);
-    const compartment = await tx.inventoryCompartment.findUnique({ where: { id: original.compartmentId, ...compartmentInPlant(options.plant ?? DEFAULT_INVENTORY_PLANT) } });
-    if (!compartment || compartment.stockQuantity !== original.afterQuantity) throw new InventoryConflictError();
+    const compartment = await tx.inventoryCompartment.findUnique({ where: { id: original.compartmentId }, include: TRANSACTION_INCLUDE.compartment.include });
+    if (!compartment) throw new ApiError(404, '在庫区画が見つかりません');
+    assertShelfPlant(compartment.drawer.shelf.plant, options.plant);
+    if (compartment.stockQuantity !== original.afterQuantity) throw new InventoryConflictError();
     const latest = await tx.inventoryTransaction.findFirst({ where: { compartmentId: original.compartmentId }, orderBy: [{ createdAt: 'desc' }, { id: 'desc' }] });
     if (!latest || latest.id !== original.id || original.reversedBy) throw new InventoryConflictError('直前の取引だけ取消できます');
     const afterQuantity = compartment.stockQuantity - original.delta;
@@ -270,8 +274,9 @@ export async function correctStock(
   nonNegativeInteger(desiredQuantity, '在庫数');
   return runSerializable(db, async (tx) => {
     await tx.$queryRaw(Prisma.sql`SELECT "id" FROM "InventoryCompartment" WHERE "id" = ${compartmentId} FOR UPDATE`);
-    const compartment = await tx.inventoryCompartment.findUnique({ where: { id: compartmentId, ...compartmentInPlant(options.plant ?? DEFAULT_INVENTORY_PLANT) } });
+    const compartment = await tx.inventoryCompartment.findUnique({ where: { id: compartmentId }, include: TRANSACTION_INCLUDE.compartment.include });
     if (!compartment) throw new ApiError(404, '在庫区画が見つかりません');
+    assertShelfPlant(compartment.drawer.shelf.plant, options.plant);
     // The kiosk shows "before -> counted"; refuse if another terminal moved stock in between.
     if (options.expectedBeforeQuantity !== undefined && options.expectedBeforeQuantity !== compartment.stockQuantity) {
       throw new InventoryConflictError('在庫が変わりました。もう一度数えてください');
@@ -296,9 +301,10 @@ export async function correctStock(
 
 export async function moveLocation(db: PrismaClient, compartmentId: string, drawerId: string, actor: InventoryActor, plant: ProductionSchedulePlant = DEFAULT_INVENTORY_PLANT) {
   return db.$transaction(async (tx) => {
-    const compartment = await tx.inventoryCompartment.findUnique({ where: { id: compartmentId, ...compartmentInPlant(plant) }, include: { drawer: { include: { shelf: true } } } });
+    const compartment = await tx.inventoryCompartment.findUnique({ where: { id: compartmentId }, include: TRANSACTION_INCLUDE.compartment.include });
     const drawer = await tx.inventoryDrawer.findUnique({ where: { id: drawerId }, include: { shelf: true } });
     if (!compartment || !drawer) throw new ApiError(404, '在庫区画または移動先が見つかりません');
+    assertShelfPlant(compartment.drawer.shelf.plant, plant);
     if (compartment.drawer.shelf.plant !== drawer.shelf.plant) throw new ApiError(400, '別の工場の棚には移動できません');
     await tx.inventoryCompartment.update({ where: { id: compartmentId }, data: { drawerId } });
     return tx.inventoryTransaction.create({
@@ -320,8 +326,9 @@ export async function replaceItemTag(db: PrismaClient, compartmentId: string, ui
   const cleanUid = uid.trim();
   if (!cleanUid) throw new ApiError(400, 'NFC UIDを指定してください');
   return db.$transaction(async (tx) => {
-    const compartment = await tx.inventoryCompartment.findUnique({ where: { id: compartmentId, ...compartmentInPlant(plant) }, include: { itemTag: true } });
+    const compartment = await tx.inventoryCompartment.findUnique({ where: { id: compartmentId }, include: { ...TRANSACTION_INCLUDE.compartment.include, itemTag: true } });
     if (!compartment) throw new ApiError(404, '在庫区画が見つかりません');
+    assertShelfPlant(compartment.drawer.shelf.plant, plant);
     await assertNfcUidAvailable(cleanUid, tx);
     const existing = await tx.inventoryNfcTag.findUnique({
       where: { uid: cleanUid },

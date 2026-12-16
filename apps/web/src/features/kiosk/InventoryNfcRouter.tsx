@@ -23,7 +23,7 @@ export function InventoryNfcRouter() {
   const lastRoutedEventKeyRef = useRef<string | null>(null);
 
   useEffect(() => {
-    if (!event?.uid) return;
+    if (!event?.uid || event.inventoryPlantError) return;
     const eventKey = getNfcEventKey(event);
     if (lastRoutedEventKeyRef.current === eventKey) return;
     lastRoutedEventKeyRef.current = eventKey;

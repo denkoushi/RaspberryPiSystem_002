@@ -11,9 +11,14 @@ export function compartmentInPlant(plant: ProductionSchedulePlant) {
   return { drawer: { shelf: { plant } } };
 }
 
+export function inventoryPlantMismatch(actual: string, subject: '棚の品物' | '加工機') {
+  const name = actual === 'sendai' ? '仙台' : '三島';
+  return new ApiError(400, `${name}の${subject}です`, undefined, 'INVENTORY_PLANT_MISMATCH');
+}
+
 export function assertShelfPlant(actual: string, plant: string = DEFAULT_INVENTORY_PLANT) {
   if (actual !== plant) {
-    throw new ApiError(400, actual === 'sendai' ? '仙台の棚の品物です' : '三島の棚の品物です', undefined, 'INVENTORY_PLANT_MISMATCH');
+    throw inventoryPlantMismatch(actual, '棚の品物');
   }
 }
 

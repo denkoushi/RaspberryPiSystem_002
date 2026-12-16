@@ -3,7 +3,7 @@ import { PrismaClient, InventoryImportPayloadStatus, InventoryNfcTagKind, Invent
 import { ApiError } from '../../lib/errors.js';
 import { toolData } from './item-inventory.fields.js';
 import type { InventoryActor } from './item-inventory.errors.js';
-import { nonNegativeInteger, newItemCode, assertNfcUidAvailable, runSerializable, resolveUnit } from './item-inventory.helpers.js';
+import { DEFAULT_INVENTORY_PLANT, nonNegativeInteger, newItemCode, assertNfcUidAvailable, runSerializable, resolveUnit } from './item-inventory.helpers.js';
 
 export async function registerImport(db: PrismaClient, input: {
   plant?: ProductionSchedulePlant;
@@ -38,7 +38,7 @@ export async function registerImport(db: PrismaClient, input: {
 
   return runSerializable(db, async (tx) => {
     const currentPayload = await tx.inventoryImportPayload.findUnique({
-      where: { id: input.payloadId, plant: input.plant ?? 'mishima' },
+      where: { id: input.payloadId, plant: input.plant ?? DEFAULT_INVENTORY_PLANT },
       include: { photos: { orderBy: { photoIndex: 'asc' } } },
     });
     if (!currentPayload) throw new ApiError(404, 'インポート候補が見つかりません');
