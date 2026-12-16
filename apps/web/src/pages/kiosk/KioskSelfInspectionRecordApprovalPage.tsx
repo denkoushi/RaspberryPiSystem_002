@@ -45,11 +45,11 @@ export function KioskSelfInspectionRecordApprovalPage() {
   const [productNo, setProductNo] = useState('');
   const [resourceCd, setResourceCd] = useState('');
   const [plant, changePlant] = useKioskPlant();
-  const [openedPlant] = useState(plant);
-  // URL で開いた記録は、開いたときの工場の間だけ一覧外でも選んだままにする。
+  // URL で開いた記録は、工場を切り替えるまでだけ一覧外でも選んだままにする。
+  const [urlSessionActive, setUrlSessionActive] = useState(true);
   const requestedSessionId = useMemo(
-    () => (plant === openedPlant ? new URLSearchParams(location.search).get('sessionId') : null),
-    [location.search, openedPlant, plant]
+    () => (urlSessionActive ? new URLSearchParams(location.search).get('sessionId') : null),
+    [location.search, urlSessionActive]
   );
   const [selectedId, setSelectedId] = useState<string | null>(() => requestedSessionId);
 
@@ -316,6 +316,7 @@ export function KioskSelfInspectionRecordApprovalPage() {
   useEffect(() => {
     if (shownPlantRef.current === plant) return;
     shownPlantRef.current = plant;
+    setUrlSessionActive(false);
     handleSelect(null);
   }, [handleSelect, plant]);
 

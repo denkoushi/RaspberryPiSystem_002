@@ -68,6 +68,9 @@ const selfInspectionRegistrationPolicyRateLimit = { max: 10, timeWindow: '1 minu
 export const resolveSelfInspectionNfcTagBodySchema = z.object({ uid: z.string().min(1).max(200) });
 
 const kioskPlant = productionSchedulePlantSchema.default('mishima');
+/** キオスク(ログインなし)は省略時に三島、ログインありは省略時に絞らない。 */
+const resolveSelfInspectionPlant = (request: { user?: unknown }, plant: unknown) =>
+  request.user ? productionSchedulePlantSchema.optional().parse(plant) : kioskPlant.parse(plant);
 
 export function registerSelfInspectionRoutes(app: FastifyInstance, deps: PartMeasurementRouteDeps): void {
   const {
@@ -127,7 +130,7 @@ export function registerSelfInspectionRoutes(app: FastifyInstance, deps: PartMea
       async (request) => {
         const query = listSelfInspectionInvalidationsQuerySchema.parse(request.query ?? {});
         return selfInspectionItemLifecycleService.list({
-          ...query, plant: request.user ? query.plant : kioskPlant.parse(query.plant)
+          ...query, plant: resolveSelfInspectionPlant(request, query.plant)
         });
       }
     );
@@ -212,7 +215,7 @@ export function registerSelfInspectionRoutes(app: FastifyInstance, deps: PartMea
     app.get('/part-measurement/self-inspection/sessions', { preHandler: allowView }, async (request) => {
       const query = listSelfInspectionSessionsQuerySchema.parse(request.query);
       return selfInspectionService.listSessions({
-        plant: request.user ? query.plant : kioskPlant.parse(query.plant),
+        plant: resolveSelfInspectionPlant(request, query.plant),
         productNo: query.productNo,
         resourceCd: query.resourceCd,
         processGroup: query.processGroup ? apiProcessGroupToPrisma(query.processGroup) : undefined,
@@ -223,7 +226,7 @@ export function registerSelfInspectionRoutes(app: FastifyInstance, deps: PartMea
     app.get('/part-measurement/self-inspection/record-approvals', { preHandler: allowView }, async (request) => {
       const query = listSelfInspectionRecordApprovalsQuerySchema.parse(request.query);
       return selfInspectionService.listRecordApprovalSessions({
-        plant: request.user ? query.plant : kioskPlant.parse(query.plant),
+        plant: resolveSelfInspectionPlant(request, query.plant),
         productNo: query.productNo,
         resourceCd: query.resourceCd,
         processGroup: query.processGroup ? apiProcessGroupToPrisma(query.processGroup) : undefined,

@@ -246,8 +246,8 @@ describe('SelfInspectionService facade', () => {
       {
         name: 'listPendingOutOfToleranceReviews',
         delegate: delegates.listPendingOutOfToleranceReviews,
-        invoke: () => service.listPendingOutOfToleranceReviews(),
-        expectedArgs: []
+        invoke: () => service.listPendingOutOfToleranceReviews('sendai'),
+        expectedArgs: ['sendai']
       },
       {
         name: 'approveOutOfToleranceReview',
