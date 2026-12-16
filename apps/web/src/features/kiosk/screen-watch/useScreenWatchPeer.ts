@@ -4,10 +4,21 @@ import { getRTCConfiguration } from '../../webrtc/rtcConfiguration';
 import { sendSignalingMessage } from '../../webrtc/signalingBus';
 
 const frameRate = 15;
+/** A 4K kiosk sends twice the data per frame for no gain on the viewer's screen. */
+const maxWidth = 1920;
+const maxHeight = 1080;
+/** On a thin line send about 720p: a whole-screen change arrives sooner than at full size. */
+const thinLineScale = 1.5;
+const thinLineBps = 600_000;
+const wideLineBps = 1_000_000;
+/** Consecutive 2-second samples before switching, so one noisy reading never flips the size. */
+const samplesToSwitch = 3;
+/** The estimate starts low and ramps up; ignore the first samples so a fast line never starts small. */
+const warmUpSamples = 3;
 
 export async function startCapture(): Promise<MediaStream> {
   const stream = await navigator.mediaDevices.getDisplayMedia({
-    video: { frameRate: { ideal: frameRate, max: frameRate }, displaySurface: 'browser' },
+    video: { frameRate: { ideal: frameRate, max: frameRate }, width: { max: maxWidth }, height: { max: maxHeight }, displaySurface: 'browser' },
     selfBrowserSurface: 'include', audio: false, preferCurrentTab: true
   } as DisplayMediaStreamOptions);
   for (const track of stream.getVideoTracks()) track.contentHint = 'detail';
@@ -34,6 +45,12 @@ export class ScreenWatchPeer {
   private pending = Promise.resolve();
   private statsTimer?: ReturnType<typeof setInterval>;
   private readingStats = false;
+  private sender?: RTCRtpSender;
+  private baseScale = 1;
+  private thinLine = false;
+  private thinSamples = 0;
+  private wideSamples = 0;
+  private lineSamples = 0;
 
   constructor(private watchId: string, private role: 'viewer' | 'target', private events: PeerEvents) {
     this.pc.onicecandidate = ({ candidate }) => {
@@ -66,11 +83,15 @@ export class ScreenWatchPeer {
     if (!track || track.readyState === 'ended') throw new Error('Capture ended');
     track.onended = () => this.end(false);
     const sender = this.pc.addTrack(track, stream);
+    const settings = track.getSettings?.() ?? {};
+    this.baseScale = Math.max(1, (settings.width ?? 0) / maxWidth, (settings.height ?? 0) / maxHeight);
     const parameters = sender.getParameters();
     if (parameters.encodings?.length) {
       for (const encoding of parameters.encodings) {
         encoding.maxFramerate = frameRate;
         encoding.maxBitrate = 1_500_000;
+        // Only when the capture ignored the size limit, so the usual case sends no scale at all.
+        if (this.baseScale > 1) encoding.scaleResolutionDownBy = this.baseScale;
       }
       parameters.degradationPreference = 'maintain-resolution';
       try {
@@ -84,6 +105,8 @@ export class ScreenWatchPeer {
       }
     }
     if (this.closed) return;
+    this.sender = sender;
+    this.statsTimer = setInterval(() => { void this.adaptToLine(); }, 2000);
     const offer = await this.pc.createOffer();
     if (this.closed) return;
     await this.pc.setLocalDescription(offer);
@@ -133,6 +156,38 @@ export class ScreenWatchPeer {
       });
       this.events.delay(rtt);
     } catch { /* Stats can be unavailable while negotiation is in progress. */ }
+    finally { this.readingStats = false; }
+  }
+
+  /** Sender side: drop to about 720p while the line stays thin, and return once it stays wide. */
+  private async adaptToLine() {
+    if (this.closed || this.readingStats || !this.sender) return;
+    this.readingStats = true;
+    try {
+      const stats = await this.pc.getStats();
+      if (this.closed) return;
+      let selected: string | undefined;
+      stats.forEach(stat => { if (stat.type === 'transport') selected = stat.selectedCandidatePairId; });
+      let bps: number | undefined;
+      stats.forEach(stat => {
+        if (stat.type === 'candidate-pair' && stat.id === selected) bps = stat.availableOutgoingBitrate;
+      });
+      if (bps === undefined || !Number.isFinite(bps) || ++this.lineSamples <= warmUpSamples) return;
+      this.thinSamples = bps < thinLineBps ? this.thinSamples + 1 : 0;
+      this.wideSamples = bps > wideLineBps ? this.wideSamples + 1 : 0;
+      const next = this.thinLine ? this.wideSamples < samplesToSwitch : this.thinSamples >= samplesToSwitch;
+      if (next === this.thinLine) return;
+      const parameters = this.sender.getParameters();
+      if (!parameters.encodings?.length) return;
+      for (const encoding of parameters.encodings) {
+        encoding.scaleResolutionDownBy = this.baseScale * (next ? thinLineScale : 1);
+      }
+      await this.sender.setParameters(parameters);
+      if (this.closed) return;
+      this.thinLine = next;
+      this.thinSamples = 0;
+      this.wideSamples = 0;
+    } catch { /* Stats and parameters can be unavailable while negotiation is in progress. */ }
     finally { this.readingStats = false; }
   }
 

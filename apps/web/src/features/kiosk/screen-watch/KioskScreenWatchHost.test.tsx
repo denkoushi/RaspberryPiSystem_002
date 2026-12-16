@@ -609,7 +609,7 @@ describe('screen watch video and pointer', () => {
     vi.stubGlobal('navigator', { mediaDevices: { getDisplayMedia: capture } });
     render(<ScreenWatchHost clientKey="device" />); receive('watch.request');
     fireEvent.click(screen.getByRole('button', { name: '見せる' }));
-    expect(capture).toHaveBeenCalledWith({ video: { frameRate: { ideal: 15, max: 15 }, displaySurface: 'browser' },
+    expect(capture).toHaveBeenCalledWith({ video: { frameRate: { ideal: 15, max: 15 }, width: { max: 1920 }, height: { max: 1080 }, displaySurface: 'browser' },
       selfBrowserSurface: 'include', audio: false, preferCurrentTab: true });
     expect(send).not.toHaveBeenCalled();
     await waitFor(() => expect(send).toHaveBeenCalledWith({ type: 'watch.signal', payload: { watchId: 'watch-1', description: { type: 'offer', sdp: 'screen-offer' } } }));
