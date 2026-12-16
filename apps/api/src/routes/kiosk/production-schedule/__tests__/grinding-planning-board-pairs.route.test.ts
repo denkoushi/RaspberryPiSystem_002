@@ -76,7 +76,7 @@ describe('planning board pairs routes', () => {
       const response = await app.inject({ method: 'GET', url: `${base}/suggestions?partCode=%20A-1%20` });
       expect(response.statusCode).toBe(200);
       expect(response.json()).toEqual(value);
-      expect(mocks.suggestions).toHaveBeenCalledWith('A-1');
+      expect(mocks.suggestions).toHaveBeenCalledWith('A-1', undefined);
       mocks.suggestions.mockClear();
       for (const url of [`${base}/suggestions`, `${base}/suggestions?partCode=`, `${base}/suggestions?partCode=%20%20`]) {
         expect((await app.inject({ method: 'GET', url })).statusCode).toBe(400);

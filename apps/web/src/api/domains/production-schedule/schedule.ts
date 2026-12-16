@@ -1,5 +1,6 @@
 import { api } from '../../http';
 
+import type { PlanningBoardPlant } from './grinding-planning-board';
 import type { SelfInspectionStatus } from '../../../features/part-measurement/types';
 import type { ProductionScheduleAutoRankRequest, ProductionScheduleAutoRankResponse, GrindingPlanningBoardSpecialDue, MaterialArrivalBasis, MaterialArrivalStatus } from '@raspi-system/shared-types';
 
@@ -171,13 +172,13 @@ export async function completeKioskProductionScheduleRow(rowId: string) {
   return data;
 }
 
-export async function getKioskProductionScheduleResources() {
+export async function getKioskProductionScheduleResources(plant?: PlanningBoardPlant) {
   const { data } = await api.get<{
     resources: string[];
     resourceItems?: Array<{ resourceCd: string; excluded: boolean }>;
     resourceNameMap?: Record<string, string[]>;
   }>(
-    '/kiosk/production-schedule/resources'
+    '/kiosk/production-schedule/resources', { params: { plant } }
   );
   return {
     resources: data.resources,

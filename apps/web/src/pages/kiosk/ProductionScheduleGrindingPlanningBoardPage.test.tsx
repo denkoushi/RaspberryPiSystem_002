@@ -883,7 +883,7 @@ describe('ProductionScheduleGrindingPlanningBoardPage', () => {
     it('requests pieces and load explicitly while hiding splitting on an older server', () => {
       renderSeibanBoard();
       expect(mocks.snapshot).toHaveBeenLastCalledWith(expect.objectContaining({ includePieces: true }), expect.anything());
-      expect(mocks.load).toHaveBeenLastCalledWith('grinding', 'both', true);
+      expect(mocks.load).toHaveBeenLastCalledWith('grinding', 'both', true, 'mishima');
       expect(screen.queryByRole('button', { name: /の数量/ })).not.toBeInTheDocument();
     });
     it.each(['seiban', 'focus', 'resource'])('keeps piece operations disabled until the full board is loaded (%s)', (mode) => {
@@ -1490,6 +1490,7 @@ describe('ProductionScheduleGrindingPlanningBoardPage', () => {
     localStorage.removeItem('kiosk-planning-board-entered-view');
     localStorage.removeItem(LARGE_SCREEN_STORAGE_KEY);
     localStorage.removeItem(CATEGORY_STORAGE_KEY);
+    localStorage.removeItem('kiosk-plant');
     localStorage.removeItem(SCHEDULE_SOURCE_STORAGE_KEY);
     for (const category of ['grinding', 'cutting', 'all']) localStorage.removeItem(`kiosk.planning-board.single-resource:site-1:${category}`);
     mocks.pieceCompletion.mockReset(); mocks.pieceSplit.mockReset(); mocks.pieceMerge.mockReset(); mocks.opSplit.mockReset(); mocks.opMerge.mockReset(); mocks.opClear.mockReset(); mocks.opConfigure.mockReset();
@@ -1788,7 +1789,7 @@ describe('ProductionScheduleGrindingPlanningBoardPage', () => {
     const data = { chipsByPartKey: { ['26-1041\0PRODUCT-a\0PART-a']: [{ rowId: 'chip-a', resourceCd: 'CHIP-305', isCompleted: true }] } };
     mocks.processChips.mockReturnValue({ data, isError: false });
     const page = renderSeibanBoard();
-    expect(mocks.processChips).toHaveBeenLastCalledWith(fixture().items.map(({ fseiban, productNo, fhincd }) => ({ fseiban, productNo, fhincd })), 'both', true);
+    expect(mocks.processChips).toHaveBeenLastCalledWith(fixture().items.map(({ fseiban, productNo, fhincd }) => ({ fseiban, productNo, fhincd })), 'both', true, 'mishima');
     expect(within(screen.getByTestId('planning-board-item-a')).getByText('CHIP-305')).toBeVisible();
     mocks.processChips.mockReturnValue({ data, isError: true });
     page.rerender(<ProductionScheduleGrindingPlanningBoardPage />);
@@ -2256,14 +2257,45 @@ describe('ProductionScheduleGrindingPlanningBoardPage', () => {
     }
   });
 
+  it('follows plant changes and removal in another tab', () => {
+    render(<ProductionScheduleGrindingPlanningBoardPage />);
+    const key = 'kiosk-plant';
+    localStorage.setItem(key, JSON.stringify({ schemaVersion: 1, plant: 'sendai' }));
+    act(() => { window.dispatchEvent(new StorageEvent('storage', { key })); });
+    expect(screen.getByRole('button', { name: '仙台' })).toBeInTheDocument();
+    localStorage.removeItem(key);
+    act(() => { window.dispatchEvent(new StorageEvent('storage', { key })); });
+    expect(screen.getByRole('button', { name: '三島' })).toBeInTheDocument();
+  });
+
+  it.each([null, '{broken', '{"schemaVersion":1,"plant":"both"}'])('defaults to Mishima and restores Sendai after remount (stored=%s)', saved => {
+    const key = 'kiosk-plant';
+    if (saved) localStorage.setItem(key, saved);
+    const page = render(<ProductionScheduleGrindingPlanningBoardPage />);
+    const button = screen.getByRole('button', { name: '三島' });
+    expect(button.previousElementSibling).toHaveAccessibleName('製番登録ペインを開く');
+    expect(screen.queryByRole('button', { name: '仙台' })).toBeNull();
+    expect(mocks.snapshot).toHaveBeenLastCalledWith(expect.objectContaining({ plant: 'mishima' }), expect.anything());
+    fireEvent.click(button);
+    expect(button).toHaveAccessibleName('仙台');
+    expect(JSON.parse(localStorage.getItem(key)!)).toEqual({ schemaVersion: 1, plant: 'sendai' });
+    expect(mocks.snapshot).toHaveBeenLastCalledWith(expect.objectContaining({ plant: 'sendai' }), expect.anything());
+    expect(mocks.load).toHaveBeenLastCalledWith('grinding', 'both', true, 'sendai');
+    expect(mocks.candidates).toHaveBeenLastCalledWith(expect.objectContaining({ plant: 'sendai' }), expect.anything());
+    page.unmount();
+    render(<ProductionScheduleGrindingPlanningBoardPage />);
+    fireEvent.click(screen.getByRole('button', { name: '仙台' }));
+    expect(JSON.parse(localStorage.getItem(key)!)).toEqual({ schemaVersion: 1, plant: 'mishima' });
+  });
+
   it('persists schedule source, scopes board/load/chips and keeps the full registration count', () => {
     const page = render(<ProductionScheduleGrindingPlanningBoardPage />);
     expect(screen.getByRole('button', { name: '区分' })).toHaveTextContent('一般・D社');
     for (const [scheduleSource, option, closed] of [['general', '一般', '一般'], ['dCompany', 'D社', 'D社'], ['both', '両方', '一般・D社']] as const) {
       selectToolbarOption('区分', option);
       expect(mocks.snapshot).toHaveBeenLastCalledWith(expect.objectContaining({ scheduleSource }), expect.anything());
-      expect(mocks.load).toHaveBeenLastCalledWith('grinding', scheduleSource, true);
-      expect(mocks.processChips).toHaveBeenLastCalledWith(expect.any(Array), scheduleSource, true);
+      expect(mocks.load).toHaveBeenLastCalledWith('grinding', scheduleSource, true, 'mishima');
+      expect(mocks.processChips).toHaveBeenLastCalledWith(expect.any(Array), scheduleSource, true, 'mishima');
       expect(screen.getByRole('button', { name: '区分' })).toHaveTextContent(closed);
       expect(screen.getAllByRole('button', { name: '製番登録ペインを開く' })[0]).toHaveTextContent('2');
     }
@@ -2292,7 +2324,7 @@ describe('ProductionScheduleGrindingPlanningBoardPage', () => {
     expect(screen.getByText('4件')).toBeInTheDocument();
     selectToolbarOption('工程', '両方');
     expect(mocks.snapshot).toHaveBeenLastCalledWith(expect.objectContaining({ category: 'all' }), expect.anything());
-    expect(mocks.load).toHaveBeenLastCalledWith('all', 'both', true);
+    expect(mocks.load).toHaveBeenLastCalledWith('all', 'both', true, 'mishima');
     expect(mocks.candidates).toHaveBeenLastCalledWith(expect.objectContaining({ category: 'all' }), expect.anything());
     expect(screen.getByRole('button', { name: '一括変更' })).toBeDisabled();
     selectToolbarOption('工程', '研削');
@@ -2992,7 +3024,7 @@ describe('ProductionScheduleGrindingPlanningBoardPage', () => {
     page.rerender(<ProductionScheduleGrindingPlanningBoardPage />);
     expect(within(editor).getByRole('button', { name: '資源CD 305へ変更' })).toHaveTextContent('240分');
     expect(editor).toHaveTextContent('移動後負荷: 240分');
-    expect(mocks.load).toHaveBeenCalledWith('grinding', 'both', true);
+    expect(mocks.load).toHaveBeenCalledWith('grinding', 'both', true, 'mishima');
   });
 
   it('通常表示で製番明細を初期展開し、手動で閉じられる', () => {

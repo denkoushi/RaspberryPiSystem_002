@@ -9,6 +9,7 @@ import type { GanttLayout, GanttLayoutOptions } from './gantt/planningBoardGantt
 import type { UnitOrderMethod, UnitOrderResourceChange } from './gantt/planningBoardUnitOrder';
 import type { PlanningBoardAllocation } from './types';
 import type { PlanningBoardDisplayItem } from './usePlanningBoardWriteQueue';
+import type { PlanningBoardPlant } from '../../../api/domains/production-schedule/grinding-planning-board';
 import type {
   GrindingPlanningBoardCategory, GrindingPlanningBoardDueScope, GrindingPlanningBoardDueScopeSnapshot,
   GrindingPlanningBoardItem, GrindingPlanningBoardOverrideItemRequest, GrindingPlanningBoardResponse, GrindingPlanningBoardScheduleSource
@@ -20,6 +21,7 @@ export type CompletionOverlay = {
   item: GrindingPlanningBoardItem;
   siteKey: string;
   category: GrindingPlanningBoardCategory;
+  plant?: PlanningBoardPlant;
   scheduleSource: GrindingPlanningBoardScheduleSource;
   snapshotId: string;
   saved?: boolean;

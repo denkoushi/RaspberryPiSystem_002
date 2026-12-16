@@ -1,3 +1,4 @@
+import type { PlanningBoardPlant } from './grinding-planning-board/shared.js';
 import { buildScheduleRowPresenceCondition } from './schedule-row-presence.service.js';
 import { addMinutes, addMissingStandardHoursLoad, buildGrindingPlanningBoardLoadSummary } from './grinding-planning-board-load-items.js';
 export { addMissingStandardHoursLoad, buildGrindingPlanningBoardLoadSummary } from './grinding-planning-board-load-items.js';
@@ -57,7 +58,9 @@ export type ReadGrindingPlanningBoardLoadSummaryParams = {
   siteKey: string;
   category: GrindingPlanningBoardCategory;
   isResourceInCategory: (resourceCd: string, category: GrindingPlanningBoardCategory) => boolean;
+  isResourceInPlant?: (resourceCd: string) => boolean;
   cache?: {
+    plant?: PlanningBoardPlant;
     scheduleSource?: GrindingPlanningBoardScheduleSource;
     generationToken: string;
     readGenerationToken: () => Promise<string>;
@@ -203,7 +206,7 @@ function toSummaryRow(
 
 function buildGrindingPlanningBoardLoadSummaryFromAggregates(
   aggregateRows: readonly LoadSummaryAggregateRow[],
-  params: Pick<ReadGrindingPlanningBoardLoadSummaryParams, 'category' | 'isResourceInCategory'>
+  params: Pick<ReadGrindingPlanningBoardLoadSummaryParams, 'category' | 'isResourceInCategory' | 'isResourceInPlant'>
 ): GrindingPlanningBoardLoadSummary {
   const byResource = new Map<string, GrindingPlanningBoardLoad>();
   let unknownRequiredMinutesCount = 0;
@@ -238,6 +241,7 @@ function buildGrindingPlanningBoardLoadSummaryFromAggregates(
       ? null
       : normalizeProductionScheduleResourceCd(aggregate.effectiveResourceCd);
     const effectiveLoadResource = effectiveResource?.trim() || null;
+    if (effectiveLoadResource && params.isResourceInPlant?.(effectiveLoadResource) === false) continue;
     if (originalLoadResource == null && effectiveLoadResource == null) continue;
 
     const itemCount = Number(aggregate.itemCount);
@@ -467,6 +471,7 @@ async function readMaterializedLoadAggregates(
   // order is immaterial; normalize it so the resolver's row order cannot miss.
   const key = JSON.stringify({
     siteKey: params.siteKey, dashboardId, generationToken: context.generationToken,
+    plant: context.plant ?? 'mishima',
     scheduleSource: context.scheduleSource ?? 'both',
     baseWhere: {
       strings: params.leaderboardMaterializedBaseWhere.strings,
@@ -584,6 +589,7 @@ async function readBaseGrindingPlanningBoardLoadSummary(
     const item = toSummaryRow(row, overrideByItemKey, resourceMinutes, originalResourceCd);
     // A board override wins over the load-only swap, as in the SQL aggregate.
     const effectiveResourceCd = item.effectiveResourceCd !== originalResourceCd ? item.effectiveResourceCd : loadResourceCd;
+    if (effectiveResourceCd && params.isResourceInPlant?.(effectiveResourceCd) === false) return [];
     return [{ ...item, originalResourceCd: loadResourceCd, effectiveResourceCd }];
   });
   return addPlanningTestBarLoad(buildGrindingPlanningBoardLoadSummary(summaryRows), params);

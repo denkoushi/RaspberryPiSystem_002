@@ -41,8 +41,8 @@ it.each([false, true])('shares the complete paged board across view switches, pr
   const wrapper = ({ children }: { children: ReactNode }) => <QueryClientProvider client={client}>
     <PlanningBoardOfflineContextProvider config={offlineConfig}>{children}</PlanningBoardOfflineContextProvider>
   </QueryClientProvider>;
-  const hook = renderHook(({ view }: { view: GrindingPlanningBoardView }) => {
-    const { boardQuery } = usePlanningBoardPageQueries({ category: 'grinding', view, includePieces: true, completionFilter: 'incomplete' },
+  const hook = renderHook(({ view, plant }: { view: GrindingPlanningBoardView; plant?: 'sendai' }) => {
+    const { boardQuery } = usePlanningBoardPageQueries({ plant, category: 'grinding', view, includePieces: true, completionFilter: 'incomplete' },
       { refetchIntervalMs: false, dueDetailFseiban: null });
     const sorted = usePlanningBoardPageItems({ displayItems: boardQuery.data?.items ?? [], registeredFseibans: ['S1'], view,
       allocation: 'alternate', data: boardQuery.data, activeFseibans: new Set(['S1']), selectedItemIdsByCategory: {}, category: 'grinding' });
@@ -64,5 +64,9 @@ it.each([false, true])('shares the complete paged board across view switches, pr
   }
   await hook.result.current.boardQuery.refetch();
   await waitFor(() => expect(boardCalls()).toHaveLength(4));
+  hook.rerender({ view: 'seiban', plant: 'sendai' });
+  expect(hook.result.current.boardQuery.data).toBeUndefined();
+  await waitFor(() => expect(hook.result.current.boardQuery.isComplete).toBe(true));
+  expect(boardCalls().slice(4).map(([, config]) => config?.params?.plant)).toEqual(['sendai', 'sendai']);
   hook.unmount(); client.clear();
 });

@@ -7,6 +7,7 @@ import { useOfflineCandidates } from './offline/planningBoardOfflineQueries';
 import { PlanningBoardSeibanDrawer } from './PlanningBoardSeibanDrawer';
 
 import type { PlanningBoardSeibanDrawerProps } from './PlanningBoardSeibanDrawer';
+import type { PlanningBoardPlant } from '../../../api/domains/production-schedule/grinding-planning-board';
 import type { GrindingPlanningBoardCategory } from '@raspi-system/shared-types';
 import type { Dispatch, SetStateAction } from 'react';
 
@@ -19,17 +20,17 @@ type Props = Omit<PlanningBoardSeibanDrawerProps,
   'isOpen' | 'onClose' | 'registrationError' | 'candidates' | 'candidatesToday' |
   'candidatesRangeStart' | 'candidatesRangeEnd' | 'candidatesLoading' | 'candidatesError' |
   'candidateScopeKey' | 'showCompletedCandidates' | 'onShowCompletedCandidatesChange'
-> & { category: GrindingPlanningBoardCategory };
+> & { plant?: PlanningBoardPlant; category: GrindingPlanningBoardCategory };
 
 export const PlanningBoardSeibanDrawerController = forwardRef<PlanningBoardSeibanDrawerHandle, Props>(
-  function PlanningBoardSeibanDrawerController({ category, ...props }, ref) {
+  function PlanningBoardSeibanDrawerController({ category, plant, ...props }, ref) {
     const offline = usePlanningBoardOffline();
     const [isOpen, setIsOpen] = useState(false);
     const [showCompletedCandidates, setShowCompletedCandidates] = useState(false);
     const [registrationError, setRegistrationError] = useState<string | null>(null);
     useImperativeHandle(ref, () => ({ open: () => setIsOpen(true), setRegistrationError }), []);
 
-    const params = { category, completionFilter: showCompletedCandidates ? 'all' as const : 'incomplete' as const };
+    const params = { plant, category, completionFilter: showCompletedCandidates ? 'all' as const : 'incomplete' as const };
     const offlineCandidates = useOfflineCandidates(params, { enabled: isOpen });
     const onlineCandidates = useKioskGrindingPlanningBoardSeibanCandidates(params, { enabled: isOpen && !offline.enabled });
     const candidateQuery = offline.enabled ? offlineCandidates : onlineCandidates;
@@ -46,7 +47,7 @@ export const PlanningBoardSeibanDrawerController = forwardRef<PlanningBoardSeiba
         candidatesRangeEnd={candidateQuery.data?.rangeEnd}
         candidatesLoading={candidateQuery.isLoading || candidateQuery.isFetching}
         candidatesError={candidateQuery.isError}
-        candidateScopeKey={category}
+        candidateScopeKey={`${plant}:${category}`}
         showCompletedCandidates={showCompletedCandidates}
         onShowCompletedCandidatesChange={(value) => { if (!offline.frozen || offline.gate.attempt()) setShowCompletedCandidates(value); }}
       />

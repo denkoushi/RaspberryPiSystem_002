@@ -5,6 +5,8 @@ import type {
   GrindingPlanningBoardSeibanCandidatesResponse
 } from '@raspi-system/shared-types';
 
+import { getSendaiResourceCds } from './resource-master.service.js';
+import { planningPlantScope, type PlanningBoardPlant } from './grinding-planning-board/shared.js';
 import { prisma } from '../../lib/prisma.js';
 import { createGrindingPlanningBoardPerformance } from './grinding-planning-board-performance.js';
 import {
@@ -101,6 +103,7 @@ export async function readSeibanRegistrationDates(client: Prisma.TransactionClie
 
 export async function getGrindingPlanningBoardSeibanCandidates(params: {
   siteKey: string;
+  plant?: PlanningBoardPlant;
   category: GrindingPlanningBoardCategory;
   completionFilter?: 'all' | 'incomplete';
   now?: Date;
@@ -109,9 +112,9 @@ export async function getGrindingPlanningBoardSeibanCandidates(params: {
   const { rangeStart, rangeEnd } = resolveSeibanCandidateDateRange(today, PLANNING_BOARD_SEIBAN_CANDIDATE_MONTHS_AHEAD);
   const completionFilter = params.completionFilter ?? 'incomplete';
   const perf = createGrindingPlanningBoardPerformance('grinding-planning-board/seiban-candidates');
-  const [winners, policy] = await perf.measure('baseWhereAndPolicy', () => Promise.all([
+  const [winners, policy, sendai] = await perf.measure('baseWhereAndPolicy', () => Promise.all([
     resolveLeaderboardMaterializedWinnersWithGenerationCache(prisma),
-    getResourceCategoryPolicy({ siteKey: params.siteKey })
+    getResourceCategoryPolicy({ siteKey: params.siteKey }), getSendaiResourceCds()
   ]));
   // Same membership form as the board reads; on production data it halved the cutting query (2.2s -> 1.0s).
   const baseWhere = buildProductionScheduleDashboardBaseWhereWithMaterializedMaxProductNoWinners(
@@ -143,6 +146,7 @@ export async function getGrindingPlanningBoardSeibanCandidates(params: {
     WHERE ${baseWhere}
       AND NULLIF(BTRIM("CsvDashboardRow"."rowData"->>'FSEIBAN'), '') IS NOT NULL
       ${categoryCondition}
+      ${planningPlantScope(sendai, params.plant).where()}
     GROUP BY BTRIM("CsvDashboardRow"."rowData"->>'FSEIBAN')
     HAVING MIN(${dueExpression}) >= ${dateFromYmd(rangeStart)}
       AND MIN(${dueExpression}) <= ${dateFromYmd(rangeEnd)}

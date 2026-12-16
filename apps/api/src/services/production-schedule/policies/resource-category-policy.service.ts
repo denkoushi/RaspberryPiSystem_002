@@ -1,4 +1,4 @@
-import type { ProductionScheduleResourceCategory } from '@raspi-system/shared-types';
+import { PRODUCTION_SCHEDULE_ALL_PLANTS_GRINDING_RESOURCE_CDS, PRODUCTION_SCHEDULE_GRINDING_RESOURCE_CDS, type ProductionScheduleResourceCategory } from '@raspi-system/shared-types';
 
 import { DEFAULT_LOCATION_SCOPE_KEY, type DeviceScopeKey, type SiteKey } from '../../../lib/location-scope-resolver.js';
 import { resolveSiteKeyForScopeKey } from '../../../lib/site-directory.js';
@@ -7,7 +7,9 @@ import { prisma } from '../../../lib/prisma.js';
 import { PRODUCTION_SCHEDULE_DASHBOARD_ID } from '../constants.js';
 
 export const DEFAULT_CUTTING_EXCLUDED_RESOURCE_CDS = ['10', 'MSZ'] as const;
-export const STATIC_GRINDING_RESOURCE_CDS = ['305', '581', '582', '583', '584', '585', '586', '587', '588', '589'] as const;
+// 三島の組立集計は三島のみ。工程区分と分割復元は両工場を対象にする。
+export const STATIC_GRINDING_RESOURCE_CDS = PRODUCTION_SCHEDULE_GRINDING_RESOURCE_CDS;
+export const GRINDING_RESOURCE_CDS = PRODUCTION_SCHEDULE_ALL_PLANTS_GRINDING_RESOURCE_CDS;
 export const SHARED_RESOURCE_CATEGORY_LOCATION = 'shared';
 
 export const normalizeProductionScheduleResourceCd = (value: string): string => value.trim().toUpperCase();
@@ -113,7 +115,7 @@ export async function getResourceCategoryPolicy(
   }
 
   return {
-    grindingResourceCds: [...STATIC_GRINDING_RESOURCE_CDS],
+    grindingResourceCds: [...GRINDING_RESOURCE_CDS],
     cuttingExcludedResourceCds: normalizeProductionScheduleResourceCdList(
       config?.cuttingExcludedResourceCds && config.cuttingExcludedResourceCds.length > 0
         ? config.cuttingExcludedResourceCds

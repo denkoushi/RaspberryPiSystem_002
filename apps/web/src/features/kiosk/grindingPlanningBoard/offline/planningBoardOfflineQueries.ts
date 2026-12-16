@@ -11,6 +11,7 @@ import { useFrozenValue, usePlanningBoardOffline } from './planningBoardOfflineC
 
 import type { KioskGrindingPlanningBoardQuery } from '../../../../api/client';
 import type { MachineSignalResourceUptime } from '../../../../api/domains/machine-signal';
+import type { PlanningBoardPlant } from '../../../../api/domains/production-schedule/grinding-planning-board';
 import type { DScheduleMinutesData } from '../../../../api/hooks/production-schedule/d-schedule-minutes';
 import type {
   GrindingPlanningBoardResponse, GrindingPlanningBoardLoadResponse, GrindingPlanningBoardProcessChipsResponse,
@@ -21,7 +22,7 @@ import type {
 
 const base = '/kiosk/production-schedule/grinding-planning-board';
 type Resources = { resources: string[]; resourceItems: { resourceCd: string; excluded: boolean }[]; resourceNameMap: Record<string, string[]> };
-type Result<T> = { data: T | undefined; isError: boolean; error: unknown; scopeKey?: string };
+type Result<T> = { data: T | undefined; isError: boolean; error: unknown; scopeKey?: string; plant?: PlanningBoardPlant };
 
 export function dragDeferredInterval(run: () => void, intervalMs: number, immediate = false) {
   let deferred = false;
@@ -55,6 +56,7 @@ function useOfflineRead<T>(key: string, scope: unknown, fetcher: (signal: AbortS
   const [fetching, setFetching] = useState(false);
   const inFlight = useRef<AbortController | undefined>(undefined);
   const scopeKey = JSON.stringify(scope);
+  const plant = (scope as { plant?: PlanningBoardPlant } | null)?.plant;
   const activeScope = useRef(scopeKey); activeScope.current = scopeKey;
   useEffect(() => () => inFlight.current?.abort(), [scopeKey, gate, enabled]);
   const mounted = useRef(true);
@@ -63,8 +65,8 @@ function useOfflineRead<T>(key: string, scope: unknown, fetcher: (signal: AbortS
   const commits = useRef(0);
   const commit = useCallback((data: unknown) => {
     commits.current += 1;
-    if (mounted.current) { setResult({ data: data as T, isError: false, error: null, scopeKey }); latest.current.publishRead(gate.generation()); }
-  }, [scopeKey, gate]);
+    if (mounted.current) { setResult({ data: data as T, isError: false, error: null, scopeKey, plant }); latest.current.publishRead(gate.generation()); }
+  }, [scopeKey, gate, plant]);
   useLayoutEffect(() => {
     if (!enabled) return;
     return registerRead(key, { read, commit });
@@ -81,17 +83,17 @@ function useOfflineRead<T>(key: string, scope: unknown, fetcher: (signal: AbortS
       const data = await read(abort.signal);
       if (abort.signal.aborted || generation !== gate.generation() || scopeKey !== activeScope.current || commits.current !== commitsAtStart) return { data: undefined, isError: true, error: new Error('Stale read') };
       commits.current += 1;
-      const next = { data, isError: false, error: null, scopeKey }; if (mounted.current) { setResult(next); latest.current.publishRead(generation); } return next;
+      const next = { data, isError: false, error: null, scopeKey, plant }; if (mounted.current) { setResult(next); latest.current.publishRead(generation); } return next;
     } catch (error) {
-      const next = { data: undefined, isError: true, error, scopeKey };
+      const next = { data: undefined, isError: true, error, scopeKey, plant };
       if (mounted.current && !abort.signal.aborted && generation === gate.generation() && scopeKey === activeScope.current) {
-        setResult((previous) => previous.data && (!isolateScope || previous.scopeKey === scopeKey) ? previous : next);
+        setResult((previous) => previous.data && previous.plant === plant && (!isolateScope || previous.scopeKey === scopeKey) ? previous : next);
       }
       return next;
     } finally {
       if (inFlight.current === abort) { inFlight.current = undefined; if (mounted.current) setFetching(false); }
     }
-  }, [gate, read, scopeKey, isolateScope]);
+  }, [gate, read, scopeKey, isolateScope, plant]);
   const previousScope = useRef(scopeKey);
   const needsInitialRead = !result.data && !(isolateScope && result.isError && result.scopeKey === scopeKey);
   useEffect(() => {
@@ -105,7 +107,7 @@ function useOfflineRead<T>(key: string, scope: unknown, fetcher: (signal: AbortS
   }, [key, enabled, offline.frozen, refetch, refetchIntervalMs]);
   const frozenResult = useFrozenValue(result);
   const visibleFetching = useFrozenValue(fetching);
-  const visible = isolateScope && frozenResult.scopeKey !== scopeKey
+  const visible = frozenResult.plant !== plant || (isolateScope && frozenResult.scopeKey !== scopeKey)
     ? { data: undefined, error: null, isError: false } : frozenResult;
   return { ...visible, refetch, isFetching: visibleFetching, isLoading: !visible.data && !visible.isError,
     isPending: !visible.data, isPlaceholderData: !!visible.data && frozenResult.scopeKey !== scopeKey };
@@ -145,18 +147,18 @@ export function useOfflineBoard(params: KioskGrindingPlanningBoardQuery, options
   return { ...query, hasStableData: !!query.data && !query.isPlaceholderData, scopeReady: !!query.data && !query.isPlaceholderData, isComplete: !!query.data,
     isAppending: false, appendError: null };
 }
-export function useOfflineLoad(category: GrindingPlanningBoardCategory, scheduleSource?: GrindingPlanningBoardScheduleSource) {
+export function useOfflineLoad(category: GrindingPlanningBoardCategory, scheduleSource?: GrindingPlanningBoardScheduleSource, plant?: PlanningBoardPlant) {
   const request = useRequest();
-  return useOfflineRead('load', { category, scheduleSource }, (signal) => request<GrindingPlanningBoardLoadResponse>(`${base}/load`, signal, (data) => Array.isArray(data.load), { category, scheduleSource }));
+  return useOfflineRead('load', { category, scheduleSource, plant }, (signal) => request<GrindingPlanningBoardLoadResponse>(`${base}/load`, signal, (data) => Array.isArray(data.load), { category, scheduleSource, plant }));
 }
-export function useOfflineResources(_options?: unknown) {
+export function useOfflineResources(plant?: PlanningBoardPlant) {
   const request = useRequest();
-  return useOfflineRead('resources', null, async (signal) => {
-    const data = await request<Resources>('/kiosk/production-schedule/resources', signal, (data) => Array.isArray(data.resources));
+  return useOfflineRead('resources', { plant }, async (signal) => {
+    const data = await request<Resources>('/kiosk/production-schedule/resources', signal, (data) => Array.isArray(data.resources), { plant });
     return { ...data, resourceItems: data.resourceItems ?? data.resources.map((resourceCd) => ({ resourceCd, excluded: false })), resourceNameMap: data.resourceNameMap ?? {} };
   });
 }
-export function useOfflineCandidates(params: { category: GrindingPlanningBoardCategory; completionFilter?: 'all' | 'incomplete' }, options?: { enabled?: boolean }) {
+export function useOfflineCandidates(params: { plant?: PlanningBoardPlant; category: GrindingPlanningBoardCategory; completionFilter?: 'all' | 'incomplete' }, options?: { enabled?: boolean }) {
   const request = useRequest();
   return useOfflineRead('candidates', params, (signal) => request<GrindingPlanningBoardSeibanCandidatesResponse>(`${base}/seiban-candidates`, signal, (data) => Array.isArray(data.candidates), params), options?.enabled);
 }
@@ -164,9 +166,9 @@ export function useOfflineDueDetail(fseiban: string | null) {
   const request = useRequest();
   return useOfflineRead('due-detail', fseiban, (signal) => request<GrindingPlanningBoardDueScopeSnapshot>(`${base}/seiban/${encodeURIComponent(fseiban!)}/due-detail`, signal, (data) => data.alternate?.fseiban === fseiban && data.original?.fseiban === fseiban), !!fseiban, 300_000, true);
 }
-export function useOfflineChips(parts: GrindingPlanningBoardProcessChipsRequest['parts'], scheduleSource?: GrindingPlanningBoardScheduleSource) {
+export function useOfflineChips(parts: GrindingPlanningBoardProcessChipsRequest['parts'], scheduleSource?: GrindingPlanningBoardScheduleSource, plant?: PlanningBoardPlant) {
   const request = useRequest(); const { stagedRead, snapshot } = usePlanningBoardOffline();
-  return useOfflineRead('chips', { parts, scheduleSource }, async (signal) => {
+  return useOfflineRead('chips', { parts, scheduleSource, plant }, async (signal) => {
     const staged = (snapshot.phase !== 'online' ? stagedRead('board') : undefined) as GrindingPlanningBoardResponse | undefined;
     const freshParts = staged ? collectPlanningBoardProcessChipParts(staged.items) : parts;
     const chipsByPartKey: GrindingPlanningBoardProcessChipsResponse['chipsByPartKey'] = {};
@@ -280,20 +282,20 @@ export function usePlanningBoardPageQueries(params: KioskGrindingPlanningBoardQu
   const shown = query.data ?? fallback;
   const data = useMemo(() => shown ? { ...shown, view: params.view ?? 'resource' } : undefined, [shown, params.view]);
   const boardQuery = { ...query, data, isPlaceholderData: query.isPlaceholderData || Boolean(fallback) };
-  const offlineLoad = useOfflineLoad(params.category, params.scheduleSource);
-  const onlineLoad = useKioskGrindingPlanningBoardLoad(params.category, params.scheduleSource, !enabled);
+  const offlineLoad = useOfflineLoad(params.category, params.scheduleSource, params.plant);
+  const onlineLoad = useKioskGrindingPlanningBoardLoad(params.category, params.scheduleSource, !enabled, params.plant);
   const loadQuery = enabled ? offlineLoad : onlineLoad;
-  const offlineResources = useOfflineResources();
-  const onlineResources = useKioskProductionScheduleResources({ pauseRefetch: true, enabled: !enabled });
+  const offlineResources = useOfflineResources(params.plant);
+  const onlineResources = useKioskProductionScheduleResources({ plant: params.plant, pauseRefetch: true, enabled: !enabled });
   const resourcesQuery = enabled ? offlineResources : onlineResources;
   const offlineDueDetail = useOfflineDueDetail(options.dueDetailFseiban);
   const onlineDueDetail = useKioskGrindingPlanningBoardDueDetail(enabled ? null : options.dueDetailFseiban);
   const dueDetailQuery = enabled ? offlineDueDetail : onlineDueDetail;
   return { boardQuery, loadQuery, resourcesQuery, dueDetailQuery };
 }
-export function usePlanningBoardPageChips(parts: GrindingPlanningBoardProcessChipsRequest['parts'], scheduleSource?: GrindingPlanningBoardScheduleSource) {
+export function usePlanningBoardPageChips(parts: GrindingPlanningBoardProcessChipsRequest['parts'], scheduleSource?: GrindingPlanningBoardScheduleSource, plant?: PlanningBoardPlant) {
   const { enabled } = usePlanningBoardOffline();
-  const offlineChips = useOfflineChips(parts, scheduleSource);
-  const onlineChips = useKioskGrindingPlanningBoardProcessChips(parts, scheduleSource, !enabled);
+  const offlineChips = useOfflineChips(parts, scheduleSource, plant);
+  const onlineChips = useKioskGrindingPlanningBoardProcessChips(parts, scheduleSource, !enabled, plant);
   return enabled ? offlineChips : onlineChips;
 }

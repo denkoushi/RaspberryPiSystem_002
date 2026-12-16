@@ -51,14 +51,35 @@ beforeEach(() => {
   });
 });
 
-function openDialog() {
+function openDialog(plant: 'mishima' | 'sendai' = 'mishima') {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  render(<QueryClientProvider client={client}><PlanningBoardPairsDialog onClose={vi.fn()} /></QueryClientProvider>);
+  render(<QueryClientProvider client={client}><PlanningBoardPairsDialog plant={plant} onClose={vi.fn()} /></QueryClientProvider>);
   return {
     candidates: within(screen.getByRole('group', { name: '品番候補' })),
     status: within(screen.getByRole('group', { name: '組の有無' }))
   };
 }
+
+it('keeps registered pairs removable in Mishima without imported rows', async () => {
+  api.candidates.mockResolvedValue({ parts: [] });
+  api.status.mockResolvedValue({ parts: [] });
+  const { status } = openDialog();
+  fireEvent.click(await status.findByRole('button', { name: `${label(stand1)} ⇄ ${label(stand2)}を削除` }));
+  await waitFor(() => expect(api.remove).toHaveBeenCalledWith('registered'));
+});
+
+it('limits registered parts to Sendai candidates only after they load', async () => {
+  let finish!: () => void;
+  api.candidates.mockReturnValue(new Promise(resolve => { finish = () => resolve({ parts: [foot1, foot2] }); }));
+  api.status.mockResolvedValue({ parts: [] });
+  pairs.push({ id: 'sendai', ...pairFields(foot1, foot2) });
+  const { status } = openDialog('sendai');
+  const name = `${label(stand1)} ⇄ ${label(stand2)}を削除`;
+  expect(await status.findByRole('button', { name })).toBeInTheDocument();
+  finish();
+  await waitFor(() => expect(status.queryByRole('button', { name })).toBeNull());
+  expect(status.getByRole('button', { name: `${label(foot1)} ⇄ ${label(foot2)}を削除` })).toBeInTheDocument();
+});
 
 it('selects the highest ranked available suggestion and registers the pair', async () => {
   api.suggestions.mockResolvedValue({ suggestions: [
@@ -73,7 +94,7 @@ it('selects the highest ranked available suggestion and registers the pair', asy
   fireEvent.click(first);
 
   expect(await candidates.findByRole('button', { name: `${label(foot2)} 190製番` })).toHaveAttribute('aria-pressed', 'true');
-  expect(api.suggestions).toHaveBeenCalledWith(foot1.partCode);
+  expect(api.suggestions).toHaveBeenCalledWith(foot1.partCode, 'mishima');
   expect(candidates.queryByRole('button', { name: /250製番/ })).not.toBeInTheDocument();
   expect(screen.getByRole('button', { name: `2つ目 ${label(foot2)}` })).toBeEnabled();
   fireEvent.click(candidates.getByRole('button', { name: `${label(table)} 41製番` }));
@@ -97,7 +118,7 @@ it('uses kana and code keys in the fallback candidates and resets from the first
   fireEvent.click(screen.getByRole('button', { name: 'て', exact: true }));
   expect(candidates.queryByRole('button', { name: label(foot1) })).not.toBeInTheDocument();
   fireEvent.click(tableButton);
-  await waitFor(() => expect(api.suggestions).toHaveBeenCalledWith(table.partCode));
+  await waitFor(() => expect(api.suggestions).toHaveBeenCalledWith(table.partCode, 'mishima'));
   fireEvent.click(screen.getByRole('button', { name: '全部消す' }));
   fireEvent.click(screen.getByRole('button', { name: '英数' }));
   for (const key of 'MD00423') fireEvent.click(screen.getByRole('button', { name: key, exact: true }));
@@ -126,6 +147,6 @@ it('shows pair coverage and opens registered pairs from either list', async () =
   fireEvent.click(status.getByRole('button', { name: `${label(stand2)} ⇄ ${label(stand1)}` }));
   expect(screen.getByRole('button', { name: `1つ目 ${label(stand2)}` })).toBeEnabled();
   expect(screen.getByRole('button', { name: `2つ目 ${label(stand1)}` })).toBeDisabled();
-  expect(api.suggestions).not.toHaveBeenCalledWith(stand1.partCode);
-  expect(api.suggestions).not.toHaveBeenCalledWith(stand2.partCode);
+  expect(api.suggestions).not.toHaveBeenCalledWith(stand1.partCode, 'mishima');
+  expect(api.suggestions).not.toHaveBeenCalledWith(stand2.partCode, 'mishima');
 });

@@ -6,7 +6,7 @@ import { PRODUCTION_SCHEDULE_DASHBOARD_ID } from '../constants.js';
 import { buildMaxProductNoWinnerCondition } from '../row-resolver/index.js';
 import { buildGrindingPlanningBoardRowItemIdFromKey } from '../grinding-planning-board-projection.js';
 import { PRODUCTION_SCHEDULE_ROW_KEY_COLUMNS } from '../row-resolver/constants.js';
-import { STATIC_GRINDING_RESOURCE_CDS, isProductionScheduleGrindingResourceCd } from '../policies/resource-category-policy.service.js';
+import { GRINDING_RESOURCE_CDS, isProductionScheduleGrindingResourceCd } from '../policies/resource-category-policy.service.js';
 
 /** 分割の親の識別。研削ボードの行と同じ5要素(4列 + ProductNo)。 */
 export type SessakuPieceLogicalKey = { fseiban: string; fhincd: string; fsigencd: string; fkojun: string; productNo: string };
@@ -18,7 +18,7 @@ const RELATED_KEY_CHUNK = 300;
 
 export function isGrindingPieceKey(key: Pick<SessakuPieceLogicalKey, 'fsigencd'>): boolean {
   return isProductionScheduleGrindingResourceCd(key.fsigencd, {
-    grindingResourceCds: [...STATIC_GRINDING_RESOURCE_CDS], cuttingExcludedResourceCds: []
+    grindingResourceCds: [...GRINDING_RESOURCE_CDS], cuttingExcludedResourceCds: []
   });
 }
 

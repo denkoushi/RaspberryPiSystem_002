@@ -5,7 +5,7 @@ import { readOverrides } from '../grinding-planning-board/source.js';
 import { STRING_TRIM_CHARACTERS } from '../grinding-planning-board/shared.js';
 import { stateOrder } from '../grinding-planning-board/state.js';
 import { writeOverrideIfChanged } from '../grinding-planning-board/write.js';
-import { STATIC_GRINDING_RESOURCE_CDS } from '../policies/resource-category-policy.service.js';
+import { GRINDING_RESOURCE_CDS } from '../policies/resource-category-policy.service.js';
 import { acquireFkojunstStatusMailCriticalTransactionLock } from '../fkojunst-status-mail-critical-lock.js';
 import { replaceSiteItems, flushSiteItems } from './piece-lane-writes.js';
 import { acquireSessakuPieceBoardStateLocks, acquireSessakuPieceLogicalLocks, readSessakuPieceSet, sessakuPieceIdFromItemId, sessakuPieceItemIds, sessakuPieceParentItemId, type SessakuPieceLogicalKey } from './piece-key.js';
@@ -84,7 +84,7 @@ export async function restoreGrindingLaterPieceSets(after = '') {
     SELECT s."id", s."fseiban", s."fhincd", s."fsigencd", s."fkojun", s."productNo"
     FROM "ProductionScheduleSessakuPieceSet" s
     WHERE s."csvDashboardId" = ${PRODUCTION_SCHEDULE_DASHBOARD_ID} AND s."id" > ${after}
-      AND UPPER(BTRIM(s."fsigencd", ${STRING_TRIM_CHARACTERS})) = ANY(${[...STATIC_GRINDING_RESOURCE_CDS]}::text[])
+      AND UPPER(BTRIM(s."fsigencd", ${STRING_TRIM_CHARACTERS})) = ANY(${[...GRINDING_RESOURCE_CDS]}::text[])
       AND (s."sourcePieceSetId" IS NOT NULL OR EXISTS (
         SELECT 1 FROM "ProductionScheduleSessakuPiece" p WHERE p."pieceSetId" = s."id" AND p."sourcePieceId" IS NOT NULL))
     ORDER BY s."id" LIMIT ${GRINDING_RESTORE_BATCH_SIZE + 1}`;

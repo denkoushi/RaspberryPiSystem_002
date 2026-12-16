@@ -2,7 +2,10 @@ import { Prisma } from '@prisma/client';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const mocks = vi.hoisted(() => ({ query: vi.fn(), policy: vi.fn(), cachedBaseWhere: vi.fn(), uncachedBaseWhere: vi.fn() }));
-vi.mock('../../../lib/prisma.js', () => ({ prisma: { $queryRaw: mocks.query } }));
+vi.mock('../../../lib/prisma.js', () => ({ prisma: {
+  $queryRaw: mocks.query,
+  productionScheduleResourceMaster: { findMany: async () => [{ resourceCd: 'BKPL', resourceGroupCd: 'S-1' }] }
+} }));
 vi.mock('../policies/resource-category-policy.service.js', () => ({ getResourceCategoryPolicy: mocks.policy }));
 vi.mock('../leaderboard/leaderboard-materialized-winner-cache.js', () => ({ resolveLeaderboardMaterializedWinnersWithGenerationCache: mocks.cachedBaseWhere }));
 vi.mock('../row-resolver/index.js', () => ({ resolveLeaderboardMaterializedBaseWhere: mocks.uncachedBaseWhere }));
@@ -20,6 +23,15 @@ describe('grinding planning board seiban candidate date range', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     mocks.cachedBaseWhere.mockResolvedValue({ baseWhere: Prisma.sql`TRUE`, winnerRowIds: new Set(['winner-id']) });
+  });
+
+  it.each([['mishima', false], ['sendai', true]] as const)('limits %s candidates before counting processes', async (plant, sendai) => {
+    mocks.policy.mockResolvedValue({ grindingResourceCds: ['305', 'BKPL'], cuttingExcludedResourceCds: [] });
+    mocks.query.mockResolvedValue([]);
+    await getGrindingPlanningBoardSeibanCandidates({ siteKey: 'site-a', category: 'all', plant });
+    const sql = mocks.query.mock.lastCall![0] as Prisma.Sql;
+    expect(sql.values).toContainEqual(['BKPL']);
+    expect(sql.values).toContain(sendai);
   });
 
   it('uses the generation cache without a token and matches its winners with the C collation like the board reads', async () => {

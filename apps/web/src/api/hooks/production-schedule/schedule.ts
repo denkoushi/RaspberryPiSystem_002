@@ -81,6 +81,7 @@ export function useKioskProductionScheduleOrderSearchCandidates(
 }
 
 export function useKioskProductionScheduleResources(options?: {
+  plant?: Parameters<typeof getKioskProductionScheduleResources>[0];
   enabled?: boolean;
   pauseRefetch?: boolean;
   refetchIntervalMs?: number | false;
@@ -88,8 +89,8 @@ export function useKioskProductionScheduleResources(options?: {
   const interval =
     options?.pauseRefetch ? false : (options?.refetchIntervalMs !== undefined ? options.refetchIntervalMs : 60000);
   return useQuery({
-    queryKey: productionScheduleQueryKeys.resourcesAll,
-    queryFn: getKioskProductionScheduleResources,
+    queryKey: options?.plant ? [...productionScheduleQueryKeys.resourcesAll, options.plant] : productionScheduleQueryKeys.resourcesAll,
+    queryFn: () => getKioskProductionScheduleResources(options?.plant),
     enabled: options?.enabled,
     refetchInterval: interval
   });

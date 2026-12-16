@@ -6,11 +6,11 @@ import type { GrindingPlanningBoardCategory } from '@raspi-system/shared-types';
 import { chunkLeaderboardRowIdsForHydrate } from '../leaderboard/leaderboard-display-row-scope.js';
 import { getResourceCategoryPolicy, normalizeProductionScheduleResourceCd } from '../policies/resource-category-policy.service.js';
 import { PRODUCTION_SCHEDULE_DASHBOARD_ID } from '../constants.js';
-import { isSendaiResourceGroupCd } from '../resource-master.service.js';
+import { readResourcePlantCodes } from '../resource-master.service.js';
 import { buildPartKey, isGrindingPlanningBoardRowCompleted } from '../grinding-planning-board-projection.js';
 import type { GrindingPlanningBoardProjectionRanks } from '../grinding-planning-board-projection-input.types.js';
 import { buildMaxProductNoLogicalKeyPartitionExprs, buildMaxProductNoRankedRowsSql, buildMaxProductNoWinnerCondition } from '../row-resolver/index.js';
-import { STRING_TRIM_CHARACTERS, decodeRowItemId, isCategoryResource, type DbClient, type RankRow, type RowDetail, type WinnerRow } from './shared.js';
+import { planningPlantScope, type PlanningBoardPlant, STRING_TRIM_CHARACTERS, decodeRowItemId, isCategoryResource, type DbClient, type RankRow, type RowDetail, type WinnerRow } from './shared.js';
 
 export async function readWinnerRowsByIds(client: DbClient, rowIds: readonly string[]): Promise<WinnerRow[]> {
   const ids = [...new Set(rowIds)];
@@ -241,7 +241,11 @@ export async function readMasterResourceCds(client: DbClient): Promise<Set<strin
 // 研削の 582・583 は撤去済み。資源マスタに残っていてもボードの機械に出さない。
 export const RETIRED_PLANNING_BOARD_RESOURCE_CDS: ReadonlySet<string> = new Set(['582', '583']);
 
-export async function readPlanningResourceCandidates(client: DbClient, category: GrindingPlanningBoardCategory, policy: Awaited<ReturnType<typeof getResourceCategoryPolicy>>): Promise<string[]> {
-  const master = await client.productionScheduleResourceMaster.findMany({ select: { resourceCd: true, resourceGroupCd: true } });
-  return Array.from(new Set(master.filter((row) => !isSendaiResourceGroupCd(row.resourceGroupCd)).map((row) => normalizeProductionScheduleResourceCd(row.resourceCd)).filter(Boolean))).filter((value) => !RETIRED_PLANNING_BOARD_RESOURCE_CDS.has(value) && isCategoryResource(value, category, policy)).sort((a, b) => a.localeCompare(b));
+export async function readPlanningResourceCandidates(client: DbClient, plant?: PlanningBoardPlant) {
+  const { codes, sendai } = await readResourcePlantCodes(client);
+  const scope = planningPlantScope(sendai, plant);
+  const candidates = [...codes].filter((cd) => scope.includes(cd) && !RETIRED_PLANNING_BOARD_RESOURCE_CDS.has(cd));
+  const resources = (category: GrindingPlanningBoardCategory, policy: Awaited<ReturnType<typeof getResourceCategoryPolicy>>) =>
+    candidates.filter((cd) => isCategoryResource(cd, category, policy)).sort((a, b) => a.localeCompare(b));
+  return { ...scope, resources };
 }

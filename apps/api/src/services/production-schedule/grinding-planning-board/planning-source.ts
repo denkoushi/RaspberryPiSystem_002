@@ -13,7 +13,7 @@ import { getResourceCategoryPolicy, normalizeProductionScheduleResourceCd } from
 import { PRODUCTION_SCHEDULE_DASHBOARD_ID } from '../constants.js';
 import type { GrindingPlanningBoardProgressRow } from '../grinding-planning-board-projection-input.types.js';
 import { resolveLeaderboardMaterializedWinnersWithGenerationCache } from '../leaderboard/leaderboard-materialized-winner-cache.js';
-import { dateValue, type PlanningSource, type RowDetail, uniqueFseibans } from './shared.js';
+import { dateValue, type planningPlantScope, type PlanningSource, type RowDetail, uniqueFseibans } from './shared.js';
 
 function planningDetailToRowDetail(row: LeaderboardScheduleRowSql): RowDetail {
   const detail = row.planningDetail;
@@ -42,16 +42,17 @@ export async function readPlanningSource(params: {
   siteKey: string;
   category: GrindingPlanningBoardCategory;
   fseibans: readonly string[];
+  plantScope?: ReturnType<typeof planningPlantScope> | Promise<ReturnType<typeof planningPlantScope>>;
   leaderboardGenerationToken?: string;
 }): Promise<PlanningSource> {
   const generationToken = params.leaderboardGenerationToken ?? await readGrindingPlanningBoardSnapshotGenerationToken();
   const order = uniqueFseibans(params.fseibans);
-  const [{ baseWhere, winnerRowIds }, { presence, policy }] = await Promise.all([
+  const [{ baseWhere, winnerRowIds }, { presence, policy }, plantScope] = await Promise.all([
     resolveLeaderboardMaterializedWinnersWithGenerationCache(prisma, { generationToken }),
     (async () => ({
       presence: await readScheduleRowPresence(),
       policy: order.length ? await getResourceCategoryPolicy({ siteKey: params.siteKey }) : undefined
-    }))()
+    }))(), params.plantScope
   ]);
   if (!policy) {
     return { baseWhere, generationToken, rows: [], details: new Map(), progressRows: [] };
@@ -61,7 +62,8 @@ export async function readPlanningSource(params: {
   const scopedRows = await fetchLeaderboardPlanningScopedParentRows({
     leaderboardMaterializedBaseWhere: dashboardWhere,
     winnerRowIds,
-    queryWhere: Prisma.sql`AND ("CsvDashboardRow"."rowData"->>'FSEIBAN') IN (${Prisma.join(order)})`,
+    queryWhere: Prisma.sql`AND ("CsvDashboardRow"."rowData"->>'FSEIBAN') IN (${Prisma.join(order)})
+      ${plantScope?.where() ?? Prisma.empty}`,
     categoryCondition: buildResourceCategoryCondition(params.category === 'all' ? undefined : params.category, policy),
     completionFilter: 'all'
   });
@@ -123,17 +125,19 @@ export async function readPlanningSource(params: {
     rows: identityRows.map((row) => ({ id: row.id, rowData: row.rowData, updatedAt: row.updatedAt })),
     details,
     pieceSets,
-    progressRows: buildPlanningProgressRows(progressRows, policy.cuttingExcludedResourceCds)
+    progressRows: buildPlanningProgressRows(progressRows, policy.cuttingExcludedResourceCds, plantScope)
   };
 }
 
 function buildPlanningProgressRows(
   rows: readonly LeaderboardPlanningProgressRowSql[],
-  cuttingExcludedResourceCds: readonly string[]
+  cuttingExcludedResourceCds: readonly string[],
+  plantScope?: ReturnType<typeof planningPlantScope>
 ): GrindingPlanningBoardProgressRow[] {
   return rows.flatMap((row) => {
     const fhincd = (row.fhincd ?? '').trim().toUpperCase();
     const resourceCd = normalizeProductionScheduleResourceCd(row.resourceCd ?? '');
+    if (plantScope && !plantScope.includes(resourceCd)) return [];
     // Keep progress population aligned with the existing due-management rule:
     // machine rows and excluded cutting resources are not process parts.
     if (fhincd.startsWith('MH') || fhincd.startsWith('SH') || (resourceCd != null && cuttingExcludedResourceCds.includes(resourceCd))) return [];

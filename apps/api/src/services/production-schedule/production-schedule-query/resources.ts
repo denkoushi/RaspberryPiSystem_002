@@ -1,3 +1,4 @@
+import type { PlanningBoardPlant } from '../grinding-planning-board/shared.js';
 import { logger } from '../../../lib/logger.js';
 import { toUpperTrimmedCode as normalizeResourceCd } from '../../../lib/string-normalize.js';
 import { prisma } from '../../../lib/prisma.js';
@@ -86,12 +87,16 @@ async function queryResourceCds(): Promise<string[]> {
 }
 
 export async function listProductionScheduleResources(scope: {
+  plant?: PlanningBoardPlant;
   siteKey?: string;
   deviceScopeKey?: string;
 }): Promise<ProductionScheduleResourceListResult> {
-  const [allResourceCds, sendaiResourceCds] = await Promise.all([getResourceCdsWithCache(), getSendaiResourceCds()]);
-  // 生産スケジュールには仙台工場の資源も混ざるため、選択肢からは外す。
-  const resourceCds = allResourceCds.filter((resourceCd) => !sendaiResourceCds.has(normalizeResourceCd(resourceCd)));
+  const [allResourceCds, sendaiResourceCds] = await Promise.all([
+    scope.plant === 'sendai' ? [] : getResourceCdsWithCache(), getSendaiResourceCds()
+  ]);
+  // 通常の資源選択肢は三島のまま。製番ボードは仙台の機械名もマスタから引く。
+  const resourceCds = scope.plant === 'sendai' ? [...sendaiResourceCds] :
+    allResourceCds.filter((resourceCd) => !sendaiResourceCds.has(normalizeResourceCd(resourceCd)));
   const policy = await getResourceCategoryPolicy(scope);
   const resourceNameMap = await getResourceNameMapByResourceCds(resourceCds);
   const resourceItems = resourceCds.map((resourceCd) => ({

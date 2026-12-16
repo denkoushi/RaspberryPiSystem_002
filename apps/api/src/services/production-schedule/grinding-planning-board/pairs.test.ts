@@ -12,6 +12,9 @@ const mocks = vi.hoisted(() => ({
 }));
 vi.mock('../../../lib/prisma.js', () => ({ prisma: {
   $queryRaw: mocks.raw,
+  productionScheduleResourceMaster: { findMany: async () => [
+    { resourceCd: 'BKPL', resourceGroupCd: 'S-1' }, { resourceCd: 'A5M', resourceGroupCd: 'S-2' }
+  ] },
   $transaction: mocks.transaction,
   productionScheduleGrindingPlanningBoardPair: { findMany: mocks.pairs },
   productionScheduleGrindingPlanningBoardArrival: { findMany: async () => [] },
@@ -74,7 +77,7 @@ async function readFirst(counterparts: GrindingPlanningBoardItem[], options: {
   const items = [own, ...counterparts];
   const snapshotId = snapshotStore.create({
     siteKey, locationKey: siteKey, generationToken: 'generation', partialOrdering: false,
-    filterFingerprint: JSON.stringify({ scheduleSource: 'both', excludedFseibans: [], dueSource: 'excel', siteKey,
+    filterFingerprint: JSON.stringify({ plant: 'mishima', scheduleSource: 'both', excludedFseibans: [], dueSource: 'excel', siteKey,
       category, view, fseibans: ['lot'], completionFilter, includeLoad: false, includePieces,
       includeLaneRevisions: includePieces, includeMountedSeibans: false }),
     orderedRowIds: items.filter((row) => completionFilter === 'all' || !row.isCompleted).map((row) => row.itemId),
@@ -194,6 +197,15 @@ it('lists distinct grinding part names and codes', async () => {
   const [query] = mocks.raw.mock.calls[0];
   expect(query.sql).toContain('SELECT DISTINCT part_name AS "partName", part_code AS "partCode"');
   expect(query.values).toEqual(expect.arrayContaining(['305', '581', '589']));
+  expect(query.values).not.toContain('BKPL');
+});
+
+it('uses only Sendai grinding resources in the Sendai picker', async () => {
+  await getPlanningPairCandidates('sendai');
+  const query = mocks.raw.mock.lastCall![0];
+  expect(query.values).toContain('BKPL');
+  expect(query.values).not.toContain('305');
+  expect(query.values).not.toContain('A5M');
 });
 
 it('lists the target grinding parts with distinct serial-number counts per name and code', async () => {

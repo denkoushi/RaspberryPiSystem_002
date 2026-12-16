@@ -23,6 +23,10 @@ vi.mock('../grinding-planning-board/source.js', async (original) => ({
   readMasterResourceCds: mocks.master, readWinnerRowsByFseibans: mocks.winnerRows, readOverrides: mocks.overrides,
   readWinnerProgressRows: mocks.progressRows, readRowDetails: mocks.details, readRowCompletionFlags: mocks.completionFlags, readRanks: async () => ({ rows: new Map() })
 }));
+vi.mock('../resource-master.service.js', async (original) => ({
+  ...await original<typeof import('../resource-master.service.js')>(),
+  readResourcePlantCodes: async () => ({ codes: new Set(await mocks.master()), sendai: new Set<string>() }), getSendaiResourceCds: async () => new Set<string>()
+}));
 vi.mock('../grinding-planning-board/write.js', () => ({
   resolveCurrentProjectionInTransaction: mocks.current, writeOverrideIfChanged: mocks.save, projectCurrentItems: mocks.project
 }));

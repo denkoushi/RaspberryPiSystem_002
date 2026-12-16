@@ -2,6 +2,8 @@ import clsx from 'clsx';
 import { useEffect, useLayoutEffect, useRef, useState, useTransition } from 'react';
 import { createPortal } from 'react-dom';
 
+import { KioskPlantToggleButton } from '../plant/KioskPlantToggleButton';
+
 import { PlanningBoardPinIcon } from './gantt/PlanningBoardPinIcon';
 import { PlanningBoardSeibanDrawerButton } from './gantt/planningBoardSeibanDrawer';
 import { GANTT_SCALES, ganttScaleLabel } from './gantt/usePersistedPlanningBoardGanttScale';
@@ -23,6 +25,7 @@ import type { UnitOrderMethod } from './gantt/planningBoardUnitOrder';
 import type { PlanningBoardGanttMode } from './gantt/usePersistedPlanningBoardGanttMode';
 import type { PlanningBoardGanttScale } from './gantt/usePersistedPlanningBoardGanttScale';
 import type { PlanningBoardAllocation, PlanningBoardStatus } from './types';
+import type { PlanningBoardPlant } from '../../../api/domains/production-schedule/grinding-planning-board';
 import type {
   GrindingPlanningBoardCategory,
   GrindingPlanningBoardScheduleSource,
@@ -124,6 +127,8 @@ export type PlanningBoardToolbarProps = {
   canUndoOrder?: boolean;
   overlapCount?: number;
   onNextOverlap?: () => void;
+  plant?: PlanningBoardPlant;
+  onPlantChange?: (plant: PlanningBoardPlant) => void;
   scheduleSource?: GrindingPlanningBoardScheduleSource;
   onScheduleSourceChange?: (source: GrindingPlanningBoardScheduleSource) => void;
   category: GrindingPlanningBoardCategory;
@@ -153,7 +158,7 @@ export type PlanningBoardToolbarProps = {
 const formatWait = (minutes: number) => `${Math.floor(minutes / 60)}時間${String(minutes % 60).padStart(2, '0')}分`;
 
 export function PlanningBoardToolbar({
-  scheduleSource = 'both', onScheduleSourceChange,
+  plant = 'mishima', onPlantChange, scheduleSource = 'both', onScheduleSourceChange,
   onOrderScan, focusedSeiban = null, onClearSeibanFocus,
   largeScreen = false, onToggleLargeScreen,
   scawEnabled = false, onToggleScawMode,
@@ -260,6 +265,7 @@ export function PlanningBoardToolbar({
     <div className="relative">
     <div ref={toolbar} data-planning-board-toolbar className="[&_button[aria-disabled=true]]:opacity-55 flex group-data-[top-hidden]/board:hidden h-[66px] min-w-0 flex-nowrap items-center gap-2 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden rounded-lg border border-slate-800 bg-slate-925 px-2 py-1.5">
       <PlanningBoardSeibanDrawerButton count={registeredCount} onClick={onOpenDrawer} disabled={Boolean(orderPreview)} className="min-h-11 pr-2" />
+      <KioskPlantToggleButton plant={plant} disabled={scopeDisabled} onPlantChange={onPlantChange} />
       <PlanningBoardDropdown ariaLabel="区分" value={scheduleSource}
         closedLabel={scheduleSource === 'both' ? '一般・D社' : scheduleSource === 'general' ? '一般' : 'D社'}
         options={SCHEDULE_SOURCE_OPTIONS}
@@ -327,7 +333,7 @@ export function PlanningBoardToolbar({
       {!orderPreview && <button type="button" aria-pressed={scawEnabled} disabled={scopeDisabled} onClick={onToggleScawMode}
         className={clsx('grid h-[46px] w-[46px] shrink-0 place-items-center rounded-md border text-[11px] font-bold', scawEnabled ? 'border-sky-300 bg-sky-400 text-slate-950' : 'border-slate-600 text-sky-300')}>SCAW</button>}
       {(!onToggleGantt || !ganttEnabled) && pairsButton}
-      {pairsOpen && <PlanningBoardPairsDialog onClose={() => setPairsOpen(false)} />}
+      {pairsOpen && <PlanningBoardPairsDialog plant={plant} onClose={() => setPairsOpen(false)} />}
       {onOrderScan && <PlanningBoardOrderScan onScan={onOrderScan} />}
       {!ganttEnabled && focusedSeiban && <div className="flex shrink-0 items-center gap-1 rounded-md border border-slate-600 pl-2 text-sm">
         <span>製番 {focusedSeiban}</span>

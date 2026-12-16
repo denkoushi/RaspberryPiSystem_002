@@ -114,6 +114,23 @@ describe('grinding planning board requests', () => {
       .toContainEqual(expect.objectContaining({ scheduleSource }));
   });
 
+  it('separates plants in each page, load and board cache key', async () => {
+    const keys = productionScheduleQueryKeys;
+    const mishima = { category: 'all', view: 'resource', plant: 'mishima' } as const;
+    const sendai = { ...mishima, plant: 'sendai' } as const;
+    expect(keys.grindingPlanningBoard(sendai)).not.toEqual(keys.grindingPlanningBoard(mishima));
+    expect(keys.grindingPlanningBoardSnapshot(sendai)).not.toEqual(keys.grindingPlanningBoardSnapshot(mishima));
+    expect(keys.grindingPlanningBoardSeibanCandidates(sendai)).not.toEqual(keys.grindingPlanningBoardSeibanCandidates(mishima));
+    expect(keys.grindingPlanningBoardLoad('all', 'both', 'sendai')).not.toEqual(keys.grindingPlanningBoardLoad('all', 'both', 'mishima'));
+    expect(keys.grindingPlanningBoardProcessChips([], 'both', 'sendai')).not.toEqual(keys.grindingPlanningBoardProcessChips([], 'both', 'mishima'));
+    const first = { items: [{ itemId: 'first' }], sourceRevision: 'r1', snapshotId: 's1', nextCursor: '1' };
+    get.mockResolvedValueOnce({ data: first }).mockResolvedValueOnce({ data: { ...first, items: [], nextCursor: null } })
+      .mockResolvedValueOnce({ data: { load: [] } });
+    await getKioskGrindingPlanningBoardSnapshot(sendai);
+    await getKioskGrindingPlanningBoardLoad('all', 'both', 'sendai');
+    expect(get.mock.calls.map(([, config]) => config.params.plant)).toEqual(['sendai', 'sendai', 'sendai']);
+  });
+
   it('does not request chips for an empty board', async () => {
     await expect(getKioskGrindingPlanningBoardProcessChips({ parts: [] })).resolves.toEqual({ chipsByPartKey: {} });
     expect(post).not.toHaveBeenCalled();

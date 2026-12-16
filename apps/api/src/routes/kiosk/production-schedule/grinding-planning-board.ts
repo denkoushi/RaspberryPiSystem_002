@@ -9,7 +9,7 @@ import { prisma } from '../../../lib/prisma.js';
 import { createPlanningTestBar, getPlanningTestBarPartCandidates, mutatePlanningTestBar, projectPlanningTestBar } from '../../../services/production-schedule/grinding-planning-board/test-bars.js';
 import { PRODUCTION_SCHEDULE_DASHBOARD_ID } from '../../../services/production-schedule/constants.js';
 import { createPlanningPair, deletePlanningPair, getPlanningPairCandidates, getPlanningPairStatus, getPlanningPairSuggestions, readPlanningPairs } from '../../../services/production-schedule/grinding-planning-board/pairs.js';
-import { grindingPlanningBoardDueSourceSchema } from '../../../services/production-schedule/grinding-planning-board/shared.js';
+import { grindingPlanningBoardDueSourceSchema, planningBoardPlantSchema } from '../../../services/production-schedule/grinding-planning-board/shared.js';
 import { readGrindingPlanningBoardArrivalRevision } from '../../../services/production-schedule/grinding-planning-board/read-arrival-revision.js';
 import { readScheduleSourceExcludedFseibans } from '../../../services/production-schedule/grinding-planning-board/schedule-source.js';
 import { getGrindingPlanningBoardResourceMinutes, updateGrindingPlanningBoardResourceMinutesSource, updateGrindingPlanningBoardResourcePartMinutes, resourceMinutesSourceSchema, resourcePartMinutesSchema } from '../../../services/production-schedule/grinding-planning-board-resource-minutes.service.js';
@@ -54,6 +54,7 @@ const pairPartNameSchema = z.string().refine((name) => Boolean(name.trim()) && !
 const pairPartCodeSchema = pairPartNameSchema.transform((code) => code.trim());
 
 const querySchema = z.object({
+  plant: planningBoardPlantSchema.optional(),
   scheduleSource: scheduleSourceSchema,
   dueSource: grindingPlanningBoardDueSourceSchema,
   view: z.enum(['seiban', 'resource']).default('seiban'),
@@ -283,6 +284,7 @@ export async function registerProductionScheduleGrindingPlanningBoardRoute(
     const scope = deps.resolveLocationScopeContext(clientDevice);
     const query = querySchema.parse(request.query);
     return getGrindingPlanningBoard({
+      plant: query.plant,
       scheduleSource: query.scheduleSource,
       dueSource: query.dueSource,
       siteKey: scope.siteKey,
@@ -357,8 +359,8 @@ export async function registerProductionScheduleGrindingPlanningBoardRoute(
     const { clientDevice } = await deps.requireClientDevice(request.headers['x-client-key']);
     const scope = deps.resolveLocationScopeContext(clientDevice);
     // Older clients may send includePieces; load always includes pieces, so accept and ignore it.
-    const query = z.object({ scheduleSource: scheduleSourceSchema, category: grindingPlanningBoardCategorySchema, includePieces: z.enum(['true', 'false']).optional().transform((value) => value === 'true') }).parse(request.query);
-    return getGrindingPlanningBoardLoad({ siteKey: scope.siteKey, category: query.category, scheduleSource: query.scheduleSource });
+    const query = z.object({ plant: planningBoardPlantSchema.optional(), scheduleSource: scheduleSourceSchema, category: grindingPlanningBoardCategorySchema, includePieces: z.enum(['true', 'false']).optional().transform((value) => value === 'true') }).parse(request.query);
+    return getGrindingPlanningBoardLoad({ plant: query.plant, siteKey: scope.siteKey, category: query.category, scheduleSource: query.scheduleSource });
   });
 
   app.get('/kiosk/production-schedule/grinding-planning-board/seiban/:fseiban/due-detail', { config: { rateLimit: TERMINAL_ROUTE_RATE_LIMIT } }, async (request) => {
@@ -388,6 +390,7 @@ export async function registerProductionScheduleGrindingPlanningBoardRoute(
     return getPlanningTestBarPartCandidates({ siteKey: scope.siteKey, resourceCd: 'resourceCd' in query ? query.resourceCd : undefined });
   });
 
+  const pairQuery = z.object({ plant: planningBoardPlantSchema.optional() });
   const pairsPath = '/kiosk/production-schedule/grinding-planning-board/pairs';
   app.get(pairsPath, { config: { rateLimit: TERMINAL_ROUTE_RATE_LIMIT } }, async (request) => {
     const { clientDevice } = await deps.requireClientDevice(request.headers['x-client-key']);
@@ -396,16 +399,16 @@ export async function registerProductionScheduleGrindingPlanningBoardRoute(
   });
   app.get(`${pairsPath}/candidates`, { config: { rateLimit: TERMINAL_ROUTE_RATE_LIMIT } }, async (request) => {
     await deps.requireClientDevice(request.headers['x-client-key']);
-    return getPlanningPairCandidates();
+    return getPlanningPairCandidates(pairQuery.parse(request.query).plant);
   });
   app.get(`${pairsPath}/status`, { config: { rateLimit: TERMINAL_ROUTE_RATE_LIMIT } }, async (request) => {
     await deps.requireClientDevice(request.headers['x-client-key']);
-    return getPlanningPairStatus();
+    return getPlanningPairStatus(pairQuery.parse(request.query).plant);
   });
   app.get(`${pairsPath}/suggestions`, { config: { rateLimit: TERMINAL_ROUTE_RATE_LIMIT } }, async (request) => {
     await deps.requireClientDevice(request.headers['x-client-key']);
-    const { partCode } = z.object({ partCode: pairPartCodeSchema }).parse(request.query);
-    return getPlanningPairSuggestions(partCode);
+    const { partCode, plant } = pairQuery.extend({ partCode: pairPartCodeSchema }).parse(request.query);
+    return getPlanningPairSuggestions(partCode, plant);
   });
   app.post(pairsPath, { config: { rateLimit: TERMINAL_ROUTE_RATE_LIMIT } }, async (request) => {
     const { clientDevice } = await deps.requireClientDevice(request.headers['x-client-key']);
