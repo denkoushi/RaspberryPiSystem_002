@@ -204,4 +204,35 @@ describe.runIf(BROWSER)('weekly summary PDF (real browser)', () => {
       await context.close();
     }
   }, 120_000);
+  it('(i) 端末が多くて機器台帳が1ページに入らなくても、縮めずに次のページへ続ける', async () => {
+    const row = (group: string, i: number) => ({ group, name: `raspberrypi4-kiosk-${i}`, body: 'Raspberry Pi 4 Model B Rev 1.5', cpu: 'Cortex-A72', memory: '4GB', storage: 'SDSQXAV-128G', storageType: 'microSD', capacity: '128GB' });
+    const clients = [row('サーバー', 0), ...Array.from({ length: 60 }, (_, i) => row('キオスク', i)), ...Array.from({ length: 12 }, (_, i) => row('サイネージ', i))];
+    const network = Array.from({ length: 20 }, () => ({ role: '中継機', maker: 'BUFFALO', model: 'WSR-2533DHPL', spec: 'Wi-Fi 5' }));
+    const data = { ...makePageData(EMPTY), ledger: { clients, network } };
+    const pdf = await renderWeeklySummaryPdf(await browserPool.getSharedChromium(), data);
+    const page = await (await browserPool.getSharedChromium()).newPage();
+    try {
+      await page.setContent(buildWeeklySummaryHtml(data));
+      // 続きのページも、最初の行の上に分類の見出し(キオスク などの行か「ネットワーク機器」)がある
+      const ledger = (await page.evaluate(`(() => { const t = [...document.querySelectorAll('.ledger')]; return { pages: t.length, rows: t.reduce((a, e) => a + e.querySelectorAll('tbody tr:not(.g)').length, 0), zoom: t.some((e) => e.style.zoom), headed: t.every((e) => { const f = e.querySelector('tbody tr, .ch'); return f.matches('tr.g, .ch'); }) }; })()`)) as Record<string, unknown>;
+      expect(pageCount(pdf)).toBeGreaterThan(2);
+      expect(ledger).toEqual({ pages: expect.any(Number), rows: clients.length + network.length, zoom: false, headed: true });
+      expect(ledger.pages).toBeGreaterThan(2);
+    } finally {
+      await page.close();
+    }
+  }, 120_000);
+  it('(j) 「検査図面登録前に加工」の斜線があっても、PDF にページ全体の画像が入らない', async () => {
+    const { pdf } = await renderReal(NORMAL);
+    const page = await (await browserPool.getSharedChromium()).newPage();
+    try {
+      await page.setContent(buildWeeklySummaryHtml(makePageData(NORMAL)));
+      const marks = (await page.evaluate(`[...document.querySelectorAll('section .q-before')].map((e) => e.querySelectorAll('svg path').length)`)) as number[];
+      expect(marks.length).toBeGreaterThan(0);
+      expect(marks.every((n) => n === 1)).toBe(true);
+    } finally {
+      await page.close();
+    }
+    expect(pdf.toString('latin1')).not.toMatch(/\/Subtype\s*\/Image/);
+  }, 120_000);
 });
