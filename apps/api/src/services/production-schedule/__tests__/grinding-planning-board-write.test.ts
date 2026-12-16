@@ -196,6 +196,18 @@ describe('atomic resource move with real item projection', () => {
     expect(mocks.tx.productionScheduleGrindingPlanningBoardOverride.upsert).not.toHaveBeenCalled();
   });
 
+  it('still returns a moved bar to its own retired machine (undo)', async () => {
+    const source = { ...row, rowData: { ...row.rowData, FSIGENCD: '582' } };
+    overrides = new Map([[itemKey, savedOverride({ overrideResourceCd: '305' })]]);
+    mocks.source.readWinnerRowsByIds.mockResolvedValue([source]);
+    mocks.source.readWinnerRowsByLogicalKeyFseibans.mockResolvedValue([source]);
+    mocks.tx.productionScheduleResourceMaster.findMany.mockResolvedValue([{ resourceCd: '305' }, { resourceCd: '582' }]);
+    const [item] = projectGrindingPlanningBoard({ rows: [source], details: new Map([['row', detail]]),
+      ranks: { rows: new Map() }, overrides, seibanOrder: ['S'], category: 'grinding', isResourceInCategory: () => true }).items;
+    const saved = await updateGrindingPlanningBoardOverrides({ siteKey: 'site', sourceRevision: 'board', items: [{ ...ref(item!), resourceCd: '582' }] });
+    expect(saved.items[0]?.effectiveResourceCd).toBe('582');
+  });
+
   it('matches overrides then bulk, checks the moving revision only before the override, and takes union locks once', async () => {
     const before = new Map(overrides);
     const items = project(); const moved = items.find((item) => item.itemId === itemKey)!;

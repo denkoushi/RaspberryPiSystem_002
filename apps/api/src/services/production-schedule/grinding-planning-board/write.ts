@@ -162,9 +162,11 @@ async function applyOverridesInTransaction(params: { entryOrder?: true; lockedCu
       else {
         const candidate = normalizeProductionScheduleResourceCd(request.resourceCd);
         const sourceCategory: GrindingPlanningBoardCategory = isProductionScheduleGrindingResourceCd(item.originalResourceCd ?? '', params.policy) ? 'grinding' : 'cutting';
-        if (!current.masterResourceCds.has(candidate)) throw new ApiError(400, '資源マスタに存在しない資源CDです', undefined, 'UNKNOWN_RESOURCE');
-        if (!isCategoryResource(candidate, sourceCategory, params.policy)) throw new ApiError(400, '同じ工程区分の資源CDを指定してください', undefined, 'RESOURCE_CATEGORY_MISMATCH');
         const original = normalizeProductionScheduleResourceCd(item.originalResourceCd ?? '');
+        // A retired machine is refused as a new destination; returning to the row's own machine (undo) or staying put still passes.
+        const keepsRetired = RETIRED_PLANNING_BOARD_RESOURCE_CDS.has(candidate) && (candidate === original || candidate === item.effectiveResourceCd);
+        if (!current.masterResourceCds.has(candidate) && !keepsRetired) throw new ApiError(400, '資源マスタに存在しない資源CDです', undefined, 'UNKNOWN_RESOURCE');
+        if (!isCategoryResource(candidate, sourceCategory, params.policy)) throw new ApiError(400, '同じ工程区分の資源CDを指定してください', undefined, 'RESOURCE_CATEGORY_MISMATCH');
         if (current.sendaiResourceCds.has(original) !== current.sendaiResourceCds.has(candidate)) {
           throw new ApiError(400, '同じ工場の資源CDを指定してください', undefined, 'RESOURCE_PLANT_MISMATCH');
         }

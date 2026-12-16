@@ -239,8 +239,6 @@ export async function readMasterResourceCds(client: DbClient): Promise<Set<strin
   return new Set(rows.map((row) => normalizeProductionScheduleResourceCd(row.resourceCd)).filter(Boolean));
 }
 
-export { RETIRED_PLANNING_BOARD_RESOURCE_CDS };
-
 export async function readPlanningResourceCandidates(client: DbClient, plant?: PlanningBoardPlant) {
   const { codes, sendai } = await readResourcePlantCodes(client);
   const scope = planningPlantScope(sendai, plant);
