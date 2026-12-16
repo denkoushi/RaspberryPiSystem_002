@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { buildGrindingPlanningBoardRowItemId } from '../grinding-planning-board-projection.js';
 import { getGrindingPlanningBoardDueScope, updateGrindingPlanningBoardDueScope } from '../grinding-planning-board-due-scope.service.js';
 
@@ -82,5 +82,49 @@ describe('scope due override priority', () => {
     } });
     const write = mocks.tx.productionScheduleGrindingPlanningBoardOverride.upsert.mock.calls[0][0];
     for (const data of [write.create, write.update]) expect(data.overrideDueDateSetAt).toBeNull();
+  });
+});
+
+describe('clearing a processing due resets the rank only when the shown date changes', () => {
+  const upsert = mocks.tx.productionScheduleGrindingPlanningBoardOverride.upsert;
+  beforeEach(() => {
+    // The clear falls back to the seiban due 11-02, but the stored override loses its timestamp, so the bar shows Excel 11-13.
+    mocks.tx.productionScheduleSeibanDueDate.findUnique.mockResolvedValue({ dueDate: new Date('2026-11-02'), updatedAt: new Date('2026-11-01') });
+    mocks.tx.productionSchedulePartProcessingType.findMany.mockResolvedValue([{ fhincd: 'P', processingType: 'processing', updatedAt: null }]);
+  });
+  afterEach(() => {
+    mocks.tx.productionScheduleSeibanDueDate.findUnique.mockResolvedValue(null);
+    mocks.tx.productionScheduleRowNote.findMany.mockResolvedValue([]);
+  });
+  async function clearProcessingDue() {
+    const before = await getGrindingPlanningBoardDueScope(params);
+    await updateGrindingPlanningBoardDueScope({ ...params, request: {
+      scope: { kind: 'processing', processingType: 'processing' }, dueDate: '', sourceGenerationToken: before.sourceGenerationToken, scopeRevision: before.scopeRevision
+    } });
+  }
+
+  it('resets the rank when the bar goes from the manual date back to the Excel date', async () => {
+    mocks.tx.productionScheduleGrindingPlanningBoardOverride.findMany.mockResolvedValue([override(new Date('2026-11-09'))]);
+    await clearProcessingDue();
+    expect(upsert.mock.calls[0]?.[0].update).toMatchObject({ alternateRank: null, overrideDueDateSetAt: null });
+  });
+
+  it('keeps the rank when the bar already shows the Excel date and keeps showing it', async () => {
+    mocks.tx.productionScheduleGrindingPlanningBoardOverride.findMany.mockResolvedValue([override(null)]);
+    await clearProcessingDue();
+    expect(upsert).not.toHaveBeenCalled();
+  });
+
+  it('clears the timestamp even when the card has no rank to reset', async () => {
+    mocks.tx.productionScheduleGrindingPlanningBoardOverride.findMany.mockResolvedValue([{ ...override(new Date('2026-11-09')), alternateRank: null }]);
+    await clearProcessingDue();
+    expect(upsert.mock.calls[0]?.[0].update).toMatchObject({ overrideDueDateSetAt: null });
+  });
+
+  it('reads the row-note due as the board does: a note edit after the Excel change is not a due edit', async () => {
+    mocks.tx.productionScheduleRowNote.findMany.mockResolvedValue([{ csvDashboardRowId: 'row', dueDate: new Date('2026-11-02'), processingType: null, updatedAt: new Date('2026-11-10') }]);
+    mocks.tx.productionScheduleGrindingPlanningBoardOverride.findMany.mockResolvedValue([override(new Date('2026-11-09'))]);
+    await clearProcessingDue();
+    expect(upsert.mock.calls[0]?.[0].update).toMatchObject({ alternateRank: null });
   });
 });

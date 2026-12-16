@@ -19,7 +19,7 @@ import { presentDueManagementSeibanDetail, type PartEffectiveDueDate, type Prese
 import { isValidDueDateText, listSeibanRowIdsForWriteback } from './due-date-writeback.service.js';
 import { readLeaderboardShellSnapshotGenerationToken } from './leaderboard/leaderboard-shell-snapshot-generation.js';
 import { resolveBoardDueDate } from './d-schedule-minutes/resolve-board-due-date.js';
-import { buildGrindingPlanningBoardRowItemId, isGrindingPlanningBoardDueOverrideActive } from './grinding-planning-board-projection.js';
+import { buildGrindingPlanningBoardRowItemId, isGrindingPlanningBoardDueOverrideActive, resolveGrindingPlanningBoardParentDueDate } from './grinding-planning-board-projection.js';
 import { ensurePlanningBoardState, lockState } from './grinding-planning-board/state.js';
 import { resolvePieceOverrideBase } from './grinding-planning-board/piece-override-base.js';
 import { acquireProductionScheduleParentRowLockInTransaction } from './order-assignment/production-schedule-parent-row-lock.service.js';
@@ -181,6 +181,7 @@ async function readSnapshotParts(params: { client: DbClient; siteKey: string; fs
     processingMappings,
     baseDueByRowId: new Map(metadata.map((row) => [row.rowId, { dueDate: row.dueDate, plannedEndDate: row.plannedEndDate }])),
     originalProcessing: new Map(originalProcessing.map((row) => [row.processingType, row.dueDate] as const)),
+    originalProcessingRows: new Map(originalProcessing.map((row) => [row.processingType, row] as const)),
     originalSeiban
   };
 }
@@ -314,8 +315,15 @@ export async function getGrindingPlanningBoardDueScope(params: { siteKey: string
 // dueSetAt is null when the request clears the due: clearing returns the card to the Excel date.
 type TargetWrite = { itemKey: string; parentKey: string; nextDueDate?: Date | null; dueDateCleared?: boolean | null; resetRank: boolean; dueOverrideActive: boolean; dueSetAt: Date | null };
 
+/** Same rule as BOARD_MANUAL_UPDATED_AT_SQL: the update time of the seiban/processing due that produced the row-note due. */
+function boardManualUpdatedAt(noteDue: Date | null | undefined, processingDue: OriginalProcessingRow | undefined, seibanDue: { dueDate: Date | null; updatedAt: Date } | null): Date | null {
+  if (noteDue == null) return null;
+  if (processingDue != null && processingDue.dueDate.getTime() === noteDue.getTime()) return processingDue.updatedAt;
+  return seibanDue?.dueDate != null && seibanDue.dueDate.getTime() === noteDue.getTime() ? seibanDue.updatedAt : null;
+}
+
 function buildWriteTargets(params: { before: Awaited<ReturnType<typeof readSnapshotParts>>; scope: GrindingPlanningBoardDueScope; dueDate: Date | null; scopesAfter: readonly ScopeRow[] }): TargetWrite[] {
-  const { rows, excelDue, pieceSets, overrides, noteMap, supplementMap, processingMappings, originalProcessing, originalSeiban } = params.before;
+  const { rows, excelDue, pieceSets, overrides, noteMap, supplementMap, processingMappings, originalProcessing, originalProcessingRows, originalSeiban } = params.before;
   const originalSeibanDue = originalSeiban?.dueDate ?? null;
   const overrideMap = new Map(overrides.map((row) => [row.itemKey, row]));
   const processingMap = new Map(processingMappings.map((row) => [row.fhincd, row.processingType]));
@@ -358,17 +366,22 @@ function buildWriteTargets(params: { before: Awaited<ReturnType<typeof readSnaps
     const keys = [parentKey, ...(pieceSets.get(encodeSessakuPieceKey(sessakuPieceKeyFromRow(row.rowData)))?.pieces ?? []).flatMap(sessakuPieceItemIds)];
     for (const key of keys) {
     const placement = resolvePieceOverrideBase(overrideMap, key, parentKey);
-    const baseText = resolveBoardDueDate({ source: 'excel', itemOverride: null, manualDueDate: dateText(noteMap.get(row.id)?.dueDate), manualUpdatedAt: noteMap.get(row.id)?.updatedAt ?? null, excelDueDate: dateText(excelDue?.partsCompleteDate), excelChangedAt: excelDue?.excelChangedAt ?? null, scawPlannedEndDate: dateText(supplementMap.get(row.id)?.plannedEndDate) });
+    const note = noteMap.get(row.id);
+    const rowProcessingType = processingMap.get(rowValue(asRowData(row.rowData), 'FHINCD')) ?? note?.processingType ?? null;
+    const manualUpdatedAt = boardManualUpdatedAt(note?.dueDate, rowProcessingType == null ? undefined : originalProcessingRows.get(rowProcessingType), originalSeiban);
+    const baseText = resolveBoardDueDate({ source: 'excel', itemOverride: null, manualDueDate: dateText(note?.dueDate), manualUpdatedAt, excelDueDate: dateText(excelDue?.partsCompleteDate), excelChangedAt: excelDue?.excelChangedAt ?? null, scawPlannedEndDate: dateText(supplementMap.get(row.id)?.plannedEndDate) });
     const base = baseText ? dateValue(baseText) : null;
     const active = activeDueOverride(placement, excelDue);
-    const before = active?.dueDateCleared === true
-      ? supplementMap.get(row.id)?.plannedEndDate ?? null
-      : active?.overrideDueDate ?? base;
-    const after = processingClearFallsBackToCsv
-      ? supplementMap.get(row.id)?.plannedEndDate ?? null
-      : nextParentDate ?? base;
-    const changed = before?.getTime() !== after?.getTime();
-    writes.push({ dueSetAt, dueOverrideActive: active !== undefined, itemKey: key, parentKey, nextDueDate: processingClearFallsBackToCsv ? null : nextParentDate, dueDateCleared: processingClearFallsBackToCsv ? true : params.scope.kind === 'processing' || params.scope.kind === 'seiban' ? false : placement?.dueDateCleared ?? null, resetRank: changed });
+    const nextDueDate = processingClearFallsBackToCsv ? null : nextParentDate;
+    const dueDateCleared = processingClearFallsBackToCsv ? true : params.scope.kind === 'processing' || params.scope.kind === 'seiban' ? false : placement?.dueDateCleared ?? null;
+    // Compare the dates the board shows before and after, with the same rule as the bar,
+    // so a write that leaves an inactive (timestamp-less) override keeps showing the Excel date.
+    const shown = (override: Parameters<typeof resolveGrindingPlanningBoardParentDueDate>[0]['override']) => resolveGrindingPlanningBoardParentDueDate({
+      originalParentDueDate: base, plannedEndDate: supplementMap.get(row.id)?.plannedEndDate ?? null, override,
+      excelDueDate: excelDue?.partsCompleteDate, excelChangedAt: excelDue?.excelChangedAt
+    });
+    const changed = shown(placement) !== shown({ overrideDueDate: nextDueDate, dueDateCleared, overrideDueDateSetAt: dueSetAt });
+    writes.push({ dueSetAt, dueOverrideActive: active !== undefined, itemKey: key, parentKey, nextDueDate, dueDateCleared, resetRank: changed });
     }
   }
   if (params.scope.kind === 'processing' && !matchedProcessing) {
@@ -383,7 +396,8 @@ async function writeTargetOverride(client: Prisma.TransactionClient, siteKey: st
   const nextDueDate = target.nextDueDate === undefined ? placement?.overrideDueDate ?? null : target.nextDueDate;
   const nextDueDateCleared = target.dueDateCleared === undefined ? placement?.dueDateCleared ?? null : target.dueDateCleared;
   const overrideDueDateSetAt = target.dueSetAt;
-  const changed = (!target.dueOverrideActive && overrideDueDateSetAt != null) || (target.nextDueDate !== undefined && (placement?.overrideDueDate?.getTime() !== nextDueDate?.getTime())) || (placement?.dueDateCleared ?? null) !== nextDueDateCleared;
+  // Clearing the timestamp is a change too: it is what returns the card to the Excel date.
+  const changed = (!target.dueOverrideActive && overrideDueDateSetAt != null) || (overrideDueDateSetAt == null && placement?.overrideDueDateSetAt != null) || (target.nextDueDate !== undefined && (placement?.overrideDueDate?.getTime() !== nextDueDate?.getTime())) || (placement?.dueDateCleared ?? null) !== nextDueDateCleared;
   const nextRank = target.resetRank && !current?.entered ? null : placement?.alternateRank ?? null;
   if (!changed && nextRank === (placement?.alternateRank ?? null)) return;
   await client.productionScheduleGrindingPlanningBoardOverride.upsert({
