@@ -207,6 +207,12 @@ async function applyOverridesInTransaction(params: { entryOrder?: true; lockedCu
       throw new ApiError(400, '取り付ける切削の加工機を指定してください', undefined, 'INVALID_MOUNT_RESOURCE');
     }
     if (request.mountedPalletNo != null && typeof request.mountedResourceCd !== 'string') throw new ApiError(400, 'パレット番号は取り付けと一緒に指定してください', undefined, 'INVALID_MOUNT_PALLET');
+    if (request.expectedMountedResourceCd !== undefined) {
+      // Same visibility rule as the board read: a mount on another machine is not shown.
+      const mount = await params.client.productionScheduleGrindingPlanningBoardMount.findUnique({ where: { sourceRowId_itemKey: { sourceRowId: item.sourceRowId, itemKey: item.itemId } }, select: { resourceCd: true } });
+      const shown = mount && mount.resourceCd === item.effectiveResourceCd ? mount.resourceCd : null;
+      if (shown !== request.expectedMountedResourceCd) throw new ApiError(409, '取り付け状態が更新されています。再読み込みしてください', undefined, 'STALE_PLANNING_BOARD_ITEM');
+    }
     if (item.effectiveResourceCd && (resourceChanged || request.entered === false || request.mountedResourceCd === null)) {
       clearedMounts.push({ sourceRowId: item.sourceRowId, itemKey: item.itemId, resourceCd: item.effectiveResourceCd });
     }

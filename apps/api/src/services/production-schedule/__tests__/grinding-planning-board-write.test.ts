@@ -6,7 +6,7 @@ import { updateGrindingPlanningBoardSeibanOrder, updateGrindingPlanningBoardReso
 
 const mocks = vi.hoisted(() => ({
   tx: { productionScheduleResourceMaster: { findMany: vi.fn().mockResolvedValue([]) }, productionScheduleGrindingPlanningBoardState: { update: vi.fn() }, $queryRaw: vi.fn(), $transaction: vi.fn(), productionScheduleGrindingPlanningBoardOverride: { upsert: vi.fn() }, productionScheduleGrindingPlanningBoardTestBar: { count: vi.fn().mockResolvedValue(0) }, productionScheduleSessakuPieceSet: { findMany: vi.fn().mockResolvedValue([]) },
-    productionScheduleGrindingPlanningBoardMount: { upsert: vi.fn(), updateMany: vi.fn().mockResolvedValue({ count: 1 }), deleteMany: vi.fn() } },
+    productionScheduleGrindingPlanningBoardMount: { findUnique: vi.fn().mockResolvedValue(null), upsert: vi.fn(), updateMany: vi.fn().mockResolvedValue({ count: 1 }), deleteMany: vi.fn() } },
   cutting: vi.fn().mockReturnValue(false),
   reorder: vi.fn().mockResolvedValue({ reordered: true }),
   excluded: vi.fn().mockResolvedValue([]),
@@ -250,6 +250,37 @@ describe('atomic resource move with real item projection', () => {
       mocks.cutting.mockReturnValue(false);
     }
   });
+  it('rejects a mount decided on a stale mount state, and older screens without the expectation still save', async () => {
+    mocks.cutting.mockReturnValue(true);
+    const mounts = mocks.tx.productionScheduleGrindingPlanningBoardMount;
+    try {
+      const save = (patch: { mountedResourceCd: string | null; mountedPalletNo?: number; expectedMountedResourceCd?: string | null }) => {
+        const current = project().find((item) => item.itemId === itemKey)!;
+        return updateGrindingPlanningBoardOverrides({ siteKey: 'site', sourceRevision: 'board', items: [{ ...ref(current), ...patch }] });
+      };
+      // Another screen mounted it on pallet 3 after this screen loaded it unmounted.
+      mounts.findUnique.mockResolvedValue({ resourceCd: '305' });
+      await expect(save({ mountedResourceCd: '305', expectedMountedResourceCd: null })).rejects.toMatchObject({ statusCode: 409, code: 'STALE_PLANNING_BOARD_ITEM' });
+      expect(mounts.findUnique).toHaveBeenCalledWith({ where: { sourceRowId_itemKey: { sourceRowId: 'row', itemKey } }, select: { resourceCd: true } });
+      // An unmount decided while it looked mounted, after the other screen already removed it.
+      mounts.findUnique.mockResolvedValue(null);
+      await expect(save({ mountedResourceCd: null, expectedMountedResourceCd: '305' })).rejects.toMatchObject({ statusCode: 409, code: 'STALE_PLANNING_BOARD_ITEM' });
+      // A mount left on another machine is not shown, so it counts as unmounted.
+      mounts.findUnique.mockResolvedValue({ resourceCd: '581' });
+      await expect(save({ mountedResourceCd: '305', expectedMountedResourceCd: '581' })).rejects.toMatchObject({ code: 'STALE_PLANNING_BOARD_ITEM' });
+      expect(mounts.updateMany).not.toHaveBeenCalled(); expect(mounts.upsert).not.toHaveBeenCalled(); expect(mounts.deleteMany).not.toHaveBeenCalled();
+      await expect(save({ mountedResourceCd: '305', expectedMountedResourceCd: null })).resolves.toMatchObject({ items: [{ mountedResourceCd: '305' }] });
+      mounts.findUnique.mockResolvedValue({ resourceCd: '305' });
+      await expect(save({ mountedResourceCd: '305', mountedPalletNo: 12, expectedMountedResourceCd: '305' })).resolves.toMatchObject({ items: [{ mountedPalletNo: 12 }] });
+      mounts.findUnique.mockClear();
+      await expect(save({ mountedResourceCd: '305', mountedPalletNo: 4 })).resolves.toMatchObject({ items: [{ mountedPalletNo: 4 }] });
+      expect(mounts.findUnique).not.toHaveBeenCalled();
+    } finally {
+      mocks.cutting.mockReturnValue(false);
+      mounts.findUnique.mockResolvedValue(null);
+    }
+  });
+
   it('matches legacy filtered-source order including an excluded destination slot after the old rank clears', async () => {
     const hidden = { ...other, id: 'hidden', rowData: { ...other.rowData, FSEIBAN: 'H' } };
     const hiddenKey = buildGrindingPlanningBoardRowItemId(hidden.rowData);
