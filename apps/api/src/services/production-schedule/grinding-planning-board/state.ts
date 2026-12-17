@@ -13,6 +13,8 @@ import { PRODUCTION_SCHEDULE_DASHBOARD_ID, PRODUCTION_SCHEDULE_ORDER_SUPPLEMENT_
 import { type DbClient, type PlanningSnapshotGenerationDetails, type PlanningSnapshotPayload, type PlanningState, type ReusablePlanningPayload, uniqueFseibans } from './shared.js';
 
 const PLANNING_SNAPSHOT_TTL_MS = 5 * 60 * 1000;
+export { isSamePlanningGenerationIgnoringRawRows } from './generation-compare.js';
+
 export const fallbackPlanningSnapshotStore = createInMemoryLeaderboardShellSnapshotStore({
   defaultTtlMs: PLANNING_SNAPSHOT_TTL_MS
 });

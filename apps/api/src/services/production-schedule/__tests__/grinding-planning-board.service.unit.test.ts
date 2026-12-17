@@ -136,7 +136,7 @@ import * as planningSource from '../grinding-planning-board/planning-source.js';
 import * as loadSummary from '../grinding-planning-board-load-summary.js';
 import { createGrindingPlanningBoardStartupWarmup } from '../grinding-planning-board/startup-warmup.js';
 import { clearLeaderboardCanonicalRowCacheForTests } from '../leaderboard/leaderboard-canonical-row-cache.js';
-import { readPlanningSnapshotGenerationToken, reusablePlanningPayloads } from '../grinding-planning-board/state.js';
+import { isSamePlanningGenerationIgnoringRawRows, readPlanningSnapshotGenerationToken, reusablePlanningPayloads } from '../grinding-planning-board/state.js';
 
 let databaseGeneration = 0;
 let overrideResourceFingerprint = 'empty-overrides';
@@ -1797,6 +1797,52 @@ describe('grinding planning board service orchestration', () => {
       snapshotId: first.snapshotId,
       snapshotStore
     })).rejects.toMatchObject({ code: 'STALE_PLANNING_BOARD_SNAPSHOT' });
+  });
+
+  describe('CSV import writing during every build', () => {
+    const importToken = (varying: 'rowsRevision' | 'progressCount') => {
+      let n = 0;
+      mocks.readGrindingPlanningBoardSnapshotGenerationToken.mockImplementation(async () => {
+        n += 1;
+        return JSON.stringify({ payloadVersion: 2, rowsRevision: varying === 'rowsRevision' ? String(n) : '1', progressCount: varying === 'progressCount' ? String(n) : '1' });
+      });
+    };
+
+    it('serves the first page and a continuation when only the raw row revision changes', async () => {
+      importToken('rowsRevision');
+      const snapshotStore = createInMemoryLeaderboardShellSnapshotStore({ defaultTtlMs: 60_000 });
+      const first = await getGrindingPlanningBoard({ siteKey: 'site-a', category: 'grinding', view: 'seiban', pageSize: 1, snapshotStore });
+      expect(first.items.length).toBeGreaterThan(0);
+      await expect(getGrindingPlanningBoard({
+        siteKey: 'site-a', category: 'grinding', view: 'seiban', cursor: 1, snapshotId: first.snapshotId, snapshotStore
+      })).resolves.toBeDefined();
+    });
+
+    it('serves the load when only the raw row revision changes', async () => {
+      importToken('rowsRevision');
+      await expect(getGrindingPlanningBoardLoad({ siteKey: 'site-a', category: 'grinding' })).resolves.toHaveProperty('load');
+    });
+
+    it('still rejects when another generation component changes', async () => {
+      importToken('progressCount');
+      await expect(getGrindingPlanningBoard({
+        siteKey: 'site-a', category: 'grinding', view: 'seiban', snapshotStore: createInMemoryLeaderboardShellSnapshotStore({ defaultTtlMs: 60_000 })
+      })).rejects.toMatchObject({ code: 'STALE_PLANNING_BOARD_SNAPSHOT' });
+    });
+  });
+
+  describe('isSamePlanningGenerationIgnoringRawRows', () => {
+    const token = (rowsRevision: string, progressCount = '1', boardVersion = 1) => JSON.stringify({
+      leaderboardGeneration: JSON.stringify({ rowsRevision, progressCount }), boardVersion
+    });
+    it('compares generations', () => {
+      expect(isSamePlanningGenerationIgnoringRawRows(token('1'), token('1'))).toBe(true);
+      expect(isSamePlanningGenerationIgnoringRawRows(token('1'), token('2'))).toBe(true);
+      expect(isSamePlanningGenerationIgnoringRawRows(token('1'), token('2', '2'))).toBe(false);
+      expect(isSamePlanningGenerationIgnoringRawRows(token('1'), token('1', '1', 2))).toBe(false);
+      expect(isSamePlanningGenerationIgnoringRawRows('before', 'after')).toBe(false);
+      expect(isSamePlanningGenerationIgnoringRawRows('same', 'same')).toBe(true);
+    });
   });
 
   it('keeps the default at 160 and reads generation once per continuation capped at 640', async () => {

@@ -147,6 +147,12 @@ Production Pi5, 2026-10-13, main `86dd89ef` (includes all four PRs), same kiosk:
 - Validation: 12 relevant test files / 563 tests passed across the staged runs (15 added cases); final web type-check, changed-file ESLint and whitespace checks passed.
 - Browser boundary: bundled Chromium headless shell could not start under the local sandbox (`bootstrap_check_in` permission denied). Tailwind generated the intended opacity/saturation selectors; actual Chromium appearance and Pi timing remain unverified. No jsdom performance benchmark was run.
 
+### Board unavailable during the morning schedule import (2026-12-18)
+
+- **Symptom**: every morning (seen 2026-12-15 to 12-18) the 2nd-plant kiosks showed 「一覧を読み込めませんでした。」. On 12-18 the API returned 31 × 409 `STALE_PLANNING_BOARD_SNAPSHOT` from 07:10:18 to 07:17:58 JST (26 board first pages, 1 continuation at cursor 160, 5 `/load`), then recovered by itself.
+- **Cause**: the 07:08 Gmail import ingested 7 production-schedule messages one after another (07:08:34–07:17:58), each in batches of 5,000 keys. The statement-level row triggers bump `CsvDashboardRawRevision.revision` on every batch, so `rowsRevision` inside the generation token changed every few seconds. A board build takes 2–14 s under that load, so the final token check (`buildPlanningPayload`), the continuation check, `/load` and the load-summary check failed on every attempt, and client retries cannot converge. The last 409 coincides with the last message's ingest. The 07:16 `CSV ingestion failed` (5 s interactive-transaction timeout) is a separate symptom of the same DB load, not the cause.
+- **Change**: the four checks compare tokens with `isSamePlanningGenerationIgnoringRawRows`, which ignores only `leaderboardGeneration.rowsRevision`. Every other component (board state, overrides, pieces, mounts, minutes, progress, etc.) still has to match, so board edits keep the clean 409 restart. During an import the "consistent" view at the first token is already a half-ingested state, so the strict row check protected nothing there; the next poll picks up the newer rows. Cache keys and reuse lookups stay strict.
+
 ## Prevention
 
 - Unit tests cover reuse across the 5-minute store lifetime, token change, the 12-hour limit and LRU eviction (`grinding-planning-board.service.unit.test.ts`); delete-only token changes are covered in `leaderboard-shell-snapshot-generation` tests.

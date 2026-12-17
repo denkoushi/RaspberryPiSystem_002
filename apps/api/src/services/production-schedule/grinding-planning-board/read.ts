@@ -35,7 +35,7 @@ import { planningPlantScope, type PlanningBoardPlant, DEFAULT_PAGE_SIZE, MAX_PAG
 import { attachPlanningBoardCompletionBlinks, readUndismissedMountSeibans } from './mount-write.js';
 import { readOverrides, readPlanningResourceCandidates, readRanks } from './source.js';
 import { readPlanningSource } from './planning-source.js';
-import { MAX_REUSABLE_PLANNING_PAYLOADS, REUSABLE_PLANNING_PAYLOAD_TTL_MS, boardRevision, fallbackPlanningSnapshotStore, getOrCreateState, isPlanningSnapshotPayload, isPlanningStateAlignedWithGeneration, readPlanningSnapshotGenerationDetails, readPlanningLoadGenerationToken, readPlanningSnapshotGenerationToken, reusablePlanningPayloads, stateUncheckedFseibans, stateOrder } from './state.js';
+import { MAX_REUSABLE_PLANNING_PAYLOADS, REUSABLE_PLANNING_PAYLOAD_TTL_MS, boardRevision, fallbackPlanningSnapshotStore, getOrCreateState, isPlanningSnapshotPayload, isPlanningStateAlignedWithGeneration, isSamePlanningGenerationIgnoringRawRows, readPlanningSnapshotGenerationDetails, readPlanningLoadGenerationToken, readPlanningSnapshotGenerationToken, reusablePlanningPayloads, stateUncheckedFseibans, stateOrder } from './state.js';
 
 
 function includesCutting(category: GrindingPlanningBoardCategory): boolean {
@@ -201,7 +201,7 @@ async function buildPlanningPayload(context: PlanningPayloadContext): Promise<{ 
   })) : { load: [], unknownRequiredMinutesCount: 0 }]);
   const resources = plantScope.resources(params.category, projection.policy);
   const generation = await perf.measure('generationAfter', () => readPlanningSnapshotGenerationToken(params.siteKey, pieceScope));
-  if (generation !== generationBeforeRead.generationToken) {
+  if (!isSamePlanningGenerationIgnoringRawRows(generationBeforeRead.generationToken, generation)) {
     throw new ApiError(409, '一覧の元データが更新されています。再読み込みしてください', undefined, 'STALE_PLANNING_BOARD_SNAPSHOT');
   }
   const orderedIds = filtered.map((item) => item.itemId);
@@ -519,7 +519,7 @@ export async function getGrindingPlanningBoard(params: PlanningPayloadRequest & 
     const snapshot = store.get(snapshotId);
     const sameScope = snapshot != null && snapshot.siteKey === params.siteKey && snapshot.locationKey === params.siteKey && snapshot.filterFingerprint === filterFingerprint;
     const generation = generationBeforeRead.generationToken;
-    if (!snapshot || !sameScope || snapshot.generationToken !== generation || snapshot.partialOrdering || !isPlanningSnapshotPayload(snapshot.payload)) {
+    if (!snapshot || !sameScope || !isSamePlanningGenerationIgnoringRawRows(snapshot.generationToken, generation) || snapshot.partialOrdering || !isPlanningSnapshotPayload(snapshot.payload)) {
       // A binding mismatch may refer to another terminal/site/filter. Do not
       // let one caller delete a valid snapshot owned by that scope.
       if (sameScope) store.delete(snapshotId);
@@ -646,7 +646,7 @@ export async function getGrindingPlanningBoardLoad(params: {
     }
   }));
   const generationAfter = await perf.measure('generationAfter', () => readPlanningLoadGenerationToken(params.siteKey));
-  if (generationBefore !== generationAfter) {
+  if (!isSamePlanningGenerationIgnoringRawRows(generationBefore, generationAfter)) {
     throw new ApiError(409, '一覧の元データが更新されています。再読み込みしてください', undefined, 'STALE_PLANNING_BOARD_SNAPSHOT');
   }
   perf.flush();

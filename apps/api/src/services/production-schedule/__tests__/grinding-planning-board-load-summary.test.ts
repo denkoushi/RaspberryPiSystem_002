@@ -385,6 +385,13 @@ describe('materialized load aggregate cache', () => {
     expect(aggregateCalls()).toBe(2);
   });
 
+  it('accepts a generation that differs only in the raw row revision', async () => {
+    const { params, readGenerationToken } = setup();
+    const token = (rowsRevision: string) => JSON.stringify({ leaderboardGeneration: JSON.stringify({ rowsRevision, progressCount: '1' }), boardVersion: 1 });
+    readGenerationToken.mockResolvedValue(token('2'));
+    await expect(readGrindingPlanningBoardLoadSummary({ ...params, cache: { ...params.cache, generationToken: token('1') } })).resolves.toBeDefined();
+  });
+
   it('recomputes a completed aggregate after its fixed lifetime', async () => {
     const { params, aggregateCalls } = setup();
     const now = vi.spyOn(Date, 'now').mockReturnValue(1_000_000);
