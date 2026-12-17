@@ -74,19 +74,37 @@ export function nextTagDeskChars(entries: TagDeskSearchEntry[], words: TagDeskSe
   return next;
 }
 
-/** Whether a key can be pressed: only keys with something to follow are enabled. */
-export function canPressTagDeskKey(key: string, field: TagDeskSearchField, words: TagDeskSearchWords, entries: TagDeskSearchEntry[]): boolean {
+/**
+ * Key checker for one state of the search: the characters that can follow are gathered once,
+ * so checking every key of the keyboard costs one pass over the entries, not one per key.
+ */
+export function tagDeskKeyChecker(field: TagDeskSearchField, words: TagDeskSearchWords, entries: TagDeskSearchEntry[]): (key: string) => boolean {
   const word = words[field];
-  if (key === 'クリア') return hasTagDeskWords(words);
-  if (key === '⌫') return word !== '';
   const last = word.slice(-1);
   const convert = (table: Record<string, string>) =>
     Boolean(table[last]) && entries.some((entry) => matchesTagDeskSearch(entry, words, field) && (entry.yomi ?? '').includes(word.slice(0, -1) + table[last]));
-  if (key === '゛') return convert(dakuten);
-  if (key === '゜') return convert(handakuten);
-  const next = nextTagDeskChars(entries, words, field);
-  if (key === 'ー') return next.has('ー');
-  return next.has(key) || [...next].some((char) => DAKU_BASE[char] === key);
+  let pressable: Set<string> | null = null;
+  const fixed: Record<string, () => boolean> = {
+    クリア: () => hasTagDeskWords(words),
+    '⌫': () => word !== '',
+    '゛': () => convert(dakuten),
+    '゜': () => convert(handakuten),
+  };
+  return (key) => {
+    if (fixed[key]) return fixed[key]();
+    if (!pressable) {
+      const next = nextTagDeskChars(entries, words, field);
+      pressable = new Set(next);
+      // A voiced character (が) also enables its base key (か), which is pressed before ゛.
+      for (const char of next) if (DAKU_BASE[char]) pressable.add(DAKU_BASE[char]);
+    }
+    return pressable.has(key);
+  };
+}
+
+/** Whether a key can be pressed: only keys with something to follow are enabled. */
+export function canPressTagDeskKey(key: string, field: TagDeskSearchField, words: TagDeskSearchWords, entries: TagDeskSearchEntry[]): boolean {
+  return tagDeskKeyChecker(field, words, entries)(key);
 }
 
 /** Organization keys: characters of the sorted distinct organizations in order of first appearance, 10 per row, at least 5 rows. */
