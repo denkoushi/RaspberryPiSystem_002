@@ -87,6 +87,16 @@ describe('grinding arrival scans', () => {
     expect(first.upsert).not.toHaveBeenCalled();
   });
 
+  it('locks every parent row of the order in one call, sorted and without duplicates', async () => {
+    mocks.lookup.mockResolvedValue([{ rowId: 'b', fsigencd: 'G1' }, { rowId: 'a', fsigencd: 'G1' }]);
+    mocks.rows.mockResolvedValue([row('b', '020'), row('a', '010')]);
+    mocks.discover.mockResolvedValue(new Map([['b', 'b'], ['a', 'a'], ['piece', 'b']]));
+    mocks.projection.mockResolvedValue({ byItemId: new Map() });
+    await run();
+    expect(mocks.parentLocks).toHaveBeenCalledExactlyOnceWith(mocks.tx, ['a', 'b']);
+    expect(mocks.parentLock).not.toHaveBeenCalled();
+  });
+
   it('ignores resources outside the site policy before resolving the board', async () => {
     mocks.lookup.mockResolvedValue([{ rowId: 'cut', fsigencd: 'CUT' }, { rowId: 'r', fsigencd: ' g1 ' }]);
     await run();
