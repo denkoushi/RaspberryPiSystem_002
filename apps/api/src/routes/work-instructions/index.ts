@@ -39,6 +39,11 @@ const partCandidatesQuerySchema = pageQuerySchema.extend({
   }
 });
 const partAliasQuerySchema = z.object({ partNumber: z.string().trim().min(1).max(200) });
+const setupPhotoQuerySchema = pageQuerySchema.extend({
+  q: z.string().trim().max(200).optional(),
+  target: z.enum(['研削', '切削']).optional(),
+  partNumber: partAliasQuerySchema.shape.partNumber.optional()
+});
 const partAliasBodySchema = z.object({
   scannedPartNumber: z.string().trim().min(1).max(200),
   canonicalPartNumber: z.string().trim().min(1).max(200)
@@ -241,6 +246,20 @@ export function registerWorkInstructionRoutes(
     const query = rowsQuerySchema.parse(request.query ?? {});
     const rows = await services.read.readRows(query);
     return { rows: rows.map(toRowDto), limit: query.limit, offset: query.offset };
+  });
+
+  app.get('/work-instructions/setup-photos', { preHandler: [canRead] }, async (request) => {
+    const query = setupPhotoQuerySchema.parse(request.query);
+    const page = await services.read.readSetupPhotos(query);
+    return { ...page, limit: query.limit, offset: query.offset };
+  });
+
+  app.get('/work-instructions/assets/:id/thumbnail', { preHandler: [canRead] }, async (request, reply) => {
+    const { id } = z.object({ id: z.string().guid() }).parse(request.params);
+    const { width } = z.object({ width: z.enum(['320', '1080']) }).parse(request.query);
+    const result = await services.read.readAsset(id, width === '320' ? 320 : 1080);
+    if (!result) throw new ApiError(404, '作業要領画像が見つかりません', undefined, 'WORK_INSTRUCTION_ASSET_NOT_FOUND');
+    return reply.header('Cache-Control', 'private, max-age=3600').type('image/jpeg').send(result.bytes);
   });
 
   app.get('/work-instructions/assets/:id', { preHandler: [canRead] }, async (request, reply) => {

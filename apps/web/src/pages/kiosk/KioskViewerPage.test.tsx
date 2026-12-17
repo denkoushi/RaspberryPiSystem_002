@@ -475,13 +475,14 @@ it('opens the work screens in place and keeps the two workflows independent', as
   expect(screen.getByRole('button', { name: '現品票を読む' })).toHaveTextContent('9876543210');
 });
 
-it('opens all seven screens from the menu and keeps schedule navigation inside the viewer', async () => {
+it('opens screens from the menu and keeps setup photos and schedule navigation inside the viewer', async () => {
   window.HaizenNative = { isAvailable: () => true, scanFseiban: vi.fn() };
   const schedule = {
     fseiban: 'FS100', partsCompleteDate: '2026-12-08', sendOutDate: null, machineName: 'MH-500',
     counts: { shelf: 1, verified: 0, pending: 0, done: 0 }, aliasFseibans: [], outsourceMarks: [], parts: [],
   };
   vi.mocked(api.get).mockImplementation(async path => ({ data: {
+    '/work-instructions/setup-photos': { rows: [], limit: 20, offset: 0, hasMore: false },
     '/mobile-placement/schedule-seibans': { seibans: [schedule] },
     '/mobile-placement/schedule-seibans/FS100': schedule,
     '/kiosk/pallet-visualization/board': { machines: [{ machineCd: 'M1', machineName: 'MH-500', palletCount: 16, pallets: [] }] },
@@ -511,12 +512,15 @@ it('opens all seven screens from the menu and keeps schedule navigation inside t
     expect(screen.queryByRole('dialog', { name: 'ほかの画面' })).not.toBeInTheDocument();
   };
   const menu = await openMenu();
-  expect(within(menu).getAllByRole('button')).toHaveLength(8);
+  expect(within(menu).getAllByRole('button')).toHaveLength(9);
   expect(more).toHaveAttribute('aria-pressed', 'true');
   expect(serverGets()).toEqual([]);
   fireEvent.mouseDown(menu);
   expect(more).toHaveAttribute('aria-pressed', 'false');
 
+  await select('段取写真');
+  fireEvent.click(await screen.findByRole('button', { name: '‹ ほかの画面' }));
+  fireEvent.mouseDown(await screen.findByRole('dialog', { name: 'ほかの画面' }));
   await select('購買');
   await screen.findByRole('button', { name: '注文番号を読む' });
   expect(screen.getByRole('button', { name: '手入力' })).toBeInTheDocument();

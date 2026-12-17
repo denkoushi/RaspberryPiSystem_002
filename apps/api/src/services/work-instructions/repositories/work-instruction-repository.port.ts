@@ -11,7 +11,8 @@ import type {
   WorkInstructionPartAliasView,
   WorkInstructionPacket,
   WorkInstructionRowView,
-  WorkInstructionStagedAsset
+  WorkInstructionStagedAsset,
+  WorkInstructionStepView
 } from '../domain/types.js';
 
 /** Map keys are JSON.stringify([input.partNumber, input.shootingTarget]) before normalization.
@@ -44,6 +45,32 @@ export type WorkInstructionRowsQuery = {
   includeUnclassified?: boolean;
   limit: number;
   offset: number;
+};
+
+export type SetupPhotoQuery = {
+  q?: string;
+  target?: '研削' | '切削';
+  partNumber?: string;
+  limit: number;
+  offset: number;
+};
+
+export type SetupPhotoRow = {
+  id: string;
+  partNumber: string | null;
+  partsName: string | null;
+  machine: string | null;
+  shootingTarget: string | null;
+  target: NonNullable<SetupPhotoQuery['target']> | null;
+  process: string | null;
+  section: string | null;
+  date: string;
+  photos: Array<{
+    assetId: string;
+    memo: string;
+    overlays: NonNullable<WorkInstructionStepView['overlays']>;
+    overlayAssets: NonNullable<WorkInstructionStepView['overlayAssets']>;
+  }>;
 };
 
 export type WorkInstructionGroupsQuery = {
@@ -141,6 +168,7 @@ export interface WorkInstructionRepository {
   readPublishedPartAlias(scannedPartNumber: string): Promise<WorkInstructionPartAliasView | null>;
   upsertPartAlias(input: UpsertWorkInstructionPartAliasInput): Promise<WorkInstructionPartAliasView>;
   readRows(input: WorkInstructionRowsQuery): Promise<ReadonlyArray<WorkInstructionRowView>>;
+  readSetupPhotos(input: SetupPhotoQuery): Promise<{ rows: SetupPhotoRow[]; hasMore: boolean }>;
   readAsset(assetId: string): Promise<WorkInstructionAssetView | null>;
 
   /**

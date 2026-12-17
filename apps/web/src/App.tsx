@@ -97,9 +97,8 @@ const BackupTargetsPage = lazy(() =>
 const ClientsPage = lazy(() =>
   import('./pages/admin/ClientsPage').then((module) => ({ default: module.ClientsPage }))
 );
-const StocktakePhone = lazy(() =>
-  import('./features/stocktake/StocktakePhone').then((module) => ({ default: module.StocktakePhone }))
-);
+const SetupPhotoPhone = lazy(() => import('./features/work-instructions/SetupPhotoViewer').then((m) => ({ default: m.SetupPhotoPhone })));
+const StocktakePhone = lazy(() => import('./features/stocktake/StocktakePhone').then((m) => ({ default: m.StocktakePhone })));
 const StocktakeImportPage = lazy(() =>
   import('./pages/admin/StocktakeImportPage').then((module) => ({ default: module.StocktakeImportPage }))
 );
@@ -346,6 +345,7 @@ function App() {
             <Route path="/kiosk/inventory/haizen/materials" element={<KioskHaizenMaterialPage />} />
             <Route path="/kiosk/mobile-placement" element={<MobilePlacementPage />} />
             <Route path="/kiosk/mobile-placement/stocktake" element={lazyRouteElement(<StocktakePhone />)} />
+            <Route path="/kiosk/mobile-placement/setup-photos" element={lazyRouteElement(<SetupPhotoPhone />)} />
             <Route path="/kiosk/mobile-placement/schedule-seibans" element={<HaizenScheduleList />} />
             <Route path="/kiosk/mobile-placement/schedule-seibans/:fseiban" element={<HaizenScheduleDetail />} />
             <Route path="/kiosk/mobile-placement/part-search" element={<MobilePlacementPartSearchPage />} />
