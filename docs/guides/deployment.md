@@ -116,7 +116,14 @@ wrapperの出力は次の契約で扱う。
 
 新規のChromiumキオスクだけ、exact host名（複数なら `:` または `,` 区切り）と `--first-install` を指定する。Pi5・Signage・group・pattern・`--full-fleet` は不可。OS Desktop、Chromium(`chromium` と `rpi-chromium-mods`。初回導入は入れず、無ければ `resolve-browser.yml` で止まる)、Docker Compose、SSH/sudo、ネットワーク、端末登録とinventoryの認証情報は事前に整え、`raspi-config` で対象ユーザーのDesktop Autologinを有効にしてlabwcへログインしておく。
 
-先にPi5で対象端末を登録する。`status_agent_client_key` はPi5の `ClientDevice.apiKey` に存在する必要がある。管理者資格情報は安全な方法で環境変数へ事前設定し、値をコマンド履歴へ書かない。
+画面を専用ユーザーで動かす設定(`kiosk_unprivileged_session_enabled: true`)は初回導入では使えず、preflightで止まる。新しい端末は次の2段階で入れる。
+
+1. inventoryに `kiosk_unprivileged_session_enabled: false` で載せてマージし、初回導入する。`scripts/deploy/tests/test_kiosk_gui_session.py` の `TRIAL_HOSTS` からも外しておく。
+2. 初回導入の成功後、`true` に戻して `TRIAL_HOSTS` へ加える別PRをマージし、`--first-install` を外した通常実行で反映する。
+
+例: `raspi4-sendai-01` は #3804 で `false` にして初回導入し、#3807 で `true` に戻した。
+
+先にPi5で対象端末を登録する。`status_agent_client_key` は `client-key-` で始まる値にし(preflightで確認する)、Pi5の `ClientDevice.apiKey` に存在する必要がある。管理者資格情報は安全な方法で環境変数へ事前設定し、値をコマンド履歴へ書かない。
 
 ```bash
 cd /opt/RaspberryPiSystem_002/infrastructure/ansible
