@@ -86,7 +86,8 @@ def test_kiosk_hdmi_4kp60_is_opt_in_post_task_without_reboot():
     tasks = yaml.safe_load(_text("release_kiosk/tasks/host-hdmi-4kp60.yml"))
     assert tasks[0]["when"] == "kiosk_hdmi_enable_4kp60 | default(false) | bool"
     assert tasks[0]["rescue"]
-    body = _text("release_kiosk/tasks/host-hdmi-4kp60.yml")
+    assert tasks[0]["block"][0]["ansible.builtin.include_tasks"] == "host-config-txt-line.yml"
+    body = _text("release_kiosk/tasks/host-hdmi-4kp60.yml") + _text("release_kiosk/tasks/host-config-txt-line.yml")
     assert "ansible.builtin.reboot" not in body
     assert "remote_src: true" in body
     inventory = yaml.safe_load((ROOT / "infrastructure/ansible/inventory.yml").read_text())
@@ -104,7 +105,8 @@ def test_kiosk_disable_onboard_wifi_is_opt_in_post_task_without_reboot():
     tasks = yaml.safe_load(_text("release_kiosk/tasks/host-disable-onboard-wifi.yml"))
     assert tasks[0]["when"] == "kiosk_disable_onboard_wifi | default(false) | bool"
     assert tasks[0]["rescue"]
-    body = _text("release_kiosk/tasks/host-disable-onboard-wifi.yml")
+    assert tasks[0]["block"][0]["ansible.builtin.include_tasks"] == "host-config-txt-line.yml"
+    body = _text("release_kiosk/tasks/host-disable-onboard-wifi.yml") + _text("release_kiosk/tasks/host-config-txt-line.yml")
     assert "ansible.builtin.reboot" not in body
     assert "remote_src: true" in body
     inventory = yaml.safe_load((ROOT / "infrastructure/ansible/inventory.yml").read_text())

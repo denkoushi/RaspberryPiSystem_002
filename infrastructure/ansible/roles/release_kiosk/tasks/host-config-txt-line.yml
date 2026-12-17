@@ -1,0 +1,48 @@
+---
+# Shared by the per-host firmware settings (host-hdmi-4kp60.yml, host-disable-onboard-wifi.yml).
+# Appends release_kiosk_config_txt_line to /boot/firmware/config.txt under [all] when it is missing.
+# It refuses to touch the file when the config does not end in [all] (a line after [pi5] or [cm4]
+# would not apply to a Pi4) or when release_kiosk_config_txt_key_regex already matches another line.
+# Ansible never reboots: the change applies at the next boot. The caller wraps this in a block with
+# a rescue, so a failure only reports.
+# The backup goes to /var/backups because the boot partition is FAT and cannot store ':' in names.
+- name: Read the firmware config
+  ansible.builtin.slurp:
+    src: /boot/firmware/config.txt
+  register: release_kiosk_config_txt
+
+- name: Decide whether {{ release_kiosk_config_txt_line }} is missing
+  ansible.builtin.set_fact:
+    release_kiosk_config_txt_lines: "{{ (release_kiosk_config_txt.content | b64decode).splitlines() }}"
+    release_kiosk_config_txt_missing: >-
+      {{ (release_kiosk_config_txt.content | b64decode).splitlines()
+         | map('trim') | select('equalto', release_kiosk_config_txt_line) | list | length == 0 }}
+
+- name: Append {{ release_kiosk_config_txt_line }} under [all]
+  when: release_kiosk_config_txt_missing | bool
+  block:
+    - name: Check that the config ends in the [all] section and has no other value
+      ansible.builtin.assert:
+        that:
+          - (release_kiosk_config_txt_lines | map('trim') | select('match', '^\[.*\]$') | list | last | default('[all]')) == '[all]'
+          - release_kiosk_config_txt_lines | map('trim') | select('match', release_kiosk_config_txt_key_regex) | list | length == 0
+        fail_msg: "config.txt does not end in [all] or already sets {{ release_kiosk_config_txt_line }} to another value; it was left as it is."
+
+    - name: Copy a backup outside the FAT boot partition
+      ansible.builtin.copy:
+        src: /boot/firmware/config.txt
+        dest: "/var/backups/config.txt.{{ now(utc=true).timestamp() | int }}"
+        remote_src: true
+        owner: root
+        group: root
+        mode: '0644'
+      register: release_kiosk_config_txt_backup
+
+    - name: Append the line as the only change
+      ansible.builtin.copy:
+        dest: /boot/firmware/config.txt
+        content: "{{ (release_kiosk_config_txt_lines + [release_kiosk_config_txt_line]) | join('\n') }}\n"
+
+    - name: Report that a reboot is needed
+      ansible.builtin.debug:
+        msg: "{{ release_kiosk_config_txt_line }} was added to /boot/firmware/config.txt (backup: {{ release_kiosk_config_txt_backup.dest }}). It applies at the next boot; Ansible does not reboot."
