@@ -136,7 +136,7 @@ export function PlanningBoardPage() {
     { refetchIntervalMs: boardRefreshPaused ? false : undefined, dueDetailFseiban });
   const { mutateAsync: updatePinsAsync } = useUpdateKioskGrindingPlanningBoardPins({ invalidateOnSuccess: false, dueSource });
   const { mutateAsync: updateOverridesAsync } = useUpdateKioskGrindingPlanningBoardOverrides({ invalidateOnSuccess: false, dueSource });
-  const updateDueScope = useUpdateKioskGrindingPlanningBoardDueScope({ invalidateOnSuccess: false });
+  const updateDueScope = useUpdateKioskGrindingPlanningBoardDueScope({ invalidateOnSuccess: false, dueSource });
   const { mutateAsync: updateRankAsync } = useUpdateKioskGrindingPlanningBoardRank({ invalidateOnSuccess: false, dueSource });
   const { mutateAsync: updateResourceOrderAsync } = useUpdateKioskGrindingPlanningBoardResourceOrder({ invalidateOnSuccess: false, dueSource });
   const { mutateAsync: updateResourceMoveAsync } = useUpdateKioskGrindingPlanningBoardResourceMove({ invalidateOnSuccess: false, dueSource });
