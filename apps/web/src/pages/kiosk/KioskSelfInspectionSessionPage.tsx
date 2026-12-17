@@ -5,6 +5,7 @@ import { InspectionDrawingCanvas, InspectionDrawingPointSummaryList, InspectionD
 import { SelfInspectionAutosaveBadge } from '../../features/part-measurement/SelfInspectionAutosaveBadge';
 import { buildSelfInspectionEntryDraft, selfInspectionEntryPageForEntryIndex } from '../../features/part-measurement/selfInspectionEntryDraft';
 import { SelfInspectionEntrySlotSelector } from '../../features/part-measurement/SelfInspectionEntrySlotSelector';
+import { SelfInspectionFingerInput } from '../../features/part-measurement/SelfInspectionFingerInput';
 import { SelfInspectionInspectorJudgementPanel } from '../../features/part-measurement/SelfInspectionInspectorJudgementPanel';
 import { SelfInspectionKioskButton } from '../../features/part-measurement/SelfInspectionKioskButton';
 import { selfInspectionModeDisplayLabel } from '../../features/part-measurement/selfInspectionModeDisplayLabel';
@@ -27,13 +28,14 @@ export function KioskSelfInspectionSessionPage(props: SelfInspectionSessionPageP
     activeMeasurementActorAuthentication, guideMode, guideActionsEnabled, drawingBlobUrl,
     handleManualZoom, zoomIn, zoomOut, handleFitToView, fitToView, resumeGuided, navigate,
     setResetPhase, workbenchCameraEnabled, toggleWorkbenchCamera, resetPhase,
+    fingerCamera, fingerInputEnabled, toggleFingerInput, setFingerInputEnabled,
     pendingOutOfToleranceCommit, isDrawingCanvasReady, sessionEmployeeGateReady,
     handleSelectPointManual, zoom, fitGeneration, focusRequest, handleUserScroll, drawingPanelPhase,
     drawingLoadError, registration, requireMeasuringInstrumentTag, selectedEntryIndex,
     inspectorSlotStates, selectedInspectorSlotNotice, draftAutosaveStatus, draftAutosaveAtLabel,
     entryIndexPage, setEntryIndexPage, consumeNextBlurGuideAdvance, flushAutosave,
     handleUserEntrySelect, setSelectedEntryIndex, setActionError,
-    setOutOfToleranceAcknowledgedByEntryIndex, setDraftValuesByEntryIndex,
+    setDraftValuesByEntryIndex,
     selectedInspectorSlotBlocked, setInspectorJudgementsByValueId, goToNextPointManual,
     operatorValuesByPointId,
   } = sessionContext;
@@ -42,6 +44,7 @@ export function KioskSelfInspectionSessionPage(props: SelfInspectionSessionPageP
     runSessionReset, cancelOutOfToleranceCommit, confirmOutOfToleranceCommit, activeDraft,
     selectedPoint, selectedSavedEntry, visibleEntrySlots, selectedSlotLabel, entryPageCount,
     selectedItem, isSessionInputLocked, onValuePanelCommit, selectedOutOfToleranceState,
+    fingerInputBlocked, onFingerCommit, clearAcknowledgementIfChanged,
     requestSelectedOutOfToleranceAcknowledgement, usesInspectorFinalJudgement,
     pendingInspectorJudgementValues, selectedInspectorDraft, selectedInspectorJudgements,
     isSavingEntry, inspectorActionsBlocked, saveInspectorJudgements, saveActionState,
@@ -122,6 +125,9 @@ export function KioskSelfInspectionSessionPage(props: SelfInspectionSessionPageP
         resetDisabled={resetDisabled}
         workbenchCameraEnabled={workbenchCameraEnabled}
         onToggleWorkbenchCamera={toggleWorkbenchCamera}
+        fingerInputEnabled={fingerInputEnabled}
+        fingerInputDisabled={fingerInputBlocked && !fingerInputEnabled}
+        onToggleFingerInput={fingerCamera ? toggleFingerInput : undefined}
       />
 
       <ConfirmDialog
@@ -191,6 +197,17 @@ export function KioskSelfInspectionSessionPage(props: SelfInspectionSessionPageP
             </div>
           ) : (
             <div className="flex flex-1 items-center justify-center text-white/60">図面がありません。</div>
+          )}
+          {fingerInputEnabled && (
+            <SelfInspectionFingerInput
+              deviceId={fingerCamera?.deviceId}
+              scopeKey={`${session.id}:${selectedEntryIndex}`}
+              blocked={fingerInputBlocked}
+              point={selectedPoint}
+              item={selectedItem}
+              onCommit={onFingerCommit}
+              onStop={() => setFingerInputEnabled(false)}
+            />
           )}
           {!sessionEmployeeGateReady ? (
             <div
@@ -287,26 +304,7 @@ export function KioskSelfInspectionSessionPage(props: SelfInspectionSessionPageP
               readOnly={isSessionInputLocked}
               onValueChange={(value) => {
                 if (!selectedPoint || isSessionInputLocked || !session) return;
-                const savedRow =
-                  session.focusedEntry?.entryIndex === selectedEntryIndex
-                    ? session.focusedEntry.values.find((row) => row.templateItemId === selectedPoint.id)
-                    : undefined;
-                const savedValue =
-                  selectedPoint.valueKind === 'judgement'
-                    ? savedRow?.judgementResult
-                    : savedRow?.value;
-                if (savedValue !== value) {
-                  setOutOfToleranceAcknowledgedByEntryIndex((prev) => {
-                    const current = prev[selectedEntryIndex] ?? {};
-                    if (current[selectedPoint.id] !== true) return prev;
-                    const nextForEntry = { ...current };
-                    delete nextForEntry[selectedPoint.id];
-                    return {
-                      ...prev,
-                      [selectedEntryIndex]: nextForEntry
-                    };
-                  });
-                }
+                clearAcknowledgementIfChanged(value);
                 setDraftValuesByEntryIndex((prev) => {
                   const current =
                     prev[selectedEntryIndex] ?? buildSelfInspectionEntryDraft(session, selectedEntryIndex);

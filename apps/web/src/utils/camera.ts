@@ -9,26 +9,19 @@
  * @param deviceId カメラデバイスID（省略時はデフォルトカメラ）
  * @returns MediaStream
  */
-export async function getCameraStream(deviceId?: string): Promise<MediaStream> {
+export async function getCameraStream(deviceId?: string, { width, height } = { width: 640, height: 480 }): Promise<MediaStream> {
   // navigator.mediaDevicesの存在確認
   if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
     throw new Error('このブラウザはカメラAPIをサポートしていません。HTTPS接続またはlocalhostでのアクセスが必要です。');
   }
 
   const constraints: MediaStreamConstraints = {
-    video: deviceId
-      ? { 
-          deviceId: { exact: deviceId },
-          width: { ideal: 640, max: 640 }, // ラズパイ4の処理能力を考慮して640x480に制限
-          height: { ideal: 480, max: 480 },
-          frameRate: { ideal: 15, max: 15 } // フレームレートを15fpsに制限（負荷削減）
-        }
-      : { 
-          facingMode: 'environment', 
-          width: { ideal: 640, max: 640 }, // ラズパイ4の処理能力を考慮して640x480に制限
-          height: { ideal: 480, max: 480 },
-          frameRate: { ideal: 15, max: 15 } // フレームレートを15fpsに制限（負荷削減）
-        },
+    video: {
+      ...(deviceId ? { deviceId: { exact: deviceId } } : { facingMode: 'environment' }),
+      width: { ideal: width, max: width },
+      height: { ideal: height, max: height },
+      frameRate: { ideal: 15, max: 15 }
+    },
     audio: false,
   };
 

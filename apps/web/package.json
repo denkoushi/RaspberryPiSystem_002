@@ -19,6 +19,7 @@
     "@digital-go-jp/design-tokens": "1.1.9",
     "@fontsource/ibm-plex-mono": "5.3.0",
     "@fontsource/ibm-plex-sans": "5.3.0",
+    "@mediapipe/tasks-vision": "0.10.14",
     "@raspi-system/kiosk-sop-core": "workspace:*",
     "@raspi-system/part-search-core": "workspace:*",
     "@raspi-system/shared-types": "workspace:*",

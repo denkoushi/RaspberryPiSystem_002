@@ -4,6 +4,8 @@ import { Link, MemoryRouter, Route, Routes } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { selfInspectionQueryKeys } from '../../api/queryKeys/selfInspection';
+import { templateItemToDrawingPoint } from '../../features/part-measurement/inspection-drawing/markerNumbering';
+import { SelfInspectionFingerInput } from '../../features/part-measurement/SelfInspectionFingerInput';
 
 import { KioskSelfInspectionPage } from './KioskSelfInspectionPage';
 import { KioskSelfInspectionSessionPage } from './KioskSelfInspectionSessionPage';
@@ -34,6 +36,10 @@ const apiMocks = vi.hoisted(() => ({
   reset: vi.fn<Api['resetSelfInspectionSession']>()
 }));
 const nfc = vi.hoisted(() => ({ event: null as NfcEvent | null }));
+const handCamera = vi.hoisted(() => vi.fn());
+vi.mock('../../features/part-measurement/useSelfInspectionHandCamera', () => ({
+  useSelfInspectionHandCamera: handCamera
+}));
 
 vi.mock('../../api/client', async () => {
   const actual = await vi.importActual<Api>('../../api/client');
@@ -222,6 +228,9 @@ async function enterInspectorBorrow(entry?: SelfInspectionLotEntryDto) {
 describe('KioskSelfInspectionSessionPage characterization', () => {
   beforeEach(() => {
     vi.resetAllMocks();
+    vi.stubGlobal('navigator', Object.create(navigator, {
+      mediaDevices: { value: { enumerateDevices: vi.fn().mockResolvedValue([{ kind: 'videoinput', deviceId: 'usb' }]) } }
+    }));
     vi.useFakeTimers();
     vi.setSystemTime(new Date(timestamp));
     nfc.event = null;
@@ -253,7 +262,209 @@ describe('KioskSelfInspectionSessionPage characterization', () => {
   afterEach(() => {
     cleanup();
     queryClient.clear();
+    vi.unstubAllGlobals();
     vi.useRealTimers();
+  });
+
+  describe('finger input', () => {
+    const hit = vi.fn();
+    const original = Object.getOwnPropertyDescriptor(document, 'elementFromPoint');
+
+    beforeEach(() => {
+      handCamera.mockReturnValue({});
+      vi.spyOn(performance, 'now').mockImplementation(() => Date.now());
+      Object.defineProperty(document, 'elementFromPoint', { configurable: true, value: hit });
+    });
+    afterEach(() => {
+      vi.mocked(performance.now).mockRestore();
+      if (original) Object.defineProperty(document, 'elementFromPoint', original);
+      else Reflect.deleteProperty(document, 'elementFromPoint');
+    });
+
+    function frame(target: Element | null, ratio = 1, x = 0.5, fist = false) {
+      const hand = Array.from({ length: 21 }, () => ({ x: 0.5, y: 0.8 }));
+      hand[5] = { x: 0.4, y: 0.65 };
+      hand[17] = { x: 0.6, y: 0.65 };
+      hand[9] = { x: 0.5, y: 0.6 };
+      for (const i of [8, 12, 16, 20]) {
+        hand[i - 2] = { x: 0.5, y: 0.6 };
+        hand[i] = { x: 0.5, y: fist ? 0.7 : 0.4 };
+      }
+      hand[8] = { x, y: fist || ratio < 0.22 ? 0.7 : 0.4 };
+      hand[4] = { x: x + 0.2 * ratio, y: hand[8].y };
+      // つまむと親指の先は人差し指の第2関節の近くに来る。
+      if (ratio < 0.22) hand[6] = { x, y: 0.65 };
+      hit.mockReturnValue(target);
+      // 同じ形が2コマ続いたときだけ切り替わるので、1回の指定で2コマ与える。
+      for (let i = 0; i < 2; i += 1) {
+        act(() => {
+          handCamera.mock.lastCall![0]({ landmarks: [hand], handedness: [[{ categoryName: 'Left' }]] });
+        });
+      }
+    }
+
+    function fistThenPalm(delay = 301) {
+      frame(null, 1, 0.5, true);
+      expect(document.querySelector('[data-finger-value]')).toBeNull();
+      act(() => { vi.advanceTimersByTime(1000); });
+      frame(null);
+      expect(document.querySelector('[data-finger-value]')).not.toBeNull();
+      act(() => { vi.advanceTimersByTime(delay); });
+    }
+
+    async function openBoard(delay = 301) {
+      await openAuthenticated();
+      expect(handCamera).not.toHaveBeenCalled();
+      fireEvent.click(screen.getByRole('button', { name: '指で入力 OFF' }));
+      const field = screen.getByRole('textbox', { name: /測定値/ });
+      fistThenPalm(delay);
+      expect(hit).not.toHaveBeenCalled();
+      return field;
+    }
+
+    it('hides the toggle when there is only audio input', async () => {
+      vi.mocked(navigator.mediaDevices.enumerateDevices).mockResolvedValue([{ kind: 'audioinput' } as MediaDeviceInfo]);
+      await openAuthenticated();
+      expect(screen.queryByRole('button', { name: /指で入力/ })).toBeNull();
+    });
+
+    it.each(['lost', 'expired', 'moved'])('disarms the first red pinch when %s', async (reason) => {
+      await openBoard();
+      const low = document.querySelector('[data-finger-value="9.88"]')!;
+      frame(low, 0.15);
+      expect(low).toHaveClass('outline');
+      if (reason === 'lost') {
+        act(() => { handCamera.mock.lastCall![0]({ landmarks: [] }); });
+        act(() => { vi.advanceTimersByTime(500); });
+        frame(low, 0.15);
+      } else if (reason === 'expired') {
+        frame(low);
+        act(() => { vi.advanceTimersByTime(3000); });
+      } else {
+        frame(document.querySelector('[data-finger-value="10.00"]'));
+      }
+      expect(low).not.toHaveClass('outline');
+      frame(low);
+      frame(low, 0.15);
+      expect(low).toHaveClass('outline');
+      expect(screen.getByRole('textbox', { name: /測定値/ })).toHaveValue('');
+    });
+
+    it('ignores a grip starting within 300 ms after fist and palm, then closes on a fist', async () => {
+      await openBoard(300);
+      const nominal = document.querySelector('[data-finger-value="10.00"]')!;
+      frame(nominal, 0.15);
+      act(() => { vi.advanceTimersByTime(500); });
+      frame(nominal, 0.15);
+      expect(nominal).toBeInTheDocument();
+      expect(screen.getByRole('textbox', { name: /測定値/ })).toHaveValue('');
+      frame(null, 1, 0.5, true);
+      expect(nominal).not.toBeInTheDocument();
+    });
+
+    it.each(['session', 'entry', 'point', 'blocked', 'missing'])('clears board and gesture on %s without remounting video', (change) => {
+      const point = templateItemToDrawingPoint(numericItem);
+      const props = {
+        scopeKey: 's:0', blocked: false, point, item: numericItem, onStop: vi.fn(), onCommit: vi.fn()
+      };
+      const changed = {
+        ...props,
+        scopeKey: change === 'session' ? 't:0' : change === 'entry' ? 's:1' : 's:0',
+        blocked: change === 'blocked',
+        point: change === 'missing' ? null : change === 'point' ? { ...point, id: 'other' } : point
+      };
+      const view = render(<SelfInspectionFingerInput {...props} />);
+      const video = view.container.querySelector('video');
+      fistThenPalm();
+      frame(document.querySelector('[data-finger-value="9.88"]'), 0.15);
+      view.rerender(<SelfInspectionFingerInput {...changed} />);
+      expect(view.container.querySelector('video')).toBe(video);
+      expect(document.querySelector('[data-finger-value]')).toBeNull();
+      frame(null, 1, 0.5, true);
+      view.rerender(<SelfInspectionFingerInput {...props} />);
+      frame(null);
+      expect(document.querySelector('[data-finger-value]')).toBeNull();
+      fistThenPalm();
+      frame(document.querySelector('[data-finger-value="9.88"]'), 0.15);
+      expect(props.onCommit).not.toHaveBeenCalled();
+    });
+
+    it('keeps the camera mounted and ignores gestures during reset confirmation', async () => {
+      await openBoard();
+      const video = document.querySelector('video');
+      expect(video).not.toBeNull();
+      fireEvent.click(screen.getByRole('button', { name: '初期化' }));
+      expect(screen.getByRole('dialog')).toBeInTheDocument();
+      frame(null, 1, 0.5, true);
+      frame(null);
+      expect(document.querySelector('[data-finger-value]')).toBeNull();
+      expect(document.querySelector('video')).toBe(video);
+    });
+
+    it('selects a range before committing an exact value', async () => {
+      serverSession.template.items[0] = { ...numericItem, lowerLimit: '9.50', upperLimit: '10.50' };
+      await openBoard();
+      const ranges = document.querySelectorAll('[data-finger-value]');
+      expect(ranges).toHaveLength(3);
+      frame(ranges[1], 0.15);
+      const nominal = document.querySelector('[data-finger-value="10.00"]')!;
+      expect(nominal).toBeInTheDocument();
+      frame(nominal);
+      act(() => { vi.advanceTimersByTime(301); });
+      frame(nominal, 0.15);
+      expect(screen.getByRole('group', { name: '管用ネジの判定' })).toBeInTheDocument();
+    });
+
+    it('holds the aim while pinching, requires two distinct pinches of the same red value and advances via the guide', async () => {
+      const field = await openBoard();
+      const low = document.querySelector('[data-finger-value="9.88"]')!;
+      const high = document.querySelector('[data-finger-value="10.12"]')!;
+      frame(low);
+      frame(low, 0.15);
+      const before = hit.mock.lastCall;
+      frame(low, 0.15, 0.2);
+      expect(hit.mock.lastCall).toEqual(before);
+      frame(high);
+      frame(high, 0.15);
+      frame(high, 0.15);
+      expect(field).toHaveValue('');
+      frame(high, 0.3);
+      frame(high, 0.2);
+      expect(field).toHaveValue('');
+      frame(high, 0.42);
+      frame(high, 0.15);
+      expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+      expect(screen.getByRole('group', { name: '管用ネジの判定' })).toBeInTheDocument();
+      fireEvent.click(within(screen.getByRole('list', { name: '測定点一覧' })).getByRole('button', { name: /外径/ }));
+      expect(screen.getByRole('textbox', { name: /測定値/ })).toHaveValue('10.12');
+      expect(screen.getByText('公差外で確認済み')).toBeInTheDocument();
+    });
+
+    it('closes after four seconds without a hand and switches cameras exclusively', async () => {
+      await openBoard();
+      act(() => { vi.advanceTimersByTime(4000); });
+      expect(document.querySelector('[data-finger-value]')).toBeNull();
+      fireEvent.click(screen.getByRole('button', { name: '手元カメラ OFF' }));
+      expect(screen.getByRole('button', { name: '手元カメラ ON' })).toHaveAttribute('aria-pressed', 'true');
+      fireEvent.click(screen.getByRole('button', { name: '指で入力 OFF' }));
+      expect(screen.getByRole('button', { name: '手元カメラ OFF' })).toHaveAttribute('aria-pressed', 'false');
+      expect(screen.getByRole('button', { name: '指で入力 ON' })).toHaveAttribute('aria-pressed', 'true');
+    });
+
+    it('commits with a bent index finger and opens the next guided point for NG', async () => {
+      serverSession.template.items.push({ ...numericItem, id: 'last', sortOrder: 2, displayMarker: '3' });
+      await openBoard();
+      const nominal = document.querySelector('[data-finger-value="10.00"]')!;
+      frame(nominal);
+      frame(nominal, 0.2);
+      expect(screen.getByRole('group', { name: '管用ネジの判定' })).toBeInTheDocument();
+      fistThenPalm();
+      const ng = document.querySelector('[data-finger-value="FAIL"]');
+      expect(ng).toHaveTextContent('NG');
+      frame(ng!, 0.1);
+      expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+      expect(screen.getByRole('textbox', { name: /測定値/ })).toBeInTheDocument();
+    });
   });
 
   it('loads the default operator route and shows the item list and NFC-gated actions', async () => {
@@ -274,6 +485,7 @@ describe('KioskSelfInspectionSessionPage characterization', () => {
     expect(screen.getByText('製造order: ORDER-100')).toBeInTheDocument();
     expect(screen.getByText('FHINCD: PART-100')).toBeInTheDocument();
     expect(screen.getByRole('heading', { name: '測定者NFCタグをスキャン' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '指で入力 OFF' })).toBeDisabled();
     const list = screen.getByRole('list', { name: '測定点一覧' });
     expect(within(list).getAllByRole('button')).toHaveLength(2);
     expect(within(list).getByRole('button', { name: /外径/ })).toBeDisabled();
@@ -452,6 +664,7 @@ describe('KioskSelfInspectionSessionPage characterization', () => {
       inspectorSlotStates: [{ entryIndex: 0, operatorState: 'confirmed', inspectorState: 'in_progress' }]
     };
     await openAuthenticated('inspector');
+    expect(screen.getByRole('button', { name: '指で入力 OFF' })).toBeDisabled();
     expect(screen.queryByRole('button', { name: /最終判定/ })).not.toBeInTheDocument();
   });
 
