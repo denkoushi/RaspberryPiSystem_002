@@ -79,12 +79,12 @@ const scheduleDueJoins = Prisma.sql`
 `;
 
 /** The seiban due when registered: the earliest due over every row of the seiban, whatever its process or plant. */
-const seibanScheduleDueCte = (baseWhere: Prisma.Sql, fseibans: Prisma.Sql) => Prisma.sql`
+const seibanScheduleDueCte = (baseWhere: Prisma.Sql, fseibanCondition: Prisma.Sql) => Prisma.sql`
     "scheduleDue" AS (
       SELECT ${fseibanExpression} AS "fseiban", MIN(${dueExpression}) AS "dueDate"
       FROM "CsvDashboardRow"
       ${scheduleDueJoins}
-      WHERE ${baseWhere} AND ${fseibanExpression} IN (${fseibans})
+      WHERE ${baseWhere} AND ${fseibanExpression} ${fseibanCondition}
       GROUP BY ${fseibanExpression}
     )
 `;
@@ -96,7 +96,7 @@ export async function readSeibanRegistrationDates(client: Prisma.TransactionClie
     PRODUCTION_SCHEDULE_DASHBOARD_ID, [...winnerRowIds], { useCCollation: true }
   );
   const rows = await client.$queryRaw<Array<{ fseiban: string; dueDate: Date | null }>>(Prisma.sql`
-    WITH ${seibanScheduleDueCte(baseWhere, Prisma.sql`SELECT unnest(${fseibans}::text[])`)}
+    WITH ${seibanScheduleDueCte(baseWhere, Prisma.sql`= ANY(${fseibans}::text[])`)}
     SELECT target."fseiban", COALESCE(minutes."partsCompleteDate", "scheduleDue"."dueDate") AS "dueDate"
     FROM unnest(${fseibans}::text[]) AS target("fseiban")
     LEFT JOIN "scheduleDue" USING ("fseiban")
@@ -157,7 +157,7 @@ export async function getGrindingPlanningBoardSeibanCandidates(params: {
     GROUP BY BTRIM("CsvDashboardRow"."rowData"->>'FSEIBAN')
     HAVING TRUE ${incompleteHaving}
     ),
-    ${seibanScheduleDueCte(baseWhere, Prisma.sql`SELECT "fseiban" FROM "grouped"`)}
+    ${seibanScheduleDueCte(baseWhere, Prisma.sql`IN (SELECT "fseiban" FROM "grouped")`)}
     SELECT "candidate".*
     FROM (
       SELECT "grouped"."fseiban", COALESCE(minutes."partsCompleteDate", "scheduleDue"."dueDate") AS "dueDate",

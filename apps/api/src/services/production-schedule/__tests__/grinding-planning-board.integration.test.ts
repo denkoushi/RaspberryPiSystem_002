@@ -1519,13 +1519,16 @@ describeIntegration('grinding planning board service real Postgres integration',
   it('windows, orders and shows seiban candidates by the due of every row of the seiban, like registration', async () => {
     const fixture = await createFixture();
     const seiban = (label: string) => `${fixture.prefix.slice(-8)}-${label}`;
-    const viaOther = seiban('VIAOTHER');
-    const earlier = seiban('EARLIER');
+    // Ordered by this category's rows the seibans would read A, B, C; by every row of the seiban they read B, A, C.
+    const ownOnly = seiban('A-OWN');
+    const earlier = seiban('B-EARLIER');
+    const viaOther = seiban('C-VIAOTHER');
     await addRows(fixture, [
-      { fseiban: viaOther, fhincd: 'PART-VG', dueDate: '2027-02-01' },
-      { fseiban: viaOther, fhincd: 'PART-VC', dueDate: '2026-09-25', resourceCd: '100', processOrder: '2' },
+      { fseiban: ownOnly, fhincd: 'PART-OG', dueDate: '2026-09-20' },
       { fseiban: earlier, fhincd: 'PART-EG', dueDate: '2026-10-30' },
-      { fseiban: earlier, fhincd: 'PART-EC', dueDate: '2026-09-15', resourceCd: '100', processOrder: '2' }
+      { fseiban: earlier, fhincd: 'PART-EC', dueDate: '2026-09-12', resourceCd: '100', processOrder: '2' },
+      { fseiban: viaOther, fhincd: 'PART-VG', dueDate: '2027-02-01' },
+      { fseiban: viaOther, fhincd: 'PART-VC', dueDate: '2026-09-25', resourceCd: '100', processOrder: '2' }
     ]);
 
     const result = await candidates().getGrindingPlanningBoardSeibanCandidates({
@@ -1534,14 +1537,16 @@ describeIntegration('grinding planning board service real Postgres integration',
       completionFilter: 'all',
       now: new Date('2026-09-10T15:00:00.000Z')
     });
-    const registered = await candidates().readSeibanRegistrationDates(db(), [viaOther, earlier]);
-    const mine = new Set([viaOther, earlier]);
+    const registered = await candidates().readSeibanRegistrationDates(db(), [ownOnly, earlier, viaOther]);
+    const mine = new Set([ownOnly, earlier, viaOther]);
     expect(result.candidates.filter((candidate) => mine.has(candidate.fseiban))
       .map(({ fseiban, dueDate, totalProcessCount }) => ({ fseiban, dueDate, totalProcessCount }))).toEqual([
       { fseiban: earlier, dueDate: registered.get(earlier), totalProcessCount: 1 },
+      { fseiban: ownOnly, dueDate: registered.get(ownOnly), totalProcessCount: 1 },
       { fseiban: viaOther, dueDate: registered.get(viaOther), totalProcessCount: 1 }
     ]);
-    expect([registered.get(earlier), registered.get(viaOther)]).toEqual(['2026-09-15', '2026-09-25']);
+    expect([registered.get(earlier), registered.get(ownOnly), registered.get(viaOther)])
+      .toEqual(['2026-09-12', '2026-09-20', '2026-09-25']);
   });
   describe('テスト加工の棒', () => {
     const testApi = () => import('../grinding-planning-board/test-bars.js');
