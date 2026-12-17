@@ -10,7 +10,7 @@ const centers = z.array(z.tuple([unit, unit])).length(4);
 const codes = [0xd18b, 0xb81d, 0x47e2, 0x2e74];
 const square: Point[] = [[0, 0], [8, 0], [8, 8], [0, 8]];
 
-function decode(pixels: Buffer, width: number, corners: Point[], threshold: number) {
+function decode(blackMask: Uint8Array, width: number, corners: Point[]) {
   const h = computeHomography(square.map((image, i) => ({ image, floor: corners[i] })));
   if (!h) return null;
   let code = 0;
@@ -18,7 +18,7 @@ function decode(pixels: Buffer, width: number, corners: Point[], threshold: numb
     for (let x = 0; x < 8; x++) {
       const p = applyHomography(h, x + 0.5, y + 0.5);
       if (!p) return null;
-      const black = pixels[Math.round(p[1]) * width + Math.round(p[0])] < threshold;
+      const black = blackMask[Math.round(p[1]) * width + Math.round(p[0])] === 1;
       const edge = Math.min(x, y, 7 - x, 7 - y);
       if (edge < 2) {
         if (black !== (edge === 0)) return null;
@@ -30,33 +30,39 @@ function decode(pixels: Buffer, width: number, corners: Point[], threshold: numb
   return id >= 0 && center ? { id, center } : null;
 }
 
-// 照明で明るさが変わっても白黒を分けられるよう、写真ごとに大津の方法で境目を決める。
-function otsu(pixels: Buffer) {
-  const histogram = new Array<number>(256).fill(0);
-  for (const value of pixels) histogram[value]++;
-  let total = 0;
-  for (let i = 0; i < 256; i++) total += i * histogram[i];
-  let below = 0, belowSum = 0, best = 0, threshold = 128;
-  for (let i = 0; i < 255; i++) {
-    below += histogram[i];
-    belowSum += i * histogram[i];
-    const above = pixels.length - below;
-    if (!below || !above) continue;
-    const gap = belowSum / below - (total - belowSum) / above;
-    const score = below * above * gap * gap;
-    if (score > best) { best = score; threshold = i + 1; }
+// 積分画像で各画素の周囲65px四方の平均を定数時間で求める。
+function localMask(pixels: Buffer, width: number, height: number) {
+  const stride = width + 1;
+  const sum = new Uint32Array(stride * (height + 1));
+  for (let y = 0; y < height; y++) {
+    let row = 0;
+    for (let x = 0; x < width; x++) {
+      row += pixels[y * width + x];
+      const i = y * stride + x + 1;
+      sum[i + stride] = sum[i] + row;
+    }
   }
-  return threshold;
+  const mask = new Uint8Array(pixels.length);
+  for (let y = 0; y < height; y++) {
+    const top = Math.max(0, y - 32), bottom = Math.min(height, y + 33);
+    for (let x = 0; x < width; x++) {
+      const left = Math.max(0, x - 32), right = Math.min(width, x + 33);
+      const total = sum[bottom * stride + right] - sum[top * stride + right]
+        - sum[bottom * stride + left] + sum[top * stride + left];
+      const i = y * width + x;
+      if (pixels[i] * (right - left) * (bottom - top) < total * 0.8) mask[i] = 1;
+    }
+  }
+  return mask;
 }
 
 function scan(pixels: Buffer, width: number, height: number) {
-  const threshold = otsu(pixels);
+  const mask = localMask(pixels, width, height);
   const seen = new Uint8Array(pixels.length);
   const queue = new Int32Array(pixels.length);
   const found: Point[] = [];
-  let count = 0;
   for (let start = 0; start < pixels.length; start++) {
-    if (seen[start] || pixels[start] >= threshold) continue;
+    if (seen[start] || !mask[start]) continue;
     // 黒の連結成分ごとに外枠候補を調べる。
     queue[0] = start;
     seen[start] = 1;
@@ -72,7 +78,7 @@ function scan(pixels: Buffer, width: number, height: number) {
       for (let d = 0; d < 4; d++) {
         if ((d === 0 && !x) || (d === 1 && x === width - 1)) continue;
         const n = k + (d === 0 ? -1 : d === 1 ? 1 : d === 2 ? -width : width);
-        if (pixels[n] < threshold && !seen[n]) {
+        if (mask[n] && !seen[n]) {
           seen[n] = 1;
           queue[size++] = n;
         }
@@ -99,13 +105,12 @@ function scan(pixels: Buffer, width: number, height: number) {
         if (score > best[j]) { best[j] = score; corners[j] = [x, y]; }
       }
     }
-    const mark = decode(pixels, width, corners, threshold);
+    const mark = decode(mask, width, corners);
     if (!mark) continue;
     if (found[mark.id]) return null;
     found[mark.id] = [(mark.center[0] + 0.5) / width, (mark.center[1] + 0.5) / height];
-    count++;
   }
-  return count === 4 ? found : null;
+  return found.filter(Boolean);
 }
 
 export async function detectMarkers(bytes: Buffer) {
@@ -119,10 +124,28 @@ export async function detectMarkers(bytes: Buffer) {
   }
 }
 
+const stored = z.object({ fileKey: z.string(), centers });
+
+export function photoMarkers(fileKey: string, markers: unknown) {
+  const parsed = stored.safeParse(markers);
+  return parsed.success && parsed.data.fileKey === fileKey ? parsed.data : null;
+}
+
+// 貼付順は任意。対応する各三角形の符号と面積比で鏡像・局所的なつぶれを除く。
+function area([x, y]: Point, [u, v]: Point, [a, b]: Point) {
+  return (u - x) * (b - y) - (v - y) * (a - x);
+}
+
 export function projectSlots(reference: unknown, live: Point[] | null,
   slots: { x: number; y: number; width: number; height: number }[]) {
   const saved = centers.safeParse(reference);
   if (!saved.success || !live || live.length !== 4) return null;
+  for (let i = 0; i < 4; i++) {
+    const j = (i + 1) % 4, k = (i + 2) % 4;
+    const before = area(saved.data[i], saved.data[j], saved.data[k]);
+    const after = area(live[i], live[j], live[k]);
+    if (Math.abs(before) < 0.001 || after / before < 0.1 || after / before > 10) return null;
+  }
   const h = computeHomography(saved.data.map((image, i) => ({ image, floor: live[i] })));
   if (!h || Math.min(1 + h[6], 1 + h[7], 1 + h[6] + h[7]) <= 0) return null;
   const result: Point[][] = [];

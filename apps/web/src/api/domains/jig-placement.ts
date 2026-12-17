@@ -59,7 +59,9 @@ export async function getJigFrame(resourceCd: string, signal: AbortSignal,
 
 export async function captureJigPhoto(key: JigKey, barcode: string) {
   const result = await api.post<Blob>(`${kiosk}/capture`, { ...key, barcode }, { responseType: 'blob' });
-  return { blob: result.data, photoId: String(result.headers['x-photo-id']) };
+  const header = result.headers['x-jig-markers'];
+  const markers = header ? JSON.parse(header) as number[][] : [];
+  return { blob: result.data, photoId: String(result.headers['x-photo-id']), markers };
 }
 
 export async function saveJigPlacement(key: JigKey, photoId: string, slots: JigSlot[], expectedUpdatedAt: string | null) {

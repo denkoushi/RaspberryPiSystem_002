@@ -55,8 +55,9 @@ export async function registerJigPlacementRoutes(app: FastifyInstance) {
   });
   app.post(`${kiosk}/capture`, terminal, async (request, reply) => {
     const { clientDevice } = await requireClientDevice(request.headers['x-client-key']);
-    const { bytes, photoId } = await captureReference(requireDeviceId(clientDevice), captureSchema.parse(request.body));
-    return reply.header('Cache-Control', 'no-store').header('Access-Control-Expose-Headers', 'X-Photo-Id')
+    const { bytes, photoId, centers } = await captureReference(requireDeviceId(clientDevice), captureSchema.parse(request.body));
+    return reply.header('Cache-Control', 'no-store').header('Access-Control-Expose-Headers', 'X-Photo-Id, X-Jig-Markers')
+      .header('X-Jig-Markers', JSON.stringify(centers))
       .header('X-Photo-Id', photoId).type('image/jpeg').send(bytes);
   });
   app.put(`${kiosk}/placement`, terminal, async (request, reply) => {

@@ -16,7 +16,7 @@ function warp(x: number, y: number) {
   return [(x - 0.06 * y + 42) / w, (0.05 * x + y + 14) / w];
 }
 
-async function synthetic(live: boolean, count = 4, dim = false) {
+async function synthetic(live: boolean, count = 4, dim = false, gradient = false) {
   const pixels = Buffer.alloc(width * height, 255);
   const marks = await Promise.all(positions.slice(0, count).map(async (_, i) => {
     const svg = await readFile(new URL(
@@ -31,6 +31,11 @@ async function synthetic(live: boolean, count = 4, dim = false) {
         const a = Math.floor(x - positions[i][0] + 40), b = Math.floor(y - positions[i][1] + 40);
         if (a >= 0 && a < 80 && b >= 0 && b < 80) pixels[v * width + u] = marks[i][b * 80 + a];
       }
+    }
+  }
+  if (gradient) {
+    for (let i = 0; i < pixels.length; i++) {
+      pixels[i] = Math.round(pixels[i] * (1 - 0.65 * (i % width) / (width - 1)));
     }
   }
   // 暗い段取場: 白を110、黒を40に寄せる。
@@ -68,7 +73,7 @@ it('写真か映像が3個以下、または旧配置なら補正しない', asy
   expect(full).toHaveLength(4);
   for (let n = 0; n < 4; n++) {
     const missing = await detectMarkers(await synthetic(true, n));
-    expect(missing).toBeNull();
+    expect(missing).toHaveLength(n);
     expect(projectSlots(full, missing, [slot])).toBeNull();
     expect(projectSlots(missing, full, [slot])).toBeNull();
   }
@@ -84,4 +89,17 @@ it('同じ4点なら任意の枠が元の位置に残る', () => {
       expect(quad[i][1]).toBeCloseTo(v, 8);
     });
   }));
+});
+
+it('左端から右端へ明るさが35%まで落ちても4種類を読む', async () => {
+  const live = await detectMarkers(await synthetic(true, 4, false, true));
+  expect(live).toHaveLength(4);
+  positions.forEach(([x, y], i) => checkPoint(live![i], warp(x, y)));
+});
+
+it('左右反転・隣接する2点の交換・極端な圧縮は補正しない', () => {
+  const marks: [number, number][] = positions.map(([x, y]) => [x / width, y / height]);
+  expect(projectSlots(marks, marks.map(([x, y]) => [1 - x, y]), [slot])).toBeNull();
+  expect(projectSlots(marks, [marks[1], marks[0], marks[2], marks[3]], [slot])).toBeNull();
+  expect(projectSlots(marks, marks.map(([x, y]) => [x, y * 0.01]), [slot])).toBeNull();
 });

@@ -15,12 +15,14 @@ type Props = {
   blob: Blob;
   slots: JigSlot[];
   corners?: number[][];
+  markers?: number[][];
+  requiresAlignment?: boolean;
   selected?: number;
   onSelect?: (index: number) => void;
   onDraw?: (slot: JigSlot) => void;
 };
 
-export function JigImage({ blob, slots, corners, selected, onSelect, onDraw }: Props) {
+export function JigImage({ blob, slots, corners, markers, requiresAlignment, selected, onSelect, onDraw }: Props) {
   const [image, setImage] = useState<{ src: string; corners?: number[][] }>();
   const [visibleCorners, setVisibleCorners] = useState<number[][]>();
   const [ratio, setRatio] = useState(0);
@@ -74,6 +76,7 @@ export function JigImage({ blob, slots, corners, selected, onSelect, onDraw }: P
         onPointerDown={begin} onPointerMove={move} onPointerUp={finish} onPointerCancel={() => setDrag(null)}>
         {slots.map((slot, index) => {
           const quad = visibleCorners?.[index];
+          if (requiresAlignment && !quad) return null;
           const points = quad?.map((n, i) => n * (i % 2 ? height : 1000));
           const x = points?.[0] ?? slot.x * 1000;
           const y = points?.[1] ?? slot.y * height;
@@ -117,6 +120,10 @@ export function JigImage({ blob, slots, corners, selected, onSelect, onDraw }: P
             </g>
           );
         })}
+        {markers?.map(([x, y], i) => (
+          <circle key={i} cx={x * 1000} cy={y * height} r={8} fill="#10b981" stroke="white"
+            strokeWidth={2} pointerEvents="none" />
+        ))}
         {preview && <rect x={preview.x * 1000} y={preview.y * height} width={preview.width * 1000}
           height={preview.height * height} stroke="#67e8f9" fill="#67e8f921" strokeDasharray="14 10" strokeWidth="5" />}
       </svg>}

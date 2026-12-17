@@ -142,7 +142,7 @@ function JigStation({ machine, machines, selectMachine }: StationProps) {
       <div className="jig-layout">
         <div className="jig-camera">
           {blob ? <JigImage key={photo?.photoId ?? (alignment ? alignment.alignmentId + alignment.updatedAt : 'live')} blob={blob} slots={slots} selected={editing ? selected : undefined}
-            corners={live?.corners} onSelect={photo ? setSelected : undefined}
+            requiresAlignment={!!alignment} markers={photo?.markers} corners={live?.corners} onSelect={photo ? setSelected : undefined}
             onDraw={photo && !busy && draft.length < 100 ? slot => {
               setDraft([...draft, slot]);
               setSelected(draft.length);

@@ -55,7 +55,7 @@ beforeEach(() => {
   vi.mocked(api.getJigFrame).mockResolvedValue({ blob, cameraId: 'cam' });
   vi.mocked(api.getJigPlacement).mockImplementation(async key => ({ plan: key.palletNo === 1 ? plan : null }));
   vi.mocked(api.scanJigOrder).mockResolvedValue(order);
-  vi.mocked(api.captureJigPhoto).mockResolvedValue({ blob, photoId: 'shot' });
+  vi.mocked(api.captureJigPhoto).mockResolvedValue({ blob, photoId: 'shot', markers: [[0.1, 0.2], [0.9, 0.2], [0.9, 0.8], [0.1, 0.8]] });
 });
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
 
@@ -114,6 +114,9 @@ it.each([false, true])('未登録から撮影し、逆向きドラッグの枠�
   expect(screen.getByLabelText('品番')).toHaveValue('HB-21');
   fireEvent.click(screen.getByText('撮影'));
   const svg = await loadImage('登録用の写真');
+  expect(svg.querySelectorAll('circle')).toHaveLength(4);
+  expect(svg.querySelector('circle')).toHaveAttribute('cx', '100');
+  expect(svg.querySelector('circle')).toHaveAttribute('cy', '150');
   expect(api.captureJigPhoto).toHaveBeenCalledWith(key, 'ORDER');
   svg.setPointerCapture = vi.fn();
   svg.getBoundingClientRect = () => new DOMRect(100, 100, 800, 600);
@@ -183,4 +186,12 @@ it('位置合わせしたコマでは四隅を実線で結び治具名を表示�
   expect(svg.querySelector('polygon')).toHaveAttribute('points', '100 150 500 150 550 450 100 450');
   expect(svg.querySelector('polygon')).not.toHaveAttribute('stroke-dasharray');
   expect(svg.textContent).toContain('バイス');
+});
+
+it('マーク付き配置で補正結果がなければ一覧だけを表示する', async () => {
+  vi.mocked(api.getJigPlacement).mockResolvedValue({ plan: { ...plan, alignmentId: 'placement' } });
+  await scan();
+  await screen.findByText('未');
+  const svg = await loadImage('パレットのカメラ映像');
+  expect(svg.querySelector('rect, polygon, path, text')).toBeNull();
 });
