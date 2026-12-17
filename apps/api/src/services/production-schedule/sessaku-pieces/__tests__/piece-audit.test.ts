@@ -39,6 +39,21 @@ describe('runSessakuPieceOperation', () => {
     expect(prisma.productionScheduleSessakuPieceAuditLog.create).not.toHaveBeenCalled();
     expect(logger.info).not.toHaveBeenCalled();
   });
+  it.each([[true, 0], [false, 1]])('skips the success row when the caller says nothing changed (skip=%s)', async (skip, rows) => {
+    const create = vi.fn();
+    const tx = { productionScheduleSessakuPieceAuditLog: { create } } as unknown as Prisma.TransactionClient;
+    const skipSuccessRow = vi.fn(() => skip);
+    await expect(runSessakuPieceOperation({ ...context(), action: 'auto_unit_split' }, async () => 7, { tx, successOnly: true, skipSuccessRow })).resolves.toBe(7);
+    expect(skipSuccessRow).toHaveBeenCalledExactlyOnceWith(7);
+    expect(create).toHaveBeenCalledTimes(rows);
+  });
+  it('does not ask whether to skip when the operation failed', async () => {
+    const error = new ApiError(400, 'bad');
+    const skipSuccessRow = vi.fn(() => true);
+    await expect(runSessakuPieceOperation(context(), async () => { throw error; }, { tx: prisma as unknown as Prisma.TransactionClient, skipSuccessRow })).rejects.toBe(error);
+    expect(skipSuccessRow).not.toHaveBeenCalled();
+    expect(prisma.productionScheduleSessakuPieceAuditLog.create).toHaveBeenCalledOnce();
+  });
   it('propagates transactional audit errors to the automatic lot SAVEPOINT', async () => {
     const error = new Error('audit unavailable');
     const tx = { productionScheduleSessakuPieceAuditLog: { create: vi.fn().mockRejectedValue(error) } } as unknown as Prisma.TransactionClient;
