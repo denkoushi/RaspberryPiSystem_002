@@ -2,7 +2,7 @@ import { isEnteredPlanningBoardBar } from '@raspi-system/shared-types';
 
 import { planningBoardLaneOrder } from './gantt/planningBoardAutoOrder';
 import { planEnteredOrder } from './gantt/planningBoardEnteredOrder';
-import { applyOptimisticOverride } from './planningBoardPageModel';
+import { applyOptimisticOverride, withExpectedMount } from './planningBoardPageModel';
 import { resolveGrindingPlanningBoardResource } from './sortGrindingPlanningBoardItems';
 import { isPendingPlanningTestBar } from './usePlanningBoardTestBars';
 
@@ -80,7 +80,8 @@ export function planningBoardEnteredOrderActions({ only, disabled, tests, savedT
         ...laneGuard('cutting', members.flatMap(original => laneResources(original.kind === 'test' ? newerTest(original) : item(original)))),
         items: members.map(original => {
           const current = original.kind === 'test' ? newerTest(original) : item(original);
-          return { ...byPatch.get(current.itemId)!, itemRevision: current.itemRevision, overrideVersion: current.version } satisfies GrindingPlanningBoardOverrideItemRequest;
+          const patch = original.kind === 'test' ? byPatch.get(current.itemId)! : withExpectedMount(byPatch.get(current.itemId)!, original);
+          return { ...patch, itemRevision: current.itemRevision, overrideVersion: current.version } satisfies GrindingPlanningBoardOverrideItemRequest;
         })
       }),
       onSaved: result => { for (const bar of result.testBars ?? []) savedTests.set(bar.itemId, bar); clearPreview?.(); tests.accept(result); onSaved(previous); },

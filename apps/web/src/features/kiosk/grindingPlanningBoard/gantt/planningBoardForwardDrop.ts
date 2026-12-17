@@ -5,6 +5,7 @@ import { canReorderForwardBars } from './planningBoardForwardQueue';
 import type { ForwardDragPreview, ForwardMove, ForwardReorder } from './PlanningBoardForwardGanttRow';
 import type { GanttBar } from './planningBoardGanttLayout';
 import type { ForwardDragLane } from './planningBoardSingleResourceWindows';
+import type { GrabbedMount } from '../planningBoardPageModel';
 import type { GrindingPlanningBoardItem } from '@raspi-system/shared-types';
 
 export function forwardDropBoard(element: Element | null) {
@@ -18,9 +19,9 @@ export function allowedForwardDropResources(bar: GanttBar, lanes: readonly Forwa
 }
 
 export function placeForwardBar(bar: GanttBar, drop: NonNullable<ForwardDragPreview['drop']>,
-  reorder?: ForwardReorder, move?: ForwardMove) {
+  reorder?: ForwardReorder, move?: ForwardMove, grabbed?: GrabbedMount) {
   if (drop.resource !== bar.resource && bar.item.kind !== 'test' && drop.bar?.item.kind !== 'test') {
-    move?.(bar.item, drop.resource, drop.bar?.item ?? null, drop.placement);
+    move?.(bar.item, drop.resource, drop.bar?.item ?? null, drop.placement, undefined, grabbed);
   } else if (drop.bar) {
     reorder?.(bar.item, drop.bar.item, drop.placement);
   }

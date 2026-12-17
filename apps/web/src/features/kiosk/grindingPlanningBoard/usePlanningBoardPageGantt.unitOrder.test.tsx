@@ -571,7 +571,7 @@ describe('unit order preview and writes', () => {
     const h = setup(input);
     act(() => h.result.current.page.moveResourceInGantt(h.result.current.queue.items[0]!, '022', null, 'after'));
     expect(h.saveMove).toHaveBeenCalledExactlyOnceWith({ sourceRevision: 'source-0',
-      move: { itemId: input.items[0]!.itemId, itemRevision: input.items[0]!.itemRevision, overrideVersion: input.items[0]!.version, resourceCd: '022' },
+      move: { itemId: input.items[0]!.itemId, itemRevision: input.items[0]!.itemRevision, overrideVersion: input.items[0]!.version, resourceCd: '022', expectedMountedResourceCd: null },
       items: [{ itemId: input.items[0]!.itemId, itemRevision: input.items[0]!.itemRevision, overrideVersion: input.items[0]!.version }] });
     expect(h.enqueueOverrides).not.toHaveBeenCalled();
     expect(h.saveOverrides).not.toHaveBeenCalled();

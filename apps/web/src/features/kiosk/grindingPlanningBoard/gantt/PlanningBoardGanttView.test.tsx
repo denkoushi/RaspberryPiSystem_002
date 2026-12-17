@@ -1406,7 +1406,7 @@ describe('forward PlanningBoardGanttView', () => {
     fireEvent.pointerMove(card, { clientX: 0, clientY: 20 });
     expect(screen.getByTestId('planning-gantt-drag-ghost')).toBeInTheDocument();
     fireEvent.pointerUp(card, { clientX: 0, clientY: 20 });
-    expect(onResourceMove).toHaveBeenCalledWith(expect.objectContaining({ itemId: 'b' }), '306', expect.objectContaining({ itemId: 'other-a' }), 'before');
+    expect(onResourceMove).toHaveBeenCalledWith(expect.objectContaining({ itemId: 'b' }), '306', expect.objectContaining({ itemId: 'other-a' }), 'before', undefined, expect.anything());
   });
   it('blocks gantt drops over the queue for both bar and card drags', () => {
     const values = laterProps();
@@ -2110,7 +2110,7 @@ describe('forward PlanningBoardGanttView', () => {
     fireEvent.pointerDown(bar, { clientX: 0, clientY: 0, button: 0 });
     fireEvent.pointerMove(bar, { clientX: x + 1, clientY: operation === 'move' ? 120 : 0 });
     fireEvent.pointerUp(bar, { clientX: x + 1, clientY: operation === 'move' ? 120 : 0 });
-    if (operation === 'move') expect(onResourceMove).toHaveBeenCalledWith(entries[0], '306', entries[1], 'before');
+    if (operation === 'move') expect(onResourceMove).toHaveBeenCalledWith(entries[0], '306', entries[1], 'before', undefined, expect.anything());
     else expect(values.resourceMove.onResourceReorder).toHaveBeenCalledWith(entries[0], entries[1], 'before');
   });
   it('includes completed pieces only in the forward strip and restores them to the gantt', () => {
@@ -2470,7 +2470,7 @@ describe('forward PlanningBoardGanttView', () => {
     fireEvent.pointerMove(bar, { clientX: x, clientY: y + 1 });
     expect(canMoveResource).toHaveBeenCalledTimes(2);
     fireEvent.pointerUp(bar, { clientX: x, clientY: y });
-    expect(onResourceMove).toHaveBeenCalledExactlyOnceWith(items[0], '306', items[2], 'before');
+    expect(onResourceMove).toHaveBeenCalledExactlyOnceWith(items[0], '306', items[2], 'before', undefined, expect.anything());
     expect(values.resourceMove.onResourceReorder).not.toHaveBeenCalled();
     expect(screen.queryByTestId('planning-gantt-drag-ghost')).not.toBeInTheDocument();
     expect(forbidden.querySelector(':scope > [data-gantt-lane-dim]')).toBeNull();
@@ -2492,7 +2492,7 @@ describe('forward PlanningBoardGanttView', () => {
     if (destination !== 'empty') expect(screen.queryByTestId('planning-gantt-insertion')).not.toBeInTheDocument();
     else expect(screen.getByTestId('planning-gantt-insertion')).toHaveStyle({ transform: 'translate3d(0px, 0, 0)' });
     fireEvent.pointerUp(bar, { clientX: 100, clientY: 120 });
-    if (destination === 'empty') expect(onResourceMove).toHaveBeenCalledWith(expect.objectContaining({ itemId: 'a' }), '306', null, 'after');
+    if (destination === 'empty') expect(onResourceMove).toHaveBeenCalledWith(expect.objectContaining({ itemId: 'a' }), '306', null, 'after', undefined, expect.anything());
     else expect(onResourceMove).not.toHaveBeenCalled();
     expect(values.resourceMove.onResourceReorder).not.toHaveBeenCalled();
     expect(screen.queryByTestId('planning-gantt-drag-ghost')).not.toBeInTheDocument();
@@ -3452,7 +3452,7 @@ describe('forward PlanningBoardGanttView', () => {
       expect(ghostX).toBeCloseTo(x / 0.7 + 12);
       expect(ghostY).toBe(312);
       fireEvent.pointerUp(bar, { clientX: x, clientY: 210 });
-      expect(onResourceMove).toHaveBeenCalledWith(items[0], '306', items[2], 'before');
+      expect(onResourceMove).toHaveBeenCalledWith(items[0], '306', items[2], 'before', undefined, expect.anything());
     });
 
     it('positions the held machine ghost and insertion line in layout pixels while hit testing visual pixels', () => {
