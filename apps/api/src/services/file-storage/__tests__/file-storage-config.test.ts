@@ -2,7 +2,8 @@ import { describe, expect, it } from 'vitest';
 import { DURABLE_FILE_NAMESPACES, resolveFileStorageConfig } from '../file-storage-config.js';
 
 describe('resolveFileStorageConfig', () => {
-  it('keeps retention reports on the durable path', () => {
+  it('keeps jig photos and retention reports on the durable path', () => {
+    expect(DURABLE_FILE_NAMESPACES).toContain('jig-placement');
     expect(DURABLE_FILE_NAMESPACES).toContain('reports');
   });
 

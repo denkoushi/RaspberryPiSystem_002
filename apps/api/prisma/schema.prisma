@@ -672,6 +672,7 @@ model JigSetupCamera {
 }
 
 model JigPlacementDraft {
+  createdAt      DateTime @default(now())
   clientDeviceId String @id
   photoId        String @unique
   fileKey        String

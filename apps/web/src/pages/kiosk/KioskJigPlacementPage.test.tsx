@@ -40,7 +40,7 @@ const machines = [{ machineCd: '3105', machineName: 'ｍｃ-05', palletCount: 2,
 const jigType = { id: 't', name: 'バイス', code: 'V', enabled: true };
 const order = { fhincd: 'HB-21', fseiban: 'A24', fhinmei: 'ブラケット', processOrder: '20', barcode: 'ORDER' };
 const slot = { x: 0.25, y: 0.25, width: 0.5, height: 0.5, angle: 90, jigType } as const;
-const plan = { cameraId: 'cam', slots: [slot] };
+const plan = { updatedAt: '2026-12-17T01:00:00.000Z', cameraId: 'cam', slots: [slot] };
 const key = { fhincd: 'HB-21', resourceCd: '3105', palletNo: 1 };
 const blob = new Blob(['frame'], { type: 'image/jpeg' });
 
@@ -105,7 +105,9 @@ it('カメラが変われば保存済みの枠を表示しない', async () => {
   expect(screen.queryByText('未')).toBeNull();
 });
 
-it('未登録から撮影し、逆向きドラッグの枠に種類と向きを付けて保存できる', async () => {
+it.each([false, true])('未登録から撮影し、逆向きドラッグの枠に種類と向きを付けて保存する（競合 %s）', async conflict => {
+  const message = 'ほかの端末で配置が変わりました';
+  if (conflict) vi.mocked(api.saveJigPlacement).mockRejectedValueOnce({ isAxiosError: true, response: { status: 409, data: { message } } });
   vi.mocked(api.getJigPlacement).mockResolvedValue({ plan: null });
   await scan();
   fireEvent.click(await screen.findByText('登録する'));
@@ -127,7 +129,12 @@ it('未登録から撮影し、逆向きドラッグの枠に種類と向きを�
   expect(svg.querySelector('rect')).toHaveAttribute('stroke', '#10b981');
   expect(screen.getByText('保存')).toBeEnabled();
   fireEvent.click(screen.getByText('保存'));
-  await waitFor(() => expect(api.saveJigPlacement).toHaveBeenCalledWith(key, 'shot', [slot]));
+  await waitFor(() => expect(api.saveJigPlacement).toHaveBeenCalledWith(key, 'shot', [slot], null));
+  if (conflict) {
+    expect(await screen.findByText(message)).toBeInTheDocument();
+    expect(screen.getByAltText('登録用の写真')).toBeInTheDocument();
+    return;
+  }
   expect(await screen.findByText('別の移動票')).toBeInTheDocument();
 });
 
@@ -140,6 +147,8 @@ it('同じ品番で段取写真と手順書をそれぞれ開く', async () => {
 });
 
 it('台帳の追加・無効化と加工機へのカメラ指定ができる', async () => {
+  const row = { ...jigType, createdAt: plan.updatedAt, updatedAt: plan.updatedAt };
+  vi.mocked(api.getJigTypes).mockResolvedValue([row]);
   show(true);
   await screen.findByText('編集');
   fireEvent.change(screen.getByLabelText('名前'), { target: { value: 'ピン' } });

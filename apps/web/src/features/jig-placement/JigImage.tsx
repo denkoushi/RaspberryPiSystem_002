@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 
+import { rectangleFromPoints as jigRectangle } from '../../utils/rectangleFromPoints';
 import { normalisedPoint } from '../pallet-tracking/palletTrackingModel';
 
 import type { JigSlot } from '../../api/domains/jig-placement';
@@ -8,9 +9,7 @@ import type { PointerEvent } from 'react';
 type Point = [number, number];
 type Drag = { id: number; start: Point; end: Point };
 
-export function jigRectangle([x1, y1]: Point, [x2, y2]: Point) {
-  return { x: Math.min(x1, x2), y: Math.min(y1, y2), width: Math.abs(x2 - x1), height: Math.abs(y2 - y1) };
-}
+export { jigRectangle };
 
 type Props = {
   blob: Blob;

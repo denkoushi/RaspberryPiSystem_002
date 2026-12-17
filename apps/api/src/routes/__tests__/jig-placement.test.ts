@@ -1,9 +1,13 @@
+import { randomUUID } from 'node:crypto';
+
+import { Prisma } from '@prisma/client';
 import Fastify from 'fastify';
 import jwt from 'jsonwebtoken';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ZodError } from 'zod';
 
 import { ApiError } from '../../lib/errors.js';
+import { grabFrame } from '../../services/jig-placement/jig-placement.service.js';
 import { registerJigPlacementRoutes } from '../jig-placement.js';
 
 const fakes = vi.hoisted(() => ({
@@ -18,10 +22,11 @@ const fakes = vi.hoisted(() => ({
     jigPlacementDraft: { findUnique: vi.fn(), findFirst: vi.fn(), upsert: vi.fn(), delete: vi.fn() },
   },
   store: { writeBatch: vi.fn(), delete: vi.fn() },
-  device: vi.fn(), snapshot: vi.fn(), resolve: vi.fn(), machine: vi.fn(), count: vi.fn(),
+  warn: vi.fn(), device: vi.fn(), snapshot: vi.fn(), resolve: vi.fn(), machine: vi.fn(), count: vi.fn(),
 }));
 vi.mock('../../config/env/load-dotenv.js', () => ({}));
 vi.mock('../../config/env.js', () => ({ env: { JWT_ACCESS_SECRET: 'jig-unit-test', ADMIN_MFA_REQUIRED: false } }));
+vi.mock('../../lib/logger.js', () => ({ logger: { warn: fakes.warn, info: vi.fn(), error: vi.fn() } }));
 vi.mock('../../lib/prisma.js', () => ({ prisma: fakes.db }));
 vi.mock('../kiosk/shared.js', () => ({ requireClientDevice: fakes.device }));
 vi.mock('../../services/pallet-tracking/pallet-tracking-camera.service.js', () => ({ takeSnapshot: fakes.snapshot }));
@@ -34,12 +39,13 @@ vi.mock('../../services/pallet-visualization/pallet-visualization-resource.servi
 }));
 
 const { db, store } = fakes;
-const cameraId = 'aa313b0e-df9a-4d83-865e-10f918403871';
+let cameraId: string;
 const photoId = 'eb65b402-482a-40d4-99f5-d80671777bff';
 const jigTypeId = 'c429be5c-4cda-4c7f-8430-ebe6a6b63e35';
 const key = { resourceCd: '3105', fhincd: 'HB-21470-03', palletNo: 1 };
+const serializationFailure = () => new Prisma.PrismaClientKnownRequestError('conflict', { code: 'P2034', clientVersion: '7' });
 const slot = { jigTypeId, angle: 90, x: 0, y: 0.5, width: 1, height: 0.5 };
-const payload = { ...key, photoId, slots: [slot] };
+const payload = { ...key, photoId, expectedUpdatedAt: null, slots: [slot] };
 const kiosk = '/kiosk/jig-placement';
 const admin = '/jig-placement/admin';
 const url = kiosk + '/placement';
@@ -53,6 +59,7 @@ const headers = { authorization: 'Bearer ' + jwt.sign({
 let app: ReturnType<typeof Fastify>;
 beforeEach(async () => {
   vi.resetAllMocks();
+  cameraId = randomUUID();
   app = Fastify();
   app.setErrorHandler((error, _request, reply) => {
     reply.code(error instanceof ZodError ? 400 : (error as ApiError).statusCode ?? 500).send({ message: error.message });
@@ -88,6 +95,14 @@ describe('治具配置の権限と台帳', () => {
     db.authSession.findUnique.mockResolvedValue({ ...session, user: { ...user, role: 'MANAGER' } });
     expect((await app.inject({ method: 'PUT', url: admin + '/cameras', headers })).statusCode).toBe(403);
   });
+  it('編集時に治具コードの空白を取り大文字にする', async () => {
+    const data = { name: 'バイス', code: 'V', enabled: false };
+    db.jigType.update.mockResolvedValue(data);
+    const response = await app.inject({ method: 'PUT', url: admin + '/types/' + jigTypeId, headers,
+      payload: { ...data, code: ' v ' } });
+    expect(response.statusCode).toBe(200);
+    expect(db.jigType.update).toHaveBeenCalledWith({ where: { id: jigTypeId }, data });
+  });
   it('重複コードを409にする', async () => {
     db.jigType.create.mockRejectedValue({ code: 'P2002' });
     const response = await app.inject({ method: 'POST', url: admin + '/types', headers,
@@ -118,7 +133,33 @@ describe('スキャン・撮影・保存', () => {
     expect(db.csvDashboardRow.findUnique).toHaveBeenCalledWith(expect.objectContaining({ where: { id: 'r' } }));
     expect(response.json()).toEqual({ fhincd: key.fhincd, fhinmei: '台', fseiban: 'S1', processOrder: '20' });
   });
-  it('割当カメラのJPEGだけをキャッシュせず返す', async () => {
+  it('同じカメラは撮影中と成功から1秒未満の要求をまとめる', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      let finish!: (frame: { bytes: Buffer }) => void;
+      fakes.snapshot.mockReturnValueOnce(new Promise(resolve => { finish = resolve; }));
+      const first = grabFrame('3105');
+      const second = grabFrame('3105');
+      await new Promise<void>(resolve => setImmediate(resolve));
+      expect(fakes.snapshot).toHaveBeenCalledTimes(1);
+      finish({ bytes: jpeg });
+      const frames = await Promise.all([first, second]);
+      expect(frames[1].bytes).toBe(frames[0].bytes);
+      vi.advanceTimersByTime(999);
+      expect((await grabFrame('3105')).bytes).toBe(jpeg);
+      expect(fakes.snapshot).toHaveBeenCalledTimes(1);
+      db.jigSetupCamera.findUnique.mockResolvedValueOnce({ cameraId: randomUUID(), camera: { enabled: true } });
+      await grabFrame('3106');
+      expect(fakes.snapshot).toHaveBeenCalledTimes(2);
+      vi.advanceTimersByTime(1);
+      await grabFrame('3105');
+      expect(fakes.snapshot).toHaveBeenCalledTimes(3);
+      vi.advanceTimersByTime(1000);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+  it('割当カメラのJPEGだけを端末にキャッシュさせず返す', async () => {
     const response = await app.inject({ url: kiosk + '/frame?resourceCd=3105' });
     expect(fakes.snapshot).toHaveBeenCalledWith(cameraId);
     expect(response.headers['cache-control']).toBe('no-store');
@@ -143,12 +184,30 @@ describe('スキャン・撮影・保存', () => {
     expect(response.rawPayload).toEqual(jpeg);
     const id = response.headers['x-photo-id'];
     const fileKey = store.writeBatch.mock.calls[0][0][0].key;
+    expect(fileKey).toMatch(/^jig-placement\/\d{4}\/\d{2}\/\d{2}\//);
     expect(fileKey).toContain('/' + id + '.jpg');
     expect(db.jigPlacementDraft.upsert.mock.calls[0][0].create).toEqual({
       clientDeviceId: 'terminal', photoId: id, cameraId, fileKey, ...key,
     });
     expect(store.delete).toHaveBeenCalledWith('old.jpg', { integrity: true });
     expect(db.jigPlacement.upsert).not.toHaveBeenCalled();
+  });
+  it('撮影の競合時は写真を残してDBだけ再試行する', async () => {
+    db.$transaction.mockRejectedValueOnce(serializationFailure());
+    const response = await app.inject({ method: 'POST', url: kiosk + '/capture', payload: { ...key, barcode: 'X' } });
+    expect(response.rawPayload).toEqual(jpeg);
+    expect(db.$transaction).toHaveBeenCalledTimes(2);
+    expect(store.writeBatch).toHaveBeenCalledTimes(1);
+    expect(store.delete).not.toHaveBeenCalled();
+  });
+  it('撮影の再試行を使い切ったら新しい写真を一度だけ回収する', async () => {
+    db.$transaction.mockRejectedValue(serializationFailure());
+    const response = await app.inject({ method: 'POST', url: kiosk + '/capture', payload: { ...key, barcode: 'X' } });
+    expect(response.statusCode).toBe(409);
+    expect(db.$transaction).toHaveBeenCalledTimes(6);
+    expect(store.writeBatch).toHaveBeenCalledTimes(1);
+    expect(store.delete).toHaveBeenCalledTimes(1);
+    expect(store.delete).toHaveBeenCalledWith(store.writeBatch.mock.calls[0][0][0].key, { integrity: true });
   });
   it('品番と資源CDとパレット番号を使って検索する', async () => {
     db.jigPlacement.findUnique.mockResolvedValue(null);
@@ -180,6 +239,30 @@ describe('スキャン・撮影・保存', () => {
     db.jigSetupCamera.findFirst.mockResolvedValue(null);
     expect((await app.inject({ method: 'PUT', url, payload })).statusCode).toBe(409);
     expect(db.jigPlacement.upsert).not.toHaveBeenCalled();
+  });
+  it.each([null, '2026-12-16T00:00:00.000Z'])('別端末が先に保存したら上書きしない（読込版 %s）', async expectedUpdatedAt => {
+    db.jigPlacement.findUnique.mockResolvedValue({ updatedAt: new Date('2026-12-17T00:00:00Z') });
+    const res = await app.inject({ method: 'PUT', url, payload: { ...payload, expectedUpdatedAt } });
+    expect(res.statusCode).toBe(409);
+    expect(res.json().message).toBe('ほかの端末で配置が変わりました');
+    expect(db.jigPlacement.upsert).not.toHaveBeenCalled();
+    expect(db.jigPlacementDraft.delete).not.toHaveBeenCalled();
+  });
+  it('読み込んだ版が一致すれば更新できる', async () => {
+    store.delete.mockRejectedValueOnce(new Error('delete failed'));
+    const updatedAt = new Date();
+    db.jigPlacement.findUnique.mockResolvedValue({ updatedAt, fileKey: 'old.jpg' });
+    const res = await app.inject({ method: 'PUT', url, payload: { ...payload, expectedUpdatedAt: updatedAt.toISOString() } });
+    expect(res.statusCode).toBe(204);
+    expect(fakes.warn).toHaveBeenCalledWith(expect.objectContaining({ fileKey: 'old.jpg' }), expect.any(String));
+    expect(store.delete).toHaveBeenCalledWith('old.jpg', { integrity: true });
+  });
+  it.each(['P2034', 'P2002'])('DB競合 %s を409にする', async code => {
+    db.$transaction.mockRejectedValue(code === 'P2034' ? serializationFailure() : { code });
+    const res = await app.inject({ method: 'PUT', url, payload });
+    expect(res.statusCode).toBe(409);
+    expect(res.json().message).toBe('ほかの端末で配置が変わりました');
+    expect(db.$transaction).toHaveBeenCalledTimes(code === 'P2034' ? 6 : 1);
   });
   it('同じ種類を複数配置し、描画順と比率と向きを保存する', async () => {
     const second = { ...slot, y: 0, angle: 270 };

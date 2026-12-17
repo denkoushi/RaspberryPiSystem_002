@@ -8,7 +8,7 @@ export type JigKey = { resourceCd: string; fhincd: string; palletNo: number };
 export type JigOrder = { fseiban: string; fhincd: string; fhinmei: string; processOrder: string };
 export type JigBox = { x: number; y: number; width: number; height: number; angle: 0 | 90 | 180 | 270 };
 export type JigSlot = JigBox & { jigType: JigType | null };
-type JigPlan = { cameraId: string; slots: Array<JigBox & { jigType: JigType }> };
+type JigPlan = { updatedAt: string; cameraId: string; slots: Array<JigBox & { jigType: JigType }> };
 type CameraBinding = { resourceCd: string; cameraId: string };
 
 const kiosk = '/kiosk/jig-placement';
@@ -23,7 +23,8 @@ export async function getJigTypes(manage: boolean) {
   return (await api.get<JigType[]>(`${manage ? admin : kiosk}/types`)).data;
 }
 
-export async function saveJigType({ id, ...input }: JigType) {
+export async function saveJigType({ id, code, name, enabled }: JigType) {
+  const input = { code, name, enabled };
   if (id) await api.put(`${admin}/types/${id}`, input);
   else await api.post(`${admin}/types`, input);
 }
@@ -57,8 +58,8 @@ export async function captureJigPhoto(key: JigKey, barcode: string) {
   return { blob: result.data, photoId: String(result.headers['x-photo-id']) };
 }
 
-export async function saveJigPlacement(key: JigKey, photoId: string, slots: JigSlot[]) {
+export async function saveJigPlacement(key: JigKey, photoId: string, slots: JigSlot[], expectedUpdatedAt: string | null) {
   await api.put(`${kiosk}/placement`, {
-    ...key, photoId, slots: slots.map(({ jigType, ...box }) => ({ ...box, jigTypeId: jigType?.id }))
+    ...key, photoId, expectedUpdatedAt, slots: slots.map(({ jigType, ...box }) => ({ ...box, jigTypeId: jigType?.id }))
   });
 }

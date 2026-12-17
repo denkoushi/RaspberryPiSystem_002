@@ -2,20 +2,14 @@ import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 
 import { authorizeRoles } from '../lib/auth.js';
-import { ApiError } from '../lib/errors.js';
 import { TERMINAL_ROUTE_RATE_LIMIT } from '../lib/terminal-route-rate-limit.js';
 import {
   assignCamera, cameraSchema, captureReference, captureSchema, grabFrame, jigTypeSchema, listJigTypes,
   listSetupCameras, placementKey, readPlacement, resourceSchema, savePlacement, saveSchema, scanOrder,
   scanSchema, writeJigType,
 } from '../services/jig-placement/jig-placement.service.js';
+import { requireDeviceId } from './kiosk/pallet-visualization.js';
 import { requireClientDevice } from './kiosk/shared.js';
-
-async function deviceId(key: unknown) {
-  const { clientDevice } = await requireClientDevice(key);
-  if (!clientDevice.id) throw new ApiError(401, '端末IDを解決できません', undefined, 'CLIENT_DEVICE_ID_MISSING');
-  return clientDevice.id;
-}
 
 export async function registerJigPlacementRoutes(app: FastifyInstance) {
   const admin = { preHandler: authorizeRoles('ADMIN') };
@@ -49,14 +43,14 @@ export async function registerJigPlacementRoutes(app: FastifyInstance) {
       .header('X-Camera-Id', cameraId).type('image/jpeg').send(bytes);
   });
   app.post(`${kiosk}/capture`, terminal, async (request, reply) => {
-    const id = await deviceId(request.headers['x-client-key']);
-    const { bytes, photoId } = await captureReference(id, captureSchema.parse(request.body));
+    const { clientDevice } = await requireClientDevice(request.headers['x-client-key']);
+    const { bytes, photoId } = await captureReference(requireDeviceId(clientDevice), captureSchema.parse(request.body));
     return reply.header('Cache-Control', 'no-store').header('Access-Control-Expose-Headers', 'X-Photo-Id')
       .header('X-Photo-Id', photoId).type('image/jpeg').send(bytes);
   });
   app.put(`${kiosk}/placement`, terminal, async (request, reply) => {
-    const id = await deviceId(request.headers['x-client-key']);
-    await savePlacement(id, saveSchema.parse(request.body));
+    const { clientDevice } = await requireClientDevice(request.headers['x-client-key']);
+    await savePlacement(requireDeviceId(clientDevice), saveSchema.parse(request.body));
     return reply.code(204).send();
   });
 }

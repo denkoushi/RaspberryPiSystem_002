@@ -14,6 +14,7 @@ export const DURABLE_FILE_NAMESPACES = [
   'work-instruction-assets',
   'measuring-instrument-genres',
   'pallet-machine-illustrations',
+  'jig-placement',
   'csv-dashboards',
   'reports',
   'pallet-tracking',

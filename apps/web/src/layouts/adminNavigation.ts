@@ -3,6 +3,7 @@ export type AdminNavItem = {
   to: string;
   /** 子ページもこの項目の現在地として扱うパス接頭辞（省略時は `to`） */
   matchPrefix?: string;
+  adminOnly?: boolean;
 };
 
 export type AdminNavGroup = {
@@ -13,7 +14,7 @@ export type AdminNavGroup = {
 
 export const ADMIN_HOME: AdminNavItem = { label: 'ダッシュボード', to: '/admin' };
 
-export const ADMIN_NAV_GROUPS: AdminNavGroup[] = [
+export const ALL_ADMIN_NAV_GROUPS: AdminNavGroup[] = [
   {
     id: 'loan-tools',
     label: '貸出・工具',
@@ -75,7 +76,7 @@ export const ADMIN_NAV_GROUPS: AdminNavGroup[] = [
       { label: 'CSV取り込み', to: '/admin/import' },
       { label: '棚卸', to: '/admin/stocktake' },
       { label: '設備稼働', to: '/admin/machine-signal' },
-      { label: '治具配置', to: '/admin/jig-placement' },
+      { label: '治具配置', to: '/admin/jig-placement', adminOnly: true },
       { label: 'パレット追跡カメラ', to: '/admin/pallet-tracking-cameras' },
       { label: '生産スケジュール設定', to: '/admin/production-schedule-settings' },
       { label: 'Gmail設定', to: '/admin/gmail/config', matchPrefix: '/admin/gmail' },
@@ -85,10 +86,15 @@ export const ADMIN_NAV_GROUPS: AdminNavGroup[] = [
   }
 ];
 
+export const ADMIN_NAV_GROUPS = ALL_ADMIN_NAV_GROUPS.map((group) => ({
+  ...group,
+  items: group.items.filter((item) => !item.adminOnly)
+}));
+
 export type ActiveAdminNav = { group: AdminNavGroup; item: AdminNavItem };
 
 /** 現在のパスに対応するグループと項目。最も長く一致した接頭辞を採用する。 */
-export function findActiveAdminNav(pathname: string, groups: AdminNavGroup[] = ADMIN_NAV_GROUPS): ActiveAdminNav | null {
+export function findActiveAdminNav(pathname: string, groups: AdminNavGroup[] = ALL_ADMIN_NAV_GROUPS): ActiveAdminNav | null {
   let best: (ActiveAdminNav & { length: number }) | null = null;
   for (const group of groups) {
     for (const item of group.items) {
@@ -101,7 +107,7 @@ export function findActiveAdminNav(pathname: string, groups: AdminNavGroup[] = A
 }
 
 /** 画面名またはグループ名に `query` を含む項目だけを残す。空のグループは除く。 */
-export function filterAdminNavGroups(query: string, groups: AdminNavGroup[] = ADMIN_NAV_GROUPS): AdminNavGroup[] {
+export function filterAdminNavGroups(query: string, groups: AdminNavGroup[] = ALL_ADMIN_NAV_GROUPS): AdminNavGroup[] {
   const q = query.trim().toLowerCase();
   if (!q) return groups;
   return groups

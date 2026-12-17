@@ -24,7 +24,13 @@
 - 2026-12-17 Codex。写真の左上を原点として位置・幅・高さを0〜1で表し、モックの右向き矢印を0度として時計回りに90度ずつ指定する。パレット番号を座標に混ぜず、後で位置合わせを追加できるようにする。
 
 - 2026-12-17 Codex。作業と登録は同一画面のタブにし、資源CDと読み取った予定行、パレット番号を共有する。機械を変更すると読み取り結果を破棄する。段取写真と手順書はそれぞれ既存の写真グループと工程別手順書に対応させ、複数候補がある場合だけ選択する。
-- 2026-12-17 Codex。固定カメラは管理者が割り当てた有効なものだけを直接撮影する。追跡用の分析を待たず約1秒ごとに取得するため、人物マスクは行わない。画角はパレットに限定する前提。基準写真は追跡画像と同じ保存領域に置き、追跡用の時系列には含めない。
+- 2026-12-17 Codex。固定カメラは管理者が割り当てた有効なものだけを直接撮影する。追跡用の分析を待たず約1秒ごとに取得するため、人物マスクは行わない。画角はパレットに限定する前提。基準写真は専用の永続名前空間 `jig-placement` に保存し、追跡画像の削除対象から外す。配置は読み込んだ updatedAt（未登録なら null）が一致した場合だけ保存する。画面の登録・競合表示は `apps/web/src/pages/kiosk/KioskJigPlacementPage.test.tsx` で確認する。
+
+### 既知の制約
+
+- 同じカメラ登録のまま接続先や向きを変えると古い枠がずれる。段階2の基準マークで補正する。
+- 写真を書き込んだ直後にプロセスが停止すると、DBから参照されない写真が残りうる。
+- 段取場カメラの映像は人物マスクなしで端末に表示される。扱いはユーザーに確認中。
 
 ## Outcomes & Retrospective
 
@@ -50,7 +56,7 @@ apps/api/prisma/schema.prisma がDB定義で、apps/api/src/routes/index.ts が 
     pnpm --filter @raspi-system/api exec tsc -p tsconfig.build.json --noEmit
     pnpm --filter @raspi-system/web exec tsc --noEmit
     pnpm --filter @raspi-system/api exec vitest run src/routes/__tests__/jig-placement.test.ts
-    pnpm --filter @raspi-system/web exec vitest run src/features/jig-placement/JigPlacement.test.tsx src/features/jig-placement/JigImage.property.test.ts
+    pnpm --filter @raspi-system/web exec vitest run src/pages/kiosk/KioskJigPlacementPage.test.tsx src/features/jig-placement
 
 ## Validation and Acceptance
 

@@ -59,7 +59,7 @@ function JigSettings() {
           <thead><tr><th>名前</th><th>コード</th><th>状態</th><th /></tr></thead>
           <tbody>{types.data?.map(t => <tr key={t.id}>
             <td className="break-all">{t.name}</td><td className="break-all">{t.code}</td><td>{t.enabled ? '有効' : '無効'}</td>
-            <td><Button variant="ghost" disabled={save.isPending} onClick={() => { setForm(t); save.reset(); }}>編集</Button></td>
+            <td><Button variant="ghost" disabled={save.isPending} onClick={() => { setForm({ id: t.id, code: t.code, name: t.name, enabled: t.enabled }); save.reset(); }}>編集</Button></td>
           </tr>)}</tbody>
         </table>
       </Card>

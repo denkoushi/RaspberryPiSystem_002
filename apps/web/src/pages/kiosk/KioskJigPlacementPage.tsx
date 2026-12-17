@@ -46,11 +46,15 @@ function JigStation({ machine, machines, selectMachine }: StationProps) {
   const planKey = ['jig-placement', key];
   const placement = useQuery({
     queryKey: planKey, queryFn: () => getJigPlacement(key), enabled: !!order, gcTime: 0, retry: false,
+    refetchInterval: editing ? false : 30_000,
   });
   const types = useQuery({ queryKey: ['jig-types', 'active'], queryFn: () => getJigTypes(false), enabled: editing });
   const clearBoxes = () => { setDraft([]); setSelected(-1); };
   const capture = useMutation({
-    mutationFn: () => captureJigPhoto(key, order!.barcode),
+    mutationFn: async () => {
+      const expectedUpdatedAt = placement.data!.plan?.updatedAt ?? null;
+      return { ...await captureJigPhoto(key, order!.barcode), expectedUpdatedAt };
+    },
     onSuccess: clearBoxes,
   });
   const photo = editing ? capture.data : undefined;
@@ -67,7 +71,8 @@ function JigStation({ machine, machines, selectMachine }: StationProps) {
     setParams(next, { replace: true });
   }
   const save = useMutation({
-    mutationFn: () => saveJigPlacement(key, photo!.photoId, draft),
+    mutationFn: () => saveJigPlacement(key, photo!.photoId, draft, photo!.expectedUpdatedAt),
+    onError: () => client.invalidateQueries({ queryKey: planKey }),
     onSuccess: async () => {
       await client.invalidateQueries({ queryKey: planKey });
       capture.reset();
@@ -153,7 +158,7 @@ function JigStation({ machine, machines, selectMachine }: StationProps) {
                 {pallets.map(n => <option key={n}>{n}</option>)}
               </select></label>
             </div>
-            <button className="jig-button" disabled={busy || !order} onClick={() => { save.reset(); capture.mutate(); }}>
+            <button className="jig-button" disabled={busy || !order || !placement.isSuccess} onClick={() => { save.reset(); capture.mutate(); }}>
               {photo ? '撮り直す' : '撮影'}
             </button>
             {capture.isError && <p role="alert">撮影できませんでした</p>}
@@ -212,7 +217,7 @@ function JigStation({ machine, machines, selectMachine }: StationProps) {
           {editing ? <>
             {save.isError && <p role="alert">{getApiErrorMessage(save.error, '保存できませんでした')}</p>}
             <button className="jig-button jig-primary ml-auto mt-auto" disabled={busy || !valid || !placement.isSuccess}
-              onClick={() => plan ? setConfirm(true) : save.mutate()}>保存</button>
+              onClick={() => photo?.expectedUpdatedAt ? setConfirm(true) : save.mutate()}>保存</button>
           </> : order && <JigInstructions key={order.fhincd} part={order.fhincd} />}
         </aside>
       </div>

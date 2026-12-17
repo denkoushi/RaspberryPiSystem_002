@@ -14,6 +14,7 @@ CREATE TABLE "JigSetupCamera" (
 );
 
 CREATE TABLE "JigPlacementDraft" (
+    "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
     "clientDeviceId" TEXT NOT NULL PRIMARY KEY,
     "photoId" TEXT NOT NULL,
     "fileKey" TEXT NOT NULL,

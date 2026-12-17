@@ -1,6 +1,8 @@
 import { projectOverlayBBoxFromCrop, type OverlayBBox, type OverlayCropRect } from '@raspi-system/shared-types';
 import { useRef, useState, type PointerEvent as ReactPointerEvent } from 'react';
 
+import { rectangleFromPoints } from '../../utils/rectangleFromPoints';
+
 type RangeSurfaceProps = {
   selectionMode: boolean;
   pageIndex?: number;
@@ -22,12 +24,8 @@ function pointInSurface(event: ReactPointerEvent<HTMLDivElement>): { xRatio: num
 }
 
 function normalizeBBox(start: { xRatio: number; yRatio: number }, end: { xRatio: number; yRatio: number }): OverlayBBox {
-  return {
-    xRatio: Math.min(start.xRatio, end.xRatio),
-    yRatio: Math.min(start.yRatio, end.yRatio),
-    widthRatio: Math.abs(end.xRatio - start.xRatio),
-    heightRatio: Math.abs(end.yRatio - start.yRatio)
-  };
+  const { x, y, width, height } = rectangleFromPoints([start.xRatio, start.yRatio], [end.xRatio, end.yRatio]);
+  return { xRatio: x, yRatio: y, widthRatio: width, heightRatio: height };
 }
 
 export function OverlayRangeSelectionSurface({ selectionMode, pageIndex, crop, onRangeSelected,

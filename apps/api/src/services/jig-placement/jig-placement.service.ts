@@ -3,17 +3,20 @@ import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
 
 import { ApiError } from '../../lib/errors.js';
+import { logger } from '../../lib/logger.js';
 import { prisma } from '../../lib/prisma.js';
+import { retryOnSerializationFailure } from '../../lib/serialization-failure.js';
 import { toUpperTrimmedCode } from '../../lib/string-normalize.js';
 import { getFileStorageRuntime } from '../file-storage/file-storage-runtime.js';
 import { takeSnapshot } from '../pallet-tracking/pallet-tracking-camera.service.js';
+import { datedJpegKey } from '../pallet-tracking/pallet-tracking-storage.js';
 import { MAX_MACHINE_PALLET_COUNT } from '../pallet-visualization/pallet-count-bounds.js';
 import { assertMachineCdRegistered, getPalletCountForResource } from '../pallet-visualization/pallet-visualization-resource.service.js';
 import { resolveScheduleSnapshotForPalletItem } from '../pallet-visualization/pallet-visualization-schedule-resolver.js';
 import { readProductionScheduleRowKeyFields } from '../production-schedule/production-schedule-snapshot-fields.js';
 
 export const jigTypeSchema = z.object({
-  code: z.string().trim().min(1).max(60),
+  code: z.string().trim().min(1).max(60).transform(toUpperTrimmedCode),
   name: z.string().trim().min(1).max(120),
   enabled: z.boolean(),
 }).strict();
@@ -37,14 +40,22 @@ const slotSchema = z.object({
   jigTypeId: z.string().uuid(),
 }).strict().refine(s => s.x + s.width <= 1 && s.y + s.height <= 1, '枠が写真の範囲外です');
 export const saveSchema = placementKey.extend({
+  expectedUpdatedAt: z.string().datetime().nullable(),
   photoId: z.string().uuid(), slots: z.array(slotSchema).min(1).max(100),
 }).strict();
 
 type Key = z.infer<typeof placementKey>;
 
-// 基準写真はパレット追跡のコマと別の場所に置く。コマの片付けに巻き込まれないため。
-function jigPhotoKey(capturedAt: Date, id: string) {
-  return `jig-placement/${capturedAt.toISOString().slice(0, 10).replaceAll('-', '/')}/${id}.jpg`;
+const placementChanged = 'ほかの端末で配置が変わりました';
+
+function placementConflict(): never {
+  throw new ApiError(409, placementChanged);
+}
+
+function rethrowConflict(error: unknown): never {
+  const code = (error as { code?: string } | null)?.code;
+  if (code === 'P2002') placementConflict();
+  throw error;
 }
 
 export function listJigTypes(activeOnly: boolean) {
@@ -95,7 +106,7 @@ export async function readPlacement(key: Key) {
   const plan = await prisma.jigPlacement.findUnique({
     where: { fhincd_resourceCd_palletNo: key },
     select: {
-      cameraId: true,
+      cameraId: true, updatedAt: true,
       slots: {
         orderBy: { position: 'asc' },
         select: { x: true, y: true, width: true, height: true, angle: true, jigType: true },
@@ -105,18 +116,38 @@ export async function readPlacement(key: Key) {
   return { plan };
 }
 
+const frames = new Map<string, Promise<Buffer>>();
+
+function sharedSnapshot(cameraId: string) {
+  const cached = frames.get(cameraId);
+  if (cached) return cached;
+  const pending = takeSnapshot(cameraId).then(frame => {
+    if ('error' in frame) throw new ApiError(503, 'カメラ映像を取得できません');
+    setTimeout(() => frames.delete(cameraId), 1000).unref();
+    return frame.bytes;
+  }).catch(error => {
+    frames.delete(cameraId);
+    throw error;
+  });
+  frames.set(cameraId, pending);
+  return pending;
+}
+
 export async function grabFrame(resourceCd: string) {
   const binding = await prisma.jigSetupCamera.findUnique({
     where: { resourceCd }, select: { cameraId: true, camera: { select: { enabled: true } } },
   });
   if (!binding?.camera.enabled) throw new ApiError(404, '有効な段取場カメラがありません');
-  const frame = await takeSnapshot(binding.cameraId);
-  if ('error' in frame) throw new ApiError(503, 'カメラ映像を取得できません');
-  return { bytes: frame.bytes, cameraId: binding.cameraId };
+  return { bytes: await sharedSnapshot(binding.cameraId), cameraId: binding.cameraId };
 }
 
 async function discardPhoto(fileKey: string | undefined) {
-  if (fileKey) await Promise.allSettled([getFileStorageRuntime().store.delete(fileKey, { integrity: true })]);
+  if (!fileKey) return;
+  try {
+    await getFileStorageRuntime().store.delete(fileKey, { integrity: true });
+  } catch (error) {
+    logger.warn({ err: error, fileKey }, '治具配置の写真を削除できませんでした');
+  }
 }
 
 export async function captureReference(clientDeviceId: string, input: z.infer<typeof captureSchema>) {
@@ -126,27 +157,28 @@ export async function captureReference(clientDeviceId: string, input: z.infer<ty
   if (order.fhincd !== key.fhincd) throw new ApiError(409, '移動票を読み直してください');
   const { bytes, cameraId } = await grabFrame(key.resourceCd);
   const photoId = randomUUID();
-  const fileKey = jigPhotoKey(new Date(), photoId);
+  const fileKey = datedJpegKey('jig-placement', new Date(), photoId);
   const data = { ...key, photoId, fileKey, cameraId };
   await getFileStorageRuntime().store.writeBatch([{ key: fileKey, data: bytes, mode: 'create', integrity: true }]);
   // 同じ端末で撮り直しても、保存済みの配置には触れない。
-  const previous = await prisma.$transaction(async tx => {
+  const run = () => prisma.$transaction(async tx => {
     const where = { clientDeviceId };
     const old = await tx.jigPlacementDraft.findUnique({ where });
-    await tx.jigPlacementDraft.upsert({ where, create: { clientDeviceId, ...data }, update: data });
+    await tx.jigPlacementDraft.upsert({ where, create: { clientDeviceId, ...data }, update: { ...data, createdAt: new Date() } });
     return old;
-  }, { isolationLevel: 'Serializable' }).catch(async error => {
+  }, { isolationLevel: 'Serializable' });
+  const previous = await retryOnSerializationFailure(run, placementConflict).catch(async error => {
     await discardPhoto(fileKey);
-    throw error;
+    return rethrowConflict(error);
   });
   await discardPhoto(previous?.fileKey);
   return { bytes, photoId };
 }
 
 export async function savePlacement(clientDeviceId: string, input: z.infer<typeof saveSchema>) {
-  const { photoId, slots, ...key } = input;
+  const { photoId, slots, expectedUpdatedAt, ...key } = input;
   await checkPallet(key);
-  const previous = await prisma.$transaction(async tx => {
+  const run = () => prisma.$transaction(async tx => {
     const draft = await tx.jigPlacementDraft.findFirst({ where: { clientDeviceId, photoId, ...key } });
     if (!draft) throw new ApiError(409, '基準写真を撮り直してください');
     const camera = await tx.jigSetupCamera.findFirst({
@@ -159,6 +191,7 @@ export async function savePlacement(clientDeviceId: string, input: z.infer<typeo
 
     const where = { fhincd_resourceCd_palletNo: key };
     const old = await tx.jigPlacement.findUnique({ where });
+    if ((old?.updatedAt.toISOString() ?? null) !== expectedUpdatedAt) throw new ApiError(409, placementChanged);
     const photo = { cameraId: draft.cameraId, fileKey: draft.fileKey };
     const create = slots.map((slot, position) => ({ ...slot, position }));
     await tx.jigPlacement.upsert({
@@ -168,5 +201,6 @@ export async function savePlacement(clientDeviceId: string, input: z.infer<typeo
     await tx.jigPlacementDraft.delete({ where: { photoId } });
     return old;
   }, { isolationLevel: 'Serializable' });
+  const previous = await retryOnSerializationFailure(run, placementConflict).catch(rethrowConflict);
   await discardPhoto(previous?.fileKey);
 }

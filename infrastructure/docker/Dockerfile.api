@@ -215,6 +215,7 @@ RUN mkdir -p /app/storage/photos \
   /app/storage/measuring-instrument-genres \
   /app/storage/part-measurement-drawings \
   /app/storage/pallet-machine-illustrations \
+  /app/storage/jig-placement \
   /app/storage/csv-dashboards \
   /app/storage/reports \
   /app/storage/pallet-tracking \

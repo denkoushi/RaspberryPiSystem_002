@@ -123,6 +123,7 @@ class Pi5VolumeMaterializerTest(unittest.TestCase):
             "knowledge-git",
             "measuring-instrument-genres",
             "pallet-machine-illustrations",
+            "jig-placement",
             "csv-dashboards",
             "reports",
             "pallet-tracking",

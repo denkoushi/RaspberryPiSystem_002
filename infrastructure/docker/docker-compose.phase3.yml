@@ -87,6 +87,7 @@ services:
       - knowledge-git-storage:/app/storage/knowledge-git
       - measuring-instrument-genres-storage:/app/storage/measuring-instrument-genres
       - pallet-machine-illustrations-storage:/app/storage/pallet-machine-illustrations
+      - jig-placement-storage:/app/storage/jig-placement
       - csv-dashboard-storage:/app/storage/csv-dashboards
       - reports-storage:/app/storage/reports
       - pallet-tracking-storage:/app/storage/pallet-tracking
@@ -527,6 +528,9 @@ volumes:
   pallet-machine-illustrations-storage:
     external: true
     name: ${PI5_VOLUME_PREFIX:-docker}_pallet-machine-illustrations-storage
+  jig-placement-storage:
+    external: true
+    name: ${PI5_VOLUME_PREFIX:-docker}_jig-placement-storage
   csv-dashboard-storage:
     external: true
     name: ${PI5_VOLUME_PREFIX:-docker}_csv-dashboard-storage
