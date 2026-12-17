@@ -397,10 +397,13 @@ function buildWriteTargets(params: { dueSource: BoardDueSource; before: Awaited<
     return params.dueDate ?? noteMap.get(row.id)?.dueDate ?? supplementMap.get(row.id)?.plannedEndDate ?? originalSeibanDue ?? null;
   };
   const writes: TargetWrite[] = [];
-  // A new date is stamped now. Clearing a processing due that falls back to the planning seiban due keeps that due's
-  // set time, so the bar keeps showing it while it is newer than Excel; any other clear returns the card to its base.
+  // A new date is stamped now. Clearing a processing due falls back to the seiban due (the planning one, else the
+  // original one) and keeps that due's set time, so the bar shows it while it is newer than Excel, like the detail.
+  // Any other clear returns the card to its base.
   const dueSetAt = params.dueDate != null ? new Date()
-    : params.scope.kind === 'processing' && planningSeiban?.dueDate != null ? planningSeiban.updatedAt
+    : params.scope.kind !== 'processing' ? null
+    : planningSeiban?.dueDate != null ? planningSeiban.updatedAt
+    : originalSeibanDue != null ? originalSeiban!.updatedAt
     : null;
   for (const row of rows) {
     const nextParentDate = targetDueForRow(row);
@@ -442,9 +445,9 @@ async function writeTargetOverride(client: Prisma.TransactionClient, siteKey: st
   const nextDueDate = target.nextDueDate === undefined ? placement?.overrideDueDate ?? null : target.nextDueDate;
   const nextDueDateCleared = target.dueDateCleared === undefined ? placement?.dueDateCleared ?? null : target.dueDateCleared;
   const overrideDueDateSetAt = target.dueSetAt;
-  // Clearing the timestamp is a change too: it is what returns the card to the Excel date. So is a timestamp
-  // that turns the override inactive (a cleared processing due falling back to a seiban due older than Excel).
-  const changed = (!target.dueOverrideActive && overrideDueDateSetAt != null) || (overrideDueDateSetAt == null && placement?.overrideDueDateSetAt != null)
+  // Clearing the timestamp is a change too: it is what returns the card to the Excel date. So is a timestamp that
+  // turns the override active (a new date) or inactive (a cleared processing due falling back to a seiban due older than Excel).
+  const changed = (overrideDueDateSetAt == null && placement?.overrideDueDateSetAt != null)
     || target.dueOverrideActive !== target.nextDueOverrideActive || (target.nextDueDate !== undefined && (placement?.overrideDueDate?.getTime() !== nextDueDate?.getTime())) || (placement?.dueDateCleared ?? null) !== nextDueDateCleared;
   const nextRank = target.resetRank && !current?.entered ? null : placement?.alternateRank ?? null;
   if (!changed && nextRank === (placement?.alternateRank ?? null)) return;

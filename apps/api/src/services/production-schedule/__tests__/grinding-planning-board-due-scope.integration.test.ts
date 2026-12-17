@@ -990,4 +990,27 @@ describeIntegration('grinding planning board due scope API and writeback integra
       await excel.cleanup();
     }
   });
+
+  it('returns a cleared processing due to the original seiban due on the bar and in the detail when no planning seiban due exists', async () => {
+    // Both original dues were entered after the Excel change, so the original seiban due is what the seiban shows.
+    const fixture = await createFixture({ originalSeibanDue: '2099-09-20', originalProcessing: { P1: '2099-09-25' } });
+    const [processingRow] = await addRows(fixture, [
+      { fseiban: fixture.fseiban, fhincd: `${fixture.prefix}-P1`, productNo: '1', resourceCd: '305', processOrder: '1', processingType: 'P1', dueDate: '2099-09-25' }
+    ]);
+    const excel = await addExcelDue(fixture, '2099-11-15', new Date('2000-01-01T00:00:00Z'));
+    try {
+      const device = fixture.devices[0]!;
+      await putDueScope(device, fixture.fseiban, await getDueDetail(device, fixture.fseiban), { kind: 'processing', processingType: 'P1' }, '2099-10-01');
+      await putDueScope(device, fixture.fseiban, await getDueDetail(device, fixture.fseiban), { kind: 'processing', processingType: 'P1' }, '');
+      expect(itemFor(await getMainBoard(device), (item) => item.sourceRowId === processingRow).effectiveDueDate).toBe('2099-09-20');
+      expect((await getDueDetail(device, fixture.fseiban)).alternate.processingTypeDueDates.find((entry) => entry.processingType === 'P1')?.dueDate).toBe('2099-09-20');
+
+      // An Excel change after the original seiban due sends both back to Excel.
+      await excel.setChangedAt(new Date());
+      expect(itemFor(await getMainBoard(device), (item) => item.sourceRowId === processingRow).effectiveDueDate).toBe('2099-11-15');
+      expect((await getDueDetail(device, fixture.fseiban)).alternate.processingTypeDueDates.find((entry) => entry.processingType === 'P1')?.dueDate).toBe('2099-11-15');
+    } finally {
+      await excel.cleanup();
+    }
+  });
 });
