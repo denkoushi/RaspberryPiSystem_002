@@ -1469,6 +1469,52 @@ describeIntegration('grinding planning board service real Postgres integration',
       siteKey: fixture.siteKey, sourceRevision: current.sourceRevision, fseibans
     })).resolves.toMatchObject({ seibanOrder: fseibans });
   });
+
+  it('windows, orders and shows seiban candidates by the Excel parts-complete date first, like the registered seiban due', async () => {
+    const fixture = await createFixture();
+    const seiban = (label: string) => `${fixture.prefix.slice(-8)}-${label}`;
+    const excelIn = seiban('XIN');
+    const excelOut = seiban('XOUT');
+    const excelLater = seiban('XLATE');
+    const scheduleOnly = seiban('SONLY');
+    await addRows(fixture, [
+      { fseiban: excelIn, fhincd: 'PART-XIN', dueDate: '2026-08-01' },
+      { fseiban: excelOut, fhincd: 'PART-XOUT', dueDate: '2026-09-12' },
+      { fseiban: excelLater, fhincd: 'PART-XLATE', dueDate: '2026-09-14' },
+      { fseiban: scheduleOnly, fhincd: 'PART-SONLY', dueDate: '2026-09-20' }
+    ]);
+    const run = await db().productionScheduleDScheduleMinutesImportRun.create({ data: {
+      gmailMessageId: `${fixture.prefix}-candidates`, subject: 'candidates', filename: 'fixture.xlsx',
+      meetingDate: new Date('2026-09-01T00:00:00Z'), receivedAt: new Date('2026-09-01T00:00:00Z'),
+      status: 'COMPLETED', warnings: [], autoRegisteredSeibans: []
+    } });
+    try {
+      await db().productionScheduleDScheduleMinutes.createMany({ data: ([
+        [excelIn, '2026-11-20'], [excelOut, '2027-01-05'], [excelLater, '2026-10-01']
+      ] as const).map(([fseiban, date], sourceRow) => ({
+        csvDashboardId: PRODUCTION_SCHEDULE_DASHBOARD_ID, fseiban, partsCompleteDate: new Date(`${date}T00:00:00Z`),
+        excelChangedAt: new Date('2026-09-01T00:00:00Z'), outsourceMarks: [], surfaceSendOutDates: [],
+        sourceRunId: run.id, sourceRow
+      })) });
+
+      const result = await candidates().getGrindingPlanningBoardSeibanCandidates({
+        siteKey: fixture.siteKey,
+        category: 'grinding',
+        completionFilter: 'all',
+        now: new Date('2026-09-10T15:00:00.000Z')
+      });
+      const mine = new Set([excelIn, excelOut, excelLater, scheduleOnly]);
+      expect(result.candidates.filter((candidate) => mine.has(candidate.fseiban))
+        .map(({ fseiban, dueDate }) => ({ fseiban, dueDate }))).toEqual([
+        { fseiban: scheduleOnly, dueDate: '2026-09-20' },
+        { fseiban: excelLater, dueDate: '2026-10-01' },
+        { fseiban: excelIn, dueDate: '2026-11-20' }
+      ]);
+    } finally {
+      await db().productionScheduleDScheduleMinutes.deleteMany({ where: { sourceRunId: run.id } });
+      await db().productionScheduleDScheduleMinutesImportRun.delete({ where: { id: run.id } });
+    }
+  });
   describe('テスト加工の棒', () => {
     const testApi = () => import('../grinding-planning-board/test-bars.js');
     const ref = (item: import('@raspi-system/shared-types').GrindingPlanningBoardBar) => ({ itemId: item.itemId, itemRevision: item.itemRevision, overrideVersion: item.version });

@@ -129,10 +129,13 @@ export async function getGrindingPlanningBoardSeibanCandidates(params: {
     ? Prisma.sql`AND SUM(CASE WHEN ${buildProductionScheduleEffectiveCompletedSql()} THEN 1 ELSE 0 END) < COUNT(*)`
     : Prisma.empty;
 
+  // Like readSeibanRegistrationDates, the Excel parts-complete date comes first for the window, order and shown date.
+  // Without it, the fallback is the earliest due of this category's rows only, not of every row of the seiban.
   const rows = await perf.measure('candidateQuery', () => prisma.$queryRaw<CandidateRow[]>(Prisma.sql`
+    WITH "grouped" AS (
     SELECT
       BTRIM("CsvDashboardRow"."rowData"->>'FSEIBAN') AS "fseiban",
-      MIN(${dueExpression}) AS "dueDate",
+      MIN(${dueExpression}) AS "scheduleDue",
       SUM(CASE WHEN ${buildProductionScheduleEffectiveCompletedSql()} THEN 1 ELSE 0 END)::bigint AS "completedProcessCount",
       COUNT(*)::bigint AS "totalProcessCount"
     FROM "CsvDashboardRow"
@@ -148,10 +151,19 @@ export async function getGrindingPlanningBoardSeibanCandidates(params: {
       ${categoryCondition}
       ${planningPlantScope(sendai, params.plant).where()}
     GROUP BY BTRIM("CsvDashboardRow"."rowData"->>'FSEIBAN')
-    HAVING MIN(${dueExpression}) >= ${dateFromYmd(rangeStart)}
-      AND MIN(${dueExpression}) <= ${dateFromYmd(rangeEnd)}
-      ${incompleteHaving}
-    ORDER BY MIN(${dueExpression}) ASC, BTRIM("CsvDashboardRow"."rowData"->>'FSEIBAN') ASC
+    HAVING TRUE ${incompleteHaving}
+    )
+    SELECT "candidate".*
+    FROM (
+      SELECT "grouped"."fseiban", COALESCE(minutes."partsCompleteDate", "grouped"."scheduleDue") AS "dueDate",
+        "grouped"."completedProcessCount", "grouped"."totalProcessCount"
+      FROM "grouped"
+      LEFT JOIN "ProductionScheduleDScheduleMinutes" AS minutes
+        ON minutes."csvDashboardId" = ${PRODUCTION_SCHEDULE_DASHBOARD_ID} AND minutes."fseiban" = "grouped"."fseiban"
+    ) AS "candidate"
+    WHERE "candidate"."dueDate" >= ${dateFromYmd(rangeStart)}
+      AND "candidate"."dueDate" <= ${dateFromYmd(rangeEnd)}
+    ORDER BY "candidate"."dueDate" ASC, "candidate"."fseiban" ASC
   `));
 
   const machineNames = await perf.measure('machineNames', () => resolveSeibanMachineDisplayNamesBatched(rows.map((row) => row.fseiban)));
