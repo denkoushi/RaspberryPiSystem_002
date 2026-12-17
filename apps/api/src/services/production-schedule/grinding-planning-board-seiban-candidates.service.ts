@@ -78,6 +78,17 @@ const scheduleDueJoins = Prisma.sql`
       AND "seibanDue"."csvDashboardId" = ${PRODUCTION_SCHEDULE_DASHBOARD_ID}
 `;
 
+/** The seiban due when registered: the earliest due over every row of the seiban, whatever its process or plant. */
+const seibanScheduleDueCte = (baseWhere: Prisma.Sql, fseibanCondition: Prisma.Sql) => Prisma.sql`
+    "scheduleDue" AS (
+      SELECT ${fseibanExpression} AS "fseiban", MIN(${dueExpression}) AS "dueDate"
+      FROM "CsvDashboardRow"
+      ${scheduleDueJoins}
+      WHERE ${baseWhere} AND ${fseibanExpression} ${fseibanCondition}
+      GROUP BY ${fseibanExpression}
+    )
+`;
+
 export async function readSeibanRegistrationDates(client: Prisma.TransactionClient, fseibans: string[]) {
   if (fseibans.length === 0) return new Map<string, string | null>();
   const { winnerRowIds } = await resolveLeaderboardMaterializedWinnersWithGenerationCache(prisma);
@@ -85,13 +96,7 @@ export async function readSeibanRegistrationDates(client: Prisma.TransactionClie
     PRODUCTION_SCHEDULE_DASHBOARD_ID, [...winnerRowIds], { useCCollation: true }
   );
   const rows = await client.$queryRaw<Array<{ fseiban: string; dueDate: Date | null }>>(Prisma.sql`
-    WITH "scheduleDue" AS (
-      SELECT ${fseibanExpression} AS "fseiban", MIN(${dueExpression}) AS "dueDate"
-      FROM "CsvDashboardRow"
-      ${scheduleDueJoins}
-      WHERE ${baseWhere} AND ${fseibanExpression} = ANY(${fseibans}::text[])
-      GROUP BY ${fseibanExpression}
-    )
+    WITH ${seibanScheduleDueCte(baseWhere, Prisma.sql`= ANY(${fseibans}::text[])`)}
     SELECT target."fseiban", COALESCE(minutes."partsCompleteDate", "scheduleDue"."dueDate") AS "dueDate"
     FROM unnest(${fseibans}::text[]) AS target("fseiban")
     LEFT JOIN "scheduleDue" USING ("fseiban")
@@ -129,13 +134,17 @@ export async function getGrindingPlanningBoardSeibanCandidates(params: {
     ? Prisma.sql`AND SUM(CASE WHEN ${buildProductionScheduleEffectiveCompletedSql()} THEN 1 ELSE 0 END) < COUNT(*)`
     : Prisma.empty;
 
-  // Like readSeibanRegistrationDates, the Excel parts-complete date comes first for the window, order and shown date.
-  // Without it, the fallback is the earliest due of this category's rows only, not of every row of the seiban.
+  // The order and shown date use the registered seiban due (readSeibanRegistrationDates): the Excel parts-complete
+  // date first, else the earliest due over every row of the seiban. A seiban is offered when that date falls in
+  // the window, or, without an Excel date, when the earliest due of this category's rows does: one whose other
+  // processes are long overdue but whose rows here are still ahead is not dropped, and its shown date is then
+  // older than the window, as it is late.
+  // Category and plant pick which seibans are offered and what the process counts cover.
   const rows = await perf.measure('candidateQuery', () => prisma.$queryRaw<CandidateRow[]>(Prisma.sql`
     WITH "grouped" AS (
     SELECT
       BTRIM("CsvDashboardRow"."rowData"->>'FSEIBAN') AS "fseiban",
-      MIN(${dueExpression}) AS "scheduleDue",
+      MIN(${dueExpression}) AS "categoryDue",
       SUM(CASE WHEN ${buildProductionScheduleEffectiveCompletedSql()} THEN 1 ELSE 0 END)::bigint AS "completedProcessCount",
       COUNT(*)::bigint AS "totalProcessCount"
     FROM "CsvDashboardRow"
@@ -152,17 +161,21 @@ export async function getGrindingPlanningBoardSeibanCandidates(params: {
       ${planningPlantScope(sendai, params.plant).where()}
     GROUP BY BTRIM("CsvDashboardRow"."rowData"->>'FSEIBAN')
     HAVING TRUE ${incompleteHaving}
-    )
-    SELECT "candidate".*
+    ),
+    ${seibanScheduleDueCte(baseWhere, Prisma.sql`IN (SELECT "fseiban" FROM "grouped")`)}
+    SELECT "candidate"."fseiban", "candidate"."dueDate",
+      "candidate"."completedProcessCount", "candidate"."totalProcessCount"
     FROM (
-      SELECT "grouped"."fseiban", COALESCE(minutes."partsCompleteDate", "grouped"."scheduleDue") AS "dueDate",
+      SELECT "grouped"."fseiban", COALESCE(minutes."partsCompleteDate", "scheduleDue"."dueDate") AS "dueDate",
+        COALESCE(minutes."partsCompleteDate", "grouped"."categoryDue") AS "categoryWindowDue",
         "grouped"."completedProcessCount", "grouped"."totalProcessCount"
       FROM "grouped"
+      LEFT JOIN "scheduleDue" USING ("fseiban")
       LEFT JOIN "ProductionScheduleDScheduleMinutes" AS minutes
         ON minutes."csvDashboardId" = ${PRODUCTION_SCHEDULE_DASHBOARD_ID} AND minutes."fseiban" = "grouped"."fseiban"
     ) AS "candidate"
-    WHERE "candidate"."dueDate" >= ${dateFromYmd(rangeStart)}
-      AND "candidate"."dueDate" <= ${dateFromYmd(rangeEnd)}
+    WHERE ("candidate"."dueDate" >= ${dateFromYmd(rangeStart)} AND "candidate"."dueDate" <= ${dateFromYmd(rangeEnd)})
+      OR ("candidate"."categoryWindowDue" >= ${dateFromYmd(rangeStart)} AND "candidate"."categoryWindowDue" <= ${dateFromYmd(rangeEnd)})
     ORDER BY "candidate"."dueDate" ASC, "candidate"."fseiban" ASC
   `));
 

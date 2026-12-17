@@ -1515,6 +1515,44 @@ describeIntegration('grinding planning board service real Postgres integration',
       await db().productionScheduleDScheduleMinutesImportRun.delete({ where: { id: run.id } });
     }
   });
+
+  it('windows, orders and shows seiban candidates by the due of every row of the seiban, like registration', async () => {
+    const fixture = await createFixture();
+    const seiban = (label: string) => `${fixture.prefix.slice(-8)}-${label}`;
+    // Ordered by this category's rows the seibans would read A, B, C; by every row of the seiban they read B, A, C.
+    const ownOnly = seiban('A-OWN');
+    const earlier = seiban('B-EARLIER');
+    const viaOther = seiban('C-VIAOTHER');
+    // Its cutting row is due before the window but its grinding row is in it: still offered, shown by the older date.
+    const otherOverdue = seiban('D-OVERDUE');
+    await addRows(fixture, [
+      { fseiban: otherOverdue, fhincd: 'PART-DG', dueDate: '2026-10-01' },
+      { fseiban: otherOverdue, fhincd: 'PART-DC', dueDate: '2026-07-01', resourceCd: '100', processOrder: '2' },
+      { fseiban: ownOnly, fhincd: 'PART-OG', dueDate: '2026-09-20' },
+      { fseiban: earlier, fhincd: 'PART-EG', dueDate: '2026-10-30' },
+      { fseiban: earlier, fhincd: 'PART-EC', dueDate: '2026-09-12', resourceCd: '100', processOrder: '2' },
+      { fseiban: viaOther, fhincd: 'PART-VG', dueDate: '2027-02-01' },
+      { fseiban: viaOther, fhincd: 'PART-VC', dueDate: '2026-09-25', resourceCd: '100', processOrder: '2' }
+    ]);
+
+    const result = await candidates().getGrindingPlanningBoardSeibanCandidates({
+      siteKey: fixture.siteKey,
+      category: 'grinding',
+      completionFilter: 'all',
+      now: new Date('2026-09-10T15:00:00.000Z')
+    });
+    const registered = await candidates().readSeibanRegistrationDates(db(), [ownOnly, earlier, viaOther, otherOverdue]);
+    const mine = new Set([ownOnly, earlier, viaOther, otherOverdue]);
+    expect(result.candidates.filter((candidate) => mine.has(candidate.fseiban))
+      .map(({ fseiban, dueDate, totalProcessCount }) => ({ fseiban, dueDate, totalProcessCount }))).toEqual([
+      { fseiban: otherOverdue, dueDate: registered.get(otherOverdue), totalProcessCount: 1 },
+      { fseiban: earlier, dueDate: registered.get(earlier), totalProcessCount: 1 },
+      { fseiban: ownOnly, dueDate: registered.get(ownOnly), totalProcessCount: 1 },
+      { fseiban: viaOther, dueDate: registered.get(viaOther), totalProcessCount: 1 }
+    ]);
+    expect([registered.get(otherOverdue), registered.get(earlier), registered.get(ownOnly), registered.get(viaOther)])
+      .toEqual(['2026-07-01', '2026-09-12', '2026-09-20', '2026-09-25']);
+  });
   describe('テスト加工の棒', () => {
     const testApi = () => import('../grinding-planning-board/test-bars.js');
     const ref = (item: import('@raspi-system/shared-types').GrindingPlanningBoardBar) => ({ itemId: item.itemId, itemRevision: item.itemRevision, overrideVersion: item.version });
