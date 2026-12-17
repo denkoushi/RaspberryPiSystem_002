@@ -141,14 +141,14 @@ describe('site assignment administration', () => {
     expect(response.json().errorCode ?? response.json().code).toBe('UNKNOWN_SITE');
   });
 
-  it('assigns a registered site to a new device from its location prefix, and nothing otherwise', async () => {
+  it('assigns a registered site to a new device from its location prefix, and 第2工場 otherwise', async () => {
     const headers = { ...createAuthHeader(adminToken), 'Content-Type': 'application/json' };
     const onSite = `site-scope-new-${Date.now()}`;
     const unknown = `site-scope-new-unknown-${Date.now()}`;
     await app.inject({ method: 'POST', url: '/api/clients', headers, payload: { apiKey: onSite, name: 'n1', location: '第2工場 - New01' } });
     await app.inject({ method: 'POST', url: '/api/clients', headers, payload: { apiKey: unknown, name: 'n2', location: '未登録工場 - New02' } });
     expect((await prisma.clientDevice.findUnique({ where: { apiKey: onSite } }))?.siteKey).toBe('第2工場');
-    expect((await prisma.clientDevice.findUnique({ where: { apiKey: unknown } }))?.siteKey).toBeNull();
+    expect((await prisma.clientDevice.findUnique({ where: { apiKey: unknown } }))?.siteKey).toBe('第2工場');
     await prisma.clientDevice.deleteMany({ where: { apiKey: { in: [onSite, unknown] } } });
   });
 

@@ -10,6 +10,7 @@ import { isForeignKeyViolation } from '../../lib/prisma-errors.js';
 import { loadClientInventories, saveInventory } from './network-device.service.js';
 import { logger } from '../../lib/logger.js';
 import { invalidateSiteDirectory } from '../../lib/site-directory.js';
+import { resolveSiteKeyFromScopeKey } from '../../lib/location-scope-resolver.js';
 import { loadAlertsDispatcherConfig, resolveRouteKey } from '../alerts/alerts-config.js';
 import {
   resolveTelemetryAlertDecision,
@@ -138,8 +139,7 @@ async function findRegisteredSiteKey(key: string): Promise<string | undefined> {
  * 管理画面で見える・直せる形にする。
  */
 async function resolveRegisteredSiteKeyForNewDevice(location: string | undefined): Promise<string | undefined> {
-  const delimiterIndex = location?.indexOf(' - ') ?? -1;
-  const candidate = location && delimiterIndex > 0 ? location.slice(0, delimiterIndex).trim() : '';
+  const candidate = location?.includes(' - ') ? resolveSiteKeyFromScopeKey(location) : '';
   const fromLocation = candidate ? await findRegisteredSiteKey(candidate) : undefined;
   return fromLocation ?? findRegisteredSiteKey(DEFAULT_SITE_KEY_FOR_NEW_DEVICE);
 }

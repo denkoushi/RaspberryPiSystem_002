@@ -90,8 +90,8 @@ describe('client-telemetry.service', () => {
     await registerClientDeviceAdmin({ apiKey: 'client-key-a', name: 'a', location: '第1工場 - A-01' });
     expect(prisma.clientDevice.upsert).toHaveBeenCalledWith(expect.objectContaining({
       create: expect.objectContaining({ siteKey: '第1工場' }),
-      update: expect.not.objectContaining({ siteKey: expect.anything() }),
     }));
+    expect(vi.mocked(prisma.clientDevice.upsert).mock.calls[0]?.[0].update).not.toHaveProperty('siteKey');
   });
 
   it.each([['仙台工場 - Sendai-01'], [null]])('puts a new device whose location names no registered site (%s) in 第2工場', async (location) => {
