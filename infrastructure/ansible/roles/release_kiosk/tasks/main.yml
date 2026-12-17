@@ -103,6 +103,17 @@
               ansible.builtin.debug:
                 msg: "ClamAV scan was not applied on {{ inventory_hostname }}; the release continues. Reason: {{ (ansible_failed_result.msg | default('unknown') | string)[:300] }}"
 
+        - name: Converge the Pi4 kiosk SSH hardening
+          block:
+            - name: Apply the shared kiosk SSH hardening
+              ansible.builtin.include_role:
+                name: kiosk
+                tasks_from: ssh-hardening
+          rescue:
+            - name: Report the unapplied SSH hardening without failing the release
+              ansible.builtin.debug:
+                msg: "SSH hardening was not applied on {{ inventory_hostname }}; the release continues. Reason: {{ (ansible_failed_result.msg | default('unknown') | string)[:300] }}"
+
         - name: Converge the Pi4 kiosk Wi-Fi self-heal policy
           block:
             - name: Apply the shared kiosk Wi-Fi self-heal policy
