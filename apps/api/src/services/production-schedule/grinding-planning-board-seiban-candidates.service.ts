@@ -134,13 +134,17 @@ export async function getGrindingPlanningBoardSeibanCandidates(params: {
     ? Prisma.sql`AND SUM(CASE WHEN ${buildProductionScheduleEffectiveCompletedSql()} THEN 1 ELSE 0 END) < COUNT(*)`
     : Prisma.empty;
 
-  // The window, order and shown date use the registered seiban due (readSeibanRegistrationDates): the Excel
-  // parts-complete date first, else the earliest due over every row of the seiban. Category and plant only pick
-  // which seibans are offered and what the process counts cover.
+  // The order and shown date use the registered seiban due (readSeibanRegistrationDates): the Excel parts-complete
+  // date first, else the earliest due over every row of the seiban. A seiban is offered when that date falls in
+  // the window, or, without an Excel date, when the earliest due of this category's rows does: one whose other
+  // processes are long overdue but whose rows here are still ahead is not dropped, and its shown date is then
+  // older than the window, as it is late.
+  // Category and plant pick which seibans are offered and what the process counts cover.
   const rows = await perf.measure('candidateQuery', () => prisma.$queryRaw<CandidateRow[]>(Prisma.sql`
     WITH "grouped" AS (
     SELECT
       BTRIM("CsvDashboardRow"."rowData"->>'FSEIBAN') AS "fseiban",
+      MIN(${dueExpression}) AS "categoryDue",
       SUM(CASE WHEN ${buildProductionScheduleEffectiveCompletedSql()} THEN 1 ELSE 0 END)::bigint AS "completedProcessCount",
       COUNT(*)::bigint AS "totalProcessCount"
     FROM "CsvDashboardRow"
@@ -150,6 +154,7 @@ export async function getGrindingPlanningBoardSeibanCandidates(params: {
     LEFT JOIN "ProductionScheduleExternalCompletion" AS "ext"
       ON "ext"."csvDashboardRowId" = "CsvDashboardRow"."id"
       AND "ext"."csvDashboardId" = ${PRODUCTION_SCHEDULE_DASHBOARD_ID}
+    ${scheduleDueJoins}
     WHERE ${baseWhere}
       AND NULLIF(BTRIM("CsvDashboardRow"."rowData"->>'FSEIBAN'), '') IS NOT NULL
       ${categoryCondition}
@@ -158,17 +163,19 @@ export async function getGrindingPlanningBoardSeibanCandidates(params: {
     HAVING TRUE ${incompleteHaving}
     ),
     ${seibanScheduleDueCte(baseWhere, Prisma.sql`IN (SELECT "fseiban" FROM "grouped")`)}
-    SELECT "candidate".*
+    SELECT "candidate"."fseiban", "candidate"."dueDate",
+      "candidate"."completedProcessCount", "candidate"."totalProcessCount"
     FROM (
       SELECT "grouped"."fseiban", COALESCE(minutes."partsCompleteDate", "scheduleDue"."dueDate") AS "dueDate",
+        COALESCE(minutes."partsCompleteDate", "grouped"."categoryDue") AS "categoryWindowDue",
         "grouped"."completedProcessCount", "grouped"."totalProcessCount"
       FROM "grouped"
       LEFT JOIN "scheduleDue" USING ("fseiban")
       LEFT JOIN "ProductionScheduleDScheduleMinutes" AS minutes
         ON minutes."csvDashboardId" = ${PRODUCTION_SCHEDULE_DASHBOARD_ID} AND minutes."fseiban" = "grouped"."fseiban"
     ) AS "candidate"
-    WHERE "candidate"."dueDate" >= ${dateFromYmd(rangeStart)}
-      AND "candidate"."dueDate" <= ${dateFromYmd(rangeEnd)}
+    WHERE ("candidate"."dueDate" >= ${dateFromYmd(rangeStart)} AND "candidate"."dueDate" <= ${dateFromYmd(rangeEnd)})
+      OR ("candidate"."categoryWindowDue" >= ${dateFromYmd(rangeStart)} AND "candidate"."categoryWindowDue" <= ${dateFromYmd(rangeEnd)})
     ORDER BY "candidate"."dueDate" ASC, "candidate"."fseiban" ASC
   `));
 

@@ -1523,7 +1523,11 @@ describeIntegration('grinding planning board service real Postgres integration',
     const ownOnly = seiban('A-OWN');
     const earlier = seiban('B-EARLIER');
     const viaOther = seiban('C-VIAOTHER');
+    // Its cutting row is due before the window but its grinding row is in it: still offered, shown by the older date.
+    const otherOverdue = seiban('D-OVERDUE');
     await addRows(fixture, [
+      { fseiban: otherOverdue, fhincd: 'PART-DG', dueDate: '2026-10-01' },
+      { fseiban: otherOverdue, fhincd: 'PART-DC', dueDate: '2026-07-01', resourceCd: '100', processOrder: '2' },
       { fseiban: ownOnly, fhincd: 'PART-OG', dueDate: '2026-09-20' },
       { fseiban: earlier, fhincd: 'PART-EG', dueDate: '2026-10-30' },
       { fseiban: earlier, fhincd: 'PART-EC', dueDate: '2026-09-12', resourceCd: '100', processOrder: '2' },
@@ -1537,16 +1541,17 @@ describeIntegration('grinding planning board service real Postgres integration',
       completionFilter: 'all',
       now: new Date('2026-09-10T15:00:00.000Z')
     });
-    const registered = await candidates().readSeibanRegistrationDates(db(), [ownOnly, earlier, viaOther]);
-    const mine = new Set([ownOnly, earlier, viaOther]);
+    const registered = await candidates().readSeibanRegistrationDates(db(), [ownOnly, earlier, viaOther, otherOverdue]);
+    const mine = new Set([ownOnly, earlier, viaOther, otherOverdue]);
     expect(result.candidates.filter((candidate) => mine.has(candidate.fseiban))
       .map(({ fseiban, dueDate, totalProcessCount }) => ({ fseiban, dueDate, totalProcessCount }))).toEqual([
+      { fseiban: otherOverdue, dueDate: registered.get(otherOverdue), totalProcessCount: 1 },
       { fseiban: earlier, dueDate: registered.get(earlier), totalProcessCount: 1 },
       { fseiban: ownOnly, dueDate: registered.get(ownOnly), totalProcessCount: 1 },
       { fseiban: viaOther, dueDate: registered.get(viaOther), totalProcessCount: 1 }
     ]);
-    expect([registered.get(earlier), registered.get(ownOnly), registered.get(viaOther)])
-      .toEqual(['2026-09-12', '2026-09-20', '2026-09-25']);
+    expect([registered.get(otherOverdue), registered.get(earlier), registered.get(ownOnly), registered.get(viaOther)])
+      .toEqual(['2026-07-01', '2026-09-12', '2026-09-20', '2026-09-25']);
   });
   describe('テスト加工の棒', () => {
     const testApi = () => import('../grinding-planning-board/test-bars.js');
