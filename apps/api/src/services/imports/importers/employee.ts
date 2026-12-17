@@ -1,5 +1,6 @@
 import { parse } from 'csv-parse/sync';
 import { z } from 'zod';
+import { hiraganaToKatakana } from '@raspi-system/part-search-core';
 import pkg, { type Prisma } from '@prisma/client';
 import { PrismaClientKnownRequestError } from '@prisma/client/runtime/client';
 import { prisma } from '../../../lib/prisma.js';
@@ -55,8 +56,7 @@ const employeeCsvSchema = z.object({
 type EmployeeCsvRow = z.infer<typeof employeeCsvSchema>;
 
 function normalizeNameKana(value: string): string | null {
-  const normalized = value.normalize('NFKC').trim().replace(/[\s\u3000]+/g, '\u3000')
-    .replace(/[\u3041-\u3096]/g, char => String.fromCharCode(char.charCodeAt(0) + 0x60));
+  const normalized = hiraganaToKatakana(value.normalize('NFKC').trim().replace(/[\s\u3000]+/g, '\u3000'));
   return normalized || null;
 }
 
