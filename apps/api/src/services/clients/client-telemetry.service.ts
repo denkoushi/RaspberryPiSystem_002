@@ -134,12 +134,13 @@ async function findRegisteredSiteKey(key: string): Promise<string | undefined> {
 }
 
 /**
- * 新規登録時だけ、明示拠点を決めて保存する。location の「拠点 - 端末」の拠点部分が登録済み拠点ならそれを使い、
+ * 新規登録時だけ、明示拠点を決めて保存する。location の「拠点 - 端末」の拠点部分（区切りが無ければ場所全体）が登録済み拠点ならそれを使い、
  * そうでなければ既定の拠点（登録済みのときだけ）にする。実行時には推測しないため、ここで一度だけ明示値にして
  * 管理画面で見える・直せる形にする。
  */
 async function resolveRegisteredSiteKeyForNewDevice(location: string | undefined): Promise<string | undefined> {
-  const candidate = location?.includes(' - ') ? resolveSiteKeyFromScopeKey(location) : '';
+  // 「拠点 - 端末」の拠点部分。区切りが無ければ場所全体（登録済み拠点名そのものなら、その拠点）。
+  const candidate = location ? resolveSiteKeyFromScopeKey(location) : '';
   const fromLocation = candidate ? await findRegisteredSiteKey(candidate) : undefined;
   return fromLocation ?? findRegisteredSiteKey(DEFAULT_SITE_KEY_FOR_NEW_DEVICE);
 }

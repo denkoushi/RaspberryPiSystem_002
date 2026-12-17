@@ -94,6 +94,16 @@ describe('client-telemetry.service', () => {
     expect(vi.mocked(prisma.clientDevice.upsert).mock.calls[0]?.[0].update).not.toHaveProperty('siteKey');
   });
 
+  it('uses the registered site when the location is exactly a registered site name', async () => {
+    vi.mocked(prisma.site.findUnique).mockImplementation((async ({ where }: { where: { key: string } }) =>
+      (['第1工場', '第2工場'].includes(where.key) ? { key: where.key } : null)) as never);
+    vi.mocked(prisma.clientDevice.upsert).mockResolvedValue({ id: 'device-6' } as never);
+    await registerClientDeviceAdmin({ apiKey: 'client-key-d', name: 'd', location: '第1工場' });
+    expect(prisma.clientDevice.upsert).toHaveBeenCalledWith(expect.objectContaining({
+      create: expect.objectContaining({ siteKey: '第1工場' }),
+    }));
+  });
+
   it.each([['仙台工場 - Sendai-01'], [null]])('puts a new device whose location names no registered site (%s) in 第2工場', async (location) => {
     vi.mocked(prisma.site.findUnique).mockImplementation((async ({ where }: { where: { key: string } }) =>
       (where.key === '第2工場' ? { key: '第2工場' } : null)) as never);
