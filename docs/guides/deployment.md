@@ -114,7 +114,7 @@ wrapperの出力は次の契約で扱う。
 
 ### 空のPi4キオスクへの初回導入
 
-新規のChromiumキオスクだけ、exact host名（複数なら `:` または `,` 区切り）と `--first-install` を指定する。Pi5・Signage・group・pattern・`--full-fleet` は不可。OS Desktop、Docker Compose、SSH/sudo、ネットワーク、端末登録とinventoryの認証情報は事前に整え、`raspi-config` で対象ユーザーのDesktop Autologinを有効にしてlabwcへログインしておく。
+新規のChromiumキオスクだけ、exact host名（複数なら `:` または `,` 区切り）と `--first-install` を指定する。Pi5・Signage・group・pattern・`--full-fleet` は不可。OS Desktop、Chromium(`chromium` と `rpi-chromium-mods`。初回導入は入れず、無ければ `resolve-browser.yml` で止まる)、Docker Compose、SSH/sudo、ネットワーク、端末登録とinventoryの認証情報は事前に整え、`raspi-config` で対象ユーザーのDesktop Autologinを有効にしてlabwcへログインしておく。
 
 先にPi5で対象端末を登録する。`status_agent_client_key` はPi5の `ClientDevice.apiKey` に存在する必要がある。管理者資格情報は安全な方法で環境変数へ事前設定し、値をコマンド履歴へ書かない。
 
