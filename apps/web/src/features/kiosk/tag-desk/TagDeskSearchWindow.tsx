@@ -1,6 +1,6 @@
 import { useLayoutEffect, useMemo, useRef, useState } from 'react';
 
-import { pressViewerKey, kanaRows } from '../viewer/viewerSearch';
+import { BLANK_KEY, pressViewerKey, kanaRows } from '../viewer/viewerSearch';
 
 import {
   canPressTagDeskKey,
@@ -12,8 +12,7 @@ import {
   type TagDeskSearchWords
 } from './tagDeskSearch';
 
-const BLANK = '\u3000';
-const KANA_KEY_ROWS = kanaRows.slice(0, 6).map((row, index) => (index === 5 ? [...row.slice(0, 3), ...Array<string>(7).fill(BLANK)] : row));
+const KANA_KEY_ROWS = kanaRows.slice(0, 6).map((row, index) => (index === 5 ? [...row.slice(0, 3), ...Array<string>(7).fill(BLANK_KEY)] : row));
 const WIDTH = 620;
 
 type Props = {
@@ -107,7 +106,7 @@ export function TagDeskSearchWindow({ open, words, onWords, entries, onClose }: 
       </div>
       <div className="grid min-h-0 grid-cols-10 gap-1.5 overflow-y-auto">
         {keyRows.flat().map((key, index) => {
-          if (key === BLANK) return <button key={index} type="button" disabled className="invisible h-16" aria-hidden />;
+          if (key === BLANK_KEY) return <button key={index} type="button" disabled className="invisible h-16" aria-hidden />;
           const fn = key === '゛' || key === '゜' || key === 'ー';
           return (
             <button

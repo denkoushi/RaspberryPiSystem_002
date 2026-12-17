@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
+import { BLANK_KEY } from '../viewer/viewerSearch';
+
 import {
   buildTagDeskSearchIndex,
   canPressTagDeskKey,
@@ -11,6 +13,8 @@ import {
   tagDeskOrgKeyRows,
   type TagDeskSearchWords
 } from './tagDeskSearch';
+
+
 
 import type { TagDeskRow } from '../../../api/domains/tag-desk';
 
@@ -72,7 +76,7 @@ describe('tagDeskSearch', () => {
     const rows = tagDeskOrgKeyRows(entries);
     expect(rows).toHaveLength(5);
     expect(rows.every((r) => r.length === 10)).toBe(true);
-    const chars = rows.flat().filter((c) => c !== '　');
+    const chars = rows.flat().filter((c) => c !== BLANK_KEY);
     expect(new Set(chars).size).toBe(chars.length);
     expect(chars).toContain('H');
     expect(chars).toContain('管');

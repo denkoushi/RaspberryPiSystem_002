@@ -1,6 +1,6 @@
 import { katakanaToHiragana } from '@raspi-system/part-search-core';
 
-import { dakuten, handakuten, nextViewerChars } from '../viewer/viewerSearch';
+import { BLANK_KEY, dakuten, handakuten, nextViewerChars } from '../viewer/viewerSearch';
 
 import type { TagDeskRow } from '../../../api/domains/tag-desk';
 
@@ -11,7 +11,6 @@ export const emptyTagDeskWords: TagDeskSearchWords = { yomi: '', code: '', org: 
 
 export type TagDeskSearchEntry = { row: TagDeskRow; yomi: string | null; code: string; org: string };
 
-const BLANK = '\u3000';
 const SMALL: Record<string, string> = { ぁ: 'あ', ぃ: 'い', ぅ: 'う', ぇ: 'え', ぉ: 'お', っ: 'つ', ゃ: 'や', ゅ: 'ゆ', ょ: 'よ', ゎ: 'わ' };
 const DAKU_BASE: Record<string, string> = {};
 for (const table of [dakuten, handakuten]) for (const [base, voiced] of Object.entries(table)) DAKU_BASE[voiced] = base;
@@ -27,15 +26,24 @@ export function buildTagDeskSearchIndex(rows: TagDeskRow[]): TagDeskSearchEntry[
   return rows.map((row) => ({ row, yomi: row.nameKana ? normalizeKana(row.nameKana) : null, code: row.code, org: orgOf(row) }));
 }
 
-/** Index just after the last matched character when `word` appears in order (gaps allowed) in `value`, else -1. */
-export function subsequenceEnd(value: string, word: string): number {
+/** Positions of the characters of `word` found in order (gaps allowed) in `value`, or null when it does not appear. */
+export function subsequencePositions(value: string, word: string): number[] | null {
+  const positions: number[] = [];
   let at = 0;
   for (const char of word) {
     at = value.indexOf(char, at);
-    if (at < 0) return -1;
+    if (at < 0) return null;
+    positions.push(at);
     at += 1;
   }
-  return at;
+  return positions;
+}
+
+/** Index just after the last matched character when `word` appears in order (gaps allowed) in `value`, else -1. */
+export function subsequenceEnd(value: string, word: string): number {
+  const positions = subsequencePositions(value, word);
+  if (!positions) return -1;
+  return positions.length > 0 ? positions[positions.length - 1] + 1 : 0;
 }
 
 /** All non-empty words must match; `skip` leaves one field out. */
@@ -87,7 +95,7 @@ export function tagDeskOrgKeyRows(entries: TagDeskSearchEntry[]): string[][] {
   const rows: string[][] = [];
   for (let i = 0; i < chars.length; i += 10) rows.push(chars.slice(i, i + 10));
   while (rows.length < 5) rows.push([]);
-  return rows.map((row) => [...row, ...Array<string>(10 - row.length).fill(BLANK)]);
+  return rows.map((row) => [...row, ...Array<string>(10 - row.length).fill(BLANK_KEY)]);
 }
 
 export const tagDeskNumberKeyRows: string[][] = [[...'1234567890']];
@@ -130,22 +138,11 @@ export function highlightYomi(raw: string, word: string): TextPiece[] {
 }
 
 /**
- * Marks, in the 部門 and 部署 texts, the characters where the word matched in order over the organization
- * (the two joined, spaces skipped; the same walk as `subsequenceEnd`). Nothing is marked without a match.
+ * Marks, in the 部門 and 部署 texts, the characters where the word matched in order over the two joined
+ * (the walk of `subsequencePositions`; spaces never match). Nothing is marked without a match.
  */
 export function highlightOrg(sub: string, sub2: string, word: string): [TextPiece[], TextPiece[]] {
-  const chars = [...sub, ...sub2];
-  const hit = new Set<number>();
-  let at = 0;
-  for (const char of word) {
-    while (at < chars.length && chars[at] !== char) at += 1;
-    if (at >= chars.length) {
-      hit.clear();
-      break;
-    }
-    hit.add(at);
-    at += 1;
-  }
+  const hit = new Set(subsequencePositions(sub + sub2, word) ?? []);
   const split = [...sub].length;
   return [pieces([...sub], (index) => hit.has(index)), pieces([...sub2], (index) => hit.has(split + index))];
 }
