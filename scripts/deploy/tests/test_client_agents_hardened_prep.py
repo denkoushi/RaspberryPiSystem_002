@@ -79,6 +79,7 @@ class ClientAgentsHardenedPrepTest(unittest.TestCase):
             'raspi4-assembly-01',
             'raspi4-kensaku-02',
             'raspi4-assembly-02',
+            'raspi4-sendai-01',
         ]))
 
     def test_prepare_gate_and_switch_prep_precede_recreation(self):

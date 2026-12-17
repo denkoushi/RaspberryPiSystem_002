@@ -167,6 +167,7 @@ PIN_ENABLED_HOSTS = {
     'raspi4-fjv60-80',
     'raspi4-sessaku-01',
     'raspi4-assembly-02',
+    'raspi4-sendai-01',
 }
 
 

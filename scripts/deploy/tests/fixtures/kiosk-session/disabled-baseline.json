@@ -335,6 +335,48 @@
       "release_kiosk_user_uid": {
         "stdout": "1000"
       }
+    },
+    "raspi4-sendai-01": {
+      "kiosk_browser_engine": "chromium",
+      "kiosk_browser_mode": "app-like",
+      "kiosk_browser_chromium_binary": "/usr/bin/chromium-browser",
+      "kiosk_browser_flags_common": [
+        "--start-maximized"
+      ],
+      "kiosk_browser_flags_chromium": [
+        "--ozone-platform=x11",
+        "--gtk-version=3",
+        "--disable-renderer-accessibility",
+        "--remote-debugging-address=127.0.0.1",
+        "--remote-debugging-port=9222",
+        "--noerrdialogs",
+        "--disable-session-crashed-bubble",
+        "--autoplay-policy=no-user-gesture-required",
+        "--disable-translate",
+        "--overscroll-history-navigation=0",
+        "--use-fake-ui-for-media-stream",
+        "--allow-insecure-localhost",
+        "--allow-running-insecure-content",
+        "--disable-infobars",
+        "--test-type",
+        "--password-store=basic",
+        "--disable-features=AccessibilityFocusHighlight,AccessibilityFocusAlert"
+      ],
+      "kiosk_server_cert_spki_sha256": "r/YEhqMVoGQ+qmTUCn2lUq+a0XWS1IgGBbpunlszobE=",
+      "kiosk_browser_flags_firefox_app_like": [
+        "--new-window"
+      ],
+      "kiosk_browser_flags_firefox_kiosk": [
+        "--kiosk"
+      ],
+      "kiosk_firefox_minimize_chrome_enabled": true,
+      "kiosk_firefox_profile_dirname": "kiosk-system",
+      "ansible_user": "raspi4-sendai-01",
+      "kiosk_url": "https://example.invalid/kiosk",
+      "repo_path": "/opt/RaspberryPiSystem_002",
+      "release_kiosk_user_uid": {
+        "stdout": "1000"
+      }
     }
   },
   "templates": {
@@ -346,7 +388,8 @@
       "raspi4-sessaku-01": "4987e290a4ec71ddc41ffe78cddbd0650e95f659c40b2584615b5801df1e1cd0",
       "raspi4-assembly-01": "3a42e79bbe81deb3de060763f6b2ad84774f0a42cbecdb2777bed99cfb7ae00a",
       "raspi4-kensaku-02": "5d27bc2bc1559da103b3c98b10f07b63e5827f44cfed99feb142ed0527317d34",
-      "raspi4-assembly-02": "e060ac893ae0adebe7408c8938b1ba218da505854a3c5037c9ff474d00313a93"
+      "raspi4-assembly-02": "e060ac893ae0adebe7408c8938b1ba218da505854a3c5037c9ff474d00313a93",
+      "raspi4-sendai-01": "e4de914198459230b8261b296a242402eb14a183b87b80ac1c76e55e3b83f823"
     },
     "templates/kiosk-launch.sh.j2": {
       "raspberrypi4": "d46d2e54c7ce6923b04ad6e7270e775961241dfa316aec63568e08640b95943f",
@@ -356,7 +399,8 @@
       "raspi4-sessaku-01": "62497b05b93195178ec53245effb73b6f4fd1651196cf3b29c3adeaddde64a00",
       "raspi4-assembly-01": "df51fa8a6c4da1ba62c13402b3d13fc230cb8908d28a909275f3ce6691cb88f7",
       "raspi4-kensaku-02": "2d23999b297bc2fedd0eb4bcd7efd14d73a7ff5789ec54f93e79bf41e3dcc103",
-      "raspi4-assembly-02": "1e7762d5151909953cc7d5dbb2329bdd5ab23c99e78db1316066f6eeaa41e148"
+      "raspi4-assembly-02": "1e7762d5151909953cc7d5dbb2329bdd5ab23c99e78db1316066f6eeaa41e148",
+      "raspi4-sendai-01": "3d4bd733ff64f657543a9c0712181e1fd88fd4c0d48e66c2ef7d278ff7c8e747"
     },
     "roles/release_kiosk/templates/kiosk-hotcorner.service.j2": {
       "raspberrypi4": "49e7377270c15aee6f2090b4e7132f69527a12793ffe9f599ee69a92b8371250",
@@ -366,7 +410,8 @@
       "raspi4-sessaku-01": "5f6325fff0bb09716495c80b8b99a81e3672f16703ee30c05a39d9bd68f4385b",
       "raspi4-assembly-01": "6f013c22eb260ba2762cf8a0783c672c01b4c5afa9df81d9992a17730248989b",
       "raspi4-kensaku-02": "4ed1ec8d3f04b4b2e4f8b473c82081628133436865088856b2e21d8fa530d541",
-      "raspi4-assembly-02": "7ddbaf0e2dc6e62a23653fdaaa6e66eeefb62f2cda99fbb0339898ea26ae29ec"
+      "raspi4-assembly-02": "7ddbaf0e2dc6e62a23653fdaaa6e66eeefb62f2cda99fbb0339898ea26ae29ec",
+      "raspi4-sendai-01": "592e0d49d364e37fc16a0e4d326defecd7aa22377a04902a8ee730d172d4e60e"
     },
     "roles/kiosk/templates/show-kiosk-panel.sh.j2": {
       "raspberrypi4": "9a852689f11f8f43388c512ff4e900e441c299c0687d673adf21f8f2f172fbaa",
@@ -376,7 +421,8 @@
       "raspi4-sessaku-01": "9a852689f11f8f43388c512ff4e900e441c299c0687d673adf21f8f2f172fbaa",
       "raspi4-assembly-01": "9a852689f11f8f43388c512ff4e900e441c299c0687d673adf21f8f2f172fbaa",
       "raspi4-kensaku-02": "9a852689f11f8f43388c512ff4e900e441c299c0687d673adf21f8f2f172fbaa",
-      "raspi4-assembly-02": "9a852689f11f8f43388c512ff4e900e441c299c0687d673adf21f8f2f172fbaa"
+      "raspi4-assembly-02": "9a852689f11f8f43388c512ff4e900e441c299c0687d673adf21f8f2f172fbaa",
+      "raspi4-sendai-01": "9a852689f11f8f43388c512ff4e900e441c299c0687d673adf21f8f2f172fbaa"
     }
   },
   "tasks": {
