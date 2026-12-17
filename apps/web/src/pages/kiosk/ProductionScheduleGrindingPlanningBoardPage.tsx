@@ -415,7 +415,7 @@ export function PlanningBoardPage() {
       const item = originals.find((candidate) => candidate.itemId === request.itemId);
       return !item || !canMoveResource(item, request.resourceCd ?? item.originalResourceCd ?? '');
     })) return false;
-    const seenRequests = requests.map((request) => withExpectedMount(request, originals.find((candidate) => candidate.itemId === request.itemId) ?? {}));
+    const seenRequests = requests.map((request) => { const seen = originals.find((candidate) => candidate.itemId === request.itemId); return seen ? withExpectedMount(request, seen) : request; });
     const patches = new Map(requests.map((request) => [request.itemId, request]));
     const moveResources = planningBoardOverrideResources(originals, patches);
     return enqueueWrite({

@@ -18,7 +18,7 @@ import { isPendingPlanningTestBar, usePlanningBoardTestBars } from './usePlannin
 
 import type { GanttLayoutOptions } from './gantt/planningBoardGanttLayout';
 import type { UnitOrderMethod } from './gantt/planningBoardUnitOrder';
-import type { FeedbackKind, OrderPreview, ResourceOrderHistory, ResourceOrderSnapshot } from './planningBoardPageModel';
+import type { FeedbackKind, GrabbedMount, OrderPreview, ResourceOrderHistory, ResourceOrderSnapshot } from './planningBoardPageModel';
 import type { PlanningBoardAllocation } from './types';
 import type { PlanningBoardWriteResult, usePlanningBoardWriteQueue } from './usePlanningBoardWriteQueue';
 import type { useUpdateKioskGrindingPlanningBoardOverrides, useUpdateKioskGrindingPlanningBoardPins, useUpdateKioskGrindingPlanningBoardResourceMove, useUpdateKioskGrindingPlanningBoardResourceOrderBulk } from '../../../api/hooks';
@@ -204,7 +204,7 @@ export function usePlanningBoardPageGantt({
   };
 
   const moveResourceInGantt = (original: GrindingPlanningBoardItem, targetResource: string, targetItem: GrindingPlanningBoardItem | null,
-    placement: GrindingPlanningBoardResourceOrderPlacement, fromShelf?: true, grabbed?: { mountedResourceCd?: string | null }) => {
+    placement: GrindingPlanningBoardResourceOrderPlacement, fromShelf?: true, grabbed?: GrabbedMount) => {
     if (!gate.attempt()) return;
     const item = currentItemsRef.current.find((candidate) => candidate.itemId === original.itemId);
     if (!item || !data || !scopeReady || !rankMutationReady || writeBlocked || allocation !== 'alternate' || item.isCompleted || orderPreview || pinMode ||

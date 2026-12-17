@@ -5,6 +5,7 @@ import { PlacementLocationBadge } from '../../../../components/kiosk/PlacementLo
 import { normalizeFullMachineName, normalizeMachineName } from '../../productionSchedule/machineName';
 import { usePlanningBoardOffline } from '../offline/planningBoardOfflineContext';
 import { formatPlanningBoardItemMinutes } from '../planningBoardLoad';
+import { grabbedMountOf } from '../planningBoardPageModel';
 
 import { barTextMetrics, layoutBarText } from './planningBoardBarTextLayout';
 import { planningBoardPieceQuantity } from './planningBoardChainStripBars';
@@ -36,14 +37,15 @@ import type { ForwardDragLane, SingleResourceWindow } from './planningBoardSingl
 import type { GanttWindow } from './usePlanningBoardGanttWindow';
 import type { PlanningBoardBarTap } from './usePlanningBoardMountDoubleTap';
 import type { ForwardDragStore } from './usePlanningBoardSharedDrag';
+import type { GrabbedMount } from '../planningBoardPageModel';
 import type { GrindingPlanningBoardBar, GrindingPlanningBoardItem, GrindingPlanningBoardResourceOrderPlacement } from '@raspi-system/shared-types';
 import type { ComponentProps, PointerEvent, ReactElement, ReactNode } from 'react';
 
 export type ForwardReorder = (item: GrindingPlanningBoardBar, target: GrindingPlanningBoardBar, placement: GrindingPlanningBoardResourceOrderPlacement, fromShelf?: true) => void;
-export type ForwardMove = (item: GrindingPlanningBoardItem, resource: string, target: GrindingPlanningBoardItem | null, placement: GrindingPlanningBoardResourceOrderPlacement, fromShelf?: true, grabbed?: { mountedResourceCd?: string | null }) => void;
+export type ForwardMove = (item: GrindingPlanningBoardItem, resource: string, target: GrindingPlanningBoardItem | null, placement: GrindingPlanningBoardResourceOrderPlacement, fromShelf?: true, grabbed?: GrabbedMount) => void;
 type Drop = { rowKey?: string; resource: string; bar: GanttBar | null; placement: GrindingPlanningBoardResourceOrderPlacement; left: number; replace?: boolean };
 export type ForwardDragPreview = { rowKey?: string; source?: 'queue' | 'shelf' | 'shelf-selection'; bar: GanttBar; x: number; y: number; allowed: ReadonlySet<string>; drop: Drop | null };
-type Drag = { bar: GanttBar; grabbed: { mountedResourceCd: string | null }; x: number; y: number; tapCancelled: boolean; longPressed: boolean; selected: boolean; pointerId: number; element: HTMLButtonElement; moved: boolean; ids?: ReadonlySet<string>; allowed?: ReadonlySet<string> };
+type Drag = { bar: GanttBar; grabbed: GrabbedMount; x: number; y: number; tapCancelled: boolean; longPressed: boolean; selected: boolean; pointerId: number; element: HTMLButtonElement; moved: boolean; ids?: ReadonlySet<string>; allowed?: ReadonlySet<string> };
 /** 1台・2台の折り返した行だけが持つ表示。 */
 type FoldedRowDisplay = { window: SingleResourceWindow; ticks: SingleRowTicks; sendOutButton?: ReactNode };
 type Props = {
@@ -433,7 +435,7 @@ export const PlanningBoardForwardGanttRow = memo(function PlanningBoardForwardGa
                 dragPointer.current = { x: event.clientX, y: event.clientY };
                 setHeldItemId(bar.item.itemId);
                 suppressClick.current = false;
-                drag.current = { bar, grabbed: { mountedResourceCd: (bar.item as GrindingPlanningBoardItem).mountedResourceCd ?? null }, x: event.clientX, y: event.clientY, tapCancelled: false, longPressed: false, selected, pointerId: event.pointerId, element: event.currentTarget, moved: false, ids: entryDrag?.idsFor(bar.item.itemId) };
+                drag.current = { bar, grabbed: grabbedMountOf(bar.item as GrindingPlanningBoardItem), x: event.clientX, y: event.clientY, tapCancelled: false, longPressed: false, selected, pointerId: event.pointerId, element: event.currentTarget, moved: false, ids: entryDrag?.idsFor(bar.item.itemId) };
                 if (!pinMode && !entryDrag?.only) longPressTimer.current = setTimeout(() => {
                   const pending = drag.current;
                   if (!pending || pending.tapCancelled) return;

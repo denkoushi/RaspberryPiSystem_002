@@ -7,6 +7,7 @@ import { usePlanningBoardOffline } from '../offline/planningBoardOfflineContext'
 import { pageZoom } from '../pageZoom';
 import { formatPlanningBoardDate } from '../planningBoardDateLabel';
 import { formatPlanningBoardItemMinutes } from '../planningBoardLoad';
+import { grabbedMountOf } from '../planningBoardPageModel';
 import { usePlanningBoardProcessChips } from '../planningBoardProcessChips';
 
 import { ganttResourceLabel } from './ganttResourceLabel';
@@ -21,6 +22,7 @@ import type { ForwardDragPreview, ForwardMove, ForwardReorder } from './Planning
 import type { GanttBar, GanttLayout } from './planningBoardGanttLayout';
 import type { ForwardDragLane } from './planningBoardSingleResourceWindows';
 import type { ForwardDragStore } from './usePlanningBoardSharedDrag';
+import type { GrabbedMount } from '../planningBoardPageModel';
 import type { GrindingPlanningBoardItem, GrindingPlanningBoardResourceOrderPlacement } from '@raspi-system/shared-types';
 import type { PointerEvent, RefObject } from 'react';
 
@@ -34,7 +36,7 @@ const FOLLOW_MS = 1000;
 
 type OpenQueue = { itemId: string; anchor: HTMLButtonElement };
 type Drop = { bar: GanttBar; placement: GrindingPlanningBoardResourceOrderPlacement };
-type Drag = { bar: GanttBar; grabbed: { mountedResourceCd: string | null }; x: number; pointerId: number; element: HTMLDivElement; moved: boolean; y: number; ready: boolean; allowed: ReadonlySet<string> };
+type Drag = { bar: GanttBar; grabbed: GrabbedMount; x: number; pointerId: number; element: HTMLDivElement; moved: boolean; y: number; ready: boolean; allowed: ReadonlySet<string> };
 export type ForwardQueueHandle = {
   show: (bar: GanttBar, anchor: HTMLButtonElement, pinned?: boolean) => void;
   showAfterHover: (anchor: HTMLButtonElement, resolve: () => GanttBar | null) => void;
@@ -285,7 +287,7 @@ export const PlanningBoardForwardQueuePopover = forwardRef<ForwardQueueHandle, P
           if (!gate.attempt()) return;
           cancelHide();
           const element = event.currentTarget;
-          drag.current = { bar, grabbed: { mountedResourceCd: (item as GrindingPlanningBoardItem).mountedResourceCd ?? null }, x: event.clientX, y: event.clientY, pointerId: event.pointerId, element, moved: false, ready: event.pointerType !== 'touch',
+          drag.current = { bar, grabbed: grabbedMountOf(item as GrindingPlanningBoardItem), x: event.clientX, y: event.clientY, pointerId: event.pointerId, element, moved: false, ready: event.pointerType !== 'touch',
             allowed: new Set(lanes.current.filter((lane) => lane.resource === bar.resource || (item.kind !== 'test' && canMoveResource?.(item, lane.resource))).map((lane) => lane.resource)) };
           dragPointer.current = { x: event.clientX, y: event.clientY };
           if (event.pointerType === 'touch') longPress.current = setTimeout(() => {

@@ -122,6 +122,13 @@ export type PendingDueScopeUpdate = {
 };
 
 /** A move or removal drops the mount, so it carries the mount the user saw; a screen that missed another screen's mount is refused instead of erasing it. */
+/** The mount a bar showed when the user grabbed it; sent as the expectation when the drop moves it. */
+export type GrabbedMount = { mountedResourceCd: string | null };
+
+export function grabbedMountOf(item: Pick<GrindingPlanningBoardItem, 'mountedResourceCd'>): GrabbedMount {
+  return { mountedResourceCd: item.mountedResourceCd ?? null };
+}
+
 export function withExpectedMount<T extends Pick<GrindingPlanningBoardOverrideItemRequest, 'mountedResourceCd' | 'resourceCd' | 'entered' | 'expectedMountedResourceCd'>>(
   request: T, seen: { mountedResourceCd?: string | null; effectiveResourceCd?: string | null; originalResourceCd?: string | null }
 ): T & { expectedMountedResourceCd?: string | null } {
