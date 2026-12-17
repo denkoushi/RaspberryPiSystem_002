@@ -34,19 +34,47 @@ export function FingerPointerProvider({ children }: { children: ReactNode }) {
   const board = useRef<Board | null>(null);
   const stop = useCallback(() => setEnabled(false), []);
   useEffect(() => {
-    let active = true;
-    navigator.mediaDevices?.enumerateDevices?.().then((devices) => {
-      if (active) setCamera(devices.find((device) => device.kind === 'videoinput'));
-    }).catch((error) => console.warn('[finger input] enumerateDevices', error));
-    return () => { active = false; };
+    const media = navigator.mediaDevices;
+    let latest = 0;
+    function refresh() {
+      const request = ++latest;
+      media?.enumerateDevices?.().then((devices) => {
+        if (request === latest) setCamera(devices.find((device) => device.kind === 'videoinput'));
+      }).catch((error) => console.warn('[finger input] enumerateDevices', error));
+    }
+    refresh();
+    media?.addEventListener?.('devicechange', refresh);
+    return () => {
+      latest++;
+      media?.removeEventListener?.('devicechange', refresh);
+    };
   }, []);
+  const value = useMemo(() => ({ camera, enabled, setEnabled, board }), [camera, enabled]);
 
   return (
-    <FingerContext.Provider value={{ camera, enabled, setEnabled, board }}>
+    <FingerContext.Provider value={value}>
       {children}
       {enabled && camera && <FingerPointer deviceId={camera.deviceId} board={board} onStop={stop} />}
     </FingerContext.Provider>
   );
+}
+
+function dispatchClick(target: HTMLElement) {
+  const rect = target.getBoundingClientRect();
+  const mouse = {
+    bubbles: true, cancelable: true, button: 0,
+    clientX: rect.left + rect.width / 2, clientY: rect.top + rect.height / 2
+  };
+  const pointer = { ...mouse, pointerId: 1, pointerType: 'mouse', isPrimary: true };
+  const Pointer = window.PointerEvent ?? MouseEvent;
+  const pointerDown = target.dispatchEvent(new Pointer('pointerdown', { ...pointer, buttons: 1 }));
+  const mouseDown = target.dispatchEvent(new MouseEvent('mousedown', { ...mouse, buttons: 1 }));
+  if (pointerDown && mouseDown && (target.tabIndex >= 0 || target.hasAttribute('tabindex') || target.isContentEditable)) {
+    target.focus({ preventScroll: true });
+  }
+  target.dispatchEvent(new Pointer('pointerup', pointer));
+  target.dispatchEvent(new MouseEvent('mouseup', mouse));
+  target.dispatchEvent(new MouseEvent('click', mouse));
 }
 
 function FingerPointer({ deviceId, board, onStop }: {
@@ -95,7 +123,7 @@ function FingerPointer({ deviceId, board, onStop }: {
       return;
     }
     disarm();
-    target.click();
+    dispatchClick(target);
   }
 
   // 印はカメラのコマ(最大15回/秒、暗いともっと少ない)の間を、画面の描き直しごとに短く埋める。
@@ -110,7 +138,7 @@ function FingerPointer({ deviceId, board, onStop }: {
       if (target && cursor.current) {
         const a = 1 - Math.exp(-(now - last) / 18);
         shown = shown ? { x: shown.x + (target.x - shown.x) * a, y: shown.y + (target.y - shown.y) * a } : target;
-        cursor.current.style.transform = `translate(${shown.x}px, ${shown.y}px) scale(${cursor.current.dataset.pinching ? 0.7 : 1})`;
+        cursor.current.style.transform = `translate(${shown.x}px, ${shown.y}px) scale(${'pinching' in cursor.current.dataset ? 0.7 : 1})`;
       }
       last = now;
       request = requestAnimationFrame(step);
@@ -131,6 +159,7 @@ function FingerPointer({ deviceId, board, onStop }: {
     const hit = gesture(result, now, !!root, (x, y, current) => fingerTarget(x, y, current, root),
       `${route}:${listener?.scope ?? ''}`);
     if (!hit) {
+      disarm();
       listener?.onFrame(null, now);
       showTarget(null);
       return;
@@ -139,6 +168,7 @@ function FingerPointer({ deviceId, board, onStop }: {
     idleTimer.current = window.setTimeout(onStop, 300_000);
     window.clearTimeout(hideTimer.current);
     hideTimer.current = window.setTimeout(() => {
+      aim.current = null;
       if (cursor.current) cursor.current.hidden = true;
       showTarget(null);
     }, 400);
@@ -151,10 +181,11 @@ function FingerPointer({ deviceId, board, onStop }: {
 
     if (hit.pinchStart && hit.pinchAt < readyAt.current) hit.pinchStart = false;
     if (hit.pinching && hit.target && !stillVisible(hit.target, root, hit.x, hit.y)) hit.target = null;
+    if (armed.current && hit.target && armed.current.target !== hit.target) disarm();
     if (root || (listener && hit.openBoard)) {
       disarm();
       listener?.onFrame(hit, now);
-    } else if (hit.pinchStart && hit.target) {
+    } else if (hit.pinchStart && hit.target && !(listener && hit.pinchFolded)) {
       click(hit.target, now);
     }
     showTarget(hit.target);

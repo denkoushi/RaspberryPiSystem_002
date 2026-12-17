@@ -92,7 +92,7 @@ it('uses consecutive samples and the previous aim at 5 fps', () => {
   const aim = gesture(pinch, 800, false)!;
   expect(aim.pinchStart).toBe(false);
   const moved = pose([]);
-  moved.landmarks[0][4].x = moved.landmarks[0][8].x = 0.3;
+  moved.landmarks[0][4].x = moved.landmarks[0][8].x = 0.49;
   moved.landmarks[0][4].y = moved.landmarks[0][8].y;
   expect(gesture(moved, 1000, false)).toMatchObject({ pinchStart: true, x: aim.x, pinchAt: 800 });
   expect(gesture(palm, 1200, false)?.pinching).toBe(true);
@@ -109,7 +109,7 @@ it('requires a release after losing even the first frame of a pinch', () => {
 });
 
 function samples(ratios: number[], interval: number) {
-  return ratios.map((ratio, i) => ({ ratio, at: i * interval, x: i * 10, y: 50, target: null }));
+  return ratios.map((ratio, i) => ({ ratio, at: i * interval, x: i * 5, y: 50, target: null }));
 }
 
 it.each([
@@ -124,23 +124,49 @@ it.each([
   expect(pinchOrigin(trail).origin).toBe(trail[start]);
 });
 
-it('rejects speed above 1500 px/s before closing, ignoring movement during closing', () => {
+it('rejects speed above 1500 px/s before closing', () => {
   const trail = samples([0.32, 0.4, 0.2, 0.15], 100);
   trail[1].x = 150;
-  trail[2].x = 600;
+  trail[2].x = trail[3].x = 150;
   expect(pinchOrigin(trail).tooFast).toBe(false);
   trail[1].x++;
   expect(pinchOrigin(trail).tooFast).toBe(true);
 });
 
-it('locks the highlighted element and position from 400 ms before detection at 5 fps', () => {
+it('rejects 450px of movement in 100ms during a pinch', () => {
+  const trail = samples([0.32, 0.4, 0.2, 0.15], 100);
+  trail[1].x = 150;
+  trail[2].x = 600;
+  expect(pinchOrigin(trail)).toEqual({ origin: trail[3], tooFast: true });
+  trail[3].x = 600;
+  expect(pinchOrigin(trail)).toEqual({ origin: trail[2], tooFast: true });
+});
+
+it('stops at the first excursion beyond 48px even if the hand returns', () => {
+  const trail = samples([0.5, 0.4, 0.2, 0.15], 100);
+  trail[1].x = trail[3].x + 49;
+  trail[2].x = trail[3].x + 48;
+  expect(pinchOrigin(trail).origin).toBe(trail[2]);
+});
+
+it('resolves the current button if the previous frame is already beyond 48px', () => {
+  const gesture = createSelfInspectionFingerGesture();
+  const initial = document.createElement('button');
+  const other = document.createElement('button');
+  gesture(pinch, 0, false, () => initial);
+  const moved = structuredClone(pinch);
+  moved.landmarks[0][4].x = moved.landmarks[0][8].x = 0.4;
+  expect(gesture(moved, 200, false, () => other)).toMatchObject({ target: other, pinchStart: true });
+});
+
+it('rewinds onto the first button when the closing drift lands on a neighbor', () => {
   const gesture = createSelfInspectionFingerGesture();
   const initial = document.createElement('button');
   const other = document.createElement('button');
   const aim = gesture(palm, 0, false, () => initial)!;
   const moved = structuredClone(pinch);
-  moved.landmarks[0][4].x = moved.landmarks[0][8].x = 0.3;
-  expect(gesture(moved, 200, false, () => other)?.target).toBe(other);
+  moved.landmarks[0][4].x = moved.landmarks[0][8].x = 0.49;
+  gesture(moved, 200, false, () => other);
   expect(gesture(moved, 400, false, () => other)).toMatchObject({ x: aim.x, target: initial, pinchStart: true });
   expect(gesture(moved, 600, false, () => other)).toMatchObject({ x: aim.x, target: initial, pinchStart: false });
 });

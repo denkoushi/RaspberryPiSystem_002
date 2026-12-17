@@ -24,16 +24,40 @@ function buttons() {
   const [a, b] = container.querySelectorAll('button');
   a.getBoundingClientRect = () => new DOMRect(10, 10, 40, 40);
   b.getBoundingClientRect = () => new DOMRect(54, 10, 40, 40);
-  at.mockImplementation((x: number) => x >= 10 && x < 50 ? a.firstChild : x >= 54 && x < 94 ? b : null);
+  at.mockImplementation((x: number) => x >= 10 && x < 50 ? a.firstChild : x >= 54 && x <= 94 ? b : null);
   return { a, b };
 }
 
-it('uses closest and keeps the frame up to 16px outside without scanning', () => {
+it('keeps the frame in a gap but gives a direct hit on another button priority', () => {
   const { a, b } = buttons();
   const scan = vi.spyOn(document, 'querySelectorAll');
   expect(fingerTarget(30, 30, null, null)).toBe(a);
+  expect(fingerTarget(53, 30, a, null)).toBe(a);
+  expect(fingerTarget(54, 30, a, null)).toBe(b);
+  expect(fingerTarget(66, 30, a, null)).toBe(b);
+  expect(scan).not.toHaveBeenCalled();
+});
+
+it('keeps the previous button through 16px of empty space only', () => {
+  const { a, b } = buttons();
+  b.getBoundingClientRect = () => new DOMRect(70, 10, 40, 40);
+  at.mockImplementation((x: number) => x < 50 ? a : x >= 70 ? b : null);
   expect(fingerTarget(66, 30, a, null)).toBe(a);
   expect(fingerTarget(67, 30, a, null)).toBe(b);
+});
+
+it('probes eight directions at 12 and 24px in a gap without scanning the document', () => {
+  const { a } = buttons();
+  const scan = vi.spyOn(document, 'querySelectorAll');
+  at.mockClear().mockImplementation((x: number, y: number) => x < 50 && y < 50 ? a.firstChild : null);
+  expect(fingerTarget(66, 66, null, null)).toBe(a);
+  expect(at).toHaveBeenCalledTimes(17);
+  for (const radius of [12, 24]) {
+    for (let i = 0; i < 8; i++) {
+      const angle = Math.PI * i / 4;
+      expect(at).toHaveBeenCalledWith(expect.closeTo(66 + radius * Math.cos(angle)), expect.closeTo(66 + radius * Math.sin(angle)));
+    }
+  }
   expect(scan).not.toHaveBeenCalled();
 });
 

@@ -36,20 +36,29 @@ export function stillVisible(el: HTMLElement, board: HTMLElement | null, x: numb
   return !!hit && el.contains(hit);
 }
 
+const offsets = [12, 24].flatMap((radius) => Array.from({ length: 8 }, (_, i) => {
+  const angle = i * Math.PI / 4;
+  return { x: radius * Math.cos(angle), y: radius * Math.sin(angle) };
+}));
+
 export function fingerTarget(x: number, y: number, current: HTMLElement | null, board: HTMLElement | null) {
   const targets = board ? '[data-finger-value]' : selector;
+  const at = (px: number, py: number) => document.elementFromPoint(px, py)?.closest<HTMLElement>(targets);
+  const direct = at(x, y);
+  if (direct && available(direct, board)) return direct;
   if (current && distance(current.getBoundingClientRect(), x, y) <= 16 && stillVisible(current, board, x, y)) {
     return current;
   }
-  const direct = document.elementFromPoint(x, y)?.closest<HTMLElement>(targets);
-  if (direct && available(direct, board)) return direct;
 
   let nearest: HTMLElement | null = null;
   let best = 24;
-  for (const candidate of (board ?? document).querySelectorAll<HTMLElement>(targets)) {
-    const rect = candidate.getBoundingClientRect();
-    const gap = distance(rect, x, y);
-    if (gap <= best && stillVisible(candidate, board, x, y)) {
+  const seen = new Set<HTMLElement>();
+  for (const offset of offsets) {
+    const candidate = at(x + offset.x, y + offset.y);
+    if (!candidate || seen.has(candidate)) continue;
+    seen.add(candidate);
+    const gap = distance(candidate.getBoundingClientRect(), x, y);
+    if (gap <= best && available(candidate, board)) {
       nearest = candidate;
       best = gap;
     }

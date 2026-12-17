@@ -65,21 +65,33 @@ type Sample = { at: number; ratio: number; x: number; y: number; target: HTMLEle
 // 約100msで150pxを越える移動は、狙いを定めず別の的へ移っている途中とみなす。
 const MAX_AIM_SPEED = 1500;
 
+function tooFastAt(trail: readonly Sample[], index: number) {
+  const point = trail[index];
+  let before = index;
+  while (before > 0 && point.at - trail[before].at < 100) before--;
+  const dt = point.at - trail[before].at;
+  return dt > 0 && distance2d(point, trail[before]) * 1000 > MAX_AIM_SPEED * dt;
+}
+
 export function pinchOrigin(trail: readonly Sample[]) {
   const last = trail.length - 1;
-  let start = last;
+  let start = Math.max(0, last - 1);
+  let fastApproach = false;
   for (let i = last - 1; i >= 0; i--) {
     const prev = trail[i];
+    // 寄せる間のずれ(実測の見込みで 12〜36px)は戻し、それより大きい移動は別の的へ移ったとみなして打ち切る。
+    // 的が変わったかでは打ち切らない(ずれて隣の的に乗ったときこそ元の的へ戻したいため)。
+    if (distance2d(prev, trail[last]) > 48) {
+      start = i + 1;
+      // 既に指を寄せていた場合、印を戻さなくても寄せる直前の速い移動は除く。
+      if (prev.ratio > trail[start].ratio) fastApproach = tooFastAt(trail, i);
+      break;
+    }
     if (trail[last].at - prev.at > 500 || trail[i + 1].ratio > prev.ratio + 0.02) break;
     // 揺れはまたいで探す。寄せる前の横ばいでは、下がり始める直前の的を使う。
     if (prev.ratio > trail[i + 1].ratio) start = i;
   }
-  if (start === last) start = Math.max(0, last - 1);
-  const origin = trail[start];
-  let before = start;
-  while (before > 0 && origin.at - trail[before].at < 100) before--;
-  const dt = origin.at - trail[before].at;
-  return { origin, tooFast: dt > 0 && distance2d(origin, trail[before]) * 1000 > MAX_AIM_SPEED * dt };
+  return { origin: trail[start], tooFast: fastApproach || tooFastAt(trail, start) };
 }
 
 export function createSelfInspectionFingerGesture() {
@@ -95,6 +107,7 @@ export function createSelfInspectionFingerGesture() {
   let needsRelease = false;
   let closingFist = false;
   let pinchAt = 0;
+  let pinchFolded = false;
   // 1コマだけの見間違いで反応しないよう、同じ形が2コマ続いたときだけ切り替える。
   let fistFrames = 0;
   let palmFrames = 0;
@@ -165,7 +178,10 @@ export function createSelfInspectionFingerGesture() {
     previousAt = now;
     const imageRatio = distance2d(hand[4], hand[8]) / distance2d(hand[0], hand[9]);
     pinchFrames = ratio < 0.27 && imageRatio < 0.22 && turn < 300 ? pinchFrames + 1 : 0;
-    if (pinchFrames === 1) pinchAt = now;
+    if (pinchFrames === 1) {
+      pinchAt = now;
+      pinchFolded = folded;
+    }
     pinchLow = pinching ? Math.min(pinchLow, ratio) : ratio;
     releaseFrames = ratio > 0.32 || ratio > pinchLow + 0.1 ? releaseFrames + 1 : 0;
     if (pinchFrames >= 2) pinching = true;
@@ -190,12 +206,12 @@ export function createSelfInspectionFingerGesture() {
       if (pinching) {
         const { origin, tooFast } = pinchOrigin(trail);
         position = origin;
-        target = origin.target;
+        target = origin === trail[trail.length - 1] ? resolveTarget?.(origin.x, origin.y, target) ?? null : origin.target;
         if (tooFast) pinchStart = false;
       }
     }
 
     const { x, y } = position ?? smooth;
-    return { x, y, target, pinching, pinchStart, pinchAt, openBoard, closeBoard };
+    return { x, y, target, pinching, pinchStart, pinchAt, pinchFolded: pinchFolded || folded, openBoard, closeBoard };
   };
 }
