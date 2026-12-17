@@ -106,7 +106,7 @@ A public report described a flaw in a vendor Wi-Fi driver (MediaTek `mt_wifi`) t
 - #1786 and #1792 are on the Pi5 (checked read-only on 2026-12-11). #1828 (security monitor) is not yet applied; the delivery route and the current state are in the [deployment guide](../guides/deployment.md#標準の反映で届かない変更). The #1787 unit files were applied with the dedicated DR playbook on 2026-11-18.
 - A reboot-required notice; extending automatic security updates to the kiosks.
 - The stale targets of the daily backup lane are owned by the session working on that lane.
-- Factory Wi-Fi: the reflashed repeater still moves data about three times slower to the assembly kiosk than with the vendor firmware; a newer OpenWrt release is being tried. Other services that still accept connections from the factory network are tracked by the owner.
+- Factory Wi-Fi: the repeater runs OpenWrt 24.10.8 (r29233) since 2026-12-17, settings kept. A 10 MB copy from the Pi5 now takes 12–15 s to the assembly kiosk (16–21 s on the earlier release) and about 4 s from it (6–10 s); with the vendor firmware it was about 3 s. The weak 5 GHz uplink to the main router (about -75 dBm) is a likely cause and is not yet checked. Other services that still accept connections from the factory network are tracked by the owner.
 - Account checks outside the repository (two-factor on the network, storage and mail accounts; removing unused devices from the private network) are with the system owner.
 
 ## References
