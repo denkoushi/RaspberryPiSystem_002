@@ -38,7 +38,7 @@ function planningDetailToRowDetail(row: LeaderboardScheduleRowSql): RowDetail {
   };
 }
 
-type SeibanResource = { fseiban: string; resourceCd: string | null };
+type SeibanResource = { id: string; fseiban: string; resourceCd: string | null };
 
 export function registeredSeibansForPlant(
   order: readonly string[],
@@ -80,13 +80,13 @@ export async function readPlanningSource(params: {
   const dashboardWhere = Prisma.sql`"CsvDashboardRow"."csvDashboardId" = ${PRODUCTION_SCHEDULE_DASHBOARD_ID}
     AND ${buildScheduleRowPresenceCondition(presence.cutoff)}`;
   // The scoped rows alone cannot distinguish a seiban on the other plant from one without machine rows.
+  // Match the seiban candidates (trimmed, not limited to the current schedule) and filter winners in JS like the scoped read.
   const [seibanResources, scopedRows] = await Promise.all([
     registered.length ? prisma.$queryRaw<SeibanResource[]>(Prisma.sql`
-      SELECT DISTINCT "rowData"->>'FSEIBAN' AS "fseiban", "rowData"->>'FSIGENCD' AS "resourceCd"
+      SELECT "id", BTRIM("rowData"->>'FSEIBAN') AS "fseiban", "rowData"->>'FSIGENCD' AS "resourceCd"
       FROM "CsvDashboardRow"
-      WHERE ${baseWhere} AND ${buildScheduleRowPresenceCondition(presence.cutoff)}
-        AND ("rowData"->>'FSEIBAN') IN (${Prisma.join(registered)})
-    `) : [],
+      WHERE "csvDashboardId" = ${PRODUCTION_SCHEDULE_DASHBOARD_ID} AND BTRIM("rowData"->>'FSEIBAN') IN (${Prisma.join(registered)})
+    `).then((rows) => rows.filter((row) => winnerRowIds.has(row.id))) : [],
     order.length ? fetchLeaderboardPlanningScopedParentRows({
       leaderboardMaterializedBaseWhere: dashboardWhere,
       winnerRowIds,

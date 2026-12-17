@@ -1,7 +1,7 @@
 import * as fc from 'fast-check';
 import { expect, it, vi } from 'vitest';
 
-import { createPlanningBoardSeibanActions, mergeDrawerSeibanOrder } from './createPlanningBoardSeibanActions';
+import { createPlanningBoardSeibanActions, mergeDrawerSeibanOrder, plantDrawerFseibans } from './createPlanningBoardSeibanActions';
 
 import type { PlanningBoardWrite } from './usePlanningBoardWriteQueue';
 
@@ -44,4 +44,9 @@ it('preserves every hidden position on reorder and every surviving entry on dele
     });
     expect(mergeDrawerSeibanOrder(all, visible, shown.slice(1))).toEqual(all.filter((value) => value !== shown[0]));
   }));
+});
+
+it('shows the plant seibans and a pending registration the server has not classified yet', () => {
+  expect(plantDrawerFseibans([...order, 'NEW'], drawer, order)).toEqual([...drawer, 'NEW']);
+  expect(plantDrawerFseibans(order, undefined, order)).toEqual(order);
 });

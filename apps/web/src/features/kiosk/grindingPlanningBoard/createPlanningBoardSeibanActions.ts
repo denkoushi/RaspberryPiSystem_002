@@ -26,11 +26,12 @@ type Options = {
   scheduleSplitRefresh: (fseibans: readonly string[]) => void;
 };
 
-/** The drawer shows the full order filtered to the selected plant; older responses without the field show everything. */
-export function plantDrawerFseibans(order: string[], plantFseibans: readonly string[] | undefined): string[] {
+/** The drawer shows the full order filtered to the selected plant; older responses without the field show everything.
+ * Seibans the server has not returned yet (a pending registration) stay visible until the refreshed board classifies them. */
+export function plantDrawerFseibans(order: string[], plantFseibans: readonly string[] | undefined, serverOrder: readonly string[] = []): string[] {
   if (!plantFseibans) return order;
-  const visible = new Set(plantFseibans);
-  return order.filter((value) => visible.has(value));
+  const visible = new Set(plantFseibans); const known = new Set(serverOrder);
+  return order.filter((value) => visible.has(value) || !known.has(value));
 }
 
 /** Only refill retained visible slots. A deletion drops its own slot, leaving hidden entries in order. */

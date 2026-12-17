@@ -234,7 +234,7 @@ export function PlanningBoardPage() {
   }, [writeQueue.pending, offline.frozen]);
   const { arrivalFilterEnabled, toggleArrivalFilter, applyArrival, changeArrival, changeFirstProcessArrival, arrivalPending, arrivalError } = usePlanningBoardArrival(response, nowMs, dueSource, async (message) => { notify(message, 'error'); await recoverConflict(); });
   const queuedItems = useFrozenValue(writeQueue.items); const registeredFseibans = useFrozenValue(writeQueue.order); const uncheckedFseibans = useFrozenValue(writeQueue.uncheckedFseibans);
-  const drawerFseibans = useMemo(() => plantDrawerFseibans(registeredFseibans, data?.plantRegisteredFseibans), [registeredFseibans, data?.plantRegisteredFseibans]);
+  const drawerFseibans = useMemo(() => plantDrawerFseibans(registeredFseibans, data?.plantRegisteredFseibans, data?.registeredFseibans), [registeredFseibans, data?.plantRegisteredFseibans, data?.registeredFseibans]);
   const activeFseibans = useMemo(() => new Set(registeredFseibans.filter((fseiban) => !uncheckedFseibans.includes(fseiban))), [registeredFseibans, uncheckedFseibans]);
   const onCompleted = useCallback((item: GrindingPlanningBoardItem, opNo?: number) => {
     setSelectedItemIdsByCategory((current) => Object.fromEntries(Object.entries(current).map(([key, ids]) => {
@@ -761,7 +761,7 @@ export function PlanningBoardPage() {
         category={category}
         registeredFseibans={drawerFseibans}
         selectedFseibans={activeFseibans}
-        dueDetailTargetFseiban={dueDetailTargetFseiban ?? [...activeFseibans][0] ?? null}
+        dueDetailTargetFseiban={dueDetailTargetFseiban ?? [...activeFseibans].find((value) => drawerFseibans.includes(value)) ?? null}
         machineNameBySeiban={machineNames}
         onOpenDueDetail={openDueDetail}
         onRefreshOrder={refreshRequired ? () => void refreshAfterOrderConflict() : undefined}
@@ -776,7 +776,7 @@ export function PlanningBoardPage() {
         }}
         onClear={() => {
           if (gate.attempt() && !interactionLocked) {
-            persistChecks(registeredFseibans);
+            persistChecks([...new Set([...uncheckedFseibans, ...drawerFseibans])]);
             setDueDetailTargetFseiban(null);
           }
         }}
