@@ -203,7 +203,7 @@ describe('setup photo routes', () => {
       const large = await get(url + 1080);
       expect(await sharp(large.rawPayload).metadata()).toMatchObject({ width: 1080, height: 1440 });
       expect((await get(assetPath)).rawPayload.equals(bytes)).toBe(true);
-      expect((await fs.readFile(path.join(root, 'cache', storageKey, '320.jpg'))).equals(small.rawPayload)).toBe(true);
+      expect((await fs.readFile(path.join(root, 'work-instruction-thumbnails', id, '320.jpg'))).equals(small.rawPayload)).toBe(true);
       const reads = vi.spyOn(store, 'read');
       expect((await get(url + 320)).rawPayload.equals(small.rawPayload)).toBe(true);
       expect(reads).toHaveBeenCalledTimes(1);
@@ -212,7 +212,7 @@ describe('setup photo routes', () => {
       expect((await get(url + 320)).statusCode).toBe(404);
       expect(reads).toHaveBeenCalledTimes(1);
       await new WorkInstructionFileStoreAdapter(store).delete({ storageKey });
-      await expect(fs.stat(path.join(root, 'cache', storageKey))).rejects.toMatchObject({ code: 'ENOENT' });
+      await expect(fs.stat(path.join(root, 'work-instruction-thumbnails', id))).rejects.toMatchObject({ code: 'ENOENT' });
     } finally {
       await app.close();
       await fs.rm(root, { recursive: true, force: true });

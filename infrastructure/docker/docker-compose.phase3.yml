@@ -75,6 +75,7 @@ services:
       - signage-rendered-storage:/app/storage/signage-rendered
       - part-measurement-drawings-storage:/app/storage/part-measurement-drawings
       - part-measurement-drawings-derivatives-storage:/app/storage/part-measurement-drawings-derivatives
+      - work-instruction-thumbnails-storage:/app/storage/work-instruction-thumbnails
       - assembly-procedure-images-storage:/app/storage/assembly-procedure-images
       - assembly-procedure-assets-storage:/app/storage/assembly-procedure-assets
       - work-instruction-assets-storage:/app/storage/work-instruction-assets
@@ -508,6 +509,9 @@ volumes:
   part-measurement-drawings-derivatives-storage:
     external: true
     name: ${PI5_VOLUME_PREFIX:-docker}_part-measurement-drawings-derivatives-storage
+  work-instruction-thumbnails-storage:
+    external: true
+    name: ${PI5_VOLUME_PREFIX:-docker}_work-instruction-thumbnails-storage
   assembly-procedure-images-storage:
     external: true
     name: ${PI5_VOLUME_PREFIX:-docker}_assembly-procedure-images-storage

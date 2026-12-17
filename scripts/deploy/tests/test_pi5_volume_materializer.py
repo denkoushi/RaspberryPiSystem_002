@@ -111,6 +111,7 @@ class Pi5VolumeMaterializerTest(unittest.TestCase):
             "signage-rendered",
             "part-measurement-drawings",
             "part-measurement-drawings-derivatives",
+            "work-instruction-thumbnails",
             "assembly-procedure-images",
             "assembly-procedure-assets",
             "work-instruction-assets",

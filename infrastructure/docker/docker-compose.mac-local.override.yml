@@ -54,6 +54,7 @@ services:
       - ../../.docker/local/storage/signage-rendered:/app/storage/signage-rendered
       - ../../.docker/local/storage/part-measurement-drawings:/app/storage/part-measurement-drawings
       - ../../.docker/local/storage/part-measurement-drawings-derivatives:/app/storage/part-measurement-drawings-derivatives
+      - ../../.docker/local/storage/work-instruction-thumbnails:/app/storage/work-instruction-thumbnails
       - ../../.docker/local/storage/assembly-procedure-images:/app/storage/assembly-procedure-images
       - ../../.docker/local/storage/assembly-procedure-assets:/app/storage/assembly-procedure-assets
       - ../../.docker/local/storage/work-instruction-assets:/app/storage/work-instruction-assets

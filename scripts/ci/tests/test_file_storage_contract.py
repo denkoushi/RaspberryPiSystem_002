@@ -81,6 +81,11 @@ class FileStorageContractTest(unittest.TestCase):
             SERVER_COMPOSE,
         )
         self.assertIn(
+            "work-instruction-thumbnails-storage:"
+            "/app/storage/work-instruction-thumbnails",
+            SERVER_COMPOSE,
+        )
+        self.assertIn(
             "assembly-procedure-assets-storage:/app/storage/assembly-procedure-assets",
             SERVER_COMPOSE,
         )
@@ -98,6 +103,11 @@ class FileStorageContractTest(unittest.TestCase):
             SERVER_COMPOSE,
         )
         self.assertIn(
+            "device: ${PI5_PROJECT_DIR:-/opt/RaspberryPiSystem_002}/storage/"
+            "work-instruction-thumbnails",
+            SERVER_COMPOSE,
+        )
+        self.assertIn(
             "device: ${PI5_PROJECT_DIR:-/opt/RaspberryPiSystem_002}/storage/assembly-procedure-assets",
             SERVER_COMPOSE,
         )
@@ -108,12 +118,19 @@ class FileStorageContractTest(unittest.TestCase):
             "file-integrity-storage:/app/storage/.integrity",
             "part-measurement-drawings-derivatives-storage:"
             "/app/storage/part-measurement-drawings-derivatives",
+            "work-instruction-thumbnails-storage:"
+            "/app/storage/work-instruction-thumbnails",
             "assembly-procedure-assets-storage:/app/storage/assembly-procedure-assets",
         ):
             self.assertIn(value, PHASE3_COMPOSE)
         self.assertIn(
             "name: ${PI5_VOLUME_PREFIX:-docker}_"
             "part-measurement-drawings-derivatives-storage",
+            PHASE3_COMPOSE,
+        )
+        self.assertIn(
+            "name: ${PI5_VOLUME_PREFIX:-docker}_"
+            "work-instruction-thumbnails-storage",
             PHASE3_COMPOSE,
         )
         self.assertIn(
@@ -127,6 +144,11 @@ class FileStorageContractTest(unittest.TestCase):
         self.assertIn(
             "../../.docker/local/storage/part-measurement-drawings-derivatives:"
             "/app/storage/part-measurement-drawings-derivatives",
+            MAC_OVERRIDE,
+        )
+        self.assertIn(
+            "../../.docker/local/storage/work-instruction-thumbnails:"
+            "/app/storage/work-instruction-thumbnails",
             MAC_OVERRIDE,
         )
         self.assertIn(
@@ -153,7 +175,7 @@ class FileStorageContractTest(unittest.TestCase):
             {entry["logical_key"] for entry in STORAGE_CONTRACT},
             {key for key in SERVER_MODEL["volumes"] if key in expected_keys},
         )
-        self.assertEqual(len(STORAGE_CONTRACT), 23)
+        self.assertEqual(len(STORAGE_CONTRACT), 24)
         self.assertTrue({"knowledge-assets-storage", "knowledge-git-storage"} <= expected_keys)
         for entry in STORAGE_CONTRACT:
             key = entry["logical_key"]

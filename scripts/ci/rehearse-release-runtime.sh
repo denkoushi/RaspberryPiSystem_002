@@ -212,6 +212,7 @@ required = {
     '/app/storage/signage-rendered',
     '/app/storage/part-measurement-drawings',
     '/app/storage/part-measurement-drawings-derivatives',
+    '/app/storage/work-instruction-thumbnails',
     '/app/storage/assembly-procedure-images',
     '/app/storage/assembly-procedure-assets',
     '/app/storage/work-instruction-assets',

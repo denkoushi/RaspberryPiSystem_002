@@ -3,7 +3,6 @@ import { memo, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 
 import { getSetupPhotos, type SetupPhotoRow, type SetupPhotoTarget } from '../../api/domains/work-instructions';
-import { useNearViewportOnce } from '../../hooks/useNearViewportOnce';
 import { useProtectedImageBlobUrl } from '../../hooks/useProtectedImageBlobUrl';
 import { normalizeWorkInstructionPartNumber } from '../../lib/workInstructionRules';
 import { BARCODE_FORMAT_PRESET_ONE_DIMENSIONAL_CORE, BarcodeScanModal, KIOSK_STANDARD_BARCODE_SCAN_SESSION } from '../barcode-scan';
@@ -37,8 +36,23 @@ function usePhotoRows(filters: { q?: string; target?: SetupPhotoTarget; partNumb
   });
 }
 
+function useNearScrollOnce<T extends HTMLElement>(rootMargin: string) {
+  const ref = useRef<T>(null);
+  const [isNear, setNear] = useState(typeof IntersectionObserver === 'undefined');
+  useEffect(() => {
+    const target = ref.current;
+    if (!target || isNear) return;
+    const observer = new IntersectionObserver(entries => {
+      if (entries.some(entry => entry.isIntersecting)) setNear(true);
+    }, { root: target.closest('.sp-scroll'), rootMargin });
+    observer.observe(target);
+    return () => observer.disconnect();
+  }, [isNear, rootMargin]);
+  return { ref, isNear };
+}
+
 function NextPage({ load }: { load: ReturnType<typeof usePhotoRows>['fetchNextPage'] }) {
-  const { ref, isNear } = useNearViewportOnce<HTMLSpanElement>({ rootMargin: '400px' });
+  const { ref, isNear } = useNearScrollOnce<HTMLSpanElement>('400px');
   useEffect(() => {
     if (isNear) void load({ cancelRefetch: false });
   }, [isNear, load]);
@@ -60,7 +74,7 @@ function PhotoImage({ photo, width }: { photo: SetupPhotoRow['photos'][number]; 
   const path = '/work-instructions/assets/' + photo.assetId;
   const { blobUrl, error } = useProtectedImageBlobUrl(width ? path + '/thumbnail?width=' + width : path);
   if (error) return <span role="alert">{error}</span>;
-  if (!blobUrl) return null;
+  if (!blobUrl) return width ? null : <PhotoImage photo={photo} width={1080} />;
   if (width !== 320 && photo.overlays.length) {
     return <ImageOverlayFrame imageUrl={blobUrl} protectedImage={false} overlays={photo.overlays}
       assets={workInstructionRendererAssets(photo.overlayAssets)} />;
@@ -145,7 +159,7 @@ function Search({ tablet, onBack, open }: Navigation & { open: (row: SetupPhotoR
 }
 
 function AlbumPhoto({ row, index, open }: { row: SetupPhotoRow; index: number; open: () => void }) {
-  const { ref, isNear } = useNearViewportOnce<HTMLButtonElement>({ rootMargin: '600px 0px' });
+  const { ref, isNear } = useNearScrollOnce<HTMLButtonElement>('600px 0px');
   const photo = row.photos[index];
   return <div>
     <button ref={ref} type="button" className="sp-preview" aria-label={index + 1 + '枚目を大きく見る'} onClick={open}>

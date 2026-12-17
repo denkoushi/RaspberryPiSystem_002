@@ -36,6 +36,10 @@ pi5_phase3_storage_contract:
     suffix: part-measurement-drawings-derivatives
     runtime_path: /app/storage/part-measurement-drawings-derivatives
     mode: '0755'
+  - logical_key: work-instruction-thumbnails-storage
+    suffix: work-instruction-thumbnails
+    runtime_path: /app/storage/work-instruction-thumbnails
+    mode: '0755'
   - logical_key: assembly-procedure-images-storage
     suffix: assembly-procedure-images
     runtime_path: /app/storage/assembly-procedure-images

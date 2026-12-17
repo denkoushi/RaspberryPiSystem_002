@@ -106,6 +106,7 @@ sleep() {
             "docker-compose.phase3.migration.yml",
             "--read-only --cap-drop ALL --security-opt no-new-privileges:true",
             "/app/storage/part-measurement-drawings-derivatives",
+            "/app/storage/work-instruction-thumbnails",
             "CREATE TABLE audit_forbidden",
             "deploy-readiness/internal",
             "leader standby",
