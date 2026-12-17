@@ -13,7 +13,7 @@ import { getResourceCategoryPolicy, normalizeProductionScheduleResourceCd } from
 import { PRODUCTION_SCHEDULE_DASHBOARD_ID } from '../constants.js';
 import type { GrindingPlanningBoardProgressRow } from '../grinding-planning-board-projection-input.types.js';
 import { resolveLeaderboardMaterializedWinnersWithGenerationCache } from '../leaderboard/leaderboard-materialized-winner-cache.js';
-import { dateValue, type planningPlantScope, type PlanningSource, type RowDetail, uniqueFseibans } from './shared.js';
+import { dateValue, isCategoryResource, type planningPlantScope, type PlanningSource, type RowDetail, uniqueFseibans } from './shared.js';
 
 function planningDetailToRowDetail(row: LeaderboardScheduleRowSql): RowDetail {
   const detail = row.planningDetail;
@@ -38,7 +38,26 @@ function planningDetailToRowDetail(row: LeaderboardScheduleRowSql): RowDetail {
   };
 }
 
+type SeibanResource = { fseiban: string; resourceCd: string | null };
+
+export function registeredSeibansForPlant(
+  order: readonly string[],
+  rows: readonly SeibanResource[],
+  scope: ReturnType<typeof planningPlantScope>,
+  policy: Awaited<ReturnType<typeof getResourceCategoryPolicy>>
+): string[] {
+  const withMachine = new Set<string>();
+  const onPlant = new Set<string>();
+  for (const { fseiban, resourceCd } of rows) {
+    if (!resourceCd || !isCategoryResource(resourceCd, 'all', policy)) continue;
+    withMachine.add(fseiban);
+    if (scope.includes(resourceCd)) onPlant.add(fseiban);
+  }
+  return order.filter((value) => onPlant.has(value) || (scope.plant === 'mishima' && !withMachine.has(value)));
+}
+
 export async function readPlanningSource(params: {
+  registeredFseibans?: readonly string[];
   siteKey: string;
   category: GrindingPlanningBoardCategory;
   fseibans: readonly string[];
@@ -47,26 +66,36 @@ export async function readPlanningSource(params: {
 }): Promise<PlanningSource> {
   const generationToken = params.leaderboardGenerationToken ?? await readGrindingPlanningBoardSnapshotGenerationToken();
   const order = uniqueFseibans(params.fseibans);
+  const registered = params.registeredFseibans ?? [];
   const [{ baseWhere, winnerRowIds }, { presence, policy }, plantScope] = await Promise.all([
     resolveLeaderboardMaterializedWinnersWithGenerationCache(prisma, { generationToken }),
     (async () => ({
       presence: await readScheduleRowPresence(),
-      policy: order.length ? await getResourceCategoryPolicy({ siteKey: params.siteKey }) : undefined
+      policy: order.length || registered.length ? await getResourceCategoryPolicy({ siteKey: params.siteKey }) : undefined
     }))(), params.plantScope
   ]);
   if (!policy) {
-    return { baseWhere, generationToken, rows: [], details: new Map(), progressRows: [] };
+    return { baseWhere, generationToken, rows: [], details: new Map(), progressRows: [], plantRegisteredFseibans: [] };
   }
   const dashboardWhere = Prisma.sql`"CsvDashboardRow"."csvDashboardId" = ${PRODUCTION_SCHEDULE_DASHBOARD_ID}
     AND ${buildScheduleRowPresenceCondition(presence.cutoff)}`;
-  const scopedRows = await fetchLeaderboardPlanningScopedParentRows({
-    leaderboardMaterializedBaseWhere: dashboardWhere,
-    winnerRowIds,
-    queryWhere: Prisma.sql`AND ("CsvDashboardRow"."rowData"->>'FSEIBAN') IN (${Prisma.join(order)})
-      ${plantScope?.where() ?? Prisma.empty}`,
-    categoryCondition: buildResourceCategoryCondition(params.category === 'all' ? undefined : params.category, policy),
-    completionFilter: 'all'
-  });
+  // The scoped rows alone cannot distinguish a seiban on the other plant from one without machine rows.
+  const [seibanResources, scopedRows] = await Promise.all([
+    registered.length ? prisma.$queryRaw<SeibanResource[]>(Prisma.sql`
+      SELECT DISTINCT "rowData"->>'FSEIBAN' AS "fseiban", "rowData"->>'FSIGENCD' AS "resourceCd"
+      FROM "CsvDashboardRow"
+      WHERE ${baseWhere} AND ${buildScheduleRowPresenceCondition(presence.cutoff)}
+        AND ("rowData"->>'FSEIBAN') IN (${Prisma.join(registered)})
+    `) : [],
+    order.length ? fetchLeaderboardPlanningScopedParentRows({
+      leaderboardMaterializedBaseWhere: dashboardWhere,
+      winnerRowIds,
+      queryWhere: Prisma.sql`AND ("CsvDashboardRow"."rowData"->>'FSEIBAN') IN (${Prisma.join(order)})
+        ${plantScope?.where() ?? Prisma.empty}`,
+      categoryCondition: buildResourceCategoryCondition(params.category === 'all' ? undefined : params.category, policy),
+      completionFilter: 'all'
+    }) : []
+  ]);
   const orderedRowIds = scopedRows.filter((row) => row.inCategory).map((row) => row.id);
   const cacheKey = { siteKey: params.siteKey, generationToken };
 
@@ -121,6 +150,7 @@ export async function readPlanningSource(params: {
   const details = new Map(plannedRows.map((row) => [row.id, planningDetailToRowDetail(row)]));
   return {
     baseWhere,
+    plantRegisteredFseibans: plantScope && registeredSeibansForPlant(registered, seibanResources, plantScope, policy),
     generationToken,
     rows: identityRows.map((row) => ({ id: row.id, rowData: row.rowData, updatedAt: row.updatedAt })),
     details,

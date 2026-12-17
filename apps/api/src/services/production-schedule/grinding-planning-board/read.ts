@@ -170,7 +170,7 @@ async function buildPlanningPayload(context: PlanningPayloadContext): Promise<{ 
   const { params, perf, stateForRead, generationBeforeRead, order, selected, excludedFseibans, completionFilter, includeLoad, includeLaneRevisions, pieceScope } = context;
   const scope = context.mountScope ?? perf.measure('resources', () => readPlanningResourceCandidates(prisma, params.plant));
   const [plantScope, source, { names, missingStandardHoursRows }] = await Promise.all([scope,
-    perf.measure('source', () => readPlanningSource({ plantScope: scope, siteKey: params.siteKey, category: params.category, fseibans: selected, leaderboardGenerationToken: generationBeforeRead.leaderboardGenerationToken })),
+    perf.measure('source', () => readPlanningSource({ registeredFseibans: order, plantScope: scope, siteKey: params.siteKey, category: params.category, fseibans: selected, leaderboardGenerationToken: generationBeforeRead.leaderboardGenerationToken })),
     (async () => ({ names: await perf.measure('machineNames', () => resolveSeibanMachineDisplayNamesBatched(order)), missingStandardHoursRows: await perf.measure('missingStandardHours', () => readMissingStandardHoursBoardRows(prisma)) }))()
   ]);
   // The resource-minutes reader already fans out to three reads internally.
@@ -207,7 +207,7 @@ async function buildPlanningPayload(context: PlanningPayloadContext): Promise<{ 
   const orderedIds = filtered.map((item) => item.itemId);
   const testBars = tests.testBars.filter((item) => plantScope.includes(item.resourceCd) && isCategoryResource(item.resourceCd, params.category, projection.policy));
   const payload: PlanningSnapshotPayload = {
-    testBars, laneRevisions: includeLaneRevisions ? boardLaneRevisions(resources, projection.allItems, testBars, order) : undefined,
+    plantRegisteredFseibans: source.plantRegisteredFseibans, testBars, laneRevisions: includeLaneRevisions ? boardLaneRevisions(resources, projection.allItems, testBars, order) : undefined,
     nextTestBarSequence: tests.nextTestBarSequence,
     items: projection.items,
     pairPieces: projection.pairPieces,
@@ -593,7 +593,7 @@ export async function getGrindingPlanningBoard(params: PlanningPayloadRequest & 
     sourceRevision: boardRevision(stateForRead),
     boardVersion: stateForRead.version,
     registeredFseibans: order,
-    excelNonMachineFseibans,
+    plantRegisteredFseibans: payload.plantRegisteredFseibans, excelNonMachineFseibans,
     uncheckedFseibans: stateUncheckedFseibans(stateForRead, excelNonMachineFseibans),
     seibanOrder: selected,
     resources: payload.resources,

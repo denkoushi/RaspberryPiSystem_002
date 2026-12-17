@@ -26,6 +26,7 @@ type Props = {
   setFocusedSeiban: (fseiban: string | null) => void;
   colorBySeiban: boolean;
   registeredFseibans: string[];
+  drawerCount?: number;
   onOpenDrawer?: () => void;
   gantt: ReturnType<typeof usePlanningBoardGantt> & { enteredOrder?: PlanningBoardEnteredOrder };
   ganttLayout: ReturnType<typeof usePlanningBoardGantt>['layout'];
@@ -78,7 +79,7 @@ type Props = {
 };
 
 export function PlanningBoardPageView({
-  data, chainItems, onChainPartChange, ganttEnabled, focusedSeiban, setFocusedSeiban, colorBySeiban, registeredFseibans, onOpenDrawer, gantt, ganttLayout,
+  data, chainItems, onChainPartChange, ganttEnabled, focusedSeiban, setFocusedSeiban, colorBySeiban, registeredFseibans, drawerCount = registeredFseibans.length, onOpenDrawer, gantt, ganttLayout,
   view, orderPreview, category, resourcesQuery, pinMode, togglePin, selectedItemIds, clearSelection, toggleItem,
   toggleCompletion, mountActions, completionPendingItemIds, onArrivalChange, onFirstProcessArrivalChange, arrivalPending, arrivalError, moveDueByDrag, reorderResourceByDrag, ganttMoves,
   canMoveResource, interactionLocked, writeQueue, allocation, writeBlocked, rankMutationReady,
@@ -118,7 +119,7 @@ export function PlanningBoardPageView({
   const dailyHoursByResource = orderPreview?.options.dailyHoursByResource ?? gantt.dailyHoursByResource;
   const runsThroughBreaks = orderPreview?.options.runsThroughBreaks ?? gantt.runsThroughBreaks;
   const drawerDisabled = Boolean(orderPreview);
-  const seibanDrawer = useMemo(() => onOpenDrawer ? { onOpenDrawer, registeredCount: registeredFseibans.length, disabled: drawerDisabled } : null, [onOpenDrawer, registeredFseibans, drawerDisabled]);
+  const seibanDrawer = useMemo(() => onOpenDrawer ? { onOpenDrawer, registeredCount: drawerCount, disabled: drawerDisabled } : null, [onOpenDrawer, drawerCount, drawerDisabled]);
   const capacity = useMemo<PlanningBoardGanttCapacity>(() => ({
     dailyHoursByResource,
     runsThroughBreaks,

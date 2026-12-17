@@ -17,6 +17,7 @@ type Options = {
   setOrderRegistrationError: Dispatch<SetStateAction<string | null>>;
   enqueueWrite: ReturnType<typeof usePlanningBoardWriteQueue>['enqueue'];
   registeredFseibans: string[];
+  drawerFseibans?: string[];
   updateOrder: ReturnType<typeof useUpdateKioskGrindingPlanningBoardSeibanOrder>;
   notify: (message: string, kind: FeedbackKind) => void;
   boardQuery: ReturnType<typeof useKioskGrindingPlanningBoardProgressive>;
@@ -25,9 +26,26 @@ type Options = {
   scheduleSplitRefresh: (fseibans: readonly string[]) => void;
 };
 
+/** The drawer shows the full order filtered to the selected plant; older responses without the field show everything. */
+export function plantDrawerFseibans(order: string[], plantFseibans: readonly string[] | undefined): string[] {
+  if (!plantFseibans) return order;
+  const visible = new Set(plantFseibans);
+  return order.filter((value) => visible.has(value));
+}
+
+/** Only refill retained visible slots. A deletion drops its own slot, leaving hidden entries in order. */
+export function mergeDrawerSeibanOrder(order: string[], visible: ReadonlySet<string>, nextVisible: string[]): string[] {
+  const retained = new Set(nextVisible);
+  let index = 0;
+  return order.flatMap((value) => {
+    if (!visible.has(value)) return [value];
+    return retained.has(value) ? [nextVisible[index++]] : [];
+  });
+}
+
 export function createPlanningBoardSeibanActions({
   data, scopeReady, writeBlocked, allocation, setOrderRegistrationError, enqueueWrite,
-  registeredFseibans, updateOrder, notify, boardQuery,
+  registeredFseibans, drawerFseibans = registeredFseibans, updateOrder, notify, boardQuery,
   acceptRefreshedState, setOpenFseibans, gate, scheduleSplitRefresh
 }: Options) {
   const persistOrder = (
@@ -80,14 +98,18 @@ export function createPlanningBoardSeibanActions({
     return addSeibans([fseiban]);
   };
   const moveSeiban = (fseiban: string, direction: 'up' | 'down') => {
-    const index = registeredFseibans.indexOf(fseiban); const target = direction === 'up' ? index - 1 : index + 1;
-    if (index < 0 || target < 0 || target >= registeredFseibans.length) return;
-    // Swap with the neighbour in the order being saved, which may differ from the shown one while a registration is pending.
+    const visible = new Set(drawerFseibans);
+    const step = direction === 'up' ? -1 : 1;
+    const index = drawerFseibans.indexOf(fseiban);
+    if (index < 0 || !drawerFseibans[index + step]) return;
+    // Recompute the neighbour against the saved order after any pending date-based insertion.
     void persistOrder((order) => {
-      const from = order.indexOf(fseiban); const to = direction === 'up' ? from - 1 : from + 1;
-      if (from < 0 || to < 0 || to >= order.length) return order;
-      const next = [...order]; [next[from], next[to]] = [next[to], next[from]];
-      return next;
+      const next = order.filter((value) => visible.has(value));
+      const from = next.indexOf(fseiban);
+      const to = from + step;
+      if (from < 0 || !next[to]) return order;
+      [next[from], next[to]] = [next[to], next[from]];
+      return mergeDrawerSeibanOrder(order, visible, next);
     });
   };
 
