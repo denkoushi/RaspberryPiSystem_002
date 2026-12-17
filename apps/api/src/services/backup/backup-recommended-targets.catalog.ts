@@ -81,6 +81,18 @@ export function getRecommendedBackupTargetCatalog(): RecommendedBackupTargetSpec
         retention: DEFAULT_RETENTION,
       },
     },
+    {
+      id: 'server-directory-jig-placement',
+      message: '治具配置の基準写真ストレージ（ホスト永続ボリューム）',
+      target: {
+        kind: 'directory',
+        source: '/app/storage/jig-placement',
+        schedule: DEFAULT_SCHEDULE,
+        enabled: true,
+        storage: DROPBOX,
+        retention: DEFAULT_RETENTION,
+      },
+    },
   ];
 
   return server;

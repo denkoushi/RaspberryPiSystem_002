@@ -25,6 +25,7 @@ describe('backup-recommended-targets.catalog', () => {
     expect(catalog.some((c) => /knowledge-assets|knowledge-git|assembly-procedure-assets|procedure-materials|procedure-videos|assembly-check-sheet-sources/.test(c.target.source))).toBe(false);
     expect(catalog.some((c) => c.id === 'server-directory-measuring-instrument-genres')).toBe(true);
     expect(catalog.some((c) => c.id === 'server-directory-pallet-machine-illustrations')).toBe(true);
+    expect(catalog.some((c) => c.id === 'server-directory-jig-placement')).toBe(true);
     expect(catalog.some((c) => c.id === 'server-directory-pdfs')).toBe(false);
     expect(catalog.some((c) => c.target.source.includes('/.ssh'))).toBe(false);
     // キオスクの .env・Tailscale 状態・status-agent 設定は秘密情報なので推奨しない
