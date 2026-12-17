@@ -124,6 +124,8 @@ function Search({ tablet, onBack, open }: Navigation & { open: (row: SetupPhotoR
     </div>
     <div key={JSON.stringify([q, target])} className="sp-scroll" aria-busy={results.isFetching}>
       {results.data?.pages.map(page => page.rows.map(row => <Result key={row.id} row={row} open={open} />))}
+      {results.isPending ? <p className="sp-state">読込中…</p>
+        : results.isSuccess && !results.data.pages.some(page => page.rows.length) && <p className="sp-state">0件</p>}
       <MoreRows query={results} />
     </div>
     {tablet && <div className="sp-bar">

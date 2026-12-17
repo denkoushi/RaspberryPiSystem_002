@@ -71,6 +71,14 @@ afterEach(() => {
 });
 
 describe('段取写真', () => {
+  it('says 0件 only after an empty search has loaded', async () => {
+    vi.mocked(api.get).mockResolvedValueOnce({ data: { rows: [], limit: 20, offset: 0, hasMore: false } });
+    mount();
+    expect(screen.getByText('読込中…')).toBeTruthy();
+    expect(await screen.findByText('0件')).toBeTruthy();
+    expect(screen.queryByText('読込中…')).toBeNull();
+  });
+
   it('shows up to three thumbnails and appends the next page only near the end', async () => {
     const approach = observeViewport();
     vi.mocked(api.get).mockResolvedValueOnce({ data: { rows: [row, unnamed], limit: 20, offset: 0, hasMore: true } });
