@@ -36,6 +36,7 @@ export function buildWeeklySummaryJson(data: WeeklySummaryPageData) {
   return {
     説明: {
       週次サマリー: '自主検査・機種別自主検査状況・日常点検・在庫の持出の週ごとのまとめと機器台帳。同じ内容の PDF が人の閲覧用。',
+      在庫: '発注点以下の在庫は在庫と発注点の差が最小の区画の値。持出の多い品目と12週持出なしは三島の全区画の合計。',
       期間: { 自主検査: labels.selfPeriod, 機種別自主検査状況: `${labels.asOf} 時点`, 日常点検: labels.dailyPeriod, 在庫の持出: labels.inventoryPeriod },
       日時: '日本時間(JST)',
       Cpk: `工程能力指数。測定箇所ごとに平均とばらつき(標準偏差)から計算する。品目の Cpk は測定箇所のうち最も低い値。${thresholds.cpk} 以上で、他の条件も満たせば検査頻度を減らせる。測定が1か所${few}個未満、または値がすべて同じなら null(計算できない)。片側公差では Cp は null。`,
@@ -109,8 +110,8 @@ export function buildWeeklySummaryJson(data: WeeklySummaryPageData) {
       計測機器: daily.k.map(({ k, nm, c }) => ({ 管理番号: k, 名前: nm, 日ごと: byDay(c, INSTRUMENT_LEGEND) })),
     },
     在庫の持出: {
-      今週の持出: inv.weeks.at(-1)!.issued,
-      前週: inv.weeks.at(-2)!.issued,
+      [`${inv.lastWeekLabel}の持出`]: inv.weeks.at(-1)!.issued,
+      [inv.previousWeekLabel]: inv.weeks.at(-2)!.issued,
       '12週の持出': inv.total,
       持出品目数: inv.itemCount - inv.idle.length,
       発注点以下品目数: inv.low.length,

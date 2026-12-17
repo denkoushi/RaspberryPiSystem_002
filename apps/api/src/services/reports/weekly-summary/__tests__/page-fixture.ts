@@ -60,7 +60,7 @@ export function makePageData(s: FixtureSize, texts: { name?: string } = {}): Wee
       k: Array.from({ length: s.instruments }, (_, i) => ({ k: `K${i}`, nm: `計器${String(i).padStart(4, '0')}`, c: cells(i, s.daily, ['r', 't']) })),
     },
     inventory: aggregateInventoryUsage([], [], inventoryPeriod('2026-12-02').end),
-    labels: { inventoryPeriod: '2026/09/14〜12/06', asOf: '2026/12/01', selfPeriod: '2026/09/02〜12/01', dailyPeriod: '2026/11/02〜12/01' },
+    labels: { inventoryPeriod: '2026/09/14〜12/01', asOf: '2026/12/01', selfPeriod: '2026/09/02〜12/01', dailyPeriod: '2026/11/02〜12/01' },
     resourceNames: { '305': 'テスト機A', '586': 'テスト機B' },
   });
 }

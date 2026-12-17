@@ -7,14 +7,15 @@ import { EMPTY, makePageData } from './page-fixture.js';
 
 const db = vi.hoisted(() => ({
   inventoryItem: { findMany: vi.fn() },
-  inventoryTransaction: { findMany: vi.fn() },
+  inventoryTransaction: { findMany: vi.fn(), groupBy: vi.fn().mockResolvedValue([]) },
 }));
 vi.mock('../../../../lib/prisma.js', () => ({ prisma: db }));
 
+const inPlant = { drawer: { shelf: { plant: 'mishima' } } };
 const send = '2026-12-17';
 const { start, end } = inventoryPeriod(send);
-const compartment = (stockQuantity: number, reorderPoint: number | null, lastIssuedAt: Date | null = null) => ({
-  stockQuantity, reorderPoint, lastIssuedAt, labelNumber: 1, drawer: { shelf: { area: '加工 北' } },
+const compartment = (stockQuantity: number, reorderPoint: number | null) => ({
+  stockQuantity, reorderPoint, labelNumber: 1, drawer: { shelf: { area: '加工 北' } },
 });
 const item = (id: string, stock = 10, point: number | null = null) => ({
   id, name: '工具' + id, model: '型' + id, compartments: [compartment(stock, point)],
@@ -29,7 +30,7 @@ describe('在庫の持出', () => {
     expect(start.toISOString()).toBe('2026-09-27T15:00:00.000Z');
     expect(end.toISOString()).toBe('2026-12-16T14:59:59.999Z');
     expect(inventoryPeriod('2026-12-15').start).toEqual(start);
-    // 月曜送付は前週までの12週になり、「今週」は送付日の前週。
+    // 月曜送付は前週までの12週。
     expect(inventoryPeriod('2026-12-21')).toEqual({ start, end: new Date('2026-12-20T14:59:59.999Z') });
     expect(start.getTime() - inventoryPeriod('2026-12-14').start.getTime()).toBe(7 * 86400000);
   });
@@ -42,9 +43,9 @@ describe('在庫の持出', () => {
       { ...issue('2', 15, start, 'C'), reversedBy: { id: 'cancel' } },
     ]);
     const data = await loadInventoryUsage(send);
-    expect(db.inventoryItem.findMany).toHaveBeenCalledWith(expect.objectContaining({ where: { deletedAt: null } }));
+    expect(db.inventoryItem.findMany).toHaveBeenCalledWith(expect.objectContaining({ where: { deletedAt: null, compartments: { some: inPlant } } }));
     expect(db.inventoryTransaction.findMany).toHaveBeenCalledWith(expect.objectContaining({
-      where: { action: 'ISSUE', inventoryItem: { deletedAt: null }, createdAt: { gte: start, lte: end } },
+      where: { compartment: inPlant, action: 'ISSUE', inventoryItem: { deletedAt: null }, createdAt: { gte: start, lte: end } },
     }));
     expect(data.total).toBe(14);
     expect(data.weeks.map(w => w.issued)).toEqual([4, 0, 0, 0, 0, 0, 0, 0, 0, 0, 7, 3]);
@@ -57,10 +58,85 @@ describe('在庫の持出', () => {
     ]);
   });
 
+  it('三島に区画がある品目だけを対象に、区画と持出も三島で絞る', async () => {
+    const local = { ...compartment(3, 1), plant: 'mishima' };
+    const other = { ...compartment(100, 101), plant: 'sendai' };
+    const items = [
+      { ...item('1'), compartments: [local, other] },
+      { ...item('2'), compartments: [other] },
+      { ...item('3'), compartments: [] },
+    ];
+    const issues = [{ ...issue('1', 2), compartment: local }, { ...issue('1', 90), compartment: other }];
+    db.inventoryItem.findMany.mockImplementationOnce(({ where, select }) => {
+      expect(where.compartments).toEqual({ some: inPlant });
+      expect(select.compartments.where).toEqual(inPlant);
+      return items.filter(i => i.compartments.some(c => c.plant === where.compartments.some.drawer.shelf.plant))
+        .map(i => ({ ...i, compartments: i.compartments.filter(c => c.plant === select.compartments.where.drawer.shelf.plant) }));
+    });
+    db.inventoryTransaction.findMany.mockImplementationOnce(({ where }) => {
+      expect(where.compartment).toEqual(inPlant);
+      return issues.filter(i => i.compartment.plant === where.compartment.drawer.shelf.plant);
+    });
+    const data = await loadInventoryUsage(send);
+    expect(data).toMatchObject({ itemCount: 1, total: 2, low: [], top: [{ stock: 3 }] });
+  });
+
+  it('最終持出は三島の取消なしISSUEを前日末まで遡り、12週より前も含めて品目別に一括取得する', async () => {
+    db.inventoryItem.findMany.mockResolvedValueOnce([item('1', 0, 1)]);
+    db.inventoryTransaction.findMany.mockResolvedValueOnce([]);
+    const history = [
+      { ...issue('1', 1, new Date('2026-08-31T15:00:00Z')), action: 'ISSUE' },
+      { ...issue('1', 1, end), action: 'ISSUE', reversedBy: { id: 'cancel' } },
+      { ...issue('1', 1, end), action: 'RECEIVE' },
+      { ...issue('1', 1, new Date(end.getTime() + 1)), action: 'ISSUE' },
+    ];
+    db.inventoryTransaction.groupBy.mockClear().mockImplementationOnce(({ where }) => {
+      const valid = history.filter(t => t.createdAt <= where.createdAt.lte &&
+        t.action === where.action && t.reversedBy === where.reversedBy);
+      return [{ inventoryItemId: '1', _max: { createdAt: valid.at(-1)?.createdAt } }];
+    });
+    const data = await loadInventoryUsage(send);
+    expect(db.inventoryTransaction.groupBy).toHaveBeenCalledTimes(1);
+    expect(db.inventoryTransaction.groupBy).toHaveBeenCalledWith({
+      by: ['inventoryItemId'], _max: { createdAt: true },
+      where: { compartment: inPlant, action: 'ISSUE', inventoryItem: { deletedAt: null },
+        reversedBy: null, createdAt: { lte: end } },
+    });
+    expect(data.low[0]?.lastIssued).toBe('9/1');
+  });
+
+  it.each([
+    ['2026-12-21', '先週', '先々週', '今週'],
+    ['2026-12-22', '今週', '前週', '先週'],
+  ])('%s 送付の最終週とその前の週をPDFとJSONで揃える', (date, last, previous, absent) => {
+    const until = inventoryPeriod(date).end;
+    const inventory = aggregateInventoryUsage([item('1')], [
+      issue('1', 3, until), issue('1', 5, new Date(until.getTime() - 7 * 86400000)),
+    ], until);
+    expect(inventory).toMatchObject({ lastWeekLabel: last, previousWeekLabel: previous });
+    const json = buildWeeklySummaryJson({ ...makePageData(EMPTY), inventory }).在庫の持出;
+    expect(json).toMatchObject({ [last + 'の持出']: 3, [previous]: 5 });
+    expect(json).not.toHaveProperty(absent + 'の持出');
+  });
+
+  it('発注点以下は区画在庫、持出上位と持出なしは品目の合計在庫を載せる', () => {
+    const top = item('1', 4, 3);
+    const idle = item('2', 1, 3);
+    for (const i of [top, idle]) i.compartments.push(compartment(10, 2));
+    const inventory = aggregateInventoryUsage([top, idle], [issue('1', 2)], end);
+    expect(inventory).toMatchObject({ low: [{ stock: 1, reorderPoint: 3 }], top: [{ stock: 14 }], idle: [{ stock: 11 }] });
+    const json = buildWeeklySummaryJson({ ...makePageData(EMPTY), inventory });
+    expect(json.説明.在庫).toContain('区画');
+    expect(json.在庫の持出).toMatchObject({
+      発注点以下: [{ 在庫: 1, 発注点: 3 }], 持出の多い品目: [{ 在庫: 14 }], '12週持出なし': [{ 在庫: 11 }],
+    });
+  });
+
   it('在庫－発注点の昇順。複数区画でも同一品目は1回、持出なしにも載せる', () => {
     const multi = item('3');
-    multi.compartments.push(compartment(1, 5, new Date('2026-08-31T15:00:00Z')), compartment(0, 2));
-    const data = aggregateInventoryUsage([item('1', 0, 0), item('2', 0), multi], [], end);
+    multi.compartments.push(compartment(1, 5), compartment(0, 2));
+    const data = aggregateInventoryUsage([item('1', 0, 0), item('2', 0), multi], [], end,
+      new Map([['3', new Date('2026-08-31T15:00:00Z')]]));
     expect(data.low.map(x => x.name)).toEqual(['工具3', '工具1']);
     expect(data.low[0]).toMatchObject({ stock: 1, reorderPoint: 5, lastIssued: '9/1', issued: 0 });
     expect(data.low[1]?.lastIssued).toBeNull();

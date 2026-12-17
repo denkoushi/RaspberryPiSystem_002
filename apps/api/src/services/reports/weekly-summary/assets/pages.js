@@ -290,7 +290,7 @@ LAY.daily.instruments.forEach(sp=>{if(sp.end<=sp.start)return;
   const wt=inv.weeks.map(w=>w.issued),mx=Math.max(1,...wt);
   const labels=W.map((w,i)=>!i||w.slice(0,2)!==W[i-1].slice(0,2)?w.split('-').map(Number).join('/'):+w.slice(3));
   const kp=`<div class="kp">
-    <div><span>今週の持出</span><b>${wt[CW]}</b><small>前週 ${wt[CW-1]}</small></div>
+    <div><span>${inv.lastWeekLabel}の持出</span><b>${wt[CW]}</b><small>${inv.previousWeekLabel} ${wt[CW-1]}</small></div>
     <div><span>12週の持出</span><b>${inv.total}</b><small>${inv.itemCount-inv.idle.length}品目</small></div>
     <div><span>発注点以下</span><b class="ng">${inv.low.length}</b><small>品目</small></div>
     <div><span>12週持出なし</span><b>${inv.idle.length}</b><small>/ ${inv.itemCount}品目</small></div></div>`;
@@ -300,13 +300,13 @@ LAY.daily.instruments.forEach(sp=>{if(sp.end<=sp.start)return;
   const mmx=Math.max(1,...inv.machines.map(m=>m.issued));
   const machine=m=>`<div class="${m.unrecorded?'no':''}"><span class="n1">${esc(m.name)}</span><i style="width:${m.issued/mmx*100}%"></i><b>${m.issued}</b></div>`;
   const charts=(left,right)=>`<div class="two"><div>${left}</div><div><div class="ch">加工機ごとの持出<span>12週</span></div><div class="mc">${right}</div></div></div>`;
-  const LG=`<div class="ilg"><span>持出<i class="h1">1</i><i class="h2">2</i><i class="h3">3</i>3以上</span><span><i class="bk"></i><i class="cw"></i>今週</span><span><b>赤</b>在庫が発注点以下</span></div>`;
+  const LG=`<div class="ilg"><span>持出<i class="h1">1</i><i class="h2">2</i><i class="h3">3</i>3以上</span><span><i class="bk"></i><i class="cw"></i>${inv.lastWeekLabel}</span><span><b>赤</b>在庫が発注点以下</span></div>`;
   const heat=q=>q?`<i class="h${Math.min(q,3)}">${q}</i>`:'';
   const colg=`<colgroup><col style="width:36mm"><col style="width:27mm">${W.map(()=>'<col>').join('')}<col style="width:8mm"><col style="width:11mm"><col style="width:10mm"><col style="width:12mm"></colgroup>`;
   const thead=`<tr><th class="l">名前</th><th class="l">型式</th>
     ${labels.map((w,i)=>`<th class="${i===CW?'cw':''}">${w}</th>`).join('')}
     <th>計</th><th>在庫</th><th>発注点</th><th>最終持出</th></tr>`;
-  const row=(x,red)=>`<tr><td class="nm n1">${esc(x.name)}</td><td class="md n1">${esc(x.model)}</td>
+  const row=(x,red)=>`<tr><td class="nm">${esc(x.name)}</td><td class="md">${esc(x.model)}</td>
     ${x.weekly.map((q,i)=>`<td class="w${i===CW?' cw':''}">${heat(q)}</td>`).join('')}
     <td class="t n1">${x.issued||''}</td><td class="r${red?' lo':''}">${x.stock}</td>
     <td class="r">${x.reorderPoint??'—'}</td><td class="r">${esc(x.lastIssued??'—')}</td></tr>`;
@@ -321,7 +321,7 @@ LAY.daily.instruments.forEach(sp=>{if(sp.end<=sp.start)return;
     ...tableItems(inv.low,lowHead),...tableItems(inv.top,topHead)];
   if(!inv.idle.length)items.push({html:idleHead});
   for(let i=0;i<inv.idle.length;i+=3){
-    const cells=inv.idle.slice(i,i+3).map(x=>`<div><span class="n1">${esc(x.name)} <small>${esc(x.model)}</small></span><b>${x.stock}</b></div>`);
+    const cells=inv.idle.slice(i,i+3).map(x=>`<div><span>${esc(x.name)} <small>${esc(x.model)}</small></span><b>${x.stock}</b></div>`);
     items.push({idle:true,html:`<div class="idle">${cells.join('')}</div>`});
   }
   // 各ページで見出しと列名を組み直す。flow は表の行と3段組の各段の下端を測る。

@@ -3,6 +3,7 @@ import { afterAll, describe, expect, it, vi } from 'vitest';
 
 import * as browserPool from '../../../signage/loan-grid/playwright/playwright-browser-pool.js';
 import { aggregateInventoryUsage, inventoryPeriod } from '../inventory-usage.js';
+import { buildLabels } from '../page-data.js';
 import { buildWeeklySummaryHtml, renderWeeklySummaryPdf } from '../weekly-summary-pdf.js';
 import { EMPTY, makePageData, NORMAL, type FixtureSize } from './page-fixture.js';
 
@@ -207,24 +208,31 @@ describe.runIf(BROWSER)('weekly summary PDF (real browser)', () => {
   }, 120_000);
   it('在庫の持出は通常1ページ、多いときは見出しと全行を残して改ページする', async () => {
     const browser = await browserPool.getSharedChromium();
-    for (const count of [6, 180]) {
+    const models = ['AVGT120408PDFR-AM / KS05F', 'SOMT140520ER−GM　PR１５２５', '32A/50P 21 60G 8VNT'];
+    for (const count of [6, 180, models.length]) {
+      const long = count === models.length;
       // pages.js は最上位で const を宣言するので、件数ごとに新しいページで組む。
       const page = await browser.newPage();
       try {
         const items = Array.from({ length: count }, (_, i) => ({
-          id: String(i), name: '工具' + i, model: '型式' + i,
+          id: String(i), name: long ? '超硬ソリッドエンドミル仕上げ加工用ロングタイプ' + i : '工具' + i,
+          model: long ? models[i]! : '型式' + i,
           compartments: [{
-            labelNumber: i, stockQuantity: 0, reorderPoint: 1, lastIssuedAt: null,
+            labelNumber: i, stockQuantity: 0, reorderPoint: 1,
             drawer: { shelf: { area: '加工 北' } },
           }],
         }));
-        const inventory = aggregateInventoryUsage(items, [], inventoryPeriod('2026-12-02').end);
-        const data = { ...makePageData(EMPTY), inventory };
+        const send = long ? '2026-12-07' : '2026-12-02';
+        const inventory = aggregateInventoryUsage(items, [], inventoryPeriod(send).end);
+        const data = { ...makePageData(EMPTY), inventory, labels: buildLabels(send, [], 90) };
         await renderWeeklySummaryPdf(browser, data);
         await page.setContent(buildWeeklySummaryHtml(data));
         const result = await page.evaluate(`(() => {
           const sections = [...document.querySelectorAll('section.inventory')];
           return {
+            legend: sections[0].querySelector('.ilg')?.innerText,
+            heading: sections[0].querySelector('.kp span')?.innerText,
+            previous: sections[0].querySelector('.kp small')?.innerText,
             pages: sections.length,
             links: document.querySelectorAll('.toc a[href="#' + sections[0].id + '"]').length,
             next: sections.at(-1).nextElementSibling.querySelector('h1').textContent,
@@ -234,7 +242,31 @@ describe.runIf(BROWSER)('weekly summary PDF (real browser)', () => {
           };
         })()`) as Record<string, unknown>;
         expect(result).toMatchObject({ links: 1, next: '機器台帳', rows: count, idle: count, headed: true });
-        if (count === 6) expect(result.pages).toBe(1);
+        expect(result.legend).toContain(long ? '先週' : '今週');
+        expect(result.legend).toContain('在庫が発注点以下');
+        expect(result.heading).toBe(long ? '先週の持出' : '今週の持出');
+        expect(result.previous).toBe(long ? '先々週 0' : '前週 0');
+        if (long) {
+          const layout = await page.evaluate(`(() => {
+            const cells = [...document.querySelectorAll('.inv .nm, .inv .md, .idle div span')];
+            const clipped = cells.filter(cell => {
+              const style = getComputedStyle(cell);
+              const box = cell.getBoundingClientRect();
+              const range = document.createRange();
+              range.selectNodeContents(cell);
+              const rects = [...range.getClientRects()];
+              return cell.classList.contains('n1') || style.textOverflow === 'ellipsis' ||
+                cell.scrollWidth > cell.clientWidth + 1 || cell.scrollHeight > cell.clientHeight + 1 ||
+                (cell.matches('.md') && rects.length > 2) ||
+                rects.some(r => r.left < box.left - 1 || r.right > box.right + 1 ||
+                  r.top < box.top - 1 || r.bottom > box.bottom + 1);
+            });
+            return { text: cells.map(e => e.textContent), clipped: clipped.map(e => e.textContent) };
+          })()`) as { text: string[]; clipped: string[] };
+          expect(layout.clipped).toEqual([]);
+          expect(layout.text.sort()).toEqual(items.flatMap(i => [i.name, i.model, i.name + ' ' + i.model]).sort());
+        }
+        if (count <= 6) expect(result.pages).toBe(1);
         else expect(result.pages).toBeGreaterThan(1);
       } finally {
         await page.close();
