@@ -1,0 +1,17 @@
+---
+- name: Keep the Logitech C270 USB camera out of autosuspend
+  ansible.builtin.copy:
+    src: 90-kiosk-usb-camera-power.rules
+    dest: /etc/udev/rules.d/90-kiosk-usb-camera-power.rules
+    owner: root
+    group: root
+    mode: '0644'
+  register: kiosk_usb_camera_power_rule
+
+- name: Apply the USB camera power rule to a camera that is already plugged in
+  ansible.builtin.command: "{{ item }}"
+  loop:
+    - udevadm control --reload-rules
+    - udevadm trigger --subsystem-match=usb --attr-match=idVendor=046d --attr-match=idProduct=0825 --action=add
+  changed_when: false
+  when: kiosk_usb_camera_power_rule.changed

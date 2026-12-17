@@ -356,6 +356,8 @@ class ClassifyChangesTests(unittest.TestCase):
             "infrastructure/ansible/roles/kiosk/tasks/usb-audio-input.yml",
             "infrastructure/ansible/roles/kiosk/files/50-kiosk-usb-audio-input.conf",
             "infrastructure/ansible/roles/kiosk/files/90-kiosk-deploy-user-no-alsa.conf",
+            "infrastructure/ansible/roles/kiosk/tasks/usb-camera-power.yml",
+            "infrastructure/ansible/roles/kiosk/files/90-kiosk-usb-camera-power.rules",
             "infrastructure/ansible/roles/kiosk/tasks/mozc-keymap.yml",
             "infrastructure/ansible/roles/kiosk/files/mozc-kiosk-keymap.tsv",
             "infrastructure/ansible/roles/kiosk/files/mozc-config1.db",

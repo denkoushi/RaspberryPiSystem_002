@@ -1,0 +1,6 @@
+# Logitech C270 (046d:0825): keep the USB device out of runtime autosuspend.
+# uvcvideo enables USB autosuspend by default; a C270 report on Linux shows the
+# camera being reset about once per second until power/control was set to "on".
+# The Pi4 kiosk keeps the camera open for long periods, so the device stays powered.
+# See docs/knowledge-base/infrastructure/usb-camera-c270-continuous-capture.md
+ACTION=="add", SUBSYSTEM=="usb", ENV{DEVTYPE}=="usb_device", ATTR{idVendor}=="046d", ATTR{idProduct}=="0825", TEST=="power/control", ATTR{power/control}="on"
