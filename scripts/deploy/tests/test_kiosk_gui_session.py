@@ -57,7 +57,6 @@ TRIAL_HOSTS = {
     'raspi4-robodrill01',
     'raspi4-assembly-01',
     'raspi4-assembly-02',
-    'raspi4-sendai-01',
     'raspberrypi4',
 }
 
@@ -162,11 +161,12 @@ class KioskGuiSessionTests(unittest.TestCase):
         self.assertEqual(defaults['kiosk_display_backend'], 'x11')
         for name in WAYLAND_KIOSKS:
             with self.subTest(host=name):
-                self.assert_wayland_launch(defaults, hosts[name])
+                self.assert_wayland_launch(defaults, hosts[name], name)
 
-    def assert_wayland_launch(self, defaults, host):
+    def assert_wayland_launch(self, defaults, host, name):
         self.assertEqual(host['ibus_owner_mode'], 'single-owner')
-        self.assertTrue(host['kiosk_unprivileged_session_enabled'])
+        # A new kiosk runs first-install without the GUI account, then joins TRIAL_HOSTS.
+        self.assertIs(host['kiosk_unprivileged_session_enabled'], name in TRIAL_HOSTS)
         context = defaults | self.context(host['ansible_user'], True) | {
             'kiosk_url': 'https://example.test/kiosk?clientKey=fixture',
             'kiosk_release_sha': 'a' * 40,
