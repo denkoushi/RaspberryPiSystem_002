@@ -10,7 +10,7 @@ import { GRINDING_EDGE_EVENT_PREFIX, isGrindingScanSiteKey } from '../../mobile-
 import { normalizeSlipToken } from '../../mobile-placement/mobile-placement-slip-match.js';
 import { PRODUCTION_SCHEDULE_DASHBOARD_ID } from '../constants.js';
 import { buildGrindingPlanningBoardRowItemId } from '../grinding-planning-board-projection.js';
-import { acquireProductionScheduleParentRowLockInTransaction } from '../order-assignment/production-schedule-parent-row-lock.service.js';
+import { acquireProductionScheduleParentRowLockInTransaction, acquireProductionScheduleParentRowLocksInTransaction } from '../order-assignment/production-schedule-parent-row-lock.service.js';
 import { getResourceCategoryPolicy, isProductionScheduleGrindingResourceCd, normalizeProductionScheduleResourceCd } from '../policies/resource-category-policy.service.js';
 import { compareProcessOrder } from '../process-order.js';
 import { enrichRowsWithProcessArrival } from '../process-arrival.service.js';
@@ -188,7 +188,8 @@ export async function applyGrindingPlanningBoardScanArrival(params: {
     async function apply(client: Prisma.TransactionClient): Promise<SavedScanArrival> {
       await acquireSessakuPieceLogicalLocks(client, pieceKeys);
       if (pieceKeys.length) await lockState(client, siteKey);
-      for (const rowId of sourceRowIds) await acquireProductionScheduleParentRowLockInTransaction(client, rowId);
+      // discoverGrindingScanSourceRowIds returns sorted, unique ids, so this keeps the board's lock order.
+      await acquireProductionScheduleParentRowLocksInTransaction(client, sourceRowIds);
       // A CSV import between discovery and the locks can replace a winner row; skipping it would mark a later process.
       if ((await readWinnerRowsByIds(client, sourceRowIds)).length !== sourceRowIds.length) {
         throw new ApiError(409, '日程データが更新されました。もう一度スキャンしてください', undefined, 'HAIZEN_SCAN_STALE_SOURCE');
