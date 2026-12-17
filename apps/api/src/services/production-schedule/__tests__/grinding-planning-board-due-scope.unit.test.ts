@@ -100,8 +100,9 @@ describe('scope due override priority', () => {
     { name: 'postponing the past original seiban date shown before any scope date', stored: null, original: '2026-11-08', date: '2026-11-09', rejected: false },
     { name: 'a date earlier than the past original seiban date', stored: null, original: '2026-11-08', date: '2026-11-06', rejected: true }
   ])('rejects past dates like the per-item due: $name', async ({ stored, original, date, rejected }) => {
-    if (original) mocks.tx.productionScheduleSeibanDueDate.findUnique.mockResolvedValue({ dueDate: new Date(original), updatedAt: new Date('2026-10-01') });
-    mocks.tx.productionScheduleGrindingPlanningBoardDueScope.findMany.mockResolvedValue(stored == null ? [] : [{ scopeKind: 'seiban', processingType: null, scopeKey: 'seiban', dueDate: new Date(stored), version: 1 }]);
+    // Both saved after the Excel change (11-08), so the board shows them rather than Excel.
+    if (original) mocks.tx.productionScheduleSeibanDueDate.findUnique.mockResolvedValue({ dueDate: new Date(original), updatedAt: new Date('2026-11-09') });
+    mocks.tx.productionScheduleGrindingPlanningBoardDueScope.findMany.mockResolvedValue(stored == null ? [] : [{ scopeKind: 'seiban', processingType: null, scopeKey: 'seiban', dueDate: new Date(stored), version: 1, updatedAt: new Date('2026-11-09') }]);
     const before = await getGrindingPlanningBoardDueScope(params);
     const write = updateGrindingPlanningBoardDueScope({ ...params, request: {
       scope: { kind: 'seiban' }, dueDate: date, sourceGenerationToken: before.sourceGenerationToken, scopeRevision: before.scopeRevision
