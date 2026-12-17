@@ -18,6 +18,8 @@ import { getApiErrorMessage } from '../../../api/errors';
 import { tagDeskQueryKeys } from '../../../api/queryKeys/tagDesk';
 import { useArmedNfcRead } from '../inventory/setup/useArmedNfcRead';
 
+import { buildTagDeskSearchIndex, emptyTagDeskWords, matchesTagDeskSearch, type TagDeskSearchWords } from './tagDeskSearch';
+
 export type FormState = { kind: TagDeskKind; id: string | null };
 export type Selection = { kind: TagDeskKind; id: string };
 
@@ -30,6 +32,8 @@ export function useTagDesk(pin: string, active = true) {
   const [kind, setKind] = useState<TagDeskKind>('employee');
   const [search, setSearch] = useState('');
   const [untaggedOnly, setUntaggedOnly] = useState(false);
+  const [words, setWords] = useState<TagDeskSearchWords>(emptyTagDeskWords);
+  const [searchOpen, setSearchOpen] = useState(false);
   const [uid, setUid] = useState<string | null>(null);
   const [selection, setSelection] = useState<Selection | null>(null);
   const [form, setForm] = useState<FormState | null>(null);
@@ -40,6 +44,7 @@ export function useTagDesk(pin: string, active = true) {
   useEffect(() => {
     if (!read?.uid) return;
     setUid(read.uid.trim());
+    setSearchOpen(false);
     setNotice(null);
     setError(null);
   }, [read]);
@@ -64,14 +69,21 @@ export function useTagDesk(pin: string, active = true) {
   });
 
   const rows = useMemo(() => registries.data ?? [], [registries.data]);
+  const searchIndex = useMemo(
+    () => (kind === 'employee' ? buildTagDeskSearchIndex(untaggedOnly ? rows.filter((row) => row.tags.length === 0) : rows) : []),
+    [kind, rows, untaggedOnly]
+  );
   const visibleRows = useMemo(() => {
+    if (kind === 'employee') {
+      return searchIndex.filter((entry) => matchesTagDeskSearch(entry, words)).map((entry) => entry.row);
+    }
     const needle = search.trim().toLowerCase();
     return rows.filter((row) => {
       if (untaggedOnly && row.tags.length > 0) return false;
       if (!needle) return true;
       return row.code.toLowerCase().includes(needle) || row.name.toLowerCase().includes(needle) || (row.sub ?? '').toLowerCase().includes(needle);
     });
-  }, [rows, search, untaggedOnly]);
+  }, [kind, rows, searchIndex, words, search, untaggedOnly]);
 
   const selectedRow: TagDeskRow | null = selection && selection.kind === kind ? rows.find((row) => row.id === selection.id) ?? null : null;
 
@@ -134,12 +146,18 @@ export function useTagDesk(pin: string, active = true) {
     kind,
     setKind: (next: TagDeskKind) => {
       setKind(next);
+      setSearchOpen(false);
       setForm(null);
     },
     search,
     setSearch,
     untaggedOnly,
     setUntaggedOnly,
+    words,
+    setWords,
+    searchOpen,
+    setSearchOpen,
+    searchIndex,
     rows,
     visibleRows,
     registryLoading: registries.isLoading,
@@ -163,6 +181,7 @@ export function useTagDesk(pin: string, active = true) {
     form,
     openForm: (next: FormState | null) => {
       setForm(next);
+      if (next) setSearchOpen(false);
       setError(null);
     },
     notice,

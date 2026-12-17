@@ -3,11 +3,17 @@
 import { KindIcon, NfcIcon, PlusIcon, SearchIcon } from './TagDeskIcons';
 import { KIND_META, TAG_DESK_KINDS, shortUid, statusLabel, statusTone } from './tagDeskModel';
 import { PositionApprovalChip } from './TagDeskParts';
+import { hasTagDeskWords, highlightCode, highlightOrg, highlightYomi, type TagDeskSearchWords, type TextPiece } from './tagDeskSearch';
+import { TagDeskSearchWindow } from './TagDeskSearchWindow';
 import { tagDesk } from './tagDeskTheme';
 
 import type { TagDeskState } from './useTagDesk';
 import type { TagDeskKind, TagDeskRow } from '../../../api/domains/tag-desk';
 import type { Ref } from 'react';
+
+function Marked({ pieces }: { pieces: TextPiece[] }) {
+  return <>{pieces.map((piece, index) => (piece.marked ? <mark key={index} className="bg-transparent text-[#4cc9f0]">{piece.text}</mark> : piece.text))}</>;
+}
 
 const COLUMNS = 'grid grid-cols-[210px_130px_minmax(0,1.2fr)_minmax(0,1fr)_110px] items-center gap-4 px-[22px]';
 const EMPLOYEE_COLUMNS = 'grid grid-cols-[170px_84px_minmax(0,1.2fr)_minmax(0,0.7fr)_minmax(0,0.7fr)_minmax(0,1.6fr)_70px] items-center gap-3.5 px-[22px]';
@@ -50,17 +56,29 @@ export function TagDeskRegistry({ state, hitKinds, hitIds, releasing, listRef, o
             );
           })}
         </div>
-        <label className="flex h-11 w-[300px] items-center gap-2 rounded-[10px] border border-[#223043] bg-[#070b12] px-3 text-[#8494a8] focus-within:border-[#4cc9f0]">
-          <SearchIcon className="h-[18px] w-[18px] flex-none" />
-          <input
-            id="tag-desk-search"
-            value={state.search}
-            onChange={(event) => state.setSearch(event.target.value)}
-            placeholder="名前・コード"
-            aria-label="名前・コードで探す"
-            className="h-full min-w-0 flex-1 bg-transparent text-base text-white placeholder:text-[#5c6d83] focus:outline-none"
-          />
-        </label>
+        {state.kind === 'employee' ? (
+          <button
+            type="button"
+            aria-expanded={state.searchOpen}
+            onClick={() => state.setSearchOpen(!state.searchOpen)}
+            className={`inline-flex h-11 items-center gap-2 rounded-[10px] border bg-transparent px-[18px] text-base font-bold ${state.searchOpen ? 'border-[#4cc9f0] text-[#4cc9f0]' : 'border-[#223043] text-white'}`}
+          >
+            <SearchIcon className="h-[18px] w-[18px] flex-none" />
+            検索
+          </button>
+        ) : (
+          <label className="flex h-11 w-[300px] items-center gap-2 rounded-[10px] border border-[#223043] bg-[#070b12] px-3 text-[#8494a8] focus-within:border-[#4cc9f0]">
+            <SearchIcon className="h-[18px] w-[18px] flex-none" />
+            <input
+              id="tag-desk-search"
+              value={state.search}
+              onChange={(event) => state.setSearch(event.target.value)}
+              placeholder="名前・コード"
+              aria-label="名前・コードで探す"
+              className="h-full min-w-0 flex-1 bg-transparent text-base text-white placeholder:text-[#5c6d83] focus:outline-none"
+            />
+          </label>
+        )}
         <button
           type="button"
           aria-pressed={state.untaggedOnly}
@@ -94,7 +112,13 @@ export function TagDeskRegistry({ state, hitKinds, hitIds, releasing, listRef, o
             hit={hitIds.has(row.id)}
             selected={state.selectedRow?.id === row.id}
             releasing={releasing}
-            onSelect={() => state.select(state.selectedRow?.id === row.id ? null : { kind: row.kind, id: row.id })}
+            words={state.words}
+            onSelect={() => {
+              if (state.searchOpen) {
+                state.select({ kind: row.kind, id: row.id });
+                state.setSearchOpen(false);
+              } else state.select(state.selectedRow?.id === row.id ? null : { kind: row.kind, id: row.id });
+            }}
           />
         ))}
         {!state.registryLoading && state.visibleRows.length === 0 ? (
@@ -102,17 +126,20 @@ export function TagDeskRegistry({ state, hitKinds, hitIds, releasing, listRef, o
         ) : null}
       </div>
       <div className="flex h-12 flex-none items-center gap-4 border-t border-[#223043] px-[22px] text-sm text-[#8494a8]">
-        <span>{meta.label} {state.rows.length}件</span>
+        <span>{state.kind === 'employee' && hasTagDeskWords(state.words) ? `${meta.label} ${state.rows.length}件中 ${state.visibleRows.length}件` : `${meta.label} ${state.rows.length}件`}</span>
         <span className="inline-flex items-center gap-1.5"><span className="h-2.5 w-2.5 rounded-[3px] bg-[#152032]" />タグあり {tagged}</span>
         <span className="inline-flex items-center gap-1.5"><span className="h-2.5 w-2.5 rounded-[3px] border border-dashed border-[#334359]" />タグなし {untagged}</span>
         {state.kind === 'employee' ? <span>承認可 {state.rows.filter((row) => row.positionApproval === 'approver').length}人</span> : null}
         <span className="ml-auto">在庫の棚・数量タグは「在庫の準備」で付けます</span>
       </div>
+      {state.kind === 'employee' ? (
+        <TagDeskSearchWindow open={state.searchOpen} words={state.words} onWords={state.setWords} entries={state.searchIndex} onClose={() => state.setSearchOpen(false)} />
+      ) : null}
     </section>
   );
 }
 
-function RegistryRow({ row, hit, selected, releasing, onSelect }: { row: TagDeskRow; hit: boolean; selected: boolean; releasing: boolean; onSelect: () => void }) {
+function RegistryRow({ row, hit, selected, releasing, words, onSelect }: { row: TagDeskRow; hit: boolean; selected: boolean; releasing: boolean; words: TagDeskSearchWords; onSelect: () => void }) {
   const first = row.tags[0];
   const marked = hit || selected;
   let tagCell;
@@ -129,6 +156,8 @@ function RegistryRow({ row, hit, selected, releasing, onSelect }: { row: TagDesk
     );
   }
   const tone = statusTone(row.status);
+  const employee = row.kind === 'employee';
+  const orgPieces = employee ? highlightOrg(row.sub ?? '', row.sub2 ?? '', words.org) : null;
   return (
     <button
       type="button"
@@ -138,10 +167,15 @@ function RegistryRow({ row, hit, selected, releasing, onSelect }: { row: TagDesk
     >
       {marked ? <span className="absolute bottom-2 left-0 top-2 w-[3px] rounded-[3px] bg-[#4cc9f0]" aria-hidden /> : null}
       <span data-tether={hit ? 'hit' : selected ? 'selected' : undefined} className="justify-self-start">{tagCell}</span>
-      <span className="font-mono text-[15px] text-[#aebbd0]">{row.code}</span>
-      <span className="truncate font-medium text-white">{row.name}</span>
-      <span className="truncate text-[15px] text-[#8494a8]">{row.sub ?? ''}</span>
-      {row.kind === 'employee' ? <span className="truncate text-[15px] text-[#8494a8]">{row.sub2 ?? ''}</span> : null}
+      <span className="font-mono text-[15px] text-[#aebbd0]">{employee ? <Marked pieces={highlightCode(row.code, words.code)} /> : row.code}</span>
+      {employee ? (
+        <span className="min-w-0 font-medium text-white">
+          <span className="block truncate">{row.name}</span>
+          {row.nameKana ? <small className="block truncate text-[13px] font-normal leading-[1.1] text-[#8494a8]"><Marked pieces={highlightYomi(row.nameKana, words.yomi)} /></small> : null}
+        </span>
+      ) : <span className="truncate font-medium text-white">{row.name}</span>}
+      <span className="truncate text-[15px] text-[#8494a8]">{orgPieces ? <Marked pieces={orgPieces[0]} /> : row.sub ?? ''}</span>
+      {orgPieces ? <span className="truncate text-[15px] text-[#8494a8]"><Marked pieces={orgPieces[1]} /></span> : null}
       {row.kind === 'employee' ? (
         <span className="flex min-w-0 items-center gap-2 text-[15px] text-[#aebbd0]">
           <span className={`truncate ${row.positionName ? '' : 'text-[#5c6d83]'}`} title={row.positionName ?? undefined}>{row.positionName || '未設定'}</span>

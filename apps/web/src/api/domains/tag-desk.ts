@@ -16,6 +16,7 @@ export type TagDeskRow = {
   id: string;
   code: string;
   name: string;
+  nameKana?: string | null;
   sub: string | null;
   sub2?: string | null;
   positionName?: string | null;

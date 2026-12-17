@@ -9,10 +9,11 @@ import type { RegisteredShelfEntryDto } from '../../mobile-placement/registeredS
 export type ViewerSearchField = 'all' | 'machine' | 'name' | 'seiban' | 'shelf';
 export const viewerSearchFields: [ViewerSearchField, string][] = [['all', 'すべて'], ['machine', '機種名'], ['name', '部品名'], ['seiban', '製番'], ['shelf', '棚']];
 
-const BLANK_KEY = '　';
+/** An empty spot on a keyboard row. */
+export const BLANK_KEY = '　';
 const cells = (text: string) => text.split('');
 const kanaTop = ['あかさたなはまやらわ', 'いきしちにひみ　り　', 'うくすつぬふむゆる　', 'えけせてねへめ　れん', 'おこそとのほもよろ　'].map(cells);
-const functionRow = (head: string[]) => [...head, ...Array<string>(8 - head.length).fill('　'), 'クリア', '⌫'];
+const functionRow = (head: string[]) => [...head, ...Array<string>(8 - head.length).fill(BLANK_KEY), 'クリア', '⌫'];
 /** Every row has 10 cells; a full-width space is an empty spot. The keyboard is always 6 rows. */
 export const kanaRows: string[][] = [...kanaTop, functionRow(['゛', '゜', 'ー'])];
 export const alnumRows: string[][] = [cells('1234567890'), cells('ABCDEFGHIJ'), cells('KLMNOPQRST'), [...cells('UVWXYZ-'), '　', '　', '　'],
