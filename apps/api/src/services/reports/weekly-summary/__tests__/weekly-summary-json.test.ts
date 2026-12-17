@@ -11,7 +11,7 @@ describe('buildWeeklySummaryJson', () => {
     const json = buildWeeklySummaryJson(data);
     expect(Object.keys(json)[0]).toBe('説明');
     expect(json.説明.期間).toEqual({
-      自主検査: data.labels.selfPeriod, 機種別自主検査状況: `${data.labels.asOf} 時点`, 日常点検: data.labels.dailyPeriod,
+      自主検査: data.labels.selfPeriod, 機種別自主検査状況: `${data.labels.asOf} 時点`, 日常点検: data.labels.dailyPeriod, 在庫の持出: data.labels.inventoryPeriod,
     });
     expect(json.説明.Cpk).toContain('10個未満');
     expect(json.説明.機種別自主検査状況の印).toEqual([

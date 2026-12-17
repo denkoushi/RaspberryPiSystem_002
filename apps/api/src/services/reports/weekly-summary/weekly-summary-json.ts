@@ -28,10 +28,16 @@ function frequency(part: PagePart): (typeof FREQUENCY_ORDER)[number] {
 export function buildWeeklySummaryJson(data: WeeklySummaryPageData) {
   const { self, labels, daily, thresholds, resourceNames } = data;
   const few = thresholds.few;
+  const inv = data.inventory;
+  const inventoryRow = (row: typeof inv.low[number]) => ({
+    名前: row.name, 型式: row.model, 週ごとの持出: row.weekly, 計: row.issued,
+    在庫: row.stock, 発注点: row.reorderPoint, 最終持出: row.lastIssued,
+  });
   return {
     説明: {
-      週次サマリー: '自主検査・機種別自主検査状況・日常点検の週ごとのまとめと機器台帳。同じ内容の PDF が人の閲覧用。',
-      期間: { 自主検査: labels.selfPeriod, 機種別自主検査状況: `${labels.asOf} 時点`, 日常点検: labels.dailyPeriod },
+      週次サマリー: '自主検査・機種別自主検査状況・日常点検・在庫の持出の週ごとのまとめと機器台帳。同じ内容の PDF が人の閲覧用。',
+      在庫: '発注点以下の在庫は在庫と発注点の差が最小の区画の値。持出の多い品目と12週持出なしは三島の全区画の合計。',
+      期間: { 自主検査: labels.selfPeriod, 機種別自主検査状況: `${labels.asOf} 時点`, 日常点検: labels.dailyPeriod, 在庫の持出: labels.inventoryPeriod },
       日時: '日本時間(JST)',
       Cpk: `工程能力指数。測定箇所ごとに平均とばらつき(標準偏差)から計算する。品目の Cpk は測定箇所のうち最も低い値。${thresholds.cpk} 以上で、他の条件も満たせば検査頻度を減らせる。測定が1か所${few}個未満、または値がすべて同じなら null(計算できない)。片側公差では Cp は null。`,
       判定: [...FREQUENCY_ORDER],
@@ -102,6 +108,20 @@ export function buildWeeklySummaryJson(data: WeeklySummaryPageData) {
       })),
       吊り具: daily.g.map(({ k, nm, loc, c }) => ({ 管理番号: k, 名前: nm, 置き場: loc, 日ごと: byDay(c, RIGGING_LEGEND) })),
       計測機器: daily.k.map(({ k, nm, c }) => ({ 管理番号: k, 名前: nm, 日ごと: byDay(c, INSTRUMENT_LEGEND) })),
+    },
+    在庫の持出: {
+      [`${inv.lastWeekLabel}の持出`]: inv.weeks.at(-1)!.issued,
+      [inv.previousWeekLabel]: inv.weeks.at(-2)!.issued,
+      '12週の持出': inv.total,
+      持出品目数: inv.itemCount - inv.idle.length,
+      発注点以下品目数: inv.low.length,
+      '12週持出なし品目数': inv.idle.length,
+      全品目数: inv.itemCount,
+      週ごとの持出: inv.weeks.map(w => ({ 週開始: w.weekStart, 持出: w.issued })),
+      加工機ごとの持出: inv.machines.map(m => ({ 加工機: m.name, 持出: m.issued })),
+      発注点以下: inv.low.map(inventoryRow),
+      持出の多い品目: inv.top.map(inventoryRow),
+      '12週持出なし': inv.idle.map(row => ({ 名前: row.name, 型式: row.model, 在庫: row.stock })),
     },
     機器台帳: {
       端末: data.ledger.clients.map(({ group, name, body, cpu, memory, storage, storageType, capacity }) => ({

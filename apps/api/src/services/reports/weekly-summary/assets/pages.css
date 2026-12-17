@@ -108,3 +108,36 @@ table.t{table-layout:fixed}
 table.t th,table.t td{text-align:left;padding:4px}
 table.t .n1{display:block}
 .ledger .ch{margin-top:6mm}
+/* 在庫の持出 */
+.inv{table-layout:fixed;width:182mm;border-collapse:collapse;font-size:8.5pt;font-variant-numeric:tabular-nums;margin-top:3mm}
+.inv th{font-weight:400;color:var(--sub);font-size:7pt;letter-spacing:-.03em;padding:0 0 2px;border-bottom:1px solid var(--ink);white-space:nowrap;text-align:center}
+.inv th.l{text-align:left}.inv th.cw{background:var(--week);color:var(--ink)}
+.inv td{height:6.4mm;padding:0 2px;border-bottom:1px solid var(--line);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.inv td.nm,.inv td.md{white-space:normal;overflow:visible;text-overflow:clip;overflow-wrap:anywhere;line-height:1.25}
+.inv td.nm{font-weight:700;font-size:9pt}.inv td.md{word-break:break-all;font-size:7pt;letter-spacing:-.02em;color:var(--sub)}
+.inv td.w{padding:.6mm .3mm;text-align:center}.inv td.w i{display:flex;align-items:center;justify-content:center;height:100%;font-style:normal;font-weight:700;font-size:8pt}
+.inv td.w.cw{background:var(--week)}
+.h1{background:#dbe7f3}.h2{background:#9fbfdf}.h3{background:#3f6f9f;color:#fff}
+.inv td.r{text-align:right}.inv td.t{text-align:right;font-weight:700;font-size:9.5pt;padding-right:3mm}
+.inv td.lo{color:var(--ng);font-weight:700}
+.kp{display:grid;grid-template-columns:repeat(4,1fr);border-top:2px solid var(--ink);border-bottom:1px solid var(--line);margin-top:3mm}
+.kp div{padding:2.5mm 3mm;border-right:1px solid var(--line)}.kp div:last-child{border-right:0}
+.kp span{display:block;font-size:8.5pt;color:var(--sub)}.kp b{font-size:20pt;line-height:1.15;font-variant-numeric:tabular-nums}.kp small{font-size:9pt;color:var(--sub);margin-left:4px}.kp b.ng{color:var(--ng)}
+.two{display:grid;grid-template-columns:1fr 1fr;gap:8mm;margin-top:1mm}
+.wk{display:grid;grid-template-columns:repeat(12,1fr);gap:1.2mm;align-items:end;height:24mm;border-bottom:1px solid var(--ink);margin-top:2mm}
+.wk div{display:flex;flex-direction:column;justify-content:flex-end;align-items:center;height:100%;font-size:8pt;font-weight:700;font-variant-numeric:tabular-nums}
+.wk div i{display:block;width:100%;background:#3f6f9f;margin-top:.6mm}.wk div.cw i{background:#1b1f24}
+.wl{display:grid;grid-template-columns:repeat(12,1fr);gap:1.2mm;font-size:6.8pt;color:var(--sub);text-align:center;margin-top:.8mm}
+.mc{margin-top:2mm}.mc div{display:grid;grid-template-columns:30mm 1fr 7mm;align-items:center;gap:2mm;font-size:8pt;height:3.9mm;font-variant-numeric:tabular-nums}
+.mc div i{display:block;height:3.2mm;background:#3f6f9f}.mc div b{text-align:right}.mc div.no{color:var(--sub)}.mc div.no i{background:#c4cad0}
+.ilg{display:flex;gap:6mm;justify-content:flex-end;font-size:8pt;color:var(--sub);margin:3mm 0 0;align-items:center;white-space:nowrap}
+.ilg>span{display:inline-flex;align-items:center;gap:1.2mm}
+.ilg i{display:inline-flex;align-items:center;justify-content:center;width:5mm;height:4mm;font-style:normal;font-weight:700;font-size:7.5pt;color:var(--ink)}
+.ilg i.h3{color:#fff}.ilg i.cw{background:var(--week)}.ilg i.bk{background:#1b1f24;width:2.5mm}.ilg b{color:var(--ng)}
+.ch .ilg{margin:0;font-weight:400}.ch .ilg span{font-size:8pt}.ch .cn{margin-left:3mm}
+.idle{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));column-gap:5mm;font-size:8pt}
+.ch+.idle{margin-top:2mm}
+.idle div{display:flex;justify-content:space-between;align-items:center;gap:2mm;border-bottom:1px solid var(--line);min-height:4.6mm}
+.idle span{flex:1;min-width:0}.idle small{color:var(--sub);font-size:7.5pt}
+.idle div span{white-space:normal;word-break:keep-all;overflow-wrap:anywhere;line-height:1.25}
+.mc span{white-space:nowrap;overflow:hidden}
