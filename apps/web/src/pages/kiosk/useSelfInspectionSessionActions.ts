@@ -542,10 +542,7 @@ export function useSelfInspectionSessionActions(sessionContext: ReturnType<typeo
     setPendingOutOfToleranceCommit
   ]);
 
-  const confirmOutOfToleranceCommit = () => {
-    if (!pendingOutOfToleranceCommit) return;
-    const commit = pendingOutOfToleranceCommit;
-    setPendingOutOfToleranceCommit(null);
+  const commitAcknowledgedValue = (commit: ValuePanelCommit & { entryIndex: number }) => {
     setOutOfToleranceAcknowledgedByEntryIndex((prev) => ({
       ...prev,
       [commit.entryIndex]: {
@@ -553,13 +550,34 @@ export function useSelfInspectionSessionActions(sessionContext: ReturnType<typeo
         [commit.pointId]: true
       }
     }));
-    handleCommitValue({
-      pointId: commit.pointId,
-      entryIndex: commit.entryIndex,
-      value: commit.value,
-      source: commit.source,
-      outOfToleranceConfirmed: true
-    });
+    handleCommitValue({ ...commit, outOfToleranceConfirmed: true });
+  };
+
+  const confirmOutOfToleranceCommit = () => {
+    if (!pendingOutOfToleranceCommit) return;
+    setPendingOutOfToleranceCommit(null);
+    commitAcknowledgedValue(pendingOutOfToleranceCommit);
+  };
+
+  const fingerInputBlocked = isSessionInputLocked || !sessionEmployeeGateReady || isInspectorMode ||
+    sessionContext.resetPhase !== null || pendingOutOfToleranceCommit !== null;
+  const onFingerCommit = (value: string, confirmed: boolean) => {
+    if (fingerInputBlocked || !selectedItem) return;
+    const status = resolveSelfInspectionTemplateItemInputStatus(selectedItem, value);
+    const commit: ValuePanelCommit = { pointId: selectedItem.id, value, source: 'dropdown' };
+    if (status === 'ng' && selectedItem.valueKind !== 'judgement') {
+      if (confirmed) commitAcknowledgedValue({ ...commit, entryIndex: selectedEntryIndex });
+      return;
+    }
+    if (status !== 'ok' && status !== 'ng') return;
+    if (acknowledgedByPointId[selectedItem.id]) {
+      setOutOfToleranceAcknowledgedByEntryIndex((prev) => {
+        const next = { ...prev[selectedEntryIndex] };
+        delete next[selectedItem.id];
+        return { ...prev, [selectedEntryIndex]: next };
+      });
+    }
+    onValuePanelCommit(commit);
   };
 
   const cancelOutOfToleranceCommit = () => {
@@ -571,6 +589,7 @@ export function useSelfInspectionSessionActions(sessionContext: ReturnType<typeo
     runSessionReset, cancelOutOfToleranceCommit, confirmOutOfToleranceCommit, activeDraft,
     selectedPoint, selectedSavedEntry, visibleEntrySlots, selectedSlotLabel, entryPageCount,
     selectedItem, isSessionInputLocked, onValuePanelCommit, selectedOutOfToleranceState,
+    fingerInputBlocked, onFingerCommit,
     requestSelectedOutOfToleranceAcknowledgement, usesInspectorFinalJudgement,
     pendingInspectorJudgementValues, selectedInspectorDraft, selectedInspectorJudgements,
     isSavingEntry, inspectorActionsBlocked, saveInspectorJudgements, saveActionState,

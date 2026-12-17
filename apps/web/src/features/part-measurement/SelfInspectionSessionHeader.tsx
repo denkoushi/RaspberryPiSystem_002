@@ -37,6 +37,9 @@ type Props = {
   resetDisabled?: boolean;
   workbenchCameraEnabled?: boolean;
   onToggleWorkbenchCamera?: () => void;
+  fingerInputEnabled?: boolean;
+  fingerInputDisabled?: boolean;
+  onToggleFingerInput?: () => void;
 };
 
 export function SelfInspectionSessionHeader({
@@ -62,7 +65,10 @@ export function SelfInspectionSessionHeader({
   onReset,
   resetDisabled = false,
   workbenchCameraEnabled = false,
-  onToggleWorkbenchCamera
+  onToggleWorkbenchCamera,
+  fingerInputEnabled = false,
+  fingerInputDisabled,
+  onToggleFingerInput
 }: Props) {
   const resumeDisabled = !zoomEnabled || !guideActionsEnabled || !canResumeGuide;
 
@@ -134,6 +140,18 @@ export function SelfInspectionSessionHeader({
             onClick={onToggleWorkbenchCamera}
           >
             {workbenchCameraEnabled ? '手元カメラ ON' : '手元カメラ OFF'}
+          </SelfInspectionKioskButton>
+        ) : null}
+        {onToggleFingerInput ? (
+          <SelfInspectionKioskButton
+            type="button"
+            size="compact"
+            tone={fingerInputEnabled ? 'default' : 'inactive'}
+            aria-pressed={fingerInputEnabled}
+            disabled={fingerInputDisabled}
+            onClick={onToggleFingerInput}
+          >
+            {fingerInputEnabled ? '指で入力 ON' : '指で入力 OFF'}
           </SelfInspectionKioskButton>
         ) : null}
         <InspectionDrawingCanvasZoomControls

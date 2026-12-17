@@ -332,11 +332,20 @@ export function useSelfInspectionSessionContext({ mode = 'operator' }: SelfInspe
   beforeInstrumentNavigation.current = preserveInspectorDraftsForBorrow;
   flushBeforeActorChange.current = flushAutosave;
 
-  const { workbenchCameraEnabled, toggleWorkbenchCamera } = useSelfInspectionWorkbenchCameraExperiment({
+  const [fingerInputEnabled, setFingerInputEnabled] = useState(false);
+  const { workbenchCameraEnabled, toggleWorkbenchCamera: toggleCamera } = useSelfInspectionWorkbenchCameraExperiment({
     onLog: (cameraMetrics) => {
       console.debug('[self-inspection workbench camera experiment]', cameraMetrics);
     }
   });
+  const toggleWorkbenchCamera = () => {
+    setFingerInputEnabled(false);
+    toggleCamera();
+  };
+  const toggleFingerInput = () => {
+    if (workbenchCameraEnabled) toggleCamera();
+    setFingerInputEnabled((enabled) => !enabled);
+  };
   const { zoom, zoomIn, zoomOut, fitToView, fitGeneration, setZoomLevel } = useInspectionDrawingZoom();
   const drawingPath = session?.template.visualTemplate?.drawingImageRelativePath ?? null;
   const { blobUrl: drawingBlobUrl, error: drawingLoadError } = usePartMeasurementDrawingBlobUrl(drawingPath, {
@@ -433,6 +442,7 @@ export function useSelfInspectionSessionContext({ mode = 'operator' }: SelfInspe
     resolveError, sessionQuery, requiredEntryCount, measurementActorLabel, drawingBlobUrl,
     handleManualZoom, zoomIn, zoomOut, handleFitToView, fitToView, resumeGuided,
     workbenchCameraEnabled, toggleWorkbenchCamera, resetPhase, handleSelectPointManual, zoom,
+    fingerInputEnabled, toggleFingerInput, setFingerInputEnabled,
     fitGeneration, focusRequest, handleUserScroll, drawingPanelPhase, drawingLoadError,
     selectedInspectorSlotNotice, draftAutosaveStatus, draftAutosaveAtLabel,
     consumeNextBlurGuideAdvance, flushAutosave, handleUserEntrySelect, setDraftValuesByEntryIndex,
