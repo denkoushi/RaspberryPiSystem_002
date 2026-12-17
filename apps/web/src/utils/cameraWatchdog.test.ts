@@ -146,9 +146,127 @@ describe('keepCameraStreamAlive', () => {
     await flush();
     await vi.advanceTimersByTimeAsync(100);
     expect(acquire).toHaveBeenCalledTimes(2);
+    await vi.advanceTimersByTimeAsync(30000);
     first.track.fireEnded();
     await vi.advanceTimersByTimeAsync(100);
     expect(acquire).toHaveBeenCalledTimes(3);
+  });
+
+  it('does not reset backoff on acquire alone when getFrameCount is absent', async () => {
+    const first = makeStream();
+    const results: Array<MediaStream | Error> = [new Error('fail'), first.stream, new Error('fail')];
+    const acquire = vi.fn(async () => {
+      const r = results.shift()!;
+      if (r instanceof Error) throw r;
+      return r;
+    });
+    keepCameraStreamAlive({ acquire, onStream: () => {}, backoffMs: [100, 200, 500] });
+    await flush();
+    await vi.advanceTimersByTimeAsync(100);
+    first.track.fireEnded();
+    await vi.advanceTimersByTimeAsync(100);
+    expect(acquire).toHaveBeenCalledTimes(2);
+    await vi.advanceTimersByTimeAsync(100);
+    expect(acquire).toHaveBeenCalledTimes(3);
+  });
+
+  it('does not judge stalled during startup grace until first advance or grace elapsed', async () => {
+    const a = makeStream();
+    const onRecovering = vi.fn();
+    keepCameraStreamAlive({
+      acquire: async () => a.stream,
+      onStream: () => {},
+      onRecovering,
+      getFrameCount: () => 0,
+      stallMs: 3000,
+      startupGraceMs: 10000,
+    });
+    await flush();
+    await vi.advanceTimersByTimeAsync(9000);
+    expect(onRecovering).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(onRecovering).toHaveBeenCalledWith('stalled');
+  });
+
+  it('skips stall judging while hidden and restarts the clock when visible', async () => {
+    const a = makeStream();
+    const onRecovering = vi.fn();
+    let frames = 0;
+    let visibility: DocumentVisibilityState = 'visible';
+    vi.spyOn(document, 'visibilityState', 'get').mockImplementation(() => visibility);
+    keepCameraStreamAlive({
+      acquire: async () => a.stream,
+      onStream: () => {},
+      onRecovering,
+      getFrameCount: () => frames,
+      stallMs: 3000,
+    });
+    await flush();
+    frames = 1;
+    await vi.advanceTimersByTimeAsync(1000);
+    visibility = 'hidden';
+    await vi.advanceTimersByTimeAsync(10000);
+    expect(onRecovering).not.toHaveBeenCalled();
+    visibility = 'visible';
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(onRecovering).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(onRecovering).toHaveBeenCalledWith('stalled');
+  });
+
+  it('treats a hung acquire as acquire-failed and discards the late stream', async () => {
+    const late = makeStream();
+    const resolvers: Array<(s: MediaStream) => void> = [];
+    const acquire = vi.fn(() => new Promise<MediaStream>((resolve) => resolvers.push(resolve)));
+    const onStream = vi.fn();
+    const onRecovering = vi.fn();
+    keepCameraStreamAlive({ acquire, onStream, onRecovering, acquireTimeoutMs: 15000, backoffMs: [1000] });
+    await flush();
+    await vi.advanceTimersByTimeAsync(15000);
+    expect(onRecovering).toHaveBeenCalledWith('acquire-failed');
+    resolvers[0](late.stream);
+    await flush();
+    expect(late.track.stopped).toBe(true);
+    expect(onStream).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(acquire).toHaveBeenCalledTimes(2);
+  });
+
+  it('recovers when onStream throws, and does not leak when stop() is called inside onStream', async () => {
+    const a = makeStream();
+    const b = makeStream();
+    const onRecovering = vi.fn();
+    keepCameraStreamAlive({
+      acquire: async () => a.stream,
+      onStream: () => {
+        throw new Error('boom');
+      },
+      onRecovering,
+    });
+    await flush();
+    expect(onRecovering).toHaveBeenCalledWith('acquire-failed');
+    expect(a.track.stopped).toBe(true);
+
+    let stopNow = false;
+    const setInterval = vi.fn();
+    const w: { stop(): void } = keepCameraStreamAlive({
+      acquire: async () => b.stream,
+      onStream: () => {
+        if (stopNow) w.stop();
+      },
+      getFrameCount: () => 0,
+      timers: {
+        setTimeout: (fn, ms) => globalThis.setTimeout(fn, ms),
+        clearTimeout: (h) => globalThis.clearTimeout(h as number),
+        setInterval,
+        clearInterval: () => {},
+        now: () => Date.now(),
+      },
+    });
+    stopNow = true;
+    await flush();
+    expect(b.track.stopped).toBe(true);
+    expect(setInterval).not.toHaveBeenCalled();
   });
 
   it('stop() during a pending acquire stops the late stream without onStream', async () => {

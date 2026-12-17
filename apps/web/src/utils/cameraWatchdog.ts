@@ -19,6 +19,8 @@ export type KeepCameraStreamAliveOptions = {
   onRecovering?: (reason: CameraRecoveryReason) => void;
   getFrameCount?: () => number;
   stallMs?: number;
+  startupGraceMs?: number;
+  acquireTimeoutMs?: number;
   checkIntervalMs?: number;
   backoffMs?: number[];
   timers?: WatchdogTimers;
@@ -38,6 +40,8 @@ const defaultTimers: WatchdogTimers = {
 export function keepCameraStreamAlive(options: KeepCameraStreamAliveOptions): { stop(): void } {
   const { acquire, onStream, onRecovering, getFrameCount } = options;
   const stallMs = options.stallMs ?? 3000;
+  const startupGraceMs = options.startupGraceMs ?? 10000;
+  const acquireTimeoutMs = options.acquireTimeoutMs ?? 15000;
   const checkIntervalMs = options.checkIntervalMs ?? 1000;
   const backoff = options.backoffMs && options.backoffMs.length > 0 ? options.backoffMs : DEFAULT_BACKOFF_MS;
   const timers = options.timers ?? defaultTimers;
@@ -52,6 +56,11 @@ export function keepCameraStreamAlive(options: KeepCameraStreamAliveOptions): { 
   let streamStartedAt = 0;
   let lastCount = 0;
   let lastAdvanceAt = 0;
+  let graceStartAt = 0;
+  let sawAdvance = false;
+  let wasHidden = false;
+  let healthyHandle: unknown = null;
+  let acquireTimeoutHandle: unknown = null;
 
   const mediaDevices: MediaDevices | undefined =
     typeof navigator !== 'undefined' ? navigator.mediaDevices : undefined;
@@ -64,6 +73,10 @@ export function keepCameraStreamAlive(options: KeepCameraStreamAliveOptions): { 
     if (checkHandle !== null) {
       timers.clearInterval(checkHandle);
       checkHandle = null;
+    }
+    if (healthyHandle !== null) {
+      timers.clearTimeout(healthyHandle);
+      healthyHandle = null;
     }
     if (track) {
       track.removeEventListener('ended', onEnded);
@@ -107,46 +120,94 @@ export function keepCameraStreamAlive(options: KeepCameraStreamAliveOptions): { 
   const check = () => {
     if (stopped || !stream || !getFrameCount) return;
     const now = timers.now();
+    if (typeof document !== 'undefined' && document.visibilityState === 'hidden') {
+      wasHidden = true;
+      return;
+    }
+    if (wasHidden) {
+      wasHidden = false;
+      lastAdvanceAt = now;
+      graceStartAt = now;
+      lastCount = getFrameCount();
+      return;
+    }
     const count = getFrameCount();
     if (count !== lastCount) {
       lastCount = count;
       lastAdvanceAt = now;
+      sawAdvance = true;
       if (now - streamStartedAt >= HEALTHY_RESET_MS) backoffIndex = 0;
-    } else if (now - lastAdvanceAt >= stallMs) {
+    } else if (sawAdvance ? now - lastAdvanceAt >= stallMs : now - graceStartAt >= startupGraceMs) {
       recover('stalled');
     }
+  };
+
+  const failAcquire = () => {
+    console.warn('[camera-watchdog] recovering: acquire-failed');
+    onRecovering?.('acquire-failed');
+    scheduleRetry();
   };
 
   async function attempt(): Promise<void> {
     if (stopped || acquiring) return;
     acquiring = true;
+    let settled = false;
+    acquireTimeoutHandle = timers.setTimeout(() => {
+      acquireTimeoutHandle = null;
+      if (settled || stopped) return;
+      settled = true;
+      acquiring = false;
+      failAcquire();
+    }, acquireTimeoutMs);
+    const clearAcquireTimeout = () => {
+      if (acquireTimeoutHandle !== null) {
+        timers.clearTimeout(acquireTimeoutHandle);
+        acquireTimeoutHandle = null;
+      }
+    };
     let acquired: MediaStream;
     try {
       acquired = await acquire();
     } catch {
+      if (settled) return;
+      settled = true;
+      clearAcquireTimeout();
       acquiring = false;
-      if (stopped) return;
-      console.warn('[camera-watchdog] recovering: acquire-failed');
-      onRecovering?.('acquire-failed');
-      scheduleRetry();
+      if (!stopped) failAcquire();
       return;
     }
-    acquiring = false;
-    if (stopped) {
+    if (settled || stopped) {
+      // タイムアウト済み、または停止済み: 遅れて届いたストリームは破棄する
       stopStream(acquired);
+      if (!settled) clearAcquireTimeout();
       return;
     }
+    settled = true;
+    clearAcquireTimeout();
+    acquiring = false;
     stream = acquired;
     track = acquired.getVideoTracks()[0];
     track?.addEventListener('ended', onEnded);
     streamStartedAt = timers.now();
-    onStream(acquired);
+    try {
+      onStream(acquired);
+    } catch {
+      recover('acquire-failed');
+      return;
+    }
+    if (stopped) return;
     if (getFrameCount) {
       lastCount = getFrameCount();
       lastAdvanceAt = streamStartedAt;
+      graceStartAt = streamStartedAt;
+      sawAdvance = false;
+      wasHidden = false;
       checkHandle = timers.setInterval(check, checkIntervalMs);
     } else {
-      backoffIndex = 0;
+      healthyHandle = timers.setTimeout(() => {
+        healthyHandle = null;
+        backoffIndex = 0;
+      }, HEALTHY_RESET_MS);
     }
   }
 
@@ -165,6 +226,10 @@ export function keepCameraStreamAlive(options: KeepCameraStreamAliveOptions): { 
       if (stopped) return;
       stopped = true;
       clearRetry();
+      if (acquireTimeoutHandle !== null) {
+        timers.clearTimeout(acquireTimeoutHandle);
+        acquireTimeoutHandle = null;
+      }
       detach();
       mediaDevices?.removeEventListener?.('devicechange', onDeviceChange);
     },

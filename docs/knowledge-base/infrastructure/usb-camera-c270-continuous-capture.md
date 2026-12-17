@@ -51,8 +51,11 @@
 2. 映像が止まったら自動で開き直す: `apps/web/src/utils/cameraWatchdog.ts` の `keepCameraStreamAlive`。
    - track の `ended` と、フレームが一定時間進まない「止まり」を拾い、track を止めて取り直す。
    - 取り直しは 1→2→5→10→30 秒の間隔。`devicechange` が来たらすぐ試す。
+   - 開いた直後は最初のフレームまで猶予を置き、画面が隠れている間は止まりと見なさない。`getUserMedia` が返ってこないときは時間切れで取り直す。
    - 写真持出の `getCameraStream` は、USB の再接続直後に出る `NotReadableError` / `AbortError` のときだけ 1 秒後に1回取り直す。
 3. C270 だけ USB の省電力を切る: udev ルール `90-kiosk-usb-camera-power.rules`(`046d:0825` の `power/control=on`)。
+   - uvcvideo は結び付くとき(`uvc_probe`)に自分で autosuspend を有効にするので、USB 機器の `add` ではなく、uvcvideo がインターフェースに結び付いた `bind` のあとに親の USB 機器へ書く。
+   - 既に挿さっているカメラには、Ansible が同じ値をその場で書く(再起動や挿し直しを待たない)。
    - Ansible の `roles/kiosk/tasks/usb-camera-power.yml`。初回の導入と、Pi4 のリリース(`release_kiosk`)の両方で入る。失敗してもリリースは止めない。
    - 根拠は報告1件と弱いが、常時使うカメラの省電力を切る害は小さいため入れた。
 
@@ -69,6 +72,8 @@
 - 「常時撮影でも落ちない」は、テストと CI では確かめられない。カメラを付けた端末で長時間動かして確かめる。
 
 ## Open Items
+
+- 常時撮影を使う側(自主検査の「指で入力」、別の作業)で、`keepCameraStreamAlive` をつなぎ、Fix 1 の負荷の抑え方を入れる。この PR は部品と端末の設定までで、画面からはまだ呼んでいない。
 
 - C270 を付けた端末で、読むだけの解析を行う: `lsusb -v -d 046d:0825`(`bMaxPower`)、`v4l2-ctl --list-formats-ext`、`v4l2-ctl -L`(`exposure_dynamic_framerate` の有無)。
 - 同じ端末で、指で入力を数時間動かす試験(温度、`get_throttled`、カーネル記録の切断、開き直しの回数を見る)。
