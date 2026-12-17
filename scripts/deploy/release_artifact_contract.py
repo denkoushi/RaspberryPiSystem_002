@@ -71,13 +71,13 @@ class TorqueAdoption:
 
 
 TORQUE_ADOPTION = TorqueAdoption(
-    source_sha="9d45d229f64db9399cc8ec0304764b08de0ba9e4",
-    index_digest="sha256:8f0e6d5d098b4c39fcd477d21fa23417c43986a1bb72d3399c8558fed82965d7",
+    source_sha="34588417f468de7ac06249c2423571a9c716f387",
+    index_digest="sha256:afe9e2b9ba5d04a8ea63ba3015658f005ac3f38131ef255b123a9b142a59f4f7",
     arm64_digest="sha256:89834e1010c90e8ca20fcd19ebff3bc02151ad3e9fcc527fe6b58a8aac7f423a",
     armv7_digest="sha256:f340533e0d9418c3bc333b13cc775c6877d72dbed31f8281fb8cc5f7c4e2edd3",
     origin_workflow=".github/workflows/ci.yml",
-    origin_run_id=49941454818,
-    origin_job_id=153934487419,
+    origin_run_id=49965998444,
+    origin_job_id=154016320554,
 )
 TORQUE_ADOPTED_SOURCE_SHA = TORQUE_ADOPTION.source_sha
 TORQUE_ORIGINAL_WORKFLOW = TORQUE_ADOPTION.origin_workflow
