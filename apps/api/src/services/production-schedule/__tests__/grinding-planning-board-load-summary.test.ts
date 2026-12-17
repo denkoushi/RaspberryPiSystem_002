@@ -8,6 +8,7 @@ import {
   readGrindingPlanningBoardLoadSummary,
   type GrindingPlanningBoardLoadSummaryRow
 } from '../grinding-planning-board-load-summary.js';
+import { planningGenerationToken } from './planning-generation-token.js';
 
 const row = (
   itemId: string,
@@ -387,7 +388,7 @@ describe('materialized load aggregate cache', () => {
 
   it('accepts a generation that differs only in the raw row revision', async () => {
     const { params, readGenerationToken } = setup();
-    const token = (rowsRevision: string) => JSON.stringify({ leaderboardGeneration: JSON.stringify({ rowsRevision, progressCount: '1' }), boardVersion: 1 });
+    const token = (rowsRevision: string) => planningGenerationToken(rowsRevision);
     readGenerationToken.mockResolvedValue(token('2'));
     await expect(readGrindingPlanningBoardLoadSummary({ ...params, cache: { ...params.cache, generationToken: token('1') } })).resolves.toBeDefined();
   });
