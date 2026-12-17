@@ -1,4 +1,6 @@
-import { dakuten, handakuten } from '../viewer/viewerSearch';
+import { katakanaToHiragana } from '@raspi-system/part-search-core';
+
+import { dakuten, handakuten, nextViewerChars } from '../viewer/viewerSearch';
 
 import type { TagDeskRow } from '../../../api/domains/tag-desk';
 
@@ -16,10 +18,7 @@ for (const table of [dakuten, handakuten]) for (const [base, voiced] of Object.e
 
 /** Katakana to hiragana, small kana to large, spaces removed. One character in, at most one out. */
 export function normalizeKana(text: string): string {
-  return [...text.replace(/\s/g, '')].map((char) => {
-    const hira = /[ァ-ヶ]/.test(char) ? String.fromCharCode(char.charCodeAt(0) - 0x60) : char;
-    return SMALL[hira] ?? hira;
-  }).join('');
+  return [...katakanaToHiragana(text.replace(/\s/g, ''))].map((char) => SMALL[char] ?? char).join('');
 }
 
 export const orgOf = (row: TagDeskRow): string => `${row.sub ?? ''}${row.sub2 ?? ''}`.replace(/\s/g, '');
@@ -61,16 +60,7 @@ export function nextTagDeskChars(entries: TagDeskSearchEntry[], words: TagDeskSe
     } else if (field === 'code') {
       if (entry.code.startsWith(own) && entry.code.length > own.length) next.add(entry.code[own.length]);
     } else {
-      const value = entry.yomi ?? '';
-      if (!own) {
-        for (const char of value) next.add(char);
-        continue;
-      }
-      let at = value.indexOf(own);
-      while (at >= 0) {
-        if (at + own.length < value.length) next.add(value[at + own.length]);
-        at = value.indexOf(own, at + 1);
-      }
+      for (const char of nextViewerChars([entry.yomi ?? ''], own)) next.add(char);
     }
   }
   return next;
@@ -139,7 +129,23 @@ export function highlightYomi(raw: string, word: string): TextPiece[] {
   return pieces(chars, (index) => index >= from && index <= to);
 }
 
-export function highlightOrg(text: string, word: string): TextPiece[] {
-  const set = new Set(word);
-  return pieces([...text], (index) => set.has([...text][index]));
+/**
+ * Marks, in the 部門 and 部署 texts, the characters where the word matched in order over the organization
+ * (the two joined, spaces skipped; the same walk as `subsequenceEnd`). Nothing is marked without a match.
+ */
+export function highlightOrg(sub: string, sub2: string, word: string): [TextPiece[], TextPiece[]] {
+  const chars = [...sub, ...sub2];
+  const hit = new Set<number>();
+  let at = 0;
+  for (const char of word) {
+    while (at < chars.length && chars[at] !== char) at += 1;
+    if (at >= chars.length) {
+      hit.clear();
+      break;
+    }
+    hit.add(at);
+    at += 1;
+  }
+  const split = [...sub].length;
+  return [pieces([...sub], (index) => hit.has(index)), pieces([...sub2], (index) => hit.has(split + index))];
 }

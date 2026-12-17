@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest';
 import {
   buildTagDeskSearchIndex,
   canPressTagDeskKey,
+  highlightOrg,
   emptyTagDeskWords,
   highlightYomi,
   matchesTagDeskSearch,
@@ -81,5 +82,16 @@ describe('tagDeskSearch', () => {
     expect(highlightYomi('ガクト　ハジメ', 'くと')).toEqual([
       { text: 'ガ', marked: false }, { text: 'クト', marked: true }, { text: '　ハジメ', marked: false }
     ]);
+  });
+
+  it('marks only the organization characters matched in order, across 部門 and 部署', () => {
+    const marked = (pieces: { text: string; marked: boolean }[]) => pieces.filter((piece) => piece.marked).map((piece) => piece.text).join('');
+    const [sub, sub2] = highlightOrg('仙台 製造部', 'HRC課', '仙H');
+    expect(marked(sub)).toBe('仙');
+    expect(marked(sub2)).toBe('H');
+    const [again] = highlightOrg('仙台工場仙台', '', '台仙');
+    expect(again.map((piece) => piece.text)).toEqual(['仙', '台', '工場', '仙', '台']);
+    expect(marked(again)).toBe('台仙');
+    expect(highlightOrg('仙台', '総務課', '課仙').flat().some((piece) => piece.marked)).toBe(false);
   });
 });

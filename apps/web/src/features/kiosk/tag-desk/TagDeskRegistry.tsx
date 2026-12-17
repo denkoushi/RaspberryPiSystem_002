@@ -157,6 +157,7 @@ function RegistryRow({ row, hit, selected, releasing, words, onSelect }: { row: 
   }
   const tone = statusTone(row.status);
   const employee = row.kind === 'employee';
+  const orgPieces = employee ? highlightOrg(row.sub ?? '', row.sub2 ?? '', words.org) : null;
   return (
     <button
       type="button"
@@ -173,8 +174,8 @@ function RegistryRow({ row, hit, selected, releasing, words, onSelect }: { row: 
           {row.nameKana ? <small className="block truncate text-[13px] font-normal leading-[1.1] text-[#8494a8]"><Marked pieces={highlightYomi(row.nameKana, words.yomi)} /></small> : null}
         </span>
       ) : <span className="truncate font-medium text-white">{row.name}</span>}
-      <span className="truncate text-[15px] text-[#8494a8]">{employee ? <Marked pieces={highlightOrg(row.sub ?? '', words.org)} /> : row.sub ?? ''}</span>
-      {employee ? <span className="truncate text-[15px] text-[#8494a8]"><Marked pieces={highlightOrg(row.sub2 ?? '', words.org)} /></span> : null}
+      <span className="truncate text-[15px] text-[#8494a8]">{orgPieces ? <Marked pieces={orgPieces[0]} /> : row.sub ?? ''}</span>
+      {orgPieces ? <span className="truncate text-[15px] text-[#8494a8]"><Marked pieces={orgPieces[1]} /></span> : null}
       {row.kind === 'employee' ? (
         <span className="flex min-w-0 items-center gap-2 text-[15px] text-[#aebbd0]">
           <span className={`truncate ${row.positionName ? '' : 'text-[#5c6d83]'}`} title={row.positionName ?? undefined}>{row.positionName || '未設定'}</span>
