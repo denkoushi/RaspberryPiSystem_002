@@ -251,6 +251,8 @@ export function forwardDropInLane(x: number, source: GanttBar, targetLane: Forwa
   const canTarget = (bar: GanttBar) => {
     if (canReorderForwardBars(source, bar)) return true;
     if (!entryMode) return false;
+    // In the same machine the shelf can only reorder, so a bar outside the API's order band is no target.
+    if (bar.resource === source.resource && source.item.kind !== 'test' && bar.item.kind !== 'test') return false;
     if (source.item.kind === 'test') return true;
     return entryMode === 'only' || Boolean(source.item.entered) || bar.item.kind === 'test' || Boolean(bar.item.entered);
   };

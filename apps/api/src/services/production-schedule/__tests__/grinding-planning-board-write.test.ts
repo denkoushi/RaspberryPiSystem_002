@@ -5,7 +5,7 @@ import { buildGrindingPlanningBoardRowItemId, projectGrindingPlanningBoard } fro
 import { updateGrindingPlanningBoardSeibanOrder, updateGrindingPlanningBoardResourceMove, updateGrindingPlanningBoardResourceOrderBulk, updateGrindingPlanningBoardOverrides, updateGrindingPlanningBoardRank, writeOverrideIfChanged } from '../grinding-planning-board/write.js';
 
 const mocks = vi.hoisted(() => ({
-  tx: { productionScheduleResourceMaster: { findMany: vi.fn().mockResolvedValue([]) }, productionScheduleGrindingPlanningBoardState: { update: vi.fn() }, $queryRaw: vi.fn(), $transaction: vi.fn(), productionScheduleGrindingPlanningBoardOverride: { upsert: vi.fn() }, productionScheduleGrindingPlanningBoardTestBar: { count: vi.fn().mockResolvedValue(0) }, productionScheduleSessakuPieceSet: { findMany: vi.fn().mockResolvedValue([]) },
+  tx: { productionScheduleResourceMaster: { findMany: vi.fn().mockResolvedValue([]) }, productionScheduleGrindingPlanningBoardState: { update: vi.fn() }, $queryRaw: vi.fn(), $executeRaw: vi.fn(), $transaction: vi.fn(), productionScheduleGrindingPlanningBoardOverride: { upsert: vi.fn(), findMany: vi.fn() }, productionScheduleGrindingPlanningBoardTestBar: { count: vi.fn().mockResolvedValue(0) }, productionScheduleSessakuPieceSet: { findMany: vi.fn().mockResolvedValue([]) },
     productionScheduleGrindingPlanningBoardMount: { findUnique: vi.fn().mockResolvedValue(null), upsert: vi.fn(), updateMany: vi.fn().mockResolvedValue({ count: 1 }), deleteMany: vi.fn() } },
   cutting: vi.fn().mockReturnValue(false),
   reorder: vi.fn().mockResolvedValue({ reordered: true }),
@@ -147,6 +147,25 @@ describe('atomic resource move with real item projection', () => {
   const ref = (item: import('@raspi-system/shared-types').GrindingPlanningBoardItem) => ({ itemId: item.itemId, itemRevision: item.itemRevision, overrideVersion: item.version });
   const project = () => projectGrindingPlanningBoard({ rows: [row, other], details: new Map([['row', detail], ['other', detail]]),
     ranks: { rows: new Map() }, overrides, seibanOrder: ['S'], category: 'grinding', isResourceInCategory: () => true }).items;
+  const writeRanks = vi.fn((sql: Prisma.Sql) => {
+    const [dashboard, , ids, sites, keys, resources, dues, setAt, cleared, pins, entered, kinds, expires, ranks] = sql.values as [
+      string, Date, string[], string[], string[], (string | null)[], (string | null)[], (string | null)[],
+      (boolean | null)[], boolean[], boolean[], (string | null)[], (string | null)[], number[]
+    ];
+    const date = (value: string | null) => value === null ? null : new Date(value);
+    keys.forEach((key, i) => {
+      const previous = overrides.get(key);
+      const saved = savedOverride({
+        id: previous?.id ?? ids[i], csvDashboardId: dashboard, siteKey: sites[i], itemKey: key,
+        overrideResourceCd: resources[i], overrideDueDate: date(dues[i]!), overrideDueDateSetAt: date(setAt[i]!),
+        dueDateCleared: cleared[i], orderPinned: pins[i], entered: entered[i], specialDueKind: kinds[i],
+        specialDueExpiresAt: date(expires[i]!), alternateRank: ranks[i], version: (previous?.version ?? 0) + 1
+      });
+      overrides.set(key, saved);
+    });
+    return keys.length;
+  });
+  const mockLockedRows = (...ids: string[]) => mocks.tx.$queryRaw.mockResolvedValue(ids.map((id) => ({ id })));
   beforeEach(() => {
     vi.clearAllMocks();
     overrides = new Map([[itemKey, savedOverride({ alternateRank: 9, orderPinned: true, specialDueKind: 'today', specialDueExpiresAt: new Date('2099-01-01') })]]);
@@ -158,7 +177,11 @@ describe('atomic resource move with real item projection', () => {
     mocks.tx.productionScheduleResourceMaster.findMany.mockResolvedValue([{ resourceCd: '305' }, { resourceCd: '581' }]);
     mocks.tx.productionScheduleGrindingPlanningBoardTestBar.count.mockResolvedValue(0);
     mocks.tx.productionScheduleGrindingPlanningBoardState.update.mockResolvedValue({ id: 'board', version: 1, seibanOrder: ['S', 'H'] });
-    mocks.tx.$queryRaw.mockResolvedValue([{ id: 'row' }, { id: 'other' }]);
+    mockLockedRows('row', 'other');
+    mocks.tx.$executeRaw.mockImplementation(writeRanks);
+    mocks.tx.productionScheduleGrindingPlanningBoardOverride.findMany.mockImplementation(async ({ where }) =>
+      [...overrides.values()].filter((row) => row.csvDashboardId === where.csvDashboardId &&
+        row.siteKey === where.siteKey && where.itemKey.in.includes(row.itemKey)).reverse());
     mocks.tx.$transaction.mockImplementation(async (callback) => {
       const before = new Map(overrides);
       try { return await callback(mocks.tx); } catch (error) { overrides = before; throw error; }
@@ -194,6 +217,12 @@ describe('atomic resource move with real item projection', () => {
     const change = updateGrindingPlanningBoardOverrides({ siteKey: 'site', sourceRevision: 'board', items: [{ ...ref(item!), resourceCd: to }] });
     await expect(change).rejects.toMatchObject({ statusCode: 400, code: 'UNKNOWN_RESOURCE' });
     expect(mocks.tx.productionScheduleGrindingPlanningBoardOverride.upsert).not.toHaveBeenCalled();
+    // The move that also reorders the destination lane runs the same check before the batched rank write.
+    const neighbour = project().find((other) => other.itemId !== item!.itemId)!;
+    const move = updateGrindingPlanningBoardResourceMove({ siteKey: 'site', sourceRevision: 'board', move: { ...ref(item!), resourceCd: to }, items: [ref(neighbour), ref(item!)] });
+    await expect(move).rejects.toMatchObject({ statusCode: 400, code: 'UNKNOWN_RESOURCE' });
+    expect(writeRanks).not.toHaveBeenCalled();
+    expect(overrides.size).toBe(0);
   });
 
   it('still returns a moved bar to its own retired machine (undo)', async () => {
@@ -229,7 +258,16 @@ describe('atomic resource move with real item projection', () => {
     expect(pieces.acquireSessakuPieceLogicalLocks).toHaveBeenCalledOnce(); expect(state.lockState).toHaveBeenCalledOnce();
     expect(locks.acquireProductionScheduleParentRowLocksInTransaction).toHaveBeenCalledExactlyOnceWith(mocks.tx, ['other', 'row']);
     expect(locks.acquireProductionScheduleParentRowLockInTransaction).not.toHaveBeenCalled();
+    // Only the row lock uses $queryRaw now; the rank upsert uses $executeRaw.
     expect(mocks.tx.$queryRaw).toHaveBeenCalledOnce();
+    expect(writeRanks).toHaveBeenCalledOnce();
+    const [upsert] = writeRanks.mock.calls[0]!;
+    expect(mocks.tx.$executeRaw).toHaveBeenCalledExactlyOnceWith(upsert);
+    expect(mocks.tx.productionScheduleGrindingPlanningBoardOverride.findMany).toHaveBeenCalledExactlyOnceWith({
+      where: { csvDashboardId: upsert.values[0], siteKey: 'site', itemKey: { in: [otherKey, itemKey] } }
+    });
+    expect(mocks.tx.productionScheduleGrindingPlanningBoardOverride.upsert).toHaveBeenCalledOnce();
+    expect(atomic.items.map((item) => item.version)).toEqual([1, 3]);
     const calls = [pieces.acquireSessakuPieceLogicalLocks, state.lockState, locks.acquireProductionScheduleParentRowLocksInTransaction, mocks.tx.$queryRaw]
       .map((fn) => vi.mocked(fn).mock.invocationCallOrder[0]!);
     expect(calls).toEqual([...calls].sort((a, b) => a - b));
@@ -362,16 +400,19 @@ describe('atomic resource move with real item projection', () => {
     mocks.source.readWinnerRowsByIds.mockResolvedValue([row, other, hidden]);
     mocks.source.readWinnerRowsByFseibans.mockResolvedValue([row, other, hidden]);
     mocks.source.readRowDetails.mockResolvedValue(new Map([['row', detail], ['other', detail], ['hidden', detail]]));
-    mocks.tx.$queryRaw.mockResolvedValue([{ id: 'row' }, { id: 'other' }, { id: 'hidden' }]);
+    mockLockedRows('row', 'other', 'hidden');
     const items = project(), moved = items.find((item) => item.itemId === itemKey)!, neighbour = items.find((item) => item.itemId === otherKey)!;
     const changed = await updateGrindingPlanningBoardOverrides({ siteKey: 'site', sourceRevision: 'board', items: [{ ...ref(moved), resourceCd: '581' }] });
     const legacy = await updateGrindingPlanningBoardResourceOrderBulk({ siteKey: 'site', sourceRevision: 'board', scheduleSource: 'general', resourceCd: '581', items: [ref(changed.items[0]!), ref(neighbour)] });
     const hiddenRank = overrides.get(hiddenKey)?.alternateRank;
+    const unchanged = before.get(otherKey);
     overrides = before;
     const atomic = await updateGrindingPlanningBoardResourceMove({ siteKey: 'site', sourceRevision: 'board', scheduleSource: 'general',
       move: { ...ref(moved), resourceCd: '581' }, items: [ref(moved), ref(neighbour)] });
     expect(atomic.items).toEqual(legacy.items);
     expect(overrides.get(hiddenKey)?.alternateRank).toBe(hiddenRank);
+    expect(overrides.get(otherKey)).toBe(unchanged);
+    expect(writeRanks.mock.calls.map(([sql]) => sql.values[4])).toEqual([[hiddenKey, itemKey], [hiddenKey, itemKey]]);
     expect(atomic.items.map((item) => item.alternateRank)).toEqual([2, 3]);
   });
   it.each(['moveRevision', 'neighbourRevision', 'version', 'completed', 'resource', 'testBars'] as const)('rejects %s without persisting a partial move', async (failure) => {
@@ -385,6 +426,7 @@ describe('atomic resource move with real item projection', () => {
     await expect(updateGrindingPlanningBoardResourceMove({ siteKey: 'site', sourceRevision: 'board', move,
       items: [move, { ...ref(neighbour), ...(failure === 'neighbourRevision' ? { itemRevision: 'stale' } : {}) }] })).rejects.toMatchObject({ statusCode: 409 });
     expect(overrides).toEqual(before);
+    expect(writeRanks).not.toHaveBeenCalled();
   });
 
   describe('bulk order write failures', () => {
@@ -392,13 +434,34 @@ describe('atomic resource move with real item projection', () => {
       const neighbour = project().find((item) => item.itemId === otherKey)!;
       return { siteKey: 'site', sourceRevision: 'board', resourceCd: '581', items: [ref(neighbour)] };
     };
+    it('skips the rank SQL when every override already matches', async () => {
+      const previous = savedOverride({ itemKey: otherKey, alternateRank: 1 });
+      overrides.set(otherKey, previous);
+      const result = await updateGrindingPlanningBoardResourceOrderBulk(bulk());
+      expect(result.items[0]).toMatchObject({ itemId: otherKey, alternateRank: 1, version: previous.version });
+      expect(overrides.get(otherKey)).toBe(previous);
+      expect(writeRanks).not.toHaveBeenCalled();
+      expect(mocks.tx.productionScheduleGrindingPlanningBoardOverride.upsert).not.toHaveBeenCalled();
+    });
     it('hands a lane with test bars to the test bar reorder without writing overrides', async () => {
       // The pre-transaction check sees no test bars; the in-transaction check sees one.
       mocks.tx.productionScheduleGrindingPlanningBoardTestBar.count.mockResolvedValueOnce(0).mockResolvedValue(1);
       const params = bulk();
       await expect(updateGrindingPlanningBoardResourceOrderBulk(params)).resolves.toEqual({ reordered: true });
       expect(mocks.reorder).toHaveBeenCalledExactlyOnceWith(params);
+      expect(writeRanks).not.toHaveBeenCalled();
       expect(mocks.tx.productionScheduleGrindingPlanningBoardOverride.upsert).not.toHaveBeenCalled();
+    });
+    it('writes ranks only and leaves mounts to the expectation-checked override save', async () => {
+      mocks.tx.productionScheduleGrindingPlanningBoardMount.findUnique.mockResolvedValue({ resourceCd: '581' });
+      try {
+        await updateGrindingPlanningBoardResourceOrderBulk(bulk());
+        expect(writeRanks).toHaveBeenCalledOnce();
+        const mounts = mocks.tx.productionScheduleGrindingPlanningBoardMount;
+        expect(mounts.upsert).not.toHaveBeenCalled(); expect(mounts.updateMany).not.toHaveBeenCalled(); expect(mounts.deleteMany).not.toHaveBeenCalled();
+      } finally {
+        mocks.tx.productionScheduleGrindingPlanningBoardMount.findUnique.mockResolvedValue(null);
+      }
     });
     it('turns a unique violation into a 409 conflict', async () => {
       mocks.tx.$transaction.mockRejectedValue(new Prisma.PrismaClientKnownRequestError('unique', { code: 'P2002', clientVersion: 'test' }));

@@ -29,6 +29,7 @@ import { runPieceOpMutation } from '../../features/kiosk/grindingPlanningBoard/p
 import { PieceOperationBlockedError, PlanningBoardPiecesContext, usePlanningBoardPieceActions, usePlanningBoardPieceFocus } from '../../features/kiosk/grindingPlanningBoard/PlanningBoardPiecePopover';
 import { buildPlanningBoardPlacementByPart, buildPlanningBoardProcessChipsByPart, collectPlanningBoardProcessChipParts } from '../../features/kiosk/grindingPlanningBoard/planningBoardProcessChipData';
 import { PlanningBoardPlacementContext, PlanningBoardProcessChipsContext } from '../../features/kiosk/grindingPlanningBoard/planningBoardProcessChips';
+import { samePlanningBoardReorderBand } from '../../features/kiosk/grindingPlanningBoard/planningBoardReorderBand';
 import { PlanningBoardSeibanDrawerController } from '../../features/kiosk/grindingPlanningBoard/PlanningBoardSeibanDrawerController';
 import { PlanningBoardToolbar } from '../../features/kiosk/grindingPlanningBoard/PlanningBoardToolbar';
 import { planningBoardResourceMatches } from '../../features/kiosk/grindingPlanningBoard/planningBoardTwoMachine';
@@ -135,7 +136,7 @@ export function PlanningBoardPage() {
     { refetchIntervalMs: boardRefreshPaused ? false : undefined, dueDetailFseiban });
   const { mutateAsync: updatePinsAsync } = useUpdateKioskGrindingPlanningBoardPins({ invalidateOnSuccess: false, dueSource });
   const { mutateAsync: updateOverridesAsync } = useUpdateKioskGrindingPlanningBoardOverrides({ invalidateOnSuccess: false, dueSource });
-  const updateDueScope = useUpdateKioskGrindingPlanningBoardDueScope({ invalidateOnSuccess: false });
+  const updateDueScope = useUpdateKioskGrindingPlanningBoardDueScope({ invalidateOnSuccess: false, dueSource });
   const { mutateAsync: updateRankAsync } = useUpdateKioskGrindingPlanningBoardRank({ invalidateOnSuccess: false, dueSource });
   const { mutateAsync: updateResourceOrderAsync } = useUpdateKioskGrindingPlanningBoardResourceOrder({ invalidateOnSuccess: false, dueSource });
   const { mutateAsync: updateResourceMoveAsync } = useUpdateKioskGrindingPlanningBoardResourceMove({ invalidateOnSuccess: false, dueSource });
@@ -545,7 +546,7 @@ export function PlanningBoardPage() {
     const resource = resolveGrindingPlanningBoardResource(item, allocation);
     if (!gate.attempt()) return; if (!data || !scopeReady || !rankMutationReady || writeBlocked || allocation === 'original' || item.standardHoursMissing || targetItem.standardHoursMissing || item.isCompleted || targetItem.isCompleted ||
       !resource || resource !== resolveGrindingPlanningBoardResource(targetItem, allocation) ||
-      (item.specialDue?.expiresAt ?? null) !== (targetItem.specialDue?.expiresAt ?? null) ||
+      !samePlanningBoardReorderBand(item, targetItem) ||
       hasPendingSeiban(item.fseiban, true) || hasPendingSeiban(targetItem.fseiban, true)) return;
     const affected = currentItemsRef.current.filter((candidate) => resolveGrindingPlanningBoardResource(candidate, allocation) === resource);
     const before = snapshotResourceOrder(resource);
@@ -562,7 +563,7 @@ export function PlanningBoardPage() {
         if (!source || !target) return display;
         const ordered = sortGrindingPlanningBoardItems(display.items.filter((candidate) =>
           resolveGrindingPlanningBoardResource(candidate, allocation) === resolveGrindingPlanningBoardResource(source, allocation) &&
-          (candidate.specialDue?.expiresAt ?? null) === (source.specialDue?.expiresAt ?? null)), display.order, 'resource', 'alternate');
+          samePlanningBoardReorderBand(candidate, source)), display.order, 'resource', 'alternate');
         const from = ordered.findIndex((candidate) => candidate.itemId === source.itemId);
         if (from < 0 || !ordered.some((candidate) => candidate.itemId === target.itemId)) return display;
         const [moved] = ordered.splice(from, 1);

@@ -1,6 +1,5 @@
-import { planningBoardRankBand } from '@raspi-system/shared-types';
-
 import { mergeVisibleResourceOrder } from '../mergeVisibleResourceOrder';
+import { samePlanningBoardReorderBand } from '../planningBoardReorderBand';
 
 import { WEEKDAYS } from './planningBoardGanttLayout';
 
@@ -39,5 +38,5 @@ export function forwardDueLabel(due: string | null): string | null {
 export function canReorderForwardBars(source: GanttBar, target: GanttBar): boolean {
   return source.item.itemId !== target.item.itemId && source.resource === target.resource &&
     !source.arrivalPending && !target.arrivalPending && !source.item.isCompleted && !target.item.isCompleted &&
-    planningBoardRankBand(source.item) === planningBoardRankBand(target.item);
+    samePlanningBoardReorderBand(source.item, target.item);
 }

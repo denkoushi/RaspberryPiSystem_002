@@ -20,6 +20,7 @@ export interface GrindingPlanningBoardDueScopeRequest {
   scopeRevision: string;
   scope: GrindingPlanningBoardDueScope;
   dueDate: string;
+  dueSource?: 'excel' | 'scaw';
 }
 
 export type GrindingPlanningBoardDueRequest =

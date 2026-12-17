@@ -102,7 +102,7 @@ async function resolveGrindingScanArrivalItem(
   return selectGrindingScanArrivalItem(current.byItemId.values(), source.matchesProductNo, source.policy);
 }
 
-const arrivalItemKey = (item: GrindingPlanningBoardItem) => item.parentItemId ?? item.itemId;
+export const arrivalItemKey = (item: GrindingPlanningBoardItem) => item.parentItemId ?? item.itemId;
 
 /**
  * Reads, without writing, whether the item the next arrival scan would mark already has a recorded
@@ -114,12 +114,26 @@ export async function readGrindingScanArrivalState(scanned: string, siteKey: str
   if (!source) return null;
   const item = await resolveGrindingScanArrivalItem(prisma, siteKey, source);
   if (!item) return null;
-  const where = { csvDashboardId: PRODUCTION_SCHEDULE_DASHBOARD_ID, siteKey, itemKey: { in: [...new Set([item.itemId, arrivalItemKey(item)])] } };
+  const hasArrival = await readRecordedArrivals(siteKey, [item]);
+  return { itemId: item.itemId, sourceRowId: item.sourceRowId, processOrder: item.processOrder, arrived: hasArrival(item) };
+}
+
+/**
+ * Whether each of `items` has a recorded arrival (a scan or board press, or an arrived first process), under
+ * its own key or the key an arrival is written to (a piece's parent).
+ */
+export async function readRecordedArrivals(siteKey: string, items: readonly GrindingPlanningBoardItem[]) {
+  const recorded = items.length ? await readRecordedArrivalKeys(siteKey, items.flatMap((item) => [item.itemId, arrivalItemKey(item)])) : new Set<string>();
+  return (item: GrindingPlanningBoardItem) => recorded.has(item.itemId) || recorded.has(arrivalItemKey(item));
+}
+
+async function readRecordedArrivalKeys(siteKey: string, itemKeys: readonly string[]) {
+  const where = { csvDashboardId: PRODUCTION_SCHEDULE_DASHBOARD_ID, siteKey, itemKey: { in: [...new Set(itemKeys)] } };
   const [manual, firstProcess] = await Promise.all([
-    prisma.productionScheduleGrindingPlanningBoardArrival.findFirst({ where, select: { id: true } }),
-    prisma.productionScheduleGrindingPlanningBoardFirstProcessArrival.findFirst({ where: { ...where, state: 'arrived' }, select: { id: true } })
+    prisma.productionScheduleGrindingPlanningBoardArrival.findMany({ where, select: { itemKey: true } }),
+    prisma.productionScheduleGrindingPlanningBoardFirstProcessArrival.findMany({ where: { ...where, state: 'arrived' }, select: { itemKey: true } })
   ]);
-  return { itemId: item.itemId, processOrder: item.processOrder, arrived: Boolean(manual || firstProcess) };
+  return new Set([...manual, ...firstProcess].map((entry) => entry.itemKey));
 }
 
 type GrindingArrivalResult =

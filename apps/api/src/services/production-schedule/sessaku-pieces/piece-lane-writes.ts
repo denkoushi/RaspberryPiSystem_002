@@ -1,3 +1,4 @@
+import { overrideBatchUpsertSql } from '../grinding-planning-board/override-batch-write.js';
 import { resolvePieceOverrideBase } from '../grinding-planning-board/piece-override-base.js';
 import { randomUUID } from 'node:crypto';
 import { Prisma, type ProductionScheduleGrindingPlanningBoardOverride as Override } from '@prisma/client';
@@ -144,29 +145,7 @@ export async function flushSiteItems(tx: Prisma.TransactionClient, states: Map<s
   const updatedAt = new Date();
   if (changed.length) {
     const started = performance.now();
-    // Each column is one bind, independent of lane size. Text dates preserve nulls
-    // and the old writer's UTC date/timestamp casts with the PostgreSQL adapter.
-    await tx.$executeRaw(Prisma.sql`
-      INSERT INTO "ProductionScheduleGrindingPlanningBoardOverride"
-        ("id", "csvDashboardId", "siteKey", "itemKey", "overrideResourceCd", "overrideDueDate", "overrideDueDateSetAt", "dueDateCleared",
-         "orderPinned", "entered", "specialDueKind", "specialDueExpiresAt", "alternateRank", "updatedAt")
-      SELECT k.id, ${PRODUCTION_SCHEDULE_DASHBOARD_ID}, k.site, k.item, k.resource, k.due::date, k.dueSetAt::timestamp, k.cleared,
-        k.pinned, k.entered, k.kind, k.expires::timestamp, k.rank, ${updatedAt}::timestamp
-      FROM unnest(${changed.map((r) => r.id)}::text[], ${changed.map((r) => r.siteKey)}::text[],
-        ${changed.map((r) => r.itemKey)}::text[], ${changed.map((r) => r.overrideResourceCd)}::text[],
-        ${changed.map((r) => r.overrideDueDate?.toISOString() ?? null)}::text[], ${changed.map((r) => r.overrideDueDateSetAt?.toISOString() ?? null)}::text[], ${changed.map((r) => r.dueDateCleared)}::boolean[],
-        ${changed.map((r) => r.orderPinned)}::boolean[], ${changed.map((r) => r.entered)}::boolean[], ${changed.map((r) => r.specialDueKind)}::text[],
-        ${changed.map((r) => r.specialDueExpiresAt?.toISOString() ?? null)}::text[], ${changed.map((r) => r.alternateRank)}::integer[])
-        AS k(id, site, item, resource, due, dueSetAt, cleared, pinned, entered, kind, expires, rank)
-      WHERE true
-      ON CONFLICT ("csvDashboardId", "siteKey", "itemKey") DO UPDATE SET
-        "overrideResourceCd" = EXCLUDED."overrideResourceCd", "overrideDueDate" = EXCLUDED."overrideDueDate",
-        "overrideDueDateSetAt" = EXCLUDED."overrideDueDateSetAt",
-        "dueDateCleared" = EXCLUDED."dueDateCleared", "orderPinned" = EXCLUDED."orderPinned", "entered" = EXCLUDED."entered",
-        "specialDueKind" = EXCLUDED."specialDueKind", "specialDueExpiresAt" = EXCLUDED."specialDueExpiresAt",
-        "alternateRank" = EXCLUDED."alternateRank", "updatedAt" = EXCLUDED."updatedAt",
-        "version" = "ProductionScheduleGrindingPlanningBoardOverride"."version" + 1
-    `);
+    await tx.$executeRaw(overrideBatchUpsertSql(changed, Prisma.sql`${updatedAt}::timestamp`));
     for (const row of changed) row.updatedAt = updatedAt;
     if (audit?.timing) {
       audit.timing.placementUpsertMs += performance.now() - started;

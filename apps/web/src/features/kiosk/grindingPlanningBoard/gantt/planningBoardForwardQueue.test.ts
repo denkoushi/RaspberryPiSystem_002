@@ -40,6 +40,15 @@ describe('forward queue helpers', () => {
     expect(forwardQueueWindow(layout(entries), entries[11]!).map(({ position }) => position)).toEqual(Array.from({ length: 12 }, (_, i) => i + 1));
     expect(forwardQueueWindow(layout(entries), bar('missing'))).toEqual([]);
   });
+  it('does not reorder across the entered band, matching the API band (planningBoardRankBand(item, true))', () => {
+    const entered = bar('entered', today, { item: item({ itemId: 'entered', entered: true }) });
+    const enteredOther = bar('entered-other', today, { item: item({ itemId: 'entered-other', entered: true }) });
+    const waiting = bar('waiting', today + 1);
+    expect(canReorderForwardBars(entered, waiting)).toBe(false);
+    expect(canReorderForwardBars(waiting, entered)).toBe(false);
+    expect(canReorderForwardBars(entered, enteredOther)).toBe(true);
+    expect(canReorderForwardBars(waiting, bar('waiting-other', today + 2))).toBe(true);
+  });
   it('inserts unarrived jobs at saved slots while keeping arrived jobs in start order', () => {
     const first = bar('first', today);
     const later = bar('later', today + 1);

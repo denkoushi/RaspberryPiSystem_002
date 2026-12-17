@@ -4191,6 +4191,23 @@ describe('ProductionScheduleGrindingPlanningBoardPage', () => {
     }
   });
 
+  it('納期保存が 400 で断られたらサーバーの理由を出す', async () => {
+    const detail = { fseiban: '26-1041', machineName: null, dueDate: '2026-09-15', processingTypeDueDates: [], parts: [] };
+    mocks.dueDetail.mockReturnValue({ data: { original: detail, alternate: detail,
+      sourceGenerationToken: 'source-due-1', scopeRevision: 'scope-due-1' },
+      isLoading: false, isError: false, refetch: vi.fn().mockResolvedValue({ isError: false }) });
+    mocks.dueScope.mockRejectedValueOnce({ isAxiosError: true,
+      response: { status: 400, data: { errorCode: 'PAST_DUE_DATE', message: '過去の日付は指定できません' } } });
+    renderSeibanBoard();
+    fireEvent.click(screen.getAllByRole('button', { name: '製番登録ペインを開く' })[0]);
+    const drawer = screen.getByRole('dialog', { name: '製番登録' });
+    fireEvent.click(within(drawer).getByRole('button', { name: '製番26-1041の納期詳細を開く' }));
+    fireEvent.click(screen.getByRole('button', { name: /納期日:/ }));
+    fireEvent.click(within(screen.getByRole('dialog', { name: '納期日' })).getByRole('button', { name: '今日' }));
+    expect(await screen.findAllByText('過去の日付は指定できません')).not.toHaveLength(0);
+    expect(screen.queryByText(/時間をおいて再試行/)).not.toBeInTheDocument();
+  });
+
   it('元割当の納期詳細は参照表示にして日付変更を無効にする', () => {
     const detail = {
       fseiban: '26-1041',

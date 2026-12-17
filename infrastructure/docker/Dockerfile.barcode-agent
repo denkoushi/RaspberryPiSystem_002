@@ -12,6 +12,7 @@ FROM python:3.13-slim AS builder
 WORKDIR /build
 ENV PYTHONDONTWRITEBYTECODE=1
 ENV PYTHONUNBUFFERED=1
+# login.defs and passwd: CVE-2026-150246, fixed by the Debian security update (#3780, #3787).
 RUN apt-get update && apt-get install -y --no-install-recommends \
     build-essential libffi-dev && rm -rf /var/lib/apt/lists/*
 RUN python -m venv /opt/venv
@@ -28,7 +29,7 @@ ENV PYTHONUNBUFFERED=1
 ENV PATH="/opt/venv/bin:$PATH"
 RUN apt-get update \
     && apt-get install -y --only-upgrade --no-install-recommends \
-      gzip libc6 libc-bin libpcre2-8-0 libsqlite3-0 perl-base zlib1g libzstd1 \
+      login.defs passwd gzip libc6 libc-bin libpcre2-8-0 libsqlite3-0 perl-base zlib1g libzstd1 \
       libssl3t64 openssl openssl-provider-legacy \
     && for package in libssl3t64 openssl openssl-provider-legacy; do \
       version="$(dpkg-query -W -f='${Version}' "$package")"; \

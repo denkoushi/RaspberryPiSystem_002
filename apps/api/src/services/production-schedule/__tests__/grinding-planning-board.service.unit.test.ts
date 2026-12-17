@@ -3,6 +3,7 @@ import { readSessakuPieceGeneration } from '../sessaku-pieces/piece-key.js';
 import { PRODUCTION_SCHEDULE_DASHBOARD_ID } from '../constants.js';
 import { enrichRowsWithProcessArrival } from '../process-arrival.service.js';
 import { createHash } from 'node:crypto';
+import type { Prisma } from '@prisma/client';
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -1969,6 +1970,17 @@ describe('grinding planning board service orchestration', () => {
 describe('bulk grinding resource order service', () => {
   const revision = JSON.stringify({ boardVersion: 0, orderHash: createHash('sha256').update(JSON.stringify(['ORDER-A'])).digest('hex') });
   let items: Array<{ itemId: string; itemRevision: string; version: number; sourceRowId: string; fseiban: string; originalResourceCd: string; effectiveResourceCd: string; isCompleted: boolean }>;
+  const writeRanks = vi.fn((sql: Prisma.Sql) => {
+    const keys = sql.values[4] as string[];
+    const pins = sql.values[9] as boolean[];
+    const ranks = sql.values[13] as number[];
+    const saved = keys.map((itemKey, i) => ({ itemKey, alternateRank: ranks[i], orderPinned: pins[i], version: 1 }));
+    mocks.prisma.productionScheduleGrindingPlanningBoardOverride.findMany.mockImplementationOnce(async ({ where }) => {
+      expect(where).toEqual({ csvDashboardId: sql.values[0], siteKey: 'site-a', itemKey: { in: keys } });
+      return saved.reverse(); // Prisma does not guarantee the order of the reloaded rows.
+    });
+    return saved.length;
+  });
   beforeEach(() => {
     vi.clearAllMocks();
     clearLeaderboardMaterializedWinnerCacheForTests();
@@ -1978,6 +1990,8 @@ describe('bulk grinding resource order service', () => {
     const rows = [mocks.sourceRow, second];
     items = rows.map((row) => ({ itemId: mocks.buildGrindingPlanningBoardRowItemId(row.rowData), itemRevision: `revision-${row.id}`,
       version: 0, sourceRowId: row.id, fseiban: 'ORDER-A', originalResourceCd: '305', effectiveResourceCd: '305', isCompleted: false }));
+    mocks.prisma.$executeRaw.mockImplementation(async (sql: Prisma.Sql | TemplateStringsArray) =>
+      'sql' in sql && sql.sql.includes('INSERT INTO "ProductionScheduleGrindingPlanningBoardOverride"') ? writeRanks(sql) : 0);
     mocks.prisma.$queryRaw.mockImplementation(async (strings: unknown) => {
       const query = Array.isArray(strings) ? strings.join(' ') : JSON.stringify(strings);
       if (query.includes('overrideResourceCd') && query.includes('BTRIM')) return [];
@@ -2172,7 +2186,8 @@ describe('bulk grinding resource order service', () => {
     expect(result.items.map((item) => item.itemId)).toEqual([hidden.itemId, source!.itemId, target!.itemId]);
     expect(result.items.map((item) => item.alternateRank)).toEqual([1, 2, 3]);
     expect(new Set(result.items.map((item) => item.alternateRank)).size).toBe(3);
-    expect(mocks.prisma.$executeRaw).toHaveBeenCalledTimes(2);
+    // The rank upsert now joins SET LOCAL and the advisory lock on $executeRaw.
+    expect(mocks.prisma.$executeRaw).toHaveBeenCalledTimes(3);
     const [[jitSql], [advisorySql, lockIds]] = mocks.prisma.$executeRaw.mock.calls;
     expect(jitSql.join(' ')).toBe('SET LOCAL jit = off');
     expect(advisorySql.join(' ')).toContain('pg_advisory_xact_lock');
@@ -2183,8 +2198,9 @@ describe('bulk grinding resource order service', () => {
     expect(winnerQueries[0]![0]).toMatchObject({ values: expect.arrayContaining([['ORDER-A']]) });
 
     expect(result.items.find((item) => item.itemId === hidden.itemId)?.alternateRank).toBe(hidden.alternateRank);
-    expect(mocks.prisma.productionScheduleGrindingPlanningBoardOverride.upsert.mock.calls.map(([args]) => args.create.itemKey))
-      .toEqual([hidden.itemId, source!.itemId, target!.itemId]);
+    expect(writeRanks).toHaveBeenCalledOnce();
+    expect(writeRanks.mock.calls[0]![0].values[4]).toEqual([hidden.itemId, source!.itemId, target!.itemId]);
+    expect(mocks.prisma.productionScheduleGrindingPlanningBoardOverride.upsert).not.toHaveBeenCalled();
   });
 
   it.each(['drag', 'bulk'] as const)('preserves the slot of a seiban hidden by scheduleSource during %s', async (method) => {
@@ -2217,8 +2233,10 @@ describe('bulk grinding resource order service', () => {
       : await updateGrindingPlanningBoardResourceOrderBulk({ siteKey: 'site-a', scheduleSource: 'dCompany', sourceRevision, resourceCd: '305',
         items: [source!, target!].map((item) => ({ itemId: item.itemId, itemRevision: item.itemRevision, overrideVersion: 0 })) });
     expect(result.items.map((item) => item.itemId)).toEqual([source!.itemId, target!.itemId]);
-    expect(mocks.prisma.productionScheduleGrindingPlanningBoardOverride.upsert.mock.calls.map(([args]) => [args.create.itemKey, args.create.alternateRank]))
-      .toEqual([[source!.itemId, 1], [hidden.itemId, 2], [target!.itemId, 3]]);
+    expect(writeRanks).toHaveBeenCalledOnce();
+    const { values } = writeRanks.mock.calls[0]![0];
+    expect(values[4]).toEqual([source!.itemId, hidden.itemId, target!.itemId]);
+    expect(values[13]).toEqual([1, 2, 3]);
     expect(mocks.prisma.productionScheduleGrindingPlanningBoardState.update).not.toHaveBeenCalled();
     expect(state.seibanOrder).toEqual(['ORDER-A', 'HIDDEN']);
   });
@@ -2253,7 +2271,12 @@ describe('bulk grinding resource order service', () => {
         alternateRank: 7, specialDueKind: null, specialDueExpiresAt: null, version: { increment: 1 } }
     }));
     await updateGrindingPlanningBoardResourceOrderBulk(payload);
-    expect(mocks.prisma.productionScheduleGrindingPlanningBoardOverride.upsert).toHaveBeenLastCalledWith(expect.objectContaining({ update: expect.objectContaining({ orderPinned: true }) }));
+    expect(writeRanks).toHaveBeenCalledOnce();
+    const { values } = writeRanks.mock.calls[0]![0];
+    expect(values.slice(4, 11)).toEqual([
+      payload.items.map((item) => item.itemId), [null, '305'], [null, previous.overrideDueDate.toISOString()],
+      [null, previous.overrideDueDateSetAt.toISOString()], [null, false], [false, true], [false, true]
+    ]);
   });
   it.each(['itemRevision', 'overrideVersion', 'completed', 'duplicate'] as const)('rejects invalid pins (%s) before any write', async (failure) => {
     const payload = { ...request(), pinned: true };
@@ -2272,12 +2295,25 @@ describe('bulk grinding resource order service', () => {
     expect(result.items.map((item) => item.itemId)).toEqual(payload.items.map((item) => item.itemId));
     expect(result.items.map((item) => item.alternateRank)).toEqual([1, 2]);
     expect(result.items.every((item) => item.version === 1 && item.itemRevision.startsWith('saved-'))).toBe(true);
-    expect(mocks.prisma.productionScheduleGrindingPlanningBoardOverride.upsert).toHaveBeenCalledTimes(2);
+    expect(mocks.prisma.productionScheduleGrindingPlanningBoardOverride.upsert).not.toHaveBeenCalled();
+    expect(writeRanks).toHaveBeenCalledOnce();
+    const { sql, values } = writeRanks.mock.calls[0]![0];
+    expect(values[4]).toEqual(payload.items.map((item) => item.itemId));
+    expect(values[13]).toEqual([1, 2]);
+    expect(sql).toContain('FROM unnest(');
+    expect(sql).toContain('ON CONFLICT ("csvDashboardId", "siteKey", "itemKey") DO UPDATE SET');
+    expect(sql).toContain('"version" = "ProductionScheduleGrindingPlanningBoardOverride"."version" + 1');
+    expect(values[1]).toBeInstanceOf(Date);
+    expect(sql).not.toContain('RETURNING');
+    const reads = mocks.prisma.productionScheduleGrindingPlanningBoardOverride.findMany.mock.invocationCallOrder;
+    expect(reads.filter((order) => order > writeRanks.mock.invocationCallOrder[0]!)).toHaveLength(1);
     expect(mocks.acquireParentRowLock).not.toHaveBeenCalled();
   });
   it('locks multiple parents with exactly two SQL calls in sorted row order', async () => {
     await updateGrindingPlanningBoardResourceOrderBulk(request());
-    expect(mocks.prisma.$executeRaw).toHaveBeenCalledTimes(1);
+    // $executeRaw handles the advisory lock and rank upsert; the second parent lock remains a FOR UPDATE query.
+    expect(mocks.prisma.$executeRaw).toHaveBeenCalledTimes(2);
+    expect(writeRanks).toHaveBeenCalledOnce();
     const [advisorySql, lockIds] = mocks.prisma.$executeRaw.mock.calls[0]!;
     expect(advisorySql.join(' ')).toContain('pg_advisory_xact_lock');
     expect(lockIds).toEqual(['source-row-1', 'source-row-2'].map((id) => createHash('sha256').update(id).digest().readBigInt64BE(0)));
@@ -2303,6 +2339,7 @@ describe('bulk grinding resource order service', () => {
       statusCode: 409, code: 'STALE_PLANNING_BOARD_ITEM', message: '元行が消滅しています。再読み込みしてください'
     });
     expect(mocks.prisma.productionScheduleGrindingPlanningBoardOverride.upsert).not.toHaveBeenCalled();
+    expect(writeRanks).not.toHaveBeenCalled();
   });
   it.each(['resource', 'itemRevision', 'overrideVersion', 'sourceRevision', 'completed'] as const)('rejects %s before any rank is written', async (failure) => {
     const payload = request();
@@ -2313,6 +2350,7 @@ describe('bulk grinding resource order service', () => {
     if (failure === 'completed') items[0]!.isCompleted = true;
     await expect(updateGrindingPlanningBoardResourceOrderBulk(payload)).rejects.toMatchObject({ statusCode: 409 });
     expect(mocks.prisma.productionScheduleGrindingPlanningBoardOverride.upsert).not.toHaveBeenCalled();
+    expect(writeRanks).not.toHaveBeenCalled();
   });
   it('rejects duplicate items before a transaction', async () => {
     const payload = request(); payload.items[1] = payload.items[0]!;

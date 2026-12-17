@@ -162,9 +162,9 @@ export function useOfflineCandidates(params: { plant?: PlanningBoardPlant; categ
   const request = useRequest();
   return useOfflineRead('candidates', params, (signal) => request<GrindingPlanningBoardSeibanCandidatesResponse>(`${base}/seiban-candidates`, signal, (data) => Array.isArray(data.candidates), params), options?.enabled);
 }
-export function useOfflineDueDetail(fseiban: string | null) {
+export function useOfflineDueDetail(fseiban: string | null, dueSource?: import('@raspi-system/shared-types').GrindingPlanningBoardDueScopeRequest['dueSource']) {
   const request = useRequest();
-  return useOfflineRead('due-detail', fseiban, (signal) => request<GrindingPlanningBoardDueScopeSnapshot>(`${base}/seiban/${encodeURIComponent(fseiban!)}/due-detail`, signal, (data) => data.alternate?.fseiban === fseiban && data.original?.fseiban === fseiban), !!fseiban, 300_000, true);
+  return useOfflineRead('due-detail', [fseiban, dueSource ?? null], (signal) => request<GrindingPlanningBoardDueScopeSnapshot>(`${base}/seiban/${encodeURIComponent(fseiban!)}/due-detail`, signal, (data) => data.alternate?.fseiban === fseiban && data.original?.fseiban === fseiban, dueSource ? { dueSource } : undefined), !!fseiban, 300_000, true);
 }
 export function useOfflineChips(parts: GrindingPlanningBoardProcessChipsRequest['parts'], scheduleSource?: GrindingPlanningBoardScheduleSource, plant?: PlanningBoardPlant) {
   const request = useRequest(); const { stagedRead, snapshot } = usePlanningBoardOffline();
@@ -288,8 +288,8 @@ export function usePlanningBoardPageQueries(params: KioskGrindingPlanningBoardQu
   const offlineResources = useOfflineResources(params.plant);
   const onlineResources = useKioskProductionScheduleResources({ plant: params.plant, pauseRefetch: true, enabled: !enabled });
   const resourcesQuery = enabled ? offlineResources : onlineResources;
-  const offlineDueDetail = useOfflineDueDetail(options.dueDetailFseiban);
-  const onlineDueDetail = useKioskGrindingPlanningBoardDueDetail(enabled ? null : options.dueDetailFseiban);
+  const offlineDueDetail = useOfflineDueDetail(options.dueDetailFseiban, params.dueSource);
+  const onlineDueDetail = useKioskGrindingPlanningBoardDueDetail(enabled ? null : options.dueDetailFseiban, params.dueSource);
   const dueDetailQuery = enabled ? offlineDueDetail : onlineDueDetail;
   return { boardQuery, loadQuery, resourcesQuery, dueDetailQuery };
 }
