@@ -655,6 +655,61 @@ model PalletMachineIllustration {
   updatedAt        DateTime @updatedAt
 }
 
+model JigType {
+  id      String @id @default(uuid())
+  code    String @unique @db.VarChar(60)
+  name    String @db.VarChar(120)
+  enabled   Boolean  @default(true)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  slots     JigPlacementSlot[]
+}
+
+model JigSetupCamera {
+  resourceCd String @id @db.VarChar(20)
+  cameraId   String
+  camera     PalletTrackingCamera @relation(fields: [cameraId], references: [id], onDelete: Cascade)
+}
+
+model JigPlacementDraft {
+  clientDeviceId String @id
+  photoId        String @unique
+  fileKey        String
+  cameraId       String
+  fhincd         String @db.VarChar(120)
+  resourceCd     String @db.VarChar(20)
+  palletNo       Int
+}
+
+model JigPlacement {
+  id         String @id @default(uuid())
+  fhincd     String @db.VarChar(120)
+  resourceCd String @db.VarChar(20)
+  palletNo   Int
+  cameraId   String
+  fileKey    String
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+  slots      JigPlacementSlot[]
+
+  @@unique([fhincd, resourceCd, palletNo])
+}
+
+model JigPlacementSlot {
+  placementId String
+  position    Int
+  jigTypeId   String
+  x           Float
+  y           Float
+  width       Float
+  height      Float
+  angle       Int
+  placement   JigPlacement @relation(fields: [placementId], references: [id], onDelete: Cascade)
+  jigType     JigType @relation(fields: [jigTypeId], references: [id], onDelete: Restrict)
+
+  @@id([placementId, position])
+}
+
 /// パレット上の現在アイテム（投影）
 model MachinePalletItem {
   id                String   @id @default(uuid())
@@ -7517,6 +7572,7 @@ model PalletTrackingCamera {
   lastErrorCode     String?
   lastErrorAt       DateTime?
 
+  jigCameras JigSetupCamera[]
   frames     PalletTrackingFrame[]
   detections PalletTrackingDetection[]
   objects    PalletTrackingObject[]

@@ -27,6 +27,7 @@ import { CallAutoSwitchLayout } from './features/webrtc/components/CallAutoSwitc
 import { AdminLayout } from './layouts/AdminLayout';
 import { KioskLayout } from './layouts/KioskLayout';
 import { uiTelemetry } from './lib/ui-telemetry';
+import { jigPlacementAdminRoute, kioskJigPlacementRoute } from './pages/jigPlacementRoutes';
 import { KioskAssemblyArrivalPage } from './pages/kiosk/KioskAssemblyArrivalPage';
 import { KioskAssemblyCheckSheetPage } from './pages/kiosk/KioskAssemblyCheckSheetPage';
 import { KioskAssemblyCheckSheetsPage } from './pages/kiosk/KioskAssemblyCheckSheetsPage';
@@ -281,9 +282,7 @@ const MobileScanBenchPage = lazy(() =>
   import('./pages/kiosk/MobileScanBenchPage').then((module) => ({ default: module.MobileScanBenchPage }))
 );
 
-function lazyRouteElement(element: ReactNode) {
-  return <Suspense fallback={<RouteLoadingScreen />}>{element}</Suspense>;
-}
+const lazyRouteElement = (element: ReactNode) => <Suspense fallback={<RouteLoadingScreen />}>{element}</Suspense>;
 const TabletInspectionDrawingCreatePage = lazy(() => import('./pages/kiosk/TabletInspectionDrawingCreatePage'));
 const TabletInspectionDrawingLibraryRoute = lazy(() => import('./features/part-measurement/inspection-drawing/TabletInspectionDrawingLibrary').then((module) => ({ default: module.TabletInspectionDrawingLibraryRoute })));
 
@@ -357,6 +356,7 @@ function App() {
             <Route path="/kiosk/mobile-placement/register" element={<Navigate to="/kiosk/mobile-placement" replace />} />
             <Route path="/kiosk/purchase-order-lookup" element={<PurchaseOrderLookupPage />} />
           </Route>
+          <Route {...kioskJigPlacementRoute} />
           <Route path="/kiosk/pallet-visualization" element={<KioskPalletVisualizationPage />} />
           <Route path="/kiosk/documents" element={<KioskDocumentsPage />} />
           <Route path={KIOSK_ASSEMBLY_CHECK_SHEETS_PATH} element={<KioskAssemblyCheckSheetsPage />} />
@@ -544,6 +544,7 @@ function App() {
         <Route path="visualization-dashboards" element={<Navigate to="/admin/data-boards?type=graph" replace />} />
         <Route path="pallet-machine-illustrations" element={lazyRouteElement(<PalletMachineIllustrationsPage />)} />
         <Route path="machine-signal" element={lazyRouteElement(<MachineSignalAdminPage />)} />
+        <Route path={jigPlacementAdminRoute.path} element={lazyRouteElement(jigPlacementAdminRoute.element)} />
         <Route path="pallet-tracking-cameras" element={lazyRouteElement(<PalletTrackingCamerasPage />)} />
         <Route path="gmail">
           <Route path="config" element={lazyRouteElement(<GmailConfigPage />)} />
