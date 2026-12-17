@@ -4,6 +4,7 @@ import { z } from 'zod';
 
 import { ApiError } from '../../lib/errors.js';
 import { logger } from '../../lib/logger.js';
+import { isUniqueConstraintViolation, throwIfPrismaNotFound } from '../../lib/prisma-errors.js';
 import { prisma } from '../../lib/prisma.js';
 import { retryOnSerializationFailure } from '../../lib/serialization-failure.js';
 import { toUpperTrimmedCode } from '../../lib/string-normalize.js';
@@ -53,8 +54,7 @@ function placementConflict(): never {
 }
 
 function rethrowConflict(error: unknown): never {
-  const code = (error as { code?: string } | null)?.code;
-  if (code === 'P2002') placementConflict();
+  if (isUniqueConstraintViolation(error)) placementConflict();
   throw error;
 }
 
@@ -66,9 +66,8 @@ export async function writeJigType(data: z.infer<typeof jigTypeSchema>, id?: str
   try {
     return id ? await prisma.jigType.update({ where: { id }, data }) : await prisma.jigType.create({ data });
   } catch (error) {
-    const code = (error as { code?: string }).code;
-    if (code === 'P2002') throw new ApiError(409, '同じ治具コードがあります');
-    if (code === 'P2025') throw new ApiError(404, '治具がありません');
+    if (isUniqueConstraintViolation(error)) throw new ApiError(409, '同じ治具コードがあります');
+    throwIfPrismaNotFound(error, '治具がありません');
     throw error;
   }
 }

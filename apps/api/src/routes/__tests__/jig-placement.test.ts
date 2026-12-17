@@ -43,7 +43,8 @@ let cameraId: string;
 const photoId = 'eb65b402-482a-40d4-99f5-d80671777bff';
 const jigTypeId = 'c429be5c-4cda-4c7f-8430-ebe6a6b63e35';
 const key = { resourceCd: '3105', fhincd: 'HB-21470-03', palletNo: 1 };
-const serializationFailure = () => new Prisma.PrismaClientKnownRequestError('conflict', { code: 'P2034', clientVersion: '7' });
+const prismaError = (code: string) => new Prisma.PrismaClientKnownRequestError('conflict', { code, clientVersion: '7' });
+const serializationFailure = () => prismaError('P2034');
 const slot = { jigTypeId, angle: 90, x: 0, y: 0.5, width: 1, height: 0.5 };
 const payload = { ...key, photoId, expectedUpdatedAt: null, slots: [slot] };
 const kiosk = '/kiosk/jig-placement';
@@ -104,7 +105,7 @@ describe('治具配置の権限と台帳', () => {
     expect(db.jigType.update).toHaveBeenCalledWith({ where: { id: jigTypeId }, data });
   });
   it('重複コードを409にする', async () => {
-    db.jigType.create.mockRejectedValue({ code: 'P2002' });
+    db.jigType.create.mockRejectedValue(prismaError('P2002'));
     const response = await app.inject({ method: 'POST', url: admin + '/types', headers,
       payload: { name: 'バイス', code: 'V', enabled: true } });
     expect(response.statusCode).toBe(409);
@@ -258,7 +259,7 @@ describe('スキャン・撮影・保存', () => {
     expect(store.delete).toHaveBeenCalledWith('old.jpg', { integrity: true });
   });
   it.each(['P2034', 'P2002'])('DB競合 %s を409にする', async code => {
-    db.$transaction.mockRejectedValue(code === 'P2034' ? serializationFailure() : { code });
+    db.$transaction.mockRejectedValue(code === 'P2034' ? serializationFailure() : prismaError(code));
     const res = await app.inject({ method: 'PUT', url, payload });
     expect(res.statusCode).toBe(409);
     expect(res.json().message).toBe('ほかの端末で配置が変わりました');
