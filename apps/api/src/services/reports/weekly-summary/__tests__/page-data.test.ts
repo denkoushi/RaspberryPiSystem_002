@@ -10,8 +10,8 @@ describe('formatPeriod / buildLabels', () => {
   });
   it('送信日の前日を時点とし、自主検査の期間をさかのぼる', () => {
     const labels = buildLabels('2026-12-02', ['2026-11-02', '2026-12-01'], 90);
-    expect(labels).toEqual({ asOf: '2026/12/01', selfPeriod: '2026/09/03〜12/01', dailyPeriod: '2026/11/02〜12/01' });
-    expect(buildLabels('2027-01-02', [], 30)).toEqual({ asOf: '2027/01/01', selfPeriod: '2026/12/03〜2027/01/01', dailyPeriod: '' });
+    expect(labels).toEqual({ asOf: '2026/12/01', selfPeriod: '2026/09/03〜12/01', dailyPeriod: '2026/11/02〜12/01', inventoryPeriod: '2026/09/14〜12/01' });
+    expect(buildLabels('2027-01-02', [], 30)).toEqual({ asOf: '2027/01/01', selfPeriod: '2026/12/03〜2027/01/01', dailyPeriod: '', inventoryPeriod: '2026/10/12〜2027/01/01' });
   });
 });
 
@@ -48,6 +48,7 @@ describe('buildWeeklySummaryPageData', () => {
     const data = buildWeeklySummaryPageData(
       {
         self: { periodDays: 90, parts: [], policy: { cpkThreshold: 1.67, minimumSampleCount: 10, requiredConsecutiveLots: 5 } } as never,
+        inventory: makePageData(NORMAL).inventory,
         coverage: {
           machines: [{
             machineName: '試験機種',

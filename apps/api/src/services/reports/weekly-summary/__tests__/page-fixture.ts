@@ -1,3 +1,4 @@
+import { aggregateInventoryUsage, inventoryPeriod } from '../inventory-usage.js';
 import { assembleWeeklySummaryPageData, type RawPageData, type WeeklySummaryPageData } from '../page-data.js';
 
 type RawPart = RawPageData['self']['parts'][number];
@@ -58,7 +59,8 @@ export function makePageData(s: FixtureSize, texts: { name?: string } = {}): Wee
       g: Array.from({ length: s.riggings }, (_, i) => ({ k: `G${i}`, nm: `治具${String(i).padStart(4, '0')}`, loc: ['HS北', 'FJV', 'MCR北', 'N7東'][i % 4]!, c: cells(i, s.daily, ['o', 'a']) })),
       k: Array.from({ length: s.instruments }, (_, i) => ({ k: `K${i}`, nm: `計器${String(i).padStart(4, '0')}`, c: cells(i, s.daily, ['r', 't']) })),
     },
-    labels: { asOf: '2026/12/01', selfPeriod: '2026/09/02〜12/01', dailyPeriod: '2026/11/02〜12/01' },
+    inventory: aggregateInventoryUsage([], [], inventoryPeriod('2026-12-02').end),
+    labels: { inventoryPeriod: '2026/09/14〜12/01', asOf: '2026/12/01', selfPeriod: '2026/09/02〜12/01', dailyPeriod: '2026/11/02〜12/01' },
     resourceNames: { '305': 'テスト機A', '586': 'テスト機B' },
   });
 }

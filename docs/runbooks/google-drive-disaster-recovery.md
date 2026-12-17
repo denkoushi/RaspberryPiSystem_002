@@ -33,7 +33,7 @@ The Pi credential directory is dedicated to this lane. It contains the rclone co
 The runner includes the current application source and checked-out SHA, a Git bundle, a PostgreSQL custom-format dump, and the settings and primary files required to rebuild the Business Pi 5. The fixed logical categories are:
 
 - `config/backup.json`, application/web/Docker environment files, certificate files, backup-only SSH authority, and release configuration;
-- primary photos, PDFs, inspection drawings, assembly procedure images, measuring-instrument genre images, pallet-machine illustrations, CSV dashboards, and the integrity catalog; and
+- primary photos, PDFs, inspection drawings, assembly procedure images, measuring-instrument genre images, pallet-machine illustrations, jig placement reference photos, CSV dashboards, and the integrity catalog; and
 - assembly check-sheet Excel originals (`storage/assembly-check-sheet-sources`), protected by Google Drive DR like `procedure-materials` and excluded from Dropbox recommendations;
 - the generated PostgreSQL dump and Git bundle in the run's private staging area.
 

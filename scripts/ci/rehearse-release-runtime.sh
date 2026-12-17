@@ -218,6 +218,7 @@ required = {
     '/app/storage/work-instruction-assets',
     '/app/storage/measuring-instrument-genres',
     '/app/storage/pallet-machine-illustrations',
+    '/app/storage/jig-placement',
     '/app/storage/csv-dashboards',
     '/app/storage/reports',
     '/app/storage/pallet-tracking',

@@ -1,3 +1,5 @@
+import { Link } from 'react-router-dom';
+
 import { getResolvedClientKey } from '../../api/client';
 import {
   BarcodeScanModal,
@@ -27,6 +29,7 @@ export function KioskPalletVisualizationPage() {
 
       <div className="flex shrink-0 flex-wrap items-center justify-between gap-2">
         <h1 className="text-lg font-bold text-emerald-200">パレット可視化</h1>
+        <Link className="rounded-lg bg-slate-700 px-3 py-2.5" to="/kiosk/pallet-visualization/jig-placement">治具配置</Link>
         {ctrl.boardQuery.isError ? (
           <span className="text-sm text-red-300">読み込みに失敗しました</span>
         ) : ctrl.boardQuery.isFetching ? (

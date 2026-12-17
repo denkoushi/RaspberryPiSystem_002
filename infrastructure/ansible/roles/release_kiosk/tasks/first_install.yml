@@ -121,17 +121,20 @@
     # Preserve an existing desktop daemon; start a new one explicitly below.
     ibus_reconcile_on_deploy: false
 
+- name: Choose the display environment for starting IBus in the active desktop
+  ansible.builtin.set_fact:
+    # ibus-daemon names its bus address file after WAYLAND_DISPLAY; without it ibus-wayland cannot connect.
+    release_kiosk_first_install_ibus_env: "{{ {'DISPLAY': ':0'} | combine({'WAYLAND_DISPLAY': 'wayland-0'} if kiosk_display_backend | default('x11') == 'wayland' else {}) }}"
+
 - name: Start IBus in the already active desktop when it was absent
   ansible.builtin.command: /usr/local/bin/ibus-process-owner.sh
-  environment:
-    DISPLAY: ':0'
+  environment: '{{ release_kiosk_first_install_ibus_env }}'
   become_user: '{{ ansible_user }}'
   when: release_kiosk_first_install_ibus.rc == 1
 
 - name: Initialize the Japanese input engine in the active desktop
   ansible.builtin.command: /usr/local/bin/ibus-kiosk-init.sh
-  environment:
-    DISPLAY: ':0'
+  environment: '{{ release_kiosk_first_install_ibus_env }}'
   become_user: '{{ ansible_user }}'
   changed_when: true
 

@@ -60,6 +60,10 @@ pi5_phase3_storage_contract:
     suffix: pallet-machine-illustrations
     runtime_path: /app/storage/pallet-machine-illustrations
     mode: '0755'
+  - logical_key: jig-placement-storage
+    suffix: jig-placement
+    runtime_path: /app/storage/jig-placement
+    mode: '0755'
   - logical_key: csv-dashboard-storage
     suffix: csv-dashboards
     runtime_path: /app/storage/csv-dashboards

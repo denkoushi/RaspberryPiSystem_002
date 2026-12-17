@@ -3,7 +3,7 @@ import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { describe, expect, it, vi } from 'vitest';
 
 import { AdminLayout } from './AdminLayout';
-import { ADMIN_NAV_GROUPS, filterAdminNavGroups, findActiveAdminNav } from './adminNavigation';
+import { ADMIN_NAV_GROUPS, ALL_ADMIN_NAV_GROUPS, filterAdminNavGroups, findActiveAdminNav } from './adminNavigation';
 
 const logout = vi.fn();
 
@@ -40,6 +40,9 @@ describe('adminNavigation', () => {
     const targets = ADMIN_NAV_GROUPS.flatMap((group) => group.items.map((item) => item.to));
     expect(targets).toHaveLength(32);
     expect(new Set(targets).size).toBe(32);
+    const allTargets = ALL_ADMIN_NAV_GROUPS.flatMap((group) => group.items.map((item) => item.to));
+    expect(allTargets.sort()).toEqual([...targets, '/admin/jig-placement'].sort());
+    expect(targets).not.toContain('/admin/jig-placement');
     expect(findActiveAdminNav('/admin/stocktake')?.item.label).toBe('棚卸');
     expect(ADMIN_NAV_GROUPS.find((group) => group.id === 'ai')?.items.slice(-2)).toEqual([
       { label: '配膳写真', to: '/admin/placement-photos' },

@@ -4,6 +4,8 @@ import { loadWeeklySummaryPageData } from '../weekly-summary-report.service.js';
 import { buildWeeklySummaryJson } from '../weekly-summary-json.js';
 
 const db = vi.hoisted(() => ({
+  inventoryItem: { findMany: async () => [] },
+  inventoryTransaction: { findMany: async () => [], groupBy: async () => [] },
   clientDevice: { findMany: vi.fn() },
   clientInventory: { findMany: vi.fn() },
   networkDevice: { findMany: vi.fn() },

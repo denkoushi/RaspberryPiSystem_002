@@ -57,6 +57,7 @@ PRIMARY_STORAGE_RELATIVE_SOURCES = (
     ("knowledge-git", Path("storage/knowledge-git")),
     ("measuring-instrument-genres", Path("storage/measuring-instrument-genres")),
     ("pallet-machine-illustrations", Path("storage/pallet-machine-illustrations")),
+    ("jig-placement", Path("storage/jig-placement")),
     ("csv-dashboards", Path("storage/csv-dashboards")),
     ("reports", Path("storage/reports")),
     ("integrity-catalog", Path("storage/.integrity")),

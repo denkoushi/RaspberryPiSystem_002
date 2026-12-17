@@ -3,7 +3,7 @@ import { useMemo, useState } from 'react';
 import { haizenShelfName } from '../haizen/haizenShelfName';
 import { normalizeMachineName } from '../productionSchedule/machineName';
 
-import { alnumRows, dakuten, handakuten, kanaRows, matchesViewerSearch, normalizeViewerValue, normalizeViewerWords, pressViewerKey, viewerNextChars, viewerSearchFields, viewerShelfKeyRows } from './viewerSearch';
+import { BLANK_KEY, alnumRows, dakuten, handakuten, kanaRows, matchesViewerSearch, normalizeViewerValue, normalizeViewerWords, pressViewerKey, viewerNextChars, viewerSearchFields, viewerShelfKeyRows } from './viewerSearch';
 
 import type { ViewerSearchEntry, ViewerSearchWords } from './viewerSearch';
 import type { RegisteredShelfEntryDto } from '../../mobile-placement/registeredShelves/types';
@@ -11,7 +11,6 @@ import type { ReactElement } from 'react';
 
 /** Drawing every row would make each key press slow on the tablet. */
 export const MAX_SHOWN_HITS = 100;
-const BLANK = '\u3000';
 export const keyBase = 'h-[60px] rounded-[10px] border border-inv-line2 bg-inv-s2 p-0 font-extrabold disabled:border-[#141a24] disabled:bg-transparent disabled:text-[#3a4558]';
 const functionKeys = new Set(['゛', '゜', 'ー', '-', 'クリア', '⌫']);
 
@@ -20,7 +19,7 @@ export function ViewerSearchKeyboard({ keys, isEnabled, onKey, large = false, co
 }) {
   const base = large ? keyBase + ' !h-[68px]' : compact ? keyBase + ' !h-[52px]' : keyBase;
   return <div className={large ? 'grid grid-cols-10 gap-2' : compact ? 'grid grid-cols-[repeat(10,minmax(0,52px))] gap-1.5' : 'grid grid-cols-10 gap-1.5'}>
-    {keys.map((key, position) => key === BLANK
+    {keys.map((key, position) => key === BLANK_KEY
       ? <button key={position} type="button" tabIndex={-1} aria-hidden="true" disabled className={`${base} invisible`} />
       : <button key={position} type="button" aria-label={key === '⌫' ? '1文字消す' : undefined} disabled={!isEnabled(key)} onClick={() => onKey(key)}
         className={`${base} ${functionKeys.has(key) ? `${key === 'クリア' && !large ? (compact ? 'text-sm' : 'text-lg') : compact ? 'text-lg' : 'text-xl'} text-[#c9d2e0]` : large ? 'text-[32px] text-inv-text' : compact ? 'text-[22px] text-inv-text' : 'text-2xl text-inv-text'}`}>{key}</button>)}

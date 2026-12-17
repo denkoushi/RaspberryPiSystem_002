@@ -7,6 +7,7 @@ import {
   type ReductionItemInfo,
   type ReductionSessionRow,
 } from '../../../part-measurement/self-inspection-reduction/reduction-insights.aggregate.js';
+import { aggregateInventoryUsage, inventoryPeriod } from '../inventory-usage.js';
 import { buildWeeklySummaryPageData } from '../page-data.js';
 import { buildSelfInspectionPartSummary } from '../self-inspection.js';
 
@@ -91,6 +92,7 @@ describe('buildSelfInspectionPartSummary', () => {
     expect(summary.insight).toMatchObject({ lotCount: 2, metrics: { sampleCount: 2, outOfToleranceCount: 1 } });
     const data = buildWeeklySummaryPageData({
       self: { periodDays: 90, policy: DEFAULT_SELF_INSPECTION_REDUCTION_POLICY, parts: [summary] },
+      inventory: aggregateInventoryUsage([], [], inventoryPeriod('2026-12-01').end),
       coverage: { machines: [] },
       daily: { days: [], machines: [], riggings: [], instruments: [] },
     }, '2026-12-01', new Map());

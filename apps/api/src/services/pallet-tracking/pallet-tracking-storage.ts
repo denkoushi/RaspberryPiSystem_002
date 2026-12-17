@@ -5,5 +5,9 @@
 export const PALLET_FRAME_KEY_PREFIX = 'pallet-tracking';
 
 export function palletFrameKey(capturedAt: Date, id: string): string {
-  return `${PALLET_FRAME_KEY_PREFIX}/${capturedAt.toISOString().slice(0, 10).replaceAll('-', '/')}/${id}.jpg`;
+  return datedJpegKey(PALLET_FRAME_KEY_PREFIX, capturedAt, id);
+}
+
+export function datedJpegKey(prefix: string, capturedAt: Date, id: string): string {
+  return `${prefix}/${capturedAt.toISOString().slice(0, 10).replaceAll('-', '/')}/${id}.jpg`;
 }
