@@ -1,3 +1,4 @@
+import type { ProductionSchedulePlant } from '@raspi-system/shared-types';
 import type { PartMeasurementProcessGroup, Prisma } from '@prisma/client';
 
 import { MeasuringInstrumentLoanEventService } from '../measuring-instruments/measuring-instrument-loan-event.service.js';
@@ -107,6 +108,7 @@ export class SelfInspectionService {
   }
 
   async listSessions(query: {
+    plant?: ProductionSchedulePlant;
     productNo?: string;
     resourceCd?: string;
     processGroup?: PartMeasurementProcessGroup;
@@ -116,6 +118,7 @@ export class SelfInspectionService {
   }
 
   async listRecordApprovalSessions(query: {
+    plant?: ProductionSchedulePlant;
     productNo?: string;
     resourceCd?: string;
     processGroup?: PartMeasurementProcessGroup;
@@ -287,8 +290,8 @@ export class SelfInspectionService {
     return completeSelfInspectionSession(sessionId);
   }
 
-  async listPendingOutOfToleranceReviews() {
-    return listPendingSelfInspectionOutOfToleranceReviews();
+  async listPendingOutOfToleranceReviews(plant?: ProductionSchedulePlant) {
+    return listPendingSelfInspectionOutOfToleranceReviews(plant);
   }
 
   async approveOutOfToleranceReview(

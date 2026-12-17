@@ -249,6 +249,8 @@ export interface GrindingPlanningBoardResponse {
   laneRevisions?: GrindingPlanningBoardLaneRevisions;
   boardVersion: number;
   registeredFseibans: string[];
+  /** Registered order restricted to the selected plant for the seiban drawer. */
+  plantRegisteredFseibans?: string[];
   excelNonMachineFseibans?: string[];
   uncheckedFseibans: string[];
   seibanOrder: string[];

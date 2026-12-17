@@ -27,7 +27,7 @@ export function planningPlantScope(sendai: ReadonlySet<string>, plant: PlanningB
   const includes = (cd: string) => sendai.has(normalizeProductionScheduleResourceCd(cd)) === isSendai;
   const where = (resource = Prisma.sql`"CsvDashboardRow"."rowData"->>'FSIGENCD'`) => Prisma.sql`
     AND (UPPER(BTRIM(COALESCE(${resource}, ''), ${STRING_TRIM_CHARACTERS})) = ANY(${[...sendai]}::text[])) = ${isSendai}`;
-  return { includes, where };
+  return { plant, includes, where };
 }
 
 export type ReusablePlanningPayload = {
@@ -205,6 +205,7 @@ export function dateValue(value: unknown): Date | null {
 }
 
 export type PlanningSource = {
+  plantRegisteredFseibans?: string[];
   baseWhere: Prisma.Sql;
   generationToken: string;
   rows: WinnerRow[];
@@ -214,6 +215,7 @@ export type PlanningSource = {
 };
 
 export type PlanningSnapshotPayload = {
+  plantRegisteredFseibans?: string[];
   testBars?: GrindingPlanningBoardResponse['testBars'];
   laneRevisions?: GrindingPlanningBoardResponse['laneRevisions'];
   nextTestBarSequence?: number;

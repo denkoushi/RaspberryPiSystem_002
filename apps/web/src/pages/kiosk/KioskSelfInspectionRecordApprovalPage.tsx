@@ -12,6 +12,8 @@ import {
   useSelfInspectionRegistrationPolicy,
   useUpdateSelfInspectionRegistrationPolicy
 } from '../../api/hooks';
+import { KioskPlantToggleButton } from '../../features/kiosk/plant/KioskPlantToggleButton';
+import { useKioskPlant } from '../../features/kiosk/plant/useKioskPlant';
 import { SelfInspectionRecordApprovalDetail } from '../../features/part-measurement/selfInspectionRecordApproval/SelfInspectionRecordApprovalDetail';
 import { SelfInspectionRecordApprovalList } from '../../features/part-measurement/selfInspectionRecordApproval/SelfInspectionRecordApprovalList';
 import { SelfInspectionRecordApprovalToolbar } from '../../features/part-measurement/selfInspectionRecordApproval/SelfInspectionRecordApprovalToolbar';
@@ -42,9 +44,12 @@ export function KioskSelfInspectionRecordApprovalPage() {
   const [filter, setFilter] = useState<SelfInspectionRecordApprovalFilter>('active');
   const [productNo, setProductNo] = useState('');
   const [resourceCd, setResourceCd] = useState('');
+  const [plant, changePlant] = useKioskPlant();
+  // URL で開いた記録は、工場を切り替えるまでだけ一覧外でも選んだままにする。
+  const [urlSessionActive, setUrlSessionActive] = useState(true);
   const requestedSessionId = useMemo(
-    () => new URLSearchParams(location.search).get('sessionId'),
-    [location.search]
+    () => (urlSessionActive ? new URLSearchParams(location.search).get('sessionId') : null),
+    [location.search, urlSessionActive]
   );
   const [selectedId, setSelectedId] = useState<string | null>(() => requestedSessionId);
 
@@ -73,7 +78,7 @@ export function KioskSelfInspectionRecordApprovalPage() {
   const requireMeasuringInstrumentTag =
     registrationPolicyQuery.data?.requireMeasuringInstrumentTag ?? false;
 
-  const listParams = buildSelfInspectionRecordApprovalListParams(filter, productNo, resourceCd);
+  const listParams = { ...buildSelfInspectionRecordApprovalListParams(filter, productNo, resourceCd), plant };
   // The API hook accepts the domain's parameter model. Keeping this value as a
   // variable also lets the completed_records scope flow through older clients
   // during a rolling web/API deployment.
@@ -83,6 +88,7 @@ export function KioskSelfInspectionRecordApprovalPage() {
   // Invalidations remain warm even while the user is viewing ordinary records.
   const invalidationListQuery = useSelfInspectionInvalidations(
     {
+      plant,
       productNo: productNo.trim() || undefined,
       resourceCd: resourceCd.trim() || undefined
     },
@@ -306,6 +312,14 @@ export function KioskSelfInspectionRecordApprovalPage() {
     sessions
   ]);
 
+  const shownPlantRef = useRef(plant);
+  useEffect(() => {
+    if (shownPlantRef.current === plant) return;
+    shownPlantRef.current = plant;
+    setUrlSessionActive(false);
+    handleSelect(null);
+  }, [handleSelect, plant]);
+
   return (
     <div className="flex min-h-0 flex-1 flex-col gap-3 bg-slate-800 p-3 text-white">
       <SelfInspectionRecordApprovalToolbar
@@ -325,6 +339,7 @@ export function KioskSelfInspectionRecordApprovalPage() {
         policyMessage={policyMessage}
         onOpenPolicyDialog={handleOpenPolicyDialog}
         showPolicyControl={filter !== 'invalidated'}
+        plantControl={<KioskPlantToggleButton plant={plant} onPlantChange={changePlant} />}
       />
 
       <div className="grid min-h-0 flex-1 gap-3 lg:grid-cols-[22rem_1fr]">

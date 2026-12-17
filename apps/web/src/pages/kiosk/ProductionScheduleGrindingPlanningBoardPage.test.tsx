@@ -1869,6 +1869,17 @@ describe('ProductionScheduleGrindingPlanningBoardPage', () => {
         expect(mocks.overrides.mock.calls[0]?.[0].items[0]).toMatchObject({ itemId: 'a', itemRevision: 'revision-a-after-rank-3', overrideVersion: 3 });
       }
     });
+    it('sends the mount the screen showed when the editor moves a bar to another machine', async () => {
+      mocks.snapshot.mockImplementation(() => ({ data: fixture(), isLoading: false, isError: false, refetch: mocks.refetch }));
+      renderSeibanBoard();
+      fireEvent.click(screen.getByRole('button', { name: '資源CD', exact: true }));
+      fireEvent.click(within(screen.getByTestId('planning-board-item-a')).getByRole('button', { name: '資源CD 305を変更' }));
+      const editor = screen.getByRole('dialog', { name: '一括変更' });
+      fireEvent.click(within(editor).getByRole('button', { name: '資源CD 584へ変更' }));
+      fireEvent.click(within(editor).getByRole('button', { name: '適用' }));
+      await waitFor(() => expect(mocks.overrides).toHaveBeenCalled());
+      expect(mocks.overrides.mock.calls[0]?.[0].items[0]).toMatchObject({ itemId: 'a', resourceCd: '584', expectedMountedResourceCd: null });
+    });
     it('queues unrelated completion and applies a requested status change after the writes', async () => {
       let finish!: (value: unknown) => void;
       mocks.rank.mockReturnValue(new Promise((resolve) => { finish = resolve; }));
@@ -2498,7 +2509,7 @@ describe('ProductionScheduleGrindingPlanningBoardPage', () => {
     expect(laneIds('584')).toEqual(['c', 'a', 'd']);
     expect(laneIds(previousResource)).toEqual(['b']);
     expect(mocks.resourceMove).toHaveBeenCalledExactlyOnceWith({ scheduleSource: 'both', sourceRevision: 'board-1',
-      move: { itemId: 'a', resourceCd: '584', itemRevision: 'revision-a', overrideVersion: 2 },
+      move: { itemId: 'a', resourceCd: '584', itemRevision: 'revision-a', overrideVersion: 2, expectedMountedResourceCd: null },
       items: [
         { itemId: 'c', itemRevision: 'revision-c', overrideVersion: 2 },
         { itemId: 'a', itemRevision: 'revision-a', overrideVersion: 2 },
@@ -2622,7 +2633,7 @@ describe('ProductionScheduleGrindingPlanningBoardPage', () => {
     await waitFor(() => expect(screen.getByRole('button', { name: '↶ 戻す' })).toBeEnabled());
     if (scenario === 'empty lane') {
       expect(mocks.resourceMove).toHaveBeenCalledExactlyOnceWith({ scheduleSource: 'both', sourceRevision: 'board-1',
-        move: { itemId: 'a', resourceCd: '584', itemRevision: 'revision-a', overrideVersion: 2 },
+        move: { itemId: 'a', resourceCd: '584', itemRevision: 'revision-a', overrideVersion: 2, expectedMountedResourceCd: null },
         items: [{ itemId: 'a', itemRevision: 'revision-a', overrideVersion: 2 }] });
       expect(mocks.overrides).not.toHaveBeenCalled();
       expect(mocks.resourceOrderBulk).not.toHaveBeenCalled();

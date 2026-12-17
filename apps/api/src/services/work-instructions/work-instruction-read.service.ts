@@ -17,8 +17,9 @@ import type {
   UpsertWorkInstructionPartAliasInput,
   WorkInstructionRepository,
   WorkInstructionRowsQuery,
+  SetupPhotoQuery,
 } from './repositories/work-instruction-repository.port.js';
-import type { WorkInstructionFileStorePort } from './work-instruction-file-store.adapter.js';
+import type { SetupPhotoWidth, WorkInstructionFileStorePort } from './work-instruction-file-store.adapter.js';
 
 export type WorkInstructionAssetResponse = {
   asset: WorkInstructionAssetView;
@@ -83,14 +84,18 @@ export class WorkInstructionReadService {
     return this.repository.readRows(input);
   }
 
+  readSetupPhotos(input: SetupPhotoQuery) {
+    return this.repository.readSetupPhotos(input);
+  }
+
   readMessages(input: WorkInstructionImportMessagesQuery): Promise<ReadonlyArray<WorkInstructionImportMessageView>> {
     return this.repository.readImportMessages(input);
   }
 
-  async readAsset(assetId: string): Promise<WorkInstructionAssetResponse | null> {
+  async readAsset(assetId: string, thumbnailWidth?: SetupPhotoWidth): Promise<WorkInstructionAssetResponse | null> {
     const asset = await this.repository.readAsset(assetId);
     if (!asset || asset.status !== 'ACTIVE') return null;
-    const bytes = await this.files.read(asset);
+    const bytes = thumbnailWidth ? await this.files.read(asset, thumbnailWidth) : await this.files.read(asset);
     return { asset, bytes };
   }
 }

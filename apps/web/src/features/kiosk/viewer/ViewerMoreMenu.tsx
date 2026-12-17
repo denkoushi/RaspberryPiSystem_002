@@ -13,7 +13,7 @@ const viewerMoreTiles = [
 ] as const;
 
 export type ViewerMenuTab = typeof viewerMoreTiles[number]['id'];
-export type ViewerMoreTab = Exclude<ViewerMenuTab, 'inspectionDrawing' | 'signage'>;
+export type ViewerMoreTab = Exclude<ViewerMenuTab, 'inspectionDrawing' | 'signage' | 'setupPhotos'>;
 
 export default function ViewerMoreMenu({ onClose, onSelect }: { onClose: () => void; onSelect: (tab: ViewerMenuTab) => void }) {
   return <Dialog isOpen onClose={onClose} title="ほかの画面"

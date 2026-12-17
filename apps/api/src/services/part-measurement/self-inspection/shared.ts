@@ -1,3 +1,7 @@
+import { getResourceCategoryPolicy, isProductionScheduleGrindingResourceCd, type ResourceCategoryPolicy } from '../../production-schedule/policies/resource-category-policy.service.js';
+import type { ProductionSchedulePlant } from '@raspi-system/shared-types';
+import { getSendaiResourceCds } from '../../production-schedule/resource-master.service.js';
+import { planningPlantScope } from '../../production-schedule/grinding-planning-board/shared.js';
 import { Prisma } from '@prisma/client';
 import type {
   PartMeasurementProcessGroup,
@@ -20,6 +24,39 @@ import {
 export type SelfInspectionTemplate = Prisma.PartMeasurementTemplateGetPayload<{
   include: typeof partMeasurementTemplateFullInclude;
 }>;
+
+/** 資源CDが仙台の機械か。工場の分け方は製番ボードと同じ planningPlantScope に従う。 */
+export function isSendaiResourceCd(sendai: ReadonlySet<string>, resourceCd: string | null | undefined) {
+  return planningPlantScope(sendai, 'sendai').includes(resourceCd ?? '');
+}
+
+/** 資源CDから自主検査の工程区分を決める。 */
+export function processGroupForResourceCd(resourceCd: string, policy: ResourceCategoryPolicy) {
+  return isProductionScheduleGrindingResourceCd(resourceCd, policy) ? 'GRINDING' as const : 'CUTTING' as const;
+}
+
+// 三島の兄弟資源への切替とは区別し、仙台では日程行の資源のまま三島の図面を使う。
+export async function usesMishimaInspectionDrawing(
+  resourceCd: string,
+  template: Pick<SelfInspectionTemplate, 'resourceCd' | 'processGroup'>
+) {
+  if (resourceCd === normalizeText(template.resourceCd)) return false;
+  const sendai = await getSendaiResourceCds();
+  if (!isSendaiResourceCd(sendai, resourceCd)) return false;
+  const policy = await getResourceCategoryPolicy({});
+  const processGroup = processGroupForResourceCd(resourceCd, policy);
+  if (isSendaiResourceCd(sendai, template.resourceCd) || template.processGroup !== processGroup) {
+    throw new ApiError(400, '日程行の工程に対応する三島の検査図面を選択してください');
+  }
+  return true;
+}
+
+export async function inspectionResourceFilter(plant: ProductionSchedulePlant) {
+  const codes = [...await getSendaiResourceCds()];
+  return plant === 'sendai'
+    ? { in: codes, mode: 'insensitive' as const }
+    : { notIn: codes, mode: 'insensitive' as const };
+}
 
 export function normalizeText(value: string | null | undefined): string {
   return (value ?? '').trim();

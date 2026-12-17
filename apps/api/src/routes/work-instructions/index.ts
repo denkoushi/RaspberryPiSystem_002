@@ -13,6 +13,7 @@ import type { WorkInstructionEditService } from '../../services/work-instruction
 import { WorkInstructionPartAliasValidationError } from '../../services/work-instructions/domain/types.js';
 import { registerWorkInstructionEditorRoutes } from './editor-routes.js';
 import { toGroupDto, toGroupSummaryDto, toMessageDto, toRowDto } from './dto.js';
+import { TERMINAL_ROUTE_RATE_LIMIT } from '../../lib/terminal-route-rate-limit.js';
 
 const pageQuerySchema = z.object({
   limit: z.coerce.number().int().min(1).max(100).default(50),
@@ -39,6 +40,11 @@ const partCandidatesQuerySchema = pageQuerySchema.extend({
   }
 });
 const partAliasQuerySchema = z.object({ partNumber: z.string().trim().min(1).max(200) });
+const setupPhotoQuerySchema = pageQuerySchema.extend({
+  q: z.string().trim().max(200).optional(),
+  target: z.enum(['研削', '切削']).optional(),
+  partNumber: partAliasQuerySchema.shape.partNumber.optional()
+});
 const partAliasBodySchema = z.object({
   scannedPartNumber: z.string().trim().min(1).max(200),
   canonicalPartNumber: z.string().trim().min(1).max(200)
@@ -243,7 +249,21 @@ export function registerWorkInstructionRoutes(
     return { rows: rows.map(toRowDto), limit: query.limit, offset: query.offset };
   });
 
-  app.get('/work-instructions/assets/:id', { preHandler: [canRead] }, async (request, reply) => {
+  app.get('/work-instructions/setup-photos', { preHandler: [canRead] }, async (request) => {
+    const query = setupPhotoQuerySchema.parse(request.query);
+    const page = await services.read.readSetupPhotos(query);
+    return { ...page, limit: query.limit, offset: query.offset };
+  });
+
+  app.get('/work-instructions/assets/:id/thumbnail', { config: { rateLimit: TERMINAL_ROUTE_RATE_LIMIT }, preHandler: [canRead] }, async (request, reply) => {
+    const { id } = z.object({ id: z.string().guid() }).parse(request.params);
+    const { width } = z.object({ width: z.enum(['320', '1080']) }).parse(request.query);
+    const result = await services.read.readAsset(id, width === '320' ? 320 : 1080);
+    if (!result) throw new ApiError(404, '作業要領画像が見つかりません', undefined, 'WORK_INSTRUCTION_ASSET_NOT_FOUND');
+    return reply.header('Cache-Control', 'private, max-age=3600').type('image/jpeg').send(result.bytes);
+  });
+
+  app.get('/work-instructions/assets/:id', { config: { rateLimit: TERMINAL_ROUTE_RATE_LIMIT }, preHandler: [canRead] }, async (request, reply) => {
     const { id } = z.object({ id: z.string().guid() }).parse(request.params);
     const result = await services.read.readAsset(id);
     if (!result) throw new ApiError(404, '作業要領画像が見つかりません', undefined, 'WORK_INSTRUCTION_ASSET_NOT_FOUND');

@@ -35,6 +35,7 @@ export interface Employee {
   department?: string | null; // 部署（例: 製造部）
   section?: string | null; // セクション（例: 機械課）
   positionName?: string | null;
+  nameKana?: string | null; // フリガナ
   contact?: string | null;
   status: 'ACTIVE' | 'INACTIVE' | 'SUSPENDED';
   createdAt: string;

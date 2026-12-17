@@ -138,7 +138,7 @@ export function buildProductFilterOptions(
 }
 
 export function buildResourceFilterOptions(
-  rows: readonly SelfInspectionFilterSource[]
+  rows: readonly Pick<SelfInspectionFilterSource, 'resourceCd'>[]
 ): SelfInspectionFilterOption[] {
   const seen = new Set<string>();
   const options: SelfInspectionFilterOption[] = [];

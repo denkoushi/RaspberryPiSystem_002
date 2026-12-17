@@ -121,14 +121,36 @@ export type PendingDueScopeUpdate = {
   responseScopeRevision: string | null;
 };
 
+/** The mount a bar showed when the user grabbed it; sent as the expectation when the drop moves it. */
+export type GrabbedMount = { mountedResourceCd: string | null };
+
+export function grabbedMountOf(item: Pick<GrindingPlanningBoardItem, 'mountedResourceCd'>): GrabbedMount {
+  return { mountedResourceCd: item.mountedResourceCd ?? null };
+}
+
+type ResourceSeen = { effectiveResourceCd?: string | null; originalResourceCd?: string | null };
+
+/** Where a request puts the bar, by the server's rule: a null resource means back to the original. */
+function resolveResourceChange<S extends ResourceSeen>(seen: S, request: Pick<GrindingPlanningBoardOverrideItemRequest, 'resourceCd'>) {
+  const nextResource: S['effectiveResourceCd'] | S['originalResourceCd'] | string = request.resourceCd === undefined ? seen.effectiveResourceCd : request.resourceCd ?? seen.originalResourceCd;
+  return { nextResource, resourceChanged: request.resourceCd !== undefined && nextResource !== seen.effectiveResourceCd };
+}
+
+/** A move or removal drops the mount, so it carries the mount the user saw; a screen that missed another screen's mount is refused instead of erasing it. */
+export function withExpectedMount<T extends Pick<GrindingPlanningBoardOverrideItemRequest, 'mountedResourceCd' | 'resourceCd' | 'entered' | 'expectedMountedResourceCd'>>(
+  request: T, seen: ResourceSeen & { mountedResourceCd?: string | null }
+): T & { expectedMountedResourceCd?: string | null } {
+  if (request.mountedResourceCd !== undefined || request.expectedMountedResourceCd !== undefined) return request;
+  const { resourceChanged } = resolveResourceChange(seen, request);
+  if (!resourceChanged && request.entered !== false) return request;
+  return { ...request, expectedMountedResourceCd: seen.mountedResourceCd ?? null };
+}
+
 export function applyOptimisticOverride(
   item: GrindingPlanningBoardItem,
   request: GrindingPlanningBoardOverrideItemRequest
 ): PlanningBoardDisplayItem {
-  const nextResource = request.resourceCd === undefined
-    ? item.effectiveResourceCd
-    : request.resourceCd ?? item.originalResourceCd;
-  const resourceChanged = request.resourceCd !== undefined && nextResource !== item.effectiveResourceCd;
+  const { nextResource, resourceChanged } = resolveResourceChange(item, request);
 
   let nextDue = item.effectiveDueDate;
   let dueChanged = false;

@@ -55,6 +55,29 @@ const row = {
 };
 
 describe('self-inspection schedule decoration FKOJUN selection', () => {
+  it('offers matching Mishima drawings in candidate order without replacing the Sendai resource', async () => {
+    const sendaiRow = { ...row, rowData: { ...row.rowData, FSIGENCD: 'A1' } };
+    const cache = decorationCache([]);
+    cache.sendaiResourceCds = new Set(['A1']);
+    cache.mishimaCandidates = new Map();
+    findMany.mockResolvedValueOnce([
+      { ...template('first', '10', null), name: '図面1', version: 1, updatedAt: new Date() },
+      { ...template('second', '10', null), name: '図面2', resourceCd: 'R2', version: 2, updatedAt: new Date() },
+      { ...template('legacy', '', null), version: 3, updatedAt: new Date() }
+    ]);
+    await ensureSelfInspectionTemplatesForRows(cache, [sendaiRow]);
+    expect(findMany).toHaveBeenCalledWith(expect.objectContaining({
+      where: { AND: expect.arrayContaining([expect.objectContaining({
+        OR: [expect.objectContaining({ fhincd: 'PART-1', processGroup: 'CUTTING' })],
+        resourceCd: { notIn: ['A1'], mode: 'insensitive' }
+      })]) }
+    }));
+    const [result] = await buildLeaderboardDecorations([sendaiRow], {}, cache);
+    expect(result.selfInspectionTemplateCandidates?.map((candidate) => candidate.id)).toEqual(['second', 'first']);
+    expect(result.selfInspectionResourceCds).toEqual(['A1']);
+    expect(result.selfInspectionEntryPath).toContain('resourceCd=A1');
+  });
+
   it('prefers the matching FKOJUN template and exposes its active sibling resources', async () => {
     const result = await buildLeaderboardDecorations(
       [row],

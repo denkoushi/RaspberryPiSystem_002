@@ -235,3 +235,33 @@ export async function getWorkInstructionGroup(
   });
   return data;
 }
+
+export type SetupPhotoTarget = '研削' | '切削';
+
+export type SetupPhotoRow = {
+  id: string;
+  partNumber: string | null;
+  partsName: string | null;
+  machine: string | null;
+  shootingTarget: string | null;
+  target: SetupPhotoTarget | null;
+  process: string | null;
+  section: string | null;
+  date: string;
+  photos: Array<{
+    assetId: string;
+    memo: string;
+    overlays: WorkInstructionOverlayElement[];
+    overlayAssets: Record<string, WorkInstructionOverlayAsset>;
+  }>;
+};
+
+export async function getSetupPhotos(
+  params: { q?: string; target?: SetupPhotoTarget; partNumber?: string; limit: number; offset: number },
+  signal: AbortSignal
+) {
+  const { data } = await api.get<{ rows: SetupPhotoRow[]; hasMore: boolean; limit: number; offset: number }>(
+    '/work-instructions/setup-photos', { params, signal }
+  );
+  return data;
+}

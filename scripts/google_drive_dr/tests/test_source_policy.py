@@ -92,6 +92,7 @@ class SourcePolicyTests(unittest.TestCase):
                 root / "storage/thumbnails",
                 root / "storage/pdf-pages",
                 root / "storage/part-measurement-drawings-derivatives",
+                root / "storage/work-instruction-thumbnails",
             ):
                 self.assertTrue(is_excluded(candidate, policy=policy), candidate)
 

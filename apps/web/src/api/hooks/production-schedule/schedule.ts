@@ -28,6 +28,7 @@ import {
 import { productionScheduleQueryKeys } from '../../queryKeys/productionSchedule';
 
 import type { KioskProductionScheduleListCache } from '../../../features/kiosk/productionSchedule/cache/kioskProductionScheduleListCache';
+import type { ProductionSchedulePlant } from '@raspi-system/shared-types';
 
 export function useKioskProductionSchedule(
   params?: {
@@ -45,6 +46,7 @@ export function useKioskProductionSchedule(
     allowResourceOnly?: boolean;
     targetDeviceScopeKey?: string;
     responseProfile?: 'full' | 'leaderboard';
+    plant?: ProductionSchedulePlant;
     selfInspectionEligibleOnly?: boolean;
   },
   options?: { enabled?: boolean; pauseRefetch?: boolean; refetchIntervalMs?: number | false }

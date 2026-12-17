@@ -57,7 +57,7 @@ function toSafePositiveNumber(value: bigint, field: string): number {
   return numberValue;
 }
 
-function assertPage(input: { limit: number; offset: number }): void {
+export function assertPage(input: { limit: number; offset: number }): void {
   if (!Number.isSafeInteger(input.limit) || input.limit <= 0 || input.limit > 500) {
     throw new Error('limit must be an integer between 1 and 500');
   }

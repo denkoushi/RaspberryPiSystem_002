@@ -1,3 +1,4 @@
+import type { ProductionSchedulePlant } from '@raspi-system/shared-types';
 import {
   Prisma,
   type PartMeasurementProcessGroup,
@@ -23,8 +24,10 @@ import { lockSessionRow } from './self-inspection/mutation-guards.js';
 import {
   buildSessionBusinessKey,
   hasInspectionDrawingTemplate,
+  inspectionResourceFilter,
   normalizeText,
-  templateConfigFromTemplate
+  templateConfigFromTemplate,
+  usesMishimaInspectionDrawing
 } from './self-inspection/shared.js';
 import { readProductionScheduleRowKeyFields } from '../production-schedule/production-schedule-snapshot-fields.js';
 
@@ -266,6 +269,7 @@ export class SelfInspectionItemLifecycleService {
   }
 
   async list(query: {
+    plant?: ProductionSchedulePlant;
     productNo?: string;
     resourceCd?: string;
   }) {
@@ -273,6 +277,7 @@ export class SelfInspectionItemLifecycleService {
     const resourceCd = normalizeText(query.resourceCd);
     const rows = await prisma.selfInspectionItemInvalidation.findMany({
       where: {
+        ...(query.plant ? { AND: { resourceCdSnapshot: await inspectionResourceFilter(query.plant) } } : {}),
         ...(productNo
           ? { productNoSnapshot: { contains: productNo, mode: 'insensitive' as const } }
           : {}),
@@ -460,7 +465,8 @@ export class SelfInspectionItemLifecycleService {
       if (
         !scheduleTemplate ||
         scheduleTemplate.templateScope !== 'THREE_KEY' ||
-        scheduleTemplate.resourceCd !== normalizeText(target.resourceCd) ||
+        (scheduleTemplate.resourceCd !== normalizeText(target.resourceCd) &&
+          !(await usesMishimaInspectionDrawing(normalizeText(target.resourceCd), scheduleTemplate))) ||
         !scheduleTemplate.siblingGroupId ||
         scheduleTemplate.siblingGroupId !== session.template.siblingGroupId ||
         normalizeText(scheduleTemplate.fhincd).toLowerCase() !==
@@ -501,12 +507,15 @@ export class SelfInspectionItemLifecycleService {
         id: target.templateId,
         isActive: true,
         templateScope: 'THREE_KEY',
-        processGroup: target.processGroup,
-        resourceCd: normalizeText(target.resourceCd)
+        processGroup: target.processGroup
       },
       include: partMeasurementTemplateFullInclude
     });
-    if (!template || !hasInspectionDrawingTemplate(template)) {
+    const resourceCd = normalizeText(target.resourceCd);
+    if (
+      !template || !hasInspectionDrawingTemplate(template) ||
+      (template.resourceCd !== resourceCd && !(await usesMishimaInspectionDrawing(resourceCd, template)))
+    ) {
       throw new ApiError(409, '現在有効な自主検査テンプレートが見つかりません');
     }
     assertSame(template.fhincd, target.fhincd, '品番');

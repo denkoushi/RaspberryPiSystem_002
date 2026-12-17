@@ -179,7 +179,7 @@ it('batches hit tests without rendering target rows, and uses the release positi
     fireEvent.pointerUp(source, { clientX: 132, clientY: 43 });
     expect(hitTest).toHaveBeenCalledExactlyOnceWith(132, 43);
     expect(onResourceMove).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ itemId: 'a' }), '306',
-      expect.objectContaining({ itemId: 'b' }), expect.any(String));
+      expect.objectContaining({ itemId: 'b' }), expect.any(String), undefined, expect.anything());
     await act(async () => { await new Promise<void>(resolve => requestAnimationFrame(() => resolve())); });
     expect(hitTest).toHaveBeenCalledTimes(1);
     expect(screen.queryByTestId('planning-gantt-insertion')).not.toBeInTheDocument();
