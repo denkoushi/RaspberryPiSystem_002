@@ -31,6 +31,7 @@ vi.mock('../../../lib/prisma.js', () => ({
     },
     clientInventory: { upsert: vi.fn(), findMany: vi.fn(async () => []) },
     networkDevice: { upsert: vi.fn() },
+    site: { findUnique: vi.fn() },
     clientStatus: { upsert: vi.fn(), findMany: vi.fn() },
     clientLog: {
       createMany: vi.fn(),
@@ -80,6 +81,36 @@ describe('client-telemetry.service', () => {
         create: expect.objectContaining({ name: 'kiosk-1', apiKey: 'api-key-1', isSignage: false }),
       })
     );
+  });
+
+  it('uses the registered site named in the location for a new device', async () => {
+    vi.mocked(prisma.site.findUnique).mockImplementation((async ({ where }: { where: { key: string } }) =>
+      (['第1工場', '第2工場'].includes(where.key) ? { key: where.key } : null)) as never);
+    vi.mocked(prisma.clientDevice.upsert).mockResolvedValue({ id: 'device-3' } as never);
+    await registerClientDeviceAdmin({ apiKey: 'client-key-a', name: 'a', location: '第1工場 - A-01' });
+    expect(prisma.clientDevice.upsert).toHaveBeenCalledWith(expect.objectContaining({
+      create: expect.objectContaining({ siteKey: '第1工場' }),
+      update: expect.not.objectContaining({ siteKey: expect.anything() }),
+    }));
+  });
+
+  it.each([['仙台工場 - Sendai-01'], [null]])('puts a new device whose location names no registered site (%s) in 第2工場', async (location) => {
+    vi.mocked(prisma.site.findUnique).mockImplementation((async ({ where }: { where: { key: string } }) =>
+      (where.key === '第2工場' ? { key: '第2工場' } : null)) as never);
+    vi.mocked(prisma.clientDevice.upsert).mockResolvedValue({ id: 'device-4' } as never);
+    await registerClientDeviceAdmin({ apiKey: 'client-key-b', name: 'b', location });
+    expect(prisma.clientDevice.upsert).toHaveBeenCalledWith(expect.objectContaining({
+      create: expect.objectContaining({ siteKey: '第2工場' }),
+    }));
+  });
+
+  it('leaves the site unset when the default site is not registered', async () => {
+    vi.mocked(prisma.site.findUnique).mockResolvedValue(null);
+    vi.mocked(prisma.clientDevice.upsert).mockResolvedValue({ id: 'device-5' } as never);
+    await registerClientDeviceAdmin({ apiKey: 'client-key-c', name: 'c', location: null });
+    expect(prisma.clientDevice.upsert).toHaveBeenCalledWith(expect.objectContaining({
+      create: expect.objectContaining({ siteKey: undefined }),
+    }));
   });
 
   it('marks a newly registered device as signage when its key names signage', async () => {

@@ -124,18 +124,24 @@ function normalizeOptionalLocation(location: string | null | undefined): string 
   return trimmed ? trimmed : undefined;
 }
 
+/** 拠点を決められない新しい端末に入れる拠点。端末はすべて同じ拠点で使い、三島/仙台は画面の切り替えで分ける。 */
+export const DEFAULT_SITE_KEY_FOR_NEW_DEVICE = '第2工場';
+
+async function findRegisteredSiteKey(key: string): Promise<string | undefined> {
+  const site = await prisma.site.findUnique({ where: { key }, select: { key: true } });
+  return site?.key;
+}
+
 /**
- * 新規登録時だけ、location の「拠点 - 端末」の拠点部分が登録済み拠点なら明示拠点として保存する。
- * 実行時には推測しないため、ここで一度だけ明示値にして管理画面で見える・直せる形にする。
+ * 新規登録時だけ、明示拠点を決めて保存する。location の「拠点 - 端末」の拠点部分が登録済み拠点ならそれを使い、
+ * そうでなければ既定の拠点（登録済みのときだけ）にする。実行時には推測しないため、ここで一度だけ明示値にして
+ * 管理画面で見える・直せる形にする。
  */
 async function resolveRegisteredSiteKeyForNewDevice(location: string | undefined): Promise<string | undefined> {
-  if (!location) return undefined;
-  const delimiterIndex = location.indexOf(' - ');
-  if (delimiterIndex <= 0) return undefined;
-  const candidate = location.slice(0, delimiterIndex).trim();
-  if (!candidate) return undefined;
-  const site = await prisma.site.findUnique({ where: { key: candidate }, select: { key: true } });
-  return site?.key;
+  const delimiterIndex = location?.indexOf(' - ') ?? -1;
+  const candidate = location && delimiterIndex > 0 ? location.slice(0, delimiterIndex).trim() : '';
+  const fromLocation = candidate ? await findRegisteredSiteKey(candidate) : undefined;
+  return fromLocation ?? findRegisteredSiteKey(DEFAULT_SITE_KEY_FOR_NEW_DEVICE);
 }
 
 export async function registerClientDeviceAdmin(params: {
