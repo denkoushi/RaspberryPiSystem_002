@@ -100,8 +100,9 @@ describe('scope due override priority', () => {
     { name: 'postponing the past original seiban date shown before any scope date', stored: null, original: '2026-11-08', date: '2026-11-09', rejected: false },
     { name: 'a date earlier than the past original seiban date', stored: null, original: '2026-11-08', date: '2026-11-06', rejected: true }
   ])('rejects past dates like the per-item due: $name', async ({ stored, original, date, rejected }) => {
-    if (original) mocks.tx.productionScheduleSeibanDueDate.findUnique.mockResolvedValue({ dueDate: new Date(original), updatedAt: new Date('2026-10-01') });
-    mocks.tx.productionScheduleGrindingPlanningBoardDueScope.findMany.mockResolvedValue(stored == null ? [] : [{ scopeKind: 'seiban', processingType: null, scopeKey: 'seiban', dueDate: new Date(stored), version: 1 }]);
+    // Both saved after the Excel change (11-08), so the board shows them rather than Excel.
+    if (original) mocks.tx.productionScheduleSeibanDueDate.findUnique.mockResolvedValue({ dueDate: new Date(original), updatedAt: new Date('2026-11-09') });
+    mocks.tx.productionScheduleGrindingPlanningBoardDueScope.findMany.mockResolvedValue(stored == null ? [] : [{ scopeKind: 'seiban', processingType: null, scopeKey: 'seiban', dueDate: new Date(stored), version: 1, updatedAt: new Date('2026-11-09') }]);
     const before = await getGrindingPlanningBoardDueScope(params);
     const write = updateGrindingPlanningBoardDueScope({ ...params, request: {
       scope: { kind: 'seiban' }, dueDate: date, sourceGenerationToken: before.sourceGenerationToken, scopeRevision: before.scopeRevision
@@ -150,7 +151,7 @@ describe('due source of the seiban due panel', () => {
 describe('clearing a processing due resets the rank only when the shown date changes', () => {
   const upsert = mocks.tx.productionScheduleGrindingPlanningBoardOverride.upsert;
   beforeEach(() => {
-    // The clear falls back to the seiban due 11-02, but the stored override loses its timestamp, so the bar shows Excel 11-13.
+    // The clear falls back to the seiban due 11-02 and takes its time (11-01, before the Excel change), so the bar shows Excel 11-13.
     mocks.tx.productionScheduleSeibanDueDate.findUnique.mockResolvedValue({ dueDate: new Date('2026-11-02'), updatedAt: new Date('2026-11-01') });
     mocks.tx.productionSchedulePartProcessingType.findMany.mockResolvedValue([{ fhincd: 'P', processingType: 'processing', updatedAt: null }]);
   });
@@ -168,7 +169,7 @@ describe('clearing a processing due resets the rank only when the shown date cha
   it('resets the rank when the bar goes from the manual date back to the Excel date', async () => {
     mocks.tx.productionScheduleGrindingPlanningBoardOverride.findMany.mockResolvedValue([override(new Date('2026-11-09'))]);
     await clearProcessingDue();
-    expect(upsert.mock.calls[0]?.[0].update).toMatchObject({ alternateRank: null, overrideDueDateSetAt: null });
+    expect(upsert.mock.calls[0]?.[0].update).toMatchObject({ alternateRank: null, overrideDueDateSetAt: new Date('2026-11-01') });
   });
 
   it('keeps the rank when the bar already shows the Excel date and keeps showing it', async () => {
@@ -177,10 +178,10 @@ describe('clearing a processing due resets the rank only when the shown date cha
     expect(upsert).not.toHaveBeenCalled();
   });
 
-  it('clears the timestamp even when the card has no rank to reset', async () => {
+  it('moves the timestamp back to the seiban due even when the card has no rank to reset', async () => {
     mocks.tx.productionScheduleGrindingPlanningBoardOverride.findMany.mockResolvedValue([{ ...override(new Date('2026-11-09')), alternateRank: null }]);
     await clearProcessingDue();
-    expect(upsert.mock.calls[0]?.[0].update).toMatchObject({ overrideDueDateSetAt: null });
+    expect(upsert.mock.calls[0]?.[0].update).toMatchObject({ overrideDueDateSetAt: new Date('2026-11-01') });
   });
 
   it('reads the row-note due as the board does: a note edit after the Excel change is not a due edit', async () => {

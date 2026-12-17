@@ -214,32 +214,68 @@ function toDateTextDetail(detail: PresentedDueManagementSeibanDetail) {
   };
 }
 
-// The due a processing type shows: its saved scope date, else the saved seiban date, else the original processing/seiban due.
-// Shared by the detail view (buildAlternateDetail) and the past-date check (currentScopeDueDate) so both read the same value.
-function scopedProcessingDueDate(params: { planning: ScopeRow | undefined; activeSeibanDue: Date | null; baseSeibanDue: Date | null; originalProcessingDue: Date | undefined }): Date | null {
-  const { planning, activeSeibanDue, baseSeibanDue, originalProcessingDue } = params;
-  return planning?.dueDate
-    ?? (planning !== undefined ? activeSeibanDue ?? baseSeibanDue : originalProcessingDue ?? activeSeibanDue ?? baseSeibanDue)
-    ?? baseSeibanDue;
+type ScopeDueInputs = {
+  dueSource: BoardDueSource;
+  excelDue: ExcelDue | null;
+  scopes: readonly ScopeRow[];
+  originalSeiban: { dueDate: Date | null; updatedAt: Date } | null;
+  originalProcessingRows: ReadonlyMap<string, OriginalProcessingRow>;
+};
+
+// A saved scope date wins over Excel only when saved after the last Excel date change, like the override it writes on the bar.
+function scopeRowActive(row: ScopeRow, input: ScopeDueInputs): boolean {
+  return isGrindingPlanningBoardDueOverrideActive({ excelDueDate: input.excelDue?.partsCompleteDate, excelChangedAt: input.excelDue?.excelChangedAt, dueSource: input.dueSource, overrideDueDateSetAt: row.updatedAt });
 }
 
-function buildAlternateDetail(params: { dueSource: BoardDueSource; excelDue: ExcelDue | null; pieceSets: ReadonlyMap<string, SessakuPieceSet>; original: DueManagementSeibanDetail; scopes: readonly ScopeRow[]; originalProcessing: ReadonlyMap<string, Date>; rows: readonly TargetRow[]; baseDueByRowId: ReadonlyMap<string, TargetBaseDue>; overrides: readonly ProductionScheduleGrindingPlanningBoardOverride[] }): PresentedDueManagementSeibanDetail {
+// Whether a scope row is still in effect for writes: written dues are shared by every terminal, so this uses the Excel rule.
+// A scope made inactive by an Excel change counts as removed (a later seiban due applies to its rows too).
+function scopeRowInEffect(row: ScopeRow, excelDue: ExcelDue | null): boolean {
+  return isGrindingPlanningBoardDueOverrideActive({ excelDueDate: excelDue?.partsCompleteDate, excelChangedAt: excelDue?.excelChangedAt, dueSource: 'excel', overrideDueDateSetAt: row.updatedAt });
+}
+
+// The bar's due without any planning override: Excel, unless the original (manual) due was entered after the Excel change.
+function boardBaseDue(manual: { dueDate: Date | null; updatedAt: Date } | null | undefined, input: ScopeDueInputs): Date | null {
+  const text = resolveBoardDueDate({ source: input.dueSource, itemOverride: null, manualDueDate: dateText(manual?.dueDate), manualUpdatedAt: manual?.dueDate != null ? manual.updatedAt : null, excelDueDate: dateText(input.excelDue?.partsCompleteDate), excelChangedAt: input.excelDue?.excelChangedAt ?? null, scawPlannedEndDate: null });
+  return text ? dateValue(text) : null;
+}
+
+// The seiban and processing dues the board shows. Shared by the detail view (buildAlternateDetail) and the
+// past-date check (currentScopeDueDate) so both read the same value as the bar.
+function resolveScopeDues(input: ScopeDueInputs): { activeSeibanDue: Date | null; seibanDue: Date | null; processingDue: (processingType: string) => Date | null } {
+  const seibanRow = input.scopes.find((row) => row.scopeKind === 'seiban');
+  const activeSeibanDue = seibanRow?.dueDate != null && scopeRowActive(seibanRow, input) ? seibanRow.dueDate : null;
+  const seibanBase = boardBaseDue(input.originalSeiban, input);
+  const seibanDue = activeSeibanDue ?? seibanBase;
+  const processingDue = (processingType: string): Date | null => {
+    const planning = input.scopes.find((row) => row.scopeKind === 'processing' && (row.processingType ?? '') === processingType);
+    const originalRow = input.originalProcessingRows.get(processingType);
+    const processingBase = originalRow ? boardBaseDue(originalRow, input) : null;
+    if (planning?.dueDate != null) {
+      // A processing scope made inactive by Excel counts as removed: a seiban due saved after that Excel change was written over its rows.
+      if (!scopeRowInEffect(planning, input.excelDue) && seibanRow?.dueDate != null && scopeRowInEffect(seibanRow, input.excelDue)) return seibanDue;
+      // Otherwise it still keeps the seiban due off its rows; while inactive, they show their base.
+      return scopeRowActive(planning, input) ? planning.dueDate : processingBase ?? seibanBase;
+    }
+    // A cleared processing scope follows the seiban due.
+    if (planning !== undefined) return seibanDue;
+    return originalRow ? processingBase : seibanDue;
+  };
+  return { activeSeibanDue, seibanDue, processingDue };
+}
+
+function buildAlternateDetail(params: { dueSource: BoardDueSource; excelDue: ExcelDue | null; pieceSets: ReadonlyMap<string, SessakuPieceSet>; original: DueManagementSeibanDetail; scopes: readonly ScopeRow[]; originalSeiban: ScopeDueInputs['originalSeiban']; originalProcessingRows: ReadonlyMap<string, OriginalProcessingRow>; rows: readonly TargetRow[]; baseDueByRowId: ReadonlyMap<string, TargetBaseDue>; overrides: readonly ProductionScheduleGrindingPlanningBoardOverride[] }): PresentedDueManagementSeibanDetail {
   const original = cloneDetail(params.original);
   const rowById = new Map(params.rows.map((row) => [row.id, row]));
   const overrideByItemKey = new Map(params.overrides.map((row) => [row.itemKey, row]));
-  const seiban = params.scopes.find((scope) => scope.scopeKind === 'seiban');
   const processing = new Map(params.scopes.filter((scope) => scope.scopeKind === 'processing').map((scope) => [scope.processingType ?? '', scope]));
-  const activeSeibanDue = seiban?.dueDate ?? null;
-  const seibanDue = activeSeibanDue ?? original.dueDate;
+  const { seibanDue, processingDue } = resolveScopeDues(params);
   const processingTypes = new Set([
     ...original.parts.map((part) => part.processingType ?? ''),
     ...processing.keys()
   ]);
   const processingDueDateMap = new Map<string, Date>();
   for (const processingType of [...processingTypes].filter(Boolean)) {
-    const planning = processing.get(processingType);
-    const originalDue = params.originalProcessing.get(processingType);
-    const effective = scopedProcessingDueDate({ planning, activeSeibanDue, baseSeibanDue: original.dueDate, originalProcessingDue: originalDue });
+    const effective = processingDue(processingType);
     if (effective != null) processingDueDateMap.set(processingType, effective);
   }
 
@@ -308,7 +344,7 @@ export async function getGrindingPlanningBoardDueScope(params: { siteKey: string
       throw new ApiError(409, '表示中に対象データが更新されました。再読み込みしてください', undefined, 'STALE_PLANNING_DUE_SCOPE');
     }
     const originalPresented = presentDueManagementSeibanDetail({ detail: original, processingDueDateMap: after.originalProcessing });
-    const alternate = buildAlternateDetail({ dueSource: params.dueSource ?? 'excel', excelDue: after.excelDue, pieceSets: after.pieceSets, original, scopes: after.scopes, originalProcessing: after.originalProcessing, rows: after.rows, baseDueByRowId: after.baseDueByRowId, overrides: after.overrides });
+    const alternate = buildAlternateDetail({ dueSource: params.dueSource ?? 'excel', excelDue: after.excelDue, pieceSets: after.pieceSets, original, scopes: after.scopes, originalSeiban: after.originalSeiban, originalProcessingRows: after.originalProcessingRows, rows: after.rows, baseDueByRowId: after.baseDueByRowId, overrides: after.overrides });
     return {
       original: toDateTextDetail(originalPresented),
       alternate: toDateTextDetail(alternate),
@@ -320,18 +356,13 @@ export async function getGrindingPlanningBoardDueScope(params: { siteKey: string
   throw new ApiError(409, '表示中に対象データが更新されました。再読み込みしてください', undefined, 'STALE_PLANNING_DUE_SCOPE');
 }
 
-// dueSetAt is null when the request clears the due: clearing returns the card to the Excel date.
-// The date the scope currently shows (same fallbacks as buildAlternateDetail).
-function currentScopeDueDate(before: { scopes: readonly ScopeRow[]; originalProcessing: ReadonlyMap<string, Date>; originalSeiban: { dueDate: Date | null } | null }, scope: GrindingPlanningBoardDueScope): Date | null {
-  const seibanDue = before.scopes.find((row) => row.scopeKind === 'seiban')?.dueDate ?? null;
-  const originalSeibanDue = before.originalSeiban?.dueDate ?? null;
-  if (scope.kind === 'seiban') return seibanDue ?? originalSeibanDue;
-  const processingType = scope.processingType.trim();
-  const planning = before.scopes.find((row) => row.scopeKind === 'processing' && (row.processingType ?? '') === processingType);
-  return scopedProcessingDueDate({ planning, activeSeibanDue: seibanDue, baseSeibanDue: originalSeibanDue, originalProcessingDue: before.originalProcessing.get(processingType) });
+// The date the scope currently shows (same rule as buildAlternateDetail and the bar).
+function currentScopeDueDate(before: Omit<ScopeDueInputs, 'dueSource'>, dueSource: BoardDueSource, scope: GrindingPlanningBoardDueScope): Date | null {
+  const dues = resolveScopeDues({ ...before, dueSource });
+  return scope.kind === 'seiban' ? dues.seibanDue : dues.processingDue(scope.processingType.trim());
 }
 
-type TargetWrite = { itemKey: string; parentKey: string; nextDueDate?: Date | null; dueDateCleared?: boolean | null; resetRank: boolean; dueOverrideActive: boolean; dueSetAt: Date | null };
+type TargetWrite = { itemKey: string; parentKey: string; nextDueDate?: Date | null; dueDateCleared?: boolean | null; resetRank: boolean; dueOverrideActive: boolean; nextDueOverrideActive: boolean; dueSetAt: Date | null };
 
 /** Same rule as BOARD_MANUAL_UPDATED_AT_SQL: the update time of the seiban/processing due that produced the row-note due. */
 function boardManualUpdatedAt(noteDue: Date | null | undefined, processingDue: OriginalProcessingRow | undefined, seibanDue: { dueDate: Date | null; updatedAt: Date } | null): Date | null {
@@ -365,7 +396,7 @@ function buildWriteTargets(params: { dueSource: BoardDueSource; before: Awaited<
         // then comes from the original row projection.
         return null;
       }
-      if (processingType && planning?.dueDate != null) {
+      if (processingType && planning?.dueDate != null && scopeRowInEffect(planning, excelDue)) {
         return undefined;
       }
       if (processingType && planning === undefined && originalProcessing.has(processingType)) return undefined;
@@ -376,7 +407,14 @@ function buildWriteTargets(params: { dueSource: BoardDueSource; before: Awaited<
     return params.dueDate ?? noteMap.get(row.id)?.dueDate ?? supplementMap.get(row.id)?.plannedEndDate ?? originalSeibanDue ?? null;
   };
   const writes: TargetWrite[] = [];
-  const dueSetAt = params.dueDate != null ? new Date() : null;
+  // A new date is stamped now. Clearing a processing due falls back to the seiban due (the planning one, else the
+  // original one) and keeps that due's set time, so the bar shows it while it is newer than Excel, like the detail.
+  // Any other clear returns the card to its base.
+  const dueSetAt = params.dueDate != null ? new Date()
+    : params.scope.kind !== 'processing' ? null
+    : planningSeiban?.dueDate != null ? planningSeiban.updatedAt
+    : originalSeibanDue != null ? originalSeiban!.updatedAt
+    : null;
   for (const row of rows) {
     const nextParentDate = targetDueForRow(row);
     if (nextParentDate === undefined) continue;
@@ -401,7 +439,8 @@ function buildWriteTargets(params: { dueSource: BoardDueSource; before: Awaited<
       excelDueDate: excelDue?.partsCompleteDate, excelChangedAt: excelDue?.excelChangedAt, dueSource: params.dueSource
     });
     const changed = shown(placement) !== shown({ overrideDueDate: nextDueDate, dueDateCleared, overrideDueDateSetAt: dueSetAt });
-    writes.push({ dueSetAt, dueOverrideActive: active !== undefined, itemKey: key, parentKey, nextDueDate, dueDateCleared, resetRank: changed });
+    const nextActive = isGrindingPlanningBoardDueOverrideActive({ excelDueDate: excelDue?.partsCompleteDate, excelChangedAt: excelDue?.excelChangedAt, dueSource: 'excel', overrideDueDateSetAt: dueSetAt });
+    writes.push({ dueSetAt, dueOverrideActive: active !== undefined, nextDueOverrideActive: nextActive, itemKey: key, parentKey, nextDueDate, dueDateCleared, resetRank: changed });
     }
   }
   if (params.scope.kind === 'processing' && !matchedProcessing) {
@@ -416,8 +455,10 @@ async function writeTargetOverride(client: Prisma.TransactionClient, siteKey: st
   const nextDueDate = target.nextDueDate === undefined ? placement?.overrideDueDate ?? null : target.nextDueDate;
   const nextDueDateCleared = target.dueDateCleared === undefined ? placement?.dueDateCleared ?? null : target.dueDateCleared;
   const overrideDueDateSetAt = target.dueSetAt;
-  // Clearing the timestamp is a change too: it is what returns the card to the Excel date.
-  const changed = (!target.dueOverrideActive && overrideDueDateSetAt != null) || (overrideDueDateSetAt == null && placement?.overrideDueDateSetAt != null) || (target.nextDueDate !== undefined && (placement?.overrideDueDate?.getTime() !== nextDueDate?.getTime())) || (placement?.dueDateCleared ?? null) !== nextDueDateCleared;
+  // Clearing the timestamp is a change too: it is what returns the card to the Excel date. So is a timestamp that
+  // turns the override active (a new date) or inactive (a cleared processing due falling back to a seiban due older than Excel).
+  const changed = (overrideDueDateSetAt == null && placement?.overrideDueDateSetAt != null)
+    || target.dueOverrideActive !== target.nextDueOverrideActive || (target.nextDueDate !== undefined && (placement?.overrideDueDate?.getTime() !== nextDueDate?.getTime())) || (placement?.dueDateCleared ?? null) !== nextDueDateCleared;
   const nextRank = target.resetRank && !current?.entered ? null : placement?.alternateRank ?? null;
   if (!changed && nextRank === (placement?.alternateRank ?? null)) return;
   await client.productionScheduleGrindingPlanningBoardOverride.upsert({
@@ -456,7 +497,7 @@ export async function updateGrindingPlanningBoardDueScope(params: { siteKey: str
       const existing = scopesAfter.find((row) => row.scopeKey === key);
       // Same past-date rule as the per-item due on the board: keep or postpone a past date, but never move it further into the past.
       if (dueDate != null) {
-        resolvePlanningBoardDueRequest({ request: { kind: 'date', date: params.request.dueDate.trim() }, currentEffectiveDueDate: dateText(currentScopeDueDate(before, scope)), originalDueDate: null });
+        resolvePlanningBoardDueRequest({ request: { kind: 'date', date: params.request.dueDate.trim() }, currentEffectiveDueDate: dateText(currentScopeDueDate(before, params.request.dueSource ?? 'excel', scope)), originalDueDate: null });
       }
       if (existing) existing.dueDate = dueDate;
       else scopesAfter.push({ id: '', csvDashboardId: PRODUCTION_SCHEDULE_DASHBOARD_ID, siteKey: params.siteKey, fseiban, scopeKey: key, scopeKind: scope.kind, processingType: scope.kind === 'processing' ? scope.processingType : null, dueDate, version: 1, createdAt: new Date(0), updatedAt: new Date(0) });
