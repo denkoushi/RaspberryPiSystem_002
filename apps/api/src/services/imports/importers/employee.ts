@@ -1,5 +1,6 @@
 import { parse } from 'csv-parse/sync';
 import { z } from 'zod';
+import { hiraganaToKatakana } from '@raspi-system/part-search-core';
 import pkg, { type Prisma } from '@prisma/client';
 import { PrismaClientKnownRequestError } from '@prisma/client/runtime/client';
 import { prisma } from '../../../lib/prisma.js';
@@ -9,6 +10,7 @@ import { buildUpdateDiff } from '../diff/master-data-diff.js';
 import { CsvImportConfigService } from '../csv-import-config.service.js';
 import { CsvRowMapper } from '../csv-row-mapper.js';
 import { assertInventoryNfcUidAvailable } from '../../../lib/nfc-uid-availability.js';
+import { employeeCodeSchema } from '../../../lib/employee-code.js';
 
 const { EmployeeStatus } = pkg;
 
@@ -41,17 +43,23 @@ const unreferencedEmployeeWhere = {
 } satisfies Prisma.EmployeeWhereInput;
 
 const employeeCsvSchema = z.object({
-  employeeCode: z.string().regex(/^\d{4}$/, '社員コードは数字4桁である必要があります（例: 0001）'),
+  employeeCode: employeeCodeSchema,
   lastName: z.string().min(1, '苗字は必須です'),
   firstName: z.string().min(1, '名前は必須です'),
   nfcTagUid: z.string().optional(),
   department: z.string().optional(),
   section: z.string().optional(),
   positionName: z.string().optional(),
+  nameKana: z.string().optional(),
   status: z.string().optional()
 });
 
 type EmployeeCsvRow = z.infer<typeof employeeCsvSchema>;
+
+function normalizeNameKana(value: string): string | null {
+  const normalized = hiraganaToKatakana(value.normalize('NFKC').trim().replace(/[\s\u3000]+/g, '\u3000'));
+  return normalized || null;
+}
 
 function normalizeEmployeeStatus(value?: string) {
   if (!value) return EmployeeStatus.ACTIVE;
@@ -93,11 +101,14 @@ export class EmployeeCsvImporter implements CsvImporter {
   async parse(buffer: Buffer): Promise<EmployeeCsvRow[]> {
     const config = await this.configService.getEffectiveConfig(this.type);
     if (config?.columnDefinitions?.length) {
-      const mappedRows = this.rowMapper.mapBuffer(buffer, config.columnDefinitions.some(col => col.internalName === 'positionName') ? config.columnDefinitions : [
-        ...config.columnDefinitions,
-        { internalName: 'positionName', displayName: '職位', csvHeaderCandidates: ['positionName', '職位'], dataType: 'string', required: false,
-          order: Math.max(...config.columnDefinitions.map(col => col.order)) + 1 },
-      ]);
+      const definitions = [...config.columnDefinitions];
+      // 列定義が保存済みの古い設定にも、後から足した任意列を補う
+      for (const [internalName, displayName] of [['positionName', '職位'], ['nameKana', 'フリガナ']] as const) {
+        if (definitions.some(col => col.internalName === internalName)) continue;
+        definitions.push({ internalName, displayName, csvHeaderCandidates: [internalName, displayName], dataType: 'string', required: false,
+          order: Math.max(...definitions.map(col => col.order)) + 1 });
+      }
+      const mappedRows = this.rowMapper.mapBuffer(buffer, definitions);
       return mappedRows.map((row, index) => {
         try {
           return employeeCsvSchema.parse(row);
@@ -107,7 +118,7 @@ export class EmployeeCsvImporter implements CsvImporter {
       });
     }
 
-    const parsedRows = parseCsvRows(buffer).map(row => ({ ...row, ...(row.positionName === undefined && row['職位'] !== undefined ? { positionName: row['職位'] } : {}) }));
+    const parsedRows = parseCsvRows(buffer).map(row => ({ ...row, ...(row.positionName === undefined && row['職位'] !== undefined ? { positionName: row['職位'] } : {}), ...(row.nameKana === undefined && row['フリガナ'] !== undefined ? { nameKana: row['フリガナ'] } : {}) }));
     return parsedRows.map((row, index) => {
       try {
         return employeeCsvSchema.parse(row);
@@ -163,6 +174,10 @@ export class EmployeeCsvImporter implements CsvImporter {
       const preservedPositions = new Map(replaceExisting && missingPositions.length ? (await tx.employee.findMany({
         where: { employeeCode: { in: missingPositions } }, select: { employeeCode: true, positionName: true },
       })).map(row => [row.employeeCode, row.positionName]) : []);
+      const missingKana = employeeRows.filter(row => row.nameKana === undefined).map(row => row.employeeCode);
+      const preservedKana = new Map(replaceExisting && missingKana.length ? (await tx.employee.findMany({
+        where: { employeeCode: { in: missingKana } }, select: { employeeCode: true, nameKana: true },
+      })).map(row => [row.employeeCode, row.nameKana]) : []);
 
       if (replaceExisting) {
         try {
@@ -188,6 +203,8 @@ export class EmployeeCsvImporter implements CsvImporter {
           section: row.section || null,
           ...(row.positionName !== undefined ? { positionName: row.positionName.trim() || null }
             : preservedPositions.has(row.employeeCode) ? { positionName: preservedPositions.get(row.employeeCode)! } : {}),
+          ...(row.nameKana !== undefined ? { nameKana: normalizeNameKana(row.nameKana) }
+            : preservedKana.has(row.employeeCode) ? { nameKana: preservedKana.get(row.employeeCode)! } : {}),
           nfcTagUid: row.nfcTagUid || null,
           status: statuses[index]
         };

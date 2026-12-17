@@ -174,6 +174,7 @@ model Employee {
   department                                    String? // 部署（例: 製造部）
   section                                       String? // セクション（例: 機械課）
   positionName                                  String?
+  nameKana                                      String? // フリガナ(全角カタカナ、姓と名の間は全角スペース)
   contact                                       String?
   status                                        EmployeeStatus                                 @default(ACTIVE)
   createdAt                                     DateTime                                       @default(now())
