@@ -41,13 +41,23 @@ describe('KioskItemInventoryDashboardPage', () => {
   });
   afterEach(() => { vi.useRealTimers(); });
 
+  it('opens the dashboard for the plant remembered by the kiosk', async () => {
+    localStorage.setItem('kiosk-plant', JSON.stringify({ schemaVersion: 1, plant: 'sendai' }));
+    try {
+      renderPage();
+      await waitFor(() => expect(getInventoryDashboard).toHaveBeenCalledWith(12, undefined, undefined, 'sendai'));
+    } finally {
+      localStorage.removeItem('kiosk-plant');
+    }
+  });
+
   it('renders the dashboard without a PIN', async () => {
     renderPage();
     fireEvent.click(await screen.findByRole('button', { name: /表記ゆれ/ }));
     expect(await screen.findByRole('button', { name: 'OSG にまとめる' })).toBeInTheDocument();
     expect(screen.queryByText('4桁のパスワード')).not.toBeInTheDocument();
     expect(screen.queryByText('解除中')).not.toBeInTheDocument();
-    expect(getInventoryDashboard).toHaveBeenCalledWith(12, undefined, undefined);
+    expect(getInventoryDashboard).toHaveBeenCalledWith(12, undefined, undefined, 'mishima');
     expect(getInventoryValueVariants).toHaveBeenCalledWith(undefined, 'default');
   });
 

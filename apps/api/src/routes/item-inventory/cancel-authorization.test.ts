@@ -69,7 +69,7 @@ describe('item inventory cancellation authorization', () => {
     expect(cancelTransactionMock).toHaveBeenCalledWith(
       transactionId,
       { clientId: 'terminal-b', performedByUserId: 'viewer-user' },
-      { allowAnyClient: false },
+      { allowAnyClient: false, plant: 'mishima' },
     );
     await app.close();
   });
@@ -178,7 +178,7 @@ describe('item inventory stock correction authorization', () => {
       9,
       { clientId: 'terminal-b', performedByUserId: null },
       undefined,
-      { expectedBeforeQuantity: 12 },
+      { expectedBeforeQuantity: 12, plant: 'mishima' },
     );
     await app.close();
   });
@@ -230,7 +230,7 @@ describe('item inventory stock correction authorization', () => {
     });
 
     expect(response.statusCode).toBe(200);
-    expect(listHistoryMock).toHaveBeenCalledWith(3, { compartmentId });
+    expect(listHistoryMock).toHaveBeenCalledWith(3, { compartmentId, plant: 'mishima' });
     await app.close();
   });
 });

@@ -1,5 +1,6 @@
 import { z } from 'zod';
 
+import { ITEM_INVENTORY_GMAIL_SUBJECT_TOKENS } from '../gmail/gmail-subject-reservation.policy.js';
 import { csvImportNightSchema } from '../imports/import-schedule-policy.js';
 import { MEASURING_INSTRUMENT_LOANS_DASHBOARD_ID } from '../measuring-instruments/constants.js';
 
@@ -207,13 +208,13 @@ export const BackupConfigSchema = z.object({
     .object({
       enabled: z.boolean().default(false),
       subjectTokens: z
-        .array(z.literal('[ItemlistRaspi-photo]'))
-        .default(['[ItemlistRaspi-photo]']),
+        .array(z.enum(ITEM_INVENTORY_GMAIL_SUBJECT_TOKENS))
+        .default([...ITEM_INVENTORY_GMAIL_SUBJECT_TOKENS]),
       fromEmail: z.string().optional(),
     })
     .prefault({
       enabled: false,
-      subjectTokens: ['[ItemlistRaspi-photo]'],
+      subjectTokens: [...ITEM_INVENTORY_GMAIL_SUBJECT_TOKENS],
     }),
   /** 要領書の本文・写真素材の専用 Gmail 取込。 */
   procedureMaterialGmailIngest: z
@@ -426,6 +427,6 @@ export const defaultBackupConfig: BackupConfig = {
   },
   itemInventoryGmailIngest: {
     enabled: false,
-    subjectTokens: ['[ItemlistRaspi-photo]'],
+    subjectTokens: [...ITEM_INVENTORY_GMAIL_SUBJECT_TOKENS],
   },
 };

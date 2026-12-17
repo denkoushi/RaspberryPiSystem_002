@@ -1,9 +1,9 @@
 import { Prisma } from '@prisma/client';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-vi.mock('../item-inventory-machines.js', () => ({ assertMishimaMachine: vi.fn() }));
+vi.mock('../item-inventory-machines.js', () => ({ assertPlantMachine: vi.fn() }));
 
-import { assertMishimaMachine } from '../item-inventory-machines.js';
+import { assertPlantMachine } from '../item-inventory-machines.js';
 import { InventoryConflictError, InventoryInsufficientStockError } from '../item-inventory.errors.js';
 import {
   setReorderPoint,
@@ -42,7 +42,7 @@ function makeDb(options: { stock?: number; reorderPoint?: number | null; reorder
     inventoryItem: { findUnique: vi.fn() },
     inventoryDrawer: { findUnique: vi.fn() },
     inventoryCompartment: {
-      findUnique: vi.fn(async ({ where }: { where: { id: string } }) => (where.id === state.compartment.id ? { ...state.compartment } : null)),
+      findUnique: vi.fn(async ({ where }: { where: { id: string } }) => (where.id === state.compartment.id ? { ...state.compartment, drawer: { shelf: { plant: 'mishima' } } } : null)),
       update: vi.fn(async ({ data }: { data: { stockQuantity?: number; lastIssuedAt?: Date | null } }) => {
         Object.assign(state.compartment, data);
         return { ...state.compartment };
@@ -67,10 +67,20 @@ function p2002() {
 }
 
 beforeEach(() => {
-  vi.mocked(assertMishimaMachine).mockReset();
+  vi.mocked(assertPlantMachine).mockReset();
 });
 
 describe('processTransaction tag validation', () => {
+  it.each([false, true])('rejects cross-plant issues and restocks before writing (restock=%s)', async restock => {
+    const { db, tx, state } = makeDb();
+    await expect(processTouchTransaction(db as never, { plant: 'sendai', compartmentId: 'comp-1', quantity: 1, restock }))
+      .rejects.toThrow('三島の棚の品物です');
+    tx.inventoryCompartment.findUnique.mockResolvedValueOnce({ ...state.compartment, drawer: { shelf: { plant: 'sendai' } } });
+    await expect(processTouchTransaction(db as never, { compartmentId: 'comp-1', quantity: 1, restock }))
+      .rejects.toThrow('仙台の棚の品物です');
+    expect(tx.inventoryCompartment.update).not.toHaveBeenCalled();
+  });
+
   it('requires the restock tag before starting a transaction when restocking', async () => {
     const { db } = makeDb();
     await expect(processTransaction(db as never, { itemTagUid: 'item-uid', quantityTagUid: 'qty-uid', restock: true, restockTagUid: '  ' }))
@@ -186,13 +196,13 @@ describe('processTouchTransaction quantity bounds', () => {
   it('checks the machine and stores its id on the transaction', async () => {
     const { db, tx } = makeDb();
     const result = await processTouchTransaction(db as never, { compartmentId: 'comp-1', quantity: 1, machineId: 'm-1' });
-    expect(assertMishimaMachine).toHaveBeenCalledWith(tx, 'm-1');
+    expect(assertPlantMachine).toHaveBeenCalledWith(tx, 'm-1', undefined);
     expect(result.transaction).toMatchObject({ machineId: 'm-1' });
   });
 
   it('stops before touching stock when the machine is not allowed', async () => {
     const { db, tx, state } = makeDb();
-    vi.mocked(assertMishimaMachine).mockRejectedValueOnce(Object.assign(new Error('三島工場以外の加工機は指定できません'), { statusCode: 400 }));
+    vi.mocked(assertPlantMachine).mockRejectedValueOnce(Object.assign(new Error('選択した工場以外の加工機は指定できません'), { statusCode: 400 }));
     await expect(processTouchTransaction(db as never, { compartmentId: 'comp-1', quantity: 1, machineId: 'sendai' }))
       .rejects.toMatchObject({ statusCode: 400 });
     expect(tx.$queryRaw).not.toHaveBeenCalled();
@@ -239,6 +249,14 @@ describe('cancelTransaction', () => {
     await expect(cancelTransaction(db as never, 'tx-1', { clientId: 'c1' })).rejects.toMatchObject({ statusCode: 404, message: '取引履歴が見つかりません' });
   });
 
+  it('reports the shelf plant before checking stock conflicts', async () => {
+    const { db, tx } = makeDb();
+    tx.inventoryTransaction.findUnique.mockResolvedValueOnce(original());
+    await expect(cancelTransaction(db as never, 'tx-1', { clientId: 'c1' }, { plant: 'sendai' }))
+      .rejects.toMatchObject({ code: 'INVENTORY_PLANT_MISMATCH', message: '三島の棚の品物です' });
+    expect(tx.inventoryCompartment.update).not.toHaveBeenCalled();
+  });
+
   it('allows an admin (allowAnyClient) to cancel another terminal transaction', async () => {
     const { db, tx, state } = makeDb();
     tx.inventoryTransaction.findUnique.mockResolvedValueOnce(original({ clientId: 'other' }));
@@ -279,6 +297,13 @@ describe('cancelTransaction', () => {
 });
 
 describe('correctStock', () => {
+  it('rejects a correction from another plant', async () => {
+    const { db, tx } = makeDb();
+    await expect(correctStock(db as never, 'comp-1', 4, {}, undefined, { plant: 'sendai' }))
+      .rejects.toMatchObject({ code: 'INVENTORY_PLANT_MISMATCH', message: '三島の棚の品物です' });
+    expect(tx.inventoryCompartment.update).not.toHaveBeenCalled();
+  });
+
   it('rejects a negative desired quantity before locking', async () => {
     const { db } = makeDb();
     await expect(correctStock(db as never, 'comp-1', -1, {})).rejects.toMatchObject({ statusCode: 400, message: '在庫数は0以上の整数で指定してください' });
@@ -355,8 +380,8 @@ describe('bindCompartment', () => {
 describe('moveLocation', () => {
   it('records from/to as area/shelf/drawer and keeps the quantity unchanged', async () => {
     const { db, tx } = makeDb();
-    tx.inventoryCompartment.findUnique.mockResolvedValueOnce({ id: 'comp-1', inventoryItemId: 'item-1', stockQuantity: 6, drawer: { drawerNumber: 1, shelf: { area: 'A', shelfNumber: 2 } } });
-    tx.inventoryDrawer.findUnique.mockResolvedValueOnce({ id: 'd-9', drawerNumber: 3, shelf: { area: 'B', shelfNumber: 4 } });
+    tx.inventoryCompartment.findUnique.mockResolvedValueOnce({ id: 'comp-1', inventoryItemId: 'item-1', stockQuantity: 6, drawer: { drawerNumber: 1, shelf: { plant: 'mishima', area: 'A', shelfNumber: 2 } } });
+    tx.inventoryDrawer.findUnique.mockResolvedValueOnce({ id: 'd-9', drawerNumber: 3, shelf: { plant: 'mishima', area: 'B', shelfNumber: 4 } });
     const result = await moveLocation(db as never, 'comp-1', 'd-9', { clientId: 'c1' });
     expect(tx.inventoryCompartment.update).toHaveBeenCalledWith({ where: { id: 'comp-1' }, data: { drawerId: 'd-9' } });
     expect(result).toMatchObject({ action: 'LOCATION_CHANGE', beforeQuantity: 6, afterQuantity: 6, details: { from: 'A/2/1', to: 'B/4/3' } });
@@ -364,7 +389,7 @@ describe('moveLocation', () => {
 
   it('returns 404 without updating when the destination drawer is missing', async () => {
     const { db, tx } = makeDb();
-    tx.inventoryCompartment.findUnique.mockResolvedValueOnce({ id: 'comp-1', drawer: { drawerNumber: 1, shelf: { area: 'A', shelfNumber: 2 } } });
+    tx.inventoryCompartment.findUnique.mockResolvedValueOnce({ id: 'comp-1', drawer: { drawerNumber: 1, shelf: { plant: 'mishima', area: 'A', shelfNumber: 2 } } });
     tx.inventoryDrawer.findUnique.mockResolvedValueOnce(null);
     await expect(moveLocation(db as never, 'comp-1', 'd-x', {})).rejects.toMatchObject({ statusCode: 404 });
     expect(tx.inventoryCompartment.update).not.toHaveBeenCalled();
@@ -379,7 +404,7 @@ describe('replaceItemTag', () => {
 
   it('reports where a uid is already used by another compartment', async () => {
     const { db, tx } = makeDb();
-    tx.inventoryCompartment.findUnique.mockResolvedValueOnce({ id: 'comp-1', stockQuantity: 1, itemTag: null });
+    tx.inventoryCompartment.findUnique.mockResolvedValueOnce({ id: 'comp-1', stockQuantity: 1, drawer: { shelf: { plant: 'mishima' } }, itemTag: null });
     tx.inventoryNfcTag.findUnique.mockResolvedValueOnce({
       id: 't-x', uid: 'U', compartmentId: 'comp-2',
       compartment: { inventoryItem: { name: 'エンドミル' }, drawer: { drawerNumber: 3, shelf: { area: 'A', shelfNumber: 5 } } },
@@ -393,7 +418,7 @@ describe('replaceItemTag', () => {
 
   it('releases the old tag, creates a new ITEM tag for an unused uid and logs both uids', async () => {
     const { db, tx } = makeDb({ tags: [] });
-    tx.inventoryCompartment.findUnique.mockResolvedValueOnce({ id: 'comp-1', inventoryItemId: 'item-1', stockQuantity: 4, itemTag: { id: 't-old', uid: 'OLD' } });
+    tx.inventoryCompartment.findUnique.mockResolvedValueOnce({ id: 'comp-1', inventoryItemId: 'item-1', stockQuantity: 4, drawer: { shelf: { plant: 'mishima' } }, itemTag: { id: 't-old', uid: 'OLD' } });
     const tag = await replaceItemTag(db as never, 'comp-1', ' NEW ', { clientId: 'c1' });
     expect(tx.inventoryNfcTag.update).toHaveBeenCalledWith({ where: { id: 't-old' }, data: { compartmentId: null } });
     expect(tx.inventoryNfcTag.create).toHaveBeenCalledWith({ data: { uid: 'NEW', kind: 'ITEM', compartmentId: 'comp-1' } });
@@ -405,7 +430,7 @@ describe('replaceItemTag', () => {
 
   it('re-scanning the tag already on the compartment keeps it bound without releasing it', async () => {
     const { db, tx } = makeDb();
-    tx.inventoryCompartment.findUnique.mockResolvedValueOnce({ id: 'comp-1', inventoryItemId: 'item-1', stockQuantity: 4, itemTag: { id: 't-item', uid: 'item-uid' } });
+    tx.inventoryCompartment.findUnique.mockResolvedValueOnce({ id: 'comp-1', inventoryItemId: 'item-1', stockQuantity: 4, drawer: { shelf: { plant: 'mishima' } }, itemTag: { id: 't-item', uid: 'item-uid' } });
     await replaceItemTag(db as never, 'comp-1', 'item-uid', {});
     expect(tx.inventoryNfcTag.update).toHaveBeenCalledTimes(1);
     expect(tx.inventoryNfcTag.update).toHaveBeenCalledWith({ where: { id: 't-item' }, data: { kind: 'ITEM', compartmentId: 'comp-1' } });
@@ -414,7 +439,7 @@ describe('replaceItemTag', () => {
 
   it('reuses a released ITEM tag (no compartment) like bindCompartment does', async () => {
     const { db, tx } = makeDb({ tags: [{ id: 't-free', uid: 'FREE', kind: 'ITEM', compartmentId: null, quantity: null }] });
-    tx.inventoryCompartment.findUnique.mockResolvedValueOnce({ id: 'comp-1', inventoryItemId: 'item-1', stockQuantity: 4, itemTag: { id: 't-old', uid: 'OLD' } });
+    tx.inventoryCompartment.findUnique.mockResolvedValueOnce({ id: 'comp-1', inventoryItemId: 'item-1', stockQuantity: 4, drawer: { shelf: { plant: 'mishima' } }, itemTag: { id: 't-old', uid: 'OLD' } });
     const tag = await replaceItemTag(db as never, 'comp-1', 'FREE', { clientId: 'c1' });
     expect(tx.inventoryNfcTag.update).toHaveBeenNthCalledWith(1, { where: { id: 't-old' }, data: { compartmentId: null } });
     expect(tx.inventoryNfcTag.update).toHaveBeenNthCalledWith(2, { where: { id: 't-free' }, data: { kind: 'ITEM', compartmentId: 'comp-1' } });
@@ -427,7 +452,7 @@ describe('replaceItemTag', () => {
 
   it('refuses a released ITEM tag that another compartment claimed first', async () => {
     const { db, tx } = makeDb({ tags: [{ id: 't-free', uid: 'FREE', kind: 'ITEM', compartmentId: null, quantity: null }] });
-    tx.inventoryCompartment.findUnique.mockResolvedValueOnce({ id: 'comp-1', inventoryItemId: 'item-1', stockQuantity: 4, itemTag: { id: 't-old', uid: 'OLD' } });
+    tx.inventoryCompartment.findUnique.mockResolvedValueOnce({ id: 'comp-1', inventoryItemId: 'item-1', stockQuantity: 4, drawer: { shelf: { plant: 'mishima' } }, itemTag: { id: 't-old', uid: 'OLD' } });
     tx.inventoryNfcTag.updateMany.mockResolvedValueOnce({ count: 0 });
     await expect(replaceItemTag(db as never, 'comp-1', 'FREE', {})).rejects.toMatchObject({ statusCode: 409, message: 'このUIDは既に使用されています' });
     expect(tx.inventoryNfcTag.updateMany).toHaveBeenCalledWith({ where: { id: 't-free', compartmentId: null }, data: { compartmentId: 'comp-1' } });
@@ -437,7 +462,7 @@ describe('replaceItemTag', () => {
 
   it.each(['QUANTITY', 'RESTOCK'])('still refuses an unbound %s tag with 409', async (kind) => {
     const { db, tx } = makeDb();
-    tx.inventoryCompartment.findUnique.mockResolvedValueOnce({ id: 'comp-1', inventoryItemId: 'item-1', stockQuantity: 4, itemTag: null });
+    tx.inventoryCompartment.findUnique.mockResolvedValueOnce({ id: 'comp-1', inventoryItemId: 'item-1', stockQuantity: 4, drawer: { shelf: { plant: 'mishima' } }, itemTag: null });
     tx.inventoryNfcTag.findUnique.mockResolvedValueOnce({ id: 't-q', uid: 'Q', kind, compartmentId: null, compartment: null });
     await expect(replaceItemTag(db as never, 'comp-1', 'Q', {})).rejects.toMatchObject({ statusCode: 409, message: 'このUIDは既に使用されています' });
     expect(tx.inventoryNfcTag.update).not.toHaveBeenCalled();

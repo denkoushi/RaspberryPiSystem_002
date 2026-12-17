@@ -2,7 +2,7 @@ import { api } from '../../http';
 
 import type { PlanningBoardPlant } from './grinding-planning-board';
 import type { SelfInspectionStatus } from '../../../features/part-measurement/types';
-import type { ProductionScheduleAutoRankRequest, ProductionScheduleAutoRankResponse, GrindingPlanningBoardSpecialDue, MaterialArrivalBasis, MaterialArrivalStatus } from '@raspi-system/shared-types';
+import type { ProductionSchedulePlant , ProductionScheduleAutoRankRequest, ProductionScheduleAutoRankResponse, GrindingPlanningBoardSpecialDue, MaterialArrivalBasis, MaterialArrivalStatus } from '@raspi-system/shared-types';
 
 export interface ProductionScheduleRow {
   id: string;
@@ -33,6 +33,7 @@ export interface ProductionScheduleRow {
   hasSelfInspectionDrawing?: boolean;
   selfInspectionStatus?: SelfInspectionStatus | null;
   selfInspectionEntryPath?: string | null;
+  selfInspectionTemplateCandidates?: Array<{ id: string; name: string; resourceCd: string }>;
   selfInspectionResourceCds?: string[];
   selfInspectionResourceCd?: string | null;
   /** 順位ボード: 材料の入荷状況（Web が部品キーのマップから行へ付与）。材料の購買行が無い部品は null / 省略 */
@@ -108,6 +109,7 @@ export async function getKioskProductionSchedule(params?: {
   targetDeviceScopeKey?: string;
   /** `leaderboard`: API が軽量プロファイルで応答（actual-hours は省略、機種名は付与） */
   responseProfile?: 'full' | 'leaderboard';
+  plant?: ProductionSchedulePlant;
   /** 自主検査キオスク一覧: 開始可能行のみ（サーバー側フィルタ・ページング） */
   selfInspectionEligibleOnly?: boolean;
 }) {

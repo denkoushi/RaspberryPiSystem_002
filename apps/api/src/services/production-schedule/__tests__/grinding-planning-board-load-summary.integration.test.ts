@@ -748,6 +748,43 @@ describeIntegration('grinding planning board lightweight load summary integratio
     }
   });
 
+  it.each(['set', 'piece'] as const)('splits a later-process piece set linked by its %s by its own quantity when the row has none, as the board does', async (link) => {
+    const fixture = await createFixture();
+    const [row, sourceRow] = fixture.rows.filter((entry) => ['A', 'D'].some((suffix) => String(entry.data.FHINCD).endsWith(`-${suffix}`)));
+    row!.data = { ...row!.data, FSIGENSHOYORYO: '7' };
+    await db().csvDashboardRow.update({ where: { id: row!.id }, data: { rowData: row!.data } });
+    await db().productionScheduleOrderSupplement.deleteMany({ where: { csvDashboardRowId: row!.id } });
+    const key = (entry: SummaryRow) => ({ csvDashboardId: PRODUCTION_SCHEDULE_DASHBOARD_ID, fseiban: entry.data.FSEIBAN!, fhincd: entry.data.FHINCD!,
+      fsigencd: entry.data.FSIGENCD!, productNo: entry.data.ProductNo ?? '', fkojun: entry.data.FKOJUN! });
+    const source = await db().productionScheduleSessakuPieceSet.create({ data: { ...key(sourceRow!), plannedQuantity: 7, nextPosition: 2,
+      pieces: { create: [{ quantity: 7, position: 1 }] } }, include: { pieces: true } });
+    const sourcePieceId = link === 'piece' ? source.pieces[0]!.id : null;
+    const later = await db().productionScheduleSessakuPieceSet.create({ data: { ...key(row!), plannedQuantity: 7, nextPosition: 3,
+      sourcePieceSetId: link === 'set' ? source.id : null,
+      pieces: { create: [{ quantity: 3, position: 1, sourcePieceId }, { quantity: 4, position: 2, sourcePieceId }] } } });
+    try {
+      const params = { client: db(), siteKey: fixture.siteKey, category: 'grinding' as const,
+        isResourceInCategory: (resourceCd: string) => resourceCd.startsWith('G-') };
+      const sql = await summaryReader()({ ...params,
+        leaderboardMaterializedBaseWhere: buildProductionScheduleDashboardBaseWhereWithMaterializedMaxProductNoWinners(
+          PRODUCTION_SCHEDULE_DASHBOARD_ID, [row!.id]) });
+      const enumeration = await summaryReader()({ ...params, winnerRowIds: [row!.id] });
+      const input = projectionInput(fixture);
+      input.rows = input.rows.filter((entry) => entry.id === row!.id);
+      input.details.get(row!.id)!.orderSupplements = [];
+      input.overrides = new Map();
+      const projection = projectGrindingPlanningBoard({ ...input, includePieces: true,
+        pieceSets: await readSessakuPieceSets(db(), input.rows), ranks: { rows: new Map() },
+        category: 'grinding', seibanOrder: [String(row!.data.FSEIBAN)], isResourceInCategory: params.isResourceInCategory });
+      expect(sql).toEqual(enumeration);
+      expect(sql.load).toEqual(projection.load);
+      expect(sql.unknownRequiredMinutesCount).toBe(0);
+      expect(sql.load[0]).toMatchObject({ originalItemCount: 2, requiredMinutes: 7 });
+    } finally {
+      await db().productionScheduleSessakuPieceSet.deleteMany({ where: { id: { in: [later.id, source.id] } } });
+    }
+  });
+
   it('matches SQL, row enumeration and projection for multiple rows of fractional pieces', async () => {
     const fixture = await createFixture();
     const rows = fixture.rows.filter((entry) => ['A', 'D'].some((suffix) => String(entry.data.FHINCD).endsWith(`-${suffix}`)))

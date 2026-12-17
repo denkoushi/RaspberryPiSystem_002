@@ -7,6 +7,7 @@ import { Link, useLocation, useNavigate } from 'react-router-dom';
 import {
   resolveInventoryLabelNumber,
   type InventoryCompartment,
+  type InventoryItem,
   type InventoryMovementTransaction,
   type InventoryImportSummary,
   type InventoryTag,
@@ -36,6 +37,7 @@ import {
   type InventoryRouteState,
 } from '../../features/kiosk/inventory/inventoryPageModel';
 import { InventoryPhotoPane } from '../../features/kiosk/inventory/InventoryPhotoPane';
+import { InventoryPlantContext, inventoryPlantKey, useInventoryPlant } from '../../features/kiosk/inventory/inventoryPlant';
 import { InventoryQuantityPanel } from '../../features/kiosk/inventory/InventoryQuantityPanel';
 import { InventoryRecentHistory } from '../../features/kiosk/inventory/InventoryRecentHistory';
 import {
@@ -52,14 +54,31 @@ import {
 } from '../../features/kiosk/inventory/inventoryUi';
 import { NfcPrompt } from '../../features/kiosk/inventory/NfcPrompt';
 import { useInventoryNfcQueue } from '../../features/kiosk/inventory/useInventoryNfcQueue';
+import { KioskPlantToggleButton } from '../../features/kiosk/plant/KioskPlantToggleButton';
+import { KIOSK_PLANT_NAMES } from '../../features/kiosk/plant/plantNames';
+import { useKioskPlant } from '../../features/kiosk/plant/useKioskPlant';
 import { getNfcEventKey } from '../../features/nfc/nfcEventKey';
+import { useNfcStream, type NfcEvent } from '../../hooks/useNfcStream';
 
-import type { NfcEvent } from '../../hooks/useNfcStream';
 
 // Scans read during a failed operation are dropped even when they arrive after this page was left and reopened.
 let failedOperationAt = -Infinity;
 
 export function KioskItemInventoryPage() {
+  const [plant, setPlant] = useKioskPlant();
+  const queuedEventKeyRef = useRef<string | null>(null);
+  return (
+    <InventoryPlantContext.Provider key={plant} value={plant}>
+      <InventoryScreen onPlantChange={setPlant} queuedEventKeyRef={queuedEventKeyRef} />
+    </InventoryPlantContext.Provider>
+  );
+}
+
+function InventoryScreen({ onPlantChange, queuedEventKeyRef }: {
+  onPlantChange: ReturnType<typeof useKioskPlant>[1];
+  queuedEventKeyRef: React.MutableRefObject<string | null>;
+}) {
+  const plant = useInventoryPlant();
   const location = useLocation();
   const navigate = useNavigate();
   const mutations = useInventoryMutations();
@@ -75,6 +94,7 @@ export function KioskItemInventoryPage() {
   const machineOptional = (tag: InventoryTag | null) => Boolean(departmentsQuery.isSuccess && !departmentsQuery.isFetching && tag?.compartment && departmentsQuery.data?.includes(splitArea(tag.compartment.area).machine));
   const machinesQuery = useInventoryMachines();
   const machines = machinesQuery.data ?? [];
+  const machineRequired = machines.length > 0;
   const machinesLoading = machinesQuery.data === undefined && machinesQuery.isLoading;
   const [machineId, setMachineId] = useState<string | null>(null);
   const machineRef = useRef<string | null>(null);
@@ -86,17 +106,28 @@ export function KioskItemInventoryPage() {
     const timer = window.setTimeout(() => setMachineNudge(false), 900);
     return () => window.clearTimeout(timer);
   }, [machineNudge]);
-  const selectMachine = (id: string | null) => { machineRef.current = id; setMachineId(id); };
+  const selectMachine = (id: string | null) => {
+    if (id && !machines.some(machine => machine.id === id)) {
+      const otherPlant = plant === 'sendai' ? 'mishima' : 'sendai';
+      setMessage(`${KIOSK_PLANT_NAMES[otherPlant]}の加工機です`);
+      setMessageKind('error');
+      playInventoryTone('error');
+      return;
+    }
+    if (id) setMessageKind('info');
+    machineRef.current = id;
+    setMachineId(machineRef.current);
+  };
   const canIssue = (allowNfcRestock = true) => {
     if (allowNfcRestock && flowRef.current.restockMode) return true;
     if (editingRef.current) return false;
     if (machineOptional(flowRef.current.selectedTag)) return true;
     if (machinesLoading) return false;
-    if (machines.length && !machineRef.current) { setMachineNudge(true); return false; }
+    if (machineRequired && !machineRef.current) { setMachineNudge(true); return false; }
     return true;
   };
   const [selectedTag, setSelectedTag] = useState<InventoryTag | null>(null);
-  const quantityLocked = machineEditing || (!machineOptional(selectedTag) && (machinesLoading || (machines.length > 0 && !machineId)));
+  const quantityLocked = machineEditing || (!machineOptional(selectedTag) && (machinesLoading || (machineRequired && !machineId)));
   const [message, setMessage] = useState('アイテムNFCタグを読み取ってください');
   const [messageKind, setMessageKind] = useState<'info' | 'success' | 'error'>('info');
   const [lastTransaction, setLastTransaction] = useState<InventoryMovementTransaction | null>(null);
@@ -166,7 +197,6 @@ export function KioskItemInventoryPage() {
   const selectedTagRef = useRef<InventoryTag | null>(null);
   const selectionVerificationRef = useRef<Promise<boolean> | null>(null);
   const eventQueueRef = useRef<NfcEvent[]>([]);
-  const queuedEventKeyRef = useRef<string | null>(null);
   const drainingRef = useRef(false);
   const drainEventsRef = useRef<() => Promise<void>>(async () => undefined);
   const selectTag = useCallback((tag: InventoryTag | null) => {
@@ -202,7 +232,7 @@ export function KioskItemInventoryPage() {
         const drawer = item?.compartments.find((entry) => entry.id === transaction.compartmentId);
         return item && drawer ? pickedCompartmentTag({ ...drawer, item }) : null;
       };
-      tag = findTag(queryClient.getQueryData(inventoryKeys.itemsAll) ?? itemsQuery.data);
+      tag = findTag(queryClient.getQueryData<InventoryItem[]>(inventoryPlantKey(inventoryKeys.itemsAll, plant)) ?? itemsQuery.data);
       if (!tag) tag = findTag((await itemsQuery.refetch().catch(() => null))?.data);
     }
     if (tag?.compartment) tag = { ...tag, compartment: { ...tag.compartment, stockQuantity: transaction.afterQuantity } };
@@ -307,7 +337,14 @@ export function KioskItemInventoryPage() {
     queuedEventKeyRef.current = eventKey;
     eventQueueRef.current.push(event);
     void drainEventsRef.current();
-  }, [routeState?.inventoryNfcEvent]);
+  }, [routeState?.inventoryNfcEvent, queuedEventKeyRef]);
+
+  const plantError = useNfcStream(true, undefined, { role: 'inventory-error' });
+  useEffect(() => {
+    if (!plantError || (plantError.receivedAt !== undefined && plantError.receivedAt <= failedOperationAt)) return;
+    eventQueueRef.current.push(plantError);
+    void drainEventsRef.current();
+  }, [plantError]);
 
   useEffect(() => {
     // Counting or picking by touch can take a while; do not reset under the worker's hands.
@@ -364,14 +401,14 @@ export function KioskItemInventoryPage() {
     setNumberBusy(true);
     setNumberError(null);
     try {
-      const tag = await resolveInventoryLabelNumber(numberInput);
+      const tag = await resolveInventoryLabelNumber(numberInput, plant);
       if (!mountedRef.current || generation !== numberLookupRef.current) return;
       if (!tag?.compartment) { setNumberError('この番号の品物はありません'); return; }
       // Feed the resolved ITEM through exactly the same queue as an item-tag scan.
       eventQueueRef.current.push({ uid: tag.uid, timestamp: new Date().toISOString(), inventoryTag: tag });
       await drainEventsRef.current();
     } catch (error) {
-      if (mountedRef.current && generation === numberLookupRef.current) setNumberError((error as { response?: { status?: number } })?.response?.status === 404 ? 'この番号の品物はありません' : '通信できませんでした');
+      if (mountedRef.current && generation === numberLookupRef.current) setNumberError((error as { response?: { status?: number } })?.response?.status === 404 ? 'この番号の品物はありません' : isClientError(error) ? messageFromError(error) : '通信できませんでした');
     } finally { if (mountedRef.current) setNumberBusy(false); }
   };
   const pickPending = useCallback((candidate: InventoryImportSummary) => navigate('/kiosk/inventory/settings', { state: { importId: candidate.id } }), [navigate]);
@@ -384,7 +421,7 @@ export function KioskItemInventoryPage() {
       if (!compartment || !Number.isFinite(compartment.stockQuantity)) return false;
       const result = await mutations.touchTransaction.mutateAsync({
         compartmentId: compartment.id, quantity, restock: false,
-        machineId: machineRef.current ?? undefined,
+        plant, machineId: machineRef.current ?? undefined,
         expectedBeforeQuantity: compartment.stockQuantity, idempotencyKey: crypto.randomUUID(),
       });
       await completeMovement(result.transaction, false);
@@ -404,7 +441,7 @@ export function KioskItemInventoryPage() {
     <p role="status" aria-live="polite" className={`inline-flex h-11 items-center rounded-full border-[1.5px] px-5 text-base font-bold ${messageKind === 'success' ? invSuccess : invError}`}>{message}</p>
   );
   const prompt = messageKind !== 'info' ? resultBadge : selectedTag?.compartment ? (
-    <NfcPrompt size="small" label={!restockMode && machines.length > 0 && !machineId ? '加工機タグ か 加工機を押す' : '数を押す か 数量タグ'} tone={restockMode ? 'green' : machines.length > 0 && !machineId ? 'sky' : 'amber'} />
+    <NfcPrompt size="small" label={!restockMode && machineRequired && !machineId ? '加工機タグ か 加工機を押す' : '数を押す か 数量タグ'} tone={restockMode ? 'green' : machineRequired && !machineId ? 'sky' : 'amber'} />
   ) : (
     <NfcPrompt size="small" label="アイテムタグ" tone={restockMode ? 'green' : 'sky'} sub={restockMode ? '補充' : undefined} />
   );
@@ -416,6 +453,7 @@ export function KioskItemInventoryPage() {
       <div className="flex shrink-0 flex-wrap items-center gap-3">
         {selectedCompartment ? <button type="button" className={`${invButtonGhost} h-12 rounded-xl`} onClick={reset} disabled={busy || refreshingTag}><BackIcon />一覧へ</button> : null}
         <h1 className={invTitle}>在庫操作</h1>
+        <KioskPlantToggleButton plant={plant} onPlantChange={onPlantChange} disabled={busy || refreshingTag || numberBusy || machineEditing} />
         {prompt}
         <span className="flex-1" />
         {!selectedCompartment ? <>
@@ -464,7 +502,7 @@ export function KioskItemInventoryPage() {
                     {messageKind === 'success' && resultTransaction?.compartmentId === selectedCompartment.id ? <span className={`text-2xl font-black tabular-nums ${resultTransaction.action === 'ISSUE' ? 'text-inv-amber' : resultTransaction.action === 'RESTOCK' ? 'text-inv-green' : 'text-inv-muted'}`}>{formatSignedDelta(resultTransaction.delta)}</span> : null}
                   </dd>
                 </dl>
-                {machines.length > 0 ? <InventoryMachinePicker machines={machines} selectedId={machineId} editing={machineEditing} onEditing={value => { editingRef.current = value; setMachineEditing(value); setPanel('none'); setMessageKind('info'); }} onSelect={id => { selectMachine(machineId === id ? null : id); setMessageKind('info'); }} nudge={machineNudge} disabled={busy || refreshingTag} onOrderSaved={ordered => queryClient.setQueryData(inventoryKeys.machinesAll, ordered)} onError={error => { setMessage(error); setMessageKind('error'); }} /> : null}
+                {machines.length > 0 ? <InventoryMachinePicker machines={machines} selectedId={machineId} editing={machineEditing} onEditing={value => { editingRef.current = value; setMachineEditing(value); setPanel('none'); setMessageKind('info'); }} onSelect={id => { selectMachine(machineId === id ? null : id); setMessageKind('info'); }} nudge={machineNudge} disabled={busy || refreshingTag} onOrderSaved={ordered => queryClient.setQueryData(inventoryPlantKey(inventoryKeys.machinesAll, plant), ordered)} onError={error => { setMessage(error); setMessageKind('error'); }} /> : null}
                 <p className={`${invEyebrow} shrink-0`}>払い出す数</p>
                 <div className="grid shrink-0 grid-cols-5 gap-2" role="group" aria-label="払い出す数">
                   {Array.from({ length: 20 }, (_, index) => index + 1).map((quantity) => <button key={quantity} type="button" aria-label={`${quantity}${unitLabel(selectedCompartment.item)}を払い出す`} className={`h-[clamp(52px,6.5vh,70px)] rounded-xl border-[1.5px] text-[28px] font-black tabular-nums disabled:opacity-40 aria-disabled:opacity-30 border-inv-amber bg-inv-amber/10`} aria-disabled={quantityLocked} disabled={busy || refreshingTag || !Number.isFinite(selectedCompartment.stockQuantity) || quantity > selectedCompartment.stockQuantity} onClick={() => void submitQuantity(quantity)}>{quantity}</button>)}

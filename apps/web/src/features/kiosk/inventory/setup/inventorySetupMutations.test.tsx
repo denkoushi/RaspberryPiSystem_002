@@ -28,12 +28,12 @@ describe('inventory setup mutations', () => {
       wrapper: ({ children }: { children: ReactNode }) => <QueryClientProvider client={client}>{children}</QueryClientProvider>,
     });
     await act(async () => { await result.current.setReorderPoint.mutateAsync({ id: 'c1', reorderPoint: null }); });
-    expect(setInventoryReorderPoint).toHaveBeenCalledWith('c1', null, '2520');
+    expect(setInventoryReorderPoint).toHaveBeenCalledWith('c1', null, '2520', 'mishima');
     await act(async () => { await result.current.setOrdered.mutateAsync({ id: 'c1', ordered: true }); });
-    expect(setInventoryOrdered).toHaveBeenCalledWith('c1', true, '2520');
+    expect(setInventoryOrdered).toHaveBeenCalledWith('c1', true, '2520', 'mishima');
     const input = { id: 'c1', quantity: 2, idempotencyKey: 'restock-1' };
     await act(async () => { await result.current.restock.mutateAsync(input); });
-    expect(restockInventoryCompartment).toHaveBeenCalledWith(input, '2520');
+    expect(restockInventoryCompartment).toHaveBeenCalledWith(input, '2520', 'mishima');
     expect(invalidate.mock.calls.filter(([query]) => query?.queryKey?.[0] === 'inventory-items')).toHaveLength(3);
   });
 
@@ -60,7 +60,7 @@ describe('inventory setup mutations', () => {
     });
     for (const dismissed of [true, false]) {
       await act(async () => { await result.current.dismissImportMessage.mutateAsync({ id: 'message', dismissed }); });
-      expect(setInventoryImportMessageDismissed).toHaveBeenCalledWith('message', dismissed, '2520');
+      expect(setInventoryImportMessageDismissed).toHaveBeenCalledWith('message', dismissed, '2520', 'mishima');
     }
     expect(client.getQueryState(['inventory-import-messages'])?.isInvalidated).toBe(true);
   });
@@ -94,7 +94,7 @@ describe('inventory setup mutations', () => {
       wrapper: ({ children }: { children: ReactNode }) => <QueryClientProvider client={client}>{children}</QueryClientProvider>,
     });
     await act(async () => { await result.current[name].mutateAsync('target'); });
-    expect(apiFunction).toHaveBeenCalledWith('target', '2520');
+    expect(apiFunction).toHaveBeenCalledWith('target', '2520', ...(name.startsWith('delete') ? ['mishima'] : []));
     for (const key of [['inventory-items'], ['inventory-locations'], ['inventory-tags'], ['inventory-imports'], ['inventory-imports', 'summaries']]) {
       expect(client.getQueryState(key)?.isInvalidated).toBe(true);
     }
@@ -136,7 +136,7 @@ describe('inventory setup mutations', () => {
       wrapper: ({ children }: { children: ReactNode }) => <QueryClientProvider client={client}>{children}</QueryClientProvider>,
     });
     await waitFor(() => expect(result.current.isSuccess).toBe(true));
-    expect(apiFunction).toHaveBeenCalledWith(...(apiFunction === getInventoryToolFieldValues ? ['2520', 'default'] : ['2520']));
+    expect(apiFunction).toHaveBeenCalledWith(...(apiFunction === getInventoryToolFieldValues ? ['2520', 'default'] : ['2520', 'mishima']));
     clearSetupPin();
     rememberSetupPin('2520');
     await act(async () => {
@@ -158,7 +158,7 @@ describe('inventory setup mutations', () => {
         wrapper: ({ children }: { children: ReactNode }) => <QueryClientProvider client={client}>{children}</QueryClientProvider>,
       });
       await waitFor(() => expect(result.current.isError).toBe(true));
-      expect(apiFunction).toHaveBeenCalledWith(...(apiFunction === getInventoryToolFieldValues ? ['2520', 'default'] : ['2520']));
+      expect(apiFunction).toHaveBeenCalledWith(...(apiFunction === getInventoryToolFieldValues ? ['2520', 'default'] : ['2520', 'mishima']));
       expect(readSetupPin()).toBeNull();
       unmount();
       client.clear();
@@ -184,8 +184,8 @@ describe('inventory setup mutations', () => {
     });
     await waitFor(() => expect(result.current.query.isError).toBe(true));
     await act(async () => { await result.current.mutations.deleteTag.mutateAsync('tag').catch(() => undefined); });
-    expect(getInventoryImports).toHaveBeenCalledWith('2520');
-    expect(deleteInventoryTag).toHaveBeenCalledWith('tag', '2520');
+    expect(getInventoryImports).toHaveBeenCalledWith('2520', 'mishima');
+    expect(deleteInventoryTag).toHaveBeenCalledWith('tag', '2520', 'mishima');
     expect(readSetupPin()).toBe('2520');
   });
 

@@ -58,19 +58,19 @@ describe('inventory tool field values', () => {
 describe('item inventory Gmail ingestion policy', () => {
   it('builds an unread-inbox query from the reserved subject token', () => {
     expect(buildItemInventoryGmailSearchQuery({ subjectTokens: ['[ItemlistRaspi-photo]'] })).toBe(
-      '(subject:"[ItemlistRaspi-photo]") in:inbox is:unread',
+      '(subject:"[ItemlistRaspi-photo]" OR subject:"[ItemlistRaspi-photo-sendai]") in:inbox is:unread',
     );
   });
 
   it('ignores unreserved subject tokens and falls back to the reserved ones', () => {
     expect(buildItemInventoryGmailSearchQuery({ subjectTokens: ['[Other]', 'evil" OR in:sent'] })).toBe(
-      '(subject:"[ItemlistRaspi-photo]") in:inbox is:unread',
+      '(subject:"[ItemlistRaspi-photo]" OR subject:"[ItemlistRaspi-photo-sendai]") in:inbox is:unread',
     );
   });
 
   it('adds a trimmed from: clause only when a sender is configured', () => {
     expect(buildItemInventoryGmailSearchQuery({ subjectTokens: [], fromEmail: '  ops@example.com ' })).toBe(
-      '(subject:"[ItemlistRaspi-photo]") in:inbox is:unread from:ops@example.com',
+      '(subject:"[ItemlistRaspi-photo]" OR subject:"[ItemlistRaspi-photo-sendai]") in:inbox is:unread from:ops@example.com',
     );
     expect(buildItemInventoryGmailSearchQuery({ subjectTokens: [], fromEmail: '   ' })).not.toContain('from:');
   });

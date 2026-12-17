@@ -416,10 +416,10 @@ export function useKioskGrindingPlanningBoardSeibanCandidates(
   });
 }
 
-export function useKioskGrindingPlanningBoardDueDetail(fseiban: string | null) {
+export function useKioskGrindingPlanningBoardDueDetail(fseiban: string | null, dueSource?: import('@raspi-system/shared-types').GrindingPlanningBoardDueScopeRequest['dueSource']) {
   return useQuery({
-    queryKey: productionScheduleQueryKeys.grindingPlanningBoardDueDetail(fseiban),
-    queryFn: () => getKioskGrindingPlanningBoardDueDetail(fseiban ?? ''),
+    queryKey: productionScheduleQueryKeys.grindingPlanningBoardDueDetail(fseiban, dueSource),
+    queryFn: () => getKioskGrindingPlanningBoardDueDetail(fseiban ?? '', dueSource),
     enabled: typeof fseiban === 'string' && fseiban.trim().length > 0,
     refetchOnWindowFocus: false
   });

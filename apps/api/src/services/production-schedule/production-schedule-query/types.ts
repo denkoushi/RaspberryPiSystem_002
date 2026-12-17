@@ -3,6 +3,7 @@ import {
   type GrindingPlanningBoardSpecialDue,
   type MaterialArrivalBasis,
   type MaterialArrivalStatus,
+  type ProductionSchedulePlant,
   type ProductionScheduleResourceCategory
 } from '@raspi-system/shared-types';
 
@@ -53,6 +54,7 @@ export type ProductionScheduleRow = {
   hasSelfInspectionDrawing?: boolean;
   selfInspectionStatus?: ProductionScheduleSelfInspectionStatus | null;
   selfInspectionEntryPath?: string | null;
+  selfInspectionTemplateCandidates?: Array<{ id: string; name: string; resourceCd: string }>;
   selfInspectionResourceCds?: string[];
   selfInspectionResourceCd?: string | null;
   /** 順位ボード: 機械行の FSIGENSHOYORYO（分）。`+人` OFF 時の表示基準。 */
@@ -81,6 +83,7 @@ export type ProductionScheduleListParams = {
    * `resolvedMachineName` は full と同様にバッチ解決する（省略時は full）。
    */
   responseProfile?: 'full' | 'leaderboard';
+  plant?: ProductionSchedulePlant;
   /** true のとき自主検査開始可能行だけを返す（生産日程をチャンク走査） */
   selfInspectionEligibleOnly?: boolean;
   /** 順位ボード向け。既定 all で後方互換を維持する。 */

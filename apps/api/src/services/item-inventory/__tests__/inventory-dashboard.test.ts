@@ -72,8 +72,12 @@ describe('inventory dashboard', () => {
   it('bounds the database query by dates and ISSUE action, selecting reversal identity only', async () => {
     const findMany = vi.fn().mockResolvedValue([]);
     const service = new ItemInventoryService({ inventoryItem: { findMany }, inventoryTransaction: { findMany } } as never);
-    await service.dashboard(12, undefined, now);
-    expect(findMany).toHaveBeenCalledWith(expect.objectContaining({ where: { action: 'ISSUE', createdAt: { gte: dashboardPeriod(12, now).previousStart, lte: now }, inventoryItem: { deletedAt: null } }, select: expect.objectContaining({ delta: true, machineId: true, machine: { select: { name: true, shortName: true } }, reversedBy: { select: { id: true } } }) }));
+    await service.dashboard(12, undefined, 'sendai', now);
+    const inPlant = { drawer: { shelf: { plant: 'sendai' } } };
+    expect(findMany.mock.calls[0][0]).toMatchObject({
+      where: { compartments: { some: inPlant } }, select: { compartments: { where: inPlant } },
+    });
+    expect(findMany).toHaveBeenCalledWith(expect.objectContaining({ where: { compartment: inPlant, action: 'ISSUE', createdAt: { gte: dashboardPeriod(12, now).previousStart, lte: now }, inventoryItem: { deletedAt: null } }, select: expect.objectContaining({ delta: true, machineId: true, machine: { select: { name: true, shortName: true } }, reversedBy: { select: { id: true } } }) }));
   });
   it('persists all unique sorted dismissal pairs and preserves raw merge sources', async () => {
     const createMany = vi.fn().mockResolvedValue({ count: 3 });

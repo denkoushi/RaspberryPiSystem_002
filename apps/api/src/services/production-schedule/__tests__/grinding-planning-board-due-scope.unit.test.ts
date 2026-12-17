@@ -116,6 +116,37 @@ describe('scope due override priority', () => {
   });
 });
 
+describe('due source of the seiban due panel', () => {
+  // The override (11-20, not past) was set before the Excel update (11-08): inactive for excel, always active for scaw.
+  const beforeExcel = () => ({ ...override(new Date('2026-11-07')), overrideDueDate: new Date('2026-11-20') });
+  const processingScope = [{ scopeKind: 'processing', processingType: 'processing', scopeKey: 'processing:processing', dueDate: null, version: 1 }];
+
+  it.each([
+    { dueSource: 'excel' as const, expected: '2026-11-13' },
+    { dueSource: 'scaw' as const, expected: '2026-11-20' }
+  ])('reads an override set before the Excel update as $dueSource does', async ({ dueSource, expected }) => {
+    mocks.tx.productionScheduleGrindingPlanningBoardOverride.findMany.mockResolvedValue([beforeExcel()]);
+    mocks.tx.productionScheduleGrindingPlanningBoardDueScope.findMany.mockResolvedValue(processingScope);
+    const snapshot = await getGrindingPlanningBoardDueScope({ ...params, dueSource });
+    expect(snapshot.alternate.parts[0].effectiveDueDate).toBe(expected);
+  });
+
+  it.each([
+    // excel: the bar moves from Excel 11-13 to 11-20, so the rank resets. scaw: the bar already shows 11-20, so it keeps rank 5.
+    { dueSource: 'excel' as const, rank: null },
+    { dueSource: 'scaw' as const, rank: 5 }
+  ])('stamps the timestamp on every terminal and resets the rank only when the $dueSource bar moves', async ({ dueSource, rank }) => {
+    mocks.tx.productionScheduleGrindingPlanningBoardOverride.findMany.mockResolvedValue([beforeExcel()]);
+    const before = await getGrindingPlanningBoardDueScope({ ...params, dueSource });
+    await updateGrindingPlanningBoardDueScope({ ...params, request: {
+      dueSource, scope: { kind: 'seiban' }, dueDate: '2026-11-20', sourceGenerationToken: before.sourceGenerationToken, scopeRevision: before.scopeRevision
+    } });
+    const upsert = mocks.tx.productionScheduleGrindingPlanningBoardOverride.upsert;
+    expect(upsert).toHaveBeenCalled();
+    expect(upsert.mock.calls[0][0].update).toMatchObject({ overrideDueDateSetAt: expect.any(Date), alternateRank: rank });
+  });
+});
+
 describe('clearing a processing due resets the rank only when the shown date changes', () => {
   const upsert = mocks.tx.productionScheduleGrindingPlanningBoardOverride.upsert;
   beforeEach(() => {

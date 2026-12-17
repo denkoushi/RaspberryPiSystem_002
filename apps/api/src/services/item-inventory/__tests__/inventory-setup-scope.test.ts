@@ -82,7 +82,7 @@ describe('import message dismissal', () => {
   it('preserves the record and outcome, hides it and restores it', async () => {
     const record = { id: 'message', outcome: 'RETRYABLE', dismissedAt: null as Date | null };
     const db = { inventoryImportMessage: {
-      findUnique: vi.fn().mockResolvedValue(record),
+      findFirst: vi.fn().mockResolvedValue(record),
       update: vi.fn(async ({ data }: any) => Object.assign(record, data)),
       findMany: vi.fn(async ({ where }: any) => record.dismissedAt === where.dismissedAt ? [record] : []),
     } };
@@ -93,7 +93,7 @@ describe('import message dismissal', () => {
     expect(await service.listImportMessages()).toEqual([]);
     await service.setImportMessageDismissed('message', false);
     expect(await service.listImportMessages()).toEqual([record]);
-    db.inventoryImportMessage.findUnique.mockResolvedValue(null);
+    db.inventoryImportMessage.findFirst.mockResolvedValue(null);
     await expect(service.setImportMessageDismissed('missing', true)).rejects.toMatchObject({ statusCode: 404 });
   });
 });
@@ -101,7 +101,7 @@ describe('import message dismissal', () => {
 describe('replacement tag usage', () => {
   it('keeps the existing conflict message and adds the actual usage location', async () => {
     const tx = {
-      inventoryCompartment: { findUnique: vi.fn().mockResolvedValue({ id: 'target', itemTag: null }) },
+      inventoryCompartment: { findUnique: vi.fn().mockResolvedValue({ id: 'target', drawer: { shelf: { plant: 'mishima' } }, itemTag: null }) },
       employee: { findFirst: vi.fn() }, item: { findFirst: vi.fn() }, measuringInstrumentTag: { findFirst: vi.fn() }, riggingGearTag: { findFirst: vi.fn() },
       machineNfcTag: { findUnique: vi.fn() },
       inventoryNfcTag: { findUnique: vi.fn().mockResolvedValue({ compartmentId: 'other', compartment: { inventoryItem: { name: 'ドリル' }, drawer: { drawerNumber: 3, shelf: { area: '生産技術課 北', shelfNumber: 2 } } } }), update: vi.fn() },
@@ -113,7 +113,7 @@ describe('replacement tag usage', () => {
 
   it('detaches the old tag and records both UIDs on success', async () => {
     const tx = {
-      inventoryCompartment: { findUnique: vi.fn().mockResolvedValue({ id: 'target', inventoryItemId: 'item', stockQuantity: 3, itemTag: { id: 'old', uid: 'old-uid' } }) },
+      inventoryCompartment: { findUnique: vi.fn().mockResolvedValue({ id: 'target', drawer: { shelf: { plant: 'mishima' } }, inventoryItemId: 'item', stockQuantity: 3, itemTag: { id: 'old', uid: 'old-uid' } }) },
       employee: { findFirst: vi.fn() }, item: { findFirst: vi.fn() }, measuringInstrumentTag: { findFirst: vi.fn() }, riggingGearTag: { findFirst: vi.fn() },
       machineNfcTag: { findUnique: vi.fn() },
       inventoryNfcTag: { findUnique: vi.fn().mockResolvedValue(null), update: vi.fn(), create: vi.fn().mockResolvedValue({ uid: 'new-uid' }) },

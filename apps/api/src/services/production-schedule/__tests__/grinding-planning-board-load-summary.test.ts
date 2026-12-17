@@ -207,8 +207,8 @@ describe('grinding-planning-board-load-summary', () => {
       isCompleted: false, plannedQuantity: 3, quantityWarning: null
     };
     const queryRaw = vi.fn().mockResolvedValue([]).mockResolvedValueOnce([
-      { ...source, pieceId: 'piece-1', pieceQuantity: 1 },
-      { ...source, pieceId: 'piece-2', pieceQuantity: 2 },
+      { ...source, pieceId: 'piece-1', pieceQuantity: 1, pieceTotalQuantity: 3 },
+      { ...source, pieceId: 'piece-2', pieceQuantity: 2, pieceTotalQuantity: 3 },
       { ...source, id: 'source-2', fhinCd: 'H2', resourceCd: 'G-02', requiredMinutes: 1.2345 }
     ]).mockResolvedValueOnce([]);
 
@@ -223,7 +223,7 @@ describe('grinding-planning-board-load-summary', () => {
       expect.objectContaining({ resourceCd: 'G-02', originalItemCount: 1, requiredMinutes: 1.2345 })
     ]);
     const pieceOnlyQuery = vi.fn().mockResolvedValue([]).mockResolvedValueOnce([
-      { ...source, pieceId: 'piece-1', pieceQuantity: 1 }
+      { ...source, pieceId: 'piece-1', pieceQuantity: 1, pieceTotalQuantity: 3 }
     ]).mockResolvedValueOnce([]);
     const pieceOnly = await readGrindingPlanningBoardLoadSummary({ missingStandardHoursRows: [],
       client: { $executeRaw: vi.fn(), $queryRaw: pieceOnlyQuery } as never,
@@ -238,8 +238,8 @@ describe('grinding-planning-board-load-summary', () => {
       resourceCd: 'G-01', processOrder: '1', requiredMinutesRaw: minutes == null ? null : '0', requiredMinutes: minutes,
       isCompleted: false, plannedQuantity: 3, quantityWarning: null };
     const queryRaw = vi.fn().mockResolvedValue([]).mockResolvedValueOnce([
-      { ...source, pieceId: 'piece-1', pieceQuantity: 1 },
-      { ...source, pieceId: 'piece-2', pieceQuantity: 2 },
+      { ...source, pieceId: 'piece-1', pieceQuantity: 1, pieceTotalQuantity: 3 },
+      { ...source, pieceId: 'piece-2', pieceQuantity: 2, pieceTotalQuantity: 3 },
       { ...source, id: 'source-2', fhinCd: 'H2', resourceCd: 'G-02' }
     ]).mockResolvedValueOnce([]);
     const result = await readGrindingPlanningBoardLoadSummary({ missingStandardHoursRows: [], client: { $executeRaw: vi.fn(), $queryRaw: queryRaw } as never,
@@ -261,7 +261,7 @@ describe('grinding-planning-board-load-summary', () => {
 
     const aggregateSql = (queryRaw.mock.calls[1]?.[0] as Prisma.Sql).sql;
     expect(aggregateSql).toContain('WHEN b."pieceId" IS NULL THEN b."requiredMinutes"');
-    expect(aggregateSql).toContain('THEN b."requiredMinutes" * b."pieceQuantity" / b."plannedQuantity" ELSE NULL');
+    expect(aggregateSql).toContain('THEN b."requiredMinutes" * b."pieceQuantity" / b."pieceTotalQuantity" ELSE NULL');
     expect(aggregateSql).not.toMatch(/FLOOR\(|ROUND\(/i);
     expect(aggregateSql).toContain('SUM("requiredMinutes")');
     expect(aggregateSql).not.toMatch(/SUM\([^)]*ORDER BY/i);

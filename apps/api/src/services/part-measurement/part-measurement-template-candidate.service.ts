@@ -1,5 +1,6 @@
 import type { PartMeasurementProcessGroup } from '@prisma/client';
 
+import { hasInspectionDrawingTemplate } from './self-inspection/shared.js';
 import { prisma } from '../../lib/prisma.js';
 import { fkojunWhere, normalizeFkojun } from './production-three-key-template-read.js';
 import { normalizePartMeasurementResourceCd as normalizeResourceCd } from './part-measurement-resource-cd.js';
@@ -37,7 +38,47 @@ export type TemplateCandidateRow = {
   };
 };
 
+// 自主検査は図面付きの THREE_KEY のみ。日程のページ単位で取得した同一品番・工程・工順の候補を並べる。
+function compareInspectionDrawingCandidates(
+  a: TemplateCandidateRow['template'],
+  b: TemplateCandidateRow['template']
+) {
+  return compareCandidates(
+    { matchKind: 'exact_resource', version: a.version, updatedAtMs: a.updatedAt.getTime() },
+    { matchKind: 'exact_resource', version: b.version, updatedAtMs: b.updatedAt.getTime() }
+  );
+}
+
 export class PartMeasurementTemplateCandidateService {
+  async listMishimaInspectionCandidates(
+    keys: Array<Pick<ListTemplateCandidatesInput, 'fhincd' | 'processGroup' | 'fkojun'>>,
+    sendaiResourceCds: Set<string>
+  ) {
+    const templates = await prisma.partMeasurementTemplate.findMany({
+      where: productionPartMeasurementTemplateWhere({
+        isActive: true,
+        templateScope: 'THREE_KEY',
+        resourceCd: { notIn: [...sendaiResourceCds], mode: 'insensitive' },
+        OR: keys.map(({ fhincd, processGroup, fkojun }) => ({
+          fhincd,
+          processGroup,
+          OR: templateFkojunLookupOrder(fkojun).map((fk) => fkojunWhere(fk))
+        }))
+      }),
+      include: partMeasurementTemplateFullInclude
+    });
+    // 工順の優先判定は日程行ごとに行うため、ここでは同じ工順内で最新版を残す。
+    const seen = new Set<string>();
+    return templates.sort(compareInspectionDrawingCandidates).filter((template) => {
+      if (!hasInspectionDrawingTemplate(template)) return false;
+      if (!template.siblingGroupId) return true;
+      const key = JSON.stringify([template.fhincd, template.processGroup, normalizeFkojun(template.fkojun), template.siblingGroupId]);
+      if (seen.has(key)) return false;
+      seen.add(key);
+      return true;
+    });
+  }
+
   async listCandidates(input: ListTemplateCandidatesInput): Promise<TemplateCandidateRow[]> {
     const fhincdNorm = normalizeFhincd(input.fhincd);
     if (fhincdNorm.length === 0) {

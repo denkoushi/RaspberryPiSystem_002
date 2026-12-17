@@ -29,7 +29,7 @@ describe('MachineCsvImporter', () => {
     expect(existing).toMatchObject({ name: '新名称', resourceCd: '021' });
     expect(mocks.create).not.toHaveBeenCalled();
     if (replaceExisting) {
-      expect(mocks.deleteMany).toHaveBeenCalledExactlyOnceWith({ where: { equipmentManagementNumber: { notIn: ['10018'] } } });
+      expect(mocks.deleteMany).toHaveBeenCalledExactlyOnceWith({ where: { equipmentManagementNumber: { notIn: ['10018'], not: { startsWith: 'SENDAI:' } } } });
     } else {
       expect(mocks.deleteMany).not.toHaveBeenCalled();
     }

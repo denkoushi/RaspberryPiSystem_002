@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { Link, useLocation } from 'react-router-dom';
 
+import { InventoryPlantContext } from '../../features/kiosk/inventory/inventoryPlant';
 import { invButtonSmGhost, invSurface, invSetupTargets } from '../../features/kiosk/inventory/inventoryUi';
 import { InventoryItemEditTab } from '../../features/kiosk/inventory/setup/InventoryItemEditTab';
 import { InventoryPinPad } from '../../features/kiosk/inventory/setup/InventoryPinPad';
@@ -8,6 +9,7 @@ import { InventoryRegistrationTab, type RegistrationState } from '../../features
 import { InventoryShelvesTab } from '../../features/kiosk/inventory/setup/InventoryShelvesTab';
 import { InventoryTagsTab } from '../../features/kiosk/inventory/setup/InventoryTagsTab';
 import { clearSetupPin, readSetupPin, rememberSetupPin, subscribeSetupLock, touchSetupPin } from '../../features/kiosk/inventory/setup/setupPinSession';
+import { useKioskPlant } from '../../features/kiosk/plant/useKioskPlant';
 
 type SetupTab = 'review' | 'shelves' | 'tags' | 'items';
 
@@ -19,6 +21,11 @@ const TABS: Array<{ id: SetupTab; label: string }> = [
 ];
 
 export function KioskItemInventorySettingsPage() {
+  const [plant] = useKioskPlant();
+  return <InventoryPlantContext.Provider key={plant} value={plant}><InventorySettingsScreen /></InventoryPlantContext.Provider>;
+}
+
+function InventorySettingsScreen() {
   // A candidate card on the daily list opens its registration right after the PIN.
   const location = useLocation();
   const initialImportId = (location.state as { importId?: string } | null)?.importId ?? null;

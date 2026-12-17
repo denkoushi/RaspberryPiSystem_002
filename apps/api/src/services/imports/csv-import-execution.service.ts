@@ -377,10 +377,10 @@ export class CsvImportExecutionService {
         ? metadata.itemInventoryFromEmail
         : legacyConfig.fromEmail;
       const invalidSubjectTarget = itemInventoryTargets.find(
-        (target) => target.source.trim() !== ITEM_INVENTORY_GMAIL_SUBJECT_TOKENS[0],
+        (target) => !ITEM_INVENTORY_GMAIL_SUBJECT_TOKENS.some(token => token === target.source.trim()),
       );
       if (invalidSubjectTarget) {
-        throw new Error(`Raspberry Pi在庫写真メールの件名は${ITEM_INVENTORY_GMAIL_SUBJECT_TOKENS[0]}で固定です`);
+        throw new Error(`Raspberry Pi在庫写真メールの件名は${ITEM_INVENTORY_GMAIL_SUBJECT_TOKENS.join(' または ')}です`);
       }
       itemInventoryResult = await this.deps.createItemInventoryGmailIngestionService().runOnce({
         config: {

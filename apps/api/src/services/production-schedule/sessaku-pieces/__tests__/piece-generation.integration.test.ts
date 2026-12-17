@@ -81,4 +81,26 @@ describeDatabase('piece generation SQL dependencies', () => {
       expect(await readSessakuPieceGeneration(tx, { fseibans: [] })).toBe(empty);
     });
   });
+
+  it('matches raw CSV keys exactly: product number, missing keys and missing seibans', async () => {
+    await fixture(async (tx, a) => {
+      const sets = tx.productionScheduleSessakuPieceSet;
+      const scope = { fseibans: [a.fseiban] };
+      // Same seiban/process but another product number has no CSV row.
+      await sets.create({ data: { csvDashboardId: dashboardId, ...a, productNo: '2' } });
+      const before = await readSessakuPieceGeneration(tx, scope);
+      // A CSV row without ProductNo covers the set whose product number is empty.
+      await tx.csvDashboardRow.create({ data: { csvDashboardId: dashboardId, occurredAt: new Date(), dataHash: `${a.fseiban}-no-product`,
+        rowData: { FSEIBAN: a.fseiban, FHINCD: a.fhincd, FSIGENCD: a.fsigencd, FKOJUN: '3' } } });
+      expect(await readSessakuPieceGeneration(tx, scope)).toBe(before);
+      await sets.create({ data: { csvDashboardId: dashboardId, ...a, fkojun: '3', productNo: '' } });
+      expect(await readSessakuPieceGeneration(tx, scope)).not.toBe(before);
+      // A CSV row without FSEIBAN never covers a set with an empty seiban.
+      const empty = await readSessakuPieceGeneration(tx, { fseibans: [] });
+      await tx.csvDashboardRow.create({ data: { csvDashboardId: dashboardId, occurredAt: new Date(), dataHash: `${a.fseiban}-no-seiban`,
+        rowData: { FHINCD: a.fhincd, FSIGENCD: a.fsigencd, FKOJUN: a.fkojun, ProductNo: '1' } } });
+      await sets.create({ data: { csvDashboardId: dashboardId, ...a, fseiban: '' } });
+      expect(await readSessakuPieceGeneration(tx, { fseibans: [''] })).toBe(empty);
+    });
+  });
 });

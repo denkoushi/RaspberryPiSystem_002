@@ -46,7 +46,7 @@ beforeEach(() => {
   db.machine.findMany.mockResolvedValue([machine]);
   db.kioskInventoryMachineOrder.findMany.mockResolvedValue([]);
   db.$transaction.mockImplementation(async work => work(db));
-  db.inventoryCompartment.findUnique.mockResolvedValue({ id: compartmentId, inventoryItemId: 'i', stockQuantity: 5 });
+  db.inventoryCompartment.findUnique.mockResolvedValue({ id: compartmentId, inventoryItemId: 'i', stockQuantity: 5, drawer: { shelf: { plant: 'mishima' } } });
   db.inventoryCompartment.update.mockResolvedValue({ stockQuantity: 4 });
   db.inventoryTransaction.create.mockImplementation(async ({ data }) => ({ id: 't', ...data }));
 });
@@ -76,13 +76,14 @@ describe('inventory machine API', () => {
     expect((await request({ method: 'PUT', url: '/item-inventory/machines/order', payload: { machineIds: [machineId] } })).statusCode).toBe(400);
   });
 
-  it('resolves MACHINE and hides Sendai machines', async () => {
+  it('resolves MACHINE tags for both plants', async () => {
     db.machineNfcTag.findUnique.mockResolvedValue({ machine });
     const resolved = await request({ method: 'GET', url: '/item-inventory/tags/resolve?uid=ABCD' });
     expect(resolved.statusCode).toBe(200);
     expect(resolved.json()).toEqual({ tag: { kind: 'MACHINE', machine: { id: machineId, name: '旋盤', shortName: '旋' } } });
     db.machineNfcTag.findUnique.mockResolvedValue({ machine: { ...machine, resourceCd: ' s001 ' } });
-    expect((await request({ method: 'GET', url: '/item-inventory/tags/resolve?uid=ABCD' })).json()).toEqual({ tag: null });
+    expect((await request({ method: 'GET', url: '/item-inventory/tags/resolve?uid=ABCD' })).statusCode).toBe(400);
+    expect((await request({ method: 'GET', url: '/item-inventory/tags/resolve?uid=ABCD&plant=sendai' })).json()).toEqual(resolved.json());
   });
 
   it.each(['transactions', 'touch-transactions'])('accepts optional machineId and rejects Sendai for %s', async path => {

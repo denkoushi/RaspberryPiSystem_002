@@ -1,13 +1,17 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { act, renderHook } from '@testing-library/react';
+import { act, renderHook, waitFor } from '@testing-library/react';
 import { type ReactNode } from 'react';
 import { describe, expect, it, vi } from 'vitest';
 
-import { cancelInventoryTransaction, correctInventoryStock, processInventoryTransaction, processInventoryTouchTransaction, getInventoryTags, type InventoryItem } from '../../../api/client';
-import { useInventoryMutations, useInventoryTags } from '../../../api/hooks/item-inventory';
+import { getInventoryItems, getInventoryLocations, getInventoryImportSummaries, getInventoryMachines, createInventoryShelf, cancelInventoryTransaction, correctInventoryStock, processInventoryTransaction, processInventoryTouchTransaction, getInventoryTags, type InventoryItem } from '../../../api/client';
+import { useInventoryItems, useInventoryLocations, useInventoryImportSummaries, useInventoryMachines, useInventoryMutations, useInventoryTags } from '../../../api/hooks/item-inventory';
+
+import { InventoryPlantContext } from './inventoryPlant';
 
 vi.mock('../../../api/client', async (importOriginal) => ({
   ...await importOriginal<typeof import('../../../api/client')>(),
+  getInventoryItems: vi.fn(), getInventoryLocations: vi.fn(), getInventoryImportSummaries: vi.fn(),
+  getInventoryMachines: vi.fn(), createInventoryShelf: vi.fn(),
   processInventoryTransaction: vi.fn(),
   processInventoryTouchTransaction: vi.fn(),
   getInventoryTags: vi.fn(),
@@ -85,4 +89,27 @@ it.each([['ISSUE', 4, true], ['RESTOCK', 5, true], ['RESTOCK', 6, false], ['CORR
   client.setQueryData(['inventory-items'], [{ ...items[0], compartments: [{ ...items[0].compartments[0], reorderPoint: 5, reorderedAt: timestamp }] }]);
   await act(async () => { await hook.result.current.touchTransaction.mutateAsync({ compartmentId: 'c1', quantity: 1 }); });
   expect(client.getQueryData<InventoryItem[]>(['inventory-items'])![0].compartments[0].reorderedAt).toBe(ordered ? timestamp : null);
+});
+
+it('uses separate Sendai queries and creates shelves for Sendai', async () => {
+  const client = new QueryClient();
+  const queries = [getInventoryItems, getInventoryLocations, getInventoryImportSummaries, getInventoryMachines];
+  for (const fn of queries) vi.mocked(fn).mockResolvedValue([]);
+  const original = [{ id: 'mishima' }];
+  client.setQueryData(['inventory-items'], original);
+  const { result } = renderHook(() => ({
+    items: useInventoryItems(), locations: useInventoryLocations(), pending: useInventoryImportSummaries(),
+    machines: useInventoryMachines(), mutations: useInventoryMutations(),
+  }), {
+    wrapper: ({ children }) => <QueryClientProvider client={client}>
+      <InventoryPlantContext.Provider value="sendai">{children}</InventoryPlantContext.Provider>
+    </QueryClientProvider>,
+  });
+  expect(result.current.items.data).toBeUndefined();
+  await waitFor(() => expect(result.current.items.data).toEqual([]));
+  for (const fn of queries) expect(fn).toHaveBeenCalledWith('sendai');
+  const shelf = { area: 'A', shelfNumber: 2 };
+  await act(async () => { await result.current.mutations.createShelf.mutateAsync(shelf); });
+  expect(createInventoryShelf).toHaveBeenCalledWith({ ...shelf, plant: 'sendai' }, undefined);
+  expect(client.getQueryData(['inventory-items'])).toEqual(original);
 });

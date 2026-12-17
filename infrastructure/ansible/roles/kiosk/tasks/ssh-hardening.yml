@@ -1,0 +1,77 @@
+---
+# Pi5 (server ロール) と同じ SSH 強化の drop-in を Pi4 キオスクへ届ける。
+# 検証 (sshd -t) に通ってから reload する。失敗したら置いた drop-in を戻して失敗させる。
+- name: Apply kiosk SSH hardening
+  when: ssh_hardening_enabled | default(false)
+  block:
+    - name: Ensure sshd drop-in directory exists
+      ansible.builtin.file:
+        path: /etc/ssh/sshd_config.d
+        state: directory
+        owner: root
+        group: root
+        mode: "0755"
+
+    - name: Check whether the ssh hardening drop-in already exists
+      ansible.builtin.stat:
+        path: /etc/ssh/sshd_config.d/00-security-hardening.conf
+      register: kiosk_ssh_hardening_before
+
+    - name: Back up the existing ssh hardening drop-in
+      ansible.builtin.copy:
+        src: /etc/ssh/sshd_config.d/00-security-hardening.conf
+        dest: /etc/ssh/sshd_config.d/00-security-hardening.conf.pre-kiosk-ssh
+        remote_src: true
+        owner: root
+        group: root
+        mode: "0644"
+      when: kiosk_ssh_hardening_before.stat.exists
+
+    - name: Deploy ssh hardening overrides (high priority include)
+      ansible.builtin.template:
+        src: "../../templates/sshd-hardening.conf.j2"
+        dest: /etc/ssh/sshd_config.d/00-security-hardening.conf
+        owner: root
+        group: root
+        mode: "0644"
+      register: kiosk_ssh_hardening_template
+
+    - name: Validate sshd configuration
+      ansible.builtin.command: /usr/sbin/sshd -t
+      changed_when: false
+
+    - name: Reload ssh so the hardening applies without dropping connections
+      ansible.builtin.systemd:
+        name: ssh
+        state: reloaded
+      when: kiosk_ssh_hardening_template is changed
+
+    - name: Remove the ssh hardening backup
+      ansible.builtin.file:
+        path: /etc/ssh/sshd_config.d/00-security-hardening.conf.pre-kiosk-ssh
+        state: absent
+  rescue:
+    - name: Restore the previous ssh hardening drop-in
+      ansible.builtin.copy:
+        src: /etc/ssh/sshd_config.d/00-security-hardening.conf.pre-kiosk-ssh
+        dest: /etc/ssh/sshd_config.d/00-security-hardening.conf
+        remote_src: true
+        owner: root
+        group: root
+        mode: "0644"
+      when: kiosk_ssh_hardening_before.stat.exists | default(false)
+
+    - name: Remove the ssh hardening drop-in that failed validation
+      ansible.builtin.file:
+        path: /etc/ssh/sshd_config.d/00-security-hardening.conf
+        state: absent
+      when: not (kiosk_ssh_hardening_before.stat.exists | default(false))
+
+    - name: Remove the ssh hardening backup after rollback
+      ansible.builtin.file:
+        path: /etc/ssh/sshd_config.d/00-security-hardening.conf.pre-kiosk-ssh
+        state: absent
+
+    - name: Fail because the ssh hardening was rolled back
+      ansible.builtin.fail:
+        msg: "SSH hardening failed and was rolled back: {{ (ansible_failed_result.msg | default('unknown') | string)[:300] }}"

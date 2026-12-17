@@ -18,7 +18,7 @@ import { getDueManagementSeibanDetailWithScope } from './due-management-location
 import { presentDueManagementSeibanDetail, type PartEffectiveDueDate, type PresentedDueManagementSeibanDetail } from './due-management-detail-presentation.service.js';
 import { isValidDueDateText, listSeibanRowIdsForWriteback } from './due-date-writeback.service.js';
 import { readLeaderboardShellSnapshotGenerationToken } from './leaderboard/leaderboard-shell-snapshot-generation.js';
-import { resolveBoardDueDate } from './d-schedule-minutes/resolve-board-due-date.js';
+import { resolveBoardDueDate, type BoardDueSource } from './d-schedule-minutes/resolve-board-due-date.js';
 import { buildGrindingPlanningBoardRowItemId, isGrindingPlanningBoardDueOverrideActive, resolveGrindingPlanningBoardParentDueDate } from './grinding-planning-board-projection.js';
 import { ensurePlanningBoardState, lockState } from './grinding-planning-board/state.js';
 import { resolvePieceOverrideBase } from './grinding-planning-board/piece-override-base.js';
@@ -40,8 +40,8 @@ async function readExcelDue(client: DbClient, fseiban: string): Promise<ExcelDue
   });
 }
 
-function activeDueOverride(override: ProductionScheduleGrindingPlanningBoardOverride | undefined, excelDue: ExcelDue | null) {
-  return isGrindingPlanningBoardDueOverrideActive({ excelDueDate: excelDue?.partsCompleteDate, excelChangedAt: excelDue?.excelChangedAt, overrideDueDateSetAt: override?.overrideDueDateSetAt }) ? override : undefined;
+function activeDueOverride(override: ProductionScheduleGrindingPlanningBoardOverride | undefined, excelDue: ExcelDue | null, dueSource: BoardDueSource) {
+  return isGrindingPlanningBoardDueOverrideActive({ excelDueDate: excelDue?.partsCompleteDate, excelChangedAt: excelDue?.excelChangedAt, dueSource, overrideDueDateSetAt: override?.overrideDueDateSetAt }) ? override : undefined;
 }
 
 type TargetBaseDue = { dueDate: Date | null; plannedEndDate: Date | null };
@@ -223,7 +223,7 @@ function scopedProcessingDueDate(params: { planning: ScopeRow | undefined; activ
     ?? baseSeibanDue;
 }
 
-function buildAlternateDetail(params: { excelDue: ExcelDue | null; pieceSets: ReadonlyMap<string, SessakuPieceSet>; original: DueManagementSeibanDetail; scopes: readonly ScopeRow[]; originalProcessing: ReadonlyMap<string, Date>; rows: readonly TargetRow[]; baseDueByRowId: ReadonlyMap<string, TargetBaseDue>; overrides: readonly ProductionScheduleGrindingPlanningBoardOverride[] }): PresentedDueManagementSeibanDetail {
+function buildAlternateDetail(params: { dueSource: BoardDueSource; excelDue: ExcelDue | null; pieceSets: ReadonlyMap<string, SessakuPieceSet>; original: DueManagementSeibanDetail; scopes: readonly ScopeRow[]; originalProcessing: ReadonlyMap<string, Date>; rows: readonly TargetRow[]; baseDueByRowId: ReadonlyMap<string, TargetBaseDue>; overrides: readonly ProductionScheduleGrindingPlanningBoardOverride[] }): PresentedDueManagementSeibanDetail {
   const original = cloneDetail(params.original);
   const rowById = new Map(params.rows.map((row) => [row.id, row]));
   const overrideByItemKey = new Map(params.overrides.map((row) => [row.itemKey, row]));
@@ -251,7 +251,7 @@ function buildAlternateDetail(params: { excelDue: ExcelDue | null; pieceSets: Re
       const parent = overrideByItemKey.get(buildGrindingPlanningBoardRowItemId(asRowData(sourceRow.rowData)));
       const pieces = params.pieceSets.get(encodeSessakuPieceKey(sessakuPieceKeyFromRow(sourceRow.rowData)))?.pieces ?? [];
       return pieces.length ? pieces.flatMap((piece) => sessakuPieceItemIds(piece).map((itemId) => overrideByItemKey.get(itemId) ?? parent)) : [parent];
-    }).map((override) => activeDueOverride(override, params.excelDue));
+    }).map((override) => activeDueOverride(override, params.excelDue, params.dueSource));
     const itemDates = processOverrides.map((override) => override?.overrideDueDate).filter((value): value is Date => value != null);
     // A part is an aggregate of several process rows. Apply an item override
     // only when it is unambiguous across the aggregate; otherwise let the
@@ -295,7 +295,7 @@ function buildAlternateDetail(params: { excelDue: ExcelDue | null; pieceSets: Re
   });
 }
 
-export async function getGrindingPlanningBoardDueScope(params: { siteKey: string; deviceScopeKey?: string; fseiban: string }): Promise<GrindingPlanningBoardDueScopeSnapshot & { scope: GrindingPlanningBoardDueScope }> {
+export async function getGrindingPlanningBoardDueScope(params: { siteKey: string; deviceScopeKey?: string; fseiban: string; dueSource?: BoardDueSource }): Promise<GrindingPlanningBoardDueScopeSnapshot & { scope: GrindingPlanningBoardDueScope }> {
   const fseiban = params.fseiban.trim();
   if (!fseiban) throw new ApiError(400, '製番は必須です', undefined, 'INVALID_SEIBAN');
   if (isUnassignedProductionSeiban(fseiban)) throw new ApiError(400, '仮製番の納期一括編集は製造 order を区別できません', undefined, 'UNASSIGNED_SEIBAN_DUE_SCOPE_UNSUPPORTED');
@@ -308,7 +308,7 @@ export async function getGrindingPlanningBoardDueScope(params: { siteKey: string
       throw new ApiError(409, '表示中に対象データが更新されました。再読み込みしてください', undefined, 'STALE_PLANNING_DUE_SCOPE');
     }
     const originalPresented = presentDueManagementSeibanDetail({ detail: original, processingDueDateMap: after.originalProcessing });
-    const alternate = buildAlternateDetail({ excelDue: after.excelDue, pieceSets: after.pieceSets, original, scopes: after.scopes, originalProcessing: after.originalProcessing, rows: after.rows, baseDueByRowId: after.baseDueByRowId, overrides: after.overrides });
+    const alternate = buildAlternateDetail({ dueSource: params.dueSource ?? 'excel', excelDue: after.excelDue, pieceSets: after.pieceSets, original, scopes: after.scopes, originalProcessing: after.originalProcessing, rows: after.rows, baseDueByRowId: after.baseDueByRowId, overrides: after.overrides });
     return {
       original: toDateTextDetail(originalPresented),
       alternate: toDateTextDetail(alternate),
@@ -340,7 +340,7 @@ function boardManualUpdatedAt(noteDue: Date | null | undefined, processingDue: O
   return seibanDue?.dueDate != null && seibanDue.dueDate.getTime() === noteDue.getTime() ? seibanDue.updatedAt : null;
 }
 
-function buildWriteTargets(params: { before: Awaited<ReturnType<typeof readSnapshotParts>>; scope: GrindingPlanningBoardDueScope; dueDate: Date | null; scopesAfter: readonly ScopeRow[] }): TargetWrite[] {
+function buildWriteTargets(params: { dueSource: BoardDueSource; before: Awaited<ReturnType<typeof readSnapshotParts>>; scope: GrindingPlanningBoardDueScope; dueDate: Date | null; scopesAfter: readonly ScopeRow[] }): TargetWrite[] {
   const { rows, excelDue, pieceSets, overrides, noteMap, supplementMap, processingMappings, originalProcessing, originalProcessingRows, originalSeiban } = params.before;
   const originalSeibanDue = originalSeiban?.dueDate ?? null;
   const overrideMap = new Map(overrides.map((row) => [row.itemKey, row]));
@@ -387,16 +387,18 @@ function buildWriteTargets(params: { before: Awaited<ReturnType<typeof readSnaps
     const note = noteMap.get(row.id);
     const rowProcessingType = processingMap.get(rowValue(asRowData(row.rowData), 'FHINCD')) ?? note?.processingType ?? null;
     const manualUpdatedAt = boardManualUpdatedAt(note?.dueDate, rowProcessingType == null ? undefined : originalProcessingRows.get(rowProcessingType), originalSeiban);
-    const baseText = resolveBoardDueDate({ source: 'excel', itemOverride: null, manualDueDate: dateText(note?.dueDate), manualUpdatedAt, excelDueDate: dateText(excelDue?.partsCompleteDate), excelChangedAt: excelDue?.excelChangedAt ?? null, scawPlannedEndDate: dateText(supplementMap.get(row.id)?.plannedEndDate) });
+    const baseText = resolveBoardDueDate({ source: params.dueSource, itemOverride: null, manualDueDate: dateText(note?.dueDate), manualUpdatedAt, excelDueDate: dateText(excelDue?.partsCompleteDate), excelChangedAt: excelDue?.excelChangedAt ?? null, scawPlannedEndDate: dateText(supplementMap.get(row.id)?.plannedEndDate) });
     const base = baseText ? dateValue(baseText) : null;
-    const active = activeDueOverride(placement, excelDue);
+    // Whether to stamp the timestamp is judged by the Excel rule on every terminal: SCAW treats every override as active,
+    // and skipping the stamp there would leave the override inactive for terminals that show the Excel date.
+    const active = activeDueOverride(placement, excelDue, 'excel');
     const nextDueDate = processingClearFallsBackToCsv ? null : nextParentDate;
     const dueDateCleared = processingClearFallsBackToCsv ? true : params.scope.kind === 'processing' || params.scope.kind === 'seiban' ? false : placement?.dueDateCleared ?? null;
     // Compare the dates the board shows before and after, with the same rule as the bar,
     // so a write that leaves an inactive (timestamp-less) override keeps showing the Excel date.
     const shown = (override: Parameters<typeof resolveGrindingPlanningBoardParentDueDate>[0]['override']) => resolveGrindingPlanningBoardParentDueDate({
       originalParentDueDate: base, plannedEndDate: supplementMap.get(row.id)?.plannedEndDate ?? null, override,
-      excelDueDate: excelDue?.partsCompleteDate, excelChangedAt: excelDue?.excelChangedAt
+      excelDueDate: excelDue?.partsCompleteDate, excelChangedAt: excelDue?.excelChangedAt, dueSource: params.dueSource
     });
     const changed = shown(placement) !== shown({ overrideDueDate: nextDueDate, dueDateCleared, overrideDueDateSetAt: dueSetAt });
     writes.push({ dueSetAt, dueOverrideActive: active !== undefined, itemKey: key, parentKey, nextDueDate, dueDateCleared, resetRank: changed });
@@ -458,7 +460,7 @@ export async function updateGrindingPlanningBoardDueScope(params: { siteKey: str
       }
       if (existing) existing.dueDate = dueDate;
       else scopesAfter.push({ id: '', csvDashboardId: PRODUCTION_SCHEDULE_DASHBOARD_ID, siteKey: params.siteKey, fseiban, scopeKey: key, scopeKind: scope.kind, processingType: scope.kind === 'processing' ? scope.processingType : null, dueDate, version: 1, createdAt: new Date(0), updatedAt: new Date(0) });
-      const targets = buildWriteTargets({ before, scope, dueDate, scopesAfter });
+      const targets = buildWriteTargets({ dueSource: params.request.dueSource ?? 'excel', before, scope, dueDate, scopesAfter });
       const currentMap = new Map(before.overrides.map((row) => [row.itemKey, row]));
       await client.productionScheduleGrindingPlanningBoardDueScope.upsert({
         where: { csvDashboardId_siteKey_fseiban_scopeKey: { csvDashboardId: PRODUCTION_SCHEDULE_DASHBOARD_ID, siteKey: params.siteKey, fseiban, scopeKey: key } },

@@ -9,6 +9,7 @@ import { InventoryPhotoReadDialog } from '../../../../components/kiosk/Inventory
 import { KioskDigitTenkey } from '../../KioskDigitTenkey';
 import { compartmentLocationText, needsOrdering, needsReorder, unitLabel } from '../inventoryDailyFlow';
 import { ArrowLeftIcon, ArrowRightIcon, RotateRightIcon, CheckIcon, CloseIcon, SearchIcon, PinIcon, PlusIcon, TrashIcon } from '../InventoryIcons';
+import { useInventoryPlant } from '../inventoryPlant';
 import {
   invSetupTargets,
   invButton,
@@ -86,7 +87,8 @@ function otherDrawers(shelf: InventoryShelf, compartmentId: string) {
 }
 
 export function InventoryItemEditTab({ accessPassword }: { accessPassword: string }) {
-  const itemsQuery = useInventoryItems();
+  const plant = useInventoryPlant();
+  const itemsQuery = useInventoryItems(true, true);
   const locationsQuery = useInventoryLocations();
   const mutations = useInventoryMutations(accessPassword, true);
   const items = useMemo(() => itemsQuery.data ?? [], [itemsQuery.data]);
@@ -157,7 +159,7 @@ export function InventoryItemEditTab({ accessPassword }: { accessPassword: strin
           await replaceTag(panel.compartment, read.uid);
         } else if (scanMode === 'open') {
           const openCount = openCountRef.current;
-          const tag = await resolveInventoryTag(read.uid);
+          const tag = await resolveInventoryTag(read.uid, plant);
           if (scanModeRef.current !== 'open' || openCountRef.current !== openCount) return;
           if (tag?.kind === 'ITEM' && tag.compartment) {
             if (!itemsQuery.isLoading && !items.some((entry) => entry.id === tag.compartment?.item.id)) await itemsQuery.refetch({ throwOnError: true });

@@ -241,6 +241,23 @@ describe('sessaku background splitting', () => {
     }, expect.any(String));
     expect(mocks.query).not.toHaveBeenCalled(); expect(mocks.split).not.toHaveBeenCalled();
   });
+  it('reruns the sweep after a wake that arrived while an empty sweep was running', async () => {
+    mocks.split.mockImplementationOnce(async () => { wakeSessakuAutoUnitSplit(); return { splitCount: 0, skippedCount: 0, hasMore: false }; });
+    scheduler.start(); await vi.advanceTimersByTimeAsync(30000);
+    expect(mocks.split).toHaveBeenCalledTimes(2);
+    await vi.advanceTimersByTimeAsync(1000); expect(mocks.split).toHaveBeenCalledTimes(4);
+    await vi.advanceTimersByTimeAsync(59999); expect(mocks.split).toHaveBeenCalledTimes(4);
+  });
+  it('runs the normal sweep at its due time after a priority round skipped it', async () => {
+    scheduler.start(); await vi.advanceTimersByTimeAsync(30000);
+    expect(mocks.split).toHaveBeenCalledTimes(2);
+    await vi.advanceTimersByTimeAsync(10000);
+    prioritizeSessakuAutoUnitSplit('site-a', ['T']); await vi.advanceTimersByTimeAsync(2000);
+    expect(mocks.split).toHaveBeenCalledTimes(3);
+    expect(mocks.split.mock.calls[2][0]).toMatchObject({ siteKey: 'site-a', fseibans: ['T'] });
+    await vi.advanceTimersByTimeAsync(47999); expect(mocks.split).toHaveBeenCalledTimes(3);
+    await vi.advanceTimersByTimeAsync(1); expect(mocks.split).toHaveBeenCalledTimes(5);
+  });
   it('treats a retained-only restore page as progress instead of backing off', async () => {
     mocks.restore.mockResolvedValueOnce({ restoredCount: 0, retainedCount: 5, failedCount: 0, nextCursor: 'page-1' })
       .mockResolvedValueOnce({ restoredCount: 0, retainedCount: 1, failedCount: 0 });

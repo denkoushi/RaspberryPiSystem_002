@@ -1,10 +1,12 @@
+import type { ProductionSchedulePlant } from '../production-schedule/plant.js';
 import { PrismaClient, InventoryImportPayloadStatus, InventoryNfcTagKind, InventoryRegistrationMode, InventoryTransactionAction } from '@prisma/client';
 import { ApiError } from '../../lib/errors.js';
 import { toolData } from './item-inventory.fields.js';
 import type { InventoryActor } from './item-inventory.errors.js';
-import { nonNegativeInteger, newItemCode, assertNfcUidAvailable, runSerializable, resolveUnit } from './item-inventory.helpers.js';
+import { DEFAULT_INVENTORY_PLANT, nonNegativeInteger, newItemCode, assertNfcUidAvailable, runSerializable, resolveUnit } from './item-inventory.helpers.js';
 
 export async function registerImport(db: PrismaClient, input: {
+  plant?: ProductionSchedulePlant;
   payloadId: string;
   mode: 'NEW_ITEM' | 'EXISTING_ITEM';
   itemId?: string;
@@ -36,7 +38,7 @@ export async function registerImport(db: PrismaClient, input: {
 
   return runSerializable(db, async (tx) => {
     const currentPayload = await tx.inventoryImportPayload.findUnique({
-      where: { id: input.payloadId },
+      where: { id: input.payloadId, plant: input.plant ?? DEFAULT_INVENTORY_PLANT },
       include: { photos: { orderBy: { photoIndex: 'asc' } } },
     });
     if (!currentPayload) throw new ApiError(404, 'インポート候補が見つかりません');
@@ -102,7 +104,7 @@ export async function registerImport(db: PrismaClient, input: {
 
     const cleanName = input.name?.trim() || `ItemlistRaspi ${currentPayload.sourceItemId}`;
     const drawer = await tx.inventoryDrawer.findUnique({ where: { id: input.drawerId }, include: { shelf: true } });
-    if (!drawer || drawer.shelfId !== input.shelfId) throw new ApiError(400, '棚と引き出しの組み合わせが不正です');
+    if (!drawer || drawer.shelfId !== input.shelfId || drawer.shelf.plant !== currentPayload.plant) throw new ApiError(400, '棚と引き出しの組み合わせが不正です');
     // The mail location names the machine; shelves are named by machine + direction and may
     // serve other machines too, so any shelf may be chosen. The item keeps the machine in `area`.
     await assertNfcUidAvailable(cleanUid, tx);

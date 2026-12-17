@@ -1,11 +1,9 @@
 import { useEffect, useState } from 'react';
 
+import { ITEM_INVENTORY_GMAIL_SUBJECT_TOKENS, type BackupConfig } from '../../../api/backup';
 import { useBackupConfig, useBackupConfigMutations, useInventoryMutations } from '../../../api/hooks';
 import { Button } from '../../../components/ui/Button';
 
-import type { BackupConfig } from '../../../api/backup';
-
-const DEFAULT_SUBJECT_TOKEN = '[ItemlistRaspi-photo]';
 
 function errorText(error: unknown): string {
   if (error && typeof error === 'object' && 'response' in error) {
@@ -42,7 +40,7 @@ export function ItemInventoryGmailScheduleCard() {
       const current = config.itemInventoryGmailIngest;
       const itemInventoryGmailIngest: NonNullable<BackupConfig['itemInventoryGmailIngest']> = current
         ? { ...current, enabled }
-        : { enabled, subjectTokens: [DEFAULT_SUBJECT_TOKEN] };
+        : { enabled, subjectTokens: [...ITEM_INVENTORY_GMAIL_SUBJECT_TOKENS] };
       await backupConfigMutations.updateConfig.mutateAsync({
         ...config,
         itemInventoryGmailIngest,
@@ -71,7 +69,7 @@ export function ItemInventoryGmailScheduleCard() {
         <div className="min-w-0">
           <h3 id="item-inventory-gmail-schedule-heading" className="font-bold">Raspberry Pi在庫写真メール取込</h3>
           <p className="mt-1 max-w-3xl text-sm text-slate-600">
-            CSVスケジュールとは別に、件名トークン「{DEFAULT_SUBJECT_TOKEN}」のJSON＋JPEGを在庫取込として処理します。
+            CSVスケジュールとは別に、件名トークン「{ITEM_INVENTORY_GMAIL_SUBJECT_TOKENS.join('」「')}」のJSON＋JPEGを在庫取込として処理します。
           </p>
         </div>
         <Button variant="secondary" onClick={() => void runNow()} disabled={inventoryMutations.ingest.isPending}>

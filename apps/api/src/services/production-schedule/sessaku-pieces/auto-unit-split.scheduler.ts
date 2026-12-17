@@ -74,6 +74,9 @@ export function createSessakuAutoUnitSplitScheduler() {
   let splitEnabled = false;
   let restoreAfter: string | undefined;
   let restoreNextAt = 0;
+  // A restore page continues after a short pacing delay. Without its own due time, that round
+  // reran the split sweep for every site a few seconds after an empty one (half of all calls).
+  let splitDueAt = 0;
   let restoreTotals = { restoredCount: 0, retainedCount: 0, failedCount: 0 };
 
   const schedule = (delayMs: number) => {
@@ -91,7 +94,9 @@ export function createSessakuAutoUnitSplitScheduler() {
   };
   const wake = () => {
     // Legacy pages must not defeat the pacing or the zero-progress backoff by waking every round.
-    if (stopped || !started || holding) return;
+    if (stopped || !started) return;
+    splitDueAt = 0;
+    if (holding) return;
     if (running) wakeRequested = true;
     else schedule(ACTIVE_INTERVAL_MS);
   };
@@ -148,6 +153,10 @@ export function createSessakuAutoUnitSplitScheduler() {
       }
       hasMore = !priorityRound && restoreAfter !== undefined;
       if (!splitEnabled || stopped) return;
+      if (!priorityRound && roundStarted < splitDueAt) return;
+      // Any failure below leaves the sweep due, so the next round retries it.
+      if (!priorityRound) splitDueAt = 0;
+      let splitMore = false;
       const sites: Array<{ siteKey: string; fseibans?: string[]; audit?: SplitAudit }> = priorityRound
         ? [...priority].map(([siteKey, entry]) => ({ siteKey, ...entry }))
         : await prisma.$queryRaw<Array<{ siteKey: string }>>(Prisma.sql`
@@ -171,6 +180,7 @@ export function createSessakuAutoUnitSplitScheduler() {
             } else if (result.splitCount > 0) extendPriority(siteKey);
           }
           hasMore ||= result.hasMore;
+          splitMore ||= result.hasMore || yieldReason !== null;
           splitCount += result.splitCount;
           const runnerBusy = yieldReason === 'runner_busy';
           delayed ||= yieldReason !== null && !(priorityRound && runnerBusy)
@@ -181,10 +191,13 @@ export function createSessakuAutoUnitSplitScheduler() {
           if (runnerBusy) break;
         } catch (err) {
           delayed = true;
+          splitMore = true;
           logger.warn({ event: 'sessaku_piece.auto_unit_split_background_error', siteKey, err },
             'Automatic unit split background round failed');
         }
       }
+      // A wake during this sweep may concern a site it already visited, so keep the sweep due.
+      if (!priorityRound && !splitMore && !wakeRequested && !stopped) splitDueAt = roundStarted + IDLE_INTERVAL_MS;
       // Splits rewrite every site's lanes for the seiban, so start counting wherever a mounted bar became the head.
       if (splitCount > 0) {
         const alignStarted = Date.now();
@@ -223,6 +236,8 @@ export function createSessakuAutoUnitSplitScheduler() {
       wakeRequested = false;
       priorityWakeRequested = false;
       // Wake at expiry to resume the normal sweep, but never cut an error backoff short.
+      // A round that skipped the sweep (restore page, priority) must not push the sweep past its due time.
+      if (!delayed && splitEnabled && splitDueAt > Date.now()) delayMs = Math.min(delayMs, Math.max(ACTIVE_INTERVAL_MS, splitDueAt - Date.now()));
       if (!delayed) for (const expiresAt of priorityExpiresAt.values()) delayMs = Math.min(delayMs, Math.max(ACTIVE_INTERVAL_MS, expiresAt - Date.now()));
       schedule(delayMs);
     }
