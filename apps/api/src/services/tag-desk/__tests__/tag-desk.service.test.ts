@@ -79,6 +79,15 @@ describe('TagDeskService organization fields', () => {
     expect(await service.resolve('TAG-1')).toMatchObject([{ kind: 'employee', sub: '製造部', sub2: section || null }]);
   });
 
+  it.each([['ヤマダ　タロウ', 'ヤマダ　タロウ'], [null, null], [undefined, null]])('returns nameKana %s as %s in employee rows', async (nameKana, expected) => {
+    db.employee.findMany.mockResolvedValue([{
+      id: 'employee-1', employeeCode: '0001', displayName: '山田 太郎', lastName: '山田', firstName: '太郎',
+      department: '製造部', section: null, status: 'ACTIVE', nfcTagUid: null, nameKana
+    }]);
+    db.loan.findMany.mockResolvedValue([]);
+    expect(await service.listRegistry('employee')).toMatchObject([{ nameKana: expected }]);
+  });
+
   it('classifies employee positions using the mapping even with knowledge disabled', async () => {
     vi.stubEnv('HERMES_KNOWLEDGE_ENABLED', 'false');
     try {

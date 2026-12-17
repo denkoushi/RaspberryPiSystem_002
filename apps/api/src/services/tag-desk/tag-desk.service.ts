@@ -18,6 +18,7 @@ export type TagDeskRow = {
   id: string;
   code: string;
   name: string;
+  nameKana?: string | null;
   sub: string | null;
   sub2?: string | null;
   positionName?: string | null;
@@ -109,6 +110,7 @@ export class TagDeskService {
           id: e.id,
           code: e.employeeCode,
           name: e.displayName,
+          nameKana: e.nameKana ?? null,
           sub: e.department,
           sub2: e.section || null,
           positionName: e.positionName,

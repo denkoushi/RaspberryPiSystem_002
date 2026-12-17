@@ -116,8 +116,6 @@ describe('KioskTagDeskPage', () => {
     expect(within(registry).getByText('対応表なし')).toHaveClass('text-[#ffb547]');
     expect(within(registry).getByText('未設定')).toHaveClass('text-[#5c6d83]');
     expect(within(registry).getByText('承認可 1人')).toBeInTheDocument();
-    fireEvent.change(screen.getByLabelText('名前・コードで探す'), { target: { value: '未設定' } });
-    expect(within(registry).getByText('承認可 1人')).toBeInTheDocument();
     api.getTagDeskRegistry.mockResolvedValue([]);
     for (const tab of ['工具', '計測機器', '吊具']) {
       fireEvent.click(screen.getByRole('tab', { name: tab }));
@@ -212,5 +210,29 @@ describe('KioskTagDeskPage', () => {
     await waitFor(() =>
       expect(api.linkTagDeskTag).toHaveBeenCalledWith('4821', { kind: 'employee', targetId: 'emp-2', uid: '04FFEE00112233', replace: false })
     );
+  });
+
+  it('narrows the employee list with the floating search keyboard, and a row press selects it and closes the window', async () => {
+    api.getTagDeskRegistry.mockResolvedValue([
+      { ...employees[0], nameKana: 'ヤマモト　ケンタ' },
+      { ...employees[1], nameKana: 'オカモト　ユカ' }
+    ]);
+    await unlock();
+    const registry = screen.getByRole('region', { name: '紐づけ先の一覧' });
+    expect(within(registry).queryByLabelText('名前・コードで探す')).not.toBeInTheDocument();
+    expect(within(registry).getByText(/オカモト.ユカ/)).toBeInTheDocument();
+    fireEvent.click(within(registry).getByRole('button', { name: '検索' }));
+    const win = screen.getByRole('dialog', { name: '検索' });
+    expect(within(win).getByRole('button', { name: 'や' })).toBeEnabled();
+    expect(within(win).getByRole('button', { name: 'ち' })).toBeDisabled();
+    fireEvent.click(within(win).getByRole('button', { name: 'や' }));
+    expect(within(win).getByRole('button', { name: 'ま' })).toBeEnabled();
+    expect(within(win).getByRole('button', { name: 'あ' })).toBeDisabled();
+    expect(within(registry).queryByRole('button', { name: /岡本 由香/ })).not.toBeInTheDocument();
+    expect(within(registry).getByText('社員 2件中 1件')).toBeInTheDocument();
+    fireEvent.click(within(registry).getByRole('button', { name: /山本 健太/ }));
+    expect(screen.queryByRole('dialog', { name: '検索' })).not.toBeInTheDocument();
+    expect(within(registry).getByRole('button', { name: /山本 健太/ })).toHaveAttribute('aria-pressed', 'true');
+    expect(within(registry).getByText('社員 2件中 1件')).toBeInTheDocument();
   });
 });
