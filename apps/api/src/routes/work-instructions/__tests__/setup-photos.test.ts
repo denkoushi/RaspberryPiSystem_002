@@ -211,6 +211,8 @@ describe('setup photo routes', () => {
       asset.mockResolvedValue(null);
       expect((await get(url + 320)).statusCode).toBe(404);
       expect(reads).toHaveBeenCalledTimes(1);
+      await new WorkInstructionFileStoreAdapter(store).delete({ storageKey });
+      await expect(fs.stat(path.join(root, 'cache', storageKey))).rejects.toMatchObject({ code: 'ENOENT' });
     } finally {
       await app.close();
       await fs.rm(root, { recursive: true, force: true });

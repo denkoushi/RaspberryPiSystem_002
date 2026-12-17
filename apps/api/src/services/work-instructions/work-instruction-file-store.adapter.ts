@@ -76,6 +76,10 @@ export class WorkInstructionFileStoreAdapter implements WorkInstructionFileStore
 
   async delete(asset: { storageKey: string }): Promise<void> {
     await this.store.delete(asset.storageKey, { integrity: true });
+    for (const width of [320, 1080] as const) {
+      await this.store.delete(`cache/${asset.storageKey}/${width}.jpg`, { integrity: false, pruneEmptyParent: width === 1080 })
+        .catch(() => { /* A leftover cache file must not fail releasing the original. */ });
+    }
   }
 
 }
