@@ -805,6 +805,16 @@ describe('automatic unit split', () => {
     expect(mocks.audit.mock.calls.map(([audit]) => audit.action)).toEqual(['auto_unit_split', 'auto_unit_split_lot']);
     expect(mocks.sets).toHaveBeenCalled(); expect(mocks.history).not.toHaveBeenCalled();
   });
+  it('skips the request audit row only for runs that neither split nor skipped a lot', async () => {
+    mocks.items = [item()];
+    await autoSplitSessakuUnits({ siteKey: 'site' });
+    const [, , options] = mocks.audit.mock.calls.find(([audit]) => audit.action === 'auto_unit_split')!;
+    expect(options).toMatchObject({ successOnly: true });
+    expect(options.skipSuccessRow({ splitCount: 0, skippedCount: 0, hasMore: false })).toBe(true);
+    expect(options.skipSuccessRow({ splitCount: 0, skippedCount: 0, hasMore: true })).toBe(true);
+    expect(options.skipSuccessRow({ splitCount: 1, skippedCount: 0, hasMore: false })).toBe(false);
+    expect(options.skipSuccessRow({ splitCount: 0, skippedCount: 1, hasMore: true })).toBe(false);
+  });
   it('stops at the original wall-clock budget', async () => {
     mocks.items = [item(), item({ itemId: 'row:two' })];
     const now = vi.spyOn(performance, 'now').mockReturnValue(0);

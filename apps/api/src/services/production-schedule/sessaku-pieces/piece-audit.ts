@@ -54,7 +54,7 @@ const boundedSnapshot = (snapshot: Prisma.InputJsonObject | undefined): Prisma.I
   };
 };
 
-export async function runSessakuPieceOperation<T>(context: PieceAuditContext, operation: (audit: PieceAuditContext) => Promise<T>, options?: { tx: Prisma.TransactionClient; successOnly?: boolean }): Promise<T> {
+export async function runSessakuPieceOperation<T>(context: PieceAuditContext, operation: (audit: PieceAuditContext) => Promise<T>, options?: { tx: Prisma.TransactionClient; successOnly?: boolean; skipSuccessRow?: (result: T) => boolean }): Promise<T> {
   const started = performance.now();
   context.timing = { lockWaitMs: 0, beforeProjectionMs: 0, siteCount: 0, writeMs: 0, upsertCount: 0, afterProjectionMs: 0, totalMs: 0,
     sourceWinnerMs: 0, sourceDetailsMs: 0, sourcePieceSetsMs: 0, overridesMs: 0, ranksMs: 0, projectMs: 0, sourceRowCount: 0, laneDiscoveryMs: 0,
@@ -104,6 +104,8 @@ export async function runSessakuPieceOperation<T>(context: PieceAuditContext, op
     pieceIds: pieceIds.slice(0, 5), requestedQuantities: context.requestedQuantities?.slice(0, 20) ?? null,
     ...context.timing, expectedVersion: data.expectedVersion, resultVersion: data.resultVersion
   }, 'Sessaku piece operation');
+  // A successful run that changed nothing needs no audit row (the automatic split runs every minute per site).
+  if (!failed && options?.skipSuccessRow?.(result as T)) return result as T;
   try {
     // Manual audits survive rollback; automatic successes belong to their lot SAVEPOINT.
     if (!failed || !options?.successOnly) await (options?.tx ?? prisma).productionScheduleSessakuPieceAuditLog.create({ data });

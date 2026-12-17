@@ -449,5 +449,7 @@ async function autoSplitLocked(runner: Prisma.TransactionClient, params: AutoUni
         if (candidateRows.length <= limits.maxLots) return finishWindow();
         if (excludedParentIds.size === previousExcludedCount) return { ...result, hasMore: true };
       }
-    }, batchAudit, raw), { tx: runner, successOnly: true });
+    }, batchAudit, raw), { tx: runner, successOnly: true,
+    // Runs that neither split nor skipped a lot leave no row; they repeat every minute per site and record nothing.
+    skipSuccessRow: (batch) => batch.splitCount === 0 && batch.skippedCount === 0 });
 }
