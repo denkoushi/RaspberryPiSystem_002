@@ -1,3 +1,5 @@
+import { clamp } from '../../lib/number-utils';
+
 import type { HandLandmarkerResult, NormalizedLandmark } from '@mediapipe/tasks-vision';
 
 type Point3 = { x: number; y: number; z?: number };
@@ -36,8 +38,6 @@ function palmNormal(shape: Point3[]): [number, number, number] {
   const length = Math.hypot(...n) || 1;
   return [n[0] / length, n[1] / length, n[2] / length];
 }
-
-const clamp = (n: number) => Math.max(0, Math.min(1, n));
 
 const fingertips = [8, 12, 16, 20];
 
@@ -139,8 +139,8 @@ export function createSelfInspectionFingerGesture() {
     // 印は手にそのままついて行き、止めるのはつまんでいる間だけにする。
     // 指を寄せる間に狙いがずれるので、つまみ始めは少し前(約120ms前)の位置で選ぶ。
     // 位置のならしは One Euro フィルタ: 止めると震えを抑え、速く動かすと遅れない。
-    const rawX = clamp((1 - tip.x - 0.15) / 0.7) * window.innerWidth;
-    const rawY = clamp((tip.y - 0.1) / 0.65) * window.innerHeight;
+    const rawX = clamp((1 - tip.x - 0.15) / 0.7, 0, 1) * window.innerWidth;
+    const rawY = clamp((tip.y - 0.1) / 0.65, 0, 1) * window.innerHeight;
     const smooth = { x: filterX(rawX, now), y: filterY(rawY, now) };
     trail.push({ at: now, ...smooth });
     while (trail.length > 1 && now - trail[1].at >= 120) trail.shift();
