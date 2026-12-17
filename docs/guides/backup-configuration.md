@@ -279,6 +279,14 @@ Pi5本番で中核機能の環境再構築に必要な永続・一次ファイ�
     "enabled": true,
     "storage": { "provider": "dropbox" },
     "retention": { "days": 14, "maxBackups": 4 }
+  },
+  {
+    "kind": "directory",
+    "source": "/app/storage/jig-placement",
+    "schedule": "0 2 * * *",
+    "enabled": true,
+    "storage": { "provider": "dropbox" },
+    "retention": { "days": 14, "maxBackups": 4 }
   }
 ]
 ```
@@ -287,6 +295,7 @@ Pi5本番で中核機能の環境再構築に必要な永続・一次ファイ�
 - `part-measurement-drawings`: 部品測定の図面画像。DBから参照される一次ファイルです。
 - `measuring-instrument-genres`: 計測機器ジャンル画像。DBから参照される一次ファイルです。
 - `pallet-machine-illustrations`: パレット可視化の加工機イラスト。DBから参照される一次ファイルです。
+- `jig-placement`: 治具配置の基準写真。DBから参照される一次ファイルです。
 
 **容量方針**:
 - `photo-storage`は貸出写真まで完全復旧したい場合の対象です。2GB Dropbox運用では容量保護のためPi5本番で無効化し、必要時は別媒体または保持数を絞って運用します。

@@ -48,7 +48,7 @@ Google Drive DRの実装は既存のTypeScriptバックアップAPI、UI、Prism
    - **Dropbox**: 対象外（2026-09-30、[現在方針](./backup-configuration.md#pi5本番の現在方針2026-09-30))
 
 4. **復旧必須の永続ファイル**
-   - **場所**: `/opt/RaspberryPiSystem_002/storage/part-measurement-drawings`, `/opt/RaspberryPiSystem_002/storage/measuring-instrument-genres`, `/opt/RaspberryPiSystem_002/storage/pallet-machine-illustrations`
+   - **場所**: `/opt/RaspberryPiSystem_002/storage/part-measurement-drawings`, `/opt/RaspberryPiSystem_002/storage/measuring-instrument-genres`, `/opt/RaspberryPiSystem_002/storage/pallet-machine-illustrations`, `/opt/RaspberryPiSystem_002/storage/jig-placement`
    - **バックアップ方法**: `scripts/server/backup.sh`でAPI経由バックアップ（`backup.json`の`directory`ターゲット）
    - **頻度**: 日次（推奨）
    - **保存先**: Dropbox（推奨）
@@ -77,7 +77,7 @@ Google Drive DRの実装は既存のTypeScriptバックアップAPI、UI、Prism
 | **証明書ファイル** | `/opt/RaspberryPiSystem_002/certs/` | ✅ **必須** | Google Drive DRで保護（Dropbox対象外） |
 | **IPアドレス設定** | `infrastructure/ansible/group_vars/all.yml` | ⚠️ **推奨** | Ansible変数で管理、リポジトリに含まれる（デバイスごとに異なる値） |
 | **データベース** | Dockerボリューム `db-data-pg18` | ✅ **必須** | バックアップスクリプトで自動バックアップ |
-| **復旧必須の永続ファイル** | `/opt/RaspberryPiSystem_002/storage/part-measurement-drawings`, `measuring-instrument-genres`, `pallet-machine-illustrations` | ✅ **必須** | `backup.json`の`directory`ターゲット + バックアップスクリプトで自動バックアップ |
+| **復旧必須の永続ファイル** | `/opt/RaspberryPiSystem_002/storage/part-measurement-drawings`, `measuring-instrument-genres`, `pallet-machine-illustrations`, `jig-placement` | ✅ **必須** | `backup.json`の`directory`ターゲット + バックアップスクリプトで自動バックアップ |
 | **写真ファイル** | `/opt/RaspberryPiSystem_002/storage/photos`（`thumbnails`は派生物） | ⚠️ **Dropboxは容量次第／Google Drive DRは一次写真を含む** | Dropboxでは本番無効化し得る。全損DRはGoogle Driveスナップショットを使用 |
 
 #### Pi4（キオスク）にのみ存在する情報
@@ -196,7 +196,7 @@ docker run --rm \
 - 環境変数ファイル（`.env`）
 - 写真ディレクトリ（本番ではDropbox容量保護のためAPI/Dropboxは無効化、ローカルtarのみ）
 - CSVデータ（従業員・アイテム、API経由の場合）
-- 復旧必須の永続ディレクトリ（部品測定図面、計測機器ジャンル画像、パレット加工機イラスト）
+- 復旧必須の永続ディレクトリ（部品測定図面、計測機器ジャンル画像、パレット加工機イラスト、治具配置の基準写真）
 - PDF本体は中核機能の稼働に必須ではないため、2GB Dropboxの推奨対象外。必要に応じて再投入、ローカル媒体、または別ストレージで保護する
 - 大きくなり得る領域（Hermesナレッジの `knowledge-assets` / `knowledge-git`、組立手順書の `assembly-procedure-assets`、要領書の `procedure-materials` / `procedure-videos`）も2GB Dropboxの推奨対象外。Google Drive DR（[Runbook](../runbooks/google-drive-disaster-recovery.md)）だけで保護する。要領書の `work-instruction-assets`（約1GB）は推奨カタログには残すが、本番のDropbox対象では無効化し、同じくGoogle Drive DRで保護する（2026-10-07）
 

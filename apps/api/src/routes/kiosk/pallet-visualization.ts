@@ -16,7 +16,7 @@ import type { KioskRouteDeps } from './production-schedule/shared.js';
 import { ApiError } from '../../lib/errors.js';
 import { TERMINAL_ROUTE_RATE_LIMIT } from '../../lib/terminal-route-rate-limit.js';
 
-function requireDeviceId(clientDevice: { id?: string }): string {
+export function requireDeviceId(clientDevice: { id?: string }): string {
   const id = clientDevice.id;
   if (!id) {
     throw new ApiError(401, '端末IDを解決できません', undefined, 'CLIENT_DEVICE_ID_MISSING');

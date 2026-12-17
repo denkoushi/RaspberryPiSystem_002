@@ -8,7 +8,7 @@ import { useAuth } from '../contexts/AuthContext';
 import { ConfirmProvider } from '../contexts/ConfirmContext';
 import { useDismissOnOutside } from '../hooks/useDismissOnOutside';
 
-import { ADMIN_HOME, ADMIN_NAV_GROUPS, filterAdminNavGroups, findActiveAdminNav } from './adminNavigation';
+import { ADMIN_HOME, ADMIN_NAV_GROUPS, ALL_ADMIN_NAV_GROUPS, filterAdminNavGroups, findActiveAdminNav } from './adminNavigation';
 
 const tabClass = 'flex h-[34px] items-center gap-1.5 whitespace-nowrap rounded-lg px-2.5 text-[13px] font-semibold transition-colors';
 // 文字色は状態ごとに1つだけ付ける。重ねると後勝ちになり、選択中の白地に白文字が出る。
@@ -27,7 +27,8 @@ export function AdminLayout() {
   const { user, logout } = useAuth();
   const { pathname } = useLocation();
   const navigate = useNavigate();
-  const active = findActiveAdminNav(pathname);
+  const groups = user?.role === 'ADMIN' ? ALL_ADMIN_NAV_GROUPS : ADMIN_NAV_GROUPS;
+  const active = findActiveAdminNav(pathname, groups);
 
   const [menu, setMenu] = useState<MenuState>(null);
   const [query, setQuery] = useState('');
@@ -62,7 +63,7 @@ export function AdminLayout() {
     if (menu?.focusSearch) searchRef.current?.focus();
   }, [menu]);
 
-  const filteredGroups = filterAdminNavGroups(query);
+  const filteredGroups = filterAdminNavGroups(query, groups);
   const firstMatch = query.trim() ? filteredGroups[0]?.items[0] : undefined;
   const toggleGroup = (groupId: string) => (menu?.hotGroupId === groupId ? closeMenu() : openMenu(groupId, false));
 
@@ -101,7 +102,7 @@ export function AdminLayout() {
               >
                 {ADMIN_HOME.label}
               </NavLink>
-              {ADMIN_NAV_GROUPS.map((group) => {
+              {groups.map((group) => {
                 const isCurrent = active?.group.id === group.id;
                 const isHot = menu?.hotGroupId === group.id;
                 return (
