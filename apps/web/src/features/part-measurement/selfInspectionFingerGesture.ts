@@ -121,7 +121,7 @@ export function createSelfInspectionFingerGesture() {
     // 握りかけかどうかは見ない(ほかの指を曲げてつまむ人がいる)。
     const normal = palmNormal(shape);
     const turn = previousNormal && now > previousAt
-      ? (Math.acos(Math.max(-1, Math.min(1, dot(normal, previousNormal)))) * 180 / Math.PI) / ((now - previousAt) / 1000)
+      ? (Math.acos(clamp(dot(normal, previousNormal), -1, 1)) * 180 / Math.PI) / ((now - previousAt) / 1000)
       : 0;
     previousNormal = normal;
     previousAt = now;
