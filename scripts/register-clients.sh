@@ -5,24 +5,56 @@ set -euo pipefail
 # クライアントデバイスをサーバーに登録するスクリプト
 # Pi5で実行（ansible.cfgのVault設定でcontroller上の変数を解決する）:
 #   cd /opt/RaspberryPiSystem_002/infrastructure/ansible
-#   export ADMIN_ACCESS_TOKEN  # 事前に安全に設定した管理者トークン
-#   # または、事前に設定した ADMIN_USERNAME と ADMIN_PASSWORD をexportする
 #   REGISTER_CLIENT_HOST=raspi4-assembly-02 DRY_RUN=1 ../../scripts/register-clients.sh
 #   REGISTER_CLIENT_HOST=raspi4-assembly-02 ../../scripts/register-clients.sh
-# APIは既定で http://127.0.0.1:8080/api。必要時のみAPI_BASE_URLを指定する。
+# 実行するとユーザー名・パスワード・ワンタイムコード(6桁)を聞かれる（入力は表示されない）。
+# 事前にexportする場合は ADMIN_ACCESS_TOKEN、または ADMIN_USERNAME / ADMIN_PASSWORD / ADMIN_TOTP_CODE を使う。
+# APIは稼働中のblue/greenスロットのコンテナに自動で接続する。必要時のみAPI_BASE_URLかSERVER_IPを指定する。
 # DRY_RUNもVaultの解決は行うが、APIへの接続・登録は行わない。キーは表示しない。
 
 PROJECT_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 
 # APIベースURLは以下の優先順位で決定する：
 # 1. 環境変数 API_BASE_URL（最優先）
-# 2. 環境変数 SERVER_IP があれば https://SERVER_IP/api（Caddy経由・推奨）
-# 3. デフォルト値 http://127.0.0.1:8080/api（Pi5上でのローカル確認用）
-DEFAULT_API_BASE_URL="http://127.0.0.1:8080/api"
-if [ -n "${SERVER_IP:-}" ]; then
-  DEFAULT_API_BASE_URL="https://${SERVER_IP}/api"
+# 2. 環境変数 SERVER_IP があれば https://SERVER_IP/api（Caddy経由）
+# 3. 稼働中のAPIスロット(api-blue/api-green)のコンテナIP:8080（Pi5上。DRY_RUN時は求めない）
+PROJECT_DIR="${PROJECT_DIR:-/opt/RaspberryPiSystem_002}"
+ACTIVE_GATEWAY_CONFIG="${ACTIVE_GATEWAY_CONFIG:-${PROJECT_DIR}/logs/deploy/bluegreen/Caddyfile}"
+ACTIVE_API_RESOLVER="${ACTIVE_API_RESOLVER:-${PROJECT_DIR}/scripts/server/resolve-active-backup-api.py}"
+API_BASE_URL="${API_BASE_URL:-}"
+if [ -z "${API_BASE_URL}" ] && [ -n "${SERVER_IP:-}" ]; then
+  API_BASE_URL="https://${SERVER_IP}/api"
 fi
-API_BASE_URL="${API_BASE_URL:-${DEFAULT_API_BASE_URL}}"
+
+resolve_active_api_base_url() {
+  local slot containers container_count container_id ip
+  if ! slot="$(python3 "${ACTIVE_API_RESOLVER}" "${ACTIVE_GATEWAY_CONFIG}" 2>/dev/null)"; then
+    echo "[ERROR] Could not determine the active API slot. Set API_BASE_URL or SERVER_IP." >&2
+    return 1
+  fi
+  case "${slot}" in
+    api-blue|api-green) ;;
+    *)
+      echo "[ERROR] Unexpected API slot. Set API_BASE_URL or SERVER_IP." >&2
+      return 1
+      ;;
+  esac
+  containers="$(docker ps --filter label=com.docker.compose.project=bluegreen \
+    --filter "label=com.docker.compose.service=${slot}" -q 2>/dev/null)" || containers=""
+  container_count="$(printf '%s\n' "${containers}" | grep -c . || true)"
+  if [ "${container_count}" -ne 1 ]; then
+    echo "[ERROR] Expected exactly one running ${slot} container, found ${container_count}." >&2
+    return 1
+  fi
+  container_id="$(printf '%s' "${containers}" | head -n 1)"
+  ip="$(docker inspect -f '{{range .NetworkSettings.Networks}}{{.IPAddress}} {{end}}' "${container_id}" 2>/dev/null |
+    awk '{print $1}')" || ip=""
+  if [ -z "${ip}" ]; then
+    echo "[ERROR] Could not read the IP address of the ${slot} container." >&2
+    return 1
+  fi
+  API_BASE_URL="http://${ip}:8080/api"
+}
 
 # TLS verification is the default. CURL_INSECURE=1 is an explicit emergency
 # override and must never be placed in tracked production configuration.
@@ -37,6 +69,7 @@ fi
 ADMIN_ACCESS_TOKEN="${ADMIN_ACCESS_TOKEN:-}"
 ADMIN_USERNAME="${ADMIN_USERNAME:-}"
 ADMIN_PASSWORD="${ADMIN_PASSWORD:-}"
+ADMIN_TOTP_CODE="${ADMIN_TOTP_CODE:-}"
 DRY_RUN="${DRY_RUN:-0}"
 REGISTER_CLIENT_HOST="${REGISTER_CLIENT_HOST:-}"
 
@@ -106,20 +139,44 @@ if is_truthy "${DRY_RUN}"; then
   TOKEN=""
   echo "[INFO] DRY_RUN is enabled. API login is skipped."
 else
+  if [ -z "${API_BASE_URL}" ]; then
+    resolve_active_api_base_url || exit 1
+  fi
   if [ -n "${ADMIN_ACCESS_TOKEN}" ]; then
     TOKEN="${ADMIN_ACCESS_TOKEN}"
     echo "[INFO] Using the explicitly supplied administrator access token."
   else
+    have_tty=0
+    if { : </dev/tty; } 2>/dev/null; then
+      have_tty=1
+    fi
+    if [ -z "${ADMIN_USERNAME}" ] && [ "${have_tty}" = "1" ]; then
+      printf 'ユーザー名: ' >/dev/tty
+      IFS= read -r ADMIN_USERNAME </dev/tty || ADMIN_USERNAME=""
+    fi
+    if [ -z "${ADMIN_PASSWORD}" ] && [ "${have_tty}" = "1" ]; then
+      printf 'パスワード: ' >/dev/tty
+      IFS= read -rs ADMIN_PASSWORD </dev/tty || ADMIN_PASSWORD=""
+      printf '\n' >/dev/tty
+    fi
     if [ -z "${ADMIN_USERNAME}" ] || [ -z "${ADMIN_PASSWORD}" ]; then
       echo "[ERROR] Set ADMIN_ACCESS_TOKEN or both ADMIN_USERNAME and ADMIN_PASSWORD." >&2
       exit 1
     fi
+    if [ -z "${ADMIN_TOTP_CODE}" ] && [ "${have_tty}" = "1" ]; then
+      printf 'ワンタイムコード(6桁): ' >/dev/tty
+      IFS= read -rs ADMIN_TOTP_CODE </dev/tty || ADMIN_TOTP_CODE=""
+      printf '\n' >/dev/tty
+    fi
     echo "[INFO] Logging in to API..."
     login_payload="$(jq -cn --arg username "${ADMIN_USERNAME}" --arg password "${ADMIN_PASSWORD}" \
-      '{username: $username, password: $password}')"
-    TOKEN=$(curl "${curl_common_opts[@]}" -X POST "${API_BASE_URL}/auth/login" \
+      --arg totp "${ADMIN_TOTP_CODE}" \
+      '{username: $username, password: $password} + (if $totp != "" then {totpCode: $totp} else {} end)')"
+    login_response="$(curl "${curl_common_opts[@]}" -X POST "${API_BASE_URL}/auth/login" \
       -H "Content-Type: application/json" \
-      -d "${login_payload}" | jq -r '.accessToken')
+      -d "${login_payload}" 2>/dev/null || true)"
+    TOKEN="$(printf '%s' "${login_response}" | jq -r '.accessToken // empty' 2>/dev/null || true)"
+    unset login_response login_payload ADMIN_PASSWORD ADMIN_TOTP_CODE
   fi
 
   if [ -z "$TOKEN" ] || [ "$TOKEN" = "null" ]; then

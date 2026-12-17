@@ -120,14 +120,12 @@ wrapperの出力は次の契約で扱う。
 
 ```bash
 cd /opt/RaspberryPiSystem_002/infrastructure/ansible
-export ADMIN_ACCESS_TOKEN
-# トークンの代わりに使う場合: export ADMIN_USERNAME ADMIN_PASSWORD
 REGISTER_CLIENT_HOST=raspi4-assembly-02 DRY_RUN=1 ../../scripts/register-clients.sh
 # host・clientId・key: resolved (redacted) を確認し、警告がなければ登録
 REGISTER_CLIENT_HOST=raspi4-assembly-02 ../../scripts/register-clients.sh
 ```
 
-APIの既定値は `http://127.0.0.1:8080/api`。key/locationのVaultテンプレートは、このcwdの `ansible.cfg` 設定でcontroller上で解決する。DRY_RUNはAPI接続なしで解決だけを確認する。`[SUCCESS]` を確認後、リポジトリルートで初回導入を実行する。preflightはstatus-agentと同じAPI URL・TLS設定で読み取り専用の `GET /api/kiosk/sites` を呼び、未登録・API接続失敗なら導入開始前に停止する。
+登録の実行ではユーザー名・パスワード・ワンタイムコード(6桁)を聞かれる(入力は表示されない)。APIは稼働中のblue/greenのコンテナへ自動で接続する(`API_BASE_URL` で上書き可)。key/locationのVaultテンプレートは、このcwdの `ansible.cfg` 設定でcontroller上で解決する。DRY_RUNはAPI接続なしで解決だけを確認する。`[SUCCESS]` を確認後、リポジトリルートで初回導入を実行する。preflightはstatus-agentと同じAPI URL・TLS設定で読み取り専用の `GET /api/kiosk/sites` を呼び、未登録・API接続失敗なら導入開始前に停止する。
 
 ```bash
 cd /opt/RaspberryPiSystem_002

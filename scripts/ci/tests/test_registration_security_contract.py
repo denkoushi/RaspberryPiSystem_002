@@ -49,6 +49,7 @@ class RegistrationScriptTests(unittest.TestCase):
             "DRY_RUN": "1",
             "REGISTER_CLIENT_HOST": "pi4-new",
             "ADMIN_ACCESS_TOKEN": "fixture-admin",
+            "API_BASE_URL": "http://api.test/api",
             "FIXTURE_ROOT": str(self.root),
             "FIXTURE_KEY": self.key,
             "FIXTURE_LOCATION": self.location,
@@ -90,9 +91,21 @@ elif tool == "ansible":
     if mode == "undefined":
         value = "VARIABLE IS NOT DEFINED!"
     print("pi4-new | SUCCESS => " + json.dumps({variable: value, "changed": False}))
+elif tool == "docker":
+    if args[0] == "ps":
+        print("container-1")
+    elif args[0] == "inspect":
+        print("10.9.8.7 172.20.0.5 ")
 elif tool == "curl":
     assert os.environ["DRY_RUN"] == "0", "DRY_RUN must not contact an API"
     payload = json.loads(args[args.index("-d") + 1])
+    url = next(a for a in args if a.startswith("http"))
+    with (root / "urls.txt").open("a") as f:
+        f.write(url + "\\n")
+    if url.endswith("/auth/login"):
+        (root / "login.json").write_text(json.dumps(payload))
+        print(json.dumps({"accessToken": "fixture-login-token"}))
+        sys.exit(0)
     (root / "payload.json").write_text(json.dumps(payload))
     if os.environ["API_MODE"] == "error":
         print(json.dumps({"error": "invalid", "message": os.environ["FIXTURE_KEY"]}))
@@ -101,7 +114,7 @@ elif tool == "curl":
 else:
     sys.exit(99)
 '''
-        for tool in ("ansible-inventory", "ansible", "curl"):
+        for tool in ("ansible-inventory", "ansible", "curl", "docker"):
             path = self.bin / tool
             path.write_text(stub)
             path.chmod(0o755)
@@ -177,6 +190,47 @@ else:
         result = self.run_registration(self.key, DRY_RUN="0", API_MODE="error")
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("Failed to register client pi4-new", result.stderr)
+
+    def write_resolver(self, body: str) -> None:
+        resolver = self.root / "scripts/server/resolve-active-backup-api.py"
+        resolver.parent.mkdir(parents=True, exist_ok=True)
+        resolver.write_text(body)
+
+    def live_env(self, **extra: str) -> dict[str, str]:
+        env = {k: v for k, v in self.env.items() if k not in ("ADMIN_ACCESS_TOKEN", "SERVER_IP", "API_BASE_URL")}
+        env.update({"DRY_RUN": "0", "PROJECT_DIR": str(self.root), "ADMIN_USERNAME": "admin",
+                    "ADMIN_PASSWORD": "fixture-pass"})
+        env.update(extra)
+        return env
+
+    def run_live(self, **extra: str) -> subprocess.CompletedProcess:
+        hosts = {"pi4-new": {"status_agent_client_id": "pi4-new-kiosk1",
+                             "status_agent_client_key": self.key, "status_agent_location": "Assembly"}}
+        (self.root / "inventory.json").write_text(json.dumps({"_meta": {"hostvars": hosts}}))
+        return subprocess.run(["bash", str(self.script)], cwd=self.root, env=self.live_env(**extra),
+                              capture_output=True, text=True, check=False, stdin=subprocess.DEVNULL)
+
+    def test_api_url_comes_from_active_slot_container_ip(self) -> None:
+        self.write_resolver("#!/usr/bin/env python3\nprint('api-green')\n")
+        result = self.run_live()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        urls = (self.root / "urls.txt").read_text().splitlines()
+        self.assertTrue(urls and all(u.startswith("http://10.9.8.7:8080/api/") for u in urls), urls)
+
+    def test_totp_code_is_sent_in_login_payload(self) -> None:
+        self.write_resolver("#!/usr/bin/env python3\nprint('api-blue')\n")
+        result = self.run_live(ADMIN_TOTP_CODE="123456")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        login = json.loads((self.root / "login.json").read_text())
+        self.assertEqual(login, {"username": "admin", "password": "fixture-pass", "totpCode": "123456"})
+        self.assertNotIn("123456", result.stdout + result.stderr)
+
+    def test_unresolved_active_slot_fails_without_contacting_api(self) -> None:
+        self.write_resolver("#!/usr/bin/env python3\nimport sys\nsys.exit(1)\n")
+        result = self.run_live()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("active API slot", result.stderr)
+        self.assertFalse((self.root / "urls.txt").exists())
 
 
 if __name__ == "__main__":
