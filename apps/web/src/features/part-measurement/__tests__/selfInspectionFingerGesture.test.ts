@@ -68,15 +68,42 @@ it.each([8, 12, 16, 20])('needs a real fist but accepts a palm with finger %i st
   expect(twice(gesture, pose([tip]), 300, false)?.openBoard).toBe(true);
 });
 
-it('ignores fists while the board is open', () => {
+it('closes on two fists and does not reopen when the same fist spreads', () => {
   const gesture = createSelfInspectionFingerGesture();
   const original = Object.getOwnPropertyDescriptor(document, 'elementFromPoint');
   Object.defineProperty(document, 'elementFromPoint', { configurable: true, value: vi.fn() });
   try {
-    expect(twice(gesture, fist, 0, true)?.openBoard).toBe(false);
-    expect(twice(gesture, palm, 100, false)?.openBoard).toBe(false);
+    expect(gesture(fist, 0, true)?.closeBoard).toBe(false);
+    expect(gesture(fist, 200, true)?.closeBoard).toBe(true);
+    gesture(fist, 400, false);
+    expect(twice(gesture, palm, 600, false)?.openBoard).toBe(false);
   } finally {
     if (original) Object.defineProperty(document, 'elementFromPoint', original);
     else Reflect.deleteProperty(document, 'elementFromPoint');
   }
+});
+
+it('uses consecutive samples and the previous aim at 5 fps', () => {
+  const gesture = createSelfInspectionFingerGesture();
+  gesture(fist, 0, false);
+  gesture(fist, 200, false);
+  expect(gesture(palm, 400, false)?.openBoard).toBe(false);
+  expect(gesture(palm, 600, false)?.openBoard).toBe(true);
+  const aim = gesture(pinch, 800, false)!;
+  expect(aim.pinchStart).toBe(false);
+  const moved = pose([]);
+  moved.landmarks[0][4].x = moved.landmarks[0][8].x = 0.3;
+  moved.landmarks[0][4].y = moved.landmarks[0][8].y;
+  expect(gesture(moved, 1000, false)).toMatchObject({ pinchStart: true, x: aim.x, pinchAt: 800 });
+  expect(gesture(palm, 1200, false)?.pinching).toBe(true);
+  expect(gesture(palm, 1400, false)?.pinching).toBe(false);
+});
+
+it('requires a release after losing even the first frame of a pinch', () => {
+  const gesture = createSelfInspectionFingerGesture();
+  gesture(pinch, 0, false);
+  gesture({ ...palm, landmarks: [] }, 100, false);
+  expect(twice(gesture, pinch, 900, false)?.pinchStart).toBe(false);
+  twice(gesture, palm, 1100, false);
+  expect(twice(gesture, pinch, 1300, false)?.pinchStart).toBe(true);
 });

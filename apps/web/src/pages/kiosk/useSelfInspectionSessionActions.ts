@@ -559,7 +559,31 @@ export function useSelfInspectionSessionActions(sessionContext: ReturnType<typeo
     commitAcknowledgedValue(pendingOutOfToleranceCommit);
   };
 
-  const fingerInputBlocked = isSessionInputLocked || !sessionEmployeeGateReady || isInspectorMode ||
+  const clearAcknowledgementIfChanged = (value: string) => {
+    if (!selectedPoint || !session) return;
+    const savedRow =
+      session.focusedEntry?.entryIndex === selectedEntryIndex
+        ? session.focusedEntry.values.find((row) => row.templateItemId === selectedPoint.id)
+        : undefined;
+    const savedValue =
+      selectedPoint.valueKind === 'judgement'
+        ? savedRow?.judgementResult
+        : savedRow?.value;
+    if (savedValue !== value) {
+      setOutOfToleranceAcknowledgedByEntryIndex((prev) => {
+        const current = prev[selectedEntryIndex] ?? {};
+        if (current[selectedPoint.id] !== true) return prev;
+        const nextForEntry = { ...current };
+        delete nextForEntry[selectedPoint.id];
+        return {
+          ...prev,
+          [selectedEntryIndex]: nextForEntry
+        };
+      });
+    }
+  };
+
+  const fingerInputBlocked = !selectedPoint || !selectedItem || isSessionInputLocked || !sessionEmployeeGateReady || isInspectorMode ||
     sessionContext.resetPhase !== null || pendingOutOfToleranceCommit !== null;
   const onFingerCommit = (value: string, confirmed: boolean) => {
     if (fingerInputBlocked || !selectedItem) return;
@@ -570,13 +594,7 @@ export function useSelfInspectionSessionActions(sessionContext: ReturnType<typeo
       return;
     }
     if (status !== 'ok' && status !== 'ng') return;
-    if (acknowledgedByPointId[selectedItem.id]) {
-      setOutOfToleranceAcknowledgedByEntryIndex((prev) => {
-        const next = { ...prev[selectedEntryIndex] };
-        delete next[selectedItem.id];
-        return { ...prev, [selectedEntryIndex]: next };
-      });
-    }
+    clearAcknowledgementIfChanged(value);
     onValuePanelCommit(commit);
   };
 
@@ -589,7 +607,7 @@ export function useSelfInspectionSessionActions(sessionContext: ReturnType<typeo
     runSessionReset, cancelOutOfToleranceCommit, confirmOutOfToleranceCommit, activeDraft,
     selectedPoint, selectedSavedEntry, visibleEntrySlots, selectedSlotLabel, entryPageCount,
     selectedItem, isSessionInputLocked, onValuePanelCommit, selectedOutOfToleranceState,
-    fingerInputBlocked, onFingerCommit,
+    fingerInputBlocked, onFingerCommit, clearAcknowledgementIfChanged,
     requestSelectedOutOfToleranceAcknowledgement, usesInspectorFinalJudgement,
     pendingInspectorJudgementValues, selectedInspectorDraft, selectedInspectorJudgements,
     isSavingEntry, inspectorActionsBlocked, saveInspectorJudgements, saveActionState,

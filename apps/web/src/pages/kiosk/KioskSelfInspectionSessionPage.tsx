@@ -28,14 +28,14 @@ export function KioskSelfInspectionSessionPage(props: SelfInspectionSessionPageP
     activeMeasurementActorAuthentication, guideMode, guideActionsEnabled, drawingBlobUrl,
     handleManualZoom, zoomIn, zoomOut, handleFitToView, fitToView, resumeGuided, navigate,
     setResetPhase, workbenchCameraEnabled, toggleWorkbenchCamera, resetPhase,
-    fingerInputEnabled, toggleFingerInput, setFingerInputEnabled,
+    fingerCamera, fingerInputEnabled, toggleFingerInput, setFingerInputEnabled,
     pendingOutOfToleranceCommit, isDrawingCanvasReady, sessionEmployeeGateReady,
     handleSelectPointManual, zoom, fitGeneration, focusRequest, handleUserScroll, drawingPanelPhase,
     drawingLoadError, registration, requireMeasuringInstrumentTag, selectedEntryIndex,
     inspectorSlotStates, selectedInspectorSlotNotice, draftAutosaveStatus, draftAutosaveAtLabel,
     entryIndexPage, setEntryIndexPage, consumeNextBlurGuideAdvance, flushAutosave,
     handleUserEntrySelect, setSelectedEntryIndex, setActionError,
-    setOutOfToleranceAcknowledgedByEntryIndex, setDraftValuesByEntryIndex,
+    setDraftValuesByEntryIndex,
     selectedInspectorSlotBlocked, setInspectorJudgementsByValueId, goToNextPointManual,
     operatorValuesByPointId,
   } = sessionContext;
@@ -44,7 +44,7 @@ export function KioskSelfInspectionSessionPage(props: SelfInspectionSessionPageP
     runSessionReset, cancelOutOfToleranceCommit, confirmOutOfToleranceCommit, activeDraft,
     selectedPoint, selectedSavedEntry, visibleEntrySlots, selectedSlotLabel, entryPageCount,
     selectedItem, isSessionInputLocked, onValuePanelCommit, selectedOutOfToleranceState,
-    fingerInputBlocked, onFingerCommit,
+    fingerInputBlocked, onFingerCommit, clearAcknowledgementIfChanged,
     requestSelectedOutOfToleranceAcknowledgement, usesInspectorFinalJudgement,
     pendingInspectorJudgementValues, selectedInspectorDraft, selectedInspectorJudgements,
     isSavingEntry, inspectorActionsBlocked, saveInspectorJudgements, saveActionState,
@@ -127,7 +127,7 @@ export function KioskSelfInspectionSessionPage(props: SelfInspectionSessionPageP
         onToggleWorkbenchCamera={toggleWorkbenchCamera}
         fingerInputEnabled={fingerInputEnabled}
         fingerInputDisabled={fingerInputBlocked && !fingerInputEnabled}
-        onToggleFingerInput={toggleFingerInput}
+        onToggleFingerInput={fingerCamera ? toggleFingerInput : undefined}
       />
 
       <ConfirmDialog
@@ -198,8 +198,11 @@ export function KioskSelfInspectionSessionPage(props: SelfInspectionSessionPageP
           ) : (
             <div className="flex flex-1 items-center justify-center text-white/60">図面がありません。</div>
           )}
-          {fingerInputEnabled && !fingerInputBlocked && selectedPoint && selectedItem && (
+          {fingerInputEnabled && (
             <SelfInspectionFingerInput
+              deviceId={fingerCamera?.deviceId}
+              scopeKey={`${session.id}:${selectedEntryIndex}`}
+              blocked={fingerInputBlocked}
               point={selectedPoint}
               item={selectedItem}
               onCommit={onFingerCommit}
@@ -301,26 +304,7 @@ export function KioskSelfInspectionSessionPage(props: SelfInspectionSessionPageP
               readOnly={isSessionInputLocked}
               onValueChange={(value) => {
                 if (!selectedPoint || isSessionInputLocked || !session) return;
-                const savedRow =
-                  session.focusedEntry?.entryIndex === selectedEntryIndex
-                    ? session.focusedEntry.values.find((row) => row.templateItemId === selectedPoint.id)
-                    : undefined;
-                const savedValue =
-                  selectedPoint.valueKind === 'judgement'
-                    ? savedRow?.judgementResult
-                    : savedRow?.value;
-                if (savedValue !== value) {
-                  setOutOfToleranceAcknowledgedByEntryIndex((prev) => {
-                    const current = prev[selectedEntryIndex] ?? {};
-                    if (current[selectedPoint.id] !== true) return prev;
-                    const nextForEntry = { ...current };
-                    delete nextForEntry[selectedPoint.id];
-                    return {
-                      ...prev,
-                      [selectedEntryIndex]: nextForEntry
-                    };
-                  });
-                }
+                clearAcknowledgementIfChanged(value);
                 setDraftValuesByEntryIndex((prev) => {
                   const current =
                     prev[selectedEntryIndex] ?? buildSelfInspectionEntryDraft(session, selectedEntryIndex);

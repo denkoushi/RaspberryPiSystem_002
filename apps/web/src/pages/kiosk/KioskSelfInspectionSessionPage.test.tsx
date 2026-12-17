@@ -4,6 +4,8 @@ import { Link, MemoryRouter, Route, Routes } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { selfInspectionQueryKeys } from '../../api/queryKeys/selfInspection';
+import { templateItemToDrawingPoint } from '../../features/part-measurement/inspection-drawing/markerNumbering';
+import { SelfInspectionFingerInput } from '../../features/part-measurement/SelfInspectionFingerInput';
 
 import { KioskSelfInspectionPage } from './KioskSelfInspectionPage';
 import { KioskSelfInspectionSessionPage } from './KioskSelfInspectionSessionPage';
@@ -226,6 +228,9 @@ async function enterInspectorBorrow(entry?: SelfInspectionLotEntryDto) {
 describe('KioskSelfInspectionSessionPage characterization', () => {
   beforeEach(() => {
     vi.resetAllMocks();
+    vi.stubGlobal('navigator', Object.create(navigator, {
+      mediaDevices: { value: { enumerateDevices: vi.fn().mockResolvedValue([{ kind: 'videoinput', deviceId: 'usb' }]) } }
+    }));
     vi.useFakeTimers();
     vi.setSystemTime(new Date(timestamp));
     nfc.event = null;
@@ -257,6 +262,7 @@ describe('KioskSelfInspectionSessionPage characterization', () => {
   afterEach(() => {
     cleanup();
     queryClient.clear();
+    vi.unstubAllGlobals();
     vi.useRealTimers();
   });
 
@@ -297,23 +303,117 @@ describe('KioskSelfInspectionSessionPage characterization', () => {
       }
     }
 
-    function fistThenPalm() {
+    function fistThenPalm(delay = 301) {
       frame(null, 1, 0.5, true);
       expect(document.querySelector('[data-finger-value]')).toBeNull();
       act(() => { vi.advanceTimersByTime(1000); });
       frame(null);
       expect(document.querySelector('[data-finger-value]')).not.toBeNull();
+      act(() => { vi.advanceTimersByTime(delay); });
     }
 
-    async function openBoard() {
+    async function openBoard(delay = 301) {
       await openAuthenticated();
       expect(handCamera).not.toHaveBeenCalled();
       fireEvent.click(screen.getByRole('button', { name: '指で入力 OFF' }));
       const field = screen.getByRole('textbox', { name: /測定値/ });
-      fistThenPalm();
+      fistThenPalm(delay);
       expect(hit).not.toHaveBeenCalled();
       return field;
     }
+
+    it('hides the toggle when there is only audio input', async () => {
+      vi.mocked(navigator.mediaDevices.enumerateDevices).mockResolvedValue([{ kind: 'audioinput' } as MediaDeviceInfo]);
+      await openAuthenticated();
+      expect(screen.queryByRole('button', { name: /指で入力/ })).toBeNull();
+    });
+
+    it.each(['lost', 'expired', 'moved'])('disarms the first red pinch when %s', async (reason) => {
+      await openBoard();
+      const low = document.querySelector('[data-finger-value="9.88"]')!;
+      frame(low, 0.15);
+      expect(low).toHaveClass('outline');
+      if (reason === 'lost') {
+        act(() => { handCamera.mock.lastCall![0]({ landmarks: [] }); });
+        act(() => { vi.advanceTimersByTime(500); });
+        frame(low, 0.15);
+      } else if (reason === 'expired') {
+        frame(low);
+        act(() => { vi.advanceTimersByTime(3000); });
+      } else {
+        frame(document.querySelector('[data-finger-value="10.00"]'));
+      }
+      expect(low).not.toHaveClass('outline');
+      frame(low);
+      frame(low, 0.15);
+      expect(low).toHaveClass('outline');
+      expect(screen.getByRole('textbox', { name: /測定値/ })).toHaveValue('');
+    });
+
+    it('ignores a grip starting within 300 ms after fist and palm, then closes on a fist', async () => {
+      await openBoard(300);
+      const nominal = document.querySelector('[data-finger-value="10.00"]')!;
+      frame(nominal, 0.15);
+      act(() => { vi.advanceTimersByTime(500); });
+      frame(nominal, 0.15);
+      expect(nominal).toBeInTheDocument();
+      expect(screen.getByRole('textbox', { name: /測定値/ })).toHaveValue('');
+      frame(null, 1, 0.5, true);
+      expect(nominal).not.toBeInTheDocument();
+    });
+
+    it.each(['session', 'entry', 'point', 'blocked', 'missing'])('clears board and gesture on %s without remounting video', (change) => {
+      const point = templateItemToDrawingPoint(numericItem);
+      const props = {
+        scopeKey: 's:0', blocked: false, point, item: numericItem, onStop: vi.fn(), onCommit: vi.fn()
+      };
+      const changed = {
+        ...props,
+        scopeKey: change === 'session' ? 't:0' : change === 'entry' ? 's:1' : 's:0',
+        blocked: change === 'blocked',
+        point: change === 'missing' ? null : change === 'point' ? { ...point, id: 'other' } : point
+      };
+      const view = render(<SelfInspectionFingerInput {...props} />);
+      const video = view.container.querySelector('video');
+      fistThenPalm();
+      frame(document.querySelector('[data-finger-value="9.88"]'), 0.15);
+      view.rerender(<SelfInspectionFingerInput {...changed} />);
+      expect(view.container.querySelector('video')).toBe(video);
+      expect(document.querySelector('[data-finger-value]')).toBeNull();
+      frame(null, 1, 0.5, true);
+      view.rerender(<SelfInspectionFingerInput {...props} />);
+      frame(null);
+      expect(document.querySelector('[data-finger-value]')).toBeNull();
+      fistThenPalm();
+      frame(document.querySelector('[data-finger-value="9.88"]'), 0.15);
+      expect(props.onCommit).not.toHaveBeenCalled();
+    });
+
+    it('keeps the camera mounted and ignores gestures during reset confirmation', async () => {
+      await openBoard();
+      const video = document.querySelector('video');
+      expect(video).not.toBeNull();
+      fireEvent.click(screen.getByRole('button', { name: '初期化' }));
+      expect(screen.getByRole('dialog')).toBeInTheDocument();
+      frame(null, 1, 0.5, true);
+      frame(null);
+      expect(document.querySelector('[data-finger-value]')).toBeNull();
+      expect(document.querySelector('video')).toBe(video);
+    });
+
+    it('selects a range before committing an exact value', async () => {
+      serverSession.template.items[0] = { ...numericItem, lowerLimit: '9.50', upperLimit: '10.50' };
+      await openBoard();
+      const ranges = document.querySelectorAll('[data-finger-value]');
+      expect(ranges).toHaveLength(3);
+      frame(ranges[1], 0.15);
+      const nominal = document.querySelector('[data-finger-value="10.00"]')!;
+      expect(nominal).toBeInTheDocument();
+      frame(nominal);
+      act(() => { vi.advanceTimersByTime(301); });
+      frame(nominal, 0.15);
+      expect(screen.getByRole('group', { name: '管用ネジの判定' })).toBeInTheDocument();
+    });
 
     it('holds the aim while pinching, requires two distinct pinches of the same red value and advances via the guide', async () => {
       const field = await openBoard();

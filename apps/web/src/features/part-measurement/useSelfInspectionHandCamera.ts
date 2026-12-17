@@ -4,13 +4,14 @@ import wasmLoader from '../../../node_modules/@mediapipe/tasks-vision/wasm/visio
 import wasmBinary from '../../../node_modules/@mediapipe/tasks-vision/wasm/vision_wasm_internal.wasm?url';
 import scalarLoader from '../../../node_modules/@mediapipe/tasks-vision/wasm/vision_wasm_nosimd_internal.js?url';
 import scalarBinary from '../../../node_modules/@mediapipe/tasks-vision/wasm/vision_wasm_nosimd_internal.wasm?url';
-import { stopCameraStream } from '../../utils/camera';
+import { getCameraStream, stopCameraStream } from '../../utils/camera';
 
 import type { HandLandmarker, HandLandmarkerResult } from '@mediapipe/tasks-vision';
 
 export function useSelfInspectionHandCamera(
   onFrame: (result: HandLandmarkerResult) => void,
-  onStop: () => void
+  onStop: () => void,
+  deviceId?: string
 ) {
   const videoRef = useRef<HTMLVideoElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
@@ -27,7 +28,9 @@ export function useSelfInspectionHandCamera(
     let request = 0;
     let lastTime = -1;
     let lastHandAt = 0;
-    let lastDetectionAt = 0;
+    let lastDetectionAt = -Infinity;
+    let interval = 66;
+    let retryCpu: (() => Promise<HandLandmarker>) | undefined;
 
     function dispose() {
       disposed = true;
@@ -39,21 +42,40 @@ export function useSelfInspectionHandCamera(
       detector = undefined;
     }
 
-    function shutdown() {
+    function shutdown(reason: unknown) {
       if (disposed) return;
+      if (!(reason instanceof Event && reason.type === 'pagehide')) {
+        console.warn('[self-inspection finger input] stopped', reason);
+      }
       dispose();
       stop();
     }
 
-    function loop() {
+    async function loop() {
       if (disposed || !detector) return;
       try {
         const now = performance.now();
         const idle = now - lastHandAt > 1000;
-        if (video.readyState >= 2 && lastTime !== video.currentTime && (!idle || now - lastDetectionAt >= 200)) {
+        if (video.readyState >= 2 && lastTime !== video.currentTime && now - lastDetectionAt >= Math.max(interval, idle ? 200 : 0)) {
           lastTime = video.currentTime;
           lastDetectionAt = now;
-          const result = detector.detectForVideo(video, now);
+          let result: HandLandmarkerResult;
+          try {
+            result = detector.detectForVideo(video, now);
+          } catch (error) {
+            if (!retryCpu) throw error;
+            console.warn('[self-inspection finger input] GPU failed, switching to CPU', error);
+            const createCpu = retryCpu;
+            retryCpu = undefined;
+            detector.close();
+            detector = undefined;
+            const cpu = await createCpu();
+            if (disposed) return cpu.close();
+            detector = cpu;
+            request = requestAnimationFrame(loop);
+            return;
+          }
+          interval = Math.max(66, (performance.now() - now) * 1.5);
           if (result.landmarks.length > 0) lastHandAt = now;
           if (ctx) {
             // 小窓には人差し指の先だけを描く(Pi4 で描画の手間を減らす)。
@@ -69,8 +91,8 @@ export function useSelfInspectionHandCamera(
           frame(result);
         }
         request = requestAnimationFrame(loop);
-      } catch {
-        shutdown();
+      } catch (error) {
+        shutdown(error);
       }
     }
 
@@ -88,14 +110,17 @@ export function useSelfInspectionHandCamera(
         runningMode: 'VIDEO',
         numHands: 1
       });
-      const hand = await create('GPU').catch(() => create('CPU'));
+      let hand: HandLandmarker;
+      try {
+        hand = await create('GPU');
+        retryCpu = () => create('CPU');
+      } catch {
+        if (disposed) return;
+        hand = await create('CPU');
+      }
       if (disposed) return hand.close();
       detector = hand;
-      // 手の読み取りは内部で 224px 程度に縮めるので、320x240 で足りる。コマ数は増やして反応を速くする。
-      const camera = await navigator.mediaDevices.getUserMedia({
-        video: { width: { ideal: 320 }, height: { ideal: 240 }, frameRate: { ideal: 30 } },
-        audio: false
-      });
+      const camera = await getCameraStream(deviceId, { width: 320, height: 240 });
       if (disposed) return stopCameraStream(camera);
       stream = camera;
       for (const track of camera.getVideoTracks()) track.addEventListener('ended', shutdown, { once: true });
@@ -116,7 +141,7 @@ export function useSelfInspectionHandCamera(
     };
   // frame と stop は useEffectEvent なので依存配列に入れない。
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  }, [deviceId]);
 
   return { videoRef, canvasRef };
 }

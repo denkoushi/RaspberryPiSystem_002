@@ -332,6 +332,14 @@ export function useSelfInspectionSessionContext({ mode = 'operator' }: SelfInspe
   beforeInstrumentNavigation.current = preserveInspectorDraftsForBorrow;
   flushBeforeActorChange.current = flushAutosave;
 
+  const [fingerCamera, setFingerCamera] = useState<MediaDeviceInfo>();
+  useEffect(() => {
+    let active = true;
+    navigator.mediaDevices?.enumerateDevices?.().then((devices) => {
+      if (active) setFingerCamera(devices.find((device) => device.kind === 'videoinput'));
+    }).catch((error) => console.warn('[self-inspection finger input] enumerateDevices', error));
+    return () => { active = false; };
+  }, []);
   const [fingerInputEnabled, setFingerInputEnabled] = useState(false);
   const { workbenchCameraEnabled, toggleWorkbenchCamera: toggleCamera } = useSelfInspectionWorkbenchCameraExperiment({
     onLog: (cameraMetrics) => {
@@ -442,7 +450,7 @@ export function useSelfInspectionSessionContext({ mode = 'operator' }: SelfInspe
     resolveError, sessionQuery, requiredEntryCount, measurementActorLabel, drawingBlobUrl,
     handleManualZoom, zoomIn, zoomOut, handleFitToView, fitToView, resumeGuided,
     workbenchCameraEnabled, toggleWorkbenchCamera, resetPhase, handleSelectPointManual, zoom,
-    fingerInputEnabled, toggleFingerInput, setFingerInputEnabled,
+    fingerCamera, fingerInputEnabled, toggleFingerInput, setFingerInputEnabled,
     fitGeneration, focusRequest, handleUserScroll, drawingPanelPhase, drawingLoadError,
     selectedInspectorSlotNotice, draftAutosaveStatus, draftAutosaveAtLabel,
     consumeNextBlurGuideAdvance, flushAutosave, handleUserEntrySelect, setDraftValuesByEntryIndex,

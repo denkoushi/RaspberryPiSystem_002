@@ -67,7 +67,9 @@ export function createSelfInspectionFingerGesture() {
   let position: { x: number; y: number } | null = null;
   let fistAt: number | null = null;
   let pinching = false;
-  let lastSeen = 0;
+  let needsRelease = false;
+  let closingFist = false;
+  let pinchAt = 0;
   // 1コマだけの見間違いで反応しないよう、同じ形が2コマ続いたときだけ切り替える。
   let fistFrames = 0;
   let palmFrames = 0;
@@ -80,11 +82,13 @@ export function createSelfInspectionFingerGesture() {
   return (result: HandLandmarkerResult, now: number, open: boolean) => {
     const picked = pickHand(result);
     if (!picked) {
-      // 一瞬見失っただけでつまみを解くと、戻ったときに2回目のつまみと数えてしまう。
-      if (now - lastSeen > 300) pinching = false;
+      fistFrames = palmFrames = pinchFrames = releaseFrames = 0;
+      fistAt = null;
+      previousNormal = null;
+      trail.length = 0;
+      needsRelease = true;
       return null;
     }
-    lastSeen = now;
     const { hand, shape, ratio } = picked;
     const wrist = shape[0];
     const tip = hand[8];
@@ -96,7 +100,10 @@ export function createSelfInspectionFingerGesture() {
     const spread = openness > 1.0;
     fistFrames = folded ? fistFrames + 1 : 0;
     palmFrames = spread ? palmFrames + 1 : 0;
-    if (open) {
+    const closeBoard = open && fistFrames >= 2;
+    if (!folded) closingFist = false;
+    if (closeBoard) closingFist = true;
+    if (open || closingFist) {
       fistAt = null;
     } else if (fistFrames >= 2) {
       fistAt = now;
@@ -120,10 +127,14 @@ export function createSelfInspectionFingerGesture() {
     previousAt = now;
     const imageRatio = distance2d(hand[4], hand[8]) / distance2d(hand[0], hand[9]);
     pinchFrames = ratio < 0.27 && imageRatio < 0.22 && turn < 300 ? pinchFrames + 1 : 0;
+    if (pinchFrames === 1) pinchAt = now;
     pinchLow = pinching ? Math.min(pinchLow, ratio) : ratio;
     releaseFrames = ratio > 0.32 || ratio > pinchLow + 0.1 ? releaseFrames + 1 : 0;
     if (pinchFrames >= 2) pinching = true;
-    else if (releaseFrames >= 2) pinching = false;
+    else if (releaseFrames >= 2) {
+      pinching = false;
+      needsRelease = false;
+    }
 
     // 印は手にそのままついて行き、止めるのはつまんでいる間だけにする。
     // 指を寄せる間に狙いがずれるので、つまみ始めは少し前(約120ms前)の位置で選ぶ。
@@ -132,9 +143,10 @@ export function createSelfInspectionFingerGesture() {
     const rawY = clamp((tip.y - 0.1) / 0.65) * window.innerHeight;
     const smooth = { x: filterX(rawX, now), y: filterY(rawY, now) };
     trail.push({ at: now, ...smooth });
-    while (trail.length > 1 && now - trail[0].at > 300) trail.shift();
+    while (trail.length > 1 && now - trail[1].at >= 120) trail.shift();
     if (pinching && !wasPinching) {
-      const before = trail.find((p) => now - p.at <= 120) ?? smooth;
+      // 低fpsで直近120msに今のコマしかない場合は、その直前の位置を使う。
+      const before = trail.find((p) => now - p.at <= 120 && p.at < now) ?? trail[0];
       position = { x: before.x, y: before.y };
     } else if (!pinching || !position) {
       position = smooth;
@@ -142,6 +154,6 @@ export function createSelfInspectionFingerGesture() {
 
     const { x, y } = position;
     const target = open ? document.elementFromPoint(x, y)?.closest<HTMLElement>('[data-finger-value]') : null;
-    return { x, y, target, pinching, pinchStart: pinching && !wasPinching, openBoard };
+    return { x, y, target, pinching, pinchStart: pinching && !wasPinching && !needsRelease, pinchAt, openBoard, closeBoard };
   };
 }

@@ -42,6 +42,18 @@ describe('self inspection finger values', () => {
     expect(rows[1].values.map((v) => v.value)).toEqual(['-0.01', '-0.02']);
   });
 
+  it('keeps 40 exact values and splits wider spans before building tiles', () => {
+    const tiles = (upperLimit: string) => candidates({ lowerLimit: '50.00', upperLimit })
+      .flatMap((row) => row.values);
+    expect(tiles('50.35')).toHaveLength(40);
+    expect(tiles('50.36').map((tile) => tile.range)).toEqual([
+      { start: 4998, end: 5018 }, { start: 5019, end: 5038 }
+    ]);
+    const wide = tiles('100000.01');
+    expect(wide.length).toBeLessThanOrEqual(40);
+    expect(wide.at(-1)?.range?.end).toBe(10000003);
+  });
+
   it('maps NG to FAIL without requiring tolerance acknowledgement', () => {
     const rows = candidates({ valueKind: 'judgement', lowerLimit: null, upperLimit: null });
     expect(rows[0].values).toMatchObject([
