@@ -15,6 +15,7 @@ import {
 import { KIOSK_ASSEMBLY_ARRIVAL_PATH, KIOSK_ASSEMBLY_CHECK_SHEETS_PATH, KIOSK_ASSEMBLY_MANUALS_PATH, KIOSK_ASSEMBLY_MANUALS_WORKSHOP_PATH, KIOSK_ASSEMBLY_PHOTO_PROCESS_DRAFT_PATH } from '../features/assembly/assemblyRoutes';
 import { KioskConnectivityStatus } from '../features/kiosk/connectivity/KioskConnectivityStatus';
 import { hasOwnOfflineIndicator } from '../features/kiosk/connectivity/kioskInputLock';
+import { FingerPointerProvider } from '../features/kiosk/finger-pointer/FingerPointer';
 import { PLANNING_BOARD_BANNER_SLOT } from '../features/kiosk/grindingPlanningBoard/offline/PlanningBoardConnectivityBanner';
 import { useInventoryOutboxReplay } from '../features/kiosk/inventory/offline/useInventoryOutboxReplay';
 import { InventoryNfcRouter } from '../features/kiosk/InventoryNfcRouter';
@@ -98,7 +99,7 @@ export function KioskLayout() {
   const { showMaintenance, preNotice } = useKioskDeployment(location.pathname, deployStatusQuery, { proveReady: proveKioskNfcReady });
   if (showMaintenance) return <KioskMaintenanceScreen />;
 
-  return (
+  const content = (
     <div
       className={clsx(
         'flex flex-col pt-[var(--mobile-top-band,0px)] text-white',
@@ -171,4 +172,5 @@ export function KioskLayout() {
       </main>
     </div>
   );
+  return <FingerPointerProvider>{content}</FingerPointerProvider>;
 }

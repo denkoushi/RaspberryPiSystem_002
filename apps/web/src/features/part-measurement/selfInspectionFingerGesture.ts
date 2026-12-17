@@ -60,10 +60,35 @@ function oneEuro(minCutoff = 1.2, beta = 0.004, dCutoff = 1) {
   };
 }
 
+type Sample = { at: number; ratio: number; x: number; y: number; target: HTMLElement | null };
+
+// 約100msで150pxを越える移動は、狙いを定めず別の的へ移っている途中とみなす。
+const MAX_AIM_SPEED = 1500;
+
+export function pinchOrigin(trail: readonly Sample[]) {
+  const last = trail.length - 1;
+  let start = last;
+  for (let i = last - 1; i >= 0; i--) {
+    const prev = trail[i];
+    if (trail[last].at - prev.at > 500 || trail[i + 1].ratio > prev.ratio + 0.02) break;
+    // 揺れはまたいで探す。寄せる前の横ばいでは、下がり始める直前の的を使う。
+    if (prev.ratio > trail[i + 1].ratio) start = i;
+  }
+  if (start === last) start = Math.max(0, last - 1);
+  const origin = trail[start];
+  let before = start;
+  while (before > 0 && origin.at - trail[before].at < 100) before--;
+  const dt = origin.at - trail[before].at;
+  return { origin, tooFast: dt > 0 && distance2d(origin, trail[before]) * 1000 > MAX_AIM_SPEED * dt };
+}
+
 export function createSelfInspectionFingerGesture() {
   const filterX = oneEuro();
   const filterY = oneEuro();
-  const trail: { at: number; x: number; y: number }[] = [];
+  const trail: Sample[] = [];
+  let target: HTMLElement | null = null;
+  let previousScope = '';
+  let previousOpen = false;
   let position: { x: number; y: number } | null = null;
   let fistAt: number | null = null;
   let pinching = false;
@@ -79,13 +104,26 @@ export function createSelfInspectionFingerGesture() {
   let previousNormal: [number, number, number] | null = null;
   let previousAt = 0;
 
-  return (result: HandLandmarkerResult, now: number, open: boolean) => {
+  return (
+    result: HandLandmarkerResult, now: number, open: boolean,
+    resolveTarget?: (x: number, y: number, current: HTMLElement | null) => HTMLElement | null,
+    scope = ''
+  ) => {
+    if (previousScope !== scope || previousOpen !== open) {
+      trail.length = 0;
+      target = null;
+      fistAt = null;
+      fistFrames = palmFrames = 0;
+      previousScope = scope;
+      previousOpen = open;
+    }
     const picked = pickHand(result);
     if (!picked) {
       fistFrames = palmFrames = pinchFrames = releaseFrames = 0;
       fistAt = null;
       previousNormal = null;
       trail.length = 0;
+      target = null;
       needsRelease = true;
       return null;
     }
@@ -137,23 +175,27 @@ export function createSelfInspectionFingerGesture() {
     }
 
     // 印は手にそのままついて行き、止めるのはつまんでいる間だけにする。
-    // 指を寄せる間に狙いがずれるので、つまみ始めは少し前(約120ms前)の位置で選ぶ。
     // 位置のならしは One Euro フィルタ: 止めると震えを抑え、速く動かすと遅れない。
     const rawX = clamp((1 - tip.x - 0.15) / 0.7, 0, 1) * window.innerWidth;
     const rawY = clamp((tip.y - 0.1) / 0.65, 0, 1) * window.innerHeight;
     const smooth = { x: filterX(rawX, now), y: filterY(rawY, now) };
-    trail.push({ at: now, ...smooth });
-    while (trail.length > 1 && now - trail[1].at >= 120) trail.shift();
-    if (pinching && !wasPinching) {
-      // 低fpsで直近120msに今のコマしかない場合は、その直前の位置を使う。
-      const before = trail.find((p) => now - p.at <= 120 && p.at < now) ?? trail[0];
-      position = { x: before.x, y: before.y };
-    } else if (!pinching || !position) {
+    let pinchStart = pinching && !wasPinching && !needsRelease;
+    if (!pinching || !wasPinching) {
+      if (wasPinching) trail.length = 0;
+      if (!pinching) target = resolveTarget?.(smooth.x, smooth.y, target) ?? null;
+      trail.push({ at: now, ratio, ...smooth, target });
+      // 寄せ始めの探索500msと、その直前の速度を測る分を残す。
+      while (trail.length > 1 && now - trail[1].at > 600) trail.shift();
       position = smooth;
+      if (pinching) {
+        const { origin, tooFast } = pinchOrigin(trail);
+        position = origin;
+        target = origin.target;
+        if (tooFast) pinchStart = false;
+      }
     }
 
-    const { x, y } = position;
-    const target = open ? document.elementFromPoint(x, y)?.closest<HTMLElement>('[data-finger-value]') : null;
-    return { x, y, target, pinching, pinchStart: pinching && !wasPinching && !needsRelease, pinchAt, openBoard, closeBoard };
+    const { x, y } = position ?? smooth;
+    return { x, y, target, pinching, pinchStart, pinchAt, openBoard, closeBoard };
   };
 }

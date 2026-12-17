@@ -1,6 +1,6 @@
 import { expect, it, vi } from 'vitest';
 
-import { createSelfInspectionFingerGesture } from '../selfInspectionFingerGesture';
+import { createSelfInspectionFingerGesture, pinchOrigin } from '../selfInspectionFingerGesture';
 
 import type { HandLandmarkerResult } from '@mediapipe/tasks-vision';
 
@@ -106,4 +106,41 @@ it('requires a release after losing even the first frame of a pinch', () => {
   expect(twice(gesture, pinch, 900, false)?.pinchStart).toBe(false);
   twice(gesture, palm, 1100, false);
   expect(twice(gesture, pinch, 1300, false)?.pinchStart).toBe(true);
+});
+
+function samples(ratios: number[], interval: number) {
+  return ratios.map((ratio, i) => ({ ratio, at: i * interval, x: i * 10, y: 50, target: null }));
+}
+
+it.each([
+  { ratios: [0.31, 0.36, 0.3, 0.32, 0.21, 0.15], interval: 67, start: 1 },
+  { ratios: [0.5, 0.3, 0.321, 0.2, 0.15], interval: 67, start: 2 },
+  { ratios: [0.8, 0.7, 0.6, 0.5, 0.4, 0.21, 0.15], interval: 100, start: 1 },
+  { ratios: [0.6, 0.4, 0.21, 0.16], interval: 200, start: 1 },
+  { ratios: [0.35, 0.15, 0.2], interval: 150, start: 1 },
+  { ratios: [0.2, 0.2, 0.2], interval: 150, start: 1 }
+])('finds the onset for $ratios at $interval ms per frame', ({ ratios, interval, start }) => {
+  const trail = samples(ratios, interval);
+  expect(pinchOrigin(trail).origin).toBe(trail[start]);
+});
+
+it('rejects speed above 1500 px/s before closing, ignoring movement during closing', () => {
+  const trail = samples([0.32, 0.4, 0.2, 0.15], 100);
+  trail[1].x = 150;
+  trail[2].x = 600;
+  expect(pinchOrigin(trail).tooFast).toBe(false);
+  trail[1].x++;
+  expect(pinchOrigin(trail).tooFast).toBe(true);
+});
+
+it('locks the highlighted element and position from 400 ms before detection at 5 fps', () => {
+  const gesture = createSelfInspectionFingerGesture();
+  const initial = document.createElement('button');
+  const other = document.createElement('button');
+  const aim = gesture(palm, 0, false, () => initial)!;
+  const moved = structuredClone(pinch);
+  moved.landmarks[0][4].x = moved.landmarks[0][8].x = 0.3;
+  expect(gesture(moved, 200, false, () => other)?.target).toBe(other);
+  expect(gesture(moved, 400, false, () => other)).toMatchObject({ x: aim.x, target: initial, pinchStart: true });
+  expect(gesture(moved, 600, false, () => other)).toMatchObject({ x: aim.x, target: initial, pinchStart: false });
 });
