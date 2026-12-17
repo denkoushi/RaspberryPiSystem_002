@@ -374,6 +374,10 @@
       ansible.builtin.import_role:
         name: release_kiosk
         tasks_from: host-hdmi-4kp60
+    - name: Keep the onboard Wi-Fi disabled where the host opts in
+      ansible.builtin.import_role:
+        name: release_kiosk
+        tasks_from: host-disable-onboard-wifi
     - name: Ask the Pi5 for the time before the internet pool
       ansible.builtin.import_role:
         name: release_kiosk

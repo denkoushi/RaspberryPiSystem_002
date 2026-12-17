@@ -94,6 +94,24 @@ def test_kiosk_hdmi_4kp60_is_opt_in_post_task_without_reboot():
     assert [h for h, v in kiosks.items() if v.get("kiosk_hdmi_enable_4kp60")] == ["raspberrypi4"]
 
 
+def test_kiosk_disable_onboard_wifi_is_opt_in_post_task_without_reboot():
+    playbook = (ROOT / "infrastructure/ansible/playbooks/deploy-release-standard.yml").read_text()
+    assert (
+        playbook.index("tasks_from: host-hdmi-4kp60")
+        < playbook.index("tasks_from: host-disable-onboard-wifi")
+        < playbook.index("tasks_from: host-timesyncd")
+    )
+    tasks = yaml.safe_load(_text("release_kiosk/tasks/host-disable-onboard-wifi.yml"))
+    assert tasks[0]["when"] == "kiosk_disable_onboard_wifi | default(false) | bool"
+    assert tasks[0]["rescue"]
+    body = _text("release_kiosk/tasks/host-disable-onboard-wifi.yml")
+    assert "ansible.builtin.reboot" not in body
+    assert "remote_src: true" in body
+    inventory = yaml.safe_load((ROOT / "infrastructure/ansible/inventory.yml").read_text())
+    kiosks = inventory["all"]["children"]["clients"]["children"]["kiosk"]["hosts"]
+    assert [h for h, v in kiosks.items() if v.get("kiosk_disable_onboard_wifi")] == ["raspi4-assembly-01"]
+
+
 def test_signage_desktop_trim_is_post_health_and_reversible():
     health = yaml.safe_load(_text("release_signage/tasks/health.yml"))
     names = [s.get("ansible.builtin.import_tasks") for s in health]

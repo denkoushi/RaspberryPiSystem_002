@@ -1,0 +1,57 @@
+---
+# The assembly kiosk (raspi4-assembly-01) uses a USB Wi-Fi adapter (Buffalo WI-U2-433DHP, rtw88_8821au)
+# instead of the onboard radio. The onboard chip is Broadcom (not MediaTek) and was unstable on the
+# 2.4GHz band of the 2F repeater, so the kiosk was switched to the USB adapter (2026-12-17). Without
+# disabling the onboard radio the wlan0 assignment can swap between the two. The line was first added
+# by hand; this keeps it on a rebuilt SD card. Opt-in per host with kiosk_disable_onboard_wifi: true.
+# Ansible never reboots: the change applies at the next boot. Imported as a post_task of the Pi4 play in
+# playbooks/deploy-release-standard.yml, so a failure here never rolls back the kiosk; it only reports.
+# The backup goes to /var/backups because the boot partition is FAT and cannot store ':' in names.
+- name: Disable the onboard Wi-Fi on the Pi4 kiosk
+  when: kiosk_disable_onboard_wifi | default(false) | bool
+  block:
+    - name: Read the firmware config
+      ansible.builtin.slurp:
+        src: /boot/firmware/config.txt
+      register: release_kiosk_wifi_config
+
+    - name: Decide whether dtoverlay=disable-wifi is missing
+      ansible.builtin.set_fact:
+        release_kiosk_wifi_lines: "{{ (release_kiosk_wifi_config.content | b64decode).splitlines() }}"
+        release_kiosk_wifi_overlay_missing: >-
+          {{ (release_kiosk_wifi_config.content | b64decode).splitlines()
+             | map('trim') | select('equalto', 'dtoverlay=disable-wifi') | list | length == 0 }}
+
+    - name: Append dtoverlay=disable-wifi under [all]
+      when: release_kiosk_wifi_overlay_missing | bool
+      block:
+        # A line appended after a filter such as [pi5] or [cm4] would not apply to this Pi4.
+        - name: Check that the config ends in the [all] section
+          ansible.builtin.assert:
+            that:
+              - (release_kiosk_wifi_lines | map('trim') | select('match', '^\[.*\]$') | list | last | default('[all]')) == '[all]'
+              - release_kiosk_wifi_lines | map('trim') | select('equalto', 'dtoverlay=disable-wifi') | list | length == 0
+            fail_msg: "config.txt does not end in [all]; it was left as it is."
+
+        - name: Copy a backup outside the FAT boot partition
+          ansible.builtin.copy:
+            src: /boot/firmware/config.txt
+            dest: "/var/backups/config.txt.{{ now(utc=true).timestamp() | int }}"
+            remote_src: true
+            owner: root
+            group: root
+            mode: '0644'
+          register: release_kiosk_wifi_backup
+
+        - name: Append the line as the only change
+          ansible.builtin.copy:
+            dest: /boot/firmware/config.txt
+            content: "{{ (release_kiosk_wifi_lines + ['dtoverlay=disable-wifi']) | join('\n') }}\n"
+
+        - name: Report that a reboot is needed
+          ansible.builtin.debug:
+            msg: "dtoverlay=disable-wifi was added to /boot/firmware/config.txt (backup: {{ release_kiosk_wifi_backup.dest }}). It applies at the next boot; Ansible does not reboot."
+  rescue:
+    - name: Report that the onboard Wi-Fi was not disabled
+      ansible.builtin.debug:
+        msg: "dtoverlay=disable-wifi was not applied on {{ inventory_hostname }}; the Pi4 release itself is unaffected."

@@ -73,6 +73,15 @@ The monthly and quarterly backup verification (`backup-verify-monthly` / `backup
 
 Kiosk reboot and power-off requests wait in `/opt/RaspberryPiSystem_002/power-actions/` until `pi5-power-dispatcher` (#1903) hands them to Ansible and moves them to `processed/` or `failed/`. The same evaluator keeps one maintenance-facing notice (`pi5-power:queue`; it is listed on terminals but not counted as unread) open while a top-level request is older than 15 minutes (the dispatcher expires requests after 5 minutes, and a reboot run waits at most another 5) or a request moved to `failed/` (failed, invalid, or expired) in the last hour. Nobody on site can act on a single failure, so it closes by itself after an hour, silently (no "recovered" message, since nothing was repaired). While open, the body is re-posted at most hourly, so a new backlog after a failure shows within an hour. `failed/` is never pruned, so only the last hour counts, judged by when the request was moved there (the later of the file's mtime, which `mv` keeps, and its ctime, which `mv` sets). A missing queue directory is a mount fault, not "no requests": the evaluator logs a warning and leaves the notice as it is. The notices carry counts only, not file names. This change reaches the Pi5 through the standard API deploy.
 
+### Factory Wi-Fi driver flaw (2026-12-17)
+
+A public report described a flaw in a vendor Wi-Fi driver (MediaTek `mt_wifi`) that lets a nearby attacker join a WPA2/WPA3 network without the password, with no vendor fix. The factory network was checked device by device on 2026-12-17 against the hardware revision shown in each device's own admin page, not against the model name, because the same model ships with different chips. The main router uses another vendor's chip and is not affected.
+
+- The one affected access point (a 2.4 GHz repeater for the assembly area) was reflashed to OpenWrt, whose `mt76` driver is a different code base. It bridges with `relayd` (5 GHz client to the main router, 2.4 GHz access point). The vendor flash was dumped first and kept off the repository. Root login is key-only; the web UI password and the Wi-Fi keys were entered by the owner.
+- On that repeater, Wi-Fi channel 11 was the fastest and channel 1 the slowest for the kiosk; the earlier "channel 1 fixed" note applied to the vendor firmware only. The `mt7615` firmware's automatic receive-sensitivity control (SCS) is turned off at boot through debugfs. A 5 GHz access point, fewer antennas and lower transmit power did not help.
+- The assembly kiosk's built-in Wi-Fi was unstable with the reflashed repeater, so it now uses a USB adapter (`rtw88_8821au`). `dtoverlay=disable-wifi` keeps the built-in chip off; the standard release adds it on hosts with `kiosk_disable_onboard_wifi: true` and never reboots.
+- Kiosk SSH no longer accepts passwords (#3789), so a device that joins the network cannot guess its way into a kiosk.
+
 ## Prevention
 
 - Force the locale in every check that parses command output, and read results, not schedules.
@@ -97,6 +106,7 @@ Kiosk reboot and power-off requests wait in `/opt/RaspberryPiSystem_002/power-ac
 - #1786 and #1792 are on the Pi5 (checked read-only on 2026-12-11). #1828 (security monitor) is not yet applied; the delivery route and the current state are in the [deployment guide](../guides/deployment.md#標準の反映で届かない変更). The #1787 unit files were applied with the dedicated DR playbook on 2026-11-18.
 - A reboot-required notice; extending automatic security updates to the kiosks.
 - The stale targets of the daily backup lane are owned by the session working on that lane.
+- Factory Wi-Fi: the reflashed repeater still moves data about three times slower to the assembly kiosk than with the vendor firmware; a newer OpenWrt release is being tried. Other services that still accept connections from the factory network are tracked by the owner.
 - Account checks outside the repository (two-factor on the network, storage and mail accounts; removing unused devices from the private network) are with the system owner.
 
 ## References
