@@ -7,6 +7,7 @@ import { prisma } from '../../lib/prisma.js';
 import { PrismaKnowledgeReviewerRepository } from '../../services/knowledge/prisma-knowledge-reviewer.repository.js';
 import { positionRanksRequestSchema } from '../../services/knowledge/procedure-review-input.js';
 import { ApiError } from '../../lib/errors.js';
+import { employeeCodeSchema } from '../../lib/employee-code.js';
 import { throwIfPrismaNotFound } from '../../lib/prisma-errors.js';
 import { createKioskSettingsPinGuard } from '../../lib/kiosk-settings-pin.js';
 import { MeasuringInstrumentService } from '../../services/measuring-instruments/index.js';
@@ -49,7 +50,7 @@ const unlinkBody = z.object({
 
 const optionalText = z.string().trim().max(200).optional().nullable().transform((v) => (v ? v : null));
 const employeeCreateBody = z.object({
-  employeeCode: z.string().regex(/^(?:\d{4}|[1-9]\d{4})$/, '社員コードは数字4桁か、先頭が0でない数字5桁です（例: 0001、99001）'),
+  employeeCode: employeeCodeSchema,
   lastName: z.string().trim().min(1, '苗字は必須です'),
   firstName: z.string().trim().min(1, '名前は必須です'),
   department: optionalText,

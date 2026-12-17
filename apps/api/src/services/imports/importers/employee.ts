@@ -10,6 +10,7 @@ import { buildUpdateDiff } from '../diff/master-data-diff.js';
 import { CsvImportConfigService } from '../csv-import-config.service.js';
 import { CsvRowMapper } from '../csv-row-mapper.js';
 import { assertInventoryNfcUidAvailable } from '../../../lib/nfc-uid-availability.js';
+import { employeeCodeSchema } from '../../../lib/employee-code.js';
 
 const { EmployeeStatus } = pkg;
 
@@ -42,7 +43,7 @@ const unreferencedEmployeeWhere = {
 } satisfies Prisma.EmployeeWhereInput;
 
 const employeeCsvSchema = z.object({
-  employeeCode: z.string().regex(/^(?:\d{4}|[1-9]\d{4})$/, '社員コードは数字4桁か、先頭が0でない数字5桁である必要があります（例: 0001、99001）'),
+  employeeCode: employeeCodeSchema,
   lastName: z.string().min(1, '苗字は必須です'),
   firstName: z.string().min(1, '名前は必須です'),
   nfcTagUid: z.string().optional(),
@@ -101,12 +102,10 @@ export class EmployeeCsvImporter implements CsvImporter {
     const config = await this.configService.getEffectiveConfig(this.type);
     if (config?.columnDefinitions?.length) {
       const definitions = [...config.columnDefinitions];
-      if (!definitions.some(col => col.internalName === 'positionName')) {
-        definitions.push({ internalName: 'positionName', displayName: '職位', csvHeaderCandidates: ['positionName', '職位'], dataType: 'string', required: false,
-          order: Math.max(...definitions.map(col => col.order)) + 1 });
-      }
-      if (!definitions.some(col => col.internalName === 'nameKana')) {
-        definitions.push({ internalName: 'nameKana', displayName: 'フリガナ', csvHeaderCandidates: ['nameKana', 'フリガナ'], dataType: 'string', required: false,
+      // 列定義が保存済みの古い設定にも、後から足した任意列を補う
+      for (const [internalName, displayName] of [['positionName', '職位'], ['nameKana', 'フリガナ']] as const) {
+        if (definitions.some(col => col.internalName === internalName)) continue;
+        definitions.push({ internalName, displayName, csvHeaderCandidates: [internalName, displayName], dataType: 'string', required: false,
           order: Math.max(...definitions.map(col => col.order)) + 1 });
       }
       const mappedRows = this.rowMapper.mapBuffer(buffer, definitions);
