@@ -129,7 +129,8 @@ export async function getGrindingPlanningBoardSeibanCandidates(params: {
     ? Prisma.sql`AND SUM(CASE WHEN ${buildProductionScheduleEffectiveCompletedSql()} THEN 1 ELSE 0 END) < COUNT(*)`
     : Prisma.empty;
 
-  // The window, order and shown date use the registered seiban due (readSeibanRegistrationDates): Excel first.
+  // Like readSeibanRegistrationDates, the Excel parts-complete date comes first for the window, order and shown date.
+  // Without it, the fallback is the earliest due of this category's rows only, not of every row of the seiban.
   const rows = await perf.measure('candidateQuery', () => prisma.$queryRaw<CandidateRow[]>(Prisma.sql`
     WITH "grouped" AS (
     SELECT
