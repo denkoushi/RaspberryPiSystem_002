@@ -2,6 +2,7 @@ import type { Browser } from 'playwright';
 import { afterAll, describe, expect, it, vi } from 'vitest';
 
 import * as browserPool from '../../../signage/loan-grid/playwright/playwright-browser-pool.js';
+import { aggregateInventoryUsage, inventoryPeriod } from '../inventory-usage.js';
 import { buildWeeklySummaryHtml, renderWeeklySummaryPdf } from '../weekly-summary-pdf.js';
 import { EMPTY, makePageData, NORMAL, type FixtureSize } from './page-fixture.js';
 
@@ -204,6 +205,43 @@ describe.runIf(BROWSER)('weekly summary PDF (real browser)', () => {
       await context.close();
     }
   }, 120_000);
+  it('在庫の持出は通常1ページ、多いときは見出しと全行を残して改ページする', async () => {
+    const browser = await browserPool.getSharedChromium();
+    for (const count of [6, 180]) {
+      // pages.js は最上位で const を宣言するので、件数ごとに新しいページで組む。
+      const page = await browser.newPage();
+      try {
+        const items = Array.from({ length: count }, (_, i) => ({
+          id: String(i), name: '工具' + i, model: '型式' + i,
+          compartments: [{
+            labelNumber: i, stockQuantity: 0, reorderPoint: 1, lastIssuedAt: null,
+            drawer: { shelf: { area: '加工 北' } },
+          }],
+        }));
+        const inventory = aggregateInventoryUsage(items, [], inventoryPeriod('2026-12-02').end);
+        const data = { ...makePageData(EMPTY), inventory };
+        await renderWeeklySummaryPdf(browser, data);
+        await page.setContent(buildWeeklySummaryHtml(data));
+        const result = await page.evaluate(`(() => {
+          const sections = [...document.querySelectorAll('section.inventory')];
+          return {
+            pages: sections.length,
+            links: document.querySelectorAll('.toc a[href="#' + sections[0].id + '"]').length,
+            next: sections.at(-1).nextElementSibling.querySelector('h1').textContent,
+            rows: document.querySelectorAll('.inv tbody tr').length,
+            idle: document.querySelectorAll('.idle div').length,
+            headed: sections.every(s => s.querySelector('.ch') && s.querySelector('.fper')),
+          };
+        })()`) as Record<string, unknown>;
+        expect(result).toMatchObject({ links: 1, next: '機器台帳', rows: count, idle: count, headed: true });
+        if (count === 6) expect(result.pages).toBe(1);
+        else expect(result.pages).toBeGreaterThan(1);
+      } finally {
+        await page.close();
+      }
+    }
+  }, 120_000);
+
   it('(i) 端末が多くて機器台帳が1ページに入らなくても、縮めずに次のページへ続ける', async () => {
     const row = (group: string, i: number) => ({ group, name: `raspberrypi4-kiosk-${i}`, body: 'Raspberry Pi 4 Model B Rev 1.5', cpu: 'Cortex-A72', memory: '4GB', storage: 'SDSQXAV-128G', storageType: 'microSD', capacity: '128GB' });
     const clients = [row('サーバー', 0), ...Array.from({ length: 60 }, (_, i) => row('キオスク', i)), ...Array.from({ length: 12 }, (_, i) => row('サイネージ', i))];

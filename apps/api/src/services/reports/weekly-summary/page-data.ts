@@ -11,8 +11,9 @@ import {
   driftDifference,
   REDUCTION_DRIFT_TOLERANCE_RATIO,
 } from '../../part-measurement/self-inspection-reduction/reduction-stats.js';
-import { DAY_MS } from '../../../lib/jst-date.js';
+import { DAY_MS, jstDate } from '../../../lib/jst-date.js';
 import type { DailyInspections } from './daily-inspection.service.js';
+import { inventoryPeriod, type InventoryUsage } from './inventory-usage.js';
 import type { CoverageState, PartCoverage } from './part-coverage.js';
 import type { SelfInspectionSummary } from './self-inspection.service.js';
 import {
@@ -56,7 +57,7 @@ export type DailyPageData = {
   k: { k: string; nm: string; c: Record<string, string> }[];
 };
 export type PageThresholds = { cpk: number; almost: number; gap: number; drift: number; few: number };
-export type PageLabels = { asOf: string; selfPeriod: string; dailyPeriod: string };
+export type PageLabels = { asOf: string; selfPeriod: string; dailyPeriod: string; inventoryPeriod: string };
 export type PageLayout = {
   coverage: { machine: number; rows: Span; cols: Span }[];
   details: { part: number; items: Span }[];
@@ -81,6 +82,7 @@ export type WeeklySummaryPageData = {
   self: { periodDays: number; parts: PagePart[] };
   coverage: { machines: CoverageMachine[] };
   daily: DailyPageData;
+  inventory: InventoryUsage;
   labels: PageLabels;
   resourceNames: Record<string, string>;
   thresholds: PageThresholds;
@@ -173,9 +175,11 @@ export function formatPeriod(fromYmd: string, toYmd: string): string {
 }
 export function buildLabels(sendDateYmd: string, days: readonly string[], periodDays: number): PageLabels {
   const send = Date.parse(`${sendDateYmd}T00:00:00Z`);
+  const { start, end } = inventoryPeriod(sendDateYmd);
   const lastDay = ymdOf(send - DAY_MS);
   return {
     asOf: slash(lastDay),
+    inventoryPeriod: formatPeriod(jstDate(start), jstDate(end)),
     selfPeriod: formatPeriod(ymdOf(send - periodDays * DAY_MS), lastDay),
     dailyPeriod: days.length ? formatPeriod(days[0]!, days[days.length - 1]!) : '',
   };
@@ -204,7 +208,7 @@ const mapCells = <S extends string>(cells: Record<string, S>, codes: Record<S, s
   Object.fromEntries(Object.entries(cells).map(([day, state]) => [day, codes[state as S]]));
 
 export function buildWeeklySummaryPageData(
-  input: { self: SelfInspectionSummary; coverage: PartCoverage; daily: DailyInspections; ledger?: DeviceLedger },
+  input: { self: SelfInspectionSummary; coverage: PartCoverage; daily: DailyInspections; inventory: InventoryUsage; ledger?: DeviceLedger },
   sendDateYmd: string,
   resourceNames: ReadonlyMap<string, string>,
 ): WeeklySummaryPageData {
@@ -229,6 +233,7 @@ export function buildWeeklySummaryPageData(
         })),
       })),
     },
+    inventory: input.inventory,
     ledger: input.ledger,
     coverage: { machines: toCoverage(input.coverage) },
     daily: {

@@ -283,6 +283,71 @@ LAY.daily.riggings.forEach(sp=>{if(sp.end<=sp.start)return;
 LAY.daily.instruments.forEach(sp=>{if(sp.end<=sp.start)return;
   add(dailySec(`<h1>計測機器持出状況</h1>${lg(['r','t'])}${tbl(group(I.k.slice(sp.start,sp.end),x=>x.nm).map(x=>({...x,b:esc(x.k)})),4.35,48,39.5)}`),dailyKey.k,LB.dailyPeriod)});
 
+/* 在庫の持出 */
+{
+  const inv=PD.inventory,per=LB.inventoryPeriod;
+  const W=inv.weeks.map(w=>w.weekStart.slice(5)),CW=W.length-1;
+  const wt=inv.weeks.map(w=>w.issued),mx=Math.max(1,...wt);
+  const labels=W.map((w,i)=>!i||w.slice(0,2)!==W[i-1].slice(0,2)?w.split('-').map(Number).join('/'):+w.slice(3));
+  const kp=`<div class="kp">
+    <div><span>今週の持出</span><b>${wt[CW]}</b><small>前週 ${wt[CW-1]}</small></div>
+    <div><span>12週の持出</span><b>${inv.total}</b><small>${inv.itemCount-inv.idle.length}品目</small></div>
+    <div><span>発注点以下</span><b class="ng">${inv.low.length}</b><small>品目</small></div>
+    <div><span>12週持出なし</span><b>${inv.idle.length}</b><small>/ ${inv.itemCount}品目</small></div></div>`;
+  const weekly=`<div class="ch">週ごとの持出</div>
+    <div class="wk">${wt.map((q,i)=>`<div class="${i===CW?'cw':''}">${q}<i style="height:${q/mx*18}mm"></i></div>`).join('')}</div>
+    <div class="wl">${labels.map(w=>`<span>${w}</span>`).join('')}</div>`;
+  const mmx=Math.max(1,...inv.machines.map(m=>m.issued));
+  const machine=m=>`<div class="${m.unrecorded?'no':''}"><span class="n1">${esc(m.name)}</span><i style="width:${m.issued/mmx*100}%"></i><b>${m.issued}</b></div>`;
+  const charts=(left,right)=>`<div class="two"><div>${left}</div><div><div class="ch">加工機ごとの持出<span>12週</span></div><div class="mc">${right}</div></div></div>`;
+  const LG=`<div class="ilg"><span>持出<i class="h1">1</i><i class="h2">2</i><i class="h3">3</i>3以上</span><span><i class="bk"></i><i class="cw"></i>今週</span><span><b>赤</b>在庫が発注点以下</span></div>`;
+  const heat=q=>q?`<i class="h${Math.min(q,3)}">${q}</i>`:'';
+  const colg=`<colgroup><col style="width:36mm"><col style="width:27mm">${W.map(()=>'<col>').join('')}<col style="width:8mm"><col style="width:11mm"><col style="width:10mm"><col style="width:12mm"></colgroup>`;
+  const thead=`<tr><th class="l">名前</th><th class="l">型式</th>
+    ${labels.map((w,i)=>`<th class="${i===CW?'cw':''}">${w}</th>`).join('')}
+    <th>計</th><th>在庫</th><th>発注点</th><th>最終持出</th></tr>`;
+  const row=(x,red)=>`<tr><td class="nm n1">${esc(x.name)}</td><td class="md n1">${esc(x.model)}</td>
+    ${x.weekly.map((q,i)=>`<td class="w${i===CW?' cw':''}">${heat(q)}</td>`).join('')}
+    <td class="t n1">${x.issued||''}</td><td class="r${red?' lo':''}">${x.stock}</td>
+    <td class="r">${x.reorderPoint??'—'}</td><td class="r">${esc(x.lastIssued??'—')}</td></tr>`;
+  const lowHead=`<div class="ch"><div>発注点以下<span class="cn">${inv.low.length}品目</span></div>${LG}</div>`;
+  const topHead='<div class="ch">持出の多い品目<span>発注点以下を除く</span></div>';
+  const idleHead=`<div class="ch">12週持出なし<span>${inv.idle.length}品目</span></div>`;
+  const table=rows=>`<table class="inv">${colg}<thead>${thead}</thead><tbody>${rows}</tbody></table>`;
+  const tableItems=(rows,heading)=>rows.length?rows.map(x=>({heading,html:row(x,heading===lowHead)})):[{html:`<div>${heading}${table('')}</div>`}];
+  // 加工機が多い場合は1行ずつ改ページできるようにする。
+  const items=[{html:kp}, {chart:true,html:`<div>${weekly}</div>`},
+    ...inv.machines.map(m=>({machine:true,html:machine(m)})),
+    ...tableItems(inv.low,lowHead),...tableItems(inv.top,topHead)];
+  if(!inv.idle.length)items.push({html:idleHead});
+  for(let i=0;i<inv.idle.length;i+=3){
+    const cells=inv.idle.slice(i,i+3).map(x=>`<div><span class="n1">${esc(x.name)} <small>${esc(x.model)}</small></span><b>${x.stock}</b></div>`);
+    items.push({idle:true,html:`<div class="idle">${cells.join('')}</div>`});
+  }
+  // 各ページで見出しと列名を組み直す。flow は表の行と3段組の各段の下端を測る。
+  const join=xs=>{
+    let html='';
+    for(let i=0;i<xs.length;){
+      const x=xs[i++];
+      if(x.chart||x.machine){
+        let right=x.machine?x.html:'';
+        while(xs[i]?.machine)right+=xs[i++].html;
+        html+=charts(x.chart?x.html:'',right);
+      }else if(x.heading){
+        let rows=x.html;
+        while(xs[i]?.heading===x.heading)rows+=xs[i++].html;
+        html+=x.heading+table(rows);
+      }else if(x.idle){
+        html+=idleHead+x.html;
+        while(xs[i]?.idle)html+=xs[i++].html;
+      }else html+=x.html;
+    }
+    return html;
+  };
+  flow(items,(k,inner)=>`<section class="page inventory"><div class="dh"><h1>在庫の持出</h1><div class="sub">${esc(per)}(12週)</div></div>${inner}${foot(per)}</section>`,s=>s,join)
+    .forEach((h,k)=>add(h,k?null:'在庫の持出',per));
+}
+
 /* 機器台帳(入りきらない行は次のページへ続ける) */
 const ledgerRow=cells=>`<tr>${cells.map(v=>`<td><span class="n1">${esc(v)}</span></td>`).join('')}</tr>`;
 const ledgerTable=(heads,widths,rows)=>`<table class="t">

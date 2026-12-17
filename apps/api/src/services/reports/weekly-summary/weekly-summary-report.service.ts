@@ -2,6 +2,7 @@ import { prisma } from '../../../lib/prisma.js';
 import { loadClientInventories, networkFields } from '../../clients/network-device.service.js';
 import { getResourceNameMapByResourceCds } from '../../production-schedule/resource-master.service.js';
 import { loadDailyInspections } from './daily-inspection.service.js';
+import { loadInventoryUsage } from './inventory-usage.service.js';
 import { buildWeeklySummaryPageData, type DeviceLedger, type WeeklySummaryPageData } from './page-data.js';
 import { loadPartCoverage } from './part-coverage.service.js';
 import { loadSelfInspectionSummary } from './self-inspection.service.js';
@@ -38,10 +39,11 @@ export async function loadDeviceLedger(): Promise<DeviceLedger> {
 }
 
 export async function loadWeeklySummaryPageData(sendDateYmd: string): Promise<WeeklySummaryPageData> {
-  const [self, coverage, daily, ledger] = await Promise.all([
+  const [self, coverage, daily, inventory, ledger] = await Promise.all([
     loadSelfInspectionSummary(sendDateYmd),
     loadPartCoverage(sendDateYmd),
     loadDailyInspections(sendDateYmd),
+    loadInventoryUsage(sendDateYmd),
     loadDeviceLedger(),
   ]);
   const resourceCds = [...new Set(self.parts.map((p) => p.insight.key.resourceCd))];
@@ -51,5 +53,5 @@ export async function loadWeeklySummaryPageData(sendDateYmd: string): Promise<We
     const name = toDisplayName(cd, nameMap[cd]);
     if (name) resourceNames.set(cd, name);
   }
-  return buildWeeklySummaryPageData({ self, coverage, daily, ledger }, sendDateYmd, resourceNames);
+  return buildWeeklySummaryPageData({ self, coverage, daily, inventory, ledger }, sendDateYmd, resourceNames);
 }
