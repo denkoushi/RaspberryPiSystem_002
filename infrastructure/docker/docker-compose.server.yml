@@ -148,6 +148,7 @@ services:
       - part-measurement-drawings-storage:/app/storage/part-measurement-drawings
       # 表示用WebP派生画像cache（read-only rootfs外へ限定して書き込む）
       - part-measurement-drawings-derivatives-storage:/app/storage/part-measurement-drawings-derivatives
+      - work-instruction-thumbnails-storage:/app/storage/work-instruction-thumbnails
       # 組立手順書画像（未マウントだとコンテナ再作成でファイル消失）
       - assembly-procedure-images-storage:/app/storage/assembly-procedure-images
       # 組立手順書の原本・overlay asset（不変blob。未マウントだと再作成で消失）
@@ -345,6 +346,13 @@ volumes:
       type: none
       o: bind
       device: ${PI5_PROJECT_DIR:-/opt/RaspberryPiSystem_002}/storage/part-measurement-drawings-derivatives
+  work-instruction-thumbnails-storage:
+    name: ${PI5_VOLUME_PREFIX:-docker}_work-instruction-thumbnails-storage
+    driver: local
+    driver_opts:
+      type: none
+      o: bind
+      device: ${PI5_PROJECT_DIR:-/opt/RaspberryPiSystem_002}/storage/work-instruction-thumbnails
   assembly-procedure-images-storage:
     name: ${PI5_VOLUME_PREFIX:-docker}_assembly-procedure-images-storage
     driver: local

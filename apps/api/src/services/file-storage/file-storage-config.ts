@@ -23,6 +23,7 @@ export const CACHE_FILE_NAMESPACES = [
   'pdf-pages',
   'signage-rendered',
   'part-measurement-drawings-derivatives',
+  'work-instruction-thumbnails',
 ] as const;
 
 export type FileStorageConfig = {
