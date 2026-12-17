@@ -10,7 +10,7 @@ const mocks = vi.hoisted(() => ({
     productionScheduleGrindingPlanningBoardFirstProcessArrival: { upsert: vi.fn(), findFirst: vi.fn(), findMany: vi.fn(), findUnique: vi.fn(), updateMany: vi.fn(), deleteMany: vi.fn() }
   },
   lookup: vi.fn(), bySeiban: vi.fn(), purchases: vi.fn(), rows: vi.fn(), discover: vi.fn(), projection: vi.fn(), pieces: vi.fn(),
-  pieceLocks: vi.fn(), stateLock: vi.fn(), parentLock: vi.fn(), ensureState: vi.fn(), enrich: vi.fn(), policy: vi.fn(), complete: vi.fn(), completePiece: vi.fn(), align: vi.fn()
+  pieceLocks: vi.fn(), stateLock: vi.fn(), parentLock: vi.fn(), parentLocks: vi.fn(), ensureState: vi.fn(), enrich: vi.fn(), policy: vi.fn(), complete: vi.fn(), completePiece: vi.fn(), align: vi.fn()
 }));
 vi.mock('../../../config/env/load-dotenv.js', () => ({}));
 vi.mock('../../../lib/prisma.js', () => ({ prisma: mocks.tx }));
@@ -26,7 +26,9 @@ vi.mock('../grinding-planning-board/state.js', () => ({ ensurePlanningBoardState
 vi.mock('../sessaku-pieces/piece-key.js', async importOriginal => ({
   ...await importOriginal<typeof import('../sessaku-pieces/piece-key.js')>(), acquireSessakuPieceLogicalLocks: mocks.pieceLocks
 }));
-vi.mock('../order-assignment/production-schedule-parent-row-lock.service.js', () => ({ acquireProductionScheduleParentRowLockInTransaction: mocks.parentLock }));
+vi.mock('../order-assignment/production-schedule-parent-row-lock.service.js', () => ({
+  acquireProductionScheduleParentRowLockInTransaction: mocks.parentLock, acquireProductionScheduleParentRowLocksInTransaction: mocks.parentLocks
+}));
 vi.mock('../process-arrival.service.js', () => ({ enrichRowsWithProcessArrival: mocks.enrich }));
 vi.mock('../production-schedule-command.service.js', () => ({ setProductionScheduleRowCompletionIntent: mocks.complete }));
 vi.mock('../sessaku-pieces/sessaku-pieces.service.js', () => ({ setSessakuPieceCompletion: mocks.completePiece }));
@@ -78,9 +80,21 @@ describe('grinding arrival scans', () => {
     expect(mocks.discover).toHaveBeenCalledWith([buildGrindingPlanningBoardRowItemId(row('r', '020').rowData)]);
     expect(mocks.projection).toHaveBeenCalledWith(expect.objectContaining({ allowPieceParent: true, itemIds: [] }));
     expect(mocks.pieceLocks.mock.invocationCallOrder[0]).toBeLessThan(mocks.stateLock.mock.invocationCallOrder[0]!);
-    expect(mocks.stateLock.mock.invocationCallOrder[0]).toBeLessThan(mocks.parentLock.mock.invocationCallOrder[0]!);
-    expect(mocks.parentLock.mock.invocationCallOrder[0]).toBeLessThan(mocks.projection.mock.invocationCallOrder[0]!);
+    expect(mocks.parentLocks).toHaveBeenCalledExactlyOnceWith(mocks.tx, ['r']);
+    expect(mocks.parentLock).not.toHaveBeenCalled();
+    expect(mocks.stateLock.mock.invocationCallOrder[0]).toBeLessThan(mocks.parentLocks.mock.invocationCallOrder[0]!);
+    expect(mocks.parentLocks.mock.invocationCallOrder[0]).toBeLessThan(mocks.projection.mock.invocationCallOrder[0]!);
     expect(first.upsert).not.toHaveBeenCalled();
+  });
+
+  it('locks every parent row of the order in one call, sorted and without duplicates', async () => {
+    mocks.lookup.mockResolvedValue([{ rowId: 'b', fsigencd: 'G1' }, { rowId: 'a', fsigencd: 'G1' }]);
+    mocks.rows.mockResolvedValue([row('b', '020'), row('a', '010')]);
+    mocks.discover.mockResolvedValue(new Map([['b', 'b'], ['a', 'a'], ['piece', 'b']]));
+    mocks.projection.mockResolvedValue({ byItemId: new Map() });
+    await run();
+    expect(mocks.parentLocks).toHaveBeenCalledExactlyOnceWith(mocks.tx, ['a', 'b']);
+    expect(mocks.parentLock).not.toHaveBeenCalled();
   });
 
   it('ignores resources outside the site policy before resolving the board', async () => {
