@@ -621,8 +621,9 @@ all:
               ansible_host: "{{ current_network.raspi4_sendai_01_ip | default(local_network.raspi4_sendai_01_ip) }}"
               ansible_user: raspi4-sendai-01
               client_agents_hardened: true
-              # 画面のセッションを sudo の無い専用ユーザーで動かす
-              kiosk_unprivileged_session_enabled: true
+              # 画面のセッションを sudo の無い専用ユーザーで動かす設定は初回導入では使えない
+              # (tasks/kiosk-gui-user.yml が止める)。初回導入が済んでから true にして通常の反映で切り替える
+              kiosk_unprivileged_session_enabled: false
               kiosk_browser_engine: "chromium"
               kiosk_browser_mode: "app-like"
               kiosk_display_backend: "wayland"
