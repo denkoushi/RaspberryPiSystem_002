@@ -8,7 +8,7 @@ import { getGrindingPlanningBoardResourceMinutes } from './grinding-planning-boa
 import { resolveRequiredMinutes } from './grinding-planning-board-required-minutes.js';
 import { SESSAKU_PIECE_INCLUDE_SETUP_SQL, SESSAKU_PIECE_LOAD_JOINS_SQL } from './sessaku-pieces/piece-load.sql.js';
 import { Prisma } from '@prisma/client';
-import { isSamePlanningGenerationIgnoringRawRows } from './grinding-planning-board/generation-compare.js';
+import { isSamePlanningGenerationIgnoringScheduleImport } from './grinding-planning-board/generation-compare.js';
 import type {
   GrindingPlanningBoardResourceMinutesResponse,
   GrindingPlanningBoardCategory,
@@ -496,7 +496,7 @@ async function readMaterializedLoadAggregates(
     siteKey: params.siteKey, dashboardId, generationToken: context.generationToken,
     promise: context.performance.measure('loadSummaryCompute', async () => {
       const rows = await compute();
-      if (!isSamePlanningGenerationIgnoringRawRows(context.generationToken, await context.readGenerationToken())) {
+      if (!isSamePlanningGenerationIgnoringScheduleImport(context.generationToken, await context.readGenerationToken())) {
         throw new ApiError(409, '一覧の元データが更新されています。再読み込みしてください', undefined, 'STALE_PLANNING_BOARD_SNAPSHOT');
       }
       return rows;

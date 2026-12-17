@@ -136,7 +136,7 @@ import * as planningSource from '../grinding-planning-board/planning-source.js';
 import * as loadSummary from '../grinding-planning-board-load-summary.js';
 import { createGrindingPlanningBoardStartupWarmup } from '../grinding-planning-board/startup-warmup.js';
 import { clearLeaderboardCanonicalRowCacheForTests } from '../leaderboard/leaderboard-canonical-row-cache.js';
-import { isSamePlanningGenerationIgnoringRawRows, readPlanningSnapshotGenerationToken, reusablePlanningPayloads } from '../grinding-planning-board/state.js';
+import { isSamePlanningGenerationIgnoringScheduleImport, readPlanningSnapshotGenerationToken, reusablePlanningPayloads } from '../grinding-planning-board/state.js';
 
 let databaseGeneration = 0;
 let overrideResourceFingerprint = 'empty-overrides';
@@ -285,8 +285,9 @@ describe('grinding planning board service orchestration', () => {
 
   const pieceSet = (fseiban: string) => ({ fseiban, fhincd: 'PART-A', fsigencd: '305', fkojun: '1', id: `set-${fseiban}`, version: 1 });
 
-  it('keeps paging and reusing A after unrelated B changes, but rejects A updates, deletion and recreation', async () => {
+  it('keeps paging and reusing A after unrelated B changes, and rebuilds the first page after A updates, deletion and recreation', async () => {
     await usePieceGenerations();
+    mocks.readGrindingPlanningBoardSnapshotGenerationToken.mockResolvedValue(JSON.stringify({ rowsRevision: '1' }));
     mocks.pieceSets = [pieceSet('ORDER-A'), pieceSet('ORDER-B')];
     const params = { siteKey: 'site-a', category: 'grinding' as const, view: 'seiban' as const,
       includeLoad: false, includePieces: true, snapshotStore: createInMemoryLeaderboardShellSnapshotStore({ defaultTtlMs: 60_000 }) };
@@ -302,8 +303,12 @@ describe('grinding planning board service orchestration', () => {
       if (change === 'update') mocks.pieceSets[0]!.version += 1;
       if (change === 'delete') mocks.pieceSets.shift();
       if (change === 'recreate') mocks.pieceSets.unshift({ ...pieceSet('ORDER-A'), id: 'recreated-a' });
-      await expect(getGrindingPlanningBoard({ ...params, snapshotId: baseline.snapshotId, cursor: 1 }))
-        .rejects.toMatchObject({ statusCode: 409, code: 'STALE_PLANNING_BOARD_SNAPSHOT' });
+      // A piece-set version also moves when the schedule import rewrites the parent row, so the
+      // continuation keeps serving its snapshot; a new first page must not reuse the old payload.
+      await expect(getGrindingPlanningBoard({ ...params, snapshotId: baseline.snapshotId, cursor: 1 })).resolves.toBeDefined();
+      const before = mocks.projectGrindingPlanningBoard.mock.calls.length;
+      await getGrindingPlanningBoard(params);
+      expect(mocks.projectGrindingPlanningBoard.mock.calls.length).toBeGreaterThan(before);
     }
   });
 
@@ -1800,48 +1805,60 @@ describe('grinding planning board service orchestration', () => {
   });
 
   describe('CSV import writing during every build', () => {
-    const importToken = (varying: 'rowsRevision' | 'progressCount') => {
+    // Each read sees a newer raw-row revision and piece-set fingerprint, as during the 07:08 import.
+    const importToken = async (varying: 'rowsRevision' | 'progressCount') => {
+      const actual = await vi.importActual<typeof import('../sessaku-pieces/piece-key.js')>('../sessaku-pieces/piece-key.js');
+      vi.mocked(readSessakuPieceGeneration).mockImplementation(actual.readSessakuPieceGeneration);
+      mocks.pieceSets = [{ fseiban: 'ORDER-A', fhincd: 'PART-A', fsigencd: '305', fkojun: '1', id: 'set-import', version: 1 }];
       let n = 0;
       mocks.readGrindingPlanningBoardSnapshotGenerationToken.mockImplementation(async () => {
         n += 1;
+        if (varying === 'rowsRevision') mocks.pieceSets[0]!.version += 1;
         return JSON.stringify({ payloadVersion: 2, rowsRevision: varying === 'rowsRevision' ? String(n) : '1', progressCount: varying === 'progressCount' ? String(n) : '1' });
       });
     };
 
-    it('serves the first page and a continuation when only the raw row revision changes', async () => {
-      importToken('rowsRevision');
+    it('serves the first page and a continuation when only the import-driven sources change', async () => {
+      await importToken('rowsRevision');
+      const projection = mocks.projectGrindingPlanningBoard.getMockImplementation()!();
+      const items = [projection.items[0], { ...projection.items[0], itemId: 'row:item-b' }];
+      mocks.projectGrindingPlanningBoard.mockReturnValue({ ...projection, allItems: items, items });
       const snapshotStore = createInMemoryLeaderboardShellSnapshotStore({ defaultTtlMs: 60_000 });
-      const first = await getGrindingPlanningBoard({ siteKey: 'site-a', category: 'grinding', view: 'seiban', pageSize: 1, snapshotStore });
-      expect(first.items.length).toBeGreaterThan(0);
-      await expect(getGrindingPlanningBoard({
-        siteKey: 'site-a', category: 'grinding', view: 'seiban', cursor: 1, snapshotId: first.snapshotId, snapshotStore
-      })).resolves.toBeDefined();
+      const params = { siteKey: 'site-a', category: 'grinding' as const, view: 'seiban' as const, snapshotStore };
+      const first = await getGrindingPlanningBoard({ ...params, pageSize: 1 });
+      expect(first.items.map((item) => item.itemId)).toEqual([items[0].itemId]);
+      expect(first.nextCursor).toBe('1');
+      // A build that saw the drift is not kept for reuse, so it cannot replace a newer entry.
+      expect(reusablePlanningPayloads.get(snapshotStore)?.size ?? 0).toBe(0);
+      const second = await getGrindingPlanningBoard({ ...params, cursor: 1, snapshotId: first.snapshotId });
+      expect(second.items.map((item) => item.itemId)).toEqual(['row:item-b']);
+      expect(second.nextCursor).toBeNull();
     });
 
     it('serves the load when only the raw row revision changes', async () => {
-      importToken('rowsRevision');
+      await importToken('rowsRevision');
       await expect(getGrindingPlanningBoardLoad({ siteKey: 'site-a', category: 'grinding' })).resolves.toHaveProperty('load');
     });
 
     it('still rejects when another generation component changes', async () => {
-      importToken('progressCount');
+      await importToken('progressCount');
       await expect(getGrindingPlanningBoard({
         siteKey: 'site-a', category: 'grinding', view: 'seiban', snapshotStore: createInMemoryLeaderboardShellSnapshotStore({ defaultTtlMs: 60_000 })
       })).rejects.toMatchObject({ code: 'STALE_PLANNING_BOARD_SNAPSHOT' });
     });
   });
 
-  describe('isSamePlanningGenerationIgnoringRawRows', () => {
+  describe('isSamePlanningGenerationIgnoringScheduleImport', () => {
     const token = (rowsRevision: string, progressCount = '1', boardVersion = 1) => JSON.stringify({
       leaderboardGeneration: JSON.stringify({ rowsRevision, progressCount }), boardVersion
     });
     it('compares generations', () => {
-      expect(isSamePlanningGenerationIgnoringRawRows(token('1'), token('1'))).toBe(true);
-      expect(isSamePlanningGenerationIgnoringRawRows(token('1'), token('2'))).toBe(true);
-      expect(isSamePlanningGenerationIgnoringRawRows(token('1'), token('2', '2'))).toBe(false);
-      expect(isSamePlanningGenerationIgnoringRawRows(token('1'), token('1', '1', 2))).toBe(false);
-      expect(isSamePlanningGenerationIgnoringRawRows('before', 'after')).toBe(false);
-      expect(isSamePlanningGenerationIgnoringRawRows('same', 'same')).toBe(true);
+      expect(isSamePlanningGenerationIgnoringScheduleImport(token('1'), token('1'))).toBe(true);
+      expect(isSamePlanningGenerationIgnoringScheduleImport(token('1'), token('2'))).toBe(true);
+      expect(isSamePlanningGenerationIgnoringScheduleImport(token('1'), token('2', '2'))).toBe(false);
+      expect(isSamePlanningGenerationIgnoringScheduleImport(token('1'), token('1', '1', 2))).toBe(false);
+      expect(isSamePlanningGenerationIgnoringScheduleImport('before', 'after')).toBe(false);
+      expect(isSamePlanningGenerationIgnoringScheduleImport('same', 'same')).toBe(true);
     });
   });
 

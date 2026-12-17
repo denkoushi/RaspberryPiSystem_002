@@ -10,15 +10,18 @@ function normalizeGeneration(token: string): string | undefined {
     if (!isRecord(nested)) return undefined;
     const rest = { ...nested };
     delete rest.rowsRevision;
-    return JSON.stringify({ ...parsed, leaderboardGeneration: JSON.stringify(rest) });
+    const top = { ...parsed };
+    delete top.pieceSetFingerprint;
+    return JSON.stringify({ ...top, leaderboardGeneration: JSON.stringify(rest) });
   } catch {
     return undefined;
   }
 }
 
-// The CSV import bumps the raw-row revision on every batch, so a build during the import would otherwise always be
-// rejected; every other component (board state, overrides, pieces, mounts, minutes, etc.) still must match.
-export function isSamePlanningGenerationIgnoringRawRows(a: string, b: string): boolean {
+// The schedule CSV import bumps the raw-row revision on every batch and the piece-set versions of changed parent rows,
+// so a build during the import would otherwise always be rejected. Board-owned components (state, overrides, mounts,
+// minutes, capacity, etc.) still must match; cache keys and reuse lookups stay strict.
+export function isSamePlanningGenerationIgnoringScheduleImport(a: string, b: string): boolean {
   if (a === b) return true;
   const normalizedA = normalizeGeneration(a);
   return normalizedA !== undefined && normalizedA === normalizeGeneration(b);
