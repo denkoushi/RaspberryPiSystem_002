@@ -321,6 +321,32 @@ describe('KioskSelfInspectionPage HID scan workflow', () => {
     mockPutWorkInstructionPartAlias.mockResolvedValue(undefined);
   });
 
+  it('switches all self-inspection lists to Sendai and clears the previous resource', async () => {
+    localStorage.removeItem('kiosk-plant');
+    mockUseKioskProductionScheduleResources.mockImplementation(({ plant }) => ({
+      data: { resourceItems: [{ resourceCd: plant === 'sendai' ? 'A1' : '581' }] }
+    }));
+    renderPage();
+    fireEvent.change(screen.getByLabelText('資源CD'), { target: { value: '581' } });
+    await waitFor(() => expect(lastScheduleParams()?.resourceCds).toBe('581'));
+    expect(mockUseKioskProductionScheduleResources).toHaveBeenLastCalledWith({ plant: 'mishima' });
+
+    fireEvent.click(screen.getByRole('button', { name: '三島' }));
+    expect(screen.getByLabelText('資源CD')).toHaveValue('');
+    expect(mockUseKioskProductionScheduleResources).toHaveBeenLastCalledWith({ plant: 'sendai' });
+    expect(lastScheduleParams()).toMatchObject({ plant: 'sendai', resourceCds: undefined });
+    for (const status of ['in_progress', 'review_pending']) {
+      expect(mockUseSelfInspectionSessions).toHaveBeenCalledWith(
+        expect.objectContaining({ status, plant: 'sendai' }), expect.anything()
+      );
+    }
+    fireEvent.click(screen.getByRole('button', { name: '資源CDの候補を表示' }));
+    expect(screen.getByRole('option', { name: /A1/ })).toBeInTheDocument();
+    expect(screen.queryByRole('option', { name: /581/ })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: '仙台' }));
+    expect(lastScheduleParams()).toMatchObject({ plant: 'mishima' });
+  });
+
   it('uses exact productNos search for HID scans and auto-opens the workflow when resource narrows to one row', async () => {
     scheduleRows = [buildScheduleRow()];
     renderPage();

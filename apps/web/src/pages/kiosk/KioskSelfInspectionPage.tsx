@@ -2,6 +2,8 @@ import clsx from 'clsx';
 
 import { Button } from '../../components/ui/Button';
 import { kioskButtonPrimaryClassName, kioskButtonSecondaryClassName, kioskPageTitleClassName, kioskPanelClassName } from '../../features/kiosk/kioskTheme';
+import { KioskPlantToggleButton } from '../../features/kiosk/plant/KioskPlantToggleButton';
+import { useKioskPlant } from '../../features/kiosk/plant/useKioskPlant';
 import { SelfInspectionFilterCombobox } from '../../features/part-measurement/SelfInspectionFilterCombobox';
 import { SelfInspectionItemInvalidationDialog } from '../../features/part-measurement/SelfInspectionItemInvalidationDialog';
 import { KIOSK_SELF_INSPECTION_RECORD_APPROVALS_PATH } from '../../features/part-measurement/selfInspectionRoutes';
@@ -14,6 +16,11 @@ import { WorkInstructionViewerDialog } from '../../features/work-instructions/Wo
 import { CANDIDATE_MIN_TEXT_SEARCH_LENGTH, CANDIDATE_PAGE_SIZE, useSelfInspectionList } from './useSelfInspectionList';
 
 export function KioskSelfInspectionPage() {
+  const [plant, setPlant] = useKioskPlant();
+  return <SelfInspectionList key={plant} plant={plant} onPlantChange={setPlant} />;
+}
+
+function SelfInspectionList({ plant, onPlantChange }: React.ComponentProps<typeof KioskPlantToggleButton>) {
   const {
     isIssuingPaper, movementScanArmed, setHidScanTarget, setScanStatus, handleStartMovementScan,
     nameScanArmed, setNameScanArmed, handleStartNameScan, navigate, productNo, productOptions,
@@ -33,7 +40,7 @@ export function KioskSelfInspectionPage() {
     paperIssueInFlight, handleOpenInspectionDigitalInput, handleOpenInspectionPaperPrint,
     invalidationRow, invalidateItemMutation, invalidationError, setInvalidationRow,
     setInvalidationError, handleConfirmInvalidation,
-  } = useSelfInspectionList();
+  } = useSelfInspectionList(plant);
 
   const scanStatusClassName =
     scanStatus?.kind === 'error'
@@ -53,6 +60,7 @@ export function KioskSelfInspectionPage() {
         )}
       >
         <h1 className={clsx(kioskPageTitleClassName, 'shrink-0 whitespace-nowrap')}>自主検査</h1>
+        <KioskPlantToggleButton plant={plant} disabled={isIssuingPaper} onPlantChange={onPlantChange} />
         <button
           type="button"
           className={clsx(
@@ -319,6 +327,7 @@ export function KioskSelfInspectionPage() {
         onClose={closeInstructionCandidateDialog}
       />
       <SelfInspectionWorkflowModal
+        key={inspectionWorkflowTarget?.scheduleRowId}
         target={inspectionWorkflowTarget}
         isIssuingPaper={isIssuingPaper}
         onClose={() => { if (!paperIssueInFlight.current) setInspectionWorkflowTarget(null); }}

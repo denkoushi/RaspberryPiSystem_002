@@ -39,7 +39,7 @@ import type {
   PartMeasurementVisualTemplateDto,
   ResolveTicketResponse,
 } from '../../features/part-measurement/types';
-import type { InspectionDrawingMeasurementLabelSetting } from '@raspi-system/shared-types';
+import type { InspectionDrawingMeasurementLabelSetting, ProductionSchedulePlant } from '@raspi-system/shared-types';
 export async function resolvePartMeasurementTicket(
   body: {
     productNo: string;
@@ -370,6 +370,7 @@ export async function listSelfInspectionSessions(
     productNo?: string;
     resourceCd?: string;
     processGroup?: PartMeasurementProcessGroup;
+    plant?: ProductionSchedulePlant;
     status?: SelfInspectionStatus;
   },
   clientKey?: string
@@ -398,6 +399,7 @@ export async function invalidateSelfInspectionItem(payload: {
 }
 
 export async function listSelfInspectionInvalidations(params?: {
+  plant?: ProductionSchedulePlant;
   productNo?: string;
   resourceCd?: string;
 }): Promise<SelfInspectionItemInvalidationsListDto> {
@@ -417,9 +419,9 @@ export async function getSelfInspectionInvalidation(
   return data.invalidation;
 }
 
-export async function listSelfInspectionOutOfToleranceReviews(): Promise<SelfInspectionOutOfToleranceReviewsListDto> {
+export async function listSelfInspectionOutOfToleranceReviews(plant?: ProductionSchedulePlant): Promise<SelfInspectionOutOfToleranceReviewsListDto> {
   const { data } = await api.get<SelfInspectionOutOfToleranceReviewsListDto>(
-    '/part-measurement/self-inspection/out-of-tolerance-reviews'
+    '/part-measurement/self-inspection/out-of-tolerance-reviews', { params: { plant } }
   );
   return data;
 }
@@ -443,6 +445,7 @@ export async function updateSelfInspectionRegistrationPolicy(payload: {
 }
 
 export async function listSelfInspectionRecordApprovals(params?: {
+  plant?: ProductionSchedulePlant;
   state?: 'active' | SelfInspectionRecordApprovalState;
   scope?: SelfInspectionRecordApprovalScope;
   productNo?: string;

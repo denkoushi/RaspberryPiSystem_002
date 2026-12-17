@@ -11,6 +11,7 @@ const mocks = vi.hoisted(() => {
       $transaction: vi.fn(async (callback: (tx: typeof transaction) => unknown) => callback(transaction)),
       partMeasurementTemplate: { findFirst: vi.fn() },
       productionScheduleOrderSupplement: { findFirst: vi.fn() },
+      productionScheduleResourceMaster: { findMany: vi.fn(async () => []) },
       selfInspectionSession: { findMany: vi.fn() },
       selfInspectionMeasurementValue: { findMany: vi.fn() }
     },

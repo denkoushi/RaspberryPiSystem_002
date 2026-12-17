@@ -1,3 +1,4 @@
+import type { ProductionSchedulePlant } from '@raspi-system/shared-types';
 import type { PartMeasurementProcessGroup } from '@prisma/client';
 
 import { ApiError } from '../../../../lib/errors.js';
@@ -9,7 +10,7 @@ import { getSelfInspectionRegistrationPolicy } from '../../self-inspection-regis
 import { listRequiredEntrySlots } from '../../self-inspection-config.js';
 import { confirmedEntriesCountSelect, confirmedWhere } from '../entry-persistence-status.js';
 import { assertAllEntriesReviewReady, assertSessionEntryCountWritable, lockSessionRow } from '../mutation-guards.js';
-import { templateConfigFromTemplate } from '../shared.js';
+import { inspectionResourceFilter, templateConfigFromTemplate } from '../shared.js';
 import {
   buildRecordApprovalReadiness,
   loadPendingReviewCountsBySessionIds,
@@ -32,6 +33,7 @@ import { assertActiveEmployee } from '../../active-employee.js';
 
 export async function listSelfInspectionRecordApprovalSessions(query: {
   productNo?: string;
+  plant?: ProductionSchedulePlant;
   resourceCd?: string;
   processGroup?: PartMeasurementProcessGroup;
   state?: 'active' | SelfInspectionRecordApprovalState;
@@ -42,7 +44,10 @@ export async function listSelfInspectionRecordApprovalSessions(query: {
   }
   const state = query.state ?? 'active';
   const rows = await prisma.selfInspectionSession.findMany({
-    where: buildSelfInspectionRecordApprovalWhere(query),
+    where: {
+      ...buildSelfInspectionRecordApprovalWhere(query),
+      ...(query.plant ? { AND: { resourceCd: await inspectionResourceFilter(query.plant) } } : {})
+    },
     include: recordApprovalSessionInclude,
     orderBy: [{ updatedAt: 'desc' }],
     take: LIST_SESSIONS_MAX + 1

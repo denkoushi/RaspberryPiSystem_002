@@ -39,12 +39,14 @@ import { productionScheduleQueryKeys } from '../queryKeys/productionSchedule';
 import { selfInspectionQueryKeys } from '../queryKeys/selfInspection';
 
 import type { SelfInspectionSessionDetailDto, SelfInspectionStatus } from '../../features/part-measurement/types';
+import type { ProductionSchedulePlant } from '@raspi-system/shared-types';
 
 export function useSelfInspectionSessions(
   params?: {
     productNo?: string;
     resourceCd?: string;
     processGroup?: 'cutting' | 'grinding';
+    plant?: ProductionSchedulePlant;
     status?: SelfInspectionStatus;
   },
   options?: { enabled?: boolean; pauseRefetch?: boolean; refetchIntervalMs?: number | false }
@@ -104,10 +106,12 @@ export function useInvalidateSelfInspectionItem() {
   });
 }
 
-export function useSelfInspectionOutOfToleranceReviews(options?: { enabled?: boolean; refetchIntervalMs?: number | false }) {
+export function useSelfInspectionOutOfToleranceReviews(options?: { plant?: ProductionSchedulePlant; enabled?: boolean; refetchIntervalMs?: number | false }) {
   return useQuery({
-    queryKey: selfInspectionQueryKeys.outOfToleranceReviewsAll,
-    queryFn: () => listSelfInspectionOutOfToleranceReviews(),
+    queryKey: options?.plant
+      ? [...selfInspectionQueryKeys.outOfToleranceReviewsAll, options.plant]
+      : selfInspectionQueryKeys.outOfToleranceReviewsAll,
+    queryFn: () => listSelfInspectionOutOfToleranceReviews(options?.plant),
     refetchInterval: options?.refetchIntervalMs ?? 30000,
     enabled: options?.enabled ?? true
   });

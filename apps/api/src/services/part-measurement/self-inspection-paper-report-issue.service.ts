@@ -16,7 +16,7 @@ import {
 import { lockSelfInspectionItemBusinessKey } from './self-inspection-item-lock.repository.js';
 import { SelfInspectionPaperQrCodec } from './self-inspection-paper-qr-codec.js';
 import { initialSelfInspectionWorkflow } from './self-inspection/session-workflow-defaults.js';
-import { buildSessionBusinessKey, normalizeText } from './self-inspection/shared.js';
+import { buildSessionBusinessKey, normalizeText, usesMishimaInspectionDrawing } from './self-inspection/shared.js';
 import {
   buildSelfInspectionPaperReportPagePlans,
   assertTemplateSupportsSelfInspectionPaperReport
@@ -103,7 +103,8 @@ export class SelfInspectionPaperReportIssueService {
     }
     const templateResourceCd = normalizeText(template.resourceCd);
     let actualResourceTemplate = template;
-    if (resourceCd !== templateResourceCd) {
+    const sharedDrawing = scheduleResourceCd === resourceCd && await usesMishimaInspectionDrawing(resourceCd, template);
+    if (!sharedDrawing && resourceCd !== templateResourceCd) {
       if (!template.siblingGroupId) {
         throw new ApiError(400, '選択した資源はこの自主検査テンプレートに登録されていません');
       }
@@ -150,7 +151,7 @@ export class SelfInspectionPaperReportIssueService {
       const existingSession = await tx.selfInspectionSession.findUnique({
         where: { sessionBusinessKey }
       });
-      if (scheduleResourceCd !== templateResourceCd && existingSession?.templateId !== template.id) {
+      if (!sharedDrawing && scheduleResourceCd !== templateResourceCd && existingSession?.templateId !== template.id) {
         throw new ApiError(400, '日程行の資源CDが一致しません');
       }
       if (existingSession) {

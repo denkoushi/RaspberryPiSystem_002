@@ -30,6 +30,7 @@ import { useNfcStream } from '../../hooks/useNfcStream';
 import type { ProductionScheduleRow } from '../../api/client';
 import type { SelfInspectionTableRow } from '../../features/part-measurement/selfInspectionTableModel';
 import type { SelfInspectionStatus } from '../../features/part-measurement/types';
+import type { ProductionSchedulePlant } from '@raspi-system/shared-types';
 
 export const CANDIDATE_PAGE_SIZE = 50;
 const CANDIDATE_SEARCH_DEBOUNCE_MS = 400;
@@ -78,6 +79,7 @@ function mapEligibleRow(row: ProductionScheduleRow): SelfInspectionCandidateRow 
     updatedAt: row.updatedAt ?? null,
     processGroup: normalizeInspectionDrawingProcessGroup(row.partMeasurementProcessGroup),
     plannedQuantity,
+    selfInspectionTemplateCandidates: row.selfInspectionTemplateCandidates,
     selfInspectionTemplateId: templateId,
     selfInspectionEntryPath: entryPath.length > 0 ? entryPath : null,
     selfInspectionResourceCds: row.selfInspectionResourceCds ?? [],
@@ -93,7 +95,7 @@ function nfcResolveErrorMessage(kind: 'duplicate' | 'instrument' | 'instrument_u
   return '未登録の氏名タグです。';
 }
 
-export function useSelfInspectionList() {
+export function useSelfInspectionList(plant: ProductionSchedulePlant) {
   useEffect(discardInspectorBorrowDrafts, []);
   const navigate = useNavigate();
   const location = useLocation();
@@ -162,7 +164,7 @@ export function useSelfInspectionList() {
   const movementScanArmed = hidScanTarget === 'movement';
   const partScanArmed = hidScanTarget === 'part';
   const invalidateItemMutation = useInvalidateSelfInspectionItem();
-  const resourcesQuery = useKioskProductionScheduleResources();
+  const resourcesQuery = useKioskProductionScheduleResources({ plant });
   const nonconformitiesQuery = useSelfInspectionNonconformities(instructionPartNumber, {
     enabled: instructionTarget !== null
   });
@@ -213,14 +215,9 @@ export function useSelfInspectionList() {
 
   const resourceWipSearch = hasResourceFilter && hasSearchInput;
   const wipResourceCd = resourceWipSearch ? trimmedResourceCd : undefined;
-  const wipSessionsQuery = useSelfInspectionSessions(
-    { status: 'in_progress', resourceCd: wipResourceCd },
-    { enabled: !hasSearchInput || resourceWipSearch, refetchIntervalMs: WIP_REFETCH_INTERVAL_MS }
-  );
-  const reviewPendingSessionsQuery = useSelfInspectionSessions(
-    { status: 'review_pending', resourceCd: wipResourceCd },
-    { enabled: !hasSearchInput || resourceWipSearch, refetchIntervalMs: WIP_REFETCH_INTERVAL_MS }
-  );
+  const wipSessionOptions = { enabled: !hasSearchInput || resourceWipSearch, refetchIntervalMs: WIP_REFETCH_INTERVAL_MS };
+  const wipSessionsQuery = useSelfInspectionSessions({ plant, status: 'in_progress', resourceCd: wipResourceCd }, wipSessionOptions);
+  const reviewPendingSessionsQuery = useSelfInspectionSessions({ plant, status: 'review_pending', resourceCd: wipResourceCd }, wipSessionOptions);
 
   const scheduleQuery = useKioskProductionSchedule(
     {
@@ -230,6 +227,7 @@ export function useSelfInspectionList() {
       page,
       pageSize: CANDIDATE_PAGE_SIZE,
       allowResourceOnly: true,
+      plant,
       selfInspectionEligibleOnly: true
     },
     {
@@ -275,8 +273,8 @@ export function useSelfInspectionList() {
     [displayedFilterSources]
   );
   const resourceOptions = useMemo(
-    () => buildResourceFilterOptions(displayedFilterSources),
-    [displayedFilterSources]
+    () => buildResourceFilterOptions([...displayedFilterSources, ...(resourcesQuery.data?.resourceItems ?? [])]),
+    [displayedFilterSources, resourcesQuery.data?.resourceItems]
   );
   const wipTableRows = useMemo(
     () => filteredWipSessions.map((session) => presentSelfInspectionSessionRow(session, resourceNameMap)),
@@ -516,6 +514,7 @@ export function useSelfInspectionList() {
       if (path.includes('/self-inspection/start?')) {
         const url = new URL(path, window.location.origin);
         url.searchParams.set('resourceCd', selectedResourceCd);
+        if (target.selfInspectionTemplateId) url.searchParams.set('templateId', target.selfInspectionTemplateId);
         navigate(`${url.pathname}${url.search}`);
       } else {
         navigate(path);

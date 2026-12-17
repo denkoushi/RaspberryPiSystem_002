@@ -16,6 +16,7 @@ export type SelfInspectionWorkflowTarget = {
   fhinmei: string;
   machineName: string | null;
   selfInspectionTemplateId: string | null;
+  selfInspectionTemplateCandidates?: Array<{ id: string; name: string; resourceCd: string }>;
   selfInspectionEntryPath: string | null;
   selfInspectionResourceCds?: string[];
   selfInspectionResourceCd?: string | null;
@@ -54,7 +55,13 @@ export function SelfInspectionWorkflowModal({
       return resourceOptions.length === 1 ? resourceOptions[0] : '';
     });
   }, [resourceOptions, savedResourceCd, target?.scheduleRowId]);
-  const selectedResourceIsValid = resourceOptions.includes(selectedResourceCd);
+  const [templateId, setTemplateId] = useState('');
+  const candidates = target?.selfInspectionTemplateCandidates;
+  const selectedTemplate = candidates?.find((candidate) => candidate.id === templateId);
+  const selectedTarget = target && selectedTemplate
+    ? { ...target, selfInspectionTemplateId: selectedTemplate.id }
+    : target;
+  const selectedResourceIsValid = resourceOptions.includes(selectedResourceCd) && (!candidates?.length || !!selectedTemplate);
   const canOpenDigitalInput = Boolean(target?.selfInspectionEntryPath?.trim()) && selectedResourceIsValid;
   const canOpenPaperPrint = Boolean(target?.selfInspectionTemplateId?.trim()) && selectedResourceIsValid;
 
@@ -83,6 +90,20 @@ export function SelfInspectionWorkflowModal({
               <span className="shrink-0 font-semibold text-white/55">資源</span>
               <span className="font-mono font-bold text-white">{target.resourceCd.trim() || '—'}</span>
             </div>
+            {candidates?.length ? (
+              <select
+                aria-label="検査図面"
+                className="min-h-9 w-full rounded border border-white/20 bg-slate-800 px-2 text-sm"
+                value={templateId}
+                onChange={(event) => setTemplateId(event.target.value)}
+                disabled={isIssuingPaper}
+              >
+                <option value="">図面を選択</option>
+                {candidates.map((candidate) => (
+                  <option key={candidate.id} value={candidate.id}>{candidate.name}（{candidate.resourceCd}）</option>
+                ))}
+              </select>
+            ) : null}
             {resourceOptions.length > 1 || savedResourceCd ? (
               <label className="flex min-w-0 items-center gap-2">
                 <span className="shrink-0 font-semibold text-white/55">検査資源</span>
@@ -117,7 +138,7 @@ export function SelfInspectionWorkflowModal({
             <button
               type="button"
               disabled={isIssuingPaper || !canOpenDigitalInput}
-              onClick={() => onOpenDigitalInput(target, selectedResourceCd)}
+              onClick={() => selectedTarget && onOpenDigitalInput(selectedTarget, selectedResourceCd)}
               className={clsx(
                 'rounded-md px-4 py-3 text-left text-sm font-semibold transition-colors',
                 canOpenDigitalInput
@@ -130,7 +151,7 @@ export function SelfInspectionWorkflowModal({
             <button
               type="button"
               disabled={isIssuingPaper || !canOpenPaperPrint}
-              onClick={() => onOpenPaperPrint(target, selectedResourceCd)}
+              onClick={() => selectedTarget && onOpenPaperPrint(selectedTarget, selectedResourceCd)}
               className={clsx(
                 'rounded-md px-4 py-3 text-left text-sm font-semibold transition-colors',
                 canOpenPaperPrint
