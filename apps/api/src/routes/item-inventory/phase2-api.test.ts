@@ -76,9 +76,9 @@ describe('inventory phase 2 API contracts', () => {
     expect(inventory.setImportMessageDismissed).not.toHaveBeenCalled();
     for (const dismissed of [true, false]) {
       inventory.setImportMessageDismissed.mockResolvedValueOnce({ id, dismissedAt: dismissed ? new Date('2026-10-29') : null });
-      const response = await request('PUT', url, headers, { dismissed });
+      const response = await request('PUT', url, headers, { dismissed, plant: 'sendai' });
       expect(response.statusCode).toBe(200);
-      expect(inventory.setImportMessageDismissed).toHaveBeenLastCalledWith(id, dismissed);
+      expect(inventory.setImportMessageDismissed).toHaveBeenLastCalledWith(id, dismissed, 'sendai');
     }
   });
 
@@ -180,7 +180,7 @@ describe('inventory phase 2 API contracts', () => {
     expect(response.json().transaction.inventoryItem.name).toBe('治具');
     expect(response.json().transaction.compartment).toEqual(transaction.compartment);
     expect(response.json().transaction.createdAt).toBe('2026-10-08T00:00:00.000Z');
-    expect(inventory.cancelTransaction).toHaveBeenCalledExactlyOnceWith(id, { clientId: 'terminal-1', performedByUserId: null }, { allowAnyClient: false });
+    expect(inventory.cancelTransaction).toHaveBeenCalledExactlyOnceWith(id, { clientId: 'terminal-1', performedByUserId: null }, { allowAnyClient: false, plant: 'mishima' });
   });
 
   it.each([{ quantity: 0 }, { quantity: 1000000 }, { quantity: 1.5 }, { quantity: 1, expectedBeforeQuantity: -1 }, { quantity: 1, compartmentId: 'bad' }, { quantity: 1, idempotencyKey: '' }])('rejects invalid touch body %j', async (invalid) => {
@@ -218,7 +218,7 @@ describe('inventory phase 2 API contracts', () => {
     const allowed = await request(method, url, { ...clientHeaders, 'x-kiosk-access-password': '1234' });
     expect(allowed.statusCode).toBe(200);
     expect(allowed.json()).toEqual({ result: { id, ...(handler === inventory.dismissImport ? { status: 'DISMISSED' } : handler === inventory.restoreImport ? { status: 'PENDING' } : {}) } });
-    expect(handler).toHaveBeenCalledExactlyOnceWith(id);
+    expect(handler).toHaveBeenCalledExactlyOnceWith(id, ...(method === 'DELETE' ? ['mishima'] : []));
     handler.mockRejectedValueOnce(new InventoryConflictError('削除・変更できません'));
     const conflict = await request(method, url, { ...clientHeaders, 'x-kiosk-access-password': '1234' });
     expect(conflict.statusCode).toBe(409);
@@ -259,7 +259,7 @@ describe('inventory reorder and setup restock API', () => {
 
   it.each([null, 0, 5])('sets or clears a threshold %s', async reorderPoint => {
     expect((await request('PUT', `/item-inventory/compartments/${id}/reorder-point`, headers, { reorderPoint })).statusCode).toBe(200);
-    expect(inventory.setReorderPoint).toHaveBeenCalledWith(id, reorderPoint);
+    expect(inventory.setReorderPoint).toHaveBeenCalledWith(id, reorderPoint, 'mishima');
   });
   it.each([-1, 0.5, 2147483648, '5', undefined])('rejects invalid thresholds %s', async reorderPoint => {
     expect((await request('PUT', `/item-inventory/compartments/${id}/reorder-point`, headers, { reorderPoint })).statusCode).toBe(400);
@@ -268,7 +268,7 @@ describe('inventory reorder and setup restock API', () => {
   it.each([true, false])('passes ordered %s to the service', async ordered => {
     const response = await request('PUT', `/item-inventory/compartments/${id}/ordered`, headers, { ordered });
     expect(response.statusCode).toBe(200);
-    expect(inventory.setOrdered).toHaveBeenCalledWith(id, ordered);
+    expect(inventory.setOrdered).toHaveBeenCalledWith(id, ordered, 'mishima');
     expect(response.json().compartment.reorderedAt).toBe('2026-11-04T00:00:00.000Z');
   });
   it('returns 4xx when stock is above the threshold and rejects non-booleans', async () => {
@@ -281,7 +281,7 @@ describe('inventory reorder and setup restock API', () => {
   it('restocks through the existing transaction path with the kiosk actor and idempotency key', async () => {
     const response = await request('POST', `/item-inventory/compartments/${id}/restock`, headers, { quantity: 7, idempotencyKey: 'restock-1' });
     expect(response.statusCode).toBe(200);
-    expect(inventory.processTouchTransaction).toHaveBeenCalledWith({ compartmentId: id, quantity: 7, restock: true, idempotencyKey: 'restock-1', actor: { clientId: 'terminal-1', performedByUserId: null } });
+    expect(inventory.processTouchTransaction).toHaveBeenCalledWith({ compartmentId: id, quantity: 7, restock: true, plant: 'mishima', idempotencyKey: 'restock-1', actor: { clientId: 'terminal-1', performedByUserId: null } });
     expect(response.json()).toMatchObject({ replayed: false, transaction: { id, createdAt: transaction.createdAt.toISOString() } });
   });
   it.each([0, -1, 0.5, 1000000])('rejects invalid restock quantity %s', async quantity => {

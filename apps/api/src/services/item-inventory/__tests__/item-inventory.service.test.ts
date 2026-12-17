@@ -73,7 +73,7 @@ describe('ItemInventoryService safety boundaries', () => {
       stockQuantity: 4,
       reorderPoint: 4,
       reorderedAt: new Date('2026-11-04T00:00:00Z'),
-      drawer: { id: 'drawer-1', shelfId: 'shelf-1', drawerNumber: 3, shelf: { area: item.area, shelfNumber: 2 } },
+      drawer: { id: 'drawer-1', shelfId: 'shelf-1', drawerNumber: 3, shelf: { plant: 'mishima', area: item.area, shelfNumber: 2 } },
       itemTag: { uid: 'item-uid' },
       inventoryItem: item,
     };
@@ -127,7 +127,7 @@ describe('ItemInventoryService safety boundaries', () => {
         update: vi.fn().mockResolvedValue({ ...item, deletedAt: new Date() }),
       },
       inventoryCompartment: {
-        findMany: vi.fn().mockResolvedValue([{ id: 'compartment-1' }, { id: 'compartment-2' }]),
+        findMany: vi.fn().mockResolvedValue([{ id: 'compartment-1', drawer: { shelf: { plant: 'mishima' } } }, { id: 'compartment-2', drawer: { shelf: { plant: 'mishima' } } }]),
         deleteMany: vi.fn().mockResolvedValue({ count: 2 }),
       },
       inventoryNfcTag: { updateMany: vi.fn().mockResolvedValue({ count: 2 }) },
@@ -142,7 +142,7 @@ describe('ItemInventoryService safety boundaries', () => {
       where: { compartmentId: { in: ['compartment-1', 'compartment-2'] } },
       data: { compartmentId: null },
     });
-    expect(tx.inventoryCompartment.deleteMany).toHaveBeenCalledWith({ where: { inventoryItemId: item.id } });
+    expect(tx.inventoryCompartment.deleteMany).toHaveBeenCalledWith({ where: { id: { in: ['compartment-1', 'compartment-2'] } } });
     expect(tx.inventoryItem.update).toHaveBeenCalledWith({ where: { id: item.id }, data: { deletedAt: expect.any(Date) } });
     expect(tx.inventoryTransaction.deleteMany).not.toHaveBeenCalled();
   });
@@ -433,7 +433,7 @@ function inventoryState(stockQuantity = 10) {
   const withRelations = (transaction: Record<string, any> | null, include?: Prisma.InventoryTransactionInclude) => transaction && ({
     ...transaction,
     ...(include?.inventoryItem ? { inventoryItem: { itemCode: 'RI-2-TEST', name: '治具' } } : {}),
-    ...(include?.compartment ? { compartment: { ...state.compartment, drawer: { drawerNumber: 2, shelf: { area: '30007_KSJP-55', shelfNumber: 1 } } } } : {}),
+    ...(include?.compartment ? { compartment: { ...state.compartment, drawer: { drawerNumber: 2, shelf: { plant: 'mishima', area: '30007_KSJP-55', shelfNumber: 1 } } } } : {}),
   });
   const tx = {
     inventoryNfcTag: {
@@ -443,7 +443,7 @@ function inventoryState(stockQuantity = 10) {
       }),
     },
     inventoryCompartment: {
-      findUnique: vi.fn(async () => ({ ...state.compartment })),
+      findUnique: vi.fn(async () => ({ ...state.compartment, drawer: { shelf: { plant: 'mishima' } } })),
       update: vi.fn(async ({ data }: { data: { stockQuantity: number; lastIssuedAt?: Date | null } }) => {
         Object.assign(state.compartment, data);
         return { ...state.compartment };
@@ -699,7 +699,10 @@ describe('ItemInventoryService history', () => {
     await service.listHistory(100);
 
     expect(findMany.mock.calls[0][0]).toMatchObject({ where: { compartmentId: 'compartment-1' }, take: 3, include: { inventoryItem: true, compartment: { include: { drawer: { include: { shelf: true } } } } } });
-    expect(findMany.mock.calls[1][0].where).toBeUndefined();
+    expect(findMany.mock.calls[0][0].where).toEqual({ compartmentId: 'compartment-1', compartment: { drawer: { shelf: { plant: 'mishima' } } } });
+    expect(findMany.mock.calls[1][0].where).toEqual({ OR: [{ compartmentId: null }, { compartment: { drawer: { shelf: { plant: 'mishima' } } } }] });
+    await service.listHistory(100, { plant: 'sendai' });
+    expect(findMany.mock.calls[2][0].where).toEqual({ compartment: { drawer: { shelf: { plant: 'sendai' } } } });
   });
 });
 
@@ -735,8 +738,8 @@ describe('inventory area normalization', () => {
     await service.createShelf('30041R_2ＭＦ-Ｐ', 1);
 
     expect(upsert).toHaveBeenCalledWith({
-      where: { area_shelfNumber: { area: '30041R_2MF-P', shelfNumber: 1 } },
-      create: { area: '30041R_2MF-P', shelfNumber: 1 },
+      where: { plant_area_shelfNumber: { plant: 'mishima', area: '30041R_2MF-P', shelfNumber: 1 } },
+      create: { plant: 'mishima', area: '30041R_2MF-P', shelfNumber: 1 },
       update: {},
     });
   });
@@ -788,7 +791,7 @@ describe('inventory area rename', () => {
     const service = new ItemInventoryService(db as never);
 
     await expect(service.renameArea('30041R_2MF-P', '30041R_2ＭＦ-Ｐ 北')).resolves.toEqual({ renamed: 2, area: '30041R_2MF-P 北' });
-    expect(tx.inventoryShelf.updateMany).toHaveBeenCalledWith({ where: { area: '30041R_2MF-P' }, data: { area: '30041R_2MF-P 北' } });
+    expect(tx.inventoryShelf.updateMany).toHaveBeenCalledWith({ where: { plant: 'mishima', area: '30041R_2MF-P' }, data: { area: '30041R_2MF-P 北' } });
   });
 
   it('refuses when the new area already has a shelf with the same number', async () => {
@@ -938,8 +941,8 @@ describe('ItemInventoryService setup deletion and candidate status', () => {
     await expect(service.deleteDrawer('d')).resolves.toEqual({ id: 'd' });
     await expect(service.deleteShelf('s')).resolves.toEqual({ id: 's' });
     expect(tx.$queryRaw).toHaveBeenCalledTimes(2);
-    expect(tx.inventoryDrawer.findUnique).toHaveBeenCalledWith({ where: { id: 'd' }, include: { _count: { select: { compartments: true } } } });
-    expect(tx.inventoryShelf.findUnique).toHaveBeenCalledWith({ where: { id: 's' }, include: { _count: { select: { drawers: true } } } });
+    expect(tx.inventoryDrawer.findUnique).toHaveBeenCalledWith({ where: { id: 'd', shelf: { plant: 'mishima' } }, include: { _count: { select: { compartments: true } } } });
+    expect(tx.inventoryShelf.findUnique).toHaveBeenCalledWith({ where: { id: 's', plant: 'mishima' }, include: { _count: { select: { drawers: true } } } });
     expect(tx.inventoryDrawer.delete).toHaveBeenCalledWith({ where: { id: 'd' } });
     expect(tx.inventoryShelf.delete).toHaveBeenCalledWith({ where: { id: 's' } });
   });
@@ -1006,7 +1009,7 @@ describe('ItemInventoryService setup deletion and candidate status', () => {
     expect((await service.listPendingImports()).map((candidate) => candidate.id)).toEqual(['p']);
     expect((await service.listPendingImportSummaries()).map((candidate) => candidate.id)).toEqual(['p']);
     expect(findMany).toHaveBeenCalledTimes(2);
-    for (const [args] of findMany.mock.calls) expect(args.where).toEqual({ status: 'PENDING' });
+    for (const [args] of findMany.mock.calls) expect(args.where).toEqual({ plant: 'mishima', status: 'PENDING' });
   });
 });
 
@@ -1066,5 +1069,82 @@ describe('inventory photo rotation', () => {
       expect(model.update).not.toHaveBeenCalled();
       expect(PhotoStorage.deletePhoto).toHaveBeenCalledExactlyOnceWith('/new.jpg');
     }
+  });
+});
+
+describe('inventory plant scope', () => {
+  it('includes shared items without local stock in the setup catalog and only local compartments', async () => {
+    const findMany = vi.fn().mockResolvedValue([{ id: 'shared', compartments: [] }]);
+    const service = new ItemInventoryService({ inventoryItem: { findMany } } as never);
+    expect(await service.listItems('sendai', true)).toEqual([{ id: 'shared', compartments: [] }]);
+    expect(findMany.mock.calls[0][0].where).toEqual({ deletedAt: null });
+    expect(findMany.mock.calls[0][0].include.compartments.where).toEqual({ drawer: { shelf: { plant: 'sendai' } } });
+  });
+
+  it('uses the same Sendai scope for listing and dismissing import errors', async () => {
+    const inventoryImportMessage = { findMany: vi.fn(), findFirst: vi.fn().mockResolvedValue(null), update: vi.fn() };
+    const service = new ItemInventoryService({ inventoryImportMessage } as never);
+    await service.listImportMessages('sendai');
+    const { OR } = inventoryImportMessage.findMany.mock.calls[0][0].where;
+    expect(OR).toEqual([{ payload: { plant: 'sendai' } }, { payloadId: null, errorMessage: { startsWith: '[仙台] ' } }]);
+    await expect(service.setImportMessageDismissed('other', true, 'sendai')).rejects.toMatchObject({ statusCode: 404 });
+    expect(inventoryImportMessage.findFirst).toHaveBeenCalledWith({ where: { AND: [{ id: 'other' }, { OR }] } });
+    expect(inventoryImportMessage.update).not.toHaveBeenCalled();
+  });
+
+  it.each([undefined, 'mishima', 'sendai'] as const)('scopes stock, locations, orders and pending imports for %s', async plant => {
+    const expected = plant ?? 'mishima';
+    const inPlant = { drawer: { shelf: { plant: expected } } };
+    const inventoryItem = { findMany: vi.fn().mockResolvedValue([]) };
+    const inventoryShelf = { findMany: vi.fn().mockResolvedValue([]), upsert: vi.fn() };
+    const inventoryImportPayload = { findMany: vi.fn().mockResolvedValue([]) };
+    const service = new ItemInventoryService({ inventoryItem, inventoryShelf, inventoryImportPayload } as never);
+    await service.listItems(plant);
+    expect(inventoryItem.findMany.mock.calls[0][0]).toMatchObject({
+      where: expected === 'mishima'
+        ? { deletedAt: null, OR: [{ compartments: { some: inPlant } }, { compartments: { none: {} } }] }
+        : { deletedAt: null, compartments: { some: inPlant } },
+      include: { compartments: { where: inPlant } },
+    });
+    await service.listLocations(plant);
+    expect(inventoryShelf.findMany.mock.calls[0][0].where).toEqual({ plant: expected });
+    await service.createShelf('A', 1, plant);
+    const shelf = { plant: expected, area: 'A', shelfNumber: 1 };
+    expect(inventoryShelf.upsert).toHaveBeenCalledWith({ where: { plant_area_shelfNumber: shelf }, create: shelf, update: {} });
+    await service.listPendingImports(plant);
+    await service.listPendingImportSummaries(plant);
+    expect(inventoryImportPayload.findMany).toHaveBeenCalledTimes(2);
+    for (const [query] of inventoryImportPayload.findMany.mock.calls) {
+      expect(query.where).toEqual({ plant: expected, status: 'PENDING' });
+    }
+  });
+
+  it('keeps a shared item and its other plant’s tags when deleting local stock', async () => {
+    const tx = {
+      inventoryItem: { findUnique: vi.fn().mockResolvedValue({ id: 'i' }), update: vi.fn() },
+      inventoryCompartment: {
+        findMany: vi.fn().mockResolvedValue(['sendai', 'mishima'].map(plant => ({ id: plant, drawer: { shelf: { plant } } }))),
+        deleteMany: vi.fn(),
+      },
+      inventoryNfcTag: { updateMany: vi.fn() },
+    };
+    const service = new ItemInventoryService({ $transaction: (work: (db: typeof tx) => unknown) => work(tx) } as never);
+    await service.deleteItem('i', 'sendai');
+    expect(tx.inventoryNfcTag.updateMany.mock.calls[0][0].where).toEqual({ compartmentId: { in: ['sendai'] } });
+    expect(tx.inventoryCompartment.deleteMany.mock.calls[0][0].where).toEqual({ id: { in: ['sendai'] } });
+    expect(tx.inventoryItem.update).not.toHaveBeenCalled();
+  });
+
+  it('rejects registration into a shelf at another plant', async () => {
+    const tx = {
+      inventoryImportPayload: {
+        findUnique: vi.fn().mockResolvedValue({ plant: 'sendai', status: 'PENDING' }),
+        updateMany: vi.fn().mockResolvedValue({ count: 1 }),
+      },
+      inventoryDrawer: { findUnique: vi.fn().mockResolvedValue({ shelfId: 's', shelf: { plant: 'mishima' } }) },
+    };
+    const service = new ItemInventoryService({ $transaction: (work: (db: typeof tx) => unknown) => work(tx) } as never);
+    await expect(service.registerImport({ payloadId: 'p', mode: 'NEW_ITEM', shelfId: 's', drawerId: 'd', itemTagUid: 'uid' }))
+      .rejects.toMatchObject({ statusCode: 400 });
   });
 });

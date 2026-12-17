@@ -630,7 +630,7 @@ describe('InventoryItemEditTab', () => {
     fireEvent.change(screen.getByLabelText('品名・型式・番号で探す'), { target: { value: '見つからない名前' } });
     nfc.event = { uid: 'tag-1', eventId: 1, timestamp: '2026-10-08' } as NfcEvent;
     await act(async () => { view.rerender(<InventoryItemEditTab accessPassword="2520" />); });
-    expect(resolveInventoryTag).toHaveBeenCalledWith('tag-1');
+    expect(resolveInventoryTag).toHaveBeenCalledWith('tag-1', 'mishima');
     expect(screen.getByRole('heading', { name: '治具A' })).toBeInTheDocument();
     expect(screen.getByText('品物を開きました')).toBeInTheDocument();
   });

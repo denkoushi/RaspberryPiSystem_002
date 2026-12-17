@@ -66,7 +66,7 @@ describe('useInventoryNfcQueue', () => {
     options.mutations.transaction.mutateAsync.mockRejectedValue(retryError(status));
     await act(async () => { await options.drainEventsRef.current(); });
     expect(outbox.save).toHaveBeenCalledWith({ display: { itemName: undefined, quantity: 3, restock: false }, route: 'transaction', createdAt: expect.any(String),
-      body: { itemTagUid: 'item', expectedCompartmentId: 'drawer', quantityTagUid: 'quantity', restock: false,
+      body: { plant: 'mishima', itemTagUid: 'item', expectedCompartmentId: 'drawer', quantityTagUid: 'quantity', restock: false,
         restockTagUid: undefined, machineId: 'machine', idempotencyKey: 'nfc-scan-1' } });
     expect(options.setMessage).toHaveBeenLastCalledWith('未送信 1 件');
     expect(options.setMessageKind).toHaveBeenLastCalledWith('success');
@@ -80,7 +80,7 @@ describe('useInventoryNfcQueue', () => {
     vi.mocked(resolveInventoryTag).mockRejectedValue(retryError(503));
     await act(async () => { await options.drainEventsRef.current(); });
     expect(outbox.save).toHaveBeenCalledWith({ display: { itemName: undefined, quantity: 3, restock }, route: 'touchTransaction', createdAt: expect.any(String),
-      body: { compartmentId: 'drawer', quantity: 3, restock, machineId: restock ? undefined : 'machine', idempotencyKey: 'nfc-scan-1' } });
+      body: { plant: 'mishima', compartmentId: 'drawer', quantity: 3, restock, machineId: restock ? undefined : 'machine', idempotencyKey: 'nfc-scan-1' } });
     expect(options.mutations.touchTransaction.mutateAsync).not.toHaveBeenCalled();
     expect(options.handleTouchError).not.toHaveBeenCalled();
     expect(outbox.flush).toHaveBeenCalledOnce();
@@ -114,7 +114,7 @@ describe('useInventoryNfcQueue', () => {
     options.mutations.touchTransaction.mutateAsync.mockRejectedValue(retryError());
     await act(async () => { await options.drainEventsRef.current(); });
     expect(options.mutations.touchTransaction.mutateAsync).toHaveBeenCalledWith(expect.objectContaining({ quantity: 5, expectedBeforeQuantity: 10 }));
-    expect(outbox.save.mock.calls[0][0].body).toEqual({ compartmentId: 'drawer', quantity: 5, restock: false, machineId: 'machine', idempotencyKey: 'nfc-scan-1' });
+    expect(outbox.save.mock.calls[0][0].body).toEqual({ plant: 'mishima', compartmentId: 'drawer', quantity: 5, restock: false, machineId: 'machine', idempotencyKey: 'nfc-scan-1' });
   });
   it.each([400, 404, 409, 422])('keeps permanent %s failures on the existing error path', async status => {
     const options = mountMovement();

@@ -1236,7 +1236,8 @@ model InventoryItemPhoto {
 /// Canonical source manifest. The unique content hash makes Gmail resends safe.
 model InventoryImportPayload {
   id               String                       @id @default(uuid())
-  contentHash      String                       @unique @db.VarChar(64)
+  plant            String                       @default("mishima")
+  contentHash      String                       @db.VarChar(64)
   sourceSystem     String
   sourceList       String
   sourceItemId     Int
@@ -1256,6 +1257,7 @@ model InventoryImportPayload {
   photos           InventoryImportPhoto[]
   messages         InventoryImportMessage[]
 
+  @@unique([plant, contentHash])
   @@index([status, createdAt])
   @@index([sourceSystem, sourceList, sourceItemId, sourceModified])
 }
@@ -1298,6 +1300,7 @@ model InventoryMachineOptionalDepartment {
 }
 
 model InventoryShelf {
+  plant       String            @default("mishima")
   id          String            @id @default(uuid())
   area        String
   shelfNumber Int
@@ -1305,7 +1308,7 @@ model InventoryShelf {
   updatedAt   DateTime          @updatedAt
   drawers     InventoryDrawer[]
 
-  @@unique([area, shelfNumber])
+  @@unique([plant, area, shelfNumber])
   @@index([area, shelfNumber])
 }
 

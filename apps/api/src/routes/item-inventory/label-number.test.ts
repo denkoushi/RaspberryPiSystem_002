@@ -25,7 +25,7 @@ const item = {
 const compartment = {
   id: 'compartment-1', labelNumber: 42, stockQuantity: 7, reorderPoint: 7, reorderedAt: new Date('2026-11-04T00:00:00Z'),
   inventoryItem: item,
-  drawer: { drawerNumber: 3, shelf: { area: '現場', shelfNumber: 2 } },
+  drawer: { drawerNumber: 3, shelf: { plant: 'mishima', area: '現場', shelfNumber: 2 } },
   itemTag: { id: 'tag-1', uid: 'item-uid', kind: 'ITEM', quantity: null },
 };
 
@@ -47,6 +47,12 @@ describe('inventory compartment label lookup', () => {
       where.apiKey === 'kiosk-key' ? { id: 'terminal-1' } : null);
     db.inventoryCompartment.findUnique.mockResolvedValue(compartment);
     db.inventoryNfcTag.findUnique.mockResolvedValue({ ...compartment.itemTag, compartment });
+  });
+
+  it.each(['compartments/by-label/42?plant=sendai', 'tags/resolve?uid=item-uid&plant=sendai'])('rejects a Mishima item via %s', async path => {
+    const response = await request(`/item-inventory/${path}`);
+    expect(response.statusCode).toBe(400);
+    expect(response.json()).toMatchObject({ errorCode: 'INVENTORY_PLANT_MISMATCH', message: '三島の棚の品物です' });
   });
 
   it.each(['42', '0042'])('returns the same item and response as tag lookup for %s', async (number) => {

@@ -139,7 +139,7 @@ describe('KioskItemInventoryPage', () => {
     render(<MemoryRouter initialEntries={['/kiosk/inventory']}><Driver /></MemoryRouter>);
     const timestamp = new Date().toISOString();
     await act(async () => { navigateToEvent?.({ uid: itemTag.uid, timestamp }); });
-    await waitFor(() => expect(resolveInventoryTag).toHaveBeenCalledWith(itemTag.uid));
+    await waitFor(() => expect(resolveInventoryTag).toHaveBeenCalledWith(itemTag.uid, 'mishima'));
     await act(async () => { navigateToEvent?.({ uid: quantityTag.uid, timestamp: new Date(Date.now() + 1).toISOString() }); });
     expect(mutateAsync).not.toHaveBeenCalled();
 
@@ -310,8 +310,8 @@ describe('KioskItemInventoryPage tag-less picking', () => {
     fireEvent.click(within(screen.getByLabelText('登録済みアイテム')).getByRole('button', { name: /治具/ }));
     await scan(quantityTag);
 
-    expect(resolveInventoryTag).toHaveBeenCalledExactlyOnceWith(quantityTag.uid);
-    expect(touch).toHaveBeenCalledExactlyOnceWith({ compartmentId: untagged.id, quantity: 3, restock: false, expectedBeforeQuantity: 10, idempotencyKey: expect.any(String) });
+    expect(resolveInventoryTag).toHaveBeenCalledExactlyOnceWith(quantityTag.uid, 'mishima');
+    expect(touch).toHaveBeenCalledExactlyOnceWith({ compartmentId: untagged.id, quantity: 3, restock: false, expectedBeforeQuantity: 10, plant: 'mishima', idempotencyKey: expect.any(String) });
     expect(screen.getByLabelText('現在庫')).toHaveTextContent('7個');
     expect(screen.getByRole('status')).toHaveTextContent('払い出しました');
     expect(transaction).not.toHaveBeenCalled();
@@ -559,7 +559,7 @@ describe('daily touch movements and inline location filters', () => {
     fireEvent.click(within(screen.getByLabelText('登録済みアイテム')).getByRole('button', { name: /治具/ }));
     fireEvent.click(screen.getByRole('button', { name: '1個を払い出す' }));
     const first = touch.mock.calls[0][0];
-    expect(first).toEqual({ compartmentId: drawer.id, quantity: 1, restock: false, expectedBeforeQuantity: 10, idempotencyKey: expect.any(String) });
+    expect(first).toEqual({ compartmentId: drawer.id, quantity: 1, restock: false, expectedBeforeQuantity: 10, plant: 'mishima', idempotencyKey: expect.any(String) });
     expect(first.idempotencyKey).toMatch(/^[0-9a-f-]{36}$/);
     for (const quantity of [1, 2, 5, 10, 20]) expect(screen.getByRole('button', { name: `${quantity}個を払い出す` })).toBeDisabled();
     expect(screen.getByRole('button', { name: 'ほかの数' })).toBeDisabled();
@@ -684,7 +684,7 @@ it('shows a cached tag identity before resolve completes and waits for authorita
   expect(screen.getByRole('heading', { name: '治具' })).toBeInTheDocument();
   expect(screen.getByLabelText('現在庫')).toHaveTextContent('—個');
   expect(screen.getByRole('button', { name: '1個を払い出す' })).toBeDisabled();
-  expect(resolveInventoryTag).toHaveBeenCalledExactlyOnceWith(itemTag.uid);
+  expect(resolveInventoryTag).toHaveBeenCalledExactlyOnceWith(itemTag.uid, 'mishima');
   await act(async () => { release({ ...itemTag, compartment: { ...itemTag.compartment!, stockQuantity: 6 } }); });
   expect(screen.getByLabelText('現在庫')).toHaveTextContent('6個');
   expect(screen.getByRole('button', { name: '1個を払い出す' })).toBeEnabled();
@@ -710,7 +710,7 @@ describe('cached ITEM tag verification', () => {
     await scan(itemTag, false, true);
     expect(screen.getByLabelText('現在庫')).toHaveTextContent('10個');
     expect(screen.getByRole('button', { name: '1個を払い出す' })).toBeEnabled();
-    expect(resolveInventoryTag).toHaveBeenCalledExactlyOnceWith(itemTag.uid);
+    expect(resolveInventoryTag).toHaveBeenCalledExactlyOnceWith(itemTag.uid, 'mishima');
     await act(async () => { lookup.release({ ...reassignedTag, uid: itemTag.uid }); });
     expect(screen.getByLabelText('現在庫')).toHaveTextContent('20個');
     expect(screen.getByRole('heading', { name: '別の治具' })).toBeInTheDocument();
@@ -886,7 +886,7 @@ describe('serialized inventory operations', () => {
     await scan(quantity);
     expect(write).not.toHaveBeenCalled();
     await act(async () => { verification.resolve({ ...tag, compartment: { ...tag.compartment!, stockQuantity: 7 } }); });
-    expect(write).toHaveBeenCalledExactlyOnceWith({ itemTagUid: tag.uid, expectedCompartmentId: tag.compartment!.id, quantityTagUid: quantity.uid, restock: false, restockTagUid: undefined, idempotencyKey: expect.any(String) });
+    expect(write).toHaveBeenCalledExactlyOnceWith({ itemTagUid: tag.uid, expectedCompartmentId: tag.compartment!.id, quantityTagUid: quantity.uid, restock: false, restockTagUid: undefined, plant: 'mishima', idempotencyKey: expect.any(String) });
     expect(screen.getByLabelText('現在庫')).toHaveTextContent('7個');
     await act(async () => { movement.resolve({ transaction: transaction({ beforeQuantity: 7, afterQuantity: 5 }) }); });
     expect(screen.getByLabelText('現在庫')).toHaveTextContent('5個');
@@ -1083,7 +1083,7 @@ describe('inventory scan safety boundaries', () => {
     await scan(quantity);
     expect(write).toHaveBeenCalledExactlyOnceWith({
       itemTagUid: tag.uid, expectedCompartmentId: tag.compartment!.id, quantityTagUid: quantity.uid,
-      restock: false, restockTagUid: undefined, idempotencyKey: expect.any(String),
+      restock: false, restockTagUid: undefined, plant: 'mishima', idempotencyKey: expect.any(String),
     });
     expect(screen.queryByLabelText('現在庫')).not.toBeInTheDocument();
     expect(screen.getByRole('status')).toHaveTextContent('タグの登録が変わりました');
@@ -1171,7 +1171,7 @@ describe('inventory scan safety boundaries', () => {
     render(<MemoryRouter initialEntries={['/kiosk/inventory']}><Routes><Route path="/kiosk/inventory" element={<Driver />} /><Route path="/kiosk/inventory/settings" element={<p>移動先</p>} /></Routes></MemoryRouter>);
     fireEvent.click(within(screen.getByLabelText('登録済みアイテム')).getByRole('button', { name: new RegExp(drawer.item.name) }));
     await act(async () => { send(); });
-    expect(resolveInventoryTag).toHaveBeenCalledExactlyOnceWith(quantity.uid);
+    expect(resolveInventoryTag).toHaveBeenCalledExactlyOnceWith(quantity.uid, 'mishima');
     fireEvent.click(screen.getByRole('link', { name: '在庫の準備' }));
     expect(screen.getByText('移動先')).toBeInTheDocument();
     await act(async () => { lookup.resolve({ ...quantity, quantity: 5 }); });
@@ -1469,10 +1469,19 @@ describe('inventory number keypad', () => {
     fireEvent.click(within(keys).getByRole('button', { name: '2' }));
     expect(resolveInventoryLabelNumber).not.toHaveBeenCalled();
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: '開く' })); });
-    expect(resolveInventoryLabelNumber).toHaveBeenCalledWith('42');
+    expect(resolveInventoryLabelNumber).toHaveBeenCalledWith('42', 'mishima');
     expect(screen.getByLabelText('現在庫')).toHaveTextContent('10');
     expect(screen.getByText('0042')).toBeInTheDocument();
     expect(screen.queryByRole('region', { name: '番号入力' })).not.toBeInTheDocument();
+  });
+
+  it('shows the other plant in the existing keypad error', async () => {
+    vi.mocked(resolveInventoryLabelNumber).mockRejectedValueOnce({ response: { status: 400, data: { message: '仙台の棚の品物です' } } });
+    render(<MemoryRouter><KioskItemInventoryPage /></MemoryRouter>);
+    fireEvent.click(screen.getByRole('button', { name: '番号で開く' }));
+    fireEvent.click(within(screen.getByRole('group', { name: '番号のテンキー' })).getByRole('button', { name: '1' }));
+    fireEvent.click(screen.getByRole('button', { name: '開く' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('仙台の棚の品物です');
   });
 
   it('keeps 404 in the keypad and supports clear, backspace and five digits', async () => {
@@ -1505,6 +1514,49 @@ describe('inventory machine picking', () => {
     vi.mocked(useInventoryMachines).mockReturnValue({ data: [machine], isLoading: false } as never);
     vi.mocked(useInventoryItems).mockReturnValue({ data: [], isLoading: false } as never);
   });
+  it.each([{ data: [] }, { data: undefined }])('allows issuing like Mishima when Sendai has no machines (%j)', async ({ data }) => {
+    vi.mocked(useInventoryMachines).mockReturnValue({ data, isLoading: false, isError: !data } as never);
+    const touch = vi.fn().mockResolvedValue({ transaction: historyEntry({ action: 'ISSUE' }) });
+    vi.mocked(useInventoryMutations).mockReturnValue({ touchTransaction: { mutateAsync: touch } } as never);
+    localStorage.setItem('kiosk-plant', JSON.stringify({ schemaVersion: 1, plant: 'sendai' }));
+    try {
+      const scan = renderWithNfc();
+      await scan(itemTag);
+      const button = screen.getByRole('button', { name: '1個を払い出す' });
+      expect(button).toHaveAttribute('aria-disabled', 'false');
+      fireEvent.click(button);
+      await waitFor(() => expect(touch).toHaveBeenCalledWith(expect.objectContaining({ plant: 'sendai', machineId: undefined })));
+    } finally {
+      localStorage.removeItem('kiosk-plant');
+    }
+  });
+
+  it('switches plant, drops the last scanned selection and sends the selected plant on issue', async () => {
+    const transaction = vi.fn().mockResolvedValue({ transaction: historyEntry({ action: 'ISSUE', machine }) });
+    vi.mocked(useInventoryMutations).mockReturnValue({ transaction: { mutateAsync: transaction } } as never);
+    localStorage.removeItem('kiosk-plant');
+    try {
+      const scan = renderWithNfc();
+      await scan(itemTag);
+      await scan(machineTag);
+      fireEvent.click(screen.getByRole('button', { name: '三島' }));
+      expect(JSON.parse(localStorage.getItem('kiosk-plant')!)).toEqual({ schemaVersion: 1, plant: 'sendai' });
+      expect(screen.queryByRole('button', { name: '一覧へ' })).toBeNull();
+      await scan(itemTag);
+      await scan({ kind: 'MACHINE', machine: { ...machine, id: 'other-plant' } });
+      expect(screen.getByRole('button', { name: '1個を払い出す' })).toHaveAttribute('aria-disabled', 'true');
+      await scan(machineTag);
+      await scan({ kind: 'MACHINE', machine: { ...machine, id: 'other-plant' } });
+      expect(screen.getByText('三島の加工機です')).toBeInTheDocument();
+      await scan(quantityTag);
+      expect(transaction).toHaveBeenCalledWith(expect.objectContaining({ machineId: 'm1', plant: 'sendai' }));
+      fireEvent.click(screen.getByRole('button', { name: '仙台' }));
+      expect(screen.getByRole('button', { name: '三島' })).toBeInTheDocument();
+    } finally {
+      localStorage.removeItem('kiosk-plant');
+    }
+  });
+
   it('includes the management number in issue success when both names collide', async () => {
     vi.mocked(useInventoryMachines).mockReturnValue({ data: [machine, { ...machine, id: 'm2', equipmentManagementNumber: 'M2' }], isLoading: false } as never);
     const touch = vi.fn().mockResolvedValue({ transaction: historyEntry({ action: 'ISSUE', machine: { id: machine.id, name: machine.name, shortName: machine.shortName } }) });

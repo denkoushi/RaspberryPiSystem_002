@@ -8,9 +8,9 @@ import { prisma as defaultPrisma } from '../../lib/prisma.js';
 import { PhotoStorage } from '../../lib/photo-storage.js';
 import type { BackupConfig } from '../backup/backup-config.js';
 import type { GmailMessage } from '../backup/gmail-api-client.js';
-import { isItemInventoryGmailSubject } from '../gmail/gmail-subject-reservation.policy.js';
+import { ITEM_INVENTORY_GMAIL_SUBJECT_TOKENS, itemInventoryGmailPlant } from '../gmail/gmail-subject-reservation.policy.js';
 import { getGmailMessageFrom, ItemInventoryManifestError, resolveItemInventoryGmailPacket } from './item-inventory-gmail-packet-resolver.js';
-import { buildItemInventoryGmailSearchQuery, extractEmail, ITEM_INVENTORY_BATCH_LIMIT, ITEM_INVENTORY_RETRY_DELAY_MS } from './item-inventory-ingestion.policy.js';
+import { SENDAI_IMPORT_ERROR_PREFIX, buildItemInventoryGmailSearchQuery, extractEmail, ITEM_INVENTORY_BATCH_LIMIT, ITEM_INVENTORY_RETRY_DELAY_MS } from './item-inventory-ingestion.policy.js';
 import type { ItemInventoryAttachmentClient } from './item-inventory-gmail-packet-resolver.js';
 import { normalizeInventoryArea } from './inventory-area.js';
 
@@ -102,7 +102,7 @@ export class ItemInventoryGmailIngestionService {
         ? [options.messageId]
         : await gmail.searchMessagesAll(buildItemInventoryGmailSearchQuery(options.config.itemInventoryGmailIngest ?? {
           enabled: false,
-          subjectTokens: ['[ItemlistRaspi-photo]'],
+          subjectTokens: [...ITEM_INVENTORY_GMAIL_SUBJECT_TOKENS],
         }));
       const cleanupRecords = options.messageId ? [] : await this.db.inventoryImportMessage.findMany({
         where: {
@@ -171,26 +171,32 @@ export class ItemInventoryGmailIngestionService {
       return this.acknowledgeSuccessfulMessage(gmail, messageId, existing.outcome, existing.payloadId, existing.errorMessage);
     }
     if (shouldSkipRecord(existing, now, forceRetry)) return 'skipped';
+    const previousPrefix = existing?.errorMessage?.startsWith(SENDAI_IMPORT_ERROR_PREFIX) ? SENDAI_IMPORT_ERROR_PREFIX : '';
     await this.db.inventoryImportMessage.upsert({
       where: { gmailMessageId: messageId },
       create: { gmailMessageId: messageId, outcome: 'PROCESSING' },
-      update: { outcome: 'PROCESSING', errorMessage: null, nextRetryAt: null, mailCleanupPending: false, mailCleanupCompleted: false },
+      update: { outcome: 'PROCESSING', errorMessage: previousPrefix || null, nextRetryAt: null, mailCleanupPending: false, mailCleanupCompleted: false },
     });
     let message: GmailMessage;
     try {
       message = await gmail.getMessage(messageId);
     } catch (error) {
-      await this.recordRetry(messageId, errorMessage(error));
+      await this.recordRetry(messageId, previousPrefix + errorMessage(error));
       return 'retryable';
     }
     const subject = message.payload?.headers?.find((header) => header.name.toLowerCase() === 'subject')?.value ?? '';
-    if (!isItemInventoryGmailSubject(subject)) {
+    const plant = itemInventoryGmailPlant(subject);
+    if (!plant) {
       await this.db.inventoryImportMessage.update({ where: { gmailMessageId: messageId }, data: { outcome: 'INVALID', errorMessage: '件名トークンが一致しません' } });
       return 'skipped';
     }
+    const prefix = plant === 'sendai' ? SENDAI_IMPORT_ERROR_PREFIX : '';
+    if (prefix !== previousPrefix) {
+      await this.db.inventoryImportMessage.update({ where: { gmailMessageId: messageId }, data: { errorMessage: prefix || null } });
+    }
     const expectedFrom = extractEmail(config.itemInventoryGmailIngest?.fromEmail);
     if (expectedFrom && extractEmail(getGmailMessageFrom(message)) !== expectedFrom) {
-      await this.db.inventoryImportMessage.update({ where: { gmailMessageId: messageId }, data: { outcome: 'INVALID', errorMessage: '送信元が設定と一致しません' } });
+      await this.db.inventoryImportMessage.update({ where: { gmailMessageId: messageId }, data: { outcome: 'INVALID', errorMessage: prefix + '送信元が設定と一致しません' } });
       return 'skipped';
     }
     let packet;
@@ -199,10 +205,11 @@ export class ItemInventoryGmailIngestionService {
     } catch (error) {
       const messageText = errorMessage(error);
       const invalid = error instanceof ItemInventoryManifestError;
-      await this.recordRetry(messageId, messageText, invalid ? '添付を修正して再試行できます' : undefined);
+      await this.recordRetry(messageId, prefix + (invalid ? `添付を修正して再試行できます: ${messageText}` : messageText));
       return 'retryable';
     }
-    const duplicate = await this.db.inventoryImportPayload.findUnique({ where: { contentHash: packet.contentHash } });
+    const where = { plant_contentHash: { plant, contentHash: packet.contentHash } };
+    const duplicate = await this.db.inventoryImportPayload.findUnique({ where });
     if (duplicate) {
       await this.db.inventoryImportMessage.update({
         where: { gmailMessageId: messageId },
@@ -221,6 +228,7 @@ export class ItemInventoryGmailIngestionService {
       }
       const payload = await this.db.inventoryImportPayload.create({
         data: {
+          plant,
           contentHash: packet.contentHash,
           sourceSystem: packet.manifest.source.system,
           sourceList: packet.manifest.source.list,
@@ -239,30 +247,30 @@ export class ItemInventoryGmailIngestionService {
       // A unique race means another worker already accepted the same payload.
       const raced = error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002';
       if (raced) {
-        const payload = await this.db.inventoryImportPayload.findUnique({ where: { contentHash: packet.contentHash } });
+        const payload = await this.db.inventoryImportPayload.findUnique({ where });
         if (payload) {
           return this.acknowledgeSuccessfulMessage(gmail, messageId, 'DUPLICATE', payload.id);
         }
       }
-      await this.recordRetry(messageId, errorMessage(error));
+      await this.recordRetry(messageId, prefix + errorMessage(error));
       return 'retryable';
     }
   }
 
-  private async recordRetry(messageId: string, messageText: string, prefix?: string): Promise<void> {
+  private async recordRetry(messageId: string, messageText: string): Promise<void> {
     await this.db.inventoryImportMessage.upsert({
       where: { gmailMessageId: messageId },
       create: {
         gmailMessageId: messageId,
         outcome: 'RETRYABLE',
-        errorMessage: prefix ? `${prefix}: ${messageText}` : messageText,
+        errorMessage: messageText,
         nextRetryAt: new Date(Date.now() + ITEM_INVENTORY_RETRY_DELAY_MS),
         mailCleanupPending: false,
         mailCleanupCompleted: false,
       },
       update: {
         outcome: 'RETRYABLE',
-        errorMessage: prefix ? `${prefix}: ${messageText}` : messageText,
+        errorMessage: messageText,
         nextRetryAt: new Date(Date.now() + ITEM_INVENTORY_RETRY_DELAY_MS),
         mailCleanupPending: false,
         mailCleanupCompleted: false,
