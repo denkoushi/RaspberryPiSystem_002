@@ -169,3 +169,18 @@ it('台帳の追加・無効化と加工機へのカメラ指定ができる', a
   await waitFor(() => expect(api.saveJigCamera).toHaveBeenCalled());
   expect(vi.mocked(api.saveJigCamera).mock.calls[0][0]).toEqual({ resourceCd: '3105', cameraId: 'cam' });
 });
+
+it('位置合わせしたコマでは四隅を実線で結び治具名を表示する', async () => {
+  const alignment = { alignmentId: 'placement', updatedAt: plan.updatedAt };
+  vi.mocked(api.getJigPlacement).mockResolvedValue({ plan: { ...plan, ...alignment } });
+  vi.mocked(api.getJigFrame).mockResolvedValue({
+    blob, cameraId: 'cam', corners: [[0.1, 0.2, 0.5, 0.2, 0.55, 0.6, 0.1, 0.6]],
+  });
+  await scan();
+  await screen.findByText('未');
+  const svg = await loadImage('パレットのカメラ映像');
+  expect(api.getJigFrame).toHaveBeenCalledWith('3105', expect.anything(), alignment);
+  expect(svg.querySelector('polygon')).toHaveAttribute('points', '100 150 500 150 550 450 100 450');
+  expect(svg.querySelector('polygon')).not.toHaveAttribute('stroke-dasharray');
+  expect(svg.textContent).toContain('バイス');
+});

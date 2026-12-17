@@ -188,7 +188,7 @@ describe('スキャン・撮影・保存', () => {
     expect(fileKey).toMatch(/^jig-placement\/\d{4}\/\d{2}\/\d{2}\//);
     expect(fileKey).toContain('/' + id + '.jpg');
     expect(db.jigPlacementDraft.upsert.mock.calls[0][0].create).toEqual({
-      clientDeviceId: 'terminal', photoId: id, cameraId, fileKey, ...key,
+      clientDeviceId: 'terminal', photoId: id, cameraId, fileKey, markers: Prisma.DbNull, ...key,
     });
     expect(store.delete).toHaveBeenCalledWith('old.jpg', { integrity: true });
     expect(db.jigPlacement.upsert).not.toHaveBeenCalled();
@@ -270,7 +270,7 @@ describe('スキャン・撮影・保存', () => {
     const res = await app.inject({ method: 'PUT', url, payload: { ...payload, slots: [slot, second] } });
     expect(res.statusCode).toBe(204);
     const write = db.jigPlacement.upsert.mock.calls[0][0];
-    expect(write.create).toEqual({ ...key, fileKey: 'new.jpg', cameraId,
+    expect(write.create).toEqual({ ...key, fileKey: 'new.jpg', cameraId, markers: Prisma.DbNull,
       slots: { create: [{ ...slot, position: 0 }, { ...second, position: 1 }] } });
     expect(write.update.slots.deleteMany).toEqual({});
     expect(db.jigPlacementDraft.delete).toHaveBeenCalledWith({ where: { photoId } });

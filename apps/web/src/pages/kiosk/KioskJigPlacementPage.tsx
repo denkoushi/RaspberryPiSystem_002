@@ -58,9 +58,12 @@ function JigStation({ machine, machines, selectMachine }: StationProps) {
     onSuccess: clearBoxes,
   });
   const photo = editing ? capture.data : undefined;
+  const plan = placement.data?.plan;
+  const alignment = !editing && plan?.alignmentId
+    ? { alignmentId: plan.alignmentId, updatedAt: plan.updatedAt } : undefined;
   const frame = useQuery({
-    queryKey: ['jig-frame', photo ? null : resourceCd],
-    queryFn: ({ signal }) => getJigFrame(resourceCd, signal),
+    queryKey: ['jig-frame', photo ? null : resourceCd, alignment],
+    queryFn: ({ signal }) => getJigFrame(resourceCd, signal, alignment),
     enabled: !photo && !capture.isPending,
     gcTime: 0, retry: false, refetchInterval: 1000,
   });
@@ -95,7 +98,6 @@ function JigStation({ machine, machines, selectMachine }: StationProps) {
   useKeyboardWedgeScan({ active, onScan: readBarcode });
   useSerialBarcodeStream(active, readBarcode);
 
-  const plan = placement.data?.plan;
   const live = !frame.isError && !photo && !capture.isPending ? frame.data : undefined;
   const changed = plan && live && plan.cameraId !== live.cameraId;
   const inactive = plan?.slots.some(s => !s.jigType.enabled);
@@ -139,8 +141,8 @@ function JigStation({ machine, machines, selectMachine }: StationProps) {
       </header>
       <div className="jig-layout">
         <div className="jig-camera">
-          {blob ? <JigImage key={photo?.photoId ?? 'live'} blob={blob} slots={slots} selected={editing ? selected : undefined}
-            onSelect={photo ? setSelected : undefined}
+          {blob ? <JigImage key={photo?.photoId ?? (alignment ? alignment.alignmentId + alignment.updatedAt : 'live')} blob={blob} slots={slots} selected={editing ? selected : undefined}
+            corners={live?.corners} onSelect={photo ? setSelected : undefined}
             onDraw={photo && !busy && draft.length < 100 ? slot => {
               setDraft([...draft, slot]);
               setSelected(draft.length);

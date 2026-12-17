@@ -8,7 +8,7 @@ export type JigKey = { resourceCd: string; fhincd: string; palletNo: number };
 export type JigOrder = { fseiban: string; fhincd: string; fhinmei: string; processOrder: string };
 export type JigBox = { x: number; y: number; width: number; height: number; angle: 0 | 90 | 180 | 270 };
 export type JigSlot = JigBox & { jigType: JigType | null };
-type JigPlan = { updatedAt: string; cameraId: string; slots: Array<JigBox & { jigType: JigType }> };
+type JigPlan = { alignmentId?: string; updatedAt: string; cameraId: string; slots: Array<JigBox & { jigType: JigType }> };
 type CameraBinding = { resourceCd: string; cameraId: string };
 
 const kiosk = '/kiosk/jig-placement';
@@ -46,11 +46,15 @@ export async function getJigPlacement(params: JigKey) {
   return (await api.get<{ plan: JigPlan | null }>(`${kiosk}/placement`, { params })).data;
 }
 
-export async function getJigFrame(resourceCd: string, signal: AbortSignal) {
+export async function getJigFrame(resourceCd: string, signal: AbortSignal,
+  alignment?: { alignmentId: string; updatedAt: string }
+): Promise<{ blob: Blob; cameraId: string; corners?: number[][] }> {
   const result = await api.get<Blob>(`${kiosk}/frame`, {
-    params: { resourceCd }, responseType: 'blob', signal, kioskTelemetry: 'background'
+    params: { resourceCd, ...alignment }, responseType: 'blob', signal, kioskTelemetry: 'background'
   });
-  return { blob: result.data, cameraId: String(result.headers['x-camera-id']) };
+  const header = result.headers['x-jig-corners'];
+  const corners = header ? (JSON.parse(header) as number[][]).map(row => row.map(n => n / 10000)) : undefined;
+  return { blob: result.data, cameraId: String(result.headers['x-camera-id']), corners };
 }
 
 export async function captureJigPhoto(key: JigKey, barcode: string) {

@@ -672,6 +672,7 @@ model JigSetupCamera {
 }
 
 model JigPlacementDraft {
+  markers        Json?
   createdAt      DateTime @default(now())
   clientDeviceId String @id
   photoId        String @unique
@@ -683,6 +684,7 @@ model JigPlacementDraft {
 }
 
 model JigPlacement {
+  markers    Json?
   id         String @id @default(uuid())
   fhincd     String @db.VarChar(120)
   resourceCd String @db.VarChar(20)

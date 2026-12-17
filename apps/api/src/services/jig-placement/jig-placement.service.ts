@@ -1,3 +1,4 @@
+import { Prisma } from '@prisma/client';
 import { randomUUID } from 'node:crypto';
 
 import { z } from 'zod';
@@ -15,6 +16,8 @@ import { MAX_MACHINE_PALLET_COUNT } from '../pallet-visualization/pallet-count-b
 import { assertMachineCdRegistered, getPalletCountForResource } from '../pallet-visualization/pallet-visualization-resource.service.js';
 import { resolveScheduleSnapshotForPalletItem } from '../pallet-visualization/pallet-visualization-schedule-resolver.js';
 import { readProductionScheduleRowKeyFields } from '../production-schedule/production-schedule-snapshot-fields.js';
+
+import { detectMarkers, projectSlots } from './markers.js';
 
 export const jigTypeSchema = z.object({
   code: z.string().trim().min(1).max(60).transform(toUpperTrimmedCode),
@@ -105,14 +108,37 @@ export async function readPlacement(key: Key) {
   const plan = await prisma.jigPlacement.findUnique({
     where: { fhincd_resourceCd_palletNo: key },
     select: {
-      cameraId: true, updatedAt: true,
+      id: true, markers: true, cameraId: true, updatedAt: true,
       slots: {
         orderBy: { position: 'asc' },
         select: { x: true, y: true, width: true, height: true, angle: true, jigType: true },
       },
     },
   });
-  return { plan };
+  if (!plan) return { plan: null };
+  const { id, markers, ...details } = plan;
+  return { plan: { ...details, alignmentId: markers ? id : undefined } };
+}
+
+// 同じJPEGを同時に要求した端末と登録撮影で検出結果を共有する。
+const detections = new WeakMap<Buffer, ReturnType<typeof detectMarkers>>();
+function markersFor(bytes: Buffer) {
+  const pending = detections.get(bytes) ?? detectMarkers(bytes);
+  detections.set(bytes, pending);
+  return pending;
+}
+
+export async function frameCorners(frame: { bytes: Buffer; cameraId: string }, resourceCd: string,
+  alignmentId: string, updatedAt: string) {
+  const plan = await prisma.jigPlacement.findFirst({
+    where: { id: alignmentId, resourceCd, cameraId: frame.cameraId, updatedAt: new Date(updatedAt) },
+    select: {
+      markers: true,
+      slots: { orderBy: { position: 'asc' }, select: { x: true, y: true, width: true, height: true } },
+    },
+  });
+  if (!plan?.markers) return null;
+  return projectSlots(plan.markers, await markersFor(frame.bytes), plan.slots);
 }
 
 const frames = new Map<string, Promise<Buffer>>();
@@ -157,7 +183,7 @@ export async function captureReference(clientDeviceId: string, input: z.infer<ty
   const { bytes, cameraId } = await grabFrame(key.resourceCd);
   const photoId = randomUUID();
   const fileKey = datedJpegKey('jig-placement', new Date(), photoId);
-  const data = { ...key, photoId, fileKey, cameraId };
+  const data = { ...key, photoId, fileKey, cameraId, markers: await markersFor(bytes) ?? Prisma.DbNull };
   await getFileStorageRuntime().store.writeBatch([{ key: fileKey, data: bytes, mode: 'create', integrity: true }]);
   // 同じ端末で撮り直しても、保存済みの配置には触れない。
   const run = () => prisma.$transaction(async tx => {
@@ -191,7 +217,7 @@ export async function savePlacement(clientDeviceId: string, input: z.infer<typeo
     const where = { fhincd_resourceCd_palletNo: key };
     const old = await tx.jigPlacement.findUnique({ where });
     if ((old?.updatedAt.toISOString() ?? null) !== expectedUpdatedAt) throw new ApiError(409, placementChanged);
-    const photo = { cameraId: draft.cameraId, fileKey: draft.fileKey };
+    const photo = { cameraId: draft.cameraId, fileKey: draft.fileKey, markers: draft.markers ?? Prisma.DbNull };
     const create = slots.map((slot, position) => ({ ...slot, position }));
     await tx.jigPlacement.upsert({
       where, create: { ...key, ...photo, slots: { create } },
