@@ -227,6 +227,12 @@ function scopeRowActive(row: ScopeRow, input: ScopeDueInputs): boolean {
   return isGrindingPlanningBoardDueOverrideActive({ excelDueDate: input.excelDue?.partsCompleteDate, excelChangedAt: input.excelDue?.excelChangedAt, dueSource: input.dueSource, overrideDueDateSetAt: row.updatedAt });
 }
 
+// Whether a scope row is still in effect for writes: written dues are shared by every terminal, so this uses the Excel rule.
+// A scope made inactive by an Excel change counts as removed (a later seiban due applies to its rows too).
+function scopeRowInEffect(row: ScopeRow, excelDue: ExcelDue | null): boolean {
+  return isGrindingPlanningBoardDueOverrideActive({ excelDueDate: excelDue?.partsCompleteDate, excelChangedAt: excelDue?.excelChangedAt, dueSource: 'excel', overrideDueDateSetAt: row.updatedAt });
+}
+
 // The bar's due without any planning override: Excel, unless the original (manual) due was entered after the Excel change.
 function boardBaseDue(manual: { dueDate: Date | null; updatedAt: Date } | null | undefined, input: ScopeDueInputs): Date | null {
   const text = resolveBoardDueDate({ source: input.dueSource, itemOverride: null, manualDueDate: dateText(manual?.dueDate), manualUpdatedAt: manual?.dueDate != null ? manual.updatedAt : null, excelDueDate: dateText(input.excelDue?.partsCompleteDate), excelChangedAt: input.excelDue?.excelChangedAt ?? null, scawPlannedEndDate: null });
@@ -244,8 +250,12 @@ function resolveScopeDues(input: ScopeDueInputs): { activeSeibanDue: Date | null
     const planning = input.scopes.find((row) => row.scopeKind === 'processing' && (row.processingType ?? '') === processingType);
     const originalRow = input.originalProcessingRows.get(processingType);
     const processingBase = originalRow ? boardBaseDue(originalRow, input) : null;
-    // A dated processing scope keeps the seiban due off its rows even when Excel made it inactive; those rows show their base.
-    if (planning?.dueDate != null) return scopeRowActive(planning, input) ? planning.dueDate : processingBase ?? seibanBase;
+    if (planning?.dueDate != null) {
+      // A processing scope made inactive by Excel counts as removed: a seiban due saved after that Excel change was written over its rows.
+      if (!scopeRowInEffect(planning, input.excelDue) && seibanRow?.dueDate != null && scopeRowInEffect(seibanRow, input.excelDue)) return seibanDue;
+      // Otherwise it still keeps the seiban due off its rows; while inactive, they show their base.
+      return scopeRowActive(planning, input) ? planning.dueDate : processingBase ?? seibanBase;
+    }
     // A cleared processing scope follows the seiban due.
     if (planning !== undefined) return seibanDue;
     return originalRow ? processingBase : seibanDue;
@@ -386,7 +396,7 @@ function buildWriteTargets(params: { dueSource: BoardDueSource; before: Awaited<
         // then comes from the original row projection.
         return null;
       }
-      if (processingType && planning?.dueDate != null) {
+      if (processingType && planning?.dueDate != null && scopeRowInEffect(planning, excelDue)) {
         return undefined;
       }
       if (processingType && planning === undefined && originalProcessing.has(processingType)) return undefined;

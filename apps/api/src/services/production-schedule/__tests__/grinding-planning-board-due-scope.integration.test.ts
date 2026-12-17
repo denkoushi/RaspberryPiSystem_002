@@ -923,15 +923,20 @@ describeIntegration('grinding planning board due scope API and writeback integra
       expect(scaw.alternate.dueDate).toBe('2099-10-05');
       expect(scaw.alternate.processingTypeDueDates.find((entry) => entry.processingType === 'P1')?.dueDate).toBe('2099-10-01');
 
-      // A new seiban due entered after the Excel change wins again on both. The older P1 due still
-      // keeps the seiban due off the P1 rows, so P1 stays on Excel on both.
+      // A new seiban due entered after the Excel change wins again on both. The older P1 due was made
+      // inactive by Excel, so it counts as removed: the seiban due applies to the P1 rows too.
       await putDueScope(device, fixture.fseiban, afterExcel, { kind: 'seiban' }, '2099-10-08');
       const resavedBoard = await getMainBoard(device);
       expect(itemFor(resavedBoard, (item) => item.sourceRowId === ordinaryRow).effectiveDueDate).toBe('2099-10-08');
-      expect(itemFor(resavedBoard, (item) => item.sourceRowId === processingRow).effectiveDueDate).toBe('2099-11-15');
+      expect(itemFor(resavedBoard, (item) => item.sourceRowId === processingRow).effectiveDueDate).toBe('2099-10-08');
       const resaved = await getDueDetail(device, fixture.fseiban);
       expect(resaved.alternate.dueDate).toBe('2099-10-08');
-      expect(resaved.alternate.processingTypeDueDates.find((entry) => entry.processingType === 'P1')?.dueDate).toBe('2099-11-15');
+      expect(resaved.alternate.processingTypeDueDates.find((entry) => entry.processingType === 'P1')?.dueDate).toBe('2099-10-08');
+      expect(partFor(resaved.alternate, `${fixture.prefix}-P1`).effectiveDueDate).toBe('2099-10-08');
+      // SCAW terminals read the same stored dues: the seiban due saved later is on the P1 rows there too.
+      const resavedScaw = await getDueDetail(device, fixture.fseiban, '?dueSource=scaw');
+      expect(resavedScaw.alternate.processingTypeDueDates.find((entry) => entry.processingType === 'P1')?.dueDate).toBe('2099-10-08');
+      expect(itemFor(await getMainBoard(device, 'category=grinding&view=seiban&completionFilter=incomplete&pageSize=160&dueSource=scaw'), (item) => item.sourceRowId === processingRow).effectiveDueDate).toBe('2099-10-08');
     } finally {
       await excel.cleanup();
     }
