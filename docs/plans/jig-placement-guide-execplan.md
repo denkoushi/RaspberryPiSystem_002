@@ -26,9 +26,14 @@
 - 2026-12-17 Codex。作業と登録は同一画面のタブにし、資源CDと読み取った予定行、パレット番号を共有する。機械を変更すると読み取り結果を破棄する。段取写真と手順書はそれぞれ既存の写真グループと工程別手順書に対応させ、複数候補がある場合だけ選択する。
 - 2026-12-17 Codex。固定カメラは管理者が割り当てた有効なものだけを直接撮影する。追跡用の分析を待たず約1秒ごとに取得するため、人物マスクは行わない。画角はパレットに限定する前提。基準写真は専用の永続名前空間 `jig-placement` に保存し、追跡画像の削除対象から外す。配置は読み込んだ updatedAt（未登録なら null）が一致した場合だけ保存する。画面の登録・競合表示は `apps/web/src/pages/kiosk/KioskJigPlacementPage.test.tsx` で確認する。
 
+- 2026-12-17 Codex。黒枠と回転対称の4×4符号を採用。貼る向きに依存せず、既存のsharpとNodeだけでPi5内で処理できる。長辺960px以下で検出し、同じJPEGでは結果を共有する。
+- 印刷用は `docs/plans/jig-placement-markers/1.svg` 〜 `4.svg`。白い余白を残し、四隅に1種類ずつ貼り、撮影後は位置を変えない。
+
+- 腕や治具による一時的な遮蔽を許容し、移動後に古い枠が残り続けるのを防ぐため、同じ配置ID・更新日時・カメラの補正結果は最後の成功から3分間だけサーバーで保持する。
+
 ### 既知の制約
 
-- 同じカメラ登録のまま接続先や向きを変えると古い枠がずれる。段階2の基準マークで補正する。
+- 撮影時は検出位置に丸を表示する。4種類がそろわない写真や markers 内の fileKey が写真と異なる配置は旧配置と同じ点線。マーク付き配置は補正済みの実線だけを表示し、初回成功前・期限切れ・鏡像や極端なつぶれの検出時は枠を隠す。
 - 写真を書き込んだ直後にプロセスが停止すると、DBから参照されない写真が残りうる。
 - 段取場カメラの映像は人物マスクなしで端末に表示される。扱いはユーザーに確認中。
 
@@ -46,7 +51,7 @@ apps/api/prisma/schema.prisma がDB定義で、apps/api/src/routes/index.ts が 
 
 次の節目では apps/web/src/features/jig-placement/ に共通の画像と枠を置く。作業は左に映像、右に加工機、パレット、スキャン、予定、治具一覧、段取写真・手順書を置く。登録は右にスキャン、品番、資源CDとパレット、撮影、枠一覧、治具と向き、保存を並べる。apps/web/src/pages/admin/ に台帳とカメラ選択を追加する。作業と登録は同じキーを引き継ぐ。
 
-最後に下記の指定検査で両側の契約を確認する。将来の段階2では四隅のマークから写真と映像のずれを補正し、DGXで枠の自動検出と種類・位置の判定を行い製番とともに記録する。段階3では合格時だけ MachinePalletItem に登録する。いずれも今回の実装には含めない。
+最後に下記の指定検査で両側の契約を確認する。段階2の最初に四隅のマークから写真と映像のずれを補正する。今後はDGXで枠の自動検出と種類・位置の判定を行い製番とともに記録する。段階3では合格時だけ MachinePalletItem に登録する。DGX連携と段階3は今回の実装には含めない。
 
 ## Concrete Steps
 
@@ -55,7 +60,7 @@ apps/api/prisma/schema.prisma がDB定義で、apps/api/src/routes/index.ts が 
     pnpm --filter @raspi-system/api exec prisma generate
     pnpm --filter @raspi-system/api exec tsc -p tsconfig.build.json --noEmit
     pnpm --filter @raspi-system/web exec tsc --noEmit
-    pnpm --filter @raspi-system/api exec vitest run src/routes/__tests__/jig-placement.test.ts
+    pnpm --filter @raspi-system/api exec vitest run src/routes/__tests__/jig-placement.test.ts src/services/jig-placement src/services/pallet-tracking
     pnpm --filter @raspi-system/web exec vitest run src/pages/kiosk/KioskJigPlacementPage.test.tsx src/features/jig-placement
 
 ## Validation and Acceptance
@@ -64,7 +69,7 @@ apps/api/prisma/schema.prisma がDB定義で、apps/api/src/routes/index.ts が 
 
 ## Idempotence and Recovery
 
-既存テーブルの列は変更しない。DB適用前には別途バックアップを取り、切り戻しは旧アプリに戻して追加データを保持する。配置の再登録は同一キーを置換する。保存失敗時は確定済みの写真と枠を維持し、再撮影または再保存する。
+下書きと配置にNULL許容の markers 列を追加し、既存行はマーク無しとする。DB適用前には別途バックアップを取り、切り戻しは旧アプリに戻して追加データを保持する。配置の再登録は同一キーを置換する。保存失敗時は確定済みの写真と枠を維持し、再撮影または再保存する。
 
 ## Artifacts and Notes
 

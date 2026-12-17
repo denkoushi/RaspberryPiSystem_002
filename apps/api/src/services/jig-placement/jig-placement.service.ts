@@ -1,3 +1,4 @@
+import { Prisma } from '@prisma/client';
 import { randomUUID } from 'node:crypto';
 
 import { z } from 'zod';
@@ -15,6 +16,8 @@ import { MAX_MACHINE_PALLET_COUNT } from '../pallet-visualization/pallet-count-b
 import { assertMachineCdRegistered, getPalletCountForResource } from '../pallet-visualization/pallet-visualization-resource.service.js';
 import { resolveScheduleSnapshotForPalletItem } from '../pallet-visualization/pallet-visualization-schedule-resolver.js';
 import { readProductionScheduleRowKeyFields } from '../production-schedule/production-schedule-snapshot-fields.js';
+
+import { detectMarkers, photoMarkers, projectSlots } from './markers.js';
 
 export const jigTypeSchema = z.object({
   code: z.string().trim().min(1).max(60).transform(toUpperTrimmedCode),
@@ -105,14 +108,53 @@ export async function readPlacement(key: Key) {
   const plan = await prisma.jigPlacement.findUnique({
     where: { fhincd_resourceCd_palletNo: key },
     select: {
-      cameraId: true, updatedAt: true,
+      id: true, fileKey: true, markers: true, cameraId: true, updatedAt: true,
       slots: {
         orderBy: { position: 'asc' },
         select: { x: true, y: true, width: true, height: true, angle: true, jigType: true },
       },
     },
   });
-  return { plan };
+  if (!plan) return { plan: null };
+  const { id, fileKey, markers, ...details } = plan;
+  return { plan: { ...details, alignmentId: photoMarkers(fileKey, markers) ? id : undefined } };
+}
+
+// 同じJPEGを同時に要求した端末と登録撮影で検出結果を共有する。
+const detections = new WeakMap<Buffer, ReturnType<typeof detectMarkers>>();
+function markersFor(bytes: Buffer) {
+  const pending = detections.get(bytes) ?? detectMarkers(bytes);
+  detections.set(bytes, pending);
+  return pending;
+}
+
+const corrections = new Map<string, {
+  corners: NonNullable<ReturnType<typeof projectSlots>>;
+  expires: number;
+}>();
+
+export async function frameCorners(frame: { bytes: Buffer; cameraId: string }, resourceCd: string,
+  alignmentId: string, updatedAt: string) {
+  const plan = await prisma.jigPlacement.findFirst({
+    where: { id: alignmentId, resourceCd, cameraId: frame.cameraId, updatedAt: new Date(updatedAt) },
+    select: {
+      fileKey: true, markers: true,
+      slots: { orderBy: { position: 'asc' }, select: { x: true, y: true, width: true, height: true } },
+    },
+  });
+  const reference = plan && photoMarkers(plan.fileKey, plan.markers);
+  if (!plan || !reference) return null;
+  const live = await markersFor(frame.bytes);
+  const key = JSON.stringify([alignmentId, updatedAt, frame.cameraId]);
+  const now = Date.now();
+  for (const [id, entry] of corrections) {
+    if (entry.expires <= now) corrections.delete(id);
+  }
+  if (!live || live.length < 4) return corrections.get(key)?.corners ?? null;
+  const corners = projectSlots(reference.centers, live, plan.slots);
+  if (corners) corrections.set(key, { corners, expires: now + 3 * 60_000 });
+  else corrections.delete(key);
+  return corners;
 }
 
 const frames = new Map<string, Promise<Buffer>>();
@@ -157,7 +199,9 @@ export async function captureReference(clientDeviceId: string, input: z.infer<ty
   const { bytes, cameraId } = await grabFrame(key.resourceCd);
   const photoId = randomUUID();
   const fileKey = datedJpegKey('jig-placement', new Date(), photoId);
-  const data = { ...key, photoId, fileKey, cameraId };
+  const centers = await markersFor(bytes) ?? [];
+  const markers = centers.length === 4 ? { fileKey, centers } : Prisma.DbNull;
+  const data = { ...key, photoId, fileKey, cameraId, markers };
   await getFileStorageRuntime().store.writeBatch([{ key: fileKey, data: bytes, mode: 'create', integrity: true }]);
   // 同じ端末で撮り直しても、保存済みの配置には触れない。
   const run = () => prisma.$transaction(async tx => {
@@ -171,7 +215,7 @@ export async function captureReference(clientDeviceId: string, input: z.infer<ty
     return rethrowConflict(error);
   });
   await discardPhoto(previous?.fileKey);
-  return { bytes, photoId };
+  return { bytes, photoId, centers };
 }
 
 export async function savePlacement(clientDeviceId: string, input: z.infer<typeof saveSchema>) {
@@ -191,7 +235,7 @@ export async function savePlacement(clientDeviceId: string, input: z.infer<typeo
     const where = { fhincd_resourceCd_palletNo: key };
     const old = await tx.jigPlacement.findUnique({ where });
     if ((old?.updatedAt.toISOString() ?? null) !== expectedUpdatedAt) throw new ApiError(409, placementChanged);
-    const photo = { cameraId: draft.cameraId, fileKey: draft.fileKey };
+    const photo = { cameraId: draft.cameraId, fileKey: draft.fileKey, markers: photoMarkers(draft.fileKey, draft.markers) ?? Prisma.DbNull };
     const create = slots.map((slot, position) => ({ ...slot, position }));
     await tx.jigPlacement.upsert({
       where, create: { ...key, ...photo, slots: { create } },

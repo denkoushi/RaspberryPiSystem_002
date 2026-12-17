@@ -4,12 +4,16 @@ import { z } from 'zod';
 import { authorizeRoles } from '../lib/auth.js';
 import { TERMINAL_ROUTE_RATE_LIMIT } from '../lib/terminal-route-rate-limit.js';
 import {
-  assignCamera, cameraSchema, captureReference, captureSchema, grabFrame, jigTypeSchema, listJigTypes,
+  assignCamera, cameraSchema, captureReference, captureSchema, frameCorners, grabFrame, jigTypeSchema, listJigTypes,
   listSetupCameras, placementKey, readPlacement, resourceSchema, savePlacement, saveSchema, scanOrder,
   scanSchema, writeJigType,
 } from '../services/jig-placement/jig-placement.service.js';
 import { requireDeviceId } from './kiosk/pallet-visualization.js';
 import { requireClientDevice } from './kiosk/shared.js';
+
+const frameQuery = resourceSchema.extend({
+  alignmentId: z.string().uuid().optional(), updatedAt: z.string().datetime().optional(),
+});
 
 export async function registerJigPlacementRoutes(app: FastifyInstance) {
   const admin = { preHandler: authorizeRoles('ADMIN') };
@@ -38,14 +42,22 @@ export async function registerJigPlacementRoutes(app: FastifyInstance) {
   });
   app.get(`${kiosk}/frame`, terminal, async (request, reply) => {
     await requireClientDevice(request.headers['x-client-key']);
-    const { bytes, cameraId } = await grabFrame(resourceSchema.parse(request.query).resourceCd);
-    return reply.header('Cache-Control', 'no-store').header('Access-Control-Expose-Headers', 'X-Camera-Id')
-      .header('X-Camera-Id', cameraId).type('image/jpeg').send(bytes);
+    const { resourceCd, alignmentId, updatedAt } = frameQuery.parse(request.query);
+    const frame = await grabFrame(resourceCd);
+    if (alignmentId && updatedAt) {
+      const corners = await frameCorners(frame, resourceCd, alignmentId, updatedAt);
+      // 100枠でもヘッダーに収まるよう、正規化座標を1万分の1単位で平坦化。
+      if (corners) reply.header('X-Jig-Corners', JSON.stringify(corners.map(quad =>
+        quad.flat().map(value => Math.round(value * 10000)))));
+    }
+    return reply.header('Cache-Control', 'no-store').header('Access-Control-Expose-Headers', 'X-Camera-Id, X-Jig-Corners')
+      .header('X-Camera-Id', frame.cameraId).type('image/jpeg').send(frame.bytes);
   });
   app.post(`${kiosk}/capture`, terminal, async (request, reply) => {
     const { clientDevice } = await requireClientDevice(request.headers['x-client-key']);
-    const { bytes, photoId } = await captureReference(requireDeviceId(clientDevice), captureSchema.parse(request.body));
-    return reply.header('Cache-Control', 'no-store').header('Access-Control-Expose-Headers', 'X-Photo-Id')
+    const { bytes, photoId, centers } = await captureReference(requireDeviceId(clientDevice), captureSchema.parse(request.body));
+    return reply.header('Cache-Control', 'no-store').header('Access-Control-Expose-Headers', 'X-Photo-Id, X-Jig-Markers')
+      .header('X-Jig-Markers', JSON.stringify(centers))
       .header('X-Photo-Id', photoId).type('image/jpeg').send(bytes);
   });
   app.put(`${kiosk}/placement`, terminal, async (request, reply) => {

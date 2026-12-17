@@ -7,7 +7,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ZodError } from 'zod';
 
 import { ApiError } from '../../lib/errors.js';
-import { grabFrame } from '../../services/jig-placement/jig-placement.service.js';
+import { frameCorners, grabFrame } from '../../services/jig-placement/jig-placement.service.js';
+import * as markers from '../../services/jig-placement/markers.js';
 import { registerJigPlacementRoutes } from '../jig-placement.js';
 
 const fakes = vi.hoisted(() => ({
@@ -18,7 +19,7 @@ const fakes = vi.hoisted(() => ({
     jigSetupCamera: { findUnique: vi.fn(), upsert: vi.fn(), findFirst: vi.fn() },
     palletTrackingCamera: { findUnique: vi.fn() },
     csvDashboardRow: { findUnique: vi.fn() },
-    jigPlacement: { findUnique: vi.fn(), upsert: vi.fn() },
+    jigPlacement: { findFirst: vi.fn(), findUnique: vi.fn(), upsert: vi.fn() },
     jigPlacementDraft: { findUnique: vi.fn(), findFirst: vi.fn(), upsert: vi.fn(), delete: vi.fn() },
   },
   store: { writeBatch: vi.fn(), delete: vi.fn() },
@@ -77,7 +78,7 @@ beforeEach(async () => {
   db.jigSetupCamera.findFirst.mockResolvedValue({ cameraId });
   db.jigType.count.mockResolvedValue(1);
 });
-afterEach(async () => { await app.close(); });
+afterEach(async () => { vi.restoreAllMocks(); await app.close(); });
 
 describe('治具配置の権限と台帳', () => {
   it.each([
@@ -188,7 +189,7 @@ describe('スキャン・撮影・保存', () => {
     expect(fileKey).toMatch(/^jig-placement\/\d{4}\/\d{2}\/\d{2}\//);
     expect(fileKey).toContain('/' + id + '.jpg');
     expect(db.jigPlacementDraft.upsert.mock.calls[0][0].create).toEqual({
-      clientDeviceId: 'terminal', photoId: id, cameraId, fileKey, ...key,
+      clientDeviceId: 'terminal', photoId: id, cameraId, fileKey, markers: Prisma.DbNull, ...key,
     });
     expect(store.delete).toHaveBeenCalledWith('old.jpg', { integrity: true });
     expect(db.jigPlacement.upsert).not.toHaveBeenCalled();
@@ -270,9 +271,70 @@ describe('スキャン・撮影・保存', () => {
     const res = await app.inject({ method: 'PUT', url, payload: { ...payload, slots: [slot, second] } });
     expect(res.statusCode).toBe(204);
     const write = db.jigPlacement.upsert.mock.calls[0][0];
-    expect(write.create).toEqual({ ...key, fileKey: 'new.jpg', cameraId,
+    expect(write.create).toEqual({ ...key, fileKey: 'new.jpg', cameraId, markers: Prisma.DbNull,
       slots: { create: [{ ...slot, position: 0 }, { ...second, position: 1 }] } });
     expect(write.update.slots.deleteMany).toEqual({});
     expect(db.jigPlacementDraft.delete).toHaveBeenCalledWith({ where: { photoId } });
+  });
+});
+
+describe('基準マーク', () => {
+  const centers: [number, number][] = [[0.1, 0.1], [0.9, 0.1], [0.9, 0.9], [0.1, 0.9]];
+  const saved = { fileKey: 'new.jpg', centers };
+  const plan = { id: photoId, fileKey: saved.fileKey, markers: saved, slots: [slot] };
+  const updatedAt = '2026-12-17T01:00:00.000Z';
+  const query = { resourceCd: key.resourceCd, alignmentId: photoId, updatedAt };
+
+  it.each([3, 4])('撮影時に%d個の位置を返し、4種類だけ写真キーと保存する', async count => {
+    const points = centers.slice(0, count);
+    vi.spyOn(markers, 'detectMarkers').mockResolvedValue(points);
+    fakes.snapshot.mockResolvedValue({ bytes: Buffer.from(jpeg) });
+    const res = await app.inject({ method: 'POST', url: kiosk + '/capture', payload: { ...key, barcode: 'X' } });
+    expect(res.headers['x-jig-markers']).toBe(JSON.stringify(points));
+    const draft = db.jigPlacementDraft.upsert.mock.calls[0][0].create;
+    expect(draft.markers).toEqual(count === 4 ? { fileKey: draft.fileKey, centers } : Prisma.DbNull);
+    db.jigPlacementDraft.findFirst.mockResolvedValue({ ...draft, markers: count === 4 ? draft.markers : null });
+    expect((await app.inject({ method: 'PUT', url, payload })).statusCode).toBe(204);
+    expect(db.jigPlacement.upsert.mock.calls[0][0].create.markers).toEqual(draft.markers);
+  });
+
+  it('写真キーが異なる場合は読込・補正・再保存で古いマークを使わない', async () => {
+    const stale = { ...plan, cameraId, fileKey: 'retaken.jpg' };
+    db.jigPlacement.findUnique.mockResolvedValueOnce(stale);
+    db.jigPlacement.findFirst.mockResolvedValue(stale);
+    db.jigPlacementDraft.findFirst.mockResolvedValue(stale);
+    const res = await app.inject({ url, query: { ...key, palletNo: '1' } });
+    expect(res.json().plan.alignmentId).toBeUndefined();
+    expect(await frameCorners({ bytes: jpeg, cameraId }, key.resourceCd, photoId, updatedAt)).toBeNull();
+    expect((await app.inject({ method: 'PUT', url, payload })).statusCode).toBe(204);
+    expect(db.jigPlacement.upsert.mock.calls[0][0].create.markers).toEqual(Prisma.DbNull);
+  });
+
+  it('X-Jig-Corners に枠ごとの四隅を1万倍して丸めた順で詰める', async () => {
+    vi.spyOn(markers, 'detectMarkers').mockResolvedValue(centers);
+    fakes.snapshot.mockResolvedValue({ bytes: Buffer.from(jpeg) });
+    db.jigPlacement.findFirst.mockResolvedValue({ ...plan, slots: [slot, { ...slot, x: 0.12346, width: 0.2 }] });
+    const res = await app.inject({ url: kiosk + '/frame', query });
+    expect(res.headers['x-jig-corners']).toBe(
+      '[[0,5000,10000,5000,10000,10000,0,10000],[1235,5000,3235,5000,3235,10000,1235,10000]]');
+  });
+
+  it('遮蔽時は同じ配置・版・カメラに限り最後の成功から3分だけ保持する', async () => {
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(1000);
+    db.jigPlacement.findFirst.mockResolvedValue(plan);
+    const detect = vi.spyOn(markers, 'detectMarkers').mockResolvedValue(centers.slice(0, 3));
+    const frame = (id = photoId, version = updatedAt, camera = cameraId) =>
+      frameCorners({ bytes: Buffer.from(jpeg), cameraId: camera }, key.resourceCd, id, version);
+    expect(await frame()).toBeNull();
+    detect.mockResolvedValueOnce(centers);
+    const first = await frame();
+    expect(first).toHaveLength(1);
+    expect(await frame(randomUUID())).toBeNull();
+    expect(await frame(photoId, '2026-12-17T02:00:00.000Z')).toBeNull();
+    expect(await frame(photoId, updatedAt, randomUUID())).toBeNull();
+    clock.mockReturnValue(180999);
+    expect(await frame()).toEqual(first);
+    clock.mockReturnValue(181000);
+    expect(await frame()).toBeNull();
   });
 });
