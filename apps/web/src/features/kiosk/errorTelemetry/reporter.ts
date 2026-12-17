@@ -6,6 +6,10 @@ const KINDS: ErrorKind[] = ['sessaku_piece', 'render_crash', 'window_error', 'un
 const ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 // The same failure keeps aggregating locally and reaches the server at most once per minute.
 export const RESEND_INTERVAL_MS = 60000;
+// Send attempts are counted per window; normal and sessaku_piece reports have separate caps.
+const ATTEMPT_WINDOW_MS = 60000;
+const MAX_ATTEMPTS_PER_WINDOW = 20;
+const MAX_PIECE_ATTEMPTS_PER_WINDOW = 5;
 // Browsers raise this on harmless layout races; it never blocks an operation.
 const BENIGN_MESSAGE = /^ResizeObserver loop/;
 const safeSignal = (value: unknown) => typeof value === 'string' && /^[\w.-]{1,100}$/.test(value) ? value : undefined;
@@ -37,8 +41,8 @@ export class KioskErrorReporter {
     try {
       const saved = JSON.parse(env.storage().getItem(QUEUE_KEY) ?? '{}');
       this.dropped = Number.isSafeInteger(saved.dropped) && saved.dropped >= 0 ? saved.dropped : 0;
-      this.attempts = Array.isArray(saved.attempts) ? saved.attempts.filter((t: unknown) => typeof t === 'number' && t > env.now() - 60000).slice(0, 20) : [];
-      this.pieceAttempts = Array.isArray(saved.pieceAttempts) ? saved.pieceAttempts.filter((t: unknown) => typeof t === 'number' && t > env.now() - 60000).slice(0, 5) : [];
+      this.attempts = Array.isArray(saved.attempts) ? saved.attempts.filter((t: unknown) => typeof t === 'number' && t > env.now() - ATTEMPT_WINDOW_MS).slice(0, MAX_ATTEMPTS_PER_WINDOW) : [];
+      this.pieceAttempts = Array.isArray(saved.pieceAttempts) ? saved.pieceAttempts.filter((t: unknown) => typeof t === 'number' && t > env.now() - ATTEMPT_WINDOW_MS).slice(0, MAX_PIECE_ATTEMPTS_PER_WINDOW) : [];
       if (Array.isArray(saved.queue)) {
         for (const item of saved.queue.slice(0, 55)) {
           const c = item?.log?.context;
@@ -91,12 +95,12 @@ export class KioskErrorReporter {
       const fingerprint = kind === 'sessaku_piece' ? incidentCode : JSON.stringify(exception ? [kind, context.name, message.slice(0, 200)] : [kind, context.method, path, context.status]);
       const isPiece = kind === 'sessaku_piece';
       const attempts = isPiece ? this.pieceAttempts : this.attempts;
-      const limit = isPiece ? 5 : 20;
+      const limit = isPiece ? MAX_PIECE_ATTEMPTS_PER_WINDOW : MAX_ATTEMPTS_PER_WINDOW;
       const queueSize = this.queue.filter((item) => (item.log.context.kind === 'sessaku_piece') === isPiece).length;
       const existing = this.queue.find((item) => item.fingerprint === fingerprint);
       if (existing) {
         Object.assign(existing.log.context, context, { count: Number(existing.log.context.count) + Number(context.count) });
-      } else if (queueSize < (isPiece ? 5 : 50) && (restored || attempts.filter((time) => time > this.env.now() - 60000).length < limit)) {
+      } else if (queueSize < (isPiece ? 5 : 50) && (restored || attempts.filter((time) => time > this.env.now() - ATTEMPT_WINDOW_MS).length < limit)) {
         this.queue.push({ fingerprint, log: { level: kind === 'api_4xx' || kind === 'slow_request' || (isPiece && (context.status === 409 || context.errorCode === 'PIECE_QUANTITY_CONFLICT')) ? 'WARN' : 'ERROR', message, context } });
       } else { this.dropped += Number(context.count); }
       if (!restored) this.persist();
@@ -108,10 +112,10 @@ export class KioskErrorReporter {
     try {
       if (!this.send || this.sending || !this.env.route().startsWith('/kiosk') || !this.env.online() || !this.queue.length) return;
       const now = this.env.now();
-      this.attempts = this.attempts.filter((time) => time > now - 60000);
-      this.pieceAttempts = this.pieceAttempts.filter((time) => time > now - 60000);
-      let available = 20 - this.attempts.length;
-      let pieceAvailable = 5 - this.pieceAttempts.length;
+      this.attempts = this.attempts.filter((time) => time > now - ATTEMPT_WINDOW_MS);
+      this.pieceAttempts = this.pieceAttempts.filter((time) => time > now - ATTEMPT_WINDOW_MS);
+      let available = MAX_ATTEMPTS_PER_WINDOW - this.attempts.length;
+      let pieceAvailable = MAX_PIECE_ATTEMPTS_PER_WINDOW - this.pieceAttempts.length;
       if (!available && !pieceAvailable) { this.persist(); return; }
       const due = this.queue.filter((item) => item.log.context.kind === 'render_crash' || (this.lastSent.get(item.fingerprint) ?? -Infinity) <= now - RESEND_INTERVAL_MS);
       if (!due.length) return;
