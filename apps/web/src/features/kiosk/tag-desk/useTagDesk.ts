@@ -44,6 +44,7 @@ export function useTagDesk(pin: string, active = true) {
   useEffect(() => {
     if (!read?.uid) return;
     setUid(read.uid.trim());
+    setSearchOpen(false);
     setNotice(null);
     setError(null);
   }, [read]);
@@ -68,10 +69,13 @@ export function useTagDesk(pin: string, active = true) {
   });
 
   const rows = useMemo(() => registries.data ?? [], [registries.data]);
-  const searchIndex = useMemo(() => (kind === 'employee' ? buildTagDeskSearchIndex(rows) : []), [kind, rows]);
+  const searchIndex = useMemo(
+    () => (kind === 'employee' ? buildTagDeskSearchIndex(untaggedOnly ? rows.filter((row) => row.tags.length === 0) : rows) : []),
+    [kind, rows, untaggedOnly]
+  );
   const visibleRows = useMemo(() => {
     if (kind === 'employee') {
-      return searchIndex.filter((entry) => (!untaggedOnly || entry.row.tags.length === 0) && matchesTagDeskSearch(entry, words)).map((entry) => entry.row);
+      return searchIndex.filter((entry) => matchesTagDeskSearch(entry, words)).map((entry) => entry.row);
     }
     const needle = search.trim().toLowerCase();
     return rows.filter((row) => {
@@ -177,6 +181,7 @@ export function useTagDesk(pin: string, active = true) {
     form,
     openForm: (next: FormState | null) => {
       setForm(next);
+      if (next) setSearchOpen(false);
       setError(null);
     },
     notice,

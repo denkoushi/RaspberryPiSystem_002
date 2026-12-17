@@ -132,8 +132,8 @@ export function TagDeskRegistry({ state, hitKinds, hitIds, releasing, listRef, o
         {state.kind === 'employee' ? <span>承認可 {state.rows.filter((row) => row.positionApproval === 'approver').length}人</span> : null}
         <span className="ml-auto">在庫の棚・数量タグは「在庫の準備」で付けます</span>
       </div>
-      {state.kind === 'employee' && state.searchOpen ? (
-        <TagDeskSearchWindow words={state.words} onWords={state.setWords} entries={state.searchIndex} onClose={() => state.setSearchOpen(false)} />
+      {state.kind === 'employee' ? (
+        <TagDeskSearchWindow open={state.searchOpen} words={state.words} onWords={state.setWords} entries={state.searchIndex} onClose={() => state.setSearchOpen(false)} />
       ) : null}
     </section>
   );
