@@ -4,10 +4,13 @@ import type { RefObject } from 'react';
 
 export function useNearViewportOnce<T extends Element>({
   rootMargin,
-  enabled = true
+  enabled = true,
+  getRoot
 }: {
   rootMargin: string;
   enabled?: boolean;
+  /** Scroll container to measure against; the viewport when omitted. */
+  getRoot?: (target: T) => Element | null;
 }): { ref: RefObject<T | null>; isNear: boolean } {
   const ref = useRef<T>(null);
   const [hasIntersected, setHasIntersected] = useState(false);
@@ -30,11 +33,11 @@ export function useNearViewportOnce<T extends Element>({
         disconnect();
         setHasIntersected(true);
       },
-      { rootMargin }
+      getRoot ? { root: getRoot(target), rootMargin } : { rootMargin }
     );
     observer.observe(target);
     return disconnect;
-  }, [isNear, rootMargin]);
+  }, [getRoot, isNear, rootMargin]);
 
   return { ref, isNear };
 }

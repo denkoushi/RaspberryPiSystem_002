@@ -3,6 +3,7 @@ import { memo, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 
 import { getSetupPhotos, type SetupPhotoRow, type SetupPhotoTarget } from '../../api/domains/work-instructions';
+import { useNearViewportOnce } from '../../hooks/useNearViewportOnce';
 import { useProtectedImageBlobUrl } from '../../hooks/useProtectedImageBlobUrl';
 import { normalizeWorkInstructionPartNumber } from '../../lib/workInstructionRules';
 import { BARCODE_FORMAT_PRESET_ONE_DIMENSIONAL_CORE, BarcodeScanModal, KIOSK_STANDARD_BARCODE_SCAN_SESSION } from '../barcode-scan';
@@ -36,23 +37,10 @@ function usePhotoRows(filters: { q?: string; target?: SetupPhotoTarget; partNumb
   });
 }
 
-function useNearScrollOnce<T extends HTMLElement>(rootMargin: string) {
-  const ref = useRef<T>(null);
-  const [isNear, setNear] = useState(typeof IntersectionObserver === 'undefined');
-  useEffect(() => {
-    const target = ref.current;
-    if (!target || isNear) return;
-    const observer = new IntersectionObserver(entries => {
-      if (entries.some(entry => entry.isIntersecting)) setNear(true);
-    }, { root: target.closest('.sp-scroll'), rootMargin });
-    observer.observe(target);
-    return () => observer.disconnect();
-  }, [isNear, rootMargin]);
-  return { ref, isNear };
-}
+const scrollRoot = (target: Element) => target.closest('.sp-scroll');
 
 function NextPage({ load }: { load: ReturnType<typeof usePhotoRows>['fetchNextPage'] }) {
-  const { ref, isNear } = useNearScrollOnce<HTMLSpanElement>('400px');
+  const { ref, isNear } = useNearViewportOnce<HTMLSpanElement>({ rootMargin: '400px', getRoot: scrollRoot });
   useEffect(() => {
     if (isNear) void load({ cancelRefetch: false });
   }, [isNear, load]);
@@ -159,7 +147,7 @@ function Search({ tablet, onBack, open }: Navigation & { open: (row: SetupPhotoR
 }
 
 function AlbumPhoto({ row, index, open }: { row: SetupPhotoRow; index: number; open: () => void }) {
-  const { ref, isNear } = useNearScrollOnce<HTMLButtonElement>('600px 0px');
+  const { ref, isNear } = useNearViewportOnce<HTMLButtonElement>({ rootMargin: '600px 0px', getRoot: scrollRoot });
   const photo = row.photos[index];
   return <div>
     <button ref={ref} type="button" className="sp-preview" aria-label={index + 1 + '枚目を大きく見る'} onClick={open}>
