@@ -1,0 +1,21 @@
+---
+# The assembly kiosk (raspi4-assembly-01) uses a USB Wi-Fi adapter (Buffalo WI-U2-433DHP, rtw88_8821au)
+# instead of the onboard radio. The onboard chip is Broadcom (not MediaTek) and was unstable on the
+# 2.4GHz band of the 2F repeater, so the kiosk was switched to the USB adapter (2026-12-17). Without
+# disabling the onboard radio the wlan0 assignment can swap between the two. The line was first added
+# by hand; this keeps it on a rebuilt SD card. Opt-in per host with kiosk_disable_onboard_wifi: true.
+# Ansible never reboots: the change applies at the next boot. Imported as a post_task of the Pi4 play in
+# playbooks/deploy-release-standard.yml, so a failure here never rolls back the kiosk; it only reports.
+# The steps are shared in host-config-txt-line.yml.
+- name: Disable the onboard Wi-Fi on the Pi4 kiosk
+  when: kiosk_disable_onboard_wifi | default(false) | bool
+  block:
+    - name: Add dtoverlay=disable-wifi through the shared config.txt steps
+      ansible.builtin.include_tasks: host-config-txt-line.yml
+      vars:
+        release_kiosk_config_txt_line: "dtoverlay=disable-wifi"
+        release_kiosk_config_txt_key_regex: '^dtoverlay=disable-wifi'
+  rescue:
+    - name: Report that the onboard Wi-Fi was not disabled
+      ansible.builtin.debug:
+        msg: "dtoverlay=disable-wifi was not applied on {{ inventory_hostname }}; the Pi4 release itself is unaffected."

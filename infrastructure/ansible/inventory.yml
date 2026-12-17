@@ -470,6 +470,8 @@ all:
               # NOTE: Tailscale IP 登録前は local_network にフォールバックする
               ansible_host: "{{ current_network.raspi4_assembly_01_ip | default(local_network.raspi4_assembly_01_ip) }}"
               ansible_user: raspi4-assembly-01
+              # 内蔵 Wi-Fi を止めて USB 子機を使う
+              kiosk_disable_onboard_wifi: true
               client_agents_hardened: true
               # 画面のセッションを sudo の無い専用ユーザーで動かす(切り替え3回目)
               kiosk_unprivileged_session_enabled: true
