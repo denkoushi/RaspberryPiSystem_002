@@ -6,7 +6,6 @@ import fcntl
 import hashlib
 import json
 import os
-from pathlib import Path
 import re
 import shlex
 import signal
@@ -15,7 +14,7 @@ import sys
 
 from active_model_state import DS41F_1214_PROFILE, business_ds41f_1214_switch_enabled, replace_active_payload
 from business_qwen38 import _run
-from business_tensorfold import ROOT, TARGET
+from business_tensorfold import ROOT, TARGET, ssh_command, worker_marker_path
 
 ADAPTER = 'business_spark_ds41f_1214'
 KIT = '/home/ubudgxkoushi/projects/spark-ds41f'
@@ -136,13 +135,13 @@ def _check_script(rank, *snapshot):
 
 def prepare(local_snapshot, remote_snapshot):
     """Run once on idle node1: business_ds41f_1214.py prepare NODE1_SNAPSHOT NODE2_SNAPSHOT."""
-    if os.path.lexists(_marker_path()):
+    if os.path.lexists(worker_marker_path()):
         raise RuntimeError('business_runtime_stop_unverified')
     # Hashing the full shards is an operator action outside the request timeout.
     for rank, snapshot in enumerate((local_snapshot, remote_snapshot)):
         command = ['bash', '-eu', '-c', _check_script(rank, snapshot)]
         if rank:
-            command = ['ssh', '-o', 'BatchMode=yes', '-o', 'ConnectTimeout=10', '--', TARGET, shlex.join(command)]
+            command = ssh_command(TARGET, shlex.join(command))
         subprocess.run(command, check=True)
     check_prepared()
 
@@ -167,7 +166,7 @@ def check_prepared(profile=None, *, runner=subprocess.run) -> dict:
             raise ValueError('rank mismatch')
         assets = {**nodes[0], 'snapshots': snapshots}
         if profile is not None:
-            path = _marker_path()
+            path = worker_marker_path()
             if os.path.lexists(path):
                 previous = json.loads(path.read_text())
                 if previous.get('adapter') == 'ds41f_1214_tp2':
@@ -216,10 +215,6 @@ def _clear(nodes):
     return all(not n['running'] and n['closed'] and n['guardStopped'] for n in nodes)
 
 
-def _marker_path():
-    return Path(os.environ.get('BLUE_REMOTE_WORKER_MARKER_PATH') or ROOT + '/state/blue-remote-worker.json')
-
-
 def _lock(path):
     return path.with_name('ds41f-1214.lock')
 
@@ -236,7 +231,7 @@ def _launcher_group(path, marker):
     return None
 
 
-def _launcher_stopped(path, marker=None):
+def _launcher_stopped(path):
     try:
         with _lock(path).open('r') as lock:
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
@@ -245,7 +240,7 @@ def _launcher_stopped(path, marker=None):
         return True
     except BlockingIOError:
         # Descendants may keep the lock after the original launcher exits.
-        return bool(marker and marker.get('pid') and not _launcher_group(path, marker))
+        return False
 
 
 def _owned(marker, generation):
@@ -286,7 +281,7 @@ def _rank_identity(marker, rank, node):
 
 
 def runtime_status(generation, *, bind=False, marker_path=None):
-    path = Path(marker_path) if marker_path else _marker_path()
+    path = worker_marker_path(marker_path)
     try:
         marker = json.loads(path.read_text())
     except FileNotFoundError:
@@ -295,7 +290,7 @@ def runtime_status(generation, *, bind=False, marker_path=None):
         raise RuntimeError('business_runtime_generation_mismatch')
     nodes = _observations()
     result = {'generation': generation, 'prepared': True, 'failureReason': None,
-              'launcherStopped': _launcher_stopped(path, marker),
+              'launcherStopped': _launcher_stopped(path),
               'watchdogStopped': all(n['guardStopped'] for n in nodes),
               'apiListenerClosed': all(n['closed'] for n in nodes),
               'ranks': [{'rank': i, 'generation': generation, 'running': n['running'],
@@ -341,6 +336,12 @@ def asset_digest(assets):
     return hashlib.sha256(json.dumps(assets, sort_keys=True).encode()).hexdigest()
 
 
+def _stopped_identity(node):
+    if not node['running'] and node.get('status') in ('created', 'exited'):
+        return [node['id'], node['startedAt'], node['status']]
+    return None
+
+
 def start(generation):
     if (os.environ.get('BLUE_MODEL_PROFILE_ID') != DS41F_1214_PROFILE
             or os.environ.get('BLUE_SERVER_ADAPTER') != ADAPTER
@@ -349,13 +350,14 @@ def start(generation):
     assets = check_prepared()
     if asset_digest(assets) != os.environ.get('DGX_DS41F_1214_ASSETS'):
         raise RuntimeError(UNPREPARED)
-    path = _marker_path()
+    path = worker_marker_path()
     with _lock(path).open('a') as lock:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         nodes = _observations()
         if os.path.lexists(path) or not _clear(nodes) or not all(n['gpuReleased'] for n in nodes):
             raise RuntimeError('business_runtime_stop_unverified')
         marker = {'business': True, 'adapter': ADAPTER, 'generation': generation, 'assets': assets,
+                  'preexisting': [_stopped_identity(n) for n in nodes],
                   'since': [n['now'] for n in nodes], 'ranks': [None, None], 'lockFd': lock.fileno()}
         replace_active_payload(str(path), marker)
         # Only the detached cluster launcher writes here. Container logging is disabled.
@@ -369,7 +371,7 @@ def start(generation):
 
 def stop(generation):
     from resource_state import verify_blue_stopped
-    path = _marker_path()
+    path = worker_marker_path()
     marker = json.loads(path.read_text())
     if not _owned(marker, generation or marker.get('generation')):
         raise RuntimeError('business_runtime_generation_mismatch')
@@ -384,14 +386,17 @@ def stop(generation):
                 except ProcessLookupError:
                     pass
             if subprocess.run(['flock', '-w', '8', str(lock.fileno())], pass_fds=(lock.fileno(),)).returncode:
-                print('DS41F launcher lock still held; checking ranks before stop', file=sys.stderr)
+                raise RuntimeError('business_runtime_stop_unverified')
         if json.loads(path.read_text()) != marker:
             raise RuntimeError('business_runtime_generation_mismatch')
         # The kit name is shared with private 1214. An interrupted launch may
         # precede binding, so verify its label, image, mount and start time too.
         owned = any(marker['ranks'])
         for i, node in enumerate(_observations()):
-            if node['running'] or node.get('status') in ('created', 'exited'):
+            stopped = _stopped_identity(node)
+            if stopped and marker['ranks'][i] is None and stopped == marker.get('preexisting', [None, None])[i]:
+                continue
+            if node['running'] or stopped:
                 if marker['ranks'][i] is None and not marker.get('pid'):
                     raise RuntimeError('business_runtime_stop_unverified')
                 _rank_identity(marker, i, node)

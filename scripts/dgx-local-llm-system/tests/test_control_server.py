@@ -909,14 +909,42 @@ class BusinessSwitchContractTests(unittest.TestCase):
     def state_value(self):
         return json.loads(self.state.read_text())
 
-    def test_1214_preflight_precedes_stop_and_ready_requires_both_probes(self):
-        from unittest.mock import patch
-        import business_ds41f_1214 as ds
-        profile = ds.DS41F_1214_PROFILE
+    def install_1214_manifest(self):
+        profile = self.module.DS41F_1214_PROFILE
         manifest = json.loads((MODULE_PATH.parent / 'model-registry.examples' / profile / 'manifest.json').read_text())
         target = self.manifest.parent.parent / profile / 'manifest.json'
         target.parent.mkdir()
         target.write_text(json.dumps({**manifest, 'enabled': True}))
+        return profile
+
+    def test_1214_failed_switch_retries_stop_force_with_old_generation(self):
+        from unittest.mock import patch
+        profile = self.install_1214_manifest()
+        with patch.dict('os.environ', {'BUSINESS_DS41F_1214_SWITCH_ENABLED': '1'}), \
+                patch('business_ds41f_1214.check_prepared', return_value={}):
+            self.assertEqual(self.request(modelProfileId=profile, reason='business-model-selection')[0], 200)
+        generation = self.state_value()['businessGeneration']
+        stops = []
+
+        def run(command, extra_env=None):
+            if command == 'blue-stop':
+                stops.append((self.state_value()['businessGeneration'], extra_env))
+                if len(stops) == 1:
+                    raise RuntimeError('business_runtime_stop_unverified')
+                if extra_env != {'DGX_BUSINESS_GENERATION': generation}:
+                    raise RuntimeError('business_runtime_generation_mismatch')
+
+        self.handler = self.module.make_handler(self.config, run)
+        self.assertEqual(self.request(modelProfileId=self.deep, reason='business-model-selection')[0], 503)
+        self.assertEqual(self.state_value()['businessGeneration'], generation)
+        self.assertEqual(self.request('/stop-force')[0], 200)
+        self.assertEqual(stops, [(generation, {'DGX_BUSINESS_GENERATION': generation})] * 2)
+        self.assertEqual(self.state_value()['businessTransition'], 'idle')
+
+    def test_1214_preflight_precedes_stop_and_ready_requires_both_probes(self):
+        from unittest.mock import patch
+        import business_ds41f_1214 as ds
+        profile = self.install_1214_manifest()
         before = self.state_value()
         select = dict(modelProfileId=profile, reason='business-model-selection')
         with patch.dict('os.environ', {'BUSINESS_DS41F_1214_SWITCH_ENABLED': '1'}), \

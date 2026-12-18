@@ -2,6 +2,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import shlex
 import subprocess
 import sys
 import tempfile
@@ -11,10 +12,29 @@ from unittest.mock import patch
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 import business_ds41f_1214 as ds
+import business_tensorfold as tf
 from model_profiles import load_model_profile_manifest
 
 
 class PreparedTests(unittest.TestCase):
+    def test_worker_marker_path_precedence(self):
+        with patch.dict(os.environ, BLUE_REMOTE_WORKER_MARKER_PATH=''):
+            self.assertEqual(tf.worker_marker_path(), Path('/srv/dgx/system-prod/state/blue-remote-worker.json'))
+            os.environ['BLUE_REMOTE_WORKER_MARKER_PATH'] = '/env/worker.json'
+            self.assertEqual(tf.worker_marker_path(), Path('/env/worker.json'))
+            self.assertEqual(tf.worker_marker_path('/explicit/worker.json'), Path('/explicit/worker.json'))
+
+    def test_prepare_uses_same_ssh_options_as_tensorfold(self):
+        with tempfile.TemporaryDirectory() as directory, \
+                patch.dict(os.environ, BLUE_REMOTE_WORKER_MARKER_PATH=str(Path(directory) / 'worker')), \
+                patch.object(ds, 'check_prepared'), patch.object(subprocess, 'run') as run:
+            ds.prepare('/local', '/remote snapshot')
+            command = shlex.join(['bash', '-eu', '-c', ds._check_script(1, '/remote snapshot')])
+            prefix = ['ssh', '-o', 'BatchMode=yes', '-o', 'ConnectTimeout=10', '--', ds.TARGET]
+            run.assert_called_with([*prefix, command], check=True)
+            tf.remote('true', runner=run)
+            self.assertEqual(run.call_args.args[0][:-1], prefix)
+
     def test_verified_shards_and_rank_agreement_without_weight_hashing(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory).resolve()
@@ -237,16 +257,42 @@ class RuntimeTests(unittest.TestCase):
             run.assert_not_called()
             self.assertTrue(self.path.exists())
 
-    def test_stale_lock_does_not_block_verified_stop_or_signal_reused_pid(self):
+    def test_descendant_lock_retains_marker_until_retry_without_signalling_reused_pid(self):
         self.launch()
-        self.inspect.side_effect = [self.nodes, [IDLE, IDLE]]
+        self.inspect.return_value = [IDLE, IDLE]
         with patch.object(ds.fcntl, 'flock', side_effect=BlockingIOError), \
                 patch.object(os, 'getpgid', side_effect=ProcessLookupError), patch.object(os, 'killpg') as kill, \
                 patch.object(subprocess, 'run') as run:
             run.return_value.returncode = 1
-            ds.stop(self.generation)
+            self.assertFalse(ds.runtime_status(self.generation)['launcherStopped'])
+            with self.assertRaisesRegex(RuntimeError, 'stop_unverified'):
+                ds.stop(self.generation)
             kill.assert_not_called()
+            self.assertEqual(run.call_args.args[0][0], 'flock')
+            self.assertTrue(self.path.exists())
+        self.inspect.side_effect = [self.nodes, [IDLE, IDLE]]
+        with patch.object(subprocess, 'run') as run:
+            ds.stop(self.generation)
             self.assertEqual(run.call_args.args[0], [*ds.SPARK, 'stop', '--apply'])
+            self.assertFalse(self.path.exists())
+
+    def test_stop_retry_ignores_only_unchanged_preexisting_stopped_containers(self):
+        previous = [dict(self.nodes[i], **IDLE, status=status, id=f'old{i}', startedAt='2026-12-18T09:00:00Z')
+                    for i, status in enumerate(('exited', 'created'))]
+        self.inspect.return_value = previous
+        self.launch()
+        self.inspect.return_value = previous
+        self.assertEqual(ds.runtime_status(self.generation)['failureReason'], 'business_rank_exited')
+        with patch.object(subprocess, 'run') as run:
+            for change in ({'id': 'other'}, {'startedAt': '2026-12-18T09:01:00Z'}):
+                with patch.dict(previous[0], change), self.assertRaisesRegex(RuntimeError, 'generation_mismatch'):
+                    ds.stop(self.generation)
+                self.assertTrue(self.path.exists())
+            with patch.dict(previous[0], gpuReleased=False), self.assertRaisesRegex(RuntimeError, 'stop_unverified'):
+                ds.stop(self.generation)
+            self.assertTrue(self.path.exists())
+            ds.stop(self.generation)
+            run.assert_not_called()
             self.assertFalse(self.path.exists())
 
     def test_gpu_process_on_either_node_retains_marker(self):

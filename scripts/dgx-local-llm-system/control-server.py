@@ -762,12 +762,12 @@ def make_handler(config: ControlConfig, command_runner: CommandRunner = run_shel
                 state = recover_business_loading(config, state)
             if reason in {"keep-warm", "business-restore"} and not (recovery and self.path == "/stop-force"):
                 assert_selection_request(state, body)
+            stop_env = None
+            if state.get("modelProfileId") in (DEEPSEEK_PROFILE, DS41F_1214_PROFILE):
+                stop_env = {"DGX_BUSINESS_GENERATION": state.get("businessGeneration", "")}
             if self.path != "/start":
                 backend, source = ("blue", "recovery") if recovery else resolve_effective_backend(config)
                 # Selection never changes on a private stop or recovery stop.
-                stop_env = None
-                if state.get("modelProfileId") in (DEEPSEEK_PROFILE, DS41F_1214_PROFILE):
-                    stop_env = {"DGX_BUSINESS_GENERATION": state.get("businessGeneration", "")}
                 command = resolve_command(config, self.path[1:], backend)
                 try:
                     if self.path == "/stop-force" or command != ":":
@@ -836,7 +836,7 @@ def make_handler(config: ControlConfig, command_runner: CommandRunner = run_shel
                 if explicit:
                     state["selectedBusinessProfileId"] = profile_id
                     state["selectionRevision"] += 1
-                state.update(businessTransition="loading", businessGeneration=uuid.uuid4().hex)
+                state["businessTransition"] = "loading"
                 state.pop("businessFailureReason", None)
             else:
                 if not profile.id.startswith("private_"):
@@ -847,13 +847,16 @@ def make_handler(config: ControlConfig, command_runner: CommandRunner = run_shel
                 # Drain has completed under the shared gateway/lifecycle lock.
                 # Always stop blue too: all business models share that backend.
                 capture_qwen_rank_exit(config, state=previous_state, profile=profile)
-                run_command(resolve_command(config, "stop-force", "blue"))
+                run_command(resolve_command(config, "stop-force", "blue"), stop_env)
                 if single_active_guard_enabled():
                     run_command(resolve_command(config, "stop-force", "green"))
                 start_env = launcher_env_for_profile(profile)
                 if profile.id == DS41F_1214_PROFILE:
                     start_env["DGX_DS41F_1214_ASSETS"] = ds_assets
                 if profile.business_orchestration_eligible:
+                    # Keep the old marker's generation available for stop-force until stop succeeds.
+                    state["businessGeneration"] = uuid.uuid4().hex
+                    replace_active_payload(config.active_model_state_path, state)
                     start_env["DGX_BUSINESS_GENERATION"] = state["businessGeneration"]
                 run_command(resolve_command(config, "start", profile.backend), start_env)
                 if profile.id == BUSINESS_QWEN38_PROFILE_ID:
