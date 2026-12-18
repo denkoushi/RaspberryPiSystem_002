@@ -192,23 +192,21 @@ export function PlanningBoardPage() {
     !boardQuery.isError &&
     !boardQuery.isPlaceholderData
   );
+  const invalidateBoard = () => { void queryClient.invalidateQueries({ ...planningBoardDataQueries, refetchType: 'none' }); };
+  const refreshLoad = () => offline.enabled ? loadQuery.refetch() : queryClient.invalidateQueries({ queryKey: productionScheduleQueryKeys.grindingPlanningBoardLoadAll });
   const writeQueue = usePlanningBoardWriteQueue({
+    invalidateBoard, refreshLoad,
     scope: `${rankScopeKey}:${dueSource}`,
     items: data?.items ?? EMPTY_ITEMS,
     order: data?.registeredFseibans ?? EMPTY_ORDER,
     uncheckedFseibans: data?.uncheckedFseibans ?? data?.excelNonMachineFseibans ?? EMPTY_ORDER,
     sourceRevision, snapshotId: response?.snapshotId, laneRevisions: data?.laneRevisions,
     refresh: async (affectsLoad = true, savedSourceRevision?: string) => {
-      void queryClient.invalidateQueries({
-        ...planningBoardDataQueries,
-        refetchType: 'none'
-      });
+      invalidateBoard();
       const [result] = await Promise.all([
         // A load-neutral batch keeps load only if no other change moved the board past its own saved revision.
         boardQuery.refetch(affectsLoad ? { loadAlreadyInvalidated: true } : { loadUnaffectedRevision: savedSourceRevision }),
-        affectsLoad ? (offline.enabled ? loadQuery.refetch() : queryClient.invalidateQueries({
-          queryKey: productionScheduleQueryKeys.grindingPlanningBoardLoadAll
-        })) : Promise.resolve()
+        affectsLoad ? refreshLoad() : Promise.resolve()
       ]);
       if (dueDetailIdentityRef.current) void dueDetailQuery.refetch().catch(() => undefined);
       return result;
@@ -217,7 +215,7 @@ export function PlanningBoardPage() {
     onSuccess: (label) => notify(label === '納期順' ? '納期の早い順に並べ直しました' : label === '順番を戻す' ? '1つ前の順番に戻しました' : `${label}を保存しました。`, 'success'),
     onError: handleError
   });
-  const { enqueue: enqueueWrite, hasPendingSeiban, runItemWrite, hasPendingItem, exclusiveItemIds, acceptRefreshedState, recoverConflict } = writeQueue;
+  const { enqueue: enqueueWrite, viewedLaneRevisions, hasPendingSeiban, runItemWrite, hasPendingItem, exclusiveItemIds, acceptRefreshedState, recoverConflict } = writeQueue;
   const scopeChanges = useRef(new Map<'plant' | 'source' | 'category' | 'status' | 'allocation' | 'due', () => void>());
   const requestScopeChange = (key: Parameters<typeof scopeChanges.current.set>[0], change: () => void) => {
     if (offline.frozen && !gate.attempt()) return;
@@ -457,7 +455,7 @@ export function PlanningBoardPage() {
     editorGenerationRef.current += 1;
     setEditorSnapshot({
       items: [...target],
-      sourceRevision: data.sourceRevision, laneRevisions: data.laneRevisions,
+      sourceRevision: data.sourceRevision, laneRevisions: viewedLaneRevisions(),
       resources: data.resources.filter((resource) => target.every((item) => canMoveResource(item, resource)))
     });
     setResourceChoice('unchanged');
@@ -467,7 +465,7 @@ export function PlanningBoardPage() {
     clearFeedback();
     setEditorError(null);
     setEditorOpen(true);
-  }, [allocation, clearFeedback, data, scopeReady, writeBlocked, hasPendingSeiban, canMoveResource, gate]);
+  }, [allocation, clearFeedback, data, scopeReady, writeBlocked, hasPendingSeiban, canMoveResource, viewedLaneRevisions, gate]);
 
   const { openDueDetail, closeDueDetail, openDuePicker, refreshDueDetail, commitDueDate } = usePlanningBoardDueActions({
     dueDetailIdentityRef, setDueDetailTargetFseiban, setDueDetailFseiban, setDuePickerState,
@@ -555,7 +553,7 @@ export function PlanningBoardPage() {
     proposed.splice(proposed.indexOf(targetItem.itemId) + (placement === 'after' ? 1 : 0), 0, item.itemId);
     if (proposed.every((id, index) => id === before.itemIds[index])) return;
     const historyId = ++resourceOrderHistoryId.current;
-    enqueueWrite({ affectsLoad: false, label: '資源CD内の順序', itemIds: affected.map((candidate) => candidate.itemId),
+    enqueueWrite({ skipBoardRefresh: true, affectsLoad: false, label: '資源CD内の順序', itemIds: affected.map((candidate) => candidate.itemId),
       seibans: [...new Set(affected.map((candidate) => candidate.fseiban))], order: true, laneResources: [resource],
       onSaved: () => { if (ganttEnabled) rememberResourceOrder(historyId, before, fromShelf ? item.itemId : undefined); },
       apply: (display) => {

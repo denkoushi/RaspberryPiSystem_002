@@ -41,6 +41,7 @@ export type PlanningBoardWriteContext = {
 export type PlanningBoardWrite = {
   label: string;
   successLabel?: string;
+  skipBoardRefresh?: boolean;
   affectsLoad?: boolean;
   /** Direct manipulation already shows its result: no saving/saved notice. Failures are still reported. */
   quiet?: boolean;
@@ -77,6 +78,8 @@ type Options = {
   laneRevisions?: GrindingPlanningBoardLaneRevisions;
   /** savedSourceRevision: the board revision after this batch's own saves; load may be kept only if the refetch returns it. */
   refresh: (affectsLoad?: boolean, savedSourceRevision?: string) => Promise<unknown>;
+  invalidateBoard?: () => void;
+  refreshLoad?: () => Promise<unknown>;
   onStart: (label: string) => void;
   onSuccess: (label: string) => void;
   onError: (error: unknown) => void;
@@ -90,7 +93,7 @@ const createState = (options: Options) => ({ scope: options.scope, writes: [] as
   requiredLanes: new Set<string>(), recovery: undefined as { abort: AbortController; done: Promise<boolean>; blocking: boolean } | undefined,
   refreshDependencies: [] as Array<(write: PlanningBoardWrite) => boolean>,
   refreshed: undefined as { board: RefreshedPlanningBoard; viewed: Options } | undefined,
-  saving: false,
+  saving: false, loadPending: false,
   confirmedOrder: null as null | { order: string[]; uncheckedFseibans: string[]; sourceRevision: string; stale: Set<string> },
   sourceRevision: options.sourceRevision, savedRevision: undefined as string | undefined, staleRevisions: new Set<string>(),
   awaitingItems: new Map<string, { items: GrindingPlanningBoardItem[]; sourceRevision: string; stale: Map<string, Set<string>> }>(),
@@ -140,7 +143,10 @@ export function usePlanningBoardWriteQueue(options: Options) {
     changed();
   }, [changed]);
 
-  const recover = useCallback((current: typeof state.current, affectsLoad?: boolean, read = () => latest.current.refresh(affectsLoad), blocking = true) => {
+  const recover = useCallback((current: typeof state.current, affectsLoad?: boolean, read = () => {
+    if (affectsLoad !== false) current.loadPending = false;
+    return latest.current.refresh(affectsLoad);
+  }, blocking = true) => {
     if (current.recovery) {
       if (blocking && !current.recovery.blocking) { current.recovery.blocking = true; changed(); }
       return current.recovery.done;
@@ -297,6 +303,28 @@ export function usePlanningBoardWriteQueue(options: Options) {
     changed();
   }), [gate, changed]);
 
+  const viewedLaneRevisions = useCallback(() => {
+    const current = state.current;
+    const baseline = (viewedRefresh(current, latest.current) ?? latest.current).laneRevisions;
+    return baseline && Object.fromEntries(Object.entries(baseline).map(([lane, hash]) => {
+      const saved = current.laneRevisions.get(lane);
+      return [lane, saved?.superseded.has(hash) ? saved.revision : hash];
+    }));
+  }, []);
+
+  // Shelf placement waits for pending to fall between writes. Keep the load request
+  // pending across those short gaps without keeping the writer busy.
+  useEffect(() => {
+    const current = state.current;
+    if (!current.loadPending || current.running || current.recovery || current.blocked) return;
+    const timer = setTimeout(() => {
+      if (state.current !== current || current.running || current.recovery || !current.loadPending) return;
+      current.loadPending = false;
+      void latest.current.refreshLoad?.().catch(() => undefined);
+    }, 300);
+    return () => clearTimeout(timer);
+  }, [revision]);
+
   const enqueue = useCallback((write: PlanningBoardWrite): boolean => {
     if (!gate.attempt()) return false;
     const generation = gate.generation();
@@ -306,11 +334,7 @@ export function usePlanningBoardWriteQueue(options: Options) {
         (write.exclusive || pending.exclusive) && overlap(pending, write)) ||
       (!write.itemWrite?.wait && write.seibans.some((id) => current.awaitingItems.has(id)))) return false;
     const fresh = viewedRefresh(current, latest.current);
-    const baseline = write.laneBaseline ?? (fresh ?? latest.current).laneRevisions;
-    const laneBaseline = baseline && Object.fromEntries(Object.entries(baseline).map(([lane, hash]) => {
-      const saved = current.laneRevisions.get(lane);
-      return [lane, !write.laneBaseline && saved?.superseded.has(hash) ? saved.revision : hash];
-    }));
+    const laneBaseline = write.laneBaseline ?? viewedLaneRevisions();
     const queued = { ...write, viewedRevision: fresh?.sourceRevision ?? latest.current.sourceRevision,
       viewedChecks: fresh?.uncheckedFseibans ?? fresh?.excelNonMachineFseibans ?? latest.current.uncheckedFseibans ?? [],
       viewedOrder: fresh?.registeredFseibans ?? latest.current.order, laneBaseline };
@@ -488,7 +512,10 @@ export function usePlanningBoardWriteQueue(options: Options) {
                 uncheckedFseibans: result.uncheckedFseibans ?? current.confirmedOrder?.uncheckedFseibans ?? latest.current.uncheckedFseibans ?? [],
                 sourceRevision: current.sourceRevision, stale };
             }
-            needsRefresh = true;
+            if (next.skipBoardRefresh) {
+              latest.current.invalidateBoard?.();
+              current.loadPending ||= next.affectsLoad !== false;
+            } else needsRefresh = true;
             if (next.onSaved?.(result, sentLanes) === false) failed = true;
             changed();
           } catch (error) {
@@ -520,6 +547,8 @@ export function usePlanningBoardWriteQueue(options: Options) {
         }
         if (!isCurrent()) return;
         if (needsRefresh && !current.blocked) {
+          affectsLoad ||= current.loadPending;
+          current.loadPending = false;
           void latest.current.refresh(affectsLoad, current.sourceRevision).catch(() => undefined);
         }
         if (isCurrent() && !failed && !current.blocked && lastLabel !== null) latest.current.onSuccess(lastLabel);
@@ -530,7 +559,7 @@ export function usePlanningBoardWriteQueue(options: Options) {
     };
     void run();
     return true;
-  }, [changed, gate, recover]);
+  }, [changed, gate, recover, viewedLaneRevisions]);
 
   const runItemWrite = useCallback(<T,>(item: GrindingPlanningBoardItem, save: (context: PlanningBoardWriteContext) => Promise<T>,
     options?: {
@@ -597,7 +626,7 @@ export function usePlanningBoardWriteQueue(options: Options) {
   }, [recover]);
   const hasPendingSeiban = useCallback((fseiban: string, wholeOnly = false) => state.current.awaitingItems.has(fseiban) || state.current.writes.some((write) =>
     (!wholeOnly || write.wholeSeiban) && write.seibans.includes(fseiban)), []);
-  return { ...display, enqueue, runItemWrite, hasPendingItem, exclusiveItemIds, testBarTiming,
+  return { ...display, viewedLaneRevisions, enqueue, runItemWrite, hasPendingItem, exclusiveItemIds, testBarTiming,
     pending: state.current.running || Boolean(state.current.recovery),
     blocked: state.current.blocked || Boolean(state.current.recovery?.blocking), hasPendingSeiban, acceptRefreshedState, recoverConflict };
 }

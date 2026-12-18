@@ -19,14 +19,15 @@ function setup(laneRevisions?: Record<string, string>) {
   const requests: { resolve: (value: PlanningBoardWriteResult) => void; reject: (error: unknown) => void }[] = [];
   const save = vi.fn((_context: PlanningBoardWriteContext) => new Promise<PlanningBoardWriteResult>((resolve, reject) => requests.push({ resolve, reject })));
   const refresh = vi.fn<(affectsLoad?: boolean) => Promise<unknown>>().mockResolvedValue(refetched({ laneRevisions }));
+  const refreshLoad = vi.fn(async () => {});
   const onError = vi.fn();
   const failed = vi.fn();
   const hook = renderHook(({ data, scope, order, sourceRevision, snapshotId }: { data: GrindingPlanningBoardItem[]; scope: string; order: string[]; sourceRevision: string; snapshotId?: string }) => usePlanningBoardWriteQueue({
-    scope, items: data, order, sourceRevision, snapshotId, laneRevisions, refresh, onStart: vi.fn(), onSuccess: vi.fn(), onError
+    scope, items: data, order, sourceRevision, snapshotId, laneRevisions, refresh, refreshLoad, onStart: vi.fn(), onSuccess: vi.fn(), onError
   }), { initialProps: { data: items, scope: 'site:grinding', order: ['a', 'b'], sourceRevision: 'board-0' } });
-  const change = (id: string, rank: number, affectsLoad?: boolean) => {
+  const change = (id: string, rank: number, affectsLoad?: boolean, skipBoardRefresh?: boolean) => {
     const original = hook.result.current.items.find((item) => item.itemId === id)!;
-    act(() => { hook.result.current.enqueue({ label: '順位', itemIds: [id], seibans: [id], affectsLoad, laneResources: [original.effectiveResourceCd],
+    act(() => { hook.result.current.enqueue({ label: '順位', itemIds: [id], seibans: [id], affectsLoad, skipBoardRefresh, laneResources: [original.effectiveResourceCd],
       apply: (display) => ({ ...display, items: display.items.map((item) => item.itemId === id ? { ...item, alternateRank: rank } : item) }),
       save: (context) => {
         context.laneRevisions?.([original.effectiveResourceCd]);
@@ -37,9 +38,68 @@ function setup(laneRevisions?: Record<string, string>) {
   };
   const saved = (id: string, rank: number, version: number): PlanningBoardWriteResult => ({ sourceRevision: 'board-0',
     items: [{ ...items.find((item) => item.itemId === id)!, alternateRank: rank, version, itemRevision: `${id}-${version}`, machineName: null }] });
-  return { ...hook, save, requests, refresh, onError, failed, change, saved };
+  return { ...hook, save, requests, refresh, refreshLoad, onError, failed, change, saved };
 }
 describe('planning board background writes', () => {
+  it('keeps saved ranks and guards the next write with the acknowledged revisions without a read', async () => {
+    const h = setup({ '305': 'old' });
+    h.change('a', 2, false, true);
+    await act(async () => {
+      h.requests[0]!.resolve({ ...h.saved('a', 3, 1), sourceRevision: 'board-1', laneRevisions: { '305': 'new' } });
+    });
+    expect(h.result.current.pending).toBe(false);
+    expect(h.result.current.items[0]).toMatchObject({ alternateRank: 3, itemRevision: 'a-1', version: 1 });
+    expect(h.refresh).not.toHaveBeenCalled();
+    expect(h.refreshLoad).not.toHaveBeenCalled();
+    h.change('a', 1, false, true);
+    const context = h.save.mock.calls[1]![0];
+    expect(context.sourceRevision).toBe('board-1');
+    expect(context.laneRevisions?.(['305'])).toEqual({ '305': 'new' });
+    expect(context.item(items[0]!)).toMatchObject({ itemRevision: 'a-1', version: 1 });
+    await act(async () => { h.requests[1]!.resolve({ ...h.saved('a', 1, 2), sourceRevision: 'board-1', laneRevisions: { '305': 'last' } }); });
+    expect(h.refresh).not.toHaveBeenCalled();
+  });
+
+  it('refreshes only load once after queued moves and a shelf move following pending release', async () => {
+    vi.useFakeTimers();
+    try {
+      const h = setup();
+      h.change('a', 2, true, true);
+      h.change('b', 1, true, true);
+      await act(async () => { h.requests[0]!.resolve(h.saved('a', 2, 1)); });
+      await act(async () => vi.advanceTimersByTimeAsync(1000));
+      expect(h.refreshLoad).not.toHaveBeenCalled();
+      await act(async () => { h.requests[1]!.resolve(h.saved('b', 1, 1)); });
+      expect(h.result.current.pending).toBe(false);
+      h.change('a', 1, true, true);
+      await act(async () => vi.advanceTimersByTimeAsync(1000));
+      expect(h.refreshLoad).not.toHaveBeenCalled();
+      await act(async () => { h.requests[2]!.resolve(h.saved('a', 1, 2)); });
+      await act(async () => vi.advanceTimersByTimeAsync(1000));
+      expect(h.refreshLoad).toHaveBeenCalledOnce();
+      expect(h.refresh).not.toHaveBeenCalled();
+    } finally { vi.useRealTimers(); }
+  });
+
+  it('preserves the default refresh when a flagged save follows a regular write', async () => {
+    const h = setup();
+    h.change('a', 2, false);
+    h.change('b', 1, true, true);
+    await act(async () => { h.requests[0]!.resolve(h.saved('a', 2, 1)); });
+    await act(async () => { h.requests[1]!.resolve(h.saved('b', 1, 1)); });
+    expect(h.refresh.mock.calls).toEqual([[true, 'board-0']]);
+    expect(h.refreshLoad).not.toHaveBeenCalled();
+  });
+
+  it('still recovers a flagged write on a lane conflict', async () => {
+    const h = setup({ '305': 'old' });
+    h.change('a', 2, false, true);
+    await act(async () => { h.requests[0]!.reject(staleLane); });
+    expect(h.refresh.mock.calls).toEqual([[false]]);
+    expect(h.result.current.items[0]?.alternateRank).toBeNull();
+    expect(h.result.current.blocked).toBe(false);
+  });
+
   it('shows a new rank before the read and retains the acknowledged projection when the read catches up', async () => {
     const h = setup();
     const before = h.result.current.items;

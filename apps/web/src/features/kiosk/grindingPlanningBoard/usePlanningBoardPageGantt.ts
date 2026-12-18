@@ -233,7 +233,7 @@ export function usePlanningBoardPageGantt({
       if (members.some((member) => !member || member.standardHoursMissing || member.isCompleted || hasPendingSeiban(member.fseiban, true) ||
         (member.itemId !== item.itemId && (resolveGrindingPlanningBoardResource(member, 'alternate') ?? '未設定') !== targetResource))) return;
       const ranks = new Map(proposed.map((itemId, index) => [itemId, index + 1]));
-      enqueueWrite({ label: '資源CD', laneResources: [resolveGrindingPlanningBoardResource(item, 'alternate'), targetResource], successLabel: '資源CDと順番', itemIds: proposed,
+      enqueueWrite({ skipBoardRefresh: true, label: '資源CD', laneResources: [resolveGrindingPlanningBoardResource(item, 'alternate'), targetResource], successLabel: '資源CDと順番', itemIds: proposed,
         seibans: [...new Set(members.map((member) => member!.fseiban))], order: true,
         apply: (display) => ({ ...display, items: display.items.map((candidate) => {
           const moved = candidate.itemId === item.itemId ? applyOptimisticOverride(candidate, request) : candidate;
@@ -330,7 +330,7 @@ export function usePlanningBoardPageGantt({
       }) };
       const layout = buildForwardPlanningBoardGanttLayout({ ...previewOptions, laneOrder: proposal });
       setPinMode(false);
-      setOrderPreview({ layout: { value: layout, scale: gantt.scale, options: previewOptions, laneOrder: proposal }, options: previewOptions, sourceRevision: previous?.sourceRevision ?? sourceRevision, laneRevisions: previous?.laneRevisions ?? data?.laneRevisions,
+      setOrderPreview({ layout: { value: layout, scale: gantt.scale, options: previewOptions, laneOrder: proposal }, options: previewOptions, sourceRevision: previous?.sourceRevision ?? sourceRevision, laneRevisions: previous?.laneRevisions ?? writeQueue.viewedLaneRevisions(),
         current, proposal, method: unitMethod, resourceChanges,
         before: previous?.before ?? planningBoardOrderMetrics(buildForwardPlanningBoardGanttLayout(base), true),
         after: planningBoardOrderMetrics(layout, true) });
@@ -347,7 +347,7 @@ export function usePlanningBoardPageGantt({
     }
     const layout = buildForwardPlanningBoardGanttLayout({ ...options, laneOrder: proposal });
     setPinMode(false);
-    setOrderPreview({ layout: { value: layout, scale: gantt.scale, options, laneOrder: proposal }, options, sourceRevision, laneRevisions: data?.laneRevisions, current, proposal, before: planningBoardOrderMetrics(buildForwardPlanningBoardGanttLayout(options)),
+    setOrderPreview({ layout: { value: layout, scale: gantt.scale, options, laneOrder: proposal }, options, sourceRevision, laneRevisions: writeQueue.viewedLaneRevisions(), current, proposal, before: planningBoardOrderMetrics(buildForwardPlanningBoardGanttLayout(options)),
       after: planningBoardOrderMetrics(layout) });
   };
   const applyResourceOrder = () => {
