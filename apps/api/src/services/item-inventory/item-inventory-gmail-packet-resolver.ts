@@ -1,4 +1,4 @@
-import { sha256Hex } from '../../lib/sha256.js';
+import { sha256 as sha256Hex } from '@raspi-system/kiosk-sop-core/node';
 import sharp from 'sharp';
 
 import type { GmailMessage, GmailMessagePart } from '../backup/gmail-api-client.js';
