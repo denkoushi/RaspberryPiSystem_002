@@ -39,11 +39,8 @@ export async function saveInventory(clientId: string, report: unknown, receivedA
   const hasHardware = Object.values(hardware).some(Boolean);
   if (wifi === undefined && !hasHardware) return;
   await prisma.$transaction(async tx => {
-    let legacyBssid: string | null | undefined = wifi === null ? null : undefined;
     if (wifi) {
       const where = { bssid: wifi.bssid };
-      const legacyDevice = await tx.networkDevice.findUnique({ where, select: { bssid: true } });
-      legacyBssid = legacyDevice?.bssid ?? null;
       let deviceId: string | null = null;
       if (wifi.ssid && !await tx.networkRadio.findUnique({ where, select: { bssid: true } })) {
         const candidates = await tx.networkRadio.findMany({
@@ -82,7 +79,6 @@ export async function saveInventory(clientId: string, report: unknown, receivedA
         capacity: hardware.capacity ?? null,
         manfid: hardware.manfid ?? null
       }),
-      bssid: legacyBssid,
       radioBssid: wifi === null ? null : wifi?.bssid,
       frequency: wifi === undefined ? undefined : wifi?.frequency ?? null,
       receivedAt
@@ -140,7 +136,7 @@ export function autoFields(radios: NetworkRadio[]) {
 
 const wifiGeneration = (spec: string) => Number(/Wi-Fi\s*(\d+)/i.exec(spec)?.[1] ?? 0);
 
-// 手入力を自動の値より優先する。週次台帳と旧画面用の一覧の両方でこれを使う。
+// 手入力を自動の値より優先する。週次台帳でこれを使う。
 export function networkFields(
   device: Pick<NetworkDevice, 'role' | 'maker' | 'model' | 'spec'>,
   auto: ReturnType<typeof autoFields>
@@ -153,15 +149,9 @@ export function networkFields(
   };
 }
 
-// 古い列と行は後の PR で消す。
-export function visibleNetworkDevices() {
-  return { supersededAt: null };
-}
-
 export async function listNetworkDevices() {
   const [devices, unassigned] = await Promise.all([
     prisma.networkDevice.findMany({
-      where: visibleNetworkDevices(),
       select: {
         id: true, role: true, maker: true, model: true, spec: true, included: true,
         radios: {

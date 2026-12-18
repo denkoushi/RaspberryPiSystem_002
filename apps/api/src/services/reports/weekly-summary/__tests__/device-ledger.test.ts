@@ -39,7 +39,7 @@ it('機器台帳は報告のある端末を管理名と用途で載せ、掲載�
 
   const data = await loadWeeklySummaryPageData('2026-12-02');
   expect(db.networkDevice.findMany).toHaveBeenCalledWith({
-    where: { included: true, supersededAt: null },
+    where: { included: true },
     orderBy: [{ role: 'asc' }, { id: 'asc' }],
     include: { radios: { orderBy: { bssid: 'asc' } } }
   });

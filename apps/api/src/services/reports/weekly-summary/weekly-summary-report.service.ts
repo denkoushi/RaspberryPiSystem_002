@@ -1,5 +1,5 @@
 import { prisma } from '../../../lib/prisma.js';
-import { autoFields, loadClientInventories, networkFields, visibleNetworkDevices } from '../../clients/network-device.service.js';
+import { autoFields, loadClientInventories, networkFields } from '../../clients/network-device.service.js';
 import { getResourceNameMapByResourceCds } from '../../production-schedule/resource-master.service.js';
 import { loadDailyInspections } from './daily-inspection.service.js';
 import { loadInventoryUsage } from './inventory-usage.service.js';
@@ -25,7 +25,7 @@ export async function loadDeviceLedger(): Promise<DeviceLedger> {
     }),
     loadClientInventories(),
     prisma.networkDevice.findMany({
-      where: { ...visibleNetworkDevices(), included: true }, orderBy: [{ role: 'asc' }, { id: 'asc' }],
+      where: { included: true }, orderBy: [{ role: 'asc' }, { id: 'asc' }],
       include: { radios: { orderBy: { bssid: 'asc' } } }
     }),
   ]);
