@@ -1,6 +1,6 @@
 import { env } from '../../../config/env.js';
 import { ApiError } from '../../../lib/errors.js';
-import { resolveBusinessRuntimeStartProfile } from '../../inference/config/business-profile-intent.js';
+import { isBusinessProfileSwitchEnabled, resolveBusinessRuntimeStartProfile } from '../../inference/config/business-profile-intent.js';
 import { getBusinessProfileIntentStore } from '../../inference/config/business-profile-intent-store.js';
 import { readPhotoToolEmbeddingHealth } from '../../tools/photo-tool-label/photo-tool-embedding-health.js';
 
@@ -90,14 +90,20 @@ export type DgxResourceServiceDeps = {
   metricsUrl?: string;
 };
 
+function businessSwitchFlags() {
+  return {
+    businessDeepseekSwitchEnabled: env.BUSINESS_DEEPSEEK_SWITCH_ENABLED,
+    businessQwen38SwitchEnabled: env.BUSINESS_QWEN38_SWITCH_ENABLED,
+    businessDs41f1214SwitchEnabled: env.BUSINESS_DS41F_1214_SWITCH_ENABLED,
+  };
+}
+
 function switchProfileAllowed(id: string): boolean {
-  if (id === 'business_qwen38_flash_next_orcarouter_fp8_tp2') {
-    return env.BUSINESS_DEEPSEEK_SWITCH_ENABLED && env.BUSINESS_QWEN38_SWITCH_ENABLED;
+  const flags = businessSwitchFlags();
+  if (id === 'business_qwen38_flash_next_orcarouter_fp8_tp2' || id === 'business_deepseek_v41_flash_1214_tp2') {
+    return isBusinessProfileSwitchEnabled(id, flags);
   }
-  if (id === 'business_deepseek_v41_flash_1214_tp2') {
-    return env.BUSINESS_DEEPSEEK_SWITCH_ENABLED && env.BUSINESS_DS41F_1214_SWITCH_ENABLED;
-  }
-  return !env.BUSINESS_DEEPSEEK_SWITCH_ENABLED ||
+  return !flags.businessDeepseekSwitchEnabled ||
     id === 'business_glm53_flash_fp4_tp2' || id === 'business_deepseek_v41_flash_tp2';
 }
 
@@ -138,19 +144,15 @@ export function createDgxResourceService(deps: DgxResourceServiceDeps): DgxResou
     const config = deps.getAdminLocalLlmRuntimeConfig();
     return fetchDgxModelProfilesOverview({
       baseUrl: config.baseUrl, sharedToken: config.sharedToken,
-      businessDeepseekSwitchEnabled: env.BUSINESS_DEEPSEEK_SWITCH_ENABLED,
-      businessQwen38SwitchEnabled: env.BUSINESS_QWEN38_SWITCH_ENABLED,
-      businessDs41f1214SwitchEnabled: env.BUSINESS_DS41F_1214_SWITCH_ENABLED,
+      ...businessSwitchFlags(),
       fetchImpl: deps.fetchImpl, timeoutMs: deps.probeTimeoutMs,
     });
   };
-  const selectionAvailable = (modelProfileId?: string) => {
-    if (modelProfileId === 'business_qwen38_flash_next_orcarouter_fp8_tp2' && !switchProfileAllowed(modelProfileId)) return Promise.resolve(false);
-    if (modelProfileId === 'business_deepseek_v41_flash_1214_tp2' && !switchProfileAllowed(modelProfileId)) return Promise.resolve(false);
-    if (!env.BUSINESS_DEEPSEEK_SWITCH_ENABLED) return Promise.resolve(true);
+  const fetchSelectionCapability = async () => {
+    if (!env.BUSINESS_DEEPSEEK_SWITCH_ENABLED) return () => true;
     const config = deps.getAdminLocalLlmRuntimeConfig();
     return fetchBusinessModelSwitchCapability({ baseUrl: config.baseUrl, sharedToken: config.sharedToken,
-      fetchImpl: deps.fetchImpl, timeoutMs: deps.probeTimeoutMs, modelProfileId });
+      fetchImpl: deps.fetchImpl, timeoutMs: deps.probeTimeoutMs });
   };
   const fetchMetrics = async () => {
     const config = deps.getAdminLocalLlmRuntimeConfig();
@@ -238,10 +240,9 @@ export function createDgxResourceService(deps: DgxResourceServiceDeps): DgxResou
   return {
     getEvents: (limit) => store.getEvents(Math.min(limit, 20)),
     async getOverview() {
-      const [snapshot, metrics, canSelect, canSelectQwen, canSelect1214, embeddingProbe] = await Promise.all([collect(), fetchMetrics(), selectionAvailable(),
-        env.BUSINESS_DEEPSEEK_SWITCH_ENABLED && env.BUSINESS_QWEN38_SWITCH_ENABLED
-          ? selectionAvailable('business_qwen38_flash_next_orcarouter_fp8_tp2') : Promise.resolve(false),
-        selectionAvailable('business_deepseek_v41_flash_1214_tp2'), probeEmbedding()]);
+      const [snapshot, metrics, canSelect, embeddingProbe] = await Promise.all([
+        collect(), fetchMetrics(), fetchSelectionCapability(), probeEmbedding(),
+      ]);
       const profiles = enrichDgxModelProfilesStartupFit(snapshot.modelProfiles, metrics);
       const intendedId = env.BUSINESS_DEEPSEEK_SWITCH_ENABLED ? profiles.activeRuntimeState?.selectedBusinessProfileId : resolveBusinessRuntimeStartProfile({
         businessRuntimeStartProfileId: env.INFERENCE_BUSINESS_RUNTIME_START_PROFILE_ID,
@@ -309,9 +310,7 @@ export function createDgxResourceService(deps: DgxResourceServiceDeps): DgxResou
           isRecommended: profile.recommended,
           startupFit: profile.startupFit?.status === 'fits' ? 'fits' as const
             : profile.startupFit?.status === 'insufficient' ? 'insufficient' as const : 'unknown' as const,
-          startable: canSelect && (profile.id !== 'business_qwen38_flash_next_orcarouter_fp8_tp2' || canSelectQwen) &&
-            (profile.id !== 'business_deepseek_v41_flash_1214_tp2' || canSelect1214) &&
-            switchProfileAllowed(profile.id) && unavailableReason(profile) === null,
+          startable: canSelect(profile.id) && switchProfileAllowed(profile.id) && unavailableReason(profile) === null,
           unavailableReasonJa: unavailableReason(profile),
           deletable: profile.deleteProtection?.canDelete === true && !profile.deleteProtection.protected && profiles.activeProfileId !== profile.id,
         })),
@@ -323,7 +322,8 @@ export function createDgxResourceService(deps: DgxResourceServiceDeps): DgxResou
       let backgroundOwnsLock = false;
       try {
         if (body.type === 'RETURN_TO_BUSINESS') {
-          if (!(await selectionAvailable(body.modelProfileId))) {
+          if (!isBusinessProfileSwitchEnabled(body.modelProfileId, businessSwitchFlags()) ||
+              !(await fetchSelectionCapability())(body.modelProfileId)) {
             throw new ApiError(409, 'DGX のモデル切替が利用できません。', undefined, 'DGX_BUSINESS_SWITCH_UNAVAILABLE');
           }
           const [catalog, metrics] = await Promise.all([fetchProfiles(), fetchMetrics()]);

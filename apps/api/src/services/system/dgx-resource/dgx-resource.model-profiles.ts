@@ -1,3 +1,4 @@
+import { isBusinessProfileSwitchEnabled } from '../../inference/config/business-profile-intent.js';
 import {
   asString,
   asStringArray,
@@ -328,10 +329,7 @@ export async function fetchDgxModelProfilesOverview(input: {
       : [];
     const visibleProfiles = profiles.filter((profile) =>
       (profile.id !== 'business_deepseek_v41_flash_tp2' || input.businessDeepseekSwitchEnabled) &&
-      (profile.id !== 'business_qwen38_flash_next_orcarouter_fp8_tp2' ||
-        (input.businessDeepseekSwitchEnabled && input.businessQwen38SwitchEnabled)) &&
-      (profile.id !== 'business_deepseek_v41_flash_1214_tp2' ||
-        (input.businessDeepseekSwitchEnabled && input.businessDs41f1214SwitchEnabled)));
+      isBusinessProfileSwitchEnabled(profile.id, input));
 
     const activeProfileId = asString(body.activeProfileId) ?? null;
     const activeStateBackend = parseActiveStateBackend(body.state);
@@ -374,22 +372,21 @@ export async function fetchBusinessModelSwitchCapability(input: {
   sharedToken?: string;
   fetchImpl: typeof fetch;
   timeoutMs: number;
-  modelProfileId?: string;
-}): Promise<boolean> {
-  if (!input.baseUrl || !input.sharedToken) return false;
+}): Promise<(id: string) => boolean> {
+  if (!input.baseUrl || !input.sharedToken) return () => false;
   const { signal, cleanup } = createTimeoutSignal(input.timeoutMs);
   try {
     const response = await input.fetchImpl(new URL('/system/business-model-switch-capability', input.baseUrl), {
       method: 'GET', headers: { 'X-LLM-Token': input.sharedToken }, signal,
     });
-    if (!response.ok) return false;
+    if (!response.ok) return () => false;
     const value: unknown = await response.json();
-    return isRecord(value) && value.enabled === true && value.contractVersion === 1 &&
-      ((input.modelProfileId !== 'business_qwen38_flash_next_orcarouter_fp8_tp2' &&
-        input.modelProfileId !== 'business_deepseek_v41_flash_1214_tp2') ||
-        asStringArray(value.supportedBusinessProfileIds).includes(input.modelProfileId));
+    if (!isRecord(value) || value.enabled !== true || value.contractVersion !== 1) return () => false;
+    const supported = asStringArray(value.supportedBusinessProfileIds);
+    return (id) => (id !== 'business_qwen38_flash_next_orcarouter_fp8_tp2' &&
+      id !== 'business_deepseek_v41_flash_1214_tp2') || supported.includes(id);
   } catch {
-    return false;
+    return () => false;
   } finally {
     cleanup();
   }

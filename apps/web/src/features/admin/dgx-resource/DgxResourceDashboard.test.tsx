@@ -53,6 +53,10 @@ const row = (name: string) => within(screen.getByText(name, { selector: '.dgx-nm
 const openDelete = () => { fireEvent.click(screen.getByRole('button', { name: '画像モデル B のその他の操作' })); fireEvent.click(screen.getByRole('button', { name: '保存先を削除' })); };
 
 describe('DGX switch console', () => {
+  const ds1214 = {
+    id: 'business_deepseek_v41_flash_1214_tp2', displayName: 'DeepSeek V4.1 Flash 1214', expectedColdStartSec: 1800,
+  };
+
   it('shows the active row, switches, censorship chips and no intent or start button', async () => {
     const { container } = mount(); await loaded();
     expect(row('モデル A').getByText('稼働中')).toBeInTheDocument();
@@ -70,10 +74,9 @@ describe('DGX switch console', () => {
   });
   it('shows the estimated AI downtime when confirming a 1214 switch', async () => {
     const data = overview();
-    Object.assign(data.modelProfiles[1], { id: 'business_deepseek_v41_flash_1214_tp2',
-      displayName: 'DeepSeek V4.1 Flash 1214', expectedColdStartSec: 1800 });
+    Object.assign(data.modelProfiles[1], ds1214);
     mount(data); await loaded();
-    const target = row('DeepSeek V4.1 Flash 1214');
+    const target = row(ds1214.displayName);
     fireEvent.click(target.getByRole('button', { name: '切り替える' }));
     expect(target.getByText('切り替え中は AI 機能が約30分止まります')).toBeInTheDocument();
   });
@@ -82,13 +85,12 @@ describe('DGX switch console', () => {
     const data = overview();
     data.modelProfiles.push(
       { ...data.modelProfiles[1], id: 'business_deepseek_v41_flash_tp2', displayName: 'DeepSeek V4.1 Flash' },
-      { ...data.modelProfiles[1], id: 'business_deepseek_v41_flash_1214_tp2',
-        displayName: 'DeepSeek V4.1 Flash 1214', expectedColdStartSec: 1800 },
+      { ...data.modelProfiles[1], ...ds1214 },
     );
     mount(data); await loaded();
     expect(row('DeepSeek V4.1 Flash').queryByText('初回起動 約30分')).not.toBeInTheDocument();
-    expect(row('DeepSeek V4.1 Flash 1214').getByText('初回起動 約30分')).toBeInTheDocument();
-    expect(row('DeepSeek V4.1 Flash 1214').getByRole('button', { name: '切り替える' })).toBeEnabled();
+    expect(row(ds1214.displayName).getByText('初回起動 約30分')).toBeInTheDocument();
+    expect(row(ds1214.displayName).getByRole('button', { name: '切り替える' })).toBeEnabled();
   });
 
   it('shows the business Qwen row without a censorship chip', async () => {

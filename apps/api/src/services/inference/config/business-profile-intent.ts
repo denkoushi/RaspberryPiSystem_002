@@ -13,6 +13,16 @@ export type BusinessProfileIntentEnv = {
   adminRuntimeStartProfileId?: string;
 };
 
+export function isBusinessProfileSwitchEnabled(id: string, env: BusinessProfileIntentEnv): boolean {
+  if (id === 'business_qwen38_flash_next_orcarouter_fp8_tp2') {
+    return !!(env.businessDeepseekSwitchEnabled && env.businessQwen38SwitchEnabled);
+  }
+  if (id === 'business_deepseek_v41_flash_1214_tp2') {
+    return !!(env.businessDeepseekSwitchEnabled && env.businessDs41f1214SwitchEnabled);
+  }
+  return true;
+}
+
 export type ResolvedBusinessProfileIntent = {
   modelProfileId: string;
   source: 'provider' | 'env' | BusinessProfileIntentSource | 'legacy_use_case_env';

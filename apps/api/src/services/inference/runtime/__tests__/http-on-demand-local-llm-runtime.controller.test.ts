@@ -386,6 +386,13 @@ describe('HttpOnDemandLocalLlmRuntimeController', () => {
 });
 
 
+const businessControllerDefaults = {
+  startUrl: 'http://cp.test/start', stopUrl: 'http://cp.test/stop', controlToken: 'ctrl',
+  healthCheckBaseUrl: 'http://cp.test', llmToken: 'business', readyTimeoutMs: 1000,
+  startRequestTimeoutMs: 1000, stopRequestTimeoutMs: 1000, healthPollIntervalMs: 1,
+  provider: testProvider,
+};
+
 describe('DGX business selection authority', () => {
   it.each([
     ['document_summary', 'business_glm53_flash_fp4_tp2', false],
@@ -404,9 +411,7 @@ describe('DGX business selection authority', () => {
           businessTransition: 'ready', runtimeReadyCapabilities: ['text'] } });
       return new Response('ok', { status: 200 });
     });
-    const deps = { fetchImpl, startUrl: 'http://cp.test/start', stopUrl: 'http://cp.test/stop', controlToken: 'ctrl',
-      healthCheckBaseUrl: 'http://cp.test', llmToken: 'business', readyTimeoutMs: 1000, startRequestTimeoutMs: 1000,
-      stopRequestTimeoutMs: 1000, healthPollIntervalMs: 1,
+    const deps = { fetchImpl, ...businessControllerDefaults,
       runtimeIntentEnv: { runtimeStartProfileEnabled: true, businessDeepseekSwitchEnabled: true, businessQwen38SwitchEnabled: qwenEnabled,
         businessDs41f1214SwitchEnabled: ds1214Enabled,
         businessRuntimeStartProfileId: 'old-glm', photoLabelRuntimeStartProfileId: 'photo-glm' },
@@ -430,14 +435,19 @@ describe('DGX business selection authority', () => {
   const ds1214 = 'business_deepseek_v41_flash_1214_tp2';
   it.each([
     [ds1214, true, 2_160_000],
+    [ds1214, true, 2_160_000, true, false],
+    [ds1214, true, 2_160_000, true, true],
+    ['business_deepseek_v41_flash_tp2', true, 1000, true, false],
+    ['business_deepseek_v41_flash_tp2', true, 1000, true, true],
     ['business_deepseek_v41_flash_tp2', true, 1000],
     [null, true, 2_160_000],
     ['business_glm53_flash_fp4_tp2', false, 1000],
-  ] as const)('uses the deadline for selection=%s enabled=%s', async (selected, enabled, timeout) => {
+  ] as const)('uses the deadline for selection=%s enabled=%s (%#)', async (selected, enabled, timeout, failFirst = false, simple = false) => {
     resetMainLocalLlmRuntimeControlQueueForTests();
     let now = 0;
     let probes = 0;
     let reads = 0;
+    const probeTimes = failFirst ? [500, timeout - 1, timeout] : [timeout - 1, timeout];
     const clock = vi.spyOn(performance, 'now').mockImplementation(() => now);
     try {
       const controller = new HttpOnDemandLocalLlmRuntimeController({
@@ -445,21 +455,21 @@ describe('DGX business selection authority', () => {
           if (String(url).endsWith('/start')) return new Response('ok');
           if (String(url).endsWith('/system/model-profiles')) {
             reads++;
-            if (!selected) throw new Error('DGX unavailable');
+            if (!selected || (failFirst && reads === 1)) throw new Error('DGX unavailable');
             return Response.json({ state: { selectedBusinessProfileId: selected, selectionRevision: 1,
               businessTransition: 'loading' } });
           }
-          now = ++probes === 1 ? timeout - 1 : probes === 2 ? timeout : 3_000_000;
+          now = probeTimes[probes++] ?? 3_000_000;
           return new Response('', { status: 503 });
         },
-        startUrl: 'http://cp.test/start', stopUrl: 'http://cp.test/stop', controlToken: 'ctrl',
-        healthCheckBaseUrl: 'http://cp.test', llmToken: 'business', readyTimeoutMs: 1000,
-        startRequestTimeoutMs: 1000, stopRequestTimeoutMs: 1000, healthPollIntervalMs: 1,
+        ...businessControllerDefaults,
+        optionalSimpleHealthProbeUrl: simple ? 'http://cp.test/health' : undefined,
         runtimeIntentEnv: { runtimeStartProfileEnabled: true, businessDeepseekSwitchEnabled: true,
-          businessDs41f1214SwitchEnabled: enabled }, provider: testProvider,
+          businessDs41f1214SwitchEnabled: enabled },
       });
       await expect(controller.ensureReady('document_summary')).rejects.toThrow('did not become healthy in time');
-      expect(probes).toBe(2);
+      expect(probes).toBe(probeTimes.length);
+      if (failFirst) expect(reads).toBe(selected === ds1214 ? 3 : 2);
       if (!enabled) expect(reads).toBe(0);
     } finally {
       clock.mockRestore();
@@ -479,11 +489,9 @@ describe('DGX business selection authority', () => {
         probes++;
         return new Response('', { status: 503 });
       },
-      startUrl: 'http://cp.test/start', stopUrl: 'http://cp.test/stop', controlToken: 'ctrl',
-      healthCheckBaseUrl: 'http://cp.test', llmToken: 'business', readyTimeoutMs: 1000,
-      startRequestTimeoutMs: 1000, stopRequestTimeoutMs: 1000, healthPollIntervalMs: 1,
+      ...businessControllerDefaults,
       runtimeIntentEnv: { runtimeStartProfileEnabled: true, businessDeepseekSwitchEnabled: true,
-        businessDs41f1214SwitchEnabled: true }, provider: testProvider,
+        businessDs41f1214SwitchEnabled: true },
     });
     await expect(controller.ensureReady('document_summary')).rejects.toThrow('1214 transition failed');
     expect(probes).toBe(1);
@@ -491,41 +499,22 @@ describe('DGX business selection authority', () => {
 });
 
 
-describe('business Qwen fixed profile gate', () => {
-  it.each([false, true])('rejects fixed Qwen when DeepSeek is off, Qwen flag=%s', async (qwenEnabled) => {
+describe.each([
+  ['business_qwen38_flash_next_orcarouter_fp8_tp2', 'businessQwen38SwitchEnabled', 'Qwen'],
+  ['business_deepseek_v41_flash_1214_tp2', 'businessDs41f1214SwitchEnabled', 'DeepSeek 1214'],
+] as const)('fixed profile %s', (id, flag, model) => {
+  it.each([false, true])('rejects when DeepSeek is off, model flag=%s', async (enabled) => {
     resetMainLocalLlmRuntimeControlQueueForTests();
     const fetchImpl = vi.fn(async () => new Response('ok'));
     const controller = new HttpOnDemandLocalLlmRuntimeController({
-      fetchImpl, startUrl: 'http://cp.test/start', stopUrl: 'http://cp.test/stop', controlToken: 'ctrl',
-      healthCheckBaseUrl: 'http://cp.test', llmToken: 'business', readyTimeoutMs: 1000, startRequestTimeoutMs: 1000,
-      stopRequestTimeoutMs: 1000, healthPollIntervalMs: 1,
+      ...businessControllerDefaults, fetchImpl,
       runtimeIntentEnv: { runtimeStartProfileEnabled: true, businessDeepseekSwitchEnabled: false,
-        businessQwen38SwitchEnabled: qwenEnabled, businessRuntimeStartProfileId: 'business_qwen38_flash_next_orcarouter_fp8_tp2' },
-      provider: testProvider,
+        [flag]: enabled, businessRuntimeStartProfileId: id },
     });
-    await expect(controller.ensureReady('document_summary')).rejects.toThrow('Qwen runtime is disabled');
+    await expect(controller.ensureReady('document_summary')).rejects.toThrow(`${model} runtime is disabled`);
     expect(fetchImpl).not.toHaveBeenCalled();
   });
 });
-
-
-describe('business DeepSeek 1214 fixed profile gate', () => {
-  it.each([false, true])('rejects fixed DeepSeek 1214 when DeepSeek is off, DeepSeek 1214 flag=%s', async (ds1214Enabled) => {
-    resetMainLocalLlmRuntimeControlQueueForTests();
-    const fetchImpl = vi.fn(async () => new Response('ok'));
-    const controller = new HttpOnDemandLocalLlmRuntimeController({
-      fetchImpl, startUrl: 'http://cp.test/start', stopUrl: 'http://cp.test/stop', controlToken: 'ctrl',
-      healthCheckBaseUrl: 'http://cp.test', llmToken: 'business', readyTimeoutMs: 1000, startRequestTimeoutMs: 1000,
-      stopRequestTimeoutMs: 1000, healthPollIntervalMs: 1,
-      runtimeIntentEnv: { runtimeStartProfileEnabled: true, businessDeepseekSwitchEnabled: false,
-        businessDs41f1214SwitchEnabled: ds1214Enabled, businessRuntimeStartProfileId: 'business_deepseek_v41_flash_1214_tp2' },
-      provider: testProvider,
-    });
-    await expect(controller.ensureReady('document_summary')).rejects.toThrow('DeepSeek 1214 runtime is disabled');
-    expect(fetchImpl).not.toHaveBeenCalled();
-  });
-});
-
 
 describe('business restore without catalog preflight', () => {
   it.each([{}, { state: {} }, { state: { selectedBusinessProfileId: 'unknown', selectionRevision: 1, businessTransition: 'ready' } }])(
@@ -533,11 +522,8 @@ describe('business restore without catalog preflight', () => {
       resetMainLocalLlmRuntimeControlQueueForTests();
       const fetchImpl = vi.fn(async (_input: RequestInfo | URL, _init?: RequestInit) => Response.json(catalog));
       const controller = new HttpOnDemandLocalLlmRuntimeController({
-        fetchImpl, startUrl: 'http://cp.test/start', stopUrl: 'http://cp.test/stop', controlToken: 'ctrl',
-        healthCheckBaseUrl: 'http://cp.test', llmToken: 'business', readyTimeoutMs: 1000, startRequestTimeoutMs: 1000,
-        stopRequestTimeoutMs: 1000, healthPollIntervalMs: 1,
+        fetchImpl, ...businessControllerDefaults,
         runtimeIntentEnv: { runtimeStartProfileEnabled: true, businessDeepseekSwitchEnabled: true, businessQwen38SwitchEnabled: false },
-        provider: testProvider,
       });
       await expect(controller.ensureReady('document_summary')).rejects.toThrow('selected business runtime is unavailable');
       expect(fetchImpl.mock.calls[0][0]).toBe('http://cp.test/start');

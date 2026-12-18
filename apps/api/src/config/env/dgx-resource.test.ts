@@ -17,12 +17,10 @@ describe('business switch flags', () => {
     expect(dgxResourceEnvShape.BUSINESS_DEEPSEEK_SWITCH_ENABLED.safeParse(value).success).toBe(false);
   });
 
-  it.each([[undefined, false], ['false', false], ['0', false], ['true', true], ['1', true]] as const)(
-    'BUSINESS_QWEN38_SWITCH_ENABLED parses %s as %s', (value, expected) => {
-      expect(dgxResourceEnvShape.BUSINESS_QWEN38_SWITCH_ENABLED.parse(value)).toBe(expected);
-    });
-  it.each([[undefined, false], ['false', false], ['0', false], ['true', true], ['1', true]] as const)(
-    'BUSINESS_DS41F_1214_SWITCH_ENABLED parses %s as %s', (value, expected) => {
-      expect(dgxResourceEnvShape.BUSINESS_DS41F_1214_SWITCH_ENABLED.parse(value)).toBe(expected);
-    });
+  describe.each(['BUSINESS_QWEN38_SWITCH_ENABLED', 'BUSINESS_DS41F_1214_SWITCH_ENABLED'] as const)('%s', (flag) => {
+    it.each([[undefined, false], ['false', false], ['0', false], ['true', true], ['1', true]] as const)(
+      'parses %s as %s', (value, expected) => {
+        expect(dgxResourceEnvShape[flag].parse(value)).toBe(expected);
+      });
+  });
 });
