@@ -4,6 +4,8 @@ import { Link, MemoryRouter, Route, Routes } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { selfInspectionQueryKeys } from '../../api/queryKeys/selfInspection';
+import { KioskHeader } from '../../components/kiosk/KioskHeader';
+import { FingerPointerProvider, useFingerInput } from '../../features/kiosk/finger-pointer/FingerPointer';
 import { templateItemToDrawingPoint } from '../../features/part-measurement/inspection-drawing/markerNumbering';
 import { SelfInspectionFingerInput } from '../../features/part-measurement/SelfInspectionFingerInput';
 
@@ -151,10 +153,12 @@ const basePath = '/kiosk/part-measurement/self-inspection';
 let serverSession: SelfInspectionSessionDetailDto;
 let queryClient: QueryClient;
 
-function pageTree(path = `${basePath}/sessions/session-1`) {
+function pageTree(path = `${basePath}/sessions/session-1`, dock = false) {
   return (
     <QueryClientProvider client={queryClient}>
       <MemoryRouter initialEntries={[path]}>
+        <FingerPointerProvider>
+          {dock && <KioskHeader clientKey="test" clientId="id" pathname={path} navTabOrder={[]} />}
         <Routes>
           <Route path="/kiosk/instruments/borrow" element={<>
             <Link to={`${basePath}/sessions/session-1/inspector`}>使用前点検から戻る</Link>
@@ -172,6 +176,7 @@ function pageTree(path = `${basePath}/sessions/session-1`) {
             <Link to={`${basePath}/sessions/session-1/inspector`}>元の検査を開く</Link>
           </>} />
         </Routes>
+        </FingerPointerProvider>
       </MemoryRouter>
     </QueryClientProvider>
   );
@@ -294,6 +299,7 @@ describe('KioskSelfInspectionSessionPage characterization', () => {
       hand[4] = { x: x + 0.2 * ratio, y: hand[8].y };
       // つまむと親指の先は人差し指の第2関節の近くに来る。
       if (ratio < 0.22) hand[6] = { x, y: 0.65 };
+      if (target) target.getBoundingClientRect = () => new DOMRect(450, 300, 100, 60);
       hit.mockReturnValue(target);
       // 同じ形が2コマ続いたときだけ切り替わるので、1回の指定で2コマ与える。
       for (let i = 0; i < 2; i += 1) {
@@ -318,13 +324,51 @@ describe('KioskSelfInspectionSessionPage characterization', () => {
       fireEvent.click(screen.getByRole('button', { name: '指で入力 OFF' }));
       const field = screen.getByRole('textbox', { name: /測定値/ });
       fistThenPalm(delay);
-      expect(hit).not.toHaveBeenCalled();
+      expect(hit).toHaveBeenCalled();
       return field;
     }
 
+    it('shares one camera and switch between the dock and session, including workbench exclusion', async () => {
+      nfc.event = { uid: 'employee-tag', timestamp };
+      render(pageTree(undefined, true));
+      await settle();
+      const [dock, session] = screen.getAllByRole('button', { name: '指で入力 OFF' });
+      fireEvent.click(screen.getByRole('button', { name: '手元カメラ OFF' }));
+      fireEvent.click(dock);
+      expect(screen.getByRole('button', { name: '手元カメラ OFF' })).toHaveAttribute('aria-pressed', 'false');
+      expect(session).toHaveAttribute('aria-pressed', 'true');
+      expect(document.querySelectorAll('video')).toHaveLength(1);
+      fireEvent.click(session);
+      expect(dock).toHaveAttribute('aria-pressed', 'false');
+      fireEvent.click(session);
+      expect(dock).toHaveTextContent('指で入力 ON');
+      fireEvent.click(dock);
+      expect(session).toHaveTextContent('指で入力 OFF');
+      expect(document.querySelector('video')).toBeNull();
+    });
+
+    it('keeps general clicks outside the open board from reaching the page', async () => {
+      await openBoard();
+      const reset = screen.getByRole('button', { name: '初期化' });
+      frame(reset);
+      frame(reset, 0.15);
+      expect(screen.queryByRole('dialog')).toBeNull();
+      frame(null, 1, 0.5, true);
+      expect(document.querySelector('[data-finger-value]')).toBeNull();
+      frame(reset);
+      frame(reset, 0.15);
+      expect(screen.queryByRole('dialog')).toBeNull();
+      frame(reset);
+      frame(reset, 0.15);
+      expect(screen.getByRole('dialog')).toBeInTheDocument();
+    });
+
     it('hides the toggle when there is only audio input', async () => {
       vi.mocked(navigator.mediaDevices.enumerateDevices).mockResolvedValue([{ kind: 'audioinput' } as MediaDeviceInfo]);
-      await openAuthenticated();
+      nfc.event = { uid: 'employee-tag', timestamp };
+      render(pageTree(undefined, true));
+      await settle();
+      expect(screen.getByRole('button', { name: '手元カメラ OFF' })).toBeInTheDocument();
       expect(screen.queryByRole('button', { name: /指で入力/ })).toBeNull();
     });
 
@@ -362,10 +406,10 @@ describe('KioskSelfInspectionSessionPage characterization', () => {
       expect(nominal).not.toBeInTheDocument();
     });
 
-    it.each(['session', 'entry', 'point', 'blocked', 'missing'])('clears board and gesture on %s without remounting video', (change) => {
+    it.each(['session', 'entry', 'point', 'blocked', 'missing'])('clears board and gesture on %s without remounting video', async (change) => {
       const point = templateItemToDrawingPoint(numericItem);
       const props = {
-        scopeKey: 's:0', blocked: false, point, item: numericItem, onStop: vi.fn(), onCommit: vi.fn()
+        scopeKey: 's:0', blocked: false, point, item: numericItem, onCommit: vi.fn()
       };
       const changed = {
         ...props,
@@ -373,15 +417,24 @@ describe('KioskSelfInspectionSessionPage characterization', () => {
         blocked: change === 'blocked',
         point: change === 'missing' ? null : change === 'point' ? { ...point, id: 'other' } : point
       };
-      const view = render(<SelfInspectionFingerInput {...props} />);
+      function Enable() {
+        const finger = useFingerInput()!;
+        return <button onClick={() => finger.setEnabled(true)}>ON</button>;
+      }
+      const tree = (input: typeof changed) => (
+        <MemoryRouter><FingerPointerProvider><Enable /><SelfInspectionFingerInput {...input} /></FingerPointerProvider></MemoryRouter>
+      );
+      const view = render(tree(props));
+      await settle();
+      fireEvent.click(screen.getByText('ON'));
       const video = view.container.querySelector('video');
       fistThenPalm();
       frame(document.querySelector('[data-finger-value="9.88"]'), 0.15);
-      view.rerender(<SelfInspectionFingerInput {...changed} />);
+      view.rerender(tree(changed));
       expect(view.container.querySelector('video')).toBe(video);
       expect(document.querySelector('[data-finger-value]')).toBeNull();
       frame(null, 1, 0.5, true);
-      view.rerender(<SelfInspectionFingerInput {...props} />);
+      view.rerender(tree(props));
       frame(null);
       expect(document.querySelector('[data-finger-value]')).toBeNull();
       fistThenPalm();
