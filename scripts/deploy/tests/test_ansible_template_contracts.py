@@ -8,6 +8,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from urllib.parse import urlsplit
 
 from jinja2 import Environment, StrictUndefined, UndefinedError, pass_context
 
@@ -79,6 +80,13 @@ class AnsibleTemplateContractTests(unittest.TestCase):
                     )
                 with self.assertRaises(UndefinedError):
                     template.render()
+
+        environment.filters["urlsplit"] = lambda url, part: getattr(urlsplit(url), part)
+        hand = environment.from_string((ANSIBLE_ROOT / "templates/hand-agent.env.j2").read_text())
+        lines = hand.render(kiosk_url="https://pi5.example:8443/kiosk?clientKey=fixture").splitlines()
+        self.assertIn("ALLOWED_ORIGINS=https://pi5.example:8443", lines)
+        self.assertIn("HAND_AGENT_MODEL_DIR=/opt/models", lines)
+        self.assertIn("REST_PORT=7074", lines)
 
     def test_restore_credentials_reuse_migration_url_without_replacing_runtime_url(self) -> None:
         environment = Environment(undefined=StrictUndefined)
@@ -277,6 +285,7 @@ class AnsibleTemplateContractTests(unittest.TestCase):
             nfc_agent_client_id="terminal-1-nfc",
             barcode_agent_enabled=True,
             torque_agent_enabled=True,
+            hand_agent_enabled=True,
             terminal_agent_maintenance_leases={
                 "barcode-agent": {
                     "reasonCode": "temporary-development-detach",
@@ -290,7 +299,8 @@ class AnsibleTemplateContractTests(unittest.TestCase):
             "TERMINAL_AGENTS_JSON='"
             '[{"agent": "nfc", "service": "nfc-agent", "endpoint": "http://127.0.0.1:7071/api/agent/status", "signals": ["endpoint", "queue"]}, '
             '{"agent": "barcode", "service": "barcode-agent", "endpoint": "http://127.0.0.1:7072/api/agent/status", "signals": ["endpoint", "multiple"]}, '
-            '{"agent": "torque", "service": "torque-agent", "endpoint": "http://127.0.0.1:7073/health", "signals": ["endpoint"]}]'
+            '{"agent": "torque", "service": "torque-agent", "endpoint": "http://127.0.0.1:7073/health", "signals": ["endpoint"]}, '
+            '{"agent": "hand", "service": "hand-agent", "endpoint": "http://127.0.0.1:7074/api/agent/status", "signals": ["endpoint"]}]'
             "'",
             kiosk,
         )

@@ -619,13 +619,14 @@ jobs:
 
       - name: Validate client scripts and tests
         env:
-          PYTHONPATH: clients/haizen-agent:clients/nfc-agent:clients/barcode-agent:clients/zero-edge-agent
+          PYTHONPATH: clients/haizen-agent:clients/nfc-agent:clients/barcode-agent:clients/hand-agent:clients/zero-edge-agent
         run: |
           bash -n scripts/client/setup-kiosk.sh
           bash -n scripts/client/setup-nfc-agent.sh
           bash -n scripts/client/setup-signage-lite.sh
           bash -n scripts/client/setup-signage.sh
-          python3 -m pytest clients/haizen-agent/tests clients/nfc-agent/tests clients/barcode-agent/tests clients/zero-edge-agent/tests scripts/server/tests/test_security_review_collect.py scripts/server/tests/test_security_review_triage.py
+          python3 -m pip install --user numpy==2.4.4 opencv-python-headless==4.13.0.92
+          python3 -m pytest clients/haizen-agent/tests clients/nfc-agent/tests clients/barcode-agent/tests clients/hand-agent/tests clients/zero-edge-agent/tests scripts/server/tests/test_security_review_collect.py scripts/server/tests/test_security_review_triage.py
           python3 -m unittest discover -s clients/status-agent/tests -p 'test_*.py'
 
       - name: Validate torque-agent
@@ -1667,7 +1668,7 @@ jobs:
         with:
           context: .
           file: ${{ matrix.dockerfile }}
-          platforms: linux/arm64,linux/arm/v7
+          platforms: ${{ matrix.platforms }}
           push: true
           tags: ghcr.io/${{ steps.ghcr.outputs.owner }}/${{ matrix.repository }}:${{ github.sha }}
           cache-from: type=gha,scope=pi4-${{ matrix.service }}
@@ -1689,6 +1690,7 @@ jobs:
           trivyignores: .trivyignore
 
       - name: Security scan exact published Pi4 agent ARMv7 digest
+        if: contains(matrix.platforms, 'linux/arm/v7')
         uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # 0.36.0
         env:
           TRIVY_PLATFORM: linux/arm/v7

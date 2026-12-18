@@ -16,23 +16,26 @@ from pathlib import Path
 from typing import Any
 
 
-_AGENTS = {"nfc-agent": 7071, "barcode-agent": 7072, "torque-agent": 7073}
+_AGENTS = {"nfc-agent": 7071, "barcode-agent": 7072, "torque-agent": 7073, "hand-agent": 7074}
 _PORT_ENVIRONMENT = {
     "nfc-agent": "REST_PORT",
     "barcode-agent": "REST_PORT",
+    "hand-agent": "REST_PORT",
     "torque-agent": "TORQUE_LOCAL_PORT",
 }
 _ENDPOINTS = {
     "nfc-agent": "/api/agent/status",
     "barcode-agent": "/api/agent/status",
+    "hand-agent": "/api/agent/status",
     "torque-agent": "/health",
 }
 _RESPONSE_VALIDATORS = {
     "nfc-agent": "nfc-agent-status-v1",
     "barcode-agent": "barcode-agent-status-v1",
+    "hand-agent": "hand-agent-status-v1",
     "torque-agent": "torque-agent-health-v1",
 }
-_FIXED_PORT_AGENTS = frozenset({"nfc-agent", "torque-agent"})
+_FIXED_PORT_AGENTS = frozenset({"nfc-agent", "torque-agent", "hand-agent"})
 _MAX_RESPONSE_BYTES = 64 * 1024
 _CONTAINER_ID_RE = re.compile(r"^[0-9a-f]{12,64}$")
 _STABILITY_REQUIRED_SUCCESSES = 2
@@ -163,6 +166,16 @@ def _endpoint(
     except (UnicodeDecodeError, json.JSONDecodeError, ValueError) as error:
         raise ProbeError("kiosk agent status response is malformed") from error
     validator = _RESPONSE_VALIDATORS[agent]
+    if validator == "hand-agent-status-v1":
+        # The camera opens only while a WebSocket client is streaming.
+        if (
+            not isinstance(value, dict)
+            or type(value.get("cameraOpen")) is not bool
+            or type(value.get("restPort")) is not int
+            or value["restPort"] != port
+        ):
+            raise ProbeError("hand-agent status is malformed or port does not match inventory")
+        return
     if validator == "torque-agent-health-v1":
         if (
             not isinstance(value, dict)

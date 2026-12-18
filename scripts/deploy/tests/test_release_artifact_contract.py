@@ -54,7 +54,7 @@ def valid_release_set() -> dict[str, object]:
             },
         },
         "workflow": {"path": WORKFLOW, "runId": 1234, "runAttempt": 1},
-        "agentServices": ["nfc-agent", "barcode-agent", "torque-agent"],
+        "agentServices": ["nfc-agent", "barcode-agent", "torque-agent", "hand-agent"],
     }
 
 
@@ -207,7 +207,7 @@ class ReleaseArtifactContractTests(unittest.TestCase):
         legacy_v1.pop("agentServices")
         self.assertEqual(
             parse_release_set(json.dumps(legacy_v1)).agent_services,
-            ("nfc-agent", "barcode-agent", "torque-agent"),
+            ("nfc-agent", "barcode-agent", "torque-agent", "hand-agent"),
         )
 
         legacy_v2 = valid_release_set_v2()

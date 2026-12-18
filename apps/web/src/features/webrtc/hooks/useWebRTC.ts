@@ -5,6 +5,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
+import { stopCameraStream } from '../../../utils/camera';
 import { getRTCConfiguration } from '../rtcConfiguration';
 import { getAudioStream, getAudioVideoStream, getVideoStream } from '../utils/media';
 
@@ -77,7 +78,7 @@ export function useWebRTC(options: UseWebRTCOptions = {}) {
       disconnectedRestartTimerRef.current = null;
     }
     if (localStreamRef.current) {
-      localStreamRef.current.getTracks().forEach(track => track.stop());
+      stopCameraStream(localStreamRef.current);
       localStreamRef.current = null;
     }
     if (remoteStreamRef.current) {
@@ -530,6 +531,10 @@ export function useWebRTC(options: UseWebRTCOptions = {}) {
 
       // ビデオストリームを取得（マイクが利用できない端末でもビデオのみで継続できるように）
       const videoStream = await getVideoStream();
+      if (peerConnectionRef.current !== pcForVideo) {
+        stopCameraStream(videoStream);
+        return;
+      }
 
       if (!videoStream || videoStream.getVideoTracks().length === 0) {
         throw new Error('ビデオストリームの取得に失敗しました');

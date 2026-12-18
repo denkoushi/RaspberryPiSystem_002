@@ -345,6 +345,13 @@
         or (repo_changed_files | select('match', '^infrastructure/docker/Dockerfile\.barcode-agent$') | list | length > 0)
         or (repo_changed_files | select('match', '^infrastructure/docker/docker-compose\.client\.yml$') | list | length > 0)
       }}
+    hand_agent_image_build_needed: >-
+      {{
+        repo_diff_unavailable | bool
+        or (repo_changed_files | select('match', '^clients/hand-agent/') | list | length > 0)
+        or (repo_changed_files | select('match', '^infrastructure/docker/Dockerfile\.hand-agent$') | list | length > 0)
+        or (repo_changed_files | select('match', '^infrastructure/docker/docker-compose\.client\.yml$') | list | length > 0)
+      }}
     torque_agent_image_build_needed: >-
       {{
         repo_diff_unavailable | bool
@@ -367,6 +374,13 @@
         barcode_agent_image_build_needed | bool
         or (repo_changed_files | select('match', '^infrastructure/ansible/(roles/client/(tasks/barcode-agent|templates/.*barcode|handlers)|group_vars/).*') | list | length > 0)
         or (repo_changed_files | select('match', '^infrastructure/ansible/templates/barcode-agent\.env\.j2$') | list | length > 0)
+        or (repo_changed_files | select('match', '^\.env') | list | length > 0)
+      }}
+    hand_agent_runtime_recreate_needed: >-
+      {{
+        hand_agent_image_build_needed | bool
+        or (repo_changed_files | select('match', '^infrastructure/ansible/(roles/client/(tasks/hand-agent|templates/.*hand|handlers)|group_vars/).*') | list | length > 0)
+        or (repo_changed_files | select('match', '^infrastructure/ansible/templates/hand-agent\.env\.j2$') | list | length > 0)
         or (repo_changed_files | select('match', '^\.env') | list | length > 0)
       }}
     torque_agent_runtime_recreate_needed: >-

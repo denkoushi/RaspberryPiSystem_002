@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 
-import { getCameraStream, stopCameraStream } from '../../utils/camera';
+import { getCameraStream, getVideoMedia, stopCameraStream } from '../../utils/camera';
 
 import { createNativeBarcodeDetector } from './barcodeDetector';
 import { reduceBarcodeStability } from './barcodeReadStability';
@@ -226,7 +226,7 @@ export function useBarcodeScanSession({
         const stream = opened
           ? opened.stream
           : detector
-            ? await navigator.mediaDevices.getUserMedia(nativeConstraints)
+            ? await getVideoMedia(nativeConstraints)
             : await getCameraStream();
         if (isDisposed()) {
           stopCameraStream(stream);

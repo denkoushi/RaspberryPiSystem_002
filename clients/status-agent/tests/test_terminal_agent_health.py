@@ -17,11 +17,13 @@ import terminal_agent_health as health  # noqa: E402
 NOW = dt.datetime(2026, 7, 29, 0, 0, tzinfo=dt.timezone.utc)
 AFTER_GRACE = NOW + dt.timedelta(seconds=health.STARTUP_GRACE_SECONDS)
 ENDPOINTS = {
+    "hand": "http://127.0.0.1:7074/api/agent/status",
     "nfc": "http://127.0.0.1:7071/api/agent/status",
     "barcode": "http://127.0.0.1:7072/api/agent/status",
     "torque": "http://127.0.0.1:7073/health",
 }
 SIGNALS = {
+    "hand": ["endpoint"],
     "nfc": ["endpoint", "queue"],
     "barcode": ["endpoint", "multiple"],
     "torque": ["endpoint"],
@@ -143,6 +145,9 @@ class TerminalAgentHealthTest(unittest.TestCase):
         later = (NOW + dt.timedelta(minutes=5)).isoformat()
         earlier = (NOW - dt.timedelta(minutes=5)).isoformat()
         cases = [
+            ("hand", {"cameraOpen": False}, True, True),
+            ("hand", {"cameraOpen": False, "lastError": "offline"}, False, True),
+            ("hand", {"cameraOpen": True}, True, True),
             ("barcode", {"readerConnected": False}, False, True),
             ("barcode", {"readerConnected": True}, True, True),
             ("barcode", {"readerConnected": False, "candidateCount": 2}, True, True),

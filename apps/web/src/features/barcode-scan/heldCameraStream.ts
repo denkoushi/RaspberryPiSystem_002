@@ -1,4 +1,4 @@
-import { stopCameraStream } from '../../utils/camera';
+import { getVideoMedia, stopCameraStream } from '../../utils/camera';
 
 /**
  * 読み取りを閉じたあとも背面カメラを少しの間開いたままにし、次の読み取りで使い回す。
@@ -59,7 +59,7 @@ export function preopenHeldCameraStream(makeConstraints: () => MediaStreamConstr
   if (pending?.key === key) return;
   stopHeldCameraStream();
   const entry: { key: string; done: Promise<void> } = { key, done: Promise.resolve() };
-  entry.done = navigator.mediaDevices.getUserMedia(constraints).then(stream => {
+  entry.done = getVideoMedia(constraints).then(stream => {
     if (pending === entry) pending = null;
     if (pinned === null || isHidden() || pending !== null) {
       stopCameraStream(stream);
@@ -92,7 +92,7 @@ export async function openHeldCameraStream(constraints: MediaStreamConstraints):
     return { stream: current.stream, reused: true };
   }
   stopHeldCameraStream();
-  const stream = await navigator.mediaDevices.getUserMedia(constraints);
+  const stream = await getVideoMedia(constraints);
   lent = stream;
   return { stream, reused: false };
 }

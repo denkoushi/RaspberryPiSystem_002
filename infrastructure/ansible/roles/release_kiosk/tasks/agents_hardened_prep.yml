@@ -21,6 +21,7 @@
       loop:
         - {name: plugdev, services: ['nfc-agent']}
         - {name: dialout, services: ['barcode-agent']}
+        - {name: video, services: ['hand-agent']}
         - {name: input, services: ['nfc-agent', 'torque-agent']}
       when: item.services | intersect(release_kiosk_enabled_services) | length > 0
       register: release_kiosk_hardened_groups

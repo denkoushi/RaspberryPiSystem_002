@@ -89,9 +89,9 @@ class ClassifyEventChangesTests(unittest.TestCase):
 
             self.assertTrue(main_push["releasePair"])
             self.assertTrue(main_push["categories"]["signage_artifact"])
-            self.assertEqual(len(main_push["pi4AgentMatrix"]), 6)
+            self.assertEqual(len(main_push["pi4AgentMatrix"]), 7)
             self.assertEqual(
-                main_push["pi4AgentServices"], ["barcode-agent", "nfc-agent", "torque-agent"]
+                main_push["pi4AgentServices"], ["barcode-agent", "hand-agent", "nfc-agent", "torque-agent"]
             )
 
     def test_main_push_completes_artifacts_without_expanding_pr_checks(self) -> None:
@@ -111,12 +111,12 @@ class ClassifyEventChangesTests(unittest.TestCase):
                 self.assertFalse(pull_request["categories"]["signage_artifact"])
                 self.assertEqual(pull_request["pi4AgentMatrix"], [])
                 self.assertTrue(main_push["categories"]["signage_artifact"])
-                self.assertEqual(len(main_push["pi4AgentMatrix"]), 6)
+                self.assertEqual(len(main_push["pi4AgentMatrix"]), 7)
                 # The release set names agents from this list, so it must
                 # match the images the push publishes.
                 self.assertEqual(
                     main_push["pi4AgentServices"],
-                    ["barcode-agent", "nfc-agent", "torque-agent"],
+                    ["barcode-agent", "hand-agent", "nfc-agent", "torque-agent"],
                 )
                 self.assertEqual(pull_request["pi4AgentServices"], [])
                 self.assertFalse(main_push["fullSuite"])

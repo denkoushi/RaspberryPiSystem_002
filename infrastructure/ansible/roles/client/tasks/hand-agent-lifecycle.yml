@@ -1,0 +1,32 @@
+---
+- name: Probe hand-agent health before conditional Compose convergence
+  ansible.builtin.uri:
+    url: "http://127.0.0.1:{{ hand_agent_rest_port | default(7074) }}/api/agent/status"
+    method: GET
+    timeout: 10
+  register: hand_agent_pre_lifecycle_health
+  changed_when: false
+  failed_when: false
+
+- name: Converge hand-agent when build, runtime, config, or health requires it
+  ansible.builtin.command:
+    chdir: "{{ repo_path }}"
+    cmd: >-
+      docker compose -f infrastructure/docker/docker-compose.client.yml --profile hand up -d
+      {{ '--build' if hand_agent_image_build_needed | default(true) | bool
+         else '--force-recreate --no-build' if hand_agent_runtime_recreate_needed | default(true) | bool
+         else '--no-build' }} hand-agent
+  when: >-
+    hand_agent_image_build_needed | default(true) | bool
+    or hand_agent_runtime_recreate_needed | default(true) | bool
+    or (hand_agent_pre_lifecycle_health.status | default(-1) | int) != 200
+
+- name: Wait for hand-agent to become ready
+  ansible.builtin.uri:
+    url: "http://127.0.0.1:{{ hand_agent_rest_port | default(7074) }}/api/agent/status"
+    method: GET
+    timeout: 10
+  register: hand_agent_status_check
+  retries: 5
+  delay: 3
+  until: hand_agent_status_check.status == 200

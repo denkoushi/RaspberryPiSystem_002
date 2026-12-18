@@ -41,6 +41,7 @@ class AgentHandler(BaseHTTPRequestHandler):
             return
         body = json.dumps(
             {
+                "cameraOpen": False,
                 "readerConnected": type(self).reader_connected,
                 "message": "ready",
                 "restPort": type(self).port,
@@ -83,12 +84,12 @@ class TerminalAgentHealthProbeTest(unittest.TestCase):
         path.write_text("#!/usr/bin/env bash\nset -euo pipefail\n" + body, encoding="utf-8")
         path.chmod(0o755)
 
-    def _run(self) -> subprocess.CompletedProcess[str]:
+    def _run(self, agent="barcode-agent") -> subprocess.CompletedProcess[str]:
         return subprocess.run(
             [
                 str(PROBE),
                 "--agent",
-                "barcode-agent",
+                agent,
                 "--port",
                 str(self.server.server_port),
                 "--repository",
@@ -125,13 +126,24 @@ class TerminalAgentHealthProbeTest(unittest.TestCase):
         self._docker("printf '%064d\\n' 0 | tr 0 a\n")
 
         result = self._run()
-
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(
             result.stdout.strip(),
             f"TERMINAL_AGENT_HEALTH_OK:barcode-agent:{self.server.server_port}",
         )
         self.assertEqual(AgentHandler.requests, 2)
+
+    def test_hand_agent_requires_7074_and_accepts_an_idle_camera(self):
+        args = PROBE_MODULE._parser().parse_args([
+            "--agent", "hand-agent", "--port", "7074", "--repository", str(self.repository),
+            "--compose-file", str(self.compose),
+        ])
+        PROBE_MODULE._validate_arguments(args)
+        args.port = 7075
+        with self.assertRaisesRegex(PROBE_MODULE.ProbeError, "violates"):
+            PROBE_MODULE._validate_arguments(args)
+        PROBE_MODULE._endpoint("hand-agent", self.server.server_port)
+        self.assertEqual(AgentHandler.requests, 1)
 
     def test_container_death_before_final_observation_fails_before_endpoint(self):
         self._docker("exit 0\n")

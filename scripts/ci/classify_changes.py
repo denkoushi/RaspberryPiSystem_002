@@ -317,6 +317,13 @@ def pi4_agent_services_for_path(path: str) -> frozenset[str]:
     )
 
 
+def _pi4_agent_platforms(service: str) -> tuple[tuple[str, str], ...]:
+    # LiteRT has no ARMv7 wheel.
+    if service == "hand-agent":
+        return tuple(item for item in PI4_AGENT_PLATFORMS if item[0] == "linux/arm64")
+    return PI4_AGENT_PLATFORMS
+
+
 def pi4_agent_matrix_for_services(
     services: Iterable[str],
 ) -> list[dict[str, str]]:
@@ -325,7 +332,7 @@ def pi4_agent_matrix_for_services(
     for artifact in PI4_AGENT_ARTIFACTS:
         if artifact.service not in selected:
             continue
-        for platform, platform_tag in PI4_AGENT_PLATFORMS:
+        for platform, platform_tag in _pi4_agent_platforms(artifact.service):
             matrix.append(
                 {
                     "service": artifact.service,
@@ -339,11 +346,12 @@ def pi4_agent_matrix_for_services(
 
 
 def pi4_agent_publish_matrix() -> list[dict[str, str]]:
-    """Return every catalog agent the main push publishes as a multi-platform image."""
+    """Return every catalog agent the main push publishes with its supported platforms."""
     return [
         {
             "service": artifact.service,
             "repository": f"raspisys-{artifact.service}",
+            "platforms": ",".join(platform for platform, _ in _pi4_agent_platforms(artifact.service)),
             "dockerfile": artifact.dockerfile,
         }
         for artifact in PI4_AGENT_ARTIFACTS

@@ -47,8 +47,63 @@ type Sample = { at: number; x: number; y: number; ratio: number; imageRatio: num
 const DEAD_ZONE = 0.005;
 const LOW_GAIN = 820;
 const AIM_RADIUS = 48;
+const MAX_APPROACH_MS = 400;
+const MAX_MOVE_PX = 250;
 // 約100msで150pxを越える移動は、狙いを定めず別の的へ移っている途中とみなす。
 const MAX_AIM_SPEED = 1500;
+const HOLD_MS = 190;
+const GAP_MS = 250;
+const SPEED_WINDOW_MS = 100;
+const APPROACH_DELTA = 0.02;
+const MIN_CUTOFF = 1.2;
+const DERIVATIVE_CUTOFF = 1;
+const BETA = 0.025;
+
+// One Euro Filter (Casiez et al., 2012)。座標は px、速度は px/s。
+function oneEuroAxis() {
+  let raw = 0;
+  let filtered = 0;
+  let velocity = 0;
+  return (delta: number, origin: number, dt: number, limit: number) => {
+    if (!dt) {
+      raw = filtered = origin;
+      velocity = 0;
+      return origin;
+    }
+    const alpha = (hz: number) => 1 / (1 + 1000 / (2 * Math.PI * hz * dt));
+    raw = clamp(raw + delta, 0, limit);
+    velocity += alpha(DERIVATIVE_CUTOFF) * (delta * 1000 / dt - velocity);
+    filtered += alpha(MIN_CUTOFF + BETA * Math.abs(velocity)) * (raw - filtered);
+    return filtered;
+  };
+}
+
+// ブラウザは連続2コマ。エージェントは1コマの外れまで保留し、一致したコマでのみ確定。
+class Hold {
+  since: number | null = null;
+  missed = false;
+
+  reset() {
+    this.since = null;
+    this.missed = false;
+  }
+
+  update(matches: boolean, now: number, agent: boolean) {
+    if (!matches) {
+      if (agent && this.since !== null && !this.missed) this.missed = true;
+      else this.reset();
+      return false;
+    }
+    this.missed = false;
+    const held = this.since !== null && (!agent || now - this.since >= HOLD_MS);
+    this.since ??= now;
+    return held;
+  }
+}
+
+function movementGain(speed: number) {
+  return LOW_GAIN * (1 + 1.5 * clamp((speed - 0.3) / 0.35, 0, 1));
+}
 
 export function createSelfInspectionFingerGesture() {
   let previousBase: Point3 | null = null;
@@ -57,6 +112,8 @@ export function createSelfInspectionFingerGesture() {
   let tooFast = false;
   let intervalMs = 0;
   const trail: Sample[] = [];
+  let approach: Sample | undefined;
+  let approachingAt = 0;
   let target: HTMLElement | null = null;
   let previousScope = '';
   let previousOpen = false;
@@ -67,33 +124,52 @@ export function createSelfInspectionFingerGesture() {
   let closingFist = false;
   let pinchAt = 0;
   let pinchFolded = false;
-  // 1コマだけの見間違いで反応しないよう、同じ形が2コマ続いたときだけ切り替える。
-  let fistFrames = 0;
-  let palmFrames = 0;
-  let pinchFrames = 0;
-  let releaseFrames = 0;
+  const fist = new Hold();
+  const palm = new Hold();
+  const pinch = new Hold();
+  const release = new Hold();
+  const filterX = oneEuroAxis();
+  const filterY = oneEuroAxis();
+  const motion: { at: number; normal: ReturnType<typeof palmNormal>; base: Point3 }[] = [];
+  let lastReceived: number | undefined;
+  let waitForOpen = false;
   let pinchLow = 1;
   let previousNormal: [number, number, number] | null = null;
   let previousAt = 0;
 
   return (
-    result: HandLandmarkerResult & { heightOverWidth?: number }, now: number, open: boolean,
+    result: HandLandmarkerResult & { heightOverWidth?: number; capturedAt?: number }, receivedAt: number, open: boolean,
     resolveTarget?: (x: number, y: number, current: HTMLElement | null) => HTMLElement | null,
     scope = ''
   ) => {
+    const agent = result.capturedAt !== undefined;
+    const now = result.capturedAt ?? receivedAt;
+    const fromAgent = lastReceived !== undefined;
+    const gap = agent && lastReceived !== undefined &&
+      (now - previousAt >= GAP_MS || now < previousAt || receivedAt - lastReceived >= GAP_MS);
+    lastReceived = agent ? receivedAt : undefined;
     const scopeChanged = previousScope !== scope || previousOpen !== open;
     if (scopeChanged) {
-      if (pinching || pinchFrames) needsRelease = true;
+      if (pinching || pinch.since !== null) needsRelease = true;
       trail.length = 0;
       target = null;
       fistAt = null;
-      fistFrames = palmFrames = 0;
+      fist.reset();
+      palm.reset();
       previousScope = scope;
       previousOpen = open;
     }
     const picked = pickHand(result);
-    if (!picked) {
-      fistFrames = palmFrames = pinchFrames = releaseFrames = 0;
+    if (!picked || gap) {
+      fist.reset();
+      palm.reset();
+      pinch.reset();
+      release.reset();
+      motion.length = 0;
+      if (agent || fromAgent || waitForOpen) {
+        pinching = closingFist = false;
+        waitForOpen = agent || fromAgent;
+      }
       fistAt = null;
       previousNormal = null;
       previousBase = lastBase = pinchBase = null;
@@ -101,7 +177,7 @@ export function createSelfInspectionFingerGesture() {
       trail.length = 0;
       target = null;
       needsRelease = true;
-      return null;
+      if (!picked) return null;
     }
     const { hand, shape, ratio } = picked;
     const wrist = shape[0];
@@ -111,16 +187,17 @@ export function createSelfInspectionFingerGesture() {
     const openness = fingertips.reduce((sum, i) => sum + distance(shape[i], wrist) / distance(shape[i - 2], wrist), 0) / 4;
     const folded = openness < 0.8;
     const spread = openness > 1.0;
-    fistFrames = folded ? fistFrames + 1 : 0;
-    palmFrames = spread ? palmFrames + 1 : 0;
-    const closeBoard = open && fistFrames >= 2;
-    if (!folded) closingFist = false;
+    if (!agent) waitForOpen = false;
+    const heldFist = fist.update(!waitForOpen && folded, now, agent);
+    const heldPalm = palm.update(spread, now, agent);
+    const closeBoard = open && heldFist;
+    if (fist.since === null) closingFist = false;
     if (closeBoard) closingFist = true;
     if (open || closingFist) {
       fistAt = null;
-    } else if (fistFrames >= 2) {
+    } else if (heldFist) {
       fistAt = now;
-    } else if (fistAt !== null && palmFrames >= 2) {
+    } else if (fistAt !== null && heldPalm) {
       openBoard = now - fistAt <= 1000;
       fistAt = null;
     }
@@ -134,51 +211,78 @@ export function createSelfInspectionFingerGesture() {
     // 握りかけかどうかは見ない(ほかの指を曲げてつまむ人がいる)。
     const normal = palmNormal(shape);
     const dt = now - previousAt;
-    const turn = previousNormal && dt > 0
-      ? (Math.acos(clamp(dot(normal, previousNormal), -1, 1)) * 180 / Math.PI) / (dt / 1000)
+    // エージェントでは100ms以上離れた直近のコマから並進と回転を測る。
+    while (motion.length > 1 && now - motion[1].at >= SPEED_WINDOW_MS) motion.shift();
+    const past = motion[0];
+    const span = past ? now - past.at : 0;
+    const reference = agent ? span >= SPEED_WINDOW_MS && past.normal : previousNormal;
+    const turn = reference && dt > 0
+      ? (Math.acos(clamp(dot(normal, reference), -1, 1)) * 180 / Math.PI) / ((agent ? span : dt) / 1000)
       : 0;
     previousNormal = normal;
     previousAt = now;
     // Pi4 は約190ms周期。結果が詰まっても直前までの平均より短い時間で加速させない。
     const speedDt = Math.max(dt, intervalMs, 50);
     if (lastBase && dt > 0) {
-      const sample = clamp(dt, 50, 400);
+      const sample = clamp(dt, agent ? 1 : 50, 400);
       intervalMs = intervalMs ? (3 * intervalMs + sample) / 4 : sample;
     }
     // 映像の幅を単位にする。指の形の判定には元の座標を使う。
     const base = { x: hand[5].x, y: hand[5].y * (result.heightOverWidth ?? 3 / 4) };
+    const windowSpeed = span >= SPEED_WINDOW_MS ? distance2d(base, past.base) * 1000 / span : 0;
+    const agentGain = agent ? movementGain(windowSpeed) : 0;
+    if (agent && motion.at(-1)?.at !== now) motion.push({ at: now, normal, base });
     position ??= { x: window.innerWidth / 2, y: window.innerHeight / 2 };
     while (trail.length && now - trail[0].at > 500) trail.shift();
     const handLength = distance2d(hand[0], hand[9]);
     const imageRatio = distance2d(hand[4], hand[8]) / handLength;
     const close = ratio < 0.27 && imageRatio < 0.22;
-    pinchFrames = close && turn < 300 ? pinchFrames + 1 : 0;
-    if (pinchFrames === 1 && !wasPinching) {
-      pinchAt = now;
+    if (agent && pinch.since === null && !wasPinching) {
+      // 指が寄り始めた区間の始点を記憶。短い足踏みで隣の的に乗り換えない。
+      const last = trail.at(-1);
+      if (!last || now - approachingAt >= SPEED_WINDOW_MS ||
+          (approach && (now - approach.at > MAX_APPROACH_MS || distance2d(position, approach) > AIM_RADIUS)) ||
+          ratio > last.ratio + APPROACH_DELTA || imageRatio > last.imageRatio + APPROACH_DELTA) {
+        approach = undefined;
+      }
+      if (last && last.ratio - ratio >= APPROACH_DELTA && last.imageRatio - imageRatio >= APPROACH_DELTA) {
+        approach ??= last;
+        approachingAt = now;
+      }
+    }
+    const entering = pinch.since === null && !wasPinching;
+    const heldPinch = pinch.update(!waitForOpen && close && turn < 300, now, agent);
+    if (entering && pinch.since !== null) {
+      pinchAt = agent ? now - performance.timeOrigin : now;
       pinchFolded = folded;
       pinchBase = base;
       // 候補板を開いた直後の最初のコマでつまんだ場合も、固定位置で新しい的を拾う。
       if (scopeChanged || !lastBase) target = resolveTarget?.(position.x, position.y, null) ?? null;
-      // 立体・映像の両方で指先が寄り続けた区間の始点まで、小さなずれだけを的ごと戻す。
-      let i = trail.length - 1;
-      while (i > 0 && trail[i].ratio < trail[i - 1].ratio
-        && (trail[i - 1].imageRatio - trail[i].imageRatio) * handLength > DEAD_ZONE) i--;
-      const aim = trail[i];
-      if (i < trail.length - 1 && distance2d(position, aim) <= AIM_RADIUS) {
+      let aim = approach;
+      if (!agent) {
+        // ブラウザは従来どおり、指先が寄り続けた区間の小さなずれだけを戻す。
+        let i = trail.length - 1;
+        while (i > 0 && trail[i].ratio < trail[i - 1].ratio
+          && (trail[i - 1].imageRatio - trail[i].imageRatio) * handLength > DEAD_ZONE) i--;
+        aim = i < trail.length - 1 && distance2d(position, trail[i]) <= AIM_RADIUS ? trail[i] : undefined;
+      }
+      approach = undefined;
+      if (aim) {
         position = { x: aim.x, y: aim.y };
         target = aim.target;
       }
     }
     pinchLow = pinching ? Math.min(pinchLow, ratio) : ratio;
-    releaseFrames = ratio > 0.32 || ratio > pinchLow + 0.1 ? releaseFrames + 1 : 0;
-    if (pinchFrames >= 2) pinching = true;
-    else if (releaseFrames >= 2) {
+    const released = release.update(ratio > 0.32 || ratio > pinchLow + 0.1, now, agent);
+    if (heldPinch) pinching = true;
+    else if (released && (!waitForOpen || heldPalm)) {
       pinching = false;
       needsRelease = false;
+      waitForOpen = false;
     }
 
     let pinchStart = false;
-    const frozen = pinching || pinchFrames > 0;
+    const frozen = pinching || pinch.since !== null;
     if (!frozen) {
       // 単発の誤判定では基準を捨てず、確定したつまみを離したときだけ置き直す。
       if (wasPinching) {
@@ -192,16 +296,22 @@ export function createSelfInspectionFingerGesture() {
           target = last.target;
         }
       }
+      const rebase = !previousBase || !!pinchBase;
       pinchBase = null;
       tooFast = false;
       const length = previousBase ? distance2d(base, previousBase) : 0;
-      if (previousBase && length > DEAD_ZONE) {
+      if (agent) {
+        const scale = length ? Math.min(agentGain, MAX_MOVE_PX / length) : 0;
+        position.x = filterX(((previousBase?.x ?? base.x) - base.x) * scale, position.x, rebase ? 0 : dt, window.innerWidth);
+        position.y = filterY((base.y - (previousBase?.y ?? base.y)) * scale, position.y, rebase ? 0 : dt, window.innerHeight);
+        previousBase = base;
+      } else if (previousBase && length > DEAD_ZONE) {
         // rec1 の中央値0.19/秒では加速せず、上位1割の0.65/秒で2.5倍。誤検出も1回250pxまで。
         const speed = length * 1000 / speedDt;
-        const gain = LOW_GAIN * (1 + 1.5 * clamp((speed - 0.3) / 0.35, 0, 1));
+        const gain = movementGain(speed);
         const pixels = gain * (length - DEAD_ZONE);
         tooFast = pixels * 1000 > MAX_AIM_SPEED * speedDt;
-        const scale = Math.min(pixels, 250) / length;
+        const scale = Math.min(pixels, MAX_MOVE_PX) / length;
         position.x += (previousBase.x - base.x) * scale;
         position.y += (base.y - previousBase.y) * scale;
       }
@@ -209,19 +319,21 @@ export function createSelfInspectionFingerGesture() {
       position.x = clamp(position.x, 0, window.innerWidth);
       position.y = clamp(position.y, 0, window.innerHeight);
       target = resolveTarget?.(position.x, position.y, target) ?? null;
+      if (agent) trail.length = 0;
       trail.push({ at: now, ...position, target, imageRatio, ratio });
     } else {
       // 印を固定している間も付け根を見る。速い移動後は静止を待ち、大きくずれたら離すまで無効。
       if (pinchBase && distance2d(base, pinchBase) * LOW_GAIN >= AIM_RADIUS) needsRelease = true;
-      const settled = !tooFast || (lastBase && distance2d(base, lastBase) <= DEAD_ZONE);
-      if (pinchFrames >= 2 && !needsRelease && settled) {
+      const settled = agent ? windowSpeed * agentGain < MAX_AIM_SPEED
+        : !tooFast || (lastBase && distance2d(base, lastBase) <= DEAD_ZONE);
+      if (heldPinch && !needsRelease && settled) {
         pinchStart = true;
         needsRelease = true;
       }
     }
     lastBase = base;
     return {
-      ...position, frozen, intervalMs: intervalMs || 190, target, pinching, pinchStart, pinchAt,
+      ...position, frozen, intervalMs: intervalMs || (agent ? 33 : 190), target, pinching, pinchStart, pinchAt,
       pinchFolded: pinchFolded || folded, openBoard, closeBoard
     };
   };

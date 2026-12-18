@@ -48,7 +48,7 @@ class SignalObservation:
 
 
 # Kinds that have a status evaluation in this module (evaluate_agent / _peripheral_report).
-EVALUATED_AGENTS = ("nfc", "barcode", "torque")
+EVALUATED_AGENTS = ("nfc", "barcode", "torque", "hand")
 _ENABLED_AGENT_KEYS = frozenset({"agent", "service", "endpoint", "signals"})
 _LOCAL_ENDPOINT_PREFIX = "http://127.0.0.1:"
 
@@ -201,7 +201,7 @@ def evaluate_agent(agent: str, payload: Mapping[str, object]) -> list[SignalObse
             SignalObservation(agent, "endpoint", True, "ERROR"),
             SignalObservation(agent, "multiple", not _has_multiple_readers(payload), "WARN"),
         ]
-    if agent == "torque":
+    if agent in ("torque", "hand"):
         return [SignalObservation(agent, "endpoint", True, "ERROR")]
     raise ValueError("unknown terminal agent")
 
@@ -217,6 +217,11 @@ def _peripheral_report(
             or (agent == "barcode" and _has_multiple_readers(payload)),
             "expected": True,
         }
+    if agent == "hand":
+        # An idle camera is closed until a stream is requested.
+        opened = payload.get("cameraOpen")
+        healthy = isinstance(opened, bool) and not payload.get("lastError")
+        return {"agent": agent, "connected": healthy, "expected": True}
     if agent != "torque":
         raise ValueError("unknown terminal agent")
     lease = payload.get("leaseOwned") is True
