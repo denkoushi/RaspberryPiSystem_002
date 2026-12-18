@@ -5,7 +5,7 @@ import { mkdir, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import { pipeline } from 'node:stream/promises';
 
-import type { FastifyInstance, FastifyRequest, preHandlerHookHandler } from 'fastify';
+import type { FastifyInstance, FastifyReply, FastifyRequest, preHandlerHookHandler } from 'fastify';
 import { z } from 'zod';
 import {
   assemblyProcedureOverlayRegionInputSchema,
@@ -73,6 +73,18 @@ type AssemblyRevisionRouteOptions = {
  * Dedicated revision/overlay routes. Existing library routes remain in
  * `assembly/index.ts`; this module owns only the version editing contract.
  */
+// 応答の前に端末が切れたら、業務 LLM を待つ処理を止める。
+async function withClientDisconnectAbort<T>(reply: FastifyReply, run: (signal: AbortSignal) => Promise<T>) {
+  const abortController = new AbortController();
+  const onClose = () => { if (!reply.raw.writableEnded) abortController.abort(); };
+  reply.raw.once('close', onClose);
+  try {
+    return await run(abortController.signal);
+  } finally {
+    reply.raw.off('close', onClose);
+  }
+}
+
 export function registerAssemblyProcedureDocumentRevisionRoutes(
   app: FastifyInstance,
   options: AssemblyRevisionRouteOptions,
@@ -339,14 +351,7 @@ export function registerAssemblyProcedureDocumentRevisionRoutes(
   }, async (request, reply) => {
     const { id } = idParamsSchema.parse(request.params);
     const body = procedureDocumentReviewRequestSchema.parse(request.body);
-    const abortController = new AbortController();
-    const onClose = () => { if (!reply.raw.writableEnded) abortController.abort(); };
-    reply.raw.once('close', onClose);
-    try {
-      return await createProcedureDocumentReview({ documentId: id, ...body, signal: abortController.signal });
-    } finally {
-      reply.raw.off('close', onClose);
-    }
+    return withClientDisconnectAbort(reply, signal => createProcedureDocumentReview({ documentId: id, ...body, signal }));
   });
 
   app.post('/assembly/procedure-documents/:id/layout-suggestions', {
@@ -355,14 +360,8 @@ export function registerAssemblyProcedureDocumentRevisionRoutes(
   }, async (request, reply) => {
     const { id } = idParamsSchema.parse(request.params);
     const body = procedureLayoutSuggestionRequestSchema.parse(request.body);
-    const abortController = new AbortController();
-    const onClose = () => { if (!reply.raw.writableEnded) abortController.abort(); };
-    reply.raw.once('close', onClose);
-    try {
-      return await new ProcedureLayoutSuggestionService().suggest({ documentId: id, ...body, ...await resolveAssemblyProcedureEditWriter(request), signal: abortController.signal });
-    } finally {
-      reply.raw.off('close', onClose);
-    }
+    const writer = await resolveAssemblyProcedureEditWriter(request);
+    return withClientDisconnectAbort(reply, signal => new ProcedureLayoutSuggestionService().suggest({ documentId: id, ...body, ...writer, signal }));
   });
 
   async function readOverlayMultipart(request: FastifyRequest) {

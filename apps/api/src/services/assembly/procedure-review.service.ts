@@ -8,6 +8,7 @@ import type { Prisma } from '@prisma/client';
 import { env } from '../../config/env.js';
 import { ApiError } from '../../lib/errors.js';
 import { prisma } from '../../lib/prisma.js';
+import { loadNameMaskEmployees } from './procedure-name-mask-employees.js';
 import { createBusinessHermesSession } from '../inference/runtime/business-hermes-session.js';
 import { procedureEditConflict } from './assembly-procedure-document-page-orientation.js';
 import { createFeedbackTextCompletionPort } from './procedure-document-feedback-inference.js';
@@ -89,9 +90,7 @@ export async function createProcedureDocumentReview(
       const firstLine = text?.split(/[\r\n]/, 1)[0];
       return firstLine?.trim() ? [firstLine] : [];
     });
-    const employees = await prisma.employee.findMany({
-      orderBy: { id: 'asc' }, select: { displayName: true, lastName: true, firstName: true }
-    });
+    const employees = await loadNameMaskEmployees();
     const prompt = buildProcedureReviewPrompt({
       name: document.name, headings, elements, mask: createNameMasker(employees, reviewMaskOptions)
     });

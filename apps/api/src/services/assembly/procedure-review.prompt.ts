@@ -93,15 +93,29 @@ function originalQuote(field: Field, quote: string) {
   return { original, tokens: field.tokens.filter(token => token.start >= start && token.end <= end) };
 }
 
+function halfWidth(text: string) {
+  return text.replace(/[０-９．Ａ-Ｚａ-ｚ％＋－]/g, char => String.fromCharCode(char.charCodeAt(0) - 0xfee0)).replace(/[−‐]/g, '-');
+}
+
+// 符号と単位まで含めて比べる。数と単位の間の空白は詰める。
 function numbers(text: string) {
-  return text.replace(/[０-９．Ａ-Ｚａ-ｚ％]/g, char => String.fromCharCode(char.charCodeAt(0) - 0xfee0))
-    .match(/\d+(?:\.\d+)?[a-zA-Zμ°%度分秒回個枚本台件点箇所時間日年倍℃]{0,4}/g) ?? [];
+  return (halfWidth(text)
+    .match(/(?:(?<![0-9A-Za-z])[+\-±])?\d+(?:\.\d+)?(?:[ \t\u3000]*[a-zA-Zμ°%度分秒回個枚本台件点箇所時間日年倍℃]{1,4})?/g) ?? [])
+    .map(value => value.replace(/[ \t\u3000]+/g, ''));
 }
 
 const labelPattern = /〈作業者[A-Z]+〉/g;
 
 function labels(text: string) {
   return text.match(labelPattern) ?? [];
+}
+
+function rewrittenLines(masked: string, anchor: string, replacement: string) {
+  const start = masked.indexOf(anchor);
+  const lineStart = masked.lastIndexOf('\n', start - 1) + 1;
+  const end = start + anchor.length;
+  const lineEnd = masked.indexOf('\n', end);
+  return masked.slice(lineStart, start) + replacement + masked.slice(end, lineEnd < 0 ? masked.length : lineEnd);
 }
 
 type ValidItem = Omit<ProcedureDocumentReviewItem, 'id'>;
@@ -133,8 +147,10 @@ function validateOne(value: unknown, fields: Map<string, Field>, pageIndex: numb
   }
 
   const knownNumbers = new Set(numbers(field.text));
-  for (const text of [note, replacement ?? '', ...(choices ?? [])]) {
-    if (/専門知識|(?<![a-zA-Z0-9])[KR]\d+(?![a-zA-Z0-9])/.test(text)) return 'internal_reference';
+  // 直しは置き換えた後の行で数を見る(「幅10mm」の「0mm」を「10mm」にすると「幅110mm」になる)。
+  const replacedLines = kind === 'REWRITE' && replacement ? rewrittenLines(field.masked, anchor, replacement) : replacement ?? '';
+  for (const text of [note, replacedLines, ...(choices ?? [])]) {
+    if (/専門知識|(?<![a-zA-Z0-9])[KR]\d+(?![a-zA-Z0-9])/.test(halfWidth(text))) return 'internal_reference';
     if (labels(text).some(label => !originals.has(label))) return 'unknown_label';
     for (const line of text.split(/[\r\n]/)) {
       if (line.includes('一般例')) continue;
@@ -174,6 +190,10 @@ export function validateReviewItems(raw: string, fields: Map<string, Field>, pag
     for (const { label, original } of field.tokens) {
       if (!originals.has(label)) originals.set(label, original);
     }
+  }
+  // 紙面にもともとある「〈作業者A〉」と伏せ字が重なると、戻す相手が決まらないので使わせない。
+  for (const field of fields.values()) {
+    for (const label of labels(field.text)) originals.delete(label);
   }
   const items: ValidItem[] = [];
   const rejected: Record<string, number> = {};
