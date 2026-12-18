@@ -1,4 +1,4 @@
-import { CSV_INGEST_CHUNK_TX_OPTIONS } from '../csv-dashboard/csv-dashboard-ingest-tx-options.js';
+import { PRODUCTION_SCHEDULE_WRITE_TX_OPTIONS } from './production-schedule-write-tx-options.js';
 import { logger } from '../../lib/logger.js';
 import { acquireFkojunstStatusMailCriticalTransactionLock } from './fkojunst-status-mail-critical-lock.js';
 import { prelockPlanningSourceWrites } from './grinding-planning-board/source-row-lock.js';
@@ -102,7 +102,7 @@ export class ProgressSyncFromCsvService {
           }
         }
         return collectLaterPiecePropagationAudits(before, await readLaterPieceAuditSnapshots(tx, keys, before), params.locationKey?.trim() || '__shared__');
-      }, CSV_INGEST_CHUNK_TX_OPTIONS);
+      }, PRODUCTION_SCHEDULE_WRITE_TX_OPTIONS);
       try {
         return await execute();
       } catch (error) {

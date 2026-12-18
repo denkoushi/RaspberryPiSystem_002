@@ -1,4 +1,4 @@
-import { CSV_INGEST_CHUNK_TX_OPTIONS } from '../../csv-dashboard/csv-dashboard-ingest-tx-options.js';
+import { PRODUCTION_SCHEDULE_WRITE_TX_OPTIONS } from '../production-schedule-write-tx-options.js';
 import type { Prisma, PrismaClient } from '@prisma/client';
 import { acquireFkojunstStatusMailCriticalTransactionLock } from '../fkojunst-status-mail-critical-lock.js';
 import { encodeSessakuPieceKey, readSessakuPieceSets, sessakuPieceKeyFromRow, type SessakuPieceSet } from './piece-key.js';
@@ -38,7 +38,7 @@ export async function publishSessakuPieceSourceCreates(client: PrismaClient, row
       }
       await publishSessakuPieceProgress(tx, states);
       return createdRows;
-    }, CSV_INGEST_CHUNK_TX_OPTIONS));
+    }, PRODUCTION_SCHEDULE_WRITE_TX_OPTIONS));
   }
   return published;
 }

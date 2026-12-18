@@ -1,4 +1,4 @@
-import { CSV_INGEST_CHUNK_TX_OPTIONS } from './csv-dashboard-ingest-tx-options.js';
+import { PRODUCTION_SCHEDULE_WRITE_TX_OPTIONS } from '../production-schedule/production-schedule-write-tx-options.js';
 import { requestProductionSchedulePartNameLookupRebuild } from '../production-schedule/production-schedule-part-name-lookup-rebuild.js';
 import { readSessakuPieceSets } from '../production-schedule/sessaku-pieces/piece-key.js';
 import { publishSessakuPieceSourceCreates } from '../production-schedule/sessaku-pieces/piece-source-publication.js';
@@ -336,7 +336,7 @@ export class CsvDashboardIngestor {
                     sourceRowOrdinal: u.sourceRowOrdinal, sourceIngestRunStartedAt: u.sourceIngestRunStartedAt
                   } });
                   await publishSessakuPieceProgress(tx, states);
-                }, CSV_INGEST_CHUNK_TX_OPTIONS);
+                }, PRODUCTION_SCHEDULE_WRITE_TX_OPTIONS);
               } else await prisma.$transaction([
                 ...(isProductionScheduleDashboard ? [prelockPlanningSourceWrites(prisma, rowIds)] : []),
                 ...chunk.map((u) =>
@@ -352,7 +352,7 @@ export class CsvDashboardIngestor {
                   })
                 )
               // The default 5s limit expired during the busy morning ingest (2026-12-18 07:16 JST, P2028).
-              ], CSV_INGEST_CHUNK_TX_OPTIONS);
+              ], PRODUCTION_SCHEDULE_WRITE_TX_OPTIONS);
             }
           }
           if (isProductionScheduleDashboard) {
@@ -471,7 +471,7 @@ export class CsvDashboardIngestor {
                 const result = await this.dedupCleanupService.deleteDuplicateLosersForKeys({ ...cleanupParams, keys }, tx);
                 await publishSessakuPieceProgress(tx, states);
                 return result;
-              }, CSV_INGEST_CHUNK_TX_OPTIONS);
+              }, PRODUCTION_SCHEDULE_WRITE_TX_OPTIONS);
               deletedCount += result.deletedCount;
             }
           } else deletedCount = (await this.dedupCleanupService.deleteDuplicateLosersForKeys(cleanupParams)).deletedCount;
