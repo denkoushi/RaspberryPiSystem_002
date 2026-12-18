@@ -30,6 +30,7 @@ type CsvImportScheduleInspectorProps = {
   board: CsvImportScheduleBoardController;
   scheduleId: string;
   cron: string;
+  subjects: string[];
   showDScheduleMinutesRuns: boolean;
   isRunning: boolean;
   runDisabled: boolean;
@@ -129,6 +130,7 @@ export function CsvImportScheduleInspector({
   board,
   scheduleId,
   cron,
+  subjects,
   showDScheduleMinutesRuns,
   isRunning,
   runDisabled,
@@ -199,6 +201,13 @@ export function CsvImportScheduleInspector({
       <div className="flex items-start gap-2">
         <div className="min-w-0 flex-1">
           <h3 className="text-[15px] font-bold">{entry.name}</h3>
+          {subjects.length > 0 && (
+            <div className="mt-0.5 flex flex-wrap gap-x-2 break-all text-xs font-semibold text-slate-700">
+              {subjects.map((subject) => (
+                <span key={subject}>{subject}</span>
+              ))}
+            </div>
+          )}
           <small className="mt-0.5 block break-all font-mono text-[10.5px] font-medium text-slate-500">{entry.id}</small>
         </div>
         <button

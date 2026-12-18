@@ -8,6 +8,7 @@ import { CsvImportScheduleCreateForm } from '../../features/admin/csv-import/Csv
 import { CsvImportScheduleDetailDialog } from '../../features/admin/csv-import/CsvImportScheduleDetailDialog';
 import { CsvImportScheduleInspector } from '../../features/admin/csv-import/CsvImportScheduleInspector';
 import { CsvImportSubjectPatternSection } from '../../features/admin/csv-import/CsvImportSubjectPatternSection';
+import { scheduleGmailSubjects } from '../../features/admin/csv-import/scheduleSubjects';
 import { useCsvImportScheduleBoard } from '../../features/admin/csv-import/useCsvImportScheduleBoard';
 import { useCsvImportScheduleForm } from '../../features/admin/csv-import/useCsvImportScheduleForm';
 import { useCsvImportScheduleRun } from '../../features/admin/csv-import/useCsvImportScheduleRun';
@@ -60,6 +61,7 @@ export function CsvImportSchedulePage() {
               board={board}
               scheduleId={selectedSchedule.id}
               cron={selectedSchedule.schedule}
+              subjects={scheduleGmailSubjects(selectedSchedule, subjectPatterns, csvDashboardsData ?? [])}
               showDScheduleMinutesRuns={selectedSchedule.targets?.some(({ type }) => type === 'dScheduleMinutesGmail') ?? false}
               isRunning={run.runningScheduleIds.includes(selectedSchedule.id)}
               runDisabled={run.runningScheduleId !== null || run.runningScheduleIds.includes(selectedSchedule.id) || !selectedSchedule.enabled}

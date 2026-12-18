@@ -21,7 +21,7 @@ function ScheduleBoard() {
   const board = useCsvImportScheduleBoard([row]);
   return (
     <CsvImportScheduleBoard board={board} actions={null} inspector={
-      <CsvImportScheduleInspector board={board} scheduleId={row.id} cron={row.schedule}
+      <CsvImportScheduleInspector board={board} scheduleId={row.id} cron={row.schedule} subjects={[]}
         showDScheduleMinutesRuns={false} isRunning={false} runDisabled={false} onRun={vi.fn()} onOpenDetail={vi.fn()} />
     } />
   );
