@@ -18,6 +18,14 @@ from unittest.mock import Mock, patch
 MODULE_PATH = Path(__file__).resolve().parents[1] / "gateway-server.py"
 
 
+def sse_response(*chunks):
+    response = io.BytesIO()
+    response.status = 200
+    response.headers = {'Content-Type': 'text/event-stream'}
+    response.read1 = Mock(side_effect=[*chunks, b''])
+    return response
+
+
 def load_module():
     module_dir = str(MODULE_PATH.parent)
     if module_dir not in sys.path:
@@ -1749,7 +1757,7 @@ class BusinessDs41f1214RoutingTests(unittest.TestCase):
             self.calls.append((method, url, body, headers))
             if url.endswith('/system/resource-state'):
                 return 200, json.dumps({'businessRuntime': self.runtime}).encode(), 'application/json'
-            if url.split('?')[0].endswith('/v1/models'):
+            if url.split('?')[0].rstrip('/').endswith('/v1/models'):
                 return 200, json.dumps({'data': self.models}).encode(), 'application/json'
             return 200, b'{"model":"deepseek-v4.1-flash","choices":[]}', 'application/json'
         self.handler = self.module.make_handler(self.config, proxy)
@@ -1804,11 +1812,8 @@ class BusinessDs41f1214RoutingTests(unittest.TestCase):
         self.assertEqual(self.request(path='/v1/images/generations', payload={'prompt': 'image'})[0], 400)
 
     def test_stream_alias_on_every_chunk(self):
-        response = io.BytesIO()
-        response.status = 200
-        response.headers = {'Content-Type': 'text/event-stream'}
-        response.read1 = Mock(side_effect=[b'data: {"model":"deepseek-v4.1-flash","choices":[]}\n\n',
-            b'data: {"model":"deepseek-', b'v4.1-flash","usage":{}}\n\ndata: [DONE]\n\n', b''])
+        response = sse_response(b'data: {"model":"deepseek-v4.1-flash","choices":[]}\n\n',
+            b'data: {"model":"deepseek-', b'v4.1-flash","usage":{}}\n\ndata: [DONE]\n\n')
         with patch.object(self.module, 'business_urlopen', return_value=response) as upstream:
             status, body = self.request(payload={'model': 'system-prod-primary', 'stream': True, 'messages': []})
         self.assertEqual(status, 200)
@@ -1820,10 +1825,12 @@ class BusinessDs41f1214RoutingTests(unittest.TestCase):
         self.assertIn(b'data: [DONE]', body)
 
     def test_models_only_lists_public_alias(self):
-        status, body = self.request('GET', '/v1/models')
-        self.assertEqual(status, 200)
-        self.assertEqual(self.calls[-1][1], 'http://127.0.0.1:8000/v1/models')
-        self.assertEqual(json.loads(body), {'object': 'list', 'data': [{'id': 'system-prod-primary'}]})
+        for path in ('/v1/models', '/v1/models/'):
+            with self.subTest(path=path):
+                status, body = self.request('GET', path)
+                self.assertEqual(status, 200)
+                self.assertEqual(self.calls[-1][1], 'http://127.0.0.1:8000' + path)
+                self.assertEqual(json.loads(body), {'object': 'list', 'data': [{'id': 'system-prod-primary'}]})
 
     def test_image_routes_refused_for_every_method(self):
         for method in ('GET',):
@@ -1837,10 +1844,7 @@ class BusinessDs41f1214RoutingTests(unittest.TestCase):
         self.assertEqual(status, 200)
         self.assertEqual(self.calls[-1][1], 'http://127.0.0.1:8000/v1/models?limit=10')
         self.assertEqual(json.loads(body), {'object': 'list', 'data': [{'id': 'system-prod-primary'}]})
-        response = io.BytesIO()
-        response.status = 200
-        response.headers = {'Content-Type': 'text/event-stream'}
-        response.read1 = Mock(side_effect=[b'data: {"model":"deepseek-v4.1-flash","choices":[]}\n\ndata: [DONE]\n\n', b''])
+        response = sse_response(b'data: {"model":"deepseek-v4.1-flash","choices":[]}\n\ndata: [DONE]\n\n')
         with patch.object(self.module, 'business_urlopen', return_value=response) as upstream:
             status, body = self.request(path='/v1/chat/completions?foo=1',
                 payload={'model': 'system-prod-primary', 'stream': True, 'messages': []})

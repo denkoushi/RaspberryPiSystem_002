@@ -1909,6 +1909,7 @@ def make_handler(
                         upstream_model = SERVED
                     vllm = profile in (BUSINESS_QWEN38_PROFILE_ID, DS41F_1214_PROFILE)
                     route_path = urlsplit(self.path).path
+                    models_route = route_path.rstrip("/") == "/v1/models"
                     headers = {"Content-Type": "application/json", **auth}
                     if vllm and "/images" in route_path:
                         self._send_json(400, {"error": {"code": "image_requests_unsupported"}})
@@ -1920,8 +1921,7 @@ def make_handler(
                                 raise ValueError("invalid_request")
                             if payload.get("model", "system-prod-primary") != "system-prod-primary":
                                 raise ValueError("unsupported_model")
-                            if ((profile == DEEPSEEK_PROFILE and (business_has_unsupported_image(payload) or "/images" in route_path))
-                                    or (vllm and "/images" in route_path)):
+                            if profile == DEEPSEEK_PROFILE and (business_has_unsupported_image(payload) or "/images" in route_path):
                                 raise ValueError("image_requests_unsupported")
                             if shared is not None and private_has_unsupported_image_url(payload):
                                 raise ValueError('private_shared_image_url_unsupported')
@@ -1967,7 +1967,7 @@ def make_handler(
                                 or {rank.get("rank") for rank in ranks} != {0, 1}
                                 or any(rank.get("running") is not True or rank.get("generation") != generation for rank in ranks)):
                             raise ValueError("business_runtime_unavailable")
-                        if route_path != "/v1/models":
+                        if not models_route:
                             status, models_body, _ = proxy_impl("GET", base + "/v1/models", b"", headers)
                             models = json.loads(models_body).get("data", []) if status == 200 else []
                             if not any(isinstance(model, dict) and model.get("id") == upstream_model for model in models):
@@ -1980,7 +1980,7 @@ def make_handler(
                         if vllm and self._business_timed_out:
                             raise TimeoutError('business_request_cancelled')
                         if 200 <= status < 300:
-                            if route_path == "/v1/models":
+                            if models_route:
                                 models = json.loads(response).get("data", [])
                                 models = [{**m, "id": "system-prod-primary"} for m in models if m.get("id") == upstream_model]
                                 if not models:
