@@ -53,6 +53,10 @@ const row = (name: string) => within(screen.getByText(name, { selector: '.dgx-nm
 const openDelete = () => { fireEvent.click(screen.getByRole('button', { name: '画像モデル B のその他の操作' })); fireEvent.click(screen.getByRole('button', { name: '保存先を削除' })); };
 
 describe('DGX switch console', () => {
+  const ds1214 = {
+    id: 'business_deepseek_v41_flash_1214_tp2', displayName: 'DeepSeek V4.1 Flash 1214', expectedColdStartSec: 1800,
+  };
+
   it('shows the active row, switches, censorship chips and no intent or start button', async () => {
     const { container } = mount(); await loaded();
     expect(row('モデル A').getByText('稼働中')).toBeInTheDocument();
@@ -68,6 +72,27 @@ describe('DGX switch console', () => {
     expect(screen.getByText('検閲なしは個人用のため非表示')).toBeInTheDocument();
     expect(container.textContent).not.toMatch(/internal-|業務モデル|RETURN_TO_BUSINESS|not_observed|insufficient_memory|DGX_RESOURCE_|Strict Ready|指紋|KB-/);
   });
+  it('shows the estimated AI downtime when confirming a 1214 switch', async () => {
+    const data = overview();
+    Object.assign(data.modelProfiles[1], ds1214);
+    mount(data); await loaded();
+    const target = row(ds1214.displayName);
+    fireEvent.click(target.getByRole('button', { name: '切り替える' }));
+    expect(target.getByText('切り替え中は AI 機能が約30分止まります')).toBeInTheDocument();
+  });
+
+  it('distinguishes DeepSeek 1214 and shows its initial startup estimate', async () => {
+    const data = overview();
+    data.modelProfiles.push(
+      { ...data.modelProfiles[1], id: 'business_deepseek_v41_flash_tp2', displayName: 'DeepSeek V4.1 Flash' },
+      { ...data.modelProfiles[1], ...ds1214 },
+    );
+    mount(data); await loaded();
+    expect(row('DeepSeek V4.1 Flash').queryByText('初回起動 約30分')).not.toBeInTheDocument();
+    expect(row(ds1214.displayName).getByText('初回起動 約30分')).toBeInTheDocument();
+    expect(row(ds1214.displayName).getByRole('button', { name: '切り替える' })).toBeEnabled();
+  });
+
   it('shows the business Qwen row without a censorship chip', async () => {
     const data = overview();
     data.modelProfiles.push({ ...data.modelProfiles[1], id: 'business_qwen38_flash_next_orcarouter_fp8_tp2',

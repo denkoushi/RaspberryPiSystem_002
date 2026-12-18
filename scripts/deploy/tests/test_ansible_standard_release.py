@@ -670,6 +670,7 @@ class StandardReleaseAnsibleTests(unittest.TestCase):
         # The business GLM/DeepSeek switch flag reaches the API the same way, off unless the inventory sets it
         self.assertIn("api_business_deepseek_switch_enabled | default(false)", bindings["BUSINESS_DEEPSEEK_SWITCH_ENABLED"])
         self.assertIn("api_business_qwen38_switch_enabled | default(false)", bindings["BUSINESS_QWEN38_SWITCH_ENABLED"])
+        self.assertIn("api_business_ds41f_1214_switch_enabled | default(false)", bindings["BUSINESS_DS41F_1214_SWITCH_ENABLED"])
         # The sessaku piece creation gate reaches the API the same way, off unless the inventory sets it
         self.assertIn("api_sessaku_pieces_create_enabled | default(false)", bindings["SESSAKU_PIECES_CREATE_ENABLED"])
         # The DGX backup notice flag reaches the API the same way, off unless the inventory sets it

@@ -3,7 +3,7 @@ import { performance } from 'node:perf_hooks';
 import { logger } from '../../../lib/logger.js';
 
 import type { InferenceProviderDefinition } from '../config/inference-provider.types.js';
-import { isBusinessRuntimeUseCase, resolveBusinessRuntimeStartProfile } from '../config/business-profile-intent.js';
+import { isBusinessProfileSwitchEnabled, isBusinessRuntimeUseCase, resolveBusinessRuntimeStartProfile } from '../config/business-profile-intent.js';
 import {
   buildRuntimeStartRequestBody,
   fetchDgxActiveModelState,
@@ -119,8 +119,12 @@ export class HttpOnDemandLocalLlmRuntimeController implements LocalLlmRuntimeCon
   /** 共有 controller の HTTP ready（/start + health probe）。用途別 capability は ensureReady 側で検証する。 */
   private async startSharedRuntimeUntilHttpHealthy(useCase: LocalLlmRuntimeUseCase): Promise<void> {
     const started = performance.now();
+    const restore = this.usesBusinessSelection(useCase);
+    const watch1214 = restore && isBusinessProfileSwitchEnabled(
+      'business_deepseek_v41_flash_1214_tp2', this.deps.runtimeIntentEnv
+    );
     await this.postStart(useCase, started);
-    await this.pollHealthUntilReady(useCase, started);
+    await this.pollHealthUntilReady(useCase, started, watch1214);
     log.info(
       {
         useCase,
@@ -131,19 +135,35 @@ export class HttpOnDemandLocalLlmRuntimeController implements LocalLlmRuntimeCon
     );
   }
 
+  private fetchBusinessState() {
+    return fetchDgxActiveModelState({
+      fetchImpl: this.deps.fetchImpl,
+      modelProfilesBaseUrl: this.deps.healthCheckBaseUrl,
+      llmToken: this.deps.llmToken,
+      timeoutMs: Math.min(10_000, this.deps.readyTimeoutMs),
+    });
+  }
+
+  private async check1214Transition(): Promise<boolean | undefined> {
+    const current = await this.fetchBusinessState().catch(() => null);
+    const state = current?.state;
+    // Keep the longer deadline when DGX cannot report the selection yet.
+    if (!state?.selectedBusinessProfileId) return undefined;
+    if (state.selectedBusinessProfileId !== 'business_deepseek_v41_flash_1214_tp2') return false;
+    if (state.businessTransition === 'failed') {
+      throw new Error('LocalLlmRuntimeControl: DeepSeek 1214 transition failed');
+    }
+    return true;
+  }
+
   private async ensureUseCaseProfileReadiness(useCase: LocalLlmRuntimeUseCase): Promise<void> {
     if (this.usesBusinessSelection(useCase)) {
-      const current = await fetchDgxActiveModelState({ fetchImpl: this.deps.fetchImpl,
-        modelProfilesBaseUrl: this.deps.healthCheckBaseUrl, llmToken: this.deps.llmToken,
-        timeoutMs: Math.min(10_000, this.deps.readyTimeoutMs) });
+      const current = await this.fetchBusinessState();
       if (!current.state || current.state.businessTransition !== 'ready' ||
           !current.state.selectedBusinessProfileId || current.activeProfileId !== current.state.selectedBusinessProfileId) {
         throw new Error('LocalLlmRuntimeControl: selected business runtime is unavailable');
       }
-      if (current.state.selectedBusinessProfileId === 'business_qwen38_flash_next_orcarouter_fp8_tp2' &&
-          !this.deps.runtimeIntentEnv.businessQwen38SwitchEnabled) {
-        throw new Error('LocalLlmRuntimeControl: selected business Qwen runtime is disabled');
-      }
+      this.assertSwitchEnabled(current.state.selectedBusinessProfileId);
       assertRuntimeCapabilitiesForUseCase(current.state, useCase);
       return;
     }
@@ -171,15 +191,19 @@ export class HttpOnDemandLocalLlmRuntimeController implements LocalLlmRuntimeCon
     return Boolean(this.deps.provider && this.deps.runtimeIntentEnv.businessDeepseekSwitchEnabled && isBusinessRuntimeUseCase(useCase));
   }
 
+  private assertSwitchEnabled(id: string): void {
+    if (!isBusinessProfileSwitchEnabled(id, this.deps.runtimeIntentEnv)) {
+      const model = id === 'business_qwen38_flash_next_orcarouter_fp8_tp2' ? 'Qwen' : 'DeepSeek 1214';
+      throw new Error(`LocalLlmRuntimeControl: selected business ${model} runtime is disabled`);
+    }
+  }
+
   private async postStart(useCase: LocalLlmRuntimeUseCase, batchStarted: number): Promise<string | undefined> {
     const profileId = this.deps.provider
       ? resolveRuntimeStartProfileIdForUseCase(useCase, this.deps.runtimeIntentEnv, this.deps.provider)
       : undefined;
     const sendProfile = shouldSendRuntimeStartProfileId(this.deps.runtimeIntentEnv, profileId);
-    if (profileId === 'business_qwen38_flash_next_orcarouter_fp8_tp2' &&
-        !(this.deps.runtimeIntentEnv.businessDeepseekSwitchEnabled && this.deps.runtimeIntentEnv.businessQwen38SwitchEnabled)) {
-      throw new Error('LocalLlmRuntimeControl: selected business Qwen runtime is disabled');
-    }
+    if (profileId) this.assertSwitchEnabled(profileId);
     const body = this.usesBusinessSelection(useCase) ? { reason: 'business-restore' }
       : buildRuntimeStartRequestBody({ useCase, sendProfile, profileId });
     const profileSource = this.deps.provider
@@ -287,11 +311,18 @@ export class HttpOnDemandLocalLlmRuntimeController implements LocalLlmRuntimeCon
     );
   }
 
-  private async pollHealthUntilReady(useCase: LocalLlmRuntimeUseCase, batchStarted: number): Promise<void> {
-    const deadline = batchStarted + this.deps.readyTimeoutMs;
+  private async pollHealthUntilReady(useCase: LocalLlmRuntimeUseCase, batchStarted: number, watch1214: boolean): Promise<void> {
+    let is1214 = watch1214 ? await this.check1214Transition() : false;
+    const deadline = () => batchStarted + (is1214 === false ? this.deps.readyTimeoutMs : 2_160_000);
+    const waitForNextProbe = async () => {
+      await new Promise((r) => setTimeout(r, this.deps.healthPollIntervalMs));
+      if (is1214 !== false && performance.now() < deadline()) {
+        is1214 = await this.check1214Transition();
+      }
+    };
     const simpleProbeUrl = this.deps.optionalSimpleHealthProbeUrl?.trim();
     if (simpleProbeUrl) {
-      while (performance.now() < deadline) {
+      while (performance.now() < deadline()) {
         try {
           const perReqMs = Math.min(10_000, Math.max(1000, this.deps.readyTimeoutMs));
           const signal = AbortSignal.timeout(perReqMs);
@@ -304,7 +335,7 @@ export class HttpOnDemandLocalLlmRuntimeController implements LocalLlmRuntimeCon
         } catch {
           // retry
         }
-        await new Promise((r) => setTimeout(r, this.deps.healthPollIntervalMs));
+        await waitForNextProbe();
       }
       log.error(
         {
@@ -350,7 +381,7 @@ export class HttpOnDemandLocalLlmRuntimeController implements LocalLlmRuntimeCon
           }
       : { method: 'GET' };
 
-    while (performance.now() < deadline) {
+    while (performance.now() < deadline()) {
       try {
         const perReqMs = Math.min(10_000, Math.max(1000, this.deps.readyTimeoutMs));
         const signal = AbortSignal.timeout(perReqMs);
@@ -381,7 +412,7 @@ export class HttpOnDemandLocalLlmRuntimeController implements LocalLlmRuntimeCon
         }
         // retry
       }
-      await new Promise((r) => setTimeout(r, this.deps.healthPollIntervalMs));
+      await waitForNextProbe();
     }
     log.error(
       {

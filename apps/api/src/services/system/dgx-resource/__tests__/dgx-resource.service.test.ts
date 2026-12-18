@@ -57,6 +57,7 @@ function setup() {
 const original = {
   BUSINESS_DEEPSEEK_SWITCH_ENABLED: env.BUSINESS_DEEPSEEK_SWITCH_ENABLED,
   BUSINESS_QWEN38_SWITCH_ENABLED: env.BUSINESS_QWEN38_SWITCH_ENABLED,
+  BUSINESS_DS41F_1214_SWITCH_ENABLED: env.BUSINESS_DS41F_1214_SWITCH_ENABLED,
   LOCAL_LLM_RUNTIME_MODE: env.LOCAL_LLM_RUNTIME_MODE,
   LOCAL_LLM_RUNTIME_CONTROL_START_URL: env.LOCAL_LLM_RUNTIME_CONTROL_START_URL,
   LOCAL_LLM_RUNTIME_CONTROL_STOP_URL: env.LOCAL_LLM_RUNTIME_CONTROL_STOP_URL,
@@ -71,6 +72,7 @@ beforeEach(() => {
   Object.assign(env, {
     BUSINESS_DEEPSEEK_SWITCH_ENABLED: false,
     BUSINESS_QWEN38_SWITCH_ENABLED: false,
+    BUSINESS_DS41F_1214_SWITCH_ENABLED: false,
     LOCAL_LLM_RUNTIME_MODE: 'on_demand',
     LOCAL_LLM_RUNTIME_CONTROL_START_URL: 'http://dgx.test/start',
     LOCAL_LLM_RUNTIME_CONTROL_STOP_URL: 'http://dgx.test/stop',
@@ -369,51 +371,117 @@ describe('business switch capability gate', () => {
     const modelProfileId = 'business_glm53_flash_fp4_tp2';
     test.profile.id = modelProfileId;
     test.upstream.activeProfileId = modelProfileId;
-    await test.svc.executeAction({ type: 'RETURN_TO_BUSINESS', modelProfileId });
-    await vi.runAllTimersAsync();
-    const call = test.fetchImpl.mock.calls.find(([url]) => String(url).endsWith('/start'));
-    expect(JSON.parse(String(call?.[1]?.body))).toEqual({ reason: 'business-model-selection', modelProfileId });
+    await expectSuccessfulSelection(test, modelProfileId);
     expect(getBusinessProfileIntentStore().getModelProfileId()).toBe('stale-env-glm');
-    expect(test.stateStore.getBusinessReturn().state).toBe('succeeded');
   });
 });
 
 
-describe('business Qwen selection gate', () => {
-  const qwen = 'business_qwen38_flash_next_orcarouter_fp8_tp2';
-  it.each([[false, false], [false, true], [true, false]])('rejects Qwen with flags %s/%s', async (deepseek, qwenEnabled) => {
+const ds1214 = 'business_deepseek_v41_flash_1214_tp2';
+const qwen = 'business_qwen38_flash_next_orcarouter_fp8_tp2';
+
+function setupSupportedModel(id: string, censored: boolean) {
+  env.BUSINESS_DEEPSEEK_SWITCH_ENABLED = true;
+  env.BUSINESS_QWEN38_SWITCH_ENABLED = true;
+  env.BUSINESS_DS41F_1214_SWITCH_ENABLED = true;
+  const test = setup();
+  Object.assign(test.profile, { id, censored });
+  test.upstream.activeProfileId = id;
+  const originalFetch = test.fetchImpl.getMockImplementation()!;
+  test.fetchImpl.mockImplementation(async (input, init) => String(input).endsWith('/system/business-model-switch-capability')
+    ? Response.json({ enabled: true, contractVersion: 1, supportedBusinessProfileIds: [id] }) : originalFetch(input, init));
+  return test;
+}
+
+async function expectSuccessfulSelection(test: ReturnType<typeof setup>, id: string) {
+  await test.svc.executeAction({ type: 'RETURN_TO_BUSINESS', modelProfileId: id });
+  await vi.runAllTimersAsync();
+  const call = test.fetchImpl.mock.calls.find(([url]) => String(url).endsWith('/start'));
+  expect(JSON.parse(String(call?.[1]?.body))).toEqual({ reason: 'business-model-selection', modelProfileId: id });
+  expect(test.stateStore.getBusinessReturn().state).toBe('succeeded');
+}
+
+describe.each([
+  [qwen, 'BUSINESS_QWEN38_SWITCH_ENABLED', false],
+  [ds1214, 'BUSINESS_DS41F_1214_SWITCH_ENABLED', true],
+] as const)('business selection gate %s', (id, flag, censored) => {
+  it.each([[false, false], [false, true], [true, false]])('rejects model with flags %s/%s', async (deepseek, enabled) => {
     env.BUSINESS_DEEPSEEK_SWITCH_ENABLED = deepseek;
-    env.BUSINESS_QWEN38_SWITCH_ENABLED = qwenEnabled;
-    const test = setup(); test.profile.id = qwen;
+    env[flag] = enabled;
+    const test = setup(); test.profile.id = id;
     expect((await test.svc.getOverview()).modelProfiles).toEqual([]);
-    await expect(test.svc.executeAction({ type: 'RETURN_TO_BUSINESS', modelProfileId: qwen })).rejects.toMatchObject({ statusCode: 409 });
+    await expect(test.svc.executeAction({ type: 'RETURN_TO_BUSINESS', modelProfileId: id })).rejects.toMatchObject({ statusCode: 409 });
     expect(test.fetchImpl.mock.calls.some(([url]) => String(url).endsWith('/start'))).toBe(false);
   });
-  it('rejects Qwen on old CP while keeping GLM/DeepSeek selectable', async () => {
+  it('rejects model on old CP while keeping GLM/DeepSeek selectable', async () => {
     env.BUSINESS_DEEPSEEK_SWITCH_ENABLED = true;
-    env.BUSINESS_QWEN38_SWITCH_ENABLED = true;
-    const test = setup(); test.profile.id = qwen; test.profile.censored = false;
+    env[flag] = true;
+    const test = setup(); test.profile.id = id; test.profile.censored = censored;
     test.upstream.profiles.push(...['business_glm53_flash_fp4_tp2', 'business_deepseek_v41_flash_tp2']
       .map((id) => ({ ...test.profile, id, censored: true })));
     const profiles = (await test.svc.getOverview()).modelProfiles;
     expect(profiles.map((p) => [p.id, p.startable, p.censored])).toEqual([
-      [qwen, false, false], ['business_glm53_flash_fp4_tp2', true, true], ['business_deepseek_v41_flash_tp2', true, true],
+      [id, false, censored], ['business_glm53_flash_fp4_tp2', true, true], ['business_deepseek_v41_flash_tp2', true, true],
     ]);
-    await expect(test.svc.executeAction({ type: 'RETURN_TO_BUSINESS', modelProfileId: qwen })).rejects.toMatchObject({ statusCode: 409 });
+    await expect(test.svc.executeAction({ type: 'RETURN_TO_BUSINESS', modelProfileId: id })).rejects.toMatchObject({ statusCode: 409 });
     expect(test.fetchImpl.mock.calls.some(([url]) => String(url).endsWith('/start'))).toBe(false);
   });
-  it('selects Qwen only with both flags and CP support', async () => {
-    env.BUSINESS_DEEPSEEK_SWITCH_ENABLED = true;
-    env.BUSINESS_QWEN38_SWITCH_ENABLED = true;
-    const test = setup(); test.profile.id = qwen; test.profile.censored = false; test.upstream.activeProfileId = qwen;
-    const originalFetch = test.fetchImpl.getMockImplementation()!;
-    test.fetchImpl.mockImplementation(async (input, init) => String(input).endsWith('/system/business-model-switch-capability')
-      ? Response.json({ enabled: true, contractVersion: 1, supportedBusinessProfileIds: [qwen] }) : originalFetch(input, init));
-    expect((await test.svc.getOverview()).modelProfiles[0]).toMatchObject({ id: qwen, censored: false, startable: true });
-    await test.svc.executeAction({ type: 'RETURN_TO_BUSINESS', modelProfileId: qwen });
+  it('reads capability once per overview and again for selection', async () => {
+    const test = setupSupportedModel(id, censored);
+    const other = id === qwen ? ds1214 : qwen;
+    test.upstream.profiles.push({ ...test.profile, id: other }, { ...test.profile, id: 'business_deepseek_v41_flash_tp2' });
+    if (id === ds1214) {
+      Object.assign(test.upstream.state, { selectedBusinessProfileId: id, selectionRevision: 1, businessTransition: 'ready' });
+    }
+    const capabilityCalls = () => test.fetchImpl.mock.calls.filter(([url]) => String(url).endsWith('/system/business-model-switch-capability'));
+    expect((await test.svc.getOverview()).modelProfiles).toMatchObject([
+      { id, censored, startable: true }, { id: other, startable: false }, { id: 'business_deepseek_v41_flash_tp2', startable: true },
+    ]);
+    expect(capabilityCalls()).toHaveLength(1);
+    await expectSuccessfulSelection(test, id);
+    expect(capabilityCalls()).toHaveLength(2);
+  });
+});
+
+describe('business DeepSeek 1214 selection gate', () => {
+  it.each([undefined, 'loading', 'failed'])('checks 1214 transition %s before accepting healthy probes', async (transition) => {
+    const test = setupSupportedModel(ds1214, true);
+    if (transition) Object.assign(test.upstream.state, {
+      selectedBusinessProfileId: ds1214, selectionRevision: 1, businessTransition: transition,
+    });
+    env.LOCAL_LLM_RUNTIME_HEALTH_POLL_INTERVAL_MS = 900_000;
+    const started = Date.now();
+    await test.svc.executeAction({ type: 'RETURN_TO_BUSINESS', modelProfileId: ds1214 });
     await vi.runAllTimersAsync();
-    const call = test.fetchImpl.mock.calls.find(([url]) => String(url).endsWith('/start'));
-    expect(JSON.parse(String(call?.[1]?.body))).toEqual({ reason: 'business-model-selection', modelProfileId: qwen });
-    expect(test.stateStore.getBusinessReturn().state).toBe('succeeded');
+    const result = test.stateStore.getBusinessReturn();
+    expect(result.state).toBe('failed');
+    if (transition === 'failed') {
+      expect(Date.now() - started).toBeLessThan(900_000);
+      expect(result.failureReasonJa).not.toContain('時間内');
+      expect(test.fetchImpl.mock.calls.filter(([url]) => String(url).endsWith('/start'))).toHaveLength(1);
+    } else {
+      expect(result.failureReasonJa).toContain('時間内');
+    }
+  });
+
+  it.each([
+    [false, 'available', false],
+    [undefined, 'available', false],
+    [true, 'unavailable', false],
+    [true, 'available', true],
+  ] as const)('checks 1214 enabled=%s and status=%s', async (enabled, status, startable) => {
+    const test = setupSupportedModel(ds1214, true);
+    Object.assign(test.profile, { enabled, status, expectedColdStartSec: 1800 });
+    Object.assign(test.upstream.state, {
+      selectedBusinessProfileId: ds1214, selectionRevision: 1, businessTransition: 'ready',
+    });
+    expect((await test.svc.getOverview()).modelProfiles[0]).toMatchObject({ id: ds1214, expectedColdStartSec: 1800, startable });
+    if (!startable) {
+      await expect(test.svc.executeAction({ type: 'RETURN_TO_BUSINESS', modelProfileId: ds1214 })).rejects.toMatchObject({ statusCode: 409 });
+      return;
+    }
+    // The second ready observation arrives after the normal 100 ms timeout.
+    env.LOCAL_LLM_RUNTIME_HEALTH_POLL_INTERVAL_MS = 1_800_000;
+    await expectSuccessfulSelection(test, ds1214);
   });
 });
