@@ -1053,6 +1053,19 @@ class BusinessSwitchContractTests(unittest.TestCase):
             self.assertEqual(self.request('/stop-force')[0], 200)
         self.assertEqual(stopped[0], ('blue-stop', {'DGX_BUSINESS_GENERATION': 'current'}, 'idle'))
 
+    def test_1214_sharing_withdraw_write_failure_still_stops_both_backends_and_fails(self):
+        from unittest.mock import patch
+        profile = self.install_1214_manifest()
+        self.state.write_text(json.dumps(dict(self.state_value(), modelProfileId=profile, activeProfileId=profile,
+            selectedBusinessProfileId=profile, businessTransition='ready', businessGeneration='current', selectionRevision=4)))
+        stopped = []
+        self.handler = self.module.make_handler(self.config, lambda cmd, env=None: stopped.append(cmd))
+        with patch.dict('os.environ', BUSINESS_DS41F_1214_SWITCH_ENABLED='1', DGX_PRIVATE_SHARED_DS41F_1214_ENABLED='1'), \
+                patch.object(self.module, 'replace_active_payload', side_effect=[OSError('disk'), None, None]):
+            status, body = self.request('/stop-force')
+        self.assertEqual((status, body['code']), (503, 'business_runtime_stop_unverified'))
+        self.assertEqual(stopped, ['blue-stop', 'green-stop'])
+
     def test_1214_monitor_stops_after_two_terminal_observations(self):
         from unittest.mock import patch
         import business_ds41f_1214 as ds

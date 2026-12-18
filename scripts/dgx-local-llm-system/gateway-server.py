@@ -62,7 +62,7 @@ from typing import Callable
 from glm_runtime_config import glm_runtime_config
 from business_tensorfold import ssh_command
 from business_diagnostics import log_business_failure  # noqa: E402
-from active_model_state import (active_model_state_to_api, read_active_model_state, business_switch_enabled,
+from active_model_state import (running_profile_id, active_model_state_to_api, read_active_model_state, business_switch_enabled,
     business_selection_state, business_state_lock, replace_active_payload, GLM_PROFILE, DEEPSEEK_PROFILE,
     BUSINESS_QWEN38_PROFILE_ID, business_qwen38_switch_enabled,
     DS41F_1214_PROFILE, business_ds41f_1214_switch_enabled,
@@ -462,7 +462,7 @@ def business_routing_required(config: GatewayConfig) -> bool:
 
 def business_route(config: GatewayConfig) -> tuple[str, dict[str, str], str]:
     state = business_selection_state(config.active_model_state_path)
-    profile = state.get("modelProfileId") or state.get("activeProfileId")
+    profile = running_profile_id(state)
     active = read_active_model_state(config.active_model_state_path)
     generation = state.get("businessGeneration")
     legacy_glm = (not generation and state["selectedBusinessProfileId"] == GLM_PROFILE

@@ -24,6 +24,10 @@ BUSINESS_QWEN38_PROFILE_ID = "business_qwen38_flash_next_orcarouter_fp8_tp2"
 BUSINESS_PROFILES = {GLM_PROFILE, DEEPSEEK_PROFILE, DS41F_1214_PROFILE, BUSINESS_QWEN38_PROFILE_ID}
 
 
+def running_profile_id(state: dict):
+    return state.get("modelProfileId") or state.get("activeProfileId")
+
+
 def business_switch_enabled() -> bool:
     return os.environ.get("BUSINESS_DEEPSEEK_SWITCH_ENABLED", "") in {"true", "1"}
 
@@ -157,7 +161,7 @@ def business_selection_state(path: str, registry_root: str | None = None) -> dic
     from model_profiles import validate_startable_profile, BusinessRestoreUnavailableError
     try:
         body = json.loads(Path(path).read_text())
-        active = body.get("modelProfileId") or body.get("activeProfileId")
+        active = running_profile_id(body)
         if "selectedBusinessProfileId" not in body:
             if registry_root is None or active not in BUSINESS_PROFILES or read_active_model_state(path) is None:
                 raise ValueError("valid active business state required")
@@ -279,7 +283,7 @@ def read_active_model_state(path: str) -> ActiveModelState | None:
     body = json.loads(target.read_text(encoding="utf-8"))
     if not isinstance(body, dict):
         return None
-    profile_id = body.get("modelProfileId") or body.get("activeProfileId")
+    profile_id = running_profile_id(body)
     display_name = body.get("displayNameJa")
     backend = body.get("backend")
     served_alias = body.get("servedAlias")
