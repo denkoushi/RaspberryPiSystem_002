@@ -447,7 +447,8 @@ def business_route(config: GatewayConfig) -> tuple[str, dict[str, str], str]:
             raise ValueError("business_upstream_key_missing")
         return "http://192.168.100.11:8889", {"Authorization": "Bearer " + key}, profile
     if profile == DS41F_1214_PROFILE and business_ds41f_1214_switch_enabled():
-        return "http://127.0.0.1:8000", {}, profile
+        from business_ds41f_1214 import BASE_URL
+        return BASE_URL, {}, profile
     if profile == BUSINESS_QWEN38_PROFILE_ID and business_qwen38_switch_enabled():
         return "http://127.0.0.1:38083", {}, profile
     raise ValueError("business_runtime_unavailable")
@@ -1909,6 +1910,9 @@ def make_handler(
                     vllm = profile in (BUSINESS_QWEN38_PROFILE_ID, DS41F_1214_PROFILE)
                     route_path = urlsplit(self.path).path
                     headers = {"Content-Type": "application/json", **auth}
+                    if vllm and "/images" in route_path:
+                        self._send_json(400, {"error": {"code": "image_requests_unsupported"}})
+                        return
                     if method == "POST":
                         try:
                             payload = json.loads(body)

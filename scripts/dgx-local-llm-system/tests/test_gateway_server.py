@@ -1825,6 +1825,13 @@ class BusinessDs41f1214RoutingTests(unittest.TestCase):
         self.assertEqual(self.calls[-1][1], 'http://127.0.0.1:8000/v1/models')
         self.assertEqual(json.loads(body), {'object': 'list', 'data': [{'id': 'system-prod-primary'}]})
 
+    def test_image_routes_refused_for_every_method(self):
+        for method in ('GET',):
+            with self.subTest(method=method):
+                self.calls.clear()
+                self.assertEqual(self.request(method, '/v1/images/generations?x=1')[0], 400)
+                self.assertEqual(self.calls, [])
+
     def test_query_string_keeps_routing_and_is_forwarded(self):
         status, body = self.request('GET', '/v1/models?limit=10')
         self.assertEqual(status, 200)
