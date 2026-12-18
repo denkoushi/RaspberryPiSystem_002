@@ -57,7 +57,7 @@ from active_model_state import (active_model_state_to_api, read_active_model_sta
     business_switch_enabled, business_qwen38_switch_enabled, business_loading_matches, business_selection_state, business_state_lock, replace_active_payload,
     BUSINESS_PROFILES, DEEPSEEK_PROFILE, GLM_PROFILE, BUSINESS_QWEN38_PROFILE_ID, BusinessLockTimeout,
     DS41F_1214_PROFILE, business_ds41f_1214_switch_enabled,
-    business_force_drain, positive_env_seconds, control_command_timeout, control_request_budget,
+    business_draining, business_force_drain, positive_env_seconds, control_command_timeout, control_request_budget,
     _control_request, request_timeout)  # noqa: E402
 from model_profiles import (  # noqa: E402
     BusinessRestoreUnavailableError,
@@ -328,8 +328,13 @@ def business_runtime_status(config: ControlConfig) -> dict:
             os.environ.get("DGX_PRIVATE_SHARED_DEEPSEEK_ENABLED", "") in {"true", "1"}
             and state["businessTransition"] == "ready" and not state.get("businessFailureReason")))
     elif state["selectedBusinessProfileId"] == DS41F_1214_PROFILE:
-        from business_ds41f_1214 import runtime_status as ds_status
-        result = ds_status(generation)
+        from business_ds41f_1214 import runtime_status as ds_status, sharing_enabled
+        sharing = (sharing_enabled() and business_ds41f_1214_switch_enabled()
+                   and (state.get('modelProfileId') or state.get('activeProfileId')) == DS41F_1214_PROFILE
+                   and state.get('activeProfileId', DS41F_1214_PROFILE) == DS41F_1214_PROFILE
+                   and state['businessTransition'] == 'ready' and not state.get('businessFailureReason')
+                   and not business_draining(config.active_model_state_path))
+        result = ds_status(generation, selection_revision=state['selectionRevision'] if sharing else None)
         if (state["businessTransition"] == "loading" and not result["launcherStopped"]
                 and not result["failureReason"] and not all(r["running"] for r in result["ranks"])):
             # CP treats a split pair as failed and an idle pair as releasable.
@@ -419,7 +424,7 @@ def monitor_business_ready(config: ControlConfig, identity: tuple, profile: Mode
                     if not business_loading_matches(state, identity):
                         return
                     if ds1214:
-                        require_running(identity[2], bind=True)
+                        require_running(identity[2], bind=True, selection_revision=identity[1])
                     if profile.id == BUSINESS_QWEN38_PROFILE_ID:
                         # The Qwen monitor is registered only after record_generation succeeds.
                         if stop_rank_logs is None:
@@ -776,6 +781,12 @@ def make_handler(config: ControlConfig, command_runner: CommandRunner = run_shel
                 backend, source = ("blue", "recovery") if recovery else resolve_effective_backend(config)
                 # Selection never changes on a private stop or recovery stop.
                 command = resolve_command(config, self.path[1:], backend)
+                if (state.get("modelProfileId") == DS41F_1214_PROFILE and state["businessTransition"] == "ready"
+                        and (self.path == "/stop-force" or command != ":")):
+                    from business_ds41f_1214 import sharing_enabled
+                    if sharing_enabled():
+                        state["businessTransition"] = "idle"
+                        replace_active_payload(config.active_model_state_path, state)
                 try:
                     if self.path == "/stop-force" or command != ":":
                         capture_qwen_rank_exit(config, state=None if recovery else state)

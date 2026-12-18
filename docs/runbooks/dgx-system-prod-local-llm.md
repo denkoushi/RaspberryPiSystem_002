@@ -121,6 +121,19 @@ prefix / mm / encoder reset 全体の期限は10秒（prefix の false は0.5秒
 rollback はフラグを維持して停止証明→GLM 選択→ready 確認の後に CP / 業務フラグを無効にする。
 Qwen フラグを切る前に、画面で GLM か DeepSeek に切り替えておく（Qwen 選択のまま切ると業務 LLM は自動では戻らず 503 になる）。
 
+業務 DeepSeek V4.1 Flash 1214 の共用は control / gateway の `DGX_PRIVATE_SHARED_DS41F_1214_ENABLED`（既定 false）で個別に制御する。
+両方に CP と合意した次の値を設定する。既定は両方とも空で、片方でも空または不一致なら証明を出さない。
+
+- `DGX_PRIVATE_SHARED_DS41F_1214_WEIGHTS_REVISION` は両台で検証した26ファイルの SHA-256 一覧から算出する `weightsRevision`。
+- `DGX_PRIVATE_SHARED_DS41F_1214_RUNTIME_IDENTITY` は `business_ds41f_1214._runtime_identity` が算出する
+  `vllm:ds41f_1214_tp2:8000:sha256:<digest>`。kit、設定、memguard、image ID と両 rank の実行パス、引数、環境、マウントを含む。
+  信頼済みの構成で外部 KV 保存・会話保存・要求応答ログがなく、マウントが静的資産の読み取り専用に限られることを事前に確認する。
+
+フラグを有効にして起動した世代で、両 rank の vLLM 直接起動、dev mode、prefix caching、mm processor cache 0、Docker log driver none、
+起動ログの書き込み終了と ready を確認してから、認証済み gateway の `GET /system/resource-state` に `businessRuntime.privateSharing` が出る。
+私用は世代と選択リビジョンが一致するモデル一覧とチャットのみ。Qwen と同じ私用 salt と交代時の3種のキャッシュ消去を使い、
+1214 は消去失敗時に私用への交代を409、業務への交代を503で止める。無効化は CP 側の共用を閉じてから 1214 を停止し、両フラグを切る。
+
 業務DeepSeek（tensorfold）は `response_format` / `guided_*` を受け付けない。gatewayは業務DeepSeek宛ての
 `/chat/completions` からこれらを外し、JSONオブジェクトだけで答える指示（schemaがあれば併記）をsystemに足す。
 非ストリーム応答は本文から `<think>` とコードフェンスを除いてJSONオブジェクトを取り出し、`content` を置き換える。
