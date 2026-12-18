@@ -26,18 +26,18 @@ describe('shelf height persistence', () => {
 
   it('clamps to the minimum body height and to the space left for the header and the gantt', () => {
     expect(clampShelfVisualHeight(10, 1000, 1)).toBe(120);
-    expect(clampShelfVisualHeight(900, 1000, 1)).toBe(620);
+    expect(clampShelfVisualHeight(900, 1000, 1)).toBe(604);
     expect(clampShelfVisualHeight(10, 1000, LARGE)).toBeCloseTo(120 * LARGE);
     expect(clampShelfVisualHeight(900, 1000, LARGE)).toBeCloseTo(Math.min(750, 1000 - 360 * LARGE) - 36 * LARGE);
-    // On a short screen the ceiling stays at the default height's 62% cap, so drag, save and restore agree.
-    expect(clampShelfVisualHeight(600, 768, 1)).toBeCloseTo(0.62 * 768);
-    expect(shelfRatioToLayoutHeight(470 / 768, 768, 1)).toBeCloseTo(470);
+    // On a short screen the header and the gantt's minimum stay on screen.
+    expect(clampShelfVisualHeight(600, 768, 1)).toBe(768 - 360 - 36);
+    expect(shelfRatioToLayoutHeight(470 / 768, 768, 1)).toBe(768 - 360 - 36);
   });
 
   it('converts a visual ratio to a layout height under page zoom', () => {
     expect(shelfRatioToLayoutHeight(0.4, 1000, 1)).toBe(400);
     expect(shelfRatioToLayoutHeight(0.35, 2000, LARGE)).toBeCloseTo(700 / LARGE);
-    expect(shelfRatioToLayoutHeight(0.9, 1000, 1)).toBe(620);
+    expect(shelfRatioToLayoutHeight(0.9, 1000, 1)).toBe(604);
   });
 
   it('saves the ratio of the window height', () => {

@@ -19,10 +19,9 @@ export const isShelfHeightRatio = (value: unknown): value is number | null =>
   value === null || (typeof value === 'number' && value > 0 && value < 1);
 
 // visual = on-screen pixels (pointer / getBoundingClientRect); layout = CSS style pixels (visual / zoom).
-// The ceiling never falls below the default height's own cap (62dvh), so a drag never starts above it.
+// The ceiling keeps the header and the gantt's minimum on screen, even on a short screen.
 export function clampShelfVisualHeight(visual: number, innerHeight: number, zoom: number): number {
-  const max = Math.max(DEFAULT_MAX_WINDOW_RATIO * innerHeight,
-    Math.min(MAX_WINDOW_RATIO * innerHeight, innerHeight - RESERVED_ABOVE_SHELF * zoom) - (SHELF_TOOLBAR_HEIGHT + SHELF_BORDER) * zoom);
+  const max = Math.min(MAX_WINDOW_RATIO * innerHeight, innerHeight - RESERVED_ABOVE_SHELF * zoom) - (SHELF_TOOLBAR_HEIGHT + SHELF_BORDER) * zoom;
   return Math.max(SHELF_MIN_BODY_HEIGHT * zoom, Math.min(max, visual));
 }
 
