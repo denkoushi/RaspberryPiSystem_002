@@ -1,3 +1,4 @@
+import base64
 import importlib.util
 import io
 import json
@@ -7,6 +8,7 @@ import threading
 import unittest
 import urllib.error
 import urllib.request
+import zlib
 from dataclasses import replace
 from http.server import ThreadingHTTPServer
 from pathlib import Path
@@ -906,6 +908,118 @@ class BusinessSwitchContractTests(unittest.TestCase):
 
     def state_value(self):
         return json.loads(self.state.read_text())
+
+    def install_1214_manifest(self):
+        profile = self.module.DS41F_1214_PROFILE
+        manifest = json.loads((MODULE_PATH.parent / 'model-registry.examples' / profile / 'manifest.json').read_text())
+        target = self.manifest.parent.parent / profile / 'manifest.json'
+        target.parent.mkdir()
+        target.write_text(json.dumps({**manifest, 'enabled': True}))
+        return profile
+
+    def test_1214_failed_switch_retries_stop_force_with_old_generation(self):
+        from unittest.mock import patch
+        profile = self.install_1214_manifest()
+        with patch.dict('os.environ', {'BUSINESS_DS41F_1214_SWITCH_ENABLED': '1'}), \
+                patch('business_ds41f_1214.check_prepared', return_value={}):
+            self.assertEqual(self.request(modelProfileId=profile, reason='business-model-selection')[0], 200)
+        generation = self.state_value()['businessGeneration']
+        stops = []
+
+        def run(command, extra_env=None):
+            if command == 'blue-stop':
+                stops.append((self.state_value()['businessGeneration'], extra_env))
+                if len(stops) == 1:
+                    raise RuntimeError('business_runtime_stop_unverified')
+                if extra_env != {'DGX_BUSINESS_GENERATION': generation}:
+                    raise RuntimeError('business_runtime_generation_mismatch')
+
+        self.handler = self.module.make_handler(self.config, run)
+        self.assertEqual(self.request(modelProfileId=self.deep, reason='business-model-selection')[0], 503)
+        self.assertEqual(self.state_value()['businessGeneration'], generation)
+        self.assertEqual(self.request('/stop-force')[0], 200)
+        self.assertEqual(stops, [(generation, {'DGX_BUSINESS_GENERATION': generation})] * 2)
+        self.assertEqual(self.state_value()['businessTransition'], 'idle')
+
+    def test_1214_preflight_precedes_stop_and_ready_requires_both_probes(self):
+        from unittest.mock import patch
+        import business_ds41f_1214 as ds
+        profile = self.install_1214_manifest()
+        before = self.state_value()
+        select = dict(modelProfileId=profile, reason='business-model-selection')
+        with patch.dict('os.environ', {'BUSINESS_DS41F_1214_SWITCH_ENABLED': '1'}), \
+                patch.object(ds, 'check_prepared', side_effect=[RuntimeError(ds.UNPREPARED), {}]):
+            self.assertEqual(self.request(**select)[0], 503)
+            self.assertEqual(self.state_value(), before)
+            self.assertFalse(self.calls)
+            self.assertEqual(self.request(**select)[0], 200)
+            config, identity, launched = self.thread_mock.call_args.kwargs['args']
+            self.assertEqual(self.calls[-1][1]['DGX_BUSINESS_GENERATION'], identity[2])
+            self.assertEqual(self.calls[-1][1]['BLUE_SERVER_ADAPTER'], ds.ADAPTER)
+            self.assertEqual(self.state_value()['runtimeReadyCapabilities'], [])
+            requests = []
+            def reply(request, **kwargs):
+                requests.append(request)
+                # /stop-force must be able to take the state lock while a probe runs.
+                with self.module.business_state_lock(config.active_model_state_path, blocking=False):
+                    pass
+                return io.BytesIO(json.dumps({'data': [{'id': ds.SERVED}]} if request.data is None else
+                                             {'choices': [{'message': {'content': 'OK'}}]}).encode())
+            ready = dict(prepared=True, failureReason=None, apiListenerClosed=False, launcherStopped=True,
+                         ranks=[dict(running=True)] * 2, generation=identity[2])
+            pending = dict(ready, launcherStopped=False, apiListenerClosed=True,
+                           ranks=[dict(running=True, gpuReleased=False), dict(running=False, gpuReleased=True)])
+            with patch.object(ds, 'runtime_status', return_value=pending):
+                status = self.request('/system/resource-state', method='GET')[1]['businessRuntime']
+                self.assertIsNone(status['failureReason'])
+                self.assertTrue(all(r['running'] and not r['gpuReleased'] for r in status['ranks']))
+            with patch.object(ds, 'runtime_status', return_value=ready) as inspect, \
+                    patch.object(self.module.urllib.request, 'urlopen', side_effect=reply), \
+                    patch.object(self.module.time, 'monotonic', side_effect=[0, 1801, 2101]), \
+                    patch.object(self.module.time, 'sleep', side_effect=AssertionError('probe retried')):
+                self.monitor.temp_original(config, identity, launched)
+                self.assertEqual(inspect.call_count, 2)
+                self.assertEqual(self.state_value()['businessTransition'], 'ready')
+                self.assertEqual(self.state_value()['runtimeReadyCapabilities'], ['text', 'vision'])
+                self.assertEqual(requests[0].full_url, 'http://127.0.0.1:8000/v1/models')
+                text, vision = (json.loads(req.data) for req in requests[1:])
+                self.assertEqual(text['model'], ds.SERVED)
+                self.assertEqual(vision['messages'][0]['content'][1]['type'], 'image_url')
+                url = vision['messages'][0]['content'][1]['image_url']['url']
+                png = base64.b64decode(url.split(',', 1)[1], validate=True)
+                self.assertEqual(png[:8], b'\x89PNG\r\n\x1a\n')
+                self.assertEqual(png[16:26], bytes.fromhex('00000040 00000040 01 00'))
+                offset = png.index(b'IDAT')
+                length = int.from_bytes(png[offset-4:offset], 'big')
+                # One filter byte and eight bytes of 1-bit black pixels per row.
+                self.assertEqual(zlib.decompress(png[offset+4:offset+4+length]), bytes(64 * 9))
+            with patch.dict('os.environ', {'BUSINESS_DS41F_1214_SWITCH_ENABLED': 'false'}), \
+                    patch.object(ds, 'runtime_status', return_value=ready):
+                status = self.request('/system/resource-state', method='GET')[1]['businessRuntime']
+                self.assertEqual((status['modelProfileId'], status['selectionRevision']), identity[:2])
+                self.assertEqual(self.request('/stop-force')[0], 200)
+                self.assertIn(('blue-stop', {'DGX_BUSINESS_GENERATION': identity[2]}), self.calls)
+
+    def test_1214_monitor_stops_after_two_terminal_observations(self):
+        from unittest.mock import patch
+        import business_ds41f_1214 as ds
+        from model_profiles import load_model_profile_manifest
+        profile = load_model_profile_manifest(
+            MODULE_PATH.parent / 'model-registry.examples' / ds.DS41F_1214_PROFILE / 'manifest.json')
+        identity = (profile.id, 1, 'abc')
+        for reason in ('business_rank_exited', 'business_runtime_generation_mismatch'):
+            state = self.state_value()
+            state.update(modelProfileId=profile.id, selectedBusinessProfileId=profile.id,
+                         selectionRevision=1, businessGeneration='abc', businessTransition='loading')
+            self.module.replace_active_payload(self.config.active_model_state_path, state)
+            with patch.object(ds, 'runtime_status', side_effect=RuntimeError(reason)) as inspect, \
+                    patch.object(self.module.time, 'monotonic', side_effect=[0, 1, 6, 2101]), \
+                    patch.object(self.module.time, 'sleep') as sleep, patch('business_qwen38.capture_rank_exit') as capture:
+                self.monitor.temp_original(self.config, identity, profile)
+                self.assertEqual(self.state_value()['businessFailureReason'], reason)
+                self.assertEqual(inspect.call_count, 2)
+                sleep.assert_called_once_with(5)
+                capture.assert_not_called()
 
     def test_migrate_only_valid_business_state_and_preserve_off_serialization(self):
         from unittest.mock import patch

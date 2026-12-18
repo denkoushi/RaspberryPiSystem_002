@@ -54,8 +54,9 @@ from dgx_llm_single_active_guard import (  # noqa: E402
     validate_both_backend_stops_configured,
 )
 from active_model_state import (active_model_state_to_api, read_active_model_state, write_active_model_state,
-    business_switch_enabled, business_qwen38_switch_enabled, business_selection_state, business_state_lock, replace_active_payload,
+    business_switch_enabled, business_qwen38_switch_enabled, business_loading_matches, business_selection_state, business_state_lock, replace_active_payload,
     BUSINESS_PROFILES, DEEPSEEK_PROFILE, GLM_PROFILE, BUSINESS_QWEN38_PROFILE_ID, BusinessLockTimeout,
+    DS41F_1214_PROFILE, business_ds41f_1214_switch_enabled,
     business_force_drain, positive_env_seconds, control_command_timeout, control_request_budget,
     _control_request, request_timeout)  # noqa: E402
 from model_profiles import (  # noqa: E402
@@ -243,6 +244,8 @@ def resolve_start_profile(
         try:
             state = read_active_model_state(config.active_model_state_path)
             if state is not None:
+                if state.model_profile_id == DS41F_1214_PROFILE and not business_ds41f_1214_switch_enabled():
+                    raise BusinessRestoreUnavailableError("business 1214 switch is disabled")
                 if state.model_profile_id == BUSINESS_QWEN38_PROFILE_ID and not business_qwen38_switch_enabled():
                     raise BusinessRestoreUnavailableError("business Qwen switch is disabled")
                 profile = validate_startable_profile(config.model_registry_root, state.model_profile_id)
@@ -324,6 +327,15 @@ def business_runtime_status(config: ControlConfig) -> dict:
         result = runtime_status(generation, sharing=(
             os.environ.get("DGX_PRIVATE_SHARED_DEEPSEEK_ENABLED", "") in {"true", "1"}
             and state["businessTransition"] == "ready" and not state.get("businessFailureReason")))
+    elif state["selectedBusinessProfileId"] == DS41F_1214_PROFILE:
+        from business_ds41f_1214 import runtime_status as ds_status
+        result = ds_status(generation)
+        if (state["businessTransition"] == "loading" and not result["launcherStopped"]
+                and not result["failureReason"] and not all(r["running"] for r in result["ranks"])):
+            # CP treats a split pair as failed and an idle pair as releasable.
+            # Both slots are occupied by this launch. Readiness uses raw ranks.
+            for rank in result["ranks"]:
+                rank.update(running=True, gpuReleased=False)
     elif state["selectedBusinessProfileId"] == BUSINESS_QWEN38_PROFILE_ID:
         from business_qwen38 import runtime_status as qwen_runtime_status
         profile = find_model_profile(config.model_registry_root, BUSINESS_QWEN38_PROFILE_ID)
@@ -375,11 +387,17 @@ def monitor_business_ready(config: ControlConfig, identity: tuple, profile: Mode
     # fenced by selection + generation and never probes through a loading gateway.
     from business_tensorfold import runtime_status
     from business_qwen38 import capture_rank_exit, runtime_status as qwen_runtime_status, start_rank_startup_logs
-    startup_timeout = 1200
+    ds1214 = profile.id == DS41F_1214_PROFILE
+    model = "system-prod-primary"
+    if ds1214:
+        from business_ds41f_1214 import SERVED, require_running
+        model = SERVED
+    startup_timeout = 2100 if ds1214 else 1200
     deadline = time.monotonic() + startup_timeout
     failure = "business_readiness_timeout"
     last_error = TimeoutError(failure)
-    base = ("http://192.168.100.11:8889" if profile.id == DEEPSEEK_PROFILE else
+    base = ("http://127.0.0.1:8000" if ds1214 else
+            "http://192.168.100.11:8889" if profile.id == DEEPSEEK_PROFILE else
             "http://127.0.0.1:38083" if profile.id == BUSINESS_QWEN38_PROFILE_ID else glm_runtime_config()[2])
     headers = {}
     if profile.id == DEEPSEEK_PROFILE:
@@ -398,8 +416,10 @@ def monitor_business_ready(config: ControlConfig, identity: tuple, profile: Mode
             try:
                 with business_state_lock(config.active_model_state_path, exclusive=False):
                     state = business_selection_state(config.active_model_state_path)
-                    if (state["selectedBusinessProfileId"], state["selectionRevision"], state.get("businessGeneration")) != identity or state["businessTransition"] != "loading":
+                    if not business_loading_matches(state, identity):
                         return
+                    if ds1214:
+                        require_running(identity[2], bind=True)
                     if profile.id == BUSINESS_QWEN38_PROFILE_ID:
                         # The Qwen monitor is registered only after record_generation succeeds.
                         if stop_rank_logs is None:
@@ -413,21 +433,36 @@ def monitor_business_ready(config: ControlConfig, identity: tuple, profile: Mode
                             break
                         if rank_exited or not status["prepared"] or status["failureReason"]:
                             raise ValueError("runtime not ready")
-                    with urllib.request.urlopen(urllib.request.Request(base + "/v1/models", headers=headers), timeout=8) as response:
-                        models = json.load(response)["data"]
-                    if not any(m.get("id") == "system-prod-primary" for m in models):
-                        raise ValueError("alias mismatch")
-                    body = {"model": "system-prod-primary", "messages": [{"role": "user", "content": "Reply OK."}], "max_tokens": 16, "temperature": 0}
-                    if profile.id == GLM_PROFILE:
-                        body["chat_template_kwargs"] = {"reasoning_effort": "low"}
-                    elif profile.id == BUSINESS_QWEN38_PROFILE_ID:
-                        body["chat_template_kwargs"] = {"enable_thinking": False}
+                # Probes run without the state lock so /stop-force is not blocked;
+                # the selection and generation are checked again before trusting them.
+                with urllib.request.urlopen(urllib.request.Request(base + "/v1/models", headers=headers), timeout=8) as response:
+                    models = json.load(response)["data"]
+                if not any(m.get("id") == model for m in models):
+                    raise ValueError("alias mismatch")
+                body = {"model": model, "messages": [{"role": "user", "content": "Reply OK."}], "max_tokens": 16, "temperature": 0}
+                if profile.id == GLM_PROFILE:
+                    body["chat_template_kwargs"] = {"reasoning_effort": "low"}
+                elif profile.id == BUSINESS_QWEN38_PROFILE_ID:
+                    body["chat_template_kwargs"] = {"enable_thinking": False}
+                for vision in ((False, True) if ds1214 else (False,)):
+                    if vision:
+                        # Synthetic 64x64 black PNG, independent of any user input.
+                        png = "iVBORw0KGgoAAAANSUhEUgAAAEAAAABAAQAAAACCEkxzAAAAD0lEQVR4nGNgGAWjgHwAAAJAAAFZNqEDAAAAAElFTkSuQmCC"
+                        body["messages"][0]["content"] = [
+                            {"type": "text", "text": "Name the color."},
+                            {"type": "image_url", "image_url": {"url": "data:image/png;base64," + png}}]
                     request = urllib.request.Request(base + "/v1/chat/completions", data=json.dumps(body).encode(), headers={**headers, "Content-Type": "application/json"})
                     with urllib.request.urlopen(request, timeout=30) as response:
                         message = json.load(response)["choices"][0]["message"]
-                    # The short probe budget can be spent on reasoning alone (vLLM names it reasoning or reasoning_content).
+                    # The short probe budget can be spent on reasoning alone.
                     if not any(isinstance(message.get(k), str) and message[k].strip() for k in ("content", "reasoning_content", "reasoning")):
                         raise ValueError("empty inference probe")
+                with business_state_lock(config.active_model_state_path, exclusive=False):
+                    state = business_selection_state(config.active_model_state_path)
+                    if not business_loading_matches(state, identity):
+                        return
+                    if ds1214:
+                        require_running(identity[2])
                     if profile.id == DEEPSEEK_PROFILE:
                         status = runtime_status(identity[2])
                         if not status["prepared"] or status["failureReason"] or not all(r["running"] for r in status["ranks"]):
@@ -438,11 +473,15 @@ def monitor_business_ready(config: ControlConfig, identity: tuple, profile: Mode
                             raise ValueError("runtime not ready")
                 with business_state_lock(config.active_model_state_path):
                     state = business_selection_state(config.active_model_state_path)
-                    if (state["selectedBusinessProfileId"], state["selectionRevision"], state.get("businessGeneration")) == identity and state["businessTransition"] == "loading":
+                    if business_loading_matches(state, identity):
                         if stop_rank_logs is not None:
                             stop_rank_logs()
                             stop_rank_logs = None
                         state["businessTransition"] = "ready"
+                        if ds1214:
+                            ready_caps, vision_reason = assess_runtime_readiness(profile)
+                            state.update(runtimeReadyCapabilities=list(ready_caps),
+                                         visionReadyReason=vision_reason)
                         replace_active_payload(config.active_model_state_path, state)
                         write_resource_state_best_effort(config, owner="business", status="ready",
                             action="start", reason=None, profile=profile, backend=profile.backend,
@@ -450,6 +489,13 @@ def monitor_business_ready(config: ControlConfig, identity: tuple, profile: Mode
                 return
             except Exception as exc:
                 last_error = exc
+                if ds1214 and isinstance(exc, RuntimeError) and str(exc) in {
+                        "business_rank_exited", "business_runtime_generation_mismatch",
+                        "business_rank_state_inconsistent", "business_api_listener_closed"}:
+                    rank_exited = True
+                    if previously_exited:
+                        failure = str(exc)
+                        break
                 time.sleep(5)
     finally:
         if stop_rank_logs is not None:
@@ -458,8 +504,8 @@ def monitor_business_ready(config: ControlConfig, identity: tuple, profile: Mode
         try:
             with business_state_lock(config.active_model_state_path):
                 state = business_selection_state(config.active_model_state_path)
-                if (state["selectedBusinessProfileId"], state["selectionRevision"], state.get("businessGeneration")) == identity and state["businessTransition"] == "loading":
-                    if failure == "business_rank_exited":
+                if business_loading_matches(state, identity):
+                    if failure == "business_rank_exited" and not ds1214:
                         capture_rank_exit(profile, config.active_model_state_path, log_tails=log_tails)
                     state.update(businessTransition="failed", businessFailureReason=failure)
                     replace_active_payload(config.active_model_state_path, state)
@@ -723,12 +769,12 @@ def make_handler(config: ControlConfig, command_runner: CommandRunner = run_shel
                 state = recover_business_loading(config, state)
             if reason in {"keep-warm", "business-restore"} and not (recovery and self.path == "/stop-force"):
                 assert_selection_request(state, body)
+            stop_env = None
+            if state.get("modelProfileId") in (DEEPSEEK_PROFILE, DS41F_1214_PROFILE):
+                stop_env = {"DGX_BUSINESS_GENERATION": state.get("businessGeneration", "")}
             if self.path != "/start":
                 backend, source = ("blue", "recovery") if recovery else resolve_effective_backend(config)
                 # Selection never changes on a private stop or recovery stop.
-                stop_env = None
-                if state.get("modelProfileId") == DEEPSEEK_PROFILE:
-                    stop_env = {"DGX_BUSINESS_GENERATION": state.get("businessGeneration", "")}
                 command = resolve_command(config, self.path[1:], backend)
                 try:
                     if self.path == "/stop-force" or command != ":":
@@ -776,6 +822,12 @@ def make_handler(config: ControlConfig, command_runner: CommandRunner = run_shel
                         check_prepared()
                     except RuntimeError as error:
                         raise BusinessRestoreUnavailableError(str(error)) from error
+                elif profile_id == DS41F_1214_PROFILE:
+                    from business_ds41f_1214 import asset_digest, check_prepared as check_ds_prepared
+                    try:
+                        ds_assets = asset_digest(check_ds_prepared(profile))
+                    except RuntimeError as error:
+                        raise BusinessRestoreUnavailableError(str(error)) from error
                 elif profile_id == BUSINESS_QWEN38_PROFILE_ID:
                     from business_qwen38 import check_prepared as check_qwen_prepared
                     try:
@@ -791,7 +843,7 @@ def make_handler(config: ControlConfig, command_runner: CommandRunner = run_shel
                 if explicit:
                     state["selectedBusinessProfileId"] = profile_id
                     state["selectionRevision"] += 1
-                state.update(businessTransition="loading", businessGeneration=uuid.uuid4().hex)
+                state["businessTransition"] = "loading"
                 state.pop("businessFailureReason", None)
             else:
                 if not profile.id.startswith("private_"):
@@ -802,17 +854,25 @@ def make_handler(config: ControlConfig, command_runner: CommandRunner = run_shel
                 # Drain has completed under the shared gateway/lifecycle lock.
                 # Always stop blue too: all business models share that backend.
                 capture_qwen_rank_exit(config, state=previous_state, profile=profile)
-                run_command(resolve_command(config, "stop-force", "blue"))
+                run_command(resolve_command(config, "stop-force", "blue"), stop_env)
                 if single_active_guard_enabled():
                     run_command(resolve_command(config, "stop-force", "green"))
                 start_env = launcher_env_for_profile(profile)
+                if profile.id == DS41F_1214_PROFILE:
+                    start_env["DGX_DS41F_1214_ASSETS"] = ds_assets
                 if profile.business_orchestration_eligible:
+                    # Keep the old marker's generation available for stop-force until stop succeeds.
+                    state["businessGeneration"] = uuid.uuid4().hex
+                    replace_active_payload(config.active_model_state_path, state)
                     start_env["DGX_BUSINESS_GENERATION"] = state["businessGeneration"]
                 run_command(resolve_command(config, "start", profile.backend), start_env)
                 if profile.id == BUSINESS_QWEN38_PROFILE_ID:
                     from business_qwen38 import record_generation
                     record_generation(profile, state["businessGeneration"], config.active_model_state_path)
-                ready_caps, vision_reason = assess_runtime_readiness(profile, start_env=start_env)
+                if profile.id == DS41F_1214_PROFILE:
+                    ready_caps, vision_reason = (), None
+                else:
+                    ready_caps, vision_reason = assess_runtime_readiness(profile, start_env=start_env)
                 active = write_active_model_state(config.active_model_state_path, profile,
                     runtime_ready_capabilities=ready_caps, vision_ready_reason=vision_reason)
                 write_resource_state_best_effort(config, owner=infer_owner_from_profile(profile, reason),

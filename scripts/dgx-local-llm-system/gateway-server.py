@@ -60,6 +60,7 @@ from pathlib import Path
 from typing import Callable
 
 from glm_runtime_config import glm_runtime_config
+from business_tensorfold import ssh_command
 from business_diagnostics import log_business_failure  # noqa: E402
 from active_model_state import (active_model_state_to_api, read_active_model_state, business_switch_enabled,
     business_selection_state, business_state_lock, GLM_PROFILE, DEEPSEEK_PROFILE,
@@ -789,7 +790,7 @@ def run_local_command(command: str, cwd: str, timeout_sec: int) -> tuple[int, st
 def run_worker_command(target: str, command: str, timeout: int) -> dict:
     try:
         proc = subprocess.run(
-            ["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10", "--", target, command],
+            ssh_command(target, command),
             timeout=timeout,
             capture_output=True,
             text=True,
