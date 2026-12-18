@@ -33,8 +33,8 @@
     },
     {
       "migration": "20261218200000_network_device_drop_columns",
-      "sha256": "0614f97984b972f461648668d59801f06d0bc2d2bfcd9ee64b583e81ee53573b",
-      "reason": "#3830 で NetworkRadio と radioBssid へ移した NetworkDevice の古い列9つと ClientInventory.bssid を消す。写し残しがあれば止める。#3833(f9f0a896)以降の API はこれらを使わないので戻せるが、それより前へは戻さない。"
+      "sha256": "974dc267646414669c68313d7fb4fbddea7774490cc745d0d7a8aac66fd998e4",
+      "reason": "#3830 で NetworkRadio と radioBssid へ移した NetworkDevice の古い列9つと ClientInventory.bssid を消す。値は #3830 の migration が同じ処理の中で写し済み。#3833(f9f0a896)以降の API はこれらを使わないので戻せるが、それより前へは戻さない。"
     }
   ]
 }
