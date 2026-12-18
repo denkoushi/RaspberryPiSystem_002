@@ -103,16 +103,19 @@ async function checkPallet({ resourceCd, palletNo }: Key) {
   if (palletNo > await getPalletCountForResource(resourceCd)) throw new ApiError(400, 'パレット番号が範囲外です');
 }
 
+// 枠の並び順と座標4項目は、計画の表示と撮影の補正で同じ条件で読む。
+const slotFrames = {
+  orderBy: { position: 'asc' },
+  select: { x: true, y: true, width: true, height: true },
+} as const;
+
 export async function readPlacement(key: Key) {
   await checkPallet(key);
   const plan = await prisma.jigPlacement.findUnique({
     where: { fhincd_resourceCd_palletNo: key },
     select: {
       id: true, fileKey: true, markers: true, cameraId: true, updatedAt: true,
-      slots: {
-        orderBy: { position: 'asc' },
-        select: { x: true, y: true, width: true, height: true, angle: true, jigType: true },
-      },
+      slots: { ...slotFrames, select: { ...slotFrames.select, angle: true, jigType: true } },
     },
   });
   if (!plan) return { plan: null };
@@ -139,7 +142,7 @@ export async function frameCorners(frame: { bytes: Buffer; cameraId: string }, r
     where: { id: alignmentId, resourceCd, cameraId: frame.cameraId, updatedAt: new Date(updatedAt) },
     select: {
       fileKey: true, markers: true,
-      slots: { orderBy: { position: 'asc' }, select: { x: true, y: true, width: true, height: true } },
+      slots: slotFrames,
     },
   });
   const reference = plan && photoMarkers(plan.fileKey, plan.markers);
