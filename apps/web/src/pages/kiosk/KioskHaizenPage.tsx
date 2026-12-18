@@ -1,5 +1,5 @@
 import { isAxiosError } from 'axios';
-import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
+import { memo, useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { Link, useLocation } from 'react-router-dom';
 
 import { useDeleteHaizenPlacement, useHaizenOverview, useHaizenShelves, useHaizenUnplacedParts } from '../../api/hooks/haizen-overview';
@@ -26,6 +26,8 @@ const gridSizes = {
   medium: 'grid-cols-[repeat(auto-fill,minmax(250px,1fr))]',
   large: 'grid-cols-[repeat(auto-fill,minmax(360px,1fr))]'
 };
+
+const MemoHaizenListTableRow = memo(HaizenListTableRow);
 
 const UNREGISTERED_SHELF_LABEL = '棚マスタ未登録';
 
@@ -86,22 +88,23 @@ export function KioskHaizenPage() {
     }
     return { byShelf, byOrder };
   }, [rows]);
-  const hits = query ? rows.filter(row => matchesHaizenSearch(row, query)) : [];
-  const hitIds = new Set(hits.map(row => `${row.source}:${row.id}`));
-  const hitShelves = new Set(hits.map(row => row.shelfCodeRaw));
+  const hits = useMemo(() => (query ? rows.filter(row => matchesHaizenSearch(row, query)) : []), [query, rows]);
+  const hitIds = useMemo(() => new Set(hits.map(row => `${row.source}:${row.id}`)), [hits]);
+  const hitShelves = useMemo(() => new Set(hits.map(row => row.shelfCodeRaw)), [hits]);
   const visibleShelves = shelves.filter(shelf => !query || hitShelves.has(shelf.shelfCodeRaw));
-  const unplacedRows: HaizenListRow[] = includeUnplaced ? buildHaizenUnplacedRows(unplaced.data ?? []) : [];
-  const listRows: HaizenListRow[] = (listOrder === 'shelf'
+  const shelfByCode = useMemo(() => new Map(shelves.map(shelf => [shelf.shelfCodeRaw, shelf])), [shelves]);
+  const unplacedRows = useMemo<HaizenListRow[]>(() => (includeUnplaced ? buildHaizenUnplacedRows(unplaced.data ?? []) : []), [includeUnplaced, unplaced.data]);
+  const orderedListRows = useMemo<HaizenListRow[]>(() => listOrder === 'shelf'
     ? shelves.flatMap(shelf => grouped.byShelf.get(shelf.shelfCodeRaw) ?? [])
     : listOrder === 'due'
       ? buildHaizenDueRows(rows, unplacedRows)
-      : [...rows].sort(haizenNewest)
-  ).filter(row => !query || matchesHaizenSearch(row, query));
+      : [...rows].sort(haizenNewest), [listOrder, shelves, grouped, rows, unplacedRows]);
+  const listRows: HaizenListRow[] = orderedListRows.filter(row => !query || matchesHaizenSearch(row, query));
   const unplacedHits = query ? unplacedRows.filter(row => matchesHaizenSearch(row, query)) : [];
-  const selected = shelves.find(shelf => shelf.shelfCodeRaw === selectedCode);
+  const selected = selectedCode ? shelfByCode.get(selectedCode) : undefined;
   const items = selected ? grouped.byShelf.get(selected.shelfCodeRaw) ?? [] : [];
   const index = visibleShelves.findIndex(shelf => shelf.shelfCodeRaw === selectedCode);
-  const openShelf = (code: string | null) => { hideTooltip(); setConfirmId(null); setSelectedCode(code); if (scrollRef.current) scrollRef.current.scrollTop = 0; };
+  const openShelf = useCallback((code: string | null) => { hideTooltip(); setConfirmId(null); setSelectedCode(code); if (scrollRef.current) scrollRef.current.scrollTop = 0; }, [hideTooltip]);
   const clearSearch = () => setSearch(current => ({ ...current, text: '' }));
   const deleteItem = async (row: HaizenOverviewRow) => {
     try {
@@ -128,7 +131,8 @@ export function KioskHaizenPage() {
     return () => clearTimeout(timer);
   }, [toast]);
   const updatedAt = Math.min(overview.dataUpdatedAt, master.dataUpdatedAt);
-  const now = Date.now();
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- データ更新時だけ現在時刻を取り直す
+  const now = useMemo(() => Date.now(), [overview.dataUpdatedAt, unplaced.dataUpdatedAt]);
   const unavailable = !overview.data || !master.data;
   return <section className={`${invSurface} [&_button:focus-visible]:outline [&_button:focus-visible]:outline-2 [&_button:focus-visible]:outline-inv-cyan`}>
     <div className="flex shrink-0 flex-nowrap items-center gap-2 whitespace-nowrap">
@@ -193,7 +197,7 @@ export function KioskHaizenPage() {
               <dl className="col-span-full flex flex-wrap gap-x-5 gap-y-2">
                 {([['fseiban', '製番', row.fseiban], ['fhincd', '品番', row.fhincd], ['machineName', '機種名', normalizeMachineName(row.machineName)], ['order', '製造オーダー', row.manufacturingOrderBarcodeRaw], ['branch', '分配', formatHaizenBranch(row.branchNo)]] as const).map(([kind, label, value]) => <div key={kind} className="flex items-baseline gap-2"><dt className="text-sm text-inv-muted">{label}</dt><dd className="break-all font-mono text-lg font-bold">{hitIds.has(`${row.source}:${row.id}`) && query?.kind === kind ? <mark className="rounded bg-inv-cyan px-1 text-inv-cyan-ink">{value || '—'}</mark> : value || '—'}</dd></div>)}
               </dl>
-              {siblings.length > 0 && <div className="col-span-full flex flex-wrap items-center gap-2 text-sm text-inv-muted">分けて置いた残りは{siblings.map(code => <button type="button" key={code} className={invButtonGhost} onClick={() => openShelf(code)}>{haizenShelfName(shelves.find(shelf => shelf.shelfCodeRaw === code) ?? { shelfCodeRaw: code })}</button>)}</div>}
+              {siblings.length > 0 && <div className="col-span-full flex flex-wrap items-center gap-2 text-sm text-inv-muted">分けて置いた残りは{siblings.map(code => <button type="button" key={code} className={invButtonGhost} onClick={() => openShelf(code)}>{haizenShelfName(shelfByCode.get(code) ?? { shelfCodeRaw: code })}</button>)}</div>}
               {confirmId === `${row.source}:${row.id}` && <div className="col-span-full flex flex-wrap items-center gap-3 border-t border-inv-line pt-2">
                 <strong className="mr-auto text-inv-red">この品物を消しますか？</strong>
                 <button type="button" className={invButtonDanger} disabled={deletion.isPending} onClick={() => void deleteItem(row)}>🗑 消す</button>
@@ -208,12 +212,12 @@ export function KioskHaizenPage() {
             <tr>{['照合', '棚', '品名', '製番', '品番', '機種名', '製造オーダー', '分配', '納期', '置いた日時', '足取り'].map(label => <th key={label} scope="col" className={`whitespace-nowrap px-3.5 py-1 ${label === '置いた日時' ? 'text-right' : ''}`}>{label}</th>)}</tr>
           </thead>
           <tbody>{listRows.map((row, rowIndex) => {
-            const shelf = shelves.find(entry => entry.shelfCodeRaw === row.shelfCodeRaw);
+            const shelf = shelfByCode.get(row.shelfCodeRaw);
             const label = haizenShelfName(shelf ?? { shelfCodeRaw: row.shelfCodeRaw });
             const sameShelf = listOrder === 'shelf' && rowIndex > 0 && listRows[rowIndex - 1].shelfCodeRaw === row.shelfCodeRaw;
             const sameSeiban = listOrder === 'due' && rowIndex > 0 && listRows[rowIndex - 1].fseiban === row.fseiban;
             const boundary = rowIndex > 0 && ((listOrder === 'shelf' && !sameShelf) || (listOrder === 'due' && !sameSeiban));
-            return <HaizenListTableRow key={`${row.unplaced ? 'unplaced' : row.source}:${row.id}`} row={row} shelfLabel={label} now={now} onOpenShelf={openShelf} boundary={boundary} sameShelf={sameShelf} sameSeiban={sameSeiban} query={query} />;
+            return <MemoHaizenListTableRow key={`${row.unplaced ? 'unplaced' : row.source}:${row.id}`} row={row} shelfLabel={label} now={now} onOpenShelf={openShelf} boundary={boundary} sameShelf={sameShelf} sameSeiban={sameSeiban} query={query} />;
           })}</tbody>
         </table>
       </div> : <div aria-label="棚の一覧" className={`grid auto-rows-max content-start gap-3 ${gridSizes[size]}`}>
