@@ -36,7 +36,8 @@ function inferStepDecimalPlaces(point: InspectionDrawingPoint, lower: number, up
       places = 1;
     }
   }
-  return Math.min(6, Math.max(0, places));
+  // 刻みは保存できる桁数より細かくしない。
+  return Math.min(6, point.decimalPlaces ?? 6, Math.max(0, places));
 }
 
 function scaleFromDecimalPlaces(places: number): number {

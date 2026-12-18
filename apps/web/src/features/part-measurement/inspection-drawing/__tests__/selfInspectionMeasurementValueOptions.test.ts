@@ -109,6 +109,23 @@ describe('selfInspectionMeasurementValueOptions', () => {
     }
   });
 
+  it('does not make the step finer than the saved decimal places', () => {
+    const result = buildSelfInspectionMeasurementValueOptions(
+      pointFixture({
+        nominalRaw: '',
+        lowerToleranceRaw: '',
+        upperToleranceRaw: '',
+        legacyAbsoluteBounds: { lowerLimit: 9.9995, upperLimit: 10.0005 },
+        decimalPlaces: 3
+      })
+    );
+    expect(result.mode).toBe('dropdown_and_free');
+    if (result.mode === 'dropdown_and_free') {
+      expect(result.stepLabel).toBe('0.001');
+      expect(result.options).toEqual(['10.000']);
+    }
+  });
+
   it('falls back to free_only when option count exceeds max', () => {
     const result = buildSelfInspectionMeasurementValueOptions(
       pointFixture({
