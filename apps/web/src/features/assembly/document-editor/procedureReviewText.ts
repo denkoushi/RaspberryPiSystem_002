@@ -43,11 +43,29 @@ export function reviewTextHash(text: string) {
   return Array.from(hash, word => word.toString(16).padStart(8, '0')).join('');
 }
 
-export function reviewedText(text: string, item: ProcedureDocumentReviewItem, decision?: string) {
+function quotedLine(text: string, target: string) {
+  const start = text.indexOf(target);
+  if (start < 0 || start !== text.lastIndexOf(target)) return null;
+  const end = text.indexOf('\n', start);
+  return text.slice(text.lastIndexOf('\n', start) + 1, end < 0 ? text.length : end);
+}
+
+function hasLines(text: string, addition: string) {
+  return ('\n' + text + '\n').includes('\n' + addition + '\n');
+}
+
+export function containsReviewChange(text: string, item: ProcedureDocumentReviewItem, decision?: string | null) {
+  if (item.kind === 'DECIDE') return !!decision && hasLines(text, `→決定: ${decision}`);
+  if (item.kind === 'ADD') return hasLines(text, item.after);
+  return item.kind === 'REWRITE' && text.includes(item.after) && reviewTextHash(text) !== item.elementTextHash;
+}
+
+export function reviewedText(text: string, item: ProcedureDocumentReviewItem, decision?: string, original = text) {
   if (item.kind === 'QUESTION') return null;
   const target = item.before ?? item.anchor;
   const start = text.indexOf(target);
   if (start < 0 || start !== text.lastIndexOf(target)) return null;
+  if (original !== text && quotedLine(original, target) !== quotedLine(text, target)) return null;
   const end = start + target.length;
   let result: string;
   if (item.kind === 'REWRITE') {
@@ -56,6 +74,7 @@ export function reviewedText(text: string, item: ProcedureDocumentReviewItem, de
     const lineEnd = text.indexOf('\n', end);
     const at = lineEnd === -1 ? text.length : lineEnd;
     const addition = item.kind === 'ADD' ? item.after : `→決定: ${decision ?? ''}`;
+    if (hasLines(text, addition)) return null;
     result = text.slice(0, at) + '\n' + addition + text.slice(at);
   }
   return result.length <= PROCEDURE_TEXT_MAX_LENGTH && result !== text ? result : null;

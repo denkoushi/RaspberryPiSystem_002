@@ -100,6 +100,14 @@ describe('procedure review in the document editor', () => {
     expect(button('文字を大きく')).toBeEnabled();
   });
 
+  it('keeps the review hidden without an error when the initial probe fails', async () => {
+    vi.mocked(api.get).mockRejectedValueOnce({ response: { status: 502 } });
+    render(<MemoryRouter><Editor /></MemoryRouter>);
+    await waitFor(() => expect(api.get).toHaveBeenCalled());
+    expect(screen.queryByRole('button', { name: '添削' })).toBeNull();
+    expect(screen.queryByRole('alert')).toBeNull();
+  });
+
   it('switches between review and nightly feedback with the same font controls', async () => {
     mocks.feedback.mockReturnValue({ id: 'feedback', revisionNumber: 1, createdAt: data.review.createdAt,
       questions: ['確認した？'], missing: [], unclear: [], ideas: [], ratings: [] });
@@ -127,7 +135,7 @@ describe('procedure review in the document editor', () => {
     ['漢字にする', '採用', original.replace('みる', '見る'), 'ACCEPTED'],
     ['手順を補う', '採用', original.replace('する', 'する\n［要記入］'), 'ACCEPTED'],
     ['順序を決める', '先に記録', original + '\n→決定: 先に記録', 'DECIDED']
-  ])('applies %s in a single undo step and keeps the outcome', async (note, label, expected, outcome) => {
+  ])('applies %s and clears its outcome on editor undo', async (note, label, expected, outcome) => {
     await open();
     await click(card(note).getByRole('button', { name: label }));
     expect(text()).toBe(expected);
@@ -136,9 +144,61 @@ describe('procedure review in the document editor', () => {
     await click(button('元に戻す'));
     expect(text()).toBe(original);
     expect(button('元に戻す')).toBeDisabled();
-    expect(api.post).toHaveBeenCalledOnce();
-    await click(button('取り消す'));
+    expect(card(note).queryByText('取り消す')).toBeNull();
+    expect(card(note).getByRole('button', { name: label })).toBeEnabled();
+    expect(api.post).toHaveBeenCalledTimes(2);
     expect(api.post).toHaveBeenLastCalledWith(expect.any(String), { outcome: null }, expect.anything());
+  });
+
+  it('retries only the failed outcome without inserting another line', async () => {
+    await open();
+    vi.mocked(api.post).mockRejectedValueOnce(new Error('offline'));
+    await click(card('手順を補う').getByText('採用'));
+    const expected = original.replace('する', 'する\n［要記入］');
+    expect(text()).toBe(expected);
+    await click(button('記録を再送'));
+    expect(api.post).toHaveBeenCalledTimes(2);
+    expect(vi.mocked(api.post).mock.calls[1]).toEqual(vi.mocked(api.post).mock.calls[0]);
+    expect(text()).toBe(expected);
+    expect(button('取り消す')).toBeEnabled();
+    await click(button('元に戻す'));
+    expect(text()).toBe(original);
+  });
+
+  it('restores only unchanged text on card cancellation', async () => {
+    await open();
+    await click(card('漢字にする').getByText('採用'));
+    await click(button('取り消す'));
+    expect(text()).toBe(original);
+    await click(card('漢字にする').getByText('採用'));
+    const edited = text() + 'する';
+    act(() => editor.updateElement({ ...field, text: edited }));
+    await click(button('取り消す'));
+    expect(text()).toBe(edited);
+    expect(api.post).toHaveBeenLastCalledWith(expect.stringContaining('/rewrite/'), { outcome: null }, expect.anything());
+  });
+
+  it('blocks duplicate additions and decisions after cancelling an earlier card', async () => {
+    await open();
+    await click(card('手順を補う').getByText('採用'));
+    fireEvent.change(screen.getByLabelText('自由記入'), { target: { value: '先に行う' } });
+    await click(button('決定'));
+    await click(card('手順を補う').getByText('取り消す'));
+    expect(card('手順を補う').getByText('採用')).toBeDisabled();
+    await click(card('漢字にする').getByText('採用'));
+    await click(card('順序を決める').getByText('取り消す'));
+    expect(button('決定')).toBeDisabled();
+    expect(button('先に記録')).toBeEnabled();
+    expect(text()).toBe('作業者Aが見る\n準備する\n［要記入］\n記録\n→決定: 先に行う');
+  });
+
+  it('blocks a still unique quote on a rewritten line but allows other lines', async () => {
+    const sameLine = { ...items[1], anchor: '作業者A' };
+    vi.mocked(api.get).mockResolvedValue({ data: { review: { ...data.review, items: [items[0], sameLine, items[2]] } } });
+    await open();
+    await click(card('漢字にする').getByText('採用'));
+    expect(card('手順を補う').getByText('採用')).toBeDisabled();
+    expect(button('先に記録')).toBeEnabled();
   });
 
   it('allows a second item only while the text still matches a local adoption', async () => {
@@ -212,14 +272,30 @@ describe('procedure review in the document editor', () => {
     expect(screen.getByRole('alert')).toHaveTextContent(message);
   });
 
-  it.each(['selection', 'close', 'leave'])('aborts on %s', async reason => {
+  it('keeps the list and receives the generated review across selection changes', async () => {
+    await open();
+    const pending = Promise.withResolvers<{ data: typeof data }>();
+    vi.mocked(api.post).mockReturnValueOnce(pending.promise as ReturnType<typeof api.post>);
+    const reads = vi.mocked(api.get).mock.calls.length;
+    await click(button('このページを添削'));
+    act(() => editor.setSelectedOverlayId(field.id));
+    expect(vi.mocked(api.post).mock.calls[0][2]?.signal?.aborted).toBe(false);
+    expect(screen.getByText('漢字にする')).toBeVisible();
+    expect(button('この欄を添削')).toBeDisabled();
+    await act(async () => pending.resolve({ data: { review: {
+      ...data.review, id: 'new', items: [{ ...items[0], note: '新しい添削' }]
+    } } }));
+    expect(screen.getByText('新しい添削')).toBeVisible();
+    expect(vi.mocked(api.get).mock.calls).toHaveLength(reads);
+  });
+
+  it.each(['close', 'leave'])('aborts on %s', async reason => {
     const view = await open();
     vi.mocked(api.post).mockReturnValueOnce(new Promise(() => {}));
     await click(button('このページを添削'));
     const signal = vi.mocked(api.post).mock.calls[0][2]?.signal;
     expect(signal?.aborted).toBe(false);
-    if (reason === 'selection') act(() => editor.setSelectedOverlayId(field.id));
-    else if (reason === 'close') await click(button('添削'));
+    if (reason === 'close') await click(button('添削'));
     else view.unmount();
     expect(signal?.aborted).toBe(true);
   });

@@ -4,7 +4,7 @@ import { getProcedureReview, recordProcedureReviewOutcome, requestProcedureRevie
 import { readAssemblyApiErrorMessage } from '../assemblyUiHelpers';
 
 import { useAssemblyProcedureDocumentEditor } from './AssemblyProcedureDocumentEditorContext';
-import { reviewedText, reviewTextHash } from './procedureReviewText';
+import { containsReviewChange, reviewedText, reviewTextHash } from './procedureReviewText';
 
 import type { AssemblyProcedureTextOverlayElement, ProcedureDocumentReviewItem, ProcedureDocumentReviewOutcome, ProcedureDocumentReviewResponse } from '@raspi-system/shared-types';
 
@@ -34,11 +34,15 @@ export function useProcedureReview(hasFeedback: boolean) {
   const available = Boolean(id && enabledId === id);
   const reviewOpen = Boolean(available && panel?.id === id && panel?.review);
   const elementId = selectedElement?.kind === 'TEXT' ? selectedElement.id : undefined;
-  const [review, setReview] = useState<Review>(null);
+  const [loaded, setLoaded] = useState<Review>(null);
   const [running, setRunning] = useState(false);
   const [recording, setRecording] = useState(false);
   const request = useRef<AbortController | null>(null);
-  const applied = useRef(new Map<string, string>());
+  const generating = useRef<AbortController | null>(null);
+  const originals = useRef(new Map<string, string>());
+  const [records, setRecords] = useState(new Map<string, {
+    item: Item; result: Result; retry: boolean; edit?: { before: string; after: string };
+  }>());
   const { cancel, state } = editor.layoutSuggestions;
   const layoutActive = state.status !== 'idle';
   const close = useCallback(() => setPanel(undefined), []);
@@ -59,24 +63,31 @@ export function useProcedureReview(hasFeedback: boolean) {
 
   const reportLoadError = useEffectEvent((error: unknown) => setErrorMessage(reviewError(error)));
   useEffect(() => {
-    applied.current.clear();
+    originals.current.clear();
+    setRecords(new Map());
     close();
     setEnabledId(undefined);
     if (!id) return;
     const controller = new AbortController();
     void getProcedureReview(id, { pageIndex: 0 }, controller.signal).then(() => {
       if (!controller.signal.aborted) setEnabledId(id);
-    }).catch(error => {
-      if (!controller.signal.aborted && statusOf(error) !== 404) reportLoadError(error);
+    }).catch(() => {
+      // 初回は機能の有無だけを調べる。取得できなければ従来の画面を保つ。
     });
     return () => controller.abort();
-  // reportLoadError は useEffectEvent なので依存配列に入れない。
-  // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [id, close]);
 
   useEffect(() => {
-    setReview(null);
     setRunning(false);
+    return () => {
+      generating.current?.abort();
+      generating.current = null;
+    };
+  }, [id, reviewOpen]);
+
+  useEffect(() => {
+    if (generating.current) return;
+    setLoaded(null);
     if (!reviewOpen || !id) return;
     const controller = new AbortController();
     const { signal } = controller;
@@ -87,47 +98,64 @@ export function useProcedureReview(hasFeedback: boolean) {
         if (!latest && elementId && !signal.aborted) {
           latest = await getProcedureReview(id, { pageIndex }, signal);
         }
-        if (!signal.aborted) setReview(latest);
+        if (!signal.aborted) setLoaded(latest);
       } catch (error) {
         if (signal.aborted) return;
         if (statusOf(error) === 404) setEnabledId(undefined);
         else reportLoadError(error);
       }
     })();
-    return () => request.current?.abort();
+    return () => controller.abort();
   // reportLoadError は useEffectEvent なので依存配列に入れない。
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [id, reviewOpen, pageIndex, selectedOverlayId, elementId]);
 
   const locked = editor.readOnly || !editor.editLeaseMine || editor.editLeaseUnavailable || editor.conflict;
-  useEffect(() => {
-    if (locked && running) {
-      request.current?.abort();
-      setRunning(false);
-    }
-  }, [locked, running]);
   const disabled = locked || editor.busy || running || recording;
   const run = async () => {
     if (!id || disabled || !reviewOpen) return;
     request.current?.abort();
     const controller = new AbortController();
     const { signal } = controller;
-    request.current = controller;
+    generating.current = controller;
     setRunning(true);
     setErrorMessage(null);
     try {
       const expectedEditVersion = editor.isDirty ? await editor.save() : editor.document?.editVersion ?? 0;
       if (signal.aborted || expectedEditVersion == null) return;
       const next = await requestProcedureReview(id, { pageIndex, elementId, expectedEditVersion }, editLeaseToken, signal);
-      if (!signal.aborted) setReview(next);
+      if (!signal.aborted) setLoaded(next);
     } catch (error) {
       if (!signal.aborted && !editor.onEditLeaseError(error)) setErrorMessage(reviewError(error));
     } finally {
-      if (!signal.aborted) setRunning(false);
+      if (!signal.aborted) {
+        generating.current = null;
+        setRunning(false);
+      }
     }
   };
 
   const elements = editor.pagePreviewElements ?? editor.elements;
+  // 欄を選び直した後も、この画面で採用した項目は Undo に追従させる。
+  const { review, missing } = useMemo(() => {
+    const missing = new Map<string, Item>();
+    const items = new Map<string, Item>();
+    for (const item of loaded?.items ?? []) items.set(item.id, item);
+    for (const { item, result } of records.values()) {
+      items.set(item.id, { ...item, outcome: result.outcome, outcomeText: result.outcomeText ?? null });
+    }
+    for (const item of items.values()) {
+      if (item.outcome !== 'ACCEPTED' && item.outcome !== 'DECIDED') continue;
+      const field = elements.find(element => element.id === item.elementId);
+      if (field?.kind !== 'TEXT' || field.text === records.get(item.id)?.edit?.before ||
+          !containsReviewChange(field.text, item, item.outcomeText)) {
+        missing.set(item.id, item);
+        items.set(item.id, { ...item, outcome: null, outcomeText: null });
+      }
+    }
+    const review = loaded && { ...loaded, items: loaded.items.map(item => items.get(item.id) ?? item) };
+    return { review, missing };
+  }, [loaded, records, elements]);
   const fields = useMemo(() => {
     const fields = new Map<string, { element: AssemblyProcedureTextOverlayElement; hash: string }>();
     if (!review) return fields;
@@ -144,33 +172,64 @@ export function useProcedureReview(hasFeedback: boolean) {
     const field = fields.get(item.elementId);
     if (!field || !review) return null;
     const { element, hash } = field;
-    // 採用後の文字列だけを例外にする。手入力は含めず、Undo で前の採用状態に戻った場合も照合する。
-    const previous = applied.current.get(`${review.id}:${element.id}:${hash}`);
-    if (hash !== item.elementTextHash && (!previous || previous === item.id)) return null;
-    const text = reviewedText(element.text, item, decision);
-    return text === null ? null : { ...element, text };
+    const original = hash === item.elementTextHash ? element.text : originals.current.get(`${review.id}:${element.id}:${hash}`);
+    if (original === undefined) return null;
+    const text = reviewedText(element.text, item, decision, original);
+    return text === null ? null : { element: { ...element, text }, original };
   };
 
-  const record = async (item: Item, result: Result) => {
-    if (disabled || !id || !review) return;
-    if (result.outcome === 'ACCEPTED' || result.outcome === 'DECIDED') {
-      const next = change(item, result.outcomeText ?? undefined);
-      if (!next) return;
-      editor.updateElement(next);
-      applied.current.set(`${review.id}:${item.elementId}:${reviewTextHash(next.text)}`, item.id);
-    }
+  const send = async (item: Item, result: Result, edit?: { before: string; after: string }) => {
+    if (!id) return;
+    const entry = { item, result, edit, retry: false };
+    setRecords(current => new Map(current).set(item.id, entry));
     setRecording(true);
     try {
       await recordProcedureReviewOutcome(id, item.id, result, editLeaseToken);
-      setReview(current => current?.id === review.id ? {
-        ...current, items: current.items.map(row => row.id === item.id
-          ? { ...row, outcome: result.outcome, outcomeText: result.outcomeText ?? null } : row)
-      } : current);
     } catch (error) {
+      setRecords(current => current.get(item.id) === entry
+        ? new Map(current).set(item.id, { ...entry, retry: true }) : current);
       if (!editor.onEditLeaseError(error)) setErrorMessage('添削の結果を保存できませんでした。');
     } finally {
       setRecording(false);
     }
   };
-  return { feedbackButton, close, reviewOpen, review, elementId, disabled, running, run, change, record };
+
+  const clearMissing = useEffectEvent((item: Item) => void send(item, { outcome: null }));
+  useEffect(() => {
+    if (disabled || !id) return;
+    const first = missing.values().next().value;
+    if (first) clearMissing(first);
+  // clearMissing は useEffectEvent なので依存配列に入れない。
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [missing, disabled, id]);
+
+  const record = async (item: Item, result: Result) => {
+    if (disabled || !id || !review) return;
+    const field = fields.get(item.elementId);
+    if (result.outcome === 'ACCEPTED' || result.outcome === 'DECIDED') {
+      const next = change(item, result.outcomeText ?? undefined);
+      if (!next || !field) return;
+      const before = field.element.text;
+      const key = `${review.id}:${item.elementId}:`;
+      originals.current.set(key + reviewTextHash(next.element.text), next.original);
+      editor.updateElement(next.element);
+      return send(item, result, { before, after: next.element.text });
+    }
+    const edit = records.get(item.id)?.edit;
+    if (result.outcome === null && edit && field && field.element.text === edit.after) {
+      editor.updateElement({ ...field.element, text: edit.before });
+    }
+    return send(item, result);
+  };
+
+  const retry = (item: Item) => {
+    const entry = records.get(item.id);
+    if (!entry?.retry) return;
+    return () => {
+      if (disabled) return;
+      setErrorMessage(null);
+      void send(item, entry.result, entry.edit);
+    };
+  };
+  return { feedbackButton, close, reviewOpen, review, elementId, disabled, running, run, change, record, retry };
 }
