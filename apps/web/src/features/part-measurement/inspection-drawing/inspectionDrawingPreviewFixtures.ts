@@ -1,3 +1,5 @@
+import { MEASUREMENT_DECIMAL_PLACES } from '@raspi-system/shared-types';
+
 import { absoluteBoundsToToleranceRaw, parseToleranceRawFields } from './toleranceFields';
 
 import type { InspectionDrawingPoint } from './types';
@@ -89,7 +91,7 @@ export const INSPECTION_DRAWING_PREVIEW_PRINT_TEMPLATE: PartMeasurementTemplateD
       displayMarker: String(point.markerNo),
       unit: 'mm',
       allowNegative: false,
-      decimalPlaces: 3,
+      decimalPlaces: MEASUREMENT_DECIMAL_PLACES,
       markerXRatio: String(point.xRatio),
       markerYRatio: String(point.yRatio),
       nominalValue: String(bounds.nominal),

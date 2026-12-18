@@ -5,6 +5,7 @@ import {
   isInspectionDrawingDepthLabel,
   isInspectionDrawingGaugeJudgement,
   isInspectionDrawingThroughDepthMode,
+  MEASUREMENT_DECIMAL_PLACES,
   normalizeInspectionDrawingDepthMode,
   resolveInspectionDrawingToleranceKindForLabel,
   type InspectionDrawingMeasurementLabelSetting
@@ -89,7 +90,7 @@ export function createInspectionDrawingPoint(
     upperToleranceRaw: '',
     lowerToleranceRaw: '',
     testValue: '',
-    decimalPlaces: 3
+    decimalPlaces: MEASUREMENT_DECIMAL_PLACES
   };
 }
 
@@ -399,9 +400,10 @@ export function drawingPointToTemplateItemInput(
           lowerToleranceRaw: pt.lowerToleranceRaw,
           upperToleranceRaw: pt.upperToleranceRaw
         });
+  // 公差が粗く書かれていても、測定値は千分台まで保存できるようにする。
   const decimalPlaces = Math.min(
     6,
-    Math.max(pt.decimalPlaces ?? 0, inferredDp)
+    Math.max(MEASUREMENT_DECIMAL_PLACES, pt.decimalPlaces ?? 0, inferredDp)
   );
 
   if (depthMode === INSPECTION_DRAWING_DEPTH_MODE_THROUGH) {

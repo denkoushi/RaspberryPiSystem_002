@@ -21,8 +21,12 @@ function inferStepDecimalPlaces(point: InspectionDrawingPoint, lower: number, up
     decimalPlacesInRaw(point.lowerToleranceRaw),
     decimalPlacesInRaw(point.upperToleranceRaw)
   );
+  // 保存桁数(decimalPlaces)は受け付ける上限なので、候補の刻みには使わない。
+  // 基準値がない古い形の点は、上下限の値の書き方から刻みを決める。
   if (places === 0) {
-    places = Math.max(places, decimalPlacesInRaw(point.nominalRaw), point.decimalPlaces ?? 0);
+    places = point.nominalRaw.trim()
+      ? decimalPlacesInRaw(point.nominalRaw)
+      : Math.max(decimalPlacesInRaw(String(lower)), decimalPlacesInRaw(String(upper)));
   }
   if (places === 0) {
     const span = Math.abs(upper - lower);
@@ -32,7 +36,8 @@ function inferStepDecimalPlaces(point: InspectionDrawingPoint, lower: number, up
       places = 1;
     }
   }
-  return Math.min(6, Math.max(0, places));
+  // 刻みは保存できる桁数より細かくしない。
+  return Math.min(6, point.decimalPlaces ?? 6, Math.max(0, places));
 }
 
 function scaleFromDecimalPlaces(places: number): number {

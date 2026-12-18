@@ -1,3 +1,4 @@
+import { MEASUREMENT_DECIMAL_PLACES } from '@raspi-system/shared-types';
 import { z } from 'zod/v3';
 
 import type { TextChatMessage } from '../inference/ports/text-completion.port.js';
@@ -122,11 +123,10 @@ export function referenceProposalRows(picks: ReferencePick[], map: DimensionMap)
   return picks.map((pick, index) => {
     const dimension = map.dimensions[pick.index];
     const limits = referenceLimits(dimension, pick.source);
-    const decimals = (value: number) => Number(value.toFixed(6)).toString().split('.')[1]?.length ?? 0;
     return {
       sourceItemId: `ref:${pick.index}:${pick.source}`, sortOrder: index + 1,
       measurementLabel: deterministicReferenceLabel(dimension, pick.source) ?? pick.label,
-      ...limits, decimalPlaces: Math.min(3, Math.max(...Object.values(limits).map(decimals))),
+      ...limits, decimalPlaces: MEASUREMENT_DECIMAL_PLACES,
       depthMode: 'MEASURED' as const, valueKind: 'NUMERIC' as const,
       markerXRatio: dimension.xRatio, markerYRatio: dimension.yRatio, dimension
     };
