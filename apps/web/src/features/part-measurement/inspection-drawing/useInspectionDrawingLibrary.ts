@@ -12,6 +12,7 @@ import {
 import { useInspectionDrawingResourceCdsByVisualId } from './useInspectionDrawingResourceCdsByVisualId';
 import { useInspectionDrawingTemplateLibrary } from './useInspectionDrawingTemplateLibrary';
 
+import type { TemplateLibraryInitialFilters } from './useInspectionDrawingTemplateLibrary';
 import type { KioskInspectionDrawingTemplateSummaryDto } from '../types';
 
 /** 一覧行は有効版を代表表示。無効版のみの系譜は最新版を表示 */
@@ -26,20 +27,27 @@ function pickLineageCardRepresentative(
 export function useInspectionDrawingLibrary({
   digitQuery = '',
   visualLibraryRefreshToken = 0,
-  tablet = false
-}: { digitQuery?: string; visualLibraryRefreshToken?: number; tablet?: boolean } = {}) {
+  tablet = false,
+  initialFilters
+}: {
+  digitQuery?: string;
+  visualLibraryRefreshToken?: number;
+  tablet?: boolean;
+  initialFilters?: TemplateLibraryInitialFilters;
+} = {}) {
   const resourcesQuery = useKioskProductionScheduleResources();
   const [templateMessage, setTemplateMessage] = useState<string | null>(null);
   const [historyGroupKey, setHistoryGroupKey] = useState<string | null>(null);
   const [resourceCdsMapRefreshToken, setResourceCdsMapRefreshToken] = useState(0);
-  const [debouncedDigitQuery, setDebouncedDigitQuery] = useState('');
+  const [debouncedDigitQuery, setDebouncedDigitQuery] = useState(digitQuery);
   const [retireBusy, setRetireBusy] = useState(false);
   const retireBusyRef = useRef(false);
   const [showInactiveTemplates, setShowInactiveTemplates] = useState(false);
   const templateLibrary = useInspectionDrawingTemplateLibrary({
     digitQuery: debouncedDigitQuery,
     showInactiveTemplates,
-    tablet
+    tablet,
+    initialFilters
   });
   const { resourceCdsByVisualId, processGroupsByVisualId } = useInspectionDrawingResourceCdsByVisualId(
     visualLibraryRefreshToken + resourceCdsMapRefreshToken, tablet

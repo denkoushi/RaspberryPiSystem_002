@@ -21,6 +21,10 @@ import {
   inspectionDrawingLineageGroupKey
 } from '../../features/part-measurement/inspection-drawing';
 import { useInspectionDrawingLibrary } from '../../features/part-measurement/inspection-drawing/useInspectionDrawingLibrary';
+import {
+  loadPersistedInspectionDrawingLibraryFilters,
+  usePersistedInspectionDrawingLibraryFilters
+} from '../../features/part-measurement/inspection-drawing/usePersistedInspectionDrawingLibraryFilters';
 
 import { INSPECTION_DRAWING_RETURN_TO_LIBRARY_STATE } from './kioskInspectionDrawingReturnNavigation';
 
@@ -30,13 +34,29 @@ export function KioskInspectionDrawingLibraryPage() {
   const navigate = useNavigate();
   const [visualUploadOpen, setVisualUploadOpen] = useState(false);
   const [visualLibraryRefreshToken, setVisualLibraryRefreshToken] = useState(0);
-  const [digitQuery, setDigitQuery] = useState('');
+  const [persisted] = useState(() => loadPersistedInspectionDrawingLibraryFilters(Date.now()));
+  const [digitQuery, setDigitQuery] = useState(persisted?.digitQuery ?? '');
   const {
     templateLibrary, filters, debouncedDigitQuery, templateMessage, setTemplateMessage, historyGroupKey,
     setHistoryGroupKey, retireBusy, showInactiveTemplates, setShowInactiveTemplates, resourceCdsByVisualId,
     processGroupsByVisualId, resourceNameMap, resourceOptions, visibleTemplateRows, templateDigitSearchHasMore,
     activeHistoryTemplates, activeHistoryTitle, reloadTemplatesAndVisualAvailability, handleRetireTemplate
-  } = useInspectionDrawingLibrary({ digitQuery, visualLibraryRefreshToken });
+  } = useInspectionDrawingLibrary({
+    digitQuery,
+    visualLibraryRefreshToken,
+    initialFilters: persisted
+      ? { processFilter: persisted.processFilter, resourceCd: persisted.resourceCd }
+      : undefined
+  });
+  usePersistedInspectionDrawingLibraryFilters({
+    initial: persisted,
+    processFilter: filters.processFilter,
+    resourceCd: filters.resourceCd,
+    digitQuery,
+    setProcessFilter: templateLibrary.setProcessFilter,
+    setResourceCd: templateLibrary.setResourceCd,
+    setDigitQuery
+  });
 
   const handleVisualUploadSuccess = useCallback((visual: PartMeasurementVisualTemplateDto) => {
     setVisualUploadOpen(false);

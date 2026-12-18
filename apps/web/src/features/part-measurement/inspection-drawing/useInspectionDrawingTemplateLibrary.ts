@@ -37,20 +37,25 @@ function hasActiveTemplateFilters(filters: TemplateLibraryFilters): boolean {
   );
 }
 
+export type TemplateLibraryInitialFilters = Partial<Pick<TemplateLibraryFilters, 'processFilter' | 'resourceCd'>>;
+
 type Options = {
   /** 上部数字テンキーの debounce 済み検索値 */
   digitQuery?: string;
   /** 無効化済みテンプレートを一覧へ表示するため、API取得対象にも含める */
   showInactiveTemplates?: boolean;
   tablet?: boolean;
+  /** 初回取得前に反映する工程・資源CDの初期値 */
+  initialFilters?: TemplateLibraryInitialFilters;
 };
 
 export function useInspectionDrawingTemplateLibrary({
   digitQuery = '',
   showInactiveTemplates = false,
-  tablet = false
+  tablet = false,
+  initialFilters
 }: Options = {}) {
-  const [filters, setFilters] = useState<TemplateLibraryFilters>(DEFAULT_FILTERS);
+  const [filters, setFilters] = useState<TemplateLibraryFilters>(() => ({ ...DEFAULT_FILTERS, ...initialFilters }));
   const [debouncedTextFilters, setDebouncedTextFilters] = useState({
     fhincd: DEFAULT_FILTERS.fhincd,
     visualName: DEFAULT_FILTERS.visualName
