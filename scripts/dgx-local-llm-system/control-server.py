@@ -390,13 +390,13 @@ def monitor_business_ready(config: ControlConfig, identity: tuple, profile: Mode
     ds1214 = profile.id == DS41F_1214_PROFILE
     model = "system-prod-primary"
     if ds1214:
-        from business_ds41f_1214 import SERVED, require_running
+        from business_ds41f_1214 import BASE_URL, SERVED, require_running
         model = SERVED
     startup_timeout = 2100 if ds1214 else 1200
     deadline = time.monotonic() + startup_timeout
     failure = "business_readiness_timeout"
     last_error = TimeoutError(failure)
-    base = ("http://127.0.0.1:8000" if ds1214 else
+    base = (BASE_URL if ds1214 else
             "http://192.168.100.11:8889" if profile.id == DEEPSEEK_PROFILE else
             "http://127.0.0.1:38083" if profile.id == BUSINESS_QWEN38_PROFILE_ID else glm_runtime_config()[2])
     headers = {}

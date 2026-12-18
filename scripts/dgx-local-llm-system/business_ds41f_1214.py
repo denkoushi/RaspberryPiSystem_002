@@ -22,6 +22,7 @@ BUSINESS_CONFIG = ROOT + '/state/ds41f-1214-cluster.json'
 START_LOG = ROOT + '/logs/business-ds41f-1214-start.log'
 SPARK = ['bin/spark', '--cluster-config', BUSINESS_CONFIG, 'cluster']
 SERVED = 'deepseek-v4.1-flash'
+BASE_URL = 'http://127.0.0.1:8000'
 REVISION = '8108c1f477ea07125394e8be834696f6f9b13cfe'
 PREPARED = ROOT + '/state/ds41f-1214-prepared.json'
 UNPREPARED = 'business_ds41f_1214_unprepared'
@@ -162,7 +163,7 @@ def check_prepared(profile=None, *, runner=subprocess.run) -> dict:
             or set(profile.declared_capabilities) != {'text', 'vision'}
             or profile.served_alias != 'system-prod-primary'
             or profile.runtime_profile.get('openaiModelId') != profile.served_alias
-            or profile.runtime_profile.get('openaiBaseUrl') != 'http://127.0.0.1:8000/v1'
+            or profile.runtime_profile.get('openaiBaseUrl') != BASE_URL + '/v1'
             or profile.source_model_ref != 'deepseek-ai/DeepSeek-V4.1-Flash-1214@' + REVISION):
         raise RuntimeError(UNPREPARED)
     try:

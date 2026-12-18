@@ -144,6 +144,7 @@ if [[ -n "${BLUE_SERVER_ADAPTER:-}" ]]; then
       exec "${SCRIPT_DIR}/tensorfold-2x-adapter.sh"
       ;;
     ds41f_1214_tp2)
+      [[ -x "${SCRIPT_DIR}/ds41f-1214-adapter.sh" ]] || { echo "ds41f-1214-adapter.sh missing: install it with DGXSparkControlPlane infra/dgx-manual/ds41f-1214" >&2; exit 1; }
       exec "${SCRIPT_DIR}/ds41f-1214-adapter.sh" start
       ;;
     qwen38_flash_next|glm53_flash_tp2)

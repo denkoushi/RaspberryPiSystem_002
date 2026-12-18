@@ -6,7 +6,9 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 if [[ -f "${WORKER_MARKER}" ]]; then
   ADAPTER="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1])).get("adapter", ""))' "${WORKER_MARKER}")"
   case "${ADAPTER}" in
-    ds41f_1214_tp2) exec "${SCRIPT_DIR}/ds41f-1214-adapter.sh" stop ;;
+    ds41f_1214_tp2)
+      [[ -x "${SCRIPT_DIR}/ds41f-1214-adapter.sh" ]] || { echo "ds41f-1214-adapter.sh missing: install it with DGXSparkControlPlane infra/dgx-manual/ds41f-1214" >&2; exit 1; }
+      exec "${SCRIPT_DIR}/ds41f-1214-adapter.sh" stop ;;
     business_spark_ds41f_1214) exec python3 "${SCRIPT_DIR}/business_ds41f_1214.py" stop ;;
   esac
 fi
