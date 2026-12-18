@@ -1,7 +1,8 @@
+import { FIXED_CSV_DASHBOARD_GMAIL_SUBJECTS, PROCEDURE_MATERIAL_APP_GMAIL_SUBJECT } from '@raspi-system/shared-types';
+
 import {
   FIXED_GMAIL_SUBJECT_BY_TARGET_TYPE,
   ITEM_INVENTORY_GMAIL_SUBJECT_TOKENS,
-  PROCEDURE_MATERIAL_APP_GMAIL_SUBJECT,
   PROCEDURE_MATERIAL_GMAIL_SUBJECT_TOKEN
 } from '../../../api/backup';
 import { uniqueNonEmpty } from '../../../lib/unique-non-empty';
@@ -21,6 +22,7 @@ type ScheduleSubjectSources = {
  * スケジュールが取り込む Gmail の件名を、API の取込と同じ決め方・順で並べる。
  * 取得手段はスケジュールの provider、無ければ全体設定の storage.provider。Gmail 以外は出さない。
  * - csvDashboards: 件名パターン（有効・そのダッシュボード）→ ダッシュボードの件名。無効なダッシュボードは出さない
+ *   ただし API が毎回件名を戻して有効にする固定のダッシュボードは、一覧に無くても固定の件名を出す
  * - 件名が固定の種別: その件名（D社日程会議議事録は件名で絞らないので出さない）
  * - マスタ系: 件名パターン（有効・その種別）→ スケジュールに書かれた件名。
  *   API は種別ごとに最初の対象の候補を使い回すので、同じ種別は最初の対象だけ。
@@ -39,10 +41,11 @@ export function scheduleGmailSubjects(
 
   for (const target of schedule.targets ?? []) {
     if (target.type === 'csvDashboards') {
+      const fixedSubject = FIXED_CSV_DASHBOARD_GMAIL_SUBJECTS[target.source];
       const dashboard = dashboards.find(({ id }) => id === target.source);
-      if (!dashboard) continue;
+      if (!fixedSubject && !dashboard) continue;
       candidates.push(...enabledPatterns((p) => p.importType === 'csvDashboards' && p.dashboardId === target.source));
-      candidates.push(dashboard.gmailSubjectPattern);
+      candidates.push(fixedSubject ?? dashboard?.gmailSubjectPattern);
     } else if (target.type === 'itemInventoryGmail') {
       candidates.push(...ITEM_INVENTORY_GMAIL_SUBJECT_TOKENS);
     } else if (target.type === 'procedureMaterialGmail') {

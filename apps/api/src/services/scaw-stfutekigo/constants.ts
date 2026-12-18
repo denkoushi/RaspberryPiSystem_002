@@ -1,6 +1,5 @@
 /** Fixed Gmail CSV route for the scawSTFUTEKIGO full snapshot. */
-export const SCAW_STFUTEKIGO_DASHBOARD_ID = '3b1a4089-3274-448b-9f4e-ec20c294fe27';
-export const SCAW_STFUTEKIGO_SUBJECT_PATTERN = 'scawSTFUTEKIGO';
+export { SCAW_STFUTEKIGO_DASHBOARD_ID, SCAW_STFUTEKIGO_SUBJECT_PATTERN } from '@raspi-system/shared-types';
 export const SCAW_STFUTEKIGO_CSV_IMPORT_SCHEDULE_ID = 'csv-import-scaw-stfutekigo';
 export const SCAW_STFUTEKIGO_CSV_IMPORT_SCHEDULE_CRON = '35 10 * * *';
 

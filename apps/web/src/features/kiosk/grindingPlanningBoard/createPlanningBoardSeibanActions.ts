@@ -1,3 +1,5 @@
+import { uniqueNonEmpty } from '../../../lib/unique-non-empty';
+
 import { planningBoardStaleWriteMessage, planningBoardWriteErrorMessage } from './planningBoardWriteConflict';
 
 import type { PlanningBoardWriteGate } from './offline/planningBoardWriteGate';
@@ -84,7 +86,7 @@ export function createPlanningBoardSeibanActions({
     notify('最新状態を取得しました。', 'success');
   };
   const addSeibans = async (fseibans: readonly string[]): Promise<boolean> => {
-    const additions = [...new Set(fseibans.map((value) => value.trim()).filter(Boolean))].filter((value) => !registeredFseibans.includes(value));
+    const additions = uniqueNonEmpty(fseibans).filter((value) => !registeredFseibans.includes(value));
     if (!additions.length) return true;
     const saved = await persistOrder((order) => [...new Set([...order, ...additions])], additions, () => {
       setOpenFseibans((current) => new Set([...additions, ...current]));

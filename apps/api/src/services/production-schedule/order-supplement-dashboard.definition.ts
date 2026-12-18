@@ -1,10 +1,11 @@
+import { PRODUCTION_SCHEDULE_ORDER_SUPPLEMENT_GMAIL_SUBJECT } from '@raspi-system/shared-types';
 import { PRODUCTION_SCHEDULE_ORDER_SUPPLEMENT_DASHBOARD_ID } from './constants.js';
 
 export function buildProductionScheduleOrderSupplementDashboardDefinition() {
   return {
     name: 'ProductionSchedule_OrderSupplement',
     description: '生産日程補助（個数・予定着手日・予定完了日）',
-    gmailSubjectPattern: '部品納期個数',
+    gmailSubjectPattern: PRODUCTION_SCHEDULE_ORDER_SUPPLEMENT_GMAIL_SUBJECT,
     enabled: true,
     ingestMode: 'DEDUP' as const,
     dedupKeyColumns: ['ProductNo', 'FSIGENCD', 'FKOJUN'],

@@ -1,4 +1,6 @@
+import { PRODUCTION_SCHEDULE_FKOBAINO_DASHBOARD_ID } from '@raspi-system/shared-types';
 import { describe, expect, it } from 'vitest';
+
 
 import { scheduleGmailSubjects } from './scheduleSubjects';
 
@@ -42,6 +44,27 @@ describe('scheduleGmailSubjects', () => {
         { patterns: [pattern({ dashboardId: 'off', pattern: '止めたダッシュボード' })], dashboards: [] }
       )
     ).toEqual([]);
+  });
+
+  it('固定のダッシュボードは件名を書き換えられていても固定の件名を出す', () => {
+    expect(
+      scheduleGmailSubjects(
+        { provider: 'gmail', targets: [{ type: 'csvDashboards', source: PRODUCTION_SCHEDULE_FKOBAINO_DASHBOARD_ID }] },
+        { patterns: [], dashboards: [{ id: PRODUCTION_SCHEDULE_FKOBAINO_DASHBOARD_ID, gmailSubjectPattern: '書き換えた件名' }] }
+      )
+    ).toEqual(['FKOBAINO']);
+  });
+
+  it('固定のダッシュボードは一覧に無くても（無効でも）件名パターンと固定の件名を出す', () => {
+    expect(
+      scheduleGmailSubjects(
+        { provider: 'gmail', targets: [{ type: 'csvDashboards', source: PRODUCTION_SCHEDULE_FKOBAINO_DASHBOARD_ID }] },
+        {
+          patterns: [pattern({ dashboardId: PRODUCTION_SCHEDULE_FKOBAINO_DASHBOARD_ID, pattern: 'FKOBAINO_仙台' })],
+          dashboards: []
+        }
+      )
+    ).toEqual(['FKOBAINO_仙台', 'FKOBAINO']);
   });
 
   it('件名が固定の種別はその件名を出し、件名で絞らない議事録は出さない', () => {

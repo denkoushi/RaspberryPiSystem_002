@@ -2,6 +2,7 @@ import clsx from 'clsx';
 import { useEffect, useMemo, useState } from 'react';
 
 import { Dialog } from '../../components/ui/Dialog';
+import { uniqueNonEmpty } from '../../lib/unique-non-empty';
 import {
   kioskButtonPrimaryClassName,
   kioskButtonSecondaryClassName
@@ -39,7 +40,7 @@ export function SelfInspectionWorkflowModal({
 }: Props) {
   const resourceOptions = useMemo(() => {
     if (!target) return [];
-    const options = [...new Set((target.selfInspectionResourceCds ?? []).map((cd) => cd.trim()).filter(Boolean))];
+    const options = uniqueNonEmpty(target.selfInspectionResourceCds ?? []);
     if (target.selfInspectionResourceCd?.trim() && !options.includes(target.selfInspectionResourceCd.trim())) {
       options.push(target.selfInspectionResourceCd.trim());
     }

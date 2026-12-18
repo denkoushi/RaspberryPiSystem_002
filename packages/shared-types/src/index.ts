@@ -43,3 +43,6 @@ export * from './knowledge/index.js';
 
 // 端末の部品の種類(カタログから生成)
 export * from './client-agents/index.js';
+
+// 取込スケジュールの Gmail 件名（API と画面の単一参照源）
+export * from './gmail-import/index.js';
