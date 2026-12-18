@@ -126,21 +126,22 @@ function FingerPointer({ deviceId, board, onStop }: {
     dispatchClick(target);
   }
 
-  // 印はカメラのコマ(最大15回/秒、暗いともっと少ない)の間を、画面の描き直しごとに短く埋める。
-  // ならし自体は判定側(One Euro)で1回だけ行い、ここでは遅れを足さない。
-  const aim = useRef<{ x: number; y: number } | null>(null);
+  // 判定と枠は One Euro / pinchOrigin の座標のまま、印だけを検出間隔に合わせて動かす。
+  const motion = useRef({
+    at: -Infinity, duration: 0, pending: false, pinching: false,
+    x: 0, y: 0, fromX: 0, fromY: 0, toX: 0, toY: 0, lastX: 0, lastY: 0
+  });
   useLayoutEffect(() => {
     idleTimer.current = window.setTimeout(onStop, 300_000);
-    let shown: { x: number; y: number } | null = null;
-    let last = performance.now();
-    let request = requestAnimationFrame(function step(now) {
-      const target = aim.current;
-      if (target && cursor.current) {
-        const a = 1 - Math.exp(-(now - last) / 18);
-        shown = shown ? { x: shown.x + (target.x - shown.x) * a, y: shown.y + (target.y - shown.y) * a } : target;
-        cursor.current.style.transform = `translate(${shown.x}px, ${shown.y}px) scale(${'pinching' in cursor.current.dataset ? 0.7 : 1})`;
+    const m = motion.current;
+    let request = requestAnimationFrame(function step() {
+      if (m.pending && cursor.current) {
+        const t = m.duration ? Math.min(1, (performance.now() - m.at) / m.duration) : 1;
+        m.x = m.fromX + (m.toX - m.fromX) * t;
+        m.y = m.fromY + (m.toY - m.fromY) * t;
+        cursor.current.style.transform = `translate(${m.x}px, ${m.y}px) scale(${m.pinching ? 0.7 : 1})`;
+        m.pending = t < 1;
       }
-      last = now;
       request = requestAnimationFrame(step);
     });
     return () => {
@@ -159,6 +160,8 @@ function FingerPointer({ deviceId, board, onStop }: {
     const hit = gesture(result, now, !!root, (x, y, current) => fingerTarget(x, y, current, root),
       `${route}:${listener?.scope ?? ''}`);
     if (!hit) {
+      motion.current.at = -Infinity;
+      motion.current.pending = false;
       disarm();
       listener?.onFrame(null, now);
       showTarget(null);
@@ -168,13 +171,30 @@ function FingerPointer({ deviceId, board, onStop }: {
     idleTimer.current = window.setTimeout(onStop, 300_000);
     window.clearTimeout(hideTimer.current);
     hideTimer.current = window.setTimeout(() => {
-      aim.current = null;
+      motion.current.at = -Infinity;
+      motion.current.pending = false;
       if (cursor.current) cursor.current.hidden = true;
       showTarget(null);
     }, 400);
 
     cursor.current.hidden = false;
-    aim.current = { x: hit.x, y: hit.y };
+    const m = motion.current;
+    const dt = now - m.at;
+    // 初回・手の再捕捉・つまみ中は直ちに判定位置に合わせる。
+    m.duration = !hit.pinching && dt > 0 && dt <= 300 ? dt : 0;
+    const dx = hit.x - m.lastX;
+    const dy = hit.y - m.lastY;
+    // 速度 × 検出間隔の 1/3。急停止時の戻りは 6px 以内に抑える。
+    const lead = m.duration && !m.pinching ? Math.min(1 / 3, 6 / Math.hypot(dx, dy)) : 0;
+    m.fromX = m.duration ? m.x : hit.x;
+    m.fromY = m.duration ? m.y : hit.y;
+    m.toX = Math.max(0, Math.min(window.innerWidth, hit.x + dx * lead));
+    m.toY = Math.max(0, Math.min(window.innerHeight, hit.y + dy * lead));
+    m.lastX = hit.x;
+    m.lastY = hit.y;
+    m.at = now;
+    m.pinching = hit.pinching;
+    m.pending = true;
     if (hit.pinching) cursor.current.dataset.pinching = '';
     else delete cursor.current.dataset.pinching;
     cursor.current.style.backgroundColor = hit.pinching ? '#38bdf8' : 'rgb(56 189 248 / 25%)';

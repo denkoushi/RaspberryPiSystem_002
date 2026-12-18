@@ -16,14 +16,68 @@ vi.mock('@mediapipe/tasks-vision', () => ({
 const getUserMedia = vi.fn();
 Object.defineProperty(navigator, 'mediaDevices', { configurable: true, value: { getUserMedia, enumerateDevices: async () => [{ kind: 'videoinput', deviceId: 'usb' }] } });
 
-function Camera() {
-  const { videoRef, canvasRef } = useSelfInspectionHandCamera(vi.fn(), vi.fn(), 'usb');
+const onFrame = vi.fn();
+function Camera({ deviceId = 'usb' }: { deviceId?: string }) {
+  const { videoRef, canvasRef } = useSelfInspectionHandCamera(onFrame, vi.fn(), deviceId);
   return <><video ref={videoRef} /><canvas ref={canvasRef} /></>;
 }
 
 afterEach(() => {
+  vi.unstubAllGlobals();
   vi.restoreAllMocks();
   vi.clearAllMocks();
+});
+
+it.each(['pagehide', 'ended', 'deviceId'])('transfers one bitmap at a time and closes a late capture on %s', async (reason) => {
+  vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(null);
+  vi.spyOn(HTMLMediaElement.prototype, 'play').mockResolvedValue(undefined);
+  const track = Object.assign(new EventTarget(), { stop: vi.fn() });
+  getUserMedia.mockResolvedValue({ getTracks: () => [track], getVideoTracks: () => [track] });
+  const postMessage = vi.fn();
+  const terminate = vi.fn();
+  let reply!: (data: unknown) => void;
+  vi.stubGlobal('Worker', class {
+    postMessage = postMessage;
+    terminate = terminate;
+    onmessage!: (event: { data: unknown }) => void;
+    constructor() { reply = (data) => this.onmessage({ data }); }
+  });
+  vi.stubGlobal('OffscreenCanvas', class {});
+  const first = { close: vi.fn() };
+  const late = { close: vi.fn() };
+  let resolve!: (bitmap: typeof late) => void;
+  const capture = vi.fn().mockResolvedValueOnce(first)
+    .mockReturnValueOnce(new Promise((done) => { resolve = done; }));
+  vi.stubGlobal('createImageBitmap', capture);
+  const view = render(<Camera />);
+  await vi.waitFor(() => expect(postMessage).toHaveBeenCalledOnce());
+  expect(postMessage.mock.calls[0][0]).toMatchObject({
+    files: { wasmLoaderPath: expect.any(String), wasmBinaryPath: expect.any(String) },
+    modelAssetPath: '/mediapipe/hand_landmarker.task'
+  });
+  const video = view.container.querySelector('video')!;
+  Object.defineProperty(video, 'readyState', { value: 2 });
+  const now = vi.spyOn(performance, 'now').mockReturnValue(1000);
+  await act(async () => reply('ready'));
+  expect(postMessage).toHaveBeenLastCalledWith({ bitmap: first, now: 1000 }, [first]);
+  video.currentTime = 0.13;
+  now.mockReturnValue(1130);
+  expect(capture).toHaveBeenCalledOnce();
+  const result = { landmarks: [[]], worldLandmarks: [[]] };
+  reply(result);
+  expect(onFrame).toHaveBeenCalledWith(expect.objectContaining(result));
+  expect(capture).toHaveBeenCalledTimes(2);
+  expect(create).not.toHaveBeenCalled();
+
+  if (reason === 'deviceId') view.rerender(<Camera deviceId="other" />);
+  else if (reason === 'ended') track.dispatchEvent(new Event('ended'));
+  else window.dispatchEvent(new Event('pagehide'));
+  view.unmount();
+  await act(async () => resolve(late));
+  expect(terminate).toHaveBeenCalledOnce();
+  expect(track.stop).toHaveBeenCalledOnce();
+  expect(late.close).toHaveBeenCalledOnce();
+  expect(postMessage).toHaveBeenCalledTimes(2);
 });
 
 it.each([true, false])('releases tracks and detector on unmount (acquisition pending: %s)', async (pending) => {
