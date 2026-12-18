@@ -71,7 +71,7 @@ function frame(ratio: number, x = 0.5, folded = false) {
     hand[i - 2].y = 0.6;
     hand[i].y = folded ? 0.7 : 0.4;
   }
-  hand[8].x = x;
+  for (const point of hand) point.x += x - 0.5;
   hand[4] = { x: x + 0.2 * ratio, y: hand[8].y };
   act(() => { camera.mock.lastCall![0]({ landmarks: [hand] }); });
 }
@@ -133,7 +133,7 @@ it.each(['pointerdown', 'mousedown'])('runs onMouseDown and click but skips focu
   expect(click).toHaveBeenCalledOnce();
 });
 
-it('keeps moving ahead between detections within 60px and snaps to the unpredicted pinch origin', () => {
+it('interpolates to the measured position without overshooting and stays there on pinch', () => {
   const at = vi.fn((_x: number) => target);
   Object.defineProperty(document, 'elementFromPoint', { configurable: true, value: at });
   wait(320);
@@ -142,7 +142,7 @@ it('keeps moving ahead between detections within 60px and snaps to the unpredict
   const cursor = document.querySelector<HTMLElement>('.will-change-transform')!;
   const x = () => parseFloat(cursor.style.transform.slice('translate('.length));
   const start = x();
-  frame(0.5, 0.4);
+  frame(0.5, 0.45);
   const origin = at.mock.lastCall![0];
   wait(80);
   const middle = x();
@@ -151,8 +151,8 @@ it('keeps moving ahead between detections within 60px and snaps to the unpredict
   const near = x();
   expect(near).toBeGreaterThan(middle);
   wait(32);
-  expect(x()).toBeGreaterThan(origin);
-  expect(x()).toBeLessThanOrEqual(origin + 60);
+  expect(near).toBeCloseTo(origin);
+  expect(x()).toBeCloseTo(origin);
   frame(0.15, 0.4);
   wait(160);
   frame(0.15, 0.4);

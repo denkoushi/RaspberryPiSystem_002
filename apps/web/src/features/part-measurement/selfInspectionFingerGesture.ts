@@ -41,62 +41,18 @@ function palmNormal(shape: Point3[]): [number, number, number] {
 
 const fingertips = [8, 12, 16, 20];
 
-function oneEuro(minCutoff = 1.2, beta = 0.004, dCutoff = 1) {
-  let value: number | null = null;
-  let speed = 0;
-  let last = 0;
-  const alpha = (cutoff: number, dt: number) => 1 / (1 + 1 / (2 * Math.PI * cutoff * dt));
-  return (next: number, now: number) => {
-    if (value === null || now - last > 300) {
-      value = next;
-      speed = 0;
-    } else {
-      const dt = Math.max(now - last, 1) / 1000;
-      speed += alpha(dCutoff, dt) * ((next - value) / dt - speed);
-      value += alpha(minCutoff + beta * Math.abs(speed), dt) * (next - value);
-    }
-    last = now;
-    return value;
-  };
-}
-
-type Sample = { at: number; ratio: number; x: number; y: number; target: HTMLElement | null };
+type Sample = { at: number; x: number; y: number };
 
 // 約100msで150pxを越える移動は、狙いを定めず別の的へ移っている途中とみなす。
 const MAX_AIM_SPEED = 1500;
 
-function tooFastAt(trail: readonly Sample[], index: number) {
-  const point = trail[index];
-  let before = index;
-  while (before > 0 && point.at - trail[before].at < 100) before--;
-  const dt = point.at - trail[before].at;
-  return dt > 0 && distance2d(point, trail[before]) * 1000 > MAX_AIM_SPEED * dt;
-}
-
-export function pinchOrigin(trail: readonly Sample[]) {
-  const last = trail.length - 1;
-  let start = Math.max(0, last - 1);
-  let fastApproach = false;
-  for (let i = last - 1; i >= 0; i--) {
-    const prev = trail[i];
-    // 寄せる間のずれ(実測の見込みで 12〜36px)は戻し、それより大きい移動は別の的へ移ったとみなして打ち切る。
-    // 的が変わったかでは打ち切らない(ずれて隣の的に乗ったときこそ元の的へ戻したいため)。
-    if (distance2d(prev, trail[last]) > 48) {
-      start = i + 1;
-      // 既に指を寄せていた場合、印を戻さなくても寄せる直前の速い移動は除く。
-      if (prev.ratio > trail[start].ratio) fastApproach = tooFastAt(trail, i);
-      break;
-    }
-    if (trail[last].at - prev.at > 500 || trail[i + 1].ratio > prev.ratio + 0.02) break;
-    // 揺れはまたいで探す。寄せる前の横ばいでは、下がり始める直前の的を使う。
-    if (prev.ratio > trail[i + 1].ratio) start = i;
-  }
-  return { origin: trail[start], tooFast: fastApproach || tooFastAt(trail, start) };
+function tooFastAt(point: Sample, before: Sample) {
+  const dt = point.at - before.at;
+  return dt > 0 && distance2d(point, before) * 1000 > MAX_AIM_SPEED * dt;
 }
 
 export function createSelfInspectionFingerGesture() {
-  const filterX = oneEuro();
-  const filterY = oneEuro();
+  let previousBase: Point3 | null = null;
   const trail: Sample[] = [];
   let target: HTMLElement | null = null;
   let previousScope = '';
@@ -135,6 +91,7 @@ export function createSelfInspectionFingerGesture() {
       fistFrames = palmFrames = pinchFrames = releaseFrames = 0;
       fistAt = null;
       previousNormal = null;
+      previousBase = null;
       trail.length = 0;
       target = null;
       needsRelease = true;
@@ -142,7 +99,6 @@ export function createSelfInspectionFingerGesture() {
     }
     const { hand, shape, ratio } = picked;
     const wrist = shape[0];
-    const tip = hand[8];
     let openBoard = false;
     // 指4本の「指先〜手首 / 第2関節〜手首」の平均で手の開き具合を見る。
     // Mac での実測(2026-12-17): グーは 0.6〜0.75、パーは 1.0〜1.4。1本ずつの条件だとパーを取りこぼした。
@@ -175,9 +131,11 @@ export function createSelfInspectionFingerGesture() {
       ? (Math.acos(clamp(dot(normal, previousNormal), -1, 1)) * 180 / Math.PI) / ((now - previousAt) / 1000)
       : 0;
     previousNormal = normal;
+    const dt = now - previousAt;
     previousAt = now;
     const imageRatio = distance2d(hand[4], hand[8]) / distance2d(hand[0], hand[9]);
-    pinchFrames = ratio < 0.27 && imageRatio < 0.22 && turn < 300 ? pinchFrames + 1 : 0;
+    const close = ratio < 0.27 && imageRatio < 0.22;
+    pinchFrames = close && turn < 300 ? pinchFrames + 1 : 0;
     if (pinchFrames === 1) {
       pinchAt = now;
       pinchFolded = folded;
@@ -190,28 +148,35 @@ export function createSelfInspectionFingerGesture() {
       needsRelease = false;
     }
 
-    // 印は手にそのままついて行き、止めるのはつまんでいる間だけにする。
-    // 位置のならしは One Euro フィルタ: 止めると震えを抑え、速く動かすと遅れない。
-    const rawX = clamp((1 - tip.x - 0.15) / 0.7, 0, 1) * window.innerWidth;
-    const rawY = clamp((tip.y - 0.1) / 0.65, 0, 1) * window.innerHeight;
-    const smooth = { x: filterX(rawX, now), y: filterY(rawY, now) };
-    let pinchStart = pinching && !wasPinching && !needsRelease;
-    if (!pinching || !wasPinching) {
-      if (wasPinching) trail.length = 0;
-      if (!pinching) target = resolveTarget?.(smooth.x, smooth.y, target) ?? null;
-      trail.push({ at: now, ratio, ...smooth, target });
-      // 寄せ始めの探索500msと、その直前の速度を測る分を残す。
-      while (trail.length > 1 && now - trail[1].at > 600) trail.shift();
-      position = smooth;
-      if (pinching) {
-        const { origin, tooFast } = pinchOrigin(trail);
-        position = origin;
-        target = origin === trail[trail.length - 1] ? resolveTarget?.(origin.x, origin.y, target) ?? null : origin.target;
-        if (tooFast) pinchStart = false;
+    // Pi4 の記録(rec1)ではつまむと指先は映像の 0.12〜0.26 動く。付け根の差分だけを使い、
+    // 指が寄った最初のコマから離すまで固定する。離したときと手の再捕捉時は基準だけ置き直す。
+    position ??= { x: window.innerWidth / 2, y: window.innerHeight / 2 };
+    const base = close || pinching ? null : hand[5];
+    if (base && previousBase) {
+      const length = distance2d(base, previousBase);
+      // 手幅 0.33 ≒ 8cm。0.005(約1mm)を引き、低速は最大31px/cm。
+      // 付け根の速さは中央値 0.19/秒、上位1割で 0.65/秒。0.2〜0.6/秒で加速し、速い横移動は約15cmで画面を渡る。
+      if (length > 0.005) {
+        const speed = length * 1000 / Math.max(dt, 50);
+        const gain = 750 + (3300 - 750) * clamp((speed - 0.2) / 0.4, 0, 1);
+        const scale = gain * (length - 0.005) / length;
+        position.x += (previousBase.x - base.x) * scale;
+        position.y += (base.y - previousBase.y) * scale;
       }
     }
-
-    const { x, y } = position ?? smooth;
+    position.x = clamp(position.x, 0, window.innerWidth);
+    position.y = clamp(position.y, 0, window.innerHeight);
+    const { x, y } = position;
+    if (!pinching && (base || !trail.length)) {
+      if (!previousBase) trail.length = 0;
+      target = resolveTarget?.(x, y, target) ?? null;
+      // つまむ直前の速さを測る分だけ残す。固定中は的も更新しない。
+      trail.push({ at: now, x, y });
+      while (trail.length > 1 && now - trail[1].at >= 100) trail.shift();
+    }
+    previousBase = base;
+    const pinchStart = pinching && !wasPinching && !needsRelease && trail.length > 0
+      && !tooFastAt(trail[trail.length - 1], trail[0]);
     return { x, y, target, pinching, pinchStart, pinchAt, pinchFolded: pinchFolded || folded, openBoard, closeBoard };
   };
 }
