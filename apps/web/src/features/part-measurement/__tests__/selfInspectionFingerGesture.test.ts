@@ -171,6 +171,14 @@ it('keeps the previous button from the first close frame and rebases after relea
   expect(gesture(moved(palm, -0.22), 1140, false)!.x).toBeGreaterThan(x);
 });
 
+it('resolves the new board target when the first frame after opening is a pinch', () => {
+  const gesture = createSelfInspectionFingerGesture();
+  const tile = document.createElement('button');
+  const { x, y } = gesture(palm, 0, false, () => document.createElement('button'))!;
+  expect(gesture(pinch, 190, true, () => tile)).toMatchObject({ x, y, target: tile, pinchStart: false });
+  expect(gesture(pinch, 380, true)).toMatchObject({ target: tile, pinchStart: true });
+});
+
 it('drops the previous target when the scope changes between close frames', () => {
   const gesture = createSelfInspectionFingerGesture();
   const button = document.createElement('button');
@@ -203,14 +211,15 @@ it('keeps median speed precise, limits acceleration and caps even a diagonal jum
   expect(step(0.4, -0.5)).toBeCloseTo(250);
 });
 
-it('gives equal camera-pixel strokes the same dead zone, movement and acceleration on both axes', () => {
+it.each([240, 180])('matches dead zone, movement and acceleration on both axes at 320x%i', (height) => {
+  const heightOverWidth = height === 240 ? undefined : height / 320;
   for (const pixels of [1.5, 8, 30]) {
     const horizontal = createSelfInspectionFingerGesture();
     const vertical = createSelfInspectionFingerGesture();
     const { x } = horizontal(palm, 0, false)!;
-    const { y } = vertical(palm, 0, false)!;
+    const { y } = vertical({ ...palm, heightOverWidth }, 0, false)!;
     const dx = x - horizontal(moved(palm, pixels / 320), 190, false)!.x;
-    const dy = vertical(moved(palm, 0, pixels / 240), 190, false)!.y - y;
+    const dy = vertical({ ...moved(palm, 0, pixels / height), heightOverWidth }, 190, false)!.y - y;
     expect(dy).toBeCloseTo(dx);
     if (pixels === 1.5) expect(dx).toBe(0);
   }

@@ -180,9 +180,10 @@ function FingerPointer({ deviceId, board, onStop }: {
 
     cursor.current.hidden = false;
     const m = motion.current;
-    if (!m.active || m.px !== hit.x || m.py !== hit.y) {
-      m.fromX = m.active ? m.x : hit.x;
-      m.fromY = m.active ? m.y : hit.y;
+    if (hit.frozen || !m.active || m.px !== hit.x || m.py !== hit.y) {
+      const interpolate = m.active && !hit.frozen;
+      m.fromX = interpolate ? m.x : hit.x;
+      m.fromY = interpolate ? m.y : hit.y;
       m.px = hit.x;
       m.py = hit.y;
       m.at = now;

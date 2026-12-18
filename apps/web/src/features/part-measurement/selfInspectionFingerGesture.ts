@@ -77,11 +77,12 @@ export function createSelfInspectionFingerGesture() {
   let previousAt = 0;
 
   return (
-    result: HandLandmarkerResult, now: number, open: boolean,
+    result: HandLandmarkerResult & { heightOverWidth?: number }, now: number, open: boolean,
     resolveTarget?: (x: number, y: number, current: HTMLElement | null) => HTMLElement | null,
     scope = ''
   ) => {
-    if (previousScope !== scope || previousOpen !== open) {
+    const scopeChanged = previousScope !== scope || previousOpen !== open;
+    if (scopeChanged) {
       if (pinching || pinchFrames) needsRelease = true;
       trail.length = 0;
       target = null;
@@ -132,11 +133,11 @@ export function createSelfInspectionFingerGesture() {
     // 親指の先と人差し指の第2関節の距離も試したが、つまみでも 0.5 前後まで開くことがあり、本物を落としたので使わない。
     // 握りかけかどうかは見ない(ほかの指を曲げてつまむ人がいる)。
     const normal = palmNormal(shape);
-    const turn = previousNormal && now > previousAt
-      ? (Math.acos(clamp(dot(normal, previousNormal), -1, 1)) * 180 / Math.PI) / ((now - previousAt) / 1000)
+    const dt = now - previousAt;
+    const turn = previousNormal && dt > 0
+      ? (Math.acos(clamp(dot(normal, previousNormal), -1, 1)) * 180 / Math.PI) / (dt / 1000)
       : 0;
     previousNormal = normal;
-    const dt = now - previousAt;
     previousAt = now;
     // Pi4 は約190ms周期。結果が詰まっても直前までの平均より短い時間で加速させない。
     const speedDt = Math.max(dt, intervalMs, 50);
@@ -144,8 +145,8 @@ export function createSelfInspectionFingerGesture() {
       const sample = clamp(dt, 50, 400);
       intervalMs = intervalMs ? (3 * intervalMs + sample) / 4 : sample;
     }
-    // 320×240 の映像の幅を単位にする。指の形の判定には元の座標を使う。
-    const base = { x: hand[5].x, y: hand[5].y * 240 / 320 };
+    // 映像の幅を単位にする。指の形の判定には元の座標を使う。
+    const base = { x: hand[5].x, y: hand[5].y * (result.heightOverWidth ?? 3 / 4) };
     position ??= { x: window.innerWidth / 2, y: window.innerHeight / 2 };
     while (trail.length && now - trail[0].at > 500) trail.shift();
     const handLength = distance2d(hand[0], hand[9]);
@@ -156,6 +157,8 @@ export function createSelfInspectionFingerGesture() {
       pinchAt = now;
       pinchFolded = folded;
       pinchBase = base;
+      // 候補板を開いた直後の最初のコマでつまんだ場合も、固定位置で新しい的を拾う。
+      if (scopeChanged || !lastBase) target = resolveTarget?.(position.x, position.y, null) ?? null;
       // 立体・映像の両方で指先が寄り続けた区間の始点まで、小さなずれだけを的ごと戻す。
       let i = trail.length - 1;
       while (i > 0 && trail[i].ratio < trail[i - 1].ratio
@@ -207,7 +210,6 @@ export function createSelfInspectionFingerGesture() {
       target = resolveTarget?.(position.x, position.y, target) ?? null;
       trail.push({ at: now, ...position, target, imageRatio, ratio });
     } else {
-      if (!lastBase && !pinching) target = resolveTarget?.(position.x, position.y, target) ?? null;
       // 印を固定している間も付け根を見る。速い移動後は静止を待ち、大きくずれたら離すまで無効。
       if (pinchBase && distance2d(base, pinchBase) * LOW_GAIN >= AIM_RADIUS) needsRelease = true;
       const settled = !tooFast || (lastBase && distance2d(base, lastBase) <= DEAD_ZONE);
@@ -218,7 +220,7 @@ export function createSelfInspectionFingerGesture() {
     }
     lastBase = base;
     return {
-      ...position, intervalMs: intervalMs || 190, target, pinching, pinchStart, pinchAt,
+      ...position, frozen: pinching || pinchFrames > 0, intervalMs: intervalMs || 190, target, pinching, pinchStart, pinchAt,
       pinchFolded: pinchFolded || folded, openBoard, closeBoard
     };
   };

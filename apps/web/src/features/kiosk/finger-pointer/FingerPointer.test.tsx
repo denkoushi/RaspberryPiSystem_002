@@ -133,53 +133,73 @@ it.each(['pointerdown', 'mousedown'])('runs onMouseDown and click but skips focu
   expect(click).toHaveBeenCalledOnce();
 });
 
+function cursorX() {
+  const cursor = document.querySelector<HTMLElement>('.will-change-transform')!;
+  return parseFloat(cursor.style.transform.slice('translate('.length));
+}
+
+it('snaps to the hit position on the first close frame during interpolation', () => {
+  const at = vi.fn((_x: number) => target);
+  Object.defineProperty(document, 'elementFromPoint', { configurable: true, value: at });
+  frame(1);
+  wait(190);
+  const start = cursorX();
+  frame(1, 0.45);
+  const aim = at.mock.lastCall![0];
+  wait(80);
+  expect(cursorX()).toBeGreaterThan(start);
+  expect(cursorX()).toBeLessThan(aim);
+  frame(0.15, 0.45);
+  wait(16);
+  expect(cursorX()).toBeCloseTo(aim);
+  expect(click).not.toHaveBeenCalled();
+  wait(48);
+  expect(cursorX()).toBeCloseTo(aim);
+});
+
 it('interpolates to the measured position without overshooting and stays there on pinch', () => {
   const at = vi.fn((_x: number) => target);
   Object.defineProperty(document, 'elementFromPoint', { configurable: true, value: at });
   wait(320);
   frame(1);
   wait(160);
-  const cursor = document.querySelector<HTMLElement>('.will-change-transform')!;
-  const x = () => parseFloat(cursor.style.transform.slice('translate('.length));
-  const start = x();
+  const start = cursorX();
   frame(1, 0.45);
   const origin = at.mock.lastCall![0];
   wait(80);
-  const middle = x();
+  const middle = cursorX();
   expect(middle).toBeGreaterThan(start);
   wait(48);
-  const near = x();
+  const near = cursorX();
   expect(near).toBeGreaterThan(middle);
   wait(32);
   expect(near).toBeLessThan(origin);
-  expect(x()).toBeCloseTo(origin);
+  expect(cursorX()).toBeCloseTo(origin);
   frame(0.15, 0.4);
   wait(160);
   frame(0.15, 0.4);
   wait(16);
   expect(click).toHaveBeenCalledOnce();
-  expect(x()).toBeCloseTo(origin);
+  expect(cursorX()).toBeCloseTo(origin);
 });
 
 it('stops for at most 10% of each interval during constant motion at 190 ms per detection', () => {
-  const cursor = document.querySelector<HTMLElement>('.will-change-transform')!;
-  const x = () => parseFloat(cursor.style.transform.slice('translate('.length));
   frame(1);
   wait(190);
   for (let i = 1; i <= 5; i++) {
     frame(1, 0.5 - i * 0.03);
-    let previous = x();
+    let previous = cursorX();
     let stopped = 0;
     // 描画は16msごと。最後の描画以降の端数も停止時間に含める。
     for (let ms = 16; ms <= 190; ms += 16) {
       wait(16);
-      const current = x();
+      const current = cursorX();
       expect(current).toBeGreaterThanOrEqual(previous);
       if (current === previous) stopped += 16;
       previous = current;
     }
     wait(14);
-    if (x() === previous) stopped += 14;
+    if (cursorX() === previous) stopped += 14;
     expect(stopped).toBeLessThanOrEqual(190 * 0.1);
   }
 });
