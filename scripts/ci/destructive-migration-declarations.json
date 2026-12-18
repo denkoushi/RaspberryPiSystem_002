@@ -34,7 +34,7 @@
     {
       "migration": "20261218200000_network_device_drop_columns",
       "sha256": "0614f97984b972f461648668d59801f06d0bc2d2bfcd9ee64b583e81ee53573b",
-      "reason": "#3830 で電波(NetworkRadio)へ移した NetworkDevice の古い列(bssid/ssid/autoMaker/autoModel/autoSpec/modelNumber/deviceName/lastSeenAt/supersededAt)と ClientInventory.bssid を消す。値はすべて NetworkRadio と ClientInventory.radioBssid に移し済み。#3833 で反映済みの API はこれらの列を読み書きせず、Prisma の schema にも無いので、#3833(f9f0a896)以降の版へは戻せる。それより前(#3830 など)の API は消す列を読み書きするので戻さない。写し残しがあれば移行を止める。"
+      "reason": "#3830 で NetworkRadio と radioBssid へ移した NetworkDevice の古い列9つと ClientInventory.bssid を消す。写し残しがあれば止める。#3833(f9f0a896)以降の API はこれらを使わないので戻せるが、それより前へは戻さない。"
     }
   ]
 }
