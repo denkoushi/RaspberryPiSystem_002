@@ -4,6 +4,7 @@ import { useCallback, useMemo, useRef } from 'react';
 import { updateKioskGrindingPlanningBoardMountTiming } from '../../../api/domains/production-schedule/grinding-planning-board';
 
 import { PlanningBoardGanttDisplay } from './gantt/PlanningBoardGanttDisplay';
+import { planningBoardLaneResources } from './gantt/planningBoardGanttLayout';
 import { PlanningBoardSeibanDrawerContext } from './gantt/planningBoardSeibanDrawer';
 import { PlanningBoardFocusView } from './PlanningBoardFocusView';
 import { planningBoardItemResource } from './planningBoardItemResource';
@@ -128,8 +129,8 @@ export function PlanningBoardPageView({
     onCapacityChange: gantt.changeCapacity,
     onBreaksChange: gantt.changeBreaks
   }), [dailyHoursByResource, runsThroughBreaks, gantt.capacityPending, gantt.capacityError, gantt.changeCapacity, gantt.changeBreaks]);
-  const laneResources = ganttLayout.groups.some((group) => group.resource)
-    ? ganttLayout.groups.flatMap((group) => group.resource ? [group.resource] : []) : gantt.singleResourceLanes;
+  const layoutLanes = planningBoardLaneResources(ganttLayout);
+  const laneResources = layoutLanes.length ? layoutLanes : gantt.singleResourceLanes;
   const testBarResources = laneResources.filter((resource) => resource !== '未設定'
     && (category === 'cutting' ? data?.resources.includes(resource)
       : category === 'grinding' || data?.resourceCategories?.[resource] === 'grinding' || isProductionScheduleGrindingResourceCd(resource)));

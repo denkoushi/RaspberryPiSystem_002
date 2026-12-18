@@ -28,7 +28,7 @@ import { PlanningBoardForwardLaterQueue } from './PlanningBoardForwardLaterQueue
 import { PlanningBoardForwardQueuePopover, type ForwardQueueHandle } from './PlanningBoardForwardQueuePopover';
 import { PlanningBoardGanttAlerts } from './PlanningBoardGanttAlerts';
 import { GANTT_HEADER_HEIGHT, ganttBarGeometry } from './planningBoardGanttGeometry';
-import { isNormalGanttBar, planningBoardBarStart, WEEKDAYS, dayLabel, isWeekend, weekdayOf, dayToDate, jstDay, nextWorkingStart, planningBoardGanttResourceGroup, planningBoardVisibleBars, type NormalGanttBar, type GanttBar, type GanttLayout } from './planningBoardGanttLayout';
+import { isNormalGanttBar, planningBoardBarStart, planningBoardNormalItems, WEEKDAYS, dayLabel, isWeekend, weekdayOf, dayToDate, jstDay, nextWorkingStart, planningBoardGanttResourceGroup, planningBoardVisibleBars, type NormalGanttBar, type GanttBar, type GanttLayout } from './planningBoardGanttLayout';
 import { GANTT_FORWARD_LABEL_WIDTH, GANTT_LABEL_WIDTH, PlanningBoardGanttRow } from './PlanningBoardGanttRow';
 import { sharePlanningBoardGanttLayout } from './planningBoardGanttSharing';
 import { laneAtPoint } from './planningBoardLaneAtPoint';
@@ -63,6 +63,7 @@ import { usePlanningBoardSharedDrag, type SharedForwardDrag } from './usePlannin
 import { usePlanningBoardSharedSheetBounds } from './usePlanningBoardSharedSheetBounds';
 import { usePlanningBoardShelfInteraction, useShelfSelectionPreview, type SharedShelfInteraction } from './usePlanningBoardShelfInteraction';
 import { usePlanningBoardShelfReturn } from './usePlanningBoardShelfReturn';
+import { usePlanningBoardToolbarValueSheet } from './usePlanningBoardToolbarValueSheet';
 import { useSharedFoldedRows } from './useSharedFoldedRows';
 
 import type { PlanningBoardGanttHandle, PlanningBoardGanttProps } from './planningBoardGanttViewTypes';
@@ -195,11 +196,10 @@ export const PlanningBoardGanttView = forwardRef<PlanningBoardGanttHandle, Plann
   const resourceGroup = planningBoardGanttResourceGroup(layout, singleResourceCd);
   const singleGroup = forward ? resourceGroup : undefined;
   const showResourceHead = Boolean(singleGroup || (fitPane && resourceGroup));
-  const singleMode = Boolean(singleGroup);
-  const singleItems = useMemo(() => {
-    const items = resourceMinutesItems ?? resourceGroup?.rows.flatMap((row) => row.bars.filter(isNormalGanttBar).map((bar) => bar.item)) ?? [];
-    return [...new Map(items.filter((item) => hasPlanningBoardMinutesRow(item, minutesResourceCds ?? (singleResourceCd ? [singleResourceCd] : []))).map((item) => [item.itemId, item])).values()];
-  }, [resourceMinutesItems, resourceGroup, singleResourceCd, minutesResourceCds]);
+  const singleMode = Boolean(singleGroup); const toolbarSheet = usePlanningBoardToolbarValueSheet(layout, singleResourceCd, resourceMinutes), picked = toolbarSheet.picked, sheetResource = singleResourceCd ?? picked;
+  const singleItems = useMemo(() => { if (!sheetResource) return []; const items = resourceMinutesItems ?? (resourceGroup ? [resourceGroup] : layout.groups).flatMap((group) => group.rows.flatMap((row) => planningBoardNormalItems(row.bars)));
+    return [...new Map(items.filter((item) => hasPlanningBoardMinutesRow(item, minutesResourceCds ?? [sheetResource])).map((item) => [item.itemId, item])).values()];
+  }, [resourceMinutesItems, resourceGroup, layout.groups, sheetResource, minutesResourceCds]);
   const singleHours = dailyHoursByResource[singleResourceCd ?? ''] ?? GRINDING_PLANNING_BOARD_DEFAULT_RESOURCE_DAILY_HOURS;
   const singlePauses = !runsThroughBreaks?.has(singleResourceCd ?? '');
   const [viewportWidth, setViewportWidth] = useState(1120);
@@ -314,8 +314,8 @@ export const PlanningBoardGanttView = forwardRef<PlanningBoardGanttHandle, Plann
     return () => { window.removeEventListener('resize', measure); observer?.disconnect(); };
   }, [showChain, valueSheetContainer]);
   const toggleSheet = () => onToggleValueSheet?.(singleResourceCd ?? undefined);
-  const valueSheet = showResourceHead && valueSheetOpen ? <PlanningBoardResourceMinutesSheet key={singleResourceCd} resourceCd={singleResourceCd!} resourceCds={minutesResourceCds} resourceNameMap={resourceNameMap} items={singleItems} unitSplitEnabledByResource={unitSplitEnabledByResource}
-    siteKey={resourceMinutes?.siteKey} sameModelResourceGroups={resourceMinutes?.sameModelResourceGroups} values={resourceMinutes?.values ?? []} disabled={interaction.disabled || !resourceMinutes || singleResourceCd === '未設定'} onClose={onToggleValueSheet ? toggleSheet : undefined} /> : null;
+  const valueSheet = sheetResource && (picked || (showResourceHead && valueSheetOpen)) ? <PlanningBoardResourceMinutesSheet key={sheetResource} resourceCd={sheetResource} resourceCds={minutesResourceCds} resourceNameMap={resourceNameMap} items={singleItems} unitSplitEnabledByResource={unitSplitEnabledByResource} picker={toolbarSheet.picker}
+    siteKey={resourceMinutes?.siteKey} sameModelResourceGroups={resourceMinutes?.sameModelResourceGroups} values={resourceMinutes?.values ?? []} disabled={interaction.disabled || !resourceMinutes || sheetResource === '未設定'} onClose={picked ? toolbarSheet.toggle : onToggleValueSheet ? toggleSheet : undefined} /> : null;
   const sharedBounds = usePlanningBoardSharedSheetBounds(valueSheetContainer, viewport);
   const sharedGeometry = planningBoardSheetGeometry(sharedBounds.height, sharedBounds.top, sharedBounds.bottom,
     sharedValueSheetOpen, showChain ? chainStripHeight : 0);
@@ -524,13 +524,13 @@ export const PlanningBoardGanttView = forwardRef<PlanningBoardGanttHandle, Plann
         chainView={effectiveChainView} onChainViewToggle={hasPieceLinks ? () => (sharedChain?.changeView ?? changeChainView)(effectiveChainView === 'pieces' ? 'process' : 'pieces') : undefined}
         onStep={({ item }) => { const bar = chain.find((bar) => bar.item.itemId === item.itemId); if (bar) scrollToStep(bar); }} onClose={() => { sharedChain?.focus(null, singleResourceCd); setFocusedPartKey(null); onTestBarAnchorChange?.(null); }} />;
   const mountKeypad = (!forward && mount || showChain && selectedTest && palletRequest?.itemId === selectedTest.itemId) && <PlanningBoardMountKeypadHost request={palletRequest} bars={currentBars} mount={mount} testBarControls={testBarControls} disabled={interaction.disabled} pendingItemIds={completionPendingItemIds} bottom={forward ? (valueSheetContainer ? sharedGeometry.chainBottom : legendHeight) + chainStripHeight : undefined} />;
-  const unitOpContext = useMemo(() => ({ minutes: resourceMinutes, items: resourceMinutesItems ?? [...currentBars.values()].filter(isNormalGanttBar).map((bar) => bar.item),
+  const unitOpContext = useMemo(() => ({ minutes: resourceMinutes, items: resourceMinutesItems ?? planningBoardNormalItems([...currentBars.values()]),
     loading: minutesPending || minutesError || !resourceMinutes }), [resourceMinutes, resourceMinutesItems, currentBars, minutesPending, minutesError]);
   const sectionRef = useRef<HTMLElement | null>(null), outerShelfReturn = useContext(PlanningBoardShelfReturnContext), shelfReturn = usePlanningBoardShelfReturn({ category, resourceMove, onArrivalChange: interaction.onArrivalChange, onFirstProcessArrivalChange: interaction.onFirstProcessArrivalChange, arrivalPending: interaction.arrivalPending }, () => sectionRef.current);
   return (
     <PlanningBoardShelfReturnContext.Provider value={sharedSeibanLegend ? outerShelfReturn : shelfReturn}><PlanningBoardUnitOpContext.Provider value={unitOpContext}><PlanningBoardPiecesContext.Provider value={pieceActions}><PlanningBoardNonconformityMarksProvider groups={renderedGroups}>
     <section ref={sectionRef} data-seiban-focus={focusedSeiban != null ? '' : undefined} aria-label="製番ボード ガント" data-testid="planning-board-gantt" className={clsx('relative overflow-hidden rounded-lg border border-slate-800 bg-slate-900 [&[data-seiban-focus]_[data-seiban-unfocused]]:opacity-20 [&[data-seiban-focus]_[data-seiban-unfocused=bar]]:saturate-[.3]', fitPane ? 'flex h-full min-h-0 flex-col' : 'mt-2 group-data-[top-hidden]/board:mt-0')}>
-      <PlanningBoardGanttAlerts minutesError={minutesError} capacityError={capacityError} siteKey={resourceMinutes?.siteKey} items={resourceMinutesItems} />
+      <PlanningBoardGanttAlerts minutesError={minutesError} capacityError={capacityError} siteKey={resourceMinutes?.siteKey} items={resourceMinutesItems} />{toolbarSheet.button}
       {resourceHead && (resourceHeadContainer ? createPortal(resourceHead, resourceHeadContainer) : <div className="group-data-[top-hidden]/board:hidden">{resourceHead}</div>)}{shelfActionsContainer && createPortal(shelfResourceActions, shelfActionsContainer)}<div className={clsx('relative', fitPane && 'flex min-h-0 flex-1 flex-col')}>
       {/* An opaque background lets Chromium scroll this pane on the compositor at DPR 1; a transparent one repaints the whole pane per scroll step (0.40 s vs 0.07 s on the 4K Pi 4). */}
       <div ref={viewport} data-gantt-viewport onScroll={() => { queuePopover.current?.closeUnlessPinned(); updateWindow(); }} className={clsx('relative overflow-auto bg-slate-900', fitPane ? 'min-h-0 flex-1 overscroll-contain' : 'min-h-48')}

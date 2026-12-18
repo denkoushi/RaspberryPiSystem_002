@@ -1,6 +1,7 @@
 import clsx from 'clsx';
 import { memo, useCallback, useEffect, useMemo, useRef } from 'react';
 
+import { formatResourceJapaneseNames } from './formatResourceCdWithJapaneseNames';
 import {
   normalizeLeaderBoardGanttCapacityMinutes,
   resolveLeaderBoardGanttCapacityMinutes
@@ -238,7 +239,7 @@ export const LeaderBoardGrid = memo(function LeaderBoardGrid({
           );
         }
         const rows = sortedGrouped.get(cd) ?? [];
-        const jpNames = (resourceNameMap[cd] ?? []).join(' / ');
+        const jpNames = formatResourceJapaneseNames(resourceNameMap[cd]) ?? '';
         const orderUsageNumbers = orderUsageByResourceCd?.[cd];
         const capacityMinutes = resolvedCapacityMinutesBySlotIndex[slotIndex] ?? 0;
         return (

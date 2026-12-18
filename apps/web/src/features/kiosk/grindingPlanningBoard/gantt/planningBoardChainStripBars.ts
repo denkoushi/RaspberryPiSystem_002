@@ -2,7 +2,7 @@ import { useLayoutEffect, useMemo, useRef } from 'react';
 
 import { resolveGrindingPlanningBoardResource } from '../sortGrindingPlanningBoardItems';
 
-import { comparePlanningBoardChainOrder, isNormalGanttBar, planningBoardPartKey, type GanttLayout, type NormalGanttBar } from './planningBoardGanttLayout';
+import { comparePlanningBoardChainOrder, planningBoardNormalItems, planningBoardPartKey, type GanttLayout, type NormalGanttBar } from './planningBoardGanttLayout';
 
 import type { PlanningBoardAllocation } from '../types';
 import type { GrindingPlanningBoardItem } from '@raspi-system/shared-types';
@@ -76,7 +76,7 @@ export function usePlanningBoardPieceRanges(items: readonly GrindingPlanningBoar
   const previousRanges = useRef(EMPTY_PIECE_RANGES);
   const ranges = useMemo(() => {
     const next = planningBoardPieceRanges(items ?? (groups ?? [])
-      .flatMap((group) => group.rows.flatMap((row) => row.bars.filter(isNormalGanttBar).map(({ item }) => item))));
+      .flatMap((group) => group.rows.flatMap((row) => planningBoardNormalItems(row.bars))));
     const previous = previousRanges.current;
     return next.size === previous.size && [...next].every(([id, label]) => previous.get(id) === label) ? previous : next;
   }, [items, groups]);

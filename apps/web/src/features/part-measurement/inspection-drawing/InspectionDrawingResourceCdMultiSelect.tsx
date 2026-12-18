@@ -3,7 +3,7 @@ import { useId, useRef, useState } from 'react';
 
 import { Button } from '../../../components/ui/Button';
 import { Input } from '../../../components/ui/Input';
-import { formatResourceCdWithJapaneseNames } from '../../kiosk/leaderOrderBoard/formatResourceCdWithJapaneseNames';
+import { formatResourceCdWithJapaneseNames, formatResourceJapaneseNames } from '../../kiosk/leaderOrderBoard/formatResourceCdWithJapaneseNames';
 
 import { inspectionDrawingSopTargetProps } from './inspectionDrawingSopAnnotations';
 
@@ -97,7 +97,7 @@ export function InspectionDrawingResourceCdMultiSelect({
             )}
           >
             <b>{value}</b>
-            {values.length < 3 ? resourceNameMap[value]?.join(' / ') : null}
+            {values.length < 3 ? formatResourceJapaneseNames(resourceNameMap[value]) : null}
             {onRemove ? (
               <button type="button" aria-label={`${value} を外す`} className="size-8 rounded hover:bg-white/10"
                 disabled={disabled || submitting} onClick={() => onRemove(value)}>
@@ -162,7 +162,7 @@ export function InspectionDrawingResourceCdMultiSelect({
                       )}
                     />
                     <b>{value}</b>
-                    <span className="text-slate-300">{resourceNameMap[value]?.join(' / ')}</span>
+                    <span className="text-slate-300">{formatResourceJapaneseNames(resourceNameMap[value])}</span>
                     {conflict ? <span className="ml-auto shrink-0 text-xs text-amber-300">別テンプレあり</span> : null}
                   </label>
                 );

@@ -3,6 +3,7 @@ import { isAxiosError } from 'axios';
 import { Fragment, memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import { useKioskSameModelResourceGroups, useReplaceKioskSameModelResourceGroups, useUpdateKioskGrindingPlanningBoardResourcePartMinutes } from '../../../../api/hooks/production-schedule';
+import { formatResourceJapaneseNames } from '../../leaderOrderBoard/formatResourceCdWithJapaneseNames';
 import { normalizeMachineName } from '../../productionSchedule/machineName';
 import { usePlanningBoardOffline } from '../offline/planningBoardOfflineContext';
 import { isPlanningBoardItemOn, planningBoardItemResource } from '../planningBoardItemResource';
@@ -402,11 +403,12 @@ const PartRow = memo(function PartRow({ resourceCd, siteKey, shared = false, fhi
   </tr>;
 });
 type SheetProps = {
+  picker?: { resources: readonly string[]; select: (cd: string) => void; count: (cd: string) => number };
   resourceCd: string; items: GrindingPlanningBoardItem[]; values: GrindingPlanningBoardResourceMinutesResponse['values']; disabled: boolean; unitSplitEnabledByResource?: Readonly<Record<string, boolean>>;
   shared?: boolean; siteKey?: string; sameModelResourceGroups?: GrindingPlanningBoardResourceMinutesResponse['sameModelResourceGroups'];
   resourceCds?: readonly string[]; resourceNameMap?: Record<string, string[]>; onClose?: () => void;
 };
-export function PlanningBoardResourceMinutesSheet({ resourceCds, resourceNameMap, sameModelResourceGroups = [], onClose, ...props }: SheetProps) {
+export function PlanningBoardResourceMinutesSheet({ picker, resourceCds, resourceNameMap, sameModelResourceGroups = [], onClose, ...props }: SheetProps) {
   const offline = usePlanningBoardOffline();
   const query = useKioskSameModelResourceGroups(!offline.frozen);
   const mutation = useReplaceKioskSameModelResourceGroups();
@@ -424,7 +426,7 @@ export function PlanningBoardResourceMinutesSheet({ resourceCds, resourceNameMap
   }
   const blocked = props.disabled || offline.frozen || isSaving || mutation.isPending;
   const name = (cd: string) => {
-    const resourceName = query.data?.resources.find((row) => row.resourceCd === cd)?.resourceName ?? resourceNameMap?.[cd]?.join(' / ');
+    const resourceName = query.data?.resources.find((row) => row.resourceCd === cd)?.resourceName ?? formatResourceJapaneseNames(resourceNameMap?.[cd]);
     return `${cd}${resourceName ? ` ${resourceName}` : ''}`;
   };
   const saveGroups = async (heading: string, body: KioskSameModelResourceGroupsRequest) => {
@@ -454,6 +456,14 @@ export function PlanningBoardResourceMinutesSheet({ resourceCds, resourceNameMap
   return <div data-planning-board-value-sheet role="region" aria-label="品番の値" className="absolute inset-0 z-[60] flex flex-col px-4 pb-4">
     <div className="relative flex min-h-0 flex-1 flex-col overflow-hidden rounded-2xl border-[3px] border-amber-400 bg-slate-800 shadow-[0_0_48px_20px_rgba(0,0,0,0.9)]">
     {onClose && <button type="button" aria-label="閉じる" onClick={onClose} className="absolute right-2 top-2 z-50 flex h-11 w-11 items-center justify-center rounded-full border-2 border-slate-500 bg-slate-900 text-2xl leading-none text-white">×</button>}
+    {picker && <div role="group" aria-label="機械を選ぶ" className="flex max-h-[40%] shrink-0 flex-wrap gap-2 overflow-y-auto pl-4 pr-16 pt-3 pb-1">
+      {picker.resources.map(cd => <button key={cd} type="button" aria-pressed={cd === props.resourceCd} disabled={isSaving || mutation.isPending}
+        onClick={() => picker.select(cd)}
+        className="flex h-11 items-center gap-2 rounded-lg border-2 border-slate-700 px-3.5 font-bold text-slate-400 aria-pressed:border-amber-400 aria-pressed:bg-slate-900 aria-pressed:text-slate-100">
+        <b className="font-mono text-[17px] text-slate-100">{cd}</b>{formatResourceJapaneseNames(resourceNameMap?.[cd])}
+        <span className="font-mono text-amber-300">{picker.count(cd)}</span>
+      </button>)}
+    </div>}
     <div className={`flex min-h-0 flex-1 flex-col overflow-auto${onClose ? ' pr-14' : ''}`}>{[...tables].map(([representative, members]) => {
       const group = groups.find((group) => group.resourceCds.includes(representative));
       const others = groups.filter((entry) => entry !== group);

@@ -12,7 +12,7 @@ import { isPendingPlanningTestBar } from '../usePlanningBoardTestBars';
 import { planningBoardHasPieceLinks } from './PlanningBoardChainLinks';
 import { PlanningBoardDayGoalProvider } from './PlanningBoardDayGoalMark';
 import { PlanningBoardEnteredDragContext } from './planningBoardEnteredDragContext';
-import { comparePlanningBoardChainOrder, isNormalGanttBar, jstDay, planningBoardBarStart, planningBoardVisibleBars } from './planningBoardGanttLayout';
+import { comparePlanningBoardChainOrder, isNormalGanttBar, jstDay, planningBoardBarStart, planningBoardLaneResources, planningBoardNormalItems, planningBoardVisibleBars } from './planningBoardGanttLayout';
 import { PlanningBoardGanttView } from './PlanningBoardGanttView';
 import { PlanningBoardPieceLinks } from './PlanningBoardPieceLinks';
 import { planningBoardSeibanColor } from './planningBoardSeibanColor';
@@ -44,7 +44,7 @@ type Props = PlanningBoardGanttProps & {
 };
 
 const TwoMachineGantt = forwardRef<PlanningBoardGanttHandle, Props>(function TwoMachineGantt(props, ref) {
-  const candidates = props.resourceLanes ?? props.layout.groups.map(group => group.resource!).filter(Boolean);
+  const candidates = props.resourceLanes ?? planningBoardLaneResources(props.layout);
   const resources = useMemo(() => planningBoardPair(props.singleResourceCd, props.resourceLanes)!, [props.singleResourceCd, props.resourceLanes]);
   const { setPreview: setDragPreview, subscribe: subscribeDragPreview, store: dragStore } = usePlanningBoardDragPreview();
   const paneDragLanes = useRef(new Map<string, readonly ForwardDragLane[]>());
@@ -126,7 +126,7 @@ const TwoMachineGantt = forwardRef<PlanningBoardGanttHandle, Props>(function Two
     };
   }), [props.layout, resources]);
   const resourceMinutesItems = useMemo(() => props.minutes?.resourceMinutesItems ?? props.layout.groups.flatMap(group =>
-    group.rows.flatMap(row => row.bars.filter(isNormalGanttBar).map(bar => bar.item))), [props.minutes?.resourceMinutesItems, props.layout]);
+    group.rows.flatMap(row => planningBoardNormalItems(row.bars))), [props.minutes?.resourceMinutesItems, props.layout]);
   const minutes = useMemo(() => ({ ...props.minutes, resourceMinutesItems }), [props.minutes, resourceMinutesItems]);
   const paneBars = useMemo(() => resourceLayouts.map(planningBoardVisibleBars), [resourceLayouts]);
   const enteredOnly = Boolean(props.enteredOrder?.only);
@@ -308,7 +308,7 @@ const TwoMachineGantt = forwardRef<PlanningBoardGanttHandle, Props>(function Two
 });
 
 export const PlanningBoardGanttDisplay = forwardRef<PlanningBoardGanttHandle, Props>(function PlanningBoardGanttDisplay(props, ref) {
-  const resources = props.resourceLanes ?? (props.singleResourceCd ? props.layout.groups.map(group => group.resource!).filter(Boolean) : []);
+  const resources = props.resourceLanes ?? (props.singleResourceCd ? planningBoardLaneResources(props.layout) : []);
   const pair = planningBoardPair(props.singleResourceCd, resources);
   const top = pair?.[0] ?? props.singleResourceCd;
   const enabled = resources.filter(resource => !resource.includes('+') && isPlanningBoardUnitSplitEnabled(resource, props.unitSplitEnabledByResource)).sort();

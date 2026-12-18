@@ -7,6 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { productionFixture } from '../__perf__/fixture';
 import { PlanningBoardPageView } from '../PlanningBoardPageView';
 import { PlanningBoardPlacementContext, PlanningBoardProcessChipsContext } from '../planningBoardProcessChips';
+import { PlanningBoardToolbar } from '../PlanningBoardToolbar';
 import { DAY_GOAL_STORAGE_KEY, usePersistedPlanningBoardDayGoal } from '../usePersistedPlanningBoardDayGoal';
 import { FILL_HEIGHT_STORAGE_KEY } from '../usePersistedPlanningBoardFillHeight';
 
@@ -308,6 +309,34 @@ it.each(['021', '021+022'])('opens the registration drawer from the shelf in %s 
   expect(drawer).toBeDisabled();
   fireEvent.click(drawer);
   expect(onOpenDrawer).toHaveBeenCalledTimes(1);
+});
+
+it('totals visible machines in the toolbar and switches the minutes table by machine', () => {
+  const { items, options } = productionFixture(2, 2);
+  const parts = items.map(item => ({ ...item, fhincd: `PART-${item.originalResourceCd}` }));
+  const values = ['300', '301', '301', '302'].map((resourceCd, i) => ({
+    resourceCd, fhincd: i === 2 ? 'EXTRA' : `PART-${resourceCd}`, perUnitMinutes: 5, setupMinutes: 0
+  }));
+  render(<QueryClientProvider client={new QueryClient()}><main>
+    <PlanningBoardToolbar ganttEnabled category="grinding" view="resource" status="incomplete" allocation="alternate"
+      selectedCount={0} registeredCount={0} onOpenDrawer={vi.fn()} onCategoryChange={vi.fn()} onViewChange={vi.fn()}
+      onStatusChange={vi.fn()} onAllocationChange={vi.fn()} onOpenDueEditor={vi.fn()} />
+    <PlanningBoardGanttDisplay {...props('forward')} singleResourceCd={null} layout={buildPlanningBoardGanttLayout({ ...options, items: parts })}
+      resourceNameMap={{ '300': ['研削A'], '301': ['研削B'] }}
+      minutes={{ resourceMinutesItems: parts, resourceMinutes: { ownSourceResourceCds: [], values } }} />
+  </main></QueryClientProvider>);
+  const toolbar = screen.getByRole('button', { name: '50インチ表示' }).parentElement!;
+  const toggle = within(toolbar).getByRole('button', { name: '品番の値 3 ▲' });
+  expect(toolbar.lastElementChild).toBe(toggle);
+  fireEvent.click(toggle);
+  const sheet = within(screen.getByRole('region', { name: '品番の値' }));
+  const machines = within(sheet.getByRole('group', { name: '機械を選ぶ' }));
+  expect(machines.getByRole('button', { name: '300 研削A 1', pressed: true })).toBeInTheDocument();
+  expect(sheet.getByText('PART-300')).toBeInTheDocument();
+  fireEvent.click(machines.getByRole('button', { name: '301 研削B 2' }));
+  const next = within(screen.getByRole('region', { name: '品番の値' }));
+  expect(next.getByText('PART-301')).toBeInTheDocument();
+  expect(next.queryByText('PART-300')).toBeNull();
 });
 
 it('shows only the registration button on the shelf without a resource head', () => {
