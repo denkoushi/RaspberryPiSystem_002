@@ -29,6 +29,18 @@ from model_storage_delete import (  # noqa: E402
 
 
 class ModelProfileTests(unittest.TestCase):
+    def test_1214_requires_both_flags_even_in_another_registry_folder(self):
+        from unittest.mock import patch
+        from active_model_state import DS41F_1214_PROFILE as profile
+        body = json.loads((MODULE_DIR / "model-registry.examples" / profile / "manifest.json").read_text())
+        self.assertFalse(body["enabled"])
+        with tempfile.TemporaryDirectory() as root:
+            self.write_manifest(Path(root), "renamed", {**body, "enabled": True})
+            for old, new in (("", ""), ("true", ""), ("", "1"), ("1", "true")):
+                with self.subTest(old=old, new=new), patch.dict("os.environ", {
+                        "BUSINESS_DEEPSEEK_SWITCH_ENABLED": old, "BUSINESS_DS41F_1214_SWITCH_ENABLED": new}):
+                    self.assertEqual([p.id for p in load_model_profiles(root)], [profile] if old and new else [])
+
     def write_manifest(self, root: Path, profile_id: str, body: dict) -> None:
         target = root / profile_id
         target.mkdir(parents=True)

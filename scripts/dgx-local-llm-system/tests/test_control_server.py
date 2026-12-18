@@ -907,6 +907,49 @@ class BusinessSwitchContractTests(unittest.TestCase):
     def state_value(self):
         return json.loads(self.state.read_text())
 
+    def test_1214_preflight_precedes_stop_and_ready_requires_both_probes(self):
+        from unittest.mock import patch
+        import business_ds41f_1214 as ds
+        profile = ds.DS41F_1214_PROFILE
+        manifest = json.loads((MODULE_PATH.parent / 'model-registry.examples' / profile / 'manifest.json').read_text())
+        target = self.manifest.parent.parent / profile / 'manifest.json'
+        target.parent.mkdir()
+        target.write_text(json.dumps({**manifest, 'enabled': True}))
+        before = self.state_value()
+        select = dict(modelProfileId=profile, reason='business-model-selection')
+        with patch.dict('os.environ', {'BUSINESS_DS41F_1214_SWITCH_ENABLED': '1'}), \
+                patch.object(ds, 'check_prepared', side_effect=[RuntimeError(ds.UNPREPARED), {}]):
+            self.assertEqual(self.request(**select)[0], 503)
+            self.assertEqual(self.state_value(), before)
+            self.assertFalse(self.calls)
+            self.assertEqual(self.request(**select)[0], 200)
+            config, identity, launched = self.thread_mock.call_args.kwargs['args']
+            self.assertEqual(self.calls[-1][1]['DGX_BUSINESS_GENERATION'], identity[2])
+            self.assertEqual(self.calls[-1][1]['BLUE_SERVER_ADAPTER'], ds.ADAPTER)
+            self.assertEqual(self.state_value()['runtimeReadyCapabilities'], [])
+            requests = []
+            def reply(request, **kwargs):
+                requests.append(request)
+                return io.BytesIO(json.dumps({'data': [{'id': ds.SERVED}]} if request.data is None else
+                                             {'choices': [{'message': {'content': 'OK'}}]}).encode())
+            ready = dict(prepared=True, failureReason=None, apiListenerClosed=False,
+                         ranks=[dict(running=True)] * 2, generation=identity[2])
+            with patch.object(ds, 'runtime_status', return_value=ready) as inspect, \
+                    patch.object(self.module.urllib.request, 'urlopen', side_effect=reply), \
+                    patch.object(self.module.time, 'monotonic', side_effect=[0, 1801, 2101]), \
+                    patch.object(self.module.time, 'sleep', side_effect=AssertionError('probe retried')):
+                self.monitor.temp_original(config, identity, launched)
+                self.assertEqual(inspect.call_count, 2)
+                self.assertEqual(self.state_value()['businessTransition'], 'ready')
+                self.assertEqual(self.state_value()['runtimeReadyCapabilities'], ['text', 'vision'])
+                self.assertEqual(requests[0].full_url, 'http://127.0.0.1:8000/v1/models')
+                text, vision = (json.loads(req.data) for req in requests[1:])
+                self.assertEqual(text['model'], ds.SERVED)
+                self.assertEqual(vision['messages'][0]['content'][1]['type'], 'image_url')
+            with patch.object(ds, 'runtime_status', return_value=ready):
+                status = self.request('/system/resource-state', method='GET')[1]['businessRuntime']
+                self.assertEqual((status['modelProfileId'], status['selectionRevision']), identity[:2])
+
     def test_migrate_only_valid_business_state_and_preserve_off_serialization(self):
         from unittest.mock import patch
         value = self.state_value()

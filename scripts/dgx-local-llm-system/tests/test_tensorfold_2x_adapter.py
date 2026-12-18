@@ -149,6 +149,19 @@ class DeepSeekAdapterTests(unittest.TestCase):
             time.sleep(0.01)
         self.fail("detached launch did not execute")
 
+    def test_business_1214_dispatch_rejects_disabled_start_and_preserves_its_stop_marker(self):
+        env = dict(BLUE_MODEL_PROFILE_ID="business_deepseek_v41_flash_1214_tp2",
+                   BLUE_SERVER_ADAPTER="business_spark_ds41f_1214",
+                   BUSINESS_DEEPSEEK_SWITCH_ENABLED="true", BUSINESS_DS41F_1214_SWITCH_ENABLED="false")
+        marker = {"business": True, "adapter": env["BLUE_SERVER_ADAPTER"], "generation": "g"}
+        self.write_marker(marker)
+        for name in ("start-trtllm-server.sh", "stop-trtllm-server.sh"):
+            result = self.run_script(name, **env)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("business_ds41f_1214_switch_disabled", result.stderr)
+            self.assertEqual(json.loads(self.marker.read_text()), marker)
+        self.assertFalse(self.events())
+
     def test_dispatch_stops_glm_then_verifies_and_marks_before_detached_launch(self):
         self.write_marker({"sshTarget": "user@spark2.example", "containerName": "system-prod-trtllm-rank1"})
         started = time.monotonic()

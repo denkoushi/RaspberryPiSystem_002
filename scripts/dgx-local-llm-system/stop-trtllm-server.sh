@@ -6,6 +6,10 @@ if [[ "${BUSINESS_DEEPSEEK_SWITCH_ENABLED:-false}" == true || "${BUSINESS_DEEPSE
   SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
   MARKER_VERIFIED=false
   if [[ -f "${WORKER_MARKER}" ]] && python3 -c 'import json,sys; sys.exit(0 if json.load(open(sys.argv[1])).get("business") is True else 1)' "${WORKER_MARKER}"; then
+    BUSINESS_ADAPTER="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1])).get("adapter", ""))' "${WORKER_MARKER}")"
+    if [[ "${BUSINESS_ADAPTER}" == "business_spark_ds41f_1214" ]]; then
+      exec python3 "${SCRIPT_DIR}/business_ds41f_1214.py" stop
+    fi
     DGX_BUSINESS_GENERATION="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["generation"])' "${WORKER_MARKER}")" \
       python3 "${SCRIPT_DIR}/business_tensorfold.py" stop
     rm -f -- "${WORKER_MARKER}"

@@ -5,6 +5,9 @@ set -euo pipefail
 # 新しい設定では BLUE_* を推奨しつつ、既存の TRTLLM_* 互換も維持する。
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+if [[ "${BLUE_MODEL_PROFILE_ID:-}" == "business_deepseek_v41_flash_1214_tp2" ]]; then
+  exec python3 "${SCRIPT_DIR}/business_ds41f_1214.py" start
+fi
 if [[ "${BLUE_MODEL_PROFILE_ID:-}" == "business_deepseek_v41_flash_tp2" ]]; then
   exec "${SCRIPT_DIR}/tensorfold-2x-adapter.sh"
 fi

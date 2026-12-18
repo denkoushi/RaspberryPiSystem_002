@@ -160,11 +160,14 @@ def _load_model_profiles(registry_root: str) -> tuple[list[ModelProfile], dict[s
     if not root.exists():
         return [], {}
     from active_model_state import (business_switch_enabled, DEEPSEEK_PROFILE,
+                                    business_ds41f_1214_switch_enabled, DS41F_1214_PROFILE,
                                     business_qwen38_switch_enabled, BUSINESS_QWEN38_PROFILE_ID)
     profiles: list[ModelProfile] = []
     errors: dict[str, str] = {}
     seen: set[str] = set()
     for manifest in sorted(root.glob("*/manifest.json")):
+        if manifest.parent.name == DS41F_1214_PROFILE and not business_ds41f_1214_switch_enabled():
+            continue
         if manifest.parent.name == BUSINESS_QWEN38_PROFILE_ID and not business_qwen38_switch_enabled():
             continue
         if manifest.parent.name == DEEPSEEK_PROFILE and not business_switch_enabled():
@@ -185,6 +188,8 @@ def _load_model_profiles(registry_root: str) -> tuple[list[ModelProfile], dict[s
             errors[profile.id] = "ambiguous model profile id"
             print("model profile manifest ambiguous: " + manifest.parent.name + "/manifest.json", file=sys.stderr)
         seen.add(profile.id)
+        if profile.id == DS41F_1214_PROFILE and not business_ds41f_1214_switch_enabled():
+            continue
         if profile.id == BUSINESS_QWEN38_PROFILE_ID and not business_qwen38_switch_enabled():
             continue
         if profile.id == DEEPSEEK_PROFILE and not business_switch_enabled():

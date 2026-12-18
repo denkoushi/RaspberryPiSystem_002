@@ -1,0 +1,25 @@
+{
+  "modelProfileId": "business_deepseek_v41_flash_1214_tp2",
+  "displayNameJa": "業務 DeepSeek V4.1 Flash 1214 (2台 TP2)",
+  "backend": "blue",
+  "businessOrchestrationEligible": true,
+  "enabled": false,
+  "censored": false,
+  "servedAlias": "system-prod-primary",
+  "declaredCapabilities": ["text", "vision"],
+  "visionRequiresMmproj": false,
+  "sparkCount": 2,
+  "expectedColdStartSec": 1800,
+  "runtimeProfile": {
+    "engine": "control-server",
+    "coexistencePolicy": "exclusive_both_sparks",
+    "openaiBaseUrl": "http://127.0.0.1:8000/v1",
+    "openaiModelId": "system-prod-primary"
+  },
+  "launcherHints": {
+    "blueServerAdapter": "business_spark_ds41f_1214",
+    "blueServerMode": "container"
+  },
+  "modelFamily": "DeepSeek V4.1",
+  "sourceModelRef": "deepseek-ai/DeepSeek-V4.1-Flash-1214@8108c1f477ea07125394e8be834696f6f9b13cfe"
+}

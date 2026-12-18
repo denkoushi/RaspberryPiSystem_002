@@ -32,7 +32,11 @@ def verify_blue_stopped(marker_path: str, container: str) -> None:
     marker = json.loads(Path(marker_path).read_text())
     if marker.get("business") is True:
         from business_tensorfold import runtime_status, pending_generation
-        status = runtime_status(marker["generation"], pending=pending_generation(marker["generation"], marker_path))
+        if marker.get("adapter") == "business_spark_ds41f_1214":
+            from business_ds41f_1214 import runtime_status as ds_status
+            status = ds_status(marker["generation"], marker_path=marker_path)
+        else:
+            status = runtime_status(marker["generation"], pending=pending_generation(marker["generation"], marker_path))
         if not (all(not r["running"] and r["gpuReleased"] for r in status["ranks"])
                 and all(status[k] for k in ("launcherStopped", "watchdogStopped", "apiListenerClosed"))):
             raise RuntimeError("business_runtime_stop_unverified")
@@ -197,6 +201,11 @@ if __name__ == "__main__":
     if sys.argv[1] == "verify-stop":
         verify_blue_stopped(sys.argv[2], sys.argv[3])
     elif sys.argv[1] == "verify-empty":
+        from active_model_state import business_ds41f_1214_switch_enabled
         from business_tensorfold import TARGET
         verify_rank_stopped(sys.argv[2])
         verify_rank_stopped("system-prod-trtllm-rank1", TARGET)
+        if business_ds41f_1214_switch_enabled():
+            from business_ds41f_1214 import runtime_status
+            # Without a marker only a fully stopped kit can be attributed safely.
+            runtime_status("")
