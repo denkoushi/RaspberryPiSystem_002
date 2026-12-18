@@ -1,6 +1,6 @@
 import { act, fireEvent, render, screen } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
-import { afterEach, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
 import { FingerPointerProvider, useFingerInput } from '../../kiosk/finger-pointer/FingerPointer';
 import { SelfInspectionFingerInput } from '../SelfInspectionFingerInput';
@@ -22,6 +22,11 @@ function Camera({ deviceId = 'usb' }: { deviceId?: string }) {
   return <><video ref={videoRef} /><canvas ref={canvasRef} /></>;
 }
 
+beforeEach(() => {
+  vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(null);
+  vi.spyOn(HTMLMediaElement.prototype, 'play').mockResolvedValue(undefined);
+});
+
 afterEach(() => {
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
@@ -29,8 +34,6 @@ afterEach(() => {
 });
 
 it.each(['pagehide', 'ended', 'deviceId'])('transfers one bitmap at a time and closes a late capture on %s', async (reason) => {
-  vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(null);
-  vi.spyOn(HTMLMediaElement.prototype, 'play').mockResolvedValue(undefined);
   const track = Object.assign(new EventTarget(), { stop: vi.fn() });
   getUserMedia.mockResolvedValue({ getTracks: () => [track], getVideoTracks: () => [track] });
   const postMessage = vi.fn();
@@ -72,6 +75,8 @@ it.each(['pagehide', 'ended', 'deviceId'])('transfers one bitmap at a time and c
   if (reason === 'deviceId') view.rerender(<Camera deviceId="other" />);
   else if (reason === 'ended') track.dispatchEvent(new Event('ended'));
   else window.dispatchEvent(new Event('pagehide'));
+  expect(terminate).toHaveBeenCalledOnce();
+  expect(track.stop).toHaveBeenCalledOnce();
   view.unmount();
   await act(async () => resolve(late));
   expect(terminate).toHaveBeenCalledOnce();
@@ -81,8 +86,6 @@ it.each(['pagehide', 'ended', 'deviceId'])('transfers one bitmap at a time and c
 });
 
 it.each([true, false])('releases tracks and detector on unmount (acquisition pending: %s)', async (pending) => {
-  vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(null);
-  vi.spyOn(HTMLMediaElement.prototype, 'play').mockResolvedValue(undefined);
   const track = { stop: vi.fn(), addEventListener: vi.fn() };
   const stream = { getTracks: () => [track], getVideoTracks: () => [track] } as unknown as MediaStream;
   let resolve!: (camera: MediaStream) => void;
@@ -103,8 +106,6 @@ it.each([true, false])('releases tracks and detector on unmount (acquisition pen
 });
 
 it('checks every 200 ms after a second without a hand and adapts to detection cost', async () => {
-  vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(null);
-  vi.spyOn(HTMLMediaElement.prototype, 'play').mockResolvedValue(undefined);
   getUserMedia.mockResolvedValue({ getTracks: () => [], getVideoTracks: () => [] });
   let nextFrame!: FrameRequestCallback;
   vi.spyOn(window, 'requestAnimationFrame').mockImplementation((callback) => {
@@ -146,8 +147,6 @@ it('checks every 200 ms after a second without a hand and adapts to detection co
 });
 
 it('retains the stream and detector across temporary input blocks', async () => {
-  vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(null);
-  vi.spyOn(HTMLMediaElement.prototype, 'play').mockResolvedValue(undefined);
   const track = { stop: vi.fn(), addEventListener: vi.fn() };
   getUserMedia.mockResolvedValue({ getTracks: () => [track], getVideoTracks: () => [track] });
   function Enable() {
@@ -174,8 +173,6 @@ it('retains the stream and detector across temporary input blocks', async () => 
 });
 
 it('retries GPU detection on CPU once and logs the final failure', async () => {
-  vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(null);
-  vi.spyOn(HTMLMediaElement.prototype, 'play').mockResolvedValue(undefined);
   const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
   getUserMedia.mockResolvedValue({ getTracks: () => [], getVideoTracks: () => [] });
   let nextFrame!: FrameRequestCallback;
@@ -200,4 +197,29 @@ it('retries GPU detection on CPU once and logs the final failure', async () => {
   expect(close).toHaveBeenCalledTimes(2);
   expect(warn).toHaveBeenLastCalledWith(expect.stringContaining('stopped'), failure);
   unmount();
+});
+
+it('falls back to the main thread when the worker never answers its initialization', async () => {
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+  try {
+    const track = { stop: vi.fn(), addEventListener: vi.fn() };
+    getUserMedia.mockResolvedValue({ getTracks: () => [track], getVideoTracks: () => [track] });
+    const terminate = vi.fn();
+    vi.stubGlobal('Worker', class {
+      postMessage = vi.fn();
+      terminate = terminate;
+    });
+    vi.stubGlobal('OffscreenCanvas', class {});
+    vi.stubGlobal('createImageBitmap', vi.fn());
+    const { unmount } = render(<Camera />);
+    await vi.waitFor(() => expect(getUserMedia).toHaveBeenCalledOnce());
+    await vi.advanceTimersByTimeAsync(14_000);
+    expect(terminate).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(terminate).toHaveBeenCalledOnce();
+    await vi.waitFor(() => expect(create).toHaveBeenCalledOnce());
+    unmount();
+  } finally {
+    vi.useRealTimers();
+  }
 });

@@ -2,6 +2,8 @@ import { HandLandmarker } from '@mediapipe/tasks-vision';
 
 import { readStaticText } from '../../api/staticAsset';
 
+import { createHandLandmarker } from './createHandLandmarker';
+
 import type { HandLandmarkerResult } from '@mediapipe/tasks-vision';
 
 export type HandCameraInit = {
@@ -20,21 +22,15 @@ let retryCpu: (() => Promise<HandLandmarker>) | undefined;
 async function initialize({ files, modelAssetPath }: HandCameraInit) {
   (0, eval)(await readStaticText(files.wasmLoaderPath));
   const ModuleFactory = (self as unknown as { ModuleFactory: unknown }).ModuleFactory;
-  const create = (delegate: 'GPU' | 'CPU') => {
-    Object.assign(self, { ModuleFactory });
-    return HandLandmarker.createFromOptions({ ...files, wasmLoaderPath: '' }, {
-      baseOptions: { modelAssetPath, delegate },
-      canvas: new OffscreenCanvas(1, 1),
-      runningMode: 'VIDEO',
-      numHands: 1
-    });
-  };
-  try {
-    detector = await create('GPU');
-    retryCpu = () => create('CPU');
-  } catch {
-    detector = await create('CPU');
-  }
+  ({ detector, retryCpu } = await createHandLandmarker(
+    HandLandmarker,
+    { ...files, wasmLoaderPath: '' },
+    modelAssetPath,
+    () => {
+      Object.assign(self, { ModuleFactory });
+      return new OffscreenCanvas(1, 1);
+    }
+  ));
 }
 
 async function detect({ bitmap, now }: Frame) {

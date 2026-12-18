@@ -6,8 +6,16 @@ import scalarLoader from '../../../node_modules/@mediapipe/tasks-vision/wasm/vis
 import scalarBinary from '../../../node_modules/@mediapipe/tasks-vision/wasm/vision_wasm_nosimd_internal.wasm?url';
 import { getCameraStream, stopCameraStream } from '../../utils/camera';
 
+import { createHandLandmarker } from './createHandLandmarker';
+
 import type { HandCameraInit, HandCameraReply } from './selfInspectionHand.worker';
 import type { HandLandmarker, HandLandmarkerResult } from '@mediapipe/tasks-vision';
+
+// 検出の最短間隔(Pi4 の GPU と CPU を休ませる)。
+const MIN_DETECTION_INTERVAL_MS = 66;
+// Worker の初期化は wasm とモデルの読み込みがあるので、画像の返事より長く待つ。
+const WORKER_INIT_TIMEOUT_MS = 15_000;
+const WORKER_REPLY_TIMEOUT_MS = 3000;
 
 export function useSelfInspectionHandCamera(
   onFrame: (result: HandLandmarkerResult) => void,
@@ -32,7 +40,7 @@ export function useSelfInspectionHandCamera(
     let lastTime = -1;
     let lastHandAt = 0;
     let lastDetectionAt = -Infinity;
-    let interval = 66;
+    let interval = MIN_DETECTION_INTERVAL_MS;
     let retryCpu: (() => Promise<HandLandmarker>) | undefined;
 
     function dispose() {
@@ -102,7 +110,7 @@ export function useSelfInspectionHandCamera(
             request = requestAnimationFrame(loop);
             return;
           }
-          interval = Math.max(66, (performance.now() - now) * 1.5);
+          interval = Math.max(MIN_DETECTION_INTERVAL_MS, (performance.now() - now) * 1.5);
           publish(result, now);
         }
         request = requestAnimationFrame(loop);
@@ -120,23 +128,11 @@ export function useSelfInspectionHandCamera(
         wasmBinaryPath: simd ? wasmBinary : scalarBinary
       };
       const modelAssetPath = '/mediapipe/hand_landmarker.task';
-      // 手は1つだけ読む(2つ読むと手ごとに計算が増える)。GPU が使えない端末では CPU に切り替える。
-      const create = (delegate: 'GPU' | 'CPU') => HandLandmarker.createFromOptions(files, {
-        baseOptions: { modelAssetPath, delegate },
-        runningMode: 'VIDEO',
-        numHands: 1
-      });
       async function initMain() {
-        let hand: HandLandmarker;
-        try {
-          hand = await create('GPU');
-          retryCpu = () => create('CPU');
-        } catch {
-          if (disposed) return;
-          hand = await create('CPU');
-        }
-        if (disposed) return hand.close();
-        detector = hand;
+        const created = await createHandLandmarker(HandLandmarker, files, modelAssetPath);
+        if (disposed) return created.detector.close();
+        detector = created.detector;
+        retryCpu = created.retryCpu;
       }
 
       const useWorker = typeof Worker === 'function' && typeof createImageBitmap === 'function'
@@ -174,7 +170,7 @@ export function useSelfInspectionHandCamera(
         if (disposed || !worker) return;
         const now = performance.now();
         // 前と同じく最短 66ms は空け、Pi4 の GPU と CPU を休ませる。
-        if (!takeFrame(now, 66)) {
+        if (!takeFrame(now, MIN_DETECTION_INTERVAL_MS)) {
           request = requestAnimationFrame(send);
           return;
         }
@@ -184,7 +180,7 @@ export function useSelfInspectionHandCamera(
           if (disposed || !worker) return bitmap.close();
           worker.postMessage({ bitmap, now }, [bitmap]);
           // 例外にならずに返事が途絶えたときも、メインスレッドの経路へ切り替える。
-          stall = window.setTimeout(() => { if (worker) fallback(); }, 3000);
+          stall = window.setTimeout(() => { if (worker) fallback(); }, WORKER_REPLY_TIMEOUT_MS);
         } catch {
           bitmap?.close();
           if (worker) fallback();
@@ -208,6 +204,7 @@ export function useSelfInspectionHandCamera(
             shutdown(error);
           }
         };
+        stall = window.setTimeout(() => { if (worker) fallback(); }, WORKER_INIT_TIMEOUT_MS);
         worker.postMessage({ files, modelAssetPath } satisfies HandCameraInit);
       } catch {
         fallback();

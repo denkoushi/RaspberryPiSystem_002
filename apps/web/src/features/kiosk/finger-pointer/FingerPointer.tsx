@@ -1,6 +1,7 @@
 import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useLocation } from 'react-router-dom';
 
+import { clamp } from '../../../lib/number-utils';
 import { createSelfInspectionFingerGesture } from '../../part-measurement/selfInspectionFingerGesture';
 import { useSelfInspectionHandCamera } from '../../part-measurement/useSelfInspectionHandCamera';
 
@@ -137,13 +138,13 @@ function FingerPointer({ deviceId, board, onStop }: {
     let request = requestAnimationFrame(function step() {
       const now = performance.now();
       if (m.active && cursor.current) {
-        const ahead = Math.min(Math.max(0, now - m.at), m.dt);
+        const ahead = clamp(now - m.at, 0, m.dt);
         let lx = m.vx * ahead;
         let ly = m.vy * ahead;
         const length = Math.hypot(lx, ly);
         if (length > 60) { lx *= 60 / length; ly *= 60 / length; }
-        const tx = Math.max(0, Math.min(window.innerWidth, m.px + lx));
-        const ty = Math.max(0, Math.min(window.innerHeight, m.py + ly));
+        const tx = clamp(m.px + lx, 0, window.innerWidth);
+        const ty = clamp(m.py + ly, 0, window.innerHeight);
         const a = m.snap ? 1 : 1 - Math.exp(-(now - last) / 30);
         m.snap = false;
         const x = m.x + (tx - m.x) * a;
