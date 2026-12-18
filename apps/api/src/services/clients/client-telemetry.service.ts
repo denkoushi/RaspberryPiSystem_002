@@ -9,7 +9,7 @@ import { ApiError } from '../../lib/errors.js';
 import { isForeignKeyViolation } from '../../lib/prisma-errors.js';
 import { loadClientInventories, saveInventory } from './network-device.service.js';
 import { logger } from '../../lib/logger.js';
-import { invalidateSiteDirectory } from '../../lib/site-directory.js';
+import { buildExplicitSiteMap, invalidateSiteDirectory } from '../../lib/site-directory.js';
 import { resolveDeviceScopeKey, resolveSiteKeyFromScopeKey } from '../../lib/location-scope-resolver.js';
 import { loadAlertsDispatcherConfig, resolveRouteKey } from '../alerts/alerts-config.js';
 import {
@@ -143,13 +143,14 @@ async function resolveRegisteredSiteKeyForNewDevice(location: string | undefined
   const candidate = location ? resolveSiteKeyFromScopeKey(location) : '';
   const fromLocation = candidate ? await findRegisteredSiteKey(candidate) : undefined;
   if (fromLocation) return fromLocation;
-  // 同じ場所の端末に拠点が設定済みなら、それに合わせる（拠点が食い違うと、その場所の端末がすべて拠点を決められなくなる）。
-  const scopeKey = resolveDeviceScopeKey({ location, name });
-  const sameScope = await prisma.clientDevice.findFirst({
-    where: { siteKey: { not: null }, OR: [{ location: scopeKey }, { location: null, name: scopeKey }] },
-    select: { siteKey: true },
+  // 同じ場所の端末に拠点が一意に決まっていれば、それに合わせる（実行時の拠点の解決と同じ対応表で判定する。
+  // 食い違うと、その場所の端末がすべて拠点を決められなくなる）。
+  const rows = await prisma.clientDevice.findMany({
+    where: { siteKey: { not: null } },
+    select: { name: true, location: true, siteKey: true },
   });
-  if (sameScope?.siteKey) return sameScope.siteKey;
+  const sameScope = buildExplicitSiteMap(rows).get(resolveDeviceScopeKey({ location, name }));
+  if (sameScope) return sameScope;
   return findRegisteredSiteKey(DEFAULT_SITE_KEY_FOR_NEW_DEVICE);
 }
 
