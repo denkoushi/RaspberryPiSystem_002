@@ -99,14 +99,23 @@ elif tool == "docker":
             print(f"container-{i + 1}")
     elif args[0] == "inspect":
         print("10.9.8.7 172.20.0.5 ")
+elif tool == "jq":
+    joined = " ".join(args)
+    for secret in (os.environ["FIXTURE_KEY"], "fixture-pass", "123456"):
+        assert secret not in joined, "secret passed to jq as an argument"
+    real = next(Path(d) / "jq" for d in os.environ["REAL_PATH"].split(os.pathsep) if (Path(d) / "jq").is_file())
+    os.execv(str(real), [str(real), *args])
 elif tool == "curl":
     assert os.environ["DRY_RUN"] == "0", "DRY_RUN must not contact an API"
+    joined = " ".join(args)
+    for secret in (os.environ["FIXTURE_KEY"], "fixture-pass", "123456", "fixture-admin", "fixture-login-token"):
+        assert secret not in joined, "secret passed to curl as an argument"
     url = next(a for a in args if a.startswith("http"))
-    if "--data-binary" in args:
-        assert args[args.index("--data-binary") + 1] == "@-"
-        payload = json.loads(sys.stdin.read())
-    else:
-        payload = json.loads(args[args.index("-d") + 1])
+    assert args[args.index("--data-binary") + 1] == "@-"
+    payload = json.loads(sys.stdin.read())
+    if not url.endswith("/auth/login"):
+        config = Path(args[args.index("-K") + 1]).read_text()
+        assert config.startswith('header = "Authorization: Bearer '), "missing bearer header"
     with (root / "urls.txt").open("a") as f:
         f.write(url + "\\n")
     if url.endswith("/auth/login"):
@@ -121,7 +130,8 @@ elif tool == "curl":
 else:
     sys.exit(99)
 '''
-        for tool in ("ansible-inventory", "ansible", "curl", "docker"):
+        self.env["REAL_PATH"] = os.environ["PATH"]
+        for tool in ("ansible-inventory", "ansible", "curl", "docker", "jq"):
             path = self.bin / tool
             path.write_text(stub)
             path.chmod(0o755)
@@ -250,6 +260,54 @@ else:
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("active API slot", result.stderr)
         self.assertFalse((self.root / "urls.txt").exists())
+
+    def test_interactive_prompts_read_username_password_and_code_from_terminal(self) -> None:
+        import pty
+        import select
+        import termios
+        import time
+        self.write_resolver("#!/usr/bin/env python3\nprint('api-green')\n")
+        hosts = {"pi4-new": {"status_agent_client_id": "pi4-new-kiosk1",
+                             "status_agent_client_key": self.key, "status_agent_location": "Assembly"}}
+        (self.root / "inventory.json").write_text(json.dumps({"_meta": {"hostvars": hosts}}))
+        env = self.live_env()
+        del env["ADMIN_USERNAME"], env["ADMIN_PASSWORD"]
+        pid, fd = pty.fork()
+        if pid == 0:
+            os.chdir(self.root)
+            os.execve("/bin/bash", ["bash", str(self.script)], env)
+        answers = [("ユーザー名".encode(), b"admin\n"), ("パスワード".encode(), b"fixture-pass\n"),
+                   ("ワンタイムコード".encode(), b"123456\n")]
+        output = b""
+        try:
+            while True:
+                ready, _, _ = select.select([fd], [], [], 20)
+                self.assertTrue(ready, output.decode(errors="replace"))
+                try:
+                    chunk = os.read(fd, 1024)
+                except OSError:
+                    break
+                if not chunk:
+                    break
+                output += chunk
+                if answers and answers[0][0] in output:
+                    prompt, answer = answers.pop(0)
+                    if prompt != "ユーザー名".encode():
+                        # Answer only after read -s has turned echo off, as a person would.
+                        for _ in range(200):
+                            if not termios.tcgetattr(fd)[3] & termios.ECHO:
+                                break
+                            time.sleep(0.01)
+                    os.write(fd, answer)
+        finally:
+            _, status = os.waitpid(pid, 0)
+            os.close(fd)
+        self.assertEqual(os.waitstatus_to_exitcode(status), 0, output.decode(errors="replace"))
+        self.assertEqual(answers, [])
+        login = json.loads((self.root / "login.json").read_text())
+        self.assertEqual(login, {"username": "admin", "password": "fixture-pass", "totpCode": "123456"})
+        self.assertNotIn(b"fixture-pass", output)
+        self.assertNotIn(b"123456", output)
 
 
 if __name__ == "__main__":

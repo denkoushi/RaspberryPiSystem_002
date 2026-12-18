@@ -169,14 +169,23 @@ else
       printf '\n' >/dev/tty
     fi
     echo "[INFO] Logging in to API..."
-    login_payload="$(jq -cn --arg username "${ADMIN_USERNAME}" --arg password "${ADMIN_PASSWORD}" \
-      --arg totp "${ADMIN_TOTP_CODE}" \
-      '{username: $username, password: $password} + (if $totp != "" then {totpCode: $totp} else {} end)')"
-    # Send credentials on stdin so the password and one-time code never appear in the process list.
-    login_response="$(printf '%s' "${login_payload}" | curl "${curl_common_opts[@]}" -X POST "${API_BASE_URL}/auth/login" \
+    # Secrets go through the environment and stdin, never through jq or curl arguments.
+    if ! login_payload="$(REGISTER_LOGIN_USERNAME="${ADMIN_USERNAME}" REGISTER_LOGIN_PASSWORD="${ADMIN_PASSWORD}" \
+      REGISTER_LOGIN_TOTP="${ADMIN_TOTP_CODE}" jq -cn \
+      '{username: env.REGISTER_LOGIN_USERNAME, password: env.REGISTER_LOGIN_PASSWORD}
+       + (if env.REGISTER_LOGIN_TOTP != "" then {totpCode: env.REGISTER_LOGIN_TOTP} else {} end)')"; then
+      echo "[ERROR] Failed to build the login request" >&2
+      exit 1
+    fi
+    if ! login_response="$(printf '%s' "${login_payload}" | curl "${curl_common_opts[@]}" -X POST "${API_BASE_URL}/auth/login" \
       -H "Content-Type: application/json" \
-      --data-binary @- 2>/dev/null || true)"
-    TOKEN="$(printf '%s' "${login_response}" | jq -r '.accessToken // empty' 2>/dev/null || true)"
+      --data-binary @- 2>/dev/null)"; then
+      echo "[ERROR] Failed to reach the login API" >&2
+      exit 1
+    fi
+    if ! TOKEN="$(printf '%s' "${login_response}" | jq -r '.accessToken // empty' 2>/dev/null)"; then
+      TOKEN=""
+    fi
     unset login_response login_payload ADMIN_PASSWORD ADMIN_TOTP_CODE
   fi
 
@@ -187,6 +196,15 @@ else
 
   echo "[INFO] Access token obtained"
 fi
+
+# 管理者APIを呼ぶ。本文は標準入力、トークンはcurlの設定(-K)で渡し、どちらもプロセスの引数に載せない。
+admin_api_request() {
+  local method="$1" url="$2"
+  curl "${curl_common_opts[@]}" -X "${method}" "${url}" \
+    -K <(printf 'header = "Authorization: Bearer %s"\n' "${TOKEN}") \
+    -H "Content-Type: application/json" \
+    --data-binary @- 2>/dev/null
+}
 
 # クライアントデバイスを登録
 register_client() {
@@ -213,12 +231,16 @@ register_client() {
   
   # クライアントデバイスを登録（管理者専用 POST /clients）
   local response payload
-  payload="$(jq -cn --arg key "${api_key}" --arg name "${name}" --arg location "${location}" --arg clientId "${status_client_id}" \
-    '{apiKey: $key, name: $name, location: $location, statusClientId: $clientId}')"
-  response=$(curl "${curl_common_opts[@]}" -X POST "${API_BASE_URL}/clients" \
-    -H "Authorization: Bearer ${TOKEN}" \
-    -H "Content-Type: application/json" \
-    -d "${payload}")
+  if ! payload="$(REGISTER_CLIENT_KEY="${api_key}" jq -cn --arg name "${name}" --arg location "${location}" \
+    --arg clientId "${status_client_id}" \
+    '{apiKey: env.REGISTER_CLIENT_KEY, name: $name, location: $location, statusClientId: $clientId}')"; then
+    echo "[ERROR] Failed to build the registration request for ${name}" >&2
+    return 1
+  fi
+  if ! response="$(printf '%s' "${payload}" | admin_api_request POST "${API_BASE_URL}/clients")"; then
+    echo "[ERROR] Failed to reach the API while registering ${name}" >&2
+    return 1
+  fi
 
   if echo "$response" | jq -e '.error' > /dev/null 2>&1; then
     echo "[ERROR] Failed to register client ${name}" >&2
@@ -232,10 +254,11 @@ register_client() {
       echo "[ERROR] Registered client ${name} response did not include client.id" >&2
       return 1
     fi
-    route_response=$(curl "${curl_common_opts[@]}" -X PUT "${API_BASE_URL}/clients/${client_id}" \
-      -H "Authorization: Bearer ${TOKEN}" \
-      -H "Content-Type: application/json" \
-      -d "{\"kioskInitialRoute\":\"${kiosk_initial_route}\"}")
+    if ! route_response="$(printf '{"kioskInitialRoute":"%s"}' "${kiosk_initial_route}" |
+      admin_api_request PUT "${API_BASE_URL}/clients/${client_id}")"; then
+      echo "[ERROR] Failed to reach the API while setting the kiosk initial route for ${name}" >&2
+      return 1
+    fi
     if ! echo "$route_response" | jq -e --arg route "${kiosk_initial_route}" '.client.kioskInitialRoute == $route' > /dev/null 2>&1; then
       echo "[ERROR] Failed to set kiosk initial route for ${name}" >&2
       return 1
