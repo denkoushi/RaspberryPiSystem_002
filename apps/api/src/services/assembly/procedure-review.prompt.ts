@@ -1,4 +1,4 @@
-import { createHash } from 'node:crypto';
+import { sha256Hex } from '../../lib/sha256.js';
 import type { ProcedureDocumentReviewItem } from '@raspi-system/shared-types';
 import type { TextChatMessage } from '../inference/ports/text-completion.port.js';
 import { extractJsonObject } from '../../lib/llm-json.js';
@@ -27,10 +27,6 @@ type ReviewPromptInput = {
   mask: (text: string) => MaskedText;
 };
 
-function sha256(text: string) {
-  return createHash('sha256').update(text).digest('hex');
-}
-
 export function buildProcedureReviewPrompt({ name, headings, elements, mask }: ReviewPromptInput) {
   const title = mask(name).masked;
   let outline = '';
@@ -43,7 +39,7 @@ export function buildProcedureReviewPrompt({ name, headings, elements, mask }: R
   }
   const fields = new Map<string, Field>();
   for (const { id, text } of elements) {
-    fields.set('欄' + (fields.size + 1), { elementId: id, text, elementTextHash: sha256(text), ...mask(text) });
+    fields.set('欄' + (fields.size + 1), { elementId: id, text, elementTextHash: sha256Hex(text), ...mask(text) });
   }
   const knowledge = selectReviewKnowledge({
     headings: outline,
@@ -61,7 +57,7 @@ export function buildProcedureReviewPrompt({ name, headings, elements, mask }: R
     { role: 'system', content: SYSTEM_PROMPT },
     { role: 'user', content: modelInput }
   ];
-  const promptVersion = sha256([SYSTEM_PROMPT, INSTRUCTIONS].join('\n')).slice(0, 12);
+  const promptVersion = sha256Hex([SYSTEM_PROMPT, INSTRUCTIONS].join('\n')).slice(0, 12);
   return { messages, modelInput, fields, knowledgeIds: knowledge.sectionIds, promptVersion };
 }
 
@@ -149,9 +145,12 @@ function validateOne(value: unknown, fields: Map<string, Field>, pageIndex: numb
   const knownNumbers = new Set(numbers(field.text));
   // 直しは置き換えた後の行で数を見る(「幅10mm」の「0mm」を「10mm」にすると「幅110mm」になる)。
   const replacedLines = kind === 'REWRITE' && replacement ? rewrittenLines(field.masked, anchor, replacement) : replacement ?? '';
-  for (const text of [note, replacedLines, ...(choices ?? [])]) {
+  // 知識番号と伏せ字は提案した文だけを見る(原文にある「R5で確認」を直しただけで弾かない)。
+  for (const text of [note, replacement ?? '', ...(choices ?? [])]) {
     if (/専門知識|(?<![a-zA-Z0-9])[KR]\d+(?![a-zA-Z0-9])/.test(halfWidth(text))) return 'internal_reference';
     if (labels(text).some(label => !originals.has(label))) return 'unknown_label';
+  }
+  for (const text of [note, replacedLines, ...(choices ?? [])]) {
     for (const line of text.split(/[\r\n]/)) {
       if (line.includes('一般例')) continue;
       const checked = line

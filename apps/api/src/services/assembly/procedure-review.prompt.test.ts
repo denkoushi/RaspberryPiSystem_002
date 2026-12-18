@@ -113,6 +113,17 @@ describe('procedure review prompt', () => {
     expect(result.rejected).toEqual({ unknown_label: 1 });
   });
 
+  it('checks knowledge numbers only in the proposed text', () => {
+    const page = buildProcedureReviewPrompt({
+      name: '', headings: [], elements: [{ id: 'field', text: 'R5で確認' }], mask: createNameMasker([], reviewMaskOptions)
+    });
+    const check = (after: string) => validateReviewItems(JSON.stringify({ items: [
+      { ...rewrite, field: '欄1', anchor: '確認', before: '確認', after }
+    ] }), page.fields, 1)!;
+    expect(check('点検').rejected).toEqual({});
+    expect(check('K17で点検').rejected).toEqual({ internal_reference: 1 });
+  });
+
   it('keeps different questions and choices at the same anchor', () => {
     expect(validate(question, { ...question, note: 'いつ？' }, decide,
       { ...decide, options: ['朝', '夕'] }).items).toHaveLength(4);
