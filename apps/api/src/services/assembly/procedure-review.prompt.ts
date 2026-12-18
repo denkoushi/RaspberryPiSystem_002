@@ -100,6 +100,10 @@ function numbers(text: string) {
     .map(value => value.replace(/[ \t\u3000]+/g, ''));
 }
 
+function internalReferences(text: string): string[] {
+  return halfWidth(text).match(/(?<![a-zA-Z0-9])[KR]\d+(?![a-zA-Z0-9])/g) ?? [];
+}
+
 const labelPattern = /〈作業者[A-Z]+〉/g;
 
 function labels(text: string) {
@@ -147,8 +151,13 @@ function validateOne(value: unknown, fields: Map<string, Field>, pageIndex: numb
   const replacedLines = kind === 'REWRITE' && replacement ? rewrittenLines(field.masked, anchor, replacement) : replacement ?? '';
   // 知識番号と伏せ字は提案した文だけを見る(原文にある「R5で確認」を直しただけで弾かない)。
   for (const text of [note, replacement ?? '', ...(choices ?? [])]) {
-    if (/専門知識|(?<![a-zA-Z0-9])[KR]\d+(?![a-zA-Z0-9])/.test(halfWidth(text))) return 'internal_reference';
+    if (/専門知識/.test(text) || internalReferences(text).length) return 'internal_reference';
     if (labels(text).some(label => !originals.has(label))) return 'unknown_label';
+  }
+  // 置き換えの境目で新しく知識番号ができる直し(「番号17」の「番号」を「K」に)も弾く。
+  if (kind === 'REWRITE') {
+    const existing = internalReferences(rewrittenLines(field.masked, anchor, anchor));
+    if (internalReferences(replacedLines).some(ref => !existing.includes(ref))) return 'internal_reference';
   }
   for (const text of [note, replacedLines, ...(choices ?? [])]) {
     for (const line of text.split(/[\r\n]/)) {

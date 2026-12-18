@@ -234,17 +234,18 @@ export async function registerBusinessHermesRoutes(
     config: { rateLimit: { max: 12, timeWindow: '1 minute' } }
   }, async (request, reply) => {
     const body = chatBodySchema.parse(request.body);
-    if (body.consultationId && body.message) {
+    const { consultationId, message } = body;
+    if (consultationId && message) {
       return withClientDisconnectAbort(reply, async signal => {
         const caller = await consultationCaller(request);
         const clientDeviceId = caller.kind === 'device' ? caller.clientDeviceId : undefined;
         // 声の質問は答えを待たずに先に記録する(取りやめてすぐ言い直したときも、聞いた順に並ぶように)。失敗は記録側で warn だけ。
-        if (body.inputMode === 'voice') void recordVoiceTurn({ consultationId: body.consultationId, message: body.message, askedAt: new Date(), speechAlternatives: body.speechAlternatives });
+        if (body.inputMode === 'voice') void recordVoiceTurn({ consultationId, message, askedAt: new Date(), speechAlternatives: body.speechAlternatives });
         return await consultationService.chat({
           caller,
           ...(clientDeviceId ? { clientDeviceId } : {}),
-          consultationId: body.consultationId,
-          message: body.message,
+          consultationId,
+          message,
           selection: body.selection,
           scanValue: body.scanValue,
           ...(body.inputMode === 'voice' ? { voice: {
