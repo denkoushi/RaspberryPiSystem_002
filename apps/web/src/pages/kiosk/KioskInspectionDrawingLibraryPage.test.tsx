@@ -2,6 +2,7 @@ import { act, fireEvent, render, screen, waitFor, within } from '@testing-librar
 import { MemoryRouter } from 'react-router-dom';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { INSPECTION_DRAWING_LIBRARY_FILTERS_STORAGE_KEY } from '../../features/part-measurement/inspection-drawing/usePersistedInspectionDrawingLibraryFilters';
 import { mockKioskSopFetch } from '../../test/mockKioskSopFetch';
 
 import { KioskInspectionDrawingLibraryPage } from './KioskInspectionDrawingLibraryPage';
@@ -251,7 +252,7 @@ describe('KioskInspectionDrawingLibraryPage', () => {
 
   it('restores the saved process, resource and digit query', async () => {
     window.localStorage.setItem(
-      'kiosk-inspection-drawing-library-filters',
+      INSPECTION_DRAWING_LIBRARY_FILTERS_STORAGE_KEY,
       JSON.stringify({ schemaVersion: 1, processFilter: 'grinding', resourceCd: 'R001', digitQuery: '716', savedAt: Date.now() })
     );
     renderPage();

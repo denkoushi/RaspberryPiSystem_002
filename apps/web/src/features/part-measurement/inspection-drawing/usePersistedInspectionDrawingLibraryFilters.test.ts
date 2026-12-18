@@ -8,7 +8,7 @@ import {
   usePersistedInspectionDrawingLibraryFilters
 } from './usePersistedInspectionDrawingLibraryFilters';
 
-import type { InspectionDrawingLibraryProcessFilter } from './InspectionDrawingLibraryFilterBar';
+import type { FilterValues } from './usePersistedInspectionDrawingLibraryFilters';
 
 const NOW = 1_800_000_000_000;
 const MIN = 60_000;
@@ -45,6 +45,8 @@ describe('loadPersistedInspectionDrawingLibraryFilters', () => {
     expect(load(NOW)).toBeNull();
     store({ schemaVersion: 2 });
     expect(load(NOW)).toBeNull();
+    store({ resourceCd: 'R'.repeat(121) });
+    expect(load(NOW)).toBeNull();
   });
 
   it('does not throw when localStorage throws', () => {
@@ -65,10 +67,9 @@ describe('usePersistedInspectionDrawingLibraryFilters', () => {
     vi.restoreAllMocks();
   });
 
-  type Values = { processFilter: InspectionDrawingLibraryProcessFilter; resourceCd: string; digitQuery: string };
-  function setup(values: Values, initial: ReturnType<typeof load>) {
+  function setup(values: FilterValues, initial: ReturnType<typeof load>) {
     const setters = { setProcessFilter: vi.fn(), setResourceCd: vi.fn(), setDigitQuery: vi.fn() };
-    const hook = renderHook((props: Values) => usePersistedInspectionDrawingLibraryFilters({ initial, ...props, ...setters }), {
+    const hook = renderHook((props: FilterValues) => usePersistedInspectionDrawingLibraryFilters({ initial, ...props, ...setters }), {
       initialProps: values
     });
     return { ...hook, setters };
@@ -89,6 +90,14 @@ describe('usePersistedInspectionDrawingLibraryFilters', () => {
     });
     rerender({ processFilter: 'all', resourceCd: '', digitQuery: '' });
     expect(window.localStorage.getItem(KEY)).toBeNull();
+  });
+
+  it('keeps a newer value saved by another tab when this tab returns to defaults', () => {
+    const { rerender } = setup({ processFilter: 'all', resourceCd: '', digitQuery: '' }, null);
+    rerender({ processFilter: 'grinding', resourceCd: '', digitQuery: '' });
+    store({ processFilter: 'cutting', savedAt: NOW + 1 });
+    rerender({ processFilter: 'all', resourceCd: '', digitQuery: '' });
+    expect(JSON.parse(window.localStorage.getItem(KEY)!)).toMatchObject({ processFilter: 'cutting', savedAt: NOW + 1 });
   });
 
   it('resets the three values when the hour passes while the page stays open', () => {

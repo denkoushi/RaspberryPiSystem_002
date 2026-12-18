@@ -8,6 +8,8 @@ import type { InspectionDrawingLibraryProcessFilter } from './InspectionDrawingL
 
 export const INSPECTION_DRAWING_LIBRARY_FILTERS_STORAGE_KEY = 'kiosk-inspection-drawing-library-filters';
 export const INSPECTION_DRAWING_LIBRARY_FILTERS_TTL_MS = 3_600_000;
+/** API の一覧取得(listTemplatesQuerySchema)が受け取る資源CDの上限 */
+const RESOURCE_CD_MAX_LENGTH = 120;
 
 export type PersistedInspectionDrawingLibraryFilters = {
   processFilter: InspectionDrawingLibraryProcessFilter;
@@ -16,7 +18,7 @@ export type PersistedInspectionDrawingLibraryFilters = {
   savedAt: number;
 };
 
-type FilterValues = Omit<PersistedInspectionDrawingLibraryFilters, 'savedAt'>;
+export type FilterValues = Omit<PersistedInspectionDrawingLibraryFilters, 'savedAt'>;
 
 const DEFAULT_VALUES: FilterValues = { processFilter: DEFAULT_PROCESS_FILTER, resourceCd: '', digitQuery: '' };
 
@@ -30,16 +32,12 @@ function removeStored(onlySavedAt?: number) {
   } catch { /* Device storage is optional. */ }
 }
 
-function isDefault(values: FilterValues): boolean {
-  return (
-    values.processFilter === DEFAULT_VALUES.processFilter &&
-    values.resourceCd === DEFAULT_VALUES.resourceCd &&
-    values.digitQuery === DEFAULT_VALUES.digitQuery
-  );
-}
-
 function sameValues(a: FilterValues, b: FilterValues): boolean {
   return a.processFilter === b.processFilter && a.resourceCd === b.resourceCd && a.digitQuery === b.digitQuery;
+}
+
+function isDefault(values: FilterValues): boolean {
+  return sameValues(values, DEFAULT_VALUES);
 }
 
 export function loadPersistedInspectionDrawingLibraryFilters(
@@ -57,6 +55,7 @@ export function loadPersistedInspectionDrawingLibraryFilters(
       if (
         PROCESS_FILTER_OPTIONS.some(([value]) => value === processFilter) &&
         typeof resourceCd === 'string' &&
+        resourceCd.length <= RESOURCE_CD_MAX_LENGTH &&
         typeof digitQuery === 'string' &&
         /^\d*$/.test(digitQuery) &&
         digitQuery.length <= DIGIT_QUERY_MAX_LENGTH &&
@@ -97,7 +96,7 @@ export function usePersistedInspectionDrawingLibraryFilters({
     if (sameValues(values, lastSavedRef.current)) return;
     lastSavedRef.current = values;
     if (isDefault(values)) {
-      removeStored();
+      removeStored(savedAtRef.current);
       return;
     }
     savedAtRef.current = Date.now();
