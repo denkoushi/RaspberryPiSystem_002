@@ -2,12 +2,12 @@ import { HandLandmarker } from '@mediapipe/tasks-vision';
 
 import { readStaticText } from '../../api/staticAsset';
 
-import { createHandLandmarker } from './createHandLandmarker';
+import { createHandLandmarker, type HandLandmarkerFiles } from './createHandLandmarker';
 
 import type { HandLandmarkerResult } from '@mediapipe/tasks-vision';
 
 export type HandCameraInit = {
-  files: { wasmLoaderPath: string; wasmBinaryPath: string };
+  files: HandLandmarkerFiles;
   modelAssetPath: string;
 };
 export type HandCameraReply = 'ready' | 'failed' | Pick<HandLandmarkerResult, 'landmarks' | 'worldLandmarks'>;

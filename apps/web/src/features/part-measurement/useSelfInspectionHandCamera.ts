@@ -129,7 +129,7 @@ export function useSelfInspectionHandCamera(
       };
       const modelAssetPath = '/mediapipe/hand_landmarker.task';
       async function initMain() {
-        const created = await createHandLandmarker(HandLandmarker, files, modelAssetPath);
+        const created = await createHandLandmarker(HandLandmarker, files, modelAssetPath, undefined, () => disposed);
         if (disposed) return created.detector.close();
         detector = created.detector;
         retryCpu = created.retryCpu;
@@ -153,6 +153,9 @@ export function useSelfInspectionHandCamera(
         request = requestAnimationFrame(loop);
         return;
       }
+
+      // Worker がまだ残っているときだけ、メインスレッドの経路へ切り替える。
+      const fallbackIfAlive = () => { if (worker) fallback(); };
 
       function fallback() {
         if (disposed) return;
@@ -180,17 +183,17 @@ export function useSelfInspectionHandCamera(
           if (disposed || !worker) return bitmap.close();
           worker.postMessage({ bitmap, now }, [bitmap]);
           // 例外にならずに返事が途絶えたときも、メインスレッドの経路へ切り替える。
-          stall = window.setTimeout(() => { if (worker) fallback(); }, WORKER_REPLY_TIMEOUT_MS);
+          stall = window.setTimeout(fallbackIfAlive, WORKER_REPLY_TIMEOUT_MS);
         } catch {
           bitmap?.close();
-          if (worker) fallback();
+          fallbackIfAlive();
         }
       }
 
       try {
         worker = new Worker(new URL('./selfInspectionHand.worker.ts', import.meta.url), { type: 'module' });
         const unusedHandedness = { handedness: [], handednesses: [] };
-        worker.onerror = worker.onmessageerror = () => { if (worker) fallback(); };
+        worker.onerror = worker.onmessageerror = fallbackIfAlive;
         worker.onmessage = ({ data }: MessageEvent<HandCameraReply>) => {
           if (!worker || disposed) return;
           window.clearTimeout(stall);
@@ -204,7 +207,7 @@ export function useSelfInspectionHandCamera(
             shutdown(error);
           }
         };
-        stall = window.setTimeout(() => { if (worker) fallback(); }, WORKER_INIT_TIMEOUT_MS);
+        stall = window.setTimeout(fallbackIfAlive, WORKER_INIT_TIMEOUT_MS);
         worker.postMessage({ files, modelAssetPath } satisfies HandCameraInit);
       } catch {
         fallback();

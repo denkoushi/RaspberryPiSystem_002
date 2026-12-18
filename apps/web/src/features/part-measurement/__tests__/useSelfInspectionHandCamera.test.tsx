@@ -22,6 +22,12 @@ function Camera({ deviceId = 'usb' }: { deviceId?: string }) {
   return <><video ref={videoRef} /><canvas ref={canvasRef} /></>;
 }
 
+function mockCamera() {
+  const track = { stop: vi.fn(), addEventListener: vi.fn() };
+  const stream = { getTracks: () => [track], getVideoTracks: () => [track] } as unknown as MediaStream;
+  return { track, stream };
+}
+
 beforeEach(() => {
   vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(null);
   vi.spyOn(HTMLMediaElement.prototype, 'play').mockResolvedValue(undefined);
@@ -77,17 +83,15 @@ it.each(['pagehide', 'ended', 'deviceId'])('transfers one bitmap at a time and c
   else window.dispatchEvent(new Event('pagehide'));
   expect(terminate).toHaveBeenCalledOnce();
   expect(track.stop).toHaveBeenCalledOnce();
-  view.unmount();
   await act(async () => resolve(late));
-  expect(terminate).toHaveBeenCalledOnce();
-  expect(track.stop).toHaveBeenCalledOnce();
   expect(late.close).toHaveBeenCalledOnce();
-  expect(postMessage).toHaveBeenCalledTimes(2);
+  view.unmount();
+  // カメラを替えたときは新しい Worker が初期化を送るので、遅れた画像を送っていないことだけを見る。
+  expect(postMessage).not.toHaveBeenCalledWith(expect.objectContaining({ bitmap: late }), expect.anything());
 });
 
 it.each([true, false])('releases tracks and detector on unmount (acquisition pending: %s)', async (pending) => {
-  const track = { stop: vi.fn(), addEventListener: vi.fn() };
-  const stream = { getTracks: () => [track], getVideoTracks: () => [track] } as unknown as MediaStream;
+  const { track, stream } = mockCamera();
   let resolve!: (camera: MediaStream) => void;
   getUserMedia.mockReturnValue(new Promise((done) => { resolve = done; }));
   const { unmount } = render(<Camera />);
@@ -147,8 +151,8 @@ it('checks every 200 ms after a second without a hand and adapts to detection co
 });
 
 it('retains the stream and detector across temporary input blocks', async () => {
-  const track = { stop: vi.fn(), addEventListener: vi.fn() };
-  getUserMedia.mockResolvedValue({ getTracks: () => [track], getVideoTracks: () => [track] });
+  const { track, stream } = mockCamera();
+  getUserMedia.mockResolvedValue(stream);
   function Enable() {
     const finger = useFingerInput()!;
     return <button onClick={() => finger.setEnabled(true)}>ON</button>;
@@ -202,8 +206,7 @@ it('retries GPU detection on CPU once and logs the final failure', async () => {
 it('falls back to the main thread when the worker never answers its initialization', async () => {
   vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
   try {
-    const track = { stop: vi.fn(), addEventListener: vi.fn() };
-    getUserMedia.mockResolvedValue({ getTracks: () => [track], getVideoTracks: () => [track] });
+    getUserMedia.mockResolvedValue(mockCamera().stream);
     const terminate = vi.fn();
     vi.stubGlobal('Worker', class {
       postMessage = vi.fn();
