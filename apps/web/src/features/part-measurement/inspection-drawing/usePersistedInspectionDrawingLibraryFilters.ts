@@ -1,3 +1,4 @@
+import { PART_MEASUREMENT_RESOURCE_CD_MAX_LENGTH } from '@raspi-system/shared-types';
 import { useEffect, useRef } from 'react';
 
 import { DIGIT_QUERY_MAX_LENGTH } from './InspectionDrawingDigitTenkey';
@@ -8,8 +9,6 @@ import type { InspectionDrawingLibraryProcessFilter } from './InspectionDrawingL
 
 export const INSPECTION_DRAWING_LIBRARY_FILTERS_STORAGE_KEY = 'kiosk-inspection-drawing-library-filters';
 export const INSPECTION_DRAWING_LIBRARY_FILTERS_TTL_MS = 3_600_000;
-/** API の一覧取得(listTemplatesQuerySchema)が受け取る資源CDの上限 */
-const RESOURCE_CD_MAX_LENGTH = 120;
 
 export type PersistedInspectionDrawingLibraryFilters = {
   processFilter: InspectionDrawingLibraryProcessFilter;
@@ -55,7 +54,7 @@ export function loadPersistedInspectionDrawingLibraryFilters(
       if (
         PROCESS_FILTER_OPTIONS.some(([value]) => value === processFilter) &&
         typeof resourceCd === 'string' &&
-        resourceCd.length <= RESOURCE_CD_MAX_LENGTH &&
+        resourceCd.length <= PART_MEASUREMENT_RESOURCE_CD_MAX_LENGTH &&
         typeof digitQuery === 'string' &&
         /^\d*$/.test(digitQuery) &&
         digitQuery.length <= DIGIT_QUERY_MAX_LENGTH &&
