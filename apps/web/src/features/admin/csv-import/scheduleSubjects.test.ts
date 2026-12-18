@@ -134,4 +134,13 @@ describe('scheduleGmailSubjects', () => {
       )
     ).toEqual(['AirGridFlexSignal']);
   });
+
+  it('固定の一覧に無い名前は継承したプロパティを拾わない', () => {
+    expect(
+      scheduleGmailSubjects(
+        { provider: 'gmail', targets: [{ type: 'csvDashboards', source: 'constructor' }] },
+        { patterns: [], dashboards: [] }
+      )
+    ).toEqual([]);
+  });
 });

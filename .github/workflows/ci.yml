@@ -1326,11 +1326,6 @@ jobs:
           echo "E2E_ADMIN_USERNAME=ci-e2e-admin" >> "$GITHUB_ENV"
           echo "E2E_ADMIN_PASSWORD=$(openssl rand -hex 24)" >> "$GITHUB_ENV"
 
-      - name: Seed database (smoke)
-        run: pnpm --filter @raspi-system/api exec prisma db seed
-        env:
-          DATABASE_URL: postgresql://postgres:postgres@localhost:5432/borrow_return
-
       - name: Build shared packages (smoke)
         run: |
           pnpm --filter @raspi-system/shared-types build
@@ -1338,6 +1333,11 @@ jobs:
           pnpm --filter @raspi-system/part-search-core build
           pnpm --filter @raspi-system/slip-match-core build
           pnpm --filter @raspi-system/shelf-layout-core build
+
+      - name: Seed database (smoke)
+        run: pnpm --filter @raspi-system/api exec prisma db seed
+        env:
+          DATABASE_URL: postgresql://postgres:postgres@localhost:5432/borrow_return
 
       - name: Run E2E smoke tests
         env:

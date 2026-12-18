@@ -41,7 +41,9 @@ export function scheduleGmailSubjects(
 
   for (const target of schedule.targets ?? []) {
     if (target.type === 'csvDashboards') {
-      const fixedSubject = FIXED_CSV_DASHBOARD_GMAIL_SUBJECTS[target.source];
+      const fixedSubject = Object.hasOwn(FIXED_CSV_DASHBOARD_GMAIL_SUBJECTS, target.source)
+        ? FIXED_CSV_DASHBOARD_GMAIL_SUBJECTS[target.source]
+        : undefined;
       const dashboard = dashboards.find(({ id }) => id === target.source);
       if (!fixedSubject && !dashboard) continue;
       candidates.push(...enabledPatterns((p) => p.importType === 'csvDashboards' && p.dashboardId === target.source));

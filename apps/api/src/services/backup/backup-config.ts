@@ -1,3 +1,10 @@
+import {
+  PRODUCTION_SCHEDULE_CUSTOMER_SCAW_DASHBOARD_ID,
+  PRODUCTION_SCHEDULE_FKOBAINO_DASHBOARD_ID,
+  PRODUCTION_SCHEDULE_FKOJUNST_STATUS_MAIL_DASHBOARD_ID,
+  PRODUCTION_SCHEDULE_SEIBAN_MACHINE_NAME_SUPPLEMENT_DASHBOARD_ID,
+  RIGGING_SLINGS_INSPECTION_POWERAPPS_DASHBOARD_ID,
+} from '@raspi-system/shared-types';
 import { z } from 'zod';
 
 import { ITEM_INVENTORY_GMAIL_SUBJECT_TOKENS } from '../gmail/gmail-subject-reservation.policy.js';
@@ -311,7 +318,7 @@ export const defaultBackupConfig: BackupConfig = {
       name: 'RiggingSlingsInspection_PowerApps (Gmail)',
       provider: 'gmail',
       targets: [
-        { type: 'csvDashboards', source: 'c4e8a1b2-3d6f-7890-abcd-ef1234567891' }
+        { type: 'csvDashboards', source: RIGGING_SLINGS_INSPECTION_POWERAPPS_DASHBOARD_ID }
       ],
       schedule: '0 * * * *',
       enabled: false,
@@ -332,7 +339,7 @@ export const defaultBackupConfig: BackupConfig = {
       id: 'csv-import-productionschedule-fkojunst-status-mail',
       name: 'ProductionSchedule_FKOJUNST_Status (Gmail)',
       provider: 'gmail',
-      targets: [{ type: 'csvDashboards', source: 'b7c8d9e0-f1a2-4b3c-9d4e-5f6a7b8c9d0e' }],
+      targets: [{ type: 'csvDashboards', source: PRODUCTION_SCHEDULE_FKOJUNST_STATUS_MAIL_DASHBOARD_ID }],
       schedule: '5 1 * * *',
       enabled: false,
       replaceExisting: false,
@@ -342,7 +349,7 @@ export const defaultBackupConfig: BackupConfig = {
       id: 'csv-import-seiban-machine-name-supplement',
       name: 'ProductionSchedule_SeibanMachineNameSupplement (Gmail, FHINMEI_MH_SH)',
       provider: 'gmail',
-      targets: [{ type: 'csvDashboards', source: 'e2f3a4b5-c6d7-4e8f-9a0b-1c2d3e4f5a6b' }],
+      targets: [{ type: 'csvDashboards', source: PRODUCTION_SCHEDULE_SEIBAN_MACHINE_NAME_SUPPLEMENT_DASHBOARD_ID }],
       schedule: '18 6 * * 0',
       enabled: false,
       replaceExisting: false,
@@ -352,7 +359,7 @@ export const defaultBackupConfig: BackupConfig = {
       id: 'csv-import-productionschedule-customer-scaw',
       name: 'ProductionSchedule_CustomerSCAW (Gmail)',
       provider: 'gmail',
-      targets: [{ type: 'csvDashboards', source: 'a9b8c7d6-e5f4-4a3b-9c8d-7e6f5a4b3c2d' }],
+      targets: [{ type: 'csvDashboards', source: PRODUCTION_SCHEDULE_CUSTOMER_SCAW_DASHBOARD_ID }],
       schedule: '31 5 * * 0',
       enabled: true,
       replaceExisting: false,
@@ -362,7 +369,7 @@ export const defaultBackupConfig: BackupConfig = {
       id: 'csv-import-purchase-order-fkobaino',
       name: 'PurchaseOrder_FKOBAINO (Gmail)',
       provider: 'gmail',
-      targets: [{ type: 'csvDashboards', source: 'c3d4e5f6-a7b8-49c0-d1e2-f3a4b5c6d7e8' }],
+      targets: [{ type: 'csvDashboards', source: PRODUCTION_SCHEDULE_FKOBAINO_DASHBOARD_ID }],
       schedule: '25 6 * * *',
       enabled: false,
       replaceExisting: false,
