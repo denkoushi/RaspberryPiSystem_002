@@ -1741,16 +1741,20 @@ class BusinessDs41f1214RoutingTests(unittest.TestCase):
         self.runtime['modelProfileId'] = profile
         self.models = [{'id': 'deepseek-v4.1-flash'}, {'id': 'private-model'}]
         self.reset_status = 200
+        self.reset_bodies = {}
+        self.marker = Path(str(self.state) + '.ds41f-1214-private.json')
 
         def proxy(method, url, body, headers):
             self.calls.append((method, url, body, headers))
             if '/reset_' in url:
-                return self.reset_status, b'{"success":true}', 'application/json'
+                response = self.reset_bodies.get(url.rsplit('/', 1)[1], b'{"success":true}')
+                return self.reset_status, response, 'application/json'
             if url.endswith('/system/resource-state'):
                 return 200, json.dumps({'businessRuntime': self.runtime}).encode(), 'application/json'
             if url.split('?')[0].rstrip('/').endswith('/v1/models'):
                 return 200, json.dumps({'data': self.models}).encode(), 'application/json'
             return 200, b'{"model":"deepseek-v4.1-flash","choices":[]}', 'application/json'
+        self.proxy = proxy
         self.handler = self.module.make_handler(self.config, proxy)
 
     def test_disabled_switch_never_falls_back_to_blue(self):
@@ -1932,7 +1936,97 @@ class BusinessDs41f1214RoutingTests(unittest.TestCase):
             else:
                 self.assertNotIn('cache_salt', json.loads(body))
         self.assertEqual([c[1].rsplit('/', 1)[1] for c in self.calls if '/reset_' in c[1]],
-                         ['reset_prefix_cache', 'reset_mm_cache', 'reset_encoder_cache'] * 3)
+                         ['reset_prefix_cache', 'reset_mm_cache', 'reset_encoder_cache'] * 2)
+
+    def test_first_business_post_without_private_use_skips_reset(self):
+        self.enable_sharing()
+        self.reset_status = 500
+        self.assertEqual(self.request()[0], 200)
+        self.assertFalse(self.marker.exists())
+        self.marker.write_text(json.dumps({'selectionRevision': 3, 'generation': 'previous'}))
+        self.handler = self.module.make_handler(self.config, self.proxy)
+        self.assertEqual(self.request()[0], 200)
+        self.assertFalse(any('/reset_' in c[1] for c in self.calls))
+
+    def test_restart_without_sharing_settings_requires_reset_until_success(self):
+        self.enable_sharing()
+        for key in ('ENABLED', 'WEIGHTS_REVISION', 'RUNTIME_IDENTITY'):
+            with self.subTest(missing=key):
+                self.assertEqual(self.request(shared='3:generation-3')[0], 200)
+                record = {'selectionRevision': 3, 'generation': 'generation-3'}
+                self.assertEqual(json.loads(self.marker.read_text()), record)
+                with patch.dict(os.environ, {'DGX_PRIVATE_SHARED_DS41F_1214_' + key: ''}):
+                    self.handler = self.module.make_handler(self.config, self.proxy)
+                    self.calls.clear()
+                    self.reset_status = 500
+                    self.assertEqual(self.request()[0], 503)
+                    self.reset_status = 200
+                    for endpoint, body in [('reset_prefix_cache', b'{"success":1}'),
+                                           ('reset_mm_cache', b'not json'),
+                                           ('reset_encoder_cache', b'{"success":false}')]:
+                        with patch.dict(self.reset_bodies, {endpoint: body}):
+                            self.assertEqual(self.request()[0], 503)
+                            self.assertEqual(json.loads(self.marker.read_text()), record)
+                    self.assertFalse(any(c[1].endswith('/completions') for c in self.calls))
+                    self.calls.clear()
+                    self.assertEqual(self.request()[0], 200)
+                    self.assertFalse(self.marker.exists())
+                    self.handler = self.module.make_handler(self.config, self.proxy)
+                    self.assertEqual(self.request()[0], 200)
+                    self.assertEqual([c[1].rsplit('/', 1)[1] for c in self.calls if c[0] == 'POST'],
+                        ['reset_prefix_cache', 'reset_mm_cache', 'reset_encoder_cache', 'completions', 'completions'])
+
+    def test_unresponsive_private_stream_blocks_business_even_after_abort(self):
+        self.enable_sharing()
+        reading, release = threading.Event(), threading.Event()
+        def read(_):
+            reading.set()
+            release.wait(3)
+            return b''
+        with patch.object(self.module, 'business_urlopen', return_value=sse_response(read)), \
+                patch.object(self.module, 'QWEN_BUSINESS_PREEMPT_SECONDS', 0), \
+                patch.object(self.module, 'QWEN_BUSINESS_DRAIN_SECONDS', 0):
+            worker = threading.Thread(target=self.request, kwargs={
+                'shared': '3:generation-3', 'payload': {'stream': True, 'messages': []}})
+            worker.start()
+            try:
+                self.assertTrue(reading.wait(1))
+                self.calls.clear()
+                self.assertEqual(self.request()[0], 503)
+                self.assertFalse(any(c[0] == 'POST' for c in self.calls))
+                self.assertTrue(self.marker.exists())
+            finally:
+                release.set()
+                worker.join(1)
+            self.assertFalse(worker.is_alive())
+        self.assertEqual(self.request()[0], 200)
+
+    def test_cancelled_private_reset_does_not_grant_business_ownership(self):
+        self.enable_sharing()
+        self.assertEqual(self.request(shared='3:generation-3')[0], 200)
+        self.handler = self.module.make_handler(self.config, self.proxy)
+        resetting, cancelled = threading.Event(), threading.Event()
+        results = []
+        def reset(base, proxy, cancel, **kwargs):
+            if resetting.is_set():
+                return False
+            resetting.set()
+            for _ in range(200):
+                if cancel():
+                    cancelled.set()
+                    return None
+                cancelled.wait(0.005)
+            return False
+        with patch.object(self.module, 'reset_qwen_caches', side_effect=reset) as resets:
+            worker = threading.Thread(target=lambda: results.append(self.request(shared='3:generation-3')[0]))
+            worker.start()
+            self.assertTrue(resetting.wait(1))
+            self.assertEqual(self.request()[0], 503)
+            worker.join(2)
+            self.assertTrue(cancelled.is_set())
+            self.assertEqual(results, [409])
+            self.assertEqual(resets.call_count, 2)
+            self.assertTrue(self.marker.exists())
 
     def test_failed_reset_never_admits_next_owner(self):
         self.enable_sharing()

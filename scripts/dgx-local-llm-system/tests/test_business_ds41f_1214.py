@@ -96,12 +96,18 @@ class PreparedTests(unittest.TestCase):
                         local(ds._check_script(0, str(snapshot)), None, None)
                 self.assertFalse(marker.exists() or business.exists())
                 config.write_text(release_config(served))
-                local(ds._check_script(0, str(snapshot)), None, None)
+                with patch.dict(os.environ, DGX_PRIVATE_SHARED_DS41F_1214_ENABLED='true'):
+                    local(ds._check_script(0, str(snapshot)), None, None)
+                    docker = json.loads(business.read_text())['docker_run_args']
+                    self.assertEqual(docker[-2:], ['-e', 'VLLM_SERVER_DEV_MODE=1'])
+                with patch.dict(os.environ, DGX_PRIVATE_SHARED_DS41F_1214_ENABLED='false'):
+                    local(ds._check_script(0, str(snapshot)), None, None)
                 data = json.loads(marker.read_text())
                 self.assertEqual(data['weights'], weights)
                 self.assertEqual(config.read_bytes(), release)
                 cluster = json.loads(business.read_text())
                 docker = cluster['docker_run_args']
+                self.assertNotIn('VLLM_SERVER_DEV_MODE=1', docker)
                 self.assertEqual(docker[docker.index('--log-driver') + 1], 'none')
                 self.assertIn('dgx.profile=' + profile.id, docker)
                 generated = business.read_bytes()

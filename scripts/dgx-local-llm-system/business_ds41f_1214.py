@@ -39,7 +39,7 @@ python3 -I - "$@" <<'VERIFY'
 import hashlib, json, os, re, subprocess, sys, tempfile
 from pathlib import Path
 
-marker, config, business_config, revision, rank, profile, *prepare = sys.argv[1:]
+marker, config, business_config, revision, rank, profile, sharing, *prepare = sys.argv[1:]
 stamp = Path(marker)
 data = {'snapshot': prepare[0], 'weights': {}} if prepare else json.loads(stamp.read_text())
 snapshot = Path(data['snapshot'])
@@ -104,6 +104,8 @@ assert served.is_relative_to(Path(hub).resolve(strict=True)) and served == snaps
 docker, = (a for a in arrays(cluster) if '--network=host' in a)
 assert not any(arg.startswith('--log-driver') or 'dgx.profile=' in arg for arg in docker)
 docker.extend(['--log-driver', 'none', '--label', 'dgx.profile=' + profile])
+if sharing == '1':
+    docker.extend(['-e', 'VLLM_SERVER_DEV_MODE=1'])
 args, = (a for a in arrays(cluster) if '--served-model-name' in a)
 def option(name):
     assert args.count(name) == 1
@@ -138,7 +140,8 @@ VERIFY
 
 
 def _check_script(rank, *snapshot):
-    args = [PREPARED, CONFIG, BUSINESS_CONFIG, REVISION, str(rank), DS41F_1214_PROFILE, *snapshot]
+    args = [PREPARED, CONFIG, BUSINESS_CONFIG, REVISION, str(rank), DS41F_1214_PROFILE,
+            '1' if sharing_enabled() else '0', *snapshot]
     return f'cd {shlex.quote(KIT)}\nset -- {shlex.join(args)}\n' + CHECK
 
 
@@ -298,6 +301,17 @@ def _runtime_identity(assets, nodes):
               'mounts': sorted((m['Destination'], m['Source'], m['RW']) for m in n['mounts'])}
              for n in nodes]
     return 'vllm:ds41f_1214_tp2:8000:sha256:' + asset_digest(dict(kit, ranks=ranks))
+
+
+def runtime_identity():
+    marker = json.loads(worker_marker_path().read_text())
+    if not _owned(marker, marker.get('generation')):
+        raise RuntimeError('business_runtime_generation_mismatch')
+    nodes = _observations(sharing=True)
+    for rank, node in enumerate(nodes):
+        if not node['running'] or _rank_identity(marker, rank, node) != marker['ranks'][rank]:
+            raise RuntimeError('business_runtime_generation_mismatch')
+    return _runtime_identity(marker['assets'], nodes)
 
 
 def _sharing_inspected(assets, nodes, expected):
@@ -491,6 +505,9 @@ if __name__ == '__main__':
     try:
         if sys.argv[1] == 'prepare':
             prepare(*sys.argv[2:])
+            sys.exit(0)
+        if sys.argv[1] == 'runtime-identity':
+            print(runtime_identity())
             sys.exit(0)
         if sys.argv[1] == 'start' and not business_ds41f_1214_switch_enabled():
             raise RuntimeError('business_ds41f_1214_switch_disabled')
