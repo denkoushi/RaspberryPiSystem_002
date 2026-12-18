@@ -172,9 +172,10 @@ else
     login_payload="$(jq -cn --arg username "${ADMIN_USERNAME}" --arg password "${ADMIN_PASSWORD}" \
       --arg totp "${ADMIN_TOTP_CODE}" \
       '{username: $username, password: $password} + (if $totp != "" then {totpCode: $totp} else {} end)')"
-    login_response="$(curl "${curl_common_opts[@]}" -X POST "${API_BASE_URL}/auth/login" \
+    # Send credentials on stdin so the password and one-time code never appear in the process list.
+    login_response="$(printf '%s' "${login_payload}" | curl "${curl_common_opts[@]}" -X POST "${API_BASE_URL}/auth/login" \
       -H "Content-Type: application/json" \
-      -d "${login_payload}" 2>/dev/null || true)"
+      --data-binary @- 2>/dev/null || true)"
     TOKEN="$(printf '%s' "${login_response}" | jq -r '.accessToken // empty' 2>/dev/null || true)"
     unset login_response login_payload ADMIN_PASSWORD ADMIN_TOTP_CODE
   fi

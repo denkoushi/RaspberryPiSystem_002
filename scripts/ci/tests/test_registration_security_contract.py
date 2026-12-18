@@ -93,13 +93,20 @@ elif tool == "ansible":
     print("pi4-new | SUCCESS => " + json.dumps({variable: value, "changed": False}))
 elif tool == "docker":
     if args[0] == "ps":
-        print("container-1")
+        with (root / "docker-ps.txt").open("a") as f:
+            f.write(" ".join(args) + "\\n")
+        for i in range(int(os.environ.get("DOCKER_PS_COUNT", "1"))):
+            print(f"container-{i + 1}")
     elif args[0] == "inspect":
         print("10.9.8.7 172.20.0.5 ")
 elif tool == "curl":
     assert os.environ["DRY_RUN"] == "0", "DRY_RUN must not contact an API"
-    payload = json.loads(args[args.index("-d") + 1])
     url = next(a for a in args if a.startswith("http"))
+    if "--data-binary" in args:
+        assert args[args.index("--data-binary") + 1] == "@-"
+        payload = json.loads(sys.stdin.read())
+    else:
+        payload = json.loads(args[args.index("-d") + 1])
     with (root / "urls.txt").open("a") as f:
         f.write(url + "\\n")
     if url.endswith("/auth/login"):
@@ -197,7 +204,8 @@ else:
         resolver.write_text(body)
 
     def live_env(self, **extra: str) -> dict[str, str]:
-        env = {k: v for k, v in self.env.items() if k not in ("ADMIN_ACCESS_TOKEN", "SERVER_IP", "API_BASE_URL")}
+        env = {k: v for k, v in self.env.items()
+               if k not in ("ADMIN_ACCESS_TOKEN", "ADMIN_TOTP_CODE", "SERVER_IP", "API_BASE_URL")}
         env.update({"DRY_RUN": "0", "PROJECT_DIR": str(self.root), "ADMIN_USERNAME": "admin",
                     "ADMIN_PASSWORD": "fixture-pass"})
         env.update(extra)
@@ -208,7 +216,8 @@ else:
                              "status_agent_client_key": self.key, "status_agent_location": "Assembly"}}
         (self.root / "inventory.json").write_text(json.dumps({"_meta": {"hostvars": hosts}}))
         return subprocess.run(["bash", str(self.script)], cwd=self.root, env=self.live_env(**extra),
-                              capture_output=True, text=True, check=False, stdin=subprocess.DEVNULL)
+                              capture_output=True, text=True, check=False, stdin=subprocess.DEVNULL,
+                              start_new_session=True)
 
     def test_api_url_comes_from_active_slot_container_ip(self) -> None:
         self.write_resolver("#!/usr/bin/env python3\nprint('api-green')\n")
@@ -216,6 +225,16 @@ else:
         self.assertEqual(result.returncode, 0, result.stderr)
         urls = (self.root / "urls.txt").read_text().splitlines()
         self.assertTrue(urls and all(u.startswith("http://10.9.8.7:8080/api/") for u in urls), urls)
+        self.assertIn("label=com.docker.compose.service=api-green", (self.root / "docker-ps.txt").read_text())
+
+    def test_ambiguous_slot_container_fails_without_contacting_api(self) -> None:
+        self.write_resolver("#!/usr/bin/env python3\nprint('api-green')\n")
+        for count in ("0", "2"):
+            with self.subTest(count=count):
+                result = self.run_live(DOCKER_PS_COUNT=count)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn("Expected exactly one running api-green container", result.stderr)
+                self.assertFalse((self.root / "urls.txt").exists())
 
     def test_totp_code_is_sent_in_login_payload(self) -> None:
         self.write_resolver("#!/usr/bin/env python3\nprint('api-blue')\n")
