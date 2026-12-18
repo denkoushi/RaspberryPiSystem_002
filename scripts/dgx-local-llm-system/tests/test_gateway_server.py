@@ -26,6 +26,11 @@ def sse_response(side_effect):
     return response
 
 
+def assert_cache_reset_sequence(test, calls, expected_count):
+    resets = [call[1].rsplit('/', 1)[1] for call in calls if '/reset_' in call[1]]
+    test.assertEqual(resets, ['reset_prefix_cache', 'reset_mm_cache', 'reset_encoder_cache'] * expected_count)
+
+
 def load_module():
     module_dir = str(MODULE_PATH.parent)
     if module_dir not in sys.path:
@@ -1935,8 +1940,7 @@ class BusinessDs41f1214RoutingTests(unittest.TestCase):
                 self.assertEqual(json.loads(body)['cache_salt'], self.module._QWEN_PRIVATE_CACHE_SALT)
             else:
                 self.assertNotIn('cache_salt', json.loads(body))
-        self.assertEqual([c[1].rsplit('/', 1)[1] for c in self.calls if '/reset_' in c[1]],
-                         ['reset_prefix_cache', 'reset_mm_cache', 'reset_encoder_cache'] * 2)
+        assert_cache_reset_sequence(self, self.calls, 2)
 
     def test_first_business_post_without_private_use_skips_reset(self):
         self.enable_sharing()
@@ -2292,8 +2296,7 @@ class BusinessQwenRoutingTests(unittest.TestCase):
             before = len(self.calls)
             self.assertEqual(self.request(path='/v1/images/generations', shared=shared, payload={'prompt': 'image'})[0], 400)
             self.assertFalse(any(call[0] == 'POST' for call in self.calls[before:]))
-        self.assertEqual([call[1].rsplit('/', 1)[1] for call in self.calls if '/reset_' in call[1]],
-                         ['reset_prefix_cache', 'reset_mm_cache', 'reset_encoder_cache'] * 3)
+        assert_cache_reset_sequence(self, self.calls, 3)
 
     def test_1214_flags_do_not_change_qwen_proof_or_forwarding(self):
         self.enable_sharing()
@@ -2470,8 +2473,7 @@ class BusinessQwenRoutingTests(unittest.TestCase):
         self.assertNotIn(b'[DONE]', results[0][1])
         peer.settimeout(1)
         self.assertEqual(peer.recv(1), b'')
-        self.assertEqual([call[1].rsplit('/', 1)[1] for call in self.calls if '/reset_' in call[1]],
-                         ['reset_prefix_cache', 'reset_mm_cache', 'reset_encoder_cache'] * 2)
+        assert_cache_reset_sequence(self, self.calls, 2)
 
     def test_business_reset_failure_and_private_retry_recovery(self):
         self.enable_sharing()

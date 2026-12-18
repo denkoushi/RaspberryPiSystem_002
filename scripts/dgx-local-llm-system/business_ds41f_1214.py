@@ -12,7 +12,7 @@ import subprocess
 import sys
 
 from active_model_state import DS41F_1214_PROFILE, business_ds41f_1214_switch_enabled, replace_active_payload
-from business_qwen38 import _run
+from business_qwen38 import _run, build_sharing_evidence
 from business_tensorfold import ROOT, TARGET, ssh_command, started_since, worker_marker_path
 
 ADAPTER = 'business_spark_ds41f_1214'
@@ -287,10 +287,7 @@ def sharing_evidence(generation):
     runtime = os.environ.get('DGX_PRIVATE_SHARED_DS41F_1214_RUNTIME_IDENTITY', '').strip()
     if not sharing_enabled() or not weights or not runtime:
         return None
-    return {'generation': generation, 'weightsRevision': weights, 'runtimeIdentity': runtime,
-            'prefixCaching': True, 'prefixCacheIsolation': 'salt+owner-exclusive-reset',
-            'mmProcessorCacheGiB': 0, 'logDriver': 'none', 'requestResponseLogging': False,
-            'persistsConversations': False, 'ownerExclusive': True}
+    return build_sharing_evidence(generation, weights, runtime)
 
 
 def _runtime_identity(assets, nodes):

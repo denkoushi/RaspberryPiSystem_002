@@ -775,18 +775,24 @@ def make_handler(config: ControlConfig, command_runner: CommandRunner = run_shel
             if reason in {"keep-warm", "business-restore"} and not (recovery and self.path == "/stop-force"):
                 assert_selection_request(state, body)
             stop_env = None
-            if state.get("modelProfileId") in (DEEPSEEK_PROFILE, DS41F_1214_PROFILE):
+            if (state.get("modelProfileId") or state.get("activeProfileId")) in (DEEPSEEK_PROFILE, DS41F_1214_PROFILE):
                 stop_env = {"DGX_BUSINESS_GENERATION": state.get("businessGeneration", "")}
             if self.path != "/start":
                 backend, source = ("blue", "recovery") if recovery else resolve_effective_backend(config)
                 # Selection never changes on a private stop or recovery stop.
                 command = resolve_command(config, self.path[1:], backend)
-                if (state.get("modelProfileId") == DS41F_1214_PROFILE and state["businessTransition"] == "ready"
+                withdraw_error = None
+                if ((state.get("modelProfileId") or state.get("activeProfileId")) == DS41F_1214_PROFILE
+                        and state["businessTransition"] == "ready"
                         and (self.path == "/stop-force" or command != ":")):
                     from business_ds41f_1214 import sharing_enabled
                     if sharing_enabled():
                         state["businessTransition"] = "idle"
-                        replace_active_payload(config.active_model_state_path, state)
+                        try:
+                            replace_active_payload(config.active_model_state_path, state)
+                        except Exception as error:
+                            # Still attempt the stops; the failed withdrawal is reported below.
+                            withdraw_error = error
                 try:
                     if self.path == "/stop-force" or command != ":":
                         capture_qwen_rank_exit(config, state=None if recovery else state)
@@ -802,7 +808,11 @@ def make_handler(config: ControlConfig, command_runner: CommandRunner = run_shel
                             raise errors[0]
                     else:
                         run_command(command, stop_env)
+                    if withdraw_error is not None:
+                        raise withdraw_error
                 except Exception as exc:
+                    if withdraw_error is not None and exc is not withdraw_error:
+                        log_business_failure(self.path[1:], state.get("modelProfileId"), state.get("businessGeneration"), withdraw_error, secrets=(config.token,))
                     log_business_failure(self.path[1:], state.get("modelProfileId"), state.get("businessGeneration"), exc, secrets=(config.token,))
                     state.update(businessTransition="failed", businessFailureReason=(
                         "business_selection_recovery_required" if recovery else "business_runtime_stop_unverified"))

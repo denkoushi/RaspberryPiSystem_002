@@ -1039,6 +1039,20 @@ class BusinessSwitchContractTests(unittest.TestCase):
             self.assertEqual(stopped[0], ('blue-stop', 'idle'))
             self.assertIsNone(evidence())
 
+    def test_1214_sharing_withdraws_before_stop_with_only_active_profile_id(self):
+        from unittest.mock import patch
+        profile = self.install_1214_manifest()
+        ready = dict(self.state_value(), activeProfileId=profile, selectedBusinessProfileId=profile,
+                     businessTransition='ready', businessGeneration='current', selectionRevision=4)
+        ready.pop('modelProfileId', None)
+        self.state.write_text(json.dumps(ready))
+        stopped = []
+        self.handler = self.module.make_handler(self.config, lambda cmd, env=None:
+            stopped.append((cmd, env, self.state_value()['businessTransition'])))
+        with patch.dict('os.environ', BUSINESS_DS41F_1214_SWITCH_ENABLED='1', DGX_PRIVATE_SHARED_DS41F_1214_ENABLED='1'):
+            self.assertEqual(self.request('/stop-force')[0], 200)
+        self.assertEqual(stopped[0], ('blue-stop', {'DGX_BUSINESS_GENERATION': 'current'}, 'idle'))
+
     def test_1214_monitor_stops_after_two_terminal_observations(self):
         from unittest.mock import patch
         import business_ds41f_1214 as ds
