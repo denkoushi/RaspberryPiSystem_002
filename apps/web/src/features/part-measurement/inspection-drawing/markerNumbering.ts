@@ -25,6 +25,9 @@ import {
 import type { PartMeasurementTemplateItemDto } from '../types';
 import type { InspectionDrawingPoint } from './types';
 
+/** 数値項目に保存できる小数の桁数の下限。測定値を千分台まで受け付ける。 */
+const MEASUREMENT_DECIMAL_PLACES = 3;
+
 export function parseDisplayMarkerAsMarkerNo(displayMarker: string | null | undefined): number | null {
   if (displayMarker == null) return null;
   const trimmed = displayMarker.trim();
@@ -399,9 +402,10 @@ export function drawingPointToTemplateItemInput(
           lowerToleranceRaw: pt.lowerToleranceRaw,
           upperToleranceRaw: pt.upperToleranceRaw
         });
+  // 公差が粗く書かれていても、測定値は千分台まで保存できるようにする。
   const decimalPlaces = Math.min(
     6,
-    Math.max(pt.decimalPlaces ?? 0, inferredDp)
+    Math.max(MEASUREMENT_DECIMAL_PLACES, pt.decimalPlaces ?? 0, inferredDp)
   );
 
   if (depthMode === INSPECTION_DRAWING_DEPTH_MODE_THROUGH) {

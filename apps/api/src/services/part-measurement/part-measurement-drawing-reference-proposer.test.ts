@@ -92,7 +92,7 @@ describe('reference response', () => {
     ], full);
     expect(rows.map(({ nominalValue, lowerLimit, upperLimit, decimalPlaces, measurementLabel }) =>
       [nominalValue, lowerLimit, upperLimit, decimalPlaces, measurementLabel])).toEqual([
-      [64, 63.7, 64.3, 1, '幅'], [47, 46.9, 46.95, 2, '穴径'], [0.005, 0, 0.005, 3, '平行度'], [10, 10, 10, 0, 'ネジ穴深さ']
+      [64, 63.7, 64.3, 3, '幅'], [47, 46.9, 46.95, 3, '穴径'], [0.005, 0, 0.005, 3, '平行度'], [10, 10, 10, 3, 'ネジ穴深さ']
     ]);
     expect(rows[3]).toMatchObject({ sourceItemId: 'ref:2:depth', sortOrder: 4, depthMode: 'MEASURED', valueKind: 'NUMERIC', markerXRatio: 0.5, markerYRatio: 0.5 });
     expect(rows[3].dimension).toBe(full.dimensions[2]);

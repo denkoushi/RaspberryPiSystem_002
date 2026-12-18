@@ -6,6 +6,9 @@ import {
   deterministicReferenceLabel, referenceLimits, type DrawingReferenceValueSource
 } from './part-measurement-drawing-reference-guide.js';
 
+/** 数値項目に保存できる小数の桁数。公差の書き方によらず、測定値を千分台まで受け付ける。 */
+export const MEASUREMENT_DECIMAL_PLACES = 3;
+
 export type ReferencePick = { index: number; source: DrawingReferenceValueSource; label: string };
 export type ReferenceHumanItem = {
   label: string; nominalValue: number | null; markerXRatio: number | null; markerYRatio: number | null;
@@ -122,11 +125,10 @@ export function referenceProposalRows(picks: ReferencePick[], map: DimensionMap)
   return picks.map((pick, index) => {
     const dimension = map.dimensions[pick.index];
     const limits = referenceLimits(dimension, pick.source);
-    const decimals = (value: number) => Number(value.toFixed(6)).toString().split('.')[1]?.length ?? 0;
     return {
       sourceItemId: `ref:${pick.index}:${pick.source}`, sortOrder: index + 1,
       measurementLabel: deterministicReferenceLabel(dimension, pick.source) ?? pick.label,
-      ...limits, decimalPlaces: Math.min(3, Math.max(...Object.values(limits).map(decimals))),
+      ...limits, decimalPlaces: MEASUREMENT_DECIMAL_PLACES,
       depthMode: 'MEASURED' as const, valueKind: 'NUMERIC' as const,
       markerXRatio: dimension.xRatio, markerYRatio: dimension.yRatio, dimension
     };

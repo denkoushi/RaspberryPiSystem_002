@@ -96,6 +96,26 @@ describe('markerNumbering', () => {
     expect(saved.upperLimit).toBe(20.02);
   });
 
+  it('saves numeric items with at least thousandths even when the tolerance is written coarsely', () => {
+    const saved = drawingPointToTemplateItemInput(
+      {
+        id: 'i1',
+        name: '全幅',
+        markerNo: 1,
+        xRatio: 0.2,
+        yRatio: 0.4,
+        nominalRaw: '525',
+        lowerToleranceRaw: '-0.8',
+        upperToleranceRaw: '0.8',
+        testValue: '',
+        decimalPlaces: 1
+      },
+      0
+    );
+
+    expect(saved.decimalPlaces).toBe(3);
+  });
+
   it('normalizes geometric tolerance save bounds to zero and upper value', () => {
     const saved = drawingPointToTemplateItemInput(
       {

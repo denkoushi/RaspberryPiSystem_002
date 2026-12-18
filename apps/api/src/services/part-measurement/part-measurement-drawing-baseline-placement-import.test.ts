@@ -13,7 +13,6 @@ vi.mock('../../lib/prisma.js', () => ({ prisma: mocks.prisma }));
 vi.mock('./part-measurement-drawing-ocr.service.js', () => ({ getPartMeasurementDrawingOcrService: () => ({ getCurrentFingerprint: vi.fn() }) }));
 
 import {
-  baselineDecimalPlaces,
   baselinePlacementImportSchema,
   importBaselinePlacementProposals,
   type BaselinePlacementImport
@@ -37,14 +36,6 @@ beforeEach(() => {
   db.partMeasurementDrawingPlacementRun.upsert.mockResolvedValue({ id: 'run-1' });
   db.partMeasurementDrawingPlacementProposal.count.mockResolvedValue(0);
   db.$transaction.mockImplementation(async (callback) => callback(db));
-});
-
-describe('baselineDecimalPlaces', () => {
-  it.each([
-    [{ nominalValue: 10, lowerLimit: null, upperLimit: null }, 1],
-    [{ nominalValue: 12.5, lowerLimit: 12.48, upperLimit: null }, 2],
-    [{ nominalValue: 12.5, lowerLimit: 12.4812, upperLimit: 12.5 }, 3]
-  ])('%j -> %i', (value, expected) => expect(baselineDecimalPlaces(value)).toBe(expected));
 });
 
 describe('importBaselinePlacementProposals', () => {
@@ -72,10 +63,10 @@ describe('importBaselinePlacementProposals', () => {
     expect(data).toHaveLength(2);
     expect(data[0]).toMatchObject({
       runId: 'run-1', visualTemplateId: 'vt-1', sourceItemId: 'baseline-v1:1', status: 'PROPOSED', measurementPoint: null,
-      decimalPlaces: 2, depthMode: 'MEASURED', valueKind: 'NUMERIC', markerXRatio: 0.4, markerYRatio: 0.3, candidates: [],
+      decimalPlaces: 3, depthMode: 'MEASURED', valueKind: 'NUMERIC', markerXRatio: 0.4, markerYRatio: 0.3, candidates: [],
       dimension: { reason: 'Φ12.5', xRatio: 0.3, yRatio: 0.35, kind: 'dia', leader: null }
     });
-    expect(data[1]).toMatchObject({ sourceItemId: 'baseline-v1:2', decimalPlaces: 1, dimension: { leader: [0.1, 0.2] } });
+    expect(data[1]).toMatchObject({ sourceItemId: 'baseline-v1:2', decimalPlaces: 3, dimension: { leader: [0.1, 0.2] } });
   });
 
   it('is idempotent: a second run replaces the same run', async () => {

@@ -4,6 +4,7 @@ import { z } from 'zod';
 import { prisma } from '../../lib/prisma.js';
 import { PART_MEASUREMENT_DRAWING_DIMENSION_MAP_VERSION } from './part-measurement-drawing-dimension-map-payload.js';
 import { getPartMeasurementDrawingOcrService } from './part-measurement-drawing-ocr.service.js';
+import { MEASUREMENT_DECIMAL_PLACES } from './part-measurement-drawing-reference-proposer.js';
 
 export const BASELINE_PLACEMENT_VERSION = 'baseline-v1';
 export const BASELINE_PLACEMENT_RANKING_METHOD = 'baseline';
@@ -72,13 +73,6 @@ export type BaselineImportSummary = {
   failed: number;
 };
 
-const decimalsOf = (value: number | null) => {
-  if (value === null) return 0;
-  const [, fraction = ''] = String(value).split('.');
-  return fraction.length;
-};
-export const baselineDecimalPlaces = (proposal: Pick<BaselineProposal, 'nominalValue' | 'lowerLimit' | 'upperLimit'>) =>
-  Math.min(3, Math.max(1, decimalsOf(proposal.nominalValue), decimalsOf(proposal.lowerLimit), decimalsOf(proposal.upperLimit)));
 
 export const baselineSourceItemId = (sortOrder: number) => `${BASELINE_PLACEMENT_VERSION}:${sortOrder}`;
 
@@ -91,7 +85,7 @@ const proposalData = (visualTemplateId: string, runId: string, proposal: Baselin
   sortOrder: proposal.sortOrder,
   measurementLabel: proposal.measurementLabel,
   measurementPoint: null,
-  decimalPlaces: baselineDecimalPlaces(proposal),
+  decimalPlaces: MEASUREMENT_DECIMAL_PLACES,
   nominalValue: proposal.nominalValue,
   lowerLimit: proposal.lowerLimit,
   upperLimit: proposal.upperLimit,
