@@ -10,6 +10,8 @@ import { z } from 'zod';
 import {
   assemblyProcedureOverlayRegionInputSchema,
   assemblyProcedureOverlaySaveInputSchema,
+  procedureDocumentReviewQuerySchema,
+  procedureDocumentReviewRequestSchema,
   procedureLayoutSuggestionRequestSchema
 } from '@raspi-system/shared-types';
 
@@ -18,6 +20,7 @@ import {
   AssemblyProcedureDocumentRevisionService,
   serializeAssemblyProcedureDocumentRevision
 } from '../../services/assembly/index.js';
+import { createProcedureDocumentReview, getLatestProcedureDocumentReview } from '../../services/assembly/procedure-review.service.js';
 import { canWriteAssemblyProcedureDocument, enforceAssemblyProcedureEditLease, resolveAssemblyProcedureEditWriter } from './procedure-document-edit-leases.js';
 import { ApiError } from '../../lib/errors.js';
 import { logger } from '../../lib/logger.js';
@@ -325,6 +328,27 @@ export function registerAssemblyProcedureDocumentRevisionRoutes(
     const body = z.object({ accessPassword: accessPasswordSchema, pageIndex: z.coerce.number().int().min(0), employeeTagUid: z.string().trim().min(1).max(128).optional() }).parse(request.body);
     return new ProcedureMaterialPlacementService().place({ documentId: id, materialId, ...body, ...await resolveAssemblyProcedureEditWriter(request) });
   });
+  app.get('/assembly/procedure-documents/:id/review', { preHandler: options.allowView }, async (request) => {
+    const { id } = idParamsSchema.parse(request.params);
+    return getLatestProcedureDocumentReview(id, procedureDocumentReviewQuerySchema.parse(request.query));
+  });
+
+  app.post('/assembly/procedure-documents/:id/review', {
+    preHandler: [options.allowWriteKiosk, enforceAssemblyProcedureEditLease],
+    config: { rateLimit: { max: 4, timeWindow: '1 minute' } }
+  }, async (request, reply) => {
+    const { id } = idParamsSchema.parse(request.params);
+    const body = procedureDocumentReviewRequestSchema.parse(request.body);
+    const abortController = new AbortController();
+    const onClose = () => { if (!reply.raw.writableEnded) abortController.abort(); };
+    reply.raw.once('close', onClose);
+    try {
+      return await createProcedureDocumentReview({ documentId: id, ...body, signal: abortController.signal });
+    } finally {
+      reply.raw.off('close', onClose);
+    }
+  });
+
   app.post('/assembly/procedure-documents/:id/layout-suggestions', {
     preHandler: [options.allowWriteKiosk, enforceAssemblyProcedureEditLease],
     config: { rateLimit: { max: 4, timeWindow: '1 minute' } }
