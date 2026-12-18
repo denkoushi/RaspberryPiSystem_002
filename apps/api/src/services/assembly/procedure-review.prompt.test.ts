@@ -124,6 +124,16 @@ describe('procedure review prompt', () => {
     expect(check('K17で点検').rejected).toEqual({ internal_reference: 1 });
   });
 
+  it('rejects a knowledge number formed at the rewrite boundary', () => {
+    const page = buildProcedureReviewPrompt({
+      name: '', headings: [], elements: [{ id: 'field', text: '番号17を確認' }], mask: createNameMasker([], reviewMaskOptions)
+    });
+    const result = validateReviewItems(JSON.stringify({ items: [
+      { ...rewrite, field: '欄1', anchor: '番号', before: '番号', after: 'K' }
+    ] }), page.fields, 1)!;
+    expect(result.rejected).toEqual({ internal_reference: 1 });
+  });
+
   it('keeps different questions and choices at the same anchor', () => {
     expect(validate(question, { ...question, note: 'いつ？' }, decide,
       { ...decide, options: ['朝', '夕'] }).items).toHaveLength(4);
