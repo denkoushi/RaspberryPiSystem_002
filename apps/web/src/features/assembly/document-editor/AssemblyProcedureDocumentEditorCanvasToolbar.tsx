@@ -53,7 +53,7 @@ export const AssemblyProcedureDocumentEditorCanvasToolbar = memo(function Assemb
   onToggleTwoPage?: () => void;
   voiceInputEnabled: boolean;
   onToggleVoiceInput: () => void;
-  feedbackButton: { available: boolean; open: boolean; toggle: () => void };
+  feedbackButton: { available: boolean; open: boolean; toggle: () => void; review?: { open: boolean; toggle: () => void } };
   nightlyTargetButton: { on: boolean; disabled: boolean; toggle: () => void };
   materialCount: number | null;
   materialOpen: boolean;
@@ -90,6 +90,8 @@ export const AssemblyProcedureDocumentEditorCanvasToolbar = memo(function Assemb
       color: twoPage ? '!border-[#5fc3e8] !text-[#5fc3e8]' : undefined
     })}
     {button('音声入力', 'mic', onToggleVoiceInput, { disabled: editingDisabled, pressed: voiceInputEnabled, target: 'assembly-document-editor-voice-input', color: voiceInputEnabled ? '!border-[#7cc4ff] !bg-[#7cc4ff1f] !text-[#7cc4ff]' : undefined })}
+    {feedbackButton.review && <button type="button" aria-pressed={feedbackButton.review.open} onClick={feedbackButton.review.toggle}
+      className="h-12 w-12 shrink-0 rounded-[10px] border border-[#5fc3e8] text-sm font-bold text-[#5fc3e8] aria-pressed:bg-[#5fc3e8] aria-pressed:text-[#0b1520]">添削</button>}
     {button('読んだ感想', 'feedback', feedbackButton.toggle, {
       disabled: !feedbackButton.available, pressed: feedbackButton.open,
       color: feedbackButton.open ? '!border-[#5fc3e8] !text-[#5fc3e8]' : undefined

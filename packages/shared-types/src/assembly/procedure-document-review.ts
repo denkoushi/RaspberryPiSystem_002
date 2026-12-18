@@ -15,7 +15,18 @@ export const procedureDocumentReviewQuerySchema = z.object({
   elementId: elementId.optional()
 });
 
+const outcome = z.enum(['ACCEPTED', 'DISMISSED', 'USEFUL', 'DECIDED', 'HELD']).nullable();
+
+export const procedureDocumentReviewOutcomeSchema = z.union([
+  z.object({ outcome: z.literal('DECIDED'), outcomeText: nonBlank }),
+  z.object({ outcome: outcome.unwrap().exclude(['DECIDED']).nullable(), outcomeText: z.null().optional() })
+]);
+
+export type ProcedureDocumentReviewOutcome = z.infer<typeof procedureDocumentReviewOutcomeSchema>;
+
 const item = z.object({
+  outcome,
+  outcomeText: z.string().nullable(),
   id: z.string(),
   pageIndex,
   elementId,

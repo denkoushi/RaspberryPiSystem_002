@@ -10,6 +10,7 @@ import { z } from 'zod';
 import {
   assemblyProcedureOverlayRegionInputSchema,
   assemblyProcedureOverlaySaveInputSchema,
+  procedureDocumentReviewOutcomeSchema,
   procedureDocumentReviewQuerySchema,
   procedureDocumentReviewRequestSchema,
   procedureLayoutSuggestionRequestSchema
@@ -20,7 +21,7 @@ import {
   AssemblyProcedureDocumentRevisionService,
   serializeAssemblyProcedureDocumentRevision
 } from '../../services/assembly/index.js';
-import { createProcedureDocumentReview, getLatestProcedureDocumentReview } from '../../services/assembly/procedure-review.service.js';
+import { createProcedureDocumentReview, getLatestProcedureDocumentReview, setProcedureDocumentReviewOutcome } from '../../services/assembly/procedure-review.service.js';
 import { canWriteAssemblyProcedureDocument, enforceAssemblyProcedureEditLease, resolveAssemblyProcedureEditWriter } from './procedure-document-edit-leases.js';
 import { ApiError } from '../../lib/errors.js';
 import { logger } from '../../lib/logger.js';
@@ -331,6 +332,13 @@ export function registerAssemblyProcedureDocumentRevisionRoutes(
   app.get('/assembly/procedure-documents/:id/review', { preHandler: options.allowView }, async (request) => {
     const { id } = idParamsSchema.parse(request.params);
     return getLatestProcedureDocumentReview(id, procedureDocumentReviewQuerySchema.parse(request.query));
+  });
+
+  app.post('/assembly/procedure-documents/:id/review/items/:itemId/outcome', {
+    preHandler: [options.allowWriteKiosk, enforceAssemblyProcedureEditLease]
+  }, async request => {
+    const { id, itemId } = idParamsSchema.extend({ itemId: z.string().guid() }).parse(request.params);
+    return setProcedureDocumentReviewOutcome(id, itemId, procedureDocumentReviewOutcomeSchema.parse(request.body));
   });
 
   app.post('/assembly/procedure-documents/:id/review', {

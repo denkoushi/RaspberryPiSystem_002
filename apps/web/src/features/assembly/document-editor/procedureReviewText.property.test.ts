@@ -1,0 +1,35 @@
+import { createHash } from 'node:crypto';
+
+import fc from 'fast-check';
+import { describe, expect, it } from 'vitest';
+
+import { reviewedText, reviewTextHash } from './procedureReviewText';
+
+const base = {
+  id: 'item', pageIndex: 0, elementId: 'field', elementTextHash: 'a'.repeat(64),
+  note: '確認', options: null, outcome: null, outcomeText: null
+};
+
+describe('procedure review text', () => {
+  it('matches the server SHA-256 for exact UTF-8 text without Web Crypto', () => {
+    fc.assert(fc.property(fc.string({ unit: 'grapheme' }), text => {
+      expect(reviewTextHash(text)).toBe(createHash('sha256').update(text).digest('hex'));
+    }), { examples: [[''], ['作業者A\r\n🔴  '], ['あ'.repeat(10000)], ['a'.repeat(56)], ['a'.repeat(64)]] });
+  });
+
+  it('replaces only a unique before, treating replacement characters literally', () => {
+    fc.assert(fc.property(fc.string(), fc.string(), (left, right) => {
+      const item = { ...base, kind: 'REWRITE' as const, anchor: '見出し', before: 'ああ', after: '$&' };
+      expect(reviewedText(left + 'ああ' + right, item)).toBe(left + '$&' + right);
+      expect(reviewedText(left + 'あああ' + right, item)).toBeNull();
+      expect(reviewedText(left + right, item)).toBeNull();
+    }));
+  });
+
+  it('inserts after the whole quoted line only if the quote is unique', () => {
+    const item = { ...base, kind: 'ADD' as const, anchor: '準備', before: null, after: '追加' };
+    expect(reviewedText('準備する\n次へ', item)).toBe('準備する\n追加\n次へ');
+    expect(reviewedText('準備する\n準備', item)).toBeNull();
+    expect(reviewedText('次へ', item)).toBeNull();
+  });
+});

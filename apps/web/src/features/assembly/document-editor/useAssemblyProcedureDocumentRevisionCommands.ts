@@ -116,6 +116,7 @@ export function useAssemblyProcedureDocumentRevisionCommands(
       setBaselineSnapshot(overlayDraftSnapshot(nextElements));
       recovery.clear();
       setMessage('オーバーレイを保存しました。');
+      return saved.editVersion;
     } catch (error: unknown) {
       if (session.onEditLeaseError?.(error)) return;
       const conflict = readDocumentEditorConflict(error);

@@ -3980,6 +3980,9 @@ model AssemblyProcedureDocumentReviewItem {
   after           String?
   note            String
   options         Json?
+  outcome         String?
+  outcomeText     String?
+  outcomeAt       DateTime?
   review          AssemblyProcedureDocumentReview @relation(fields: [reviewId], references: [id], onDelete: Cascade)
 
   @@unique([reviewId, position])

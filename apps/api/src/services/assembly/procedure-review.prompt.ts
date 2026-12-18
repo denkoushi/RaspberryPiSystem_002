@@ -104,7 +104,7 @@ function labels(text: string) {
   return text.match(labelPattern) ?? [];
 }
 
-type ValidItem = Omit<ProcedureDocumentReviewItem, 'id'>;
+type ValidItem = Omit<ProcedureDocumentReviewItem, 'id' | 'outcome' | 'outcomeText'>;
 
 function validateOne(value: unknown, fields: Map<string, Field>, pageIndex: number, originals: Map<string, string>): string | ValidItem {
   if (!value || typeof value !== 'object') return 'invalid_kind';

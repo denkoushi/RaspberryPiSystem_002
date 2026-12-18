@@ -58,7 +58,7 @@ beforeEach(() => {
   mocks.complete.mockResolvedValue({ rawText: JSON.stringify({ items: [question] }) });
   mocks.save.mockImplementation(({ data }) => ({
     ...data, id: 'review', createdAt: new Date(0),
-    items: data.items.create.map((item: object) => ({ ...item, id: 'item', options: null }))
+    items: data.items.create.map((item: object) => ({ ...item, id: 'item', options: null, outcome: null, outcomeText: null }))
   }));
 });
 
@@ -165,7 +165,7 @@ describe('createProcedureDocumentReview', () => {
     expect(data.modelInput).toContain('[欄1]\n〈作業者A〉が測る');
     expect(data.modelInput).not.toMatch(/山川|別ページの本文|別の欄の本文/);
     expect(result.review?.items).toEqual([{
-      id: 'item', kind: 'QUESTION', pageIndex: 1, elementId: 'target', elementTextHash: expect.stringMatching(/^[a-f0-9]{64}$/),
+      id: 'item', kind: 'QUESTION', outcome: null, outcomeText: null, pageIndex: 1, elementId: 'target', elementTextHash: expect.stringMatching(/^[a-f0-9]{64}$/),
       anchor: '山川が測る', note: question.note, before: null, after: null, options: null
     }]);
   });
