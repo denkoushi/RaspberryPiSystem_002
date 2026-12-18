@@ -2,6 +2,7 @@ import { act, renderHook } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 
 import { usePlanningBoardUnitOpMutation } from './gantt/usePlanningBoardUnitOpMutation';
+import { passThroughPlanningBoardWriteGate } from './offline/planningBoardWriteGate';
 import { PLANNING_BOARD_REFRESH_TIMEOUT_MS } from './planningBoardWriteRecovery';
 import { usePlanningBoardWriteQueue } from './usePlanningBoardWriteQueue';
 
@@ -24,9 +25,9 @@ function setup(laneRevisions?: Record<string, string>) {
   const hook = renderHook(({ data, scope, order, sourceRevision, snapshotId }: { data: GrindingPlanningBoardItem[]; scope: string; order: string[]; sourceRevision: string; snapshotId?: string }) => usePlanningBoardWriteQueue({
     scope, items: data, order, sourceRevision, snapshotId, laneRevisions, refresh, onStart: vi.fn(), onSuccess: vi.fn(), onError
   }), { initialProps: { data: items, scope: 'site:grinding', order: ['a', 'b'], sourceRevision: 'board-0' } });
-  const change = (id: string, rank: number, affectsLoad?: boolean) => {
+  const change = (id: string, rank: number, affectsLoad?: boolean, skipBoardRefresh?: boolean) => {
     const original = hook.result.current.items.find((item) => item.itemId === id)!;
-    act(() => { hook.result.current.enqueue({ label: '順位', itemIds: [id], seibans: [id], affectsLoad, laneResources: [original.effectiveResourceCd],
+    act(() => { hook.result.current.enqueue({ label: '順位', itemIds: [id], seibans: [id], affectsLoad, skipBoardRefresh, laneResources: [original.effectiveResourceCd],
       apply: (display) => ({ ...display, items: display.items.map((item) => item.itemId === id ? { ...item, alternateRank: rank } : item) }),
       save: (context) => {
         context.laneRevisions?.([original.effectiveResourceCd]);
@@ -40,6 +41,75 @@ function setup(laneRevisions?: Record<string, string>) {
   return { ...hook, save, requests, refresh, onError, failed, change, saved };
 }
 describe('planning board background writes', () => {
+  it('keeps saved ranks and guards the next write with the acknowledged revisions without a read', async () => {
+    const h = setup({ '305': 'old' });
+    h.change('a', 2, false, true);
+    await act(async () => {
+      h.requests[0]!.resolve({ ...h.saved('a', 3, 1), sourceRevision: 'board-1', laneRevisions: { '305': 'new' } });
+    });
+    expect(h.result.current.pending).toBe(false);
+    expect(h.result.current.items[0]).toMatchObject({ alternateRank: 3, itemRevision: 'a-1', version: 1 });
+    expect(h.refresh).not.toHaveBeenCalled();
+    h.change('a', 1, false, true);
+    const context = h.save.mock.calls[1]![0];
+    expect(context.sourceRevision).toBe('board-1');
+    expect(context.laneRevisions?.(['305'])).toEqual({ '305': 'new' });
+    expect(context.item(items[0]!)).toMatchObject({ itemRevision: 'a-1', version: 1 });
+    await act(async () => { h.requests[1]!.resolve({ ...h.saved('a', 1, 2), sourceRevision: 'board-1', laneRevisions: { '305': 'last' } }); });
+    expect(h.refresh).not.toHaveBeenCalled();
+  });
+
+  it('takes pin and due from the response rows and keeps read-only fields such as arrival without a read', async () => {
+    const h = setup({ '305': 'old' });
+    h.rerender({ data: items.map((item) => ({ ...item, arrived: false, effectiveDueDate: '2026-12-25', specialDue: null })), scope: 'site:grinding', order: ['a', 'b'], sourceRevision: 'board-0' });
+    h.change('a', 2, false, true);
+    await act(async () => {
+      h.requests[0]!.resolve({ sourceRevision: 'board-0', laneRevisions: { '305': 'new' }, items: [
+        { ...items[0]!, alternateRank: 2, version: 1, itemRevision: 'a-1', arrived: undefined },
+        { ...items[1]!, alternateRank: 1, version: 3, itemRevision: 'b-3', orderPinned: true, arrived: undefined,
+          effectiveDueDate: '2026-12-20', specialDue: '2026-12-20' } as GrindingPlanningBoardItem] });
+    });
+    expect(h.refresh).not.toHaveBeenCalled();
+    expect(h.result.current.items.find((item) => item.itemId === 'b')).toMatchObject({ orderPinned: true, itemRevision: 'b-3', arrived: false,
+      effectiveDueDate: '2026-12-20', specialDue: '2026-12-20' });
+    expect(h.result.current.items.find((item) => item.itemId === 'a')).toMatchObject({ alternateRank: 2, arrived: false });
+  });
+
+  it('keeps an unread saved rank when the board turns read-only', async () => {
+    const h = setup();
+    h.change('a', 2, false, true);
+    await act(async () => { h.requests[0]!.resolve(h.saved('a', 2, 1)); });
+    act(() => passThroughPlanningBoardWriteGate.close());
+    expect(h.result.current.items[0]).toMatchObject({ alternateRank: 2, version: 1 });
+    expect(h.refresh).not.toHaveBeenCalled();
+  });
+
+  it('preserves the default refresh when a flagged save follows a regular write', async () => {
+    const h = setup();
+    h.change('a', 2, false);
+    h.change('b', 1, false, true);
+    await act(async () => { h.requests[0]!.resolve(h.saved('a', 2, 1)); });
+    await act(async () => { h.requests[1]!.resolve(h.saved('b', 1, 1)); });
+    expect(h.refresh).toHaveBeenCalledOnce();
+  });
+
+  it('still reads after a flagged save whose lane mixes test bars', async () => {
+    const h = setup({ '305': 'old' });
+    h.change('a', 2, false, true);
+    await act(async () => { h.requests[0]!.resolve({ ...h.saved('a', 2, 1), laneRevisions: { '305': 'new' },
+      testBars: [{ itemId: 'test:1', resourceCd: '305', alternateRank: 3 }] as unknown as PlanningBoardWriteResult['testBars'] }); });
+    expect(h.refresh).toHaveBeenCalledOnce();
+  });
+
+  it('still recovers a flagged write on a lane conflict', async () => {
+    const h = setup({ '305': 'old' });
+    h.change('a', 2, false, true);
+    await act(async () => { h.requests[0]!.reject(staleLane); });
+    expect(h.refresh.mock.calls).toEqual([[false]]);
+    expect(h.result.current.items[0]?.alternateRank).toBeNull();
+    expect(h.result.current.blocked).toBe(false);
+  });
+
   it('shows a new rank before the read and retains the acknowledged projection when the read catches up', async () => {
     const h = setup();
     const before = h.result.current.items;

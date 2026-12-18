@@ -330,7 +330,7 @@ export function usePlanningBoardPageGantt({
       }) };
       const layout = buildForwardPlanningBoardGanttLayout({ ...previewOptions, laneOrder: proposal });
       setPinMode(false);
-      setOrderPreview({ layout: { value: layout, scale: gantt.scale, options: previewOptions, laneOrder: proposal }, options: previewOptions, sourceRevision: previous?.sourceRevision ?? sourceRevision, laneRevisions: previous?.laneRevisions ?? data?.laneRevisions,
+      setOrderPreview({ layout: { value: layout, scale: gantt.scale, options: previewOptions, laneOrder: proposal }, options: previewOptions, sourceRevision: previous?.sourceRevision ?? sourceRevision, laneRevisions: previous?.laneRevisions ?? writeQueue.viewedLaneRevisions(),
         current, proposal, method: unitMethod, resourceChanges,
         before: previous?.before ?? planningBoardOrderMetrics(buildForwardPlanningBoardGanttLayout(base), true),
         after: planningBoardOrderMetrics(layout, true) });
@@ -347,7 +347,7 @@ export function usePlanningBoardPageGantt({
     }
     const layout = buildForwardPlanningBoardGanttLayout({ ...options, laneOrder: proposal });
     setPinMode(false);
-    setOrderPreview({ layout: { value: layout, scale: gantt.scale, options, laneOrder: proposal }, options, sourceRevision, laneRevisions: data?.laneRevisions, current, proposal, before: planningBoardOrderMetrics(buildForwardPlanningBoardGanttLayout(options)),
+    setOrderPreview({ layout: { value: layout, scale: gantt.scale, options, laneOrder: proposal }, options, sourceRevision, laneRevisions: writeQueue.viewedLaneRevisions(), current, proposal, before: planningBoardOrderMetrics(buildForwardPlanningBoardGanttLayout(options)),
       after: planningBoardOrderMetrics(layout) });
   };
   const applyResourceOrder = () => {
