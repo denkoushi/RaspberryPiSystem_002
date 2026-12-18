@@ -1,3 +1,4 @@
+import { PRODUCTION_SCHEDULE_WRITE_TX_OPTIONS } from '../production-schedule-write-tx-options.js';
 import type { Prisma } from '@prisma/client';
 import { isManufacturingOrderNo, type GrindingPlanningBoardItem } from '@raspi-system/shared-types';
 
@@ -139,7 +140,6 @@ async function readRecordedArrivalKeys(siteKey: string, itemKeys: readonly strin
 type GrindingArrivalResult =
   | { resolutionStatus: 'UNRESOLVED'; arrival: { productNo: string; reason: string } }
   | { resolutionStatus: 'RESOLVED'; arrival: { productNo: string; siteKey: string; itemId: string; itemKey: string; isFirstProcess: boolean; resourceCd?: string } };
-const scanTransactionOptions = { timeout: 30000, maxWait: 15000 };
 
 type ArrivalKey = { csvDashboardId: string; siteKey: string; itemKey: string };
 /**
@@ -236,7 +236,7 @@ export async function applyGrindingPlanningBoardScanArrival(params: {
     const record = params.edgeRecord;
     if (!record) {
       const apply = await prepareArrival();
-      return apply ? scanResponse(await prisma.$transaction(apply, scanTransactionOptions)) : unresolved();
+      return apply ? scanResponse(await prisma.$transaction(apply, PRODUCTION_SCHEDULE_WRITE_TX_OPTIONS)) : unresolved();
     }
 
     const id = grindingEdgeEventId(record.clientDeviceId, record.clientRecordId);
@@ -262,7 +262,7 @@ export async function applyGrindingPlanningBoardScanArrival(params: {
         presetShelfCodeRaw: '', resolutionStatus: saved.resolutionStatus, scheduleSnapshot: saved, createdAt: new Date(record.scannedAt)
       } });
       return scanResponse(saved);
-    }, scanTransactionOptions);
+    }, PRODUCTION_SCHEDULE_WRITE_TX_OPTIONS);
   }
 
   return run().catch((error: unknown) => rethrowWriteConflict(error, 'HAIZEN_SCAN_STALE_SOURCE', '同時更新がありました。もう一度スキャンしてください'));
@@ -328,5 +328,5 @@ export async function undoGrindingPlanningBoardScanArrival(params: {
     if (!removed) throw cannotUndo('この着はあとから変更されています', 'HAIZEN_SCAN_ARRIVAL_CHANGED');
     await client.haizenScanEvent.update({ where: { id }, data: { scheduleSnapshot: { ...saved, undoneAt: new Date().toISOString() } } });
     return { undone: true };
-  }, scanTransactionOptions).catch((error: unknown) => rethrowWriteConflict(error, 'STALE_PLANNING_BOARD'));
+  }, PRODUCTION_SCHEDULE_WRITE_TX_OPTIONS).catch((error: unknown) => rethrowWriteConflict(error, 'STALE_PLANNING_BOARD'));
 }

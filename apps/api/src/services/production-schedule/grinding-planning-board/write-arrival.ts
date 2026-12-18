@@ -1,3 +1,4 @@
+import { PRODUCTION_SCHEDULE_WRITE_TX_OPTIONS } from '../production-schedule-write-tx-options.js';
 import type { GrindingPlanningBoardArrivalRequest, GrindingPlanningBoardArrivalResponse, GrindingPlanningBoardFirstProcessArrivalRequest, GrindingPlanningBoardFirstProcessArrivalResponse, GrindingPlanningBoardItem } from '@raspi-system/shared-types';
 import { ApiError } from '../../../lib/errors.js';
 import { prisma } from '../../../lib/prisma.js';
@@ -64,7 +65,7 @@ export async function updateGrindingPlanningBoardArrival(params: GrindingPlannin
       }
     }
     return { itemId: params.itemId, manualArrivalDate: arrivalDate };
-  }, { timeout: 30000, maxWait: 15000 }).catch((error: unknown) => rethrowWriteConflict(error, 'STALE_PLANNING_BOARD'));
+  }, PRODUCTION_SCHEDULE_WRITE_TX_OPTIONS).catch((error: unknown) => rethrowWriteConflict(error, 'STALE_PLANNING_BOARD'));
 }
 
 export async function updateGrindingPlanningBoardFirstProcessArrival(params: GrindingPlanningBoardFirstProcessArrivalRequest & {
@@ -119,5 +120,5 @@ export async function updateGrindingPlanningBoardFirstProcessArrival(params: Gri
       }
     }
     return { itemId: params.itemId, firstProcessState: params.state };
-  }, { timeout: 30000, maxWait: 15000 }).catch((error: unknown) => rethrowWriteConflict(error, 'STALE_PLANNING_BOARD'));
+  }, PRODUCTION_SCHEDULE_WRITE_TX_OPTIONS).catch((error: unknown) => rethrowWriteConflict(error, 'STALE_PLANNING_BOARD'));
 }

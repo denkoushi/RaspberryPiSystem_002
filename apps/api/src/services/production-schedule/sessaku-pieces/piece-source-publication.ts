@@ -1,3 +1,4 @@
+import { PRODUCTION_SCHEDULE_WRITE_TX_OPTIONS } from '../production-schedule-write-tx-options.js';
 import type { Prisma, PrismaClient } from '@prisma/client';
 import { acquireFkojunstStatusMailCriticalTransactionLock } from '../fkojunst-status-mail-critical-lock.js';
 import { encodeSessakuPieceKey, readSessakuPieceSets, sessakuPieceKeyFromRow, type SessakuPieceSet } from './piece-key.js';
@@ -37,7 +38,7 @@ export async function publishSessakuPieceSourceCreates(client: PrismaClient, row
       }
       await publishSessakuPieceProgress(tx, states);
       return createdRows;
-    }, { timeout: 30000, maxWait: 15000 }));
+    }, PRODUCTION_SCHEDULE_WRITE_TX_OPTIONS));
   }
   return published;
 }
