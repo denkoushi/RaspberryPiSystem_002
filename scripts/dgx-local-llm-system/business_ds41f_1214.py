@@ -1,7 +1,6 @@
 """Business-only spark-ds41f launcher and two-rank evidence."""
 from __future__ import annotations
 
-from datetime import datetime
 import fcntl
 import hashlib
 import json
@@ -14,7 +13,7 @@ import sys
 
 from active_model_state import DS41F_1214_PROFILE, business_ds41f_1214_switch_enabled, replace_active_payload
 from business_qwen38 import _run
-from business_tensorfold import ROOT, TARGET, ssh_command, worker_marker_path
+from business_tensorfold import ROOT, TARGET, ssh_command, started_since, worker_marker_path
 
 ADAPTER = 'business_spark_ds41f_1214'
 KIT = '/home/ubudgxkoushi/projects/spark-ds41f'
@@ -36,7 +35,7 @@ test -x /usr/local/sbin/spark-ds41f-memguard
 dirty=$(git status --porcelain)
 test -z "$dirty"
 python3 -I - "$@" <<'VERIFY'
-import hashlib, json, re, subprocess, sys, tempfile
+import hashlib, json, os, re, subprocess, sys, tempfile
 from pathlib import Path
 
 marker, config, business_config, revision, rank, profile, *prepare = sys.argv[1:]
@@ -92,6 +91,12 @@ def arrays(obj):
         for child in obj.values():
             yield from arrays(child)
 cluster = json.loads(raw)
+# The kit mounts the selected model's hub at /hub; refuse a release that serves
+# any snapshot other than the verified one before the current model is stopped.
+model = cluster['models'][cluster['model']]
+hub = model['hub'].replace('{home}', os.path.expandvars(cluster['host']['home']))
+assert Path(hub).is_absolute() and '$' not in hub
+assert (Path(hub) / model['snapshot']).resolve(strict=True) == snapshot.resolve(strict=True)
 docker, = (a for a in arrays(cluster) if '--network=host' in a)
 assert not any(arg.startswith('--log-driver') or 'dgx.profile=' in arg for arg in docker)
 docker.extend(['--log-driver', 'none', '--label', 'dgx.profile=' + profile])
@@ -120,7 +125,7 @@ if prepare:
 assert dest.read_bytes() == expected and all(data[k] == v for k, v in pins.items())
 print(json.dumps({**{k:data[k] for k in ('imageId','kitRevision','configSha256','memguardSha256','engram')},
     'weightsRevision':'sha256:' + hashlib.sha256(json.dumps(weights, sort_keys=True).encode()).hexdigest(),
-    'snapshot':str(snapshot.resolve(strict=True)), 'host':option('--host'),
+    'snapshot':str(snapshot.resolve(strict=True)), 'modelSource':hub, 'host':option('--host'),
     'prefixCaching':'--enable-prefix-caching' in args,
     'mmProcessorCacheGiB':float(option('--mm-processor-cache-gb')),
     'requestResponseLogging':any(str(a).startswith('--enable-log-requests') for a in args)}))
@@ -162,9 +167,10 @@ def check_prepared(profile=None, *, runner=subprocess.run) -> dict:
         for rank, target in enumerate((None, TARGET)):
             nodes.append(json.loads(_run(_check_script(rank), target, runner)))
         snapshots = [n.pop('snapshot') for n in nodes]
+        sources = [n.pop('modelSource') for n in nodes]
         if nodes[0] != nodes[1]:
             raise ValueError('rank mismatch')
-        assets = {**nodes[0], 'snapshots': snapshots}
+        assets = {**nodes[0], 'snapshots': snapshots, 'modelSources': sources}
         if profile is not None:
             path = worker_marker_path()
             if os.path.lexists(path):
@@ -261,10 +267,6 @@ def _evidence(marker, nodes):
                 for i, n in enumerate(nodes)]}
 
 
-def _started_since(started, since):
-    return datetime.fromisoformat(started.replace('Z', '+00:00')) >= datetime.fromisoformat(since.replace('Z', '+00:00'))
-
-
 def _rank_identity(marker, rank, node):
     assets = marker['assets']
     identity = [node['id'], node['startedAt']]
@@ -272,8 +274,8 @@ def _rank_identity(marker, rank, node):
     if (not node['id'] or node['image'] != assets['imageId']
             or (node.get('labels') or {}).get('dgx.profile') != DS41F_1214_PROFILE
             or node['logDriver'] != 'none'
-            or not _started_since(started, marker['since'][rank])
-            or not any(m['Destination'] == '/models' and m['Source'] == assets['snapshots'][rank]
+            or not started_since(started, marker['since'][rank])
+            or not any(m['Destination'] == '/hub' and m['Source'] == assets['modelSources'][rank]
                        and m['RW'] is False for m in node['mounts'])
             or marker['ranks'][rank] not in (None, identity)):
         raise RuntimeError('business_runtime_generation_mismatch')
@@ -307,7 +309,7 @@ def runtime_status(generation, *, bind=False, marker_path=None):
         if not node['running']:
             # An exited container from before this launch may still await replacement.
             if result['launcherStopped'] or bindings[i] or (
-                    node.get('status') == 'exited' and _started_since(node['startedAt'], marker['since'][i])):
+                    node.get('status') == 'exited' and started_since(node['startedAt'], marker['since'][i])):
                 result['failureReason'] = 'business_rank_exited'
             continue
         identity = _rank_identity(marker, i, node)

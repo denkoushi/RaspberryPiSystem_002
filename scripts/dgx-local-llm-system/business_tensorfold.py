@@ -327,6 +327,12 @@ def check_prepared(*, runner=subprocess.run) -> None:
         raise RuntimeError('business_deepseek_unprepared') from error
 
 
+def started_since(started: str, since: str) -> bool:
+    """A container started at the generation boundary belongs to it; earlier ones do not."""
+    from datetime import datetime
+    return datetime.fromisoformat(started.replace('Z', '+00:00')) >= datetime.fromisoformat(since.replace('Z', '+00:00'))
+
+
 def worker_marker_path(marker_path: str | Path | None = None) -> Path:
     return Path(marker_path or os.environ.get('BLUE_REMOTE_WORKER_MARKER_PATH') or ROOT + '/state/blue-remote-worker.json')
 
@@ -401,12 +407,10 @@ def runtime_status(generation: str, *, runner=subprocess.run, sharing: bool = Fa
     elif any(lines[i] != generation for i in (6, 15)):
         raise RuntimeError('business_runtime_generation_mismatch')
     nodes = [lines[:9], lines[9:18]]
-    from datetime import datetime
     for node in nodes:
         if pending:
             continue
-        boundary = datetime.fromisoformat(node[8].replace('Z', '+00:00'))
-        if node[0] == 'true' and datetime.fromisoformat(node[7].replace('Z', '+00:00')) < boundary:
+        if node[0] == 'true' and not started_since(node[7], node[8]):
             raise RuntimeError('business_runtime_generation_mismatch')
     if any(v not in {'true', 'false'} for node in nodes for v in node[:5]):
         raise RuntimeError('business_runtime_status_unavailable')

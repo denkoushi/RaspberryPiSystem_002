@@ -33,7 +33,8 @@ def verify_blue_stopped(marker_path: str, container: str) -> None:
     marker = json.loads(Path(marker_path).read_text())
     if marker.get("business") is True:
         from business_tensorfold import runtime_status, pending_generation
-        if marker.get("adapter") == "business_spark_ds41f_1214":
+        from business_ds41f_1214 import ADAPTER as DS41F_1214_ADAPTER
+        if marker.get("adapter") == DS41F_1214_ADAPTER:
             from business_ds41f_1214 import runtime_status as ds_status
             status = ds_status(marker["generation"], marker_path=marker_path)
         else:

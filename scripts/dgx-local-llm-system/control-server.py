@@ -433,28 +433,34 @@ def monitor_business_ready(config: ControlConfig, identity: tuple, profile: Mode
                             break
                         if rank_exited or not status["prepared"] or status["failureReason"]:
                             raise ValueError("runtime not ready")
-                    with urllib.request.urlopen(urllib.request.Request(base + "/v1/models", headers=headers), timeout=8) as response:
-                        models = json.load(response)["data"]
-                    if not any(m.get("id") == model for m in models):
-                        raise ValueError("alias mismatch")
-                    body = {"model": model, "messages": [{"role": "user", "content": "Reply OK."}], "max_tokens": 16, "temperature": 0}
-                    if profile.id == GLM_PROFILE:
-                        body["chat_template_kwargs"] = {"reasoning_effort": "low"}
-                    elif profile.id == BUSINESS_QWEN38_PROFILE_ID:
-                        body["chat_template_kwargs"] = {"enable_thinking": False}
-                    for vision in ((False, True) if ds1214 else (False,)):
-                        if vision:
-                            # Synthetic 64x64 black PNG, independent of any user input.
-                            png = "iVBORw0KGgoAAAANSUhEUgAAAEAAAABAAQAAAACCEkxzAAAAD0lEQVR4nGNgGAWjgHwAAAJAAAFZNqEDAAAAAElFTkSuQmCC"
-                            body["messages"][0]["content"] = [
-                                {"type": "text", "text": "Name the color."},
-                                {"type": "image_url", "image_url": {"url": "data:image/png;base64," + png}}]
-                        request = urllib.request.Request(base + "/v1/chat/completions", data=json.dumps(body).encode(), headers={**headers, "Content-Type": "application/json"})
-                        with urllib.request.urlopen(request, timeout=30) as response:
-                            message = json.load(response)["choices"][0]["message"]
-                        # The short probe budget can be spent on reasoning alone.
-                        if not any(isinstance(message.get(k), str) and message[k].strip() for k in ("content", "reasoning_content", "reasoning")):
-                            raise ValueError("empty inference probe")
+                # Probes run without the state lock so /stop-force is not blocked;
+                # the selection and generation are checked again before trusting them.
+                with urllib.request.urlopen(urllib.request.Request(base + "/v1/models", headers=headers), timeout=8) as response:
+                    models = json.load(response)["data"]
+                if not any(m.get("id") == model for m in models):
+                    raise ValueError("alias mismatch")
+                body = {"model": model, "messages": [{"role": "user", "content": "Reply OK."}], "max_tokens": 16, "temperature": 0}
+                if profile.id == GLM_PROFILE:
+                    body["chat_template_kwargs"] = {"reasoning_effort": "low"}
+                elif profile.id == BUSINESS_QWEN38_PROFILE_ID:
+                    body["chat_template_kwargs"] = {"enable_thinking": False}
+                for vision in ((False, True) if ds1214 else (False,)):
+                    if vision:
+                        # Synthetic 64x64 black PNG, independent of any user input.
+                        png = "iVBORw0KGgoAAAANSUhEUgAAAEAAAABAAQAAAACCEkxzAAAAD0lEQVR4nGNgGAWjgHwAAAJAAAFZNqEDAAAAAElFTkSuQmCC"
+                        body["messages"][0]["content"] = [
+                            {"type": "text", "text": "Name the color."},
+                            {"type": "image_url", "image_url": {"url": "data:image/png;base64," + png}}]
+                    request = urllib.request.Request(base + "/v1/chat/completions", data=json.dumps(body).encode(), headers={**headers, "Content-Type": "application/json"})
+                    with urllib.request.urlopen(request, timeout=30) as response:
+                        message = json.load(response)["choices"][0]["message"]
+                    # The short probe budget can be spent on reasoning alone.
+                    if not any(isinstance(message.get(k), str) and message[k].strip() for k in ("content", "reasoning_content", "reasoning")):
+                        raise ValueError("empty inference probe")
+                with business_state_lock(config.active_model_state_path, exclusive=False):
+                    state = business_selection_state(config.active_model_state_path)
+                    if (state["selectedBusinessProfileId"], state["selectionRevision"], state.get("businessGeneration")) != identity or state["businessTransition"] != "loading":
+                        return
                     if ds1214:
                         require_running(identity[2])
                     if profile.id == DEEPSEEK_PROFILE:

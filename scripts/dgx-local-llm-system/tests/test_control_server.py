@@ -960,6 +960,9 @@ class BusinessSwitchContractTests(unittest.TestCase):
             requests = []
             def reply(request, **kwargs):
                 requests.append(request)
+                # /stop-force must be able to take the state lock while a probe runs.
+                with self.module.business_state_lock(config.active_model_state_path, blocking=False):
+                    pass
                 return io.BytesIO(json.dumps({'data': [{'id': ds.SERVED}]} if request.data is None else
                                              {'choices': [{'message': {'content': 'OK'}}]}).encode())
             ready = dict(prepared=True, failureReason=None, apiListenerClosed=False, launcherStopped=True,

@@ -40,10 +40,14 @@ class PreparedTests(unittest.TestCase):
             root = Path(directory).resolve()
             config = root / ds.CONFIG
             config.parent.mkdir(parents=True)
-            config.write_text(json.dumps(dict(shape='tp2-direct', image='spark-ds41f:1214',
+            served = 'models--deepseek-ai--DeepSeek-V4.1-Flash-1214/snapshots/' + ds.REVISION
+            release_config = lambda snap: json.dumps(dict(shape='tp2-direct', image='spark-ds41f:1214',
+                model='v41-flash-1214', host=dict(home=str(root)),
+                models={'v41-flash-1214': dict(hub='{home}', snapshot=snap)},
                 docker_run_args=['--network=host', '--gpus=all'],
                 serve_args=['/models', '--served-model-name', ds.SERVED, '--host', '0.0.0.0',
-                            '--port', '8000', '--enable-prefix-caching', '--mm-processor-cache-gb', '0'])))
+                            '--port', '8000', '--enable-prefix-caching', '--mm-processor-cache-gb', '0']))
+            config.write_text(release_config(served))
             guard = root / 'scripts/memguard-start.sh'
             guard.parent.mkdir()
             guard.write_text('patched')
@@ -82,6 +86,14 @@ class PreparedTests(unittest.TestCase):
                     patch.object(ds, 'BUSINESS_CONFIG', str(business)), \
                     patch.object(ds, '_run', side_effect=local), patch.object(ds, '_observations', return_value=[IDLE, IDLE]), \
                     patch.dict(os.environ, BLUE_REMOTE_WORKER_MARKER_PATH=str(root / 'worker')):
+                # A release serving another snapshot is refused before anything is written.
+                other = root / 'models--deepseek-ai--DeepSeek-V4.1-Flash-1214/snapshots' / ('0' * 40)
+                other.mkdir()
+                config.write_text(release_config(str(other.relative_to(root))))
+                with self.assertRaises(subprocess.CalledProcessError):
+                    local(ds._check_script(0, str(snapshot)), None, None)
+                self.assertFalse(marker.exists() or business.exists())
+                config.write_text(release_config(served))
                 local(ds._check_script(0, str(snapshot)), None, None)
                 data = json.loads(marker.read_text())
                 self.assertEqual(data['weights'], weights)
@@ -100,6 +112,7 @@ class PreparedTests(unittest.TestCase):
                 marker.write_text(json.dumps(data))
                 assets = ds.check_prepared(profile)
                 self.assertEqual(assets['host'], '127.0.0.1')
+                self.assertEqual(assets['modelSources'], [str(root)] * 2)
                 self.assertEqual(assets['weightsRevision'], 'sha256:' + hashlib.sha256(
                     json.dumps(weights, sort_keys=True).encode()).hexdigest())
                 self.assertTrue(assets['prefixCaching'])
@@ -131,7 +144,7 @@ class RuntimeTests(unittest.TestCase):
         directory = tempfile.TemporaryDirectory()
         self.addCleanup(directory.cleanup)
         self.path = Path(directory.name) / 'worker.json'
-        self.assets = dict(weightsRevision='sha256:weights', imageId='sha256:image', snapshots=['/a', '/b'],
+        self.assets = dict(weightsRevision='sha256:weights', imageId='sha256:image', snapshots=['/a', '/b'], modelSources=['/hub-a', '/hub-b'],
                            prefixCaching=True, mmProcessorCacheGiB=0, requestResponseLogging=False, host='127.0.0.1')
         self.generation = 'a' * 32
         env = patch.dict(os.environ, BLUE_REMOTE_WORKER_MARKER_PATH=str(self.path),
@@ -142,9 +155,9 @@ class RuntimeTests(unittest.TestCase):
         self.nodes = [dict(running=True, gpuReleased=False, labels={'dgx.profile': ds.DS41F_1214_PROFILE},
                            closed=i == 1, guardStopped=False, id=f'id{i}',
                            startedAt='2026-12-18T10:00:01Z', image=self.assets['imageId'], logDriver='none',
-                           mounts=[dict(Source=path, Destination='/models', RW=False),
+                           mounts=[dict(Source=path, Destination='/hub', RW=False),
                                    dict(Source='/kit/cache', Destination='/cache', RW=True)])
-                      for i, path in enumerate(self.assets['snapshots'])]
+                      for i, path in enumerate(self.assets['modelSources'])]
         log = patch.object(ds, 'START_LOG', str(self.path.parent / 'startup.log'))
         log.start()
         self.addCleanup(log.stop)
