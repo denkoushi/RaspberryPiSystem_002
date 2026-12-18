@@ -96,6 +96,8 @@ python3 <project>/scripts/deploy/deploy-status-state.py --file <project>/config/
 
 棚の写真を要領書へ置くとき、同じ棚の写真は1つのファイルを共有する。API を戻せる下限は `cdbb4057b8dd1ea716428bb29400fbffef6e91c3` で、それより前の版へ戻すと、共有中のファイルを消すおそれがある。
 
+ネットワーク機器の古い列を消す migration(`20261218200000_network_device_drop_columns`)が入ったあとは、`f9f0a896`(#3833)より前の API へ戻さない。それより前の API は消した列を読み書きし、端末の機器報告の保存・ネットワーク機器タブ・週次台帳が失敗する。
+
 ## 禁止事項
 
 - 個別container、gateway、serviceを操作して成功状態を作る

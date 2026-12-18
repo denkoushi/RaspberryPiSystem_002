@@ -30,6 +30,11 @@
       "migration": "20261218180000_network_device_drop_superseded",
       "sha256": "50350972510ccdaa25d73c859701dfe1393824cbf7e1412fd09883f34ad8b745",
       "reason": "#3830 で付け替え済みの印(supersededAt)が付いた機械の行と、ClientInventory.bssid の古い外部キーを消す。印の付いた行は前の版(#3830)の一覧と週次台帳に出ず、手入力か電波の割り当てが残る印付きの行があれば消さずに移行を止める。外部キーが無くても前の版の書き込みは通るので、前の版が動いたまま・前の版へ戻しても困らない。列は残し、次の PR で消す。"
+    },
+    {
+      "migration": "20261218200000_network_device_drop_columns",
+      "sha256": "974dc267646414669c68313d7fb4fbddea7774490cc745d0d7a8aac66fd998e4",
+      "reason": "#3830 で NetworkRadio と radioBssid へ移した NetworkDevice の古い列9つと ClientInventory.bssid を消す。値は #3830 の migration が同じ処理の中で写し済み。#3833(f9f0a896)以降の API はこれらを使わないので戻せるが、それより前へは戻さない。"
     }
   ]
 }
