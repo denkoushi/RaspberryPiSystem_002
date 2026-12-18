@@ -33,22 +33,26 @@ it('機器台帳は報告のある端末を管理名と用途で載せ、掲載�
   };
   db.clientInventory.findMany.mockResolvedValue(['test-server', 'terminal', 'display'].map(clientId => ({ ...fields, clientId })));
   db.networkDevice.findMany.mockResolvedValue([{
-    role: '親機', autoMaker: 'TP-Link', maker: '手入力', autoModel: 'Archer AX55', spec: 'Wi-Fi 6',
-    ssid: '非表示', bssid: '非表示',
-  }]);
+    role: '親機', maker: 'au', model: 'Speed Wi-Fi NEXT W05', spec: null,
+    radios: [{ autoMaker: 'HUAWEI', autoModel: 'E5', autoSpec: 'Wi-Fi 4' }, { autoSpec: 'Wi-Fi 5' }],
+  }, { role: null, radios: [] }, { role: '', radios: [] }, { role: '  ', radios: [] }]);
 
   const data = await loadWeeklySummaryPageData('2026-12-02');
-  expect(db.networkDevice.findMany).toHaveBeenCalledWith(expect.objectContaining({ where: { included: true } }));
+  expect(db.networkDevice.findMany).toHaveBeenCalledWith({
+    where: { included: true, OR: [{ radios: { some: {} } }, { bssid: null }] },
+    orderBy: [{ role: 'asc' }, { id: 'asc' }],
+    include: { radios: { orderBy: { bssid: 'asc' } } }
+  });
   expect(data.ledger.clients).toEqual([
     { group: 'サーバー', name: 'A', ...fields },
     { group: 'キオスク', name: 'B', ...fields },
     { group: 'サイネージ', name: 'C', ...fields },
   ]);
-  expect(data.ledger.network).toEqual([{ role: '親機', maker: 'TP-Link', model: 'Archer AX55', spec: 'Wi-Fi 6' }]);
+  expect(data.ledger.network).toEqual([{ role: '親機', maker: 'au', model: 'Speed Wi-Fi NEXT W05', spec: 'Wi-Fi 5' }]);
   const ledger = buildWeeklySummaryJson(data).機器台帳;
   expect(ledger.端末[0]).toEqual({
     区分: 'サーバー', 端末: 'A', 本体: fields.body, CPU: fields.cpu, メモリ: '8GB',
     ストレージ: fields.storage, 種類: 'USB SSD', 容量: '1TB',
   });
-  expect(ledger.ネットワーク機器).toEqual([{ 役割: '親機', メーカー: 'TP-Link', 型番: 'Archer AX55', 規格: 'Wi-Fi 6' }]);
+  expect(ledger.ネットワーク機器).toEqual([{ 役割: '親機', メーカー: 'au', 型番: 'Speed Wi-Fi NEXT W05', 規格: 'Wi-Fi 5' }]);
 });

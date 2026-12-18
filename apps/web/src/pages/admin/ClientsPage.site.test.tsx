@@ -4,6 +4,15 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 const mutateAsync = vi.fn(async () => ({}));
 const createSiteAsync = vi.fn(async () => ({}));
 const saveNetwork = vi.fn(async () => 'device');
+const assignRadio = vi.fn();
+const removeRadio = vi.fn();
+const unassigned = { bssid: 'aa:bb:cc:dd:ee:ff', ssid: 'other', band: null, lastSeenAt: '2026-12-18T03:00:00Z' };
+const unassignedRadios: (typeof unassigned)[] = [];
+const otherDevice = {
+  id: 'second', role: null, maker: null, model: null, spec: null, included: true,
+  auto: { maker: null, model: 'AX10', spec: null }, clients: [], radios: []
+};
+const otherDevices: (typeof otherDevice)[] = [];
 const authUser = { role: 'ADMIN' };
 
 vi.mock('../../contexts/AuthContext', () => ({
@@ -12,11 +21,17 @@ vi.mock('../../contexts/AuthContext', () => ({
 
 vi.mock('../../api/hooks', () => ({
   useNetworkDevices: () => ({
-    query: { data: [{
-      id: 'device', role: null, maker: 'TP-Link', model: 'Archer AX55', spec: 'Wi-Fi 6 AX3000',
-      automatic: true, included: true, ssid: 'TP-Link_D2EC_5G', clients: ['robodrill01'],
-      readOnly: { maker: true, model: true, spec: true }
-    }] },
+    query: { data: { devices: [{
+      id: 'device', role: 'ルーター', maker: '手入力', model: null, spec: null,
+      included: true, clients: ['robodrill01'],
+      auto: { maker: 'TP-Link', model: 'Archer AX55', spec: 'Wi-Fi 6 AX3000' },
+      radios: [
+        { bssid: '6c:5a:b0:cb:d2:ea', ssid: 'TP-Link_D2EC_5G', band: '5GHz', clients: ['robodrill01'] },
+        { bssid: '6c:5a:b0:cb:d2:eb', ssid: 'TP-Link_D2EC', band: '2.4GHz', clients: [] }
+      ]
+    }, ...otherDevices], unassignedRadios } },
+    assign: { mutate: assignRadio, isPending: false, reset: vi.fn() },
+    removeRadio: { mutate: removeRadio, isPending: false, reset: vi.fn() },
     save: { mutateAsync: saveNetwork, isPending: false },
     remove: { isPending: false }
   }),
@@ -119,25 +134,95 @@ describe('ClientsPage', () => {
   beforeEach(() => {
     vi.mocked(getClientApiKey).mockReset().mockResolvedValue('fixture-requested-key');
     mutateAsync.mockClear();
+    assignRadio.mockClear();
+    removeRadio.mockClear();
+    otherDevices.length = 0;
+    unassignedRadios.length = 0;
     createSiteAsync.mockClear();
     authUser.role = 'ADMIN';
   });
 
-  it('自動取得した欄は表示だけにし、役割と掲載設定を保存する', async () => {
+  it('電波を機械の下に並べ、自動取得した欄にも手入力できる', async () => {
     render(<ClientsPage />);
     fireEvent.click(screen.getByRole('tab', { name: 'ネットワーク機器' }));
     const editor = within(screen.getByRole('complementary'));
-    expect(screen.getByText('1台')).toBeInTheDocument();
+    expect(screen.getAllByText('1台')).toHaveLength(2);
+    expect(screen.getByRole('row', { name: /TP-Link_D2EC_5G 5GHz 1台/ })).toBeInTheDocument();
+    const row = within(screen.getByRole('row', { name: /TP-Link_D2EC 2.4GHz -/ }));
+    expect(row.getAllByRole('cell')[1]).toHaveTextContent('2.4GHz');
+    expect(row.getByRole('combobox')).toHaveValue('device');
+    expect(screen.queryByText('どの機械か決まっていない電波')).not.toBeInTheDocument();
+    expect(screen.getByText('手入力')).toBeInTheDocument();
     expect(editor.getByText('robodrill01')).toBeInTheDocument();
-    expect(editor.getByText('Archer AX55')).toBeInTheDocument();
-    expect(editor.getAllByRole('textbox')).toHaveLength(1);
-    expect(editor.queryByRole('button', { name: '削除' })).not.toBeInTheDocument();
+    expect(editor.getByLabelText('メーカー')).toHaveValue('手入力');
+    expect(editor.getByPlaceholderText('Archer AX55')).toHaveValue('');
+    expect(editor.getAllByRole('textbox')).toHaveLength(4);
+    expect(editor.getByRole('button', { name: '削除' })).toBeInTheDocument();
+    fireEvent.change(editor.getByLabelText('型番'), { target: { value: 'AX55' } });
     fireEvent.change(editor.getByLabelText('役割'), { target: { value: '親機' } });
     fireEvent.click(editor.getByRole('switch', { name: '台帳に載せる' }));
     fireEvent.click(editor.getByRole('button', { name: '保存' }));
     await waitFor(() => expect(saveNetwork).toHaveBeenCalledWith({
-      id: 'device', payload: { role: '親機', included: false }
+      id: 'device', payload: { role: '親機', model: 'AX55', included: false }
     }));
+  });
+
+  it.each([['device', { deviceId: 'device' }], ['new', { newDevice: true }]] as const)(
+    '未割当の電波で機械を選ぶとすぐ割り当てる %s', (value, payload) => {
+      unassignedRadios.push(unassigned);
+      render(<ClientsPage />);
+      fireEvent.click(screen.getByRole('tab', { name: 'ネットワーク機器' }));
+      expect(screen.getByRole('heading', { name: 'どの機械か決まっていない電波' })).toBeInTheDocument();
+      const select = screen.getByRole('combobox', { name: 'other の機械' });
+      expect(screen.getByText(unassigned.bssid)).toBeInTheDocument();
+      expect(within(select).getByRole('option', { name: 'ルーター (Archer AX55)' })).toBeInTheDocument();
+      expect(within(select).getByRole('option', { name: '新しい機械' })).toBeInTheDocument();
+      expect(within(select).queryByRole('option', { name: '決まっていない' })).not.toBeInTheDocument();
+      fireEvent.change(select, { target: { value } });
+      expect(assignRadio).toHaveBeenCalledWith({ bssid: unassigned.bssid, payload }, expect.any(Object));
+    }
+  );
+
+  it('割当済みの電波を別の機械に移すか未割当に戻せる', () => {
+    otherDevices.push(otherDevice);
+    render(<ClientsPage />);
+    fireEvent.click(screen.getByRole('tab', { name: 'ネットワーク機器' }));
+    const select = screen.getByRole('combobox', { name: 'TP-Link_D2EC の機械' });
+    const bssid = '6c:5a:b0:cb:d2:eb';
+    expect(within(select).getByRole('option', { name: '決まっていない' })).toHaveValue('');
+    for (const deviceId of ['second', null]) {
+      fireEvent.change(select, { target: { value: deviceId ?? '' } });
+      expect(assignRadio).toHaveBeenLastCalledWith({ bssid, payload: { deviceId } }, expect.any(Object));
+    }
+  });
+
+  it('新しい機械を作るとその機械を編集できる', () => {
+    assignRadio.mockImplementationOnce((_, { onSuccess }) => {
+      otherDevices.push(otherDevice);
+      onSuccess(otherDevice.id);
+    });
+    render(<ClientsPage />);
+    fireEvent.click(screen.getByRole('tab', { name: 'ネットワーク機器' }));
+    fireEvent.change(screen.getByRole('combobox', { name: 'TP-Link_D2EC の機械' }), { target: { value: 'new' } });
+    expect(within(screen.getByRole('complementary')).getByRole('heading', { name: 'AX10' })).toBeInTheDocument();
+  });
+
+  it('割当の有無にかかわらず確認した電波だけを消す', () => {
+    unassignedRadios.push(unassigned);
+    render(<ClientsPage />);
+    fireEvent.click(screen.getByRole('tab', { name: 'ネットワーク機器' }));
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValueOnce(false).mockReturnValue(true);
+    try {
+      const erase = (ssid: string) => fireEvent.change(screen.getByRole('combobox', { name: `${ssid} の機械` }), { target: { value: 'delete' } });
+      erase('other');
+      expect(removeRadio).not.toHaveBeenCalled();
+      erase('other');
+      erase('TP-Link_D2EC');
+      expect(removeRadio.mock.calls).toEqual([[unassigned.bssid], ['6c:5a:b0:cb:d2:eb']]);
+      expect(assignRadio).not.toHaveBeenCalled();
+    } finally {
+      confirm.mockRestore();
+    }
   });
 
   it('手動追加は4欄を入力でき、削除できる', async () => {

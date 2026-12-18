@@ -282,11 +282,15 @@ export async function importMasterSingle(payload: ImportMasterSinglePayload) {
 
 export type NetworkField = 'role' | 'maker' | 'model' | 'spec';
 export type NetworkEdit = Partial<Record<NetworkField, string>> & { included?: boolean };
+type NetworkRadio = {
+  bssid: string;
+  ssid: string | null;
+  band: '2.4GHz' | '5GHz' | '6GHz' | null;
+};
 export type NetworkDevice = Record<NetworkField, string | null> & {
   id: string;
-  automatic: boolean;
-  ssid: string | null;
-  readOnly: Record<Exclude<NetworkField, 'role'>, boolean>;
+  auto: Record<Exclude<NetworkField, 'role'>, string | null>;
+  radios: (NetworkRadio & { clients: string[] })[];
   included: boolean;
   clients: string[];
 };
@@ -294,8 +298,25 @@ export type NetworkDevice = Record<NetworkField, string | null> & {
 const networkPath = '/clients/network-devices';
 
 export async function getNetworkDevices() {
-  const { data } = await api.get<{ devices: NetworkDevice[] }>(networkPath);
-  return data.devices;
+  const { data } = await api.get<{
+    devices: NetworkDevice[];
+    unassignedRadios: (NetworkRadio & { lastSeenAt: string | null })[];
+  }>(networkPath);
+  return data;
+}
+
+const radioPath = (bssid: string) => `/clients/network-radios/${encodeURIComponent(bssid)}`;
+
+export async function deleteNetworkRadio(bssid: string) {
+  await api.delete(radioPath(bssid));
+}
+
+export async function assignNetworkRadio({ bssid, payload }: {
+  bssid: string;
+  payload: { deviceId: string | null } | { newDevice: true };
+}) {
+  const { data } = await api.put<{ deviceId: string | null }>(radioPath(bssid), payload);
+  return data.deviceId;
 }
 
 export async function saveNetworkDevice({ id, payload }: { id?: string; payload: NetworkEdit }) {
