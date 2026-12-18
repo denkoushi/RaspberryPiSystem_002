@@ -98,4 +98,9 @@ describe('tagDeskSearch', () => {
     expect(marked(again)).toBe('台仙');
     expect(highlightOrg('仙台', '総務課', '課仙').flat().some((piece) => piece.marked)).toBe(false);
   });
+  it('does not treat names of object properties as keys', () => {
+    for (const key of ['toString', 'constructor', 'hasOwnProperty']) {
+      expect(canPressTagDeskKey(key, 'yomi', emptyTagDeskWords, entries)).toBe(false);
+    }
+  });
 });

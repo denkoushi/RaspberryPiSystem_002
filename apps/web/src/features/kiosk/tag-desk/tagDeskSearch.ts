@@ -84,14 +84,15 @@ export function tagDeskKeyChecker(field: TagDeskSearchField, words: TagDeskSearc
   const convert = (table: Record<string, string>) =>
     Boolean(table[last]) && entries.some((entry) => matchesTagDeskSearch(entry, words, field) && (entry.yomi ?? '').includes(word.slice(0, -1) + table[last]));
   let pressable: Set<string> | null = null;
-  const fixed: Record<string, () => boolean> = {
-    クリア: () => hasTagDeskWords(words),
-    '⌫': () => word !== '',
-    '゛': () => convert(dakuten),
-    '゜': () => convert(handakuten),
-  };
+  const fixed = new Map<string, () => boolean>([
+    ['クリア', () => hasTagDeskWords(words)],
+    ['⌫', () => word !== ''],
+    ['゛', () => convert(dakuten)],
+    ['゜', () => convert(handakuten)],
+  ]);
   return (key) => {
-    if (fixed[key]) return fixed[key]();
+    const check = fixed.get(key);
+    if (check) return check();
     if (!pressable) {
       const next = nextTagDeskChars(entries, words, field);
       pressable = new Set(next);
