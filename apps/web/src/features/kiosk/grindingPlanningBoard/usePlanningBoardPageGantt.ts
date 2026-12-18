@@ -233,7 +233,7 @@ export function usePlanningBoardPageGantt({
       if (members.some((member) => !member || member.standardHoursMissing || member.isCompleted || hasPendingSeiban(member.fseiban, true) ||
         (member.itemId !== item.itemId && (resolveGrindingPlanningBoardResource(member, 'alternate') ?? '未設定') !== targetResource))) return;
       const ranks = new Map(proposed.map((itemId, index) => [itemId, index + 1]));
-      enqueueWrite({ skipBoardRefresh: true, label: '資源CD', laneResources: [resolveGrindingPlanningBoardResource(item, 'alternate'), targetResource], successLabel: '資源CDと順番', itemIds: proposed,
+      enqueueWrite({ label: '資源CD', laneResources: [resolveGrindingPlanningBoardResource(item, 'alternate'), targetResource], successLabel: '資源CDと順番', itemIds: proposed,
         seibans: [...new Set(members.map((member) => member!.fseiban))], order: true,
         apply: (display) => ({ ...display, items: display.items.map((candidate) => {
           const moved = candidate.itemId === item.itemId ? applyOptimisticOverride(candidate, request) : candidate;

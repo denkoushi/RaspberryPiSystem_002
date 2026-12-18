@@ -195,7 +195,7 @@ export function PlanningBoardPage() {
   const invalidateBoard = () => { void queryClient.invalidateQueries({ ...planningBoardDataQueries, refetchType: 'none' }); };
   const refreshLoad = () => offline.enabled ? loadQuery.refetch() : queryClient.invalidateQueries({ queryKey: productionScheduleQueryKeys.grindingPlanningBoardLoadAll });
   const writeQueue = usePlanningBoardWriteQueue({
-    invalidateBoard, refreshLoad,
+    invalidateBoard,
     scope: `${rankScopeKey}:${dueSource}`,
     items: data?.items ?? EMPTY_ITEMS,
     order: data?.registeredFseibans ?? EMPTY_ORDER,
@@ -573,14 +573,14 @@ export function PlanningBoardPage() {
           return rank != null ? { ...candidate, alternateRank: rank } : candidate;
         }) };
       },
+      // The queue takes rank, pin, due and revisions from the response rows; reading each lane row marks it as one this save proves.
       save: async (context) => {
         const source = context.item(item); const target = context.item(targetItem);
         const response = await updateResourceOrderAsync({ scheduleSource, sourceRevision: context.sourceRevision, itemId: source.itemId,
           ...context.laneGuard(data.category, [resolveGrindingPlanningBoardResource(source, 'alternate')]),
           itemRevision: source.itemRevision, overrideVersion: source.version, targetItemId: target.itemId,
           targetItemRevision: target.itemRevision, targetOverrideVersion: target.version, placement });
-        return { ...response, items: response.items.map((ranked) => ({ ...context.item(affected.find((candidate) => candidate.itemId === ranked.itemId) ?? ranked),
-          alternateRank: ranked.alternateRank, itemRevision: ranked.itemRevision, version: ranked.version })) };
+        affected.forEach((candidate) => context.item(candidate)); return response;
       }
     });
   }, [allocation, data, enqueueWrite, rankMutationReady, scopeReady, scheduleSource, updateResourceOrderAsync, writeBlocked, hasPendingSeiban, ganttEnabled, rememberResourceOrder, snapshotResourceOrder, gate]);

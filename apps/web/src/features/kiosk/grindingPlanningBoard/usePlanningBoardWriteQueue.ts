@@ -41,6 +41,7 @@ export type PlanningBoardWriteContext = {
 export type PlanningBoardWrite = {
   label: string;
   successLabel?: string;
+  /** Load-neutral writes whose response carries every changed row and lane revision: skip the whole-board read after success. */
   skipBoardRefresh?: boolean;
   affectsLoad?: boolean;
   /** Direct manipulation already shows its result: no saving/saved notice. Failures are still reported. */
@@ -79,7 +80,6 @@ type Options = {
   /** savedSourceRevision: the board revision after this batch's own saves; load may be kept only if the refetch returns it. */
   refresh: (affectsLoad?: boolean, savedSourceRevision?: string) => Promise<unknown>;
   invalidateBoard?: () => void;
-  refreshLoad?: () => Promise<unknown>;
   onStart: (label: string) => void;
   onSuccess: (label: string) => void;
   onError: (error: unknown) => void;
@@ -93,7 +93,7 @@ const createState = (options: Options) => ({ scope: options.scope, writes: [] as
   requiredLanes: new Set<string>(), recovery: undefined as { abort: AbortController; done: Promise<boolean>; blocking: boolean } | undefined,
   refreshDependencies: [] as Array<(write: PlanningBoardWrite) => boolean>,
   refreshed: undefined as { board: RefreshedPlanningBoard; viewed: Options } | undefined,
-  saving: false, loadPending: false,
+  saving: false, unreadSaves: new Set<string>(),
   confirmedOrder: null as null | { order: string[]; uncheckedFseibans: string[]; sourceRevision: string; stale: Set<string> },
   sourceRevision: options.sourceRevision, savedRevision: undefined as string | undefined, staleRevisions: new Set<string>(),
   awaitingItems: new Map<string, { items: GrindingPlanningBoardItem[]; sourceRevision: string; stale: Map<string, Set<string>> }>(),
@@ -137,16 +137,13 @@ export function usePlanningBoardWriteQueue(options: Options) {
     current.refreshed = { board, viewed: latest.current };
     current.confirmed = keepNewerSavedItems(board.items, current.confirmed);
     current.confirmedOrder = null;
-    current.pieceSets.clear(); current.mountTimings.clear(); current.laneRevisions.clear();
+    current.pieceSets.clear(); current.mountTimings.clear(); current.laneRevisions.clear(); current.unreadSaves.clear();
     current.sourceRevision = board.sourceRevision; current.savedRevision = undefined; current.staleRevisions.clear();
     current.blocked = false; current.blockedAt = null; current.awaitingItems.clear(); current.requiredLanes.clear(); current.refreshDependencies = [];
     changed();
   }, [changed]);
 
-  const recover = useCallback((current: typeof state.current, affectsLoad?: boolean, read = () => {
-    if (affectsLoad !== false) current.loadPending = false;
-    return latest.current.refresh(affectsLoad);
-  }, blocking = true) => {
+  const recover = useCallback((current: typeof state.current, affectsLoad?: boolean, read = () => latest.current.refresh(affectsLoad), blocking = true) => {
     if (current.recovery) {
       if (blocking && !current.recovery.blocking) { current.recovery.blocking = true; changed(); }
       return current.recovery.done;
@@ -300,6 +297,8 @@ export function usePlanningBoardWriteQueue(options: Options) {
     current.writes = [];
     current.recovery?.abort.abort();
     state.current = createState(latest.current);
+    // No read followed these saves: the last read board still shows them unsaved.
+    for (const id of current.unreadSaves) { const saved = current.confirmed.get(id); if (saved) state.current.confirmed.set(id, saved); }
     changed();
   }), [gate, changed]);
 
@@ -311,19 +310,6 @@ export function usePlanningBoardWriteQueue(options: Options) {
       return [lane, saved?.superseded.has(hash) ? saved.revision : hash];
     }));
   }, []);
-
-  // Shelf placement waits for pending to fall between writes. Keep the load request
-  // pending across those short gaps without keeping the writer busy.
-  useEffect(() => {
-    const current = state.current;
-    if (!current.loadPending || current.running || current.recovery || current.blocked) return;
-    const timer = setTimeout(() => {
-      if (state.current !== current || current.running || current.recovery || !current.loadPending) return;
-      current.loadPending = false;
-      void latest.current.refreshLoad?.().catch(() => undefined);
-    }, 300);
-    return () => clearTimeout(timer);
-  }, [revision]);
 
   const enqueue = useCallback((write: PlanningBoardWrite): boolean => {
     if (!gate.attempt()) return false;
@@ -512,9 +498,9 @@ export function usePlanningBoardWriteQueue(options: Options) {
                 uncheckedFseibans: result.uncheckedFseibans ?? current.confirmedOrder?.uncheckedFseibans ?? latest.current.uncheckedFseibans ?? [],
                 sourceRevision: current.sourceRevision, stale };
             }
-            if (next.skipBoardRefresh) {
+            if (next.skipBoardRefresh && next.affectsLoad === false) {
+              for (const item of result.items ?? []) current.unreadSaves.add(item.itemId);
               latest.current.invalidateBoard?.();
-              current.loadPending ||= next.affectsLoad !== false;
             } else needsRefresh = true;
             if (next.onSaved?.(result, sentLanes) === false) failed = true;
             changed();
@@ -547,8 +533,6 @@ export function usePlanningBoardWriteQueue(options: Options) {
         }
         if (!isCurrent()) return;
         if (needsRefresh && !current.blocked) {
-          affectsLoad ||= current.loadPending;
-          current.loadPending = false;
           void latest.current.refresh(affectsLoad, current.sourceRevision).catch(() => undefined);
         }
         if (isCurrent() && !failed && !current.blocked && lastLabel !== null) latest.current.onSuccess(lastLabel);

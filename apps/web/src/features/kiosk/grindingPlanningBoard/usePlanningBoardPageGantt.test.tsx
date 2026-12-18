@@ -202,8 +202,7 @@ describe('gantt atomic resource move', () => {
     await h.finish();
     expect(h.result.current.history).toHaveLength(1);
     expect(h.result.current.history[0].restoreResources).toEqual([{ itemId: item.itemId, resourceCd: '300' }]);
-    // The move response already carries both lanes: no whole-board read after it.
-    expect(h.refresh).not.toHaveBeenCalled();
+    expect(h.refresh).toHaveBeenCalledExactlyOnceWith(true, 'source-0');
     h.unmount();
   });
   it('sends the mount seen at grab time with the move, not the one the current items show at drop time', async () => {
