@@ -112,23 +112,26 @@ function labels(text: string) {
   return text.match(labelPattern) ?? [];
 }
 
+// 引用を含む行を置き換え前後で返す。from は行内の置き換えの始まり。
 function rewrittenLines(masked: string, anchor: string, replacement: string) {
   const start = masked.indexOf(anchor);
   const lineStart = masked.lastIndexOf('\n', start - 1) + 1;
   const end = start + anchor.length;
   const lineEnd = masked.indexOf('\n', end);
-  return masked.slice(lineStart, start) + replacement + masked.slice(end, lineEnd < 0 ? masked.length : lineEnd);
+  const head = masked.slice(lineStart, start);
+  const tail = masked.slice(end, lineEnd < 0 ? masked.length : lineEnd);
+  return { before: head + anchor + tail, after: head + replacement + tail, from: head.length };
 }
 
-// 置き換えた所に触れる知識番号があるか(「番号17」の「番号」を「K」に、「K17と番号」を「次にK」に)。
-function referenceAtRewrite(masked: string, anchor: string, replacement: string) {
-  const start = masked.indexOf(anchor);
-  const from = start - (masked.lastIndexOf('\n', start - 1) + 1);
-  const to = from + replacement.length;
-  const line = halfWidth(rewrittenLines(masked, anchor, replacement));
-  return [...line.matchAll(referencePattern)].some(({ index, 0: ref }) => {
-    const end = index + ref.length;
-    return to > from ? index < to && end > from : index < from && end > from;
+// 置き換えの後に新しくできた知識番号があるか。置き換えの外にあって、置き換え前の同じ位置にもある番号だけを元からあるとみなす
+// (「番号17」の「番号」→「K」、「K17と番号」→「次にK」、「AK17」の「A」→「次に」はどれも弾く)。
+function newReferenceAtRewrite(lines: ReturnType<typeof rewrittenLines>, anchor: string, replacement: string) {
+  const original = new Set([...halfWidth(lines.before).matchAll(referencePattern)].map(m => `${m.index}:${m[0]}`));
+  const shift = replacement.length - anchor.length;
+  return [...halfWidth(lines.after).matchAll(referencePattern)].some(({ index, 0: ref }) => {
+    if (index + ref.length <= lines.from) return !original.has(`${index}:${ref}`);
+    if (index >= lines.from + replacement.length) return !original.has(`${index - shift}:${ref}`);
+    return true;
   });
 }
 
@@ -162,14 +165,15 @@ function validateOne(value: unknown, fields: Map<string, Field>, pageIndex: numb
 
   const knownNumbers = new Set(numbers(field.text));
   // 直しは置き換えた後の行で数を見る(「幅10mm」の「0mm」を「10mm」にすると「幅110mm」になる)。
-  const replacedLines = kind === 'REWRITE' && replacement ? rewrittenLines(field.masked, anchor, replacement) : replacement ?? '';
+  const rewritten = kind === 'REWRITE' && replacement ? rewrittenLines(field.masked, anchor, replacement) : null;
+  const replacedLines = rewritten?.after ?? replacement ?? '';
   // 知識番号と伏せ字は提案した文だけを見る(原文にある「R5で確認」を直しただけで弾かない)。
   for (const text of [note, replacement ?? '', ...(choices ?? [])]) {
     if (/専門知識/.test(text) || internalReferences(text).length) return 'internal_reference';
     if (labels(text).some(label => !originals.has(label))) return 'unknown_label';
   }
   // 置き換えた所に触れる知識番号ができる直しも弾く。
-  if (kind === 'REWRITE' && replacement && referenceAtRewrite(field.masked, anchor, replacement)) return 'internal_reference';
+  if (rewritten && replacement && newReferenceAtRewrite(rewritten, anchor, replacement)) return 'internal_reference';
   for (const text of [note, replacedLines, ...(choices ?? [])]) {
     for (const line of text.split(/[\r\n]/)) {
       if (line.includes('一般例')) continue;
