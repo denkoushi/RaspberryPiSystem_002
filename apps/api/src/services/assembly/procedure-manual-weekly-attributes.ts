@@ -1,3 +1,4 @@
+import { uniqueNonEmpty } from '@raspi-system/shared-types';
 import { Prisma } from '@prisma/client';
 import type { ProcedureManualPrintPayload } from '@raspi-system/shared-types';
 
@@ -21,7 +22,7 @@ const resourcePolicy = {
 };
 
 function summarize(values: string[]) {
-  const names = [...new Set(values.map((value) => value.trim()).filter(Boolean))]
+  const names = uniqueNonEmpty(values)
     .sort((a, b) => a.localeCompare(b, 'ja'));
   return (names.length > 3 ? [...names.slice(0, 3), 'ほか'] : names).join('・');
 }

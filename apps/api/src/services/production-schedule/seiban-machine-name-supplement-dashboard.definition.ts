@@ -1,10 +1,11 @@
+import { PRODUCTION_SCHEDULE_SEIBAN_MACHINE_NAME_SUPPLEMENT_GMAIL_SUBJECT } from '@raspi-system/shared-types';
 import { PRODUCTION_SCHEDULE_SEIBAN_MACHINE_NAME_SUPPLEMENT_DASHBOARD_ID } from './constants.js';
 
 export function buildProductionScheduleSeibanMachineNameSupplementDashboardDefinition() {
   return {
     name: 'ProductionSchedule_SeibanMachineNameSupplement',
     description: '生産日程 製番→機種名補完（Gmail件名: FHINMEI_MH_SH）',
-    gmailSubjectPattern: 'FHINMEI_MH_SH',
+    gmailSubjectPattern: PRODUCTION_SCHEDULE_SEIBAN_MACHINE_NAME_SUPPLEMENT_GMAIL_SUBJECT,
     enabled: true,
     ingestMode: 'APPEND' as const,
     dedupKeyColumns: [] as string[],

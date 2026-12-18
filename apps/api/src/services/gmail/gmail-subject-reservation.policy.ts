@@ -1,3 +1,4 @@
+import { PROCEDURE_MATERIAL_APP_GMAIL_SUBJECT } from '@raspi-system/shared-types';
 import type { ProductionSchedulePlant } from '../production-schedule/plant.js';
 import { ApiError } from '../../lib/errors.js';
 
@@ -22,7 +23,7 @@ const ITEM_INVENTORY_GMAIL_SUBJECTS = [
 ] as const;
 export const ITEM_INVENTORY_GMAIL_SUBJECT_TOKENS = ITEM_INVENTORY_GMAIL_SUBJECTS.map(({ token }) => token);
 
-export const PROCEDURE_MATERIAL_APP_GMAIL_SUBJECT = 'ProcedureMaterial';
+export { PROCEDURE_MATERIAL_APP_GMAIL_SUBJECT };
 export const PROCEDURE_MATERIAL_GMAIL_SUBJECT_TOKENS = ['[Procedure-material]'] as const;
 
 const RESERVED_GMAIL_SUBJECTS = [

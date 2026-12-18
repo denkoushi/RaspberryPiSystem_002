@@ -1,3 +1,4 @@
+import { uniqueNonEmpty } from '@raspi-system/shared-types';
 import { prisma } from '../../../lib/prisma.js';
 import { PRODUCTION_SCHEDULE_DASHBOARD_ID } from '../constants.js';
 import {
@@ -44,13 +45,7 @@ export async function loadActualHoursReadContext(params: {
   strategy?: ActualHoursPerPieceStrategy;
 }): Promise<ActualHoursReadContext> {
   const actualHoursLocationCandidates = resolveActualHoursLocationCandidates(params.locationKey);
-  const normalizedResourceCds = Array.from(
-    new Set(
-      (params.resourceCds ?? [])
-        .map((resourceCd) => resourceCd.trim())
-        .filter((resourceCd) => resourceCd.length > 0)
-    )
-  );
+  const normalizedResourceCds = uniqueNonEmpty(params.resourceCds ?? []);
 
   const [featureRowsWithLocation, resourceCodeMappings, resourceGroupCandidatesByResourceCd] = await Promise.all([
     prisma.productionScheduleActualHoursFeature.findMany({

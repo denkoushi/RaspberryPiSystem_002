@@ -6,6 +6,11 @@ import {
   UserStatus,
   MeasuringInstrumentStatus
 } from '@prisma/client';
+import {
+  PRODUCTION_SCHEDULE_FKOBAINO_DASHBOARD_ID,
+  PRODUCTION_SCHEDULE_FKOBAINO_GMAIL_SUBJECT,
+  PRODUCTION_SCHEDULE_SEIBAN_MACHINE_NAME_SUPPLEMENT_DASHBOARD_ID
+} from '@raspi-system/shared-types';
 import bcrypt from 'bcryptjs';
 import { readFile } from 'node:fs/promises';
 import { dirname, resolve } from 'node:path';
@@ -77,7 +82,7 @@ async function main() {
   const productionScheduleGmailSubjectPattern = '生産日程_三島_研削工程';
   const productionScheduleFkojunstDashboardId = '9e4f2c1a-8b7d-4e6f-a5c4-1d2e3f4a5b6c';
   const productionScheduleFkojunstSubjectPattern = 'FKOJUNST';
-  const productionScheduleSeibanMachineNameSupplementDashboardId = 'e2f3a4b5-c6d7-4e8f-9a0b-1c2d3e4f5a6b';
+  const productionScheduleSeibanMachineNameSupplementDashboardId = PRODUCTION_SCHEDULE_SEIBAN_MACHINE_NAME_SUPPLEMENT_DASHBOARD_ID;
   const productionScheduleOrderSupplementDashboardDefinition =
     buildProductionScheduleOrderSupplementDashboardDefinition();
   const productionScheduleFkojunstDashboardDefinition = {
@@ -366,8 +371,8 @@ async function main() {
   });
 
   // 購買 FKOBAINO（現品票の注文番号 = 購買ナンバー）CSVダッシュボード
-  const productionScheduleFkobainoDashboardId = 'c3d4e5f6-a7b8-49c0-d1e2-f3a4b5c6d7e8';
-  const productionScheduleFkobainoSubjectPattern = 'FKOBAINO';
+  const productionScheduleFkobainoDashboardId = PRODUCTION_SCHEDULE_FKOBAINO_DASHBOARD_ID;
+  const productionScheduleFkobainoSubjectPattern = PRODUCTION_SCHEDULE_FKOBAINO_GMAIL_SUBJECT;
   const productionScheduleFkobainoDashboardDefinition = {
     name: 'PurchaseOrder_FKOBAINO',
     description: '購買照会（Gmail件名: FKOBAINO）',

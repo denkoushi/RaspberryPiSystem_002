@@ -1,10 +1,11 @@
+import { PRODUCTION_SCHEDULE_FKOJUNST_STATUS_MAIL_GMAIL_SUBJECT } from '@raspi-system/shared-types';
 import { PRODUCTION_SCHEDULE_FKOJUNST_STATUS_MAIL_DASHBOARD_ID } from './constants.js';
 
 export function buildProductionScheduleFkojunstStatusMailDashboardDefinition() {
   return {
     name: 'ProductionSchedule_FKOJUNST_Status',
     description: '生産日程 工順ステータス（Gmail件名: FKOJUNST_Status）',
-    gmailSubjectPattern: 'FKOJUNST_Status',
+    gmailSubjectPattern: PRODUCTION_SCHEDULE_FKOJUNST_STATUS_MAIL_GMAIL_SUBJECT,
     enabled: true,
     ingestMode: 'DEDUP' as const,
     dedupKeyColumns: ['FKOJUN', 'FKOTEICD', 'FSEZONO', 'FUPDTEDT'],

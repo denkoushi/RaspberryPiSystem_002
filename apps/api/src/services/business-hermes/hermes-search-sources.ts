@@ -1,3 +1,4 @@
+import { uniqueNonEmpty } from '@raspi-system/shared-types';
 import type { KnowledgeProcedureDocument, KnowledgeProcedureSummary } from '@raspi-system/shared-types';
 
 import type { createTorqueTrainingSourceReaders } from '../torque-training/torque-training-hermes-source.service.js';
@@ -27,7 +28,7 @@ export function registeredSourceReaders(context: ReaderContext, ids: RetrievalSo
 }
 
 export function retrievalSourceIdsFromEnv(env: NodeJS.ProcessEnv = process.env): RetrievalSourceId[] {
-  const ids = [...new Set((env.HERMES_RETRIEVAL_SOURCES ?? '').split(',').map(id => id.trim()).filter(Boolean))];
+  const ids = uniqueNonEmpty((env.HERMES_RETRIEVAL_SOURCES ?? '').split(','));
   if (!ids.length) return ['nonconformity'];
   return ids.map(id => {
     const known = RETRIEVAL_SOURCE_IDS.find(sourceId => sourceId === id);

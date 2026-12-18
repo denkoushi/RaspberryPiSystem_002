@@ -1,10 +1,11 @@
+import { PRODUCTION_SCHEDULE_CUSTOMER_SCAW_GMAIL_SUBJECT } from '@raspi-system/shared-types';
 import { PRODUCTION_SCHEDULE_CUSTOMER_SCAW_DASHBOARD_ID } from './constants.js';
 
 export function buildProductionScheduleCustomerScawDashboardDefinition() {
   return {
     name: 'ProductionSchedule_CustomerSCAW',
     description: '生産日程 製番→顧客名（Gmail件名: CustomerSCAW）',
-    gmailSubjectPattern: 'CustomerSCAW',
+    gmailSubjectPattern: PRODUCTION_SCHEDULE_CUSTOMER_SCAW_GMAIL_SUBJECT,
     enabled: true,
     ingestMode: 'APPEND' as const,
     dedupKeyColumns: [] as string[],

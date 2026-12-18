@@ -1,3 +1,5 @@
+import { uniqueNonEmpty } from '@raspi-system/shared-types';
+
 import type { CsvDashboard } from '../../../api/client';
 
 export type CsvDashboardTableFormState = {
@@ -233,14 +235,7 @@ export function applyDisplayNameChange(
 }
 
 export function parseCsvHeaderCandidatesInput(input: string): string[] {
-  return Array.from(
-    new Set(
-      input
-        .split(',')
-        .map((val) => val.trim())
-        .filter((val) => val.length > 0)
-    )
-  );
+  return uniqueNonEmpty(input.split(','));
 }
 
 /** 列の定義と「表に出すか・出す順」を 1 行にまとめた表示用の形 */

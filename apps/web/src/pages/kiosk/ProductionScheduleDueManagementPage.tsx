@@ -1,4 +1,4 @@
-import { normalizeKioskProductionScheduleSearchHistory as normalizeHistoryList } from '@raspi-system/shared-types';
+import { normalizeKioskProductionScheduleSearchHistory as normalizeHistoryList, uniqueNonEmpty } from '@raspi-system/shared-types';
 import { isAxiosError } from 'axios';
 import { useEffect, useMemo, useRef, useState } from 'react';
 
@@ -263,14 +263,7 @@ export function ProductionScheduleDueManagementPage() {
     const base = isDailyPlanDirty
       ? orderedPlanFseibans
       : (dailyPlanQuery.data?.orderedFseibans ?? triageQuery.data?.selectedFseibans ?? []);
-    const next: string[] = [];
-    const seen = new Set<string>();
-    base.forEach((fseiban) => {
-      const normalized = fseiban.trim();
-      if (!normalized || seen.has(normalized)) return;
-      seen.add(normalized);
-      next.push(normalized);
-    });
+    const next = uniqueNonEmpty(base);
     if (next.join('\u0000') !== orderedPlanFseibans.join('\u0000')) {
       setOrderedPlanFseibans(next);
     }

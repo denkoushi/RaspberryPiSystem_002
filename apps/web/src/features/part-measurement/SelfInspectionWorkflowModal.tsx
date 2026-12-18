@@ -1,3 +1,4 @@
+import { uniqueNonEmpty } from '@raspi-system/shared-types';
 import clsx from 'clsx';
 import { useEffect, useMemo, useState } from 'react';
 
@@ -39,7 +40,7 @@ export function SelfInspectionWorkflowModal({
 }: Props) {
   const resourceOptions = useMemo(() => {
     if (!target) return [];
-    const options = [...new Set((target.selfInspectionResourceCds ?? []).map((cd) => cd.trim()).filter(Boolean))];
+    const options = uniqueNonEmpty(target.selfInspectionResourceCds ?? []);
     if (target.selfInspectionResourceCd?.trim() && !options.includes(target.selfInspectionResourceCd.trim())) {
       options.push(target.selfInspectionResourceCd.trim());
     }

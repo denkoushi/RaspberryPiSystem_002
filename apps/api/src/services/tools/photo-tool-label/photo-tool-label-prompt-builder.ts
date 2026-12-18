@@ -1,8 +1,9 @@
+import { uniqueNonEmpty } from '@raspi-system/shared-types';
 /**
  * VLM ユーザー文の組み立て。補助文は画像優先を明示し、誤誘導リスクを抑える。
  */
 export function buildShadowAssistedUserPrompt(baseUserPrompt: string, candidateLabels: string[]): string {
-  const uniq = [...new Set(candidateLabels.map((s) => s.trim()).filter(Boolean))];
+  const uniq = uniqueNonEmpty(candidateLabels);
   if (uniq.length === 0) {
     return baseUserPrompt;
   }

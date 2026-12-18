@@ -1,5 +1,6 @@
-import { normalizeKioskProductionScheduleSearchHistory as normalizeHistoryList } from '@raspi-system/shared-types';
+import { normalizeKioskProductionScheduleSearchHistory as normalizeHistoryList , uniqueNonEmpty } from '@raspi-system/shared-types';
 import { useMemo } from 'react';
+
 
 import { toHalfWidthAscii } from './machineName';
 
@@ -18,15 +19,6 @@ type Params = {
 
 export { normalizeHistoryList };
 
-const normalizeUniqueStrings = (items: string[]) => {
-  const unique = new Set<string>();
-  items
-    .map((item) => item.trim())
-    .filter((item) => item.length > 0)
-    .forEach((item) => unique.add(item));
-  return Array.from(unique);
-};
-
 export const useProductionScheduleQueryParams = ({
   activeQueries,
   activeResourceCds,
@@ -39,15 +31,15 @@ export const useProductionScheduleQueryParams = ({
   selectedOrderNumbers,
   history
 }: Params) => {
-  const normalizedActiveQueries = useMemo(() => normalizeUniqueStrings(activeQueries), [activeQueries]);
-  const normalizedResourceCds = useMemo(() => normalizeUniqueStrings(activeResourceCds), [activeResourceCds]);
+  const normalizedActiveQueries = useMemo(() => uniqueNonEmpty(activeQueries), [activeQueries]);
+  const normalizedResourceCds = useMemo(() => uniqueNonEmpty(activeResourceCds), [activeResourceCds]);
   const normalizedAssignedOnlyCds = useMemo(
-    () => normalizeUniqueStrings(activeResourceAssignedOnlyCds),
+    () => uniqueNonEmpty(activeResourceAssignedOnlyCds),
     [activeResourceAssignedOnlyCds]
   );
   const normalizedHistory = useMemo(() => normalizeHistoryList(history), [history]);
   const normalizedSelectedOrderNumbers = useMemo(
-    () => normalizeUniqueStrings(selectedOrderNumbers),
+    () => uniqueNonEmpty(selectedOrderNumbers),
     [selectedOrderNumbers]
   );
   const selectedResourceCategory = useMemo<'grinding' | 'cutting' | undefined>(() => {

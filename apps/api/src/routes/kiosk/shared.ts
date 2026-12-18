@@ -11,6 +11,7 @@ import {
   type CredentialIdentity,
   type LocationScopeContext
 } from '../../lib/location-scope-resolver.js';
+import { uniqueNonEmpty } from '@raspi-system/shared-types';
 import { env } from '../../config/env.js';
 import { getKioskRateLimitService } from '../../services/security/kiosk-rate-limit.service.js';
 
@@ -18,14 +19,7 @@ export { normalizeClientKey };
 
 export const parseCsvList = (value: string | undefined): string[] => {
   if (!value) return [];
-  return Array.from(
-    new Set(
-      value
-        .split(',')
-        .map((token) => token.trim())
-        .filter((token) => token.length > 0)
-    )
-  );
+  return uniqueNonEmpty(value.split(','));
 };
 
 export const getWebRTCCallExcludeClientIds = (): Set<string> =>

@@ -8,6 +8,7 @@ import { getGrindingPlanningBoardResourceMinutes } from './grinding-planning-boa
 import { resolveRequiredMinutes } from './grinding-planning-board-required-minutes.js';
 import { SESSAKU_PIECE_INCLUDE_SETUP_SQL, SESSAKU_PIECE_LOAD_JOINS_SQL } from './sessaku-pieces/piece-load.sql.js';
 import { Prisma } from '@prisma/client';
+import { uniqueNonEmpty } from '@raspi-system/shared-types';
 import { isSamePlanningGenerationIgnoringScheduleImport } from './grinding-planning-board/generation-compare.js';
 import type {
   GrindingPlanningBoardResourceMinutesResponse,
@@ -529,7 +530,7 @@ async function readMaterializedLoadAggregates(
 async function readBaseGrindingPlanningBoardLoadSummary(
   params: ReadGrindingPlanningBoardLoadSummaryParams
 ): Promise<GrindingPlanningBoardLoadSummary> {
-  const winnerRowIds = [...new Set((params.winnerRowIds ?? []).map((id) => id.trim()).filter(Boolean))].sort();
+  const winnerRowIds = uniqueNonEmpty(params.winnerRowIds ?? []).sort();
   if (params.leaderboardMaterializedBaseWhere === undefined && winnerRowIds.length === 0) {
     return addPlanningTestBarLoad({ load: [], unknownRequiredMinutesCount: 0 }, params);
   }

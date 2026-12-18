@@ -1,3 +1,4 @@
+import { uniqueNonEmpty } from '@raspi-system/shared-types';
 import { Prisma } from '@prisma/client';
 
 import { prisma } from '../../lib/prisma.js';
@@ -24,7 +25,7 @@ export async function findMasterFhinmeiByMatchKey(matchKeyFhinCd: string): Promi
  * （括弧除去 + 末尾数値枝番除去 — `normalizePurchaseFhinCdForMatching` と同一）
  */
 export async function findMasterFhinmeisByMatchKey(matchKeyFhinCds?: string[]): Promise<Record<string, string | null>> {
-  const keys = Array.from(new Set((matchKeyFhinCds ?? []).map((value) => value.trim()).filter((value) => value.length > 0)));
+  const keys = uniqueNonEmpty(matchKeyFhinCds ?? []);
   if (matchKeyFhinCds && keys.length === 0) {
     return {};
   }
@@ -71,7 +72,7 @@ export async function findMasterFhinmeiByNormalizedFhinCd(normalizedFhinCd: stri
 export async function findMasterFhinmeisByNormalizedFhinCd(
   normalizedFhinCds?: string[]
 ): Promise<Record<string, string | null>> {
-  const keys = Array.from(new Set((normalizedFhinCds ?? []).map((value) => value.trim()).filter((value) => value.length > 0)));
+  const keys = uniqueNonEmpty(normalizedFhinCds ?? []);
   if (normalizedFhinCds && keys.length === 0) {
     return {};
   }

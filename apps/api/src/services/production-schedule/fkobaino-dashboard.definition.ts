@@ -1,10 +1,11 @@
+import { PRODUCTION_SCHEDULE_FKOBAINO_GMAIL_SUBJECT } from '@raspi-system/shared-types';
 import { PRODUCTION_SCHEDULE_FKOBAINO_DASHBOARD_ID } from './constants.js';
 
 export function buildProductionScheduleFkobainoDashboardDefinition() {
   return {
     name: 'PurchaseOrder_FKOBAINO',
     description: '購買照会（Gmail件名: FKOBAINO）',
-    gmailSubjectPattern: 'FKOBAINO',
+    gmailSubjectPattern: PRODUCTION_SCHEDULE_FKOBAINO_GMAIL_SUBJECT,
     enabled: true,
     ingestMode: 'DEDUP' as const,
     dedupKeyColumns: ['FKOBAINO', 'FHINCD', 'FSEIBAN'],

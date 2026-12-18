@@ -1,7 +1,9 @@
+import { uniqueNonEmpty } from '@raspi-system/shared-types';
+
 import type { InventoryOptionField } from '../../../../api/client';
 
 export function splitToolValues(value: string): string[] {
-  return [...new Set(value.split('・').map((part) => part.trim()).filter(Boolean))];
+  return uniqueNonEmpty(value.split('・'));
 }
 
 export function joinToolValues(values: string[]): string {

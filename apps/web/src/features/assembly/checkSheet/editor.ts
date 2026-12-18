@@ -1,3 +1,5 @@
+import { uniqueNonEmpty } from '@raspi-system/shared-types';
+
 import type {
   KnowledgePositionRank,
   AssemblyCheckSheetItemProposal,
@@ -58,7 +60,7 @@ export function buildSavePayload(importId: string, proposal: AssemblyCheckSheetP
         .filter(([, cell]) => cell.trim()).map(([key, cell]) => [key, cell.trim().toUpperCase()])),
       items: proposal.items.map((item) => ({
         ...item,
-        roleKeys: [...new Set(item.roleKeys.map((key) => key.trim()).filter(Boolean))],
+        roleKeys: uniqueNonEmpty(item.roleKeys),
         inputSpec: {
           ...item.inputSpec,
           ...(item.inputSpec.options ? { options: item.inputSpec.options.map((option) => option.trim()).filter(Boolean) } : {})

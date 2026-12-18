@@ -1,4 +1,5 @@
 import cron, { validate } from 'node-cron';
+import { uniqueNonEmpty } from '@raspi-system/shared-types';
 import { logger } from '../../../lib/logger.js';
 import { env } from '../../../config/env.js';
 import { evaluateDueManagementLearningReport } from '../due-management-learning-evaluator.service.js';
@@ -11,15 +12,7 @@ import { TuningHistoryRepository } from '../repositories/tuning-history.reposito
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
-const parseLocations = (value: string): string[] =>
-  Array.from(
-    new Set(
-      value
-        .split(',')
-        .map((item) => item.trim())
-        .filter((item) => item.length > 0)
-    )
-  );
+const parseLocations = (value: string): string[] => uniqueNonEmpty(value.split(','));
 
 const averageBottleneckStagnation = (report: {
   summary: { avgTopKPrecision: number; avgSpearmanRho: number };

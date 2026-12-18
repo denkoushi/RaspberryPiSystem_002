@@ -1,3 +1,4 @@
+import { uniqueNonEmpty } from '@raspi-system/shared-types';
 import type { BackupConfig } from '../backup-config.js';
 import { GmailSenderVerificationSession } from '../../gmail/gmail-sender-verification-session.js';
 import { GmailSenderRejectedError } from '../../gmail/gmail-sender-verification.js';
@@ -566,9 +567,7 @@ export class GmailStorageProvider implements StorageProvider {
     subjectPatterns: string[]
   ): Promise<Record<string, Array<{ buffer: Buffer; messageId: string; messageSubject: string; receivedAt: Date | null }>>> {
     return await this.handleAuthError(async (gmailClient) => {
-      const uniquePatterns = Array.from(
-        new Set(subjectPatterns.map((v) => v.trim()).filter((v) => v.length > 0))
-      );
+      const uniquePatterns = uniqueNonEmpty(subjectPatterns);
       const grouped: Record<
         string,
         Array<{ buffer: Buffer; messageId: string; messageSubject: string; receivedAt: Date | null }>

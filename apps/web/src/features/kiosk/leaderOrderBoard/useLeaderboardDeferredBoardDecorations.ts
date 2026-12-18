@@ -1,3 +1,4 @@
+import { uniqueNonEmpty } from '@raspi-system/shared-types';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import {
@@ -34,17 +35,6 @@ function getLeaderboardRowId(row: Pick<ProductionScheduleRow, 'id'>): string {
   return row.id.trim();
 }
 
-function uniqueNonEmpty(values: readonly string[]): string[] {
-  const seen = new Set<string>();
-  const out: string[] = [];
-  for (const value of values) {
-    const v = value.trim();
-    if (v.length === 0 || seen.has(v)) continue;
-    seen.add(v);
-    out.push(v);
-  }
-  return out;
-}
 
 function chunkRowIds(rowIds: readonly string[], size: number): string[][] {
   if (size <= 0) return rowIds.length > 0 ? [[...rowIds]] : [];

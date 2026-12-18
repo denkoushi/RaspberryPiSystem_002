@@ -1,3 +1,5 @@
+import { uniqueNonEmpty } from '@raspi-system/shared-types';
+
 import { partitionLeaderboardCompositeRowsBySlotOrder } from '../mergeLeaderboardBoardContinueResponse';
 
 import type {
@@ -16,13 +18,7 @@ function readRowFseiban(row: ProductionScheduleRow): string {
 }
 
 export function normalizeLeaderboardSeibanOrTokens(seibanTokens: readonly string[]): string[] {
-  return Array.from(
-    new Set(
-      seibanTokens
-        .map((s) => s.trim())
-        .filter((s) => s.length > 0)
-    )
-  );
+  return uniqueNonEmpty(seibanTokens);
 }
 
 function rowMatchesSeibanOr(row: ProductionScheduleRow, tokenSet: ReadonlySet<string>): boolean {

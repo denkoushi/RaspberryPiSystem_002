@@ -1,3 +1,4 @@
+import { uniqueNonEmpty } from '@raspi-system/shared-types';
 import { SEIBAN_MACHINE_NAME_UNREGISTERED_LABEL } from '../production-schedule/constants.js';
 import { resolveSeibanMachineDisplayNamesBatched } from '../production-schedule/seiban-machine-display-names.service.js';
 
@@ -13,7 +14,7 @@ export async function resolveMachineNameForPurchaseLookup(seibanRaw: string): Pr
  * 購買照会用: 製番集合の機種名をまとめて解決し、未解決は空文字に揃える。
  */
 export async function resolveMachineNamesForPurchaseLookup(rawSeibans: string[]): Promise<Record<string, string>> {
-  const unique = Array.from(new Set(rawSeibans.map((value) => value.trim()).filter((value) => value.length > 0)));
+  const unique = uniqueNonEmpty(rawSeibans);
   if (unique.length === 0) {
     return {};
   }

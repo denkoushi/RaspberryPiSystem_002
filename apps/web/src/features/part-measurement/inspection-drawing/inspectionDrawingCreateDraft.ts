@@ -1,4 +1,4 @@
-import { normalizeInspectionDrawingDepthMode } from '@raspi-system/shared-types';
+import { normalizeInspectionDrawingDepthMode, uniqueNonEmpty } from '@raspi-system/shared-types';
 
 import { mapTemplateFixedCountToFormString } from '../selfInspectionTemplateForm';
 
@@ -120,15 +120,7 @@ export function normalizeFhincdForTemplateKey(raw: string): string {
 }
 
 export function normalizeUniqueInspectionDrawingResourceCds(raw: string[]): string[] {
-  const seen = new Set<string>();
-  const values: string[] = [];
-  for (const item of raw) {
-    const value = item.trim();
-    if (!value || seen.has(value)) continue;
-    seen.add(value);
-    values.push(value);
-  }
-  return values.sort((a, b) => a.localeCompare(b, 'ja'));
+  return uniqueNonEmpty(raw).sort((a, b) => a.localeCompare(b, 'ja'));
 }
 
 function normalizeNullableId(raw: string | null | undefined): string | null {

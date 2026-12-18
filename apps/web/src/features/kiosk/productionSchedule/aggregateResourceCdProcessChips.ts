@@ -1,3 +1,5 @@
+import { uniqueNonEmpty } from '@raspi-system/shared-types';
+
 /**
  * 進捗 overview / 順位ボードで共有する資源 CD 単位チップデータの集約（純関数）。
  * 「同一 resourceCd で AND 完了・名称は順序安定でマージ」ルールのみを担当する。
@@ -20,18 +22,6 @@ type AggBucket = {
   allCompleted: boolean;
   resourceNames: string[];
 };
-
-function mergeUniqueSequential(names?: readonly string[]): string[] {
-  const out: string[] = [];
-  const seen = new Set<string>();
-  for (const n of names ?? []) {
-    const t = n.trim();
-    if (!t.length || seen.has(t)) continue;
-    seen.add(t);
-    out.push(t);
-  }
-  return out;
-}
 
 function appendUniqueSequential(base: readonly string[], add?: readonly string[]): string[] {
   const out = [...base];
@@ -63,7 +53,7 @@ export function aggregateResourceCdProcessChips(
     if (!existing) {
       map.set(cd, {
         allCompleted: proc.isCompleted,
-        resourceNames: mergeUniqueSequential(proc.resourceNames)
+        resourceNames: uniqueNonEmpty(proc.resourceNames ?? [])
       });
       continue;
     }

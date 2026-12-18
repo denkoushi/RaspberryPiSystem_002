@@ -1,3 +1,4 @@
+import { uniqueNonEmpty } from '@raspi-system/shared-types';
 import { Prisma } from '@prisma/client';
 
 import { ApiError } from '../../lib/errors.js';
@@ -408,7 +409,7 @@ export class TagDeskService {
       prisma.measuringInstrumentGenre.findMany({ orderBy: { name: 'asc' }, select: { id: true, name: true } }),
       prisma.knowledgePositionRank.findMany({ select: { positionName: true, rank: true } })
     ]);
-    const uniqueNames = (values: Array<string | null>) => [...new Set(values.map((value) => value?.trim()).filter((value): value is string => Boolean(value)))]
+    const uniqueNames = (values: Array<string | null>) => uniqueNonEmpty(values)
       .sort((a, b) => a.localeCompare(b, 'ja'));
     const divisions = uniqueNames(employees.map((employee) => employee.department));
     const sections = [...new Map(employees.flatMap((employee) => {
