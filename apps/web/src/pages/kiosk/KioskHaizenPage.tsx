@@ -71,11 +71,11 @@ export function KioskHaizenPage() {
     const rect = element.getBoundingClientRect();
     tooltipTimer.current = setTimeout(() => setTooltip({ shelf, rect }), 150);
   };
-  const shelves = useMemo(() => {
+  const { shelves, shelfByCode } = useMemo(() => {
     const registered = new Map<string, MobilePlacementRegisteredShelfEntry>((master.data?.shelves ?? []).map(shelf => [shelf.shelfCodeRaw, shelf]));
     // Legacy branches can reference shelves absent from today's master; their location must remain reachable.
     for (const row of rows) if (!registered.has(row.shelfCodeRaw)) registered.set(row.shelfCodeRaw, { shelfCodeRaw: row.shelfCodeRaw, isStructured: false, displayLabel: UNREGISTERED_SHELF_LABEL });
-    return [...registered.values()].sort((a, b) => a.shelfCodeRaw.localeCompare(b.shelfCodeRaw, 'ja', { numeric: true }));
+    return { shelves: [...registered.values()].sort((a, b) => a.shelfCodeRaw.localeCompare(b.shelfCodeRaw, 'ja', { numeric: true })), shelfByCode: registered };
   }, [master.data, rows]);
   const grouped = useMemo(() => {
     const byShelf = new Map<string, HaizenOverviewRow[]>();
@@ -92,7 +92,6 @@ export function KioskHaizenPage() {
   const hitIds = useMemo(() => new Set(hits.map(row => `${row.source}:${row.id}`)), [hits]);
   const hitShelves = useMemo(() => new Set(hits.map(row => row.shelfCodeRaw)), [hits]);
   const visibleShelves = shelves.filter(shelf => !query || hitShelves.has(shelf.shelfCodeRaw));
-  const shelfByCode = useMemo(() => new Map(shelves.map(shelf => [shelf.shelfCodeRaw, shelf])), [shelves]);
   const unplacedRows = useMemo<HaizenListRow[]>(() => (includeUnplaced ? buildHaizenUnplacedRows(unplaced.data ?? []) : []), [includeUnplaced, unplaced.data]);
   const orderedListRows = useMemo<HaizenListRow[]>(() => listOrder === 'shelf'
     ? shelves.flatMap(shelf => grouped.byShelf.get(shelf.shelfCodeRaw) ?? [])
