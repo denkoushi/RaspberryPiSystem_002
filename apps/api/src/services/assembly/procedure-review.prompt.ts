@@ -104,6 +104,12 @@ function internalReferences(text: string): string[] {
   return halfWidth(text).match(/(?<![a-zA-Z0-9])[KR]\d+(?![a-zA-Z0-9])/g) ?? [];
 }
 
+function countBy(values: string[]) {
+  const counts = new Map<string, number>();
+  for (const value of values) counts.set(value, (counts.get(value) ?? 0) + 1);
+  return counts;
+}
+
 const labelPattern = /〈作業者[A-Z]+〉/g;
 
 function labels(text: string) {
@@ -156,8 +162,10 @@ function validateOne(value: unknown, fields: Map<string, Field>, pageIndex: numb
   }
   // 置き換えの境目で新しく知識番号ができる直し(「番号17」の「番号」を「K」に)も弾く。
   if (kind === 'REWRITE') {
-    const existing = internalReferences(rewrittenLines(field.masked, anchor, anchor));
-    if (internalReferences(replacedLines).some(ref => !existing.includes(ref))) return 'internal_reference';
+    // 数で比べる(「K17と番号17」の「番号」を「K」にして K17 が増える場合も弾く)。
+    const before = countBy(internalReferences(rewrittenLines(field.masked, anchor, anchor)));
+    const after = countBy(internalReferences(replacedLines));
+    if ([...after].some(([ref, count]) => count > (before.get(ref) ?? 0))) return 'internal_reference';
   }
   for (const text of [note, replacedLines, ...(choices ?? [])]) {
     for (const line of text.split(/[\r\n]/)) {
