@@ -531,6 +531,10 @@ export function useWebRTC(options: UseWebRTCOptions = {}) {
 
       // ビデオストリームを取得（マイクが利用できない端末でもビデオのみで継続できるように）
       const videoStream = await getVideoStream();
+      if (peerConnectionRef.current !== pcForVideo) {
+        stopCameraStream(videoStream);
+        return;
+      }
 
       if (!videoStream || videoStream.getVideoTracks().length === 0) {
         throw new Error('ビデオストリームの取得に失敗しました');

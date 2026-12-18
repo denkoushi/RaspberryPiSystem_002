@@ -313,6 +313,24 @@ it.each([true, false])('keeps the agent target at the onset of finger approach (
   }
 });
 
+it('selects the destination when the fingers keep approaching while moving between buttons', () => {
+  const gesture = createSelfInspectionFingerGesture();
+  const a = document.createElement('button');
+  const b = document.createElement('button');
+  const resolve = (x: number) => x < window.innerWidth / 2 - 40 ? b : a;
+  const frame = (hand: HandLandmarkerResult, capturedAt: number) => gesture({ ...hand, capturedAt }, 500, false, resolve)!;
+  for (let i = 0; i <= 6; i++) expect(frame(palm, i * 33).target).toBe(a);
+  for (let i = 1; i <= 14; i++) {
+    const approaching = moved(palm, i * 0.009);
+    const hand = approaching.landmarks[0];
+    hand[4] = { ...hand[8], x: hand[8].x + 0.15 - i * 0.007 };
+    frame(approaching, (6 + i) * 33);
+  }
+  const closed = moved(pinch, 14 * 0.009);
+  for (let i = 21; i < 27; i++) frame(closed, i * 33);
+  expect(frame(closed, 27 * 33)).toMatchObject({ target: b, pinchStart: true });
+});
+
 it('tolerates an isolated wrong fist or palm frame in a 190 ms agent hold', () => {
   const gesture = createSelfInspectionFingerGesture();
   const frame = (hand: HandLandmarkerResult, capturedAt: number) => gesture({ ...hand, capturedAt }, 0, false)!;

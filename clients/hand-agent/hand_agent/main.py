@@ -45,7 +45,8 @@ class Stream:
         self.stopping = False
         self.camera_open = False
         self.dynamic_framerate = None
-        self.error = None
+        self.capture_error = None
+        self.inference_error = None
         self.times = deque(maxlen=60)
         self.durations = deque(maxlen=60)
         self.frames = asyncio.Queue(maxsize=1)
@@ -68,7 +69,7 @@ class Stream:
         return dict(cameraOpen=self.camera_open, fps=round(fps, 2),
                     inferenceMs=round(median(self.durations), 2) if self.durations else None,
                     model=self.config.model, threads=self.config.threads,
-                    dynamicFramerate=self.dynamic_framerate, lastError=self.error,
+                    dynamicFramerate=self.dynamic_framerate, lastError=self.capture_error or self.inference_error,
                     restPort=self.config.rest_port)
 
     async def capture(self):
@@ -86,11 +87,11 @@ class Stream:
                     ok, frame = await asyncio.to_thread(cap.read)
                     if not ok or frame.shape[:2] != (240, 320):
                         raise OSError("Expected a 320x240 camera frame")
-                    self.error = None
+                    self.capture_error = None
                     if self.clients:
                         put_latest(self.frames, (frame, time_ns() // 1_000_000, monotonic()))
             except Exception as error:
-                self.error = str(error)
+                self.capture_error = str(error) or type(error).__name__
             finally:
                 self.camera_open = False
                 if cap is not None:
@@ -119,7 +120,7 @@ class Stream:
                         last_palm = captured
                     start = monotonic()
                     landmarks = await asyncio.to_thread(tracker.process, frame)
-                    self.error = None
+                    self.inference_error = None
                     end = monotonic()
                     if landmarks:
                         last_hand = captured
@@ -135,7 +136,7 @@ class Stream:
                 for queue in self.clients:
                     put_latest(queue, (info, captured, jpeg))
             except Exception as error:
-                self.error = str(error)
+                self.inference_error = str(error) or type(error).__name__
                 tracker = None
                 await asyncio.sleep(1)
 

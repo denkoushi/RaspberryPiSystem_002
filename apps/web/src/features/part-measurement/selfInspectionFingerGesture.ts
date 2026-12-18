@@ -47,6 +47,8 @@ type Sample = { at: number; x: number; y: number; ratio: number; imageRatio: num
 const DEAD_ZONE = 0.005;
 const LOW_GAIN = 820;
 const AIM_RADIUS = 48;
+const MAX_APPROACH_MS = 400;
+const MAX_MOVE_PX = 250;
 // 約100msで150pxを越える移動は、狙いを定めず別の的へ移っている途中とみなす。
 const MAX_AIM_SPEED = 1500;
 const HOLD_MS = 190;
@@ -239,6 +241,7 @@ export function createSelfInspectionFingerGesture() {
       // 指が寄り始めた区間の始点を記憶。短い足踏みで隣の的に乗り換えない。
       const last = trail.at(-1);
       if (!last || now - approachingAt >= SPEED_WINDOW_MS ||
+          (approach && (now - approach.at > MAX_APPROACH_MS || distance2d(position, approach) > AIM_RADIUS)) ||
           ratio > last.ratio + APPROACH_DELTA || imageRatio > last.imageRatio + APPROACH_DELTA) {
         approach = undefined;
       }
@@ -298,7 +301,7 @@ export function createSelfInspectionFingerGesture() {
       tooFast = false;
       const length = previousBase ? distance2d(base, previousBase) : 0;
       if (agent) {
-        const scale = length ? Math.min(agentGain, 250 / length) : 0;
+        const scale = length ? Math.min(agentGain, MAX_MOVE_PX / length) : 0;
         position.x = filterX(((previousBase?.x ?? base.x) - base.x) * scale, position.x, rebase ? 0 : dt, window.innerWidth);
         position.y = filterY((base.y - (previousBase?.y ?? base.y)) * scale, position.y, rebase ? 0 : dt, window.innerHeight);
         previousBase = base;
@@ -308,7 +311,7 @@ export function createSelfInspectionFingerGesture() {
         const gain = movementGain(speed);
         const pixels = gain * (length - DEAD_ZONE);
         tooFast = pixels * 1000 > MAX_AIM_SPEED * speedDt;
-        const scale = Math.min(pixels, 250) / length;
+        const scale = Math.min(pixels, MAX_MOVE_PX) / length;
         position.x += (previousBase.x - base.x) * scale;
         position.y += (base.y - previousBase.y) * scale;
       }
