@@ -59,6 +59,10 @@ describe('procedure review prompt', () => {
     ['new_number', { ...question, note: '回転数は999で固定' }],
     ['internal_reference', { ...question, note: '参照K17です' }],
     ['internal_reference', { ...add, after: 'R5・R6' }],
+    ['internal_reference', { ...question, note: '一般例（Ｋ１７参照）' }],
+    ['new_number', { ...rewrite, anchor: '0mm', before: '0mm', after: '10mm' }],
+    ['new_number', { ...add, after: '-10mm' }],
+    ['new_number', { ...add, after: '10 cm' }],
     ['internal_reference', { ...decide, options: ['専門知識', '確認'] }]
   ] as const)('rejects %s', (reason, item) => {
     expect(validate(item)).toEqual({ items: [], rejected: { [reason]: 1 }, returnedCount: 1 });
@@ -80,7 +84,7 @@ describe('procedure review prompt', () => {
   });
 
   it('allows existing units, placeholders and list markers', () => {
-    const after = '10mm\n［要記入: 回転数 例 999］\n[要記入 999]\n1. 〜\n2. 〜\n３．記録\n(4) 確認\n① 測定';
+    const after = '10mm\n10 mm\n［要記入: 回転数 例 999］\n[要記入 999]\n1. 〜\n2. 〜\n３．記録\n(4) 確認\n① 測定';
     expect(validate({ ...add, after }).rejected).toEqual({});
   });
 
@@ -95,6 +99,29 @@ describe('procedure review prompt', () => {
     });
     expect(result.items[1].options).toEqual(['𠮷川', '作業者A']);
     expect(result.items[2].after).toBe('作業者Aと山川');
+  });
+
+  it('does not let a label already printed on the page stand for a masked name', () => {
+    const printed = buildProcedureReviewPrompt({
+      name: '', headings: [], elements: [{ id: 'field', text: '〈作業者A〉が確認\n山川が測る' }],
+      mask: createNameMasker([{ displayName: '山川 太郎', lastName: '山川', firstName: '太郎' }], reviewMaskOptions)
+    });
+    const result = validateReviewItems(JSON.stringify({ items: [
+      { ...rewrite, field: '欄1', anchor: '〈作業者A〉が確認', before: '〈作業者A〉が確認', after: '〈作業者A〉が点検' }
+    ] }), printed.fields, 1)!;
+    expect(result.items).toEqual([]);
+    expect(result.rejected).toEqual({ unknown_label: 1 });
+  });
+
+  it('checks knowledge numbers only in the proposed text', () => {
+    const page = buildProcedureReviewPrompt({
+      name: '', headings: [], elements: [{ id: 'field', text: 'R5で確認' }], mask: createNameMasker([], reviewMaskOptions)
+    });
+    const check = (after: string) => validateReviewItems(JSON.stringify({ items: [
+      { ...rewrite, field: '欄1', anchor: '確認', before: '確認', after }
+    ] }), page.fields, 1)!;
+    expect(check('点検').rejected).toEqual({});
+    expect(check('K17で点検').rejected).toEqual({ internal_reference: 1 });
   });
 
   it('keeps different questions and choices at the same anchor', () => {

@@ -5,6 +5,7 @@ import { mkdir, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import { pipeline } from 'node:stream/promises';
 
+import { withClientDisconnectAbort } from '../../lib/client-disconnect-abort.js';
 import type { FastifyInstance, FastifyRequest, preHandlerHookHandler } from 'fastify';
 import { z } from 'zod';
 import {
@@ -96,43 +97,41 @@ export function registerAssemblyProcedureDocumentRevisionRoutes(
     const id = randomUUID();
     const directory = getProcedureMeetingAudioDir();
     const audioPath = join(directory, id);
-    const controller = new AbortController();
-    const disconnected = () => { if (!reply.raw.writableEnded) controller.abort(); };
-    reply.raw.once('close', disconnected);
-    let accepted = false;
-    try {
-      await mkdir(directory, { recursive: true, mode: 0o700 });
-      let audioBytes = 0;
-      let mimeType: string | undefined;
+    return withClientDisconnectAbort(reply, async signal => {
+      let accepted = false;
       try {
-        // Busboy marks a file truncated when it reaches the limit, so read at most one extra byte.
-        for await (const part of request.parts({ limits: { fileSize: PROCEDURE_MEETING_MAX_BYTES + 1, files: 1, fields: 0, parts: 2 } })) {
-          if (part.type !== 'file' || part.fieldname !== 'audio' || mimeType) throw procedureSpeechToTextError(400);
-          mimeType = part.mimetype.split(';', 1)[0];
-          if (!mimeType || !meetingMimeTypes.has(mimeType)) throw procedureSpeechToTextError(400);
-          const output = createWriteStream(audioPath, { flags: 'wx', mode: 0o600 });
-          await pipeline(part.file, output, { signal: controller.signal });
-          audioBytes = output.bytesWritten;
-          if (part.file.truncated || audioBytes > PROCEDURE_MEETING_MAX_BYTES) throw procedureSpeechToTextError(413);
+        await mkdir(directory, { recursive: true, mode: 0o700 });
+        let audioBytes = 0;
+        let mimeType: string | undefined;
+        try {
+          // Busboy marks a file truncated when it reaches the limit, so read at most one extra byte.
+          for await (const part of request.parts({ limits: { fileSize: PROCEDURE_MEETING_MAX_BYTES + 1, files: 1, fields: 0, parts: 2 } })) {
+            if (part.type !== 'file' || part.fieldname !== 'audio' || mimeType) throw procedureSpeechToTextError(400);
+            mimeType = part.mimetype.split(';', 1)[0];
+            if (!mimeType || !meetingMimeTypes.has(mimeType)) throw procedureSpeechToTextError(400);
+            const output = createWriteStream(audioPath, { flags: 'wx', mode: 0o600 });
+            await pipeline(part.file, output, { signal: signal });
+            audioBytes = output.bytesWritten;
+            if (part.file.truncated || audioBytes > PROCEDURE_MEETING_MAX_BYTES) throw procedureSpeechToTextError(413);
+          }
+        } catch (error) {
+          if (signal.aborted) throw procedureSpeechToTextError(499);
+          if (error instanceof ApiError) throw error;
+          const code = (error as NodeJS.ErrnoException).code;
+          if (code === 'FST_REQ_FILE_TOO_LARGE') throw procedureSpeechToTextError(413);
+          if (code && !code.startsWith('FST_')) throw procedureSpeechToTextError(503);
+          throw procedureSpeechToTextError(400);
         }
-      } catch (error) {
-        if (controller.signal.aborted) throw procedureSpeechToTextError(499);
-        if (error instanceof ApiError) throw error;
-        const code = (error as NodeJS.ErrnoException).code;
-        if (code === 'FST_REQ_FILE_TOO_LARGE') throw procedureSpeechToTextError(413);
-        if (code && !code.startsWith('FST_')) throw procedureSpeechToTextError(503);
-        throw procedureSpeechToTextError(400);
+        if (!audioBytes || !mimeType) throw procedureSpeechToTextError(400);
+        if (signal.aborted) throw procedureSpeechToTextError(499);
+        await prisma.procedureMeetingTranscriptionJob.create({ data: { id, ownerKey, audioPath, audioBytes, mimeType } });
+        accepted = true;
+        procedureMeetingTranscriptionWorker.kick();
+        return reply.code(202).send({ jobId: id });
+      } finally {
+        if (!accepted) await rm(audioPath, { force: true }).catch(() => request.log.warn('procedure_meeting_upload_cleanup_failed'));
       }
-      if (!audioBytes || !mimeType) throw procedureSpeechToTextError(400);
-      if (controller.signal.aborted) throw procedureSpeechToTextError(499);
-      await prisma.procedureMeetingTranscriptionJob.create({ data: { id, ownerKey, audioPath, audioBytes, mimeType } });
-      accepted = true;
-      procedureMeetingTranscriptionWorker.kick();
-      return reply.code(202).send({ jobId: id });
-    } finally {
-      reply.raw.off('close', disconnected);
-      if (!accepted) await rm(audioPath, { force: true }).catch(() => request.log.warn('procedure_meeting_upload_cleanup_failed'));
-    }
+    });
   });
 
   app.get(`${meetingRoute}/:jobId`, { preHandler: options.allowWriteKiosk }, async (request, reply) => {
@@ -167,59 +166,56 @@ export function registerAssemblyProcedureDocumentRevisionRoutes(
       });
     }
   }, async (request, reply) => {
-    const abortController = new AbortController();
-    const onClose = () => { if (!reply.raw.writableEnded) abortController.abort(); };
-    reply.raw.once('close', onClose);
-    try {
-      if (!request.isMultipart()) throw procedureSpeechToTextError(400);
-      let audio: Buffer | null = null;
-      let contentType = '';
-      let hintKey: string | undefined;
+    return withClientDisconnectAbort(reply, async signal => {
       try {
-        for await (const part of request.parts({ limits: { fileSize: PROCEDURE_AUDIO_MAX_BYTES, files: 1, fields: 1, parts: 2, fieldSize: 64 } })) {
-          if (part.type === 'field') {
-            if (part.fieldname !== 'context' || hintKey !== undefined || part.valueTruncated || typeof part.value !== 'string') throw procedureSpeechToTextError(400);
-            hintKey = part.value;
-            continue;
+        if (!request.isMultipart()) throw procedureSpeechToTextError(400);
+        let audio: Buffer | null = null;
+        let contentType = '';
+        let hintKey: string | undefined;
+        try {
+          for await (const part of request.parts({ limits: { fileSize: PROCEDURE_AUDIO_MAX_BYTES, files: 1, fields: 1, parts: 2, fieldSize: 64 } })) {
+            if (part.type === 'field') {
+              if (part.fieldname !== 'context' || hintKey !== undefined || part.valueTruncated || typeof part.value !== 'string') throw procedureSpeechToTextError(400);
+              hintKey = part.value;
+              continue;
+            }
+            if (part.fieldname !== 'file' || audio) throw procedureSpeechToTextError(400);
+            const chunks: Buffer[] = [];
+            let size = 0;
+            for await (const chunk of part.file) {
+              size += chunk.length;
+              if (size > PROCEDURE_AUDIO_MAX_BYTES) throw procedureSpeechToTextError(413);
+              chunks.push(chunk);
+            }
+            if (part.file.truncated) throw procedureSpeechToTextError(413);
+            audio = Buffer.concat(chunks);
+            contentType = part.mimetype;
           }
-          if (part.fieldname !== 'file' || audio) throw procedureSpeechToTextError(400);
-          const chunks: Buffer[] = [];
-          let size = 0;
-          for await (const chunk of part.file) {
-            size += chunk.length;
-            if (size > PROCEDURE_AUDIO_MAX_BYTES) throw procedureSpeechToTextError(413);
-            chunks.push(chunk);
-          }
-          if (part.file.truncated) throw procedureSpeechToTextError(413);
-          audio = Buffer.concat(chunks);
-          contentType = part.mimetype;
+        } catch (error) {
+          if (signal.aborted) throw procedureSpeechToTextError(499);
+          if (error instanceof ApiError) throw error;
+          const code = (error as { code?: string }).code;
+          throw procedureSpeechToTextError(code === 'FST_REQ_FILE_TOO_LARGE' ? 413 : 400);
         }
+        if (!audio?.length) throw procedureSpeechToTextError(400);
+        // 研削アプリが録音を止めた規則(例: silero_short_wait = 1.5秒未満の話で長い無音を待った)。現場の録音で待ちを決めるための印。
+        const speechEnd = parseSpeechEnd(request.headers['x-grinding-speech-end']);
+        if (speechEnd) {
+          request.log.info({ context: hintKey, speechEnd, audioBytes: audio.length }, 'assembly_procedure_speech_endpoint');
+        }
+        const saveTranscript = captureVoiceAudio(hintKey, request.headers['x-grinding-utterance-id'], audio, speechEnd, contentType);
+        let heard: string | undefined;
+        const result = await new ProcedureSpeechToTextService().transcribe(audio, contentType, signal, hintKey,
+          saveTranscript && (value => { heard = value; }));
+        saveTranscript?.(result.text, heard);
+        return result;
       } catch (error) {
-        if (abortController.signal.aborted) throw procedureSpeechToTextError(499);
-        if (error instanceof ApiError) throw error;
-        const code = (error as { code?: string }).code;
-        throw procedureSpeechToTextError(code === 'FST_REQ_FILE_TOO_LARGE' ? 413 : 400);
+        if (error instanceof ApiError && error.statusCode === 429) {
+          reply.header('Retry-After', String((error.details as { retryAfter?: number } | undefined)?.retryAfter ?? 2));
+        }
+        throw error;
       }
-      if (!audio?.length) throw procedureSpeechToTextError(400);
-      // 研削アプリが録音を止めた規則(例: silero_short_wait = 1.5秒未満の話で長い無音を待った)。現場の録音で待ちを決めるための印。
-      const speechEnd = parseSpeechEnd(request.headers['x-grinding-speech-end']);
-      if (speechEnd) {
-        request.log.info({ context: hintKey, speechEnd, audioBytes: audio.length }, 'assembly_procedure_speech_endpoint');
-      }
-      const saveTranscript = captureVoiceAudio(hintKey, request.headers['x-grinding-utterance-id'], audio, speechEnd, contentType);
-      let heard: string | undefined;
-      const result = await new ProcedureSpeechToTextService().transcribe(audio, contentType, abortController.signal, hintKey,
-        saveTranscript && (value => { heard = value; }));
-      saveTranscript?.(result.text, heard);
-      return result;
-    } catch (error) {
-      if (error instanceof ApiError && error.statusCode === 429) {
-        reply.header('Retry-After', String((error.details as { retryAfter?: number } | undefined)?.retryAfter ?? 2));
-      }
-      throw error;
-    } finally {
-      reply.raw.off('close', onClose);
-    }
+    });
   });
   app.post('/assembly/procedure-documents/dictation/rewrite', {
     preHandler: options.allowWriteKiosk,
@@ -236,12 +232,8 @@ export function registerAssemblyProcedureDocumentRevisionRoutes(
     }).refine(body => body.mode !== 'revise' || Boolean(body.currentText?.trim()), {
       path: ['currentText'], message: 'currentText is required for revise'
     }).parse(request.body);
-    const abortController = new AbortController();
-    const onClose = () => { if (!reply.raw.writableEnded) abortController.abort(); };
-    reply.raw.once('close', onClose);
-    try {
+    return withClientDisconnectAbort(reply, async signal => {
       const { documentId, pageIndex, elementId, originalText: originalElementText, ...input } = body;
-      const { signal } = abortController;
       const result = await new ProcedureDictationRewriteService().rewrite({ ...input, ...(documentId === undefined ? {} : { documentId }), signal });
       if (documentId === undefined || pageIndex === undefined || elementId === undefined || signal.aborted) return result;
       const originalText = input.mode === 'new' ? originalElementText ?? '' : input.currentText ?? '';
@@ -276,9 +268,7 @@ export function registerAssemblyProcedureDocumentRevisionRoutes(
         }, 'assembly_procedure_dictation_feedback_proposal_failed');
       }
       return result;
-    } finally {
-      reply.raw.off('close', onClose);
-    }
+    });
   });
   app.post('/assembly/procedure-documents/blank', { preHandler: options.allowWriteKiosk }, async (request) => {
     const body = z.object({
@@ -347,14 +337,7 @@ export function registerAssemblyProcedureDocumentRevisionRoutes(
   }, async (request, reply) => {
     const { id } = idParamsSchema.parse(request.params);
     const body = procedureDocumentReviewRequestSchema.parse(request.body);
-    const abortController = new AbortController();
-    const onClose = () => { if (!reply.raw.writableEnded) abortController.abort(); };
-    reply.raw.once('close', onClose);
-    try {
-      return await createProcedureDocumentReview({ documentId: id, ...body, signal: abortController.signal });
-    } finally {
-      reply.raw.off('close', onClose);
-    }
+    return withClientDisconnectAbort(reply, signal => createProcedureDocumentReview({ documentId: id, ...body, signal }));
   });
 
   app.post('/assembly/procedure-documents/:id/layout-suggestions', {
@@ -363,14 +346,10 @@ export function registerAssemblyProcedureDocumentRevisionRoutes(
   }, async (request, reply) => {
     const { id } = idParamsSchema.parse(request.params);
     const body = procedureLayoutSuggestionRequestSchema.parse(request.body);
-    const abortController = new AbortController();
-    const onClose = () => { if (!reply.raw.writableEnded) abortController.abort(); };
-    reply.raw.once('close', onClose);
-    try {
-      return await new ProcedureLayoutSuggestionService().suggest({ documentId: id, ...body, ...await resolveAssemblyProcedureEditWriter(request), signal: abortController.signal });
-    } finally {
-      reply.raw.off('close', onClose);
-    }
+    return withClientDisconnectAbort(reply, async signal => {
+      const writer = await resolveAssemblyProcedureEditWriter(request);
+      return new ProcedureLayoutSuggestionService().suggest({ documentId: id, ...body, ...writer, signal });
+    });
   });
 
   async function readOverlayMultipart(request: FastifyRequest) {
