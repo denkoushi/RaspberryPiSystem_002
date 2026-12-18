@@ -73,7 +73,6 @@ export type BaselineImportSummary = {
   failed: number;
 };
 
-
 export const baselineSourceItemId = (sortOrder: number) => `${BASELINE_PLACEMENT_VERSION}:${sortOrder}`;
 
 const proposalData = (visualTemplateId: string, runId: string, proposal: BaselineProposal) => ({

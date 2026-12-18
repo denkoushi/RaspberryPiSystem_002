@@ -21,8 +21,11 @@ function inferStepDecimalPlaces(point: InspectionDrawingPoint, lower: number, up
     decimalPlacesInRaw(point.lowerToleranceRaw),
     decimalPlacesInRaw(point.upperToleranceRaw)
   );
+  // 保存桁数(decimalPlaces)は受け付ける上限なので、基準値がある点では候補の刻みに使わない。
   if (places === 0) {
-    places = Math.max(places, decimalPlacesInRaw(point.nominalRaw), point.decimalPlaces ?? 0);
+    places = point.nominalRaw.trim()
+      ? decimalPlacesInRaw(point.nominalRaw)
+      : point.decimalPlaces ?? 0;
   }
   if (places === 0) {
     const span = Math.abs(upper - lower);

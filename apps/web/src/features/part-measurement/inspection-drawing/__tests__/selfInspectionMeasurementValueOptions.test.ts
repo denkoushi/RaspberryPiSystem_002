@@ -61,6 +61,17 @@ describe('selfInspectionMeasurementValueOptions', () => {
     }
   });
 
+  it('does not use the saved decimal places as the step for integer tolerances', () => {
+    const result = buildSelfInspectionMeasurementValueOptions(
+      pointFixture({ nominalRaw: '10', lowerToleranceRaw: '-1', upperToleranceRaw: '1', decimalPlaces: 3 })
+    );
+    expect(result.mode).toBe('dropdown_and_free');
+    if (result.mode === 'dropdown_and_free') {
+      expect(result.stepLabel).toBe('0.1');
+      expect(result.options).toHaveLength(21);
+    }
+  });
+
   it('does not include step-aligned values outside absolute bounds', () => {
     const result = buildSelfInspectionMeasurementValueOptions(
       pointFixture({
