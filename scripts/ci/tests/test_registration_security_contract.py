@@ -4,6 +4,7 @@ import unittest
 import json
 import os
 import shutil
+import signal
 import subprocess
 import tempfile
 from pathlib import Path
@@ -39,6 +40,9 @@ class RegistrationScriptTests(unittest.TestCase):
         (self.ansible_dir / "inventory.yml").write_text("# Stub inventory only\n")
         self.script = self.root / "scripts/register-clients.sh"
         shutil.copyfile(ROOT / "scripts/register-clients.sh", self.script)
+        lib = self.root / "scripts/server/lib/active-api-slot.sh"
+        lib.parent.mkdir(parents=True)
+        shutil.copyfile(ROOT / "scripts/server/lib/active-api-slot.sh", lib)
         self.bin = self.root / "bin"
         self.bin.mkdir()
         self.key = "fixture-secret-do-not-print-12345"
@@ -208,10 +212,18 @@ else:
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("Failed to register client pi4-new", result.stderr)
 
-    def write_resolver(self, body: str) -> None:
+    def write_resolver(self, slot: str | None = "api-green") -> None:
+        """slot が None のときは失敗(exit 1)する resolver を書く。"""
+        body = ("#!/usr/bin/env python3\nimport sys\nsys.exit(1)\n" if slot is None
+                else f"#!/usr/bin/env python3\nprint('{slot}')\n")
         resolver = self.root / "scripts/server/resolve-active-backup-api.py"
         resolver.parent.mkdir(parents=True, exist_ok=True)
         resolver.write_text(body)
+
+    def write_inventory(self) -> None:
+        hosts = {"pi4-new": {"status_agent_client_id": "pi4-new-kiosk1",
+                             "status_agent_client_key": self.key, "status_agent_location": "Assembly"}}
+        (self.root / "inventory.json").write_text(json.dumps({"_meta": {"hostvars": hosts}}))
 
     def live_env(self, **extra: str) -> dict[str, str]:
         env = {k: v for k, v in self.env.items()
@@ -222,15 +234,13 @@ else:
         return env
 
     def run_live(self, **extra: str) -> subprocess.CompletedProcess:
-        hosts = {"pi4-new": {"status_agent_client_id": "pi4-new-kiosk1",
-                             "status_agent_client_key": self.key, "status_agent_location": "Assembly"}}
-        (self.root / "inventory.json").write_text(json.dumps({"_meta": {"hostvars": hosts}}))
+        self.write_inventory()
         return subprocess.run(["bash", str(self.script)], cwd=self.root, env=self.live_env(**extra),
                               capture_output=True, text=True, check=False, stdin=subprocess.DEVNULL,
                               start_new_session=True)
 
     def test_api_url_comes_from_active_slot_container_ip(self) -> None:
-        self.write_resolver("#!/usr/bin/env python3\nprint('api-green')\n")
+        self.write_resolver()
         result = self.run_live()
         self.assertEqual(result.returncode, 0, result.stderr)
         urls = (self.root / "urls.txt").read_text().splitlines()
@@ -238,7 +248,7 @@ else:
         self.assertIn("label=com.docker.compose.service=api-green", (self.root / "docker-ps.txt").read_text())
 
     def test_ambiguous_slot_container_fails_without_contacting_api(self) -> None:
-        self.write_resolver("#!/usr/bin/env python3\nprint('api-green')\n")
+        self.write_resolver()
         for count in ("0", "2"):
             with self.subTest(count=count):
                 result = self.run_live(DOCKER_PS_COUNT=count)
@@ -247,7 +257,7 @@ else:
                 self.assertFalse((self.root / "urls.txt").exists())
 
     def test_totp_code_is_sent_in_login_payload(self) -> None:
-        self.write_resolver("#!/usr/bin/env python3\nprint('api-blue')\n")
+        self.write_resolver("api-blue")
         result = self.run_live(ADMIN_TOTP_CODE="123456")
         self.assertEqual(result.returncode, 0, result.stderr)
         login = json.loads((self.root / "login.json").read_text())
@@ -255,7 +265,7 @@ else:
         self.assertNotIn("123456", result.stdout + result.stderr)
 
     def test_unresolved_active_slot_fails_without_contacting_api(self) -> None:
-        self.write_resolver("#!/usr/bin/env python3\nimport sys\nsys.exit(1)\n")
+        self.write_resolver(None)
         result = self.run_live()
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("active API slot", result.stderr)
@@ -266,10 +276,8 @@ else:
         import select
         import termios
         import time
-        self.write_resolver("#!/usr/bin/env python3\nprint('api-green')\n")
-        hosts = {"pi4-new": {"status_agent_client_id": "pi4-new-kiosk1",
-                             "status_agent_client_key": self.key, "status_agent_location": "Assembly"}}
-        (self.root / "inventory.json").write_text(json.dumps({"_meta": {"hostvars": hosts}}))
+        self.write_resolver()
+        self.write_inventory()
         env = self.live_env()
         del env["ADMIN_USERNAME"], env["ADMIN_PASSWORD"]
         pid, fd = pty.fork()
@@ -300,7 +308,15 @@ else:
                             time.sleep(0.01)
                     os.write(fd, answer)
         finally:
-            _, status = os.waitpid(pid, 0)
+            done, status = 0, 0
+            for _ in range(300):
+                done, status = os.waitpid(pid, os.WNOHANG)
+                if done:
+                    break
+                time.sleep(0.01)
+            if not done:
+                os.kill(pid, signal.SIGKILL)
+                _, status = os.waitpid(pid, 0)
             os.close(fd)
         self.assertEqual(os.waitstatus_to_exitcode(status), 0, output.decode(errors="replace"))
         self.assertEqual(answers, [])

@@ -19,8 +19,8 @@ PROJECT_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 # 2. 環境変数 SERVER_IP があれば https://SERVER_IP/api（Caddy経由）
 # 3. 稼働中のAPIスロット(api-blue/api-green)のコンテナIP:8080（Pi5上。DRY_RUN時は求めない）
 PROJECT_DIR="${PROJECT_DIR:-/opt/RaspberryPiSystem_002}"
-ACTIVE_GATEWAY_CONFIG="${ACTIVE_GATEWAY_CONFIG:-${PROJECT_DIR}/logs/deploy/bluegreen/Caddyfile}"
-ACTIVE_API_RESOLVER="${ACTIVE_API_RESOLVER:-${PROJECT_DIR}/scripts/server/resolve-active-backup-api.py}"
+# shellcheck source=scripts/server/lib/active-api-slot.sh
+source "${PROJECT_ROOT}/scripts/server/lib/active-api-slot.sh"
 API_BASE_URL="${API_BASE_URL:-}"
 if [ -z "${API_BASE_URL}" ] && [ -n "${SERVER_IP:-}" ]; then
   API_BASE_URL="https://${SERVER_IP}/api"
@@ -28,17 +28,10 @@ fi
 
 resolve_active_api_base_url() {
   local slot containers container_count container_id ip
-  if ! slot="$(python3 "${ACTIVE_API_RESOLVER}" "${ACTIVE_GATEWAY_CONFIG}" 2>/dev/null)"; then
+  if ! slot="$(resolve_active_api_slot 2>/dev/null)"; then
     echo "[ERROR] Could not determine the active API slot. Set API_BASE_URL or SERVER_IP." >&2
     return 1
   fi
-  case "${slot}" in
-    api-blue|api-green) ;;
-    *)
-      echo "[ERROR] Unexpected API slot. Set API_BASE_URL or SERVER_IP." >&2
-      return 1
-      ;;
-  esac
   containers="$(docker ps --filter label=com.docker.compose.project=bluegreen \
     --filter "label=com.docker.compose.service=${slot}" -q 2>/dev/null)" || containers=""
   container_count="$(printf '%s\n' "${containers}" | grep -c . || true)"

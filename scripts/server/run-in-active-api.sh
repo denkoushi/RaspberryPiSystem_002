@@ -11,25 +11,18 @@ PROJECT_DIR="${PROJECT_DIR:-/opt/RaspberryPiSystem_002}"
 API_COMPOSE_FILE="${PROJECT_DIR}/infrastructure/docker/docker-compose.phase3.yml"
 API_COMPOSE_PROJECT="bluegreen"
 API_ENV_FILE="${PROJECT_DIR}/infrastructure/docker/.env"
-ACTIVE_GATEWAY_CONFIG="${PROJECT_DIR}/logs/deploy/bluegreen/Caddyfile"
-ACTIVE_API_RESOLVER="${PROJECT_DIR}/scripts/server/resolve-active-backup-api.py"
+# shellcheck source=scripts/server/lib/active-api-slot.sh
+source "$(dirname "${BASH_SOURCE[0]}")/lib/active-api-slot.sh"
 
 if [ "$#" -eq 0 ]; then
   echo "エラー: 実行するコマンドを指定してください。" >&2
   exit 2
 fi
 
-if ! ACTIVE_API_SERVICE=$(python3 "${ACTIVE_API_RESOLVER}" "${ACTIVE_GATEWAY_CONFIG}"); then
+if ! ACTIVE_API_SERVICE=$(resolve_active_api_slot); then
   echo "エラー: 稼働中のAPIスロットを一意に確認できません。" >&2
   exit 1
 fi
-case "${ACTIVE_API_SERVICE}" in
-  api-blue|api-green) ;;
-  *)
-    echo "エラー: 許可されていないAPIスロットです。" >&2
-    exit 1
-    ;;
-esac
 
 PI5_BLUE_API_IMAGE=unused:latest \
 PI5_GREEN_API_IMAGE=unused:latest \

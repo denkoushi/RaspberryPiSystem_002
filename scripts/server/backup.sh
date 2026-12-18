@@ -20,15 +20,11 @@ COMPOSE_FILE="${PROJECT_DIR}/infrastructure/docker/docker-compose.server.yml"
 API_COMPOSE_FILE="${PROJECT_DIR}/infrastructure/docker/docker-compose.phase3.yml"
 API_COMPOSE_PROJECT="bluegreen"
 API_ENV_FILE="${PROJECT_DIR}/infrastructure/docker/.env"
-ACTIVE_GATEWAY_CONFIG="${PROJECT_DIR}/logs/deploy/bluegreen/Caddyfile"
-ACTIVE_API_RESOLVER="${PROJECT_DIR}/scripts/server/resolve-active-backup-api.py"
+# shellcheck source=scripts/server/lib/active-api-slot.sh
+source "$(dirname "${BASH_SOURCE[0]}")/lib/active-api-slot.sh"
 INTERNAL_BACKUP_CLI="/app/host/apps/api/scripts/backup-internal-cli.mjs"
 DATE=$(date +%Y%m%d_%H%M%S)
 RETENTION_DAYS=30
-
-resolve_active_api_service() {
-  python3 "${ACTIVE_API_RESOLVER}" "${ACTIVE_GATEWAY_CONFIG}"
-}
 
 run_in_active_api() {
   PI5_BLUE_API_IMAGE=unused:latest \
@@ -44,17 +40,10 @@ run_in_active_api() {
       exec -T "${ACTIVE_API_SERVICE}" "$@"
 }
 
-if ! ACTIVE_API_SERVICE=$(resolve_active_api_service); then
+if ! ACTIVE_API_SERVICE=$(resolve_active_api_slot); then
   echo "エラー: 稼働中のAPIスロットを一意に確認できません。" >&2
   exit 1
 fi
-case "${ACTIVE_API_SERVICE}" in
-  api-blue|api-green) ;;
-  *)
-    echo "エラー: 許可されていないAPIスロットです。" >&2
-    exit 1
-    ;;
-esac
 
 # バックアップディレクトリを作成
 mkdir -p "${BACKUP_DIR}"
