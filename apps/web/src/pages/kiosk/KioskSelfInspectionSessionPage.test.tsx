@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { selfInspectionQueryKeys } from '../../api/queryKeys/selfInspection';
 import { KioskHeader } from '../../components/kiosk/KioskHeader';
 import { FingerPointerProvider, useFingerInput } from '../../features/kiosk/finger-pointer/FingerPointer';
+import { handLandmarks } from '../../features/part-measurement/__tests__/handLandmarksFixture';
 import { templateItemToDrawingPoint } from '../../features/part-measurement/inspection-drawing/markerNumbering';
 import { SelfInspectionFingerInput } from '../../features/part-measurement/SelfInspectionFingerInput';
 
@@ -287,18 +288,16 @@ describe('KioskSelfInspectionSessionPage characterization', () => {
     });
 
     function frame(target: Element | null, ratio = 1, x = 0.5, fist = false) {
-      const hand = Array.from({ length: 21 }, () => ({ x: 0.5, y: 0.8 }));
-      hand[5] = { x: 0.4, y: 0.65 };
-      hand[17] = { x: 0.6, y: 0.65 };
-      hand[9] = { x: 0.5, y: 0.6 };
+      const joints: Record<number, { x: number; y: number }> = { 5: { x: 0.4, y: 0.65 }, 17: { x: 0.6, y: 0.65 }, 9: { x: 0.5, y: 0.6 } };
       for (const i of [8, 12, 16, 20]) {
-        hand[i - 2] = { x: 0.5, y: 0.6 };
-        hand[i] = { x: 0.5, y: fist ? 0.7 : 0.4 };
+        joints[i - 2] = { x: 0.5, y: 0.6 };
+        joints[i] = { x: 0.5, y: fist ? 0.7 : 0.4 };
       }
-      hand[8] = { x, y: fist || ratio < 0.22 ? 0.7 : 0.4 };
-      hand[4] = { x: x + 0.2 * ratio, y: hand[8].y };
+      joints[8] = { x, y: fist || ratio < 0.22 ? 0.7 : 0.4 };
+      joints[4] = { x: x + 0.2 * ratio, y: joints[8].y };
       // つまむと親指の先は人差し指の第2関節の近くに来る。
-      if (ratio < 0.22) hand[6] = { x, y: 0.65 };
+      if (ratio < 0.22) joints[6] = { x, y: 0.65 };
+      const hand = handLandmarks({ x: 0.5, y: 0.8 }, joints);
       if (target) target.getBoundingClientRect = () => new DOMRect(450, 300, 100, 60);
       hit.mockReturnValue(target);
       // 同じ形が2コマ続いたときだけ切り替わるので、1回の指定で2コマ与える。

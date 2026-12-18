@@ -2,6 +2,8 @@ import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { Link, MemoryRouter } from 'react-router-dom';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
+import { handLandmarks } from '../../part-measurement/__tests__/handLandmarksFixture';
+
 import { FingerPointerProvider, useFingerInput } from './FingerPointer';
 
 const camera = vi.hoisted(() => vi.fn());
@@ -12,6 +14,7 @@ const click = vi.fn();
 const commit = vi.fn();
 const onFrame = vi.fn();
 let target: HTMLElement;
+const at = vi.fn((_x: number, _y: number) => target);
 function Controls() {
   const finger = useFingerInput()!;
   return <>
@@ -45,7 +48,8 @@ beforeEach(async () => {
   });
   target = screen.getByText('選択');
   target.getBoundingClientRect = () => new DOMRect(490, 330, 50, 50);
-  Object.defineProperty(document, 'elementFromPoint', { configurable: true, value: () => target });
+  at.mockClear();
+  Object.defineProperty(document, 'elementFromPoint', { configurable: true, value: at });
   fireEvent.click(screen.getByText('ON'));
 });
 
@@ -63,16 +67,14 @@ function wait(ms: number) {
 }
 
 function frame(ratio: number, x = 0.5, folded = false) {
-  const hand = Array.from({ length: 21 }, () => ({ x: 0.5, y: 0.8 }));
-  hand[5] = { x: 0.4, y: 0.6 };
-  hand[17] = { x: 0.6, y: 0.6 };
-  hand[9].y = 0.6;
+  const dx = x - 0.5;
+  const joints: Record<number, { x?: number; y: number }> = { 5: { x: 0.4 + dx, y: 0.6 }, 17: { x: 0.6 + dx, y: 0.6 }, 9: { y: 0.6 } };
   for (const i of [8, 12, 16, 20]) {
-    hand[i - 2].y = 0.6;
-    hand[i].y = folded ? 0.7 : 0.4;
+    joints[i - 2] = { y: 0.6 };
+    joints[i] = { y: folded ? 0.7 : 0.4 };
   }
-  hand[8].x = x;
-  hand[4] = { x: x + 0.2 * ratio, y: hand[8].y };
+  joints[4] = { x: x + 0.2 * ratio, y: joints[8].y };
+  const hand = handLandmarks({ x: 0.5 + dx, y: 0.8 }, joints);
   act(() => { camera.mock.lastCall![0]({ landmarks: [hand] }); });
 }
 
@@ -133,32 +135,75 @@ it.each(['pointerdown', 'mousedown'])('runs onMouseDown and click but skips focu
   expect(click).toHaveBeenCalledOnce();
 });
 
-it('keeps moving ahead between detections within 60px and snaps to the unpredicted pinch origin', () => {
-  const at = vi.fn((_x: number) => target);
-  Object.defineProperty(document, 'elementFromPoint', { configurable: true, value: at });
+function lastHitX() {
+  return at.mock.lastCall![0];
+}
+
+function cursorX() {
+  const cursor = document.querySelector<HTMLElement>('.will-change-transform')!;
+  return parseFloat(cursor.style.transform.slice('translate('.length));
+}
+
+it('snaps to the hit position on the first close frame during interpolation', () => {
+  frame(1);
+  wait(190);
+  const start = cursorX();
+  frame(1, 0.45);
+  const aim = lastHitX();
+  wait(80);
+  expect(cursorX()).toBeGreaterThan(start);
+  expect(cursorX()).toBeLessThan(aim);
+  frame(0.15, 0.45);
+  wait(16);
+  expect(cursorX()).toBeCloseTo(aim);
+  expect(click).not.toHaveBeenCalled();
+  wait(48);
+  expect(cursorX()).toBeCloseTo(aim);
+});
+
+it('interpolates to the measured position without overshooting and stays there on pinch', () => {
   wait(320);
   frame(1);
   wait(160);
-  const cursor = document.querySelector<HTMLElement>('.will-change-transform')!;
-  const x = () => parseFloat(cursor.style.transform.slice('translate('.length));
-  const start = x();
-  frame(0.5, 0.4);
-  const origin = at.mock.lastCall![0];
+  const start = cursorX();
+  frame(1, 0.45);
+  const origin = lastHitX();
   wait(80);
-  const middle = x();
+  const middle = cursorX();
   expect(middle).toBeGreaterThan(start);
   wait(48);
-  const near = x();
+  const near = cursorX();
   expect(near).toBeGreaterThan(middle);
   wait(32);
-  expect(x()).toBeGreaterThan(origin);
-  expect(x()).toBeLessThanOrEqual(origin + 60);
+  expect(near).toBeLessThan(origin);
+  expect(cursorX()).toBeCloseTo(origin);
   frame(0.15, 0.4);
   wait(160);
   frame(0.15, 0.4);
   wait(16);
   expect(click).toHaveBeenCalledOnce();
-  expect(x()).toBeCloseTo(origin);
+  expect(cursorX()).toBeCloseTo(origin);
+});
+
+it('stops for at most 10% of each interval during constant motion at 190 ms per detection', () => {
+  frame(1);
+  wait(190);
+  for (let i = 1; i <= 5; i++) {
+    frame(1, 0.5 - i * 0.03);
+    let previous = cursorX();
+    let stopped = 0;
+    // 描画は16msごと。最後の描画以降の端数も停止時間に含める。
+    for (let ms = 16; ms <= 190; ms += 16) {
+      wait(16);
+      const current = cursorX();
+      expect(current).toBeGreaterThanOrEqual(previous);
+      if (current === previous) stopped += 16;
+      previous = current;
+    }
+    wait(14);
+    if (cursorX() === previous) stopped += 14;
+    expect(stopped).toBeLessThanOrEqual(190 * 0.1);
+  }
 });
 
 it('shrinks the pinched cursor and stops writing transforms after it hides', () => {
@@ -215,14 +260,22 @@ it('blocks early grips after enable and navigation, and clicks once per release'
   }
 });
 
-it('suppresses a rapid approach even when the pinch itself is stationary', () => {
+it('waits for a stationary detection after a rapid approach and clicks only once', () => {
   wait(301);
   frame(0.35, 0.8);
-  wait(100);
+  wait(190);
   frame(0.5);
-  wait(100);
-  twice(0.15);
+  wait(190);
+  frame(0.15);
+  wait(190);
+  frame(0.15, 0.48);
   expect(click).not.toHaveBeenCalled();
+  wait(190);
+  frame(0.15, 0.48);
+  expect(click).toHaveBeenCalledOnce();
+  wait(190);
+  frame(0.15, 0.48);
+  expect(click).toHaveBeenCalledOnce();
 });
 
 it('arms in red, expires in 3 seconds and requires the same element twice', () => {

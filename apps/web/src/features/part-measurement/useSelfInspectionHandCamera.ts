@@ -18,7 +18,7 @@ const WORKER_INIT_TIMEOUT_MS = 15_000;
 const WORKER_REPLY_TIMEOUT_MS = 3000;
 
 export function useSelfInspectionHandCamera(
-  onFrame: (result: HandLandmarkerResult) => void,
+  onFrame: (result: HandLandmarkerResult & { heightOverWidth?: number }) => void,
   onStop: () => void,
   deviceId?: string
 ) {
@@ -86,7 +86,9 @@ export function useSelfInspectionHandCamera(
           ctx.fill();
         }
       }
-      frame(result);
+      const { videoWidth, videoHeight } = video;
+      const heightOverWidth = videoWidth && videoHeight ? videoHeight / videoWidth : undefined;
+      frame({ ...result, heightOverWidth });
     }
 
     async function loop() {
