@@ -143,7 +143,7 @@ class BackupInternalGatewayContractTests(unittest.TestCase):
         for forbidden in ("docker ps", "docker inspect", "--filter", "container_name"):
             self.assertNotIn(forbidden, resolver)
 
-        resolve_index = text.index("ACTIVE_API_SERVICE=$(resolve_active_api_service)")
+        resolve_index = text.index("ACTIVE_API_SERVICE=$(resolve_active_api_slot)")
         backup_dir_index = text.index('mkdir -p "${BACKUP_DIR}"')
         self.assertLess(resolve_index, backup_dir_index)
 

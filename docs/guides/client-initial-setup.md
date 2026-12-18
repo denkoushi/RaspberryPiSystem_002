@@ -275,17 +275,12 @@ ansible all -i infrastructure/ansible/inventory.yml -m ping
 
 ```bash
 cd /opt/RaspberryPiSystem_002/infrastructure/ansible
-# 安全な方法で事前に設定済みの管理者資格情報をexportする（値を履歴へ書かない）
-export ADMIN_ACCESS_TOKEN
-# トークンの代わりにユーザー名・パスワードを使う場合:
-# export ADMIN_USERNAME ADMIN_PASSWORD
-
 REGISTER_CLIENT_HOST=raspi4-assembly-02 DRY_RUN=1 ../../scripts/register-clients.sh
 # 対象host・clientId・key: resolved (redacted) を確認し、警告がなければ登録する
 REGISTER_CLIENT_HOST=raspi4-assembly-02 ../../scripts/register-clients.sh
 ```
 
-APIの既定値はPi5ローカルの `http://127.0.0.1:8080/api`。必要な場合だけ `API_BASE_URL` を指定する。Ansibleはこのcwdの `ansible.cfg` のVault設定を使い、key/locationのテンプレートをcontroller上で解決する。DRY_RUNも変数を解決するが、APIへの接続・登録はしない。キーは一部も表示しない。解決失敗はhost名だけの警告でスキップするため、警告を解消し `[SUCCESS]` を確認してから初回導入へ進む。
+登録の実行ではユーザー名・パスワード・ワンタイムコード(6桁)を聞かれる(入力は表示されない)。APIは稼働中のblue/greenのコンテナへ自動で接続する。必要な場合だけ `API_BASE_URL` を指定する。Ansibleはこのcwdの `ansible.cfg` のVault設定を使い、key/locationのテンプレートをcontroller上で解決する。DRY_RUNも変数を解決するが、APIへの接続・登録はしない。キーは一部も表示しない。解決失敗はhost名だけの警告でスキップするため、警告を解消し `[SUCCESS]` を確認してから初回導入へ進む。
 
 `kiosk_initial_route` が設定されていれば登録時に反映する（組立端末は `assembly`、自主検査端末は `self_inspection`）。詳細な初回導入手順は [deployment.md](./deployment.md#空のpi4キオスクへの初回導入) を参照する。
 
