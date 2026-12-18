@@ -479,8 +479,9 @@ def monitor_business_ready(config: ControlConfig, identity: tuple, profile: Mode
                             stop_rank_logs = None
                         state["businessTransition"] = "ready"
                         if ds1214:
-                            state.update(runtimeReadyCapabilities=list(profile.declared_capabilities),
-                                         visionReadyReason="blue_native_vlm")
+                            ready_caps, vision_reason = assess_runtime_readiness(profile)
+                            state.update(runtimeReadyCapabilities=list(ready_caps),
+                                         visionReadyReason=vision_reason)
                         replace_active_payload(config.active_model_state_path, state)
                         write_resource_state_best_effort(config, owner="business", status="ready",
                             action="start", reason=None, profile=profile, backend=profile.backend,
