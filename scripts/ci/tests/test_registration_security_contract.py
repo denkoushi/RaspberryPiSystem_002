@@ -60,6 +60,8 @@ class RegistrationScriptTests(unittest.TestCase):
             "RESOLUTION_MODE": "success",
             "API_MODE": "success",
         }
+        # The stubs answer for the default Pi5 network only; never inherit the caller's choice.
+        self.env.pop("PI5_DOCKER_NETWORK", None)
         stub = '''#!/usr/bin/env python3
 import json, os, sys
 from pathlib import Path
