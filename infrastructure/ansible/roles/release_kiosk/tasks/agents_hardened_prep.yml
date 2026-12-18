@@ -48,6 +48,13 @@
       loop_control:
         label: "{{ item.item.name }}"
 
+    - name: Resolve the video group for the hand camera
+      ansible.builtin.getent:
+        database: group
+        key: video
+      register: release_kiosk_video_group
+      when: "'hand-agent' in release_kiosk_enabled_services"
+
     - name: Inspect the host PC/SC socket permissions
       ansible.builtin.stat:
         path: /run/pcscd/pcscd.comm

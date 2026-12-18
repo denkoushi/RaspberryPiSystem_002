@@ -1,5 +1,7 @@
 ---
 client_agents_hardened: false
+hand_agent_enabled: false
+hand_agent_rest_port: 7074
 release_kiosk_first_install: false
 release_sha: ""
 release_run_id: ""

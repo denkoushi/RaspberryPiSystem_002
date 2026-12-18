@@ -655,6 +655,8 @@ all:
               nfc_agent_client_id: "raspi4-sendai-01-kiosk1"
               nfc_agent_client_secret: "{{ vault_raspi4_sendai_01_nfc_agent_client_secret }}"
               barcode_agent_enabled: true
+              hand_agent_enabled: true
+              hand_agent_rest_port: 7074
         signage:
           hosts:
             raspberrypi3:
