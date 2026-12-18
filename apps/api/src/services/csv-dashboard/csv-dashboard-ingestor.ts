@@ -336,10 +336,11 @@ export class CsvDashboardIngestor {
                   } });
                   await publishSessakuPieceProgress(tx, states);
                 }, { timeout: 30000, maxWait: 15000 });
-              } else await prisma.$transaction([
-                ...(isProductionScheduleDashboard ? [prelockPlanningSourceWrites(prisma, rowIds)] : []),
-                ...chunk.map((u) =>
-                  prisma.csvDashboardRow.update({
+              } else await prisma.$transaction(async (tx) => {
+                // The default 5s limit expired while kiosks were reading the board (2026-12-18 07:16 JST).
+                if (isProductionScheduleDashboard) await prelockPlanningSourceWrites(tx, rowIds);
+                for (const u of chunk) {
+                  await tx.csvDashboardRow.update({
                     where: { id: u.id },
                     data: {
                       occurredAt: u.occurredAt,
@@ -348,9 +349,9 @@ export class CsvDashboardIngestor {
                       sourceRowOrdinal: u.sourceRowOrdinal,
                       sourceIngestRunStartedAt: u.sourceIngestRunStartedAt
                     },
-                  })
-                )
-              ]);
+                  });
+                }
+              }, { timeout: 30000, maxWait: 15000 });
             }
           }
           if (isProductionScheduleDashboard) {
