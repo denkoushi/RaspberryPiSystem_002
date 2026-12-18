@@ -1,5 +1,5 @@
 import { NightlySourceEvidence } from './business-hermes-nightly-source-evidence.js';
-import { sha256Hex } from '../../lib/sha256.js';
+import { sha256 as sha256Hex } from '@raspi-system/kiosk-sop-core/node';
 import { randomUUID } from 'node:crypto';
 import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
 import path from 'node:path';
