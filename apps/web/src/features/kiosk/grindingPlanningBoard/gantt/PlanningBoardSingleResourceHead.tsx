@@ -4,6 +4,7 @@ import { useMemo } from 'react';
 
 import { usePlanningBoardOffline } from '../offline/planningBoardOfflineContext';
 
+import { planningBoardResourceNameLabel } from './planningBoardGanttLayout';
 import { PlanningBoardTestBarAddButton, PlanningBoardValueSheetButton, planningBoardValueCount } from './PlanningBoardShelfResourceActions';
 import { PlanningBoardUnitSplitButton } from './PlanningBoardUnitSplitButton';
 
@@ -60,7 +61,7 @@ export function PlanningBoardSingleResourceHead({ sendOutButton, enteredOrder, o
   return <div data-testid="planning-single-resource-head" className={`flex ${onTestBarAdd && testBarSelecting !== undefined ? 'h-12' : 'h-10'} shrink-0 items-center gap-2 overflow-x-auto border-b border-slate-700 bg-slate-950 px-2 [scrollbar-width:none]`}>
     <button type="button" aria-label="1台の資源CDを選ぶ" aria-expanded={pickerOpen && !machineSelectionLocked} disabled={machineSelectionLocked} onClick={(event) => { if (!machineSelectionLocked) onOpenPicker?.(event.currentTarget); }}
       className="flex h-8 shrink-0 items-baseline gap-2 whitespace-nowrap rounded-md border border-slate-600 px-2">
-      <b className="font-mono text-[17px]">{machineSelectionLabel ?? resourceCd}</b><span className="text-sm font-bold text-slate-300">{machineMode === 2 ? '2台' : names?.join(' / ')}</span><span className="text-[11px] text-slate-400">▼</span>
+      <b className="font-mono text-[17px]">{machineSelectionLabel ?? resourceCd}</b><span className="text-sm font-bold text-slate-300">{machineMode === 2 ? '2台' : planningBoardResourceNameLabel(names)}</span><span className="text-[11px] text-slate-400">▼</span>
     </button>
     {sendOutButton}
     <div className="flex h-8 shrink-0 overflow-hidden rounded-md border border-slate-700" role="group" aria-label="表示台数">

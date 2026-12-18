@@ -108,6 +108,10 @@ function markOperationSplitBars(bars: GanttBar[], items: readonly GrindingPlanni
 }
 export type NormalGanttBar = Omit<GanttBar, 'item'> & { item: GrindingPlanningBoardItem };
 export const isNormalGanttBar = (bar: GanttBar): bar is NormalGanttBar => bar.item.kind !== 'test';
+/** The board items of the normal bars, leaving out test bars. */
+export const planningBoardNormalItems = (bars: readonly GanttBar[]): GrindingPlanningBoardItem[] => bars.filter(isNormalGanttBar).map((bar) => bar.item);
+/** A machine's names as one label. */
+export const planningBoardResourceNameLabel = (names: readonly string[] | undefined): string | undefined => names?.join(' / ');
 export const planningBoardBarStart = (bar: GanttBar): number => bar.segments?.[0]?.start ?? bar.start ?? bar.end ?? Infinity;
 export type GanttRow = { key: string; label: string; detail: string; bars: GanttBar[]; flagged: boolean; connectors: { start: number; end: number }[] };
 export type GanttGroup = { key: string; label: string; resource: string | null; category?: 'grinding' | 'cutting'; rows: GanttRow[] };
@@ -117,6 +121,10 @@ export function planningBoardGanttResourceGroup(layout: GanttLayout, resource?: 
 }
 
 // Shared by the legend and movement-slip lookup: placeholders without a drawn bar are excluded.
+/** The machine lanes in board order when the board is laid out by machine; empty when it is laid out by seiban. */
+export function planningBoardLaneResources(layout: GanttLayout): string[] {
+  return layout.groups.flatMap((group) => group.resource ? [group.resource] : []);
+}
 export function planningBoardVisibleBars(layout: GanttLayout): GanttBar[] {
   return layout.groups.flatMap((group) => group.rows.flatMap((row) => row.bars
     .filter((bar) => layout.mode === 'forward' ? bar.unknown || Boolean(bar.segments?.length) : bar.end != null)));
