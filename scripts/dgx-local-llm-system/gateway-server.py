@@ -51,7 +51,6 @@ import http.client
 import threading
 from contextlib import contextmanager, nullcontext
 from urllib.parse import urlsplit
-from business_tensorfold import ssh_command
 import urllib.error
 import urllib.request
 from concurrent.futures import ThreadPoolExecutor
@@ -61,6 +60,7 @@ from pathlib import Path
 from typing import Callable
 
 from glm_runtime_config import glm_runtime_config
+from business_tensorfold import ssh_command
 from business_diagnostics import log_business_failure  # noqa: E402
 from active_model_state import (active_model_state_to_api, read_active_model_state, business_switch_enabled,
     business_selection_state, business_state_lock, GLM_PROFILE, DEEPSEEK_PROFILE,
