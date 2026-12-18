@@ -371,12 +371,8 @@ describe('business switch capability gate', () => {
     const modelProfileId = 'business_glm53_flash_fp4_tp2';
     test.profile.id = modelProfileId;
     test.upstream.activeProfileId = modelProfileId;
-    await test.svc.executeAction({ type: 'RETURN_TO_BUSINESS', modelProfileId });
-    await vi.runAllTimersAsync();
-    const call = test.fetchImpl.mock.calls.find(([url]) => String(url).endsWith('/start'));
-    expect(JSON.parse(String(call?.[1]?.body))).toEqual({ reason: 'business-model-selection', modelProfileId });
+    await expectSuccessfulSelection(test, modelProfileId);
     expect(getBusinessProfileIntentStore().getModelProfileId()).toBe('stale-env-glm');
-    expect(test.stateStore.getBusinessReturn().state).toBe('succeeded');
   });
 });
 

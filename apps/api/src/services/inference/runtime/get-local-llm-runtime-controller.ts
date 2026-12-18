@@ -10,6 +10,7 @@ import {
 import { NoopLocalLlmRuntimeController } from './noop-local-llm-runtime.controller.js';
 import { resetMainLocalLlmRuntimeControlQueueForTests } from './local-llm-runtime-command-queue.js';
 import { assertConsistentRuntimeProfileIntentOnSharedProviders } from '../config/inference-use-case-runtime-intent.js';
+import { businessSwitchFlagsFromEnv } from '../config/business-profile-intent.js';
 import { ProviderLocalLlmRuntimeController } from './provider-local-llm-runtime.controller.js';
 
 const log = logger.child({ component: 'localLlmRuntimeControl' });
@@ -114,9 +115,7 @@ function buildController(fetchImpl: typeof fetch = fetch): LocalLlmRuntimeContro
 
   const inferenceRuntime = getInferenceRuntime();
   const runtimeIntentEnv = {
-    businessDeepseekSwitchEnabled: env.BUSINESS_DEEPSEEK_SWITCH_ENABLED,
-    businessQwen38SwitchEnabled: env.BUSINESS_QWEN38_SWITCH_ENABLED,
-    businessDs41f1214SwitchEnabled: env.BUSINESS_DS41F_1214_SWITCH_ENABLED,
+    ...businessSwitchFlagsFromEnv(env),
     runtimeStartProfileEnabled: env.INFERENCE_RUNTIME_START_PROFILE_ENABLED,
     businessRuntimeStartProfileId: env.INFERENCE_BUSINESS_RUNTIME_START_PROFILE_ID,
     photoLabelRuntimeStartProfileId: env.INFERENCE_PHOTO_LABEL_RUNTIME_START_PROFILE_ID,

@@ -13,6 +13,21 @@ export type BusinessProfileIntentEnv = {
   adminRuntimeStartProfileId?: string;
 };
 
+export type BusinessSwitchFlagEnv = {
+  BUSINESS_DEEPSEEK_SWITCH_ENABLED?: boolean;
+  BUSINESS_QWEN38_SWITCH_ENABLED?: boolean;
+  BUSINESS_DS41F_1214_SWITCH_ENABLED?: boolean;
+};
+
+/** 業務モデル切り替えの環境変数を判定用の形に変える(一覧・選択・復帰で共通)。 */
+export function businessSwitchFlagsFromEnv(source: BusinessSwitchFlagEnv) {
+  return {
+    businessDeepseekSwitchEnabled: source.BUSINESS_DEEPSEEK_SWITCH_ENABLED,
+    businessQwen38SwitchEnabled: source.BUSINESS_QWEN38_SWITCH_ENABLED,
+    businessDs41f1214SwitchEnabled: source.BUSINESS_DS41F_1214_SWITCH_ENABLED,
+  };
+}
+
 export function isBusinessProfileSwitchEnabled(id: string, env: BusinessProfileIntentEnv): boolean {
   if (id === 'business_qwen38_flash_next_orcarouter_fp8_tp2') {
     return !!(env.businessDeepseekSwitchEnabled && env.businessQwen38SwitchEnabled);

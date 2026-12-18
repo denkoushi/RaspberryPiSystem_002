@@ -1,6 +1,6 @@
 import { env } from '../../../config/env.js';
 import { ApiError } from '../../../lib/errors.js';
-import { isBusinessProfileSwitchEnabled, resolveBusinessRuntimeStartProfile } from '../../inference/config/business-profile-intent.js';
+import { businessSwitchFlagsFromEnv, isBusinessProfileSwitchEnabled, resolveBusinessRuntimeStartProfile } from '../../inference/config/business-profile-intent.js';
 import { getBusinessProfileIntentStore } from '../../inference/config/business-profile-intent-store.js';
 import { readPhotoToolEmbeddingHealth } from '../../tools/photo-tool-label/photo-tool-embedding-health.js';
 
@@ -91,11 +91,7 @@ export type DgxResourceServiceDeps = {
 };
 
 function businessSwitchFlags() {
-  return {
-    businessDeepseekSwitchEnabled: env.BUSINESS_DEEPSEEK_SWITCH_ENABLED,
-    businessQwen38SwitchEnabled: env.BUSINESS_QWEN38_SWITCH_ENABLED,
-    businessDs41f1214SwitchEnabled: env.BUSINESS_DS41F_1214_SWITCH_ENABLED,
-  };
+  return businessSwitchFlagsFromEnv(env);
 }
 
 function switchProfileAllowed(id: string): boolean {
