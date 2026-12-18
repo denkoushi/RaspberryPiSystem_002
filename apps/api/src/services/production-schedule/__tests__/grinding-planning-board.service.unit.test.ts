@@ -287,6 +287,12 @@ describe('grinding planning board service orchestration', () => {
   const pieceSet = (fseiban: string) => ({ fseiban, fhincd: 'PART-A', fsigencd: '305', fkojun: '1', id: `set-${fseiban}`, version: 1 });
   const createStore = () => createInMemoryLeaderboardShellSnapshotStore({ defaultTtlMs: 60_000 });
   const request = { siteKey: 'site-a', category: 'grinding' as const, view: 'seiban' as const };
+  const useTwoItems = async () => {
+    const projection = await mocks.projectGrindingPlanningBoard();
+    const items = [projection.items[0], { ...projection.items[0], itemId: 'row:item-b' }];
+    mocks.projectGrindingPlanningBoard.mockReset().mockReturnValue({ ...projection, allItems: items, items });
+    return items;
+  };
 
   it('keeps paging and reusing A after unrelated B changes, and rebuilds the first page after A updates, deletion and recreation', async () => {
     await usePieceGenerations();
@@ -1704,9 +1710,7 @@ describe('grinding planning board service orchestration', () => {
   });
 
   it('keeps pagination independent of first-page size', async () => {
-    const projection = await mocks.projectGrindingPlanningBoard();
-    const items = [projection.items[0], { ...projection.items[0], itemId: 'row:item-b' }];
-    mocks.projectGrindingPlanningBoard.mockReset().mockReturnValue({ ...projection, allItems: items, items });
+    const items = await useTwoItems();
     const snapshotStore = createInMemoryLeaderboardShellSnapshotStore({ defaultTtlMs: 60_000 });
     const params = { siteKey: 'site-a', category: 'grinding' as const, view: 'seiban' as const, snapshotStore };
     const first = await getGrindingPlanningBoard({ ...params, pageSize: 1 });
@@ -1808,9 +1812,8 @@ describe('grinding planning board service orchestration', () => {
   describe('CSV import writing during every build', () => {
     // Each read sees a newer raw-row revision and piece-set fingerprint, as during the 07:08 import.
     const importToken = async (varying: 'rowsRevision' | 'progressCount') => {
-      const actual = await vi.importActual<typeof import('../sessaku-pieces/piece-key.js')>('../sessaku-pieces/piece-key.js');
-      vi.mocked(readSessakuPieceGeneration).mockImplementation(actual.readSessakuPieceGeneration);
-      mocks.pieceSets = [{ fseiban: 'ORDER-A', fhincd: 'PART-A', fsigencd: '305', fkojun: '1', id: 'set-import', version: 1 }];
+      await usePieceGenerations();
+      mocks.pieceSets = [pieceSet('ORDER-A')];
       let n = 0;
       mocks.readGrindingPlanningBoardSnapshotGenerationToken.mockImplementation(async () => {
         n += 1;
@@ -1821,9 +1824,7 @@ describe('grinding planning board service orchestration', () => {
 
     it('serves the first page and a continuation when only the import-driven sources change', async () => {
       await importToken('rowsRevision');
-      const projection = mocks.projectGrindingPlanningBoard.getMockImplementation()!();
-      const items = [projection.items[0], { ...projection.items[0], itemId: 'row:item-b' }];
-      mocks.projectGrindingPlanningBoard.mockReturnValue({ ...projection, allItems: items, items });
+      const items = await useTwoItems();
       const snapshotStore = createStore();
       const params = { ...request, snapshotStore };
       const first = await getGrindingPlanningBoard({ ...params, pageSize: 1 });
