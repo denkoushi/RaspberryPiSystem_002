@@ -99,7 +99,11 @@ export function KioskHaizenPage() {
     : listOrder === 'due'
       ? buildHaizenDueRows(rows, unplacedRows)
       : [...rows].sort(haizenNewest), [listOrder, shelves, grouped, rows, unplacedRows]);
-  const listRows: HaizenListRow[] = orderedListRows.filter(row => !query || matchesHaizenSearch(row, query));
+  // 配置済みの行は hits の判定を使い回し、全部品の検索を1回で済ませる。
+  const listRows: HaizenListRow[] = orderedListRows.filter(row => !query || (row.unplaced ? matchesHaizenSearch(row, query) : hitIds.has(`${row.source}:${row.id}`)));
+  // 行は検索の有無と種類だけを見るので、番号の字が変わっても同じ値を渡して描き直しを避ける。
+  const hasQuery = query !== null;
+  const rowQuery = useMemo<HaizenSearch | null>(() => (hasQuery ? { kind: search.kind, text: '' } : null), [hasQuery, search.kind]);
   const unplacedHits = query ? unplacedRows.filter(row => matchesHaizenSearch(row, query)) : [];
   const selected = selectedCode ? shelfByCode.get(selectedCode) : undefined;
   const items = selected ? grouped.byShelf.get(selected.shelfCodeRaw) ?? [] : [];
@@ -217,7 +221,7 @@ export function KioskHaizenPage() {
             const sameShelf = listOrder === 'shelf' && rowIndex > 0 && listRows[rowIndex - 1].shelfCodeRaw === row.shelfCodeRaw;
             const sameSeiban = listOrder === 'due' && rowIndex > 0 && listRows[rowIndex - 1].fseiban === row.fseiban;
             const boundary = rowIndex > 0 && ((listOrder === 'shelf' && !sameShelf) || (listOrder === 'due' && !sameSeiban));
-            return <MemoHaizenListTableRow key={`${row.unplaced ? 'unplaced' : row.source}:${row.id}`} row={row} shelfLabel={label} now={now} onOpenShelf={openShelf} boundary={boundary} sameShelf={sameShelf} sameSeiban={sameSeiban} query={query} />;
+            return <MemoHaizenListTableRow key={`${row.unplaced ? 'unplaced' : row.source}:${row.id}`} row={row} shelfLabel={label} now={now} onOpenShelf={openShelf} boundary={boundary} sameShelf={sameShelf} sameSeiban={sameSeiban} query={rowQuery} />;
           })}</tbody>
         </table>
       </div> : <div aria-label="棚の一覧" className={`grid auto-rows-max content-start gap-3 ${gridSizes[size]}`}>
