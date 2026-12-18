@@ -567,7 +567,7 @@ describeIntegration('grinding planning board service real Postgres integration',
     await expect(boardFor(fixture, { category: 'cutting', cursor: 0, snapshotId: first.snapshotId, snapshotStore: store })).rejects.toMatchObject({ code: 'STALE_PLANNING_BOARD_SNAPSHOT' });
   });
 
-  it('invalidates a snapshot and refreshes the item after an in-place CSV rowData update', async () => {
+  it('keeps serving a snapshot across an in-place CSV rowData update and refreshes the item on the next first page', async () => {
     const fixture = await createFixture();
     const [updatedRow] = await addRows(fixture, [
       { fseiban: `${fixture.prefix}-IN-PLACE`, fhincd: 'PART-1', processOrder: '1', productNo: '1' },
@@ -589,7 +589,10 @@ describeIntegration('grinding planning board service real Postgres integration',
     expect(after.createdAt).toEqual(before.createdAt);
     expect(await db().csvDashboardRow.count({ where: { csvDashboardId: PRODUCTION_SCHEDULE_DASHBOARD_ID } })).toBe(rowCountBefore);
 
-    await expect(boardFor(fixture, { cursor: 1, snapshotId: first.snapshotId, snapshotStore: store, pageSize: 1 })).rejects.toMatchObject({ code: 'STALE_PLANNING_BOARD_SNAPSHOT' });
+    // The schedule import bumps the raw-row revision on every batch; the continuation keeps its snapshot.
+    const continued = await boardFor(fixture, { cursor: 1, snapshotId: first.snapshotId, snapshotStore: store, pageSize: 1 });
+    expect(continued.snapshotId).toBe(first.snapshotId);
+    expect(continued.items).toHaveLength(1);
     const refreshed = await boardFor(fixture, { pageSize: 1, snapshotStore: store });
     expect(boardItem(refreshed, (item) => item.sourceRowId === updatedRow).fhinmei).toBe('updated in place');
   });

@@ -1,6 +1,8 @@
-import { act, render } from '@testing-library/react';
+import { act, fireEvent, render, screen } from '@testing-library/react';
+import { MemoryRouter } from 'react-router-dom';
 import { afterEach, expect, it, vi } from 'vitest';
 
+import { FingerPointerProvider, useFingerInput } from '../../kiosk/finger-pointer/FingerPointer';
 import { SelfInspectionFingerInput } from '../SelfInspectionFingerInput';
 import { useSelfInspectionHandCamera } from '../useSelfInspectionHandCamera';
 
@@ -12,7 +14,7 @@ vi.mock('@mediapipe/tasks-vision', () => ({
   HandLandmarker: { createFromOptions: async (_files: unknown, options: unknown) => { create(options); return { close, detectForVideo }; } }
 }));
 const getUserMedia = vi.fn();
-Object.defineProperty(navigator, 'mediaDevices', { configurable: true, value: { getUserMedia } });
+Object.defineProperty(navigator, 'mediaDevices', { configurable: true, value: { getUserMedia, enumerateDevices: async () => [{ kind: 'videoinput', deviceId: 'usb' }] } });
 
 function Camera() {
   const { videoRef, canvasRef } = useSelfInspectionHandCamera(vi.fn(), vi.fn(), 'usb');
@@ -94,11 +96,21 @@ it('retains the stream and detector across temporary input blocks', async () => 
   vi.spyOn(HTMLMediaElement.prototype, 'play').mockResolvedValue(undefined);
   const track = { stop: vi.fn(), addEventListener: vi.fn() };
   getUserMedia.mockResolvedValue({ getTracks: () => [track], getVideoTracks: () => [track] });
-  const props = { scopeKey: 's:0', onCommit: vi.fn(), onStop: vi.fn() };
-  const view = render(<SelfInspectionFingerInput {...props} blocked={false} />);
+  function Enable() {
+    const finger = useFingerInput()!;
+    return <button onClick={() => finger.setEnabled(true)}>ON</button>;
+  }
+  const tree = (blocked: boolean, scopeKey = 's:0') => (
+    <MemoryRouter><FingerPointerProvider>
+      <Enable />
+      <SelfInspectionFingerInput scopeKey={scopeKey} onCommit={vi.fn()} blocked={blocked} />
+    </FingerPointerProvider></MemoryRouter>
+  );
+  const view = render(tree(false));
+  fireEvent.click(screen.getByText('ON'));
   await vi.waitFor(() => expect(getUserMedia).toHaveBeenCalledOnce());
-  view.rerender(<SelfInspectionFingerInput {...props} blocked />);
-  view.rerender(<SelfInspectionFingerInput {...props} blocked={false} scopeKey="s:1" />);
+  view.rerender(tree(true));
+  view.rerender(tree(false, 's:1'));
   expect(track.stop).not.toHaveBeenCalled();
   expect(close).not.toHaveBeenCalled();
   expect(create).toHaveBeenCalledOnce();

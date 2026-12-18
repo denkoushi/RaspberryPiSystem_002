@@ -54,8 +54,11 @@ class BackupVerifyUnitTests(unittest.TestCase):
     def test_wrapper_resolves_the_slot_from_the_canonical_gateway(self) -> None:
         text = WRAPPER.read_text(encoding="utf-8")
         self.assertTrue(WRAPPER.stat().st_mode & 0o111, "wrapper must be executable")
-        self.assertIn('ACTIVE_API_RESOLVER="${PROJECT_DIR}/scripts/server/resolve-active-backup-api.py"', text)
-        self.assertIn("api-blue|api-green) ;;", text)
+        lib = (ROOT / "scripts/server/lib/active-api-slot.sh").read_text(encoding="utf-8")
+        self.assertIn("lib/active-api-slot.sh", text)
+        self.assertIn("ACTIVE_API_SERVICE=$(resolve_active_api_slot)", text)
+        self.assertIn('ACTIVE_API_RESOLVER="${PROJECT_DIR}/scripts/server/resolve-active-backup-api.py"', lib)
+        self.assertIn("api-blue|api-green)", lib)
         self.assertIn('exec -T "${ACTIVE_API_SERVICE}" "$@"', text)
 
     def test_each_service_failure_starts_its_own_alert_instance(self) -> None:

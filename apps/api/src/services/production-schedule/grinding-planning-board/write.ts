@@ -306,7 +306,7 @@ export async function updateGrindingPlanningBoardOverrides(params: GrindingPlann
 }
 
 export async function updateGrindingPlanningBoardRank(params: GrindingPlanningBoardRankRequest & { siteKey: string }): Promise<GrindingPlanningBoardRankResponse> {
-  if (params.alternateRank != null && (!Number.isSafeInteger(params.alternateRank) || params.alternateRank < 1 || params.alternateRank > MAX_ALTERNATE_RANK)) throw new ApiError(400, '個別順位は1以上2147483647以下で指定してください', undefined, 'INVALID_ALTERNATE_RANK');
+  if (params.alternateRank != null && (!Number.isSafeInteger(params.alternateRank) || params.alternateRank < 1 || params.alternateRank > MAX_ALTERNATE_RANK)) throw new ApiError(400, `個別順位は1以上${MAX_ALTERNATE_RANK}以下で指定してください`, undefined, 'INVALID_ALTERNATE_RANK');
   const sourceRowIds = await discoverSourceRows([params.itemId]);
   await ensurePlanningBoardState(params.siteKey);
   const policy = await getResourceCategoryPolicy({ siteKey: params.siteKey });

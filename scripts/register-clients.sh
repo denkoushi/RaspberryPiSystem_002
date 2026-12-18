@@ -5,24 +5,53 @@ set -euo pipefail
 # クライアントデバイスをサーバーに登録するスクリプト
 # Pi5で実行（ansible.cfgのVault設定でcontroller上の変数を解決する）:
 #   cd /opt/RaspberryPiSystem_002/infrastructure/ansible
-#   export ADMIN_ACCESS_TOKEN  # 事前に安全に設定した管理者トークン
-#   # または、事前に設定した ADMIN_USERNAME と ADMIN_PASSWORD をexportする
 #   REGISTER_CLIENT_HOST=raspi4-assembly-02 DRY_RUN=1 ../../scripts/register-clients.sh
 #   REGISTER_CLIENT_HOST=raspi4-assembly-02 ../../scripts/register-clients.sh
-# APIは既定で http://127.0.0.1:8080/api。必要時のみAPI_BASE_URLを指定する。
+# 実行するとユーザー名・パスワード・ワンタイムコード(6桁)を聞かれる（パスワードとコードは表示されない）。
+# 事前にexportする場合は ADMIN_ACCESS_TOKEN、または ADMIN_USERNAME / ADMIN_PASSWORD / ADMIN_TOTP_CODE を使う。
+# APIは稼働中のblue/greenスロットのコンテナに自動で接続する。必要時のみAPI_BASE_URLかSERVER_IPを指定する。
 # DRY_RUNもVaultの解決は行うが、APIへの接続・登録は行わない。キーは表示しない。
 
 PROJECT_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 
 # APIベースURLは以下の優先順位で決定する：
 # 1. 環境変数 API_BASE_URL（最優先）
-# 2. 環境変数 SERVER_IP があれば https://SERVER_IP/api（Caddy経由・推奨）
-# 3. デフォルト値 http://127.0.0.1:8080/api（Pi5上でのローカル確認用）
-DEFAULT_API_BASE_URL="http://127.0.0.1:8080/api"
-if [ -n "${SERVER_IP:-}" ]; then
-  DEFAULT_API_BASE_URL="https://${SERVER_IP}/api"
+# 2. 環境変数 SERVER_IP があれば https://SERVER_IP/api（Caddy経由）
+# 3. 稼働中のAPIスロット(api-blue/api-green)のコンテナIP:8080（Pi5上。DRY_RUN時は求めない）
+PROJECT_DIR="${PROJECT_DIR:-/opt/RaspberryPiSystem_002}"
+# shellcheck source=scripts/server/lib/active-api-slot.sh
+source "${PROJECT_ROOT}/scripts/server/lib/active-api-slot.sh"
+API_DOCKER_NETWORK="${PI5_DOCKER_NETWORK:-docker_default}"
+API_BASE_URL="${API_BASE_URL:-}"
+if [ -z "${API_BASE_URL}" ] && [ -n "${SERVER_IP:-}" ]; then
+  API_BASE_URL="https://${SERVER_IP}/api"
 fi
-API_BASE_URL="${API_BASE_URL:-${DEFAULT_API_BASE_URL}}"
+
+resolve_active_api_base_url() {
+  local slot containers container_count container_id ip
+  if ! slot="$(resolve_active_api_slot 2>/dev/null)"; then
+    echo "[ERROR] Could not determine the active API slot. Set API_BASE_URL or SERVER_IP." >&2
+    return 1
+  fi
+  containers="$(docker ps --filter label=com.docker.compose.project=bluegreen \
+    --filter "label=com.docker.compose.service=${slot}" -q 2>/dev/null)" || containers=""
+  container_count="$(printf '%s\n' "${containers}" | grep -c . || true)"
+  if [ "${container_count}" -ne 1 ]; then
+    echo "[ERROR] Expected exactly one running ${slot} container, found ${container_count}." >&2
+    return 1
+  fi
+  container_id="$(printf '%s' "${containers}" | head -n 1)"
+  # APIはHermes専用の内側の網にも入るので、Pi5本体の網(compose の pi5 網)のIPを名前で選ぶ。
+  ip="$(docker inspect -f "{{with index .NetworkSettings.Networks \"${API_DOCKER_NETWORK}\"}}{{.IPAddress}}{{end}}" \
+    "${container_id}" 2>/dev/null)" || ip=""
+  if [ -z "${ip}" ]; then
+    echo "[ERROR] Could not read the ${API_DOCKER_NETWORK} IP address of the ${slot} container." >&2
+    return 1
+  fi
+  API_BASE_URL="http://${ip}:8080/api"
+  # 平文HTTPでコンテナに直接送るので、プロキシの設定があっても経由させない。
+  curl_common_opts+=(--noproxy '*')
+}
 
 # TLS verification is the default. CURL_INSECURE=1 is an explicit emergency
 # override and must never be placed in tracked production configuration.
@@ -37,6 +66,7 @@ fi
 ADMIN_ACCESS_TOKEN="${ADMIN_ACCESS_TOKEN:-}"
 ADMIN_USERNAME="${ADMIN_USERNAME:-}"
 ADMIN_PASSWORD="${ADMIN_PASSWORD:-}"
+ADMIN_TOTP_CODE="${ADMIN_TOTP_CODE:-}"
 DRY_RUN="${DRY_RUN:-0}"
 REGISTER_CLIENT_HOST="${REGISTER_CLIENT_HOST:-}"
 
@@ -106,20 +136,54 @@ if is_truthy "${DRY_RUN}"; then
   TOKEN=""
   echo "[INFO] DRY_RUN is enabled. API login is skipped."
 else
+  if [ -z "${API_BASE_URL}" ]; then
+    resolve_active_api_base_url || exit 1
+  fi
   if [ -n "${ADMIN_ACCESS_TOKEN}" ]; then
     TOKEN="${ADMIN_ACCESS_TOKEN}"
     echo "[INFO] Using the explicitly supplied administrator access token."
   else
+    have_tty=0
+    if { : </dev/tty; } 2>/dev/null; then
+      have_tty=1
+    fi
+    if [ -z "${ADMIN_USERNAME}" ] && [ "${have_tty}" = "1" ]; then
+      printf 'ユーザー名: ' >/dev/tty
+      IFS= read -r ADMIN_USERNAME </dev/tty || ADMIN_USERNAME=""
+    fi
+    if [ -z "${ADMIN_PASSWORD}" ] && [ "${have_tty}" = "1" ]; then
+      printf 'パスワード: ' >/dev/tty
+      IFS= read -rs ADMIN_PASSWORD </dev/tty || ADMIN_PASSWORD=""
+      printf '\n' >/dev/tty
+    fi
     if [ -z "${ADMIN_USERNAME}" ] || [ -z "${ADMIN_PASSWORD}" ]; then
       echo "[ERROR] Set ADMIN_ACCESS_TOKEN or both ADMIN_USERNAME and ADMIN_PASSWORD." >&2
       exit 1
     fi
+    if [ -z "${ADMIN_TOTP_CODE}" ] && [ "${have_tty}" = "1" ]; then
+      printf 'ワンタイムコード(6桁): ' >/dev/tty
+      IFS= read -rs ADMIN_TOTP_CODE </dev/tty || ADMIN_TOTP_CODE=""
+      printf '\n' >/dev/tty
+    fi
     echo "[INFO] Logging in to API..."
-    login_payload="$(jq -cn --arg username "${ADMIN_USERNAME}" --arg password "${ADMIN_PASSWORD}" \
-      '{username: $username, password: $password}')"
-    TOKEN=$(curl "${curl_common_opts[@]}" -X POST "${API_BASE_URL}/auth/login" \
+    # Secrets go through the environment and stdin, never through jq or curl arguments.
+    if ! login_payload="$(REGISTER_LOGIN_USERNAME="${ADMIN_USERNAME}" REGISTER_LOGIN_PASSWORD="${ADMIN_PASSWORD}" \
+      REGISTER_LOGIN_TOTP="${ADMIN_TOTP_CODE}" jq -cn \
+      '{username: env.REGISTER_LOGIN_USERNAME, password: env.REGISTER_LOGIN_PASSWORD}
+       + (if env.REGISTER_LOGIN_TOTP != "" then {totpCode: env.REGISTER_LOGIN_TOTP} else {} end)')"; then
+      echo "[ERROR] Failed to build the login request" >&2
+      exit 1
+    fi
+    if ! login_response="$(printf '%s' "${login_payload}" | curl "${curl_common_opts[@]}" -X POST "${API_BASE_URL}/auth/login" \
       -H "Content-Type: application/json" \
-      -d "${login_payload}" | jq -r '.accessToken')
+      --data-binary @- 2>/dev/null)"; then
+      echo "[ERROR] Failed to reach the login API" >&2
+      exit 1
+    fi
+    if ! TOKEN="$(printf '%s' "${login_response}" | jq -r '.accessToken // empty' 2>/dev/null)"; then
+      TOKEN=""
+    fi
+    unset login_response login_payload ADMIN_PASSWORD ADMIN_TOTP_CODE
   fi
 
   if [ -z "$TOKEN" ] || [ "$TOKEN" = "null" ]; then
@@ -129,6 +193,15 @@ else
 
   echo "[INFO] Access token obtained"
 fi
+
+# 管理者APIを呼ぶ。本文は標準入力、トークンはcurlの設定(-K)で渡し、どちらもプロセスの引数に載せない。
+admin_api_request() {
+  local method="$1" url="$2"
+  curl "${curl_common_opts[@]}" -X "${method}" "${url}" \
+    -K <(printf 'header = "Authorization: Bearer %s"\n' "${TOKEN}") \
+    -H "Content-Type: application/json" \
+    --data-binary @- 2>/dev/null
+}
 
 # クライアントデバイスを登録
 register_client() {
@@ -155,29 +228,32 @@ register_client() {
   
   # クライアントデバイスを登録（管理者専用 POST /clients）
   local response payload
-  payload="$(jq -cn --arg key "${api_key}" --arg name "${name}" --arg location "${location}" --arg clientId "${status_client_id}" \
-    '{apiKey: $key, name: $name, location: $location, statusClientId: $clientId}')"
-  response=$(curl "${curl_common_opts[@]}" -X POST "${API_BASE_URL}/clients" \
-    -H "Authorization: Bearer ${TOKEN}" \
-    -H "Content-Type: application/json" \
-    -d "${payload}")
+  if ! payload="$(REGISTER_CLIENT_KEY="${api_key}" jq -cn --arg name "${name}" --arg location "${location}" \
+    --arg clientId "${status_client_id}" \
+    '{apiKey: env.REGISTER_CLIENT_KEY, name: $name, location: $location, statusClientId: $clientId}')"; then
+    echo "[ERROR] Failed to build the registration request for ${name}" >&2
+    return 1
+  fi
+  if ! response="$(printf '%s' "${payload}" | admin_api_request POST "${API_BASE_URL}/clients")"; then
+    echo "[ERROR] Failed to reach the API while registering ${name}" >&2
+    return 1
+  fi
 
-  if echo "$response" | jq -e '.error' > /dev/null 2>&1; then
+  # APIの失敗応答は message / errorCode を返すので、成功は client.id があることで判定する。
+  local client_id
+  client_id="$(echo "$response" | jq -r '.client.id // empty' 2>/dev/null)" || client_id=""
+  if [ -z "${client_id}" ]; then
     echo "[ERROR] Failed to register client ${name}" >&2
     return 1
   fi
 
   if [ -n "${kiosk_initial_route}" ]; then
-    local client_id route_response
-    client_id="$(echo "$response" | jq -r '.client.id // empty' 2>/dev/null)"
-    if [ -z "${client_id}" ]; then
-      echo "[ERROR] Registered client ${name} response did not include client.id" >&2
+    local route_response
+    if ! route_response="$(printf '{"kioskInitialRoute":"%s"}' "${kiosk_initial_route}" |
+      admin_api_request PUT "${API_BASE_URL}/clients/${client_id}")"; then
+      echo "[ERROR] Failed to reach the API while setting the kiosk initial route for ${name}" >&2
       return 1
     fi
-    route_response=$(curl "${curl_common_opts[@]}" -X PUT "${API_BASE_URL}/clients/${client_id}" \
-      -H "Authorization: Bearer ${TOKEN}" \
-      -H "Content-Type: application/json" \
-      -d "{\"kioskInitialRoute\":\"${kiosk_initial_route}\"}")
     if ! echo "$route_response" | jq -e --arg route "${kiosk_initial_route}" '.client.kioskInitialRoute == $route' > /dev/null 2>&1; then
       echo "[ERROR] Failed to set kiosk initial route for ${name}" >&2
       return 1

@@ -8,6 +8,7 @@ import {
   readGrindingPlanningBoardLoadSummary,
   type GrindingPlanningBoardLoadSummaryRow
 } from '../grinding-planning-board-load-summary.js';
+import { planningGenerationToken } from './planning-generation-token.js';
 
 const row = (
   itemId: string,
@@ -382,6 +383,17 @@ describe('materialized load aggregate cache', () => {
     readGenerationToken.mockResolvedValueOnce('generation-2');
     await expect(readGrindingPlanningBoardLoadSummary(params)).rejects.toMatchObject({ code: 'STALE_PLANNING_BOARD_SNAPSHOT' });
     await readGrindingPlanningBoardLoadSummary(params);
+    expect(aggregateCalls()).toBe(2);
+  });
+
+  it('accepts a generation that differs only in the raw row revision', async () => {
+    const { params, readGenerationToken, aggregateCalls } = setup();
+    const token = (rowsRevision: string) => planningGenerationToken(rowsRevision);
+    readGenerationToken.mockResolvedValue(token('2'));
+    const drifted = { ...params, cache: { ...params.cache, generationToken: token('1') } };
+    await expect(readGrindingPlanningBoardLoadSummary(drifted)).resolves.toBeDefined();
+    // The drifted aggregate is not kept, so the same key computes again.
+    await readGrindingPlanningBoardLoadSummary(drifted);
     expect(aggregateCalls()).toBe(2);
   });
 

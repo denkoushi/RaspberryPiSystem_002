@@ -90,6 +90,11 @@ export function viewerNextChars<F extends string>(index: Record<F, string>[], wo
 }
 
 /** Compared values and the word use the same normalization. */
+/** Whether a following character is the voiced (が) or semi-voiced (ぱ) form of `key`, which is pressed before ゛ or ゜. */
+export function voicedFollows(next: Set<string>, key: string): boolean {
+  return next.has(dakuten[key]) || next.has(handakuten[key]);
+}
+
 export function nextViewerChars(values: Iterable<string>, own: string): Set<string> {
   const next = new Set<string>();
   for (const value of values) {

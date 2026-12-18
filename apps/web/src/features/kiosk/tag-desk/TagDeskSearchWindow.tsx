@@ -3,7 +3,7 @@ import { useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { BLANK_KEY, pressViewerKey, kanaRows } from '../viewer/viewerSearch';
 
 import {
-  canPressTagDeskKey,
+  tagDeskKeyChecker,
   tagDeskNumberKeyRows,
   tagDeskOrgKeyRows,
   tagDeskSearchFields,
@@ -42,7 +42,8 @@ export function TagDeskSearchWindow({ open, words, onWords, entries, onClose }: 
     const y = Math.max(0, Math.min(window.innerHeight - el.offsetHeight, pos.y));
     if (x !== pos.x || y !== pos.y) setPos({ x, y });
   }, [open, pos.x, pos.y, keyRows]);
-  const ok = (key: string) => canPressTagDeskKey(key, field, words, entries);
+  // Gathered once per search state; nothing is counted while the window is closed.
+  const ok = useMemo(() => (open ? tagDeskKeyChecker(field, words, entries) : () => false), [open, field, words, entries]);
 
   const press = (key: string) => {
     if (!ok(key)) return;

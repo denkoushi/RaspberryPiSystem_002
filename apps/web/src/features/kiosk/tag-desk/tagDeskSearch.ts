@@ -1,6 +1,6 @@
 import { katakanaToHiragana } from '@raspi-system/part-search-core';
 
-import { BLANK_KEY, dakuten, handakuten, nextViewerChars } from '../viewer/viewerSearch';
+import { BLANK_KEY, dakuten, handakuten, nextViewerChars, voicedFollows } from '../viewer/viewerSearch';
 
 import type { TagDeskRow } from '../../../api/domains/tag-desk';
 
@@ -12,8 +12,6 @@ export const emptyTagDeskWords: TagDeskSearchWords = { yomi: '', code: '', org: 
 export type TagDeskSearchEntry = { row: TagDeskRow; yomi: string | null; code: string; org: string };
 
 const SMALL: Record<string, string> = { ぁ: 'あ', ぃ: 'い', ぅ: 'う', ぇ: 'え', ぉ: 'お', っ: 'つ', ゃ: 'や', ゅ: 'ゆ', ょ: 'よ', ゎ: 'わ' };
-const DAKU_BASE: Record<string, string> = {};
-for (const table of [dakuten, handakuten]) for (const [base, voiced] of Object.entries(table)) DAKU_BASE[voiced] = base;
 
 /** Katakana to hiragana, small kana to large, spaces removed. One character in, at most one out. */
 export function normalizeKana(text: string): string {
@@ -74,19 +72,37 @@ export function nextTagDeskChars(entries: TagDeskSearchEntry[], words: TagDeskSe
   return next;
 }
 
-/** Whether a key can be pressed: only keys with something to follow are enabled. */
-export function canPressTagDeskKey(key: string, field: TagDeskSearchField, words: TagDeskSearchWords, entries: TagDeskSearchEntry[]): boolean {
+/**
+ * Key checker for one state of the search: the characters that can follow are gathered once,
+ * so checking every key of the keyboard costs one pass over the entries, not one per key.
+ */
+export function tagDeskKeyChecker(field: TagDeskSearchField, words: TagDeskSearchWords, entries: TagDeskSearchEntry[]): (key: string) => boolean {
   const word = words[field];
-  if (key === 'クリア') return hasTagDeskWords(words);
-  if (key === '⌫') return word !== '';
   const last = word.slice(-1);
   const convert = (table: Record<string, string>) =>
     Boolean(table[last]) && entries.some((entry) => matchesTagDeskSearch(entry, words, field) && (entry.yomi ?? '').includes(word.slice(0, -1) + table[last]));
-  if (key === '゛') return convert(dakuten);
-  if (key === '゜') return convert(handakuten);
-  const next = nextTagDeskChars(entries, words, field);
-  if (key === 'ー') return next.has('ー');
-  return next.has(key) || [...next].some((char) => DAKU_BASE[char] === key);
+  // Each answer is worked out once for this search state, then reused on every redraw.
+  const once = <T,>(make: () => T) => {
+    let value: { v: T } | null = null;
+    return () => (value ??= { v: make() }).v;
+  };
+  const next = once(() => nextTagDeskChars(entries, words, field));
+  const fixed = new Map<string, () => boolean>([
+    ['クリア', () => hasTagDeskWords(words)],
+    ['⌫', () => word !== ''],
+    ['゛', once(() => convert(dakuten))],
+    ['゜', once(() => convert(handakuten))],
+  ]);
+  return (key) => {
+    const check = fixed.get(key);
+    if (check) return check();
+    return next().has(key) || voicedFollows(next(), key);
+  };
+}
+
+/** Whether a key can be pressed: only keys with something to follow are enabled. */
+export function canPressTagDeskKey(key: string, field: TagDeskSearchField, words: TagDeskSearchWords, entries: TagDeskSearchEntry[]): boolean {
+  return tagDeskKeyChecker(field, words, entries)(key);
 }
 
 /** Organization keys: characters of the sorted distinct organizations in order of first appearance, 10 per row, at least 5 rows. */

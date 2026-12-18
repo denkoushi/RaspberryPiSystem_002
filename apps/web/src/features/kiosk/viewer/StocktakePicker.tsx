@@ -8,7 +8,7 @@ import { HaizenIcon } from '../../mobile-placement/haizen/HaizenIcon';
 import { haizenShelfName } from '../haizen/haizenShelfName';
 import { normalizeFullMachineName, normalizeMachineName } from '../productionSchedule/machineName';
 
-import { alnumRows, dakuten, handakuten, kanaRows, nextViewerChars, normalizeViewerValue, pressViewerKey, viewerShelfKeyRows } from './viewerSearch';
+import { alnumRows, dakuten, handakuten, kanaRows, nextViewerChars, normalizeViewerValue, pressViewerKey, viewerShelfKeyRows, voicedFollows } from './viewerSearch';
 import { MAX_SHOWN_HITS, ViewerSearchKeyboard } from './ViewerSearchOverlay';
 
 import type { HaizenOverviewRow } from '../../../api/domains/mobile-placement';
@@ -146,7 +146,7 @@ export function StocktakePartPicker({ placements, targets, onPick, onScan, onClo
     if (key === '゜') return !!handakuten[last] && (active !== 'machine' || beforeLast.has(handakuten[last]));
     if (key === '-') return active !== 'machine' || word !== '';
     if (canSearchMore || (key === 'ー' && active !== 'machine')) return true;
-    return next.has(normalizeViewerValue(key)[0]) || next.has(dakuten[key]) || next.has(handakuten[key]);
+    return next.has(normalizeViewerValue(key)[0]) || voicedFollows(next, key);
   }
 
   function press(key: string) {

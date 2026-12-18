@@ -28,7 +28,7 @@ export function KioskSelfInspectionSessionPage(props: SelfInspectionSessionPageP
     activeMeasurementActorAuthentication, guideMode, guideActionsEnabled, drawingBlobUrl,
     handleManualZoom, zoomIn, zoomOut, handleFitToView, fitToView, resumeGuided, navigate,
     setResetPhase, workbenchCameraEnabled, toggleWorkbenchCamera, resetPhase,
-    fingerCamera, fingerInputEnabled, toggleFingerInput, setFingerInputEnabled,
+    fingerCamera, fingerInputEnabled, toggleFingerInput,
     pendingOutOfToleranceCommit, isDrawingCanvasReady, sessionEmployeeGateReady,
     handleSelectPointManual, zoom, fitGeneration, focusRequest, handleUserScroll, drawingPanelPhase,
     drawingLoadError, registration, requireMeasuringInstrumentTag, selectedEntryIndex,
@@ -200,13 +200,11 @@ export function KioskSelfInspectionSessionPage(props: SelfInspectionSessionPageP
           )}
           {fingerInputEnabled && (
             <SelfInspectionFingerInput
-              deviceId={fingerCamera?.deviceId}
               scopeKey={`${session.id}:${selectedEntryIndex}`}
               blocked={fingerInputBlocked}
               point={selectedPoint}
               item={selectedItem}
               onCommit={onFingerCommit}
-              onStop={() => setFingerInputEnabled(false)}
             />
           )}
           {!sessionEmployeeGateReady ? (

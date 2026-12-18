@@ -3,6 +3,8 @@ import { useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 
 import { postKioskPower } from '../../api/client';
+import { useFingerInput } from '../../features/kiosk/finger-pointer/FingerPointer';
+import { kioskFlowButtonClass } from '../../features/kiosk/kioskFlowButtonTheme';
 import { kioskHeaderNavClass } from '../../features/kiosk/kioskHeaderTabs/kioskHeaderNavClass';
 import { renderKioskReorderableHeaderTab } from '../../features/kiosk/kioskHeaderTabs/kioskHeaderReorderableTabRenderer';
 import { useKioskDueManagementNavigation } from '../../features/kiosk/kioskHeaderTabs/useKioskDueManagementNavigation';
@@ -65,6 +67,7 @@ export function KioskHeader({
   portalControls
 }: KioskHeaderProps) {
   const { navigateToDueManagement: handleDueManagementNavigate, isPending: dueManagementPending } = useKioskDueManagementNavigation();
+  const finger = useFingerInput();
   const isPortal = pathname.replace(/\/$/, '') === KIOSK_INITIAL_ROUTE_PATHS.portal;
   const [pendingAction, setPendingAction] = useState<PowerAction | null>(null);
   const [powerOverlayAction, setPowerOverlayAction] = useState<PowerAction | null>(null);
@@ -134,6 +137,16 @@ export function KioskHeader({
       </nav>}
       <div className={`flex shrink-0 gap-1.5 border-l border-inv-line pl-5 ${isPortal ? 'items-center' : 'flex-col'}`}>
         <div className="flex h-11 items-center gap-1.5">
+          {finger?.camera && (
+            <button
+              type="button"
+              className={kioskFlowButtonClass({ size: 'compact', tone: finger.enabled ? 'default' : 'inactive' })}
+              aria-pressed={finger.enabled}
+              onClick={() => finger.setEnabled(!finger.enabled)}
+            >
+              {finger.enabled ? '指で入力 ON' : '指で入力 OFF'}
+            </button>
+          )}
           <KioskInitialRouteButton clientKey={clientKey} pathname={pathname} initialKioskRoute={initialKioskRoute} defaultMode={defaultMode} />
           <button
             type="button"
