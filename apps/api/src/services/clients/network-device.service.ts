@@ -34,11 +34,15 @@ const sameMiddleBytes = (bssid: string) => ({ contains: bssid.slice(2, 15) });
 
 export async function saveInventory(clientId: string, report: unknown, receivedAt: Date) {
   const parsed = inventorySchema.safeParse(report);
-  if (!parsed.success || !Object.values(parsed.data).some(Boolean)) return;
+  if (!parsed.success) return;
   const { wifi, ...hardware } = parsed.data;
+  if (wifi === undefined && !Object.values(hardware).some(Boolean)) return;
   await prisma.$transaction(async tx => {
+    let legacyBssid: string | null | undefined = wifi === null ? null : undefined;
     if (wifi) {
       const where = { bssid: wifi.bssid };
+      const legacyDevice = await tx.networkDevice.findUnique({ where, select: { bssid: true } });
+      legacyBssid = legacyDevice?.bssid ?? null;
       let deviceId: string | null = null;
       if (wifi.ssid && !await tx.networkRadio.findUnique({ where, select: { bssid: true } })) {
         const candidates = await tx.networkRadio.findMany({
@@ -74,7 +78,7 @@ export async function saveInventory(clientId: string, report: unknown, receivedA
       storageType: hardware.storageType ?? null,
       capacity: hardware.capacity ?? null,
       manfid: hardware.manfid ?? null,
-      bssid: null,
+      bssid: legacyBssid,
       radioBssid: wifi === null ? null : wifi?.bssid,
       frequency: wifi === undefined ? undefined : wifi?.frequency ?? null,
       receivedAt
@@ -120,9 +124,9 @@ export async function assignNetworkRadio(bssid: string, assignment: { deviceId: 
 }
 
 function autoFields(radios: NetworkRadio[]) {
-  const source = radios.find(r => r.autoModel) ?? radios.find(r => r.autoMaker);
+  const source = radios.find(r => r.autoModel);
   return {
-    maker: source?.autoMaker ?? null,
+    maker: source?.autoMaker || radios.find(r => r.autoMaker)?.autoMaker || null,
     model: source?.autoModel ?? null,
     // 1台の 2.4GHz と 5GHz で世代が違って読める(例 Wi-Fi 4 と Wi-Fi 5)ので、新しい世代を機械の規格にする。
     spec: radios.map(r => r.autoSpec).filter((s): s is string => Boolean(s))
@@ -142,9 +146,9 @@ export function networkFields(device: NetworkDevice & { radios: NetworkRadio[] }
   };
 }
 
-// 旧列と集約済みの旧行を削除する後続PRで、この条件も外す。
+// 古い列と行は後の PR で消す。
 export function visibleNetworkDevices() {
-  return { OR: [{ radios: { some: {} } }, { bssid: null }] };
+  return { supersededAt: null };
 }
 
 export async function listNetworkDevices() {
@@ -171,7 +175,13 @@ export async function listNetworkDevices() {
     select: { statusClientId: true, name: true },
     orderBy: { name: 'asc' }
   });
-  const namesById = new Map(clients.map(c => [c.statusClientId, c.name]));
+  const namesById = new Map<string, string[]>();
+  for (const { statusClientId, name } of clients) {
+    if (statusClientId === null) continue;
+    const names = namesById.get(statusClientId) ?? [];
+    if (!names.includes(name)) names.push(name);
+    namesById.set(statusClientId, names);
+  }
   const clientNames = (inventories: { clientId: string }[]) =>
     [...new Set(inventories.map(i => i.clientId))].flatMap(id => namesById.get(id) ?? []);
   return {

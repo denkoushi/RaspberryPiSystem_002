@@ -7734,6 +7734,7 @@ model NetworkDevice {
   model       String?
   spec        String?
   included    Boolean  @default(true)
+  supersededAt DateTime? @db.Timestamp(3)
   inventories ClientInventory[]
   radios      NetworkRadio[]
 }

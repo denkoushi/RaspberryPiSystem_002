@@ -26,8 +26,8 @@ vi.mock('../../api/hooks', () => ({
       included: true, clients: ['robodrill01'],
       auto: { maker: 'TP-Link', model: 'Archer AX55', spec: 'Wi-Fi 6 AX3000' },
       radios: [
-        { bssid: '6c:5a:b0:cb:d2:ea', ssid: 'TP-Link_D2EC_5G', band: '5GHz', clients: ['robodrill01'] },
-        { bssid: '6c:5a:b0:cb:d2:eb', ssid: 'TP-Link_D2EC', band: '2.4GHz', clients: [] }
+        { bssid: '02:10:20:30:40:01', ssid: 'Shop_5G', band: '5GHz', clients: ['robodrill01'] },
+        { bssid: '02:10:20:30:40:02', ssid: 'Shop', band: '2.4GHz', clients: [] }
       ]
     }, ...otherDevices], unassignedRadios } },
     assign: { mutate: assignRadio, isPending: false, reset: vi.fn() },
@@ -147,8 +147,8 @@ describe('ClientsPage', () => {
     fireEvent.click(screen.getByRole('tab', { name: 'ネットワーク機器' }));
     const editor = within(screen.getByRole('complementary'));
     expect(screen.getAllByText('1台')).toHaveLength(2);
-    expect(screen.getByRole('row', { name: /TP-Link_D2EC_5G 5GHz 1台/ })).toBeInTheDocument();
-    const row = within(screen.getByRole('row', { name: /TP-Link_D2EC 2.4GHz -/ }));
+    expect(screen.getByRole('row', { name: /Shop_5G 5GHz 1台/ })).toBeInTheDocument();
+    const row = within(screen.getByRole('row', { name: /Shop 2.4GHz -/ }));
     expect(row.getAllByRole('cell')[1]).toHaveTextContent('2.4GHz');
     expect(row.getByRole('combobox')).toHaveValue('device');
     expect(screen.queryByText('どの機械か決まっていない電波')).not.toBeInTheDocument();
@@ -187,8 +187,8 @@ describe('ClientsPage', () => {
     otherDevices.push(otherDevice);
     render(<ClientsPage />);
     fireEvent.click(screen.getByRole('tab', { name: 'ネットワーク機器' }));
-    const select = screen.getByRole('combobox', { name: 'TP-Link_D2EC の機械' });
-    const bssid = '6c:5a:b0:cb:d2:eb';
+    const select = screen.getByRole('combobox', { name: 'Shop の機械' });
+    const bssid = '02:10:20:30:40:02';
     expect(within(select).getByRole('option', { name: '決まっていない' })).toHaveValue('');
     for (const deviceId of ['second', null]) {
       fireEvent.change(select, { target: { value: deviceId ?? '' } });
@@ -203,7 +203,7 @@ describe('ClientsPage', () => {
     });
     render(<ClientsPage />);
     fireEvent.click(screen.getByRole('tab', { name: 'ネットワーク機器' }));
-    fireEvent.change(screen.getByRole('combobox', { name: 'TP-Link_D2EC の機械' }), { target: { value: 'new' } });
+    fireEvent.change(screen.getByRole('combobox', { name: 'Shop の機械' }), { target: { value: 'new' } });
     expect(within(screen.getByRole('complementary')).getByRole('heading', { name: 'AX10' })).toBeInTheDocument();
   });
 
@@ -217,8 +217,8 @@ describe('ClientsPage', () => {
       erase('other');
       expect(removeRadio).not.toHaveBeenCalled();
       erase('other');
-      erase('TP-Link_D2EC');
-      expect(removeRadio.mock.calls).toEqual([[unassigned.bssid], ['6c:5a:b0:cb:d2:eb']]);
+      erase('Shop');
+      expect(removeRadio.mock.calls).toEqual([[unassigned.bssid], ['02:10:20:30:40:02']]);
       expect(assignRadio).not.toHaveBeenCalled();
     } finally {
       confirm.mockRestore();

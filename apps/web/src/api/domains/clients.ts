@@ -301,7 +301,7 @@ export async function getNetworkDevices() {
   const { data } = await api.get<{
     devices: NetworkDevice[];
     unassignedRadios: (NetworkRadio & { lastSeenAt: string | null })[];
-  }>(networkPath);
+  }>('/clients/network-machines');
   return data;
 }
 

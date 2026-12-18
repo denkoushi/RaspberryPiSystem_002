@@ -3,16 +3,16 @@ import { expect, it } from 'vitest';
 
 import { radioBand, sameMachine } from '../network-radio.js';
 
-it('本番の8本のうち同じ機械の電波は3組だけ', () => {
+it('8本のうち同じ機械の電波は3組だけ', () => {
   const radios = [
-    ['18:c2:bf:ab:28:49', 'TP-Link_D2EC_2F'],
-    ['18:c2:bf:ab:28:4c', 'TP-Link_D2EC_2F'],
-    ['50:41:b9:7b:20:4c', 'IODATA-7b204c-2G'],
-    ['6c:5a:b0:cb:d2:ea', 'TP-Link_D2EC_5G'],
-    ['6c:5a:b0:cb:d2:eb', 'TP-Link_D2EC'],
-    ['72:75:0c:b4:6b:f3', 'TP-Link_D2EC_5G_EXT'],
-    ['7a:75:0c:b4:6b:f4', 'TP-Link_D2EC_EXT'],
-    ['a4:9b:4f:01:e5:25', 'SPWN_H36_01E525']
+    ['02:10:20:30:41:01', 'Shop_2F'],
+    ['02:10:20:30:41:04', 'Shop_2F'],
+    ['02:10:20:30:42:01', 'Lab-2G'],
+    ['02:10:20:30:40:01', 'Shop_5G'],
+    ['02:10:20:30:40:02', 'Shop'],
+    ['02:10:20:30:43:01', 'Shop_5G_EXT'],
+    ['0a:10:20:30:43:02', 'Shop_EXT'],
+    ['02:10:20:30:44:01', 'Office']
   ].map(([bssid, ssid]) => ({ bssid, ssid }));
   const pairs = radios.flatMap((a, i) => radios.flatMap((b, j) => i < j && sameMachine(a, b) ? [[i, j]] : []));
   expect(pairs).toEqual([[0, 1], [3, 4], [5, 6]]);

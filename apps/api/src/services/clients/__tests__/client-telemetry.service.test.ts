@@ -30,6 +30,7 @@ vi.mock('../../../lib/prisma.js', () => ({
       findMany: vi.fn(),
     },
     clientInventory: { upsert: vi.fn(), findMany: vi.fn(async () => []) },
+    networkDevice: { findUnique: vi.fn(async () => null) },
     networkRadio: { upsert: vi.fn(), findUnique: vi.fn(), findMany: vi.fn(async () => []) },
     site: { findUnique: vi.fn() },
     clientStatus: { upsert: vi.fn(), findMany: vi.fn() },
@@ -220,10 +221,10 @@ describe('client-telemetry.service', () => {
     });
 
     it('初回だけ既存の機械を探し、再報告では手動で解除された割当にも触れない', async () => {
-      const wifi = { bssid: '6c:5a:b0:cb:d2:eb', ssid: 'TP-Link_D2EC' };
+      const wifi = { bssid: '02:10:20:30:40:02', ssid: 'Shop' };
       vi.mocked(prisma.networkRadio.findUnique).mockResolvedValueOnce(null).mockResolvedValueOnce({ ...wifi, deviceId: null } as never);
       vi.mocked(prisma.networkRadio.findMany).mockResolvedValueOnce([{
-        bssid: '6c:5a:b0:cb:d2:ea', ssid: 'TP-Link_D2EC_5G', deviceId: 'ax55'
+        bssid: '02:10:20:30:40:01', ssid: 'Shop_5G', deviceId: 'ax55'
       }] as never);
       await report({ wifi });
       expect(prisma.networkRadio.upsert).toHaveBeenCalledWith(expect.objectContaining({
@@ -256,8 +257,25 @@ describe('client-telemetry.service', () => {
       }));
     });
 
+    it('旧列の参照先があるときだけ両方に同じBSSIDを保存する', async () => {
+      const bssid = '02:10:20:30:40:01';
+      vi.mocked(prisma.networkDevice.findUnique).mockResolvedValueOnce({ bssid } as never);
+      await report({ wifi: { bssid } });
+      expect(prisma.networkDevice.findUnique).toHaveBeenCalledWith({ where: { bssid }, select: { bssid: true } });
+      expect(prisma.clientInventory.upsert).toHaveBeenCalledWith(expect.objectContaining({
+        update: expect.objectContaining({ bssid, radioBssid: bssid })
+      }));
+    });
+
+    it('無線の取得失敗では新旧両方の紐付けを維持する', async () => {
+      await report({ memory: '8GB' });
+      expect(prisma.clientInventory.upsert).toHaveBeenCalledWith(expect.objectContaining({
+        update: expect.objectContaining({ bssid: undefined, radioBssid: undefined, frequency: undefined })
+      }));
+    });
+
     it('無線未接続の報告で紐付けを解除する', async () => {
-      await report({ body: 'Raspberry Pi 5 Model B', wifi: null });
+      await report({ wifi: null });
       expect(prisma.networkRadio.upsert).not.toHaveBeenCalled();
       expect(prisma.clientInventory.upsert).toHaveBeenCalledWith(expect.objectContaining({
         update: expect.objectContaining({ bssid: null, radioBssid: null, frequency: null })

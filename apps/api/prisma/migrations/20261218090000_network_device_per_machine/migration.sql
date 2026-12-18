@@ -1,3 +1,5 @@
+ALTER TABLE "NetworkDevice" ADD COLUMN "supersededAt" TIMESTAMP(3);
+
 CREATE TABLE "NetworkRadio" (
     "bssid" TEXT PRIMARY KEY,
     "ssid" TEXT,
@@ -25,23 +27,28 @@ ALTER TABLE "ClientInventory" ADD COLUMN "radioBssid" TEXT;
 ALTER TABLE "ClientInventory" ADD CONSTRAINT "ClientInventory_radioBssid_fkey" FOREIGN KEY ("radioBssid")
     REFERENCES "NetworkRadio"("bssid") ON DELETE SET NULL ON UPDATE CASCADE;
 CREATE INDEX "ClientInventory_radioBssid_idx" ON "ClientInventory"("radioBssid");
-UPDATE "ClientInventory" SET "radioBssid" = "bssid";
+UPDATE "ClientInventory" SET "radioBssid" = "bssid"
+WHERE "bssid" IN (SELECT "bssid" FROM "NetworkRadio");
 
 -- 手入力のない電波は sameMachine に一致する役割付きの機械が1台のときだけ割り当てる。
 WITH radios AS (
     SELECT d.*, decode(replace("bssid", ':', ''), 'hex') AS mac,
            regexp_replace("ssid", '[_-](5|2|2[.]4)G(?=(_EXT)?$)', '') AS base
     FROM "NetworkDevice" d WHERE "bssid" IS NOT NULL
+), moved AS (
+    UPDATE "NetworkRadio" r SET "deviceId" = (
+        SELECT min(target."id") FROM radios target
+        WHERE btrim(target."role") <> ''
+          AND target.base = src.base AND src.base <> ''
+          AND substring(target.mac FROM 2 FOR 4) = substring(src.mac FROM 2 FOR 4)
+          AND abs(get_byte(target.mac, 5) - get_byte(src.mac, 5)) < 8
+          AND abs(get_byte(target.mac, 0) - get_byte(src.mac, 0)) IN (0, 8)
+        HAVING count(DISTINCT target."id") = 1
+    )
+    FROM radios src
+    WHERE r."deviceId" = src."id"
+      AND btrim(concat(src."role", src."maker", src."model", src."spec")) = ''
+    RETURNING src."id"
 )
-UPDATE "NetworkRadio" r SET "deviceId" = (
-    SELECT min(target."id") FROM radios target
-    WHERE btrim(target."role") <> ''
-      AND target.base = src.base AND src.base <> ''
-      AND substring(target.mac FROM 2 FOR 4) = substring(src.mac FROM 2 FOR 4)
-      AND abs(get_byte(target.mac, 5) - get_byte(src.mac, 5)) < 8
-      AND abs(get_byte(target.mac, 0) - get_byte(src.mac, 0)) IN (0, 8)
-    HAVING count(DISTINCT target."id") = 1
-)
-FROM radios src
-WHERE r."deviceId" = src."id"
-  AND btrim(concat(src."role", src."maker", src."model", src."spec")) = '';
+UPDATE "NetworkDevice" SET "supersededAt" = CURRENT_TIMESTAMP
+WHERE "id" IN (SELECT "id" FROM moved);
