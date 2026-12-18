@@ -7,7 +7,7 @@ set -euo pipefail
 #   cd /opt/RaspberryPiSystem_002/infrastructure/ansible
 #   REGISTER_CLIENT_HOST=raspi4-assembly-02 DRY_RUN=1 ../../scripts/register-clients.sh
 #   REGISTER_CLIENT_HOST=raspi4-assembly-02 ../../scripts/register-clients.sh
-# 実行するとユーザー名・パスワード・ワンタイムコード(6桁)を聞かれる（入力は表示されない）。
+# 実行するとユーザー名・パスワード・ワンタイムコード(6桁)を聞かれる（パスワードとコードは表示されない）。
 # 事前にexportする場合は ADMIN_ACCESS_TOKEN、または ADMIN_USERNAME / ADMIN_PASSWORD / ADMIN_TOTP_CODE を使う。
 # APIは稼働中のblue/greenスロットのコンテナに自動で接続する。必要時のみAPI_BASE_URLかSERVER_IPを指定する。
 # DRY_RUNもVaultの解決は行うが、APIへの接続・登録は行わない。キーは表示しない。
@@ -21,6 +21,7 @@ PROJECT_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 PROJECT_DIR="${PROJECT_DIR:-/opt/RaspberryPiSystem_002}"
 # shellcheck source=scripts/server/lib/active-api-slot.sh
 source "${PROJECT_ROOT}/scripts/server/lib/active-api-slot.sh"
+API_DOCKER_NETWORK="${PI5_DOCKER_NETWORK:-docker_default}"
 API_BASE_URL="${API_BASE_URL:-}"
 if [ -z "${API_BASE_URL}" ] && [ -n "${SERVER_IP:-}" ]; then
   API_BASE_URL="https://${SERVER_IP}/api"
@@ -40,13 +41,16 @@ resolve_active_api_base_url() {
     return 1
   fi
   container_id="$(printf '%s' "${containers}" | head -n 1)"
-  ip="$(docker inspect -f '{{range .NetworkSettings.Networks}}{{.IPAddress}} {{end}}' "${container_id}" 2>/dev/null |
-    awk '{print $1}')" || ip=""
+  # APIはHermes専用の内側の網にも入るので、Pi5本体の網(compose の pi5 網)のIPを名前で選ぶ。
+  ip="$(docker inspect -f "{{with index .NetworkSettings.Networks \"${API_DOCKER_NETWORK}\"}}{{.IPAddress}}{{end}}" \
+    "${container_id}" 2>/dev/null)" || ip=""
   if [ -z "${ip}" ]; then
-    echo "[ERROR] Could not read the IP address of the ${slot} container." >&2
+    echo "[ERROR] Could not read the ${API_DOCKER_NETWORK} IP address of the ${slot} container." >&2
     return 1
   fi
   API_BASE_URL="http://${ip}:8080/api"
+  # 平文HTTPでコンテナに直接送るので、プロキシの設定があっても経由させない。
+  curl_common_opts+=(--noproxy '*')
 }
 
 # TLS verification is the default. CURL_INSECURE=1 is an explicit emergency
@@ -235,18 +239,16 @@ register_client() {
     return 1
   fi
 
-  if echo "$response" | jq -e '.error' > /dev/null 2>&1; then
+  # APIの失敗応答は message / errorCode を返すので、成功は client.id があることで判定する。
+  local client_id
+  client_id="$(echo "$response" | jq -r '.client.id // empty' 2>/dev/null)" || client_id=""
+  if [ -z "${client_id}" ]; then
     echo "[ERROR] Failed to register client ${name}" >&2
     return 1
   fi
 
   if [ -n "${kiosk_initial_route}" ]; then
-    local client_id route_response
-    client_id="$(echo "$response" | jq -r '.client.id // empty' 2>/dev/null)"
-    if [ -z "${client_id}" ]; then
-      echo "[ERROR] Registered client ${name} response did not include client.id" >&2
-      return 1
-    fi
+    local route_response
     if ! route_response="$(printf '{"kioskInitialRoute":"%s"}' "${kiosk_initial_route}" |
       admin_api_request PUT "${API_BASE_URL}/clients/${client_id}")"; then
       echo "[ERROR] Failed to reach the API while setting the kiosk initial route for ${name}" >&2

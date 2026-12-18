@@ -102,7 +102,8 @@ elif tool == "docker":
         for i in range(int(os.environ.get("DOCKER_PS_COUNT", "1"))):
             print(f"container-{i + 1}")
     elif args[0] == "inspect":
-        print("10.9.8.7 172.20.0.5 ")
+        # Only the Pi5 network has the reachable address; another network sorts first.
+        print("10.9.8.7" if '"docker_default"' in args[2] else "172.20.0.5")
 elif tool == "jq":
     joined = " ".join(args)
     for secret in (os.environ["FIXTURE_KEY"], "fixture-pass", "123456"):
@@ -115,6 +116,8 @@ elif tool == "curl":
     for secret in (os.environ["FIXTURE_KEY"], "fixture-pass", "123456", "fixture-admin", "fixture-login-token"):
         assert secret not in joined, "secret passed to curl as an argument"
     url = next(a for a in args if a.startswith("http"))
+    if url.startswith("http://10.9.8.7"):
+        assert args[args.index("--noproxy") + 1] == "*", "direct container access must bypass proxies"
     assert args[args.index("--data-binary") + 1] == "@-"
     payload = json.loads(sys.stdin.read())
     if not url.endswith("/auth/login"):
@@ -128,7 +131,7 @@ elif tool == "curl":
         sys.exit(0)
     (root / "payload.json").write_text(json.dumps(payload))
     if os.environ["API_MODE"] == "error":
-        print(json.dumps({"error": "invalid", "message": os.environ["FIXTURE_KEY"]}))
+        print(json.dumps({"message": os.environ["FIXTURE_KEY"], "errorCode": "VALIDATION_ERROR"}))
     else:
         print(json.dumps({"client": {"id": "fixture-id", "apiKey": payload["apiKey"]}}))
 else:
