@@ -1,8 +1,8 @@
+import { uniqueNonEmpty } from '@raspi-system/shared-types';
 import clsx from 'clsx';
 import { useEffect, useMemo, useState } from 'react';
 
 import { Dialog } from '../../components/ui/Dialog';
-import { uniqueNonEmpty } from '../../lib/unique-non-empty';
 import {
   kioskButtonPrimaryClassName,
   kioskButtonSecondaryClassName

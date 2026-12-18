@@ -1,7 +1,6 @@
-import { normalizeKioskProductionScheduleSearchHistory as normalizeHistoryList } from '@raspi-system/shared-types';
+import { normalizeKioskProductionScheduleSearchHistory as normalizeHistoryList , uniqueNonEmpty } from '@raspi-system/shared-types';
 import { useMemo } from 'react';
 
-import { uniqueNonEmpty } from '../../../lib/unique-non-empty';
 
 import { toHalfWidthAscii } from './machineName';
 

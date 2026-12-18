@@ -1,3 +1,4 @@
+import { uniqueNonEmpty } from '@raspi-system/shared-types';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import {
@@ -6,7 +7,6 @@ import {
   type ProductionScheduleRow,
   type ProductionScheduleLeaderboardBoardResponse
 } from '../../../api/client';
-import { uniqueNonEmpty } from '../../../lib/unique-non-empty';
 
 import {
   buildLeaderboardPartKeyFromScheduleRow,

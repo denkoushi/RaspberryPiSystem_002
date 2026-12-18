@@ -1,4 +1,4 @@
-import { uniqueNonEmpty } from '../../../../lib/unique-non-empty';
+import { uniqueNonEmpty } from '@raspi-system/shared-types';
 
 import type { InventoryOptionField } from '../../../../api/client';
 

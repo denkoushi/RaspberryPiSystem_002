@@ -1,11 +1,10 @@
-import { FIXED_CSV_DASHBOARD_GMAIL_SUBJECTS, PROCEDURE_MATERIAL_APP_GMAIL_SUBJECT } from '@raspi-system/shared-types';
+import { FIXED_CSV_DASHBOARD_GMAIL_SUBJECTS, PROCEDURE_MATERIAL_APP_GMAIL_SUBJECT , uniqueNonEmpty } from '@raspi-system/shared-types';
 
 import {
   FIXED_GMAIL_SUBJECT_BY_TARGET_TYPE,
   ITEM_INVENTORY_GMAIL_SUBJECT_TOKENS,
   PROCEDURE_MATERIAL_GMAIL_SUBJECT_TOKEN
 } from '../../../api/backup';
-import { uniqueNonEmpty } from '../../../lib/unique-non-empty';
 
 import type { CsvImportConfig, CsvImportSchedule, CsvImportSubjectPattern } from '../../../api/backup';
 import type { CsvDashboard } from '../../../api/domains/csv-visualization';
