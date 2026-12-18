@@ -53,9 +53,11 @@ vault_business_hermes_chat_mcp_api_key: <業務MCP専用API key>
 
 このprofileを指定しない通常のCompose起動では相談チャットは起動しません。MCP接続は業務Hermes内部ネットワーク上のAPIだけに向け、DGX推論は専用egress sidecarの許可済み `/v1/chat/completions` 経路を通します。既存ガイド用サービスのprofile、設定、volumeはそのままです。
 
-イメージは `nousresearch/hermes-agent:v1.0.3@sha256:a573bcc2879965f535d2f4be4dae7165df041f162872afde5ad5d87064682761`、egress proxyは `node:24-alpine@sha256:c20202e30389495313c0525dea9595a486ff2b09dda6bdf40bf95706e2498a54` を使用します。更新時は公式multi-arch indexとPi5上のARM64 manifestを確認し、digestを差し替えてCIを通します。
+イメージは `nousresearch/hermes-agent:v1.0.7@sha256:23c880e74ba785f7a6a39455a712bf2a1d4c798d63aa29034919a1464383c68f`、egress proxyは `node:24-alpine@sha256:c20202e30389495313c0525dea9595a486ff2b09dda6bdf40bf95706e2498a54` を使用します。更新時は公式multi-arch indexとPi5上のARM64 manifestを確認し、digestを差し替えてCIを通します。
 
 2026-12-14 に両Hermesサービスのpinを v0.22.5 から v1.0.3 へ更新しました（比較は `docs/plans/hermes-retrieval-accuracy-log.md`）。v0.22.5 は CVE-2026-111497 への対応で入れた版です。
+
+2026-12-18 に JPCERT 注意喚起 JPCERT-AT-2026-0041（Node.js 26.15.1 より前の 26 系の JSON.parse の脆弱性、CVE-2026-143945）への対応で、両Hermesサービスのpinを v1.0.3（Node 26.12.1）から v1.0.7（Node 26.15.1）へ更新しました。v1.0.7 の回答精度は測っていません。
 
 v1.0.3 は chat の `mcp_servers.business_api.connect_timeout` を廃止予定と警告します。置き換え先のキーは無く、消すと Hermes 内部の既定（60秒）になります。今は 10 秒の指定がまだ効くので残しています。
 
