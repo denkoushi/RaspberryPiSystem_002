@@ -16,6 +16,7 @@ import tempfile
 import threading
 
 from model_profiles import ModelProfile
+from business_tensorfold import ssh_command
 
 PROFILE = 'business_qwen38_flash_next_orcarouter_fp8_tp2'
 CACHE = '/srv/dgx/system-prod/data/business-qwen38/cache'
@@ -128,7 +129,7 @@ def _run(script: str, target: str | None, runner) -> str:
         return runner(command, check=True, capture_output=True, text=True, timeout=request_timeout(30)).stdout
     if not re.fullmatch(r'[a-zA-Z0-9_][a-zA-Z0-9_.-]*@[a-zA-Z0-9_][a-zA-Z0-9_.-]*', target):
         raise RuntimeError('business_qwen38_unprepared')
-    plain = ['ssh', '-o', 'BatchMode=yes', '-o', 'ConnectTimeout=10', '--', target, shlex.join(command)]
+    plain = ssh_command(target, shlex.join(command))
     control_path = None
     directory = os.path.expanduser(os.environ.get('DGX_BUSINESS_SSH_CONTROL_DIR', '~/.ssh/dgx-mux'))
     try:

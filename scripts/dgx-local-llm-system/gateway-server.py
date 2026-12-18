@@ -51,6 +51,7 @@ import http.client
 import threading
 from contextlib import contextmanager, nullcontext
 from urllib.parse import urlsplit
+from business_tensorfold import ssh_command
 import urllib.error
 import urllib.request
 from concurrent.futures import ThreadPoolExecutor
@@ -789,7 +790,7 @@ def run_local_command(command: str, cwd: str, timeout_sec: int) -> tuple[int, st
 def run_worker_command(target: str, command: str, timeout: int) -> dict:
     try:
         proc = subprocess.run(
-            ["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10", "--", target, command],
+            ssh_command(target, command),
             timeout=timeout,
             capture_output=True,
             text=True,
