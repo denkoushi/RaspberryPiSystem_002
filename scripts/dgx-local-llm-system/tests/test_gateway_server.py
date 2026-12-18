@@ -1730,6 +1730,113 @@ class BusinessRoutingContractTests(unittest.TestCase):
                 self.assertEqual(json.loads(body)['error']['code'], 'business_runtime_unavailable')
 
 
+class BusinessDs41f1214RoutingTests(unittest.TestCase):
+    request = BusinessRoutingContractTests.request
+
+    def setUp(self):
+        BusinessRoutingContractTests.setUp(self)
+        flags = patch.dict(os.environ, {'BUSINESS_DS41F_1214_SWITCH_ENABLED': 'true',
+            'DGX_PRIVATE_SHARED_DEEPSEEK_ENABLED': 'true', 'DGX_PRIVATE_SHARED_QWEN38_ENABLED': 'true'})
+        flags.start()
+        self.addCleanup(flags.stop)
+        profile = self.module.DS41F_1214_PROFILE
+        self.value.update(modelProfileId=profile, selectedBusinessProfileId=profile)
+        self.state.write_text(json.dumps(self.value))
+        self.runtime['modelProfileId'] = profile
+        self.models = [{'id': 'deepseek-v4.1-flash'}, {'id': 'private-model'}]
+
+        def proxy(method, url, body, headers):
+            self.calls.append((method, url, body, headers))
+            if url.endswith('/system/resource-state'):
+                return 200, json.dumps({'businessRuntime': self.runtime}).encode(), 'application/json'
+            if url.endswith('/v1/models'):
+                return 200, json.dumps({'data': self.models}).encode(), 'application/json'
+            return 200, b'{"model":"deepseek-v4.1-flash","choices":[]}', 'application/json'
+        self.handler = self.module.make_handler(self.config, proxy)
+
+    def test_disabled_switch_never_falls_back_to_blue(self):
+        for flag in ('BUSINESS_DS41F_1214_SWITCH_ENABLED', 'BUSINESS_DEEPSEEK_SWITCH_ENABLED'):
+            with self.subTest(flag=flag), patch.dict(os.environ, {flag: 'false'}):
+                self.assertEqual(self.request()[0], 503)
+                self.assertEqual(self.request('GET', '/v1/models')[0], 503)
+                self.assertEqual(self.calls, [])
+
+    def test_active_selection_and_ready_required(self):
+        for changes in ({'selectedBusinessProfileId': self.module.DEEPSEEK_PROFILE},
+                {'modelProfileId': self.module.DEEPSEEK_PROFILE}, {'businessTransition': 'loading'},
+                {'businessTransition': 'failed'}, {'businessGeneration': ''}):
+            with self.subTest(changes=changes):
+                self.state.write_text(json.dumps({**self.value, **changes}))
+                self.assertEqual(self.request()[0], 503)
+                self.assertEqual(self.calls, [])
+
+    def test_runtime_must_match_selection_revision_generation_and_both_ranks(self):
+        ranks = self.runtime['ranks']
+        for changes in ({'modelProfileId': self.module.DEEPSEEK_PROFILE}, {'selectionRevision': 2},
+                {'generation': 'old'}, {'ranks': [ranks[0], {**ranks[1], 'generation': 'old'}]},
+                {'ranks': [{**ranks[0], 'running': False}, ranks[1]]}):
+            with self.subTest(changes=changes), patch.dict(self.runtime, changes):
+                self.calls.clear()
+                status, body = self.request()
+                self.assertEqual(status, 503)
+                self.assertEqual(json.loads(body)['error']['code'], 'business_runtime_unavailable')
+                self.assertEqual([c[1] for c in self.calls], [self.config.runtime_control_base_url + '/system/resource-state'])
+
+    def test_json_alias_and_caller_options_without_identity_or_cache_salt(self):
+        payload = {'model': 'system-prod-primary', 'messages': [{'role': 'user', 'content': 'hello'}],
+            'chat_template_kwargs': {'enable_thinking': True}, 'response_format': {'type': 'json_object'}}
+        status, body = self.request(payload={**payload, 'cache_salt': 'caller'},
+            extra_headers='X-User-Id: someone\r\nX-Forwarded-For: 192.0.2.1\r\n')
+        self.assertEqual(status, 200)
+        self.assertEqual(json.loads(body), {'model': 'system-prod-primary', 'choices': []})
+        self.assertEqual([c[1] for c in self.calls], [
+            self.config.runtime_control_base_url + '/system/resource-state',
+            'http://127.0.0.1:8000/v1/models', 'http://127.0.0.1:8000/v1/chat/completions'])
+        self.assertEqual(json.loads(self.calls[-1][2]), {**payload, 'model': 'deepseek-v4.1-flash'})
+        for call in self.calls[1:]:
+            self.assertEqual(call[3], {'Content-Type': 'application/json'})
+
+    def test_vision_input_passes_through(self):
+        messages = [{'role': 'user', 'content': [{'type': 'text', 'text': 'Describe'},
+            {'type': 'image_url', 'image_url': {'url': 'data:image/png;base64,iVBORw0KGgo='}}]}]
+        self.assertEqual(self.request(payload={'messages': messages})[0], 200)
+        self.assertEqual(json.loads(self.calls[-1][2])['messages'], messages)
+        self.assertEqual(self.request(path='/v1/images/generations', payload={'prompt': 'image'})[0], 400)
+
+    def test_stream_alias_on_every_chunk(self):
+        response = io.BytesIO()
+        response.status = 200
+        response.headers = {'Content-Type': 'text/event-stream'}
+        response.read1 = Mock(side_effect=[b'data: {"model":"deepseek-v4.1-flash","choices":[]}\n\n',
+            b'data: {"model":"deepseek-', b'v4.1-flash","usage":{}}\n\ndata: [DONE]\n\n', b''])
+        with patch.object(self.module, 'business_urlopen', return_value=response) as upstream:
+            status, body = self.request(payload={'model': 'system-prod-primary', 'stream': True, 'messages': []})
+        self.assertEqual(status, 200)
+        request = upstream.call_args.args[0]
+        self.assertEqual(request.full_url, 'http://127.0.0.1:8000/v1/chat/completions')
+        self.assertEqual(json.loads(request.data)['model'], 'deepseek-v4.1-flash')
+        self.assertEqual(body.count(b'"model": "system-prod-primary"'), 2)
+        self.assertNotIn(b'deepseek-v4.1-flash', body)
+        self.assertIn(b'data: [DONE]', body)
+
+    def test_models_only_lists_public_alias(self):
+        status, body = self.request('GET', '/v1/models')
+        self.assertEqual(status, 200)
+        self.assertEqual(self.calls[-1][1], 'http://127.0.0.1:8000/v1/models')
+        self.assertEqual(json.loads(body), {'object': 'list', 'data': [{'id': 'system-prod-primary'}]})
+
+    def test_wrong_upstream_model_refused(self):
+        self.models = [{'id': 'system-prod-primary'}]
+        self.assertEqual(self.request()[0], 503)
+        self.assertEqual(self.request('GET', '/v1/models')[0], 503)
+        self.assertFalse(any(c[0] == 'POST' for c in self.calls))
+
+    def test_private_refused_even_with_matching_identity_and_sharing_flags(self):
+        self.assertEqual(self.request(shared='3:generation-3')[0], 409)
+        self.assertEqual(self.request('GET', '/v1/models', shared='3:generation-3')[0], 409)
+        self.assertEqual(self.calls, [])
+
+
 class BusinessQwenRoutingTests(unittest.TestCase):
     request = BusinessRoutingContractTests.request
 
