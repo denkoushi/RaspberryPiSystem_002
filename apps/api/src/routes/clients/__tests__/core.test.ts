@@ -52,9 +52,9 @@ describe('client registration routes', () => {
     const machinesUrl = '/clients/network-machines';
     const id = '11111111-1111-4111-8111-111111111111';
 
-    it.each([url, machinesUrl])('閲覧専用ユーザーは %s を管理できない', async path => {
+    it('閲覧専用ユーザーは機械の一覧を管理できない', async () => {
       const token = tokenForUser({ id: 'viewer', username: 'viewer', role: 'VIEWER' } as User);
-      const result = await app.inject({ method: 'GET', url: path, headers: { authorization: `Bearer ${token}` } });
+      const result = await app.inject({ method: 'GET', url: machinesUrl, headers: { authorization: `Bearer ${token}` } });
       expect(result.statusCode).toBe(403);
       expect(prisma.networkDevice.findMany).not.toHaveBeenCalled();
     });
@@ -92,12 +92,9 @@ describe('client registration routes', () => {
         unassignedRadios: [{ ...other, band: '6GHz' }]
       });
       expect(prisma.networkRadio.findMany).toHaveBeenCalledWith(expect.objectContaining({ where: { deviceId: null } }));
-      expect(prisma.networkDevice.findMany).toHaveBeenCalledWith(expect.objectContaining({
-        where: { supersededAt: null }
-      }));
     });
 
-    it('別々の電波からメーカーと型番を補い、旧画面には手入力優先の表示値と最初のSSIDを返す', async () => {
+    it('別々の電波からメーカーと型番を補う', async () => {
       const device = { id, role: '親機', included: true, maker: null, model: null, spec: '手入力' };
       const empty = { ...device, id: 'second', radios: [] };
       vi.mocked(prisma.networkDevice.findMany).mockResolvedValue([{
@@ -111,13 +108,6 @@ describe('client registration routes', () => {
       const result = await app.inject({ method: 'GET', url: machinesUrl });
       expect(result.json().devices[0].auto).toEqual({ maker: 'Example', model: 'A1', spec: 'Wi-Fi 6' });
       expect(result.json().devices[1]).toEqual({ ...empty, auto: { maker: null, model: null, spec: null }, clients: [] });
-
-      const legacy = await app.inject({ method: 'GET', url });
-      const fields = { ...device, automatic: false, readOnly: { maker: false, model: false, spec: false }, clients: [] };
-      expect(legacy.json()).toEqual({ devices: [
-        { ...fields, ssid: 'Shop', maker: 'Example', model: 'A1' },
-        { ...fields, id: empty.id, ssid: null }
-      ] });
     });
 
     it.each([

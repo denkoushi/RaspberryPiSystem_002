@@ -10,7 +10,6 @@ import {
   bssidSchema,
   listNetworkDevices,
   networkEditSchema,
-  networkFields,
   updateNetworkDevice
 } from '../../services/clients/network-device.service.js';
 import { applyPeripheralReports } from '../../services/clients/client-peripheral-state.service.js';
@@ -103,18 +102,6 @@ export async function registerClientCoreRoutes(app: FastifyInstance): Promise<vo
 
   const networkId = z.object({ id: z.string().uuid() });
   app.get('/clients/network-machines', { preHandler: canManage }, async () => listNetworkDevices());
-
-  // 旧画面用の GET は後の PR で消す。
-  app.get('/clients/network-devices', { preHandler: canManage }, async () => {
-    const { devices } = await listNetworkDevices();
-    return {
-      devices: devices.map(({ id, role, maker, model, spec, auto, radios, included, clients }) => ({
-        id, ...networkFields({ role, maker, model, spec }, auto),
-        ssid: radios[0]?.ssid ?? null, automatic: false, included,
-        readOnly: { maker: false, model: false, spec: false }, clients
-      }))
-    };
-  });
 
   const radioParams = z.object({ bssid: bssidSchema });
   app.put('/clients/network-radios/:bssid', { preHandler: canManage }, async request => {

@@ -216,7 +216,7 @@ describe('client-telemetry.service', () => {
         update: { frequency: 5180, autoMaker: 'TP-Link', autoModel: 'Archer AX55', autoSpec: 'Wi-Fi 6 AX3000', lastSeenAt: receivedAt }
       }));
       expect(prisma.clientInventory.upsert).toHaveBeenCalledWith(expect.objectContaining({
-        where: { clientId: 'pi' }, update: { body: 'Raspberry Pi 4 Model B', cpu: null, memory: '4GB', storage: null, storageType: 'microSD', capacity: null, manfid: null, bssid: null, radioBssid: bssid, frequency: 5180, receivedAt }
+        where: { clientId: 'pi' }, update: { body: 'Raspberry Pi 4 Model B', cpu: null, memory: '4GB', storage: null, storageType: 'microSD', capacity: null, manfid: null, radioBssid: bssid, frequency: 5180, receivedAt }
       }));
     });
 
@@ -257,20 +257,10 @@ describe('client-telemetry.service', () => {
       }));
     });
 
-    it('旧列の参照先があるときだけ両方に同じBSSIDを保存する', async () => {
-      const bssid = '02:10:20:30:40:01';
-      vi.mocked(prisma.networkDevice.findUnique).mockResolvedValueOnce({ bssid } as never);
-      await report({ wifi: { bssid } });
-      expect(prisma.networkDevice.findUnique).toHaveBeenCalledWith({ where: { bssid }, select: { bssid: true } });
-      expect(prisma.clientInventory.upsert).toHaveBeenCalledWith(expect.objectContaining({
-        update: expect.objectContaining({ bssid, radioBssid: bssid })
-      }));
-    });
-
-    it('無線の取得失敗では新旧両方の紐付けを維持する', async () => {
+    it('無線の取得失敗では紐付けを維持する', async () => {
       await report({ memory: '8GB' });
       expect(prisma.clientInventory.upsert).toHaveBeenCalledWith(expect.objectContaining({
-        update: expect.objectContaining({ bssid: undefined, radioBssid: undefined, frequency: undefined })
+        update: expect.objectContaining({ radioBssid: undefined, frequency: undefined })
       }));
     });
 
@@ -278,7 +268,7 @@ describe('client-telemetry.service', () => {
       await report({ wifi: null });
       expect(prisma.networkRadio.upsert).not.toHaveBeenCalled();
       expect(prisma.clientInventory.upsert).toHaveBeenCalledWith(expect.objectContaining({
-        update: expect.objectContaining({ bssid: null, radioBssid: null, frequency: null })
+        update: expect.objectContaining({ radioBssid: null, frequency: null })
       }));
       const { update } = vi.mocked(prisma.clientInventory.upsert).mock.calls.at(-1)![0] as { update: object };
       expect(update).not.toHaveProperty('body');
