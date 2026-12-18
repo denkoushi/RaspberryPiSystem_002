@@ -16,7 +16,7 @@ import type { PartMeasurementProcessGroup } from '../types';
 
 export type InspectionDrawingLibraryProcessFilter = PartMeasurementProcessGroup | 'all';
 
-const PROCESS_FILTER_OPTIONS: ReadonlyArray<readonly [InspectionDrawingLibraryProcessFilter, string]> = [
+export const PROCESS_FILTER_OPTIONS: ReadonlyArray<readonly [InspectionDrawingLibraryProcessFilter, string]> = [
   ['all', 'すべて'],
   ['cutting', '切削'],
   ['grinding', '研削']

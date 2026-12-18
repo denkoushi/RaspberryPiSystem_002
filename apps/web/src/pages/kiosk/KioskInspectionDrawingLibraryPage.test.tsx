@@ -2,6 +2,7 @@ import { act, fireEvent, render, screen, waitFor, within } from '@testing-librar
 import { MemoryRouter } from 'react-router-dom';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { INSPECTION_DRAWING_LIBRARY_FILTERS_STORAGE_KEY } from '../../features/part-measurement/inspection-drawing/usePersistedInspectionDrawingLibraryFilters';
 import { mockKioskSopFetch } from '../../test/mockKioskSopFetch';
 
 import { KioskInspectionDrawingLibraryPage } from './KioskInspectionDrawingLibraryPage';
@@ -91,6 +92,7 @@ mockKioskSopFetch();
 
 describe('KioskInspectionDrawingLibraryPage', () => {
   beforeEach(() => {
+    window.localStorage.clear();
     vi.clearAllMocks();
     apiMocks.listTemplates.mockResolvedValue([template]);
     apiMocks.listVisuals.mockResolvedValue([template.visualTemplate]);
@@ -246,5 +248,18 @@ describe('KioskInspectionDrawingLibraryPage', () => {
         undefined
       )
     );
+  });
+
+  it('restores the saved process, resource and digit query', async () => {
+    window.localStorage.setItem(
+      INSPECTION_DRAWING_LIBRARY_FILTERS_STORAGE_KEY,
+      JSON.stringify({ schemaVersion: 1, processFilter: 'grinding', resourceCd: 'R001', digitQuery: '716', savedAt: Date.now() })
+    );
+    renderPage();
+    await screen.findAllByText('図面71-A61');
+
+    expect(screen.getByRole('combobox', { name: '工程' })).toHaveValue('grinding');
+    expect(screen.getByRole('combobox', { name: '資源CD' })).toHaveValue('R001');
+    expect(screen.getByLabelText('入力した数字')).toHaveTextContent('716');
   });
 });

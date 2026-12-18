@@ -3,6 +3,7 @@ import type { FastifyReply, FastifyRequest } from 'fastify';
 import type { MultipartFile } from '@fastify/multipart';
 import type { SelfInspectionMode } from '@prisma/client';
 import { z } from 'zod';
+import { PART_MEASUREMENT_RESOURCE_CD_MAX_LENGTH } from '@raspi-system/shared-types';
 import { ApiError } from '../../lib/errors.js';
 import { PartMeasurementDrawingStorage } from '../../lib/part-measurement-drawing-storage.js';
 import { requireClientDevice } from '../kiosk/shared.js';
@@ -42,7 +43,7 @@ export const resolveTicketBodySchema = z.object({
   processGroup: processGroupSchema,
   scannedFhincd: z.string().max(120).optional().nullable(),
   scannedBarcodeRaw: z.string().max(500).optional().nullable(),
-  resourceCd: z.string().max(120).optional().nullable()
+  resourceCd: z.string().max(PART_MEASUREMENT_RESOURCE_CD_MAX_LENGTH).optional().nullable()
 });
 
 export const createSheetBodySchema = z.object({
@@ -51,7 +52,7 @@ export const createSheetBodySchema = z.object({
   fhincd: z.string().min(1).max(120),
   fhinmei: z.string().min(1).max(500),
   machineName: z.string().max(500).optional().nullable(),
-  resourceCdSnapshot: z.string().max(120).optional().nullable(),
+  resourceCdSnapshot: z.string().max(PART_MEASUREMENT_RESOURCE_CD_MAX_LENGTH).optional().nullable(),
   processGroup: processGroupSchema,
   templateId: z.string().guid(),
   scannedBarcodeRaw: z.string().max(500).optional().nullable(),
@@ -64,7 +65,7 @@ export const createSheetBodySchema = z.object({
 export const findOrOpenSheetBodySchema = z.object({
   productNo: z.string().min(1).max(120),
   processGroup: processGroupSchema,
-  resourceCd: z.string().min(1).max(120),
+  resourceCd: z.string().min(1).max(PART_MEASUREMENT_RESOURCE_CD_MAX_LENGTH),
   fkojun: z.string().max(120).optional(),
   scheduleRowId: z.string().guid().optional().nullable(),
   fseiban: z.string().max(120).optional().nullable(),
@@ -173,7 +174,7 @@ export const createTemplateBodySchema = z
     templateScope: templateScopeSchema.optional().default('three_key'),
     fhincd: z.string().max(120),
     processGroup: processGroupSchema,
-    resourceCd: z.string().max(120),
+    resourceCd: z.string().max(PART_MEASUREMENT_RESOURCE_CD_MAX_LENGTH),
     fkojun: z.string().max(120).optional().default(''),
     name: z.string().min(1).max(200),
     items: z.array(templateItemSchema).min(1).max(200),
@@ -210,7 +211,7 @@ export const createTemplateBodySchema = z
   });
 
 export const inspectionDrawingTemplateResourceCdsSchema = z
-  .array(z.string().min(1).max(120))
+  .array(z.string().min(1).max(PART_MEASUREMENT_RESOURCE_CD_MAX_LENGTH))
   .min(1)
   .max(50);
 
@@ -240,7 +241,7 @@ export const addInspectionDrawingTemplateGroupResourcesBodySchema = z.object({
 /** 検査図面 MVP: 評価用テンプレ（本番 THREE_KEY 系譜とは別バケット） */
 export const createInspectionDrawingEvaluationTemplateBodySchema = z.object({
   referenceFhincd: z.string().min(1).max(120),
-  referenceResourceCd: z.string().min(1).max(120),
+  referenceResourceCd: z.string().min(1).max(PART_MEASUREMENT_RESOURCE_CD_MAX_LENGTH),
   referenceProcessGroup: processGroupSchema,
   name: z.string().min(1).max(200),
   items: z.array(templateItemSchema).min(1).max(200),
@@ -280,7 +281,7 @@ export const cloneTemplateForScheduleBodySchema = z.object({
   sourceTemplateId: z.string().guid(),
   fhincd: z.string().min(1).max(120),
   processGroup: processGroupSchema,
-  resourceCd: z.string().min(1).max(120),
+  resourceCd: z.string().min(1).max(PART_MEASUREMENT_RESOURCE_CD_MAX_LENGTH),
   fkojun: z.string().max(120).optional().default('')
 });
 
@@ -297,7 +298,7 @@ export const optionalQueryTrueOnlyBooleanSchema = z
 export const listTemplatesQuerySchema = z.object({
   fhincd: z.string().max(120).optional(),
   processGroup: processGroupSchema.optional(),
-  resourceCd: z.string().max(120).optional(),
+  resourceCd: z.string().max(PART_MEASUREMENT_RESOURCE_CD_MAX_LENGTH).optional(),
   fkojun: z.string().max(120).optional(),
   includeInactive: optionalQueryTrueOnlyBooleanSchema
 });
@@ -340,7 +341,7 @@ export const updateInspectionDrawingMeasurementLabelSettingsBodySchema = z.objec
 export const activeTemplateExistsQuerySchema = z.object({
   fhincd: z.string().min(1).max(120),
   processGroup: processGroupSchema,
-  resourceCd: z.string().min(1).max(120),
+  resourceCd: z.string().min(1).max(PART_MEASUREMENT_RESOURCE_CD_MAX_LENGTH),
   fkojun: z.string().max(120).optional().default('')
 });
 
@@ -359,7 +360,7 @@ export const drawingOcrCandidateBodySchema = z.object({
 export const listTemplateCandidatesQuerySchema = z.object({
   fhincd: z.string().min(1).max(120),
   processGroup: processGroupSchema,
-  resourceCd: z.string().min(1).max(120),
+  resourceCd: z.string().min(1).max(PART_MEASUREMENT_RESOURCE_CD_MAX_LENGTH),
   fkojun: z.string().max(120).optional(),
   fhinmei: z.string().max(500).optional(),
   q: z.string().max(200).optional()
@@ -369,7 +370,7 @@ export const selfInspectionSessionResolveBodySchema = z.object({
   templateId: z.string().guid(),
   productNo: z.string().min(1).max(120),
   processGroup: processGroupSchema,
-  resourceCd: z.string().min(1).max(120),
+  resourceCd: z.string().min(1).max(PART_MEASUREMENT_RESOURCE_CD_MAX_LENGTH),
   /** 互換用（無視）。実際の指示数は日程行の補助データから取得する */
   plannedQuantity: z.number().int().min(1).optional(),
   scheduleRowId: z.string().guid(),
@@ -382,7 +383,7 @@ export const selfInspectionSessionResolveBodySchema = z.object({
 export const listSelfInspectionSessionsQuerySchema = z.object({
   plant: productionSchedulePlantSchema.optional(),
   productNo: z.string().max(120).optional(),
-  resourceCd: z.string().max(120).optional(),
+  resourceCd: z.string().max(PART_MEASUREMENT_RESOURCE_CD_MAX_LENGTH).optional(),
   processGroup: processGroupSchema.optional(),
   status: z.enum(['not_started', 'in_progress', 'review_pending', 'completed']).optional()
 });
@@ -497,7 +498,7 @@ export const selfInspectionRecordApprovalStateSchema = z.enum([
 export const listSelfInspectionRecordApprovalsQuerySchema = z.object({
   plant: productionSchedulePlantSchema.optional(),
   productNo: z.string().max(120).optional(),
-  resourceCd: z.string().max(120).optional(),
+  resourceCd: z.string().max(PART_MEASUREMENT_RESOURCE_CD_MAX_LENGTH).optional(),
   processGroup: processGroupSchema.optional(),
   state: selfInspectionRecordApprovalStateSchema.optional(),
   scope: z.literal('completed_records').optional()
@@ -517,7 +518,7 @@ const selfInspectionInvalidationScheduleRowTargetSchema = z.object({
   templateId: z.string().guid(),
   productNo: z.string().trim().min(1).max(120),
   processGroup: processGroupSchema,
-  resourceCd: z.string().trim().min(1).max(120),
+  resourceCd: z.string().trim().min(1).max(PART_MEASUREMENT_RESOURCE_CD_MAX_LENGTH),
   fseiban: z.string().trim().min(1).max(120),
   fhincd: z.string().trim().min(1).max(120),
   fhinmei: z.string().trim().min(1).max(500)
@@ -539,7 +540,7 @@ export const invalidateSelfInspectionItemBodySchema = z.object({
 export const listSelfInspectionInvalidationsQuerySchema = z.object({
   plant: productionSchedulePlantSchema.optional(),
   productNo: z.string().trim().max(120).optional(),
-  resourceCd: z.string().trim().max(120).optional()
+  resourceCd: z.string().trim().max(PART_MEASUREMENT_RESOURCE_CD_MAX_LENGTH).optional()
 });
 
 export const selfInspectionInvalidationIdParamsSchema = z.object({
@@ -567,7 +568,7 @@ export const issueSelfInspectionPaperReportBodySchema = z.object({
   fseiban: z.string().min(1).max(120),
   fhincd: z.string().min(1).max(120),
   fhinmei: z.string().min(1).max(500),
-  resourceCd: z.string().min(1).max(120),
+  resourceCd: z.string().min(1).max(PART_MEASUREMENT_RESOURCE_CD_MAX_LENGTH),
   machineName: z.string().max(500).optional().nullable()
 });
 

@@ -13,3 +13,4 @@ export function isInspectionDrawingGaugeLabel(label: string): boolean {
 export function isInspectionDrawingGaugeJudgement(item: { valueKind?: string | null; label: string | null | undefined }): boolean {
   return String(item.valueKind ?? '').toLowerCase() === 'judgement' && isInspectionDrawingGaugeLabel(String(item.label ?? ''));
 }
+export * from './resource-cd-max-length.js';

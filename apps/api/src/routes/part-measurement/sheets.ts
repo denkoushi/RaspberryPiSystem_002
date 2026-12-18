@@ -1,5 +1,6 @@
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
+import { PART_MEASUREMENT_RESOURCE_CD_MAX_LENGTH } from '@raspi-system/shared-types';
 
 
 import { verifyProductionScheduleRowOrThrow } from '../../services/production-schedule/verify-production-schedule-row.js';
@@ -47,7 +48,7 @@ export const listFinalizedSheetsQuerySchema = z.object({
   fseiban: z.string().max(120).optional(),
   fhincd: z.string().max(120).optional(),
   processGroup: processGroupSchema.optional(),
-  resourceCd: z.string().max(120).optional(),
+  resourceCd: z.string().max(PART_MEASUREMENT_RESOURCE_CD_MAX_LENGTH).optional(),
   dateFrom: z.string().optional(),
   dateTo: z.string().optional(),
   includeCancelled: optionalQueryTrueOnlyBooleanSchema,
