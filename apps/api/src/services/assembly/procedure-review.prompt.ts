@@ -100,14 +100,10 @@ function numbers(text: string) {
     .map(value => value.replace(/[ \t\u3000]+/g, ''));
 }
 
-function internalReferences(text: string): string[] {
-  return halfWidth(text).match(/(?<![a-zA-Z0-9])[KR]\d+(?![a-zA-Z0-9])/g) ?? [];
-}
+const referencePattern = /(?<![a-zA-Z0-9])[KR]\d+(?![a-zA-Z0-9])/g;
 
-function countBy(values: string[]) {
-  const counts = new Map<string, number>();
-  for (const value of values) counts.set(value, (counts.get(value) ?? 0) + 1);
-  return counts;
+function internalReferences(text: string): string[] {
+  return halfWidth(text).match(referencePattern) ?? [];
 }
 
 const labelPattern = /〈作業者[A-Z]+〉/g;
@@ -122,6 +118,18 @@ function rewrittenLines(masked: string, anchor: string, replacement: string) {
   const end = start + anchor.length;
   const lineEnd = masked.indexOf('\n', end);
   return masked.slice(lineStart, start) + replacement + masked.slice(end, lineEnd < 0 ? masked.length : lineEnd);
+}
+
+// 置き換えた所に触れる知識番号があるか(「番号17」の「番号」を「K」に、「K17と番号」を「次にK」に)。
+function referenceAtRewrite(masked: string, anchor: string, replacement: string) {
+  const start = masked.indexOf(anchor);
+  const from = start - (masked.lastIndexOf('\n', start - 1) + 1);
+  const to = from + replacement.length;
+  const line = halfWidth(rewrittenLines(masked, anchor, replacement));
+  return [...line.matchAll(referencePattern)].some(({ index, 0: ref }) => {
+    const end = index + ref.length;
+    return to > from ? index < to && end > from : index < from && end > from;
+  });
 }
 
 type ValidItem = Omit<ProcedureDocumentReviewItem, 'id' | 'outcome' | 'outcomeText'>;
@@ -160,13 +168,8 @@ function validateOne(value: unknown, fields: Map<string, Field>, pageIndex: numb
     if (/専門知識/.test(text) || internalReferences(text).length) return 'internal_reference';
     if (labels(text).some(label => !originals.has(label))) return 'unknown_label';
   }
-  // 置き換えの境目で新しく知識番号ができる直し(「番号17」の「番号」を「K」に)も弾く。
-  if (kind === 'REWRITE') {
-    // 数で比べる(「K17と番号17」の「番号」を「K」にして K17 が増える場合も弾く)。
-    const before = countBy(internalReferences(rewrittenLines(field.masked, anchor, anchor)));
-    const after = countBy(internalReferences(replacedLines));
-    if ([...after].some(([ref, count]) => count > (before.get(ref) ?? 0))) return 'internal_reference';
-  }
+  // 置き換えた所に触れる知識番号ができる直しも弾く。
+  if (kind === 'REWRITE' && replacement && referenceAtRewrite(field.masked, anchor, replacement)) return 'internal_reference';
   for (const text of [note, replacedLines, ...(choices ?? [])]) {
     for (const line of text.split(/[\r\n]/)) {
       if (line.includes('一般例')) continue;
