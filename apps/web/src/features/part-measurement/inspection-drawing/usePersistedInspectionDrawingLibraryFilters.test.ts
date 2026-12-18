@@ -67,6 +67,9 @@ describe('usePersistedInspectionDrawingLibraryFilters', () => {
     vi.restoreAllMocks();
   });
 
+  const DEFAULTS: FilterValues = { processFilter: 'all', resourceCd: '', digitQuery: '' };
+  const GRINDING: FilterValues = { ...DEFAULTS, processFilter: 'grinding' };
+
   function setup(values: FilterValues, initial: ReturnType<typeof load>) {
     const setters = { setProcessFilter: vi.fn(), setResourceCd: vi.fn(), setDigitQuery: vi.fn() };
     const hook = renderHook((props: FilterValues) => usePersistedInspectionDrawingLibraryFilters({ initial, ...props, ...setters }), {
@@ -83,20 +86,20 @@ describe('usePersistedInspectionDrawingLibraryFilters', () => {
   });
 
   it('saves on change and removes the key when all values return to defaults', () => {
-    const { rerender } = setup({ processFilter: 'all', resourceCd: '', digitQuery: '' }, null);
-    rerender({ processFilter: 'grinding', resourceCd: '', digitQuery: '' });
+    const { rerender } = setup(DEFAULTS, null);
+    rerender(GRINDING);
     expect(JSON.parse(window.localStorage.getItem(KEY)!)).toEqual({
-      schemaVersion: 1, processFilter: 'grinding', resourceCd: '', digitQuery: '', savedAt: NOW
+      schemaVersion: 1, ...GRINDING, savedAt: NOW
     });
-    rerender({ processFilter: 'all', resourceCd: '', digitQuery: '' });
+    rerender(DEFAULTS);
     expect(window.localStorage.getItem(KEY)).toBeNull();
   });
 
   it('keeps a newer value saved by another tab when this tab returns to defaults', () => {
-    const { rerender } = setup({ processFilter: 'all', resourceCd: '', digitQuery: '' }, null);
-    rerender({ processFilter: 'grinding', resourceCd: '', digitQuery: '' });
+    const { rerender } = setup(DEFAULTS, null);
+    rerender(GRINDING);
     store({ processFilter: 'cutting', savedAt: NOW + 1 });
-    rerender({ processFilter: 'all', resourceCd: '', digitQuery: '' });
+    rerender(DEFAULTS);
     expect(JSON.parse(window.localStorage.getItem(KEY)!)).toMatchObject({ processFilter: 'cutting', savedAt: NOW + 1 });
   });
 
@@ -115,7 +118,7 @@ describe('usePersistedInspectionDrawingLibraryFilters', () => {
 
   it('keeps working when localStorage throws', () => {
     vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => { throw new Error('full'); });
-    const { rerender } = setup({ processFilter: 'all', resourceCd: '', digitQuery: '' }, null);
+    const { rerender } = setup(DEFAULTS, null);
     expect(() => rerender({ processFilter: 'cutting', resourceCd: '', digitQuery: '' })).not.toThrow();
   });
 });
