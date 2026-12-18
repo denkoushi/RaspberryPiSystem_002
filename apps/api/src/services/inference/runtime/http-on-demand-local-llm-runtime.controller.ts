@@ -120,7 +120,17 @@ export class HttpOnDemandLocalLlmRuntimeController implements LocalLlmRuntimeCon
   private async startSharedRuntimeUntilHttpHealthy(useCase: LocalLlmRuntimeUseCase): Promise<void> {
     const started = performance.now();
     await this.postStart(useCase, started);
-    await this.pollHealthUntilReady(useCase, started);
+    let readyTimeoutMs = this.deps.readyTimeoutMs;
+    if (this.usesBusinessSelection(useCase) && this.deps.runtimeIntentEnv.businessDs41f1214SwitchEnabled) {
+      // business-restore uses the DGX selection, not the configured start profile.
+      const current = await fetchDgxActiveModelState({ fetchImpl: this.deps.fetchImpl,
+        modelProfilesBaseUrl: this.deps.healthCheckBaseUrl, llmToken: this.deps.llmToken,
+        timeoutMs: Math.min(10_000, readyTimeoutMs) }).catch(() => null);
+      if (current?.state?.selectedBusinessProfileId === 'business_deepseek_v41_flash_1214_tp2') {
+        readyTimeoutMs = 2_160_000;
+      }
+    }
+    await this.pollHealthUntilReady(useCase, started, readyTimeoutMs);
     log.info(
       {
         useCase,
@@ -143,6 +153,10 @@ export class HttpOnDemandLocalLlmRuntimeController implements LocalLlmRuntimeCon
       if (current.state.selectedBusinessProfileId === 'business_qwen38_flash_next_orcarouter_fp8_tp2' &&
           !this.deps.runtimeIntentEnv.businessQwen38SwitchEnabled) {
         throw new Error('LocalLlmRuntimeControl: selected business Qwen runtime is disabled');
+      }
+      if (current.state.selectedBusinessProfileId === 'business_deepseek_v41_flash_1214_tp2' &&
+          !this.deps.runtimeIntentEnv.businessDs41f1214SwitchEnabled) {
+        throw new Error('LocalLlmRuntimeControl: selected business DeepSeek 1214 runtime is disabled');
       }
       assertRuntimeCapabilitiesForUseCase(current.state, useCase);
       return;
@@ -179,6 +193,10 @@ export class HttpOnDemandLocalLlmRuntimeController implements LocalLlmRuntimeCon
     if (profileId === 'business_qwen38_flash_next_orcarouter_fp8_tp2' &&
         !(this.deps.runtimeIntentEnv.businessDeepseekSwitchEnabled && this.deps.runtimeIntentEnv.businessQwen38SwitchEnabled)) {
       throw new Error('LocalLlmRuntimeControl: selected business Qwen runtime is disabled');
+    }
+    if (profileId === 'business_deepseek_v41_flash_1214_tp2' &&
+        !(this.deps.runtimeIntentEnv.businessDeepseekSwitchEnabled && this.deps.runtimeIntentEnv.businessDs41f1214SwitchEnabled)) {
+      throw new Error('LocalLlmRuntimeControl: selected business DeepSeek 1214 runtime is disabled');
     }
     const body = this.usesBusinessSelection(useCase) ? { reason: 'business-restore' }
       : buildRuntimeStartRequestBody({ useCase, sendProfile, profileId });
@@ -287,8 +305,8 @@ export class HttpOnDemandLocalLlmRuntimeController implements LocalLlmRuntimeCon
     );
   }
 
-  private async pollHealthUntilReady(useCase: LocalLlmRuntimeUseCase, batchStarted: number): Promise<void> {
-    const deadline = batchStarted + this.deps.readyTimeoutMs;
+  private async pollHealthUntilReady(useCase: LocalLlmRuntimeUseCase, batchStarted: number, readyTimeoutMs: number): Promise<void> {
+    const deadline = batchStarted + readyTimeoutMs;
     const simpleProbeUrl = this.deps.optionalSimpleHealthProbeUrl?.trim();
     if (simpleProbeUrl) {
       while (performance.now() < deadline) {

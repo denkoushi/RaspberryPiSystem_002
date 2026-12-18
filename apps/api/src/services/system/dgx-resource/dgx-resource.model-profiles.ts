@@ -216,7 +216,7 @@ export function normalizeDgxModelProfile(value: unknown): DgxBusinessModelProfil
     recommended: value.recommended === true,
     ...(typeof value.censored === 'boolean' ? { censored: value.censored } : {}),
     businessOrchestrationEligible: value.businessOrchestrationEligible !== false,
-    enabled: value.enabled !== false,
+    enabled: id === 'business_deepseek_v41_flash_1214_tp2' ? value.enabled === true : value.enabled !== false,
     status: status === 'available' || status === 'unavailable' ? status : 'unknown',
     ...(asString(value.descriptionJa) ? { descriptionJa: asString(value.descriptionJa)! } : {}),
     ...(asString(value.sourceModelRef) ? { sourceModelRef: asString(value.sourceModelRef)! } : {}),
@@ -282,6 +282,7 @@ export async function fetchDgxModelProfilesOverview(input: {
   timeoutMs: number;
   businessDeepseekSwitchEnabled?: boolean;
   businessQwen38SwitchEnabled?: boolean;
+  businessDs41f1214SwitchEnabled?: boolean;
 }): Promise<DgxModelProfilesOverview> {
   if (!input.baseUrl || !input.sharedToken) {
     return enrichModelProfilesOverview({
@@ -328,7 +329,9 @@ export async function fetchDgxModelProfilesOverview(input: {
     const visibleProfiles = profiles.filter((profile) =>
       (profile.id !== 'business_deepseek_v41_flash_tp2' || input.businessDeepseekSwitchEnabled) &&
       (profile.id !== 'business_qwen38_flash_next_orcarouter_fp8_tp2' ||
-        (input.businessDeepseekSwitchEnabled && input.businessQwen38SwitchEnabled)));
+        (input.businessDeepseekSwitchEnabled && input.businessQwen38SwitchEnabled)) &&
+      (profile.id !== 'business_deepseek_v41_flash_1214_tp2' ||
+        (input.businessDeepseekSwitchEnabled && input.businessDs41f1214SwitchEnabled)));
 
     const activeProfileId = asString(body.activeProfileId) ?? null;
     const activeStateBackend = parseActiveStateBackend(body.state);
@@ -382,7 +385,8 @@ export async function fetchBusinessModelSwitchCapability(input: {
     if (!response.ok) return false;
     const value: unknown = await response.json();
     return isRecord(value) && value.enabled === true && value.contractVersion === 1 &&
-      (input.modelProfileId !== 'business_qwen38_flash_next_orcarouter_fp8_tp2' ||
+      ((input.modelProfileId !== 'business_qwen38_flash_next_orcarouter_fp8_tp2' &&
+        input.modelProfileId !== 'business_deepseek_v41_flash_1214_tp2') ||
         asStringArray(value.supportedBusinessProfileIds).includes(input.modelProfileId));
   } catch {
     return false;

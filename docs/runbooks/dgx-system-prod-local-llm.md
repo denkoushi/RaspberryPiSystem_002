@@ -121,6 +121,12 @@ prefix / mm / encoder reset 全体の期限は10秒（prefix の false は0.5秒
 rollback はフラグを維持して停止証明→GLM 選択→ready 確認の後に CP / 業務フラグを無効にする。
 Qwen フラグを切る前に、画面で GLM か DeepSeek に切り替えておく（Qwen 選択のまま切ると業務 LLM は自動では戻らず 503 になる）。
 
+業務 DeepSeek V4.1 Flash 1214 (`business_deepseek_v41_flash_1214_tp2`) は
+`BUSINESS_DS41F_1214_SWITCH_ENABLED=false` が既定。Pi5 と DGX の両方でこのフラグと
+`BUSINESS_DEEPSEEK_SWITCH_ENABLED` を有効にし、CP の `supportedBusinessProfileIds` に
+1214 があり、プロファイルが `enabled=true` かつ `available` の場合に選択できる。
+初回起動は約30分、API の起動待ち上限は2160秒。フラグを切る前に GLM または DeepSeek 1017 に切り替え、ready を確認する。
+
 業務DeepSeek（tensorfold）は `response_format` / `guided_*` を受け付けない。gatewayは業務DeepSeek宛ての
 `/chat/completions` からこれらを外し、JSONオブジェクトだけで答える指示（schemaがあれば併記）をsystemに足す。
 非ストリーム応答は本文から `<think>` とコードフェンスを除いてJSONオブジェクトを取り出し、`content` を置き換える。

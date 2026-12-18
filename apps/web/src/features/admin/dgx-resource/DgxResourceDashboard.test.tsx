@@ -68,6 +68,19 @@ describe('DGX switch console', () => {
     expect(screen.getByText('検閲なしは個人用のため非表示')).toBeInTheDocument();
     expect(container.textContent).not.toMatch(/internal-|業務モデル|RETURN_TO_BUSINESS|not_observed|insufficient_memory|DGX_RESOURCE_|Strict Ready|指紋|KB-/);
   });
+  it('distinguishes DeepSeek 1214 and shows its initial startup estimate', async () => {
+    const data = overview();
+    data.modelProfiles.push(
+      { ...data.modelProfiles[1], id: 'business_deepseek_v41_flash_tp2', displayName: 'DeepSeek V4.1 Flash' },
+      { ...data.modelProfiles[1], id: 'business_deepseek_v41_flash_1214_tp2',
+        displayName: 'DeepSeek V4.1 Flash 1214', expectedColdStartSec: 1800 },
+    );
+    mount(data); await loaded();
+    expect(row('DeepSeek V4.1 Flash').queryByText('初回起動 約30分')).not.toBeInTheDocument();
+    expect(row('DeepSeek V4.1 Flash 1214').getByText('初回起動 約30分')).toBeInTheDocument();
+    expect(row('DeepSeek V4.1 Flash 1214').getByRole('button', { name: '切り替える' })).toBeEnabled();
+  });
+
   it('shows the business Qwen row without a censorship chip', async () => {
     const data = overview();
     data.modelProfiles.push({ ...data.modelProfiles[1], id: 'business_qwen38_flash_next_orcarouter_fp8_tp2',

@@ -392,7 +392,9 @@ describe('DGX business selection authority', () => {
     ['document_summary', 'business_qwen38_flash_next_orcarouter_fp8_tp2', true],
     ['photo_label', 'business_qwen38_flash_next_orcarouter_fp8_tp2', true],
     ['document_summary', 'business_qwen38_flash_next_orcarouter_fp8_tp2', false],
-  ] as const)('restores %s selected %s with Qwen flag=%s', async (useCase, selected, qwenEnabled) => {
+    ['document_summary', 'business_deepseek_v41_flash_1214_tp2', false, true],
+    ['document_summary', 'business_deepseek_v41_flash_1214_tp2', false, false],
+  ] as const)('restores %s selected %s with Qwen=%s and 1214=%s', async (useCase, selected, qwenEnabled, ds1214Enabled = false) => {
     resetMainLocalLlmRuntimeControlQueueForTests();
     const fetchImpl = vi.fn(async (input: RequestInfo | URL, _init?: RequestInit) => {
       if (String(input).endsWith('/system/model-profiles')) return Response.json({ activeProfileId: selected,
@@ -404,6 +406,7 @@ describe('DGX business selection authority', () => {
       healthCheckBaseUrl: 'http://cp.test', llmToken: 'business', readyTimeoutMs: 1000, startRequestTimeoutMs: 1000,
       stopRequestTimeoutMs: 1000, healthPollIntervalMs: 1,
       runtimeIntentEnv: { runtimeStartProfileEnabled: true, businessDeepseekSwitchEnabled: true, businessQwen38SwitchEnabled: qwenEnabled,
+        businessDs41f1214SwitchEnabled: ds1214Enabled,
         businessRuntimeStartProfileId: 'old-glm', photoLabelRuntimeStartProfileId: 'photo-glm' },
       provider: { ...testProvider, runtimeStartProfileId: 'provider-glm' } };
     // A new instance after API restart still restores the DGX-selected profile.
@@ -411,6 +414,8 @@ describe('DGX business selection authority', () => {
       const controller = new HttpOnDemandLocalLlmRuntimeController(deps);
       if (selected === 'business_qwen38_flash_next_orcarouter_fp8_tp2' && !qwenEnabled) {
         await expect(controller.ensureReady(useCase)).rejects.toThrow('Qwen runtime is disabled');
+      } else if (selected === 'business_deepseek_v41_flash_1214_tp2' && !ds1214Enabled) {
+        await expect(controller.ensureReady(useCase)).rejects.toThrow('DeepSeek 1214 runtime is disabled');
       } else if (useCase === 'photo_label') await expect(controller.ensureReady(useCase)).rejects.toThrow('lacks vision');
       else await controller.ensureReady(useCase);
     }
@@ -435,6 +440,24 @@ describe('business Qwen fixed profile gate', () => {
       provider: testProvider,
     });
     await expect(controller.ensureReady('document_summary')).rejects.toThrow('Qwen runtime is disabled');
+    expect(fetchImpl).not.toHaveBeenCalled();
+  });
+});
+
+
+describe('business DeepSeek 1214 fixed profile gate', () => {
+  it.each([false, true])('rejects fixed DeepSeek 1214 when DeepSeek is off, DeepSeek 1214 flag=%s', async (ds1214Enabled) => {
+    resetMainLocalLlmRuntimeControlQueueForTests();
+    const fetchImpl = vi.fn(async () => new Response('ok'));
+    const controller = new HttpOnDemandLocalLlmRuntimeController({
+      fetchImpl, startUrl: 'http://cp.test/start', stopUrl: 'http://cp.test/stop', controlToken: 'ctrl',
+      healthCheckBaseUrl: 'http://cp.test', llmToken: 'business', readyTimeoutMs: 1000, startRequestTimeoutMs: 1000,
+      stopRequestTimeoutMs: 1000, healthPollIntervalMs: 1,
+      runtimeIntentEnv: { runtimeStartProfileEnabled: true, businessDeepseekSwitchEnabled: false,
+        businessDs41f1214SwitchEnabled: ds1214Enabled, businessRuntimeStartProfileId: 'business_deepseek_v41_flash_1214_tp2' },
+      provider: testProvider,
+    });
+    await expect(controller.ensureReady('document_summary')).rejects.toThrow('DeepSeek 1214 runtime is disabled');
     expect(fetchImpl).not.toHaveBeenCalled();
   });
 });

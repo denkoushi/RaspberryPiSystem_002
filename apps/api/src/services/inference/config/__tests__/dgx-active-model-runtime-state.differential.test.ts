@@ -7,6 +7,7 @@ const profileIds = [
   'business_glm53_flash_fp4_tp2',
   'business_deepseek_v41_flash_tp2',
   'business_qwen38_flash_next_orcarouter_fp8_tp2',
+  'business_deepseek_v41_flash_1214_tp2',
   'business_unknown',
   '',
   ' ',

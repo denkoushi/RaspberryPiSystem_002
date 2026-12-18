@@ -296,3 +296,28 @@ describe('business Qwen contract', () => {
       expect(await fetchBusinessModelSwitchCapability({ ...input, modelProfileId: 'business_deepseek_v41_flash_tp2' })).toBe(true);
     });
 });
+
+describe('business DeepSeek 1214 contract', () => {
+  const ds1214 = 'business_deepseek_v41_flash_1214_tp2';
+  it.each([[false, false], [false, true], [true, false], [true, true]])(
+    'requires both flags (DeepSeek=%s DeepSeek 1214=%s)', async (deepseek, ds1214Enabled) => {
+      const fetchImpl = vi.fn(async () => Response.json({ activeProfileId: ds1214,
+        profiles: [{ id: ds1214, displayNameJa: '業務 DeepSeek 1214', backend: 'blue', censored: true,
+          enabled: true, status: 'available', declaredCapabilities: ['text'] }],
+        state: { selectedBusinessProfileId: ds1214, selectionRevision: 12, businessTransition: 'ready' } }));
+      const overview = await fetchDgxModelProfilesOverview({ baseUrl: 'http://cp.test', sharedToken: 't',
+        fetchImpl, timeoutMs: 1000, businessDeepseekSwitchEnabled: deepseek, businessDs41f1214SwitchEnabled: ds1214Enabled });
+      expect(overview.available.map((p) => p.id)).toEqual(deepseek && ds1214Enabled ? [ds1214] : []);
+      expect(overview.activeRuntimeState).toMatchObject({ selectedBusinessProfileId: ds1214, selectionRevision: 12 });
+      if (deepseek && ds1214Enabled) expect(overview.available[0]).toMatchObject({ censored: true, declaredCapabilities: ['text'] });
+    });
+  it.each([undefined, [], ['business_glm53_flash_fp4_tp2'], [ds1214], ds1214])(
+    'requires advertised DeepSeek 1214 support: %j', async (supportedBusinessProfileIds) => {
+      const fetchImpl = vi.fn(async () => Response.json({ enabled: true, contractVersion: 1, supportedBusinessProfileIds }));
+      const input = { baseUrl: 'http://cp.test', sharedToken: 't', fetchImpl, timeoutMs: 1000 };
+      expect(await fetchBusinessModelSwitchCapability({ ...input, modelProfileId: ds1214 }))
+        .toBe(Array.isArray(supportedBusinessProfileIds) && supportedBusinessProfileIds.includes(ds1214));
+      expect(await fetchBusinessModelSwitchCapability({ ...input, modelProfileId: 'business_glm53_flash_fp4_tp2' })).toBe(true);
+      expect(await fetchBusinessModelSwitchCapability({ ...input, modelProfileId: 'business_deepseek_v41_flash_tp2' })).toBe(true);
+    });
+});

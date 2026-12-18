@@ -21,4 +21,8 @@ describe('business switch flags', () => {
     'BUSINESS_QWEN38_SWITCH_ENABLED parses %s as %s', (value, expected) => {
       expect(dgxResourceEnvShape.BUSINESS_QWEN38_SWITCH_ENABLED.parse(value)).toBe(expected);
     });
+  it.each([[undefined, false], ['false', false], ['0', false], ['true', true], ['1', true]] as const)(
+    'BUSINESS_DS41F_1214_SWITCH_ENABLED parses %s as %s', (value, expected) => {
+      expect(dgxResourceEnvShape.BUSINESS_DS41F_1214_SWITCH_ENABLED.parse(value)).toBe(expected);
+    });
 });

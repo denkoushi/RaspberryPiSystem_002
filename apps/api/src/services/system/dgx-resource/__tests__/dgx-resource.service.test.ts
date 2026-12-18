@@ -57,6 +57,7 @@ function setup() {
 const original = {
   BUSINESS_DEEPSEEK_SWITCH_ENABLED: env.BUSINESS_DEEPSEEK_SWITCH_ENABLED,
   BUSINESS_QWEN38_SWITCH_ENABLED: env.BUSINESS_QWEN38_SWITCH_ENABLED,
+  BUSINESS_DS41F_1214_SWITCH_ENABLED: env.BUSINESS_DS41F_1214_SWITCH_ENABLED,
   LOCAL_LLM_RUNTIME_MODE: env.LOCAL_LLM_RUNTIME_MODE,
   LOCAL_LLM_RUNTIME_CONTROL_START_URL: env.LOCAL_LLM_RUNTIME_CONTROL_START_URL,
   LOCAL_LLM_RUNTIME_CONTROL_STOP_URL: env.LOCAL_LLM_RUNTIME_CONTROL_STOP_URL,
@@ -71,6 +72,7 @@ beforeEach(() => {
   Object.assign(env, {
     BUSINESS_DEEPSEEK_SWITCH_ENABLED: false,
     BUSINESS_QWEN38_SWITCH_ENABLED: false,
+    BUSINESS_DS41F_1214_SWITCH_ENABLED: false,
     LOCAL_LLM_RUNTIME_MODE: 'on_demand',
     LOCAL_LLM_RUNTIME_CONTROL_START_URL: 'http://dgx.test/start',
     LOCAL_LLM_RUNTIME_CONTROL_STOP_URL: 'http://dgx.test/stop',
@@ -414,6 +416,57 @@ describe('business Qwen selection gate', () => {
     await vi.runAllTimersAsync();
     const call = test.fetchImpl.mock.calls.find(([url]) => String(url).endsWith('/start'));
     expect(JSON.parse(String(call?.[1]?.body))).toEqual({ reason: 'business-model-selection', modelProfileId: qwen });
+    expect(test.stateStore.getBusinessReturn().state).toBe('succeeded');
+  });
+});
+
+describe('business DeepSeek 1214 selection gate', () => {
+  const ds1214 = 'business_deepseek_v41_flash_1214_tp2';
+  it.each([[false, false], [false, true], [true, false]])('rejects DeepSeek 1214 with flags %s/%s', async (deepseek, ds1214Enabled) => {
+    env.BUSINESS_DEEPSEEK_SWITCH_ENABLED = deepseek;
+    env.BUSINESS_DS41F_1214_SWITCH_ENABLED = ds1214Enabled;
+    const test = setup(); test.profile.id = ds1214;
+    expect((await test.svc.getOverview()).modelProfiles).toEqual([]);
+    await expect(test.svc.executeAction({ type: 'RETURN_TO_BUSINESS', modelProfileId: ds1214 })).rejects.toMatchObject({ statusCode: 409 });
+    expect(test.fetchImpl.mock.calls.some(([url]) => String(url).endsWith('/start'))).toBe(false);
+  });
+  it('rejects DeepSeek 1214 on old CP while keeping GLM/DeepSeek selectable', async () => {
+    env.BUSINESS_DEEPSEEK_SWITCH_ENABLED = true;
+    env.BUSINESS_DS41F_1214_SWITCH_ENABLED = true;
+    const test = setup(); test.profile.id = ds1214;
+    test.upstream.profiles.push(...['business_glm53_flash_fp4_tp2', 'business_deepseek_v41_flash_tp2']
+      .map((id) => ({ ...test.profile, id, censored: true })));
+    const profiles = (await test.svc.getOverview()).modelProfiles;
+    expect(profiles.map((p) => [p.id, p.startable, p.censored])).toEqual([
+      [ds1214, false, true], ['business_glm53_flash_fp4_tp2', true, true], ['business_deepseek_v41_flash_tp2', true, true],
+    ]);
+    await expect(test.svc.executeAction({ type: 'RETURN_TO_BUSINESS', modelProfileId: ds1214 })).rejects.toMatchObject({ statusCode: 409 });
+    expect(test.fetchImpl.mock.calls.some(([url]) => String(url).endsWith('/start'))).toBe(false);
+  });
+  it.each([
+    [false, 'available', false],
+    [undefined, 'available', false],
+    [true, 'unavailable', false],
+    [true, 'available', true],
+  ] as const)('checks 1214 enabled=%s and status=%s', async (enabled, status, startable) => {
+    env.BUSINESS_DEEPSEEK_SWITCH_ENABLED = true;
+    env.BUSINESS_DS41F_1214_SWITCH_ENABLED = true;
+    const test = setup(); test.profile.id = ds1214; test.upstream.activeProfileId = ds1214;
+    Object.assign(test.profile, { enabled, status, expectedColdStartSec: 1800 });
+    const originalFetch = test.fetchImpl.getMockImplementation()!;
+    test.fetchImpl.mockImplementation(async (input, init) => String(input).endsWith('/system/business-model-switch-capability')
+      ? Response.json({ enabled: true, contractVersion: 1, supportedBusinessProfileIds: [ds1214] }) : originalFetch(input, init));
+    expect((await test.svc.getOverview()).modelProfiles[0]).toMatchObject({ id: ds1214, expectedColdStartSec: 1800, startable });
+    if (!startable) {
+      await expect(test.svc.executeAction({ type: 'RETURN_TO_BUSINESS', modelProfileId: ds1214 })).rejects.toMatchObject({ statusCode: 409 });
+      return;
+    }
+    // The second ready observation arrives after the normal 100 ms timeout.
+    env.LOCAL_LLM_RUNTIME_HEALTH_POLL_INTERVAL_MS = 1_800_000;
+    await test.svc.executeAction({ type: 'RETURN_TO_BUSINESS', modelProfileId: ds1214 });
+    await vi.runAllTimersAsync();
+    const call = test.fetchImpl.mock.calls.find(([url]) => String(url).endsWith('/start'));
+    expect(JSON.parse(String(call?.[1]?.body))).toEqual({ reason: 'business-model-selection', modelProfileId: ds1214 });
     expect(test.stateStore.getBusinessReturn().state).toBe('succeeded');
   });
 });
