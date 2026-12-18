@@ -17,7 +17,7 @@ import { PlanningBoardSeibanShelfColumn } from './PlanningBoardSeibanShelfColumn
 import { GANTT_FONT_STEPS, usePersistedPlanningBoardGanttFontStep } from './usePersistedPlanningBoardGanttFontStep';
 import { usePersistedPlanningBoardResourceChips } from './usePersistedPlanningBoardResourceChips';
 import { usePersistedPlanningBoardShelf } from './usePersistedPlanningBoardShelf';
-import { clampShelfVisualHeight, SHELF_TOOLBAR_HEIGHT, usePersistedPlanningBoardShelfHeight } from './usePersistedPlanningBoardShelfHeight';
+import { clampShelfVisualHeight, DEFAULT_MAX_WINDOW_RATIO, SHELF_BORDER, SHELF_TOOLBAR_HEIGHT, usePersistedPlanningBoardShelfHeight } from './usePersistedPlanningBoardShelfHeight';
 import { SHELF_COLUMN_STRIDE, usePlanningBoardShelfWindow } from './usePlanningBoardShelfWindow';
 
 import type { ForwardDragPreview } from './PlanningBoardForwardGanttRow';
@@ -129,7 +129,7 @@ export const PlanningBoardSeibanShelf = memo(forwardRef<HTMLDivElement, Props>(f
   const entryMode = entered && (enteredOnly ? 'only' : 'all');
   const { open, changeOpen } = usePersistedPlanningBoardShelf();
   const { heightPx: savedHeightPx, saveVisualHeight } = usePersistedPlanningBoardShelfHeight();
-  const resize = useRef<{ pointerId: number; startY: number; startHeight: number; previous: string; visual: number; moved: boolean; root: HTMLElement | null } | null>(null);
+  const resize = useRef<{ pointerId: number; startY: number; startHeight: number; visual: number; moved: boolean; root: HTMLElement | null } | null>(null);
   const [fontStep, changeFontStep] = usePersistedPlanningBoardGanttFontStep();
   const fontIndex = GANTT_FONT_STEPS.indexOf(fontStep as typeof GANTT_FONT_STEPS[number]);
   const [remaining, setRemaining] = useState(false);
@@ -458,12 +458,13 @@ export const PlanningBoardSeibanShelf = memo(forwardRef<HTMLDivElement, Props>(f
   const unavailable = disabled || frozen;
   const completableSelected = [...activeSelected].map(id => bars.get(id)!.item)
     .filter((item): item is GrindingPlanningBoardItem => item.kind !== 'test' && !item.standardHoursMissing && !completion.pendingIds.has(item.itemId));
+  const defaultShelfHeight = `min(calc(min(420px, 39dvh) + var(--shelf-extra-chip-height)), ${DEFAULT_MAX_WINDOW_RATIO * 100}dvh)`;
   const startResize = (event: PointerEvent<HTMLDivElement>) => {
     const element = shelfViewport.current;
     if (!element || resize.current || event.button !== 0) return;
     event.currentTarget.setPointerCapture?.(event.pointerId);
     const startHeight = element.getBoundingClientRect().height;
-    resize.current = { pointerId: event.pointerId, startY: event.clientY, startHeight, previous: element.style.height, visual: startHeight, moved: false, root: event.currentTarget.parentElement };
+    resize.current = { pointerId: event.pointerId, startY: event.clientY, startHeight, visual: startHeight, moved: false, root: event.currentTarget.parentElement };
     event.currentTarget.parentElement?.setAttribute('data-resizing', '');
   };
   const moveResize = (event: PointerEvent<HTMLDivElement>) => {
@@ -482,9 +483,9 @@ export const PlanningBoardSeibanShelf = memo(forwardRef<HTMLDivElement, Props>(f
     resize.current = null;
     event.currentTarget.parentElement?.removeAttribute('data-resizing');
     if (save && state.moved) saveVisualHeight(state.visual);
-    else if (shelfViewport.current) shelfViewport.current.style.height = state.previous;
+    else if (shelfViewport.current) shelfViewport.current.style.height = savedHeightPx === null ? defaultShelfHeight : `${savedHeightPx}px`;
   };
-  return <div ref={ref} data-testid="planning-seiban-shelf" className={clsx('shrink-0 border-t-2 border-slate-600 bg-slate-900', open && 'relative [&[data-resizing]]:border-slate-200')}>
+  return <div ref={ref} data-testid="planning-seiban-shelf" style={{ borderTopWidth: SHELF_BORDER }} className={clsx('shrink-0 border-t border-slate-600 bg-slate-900', open && 'relative [&[data-resizing]]:border-slate-200')}>
     {open && <div role="separator" aria-orientation="horizontal" aria-label="製番の棚の高さ" className="absolute inset-x-0 -top-0.5 z-10 h-2 cursor-ns-resize touch-none"
       onPointerDown={startResize} onPointerMove={moveResize} onPointerUp={event => endResize(event, true)} onPointerCancel={event => endResize(event, false)} onLostPointerCapture={event => endResize(event, true)} />}
     {!open ? <div className="flex items-start">
@@ -538,9 +539,8 @@ export const PlanningBoardSeibanShelf = memo(forwardRef<HTMLDivElement, Props>(f
         </div>
       </div>
       <div ref={shelfViewport} role="group" aria-label="製番の棚"
-        style={{ '--shelf-extra-chip-height': `${extraChipHeight}px`, ...(savedHeightPx !== null && { height: savedHeightPx }) } as CSSProperties} data-shelf-focus={focusedSeiban !== null ? '' : undefined}
-        className={clsx('[&[data-shelf-focus]_[data-shelf-unfocused]]:opacity-[.35] flex min-h-0 gap-1 overflow-x-auto overflow-y-hidden p-1',
-          savedHeightPx === null && 'h-[min(calc(min(420px,39dvh)_+_var(--shelf-extra-chip-height)),62dvh)]')}>
+        style={{ '--shelf-extra-chip-height': `${extraChipHeight}px`, height: savedHeightPx ?? defaultShelfHeight } as CSSProperties} data-shelf-focus={focusedSeiban !== null ? '' : undefined}
+        className="[&[data-shelf-focus]_[data-shelf-unfocused]]:opacity-[.35] flex min-h-0 gap-1 overflow-x-auto overflow-y-hidden p-1">
         {windowStart > 0 && <div aria-hidden="true" className="shrink-0" style={{ width: windowStart * SHELF_COLUMN_STRIDE - 4 }} />}
         {visibleColumns.slice(windowStart, shelfWindow.end).map(column => <PlanningBoardSeibanShelfColumn key={column.seiban}
           column={column} enteredOnly={enteredOnly} remaining={remaining} focused={focusedSeiban === column.seiban}

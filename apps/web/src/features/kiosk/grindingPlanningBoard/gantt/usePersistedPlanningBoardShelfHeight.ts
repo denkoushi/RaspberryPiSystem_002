@@ -7,10 +7,11 @@ export const SEIBAN_SHELF_HEIGHT_STORAGE_KEY = 'kiosk-planning-board-seiban-shel
 export const SHELF_MIN_BODY_HEIGHT = 120;
 /** Height of the shelf's toolbar row in layout px; the toolbar renders with this value. */
 export const SHELF_TOOLBAR_HEIGHT = 34;
-const SHELF_BORDER = 2;
+/** The shelf's top border width in layout px; the shelf renders with this value. */
+export const SHELF_BORDER = 2;
 const MAX_WINDOW_RATIO = 0.75;
-/** The default shelf height is capped at 62dvh (see PlanningBoardSeibanShelf). */
-const DEFAULT_MAX_WINDOW_RATIO = 0.62;
+/** Cap of the default shelf height as a share of the screen; the shelf renders with this value. */
+export const DEFAULT_MAX_WINDOW_RATIO = 0.62;
 // The page header and the gantt's 192px minimum stay on screen.
 const RESERVED_ABOVE_SHELF = 360;
 
