@@ -31,6 +31,7 @@ vi.mock('../../../lib/prisma.js', () => ({
     },
     clientInventory: { upsert: vi.fn(), findMany: vi.fn(async () => []) },
     networkDevice: { upsert: vi.fn() },
+    site: { findUnique: vi.fn() },
     clientStatus: { upsert: vi.fn(), findMany: vi.fn() },
     clientLog: {
       createMany: vi.fn(),
@@ -52,9 +53,15 @@ vi.mock('../../alerts/alerts-config.js', () => ({
 beforeEach(() => {
   vi.mocked(prisma.clientDevice.findUnique).mockResolvedValue({ id: 'device-1', statusClientId: null } as never);
   vi.mocked(prisma.clientDevice.findFirst).mockResolvedValue(null);
+  vi.mocked(prisma.clientDevice.findMany).mockResolvedValue([]);
   vi.mocked(prisma.clientDevice.updateMany).mockResolvedValue({ count: 1 });
   vi.mocked(prisma.$transaction).mockImplementation(async (fn) => (fn as (tx: unknown) => Promise<unknown>)(prisma));
 });
+
+const mockRegisteredSites = (keys: string[]) => {
+  vi.mocked(prisma.site.findUnique).mockImplementation((async ({ where }: { where: { key: string } }) =>
+    (keys.includes(where.key) ? { key: where.key } : null)) as never);
+};
 
 describe('client-telemetry.service', () => {
   beforeEach(() => {
@@ -80,6 +87,86 @@ describe('client-telemetry.service', () => {
         create: expect.objectContaining({ name: 'kiosk-1', apiKey: 'api-key-1', isSignage: false }),
       })
     );
+  });
+
+  it('uses the registered site named in the location for a new device', async () => {
+    mockRegisteredSites(['第1工場', '第2工場']);
+    vi.mocked(prisma.clientDevice.upsert).mockResolvedValue({ id: 'device-3' } as never);
+    await registerClientDeviceAdmin({ apiKey: 'client-key-a', name: 'a', location: '第1工場 - A-01' });
+    expect(prisma.clientDevice.upsert).toHaveBeenCalledWith(expect.objectContaining({
+      create: expect.objectContaining({ siteKey: '第1工場' }),
+    }));
+    expect(vi.mocked(prisma.clientDevice.upsert).mock.calls[0]?.[0].update).not.toHaveProperty('siteKey');
+  });
+
+  it('uses the registered site when the location is exactly a registered site name', async () => {
+    mockRegisteredSites(['第1工場', '第2工場']);
+    vi.mocked(prisma.clientDevice.upsert).mockResolvedValue({ id: 'device-6' } as never);
+    await registerClientDeviceAdmin({ apiKey: 'client-key-d', name: 'd', location: '第1工場' });
+    expect(prisma.clientDevice.upsert).toHaveBeenCalledWith(expect.objectContaining({
+      create: expect.objectContaining({ siteKey: '第1工場' }),
+    }));
+  });
+
+  it.each([['仙台工場 - Sendai-01'], [null]])('puts a new device whose location names no registered site (%s) in 第2工場', async (location) => {
+    mockRegisteredSites(['第2工場']);
+    vi.mocked(prisma.clientDevice.upsert).mockResolvedValue({ id: 'device-4' } as never);
+    await registerClientDeviceAdmin({ apiKey: 'client-key-b', name: 'b', location });
+    expect(prisma.clientDevice.upsert).toHaveBeenCalledWith(expect.objectContaining({
+      create: expect.objectContaining({ siteKey: '第2工場' }),
+    }));
+  });
+
+  it('uses the registered site when there is no location and the name is a registered site name', async () => {
+    mockRegisteredSites(['第1工場', '第2工場']);
+    vi.mocked(prisma.clientDevice.upsert).mockResolvedValue({ id: 'device-9' } as never);
+    await registerClientDeviceAdmin({ apiKey: 'client-key-g', name: '第1工場', location: null });
+    expect(prisma.clientDevice.upsert).toHaveBeenCalledWith(expect.objectContaining({
+      create: expect.objectContaining({ siteKey: '第1工場' }),
+    }));
+  });
+
+  it('does not take a site from the name prefix when there is no location', async () => {
+    mockRegisteredSites(['第1工場', '第2工場']);
+    vi.mocked(prisma.clientDevice.upsert).mockResolvedValue({ id: 'device-10' } as never);
+    await registerClientDeviceAdmin({ apiKey: 'client-key-h', name: '第1工場 - X', location: null });
+    expect(prisma.clientDevice.upsert).toHaveBeenCalledWith(expect.objectContaining({
+      create: expect.objectContaining({ siteKey: '第2工場' }),
+    }));
+  });
+
+  it('follows the site already set on a device with the same location instead of the default', async () => {
+    mockRegisteredSites(['第1工場', '第2工場']);
+    vi.mocked(prisma.clientDevice.findMany).mockResolvedValueOnce([
+      { name: 'old', location: ' 仙台工場 - Sendai-01 ', siteKey: '第1工場' },
+    ] as never);
+    vi.mocked(prisma.clientDevice.upsert).mockResolvedValue({ id: 'device-7' } as never);
+    await registerClientDeviceAdmin({ apiKey: 'client-key-e', name: 'e', location: '仙台工場 - Sendai-01' });
+    expect(prisma.clientDevice.upsert).toHaveBeenCalledWith(expect.objectContaining({
+      create: expect.objectContaining({ siteKey: '第1工場' }),
+    }));
+  });
+
+  it('uses the default when devices with the same location disagree on the site', async () => {
+    mockRegisteredSites(['第1工場', '第2工場', 'トークプラザ']);
+    vi.mocked(prisma.clientDevice.findMany).mockResolvedValueOnce([
+      { name: 'a', location: '仙台工場 - Sendai-01', siteKey: '第1工場' },
+      { name: 'b', location: '仙台工場 - Sendai-01', siteKey: 'トークプラザ' },
+    ] as never);
+    vi.mocked(prisma.clientDevice.upsert).mockResolvedValue({ id: 'device-8' } as never);
+    await registerClientDeviceAdmin({ apiKey: 'client-key-f', name: 'f', location: '仙台工場 - Sendai-01' });
+    expect(prisma.clientDevice.upsert).toHaveBeenCalledWith(expect.objectContaining({
+      create: expect.objectContaining({ siteKey: '第2工場' }),
+    }));
+  });
+
+  it('leaves the site unset when the default site is not registered', async () => {
+    vi.mocked(prisma.site.findUnique).mockResolvedValue(null);
+    vi.mocked(prisma.clientDevice.upsert).mockResolvedValue({ id: 'device-5' } as never);
+    await registerClientDeviceAdmin({ apiKey: 'client-key-c', name: 'c', location: null });
+    expect(prisma.clientDevice.upsert).toHaveBeenCalledWith(expect.objectContaining({
+      create: expect.objectContaining({ siteKey: undefined }),
+    }));
   });
 
   it('marks a newly registered device as signage when its key names signage', async () => {

@@ -9,7 +9,8 @@ import { ApiError } from '../../lib/errors.js';
 import { isForeignKeyViolation } from '../../lib/prisma-errors.js';
 import { loadClientInventories, saveInventory } from './network-device.service.js';
 import { logger } from '../../lib/logger.js';
-import { invalidateSiteDirectory } from '../../lib/site-directory.js';
+import { buildExplicitSiteMap, invalidateSiteDirectory } from '../../lib/site-directory.js';
+import { resolveDeviceScopeKey, resolveSiteKeyFromScopeKey } from '../../lib/location-scope-resolver.js';
 import { loadAlertsDispatcherConfig, resolveRouteKey } from '../alerts/alerts-config.js';
 import {
   resolveTelemetryAlertDecision,
@@ -124,18 +125,34 @@ function normalizeOptionalLocation(location: string | null | undefined): string 
   return trimmed ? trimmed : undefined;
 }
 
-/**
- * 新規登録時だけ、location の「拠点 - 端末」の拠点部分が登録済み拠点なら明示拠点として保存する。
- * 実行時には推測しないため、ここで一度だけ明示値にして管理画面で見える・直せる形にする。
- */
-async function resolveRegisteredSiteKeyForNewDevice(location: string | undefined): Promise<string | undefined> {
-  if (!location) return undefined;
-  const delimiterIndex = location.indexOf(' - ');
-  if (delimiterIndex <= 0) return undefined;
-  const candidate = location.slice(0, delimiterIndex).trim();
-  if (!candidate) return undefined;
-  const site = await prisma.site.findUnique({ where: { key: candidate }, select: { key: true } });
+/** 拠点を決められない新しい端末に入れる拠点。端末はすべて同じ拠点で使い、三島/仙台は画面の切り替えで分ける。 */
+export const DEFAULT_SITE_KEY_FOR_NEW_DEVICE = '第2工場';
+
+async function findRegisteredSiteKey(key: string): Promise<string | undefined> {
+  const site = await prisma.site.findUnique({ where: { key }, select: { key: true } });
   return site?.key;
+}
+
+/**
+ * 新規登録時だけ、明示拠点を決めて保存する。location の「拠点 - 端末」の拠点部分（区切りが無ければ場所全体）が登録済み拠点ならそれを使い、
+ * そうでなければ既定の拠点（登録済みのときだけ）にする。実行時には推測しないため、ここで一度だけ明示値にして
+ * 管理画面で見える・直せる形にする。
+ */
+async function resolveRegisteredSiteKeyForNewDevice(location: string | undefined, name: string): Promise<string | undefined> {
+  // 場所があれば「拠点 - 端末」の拠点部分（区切りが無ければ場所全体）。場所が無ければ、端末名が拠点名そのものの
+  // ときだけ（実行時の拠点の解決が端末名の完全一致だけを拠点とみなすのと同じ扱い）。
+  const scopeKey = resolveDeviceScopeKey({ location, name });
+  const fromLocation = await findRegisteredSiteKey(location ? resolveSiteKeyFromScopeKey(location) : scopeKey);
+  if (fromLocation) return fromLocation;
+  // 同じ場所の端末に拠点が一意に決まっていれば、それに合わせる（実行時の拠点の解決と同じ対応表で判定する。
+  // 食い違うと、その場所の端末がすべて拠点を決められなくなる）。
+  const rows = await prisma.clientDevice.findMany({
+    where: { siteKey: { not: null } },
+    select: { name: true, location: true, siteKey: true },
+  });
+  const sameScope = buildExplicitSiteMap(rows).get(scopeKey);
+  if (sameScope) return sameScope;
+  return findRegisteredSiteKey(DEFAULT_SITE_KEY_FOR_NEW_DEVICE);
 }
 
 export async function registerClientDeviceAdmin(params: {
@@ -146,7 +163,7 @@ export async function registerClientDeviceAdmin(params: {
 }) {
   const now = new Date();
   const location = normalizeOptionalLocation(params.location);
-  const siteKeyForNewDevice = await resolveRegisteredSiteKeyForNewDevice(location);
+  const siteKeyForNewDevice = await resolveRegisteredSiteKeyForNewDevice(location, params.name);
   const device = await prisma.clientDevice.upsert({
     where: { apiKey: params.apiKey },
     update: {
