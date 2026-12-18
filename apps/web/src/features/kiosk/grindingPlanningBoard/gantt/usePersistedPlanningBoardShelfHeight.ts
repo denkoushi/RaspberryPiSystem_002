@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useLayoutEffect, useState } from 'react';
 
 import { pageZoom } from '../pageZoom';
 
@@ -6,6 +6,8 @@ export const SEIBAN_SHELF_HEIGHT_STORAGE_KEY = 'kiosk-planning-board-seiban-shel
 export const SHELF_MIN_BODY_HEIGHT = 120;
 export const SHELF_TOOLBAR_HEIGHT = 34;
 const MAX_WINDOW_RATIO = 0.75;
+// The page header and the gantt's 192px minimum stay on screen.
+const RESERVED_ABOVE_SHELF = 360;
 
 export function loadShelfHeightRatio(): number | null {
   try {
@@ -17,7 +19,7 @@ export function loadShelfHeightRatio(): number | null {
 
 // visual = on-screen pixels (pointer / getBoundingClientRect); layout = CSS style pixels (visual / zoom).
 export function clampShelfVisualHeight(visual: number, innerHeight: number, zoom: number): number {
-  const max = MAX_WINDOW_RATIO * innerHeight - SHELF_TOOLBAR_HEIGHT * zoom;
+  const max = Math.min(MAX_WINDOW_RATIO * innerHeight, innerHeight - RESERVED_ABOVE_SHELF * zoom) - SHELF_TOOLBAR_HEIGHT * zoom;
   return Math.max(SHELF_MIN_BODY_HEIGHT * zoom, Math.min(max, visual));
 }
 
@@ -28,7 +30,8 @@ export function shelfRatioToLayoutHeight(ratio: number, innerHeight: number, zoo
 export function usePersistedPlanningBoardShelfHeight() {
   const [ratio, setRatio] = useState(loadShelfHeightRatio);
   const [, setResizeTick] = useState(0);
-  useEffect(() => {
+  // Layout effect: the large-screen page zoom fires its resize from a parent layout effect.
+  useLayoutEffect(() => {
     const onResize = () => setResizeTick(tick => tick + 1);
     window.addEventListener('resize', onResize);
     return () => window.removeEventListener('resize', onResize);

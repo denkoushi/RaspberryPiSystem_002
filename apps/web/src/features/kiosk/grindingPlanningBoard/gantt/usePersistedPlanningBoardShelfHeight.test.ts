@@ -20,17 +20,17 @@ describe('shelf height persistence', () => {
     }
   });
 
-  it('clamps to the minimum body height and to 75% of the window minus the toolbar', () => {
+  it('clamps to the minimum body height and to the space left for the header and the gantt', () => {
     expect(clampShelfVisualHeight(10, 1000, 1)).toBe(120);
-    expect(clampShelfVisualHeight(900, 1000, 1)).toBe(716);
+    expect(clampShelfVisualHeight(900, 1000, 1)).toBe(606);
     expect(clampShelfVisualHeight(10, 1000, 0.7)).toBeCloseTo(84);
-    expect(clampShelfVisualHeight(900, 1000, 0.7)).toBeCloseTo(726.2);
+    expect(clampShelfVisualHeight(900, 1000, 0.7)).toBeCloseTo(724.2);
   });
 
   it('converts a visual ratio to a layout height under page zoom', () => {
     expect(shelfRatioToLayoutHeight(0.4, 1000, 1)).toBe(400);
     expect(shelfRatioToLayoutHeight(0.35, 2000, 0.7)).toBeCloseTo(1000);
-    expect(shelfRatioToLayoutHeight(0.9, 1000, 1)).toBe(716);
+    expect(shelfRatioToLayoutHeight(0.9, 1000, 1)).toBe(606);
   });
 
   it('saves the ratio of the window height', () => {
