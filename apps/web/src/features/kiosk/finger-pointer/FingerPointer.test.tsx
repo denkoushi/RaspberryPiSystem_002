@@ -142,7 +142,7 @@ it('interpolates to the measured position without overshooting and stays there o
   const cursor = document.querySelector<HTMLElement>('.will-change-transform')!;
   const x = () => parseFloat(cursor.style.transform.slice('translate('.length));
   const start = x();
-  frame(0.5, 0.45);
+  frame(1, 0.45);
   const origin = at.mock.lastCall![0];
   wait(80);
   const middle = x();
@@ -151,7 +151,7 @@ it('interpolates to the measured position without overshooting and stays there o
   const near = x();
   expect(near).toBeGreaterThan(middle);
   wait(32);
-  expect(near).toBeCloseTo(origin);
+  expect(near).toBeLessThan(origin);
   expect(x()).toBeCloseTo(origin);
   frame(0.15, 0.4);
   wait(160);
@@ -159,6 +159,29 @@ it('interpolates to the measured position without overshooting and stays there o
   wait(16);
   expect(click).toHaveBeenCalledOnce();
   expect(x()).toBeCloseTo(origin);
+});
+
+it('stops for at most 10% of each interval during constant motion at 190 ms per detection', () => {
+  const cursor = document.querySelector<HTMLElement>('.will-change-transform')!;
+  const x = () => parseFloat(cursor.style.transform.slice('translate('.length));
+  frame(1);
+  wait(190);
+  for (let i = 1; i <= 5; i++) {
+    frame(1, 0.5 - i * 0.03);
+    let previous = x();
+    let stopped = 0;
+    // 描画は16msごと。最後の描画以降の端数も停止時間に含める。
+    for (let ms = 16; ms <= 190; ms += 16) {
+      wait(16);
+      const current = x();
+      expect(current).toBeGreaterThanOrEqual(previous);
+      if (current === previous) stopped += 16;
+      previous = current;
+    }
+    wait(14);
+    if (x() === previous) stopped += 14;
+    expect(stopped).toBeLessThanOrEqual(190 * 0.1);
+  }
 });
 
 it('shrinks the pinched cursor and stops writing transforms after it hides', () => {
@@ -215,14 +238,22 @@ it('blocks early grips after enable and navigation, and clicks once per release'
   }
 });
 
-it('suppresses a rapid approach even when the pinch itself is stationary', () => {
+it('waits for a stationary detection after a rapid approach and clicks only once', () => {
   wait(301);
   frame(0.35, 0.8);
-  wait(100);
+  wait(190);
   frame(0.5);
-  wait(100);
-  twice(0.15);
+  wait(190);
+  frame(0.15);
+  wait(190);
+  frame(0.15, 0.48);
   expect(click).not.toHaveBeenCalled();
+  wait(190);
+  frame(0.15, 0.48);
+  expect(click).toHaveBeenCalledOnce();
+  wait(190);
+  frame(0.15, 0.48);
+  expect(click).toHaveBeenCalledOnce();
 });
 
 it('arms in red, expires in 3 seconds and requires the same element twice', () => {

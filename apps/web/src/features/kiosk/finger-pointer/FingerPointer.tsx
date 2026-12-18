@@ -127,15 +127,15 @@ function FingerPointer({ deviceId, board, onStop }: {
     dispatchClick(target);
   }
 
-  // Pi4 の検出間隔は中央値約190ms。次の検出までに届くよう、印だけを120msで判定位置まで動かす。
-  const motion = useRef({ active: false, pinching: false, shownPinch: false, at: 0, px: 0, py: 0, fromX: 0, fromY: 0, x: 0, y: 0 });
+  // ならした検出間隔をかけて判定位置まで動かし、次の位置は先読みしない。
+  const motion = useRef({ active: false, pinching: false, shownPinch: false, at: 0, duration: 0, px: 0, py: 0, fromX: 0, fromY: 0, x: 0, y: 0 });
   useLayoutEffect(() => {
     idleTimer.current = window.setTimeout(onStop, 300_000);
     const m = motion.current;
     let request = requestAnimationFrame(function step() {
       const now = performance.now();
       if (m.active && cursor.current) {
-        const a = clamp((now - m.at) / 120, 0, 1);
+        const a = clamp((now - m.at) / m.duration, 0, 1);
         const x = m.fromX + (m.px - m.fromX) * a;
         const y = m.fromY + (m.py - m.fromY) * a;
         if (x !== m.x || y !== m.y || m.shownPinch !== m.pinching) {
@@ -186,6 +186,7 @@ function FingerPointer({ deviceId, board, onStop }: {
       m.px = hit.x;
       m.py = hit.y;
       m.at = now;
+      m.duration = hit.intervalMs;
     }
     m.pinching = hit.pinching;
     m.active = true;

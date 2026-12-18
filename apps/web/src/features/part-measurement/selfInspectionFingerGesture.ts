@@ -41,18 +41,21 @@ function palmNormal(shape: Point3[]): [number, number, number] {
 
 const fingertips = [8, 12, 16, 20];
 
-type Sample = { at: number; x: number; y: number };
+type Sample = { at: number; x: number; y: number; ratio: number; imageRatio: number; target: HTMLElement | null };
 
+// rec1 の手幅 0.33 ≒ 8cm。約1mmの震えを引き、低速は最大34px/cm。
+const DEAD_ZONE = 0.005;
+const LOW_GAIN = 820;
+const AIM_RADIUS = 48;
 // 約100msで150pxを越える移動は、狙いを定めず別の的へ移っている途中とみなす。
 const MAX_AIM_SPEED = 1500;
 
-function tooFastAt(point: Sample, before: Sample) {
-  const dt = point.at - before.at;
-  return dt > 0 && distance2d(point, before) * 1000 > MAX_AIM_SPEED * dt;
-}
-
 export function createSelfInspectionFingerGesture() {
   let previousBase: Point3 | null = null;
+  let pinchBase: Point3 | null = null;
+  let lastBase: Point3 | null = null;
+  let tooFast = false;
+  let intervalMs = 0;
   const trail: Sample[] = [];
   let target: HTMLElement | null = null;
   let previousScope = '';
@@ -79,6 +82,7 @@ export function createSelfInspectionFingerGesture() {
     scope = ''
   ) => {
     if (previousScope !== scope || previousOpen !== open) {
+      if (pinching || pinchFrames) needsRelease = true;
       trail.length = 0;
       target = null;
       fistAt = null;
@@ -91,7 +95,8 @@ export function createSelfInspectionFingerGesture() {
       fistFrames = palmFrames = pinchFrames = releaseFrames = 0;
       fistAt = null;
       previousNormal = null;
-      previousBase = null;
+      previousBase = lastBase = pinchBase = null;
+      intervalMs = 0;
       trail.length = 0;
       target = null;
       needsRelease = true;
@@ -133,12 +138,33 @@ export function createSelfInspectionFingerGesture() {
     previousNormal = normal;
     const dt = now - previousAt;
     previousAt = now;
-    const imageRatio = distance2d(hand[4], hand[8]) / distance2d(hand[0], hand[9]);
+    // Pi4 は約190ms周期。結果が詰まっても直前までの平均より短い時間で加速させない。
+    const speedDt = Math.max(dt, intervalMs, 50);
+    if (lastBase && dt > 0) {
+      const sample = clamp(dt, 50, 400);
+      intervalMs = intervalMs ? (3 * intervalMs + sample) / 4 : sample;
+    }
+    // 320×240 の映像の幅を単位にする。指の形の判定には元の座標を使う。
+    const base = { x: hand[5].x, y: hand[5].y * 240 / 320 };
+    position ??= { x: window.innerWidth / 2, y: window.innerHeight / 2 };
+    while (trail.length && now - trail[0].at > 500) trail.shift();
+    const handLength = distance2d(hand[0], hand[9]);
+    const imageRatio = distance2d(hand[4], hand[8]) / handLength;
     const close = ratio < 0.27 && imageRatio < 0.22;
     pinchFrames = close && turn < 300 ? pinchFrames + 1 : 0;
-    if (pinchFrames === 1) {
+    if (pinchFrames === 1 && !wasPinching) {
       pinchAt = now;
       pinchFolded = folded;
+      pinchBase = base;
+      // 立体・映像の両方で指先が寄り続けた区間の始点まで、小さなずれだけを的ごと戻す。
+      let i = trail.length - 1;
+      while (i > 0 && trail[i].ratio < trail[i - 1].ratio
+        && (trail[i - 1].imageRatio - trail[i].imageRatio) * handLength > DEAD_ZONE) i--;
+      const aim = trail[i];
+      if (i < trail.length - 1 && distance2d(position, aim) <= AIM_RADIUS) {
+        position = { x: aim.x, y: aim.y };
+        target = aim.target;
+      }
     }
     pinchLow = pinching ? Math.min(pinchLow, ratio) : ratio;
     releaseFrames = ratio > 0.32 || ratio > pinchLow + 0.1 ? releaseFrames + 1 : 0;
@@ -148,35 +174,52 @@ export function createSelfInspectionFingerGesture() {
       needsRelease = false;
     }
 
-    // Pi4 の記録(rec1)ではつまむと指先は映像の 0.12〜0.26 動く。付け根の差分だけを使い、
-    // 指が寄った最初のコマから離すまで固定する。離したときと手の再捕捉時は基準だけ置き直す。
-    position ??= { x: window.innerWidth / 2, y: window.innerHeight / 2 };
-    const base = close || pinching ? null : hand[5];
-    if (base && previousBase) {
-      const length = distance2d(base, previousBase);
-      // 手幅 0.33 ≒ 8cm。0.005(約1mm)を引き、低速は最大31px/cm。
-      // 付け根の速さは中央値 0.19/秒、上位1割で 0.65/秒。0.2〜0.6/秒で加速し、速い横移動は約15cmで画面を渡る。
-      if (length > 0.005) {
-        const speed = length * 1000 / Math.max(dt, 50);
-        const gain = 750 + (3300 - 750) * clamp((speed - 0.2) / 0.4, 0, 1);
-        const scale = gain * (length - 0.005) / length;
+    let pinchStart = false;
+    if (!pinching && !pinchFrames) {
+      // 単発の誤判定では基準を捨てず、確定したつまみを離したときだけ置き直す。
+      if (wasPinching) {
+        previousBase = null;
+        trail.length = 0;
+      } else if (pinchBase) {
+        previousBase = pinchBase;
+        const last = trail[trail.length - 1];
+        if (last) {
+          position = { x: last.x, y: last.y };
+          target = last.target;
+        }
+      }
+      pinchBase = null;
+      tooFast = false;
+      const length = previousBase ? distance2d(base, previousBase) : 0;
+      if (previousBase && length > DEAD_ZONE) {
+        // rec1 の中央値0.19/秒では加速せず、上位1割の0.65/秒で2.5倍。誤検出も1回250pxまで。
+        const speed = length * 1000 / speedDt;
+        const gain = LOW_GAIN * (1 + 1.5 * clamp((speed - 0.3) / 0.35, 0, 1));
+        const pixels = gain * (length - DEAD_ZONE);
+        tooFast = pixels * 1000 > MAX_AIM_SPEED * speedDt;
+        const scale = Math.min(pixels, 250) / length;
         position.x += (previousBase.x - base.x) * scale;
         position.y += (base.y - previousBase.y) * scale;
       }
+      if (!previousBase || length > DEAD_ZONE) previousBase = base;
+      position.x = clamp(position.x, 0, window.innerWidth);
+      position.y = clamp(position.y, 0, window.innerHeight);
+      target = resolveTarget?.(position.x, position.y, target) ?? null;
+      trail.push({ at: now, ...position, target, imageRatio, ratio });
+    } else {
+      if (!lastBase && !pinching) target = resolveTarget?.(position.x, position.y, target) ?? null;
+      // 印を固定している間も付け根を見る。速い移動後は静止を待ち、大きくずれたら離すまで無効。
+      if (pinchBase && distance2d(base, pinchBase) * LOW_GAIN >= AIM_RADIUS) needsRelease = true;
+      const settled = !tooFast || (lastBase && distance2d(base, lastBase) <= DEAD_ZONE);
+      if (pinchFrames >= 2 && !needsRelease && settled) {
+        pinchStart = true;
+        needsRelease = true;
+      }
     }
-    position.x = clamp(position.x, 0, window.innerWidth);
-    position.y = clamp(position.y, 0, window.innerHeight);
-    const { x, y } = position;
-    if (!pinching && (base || !trail.length)) {
-      if (!previousBase) trail.length = 0;
-      target = resolveTarget?.(x, y, target) ?? null;
-      // つまむ直前の速さを測る分だけ残す。固定中は的も更新しない。
-      trail.push({ at: now, x, y });
-      while (trail.length > 1 && now - trail[1].at >= 100) trail.shift();
-    }
-    previousBase = base;
-    const pinchStart = pinching && !wasPinching && !needsRelease && trail.length > 0
-      && !tooFastAt(trail[trail.length - 1], trail[0]);
-    return { x, y, target, pinching, pinchStart, pinchAt, pinchFolded: pinchFolded || folded, openBoard, closeBoard };
+    lastBase = base;
+    return {
+      ...position, intervalMs: intervalMs || 190, target, pinching, pinchStart, pinchAt,
+      pinchFolded: pinchFolded || folded, openBoard, closeBoard
+    };
   };
 }

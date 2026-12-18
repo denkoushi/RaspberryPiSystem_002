@@ -135,23 +135,26 @@ it('accelerates fast strokes, stops at the edges and resumes from the last posit
   const gesture = createSelfInspectionFingerGesture();
   gesture(palm, 0, false);
   const corner = { x: 0, y: window.innerHeight };
-  expect(gesture(moved(palm, 0.3, 0.3), 190, false)).toMatchObject(corner);
-  expect(gesture({ ...palm, landmarks: [] }, 380, false)).toBeNull();
-  expect(gesture(moved(palm, -0.3), 570, false)).toMatchObject(corner);
-  const slow = gesture(moved(palm, -0.33), 760, false)!;
-  const fast = gesture(moved(palm, -0.36), 810, false)!;
+  for (let i = 1; i <= 3; i++) gesture(moved(palm, 0.2 * i, 0.2 * i), 190 * i, false);
+  expect(gesture(moved(palm, 0.8, 0.8), 760, false)).toMatchObject(corner);
+  expect(gesture({ ...palm, landmarks: [] }, 950, false)).toBeNull();
+  expect(gesture(moved(palm, -0.3), 1140, false)).toMatchObject(corner);
+  const slow = gesture(moved(palm, -0.33), 1330, false)!;
+  const fast = gesture(moved(palm, -0.45), 1520, false)!;
   expect(slow.x).toBeGreaterThan(0);
   expect(fast.x - slow.x).toBeGreaterThan(slow.x);
-  expect(gesture(moved(palm, -0.8, -0.4), 1000, false)).toMatchObject({ x: window.innerWidth, y: 0 });
+  for (let i = 1; i <= 5; i++) gesture(moved(palm, -0.45 - 0.2 * i, -0.2 * i), 1520 + 190 * i, false);
+  expect(gesture(moved(palm, -1.65, -1.2), 2660, false)).toMatchObject({ x: window.innerWidth, y: 0 });
 });
 
-it.each([0.055, 0.056])('checks the 1500 px/s limit just before the first close frame (dx %f)', (dx) => {
+it.each([0.078, 0.079])('checks the 1500 px/s limit just before the first close frame (dx %f)', (dx) => {
   const gesture = createSelfInspectionFingerGesture();
   const start = gesture(palm, 0, false)!;
   const aim = gesture(moved(palm, dx), 100, false)!;
-  const allowed = dx === 0.055;
+  const allowed = dx === 0.078;
   expect(start.x - aim.x <= 150).toBe(allowed);
-  expect(twice(gesture, pinch, 300, false)?.pinchStart).toBe(allowed);
+  gesture(moved(pinch, dx), 200, false);
+  expect(gesture(moved(pinch, dx + 0.01), 300, false)?.pinchStart).toBe(allowed);
 });
 
 it('keeps the previous button from the first close frame and rebases after release', () => {
@@ -160,7 +163,7 @@ it('keeps the previous button from the first close frame and rebases after relea
   const other = document.createElement('button');
   const { x, y } = gesture(palm, 0, false, () => initial)!;
   for (const at of [190, 380, 570]) {
-    const hit = gesture(moved(pinch, at / 2000, 0.2), at, false, () => other);
+    const hit = gesture(moved(pinch, at / 20000, 0.02), at, false, () => other);
     expect(hit).toMatchObject({ x, y, target: initial, pinchStart: at === 380 });
   }
   expect(gesture(palm, 760, false)).toMatchObject({ x, y, pinching: true });
@@ -173,4 +176,107 @@ it('drops the previous target when the scope changes between close frames', () =
   const button = document.createElement('button');
   gesture(pinch, 0, false, () => button);
   expect(gesture(pinch, 190, false, () => button, 'next')).toMatchObject({ target: null, pinchStart: false });
+});
+
+it('accumulates slow 190 ms steps inside the dead zone without accumulating tremor', () => {
+  const gesture = createSelfInspectionFingerGesture();
+  const { x } = gesture(palm, 0, false)!;
+  for (const [i, dx] of [0.003, -0.003, 0.003].entries()) {
+    expect(gesture(moved(palm, dx), (i + 1) * 190, false)!.x).toBe(x);
+  }
+  const first = gesture(moved(palm, 0.006), 760, false)!.x;
+  expect(first).toBeLessThan(x);
+  expect(gesture(moved(palm, 0.009), 950, false)!.x).toBe(first);
+  expect(gesture(moved(palm, 0.012), 1140, false)!.x).toBeLessThan(first);
+});
+
+it('keeps median speed precise, limits acceleration and caps even a diagonal jump', () => {
+  function step(dx: number, dy = 0) {
+    const gesture = createSelfInspectionFingerGesture();
+    const start = gesture(palm, 0, false)!;
+    const end = gesture(moved(palm, dx, dy), 190, false)!;
+    return Math.hypot(start.x - end.x, start.y - end.y);
+  }
+  const low = step(0.02) / 0.015;
+  expect(step(0.04) / 0.035).toBeCloseTo(low);
+  expect(step(0.124) / 0.119).toBeCloseTo(2.5 * low);
+  expect(step(0.4, -0.5)).toBeCloseTo(250);
+});
+
+it('gives equal camera-pixel strokes the same dead zone, movement and acceleration on both axes', () => {
+  for (const pixels of [1.5, 8, 30]) {
+    const horizontal = createSelfInspectionFingerGesture();
+    const vertical = createSelfInspectionFingerGesture();
+    const { x } = horizontal(palm, 0, false)!;
+    const { y } = vertical(palm, 0, false)!;
+    const dx = x - horizontal(moved(palm, pixels / 320), 190, false)!.x;
+    const dy = vertical(moved(palm, 0, pixels / 240), 190, false)!.y - y;
+    expect(dy).toBeCloseTo(dx);
+    if (pixels === 1.5) expect(dx).toBe(0);
+  }
+});
+
+it('resumes immediately after a single close and keeps moving through a rejected turn', () => {
+  const gesture = createSelfInspectionFingerGesture();
+  const { x } = gesture(palm, 0, false)!;
+  expect(gesture(moved(pinch, 0.02), 190, false)!.x).toBe(x);
+  const resumed = gesture(moved(palm, 0.04), 380, false)!.x;
+  expect(resumed).toBeCloseTo(x - 0.015 * 820);
+  const turned = moved(pinch, 0.06);
+  turned.landmarks[0][17].x -= 0.4; // 面の向きを反転させる
+  expect(gesture(turned, 570, false)!.x).toBeLessThan(resumed);
+});
+
+it('restores the aim and target before closing only for a short, small drift', () => {
+  const original = document.createElement('button');
+  const adjacent = document.createElement('button');
+  for (const dx of [0.04, 0.08]) {
+    const gesture = createSelfInspectionFingerGesture();
+    const start = gesture(palm, 0, false, () => original)!;
+    const approaching = moved(palm, dx);
+    const hand = approaching.landmarks[0];
+    hand[4] = { ...hand[8], x: hand[8].x + 0.06 };
+    const drift = gesture(approaching, 190, false, () => adjacent)!;
+    expect(drift.x).toBeLessThan(start.x);
+    expect(drift.target).toBe(adjacent);
+    const { x, target } = dx === 0.04 ? start : drift;
+    for (const at of [380, 570]) {
+      expect(gesture(moved(pinch, dx), at, false)).toMatchObject({ x, target, pinchStart: at === 570 });
+    }
+  }
+});
+
+it('allows one delayed press after a fast stroke once the held base stops', () => {
+  const gesture = createSelfInspectionFingerGesture();
+  gesture(palm, 0, false);
+  gesture(moved(palm, 0.18), 190, false);
+  gesture(moved(pinch, 0.18), 380, false);
+  expect(gesture(moved(pinch, 0.2), 570, false)?.pinchStart).toBe(false);
+  expect(gesture(moved(pinch, 0.201), 760, false)).toMatchObject({ pinchStart: true, pinchAt: 380 });
+  expect(gesture(moved(pinch, 0.201), 950, false)?.pinchStart).toBe(false);
+});
+
+it('cancels a large displacement during the pinch even if the base returns and stops', () => {
+  const gesture = createSelfInspectionFingerGesture();
+  const button = document.createElement('button');
+  gesture(palm, 0, false, () => button);
+  gesture(pinch, 190, false);
+  expect(gesture(moved(pinch, 0.06), 380, false)).toMatchObject({ pinching: true, pinchStart: false });
+  for (const at of [570, 760, 950]) expect(gesture(pinch, at, false)?.pinchStart).toBe(false);
+  gesture(palm, 1140, false);
+  gesture(palm, 1330, false);
+  gesture(pinch, 1520, false);
+  expect(gesture(pinch, 1710, false)?.pinchStart).toBe(true);
+});
+
+it('uses the smoothed 190 ms interval as a floor when results arrive in a burst', () => {
+  function step(dt: number) {
+    const gesture = createSelfInspectionFingerGesture();
+    gesture(palm, 0, false);
+    gesture(palm, 190, false);
+    gesture(palm, 380, false);
+    return gesture(moved(palm, 0.09), 380 + dt, false)!.x;
+  }
+  expect(step(10)).toBeCloseTo(step(190));
+  expect(step(300)).toBeGreaterThan(step(190));
 });
