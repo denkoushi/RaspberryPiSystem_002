@@ -132,6 +132,8 @@ describe('procedure review prompt', () => {
     expect(rewriteOne('K17と番号17を確認', 'K17と番号', '次にK').rejected).toEqual({ internal_reference: 1 });
     expect(rewriteOne('K 17を確認', 'K ', 'K').rejected).toEqual({ internal_reference: 1 });
     expect(rewriteOne('K17の後に確認', '確認', '点検').rejected).toEqual({});
+    expect(rewriteOne('AK17を確認', 'A', '次に').rejected).toEqual({ internal_reference: 1 });
+    expect(rewriteOne('K17を確認', 'を確認', 'を点検').rejected).toEqual({});
   });
 
   it('keeps different questions and choices at the same anchor', () => {
