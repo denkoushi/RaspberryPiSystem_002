@@ -1,10 +1,13 @@
 import { useEffect, useRef } from 'react';
 
+import { DIGIT_QUERY_MAX_LENGTH } from './InspectionDrawingDigitTenkey';
+import { PROCESS_FILTER_OPTIONS } from './InspectionDrawingLibraryFilterBar';
+import { DEFAULT_PROCESS_FILTER } from './useInspectionDrawingTemplateLibrary';
+
 import type { InspectionDrawingLibraryProcessFilter } from './InspectionDrawingLibraryFilterBar';
 
 export const INSPECTION_DRAWING_LIBRARY_FILTERS_STORAGE_KEY = 'kiosk-inspection-drawing-library-filters';
 export const INSPECTION_DRAWING_LIBRARY_FILTERS_TTL_MS = 3_600_000;
-const DIGIT_QUERY_MAX_LENGTH = 200;
 
 export type PersistedInspectionDrawingLibraryFilters = {
   processFilter: InspectionDrawingLibraryProcessFilter;
@@ -15,10 +18,14 @@ export type PersistedInspectionDrawingLibraryFilters = {
 
 type FilterValues = Omit<PersistedInspectionDrawingLibraryFilters, 'savedAt'>;
 
-const DEFAULT_VALUES: FilterValues = { processFilter: 'all', resourceCd: '', digitQuery: '' };
+const DEFAULT_VALUES: FilterValues = { processFilter: DEFAULT_PROCESS_FILTER, resourceCd: '', digitQuery: '' };
 
-function removeStored() {
+function removeStored(onlySavedAt?: number) {
   try {
+    if (onlySavedAt !== undefined) {
+      const saved = JSON.parse(window.localStorage.getItem(INSPECTION_DRAWING_LIBRARY_FILTERS_STORAGE_KEY) ?? 'null');
+      if (saved?.savedAt !== onlySavedAt) return;
+    }
     window.localStorage.removeItem(INSPECTION_DRAWING_LIBRARY_FILTERS_STORAGE_KEY);
   } catch { /* Device storage is optional. */ }
 }
@@ -48,7 +55,7 @@ export function loadPersistedInspectionDrawingLibraryFilters(
     if (valid) {
       const { processFilter, resourceCd, digitQuery, savedAt } = saved as Record<string, unknown>;
       if (
-        (processFilter === 'all' || processFilter === 'cutting' || processFilter === 'grinding') &&
+        PROCESS_FILTER_OPTIONS.some(([value]) => value === processFilter) &&
         typeof resourceCd === 'string' &&
         typeof digitQuery === 'string' &&
         /^\d*$/.test(digitQuery) &&
@@ -58,7 +65,7 @@ export function loadPersistedInspectionDrawingLibraryFilters(
         savedAt <= now &&
         now - savedAt < INSPECTION_DRAWING_LIBRARY_FILTERS_TTL_MS
       ) {
-        return { processFilter, resourceCd, digitQuery, savedAt };
+        return { processFilter: processFilter as InspectionDrawingLibraryProcessFilter, resourceCd, digitQuery, savedAt };
       }
     }
   } catch { /* Fall through to initial values. */ }
@@ -107,7 +114,7 @@ export function usePersistedInspectionDrawingLibraryFilters({
     const delay = Math.max(0, savedAtRef.current + INSPECTION_DRAWING_LIBRARY_FILTERS_TTL_MS - Date.now());
     const timer = window.setTimeout(() => {
       lastSavedRef.current = DEFAULT_VALUES;
-      removeStored();
+      removeStored(savedAtRef.current);
       settersRef.current.setProcessFilter(DEFAULT_VALUES.processFilter);
       settersRef.current.setResourceCd(DEFAULT_VALUES.resourceCd);
       settersRef.current.setDigitQuery(DEFAULT_VALUES.digitQuery);

@@ -1,6 +1,6 @@
 import { ASCENDING_DIGIT_KEYS, KioskDigitTenkey } from '../../kiosk/KioskDigitTenkey';
 
-const DIGIT_QUERY_MAX_LENGTH = 200;
+export const DIGIT_QUERY_MAX_LENGTH = 200;
 
 type Props = {
   value: string;

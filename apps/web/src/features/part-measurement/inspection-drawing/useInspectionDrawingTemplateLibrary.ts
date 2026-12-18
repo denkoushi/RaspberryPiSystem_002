@@ -9,7 +9,7 @@ import { loadTabletDrawingTemplates } from './tabletInspectionDrawingData';
 import type { InspectionDrawingLibraryProcessFilter } from './InspectionDrawingLibraryFilterBar';
 import type { KioskInspectionDrawingTemplateSummaryDto } from '../types';
 
-const DEFAULT_PROCESS_FILTER: InspectionDrawingLibraryProcessFilter = 'all';
+export const DEFAULT_PROCESS_FILTER: InspectionDrawingLibraryProcessFilter = 'all';
 
 type TemplateLibraryFilters = {
   fhincd: string;
