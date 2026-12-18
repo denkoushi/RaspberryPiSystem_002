@@ -1,4 +1,5 @@
 import { Prisma } from '@prisma/client';
+import { uniqueNonEmpty } from '@raspi-system/shared-types';
 
 import { PRODUCTION_SCHEDULE_DASHBOARD_ID } from './constants.js';
 import { buildMaxProductNoWinnerCondition } from './row-resolver/index.js';
@@ -44,7 +45,7 @@ export async function listGlobalRowRankTargets(params: {
   locationKey: string;
   targetFseibans: string[];
 }, tx: Prisma.TransactionClient): Promise<GlobalRowRankTargetRow[]> {
-  const targetFseibans = Array.from(new Set(params.targetFseibans.map((value) => value.trim()).filter(Boolean)));
+  const targetFseibans = uniqueNonEmpty(params.targetFseibans);
   if (targetFseibans.length === 0) {
     return [];
   }
@@ -74,7 +75,7 @@ export async function listGlobalRowRankPartPriorities(params: {
   locationKey: string;
   targetFseibans: string[];
 }, tx: Prisma.TransactionClient): Promise<GlobalRowRankPartPriority[]> {
-  const targetFseibans = Array.from(new Set(params.targetFseibans.map((value) => value.trim()).filter(Boolean)));
+  const targetFseibans = uniqueNonEmpty(params.targetFseibans);
   if (targetFseibans.length === 0) {
     return [];
   }

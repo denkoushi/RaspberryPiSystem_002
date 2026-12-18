@@ -1,3 +1,4 @@
+import { uniqueNonEmpty } from '@raspi-system/shared-types';
 import { prisma } from '../../lib/prisma.js';
 
 import { PRODUCTION_SCHEDULE_SEIBAN_MACHINE_NAME_SUPPLEMENT_DASHBOARD_ID } from './constants.js';
@@ -8,7 +9,7 @@ import { PRODUCTION_SCHEDULE_SEIBAN_MACHINE_NAME_SUPPLEMENT_DASHBOARD_ID } from 
 export class SeibanMachineNameSupplementRepository {
   async findByFseibans(fseibans: string[]): Promise<Map<string, string>> {
     const map = new Map<string, string>();
-    const normalized = [...new Set(fseibans.map((f) => f.trim()).filter((f) => f.length > 0))];
+    const normalized = uniqueNonEmpty(fseibans);
     if (normalized.length === 0) {
       return map;
     }

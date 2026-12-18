@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { uniqueNonEmpty } from '@raspi-system/shared-types';
 import { DUE_MANAGEMENT_TUNING_REASON_CODES } from '../../../services/production-schedule/auto-tuning/tuning-reason-code.js';
 import { LEADERBOARD_DISPLAY_ROW_SCOPE_ABS_MAX } from '../../../services/production-schedule/leaderboard/leaderboard-display-row-scope.js';
 import type { LeaderboardShellSnapshotStore } from '../../../services/production-schedule/leaderboard/leaderboard-shell-snapshot.store.js';
@@ -276,14 +277,7 @@ export const productionScheduleOrderSearchQuerySchema = z.object({
 
 export const parseCsvList = (value: string | undefined): string[] => {
   if (!value) return [];
-  return Array.from(
-    new Set(
-      value
-        .split(',')
-        .map((token) => token.trim())
-        .filter((token) => token.length > 0)
-    )
-  );
+  return uniqueNonEmpty(value.split(','));
 };
 
 export type LegacyLocationKey = string;
@@ -383,9 +377,7 @@ export const productionScheduleSeibanMachineNamesBodySchema = z
     fseibans: z.array(z.string().max(200))
   })
   .transform((body) => ({
-    fseibans: Array.from(
-      new Set(body.fseibans.map((value) => value.trim()).filter((value) => value.length > 0))
-    )
+    fseibans: uniqueNonEmpty(body.fseibans)
   }));
 
 export const productionScheduleDueManagementSeibanParamsSchema = z.object({

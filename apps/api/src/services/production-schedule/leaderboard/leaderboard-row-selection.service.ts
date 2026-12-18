@@ -1,4 +1,5 @@
 import { Prisma } from '@prisma/client';
+import { uniqueNonEmpty } from '@raspi-system/shared-types';
 import { prisma } from '../../../lib/prisma.js';
 
 import {
@@ -192,13 +193,7 @@ async function queryLeaderboardShellFillerRows(params: {
       ? Prisma.sql`AND NOT ("CsvDashboardRow"."id" IN (${Prisma.join(priorityIdParts)}))`
       : Prisma.empty;
 
-  const extraIds = Array.from(
-    new Set(
-      (additionalExcludeIds ?? [])
-        .map((id) => id.trim())
-        .filter((id) => id.length > 0)
-    )
-  );
+  const extraIds = uniqueNonEmpty(additionalExcludeIds ?? []);
   const additionalExcludeSql =
     extraIds.length > 0
       ? Prisma.sql`AND NOT ("CsvDashboardRow"."id" IN (${Prisma.join(extraIds.map((id) => Prisma.sql`${id}`))}))`

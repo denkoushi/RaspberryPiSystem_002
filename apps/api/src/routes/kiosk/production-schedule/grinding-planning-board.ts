@@ -16,7 +16,7 @@ import { getGrindingPlanningBoardResourceMinutes, updateGrindingPlanningBoardRes
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { z } from 'zod';
 
-import { GRINDING_PLANNING_BOARD_BLINK_DISMISS_ITEM_LIMIT, GRINDING_PLANNING_BOARD_RESOURCE_ORDER_ITEM_LIMIT, GRINDING_PLANNING_BOARD_SCHEDULE_SOURCES, isValidTestBarPartName, TEST_BAR_MINUTES } from '@raspi-system/shared-types';
+import { GRINDING_PLANNING_BOARD_BLINK_DISMISS_ITEM_LIMIT, GRINDING_PLANNING_BOARD_RESOURCE_ORDER_ITEM_LIMIT, GRINDING_PLANNING_BOARD_SCHEDULE_SOURCES, isValidTestBarPartName, TEST_BAR_MINUTES, uniqueNonEmpty } from '@raspi-system/shared-types';
 import type { GrindingPlanningBoardProcessChipsRequest, GrindingPlanningBoardProcessChipsResponse } from '@raspi-system/shared-types';
 
 import { buildLeaderboardPartFooterChipLookupKey } from '../../../services/production-schedule/leaderboard/leaderboard-part-footer-chip-key.js';
@@ -233,7 +233,7 @@ const seibanParamSchema = z.object({
 
 function parseFseibans(value: string | undefined): string[] | undefined {
   if (!value) return undefined;
-  return Array.from(new Set(value.split(',').map((item) => item.trim()).filter(Boolean)));
+  return uniqueNonEmpty(value.split(','));
 }
 
 async function splitAfterSeibanSave(request: FastifyRequest, siteKey: string, actorClientDeviceId: string | undefined, fseibans: string[]) {

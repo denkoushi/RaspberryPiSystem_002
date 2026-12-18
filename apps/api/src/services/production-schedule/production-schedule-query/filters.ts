@@ -1,6 +1,7 @@
 import { Prisma } from '@prisma/client';
 import {
-  type ProductionScheduleResourceCategory
+  type ProductionScheduleResourceCategory,
+  uniqueNonEmpty
 } from '@raspi-system/shared-types';
 
 import {
@@ -88,7 +89,7 @@ export async function prepareProductionScheduleDashboardFilters(
     AND ${buildMaxProductNoWinnerCondition('CsvDashboardRow')}
   `;
   const normalizedPlanningFseibans = planningFseibans
-    ? [...new Set(planningFseibans.map((value) => value.trim()).filter(Boolean))]
+    ? uniqueNonEmpty(planningFseibans)
     : [];
   const planningScope = planningFseibans !== undefined
     ? normalizedPlanningFseibans.length > 0
@@ -127,14 +128,7 @@ export async function prepareProductionScheduleDashboardFilters(
 }
 
 export const buildTextConditions = (queryText: string): Prisma.Sql[] => {
-  const tokens = Array.from(
-    new Set(
-      queryText
-        .split(',')
-        .map((token) => token.trim())
-        .filter((token) => token.length > 0)
-    )
-  ).slice(0, 8);
+  const tokens = uniqueNonEmpty(queryText.split(',')).slice(0, 8);
 
   const textConditions: Prisma.Sql[] = [];
   for (const token of tokens) {
@@ -280,13 +274,7 @@ export const buildQueryWhere = (params: {
 };
 
 export const buildProductNoCondition = (productNos: string[]): Prisma.Sql => {
-  const normalized = Array.from(
-    new Set(
-      productNos
-        .map((token) => token.trim())
-        .filter((token) => token.length > 0)
-    )
-  );
+  const normalized = uniqueNonEmpty(productNos);
   if (normalized.length === 0) {
     return Prisma.empty;
   }

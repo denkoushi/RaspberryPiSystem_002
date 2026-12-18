@@ -1,5 +1,6 @@
 import { deleteEmptyRowNote } from './empty-row-note.js';
 import { Prisma } from '@prisma/client';
+import { uniqueNonEmpty } from '@raspi-system/shared-types';
 
 import { prisma } from '../../lib/prisma.js';
 import { resetSelfInspectionMachineBoardScheduleRowCaches } from '../part-measurement/self-inspection-machine-board-cache-invalidation.js';
@@ -13,13 +14,7 @@ const parseDueDateText = (dueDateText: string): Date | null => {
 };
 
 const normalizeProcessingTypes = (processingTypes?: string[]): string[] =>
-  Array.from(
-    new Set(
-      (processingTypes ?? [])
-        .map((value) => value.trim())
-        .filter((value) => value.length > 0)
-    )
-  );
+  uniqueNonEmpty(processingTypes ?? []);
 
 export const listSeibanRowIdsForWriteback = async (params: {
   client?: Prisma.TransactionClient | typeof prisma;
