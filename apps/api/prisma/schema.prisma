@@ -7711,12 +7711,16 @@ model ClientInventory {
   frequency   Int?
   receivedAt  DateTime
   network     NetworkDevice? @relation(fields: [bssid], references: [bssid])
+  radioBssid  String?
+  radio       NetworkRadio? @relation(fields: [radioBssid], references: [bssid], onDelete: SetNull, onUpdate: Cascade)
 
   @@index([bssid])
+  @@index([radioBssid])
 }
 
 model NetworkDevice {
   id          String   @id @default(uuid())
+  // 旧APIのために残す電波情報。新しい報告は NetworkRadio に保存する。
   bssid       String?  @unique
   ssid        String?
   autoMaker   String?
@@ -7730,5 +7734,24 @@ model NetworkDevice {
   model       String?
   spec        String?
   included    Boolean  @default(true)
+  supersededAt DateTime? @db.Timestamp(3)
   inventories ClientInventory[]
+  radios      NetworkRadio[]
+}
+
+model NetworkRadio {
+  bssid       String   @id
+  ssid        String?
+  autoMaker   String?
+  autoModel   String?
+  autoSpec    String?
+  modelNumber String?
+  deviceName  String?
+  frequency   Int?
+  lastSeenAt  DateTime?
+  deviceId    String?
+  device      NetworkDevice? @relation(fields: [deviceId], references: [id], onDelete: SetNull)
+  inventories ClientInventory[]
+
+  @@index([deviceId])
 }

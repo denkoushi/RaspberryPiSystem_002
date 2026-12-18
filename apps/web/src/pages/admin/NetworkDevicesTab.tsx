@@ -53,20 +53,66 @@ const newNetworkDevice: NetworkDevice = {
   maker: null,
   model: null,
   spec: null,
-  ssid: null,
-  automatic: false,
+  radios: [],
   included: true,
-  readOnly: { maker: false, model: false, spec: false },
+  auto: { maker: null, model: null, spec: null },
   clients: []
 };
 
+// 役割も型番も無い機械(「新しい機械」で作った直後など)は電波の名前で見分ける。
+function deviceLabel(device: NetworkDevice) {
+  const model = device.model || device.auto.model;
+  const name = device.role || model || device.radios[0]?.ssid || '新しい機械';
+  return device.role && model ? `${device.role} (${model})` : name;
+}
+
 export function NetworkDevicesTab({ tabList }: { tabList: React.ReactNode }) {
-  const { query, save, remove } = useNetworkDevices();
+  const { query, save, remove, assign, removeRadio } = useNetworkDevices();
   const [selectedId, setSelectedId] = useState<string>();
-  const devices = query.data ?? [];
+  const { devices = [], unassignedRadios = [] } = query.data ?? {};
   const rows = selectedId === '' ? [...devices, newNetworkDevice] : devices;
   const selected = rows.find(row => row.id === selectedId) ?? rows[0];
-  const pending = save.isPending || remove.isPending;
+  const pending = save.isPending || remove.isPending || assign.isPending || removeRadio.isPending;
+
+  const radioSelect = (bssid: string, ssid: string | null, deviceId?: string) => (
+    <div>
+      <select
+        aria-label={`${ssid || bssid} の機械`}
+        className="max-w-60 rounded-md border border-slate-500 bg-white px-1 py-1 text-xs text-slate-900"
+        value={deviceId ?? ''}
+        disabled={pending}
+        onChange={event => {
+          const value = event.target.value;
+          if (value === 'delete') {
+            if (window.confirm(`${ssid ? `${ssid}（${bssid}）` : bssid} の電波を消しますか？`)) {
+              assign.reset();
+              removeRadio.mutate(bssid);
+            }
+            return;
+          }
+          removeRadio.reset();
+          const payload = value === 'new' ? { newDevice: true as const } : { deviceId: value || null };
+          assign.mutate({ bssid, payload }, { onSuccess: id => { if (id) setSelectedId(id); } });
+        }}
+      >
+        {!deviceId && <option value="" disabled>–</option>}
+        {devices.map(device => (
+          <option key={device.id} value={device.id}>
+            {deviceLabel(device)}
+          </option>
+        ))}
+        <option value="new">新しい機械</option>
+        {deviceId && <option value="">決まっていない</option>}
+        <option value="delete">消す</option>
+      </select>
+      {assign.isError && assign.variables?.bssid === bssid && (
+        <p role="alert" className="text-sm text-red-700">割り当てに失敗しました。</p>
+      )}
+      {removeRadio.isError && removeRadio.variables === bssid && (
+        <p role="alert" className="text-sm text-red-700">削除に失敗しました。</p>
+      )}
+    </div>
+  );
 
   return (
     <div className="flex flex-col gap-3 lg:h-[calc(100dvh-5.5rem)]">
@@ -89,15 +135,14 @@ export function NetworkDevicesTab({ tabList }: { tabList: React.ReactNode }) {
             <table className="w-full border-collapse whitespace-nowrap text-left text-sm">
               <thead className="sticky top-0 bg-white text-xs text-slate-700">
                 <tr>
-                  {[...networkColumns.map(([, label]) => label), '電波の名前', 'つないでいる端末'].map(label => (
+                  {[...networkColumns.map(([, label]) => label), 'つないでいる端末'].map(label => (
                     <th key={label} className="border-b border-slate-300 px-3 py-2">{label}</th>
                   ))}
                 </tr>
               </thead>
-              <tbody>
-                {rows.map(row => (
+              {rows.map(row => (
+                <tbody key={row.id}>
                   <tr
-                    key={row.id}
                     aria-selected={selected === row}
                     onClick={() => { if (!pending) setSelectedId(row.id); }}
                     className={clsx(
@@ -112,19 +157,54 @@ export function NetworkDevicesTab({ tabList }: { tabList: React.ReactNode }) {
                           <button
                             type="button"
                             disabled={pending}
-                            aria-label={row.role || row.ssid || row.model || '新しい機器'}
+                            aria-label={row.role || row.model || row.auto.model || row.radios[0]?.ssid || '新しい機器'}
                             className="absolute inset-0 w-full focus:outline-none"
                           />
                         ) : null}
-                        {row[key] || <span className="rounded bg-red-100 px-2 py-0.5 text-xs font-bold text-red-700">未入力</span>}
+                        {row[key] || (key !== 'role' && row.auto[key]) || <span className="rounded bg-red-100 px-2 py-0.5 text-xs font-bold text-red-700">未入力</span>}
                       </td>
                     ))}
-                    <td className="px-3 py-2 font-mono text-xs">{row.ssid || '-'}</td>
                     <td className="px-3 py-2">{row.clients.length ? `${row.clients.length}台` : '-'}</td>
                   </tr>
-                ))}
-              </tbody>
+                  {row.radios.map(radio => (
+                    <tr key={radio.bssid} className="border-b border-slate-200 text-xs text-slate-600">
+                      <td className="py-1.5 pl-8 pr-3 font-mono">{radio.ssid || (radio.band ? radio.bssid : '-')}</td>
+                      <td colSpan={3} className="px-3">{radio.band ?? radio.bssid}</td>
+                      <td className="px-3 py-1">
+                        <div className="flex items-center justify-between gap-2">
+                          {radio.clients.length ? `${radio.clients.length}台` : '-'}
+                          {radioSelect(radio.bssid, radio.ssid, row.id)}
+                        </div>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              ))}
             </table>
+            {unassignedRadios.length > 0 && (
+              <>
+                <h2 className="px-3 pb-1 pt-5 text-sm font-bold">どの機械か決まっていない電波</h2>
+                <table className="w-full border-collapse whitespace-nowrap text-left text-sm">
+                  <thead className="text-xs text-slate-700">
+                    <tr>
+                      {['電波の名前', '帯', '見えた日', '機械'].map(label => (
+                        <th key={label} className="border-b border-slate-300 px-3 py-2">{label}</th>
+                      ))}
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {unassignedRadios.map(({ bssid, ssid, band, lastSeenAt }) => (
+                      <tr key={bssid} className="border-b border-slate-200">
+                        <td className="px-3 py-2 font-mono text-xs">{ssid || (band ? bssid : '-')}</td>
+                        <td className="px-3">{band ?? bssid}</td>
+                        <td className="px-3">{lastSeenAt ? new Date(lastSeenAt).toLocaleDateString('ja-JP') : '-'}</td>
+                        <td className="px-3 py-2">{radioSelect(bssid, ssid)}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </>
+            )}
           </div>
         </section>
         <aside className="min-h-0 min-w-0 overflow-auto rounded-xl bg-white p-4 text-slate-900 shadow-lg">
@@ -173,26 +253,20 @@ function NetworkEditor({ device, pending, onSave, onDelete }: {
       className="flex flex-col gap-3.5 break-words"
       onSubmit={event => { event.preventDefault(); void submit(false); }}
     >
-      <div>
-        <h2 className="font-bold">{device.role || device.ssid || '新しい機器'}</h2>
-        {device.ssid && device.role ? <div className="font-mono text-xs text-slate-600">{device.ssid}</div> : null}
-      </div>
+      <h2 className="font-bold">{device.role || device.model || device.auto.model || device.radios[0]?.ssid || '新しい機器'}</h2>
       {networkColumns.map(([key, label]) => (
         <label key={key} className="flex flex-col gap-1 text-[13px] font-bold text-slate-700">
           {label}
-          {key !== 'role' && device.readOnly[key] ? (
-            <span className="py-0.5 text-sm font-normal text-slate-900">{device[key]}</span>
-          ) : (
-            <Input
-              type="text"
-              autoFocus={!device.id && key === 'role'}
-              maxLength={255}
-              className="text-base font-normal"
-              disabled={pending}
-              value={draft[key] ?? device[key] ?? ''}
-              onChange={event => setDraft({ ...draft, [key]: event.target.value })}
-            />
-          )}
+          <Input
+            type="text"
+            autoFocus={!device.id && key === 'role'}
+            maxLength={255}
+            className="text-base font-normal"
+            disabled={pending}
+            placeholder={key === 'role' ? undefined : device.auto[key] ?? undefined}
+            value={draft[key] ?? device[key] ?? ''}
+            onChange={event => setDraft({ ...draft, [key]: event.target.value })}
+          />
         </label>
       ))}
       {device.clients.length ? (
@@ -215,17 +289,15 @@ function NetworkEditor({ device, pending, onSave, onDelete }: {
       {error ? <p role="alert" className="text-sm text-red-700">{error}</p> : null}
       <div className="flex gap-2">
         <Button type="submit" disabled={pending || (!!device.id && !Object.keys(draft).length)} className="min-h-11 flex-1">保存</Button>
-        {!device.automatic ? (
-          <Button
-            type="button"
-            variant="ghost"
-            disabled={pending}
-            className="min-h-11 flex-1 border border-red-300 text-red-700"
-            onClick={() => void submit(true)}
-          >
-            削除
-          </Button>
-        ) : null}
+        <Button
+          type="button"
+          variant="ghost"
+          disabled={pending}
+          className="min-h-11 flex-1 border border-red-300 text-red-700"
+          onClick={() => void submit(true)}
+        >
+          削除
+        </Button>
       </div>
     </form>
   );

@@ -2,6 +2,7 @@ import Fastify from 'fastify';
 import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ZodError } from 'zod';
 import type { User } from '@prisma/client';
+import { PrismaClientKnownRequestError } from '@prisma/client/runtime/client';
 import { signTestAccessToken as signAccessToken } from '../../../test/auth-session-fixture.js';
 import { ApiError } from '../../../lib/errors.js';
 
@@ -10,6 +11,8 @@ import { registerClientCoreRoutes } from '../core.js';
 
 vi.mock('../../../lib/prisma.js', () => ({
   prisma: {
+    $transaction: vi.fn(),
+    networkRadio: { findMany: vi.fn(), update: vi.fn(), updateMany: vi.fn(), deleteMany: vi.fn() },
     networkDevice: { findMany: vi.fn(), create: vi.fn(), updateMany: vi.fn(), deleteMany: vi.fn() },
     authSession: { findUnique: vi.fn(async ({ where }) => ({ userId: where.id, expiresAt: new Date(Date.now() + 86400000), revokedAt: null, id: where.id })) }, user: { findUnique: vi.fn() }, clientDevice: { findMany: vi.fn(), upsert: vi.fn(), update: vi.fn(), findUnique: vi.fn(), findFirst: vi.fn() }, site: { findUnique: vi.fn(async () => null) } }
 }));
@@ -33,6 +36,7 @@ describe('client registration routes', () => {
   void app.register(registerClientCoreRoutes);
   beforeEach(() => {
     vi.clearAllMocks();
+    vi.mocked(prisma.$transaction).mockImplementation(async fn => (fn as (tx: unknown) => Promise<unknown>)(prisma));
     vi.mocked(prisma.authSession.findUnique).mockImplementation(async ({ where }) => ({ id: where.id, userId: where.id, expiresAt: new Date(Date.now() + 86400000), revokedAt: null, user: {
       id: where.id, username: where.id, role: where.id === 'manager' ? 'MANAGER' : where.id === 'viewer' ? 'VIEWER' : 'ADMIN',
       status: 'ACTIVE', mfaEnabled: false,
@@ -45,30 +49,135 @@ describe('client registration routes', () => {
 
   describe('ネットワーク機器', () => {
     const url = '/clients/network-devices';
+    const machinesUrl = '/clients/network-machines';
     const id = '11111111-1111-4111-8111-111111111111';
 
-    it('閲覧専用ユーザーは管理できない', async () => {
+    it.each([url, machinesUrl])('閲覧専用ユーザーは %s を管理できない', async path => {
       const token = tokenForUser({ id: 'viewer', username: 'viewer', role: 'VIEWER' } as User);
-      const result = await app.inject({ method: 'GET', url, headers: { authorization: `Bearer ${token}` } });
+      const result = await app.inject({ method: 'GET', url: path, headers: { authorization: `Bearer ${token}` } });
       expect(result.statusCode).toBe(403);
       expect(prisma.networkDevice.findMany).not.toHaveBeenCalled();
     });
 
-    it('自動取得優先で表示し、接続中の端末名だけを返す', async () => {
+    const bssid = 'aa:bb:cc:dd:ee:ff';
+    const radioUrl = `/clients/network-radios/${encodeURIComponent(bssid)}`;
+
+    it('手入力と自動取得を分け、電波別と機械全体の端末名を返す', async () => {
+      const device = { id, included: true, role: '親機', maker: 'au', model: 'W05', spec: null };
+      const inventories = [{ clientId: 'pi' }];
+      const second = 'aa:bb:cc:dd:ee:fe';
       vi.mocked(prisma.networkDevice.findMany).mockResolvedValue([{
-        id, bssid: 'aa:bb:cc:dd:ee:ff', ssid: 'test', included: true, role: '親機',
-        autoMaker: 'TP-Link', maker: '入力値', model: '手入力', autoSpec: 'Wi-Fi 6',
-        inventories: [{ clientId: 'pi' }]
+        ...device, radios: [
+          { bssid: second, ssid: 'test', frequency: 2412, autoMaker: '別メーカー', inventories },
+          { bssid, ssid: 'test_5G', frequency: 5180, autoMaker: 'HUAWEI', autoModel: 'E5', autoSpec: 'Wi-Fi 4',
+            inventories: [...inventories, { clientId: 'pi2' }] }
+        ]
       }] as never);
+      const other = { bssid: '00:01:02:03:04:05', ssid: 'other', lastSeenAt: null };
+      vi.mocked(prisma.networkRadio.findMany).mockResolvedValue([{ ...other, frequency: 5955 }] as never);
       vi.mocked(prisma.clientDevice.findMany).mockResolvedValue([
-        { statusClientId: 'pi', name: '端末A' }, { statusClientId: 'other', name: '端末B' }
+        { statusClientId: 'pi', name: '端末A' }, { statusClientId: 'pi2', name: '端末A' },
+        { statusClientId: 'pi', name: '端末A' }, { statusClientId: 'pi', name: '端末B' },
+        { statusClientId: 'other', name: '端末C' }
       ] as never);
-      const result = await app.inject({ method: 'GET', url });
-      expect(result.json().devices).toEqual([{
-        id, ssid: 'test', included: true, automatic: true, role: '親機',
-        maker: 'TP-Link', model: '手入力', spec: 'Wi-Fi 6', clients: ['端末A'],
-        readOnly: { maker: true, model: false, spec: true }
-      }]);
+      const result = await app.inject({ method: 'GET', url: machinesUrl });
+      expect(result.json()).toEqual({
+        devices: [{
+          ...device, auto: { maker: 'HUAWEI', model: 'E5', spec: 'Wi-Fi 4' }, clients: ['端末A', '端末A', '端末B', '端末A'],
+          radios: [
+            { bssid: second, ssid: 'test', band: '2.4GHz', clients: ['端末A', '端末A', '端末B'] },
+            { bssid, ssid: 'test_5G', band: '5GHz', clients: ['端末A', '端末A', '端末B', '端末A'] }
+          ]
+        }],
+        unassignedRadios: [{ ...other, band: '6GHz' }]
+      });
+      expect(prisma.networkRadio.findMany).toHaveBeenCalledWith(expect.objectContaining({ where: { deviceId: null } }));
+      expect(prisma.networkDevice.findMany).toHaveBeenCalledWith(expect.objectContaining({
+        where: { supersededAt: null }
+      }));
+    });
+
+    it('別々の電波からメーカーと型番を補い、旧画面には手入力優先の表示値と最初のSSIDを返す', async () => {
+      const device = { id, role: '親機', included: true, maker: null, model: null, spec: '手入力' };
+      const empty = { ...device, id: 'second', radios: [] };
+      vi.mocked(prisma.networkDevice.findMany).mockResolvedValue([{
+        ...device, radios: [
+          { bssid: '02:10:20:30:40:01', ssid: 'Shop', autoMaker: 'Example', autoModel: null, inventories: [] },
+          { bssid: '02:10:20:30:40:02', ssid: 'Shop_5G', autoMaker: null, autoModel: 'A1', autoSpec: 'Wi-Fi 6', inventories: [] }
+        ]
+      }, empty] as never);
+      vi.mocked(prisma.networkRadio.findMany).mockResolvedValue([]);
+      vi.mocked(prisma.clientDevice.findMany).mockResolvedValue([]);
+      const result = await app.inject({ method: 'GET', url: machinesUrl });
+      expect(result.json().devices[0].auto).toEqual({ maker: 'Example', model: 'A1', spec: 'Wi-Fi 6' });
+      expect(result.json().devices[1]).toEqual({ ...empty, auto: { maker: null, model: null, spec: null }, clients: [] });
+
+      const legacy = await app.inject({ method: 'GET', url });
+      const fields = { ...device, automatic: false, readOnly: { maker: false, model: false, spec: false }, clients: [] };
+      expect(legacy.json()).toEqual({ devices: [
+        { ...fields, ssid: 'Shop', maker: 'Example', model: 'A1' },
+        { ...fields, id: empty.id, ssid: null }
+      ] });
+    });
+
+    it.each([
+      [{ deviceId: id }, { deviceId: id }],
+      [{ deviceId: null }, { deviceId: null }],
+      [{ newDevice: true }, { device: { create: {} } }]
+    ])('電波の割当を変更する %j', async (payload, data) => {
+      const deviceId = 'newDevice' in payload ? id : payload.deviceId;
+      const radio = { bssid, deviceId, ssid: 'test' };
+      vi.mocked(prisma.networkRadio.update).mockResolvedValue(radio as never);
+      const match = 'aa:bb:cc:dd:ee:fe';
+      vi.mocked(prisma.networkRadio.findMany).mockResolvedValue([
+        radio,
+        { bssid: match, ssid: 'test_5G', deviceId: null },
+        { bssid: 'aa:bb:cc:dd:ee:f9', ssid: 'test', deviceId: null },
+        { bssid: 'aa:bb:cc:dd:ee:f2', ssid: 'test', deviceId: 'other' },
+        { bssid: 'aa:bb:cc:dd:ee:fd', ssid: 'different', deviceId: null }
+      ] as never);
+      const result = await app.inject({ method: 'PUT', url: radioUrl, payload });
+      expect(result.statusCode).toBe(200);
+      expect(result.json()).toEqual({ deviceId });
+      expect(prisma.networkRadio.update).toHaveBeenCalledWith({
+        where: { bssid }, data, select: { bssid: true, ssid: true, deviceId: true }
+      });
+      if (deviceId) {
+        expect(prisma.networkRadio.updateMany).toHaveBeenCalledWith({
+          where: { bssid: { in: [match] }, deviceId: null }, data: { deviceId }
+        });
+      } else {
+        expect(prisma.networkRadio.findMany).not.toHaveBeenCalled();
+        expect(prisma.networkRadio.updateMany).not.toHaveBeenCalled();
+      }
+    });
+
+    it('割当先の機械が存在しないときは404を返す', async () => {
+      vi.mocked(prisma.networkRadio.update).mockRejectedValueOnce(
+        new PrismaClientKnownRequestError('foreign key', { code: 'P2003', clientVersion: 'test' })
+      );
+      const result = await app.inject({ method: 'PUT', url: radioUrl, payload: { deviceId: id } });
+      expect(result.statusCode).toBe(404);
+      expect(prisma.networkRadio.updateMany).not.toHaveBeenCalled();
+    });
+
+    it.each([0, 1])('電波だけを削除する（該当 %i 件）', async count => {
+      vi.mocked(prisma.networkRadio.deleteMany).mockResolvedValue({ count });
+      const result = await app.inject({ method: 'DELETE', url: radioUrl });
+      expect(result.statusCode).toBe(count ? 200 : 404);
+      expect(prisma.networkRadio.deleteMany).toHaveBeenCalledWith({ where: { bssid } });
+      expect(prisma.networkDevice.deleteMany).not.toHaveBeenCalled();
+    });
+
+    it('割当の権限と入力を確認する', async () => {
+      const token = tokenForUser({ id: 'viewer', username: 'viewer', role: 'VIEWER' } as User);
+      const put = { method: 'PUT' as const, url: radioUrl, payload: { deviceId: id } };
+      expect((await app.inject({ ...put, headers: { authorization: `Bearer ${token}` } })).statusCode).toBe(403);
+      expect((await app.inject({ method: 'DELETE', url: radioUrl, headers: { authorization: `Bearer ${token}` } })).statusCode).toBe(403);
+      expect(prisma.networkRadio.deleteMany).not.toHaveBeenCalled();
+      expect((await app.inject({ ...put, url: '/clients/network-radios/bad' })).statusCode).toBe(400);
+      expect((await app.inject({ ...put, payload: { newDevice: true, deviceId: id } })).statusCode).toBe(400);
+      expect(prisma.networkRadio.update).not.toHaveBeenCalled();
     });
 
     it('管理担当者が手入力で追加できる', async () => {
@@ -89,12 +198,12 @@ describe('client registration routes', () => {
       expect(prisma.networkDevice.create).not.toHaveBeenCalled();
     });
 
-    it('取得済みの欄を上書きせず、手入力と掲載設定は変更できる', async () => {
-      vi.mocked(prisma.networkDevice.updateMany).mockResolvedValueOnce({ count: 0 }).mockResolvedValueOnce({ count: 1 });
+    it('自動取得に関わらず手入力を変更・消去できる', async () => {
+      vi.mocked(prisma.networkDevice.updateMany).mockResolvedValue({ count: 1 });
       const edit = (payload: object) => app.inject({ method: 'PUT', url: `${url}/${id}`, payload });
-      expect((await edit({ maker: '', model: '変更', spec: '変更' })).statusCode).toBe(409);
+      expect((await edit({ maker: '', model: '変更', spec: '変更' })).statusCode).toBe(200);
       expect(prisma.networkDevice.updateMany).toHaveBeenCalledWith({
-        where: { id, autoMaker: null, autoModel: null, autoSpec: null },
+        where: { id },
         data: { maker: null, model: '変更', spec: '変更' }
       });
       const data = { role: '中継機', included: false };
@@ -102,11 +211,11 @@ describe('client registration routes', () => {
       expect(prisma.networkDevice.updateMany).toHaveBeenLastCalledWith({ where: { id }, data });
     });
 
-    it.each([0, 1])('BSSID なしの行だけを削除する（該当 %i 件）', async count => {
+    it.each([0, 1])('電波の有無に関わらず削除する（該当 %i 件）', async count => {
       vi.mocked(prisma.networkDevice.deleteMany).mockResolvedValue({ count });
       const result = await app.inject({ method: 'DELETE', url: `${url}/${id}` });
-      expect(result.statusCode).toBe(count ? 200 : 409);
-      expect(prisma.networkDevice.deleteMany).toHaveBeenCalledWith({ where: { id, bssid: null } });
+      expect(result.statusCode).toBe(count ? 200 : 404);
+      expect(prisma.networkDevice.deleteMany).toHaveBeenCalledWith({ where: { id } });
     });
   });
 

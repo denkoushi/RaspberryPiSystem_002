@@ -30,7 +30,8 @@ vi.mock('../../../lib/prisma.js', () => ({
       findMany: vi.fn(),
     },
     clientInventory: { upsert: vi.fn(), findMany: vi.fn(async () => []) },
-    networkDevice: { upsert: vi.fn() },
+    networkDevice: { findUnique: vi.fn(async () => null) },
+    networkRadio: { upsert: vi.fn(), findUnique: vi.fn(), findMany: vi.fn(async () => []) },
     site: { findUnique: vi.fn() },
     clientStatus: { upsert: vi.fn(), findMany: vi.fn() },
     clientLog: {
@@ -186,7 +187,7 @@ describe('client-telemetry.service', () => {
       cpuUsage: 0, memoryUsage: 0, diskUsage: 0
     } });
     expect(prisma.clientInventory.upsert).not.toHaveBeenCalled();
-    expect(prisma.networkDevice.upsert).not.toHaveBeenCalled();
+    expect(prisma.networkRadio.upsert).not.toHaveBeenCalled();
     expect(prisma.clientDevice.update).toHaveBeenCalledWith({
       where: { apiKey: 'registered-key' },
       data: { lastSeenAt: expect.any(Date) }
@@ -210,20 +211,78 @@ describe('client-telemetry.service', () => {
         body: 'Raspberry Pi 4 Model B', memory: '4GB', storageType: 'microSD',
         wifi: { bssid: bssid.toUpperCase(), maker: 'TP-Link', model: 'Archer AX55', spec: 'Wi-Fi 6 AX3000', frequency: 5180 }
       });
-      expect(prisma.networkDevice.upsert).toHaveBeenCalledWith(expect.objectContaining({
-        where: { bssid }, update: { autoMaker: 'TP-Link', autoModel: 'Archer AX55', autoSpec: 'Wi-Fi 6 AX3000', lastSeenAt: receivedAt }
+      expect(prisma.networkRadio.upsert).toHaveBeenCalledWith(expect.objectContaining({
+        where: { bssid }, create: expect.objectContaining({ bssid, deviceId: null, frequency: 5180 }),
+        update: { frequency: 5180, autoMaker: 'TP-Link', autoModel: 'Archer AX55', autoSpec: 'Wi-Fi 6 AX3000', lastSeenAt: receivedAt }
       }));
       expect(prisma.clientInventory.upsert).toHaveBeenCalledWith(expect.objectContaining({
-        where: { clientId: 'pi' }, update: { body: 'Raspberry Pi 4 Model B', cpu: null, memory: '4GB', storage: null, storageType: 'microSD', capacity: null, manfid: null, bssid, frequency: 5180, receivedAt }
+        where: { clientId: 'pi' }, update: { body: 'Raspberry Pi 4 Model B', cpu: null, memory: '4GB', storage: null, storageType: 'microSD', capacity: null, manfid: null, bssid: null, radioBssid: bssid, frequency: 5180, receivedAt }
+      }));
+    });
+
+    it('初回だけ既存の機械を探し、再報告では手動で解除された割当にも触れない', async () => {
+      const wifi = { bssid: '02:10:20:30:40:02', ssid: 'Shop' };
+      vi.mocked(prisma.networkRadio.findUnique).mockResolvedValueOnce(null).mockResolvedValueOnce({ ...wifi, deviceId: null } as never);
+      vi.mocked(prisma.networkRadio.findMany).mockResolvedValueOnce([{
+        bssid: '02:10:20:30:40:01', ssid: 'Shop_5G', deviceId: 'ax55'
+      }] as never);
+      await report({ wifi });
+      expect(prisma.networkRadio.upsert).toHaveBeenCalledWith(expect.objectContaining({
+        create: expect.objectContaining({ ...wifi, deviceId: 'ax55' })
+      }));
+      await report({ wifi });
+      expect(prisma.networkRadio.findMany).toHaveBeenCalledOnce();
+      for (const [args] of vi.mocked(prisma.networkRadio.upsert).mock.calls) {
+        expect(args.update).not.toHaveProperty('deviceId');
+      }
+    });
+
+    it.each([['ax55', 'ax55'], ['other', null]])('一致した2本の電波が機械 ax55 と %s に属するときは %s にする', async (otherId, expected) => {
+      const ssid = 'test';
+      vi.mocked(prisma.networkRadio.findUnique).mockResolvedValueOnce(null);
+      vi.mocked(prisma.networkRadio.findMany).mockResolvedValueOnce([
+        { bssid: 'aa:bb:cc:dd:ee:fa', ssid, deviceId: 'ax55' },
+        { bssid: 'aa:bb:cc:dd:ee:fb', ssid, deviceId: otherId }
+      ] as never);
+      await report({ wifi: { bssid: 'aa:bb:cc:dd:ee:ff', ssid } });
+      expect(prisma.networkRadio.upsert).toHaveBeenCalledWith(expect.objectContaining({
+        create: expect.objectContaining({ deviceId: expected })
+      }));
+    });
+
+    it('一致する電波がなければ未割当にする', async () => {
+      await report({ wifi: { bssid: 'aa:bb:cc:dd:ee:ff', ssid: 'other' } });
+      expect(prisma.networkRadio.upsert).toHaveBeenCalledWith(expect.objectContaining({
+        create: expect.objectContaining({ deviceId: null })
+      }));
+    });
+
+    it('旧列の参照先があるときだけ両方に同じBSSIDを保存する', async () => {
+      const bssid = '02:10:20:30:40:01';
+      vi.mocked(prisma.networkDevice.findUnique).mockResolvedValueOnce({ bssid } as never);
+      await report({ wifi: { bssid } });
+      expect(prisma.networkDevice.findUnique).toHaveBeenCalledWith({ where: { bssid }, select: { bssid: true } });
+      expect(prisma.clientInventory.upsert).toHaveBeenCalledWith(expect.objectContaining({
+        update: expect.objectContaining({ bssid, radioBssid: bssid })
+      }));
+    });
+
+    it('無線の取得失敗では新旧両方の紐付けを維持する', async () => {
+      await report({ memory: '8GB' });
+      expect(prisma.clientInventory.upsert).toHaveBeenCalledWith(expect.objectContaining({
+        update: expect.objectContaining({ bssid: undefined, radioBssid: undefined, frequency: undefined })
       }));
     });
 
     it('無線未接続の報告で紐付けを解除する', async () => {
-      await report({ body: 'Raspberry Pi 5 Model B', wifi: null });
-      expect(prisma.networkDevice.upsert).not.toHaveBeenCalled();
+      await report({ wifi: null });
+      expect(prisma.networkRadio.upsert).not.toHaveBeenCalled();
       expect(prisma.clientInventory.upsert).toHaveBeenCalledWith(expect.objectContaining({
-        update: expect.objectContaining({ bssid: null, frequency: null })
+        update: expect.objectContaining({ bssid: null, radioBssid: null, frequency: null })
       }));
+      const { update } = vi.mocked(prisma.clientInventory.upsert).mock.calls.at(-1)![0] as { update: object };
+      expect(update).not.toHaveProperty('body');
+      expect(update).not.toHaveProperty('memory');
     });
 
     it('不正な報告や台帳の障害で状態報告を止めない', async () => {

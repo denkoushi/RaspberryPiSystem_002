@@ -6,8 +6,11 @@ import { prisma } from '../../lib/prisma.js';
 import type { FastifyInstance } from 'fastify';
 
 import {
+  assignNetworkRadio,
+  bssidSchema,
   listNetworkDevices,
   networkEditSchema,
+  networkFields,
   updateNetworkDevice
 } from '../../services/clients/network-device.service.js';
 import { applyPeripheralReports } from '../../services/clients/client-peripheral-state.service.js';
@@ -99,9 +102,36 @@ export async function registerClientCoreRoutes(app: FastifyInstance): Promise<vo
   });
 
   const networkId = z.object({ id: z.string().uuid() });
-  app.get('/clients/network-devices', { preHandler: canManage }, async () => ({
-    devices: await listNetworkDevices()
-  }));
+  app.get('/clients/network-machines', { preHandler: canManage }, async () => listNetworkDevices());
+
+  // 旧画面用の GET は後の PR で消す。
+  app.get('/clients/network-devices', { preHandler: canManage }, async () => {
+    const { devices } = await listNetworkDevices();
+    return {
+      devices: devices.map(({ id, role, maker, model, spec, auto, radios, included, clients }) => ({
+        id, ...networkFields({ role, maker, model, spec }, auto),
+        ssid: radios[0]?.ssid ?? null, automatic: false, included,
+        readOnly: { maker: false, model: false, spec: false }, clients
+      }))
+    };
+  });
+
+  const radioParams = z.object({ bssid: bssidSchema });
+  app.put('/clients/network-radios/:bssid', { preHandler: canManage }, async request => {
+    const { bssid } = radioParams.parse(request.params);
+    const body = z.union([
+      z.object({ newDevice: z.literal(true) }).strict(),
+      z.object({ deviceId: z.string().uuid().nullable() }).strict()
+    ]).parse(request.body);
+    return assignNetworkRadio(bssid, body);
+  });
+
+  app.delete('/clients/network-radios/:bssid', { preHandler: canManage }, async request => {
+    const { bssid } = radioParams.parse(request.params);
+    const result = await prisma.networkRadio.deleteMany({ where: { bssid } });
+    if (!result.count) throw new ApiError(404, '電波が見つかりません。');
+    return { bssid };
+  });
 
   app.post('/clients/network-devices', { preHandler: canManage }, async request => {
     const data = networkEditSchema.parse(request.body);
@@ -115,8 +145,8 @@ export async function registerClientCoreRoutes(app: FastifyInstance): Promise<vo
 
   app.delete('/clients/network-devices/:id', { preHandler: canManage }, async request => {
     const { id } = networkId.parse(request.params);
-    const result = await prisma.networkDevice.deleteMany({ where: { id, bssid: null } });
-    if (!result.count) throw new ApiError(409, '手で追加した機器だけ削除できます。');
+    const result = await prisma.networkDevice.deleteMany({ where: { id } });
+    if (!result.count) throw new ApiError(404, '機器が見つかりません。');
     return { id };
   });
 

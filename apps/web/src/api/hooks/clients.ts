@@ -6,6 +6,8 @@ import { buildClientDevicesById } from '../../lib/signageTargetClientDevices';
 import {
   getClients,
   getNetworkDevices,
+  assignNetworkRadio,
+  deleteNetworkRadio,
   saveNetworkDevice,
   deleteNetworkDevice,
   getClientLogs,
@@ -140,5 +142,7 @@ export function useNetworkDevices() {
   const refresh = () => queryClient.invalidateQueries({ queryKey });
   const save = useMutation({ mutationFn: saveNetworkDevice, onSuccess: refresh });
   const remove = useMutation({ mutationFn: deleteNetworkDevice, onSuccess: refresh });
-  return { query, save, remove };
+  const assign = useMutation({ mutationFn: assignNetworkRadio, onSuccess: refresh });
+  const removeRadio = useMutation({ mutationFn: deleteNetworkRadio, onSuccess: refresh });
+  return { query, save, remove, assign, removeRadio };
 }
