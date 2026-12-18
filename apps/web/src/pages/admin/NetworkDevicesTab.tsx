@@ -59,6 +59,13 @@ const newNetworkDevice: NetworkDevice = {
   clients: []
 };
 
+// 役割も型番も無い機械(「新しい機械」で作った直後など)は電波の名前で見分ける。
+function deviceLabel(device: NetworkDevice) {
+  const model = device.model || device.auto.model;
+  const name = device.role || model || device.radios[0]?.ssid || '新しい機械';
+  return device.role && model ? `${device.role} (${model})` : name;
+}
+
 export function NetworkDevicesTab({ tabList }: { tabList: React.ReactNode }) {
   const { query, save, remove, assign, removeRadio } = useNetworkDevices();
   const [selectedId, setSelectedId] = useState<string>();
@@ -71,7 +78,7 @@ export function NetworkDevicesTab({ tabList }: { tabList: React.ReactNode }) {
     <div>
       <select
         aria-label={`${ssid || bssid} の機械`}
-        className="max-w-44 rounded-md border border-slate-500 bg-white px-1 py-1 text-xs text-slate-900"
+        className="max-w-60 rounded-md border border-slate-500 bg-white px-1 py-1 text-xs text-slate-900"
         value={deviceId ?? ''}
         disabled={pending}
         onChange={event => {
@@ -91,7 +98,7 @@ export function NetworkDevicesTab({ tabList }: { tabList: React.ReactNode }) {
         {!deviceId && <option value="" disabled>–</option>}
         {devices.map(device => (
           <option key={device.id} value={device.id}>
-            {device.role || '-'} ({device.model || device.auto.model || '-'})
+            {deviceLabel(device)}
           </option>
         ))}
         <option value="new">新しい機械</option>
