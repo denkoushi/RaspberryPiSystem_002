@@ -145,8 +145,9 @@ class TerminalAgentHealthTest(unittest.TestCase):
         later = (NOW + dt.timedelta(minutes=5)).isoformat()
         earlier = (NOW - dt.timedelta(minutes=5)).isoformat()
         cases = [
-            ("hand", {"cameraOpen": False}, False, False),
-            ("hand", {"cameraOpen": True}, True, False),
+            ("hand", {"cameraOpen": False}, True, True),
+            ("hand", {"cameraOpen": False, "lastError": "offline"}, False, True),
+            ("hand", {"cameraOpen": True}, True, True),
             ("barcode", {"readerConnected": False}, False, True),
             ("barcode", {"readerConnected": True}, True, True),
             ("barcode", {"readerConnected": False, "candidateCount": 2}, True, True),

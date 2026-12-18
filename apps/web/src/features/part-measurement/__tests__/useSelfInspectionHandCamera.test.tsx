@@ -2,6 +2,7 @@ import { act, fireEvent, render, screen } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
+import { getCameraStream, stopCameraStream } from '../../../utils/camera';
 import { FingerPointerProvider, useFingerInput } from '../../kiosk/finger-pointer/FingerPointer';
 import { SelfInspectionFingerInput } from '../SelfInspectionFingerInput';
 import { useSelfInspectionHandCamera } from '../useSelfInspectionHandCamera';
@@ -43,6 +44,7 @@ afterEach(() => {
 
 function mockAgent() {
   const ws = {
+    onopen: null as (() => void) | null,
     onmessage: null as ((event: { data: string | Blob }) => void) | null,
     onclose: null as (() => void) | null,
     close: vi.fn()
@@ -53,7 +55,7 @@ function mockAgent() {
   return { ws, connect, send };
 }
 
-it.each(['timeout', 'disconnect'])('starts browser detection once on agent %s', async (reason) => {
+it.each(['timeout', 'first frame', 'stall', 'disconnect'])('starts browser detection once on agent %s', async (reason) => {
   vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
   const { ws, connect, send } = mockAgent();
   getUserMedia.mockResolvedValue(mockCamera().stream);
@@ -63,14 +65,30 @@ it.each(['timeout', 'disconnect'])('starts browser detection once on agent %s', 
   await vi.advanceTimersByTimeAsync(1499);
   expect(getUserMedia).not.toHaveBeenCalled();
   expect(create).not.toHaveBeenCalled();
-  if (reason === 'disconnect') {
-    send(JSON.stringify({ type: 'hand', width: 320, height: 240, landmarks: [], worldLandmarks: [] }));
-    await vi.advanceTimersByTimeAsync(1500);
-    expect(onFrame).toHaveBeenCalledWith(expect.objectContaining({ landmarks: [], worldLandmarks: [] }));
-    expect(getUserMedia).not.toHaveBeenCalled();
-    expect(create).not.toHaveBeenCalled();
-    ws.onclose!();
+  if (reason === 'timeout') {
+    await vi.advanceTimersByTimeAsync(1);
   } else {
+    ws.onopen!();
+    if (reason === 'first frame') {
+      await vi.advanceTimersByTimeAsync(4999);
+      expect(ws.close).not.toHaveBeenCalled();
+      await vi.advanceTimersByTimeAsync(1);
+    } else {
+      const empty = (capturedAt: number) => send(JSON.stringify({
+        type: 'hand', capturedAt, width: 320, height: 240, landmarks: [], worldLandmarks: []
+      }));
+      empty(100);
+      await vi.advanceTimersByTimeAsync(700);
+      empty(800);
+      send(JSON.stringify({ type: 'status' }));
+      await vi.advanceTimersByTimeAsync(999);
+      expect(onFrame).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ capturedAt: 100, landmarks: [] }));
+      expect(ws.close).not.toHaveBeenCalled();
+      if (reason === 'disconnect') ws.onclose!();
+      else await vi.advanceTimersByTimeAsync(1);
+    }
+    await vi.advanceTimersByTimeAsync(299);
+    expect(getUserMedia).not.toHaveBeenCalled();
     await vi.advanceTimersByTimeAsync(1);
   }
   expect(ws.close).toHaveBeenCalledOnce();
@@ -78,6 +96,30 @@ it.each(['timeout', 'disconnect'])('starts browser detection once on agent %s', 
   await vi.advanceTimersByTimeAsync(3000);
   expect(create).toHaveBeenCalledOnce();
   expect(connect).toHaveBeenCalledOnce();
+  view.unmount();
+});
+
+it('yields the camera for 300 ms and reconnects after the last browser stream closes or fails', async () => {
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+  const { ws, connect } = mockAgent();
+  const view = render(<Camera />);
+  ws.onopen!();
+  const a = mockCamera();
+  const b = mockCamera();
+  getUserMedia.mockResolvedValueOnce(a.stream).mockResolvedValueOnce(b.stream);
+  const opening = Promise.all([getCameraStream(), getCameraStream()]);
+  expect(ws.close).toHaveBeenCalledOnce();
+  await vi.advanceTimersByTimeAsync(299);
+  expect(getUserMedia).not.toHaveBeenCalled();
+  await vi.advanceTimersByTimeAsync(1);
+  const [first, second] = await opening;
+  stopCameraStream(first);
+  expect(connect).toHaveBeenCalledOnce();
+  stopCameraStream(second);
+  expect(connect).toHaveBeenCalledTimes(2);
+  getUserMedia.mockRejectedValueOnce(new Error('denied'));
+  await expect(getCameraStream()).rejects.toThrow('denied');
+  expect(connect).toHaveBeenCalledTimes(3);
   view.unmount();
 });
 
@@ -92,11 +134,12 @@ it('converts agent coordinates and releases each JPEG and the socket without sta
   const video = view.container.querySelector('video')!;
   const points = Array(21).fill([0.2, 0.3, -0.1]);
   const world = Array(21).fill([0.01, 0.02, -0.03]);
-  const packet = JSON.stringify({ type: 'hand', width: 320, height: 240, landmarks: points, worldLandmarks: world });
+  const packet = JSON.stringify({ type: 'hand', capturedAt: 123, width: 320, height: 240, landmarks: points, worldLandmarks: world });
   send(packet);
   const result = onFrame.mock.calls[0][0];
   expect(result.landmarks[0][8]).toMatchObject({ x: 0.2, y: 0.3, z: -0.1 });
   expect(result.worldLandmarks[0][8]).toMatchObject({ x: 0.01, y: 0.02, z: -0.03 });
+  expect(result.capturedAt).toBe(123);
   expect(result.heightOverWidth).toBe(0.75);
   send(new Blob());
   expect(video.poster).toBe('blob:first');

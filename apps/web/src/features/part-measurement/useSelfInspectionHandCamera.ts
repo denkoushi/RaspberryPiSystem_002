@@ -4,7 +4,7 @@ import wasmLoader from '../../../node_modules/@mediapipe/tasks-vision/wasm/visio
 import wasmBinary from '../../../node_modules/@mediapipe/tasks-vision/wasm/vision_wasm_internal.wasm?url';
 import scalarLoader from '../../../node_modules/@mediapipe/tasks-vision/wasm/vision_wasm_nosimd_internal.js?url';
 import scalarBinary from '../../../node_modules/@mediapipe/tasks-vision/wasm/vision_wasm_nosimd_internal.wasm?url';
-import { getCameraStream, stopCameraStream } from '../../utils/camera';
+import { getCameraStream, handCameraClosed, stopCameraStream, watchBrowserCamera } from '../../utils/camera';
 
 import { createHandLandmarker } from './createHandLandmarker';
 
@@ -20,8 +20,7 @@ const AGENT_URL = 'ws://localhost:7074/stream';
 const AGENT_TIMEOUT_MS = 1500;
 // つながった後はカメラを開いてモデルを読むまで待つ。早く諦めるとカメラの取り合いになる。
 const AGENT_FIRST_FRAME_TIMEOUT_MS = 5000;
-// エージェントは接続が0になってから2秒でカメラを閉じるので、それより後にブラウザで開く。
-const AGENT_CAMERA_RELEASE_MS = 2500;
+const AGENT_STALL_MS = 1000;
 const unusedHandedness = { handedness: [], handednesses: [] };
 
 // tracker.py は1人分の21点を [x, y, z] の配列で送る。
@@ -37,7 +36,7 @@ function agentHand(points: AgentPoint[]) {
 }
 
 export function useSelfInspectionHandCamera(
-  onFrame: (result: HandLandmarkerResult & { heightOverWidth?: number }) => void,
+  onFrame: (result: HandLandmarkerResult & { heightOverWidth?: number; capturedAt?: number }) => void,
   onStop: () => void,
   deviceId?: string
 ) {
@@ -68,8 +67,10 @@ export function useSelfInspectionHandCamera(
     function closeAgent() {
       window.clearTimeout(agentTimer);
       if (socket) {
-        socket.onmessage = socket.onerror = socket.onclose = null;
+        socket.onopen = socket.onmessage = socket.onerror = socket.onclose = null;
         socket.close();
+        if (opened) handCameraClosed();
+        opened = false;
         socket = undefined;
       }
       if (preview) {
@@ -81,7 +82,7 @@ export function useSelfInspectionHandCamera(
 
     function dispose() {
       disposed = true;
-      window.clearTimeout(fallbackTimer);
+      unwatch();
       closeAgent();
       cancelAnimationFrame(request);
       window.clearTimeout(stall);
@@ -258,58 +259,71 @@ export function useSelfInspectionHandCamera(
     }
 
     let latest: HandLandmarkerResult | undefined;
-    let fallbackTimer = 0;
     let opened = false;
-    function fallBackToBrowser() {
-      if (disposed || fallbackTimer) return;
+    let browserOnly = false;
+
+    function pauseAgent() {
       closeAgent();
       if (latest) {
         // 切断前のつまみや的を引き継がない。
         publish({ landmarks: [], worldLandmarks: [], ...unusedHandedness }, performance.now());
         latest = undefined;
       }
-      const begin = () => { if (!disposed) void start().catch(shutdown); };
-      if (opened) fallbackTimer = window.setTimeout(begin, AGENT_CAMERA_RELEASE_MS);
-      else begin();
     }
 
-    try {
-      socket = new WebSocket(AGENT_URL);
-      agentTimer = window.setTimeout(fallBackToBrowser, AGENT_TIMEOUT_MS);
-      socket.onerror = socket.onclose = fallBackToBrowser;
-      socket.onopen = () => {
-        opened = true;
-        window.clearTimeout(agentTimer);
-        agentTimer = window.setTimeout(fallBackToBrowser, AGENT_FIRST_FRAME_TIMEOUT_MS);
-      };
-      socket.onmessage = ({ data }) => {
-        if (typeof data !== 'string') {
-          if (!latest) return;
-          if (preview) URL.revokeObjectURL(preview);
-          preview = URL.createObjectURL(data);
-          video.poster = preview;
-          drawTip(latest);
-          return;
-        }
-        try {
-          const info = JSON.parse(data);
-          if (info?.type !== 'hand' || !(info.width > 0 && info.height > 0)) return;
-          const landmarks = agentHand(info.landmarks);
-          const worldLandmarks = agentHand(info.worldLandmarks);
-          if (!latest) {
-            window.clearTimeout(agentTimer);
-            canvas.width = info.width;
-            canvas.height = info.height;
-          }
-          latest = { landmarks, worldLandmarks, ...unusedHandedness };
-        } catch {
-          return;
-        }
-        frame({ ...latest, heightOverWidth: canvas.height / canvas.width });
-      };
-    } catch {
-      fallBackToBrowser();
+    function fallBackToBrowser() {
+      if (disposed || browserOnly) return;
+      browserOnly = true;
+      pauseAgent();
+      void start().catch(shutdown);
     }
+
+    function receive({ data }: MessageEvent) {
+      if (typeof data !== 'string') {
+        if (!latest) return;
+        if (preview) URL.revokeObjectURL(preview);
+        preview = URL.createObjectURL(data);
+        video.poster = preview;
+        drawTip(latest);
+        return;
+      }
+      let capturedAt: number;
+      try {
+        const info = JSON.parse(data);
+        if (info?.type !== 'hand' || !Number.isFinite(info.capturedAt) || !(info.width > 0 && info.height > 0)) return;
+        capturedAt = info.capturedAt;
+        const landmarks = agentHand(info.landmarks);
+        const worldLandmarks = agentHand(info.worldLandmarks);
+        window.clearTimeout(agentTimer);
+        agentTimer = window.setTimeout(fallBackToBrowser, AGENT_STALL_MS);
+        if (!latest) {
+          canvas.width = info.width;
+          canvas.height = info.height;
+        } else if (!landmarks.length && !latest.landmarks.length) return;
+        latest = { landmarks, worldLandmarks, ...unusedHandedness };
+      } catch {
+        return;
+      }
+      frame({ ...latest, capturedAt, heightOverWidth: canvas.height / canvas.width });
+    }
+
+    const unwatch = watchBrowserCamera((busy) => {
+      if (disposed || browserOnly) return;
+      if (busy) return pauseAgent();
+      try {
+        socket = new WebSocket(AGENT_URL);
+        agentTimer = window.setTimeout(fallBackToBrowser, AGENT_TIMEOUT_MS);
+        socket.onerror = socket.onclose = fallBackToBrowser;
+        socket.onopen = () => {
+          opened = true;
+          window.clearTimeout(agentTimer);
+          agentTimer = window.setTimeout(fallBackToBrowser, AGENT_FIRST_FRAME_TIMEOUT_MS);
+        };
+        socket.onmessage = receive;
+      } catch {
+        fallBackToBrowser();
+      }
+    });
     window.addEventListener('pagehide', shutdown);
     return () => {
       window.removeEventListener('pagehide', shutdown);

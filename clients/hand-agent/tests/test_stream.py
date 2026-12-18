@@ -8,7 +8,7 @@ import pytest
 from fastapi.testclient import TestClient
 from starlette.websockets import WebSocketDisconnect
 
-from hand_agent.camera import open_camera
+from hand_agent.camera import FIXED_RATE, GET_CTRL, SET_CTRL, close_camera, open_camera
 from hand_agent.config import AgentConfig, normalize_origin
 from hand_agent.main import Stream, create_app, put_latest
 
@@ -73,14 +73,12 @@ def test_last_client_and_reconnect(config):
         stream = Stream(config)
         a, b = stream.subscribe(), stream.subscribe()
         stream.unsubscribe(a)
-        assert stream.active.is_set() and stream.close_timer is None
+        assert stream.active.is_set()
         stream.unsubscribe(b)
-        timer = stream.close_timer
-        assert 1.9 < timer.when() - asyncio.get_running_loop().time() <= 2
+        assert not stream.active.is_set()
         c = stream.subscribe()
-        assert timer.cancelled() and stream.active.is_set()
+        assert stream.active.is_set()
         stream.unsubscribe(c)
-        await asyncio.sleep(2.05)
         assert not stream.active.is_set()
 
     asyncio.run(scenario())
@@ -97,9 +95,21 @@ def test_control_failure_nonfatal(monkeypatch):
     cap = MagicMock()
     monkeypatch.setattr(cv2, "VideoCapture", lambda path, backend: cap)
     with patch("builtins.open", side_effect=PermissionError("denied")):
-        assert open_camera("/dev/video2") == (cap, "denied")
+        assert open_camera("/dev/video2") == (cap, "denied", None)
     assert all(call.args[0] != cv2.CAP_PROP_BUFFERSIZE for call in cap.set.call_args_list)
     cap.release.assert_not_called()
+
+
+def test_restores_camera_control(monkeypatch):
+    cap = MagicMock()
+    monkeypatch.setattr(cv2, "VideoCapture", lambda path, backend: cap)
+    with patch("hand_agent.camera.control", return_value=b"original") as control:
+        camera, _, saved = open_camera("/dev/video2")
+        close_camera(camera, saved)
+        assert [call.args[1:] for call in control.call_args_list] == [
+            (GET_CTRL, FIXED_RATE), (SET_CTRL, FIXED_RATE), (SET_CTRL, b"original"),
+        ]
+    cap.release.assert_called_once()
 
 
 def test_json_and_preview(config):
@@ -112,7 +122,7 @@ def test_json_and_preview(config):
 
     cap.read.side_effect = read
     stream = Stream(config)
-    with patch("hand_agent.main.open_camera", return_value=(cap, "disabled")) as camera, \
+    with patch("hand_agent.main.open_camera", return_value=(cap, "disabled", None)) as camera, \
             patch("hand_agent.main.Tracker") as tracker:
         tracker.return_value.process.return_value = [[0.1, 0.2, -0.3]] * 21
         tracker.return_value.world = [[0.01, -0.02, 0.03]] * 21

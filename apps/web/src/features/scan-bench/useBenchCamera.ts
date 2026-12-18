@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 
-import { stopCameraStream } from '../../utils/camera';
+import { getVideoMedia, stopCameraStream } from '../../utils/camera';
 
 import { CAMERA_QUALITY } from './helpers';
 
@@ -41,7 +41,7 @@ export function useBenchCamera(onStop: () => void, quality: CameraQuality) {
     const t0 = performance.now();
     try {
       // Own stream so both engines share one preview; quality selects production-equal or high resolution.
-      const stream = await navigator.mediaDevices.getUserMedia({
+      const stream = await getVideoMedia({
         video: { facingMode: 'environment', ...CAMERA_QUALITY[quality].video },
         audio: false,
       });

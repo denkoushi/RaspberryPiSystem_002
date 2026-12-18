@@ -5,6 +5,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
+import { stopCameraStream } from '../../../utils/camera';
 import { getRTCConfiguration } from '../rtcConfiguration';
 import { getAudioStream, getAudioVideoStream, getVideoStream } from '../utils/media';
 
@@ -77,7 +78,7 @@ export function useWebRTC(options: UseWebRTCOptions = {}) {
       disconnectedRestartTimerRef.current = null;
     }
     if (localStreamRef.current) {
-      localStreamRef.current.getTracks().forEach(track => track.stop());
+      stopCameraStream(localStreamRef.current);
       localStreamRef.current = null;
     }
     if (remoteStreamRef.current) {

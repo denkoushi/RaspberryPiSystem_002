@@ -8,7 +8,11 @@ import { createBrowserMultiFormatReader } from '../zxingVideoReader';
 
 import type { ScanFrameCapture } from '../scanFrameCapture';
 
-vi.mock('../../../utils/camera', () => ({ getCameraStream: vi.fn(), stopCameraStream: vi.fn() }));
+vi.mock('../../../utils/camera', () => ({
+  getCameraStream: vi.fn(),
+  getVideoMedia: (options: MediaStreamConstraints) => navigator.mediaDevices.getUserMedia(options),
+  stopCameraStream: vi.fn()
+}));
 vi.mock('../zxingVideoReader', () => ({ createBrowserMultiFormatReader: vi.fn() }));
 
 const formats = [BarcodeFormat.CODE_128, BarcodeFormat.CODE_39, BarcodeFormat.ITF];

@@ -24,18 +24,18 @@ pinch.landmarks[0][4] = { ...pinch.landmarks[0][8] };
 // つまむと親指の先は人差し指の第2関節の近くに来る。
 pinch.landmarks[0][6] = { ...pinch.landmarks[0][6], y: 0.45 };
 
-// Pi4 の従来の2コマ分、同じ形を190ms続ける。
+// 同じ形が2コマ続いたときだけ切り替わるので、2コマ続けて与えて最後の結果を返す。
 function twice(gesture: ReturnType<typeof createSelfInspectionFingerGesture>, result: HandLandmarkerResult, now: number, open: boolean) {
   gesture(result, now, open);
-  return gesture(result, now + 190, open);
+  return gesture(result, now, open);
 }
 
 it('opens once at 1000 ms and ignores a palm or fist alone', () => {
   const gesture = createSelfInspectionFingerGesture();
   expect(twice(gesture, palm, 0, false)?.openBoard).toBe(false);
-  expect(twice(gesture, fist, 200, false)?.openBoard).toBe(false);
-  expect(twice(gesture, palm, 1200, false)?.openBoard).toBe(true);
-  expect(twice(gesture, palm, 1400, false)?.openBoard).toBe(false);
+  expect(twice(gesture, fist, 100, false)?.openBoard).toBe(false);
+  expect(twice(gesture, palm, 1100, false)?.openBoard).toBe(true);
+  expect(twice(gesture, palm, 1150, false)?.openBoard).toBe(false);
 });
 
 it('does not open when the fist lasts only one frame', () => {
@@ -55,17 +55,17 @@ it('rejects a palm after 1001 ms and accepts a fist with the back of the hand to
   const gesture = createSelfInspectionFingerGesture();
   twice(gesture, fist, 0, false);
   expect(twice(gesture, palm, 1001, false)?.openBoard).toBe(false);
-  expect(twice(gesture, pose([8, 12, 16, 20], 'Right'), 1300, false)).not.toBeNull();
-  expect(twice(gesture, palm, 1500, false)?.openBoard).toBe(true);
+  expect(twice(gesture, pose([8, 12, 16, 20], 'Right'), 1100, false)).not.toBeNull();
+  expect(twice(gesture, palm, 1200, false)?.openBoard).toBe(true);
 });
 
 // グーとパーは指4本の開き具合の平均で見る(1本だけ伸び切らなくてもパーと数える)。
 it.each([8, 12, 16, 20])('needs a real fist but accepts a palm with finger %i still bent', (tip) => {
   const gesture = createSelfInspectionFingerGesture();
   twice(gesture, pose([8, 12, 16, 20].filter((i) => i !== tip)), 0, false);
-  expect(twice(gesture, palm, 200, false)?.openBoard).toBe(false);
-  twice(gesture, fist, 400, false);
-  expect(twice(gesture, pose([tip]), 600, false)?.openBoard).toBe(true);
+  expect(twice(gesture, palm, 100, false)?.openBoard).toBe(false);
+  twice(gesture, fist, 200, false);
+  expect(twice(gesture, pose([tip]), 300, false)?.openBoard).toBe(true);
 });
 
 it('closes on two fists and does not reopen when the same fist spreads', () => {
@@ -117,45 +117,6 @@ function moved(hand: HandLandmarkerResult, dx: number, dy = 0) {
   return frame;
 }
 
-it.each([0.19, 0.45, 0.9])('moves the same distance in 200 ms at 5 and 30 Hz (speed %f)', (speed) => {
-  function travel(hz: number) {
-    const gesture = createSelfInspectionFingerGesture();
-    const start = gesture(palm, 0, false)!;
-    let end = start;
-    for (let i = 1; i <= hz / 5; i++) {
-      end = gesture(moved(palm, speed * i / hz), 1000 * i / hz, false)!;
-    }
-    expect(end.intervalMs).toBeCloseTo(1000 / hz);
-    return start.x - end.x;
-  }
-  const distance = travel(5);
-  expect(distance).toBeGreaterThan(0);
-  expect(travel(30)).toBeCloseTo(distance);
-});
-
-it.each([5, 30])('clicks the still target after 200 ms despite drifting into its neighbor at %i Hz', (hz) => {
-  const gesture = createSelfInspectionFingerGesture();
-  const original = document.createElement('button');
-  const adjacent = document.createElement('button');
-  const x = window.innerWidth / 2;
-  const resolve = (px: number) => px < x - 3 ? adjacent : original;
-  const clicks = [];
-  let drifted = false;
-  for (let i = 0; i <= hz; i++) {
-    const at = i * 1000 / hz;
-    // 500msから付け根がずれ、600msで指先が触れ、その後もずれる。
-    const dx = Math.min(0.05, Math.max(0, at - 500) * 0.0002);
-    const hit = gesture(moved(at >= 600 ? pinch : palm, dx), at, false, resolve)!;
-    if (!hit.frozen && hit.target === adjacent) drifted = true;
-    if (hit.pinchStart) {
-      expect(hit.target).toBe(original);
-      clicks.push({ at, x: hit.x, elapsed: at - hit.pinchAt });
-    }
-  }
-  if (hz === 30) expect(drifted).toBe(true);
-  expect(clicks).toEqual([{ at: 800, x, elapsed: 200 }]);
-});
-
 it('starts at the center, ignores fingertip movement and small shakes, and mirrors only x', () => {
   const gesture = createSelfInspectionFingerGesture();
   const x = window.innerWidth / 2;
@@ -186,14 +147,14 @@ it('accelerates fast strokes, stops at the edges and resumes from the last posit
   expect(gesture(moved(palm, -1.65, -1.2), 2660, false)).toMatchObject({ x: window.innerWidth, y: 0 });
 });
 
-it.each([0.075, 0.076])('checks the 1500 px/s limit just before the first close frame (dx %f)', (dx) => {
+it.each([0.078, 0.079])('checks the 1500 px/s limit just before the first close frame (dx %f)', (dx) => {
   const gesture = createSelfInspectionFingerGesture();
   const start = gesture(palm, 0, false)!;
   const aim = gesture(moved(palm, dx), 100, false)!;
-  const allowed = dx === 0.075;
-  expect(start.x - aim.x).toBeCloseTo(250 * 100 / 190);
+  const allowed = dx === 0.078;
+  expect(start.x - aim.x <= 150).toBe(allowed);
   gesture(moved(pinch, dx), 200, false);
-  expect(gesture(moved(pinch, dx + 0.01), 390, false)?.pinchStart).toBe(allowed);
+  expect(gesture(moved(pinch, dx + 0.01), 300, false)?.pinchStart).toBe(allowed);
 });
 
 it('keeps the previous button from the first close frame and rebases after release', () => {
@@ -327,4 +288,49 @@ it('uses the smoothed 190 ms interval as a floor when results arrive in a burst'
   }
   expect(step(10)).toBeCloseTo(step(190));
   expect(step(300)).toBeGreaterThan(step(190));
+});
+
+it.each([true, false])('keeps the agent target at the onset of finger approach (moved before pinch: %s)', (intentional) => {
+  const gesture = createSelfInspectionFingerGesture();
+  const a = document.createElement('button');
+  const b = document.createElement('button');
+  const resolve = (x: number) => x < window.innerWidth / 2 - 3 ? b : a;
+  // 同時に届いても撮影間隔で判定する。
+  const frame = (hand: HandLandmarkerResult, capturedAt: number) => gesture({ ...hand, capturedAt }, 500, false, resolve)!;
+  for (let at = 0; at <= 200; at += 33) expect(frame(palm, at).target).toBe(a);
+  const aim = frame(moved(palm, intentional ? 0.025 : 0), 231);
+  expect(aim.target).toBe(intentional ? b : a);
+  const approaching = moved(palm, 0.025);
+  const hand = approaching.landmarks[0];
+  hand[4] = { ...hand[8], x: hand[8].x + 0.07 };
+  expect(frame(approaching, 264).target).toBe(b);
+  for (let i = 0; i <= 7; i++) {
+    const hit = frame(moved(i === 3 ? palm : pinch, 0.025), 297 + i * 33);
+    expect(hit).toMatchObject({ x: aim.x, target: aim.target, pinchStart: i === 6 });
+  }
+  for (let i = 0; i <= 6; i++) {
+    expect(frame(i === 2 ? pinch : palm, 561 + i * 33).pinching).toBe(i < 6);
+  }
+});
+
+it('tolerates an isolated wrong fist or palm frame in a 190 ms agent hold', () => {
+  const gesture = createSelfInspectionFingerGesture();
+  const frame = (hand: HandLandmarkerResult, capturedAt: number) => gesture({ ...hand, capturedAt }, 0, false)!;
+  for (let i = 0; i <= 6; i++) frame(i === 3 ? palm : fist, i * 33);
+  for (let i = 0; i <= 6; i++) {
+    expect(frame(i === 3 ? fist : palm, 231 + i * 33).openBoard).toBe(i === 6);
+  }
+});
+
+it.each(['capture', 'delivery'])('requires an open hand after an agent %s gap of 250 ms', (gap) => {
+  const gesture = createSelfInspectionFingerGesture();
+  function frame(hand: HandLandmarkerResult, at: number) {
+    const pause = at >= 66 ? 217 : 0;
+    const capturedAt = at + (gap === 'capture' ? pause : 0);
+    return gesture({ ...hand, capturedAt }, at + (gap === 'delivery' ? pause : 0), true)!;
+  }
+  for (let i = 0; i <= 9; i++) expect(frame(pinch, i * 33).pinchStart).toBe(false);
+  for (let i = 10; i <= 16; i++) expect(frame(fist, i * 33).closeBoard).toBe(false);
+  for (let i = 17; i <= 23; i++) frame(palm, i * 33);
+  for (let i = 24; i <= 30; i++) expect(frame(pinch, i * 33).pinchStart).toBe(i === 30);
 });

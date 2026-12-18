@@ -219,7 +219,9 @@ def _peripheral_report(
         }
     if agent == "hand":
         # An idle camera is closed until a stream is requested.
-        return {"agent": agent, "connected": payload.get("cameraOpen") is True, "expected": False}
+        opened = payload.get("cameraOpen")
+        healthy = opened is True or (opened is False and not payload.get("lastError"))
+        return {"agent": agent, "connected": healthy, "expected": True}
     if agent != "torque":
         raise ValueError("unknown terminal agent")
     lease = payload.get("leaseOwned") is True

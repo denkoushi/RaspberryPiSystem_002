@@ -35,7 +35,7 @@ _RESPONSE_VALIDATORS = {
     "hand-agent": "hand-agent-status-v1",
     "torque-agent": "torque-agent-health-v1",
 }
-_FIXED_PORT_AGENTS = frozenset({"nfc-agent", "torque-agent"})
+_FIXED_PORT_AGENTS = frozenset({"nfc-agent", "torque-agent", "hand-agent"})
 _MAX_RESPONSE_BYTES = 64 * 1024
 _CONTAINER_ID_RE = re.compile(r"^[0-9a-f]{12,64}$")
 _STABILITY_REQUIRED_SUCCESSES = 2

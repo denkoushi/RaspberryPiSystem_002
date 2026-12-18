@@ -4,6 +4,45 @@
  * ブラウザのカメラAPIを使用して写真を撮影し、100KB程度に圧縮してBase64エンコードする。
  */
 
+// 手認識だけは別プロセスでカメラを占有する。ブラウザ同士の共有はそのまま許す。
+let handAgent: ((busy: boolean) => void) | undefined;
+let browserUsers = 0;
+let releasing: Promise<void> | undefined;
+const releases = new WeakMap<MediaStream, () => void>();
+
+export function watchBrowserCamera(listener: (busy: boolean) => void) {
+  handAgent = listener;
+  listener(browserUsers > 0);
+  return () => { if (handAgent === listener) handAgent = undefined; };
+}
+
+export function handCameraClosed() {
+  const pending = new Promise<void>(resolve => setTimeout(resolve, 300));
+  releasing = pending;
+  void pending.then(() => { if (releasing === pending) releasing = undefined; });
+}
+
+export async function getVideoMedia(constraints: MediaStreamConstraints): Promise<MediaStream> {
+  if (++browserUsers === 1) handAgent?.(true);
+  let released = false;
+  function release() {
+    if (released) return;
+    released = true;
+    if (--browserUsers === 0) handAgent?.(false);
+  }
+  try {
+    if (releasing) await releasing;
+    const stream = await navigator.mediaDevices.getUserMedia(constraints);
+    releases.set(stream, release);
+    stream.addEventListener?.('inactive', release, { once: true });
+    stream.getVideoTracks?.()[0]?.addEventListener?.('ended', release, { once: true });
+    return stream;
+  } catch (error) {
+    release();
+    throw error;
+  }
+}
+
 /**
  * カメラストリームを取得する
  * @param deviceId カメラデバイスID（省略時はデフォルトカメラ）
@@ -27,7 +66,7 @@ export async function getCameraStream(deviceId?: string, { width, height } = { w
 
   try {
     try {
-      return await navigator.mediaDevices.getUserMedia(constraints);
+      return await getVideoMedia(constraints);
     } catch (firstError) {
       // USB再接続直後の一時的な失敗は1秒待って1回だけ再試行する
       if (
@@ -35,7 +74,7 @@ export async function getCameraStream(deviceId?: string, { width, height } = { w
         (firstError.name === 'NotReadableError' || firstError.name === 'AbortError')
       ) {
         await new Promise((resolve) => setTimeout(resolve, 1000));
-        return await navigator.mediaDevices.getUserMedia(constraints);
+        return await getVideoMedia(constraints);
       }
       throw firstError;
     }
@@ -294,7 +333,7 @@ export async function captureAndCompressPhoto(deviceId?: string): Promise<string
     return base64;
   } finally {
     // ストリームを停止
-    stream.getTracks().forEach((track) => track.stop());
+    stopCameraStream(stream);
   }
 }
 
@@ -330,12 +369,14 @@ export async function startCameraPreview(
     audio: false,
   };
 
+  let stream: MediaStream | null = null;
   try {
-    const stream = await navigator.mediaDevices.getUserMedia(constraints);
+    stream = await getVideoMedia(constraints);
     videoElement.srcObject = stream;
     await videoElement.play();
     return stream;
   } catch (error) {
+    stopCameraStream(stream);
     throw new Error(`カメラへのアクセスに失敗しました: ${error instanceof Error ? error.message : String(error)}`);
   }
 }
@@ -347,6 +388,7 @@ export async function startCameraPreview(
 export function stopCameraStream(stream: MediaStream | null): void {
   if (stream) {
     stream.getTracks().forEach((track) => track.stop());
+    releases.get(stream)?.();
   }
 }
 

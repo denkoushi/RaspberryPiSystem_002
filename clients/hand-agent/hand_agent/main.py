@@ -9,7 +9,7 @@ import cv2
 from fastapi import FastAPI, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
 
-from .camera import open_camera
+from .camera import close_camera, open_camera
 from .config import normalize_origin
 from .tracker import Tracker
 
@@ -43,7 +43,6 @@ class Stream:
         self.clients = set()
         self.active = asyncio.Event()
         self.stopping = False
-        self.close_timer = None
         self.camera_open = False
         self.dynamic_framerate = None
         self.error = None
@@ -52,9 +51,6 @@ class Stream:
         self.frames = asyncio.Queue(maxsize=1)
 
     def subscribe(self):
-        if self.close_timer:
-            self.close_timer.cancel()
-            self.close_timer = None
         queue = asyncio.Queue(maxsize=1)
         self.clients.add(queue)
         self.active.set()
@@ -63,7 +59,7 @@ class Stream:
     def unsubscribe(self, queue):
         self.clients.remove(queue)
         if not self.clients:
-            self.close_timer = asyncio.get_running_loop().call_later(2, self.active.clear)
+            self.active.clear()
 
     def status(self):
         fps = 0
@@ -82,7 +78,7 @@ class Stream:
                 return
             cap = None
             try:
-                cap, self.dynamic_framerate = await asyncio.to_thread(open_camera, self.config.device)
+                cap, self.dynamic_framerate, saved = await asyncio.to_thread(open_camera, self.config.device)
                 self.camera_open = True
                 self.times.clear()
                 self.durations.clear()
@@ -90,6 +86,7 @@ class Stream:
                     ok, frame = await asyncio.to_thread(cap.read)
                     if not ok or frame.shape[:2] != (240, 320):
                         raise OSError("Expected a 320x240 camera frame")
+                    self.error = None
                     if self.clients:
                         put_latest(self.frames, (frame, time_ns() // 1_000_000, monotonic()))
             except Exception as error:
@@ -97,7 +94,7 @@ class Stream:
             finally:
                 self.camera_open = False
                 if cap is not None:
-                    await asyncio.to_thread(cap.release)
+                    await asyncio.to_thread(close_camera, cap, saved)
             if self.active.is_set() and not self.stopping:
                 await asyncio.sleep(1)
 
@@ -122,6 +119,7 @@ class Stream:
                         last_palm = captured
                     start = monotonic()
                     landmarks = await asyncio.to_thread(tracker.process, frame)
+                    self.error = None
                     end = monotonic()
                     if landmarks:
                         last_hand = captured
@@ -159,8 +157,6 @@ def create_app(config, stream):
             yield
         finally:
             stream.stopping = True
-            if stream.close_timer:
-                stream.close_timer.cancel()
             stream.active.set()
             infer.cancel()
             await asyncio.gather(capture, infer, return_exceptions=True)

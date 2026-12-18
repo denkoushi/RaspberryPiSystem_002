@@ -80,7 +80,6 @@ function frame(ratio: number, x = 0.5, folded = false) {
 
 function twice(ratio: number) {
   frame(ratio);
-  wait(190);
   frame(ratio);
 }
 
@@ -97,7 +96,6 @@ it.each([true, false])('reserves a folded pinch for fist to palm only with a boa
   if (registered) fireEvent.click(screen.getByText('盤'));
   wait(301);
   frame(0.15, 0.5, true);
-  wait(190);
   frame(0.15, 0.5, true);
   expect(click).toHaveBeenCalledTimes(registered ? 0 : 1);
   twice(1);
@@ -180,7 +178,7 @@ it('interpolates to the measured position without overshooting and stays there o
   expect(near).toBeLessThan(origin);
   expect(cursorX()).toBeCloseTo(origin);
   frame(0.15, 0.4);
-  wait(190);
+  wait(160);
   frame(0.15, 0.4);
   wait(16);
   expect(click).toHaveBeenCalledOnce();
@@ -249,7 +247,7 @@ it('blocks early grips after enable and navigation, and clicks once per release'
     expect(document.querySelector('video')).toBe(video);
     click.mockClear();
     twice(1);
-    wait(299 - 190);
+    wait(299);
     frame(0.15);
     wait(70);
     frame(0.15);
@@ -303,7 +301,7 @@ it('arms in red, expires in 3 seconds and requires the same element twice', () =
   twice(0.15);
   expect(click).not.toHaveBeenCalled();
   twice(1);
-  wait(2999 - 2 * 190);
+  wait(2999);
   twice(0.15);
   expect(click).toHaveBeenCalledOnce();
 });

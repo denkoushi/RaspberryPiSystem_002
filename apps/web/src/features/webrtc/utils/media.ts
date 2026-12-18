@@ -1,6 +1,7 @@
+import { getVideoMedia } from '../../../utils/camera';
+
 /**
  * WebRTC用メディアストリームユーティリティ
- * 既存のcamera.tsとは独立したWebRTC専用の実装
  */
 
 /**
@@ -42,7 +43,7 @@ export async function getVideoStream(deviceId?: string): Promise<MediaStream> {
   };
 
   try {
-    const stream = await navigator.mediaDevices.getUserMedia(constraints);
+    const stream = await getVideoMedia(constraints);
     return stream;
   } catch (error) {
     throw new Error(`カメラへのアクセスに失敗しました: ${error instanceof Error ? error.message : String(error)}`);
@@ -80,7 +81,7 @@ export async function getAudioVideoStream(deviceId?: string): Promise<MediaStrea
   };
 
   try {
-    const stream = await navigator.mediaDevices.getUserMedia(constraints);
+    const stream = await getVideoMedia(constraints);
     return stream;
   } catch (error) {
     throw new Error(`カメラ/マイクへのアクセスに失敗しました: ${error instanceof Error ? error.message : String(error)}`);
