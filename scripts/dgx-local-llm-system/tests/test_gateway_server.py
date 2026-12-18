@@ -1749,7 +1749,7 @@ class BusinessDs41f1214RoutingTests(unittest.TestCase):
             self.calls.append((method, url, body, headers))
             if url.endswith('/system/resource-state'):
                 return 200, json.dumps({'businessRuntime': self.runtime}).encode(), 'application/json'
-            if url.endswith('/v1/models'):
+            if url.split('?')[0].endswith('/v1/models'):
                 return 200, json.dumps({'data': self.models}).encode(), 'application/json'
             return 200, b'{"model":"deepseek-v4.1-flash","choices":[]}', 'application/json'
         self.handler = self.module.make_handler(self.config, proxy)
@@ -1824,6 +1824,23 @@ class BusinessDs41f1214RoutingTests(unittest.TestCase):
         self.assertEqual(status, 200)
         self.assertEqual(self.calls[-1][1], 'http://127.0.0.1:8000/v1/models')
         self.assertEqual(json.loads(body), {'object': 'list', 'data': [{'id': 'system-prod-primary'}]})
+
+    def test_query_string_keeps_routing_and_is_forwarded(self):
+        status, body = self.request('GET', '/v1/models?limit=10')
+        self.assertEqual(status, 200)
+        self.assertEqual(self.calls[-1][1], 'http://127.0.0.1:8000/v1/models?limit=10')
+        self.assertEqual(json.loads(body), {'object': 'list', 'data': [{'id': 'system-prod-primary'}]})
+        response = io.BytesIO()
+        response.status = 200
+        response.headers = {'Content-Type': 'text/event-stream'}
+        response.read1 = Mock(side_effect=[b'data: {"model":"deepseek-v4.1-flash","choices":[]}\n\ndata: [DONE]\n\n', b''])
+        with patch.object(self.module, 'business_urlopen', return_value=response) as upstream:
+            status, body = self.request(path='/v1/chat/completions?foo=1',
+                payload={'model': 'system-prod-primary', 'stream': True, 'messages': []})
+        self.assertEqual(status, 200)
+        self.assertEqual(upstream.call_args.args[0].full_url, 'http://127.0.0.1:8000/v1/chat/completions?foo=1')
+        self.assertIn(b'data: [DONE]', body)
+        self.assertNotIn(b'deepseek-v4.1-flash', body)
 
     def test_wrong_upstream_model_refused(self):
         self.models = [{'id': 'system-prod-primary'}]
