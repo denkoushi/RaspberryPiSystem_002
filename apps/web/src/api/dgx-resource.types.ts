@@ -38,6 +38,7 @@ export type DgxResourceOverview = {
     backendLabel: 'vLLM' | 'llama.cpp' | null;
     quantizationLabel: string | null;
     requiredBytes: number | null;
+    expectedColdStartSec?: number;
     fitAvailableBytes: number | null;
     censored: boolean | null;
     unavailableKind: 'no_storage' | 'disabled' | 'insufficient_memory' | null;

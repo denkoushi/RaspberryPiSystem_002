@@ -121,6 +121,13 @@ prefix / mm / encoder reset 全体の期限は10秒（prefix の false は0.5秒
 rollback はフラグを維持して停止証明→GLM 選択→ready 確認の後に CP / 業務フラグを無効にする。
 Qwen フラグを切る前に、画面で GLM か DeepSeek に切り替えておく（Qwen 選択のまま切ると業務 LLM は自動では戻らず 503 になる）。
 
+業務 DeepSeek V4.1 Flash 1214 (`business_deepseek_v41_flash_1214_tp2`) は
+`BUSINESS_DS41F_1214_SWITCH_ENABLED=false` が既定。Pi5 と DGX の両方でこのフラグと
+`BUSINESS_DEEPSEEK_SWITCH_ENABLED` を有効にし、CP の `supportedBusinessProfileIds` に
+1214 があり、プロファイルが `enabled=true` かつ `available` の場合に選択できる。
+Pi5 では Vault の `vault_api_business_ds41f_1214_switch_enabled`（既定 `false`）で 1214 のフラグを設定する。
+初回起動は約30分、API の起動待ち上限は2160秒。フラグを切る前に GLM または DeepSeek 1017 に切り替え、ready を確認する。
+
 業務 DeepSeek V4.1 Flash 1214 の共用は control / gateway の `DGX_PRIVATE_SHARED_DS41F_1214_ENABLED`（既定 false）で個別に制御する。
 両方に CP と合意した次の値を設定する。既定は両方とも空で、片方でも空または不一致なら証明を出さない。
 
