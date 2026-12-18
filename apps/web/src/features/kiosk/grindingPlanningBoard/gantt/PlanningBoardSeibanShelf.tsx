@@ -473,7 +473,7 @@ export const PlanningBoardSeibanShelf = memo(forwardRef<HTMLDivElement, Props>(f
     // A tap or a tiny wobble keeps the default height formula.
     if (!state.moved && Math.abs(state.startY - event.clientY) < 4) return;
     state.moved = true;
-    state.visual = clampShelfVisualHeight(state.startHeight + state.startY - event.clientY, window.innerHeight, pageZoom(), state.startHeight);
+    state.visual = clampShelfVisualHeight(state.startHeight + state.startY - event.clientY, window.innerHeight, pageZoom());
     element.style.height = `${state.visual / pageZoom()}px`;
   };
   const endResize = (event: PointerEvent<HTMLDivElement>, save: boolean) => {
@@ -481,11 +481,11 @@ export const PlanningBoardSeibanShelf = memo(forwardRef<HTMLDivElement, Props>(f
     if (!state || state.pointerId !== event.pointerId) return;
     resize.current = null;
     event.currentTarget.parentElement?.removeAttribute('data-resizing');
-    if (save && state.moved) saveVisualHeight(state.visual, state.startHeight);
+    if (save && state.moved) saveVisualHeight(state.visual);
     else if (shelfViewport.current) shelfViewport.current.style.height = state.previous;
   };
   return <div ref={ref} data-testid="planning-seiban-shelf" className={clsx('shrink-0 border-t-2 border-slate-600 bg-slate-900', open && 'relative [&[data-resizing]]:border-slate-200')}>
-    {open && <div role="separator" aria-orientation="horizontal" aria-label="製番の棚の高さ" className="absolute inset-x-0 -top-3 z-10 h-4 cursor-ns-resize touch-none"
+    {open && <div role="separator" aria-orientation="horizontal" aria-label="製番の棚の高さ" className="absolute inset-x-0 -top-0.5 z-10 h-2 cursor-ns-resize touch-none"
       onPointerDown={startResize} onPointerMove={moveResize} onPointerUp={event => endResize(event, true)} onPointerCancel={event => endResize(event, false)} onLostPointerCapture={event => endResize(event, true)} />}
     {!open ? <div className="flex items-start">
       <button type="button" aria-label="製番の棚を開く" onClick={() => changeOpen(true)} className="m-1 grid h-11 w-9 shrink-0 place-items-center rounded border border-slate-600 text-slate-200"><Chevron direction="up" /></button>

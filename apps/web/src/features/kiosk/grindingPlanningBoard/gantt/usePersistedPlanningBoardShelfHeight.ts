@@ -9,6 +9,8 @@ export const SHELF_MIN_BODY_HEIGHT = 120;
 export const SHELF_TOOLBAR_HEIGHT = 34;
 const SHELF_BORDER = 2;
 const MAX_WINDOW_RATIO = 0.75;
+/** The default shelf height is capped at 62dvh (see PlanningBoardSeibanShelf). */
+const DEFAULT_MAX_WINDOW_RATIO = 0.62;
 // The page header and the gantt's 192px minimum stay on screen.
 const RESERVED_ABOVE_SHELF = 360;
 
@@ -16,9 +18,10 @@ export const isShelfHeightRatio = (value: unknown): value is number | null =>
   value === null || (typeof value === 'number' && value > 0 && value < 1);
 
 // visual = on-screen pixels (pointer / getBoundingClientRect); layout = CSS style pixels (visual / zoom).
-// `keepUpTo` raises the ceiling so a drag that starts above it (the default height plus chip space) does not jump.
-export function clampShelfVisualHeight(visual: number, innerHeight: number, zoom: number, keepUpTo = 0): number {
-  const max = Math.max(keepUpTo, Math.min(MAX_WINDOW_RATIO * innerHeight, innerHeight - RESERVED_ABOVE_SHELF * zoom) - (SHELF_TOOLBAR_HEIGHT + SHELF_BORDER) * zoom);
+// The ceiling never falls below the default height's own cap (62dvh), so a drag never starts above it.
+export function clampShelfVisualHeight(visual: number, innerHeight: number, zoom: number): number {
+  const max = Math.max(DEFAULT_MAX_WINDOW_RATIO * innerHeight,
+    Math.min(MAX_WINDOW_RATIO * innerHeight, innerHeight - RESERVED_ABOVE_SHELF * zoom) - (SHELF_TOOLBAR_HEIGHT + SHELF_BORDER) * zoom);
   return Math.max(SHELF_MIN_BODY_HEIGHT * zoom, Math.min(max, visual));
 }
 
@@ -35,8 +38,8 @@ export function usePersistedPlanningBoardShelfHeight() {
     window.addEventListener('resize', onResize);
     return () => window.removeEventListener('resize', onResize);
   }, []);
-  const saveVisualHeight = useCallback((visualPx: number, keepUpTo = 0) => {
-    changeRatio(clampShelfVisualHeight(visualPx, window.innerHeight, pageZoom(), keepUpTo) / window.innerHeight);
+  const saveVisualHeight = useCallback((visualPx: number) => {
+    changeRatio(clampShelfVisualHeight(visualPx, window.innerHeight, pageZoom()) / window.innerHeight);
   }, [changeRatio]);
   const heightPx = ratio === null ? null : shelfRatioToLayoutHeight(ratio, window.innerHeight, pageZoom());
   return { heightPx, saveVisualHeight };
