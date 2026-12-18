@@ -2,6 +2,8 @@ import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { Link, MemoryRouter } from 'react-router-dom';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
+import { handLandmarks } from '../../part-measurement/__tests__/handLandmarksFixture';
+
 import { FingerPointerProvider, useFingerInput } from './FingerPointer';
 
 const camera = vi.hoisted(() => vi.fn());
@@ -63,16 +65,14 @@ function wait(ms: number) {
 }
 
 function frame(ratio: number, x = 0.5, folded = false) {
-  const hand = Array.from({ length: 21 }, () => ({ x: 0.5, y: 0.8 }));
-  hand[5] = { x: 0.4, y: 0.6 };
-  hand[17] = { x: 0.6, y: 0.6 };
-  hand[9].y = 0.6;
+  const dx = x - 0.5;
+  const joints: Record<number, { x?: number; y: number }> = { 5: { x: 0.4 + dx, y: 0.6 }, 17: { x: 0.6 + dx, y: 0.6 }, 9: { y: 0.6 } };
   for (const i of [8, 12, 16, 20]) {
-    hand[i - 2].y = 0.6;
-    hand[i].y = folded ? 0.7 : 0.4;
+    joints[i - 2] = { y: 0.6 };
+    joints[i] = { y: folded ? 0.7 : 0.4 };
   }
-  for (const point of hand) point.x += x - 0.5;
-  hand[4] = { x: x + 0.2 * ratio, y: hand[8].y };
+  joints[4] = { x: x + 0.2 * ratio, y: joints[8].y };
+  const hand = handLandmarks({ x: 0.5 + dx, y: 0.8 }, joints);
   act(() => { camera.mock.lastCall![0]({ landmarks: [hand] }); });
 }
 

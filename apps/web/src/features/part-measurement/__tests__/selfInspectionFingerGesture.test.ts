@@ -2,17 +2,17 @@ import { expect, it, vi } from 'vitest';
 
 import { createSelfInspectionFingerGesture } from '../selfInspectionFingerGesture';
 
+import { handLandmarks } from './handLandmarksFixture';
+
 import type { HandLandmarkerResult } from '@mediapipe/tasks-vision';
 
 function pose(folded: number[], categoryName = 'Left'): HandLandmarkerResult {
-  const hand = Array.from({ length: 21 }, () => ({ x: 0.5, y: 0.8, z: 0, visibility: 1 }));
-  hand[5].x = 0.4;
-  hand[17].x = 0.6;
-  hand[5].y = hand[17].y = hand[9].y = 0.65;
+  const joints: Record<number, { x?: number; y: number }> = { 5: { x: 0.4, y: 0.65 }, 17: { x: 0.6, y: 0.65 }, 9: { y: 0.65 } };
   for (const tip of [8, 12, 16, 20]) {
-    hand[tip - 2].y = 0.6;
-    hand[tip].y = folded.includes(tip) ? 0.7 : 0.4;
+    joints[tip - 2] = { y: 0.6 };
+    joints[tip] = { y: folded.includes(tip) ? 0.7 : 0.4 };
   }
+  const hand = handLandmarks({ x: 0.5, y: 0.8, z: 0, visibility: 1 }, joints);
   const handedness = [[{ categoryName, displayName: '', index: 0, score: 1 }]];
   return { landmarks: [hand], worldLandmarks: [], handedness, handednesses: handedness };
 }
