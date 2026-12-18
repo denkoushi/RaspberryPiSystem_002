@@ -4,7 +4,7 @@ import { z } from 'zod';
 import { prisma } from '../../lib/prisma.js';
 import { PART_MEASUREMENT_DRAWING_DIMENSION_MAP_VERSION } from './part-measurement-drawing-dimension-map-payload.js';
 import { getPartMeasurementDrawingOcrService } from './part-measurement-drawing-ocr.service.js';
-import { MEASUREMENT_DECIMAL_PLACES } from './part-measurement-drawing-reference-proposer.js';
+import { MEASUREMENT_DECIMAL_PLACES } from '@raspi-system/shared-types';
 
 export const BASELINE_PLACEMENT_VERSION = 'baseline-v1';
 export const BASELINE_PLACEMENT_RANKING_METHOD = 'baseline';

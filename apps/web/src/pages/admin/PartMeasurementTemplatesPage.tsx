@@ -1,3 +1,4 @@
+import { MEASUREMENT_DECIMAL_PLACES } from '@raspi-system/shared-types';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { type FormEvent, useState } from 'react';
 
@@ -45,7 +46,7 @@ const emptyItem = () => ({
   displayMarker: '',
   unit: '',
   allowNegative: true,
-  decimalPlaces: 3
+  decimalPlaces: MEASUREMENT_DECIMAL_PLACES
 });
 
 export function PartMeasurementTemplatesPage() {

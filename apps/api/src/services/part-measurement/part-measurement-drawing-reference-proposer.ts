@@ -1,3 +1,4 @@
+import { MEASUREMENT_DECIMAL_PLACES } from '@raspi-system/shared-types';
 import { z } from 'zod/v3';
 
 import type { TextChatMessage } from '../inference/ports/text-completion.port.js';
@@ -5,9 +6,6 @@ import { drawingNameFamily, type DimensionMap } from './part-measurement-drawing
 import {
   deterministicReferenceLabel, referenceLimits, type DrawingReferenceValueSource
 } from './part-measurement-drawing-reference-guide.js';
-
-/** 数値項目に保存できる小数の桁数。公差の書き方によらず、測定値を千分台まで受け付ける。 */
-export const MEASUREMENT_DECIMAL_PLACES = 3;
 
 export type ReferencePick = { index: number; source: DrawingReferenceValueSource; label: string };
 export type ReferenceHumanItem = {

@@ -79,14 +79,33 @@ describe('selfInspectionMeasurementValueOptions', () => {
         lowerToleranceRaw: '',
         upperToleranceRaw: '',
         legacyAbsoluteBounds: { lowerLimit: 9.95, upperLimit: 10.05 },
-        decimalPlaces: 1
+        decimalPlaces: 3
       })
     );
     expect(result.mode).toBe('dropdown_and_free');
     if (result.mode === 'dropdown_and_free') {
-      expect(result.options).toEqual(['10.0']);
-      expect(result.options).not.toContain('10.1');
-      expect(result.options).not.toContain('9.9');
+      expect(result.stepLabel).toBe('0.01');
+      expect(result.options[0]).toBe('9.95');
+      expect(result.options.at(-1)).toBe('10.05');
+      expect(result.options).not.toContain('9.94');
+      expect(result.options).not.toContain('10.06');
+    }
+  });
+
+  it('does not use the saved decimal places as the step for legacy absolute bounds', () => {
+    const result = buildSelfInspectionMeasurementValueOptions(
+      pointFixture({
+        nominalRaw: '',
+        lowerToleranceRaw: '',
+        upperToleranceRaw: '',
+        legacyAbsoluteBounds: { lowerLimit: 9, upperLimit: 11 },
+        decimalPlaces: 3
+      })
+    );
+    expect(result.mode).toBe('dropdown_and_free');
+    if (result.mode === 'dropdown_and_free') {
+      expect(result.stepLabel).toBe('0.1');
+      expect(result.options).toHaveLength(21);
     }
   });
 

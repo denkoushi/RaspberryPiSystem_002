@@ -5,6 +5,7 @@ import {
   isInspectionDrawingDepthLabel,
   isInspectionDrawingGaugeJudgement,
   isInspectionDrawingThroughDepthMode,
+  MEASUREMENT_DECIMAL_PLACES,
   normalizeInspectionDrawingDepthMode,
   resolveInspectionDrawingToleranceKindForLabel,
   type InspectionDrawingMeasurementLabelSetting
@@ -24,9 +25,6 @@ import {
 
 import type { PartMeasurementTemplateItemDto } from '../types';
 import type { InspectionDrawingPoint } from './types';
-
-/** 数値項目に保存できる小数の桁数の下限。測定値を千分台まで受け付ける。 */
-const MEASUREMENT_DECIMAL_PLACES = 3;
 
 export function parseDisplayMarkerAsMarkerNo(displayMarker: string | null | undefined): number | null {
   if (displayMarker == null) return null;
@@ -92,7 +90,7 @@ export function createInspectionDrawingPoint(
     upperToleranceRaw: '',
     lowerToleranceRaw: '',
     testValue: '',
-    decimalPlaces: 3
+    decimalPlaces: MEASUREMENT_DECIMAL_PLACES
   };
 }
 
