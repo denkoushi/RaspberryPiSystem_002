@@ -1,6 +1,6 @@
 import { katakanaToHiragana } from '@raspi-system/part-search-core';
 
-import { BLANK_KEY, dakuten, handakuten, nextViewerChars } from '../viewer/viewerSearch';
+import { BLANK_KEY, dakuten, handakuten, nextViewerChars, voicedFollows } from '../viewer/viewerSearch';
 
 import type { TagDeskRow } from '../../../api/domains/tag-desk';
 
@@ -12,8 +12,6 @@ export const emptyTagDeskWords: TagDeskSearchWords = { yomi: '', code: '', org: 
 export type TagDeskSearchEntry = { row: TagDeskRow; yomi: string | null; code: string; org: string };
 
 const SMALL: Record<string, string> = { ぁ: 'あ', ぃ: 'い', ぅ: 'う', ぇ: 'え', ぉ: 'お', っ: 'つ', ゃ: 'や', ゅ: 'ゆ', ょ: 'よ', ゎ: 'わ' };
-const DAKU_BASE: Record<string, string> = {};
-for (const table of [dakuten, handakuten]) for (const [base, voiced] of Object.entries(table)) DAKU_BASE[voiced] = base;
 
 /** Katakana to hiragana, small kana to large, spaces removed. One character in, at most one out. */
 export function normalizeKana(text: string): string {
@@ -83,23 +81,22 @@ export function tagDeskKeyChecker(field: TagDeskSearchField, words: TagDeskSearc
   const last = word.slice(-1);
   const convert = (table: Record<string, string>) =>
     Boolean(table[last]) && entries.some((entry) => matchesTagDeskSearch(entry, words, field) && (entry.yomi ?? '').includes(word.slice(0, -1) + table[last]));
-  let pressable: Set<string> | null = null;
+  // Each answer is worked out once for this search state, then reused on every redraw.
+  const once = <T,>(make: () => T) => {
+    let value: { v: T } | null = null;
+    return () => (value ??= { v: make() }).v;
+  };
+  const next = once(() => nextTagDeskChars(entries, words, field));
   const fixed = new Map<string, () => boolean>([
     ['クリア', () => hasTagDeskWords(words)],
     ['⌫', () => word !== ''],
-    ['゛', () => convert(dakuten)],
-    ['゜', () => convert(handakuten)],
+    ['゛', once(() => convert(dakuten))],
+    ['゜', once(() => convert(handakuten))],
   ]);
   return (key) => {
     const check = fixed.get(key);
     if (check) return check();
-    if (!pressable) {
-      const next = nextTagDeskChars(entries, words, field);
-      pressable = new Set(next);
-      // A voiced character (が) also enables its base key (か), which is pressed before ゛.
-      for (const char of next) if (DAKU_BASE[char]) pressable.add(DAKU_BASE[char]);
-    }
-    return pressable.has(key);
+    return next().has(key) || voicedFollows(next(), key);
   };
 }
 
