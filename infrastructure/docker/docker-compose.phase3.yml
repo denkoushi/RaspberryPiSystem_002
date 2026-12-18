@@ -280,7 +280,7 @@ services:
   business-hermes:
     # M7: defer logging changes; preserve this stateful runtime on unchanged deploys.
     profiles: [business-hermes]
-    image: ${BUSINESS_HERMES_IMAGE:-nousresearch/hermes-agent:v1.0.3@sha256:a573bcc2879965f535d2f4be4dae7165df041f162872afde5ad5d87064682761}
+    image: ${BUSINESS_HERMES_IMAGE:-nousresearch/hermes-agent:v1.0.7@sha256:23c880e74ba785f7a6a39455a712bf2a1d4c798d63aa29034919a1464383c68f}
     restart: unless-stopped
     user: "10000:10000"
     read_only: true
@@ -365,7 +365,7 @@ services:
   business-hermes-chat:
     # M7: defer logging changes; preserve this stateful runtime on unchanged deploys.
     profiles: [business-hermes-chat]
-    image: ${BUSINESS_HERMES_CHAT_IMAGE:-nousresearch/hermes-agent:v1.0.3@sha256:a573bcc2879965f535d2f4be4dae7165df041f162872afde5ad5d87064682761}
+    image: ${BUSINESS_HERMES_CHAT_IMAGE:-nousresearch/hermes-agent:v1.0.7@sha256:23c880e74ba785f7a6a39455a712bf2a1d4c798d63aa29034919a1464383c68f}
     restart: unless-stopped
     user: "10000:10000"
     read_only: true

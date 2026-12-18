@@ -4362,6 +4362,7 @@ class Pi5CanonicalStandardRouteTests(unittest.TestCase):
         self.assertEqual(approved, [
             "nousresearch/hermes-agent:latest@sha256:23d7fdefc42ef4f874938835dcc9543468b45c3fe082415095ab48056c56c32a",
             "nousresearch/hermes-agent:v0.22.5@sha256:9c5561579f3ffdf333401797094ac3a743738d6c25d40f4331c7bf77b694238d",
+            "nousresearch/hermes-agent:v1.0.3@sha256:a573bcc2879965f535d2f4be4dae7165df041f162872afde5ad5d87064682761",
         ])
         environment = Environment(undefined=StrictUndefined)
         environment.filters["bool"] = bool
