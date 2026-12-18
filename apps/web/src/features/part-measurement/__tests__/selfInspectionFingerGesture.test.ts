@@ -117,6 +117,14 @@ function moved(hand: HandLandmarkerResult, dx: number, dy = 0) {
   return frame;
 }
 
+// 手のひらを dx だけ動かし、親指の先を人差し指の先から gap だけ離して寄せ始めた形。
+function approachingPalm(dx: number, gap: number) {
+  const frame = moved(palm, dx);
+  const hand = frame.landmarks[0];
+  hand[4] = { ...hand[8], x: hand[8].x + gap };
+  return frame;
+}
+
 it('starts at the center, ignores fingertip movement and small shakes, and mirrors only x', () => {
   const gesture = createSelfInspectionFingerGesture();
   const x = window.innerWidth / 2;
@@ -242,10 +250,7 @@ it('restores the aim and target before closing only for a short, small drift', (
   for (const dx of [0.04, 0.08]) {
     const gesture = createSelfInspectionFingerGesture();
     const start = gesture(palm, 0, false, () => original)!;
-    const approaching = moved(palm, dx);
-    const hand = approaching.landmarks[0];
-    hand[4] = { ...hand[8], x: hand[8].x + 0.06 };
-    const drift = gesture(approaching, 190, false, () => adjacent)!;
+    const drift = gesture(approachingPalm(dx, 0.06), 190, false, () => adjacent)!;
     expect(drift.x).toBeLessThan(start.x);
     expect(drift.target).toBe(adjacent);
     const { x, target } = dx === 0.04 ? start : drift;
@@ -290,20 +295,23 @@ it('uses the smoothed 190 ms interval as a floor when results arrive in a burst'
   expect(step(300)).toBeGreaterThan(step(190));
 });
 
-it.each([true, false])('keeps the agent target at the onset of finger approach (moved before pinch: %s)', (intentional) => {
+// 中央の左 boundary px より左が b、それ以外が a。撮影時刻を付けて同じ受信時刻で判定し(同時に届いても撮影間隔で判定する)、
+// 33ms おきの手のひら7コマで a を指していることを確かめてから返す。
+function agentButtons(boundary: number) {
   const gesture = createSelfInspectionFingerGesture();
   const a = document.createElement('button');
   const b = document.createElement('button');
-  const resolve = (x: number) => x < window.innerWidth / 2 - 3 ? b : a;
-  // 同時に届いても撮影間隔で判定する。
+  const resolve = (x: number) => x < window.innerWidth / 2 - boundary ? b : a;
   const frame = (hand: HandLandmarkerResult, capturedAt: number) => gesture({ ...hand, capturedAt }, 500, false, resolve)!;
-  for (let at = 0; at <= 200; at += 33) expect(frame(palm, at).target).toBe(a);
+  for (let i = 0; i <= 6; i++) expect(frame(palm, i * 33).target).toBe(a);
+  return { a, b, frame };
+}
+
+it.each([true, false])('keeps the agent target at the onset of finger approach (moved before pinch: %s)', (intentional) => {
+  const { a, b, frame } = agentButtons(3);
   const aim = frame(moved(palm, intentional ? 0.025 : 0), 231);
   expect(aim.target).toBe(intentional ? b : a);
-  const approaching = moved(palm, 0.025);
-  const hand = approaching.landmarks[0];
-  hand[4] = { ...hand[8], x: hand[8].x + 0.07 };
-  expect(frame(approaching, 264).target).toBe(b);
+  expect(frame(approachingPalm(0.025, 0.07), 264).target).toBe(b);
   for (let i = 0; i <= 7; i++) {
     const hit = frame(moved(i === 3 ? palm : pinch, 0.025), 297 + i * 33);
     expect(hit).toMatchObject({ x: aim.x, target: aim.target, pinchStart: i === 6 });
@@ -314,18 +322,8 @@ it.each([true, false])('keeps the agent target at the onset of finger approach (
 });
 
 it('selects the destination when the fingers keep approaching while moving between buttons', () => {
-  const gesture = createSelfInspectionFingerGesture();
-  const a = document.createElement('button');
-  const b = document.createElement('button');
-  const resolve = (x: number) => x < window.innerWidth / 2 - 40 ? b : a;
-  const frame = (hand: HandLandmarkerResult, capturedAt: number) => gesture({ ...hand, capturedAt }, 500, false, resolve)!;
-  for (let i = 0; i <= 6; i++) expect(frame(palm, i * 33).target).toBe(a);
-  for (let i = 1; i <= 14; i++) {
-    const approaching = moved(palm, i * 0.009);
-    const hand = approaching.landmarks[0];
-    hand[4] = { ...hand[8], x: hand[8].x + 0.15 - i * 0.007 };
-    frame(approaching, (6 + i) * 33);
-  }
+  const { b, frame } = agentButtons(40);
+  for (let i = 1; i <= 14; i++) frame(approachingPalm(i * 0.009, 0.15 - i * 0.007), (6 + i) * 33);
   const closed = moved(pinch, 14 * 0.009);
   for (let i = 21; i < 27; i++) frame(closed, i * 33);
   expect(frame(closed, 27 * 33)).toMatchObject({ target: b, pinchStart: true });
