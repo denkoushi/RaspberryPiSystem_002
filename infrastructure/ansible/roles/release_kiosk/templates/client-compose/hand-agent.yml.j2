@@ -9,7 +9,7 @@
     security_opt: ["no-new-privileges:true"]
     cap_drop: ["ALL"]
     # No cap_add: V4L2 open/ioctl needs no capabilities; video grants device access.
-    group_add: [{{ release_kiosk_video_group.ansible_facts.getent_group.video[1] | mandatory(msg='Hardened agents require host video GID from agents_hardened_prep prepare') | to_json }}]
+    group_add: [{{ (release_kiosk_hardened_gids | mandatory(msg='Hardened agents require host GIDs from agents_hardened_prep prepare')).video | mandatory(msg='Hardened agents require host video GID from agents_hardened_prep prepare') | to_json }}]
     device_cgroup_rules:
       - "c 81:* rw"
 {% else %}

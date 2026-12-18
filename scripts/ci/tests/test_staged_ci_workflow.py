@@ -327,7 +327,8 @@ class StagedCiWorkflowTests(unittest.TestCase):
             "needs.change-classification.outputs.pi4_agent_matrix != '[]'",
             publish,
         )
-        self.assertIn("platforms: linux/arm64,linux/arm/v7", publish)
+        self.assertIn("platforms: ${{ matrix.platforms }}", publish)
+        self.assertIn("if: contains(matrix.platforms, 'linux/arm/v7')", publish)
         self.assertIn("packages: write", publish)
         self.assertRegex(publish, r"docker/setup\-qemu\-action@[0-9a-f]{40}")
         self.assertIn("id: publish", publish)

@@ -307,6 +307,7 @@ class ClassifyChangesTests(unittest.TestCase):
         expected = {
             "infrastructure/docker/Dockerfile.nfc-agent": "nfc-agent",
             "infrastructure/docker/Dockerfile.barcode-agent": "barcode-agent",
+            "infrastructure/docker/Dockerfile.hand-agent": "hand-agent",
             "infrastructure/docker/Dockerfile.torque-agent": "torque-agent",
         }
         for path, service in expected.items():
@@ -321,12 +322,13 @@ class ClassifyChangesTests(unittest.TestCase):
                 self.assertEqual(result["releasePair"], service == "torque-agent")
                 self.assertEqual(self.pi4_services(result), {service})
                 self.assertEqual(result["pi4AgentServices"], [service])
-                self.assertEqual(len(result["pi4AgentMatrix"]), 2)
+                self.assertEqual(len(result["pi4AgentMatrix"]), 1 if service == "hand-agent" else 2)
 
     def test_pi4_agent_source_and_non_image_client_paths_select_affected_services(self) -> None:
         expected = {
             "clients/nfc-agent/nfc_agent/main.py": "nfc-agent",
             "clients/barcode-agent/barcode_agent/main.py": "barcode-agent",
+            "clients/hand-agent/hand_agent/main.py": "hand-agent",
             "clients/torque-agent/torque_agent/main.py": "torque-agent",
         }
         for path, service in expected.items():
@@ -336,7 +338,7 @@ class ClassifyChangesTests(unittest.TestCase):
                 self.assertEqual(result["pi4AgentServices"], [service])
                 self.assertEqual(
                     {item["platform"] for item in result["pi4AgentMatrix"]},
-                    {"linux/arm64", "linux/arm/v7"},
+                    {"linux/arm64"} if service == "hand-agent" else {"linux/arm64", "linux/arm/v7"},
                 )
 
         # Tests and docs of the status agent are not copied to a kiosk.
@@ -387,7 +389,7 @@ class ClassifyChangesTests(unittest.TestCase):
                 result = self.classify(Change("M", path))
                 self.assertEqual(
                     result["pi4AgentServices"],
-                    ["barcode-agent", "nfc-agent", "torque-agent"],
+                    ["barcode-agent", "hand-agent", "nfc-agent", "torque-agent"],
                 )
                 self.assertTrue(result["releasePair"])
                 self.assertFalse(result["fullSuite"])
@@ -516,9 +518,10 @@ class ClassifyChangesTests(unittest.TestCase):
         self.assertEqual(self.pi4_services(dockerignore), {
             "nfc-agent",
             "barcode-agent",
+            "hand-agent",
             "torque-agent",
         })
-        self.assertEqual(len(dockerignore["pi4AgentMatrix"]), 6)
+        self.assertEqual(len(dockerignore["pi4AgentMatrix"]), 7)
 
     def test_workflow_unknown_delete_and_rename_fail_closed(self) -> None:
         cases = (
@@ -537,7 +540,7 @@ class ClassifyChangesTests(unittest.TestCase):
                 self.assertTrue(result["dockerWeb"])
                 self.assertTrue(result["releasePair"])
                 self.assertTrue(result["failClosedReasons"])
-                self.assertEqual(len(result["pi4AgentMatrix"]), 6)
+                self.assertEqual(len(result["pi4AgentMatrix"]), 7)
 
         local_contract = self.classify(
             Change("M", "scripts/ci/run-deploy-contracts-local.sh")
@@ -582,7 +585,7 @@ class ClassifyChangesTests(unittest.TestCase):
                 self.assertTrue(result["fullSuite"])
                 self.assertEqual(
                     self.pi4_services(result),
-                    {"nfc-agent", "barcode-agent", "torque-agent"},
+                    {"nfc-agent", "barcode-agent", "torque-agent", "hand-agent"},
                 )
                 self.assertTrue(result["releasePair"])
 
@@ -631,7 +634,7 @@ class ClassifyChangesTests(unittest.TestCase):
                 'docker_matrix=[{"dockerfile":"./infrastructure/docker/Dockerfile.api","image":"api","tag":"raspisys-api:ci"},{"dockerfile":"./infrastructure/docker/Dockerfile.web","image":"web","tag":"raspisys-web:ci"}]',
                 "pi4_agent_matrix=[]",
                 "pi4_agent_services=[]",
-                'pi4_agent_publish_matrix=[{"dockerfile":"infrastructure/docker/Dockerfile.nfc-agent","repository":"raspisys-nfc-agent","service":"nfc-agent"},{"dockerfile":"infrastructure/docker/Dockerfile.barcode-agent","repository":"raspisys-barcode-agent","service":"barcode-agent"},{"dockerfile":"infrastructure/docker/Dockerfile.torque-agent","repository":"raspisys-torque-agent","service":"torque-agent"}]',
+                'pi4_agent_publish_matrix=[{"dockerfile":"infrastructure/docker/Dockerfile.nfc-agent","platforms":"linux/arm64,linux/arm/v7","repository":"raspisys-nfc-agent","service":"nfc-agent"},{"dockerfile":"infrastructure/docker/Dockerfile.barcode-agent","platforms":"linux/arm64,linux/arm/v7","repository":"raspisys-barcode-agent","service":"barcode-agent"},{"dockerfile":"infrastructure/docker/Dockerfile.torque-agent","platforms":"linux/arm64,linux/arm/v7","repository":"raspisys-torque-agent","service":"torque-agent"},{"dockerfile":"infrastructure/docker/Dockerfile.hand-agent","platforms":"linux/arm64","repository":"raspisys-hand-agent","service":"hand-agent"}]',
             ],
         )
         markdown = render_markdown(result)

@@ -29,14 +29,86 @@ function mockCamera() {
 }
 
 beforeEach(() => {
+  vi.stubGlobal('WebSocket', undefined);
   vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(null);
   vi.spyOn(HTMLMediaElement.prototype, 'play').mockResolvedValue(undefined);
 });
 
 afterEach(() => {
+  vi.useRealTimers();
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
   vi.clearAllMocks();
+});
+
+function mockAgent() {
+  const ws = {
+    onmessage: null as ((event: { data: string | Blob }) => void) | null,
+    onclose: null as (() => void) | null,
+    close: vi.fn()
+  };
+  const connect = vi.fn(function () { return ws; });
+  vi.stubGlobal('WebSocket', connect);
+  const send = (data: string | Blob) => ws.onmessage?.({ data });
+  return { ws, connect, send };
+}
+
+it.each(['timeout', 'disconnect'])('starts browser detection once on agent %s', async (reason) => {
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+  const { ws, connect, send } = mockAgent();
+  getUserMedia.mockResolvedValue(mockCamera().stream);
+  const view = render(<Camera />);
+  expect(connect).toHaveBeenCalledWith('ws://localhost:7074/stream');
+  send(JSON.stringify({ type: 'status' }));
+  await vi.advanceTimersByTimeAsync(1499);
+  expect(getUserMedia).not.toHaveBeenCalled();
+  expect(create).not.toHaveBeenCalled();
+  if (reason === 'disconnect') {
+    send(JSON.stringify({ type: 'hand', width: 320, height: 240, landmarks: [], worldLandmarks: [] }));
+    await vi.advanceTimersByTimeAsync(1500);
+    expect(onFrame).toHaveBeenCalledWith(expect.objectContaining({ landmarks: [], worldLandmarks: [] }));
+    expect(getUserMedia).not.toHaveBeenCalled();
+    expect(create).not.toHaveBeenCalled();
+    ws.onclose!();
+  } else {
+    await vi.advanceTimersByTimeAsync(1);
+  }
+  expect(ws.close).toHaveBeenCalledOnce();
+  await vi.waitFor(() => expect(getUserMedia).toHaveBeenCalledOnce());
+  await vi.advanceTimersByTimeAsync(3000);
+  expect(create).toHaveBeenCalledOnce();
+  expect(connect).toHaveBeenCalledOnce();
+  view.unmount();
+});
+
+it('converts agent coordinates and releases each JPEG and the socket without starting browser detection', () => {
+  const { ws, send } = mockAgent();
+  const revoke = vi.fn();
+  vi.stubGlobal('URL', class extends URL {
+    static createObjectURL = vi.fn().mockReturnValueOnce('blob:first').mockReturnValueOnce('blob:second');
+    static revokeObjectURL = revoke;
+  });
+  const view = render(<Camera />);
+  const video = view.container.querySelector('video')!;
+  const points = Array(21).fill([0.2, 0.3, -0.1]);
+  const world = Array(21).fill([0.01, 0.02, -0.03]);
+  const packet = JSON.stringify({ type: 'hand', width: 320, height: 240, landmarks: points, worldLandmarks: world });
+  send(packet);
+  const result = onFrame.mock.calls[0][0];
+  expect(result.landmarks[0][8]).toMatchObject({ x: 0.2, y: 0.3, z: -0.1 });
+  expect(result.worldLandmarks[0][8]).toMatchObject({ x: 0.01, y: 0.02, z: -0.03 });
+  expect(result.heightOverWidth).toBe(0.75);
+  send(new Blob());
+  expect(video.poster).toBe('blob:first');
+  send(packet);
+  send(new Blob());
+  expect(video.poster).toBe('blob:second');
+  expect(revoke).toHaveBeenCalledWith('blob:first');
+  view.unmount();
+  expect(revoke).toHaveBeenCalledWith('blob:second');
+  expect(ws.close).toHaveBeenCalledOnce();
+  expect(getUserMedia).not.toHaveBeenCalled();
+  expect(create).not.toHaveBeenCalled();
 });
 
 it.each(['pagehide', 'ended', 'deviceId'])('transfers one bitmap at a time and closes a late capture on %s', async (reason) => {

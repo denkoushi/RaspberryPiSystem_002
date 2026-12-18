@@ -1,0 +1,38 @@
+---
+- name: Ensure hand agent .env directory exists
+  ansible.builtin.file:
+    path: "{{ repo_path }}/clients/hand-agent"
+    state: directory
+    mode: '0755'
+  when: terminal_release_mode | default('full') == 'full'
+
+- name: Check hand agent directory before release
+  ansible.builtin.stat:
+    path: "{{ repo_path }}/clients/hand-agent"
+  register: hand_agent_directory
+  when: terminal_release_mode | default('full') == 'release-only'
+
+- name: Require hand agent directory before release
+  ansible.builtin.assert:
+    that:
+      - hand_agent_directory.stat.exists | default(false)
+      - hand_agent_directory.stat.isdir | default(false)
+    fail_msg: hand-agent directory is missing; provision the terminal before release.
+  when: terminal_release_mode | default('full') == 'release-only'
+
+- name: Deploy hand agent environment variables
+  ansible.builtin.template:
+    src: "{{ role_path }}/../../templates/hand-agent.env.j2"
+    dest: "{{ repo_path }}/clients/hand-agent/.env"
+    owner: "{{ ansible_user }}"
+    group: "{{ ansible_user }}"
+    mode: '0600'
+  register: hand_agent_env_result
+
+- name: Include hand environment changes in lifecycle selection
+  ansible.builtin.set_fact:
+    hand_agent_runtime_recreate_needed: >-
+      {{
+        hand_agent_runtime_recreate_needed | default(true) | bool
+        or hand_agent_env_result.changed | default(false) | bool
+      }}

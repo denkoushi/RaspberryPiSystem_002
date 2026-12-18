@@ -41,6 +41,7 @@ class AgentHandler(BaseHTTPRequestHandler):
             return
         body = json.dumps(
             {
+                "cameraOpen": False,
                 "readerConnected": type(self).reader_connected,
                 "message": "ready",
                 "restPort": type(self).port,
@@ -83,12 +84,12 @@ class TerminalAgentHealthProbeTest(unittest.TestCase):
         path.write_text("#!/usr/bin/env bash\nset -euo pipefail\n" + body, encoding="utf-8")
         path.chmod(0o755)
 
-    def _run(self) -> subprocess.CompletedProcess[str]:
+    def _run(self, agent="barcode-agent") -> subprocess.CompletedProcess[str]:
         return subprocess.run(
             [
                 str(PROBE),
                 "--agent",
-                "barcode-agent",
+                agent,
                 "--port",
                 str(self.server.server_port),
                 "--repository",
@@ -124,14 +125,16 @@ class TerminalAgentHealthProbeTest(unittest.TestCase):
     def test_running_container_and_live_status_contract_emit_exact_marker(self):
         self._docker("printf '%064d\\n' 0 | tr 0 a\n")
 
-        result = self._run()
-
-        self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(
-            result.stdout.strip(),
-            f"TERMINAL_AGENT_HEALTH_OK:barcode-agent:{self.server.server_port}",
-        )
-        self.assertEqual(AgentHandler.requests, 2)
+        for agent in ("barcode-agent", "hand-agent"):
+            with self.subTest(agent=agent):
+                AgentHandler.requests = 0
+                result = self._run(agent)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(
+                    result.stdout.strip(),
+                    f"TERMINAL_AGENT_HEALTH_OK:{agent}:{self.server.server_port}",
+                )
+                self.assertEqual(AgentHandler.requests, 2)
 
     def test_container_death_before_final_observation_fails_before_endpoint(self):
         self._docker("exit 0\n")

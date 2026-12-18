@@ -90,10 +90,12 @@ class ClientAgentContractMatrixTest(unittest.TestCase):
         legacy_mounts = {
             "nfc-agent": ["nfc-agent-data:/data", "/run/pcscd:/run/pcscd:ro"],
             "barcode-agent": None,
+            "hand-agent": None,
             "torque-agent": ["torque-agent-data:/data", "/dev/input:/dev/input",
                              "/run/torque-bluetooth-guard:/run/torque-bluetooth-guard"],
         }
         hardened_contract = {
+            "hand-agent": (["44"], ["c 81:* rw"], ["/dev:/dev:ro"]),
             "nfc-agent": (["64", "996"], ["c 189:* rw", "c 13:* rw"],
                           ["nfc-agent-data:/data", "nfc-agent-data:/app/nfc-agent/data",
                            "/run/pcscd:/run/pcscd:ro",
@@ -105,7 +107,7 @@ class ClientAgentContractMatrixTest(unittest.TestCase):
         }
         # Every service selection in both modes, including a missing inventory
         # variable and string booleans as Ansible accepts them.
-        for size in range(1, 4):
+        for size in range(1, len(hardened_contract) + 1):
             for selected in itertools.combinations(hardened_contract, size):
                 for value in (None, False, True, "false", "true"):
                     variables = {} if value is None else {"client_agents_hardened": value}
@@ -122,12 +124,12 @@ class ClientAgentContractMatrixTest(unittest.TestCase):
                             if gids is not None:
                                 render_variables["release_kiosk_hardened_gids"] = gids
                             # Missing input only affects services requiring that group.
-                            if gids and "nfc-agent" not in selected and "torque-agent" not in selected:
+                            if gids and selected == ("barcode-agent",):
                                 continue
                             with self.assertRaisesRegex(UndefinedError, "Hardened agents require host"):
                                 template.render(**render_variables)
                         render_variables["release_kiosk_hardened_gids"] = {
-                            "plugdev": "64", "dialout": "24", "input": "996",
+                            "plugdev": "64", "dialout": "24", "input": "996", "video": "44",
                         }
                     rendered = yaml.safe_load(template.render(**render_variables))
                     self.assertEqual(set(rendered["services"]), set(selected))

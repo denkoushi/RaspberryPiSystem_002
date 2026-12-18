@@ -51,6 +51,23 @@
       "peripheralDisconnect": {"signal": "runtime", "alert": false},
       "displayNames": {"adminChip": "トルク", "notice": "トルク測定器"},
       "statusSignals": ["endpoint"]
+    },
+    "hand-agent": {
+      "composeService": "hand-agent",
+      "runtimeEnvPath": "/opt/RaspberryPiSystem_002/clients/hand-agent/.env",
+      "envTemplate": "infrastructure/ansible/templates/hand-agent.env.j2",
+      "portPolicy": "configurable",
+      "defaultPort": 7074,
+      "portEnvironment": "REST_PORT",
+      "portVariable": "hand_agent_rest_port",
+      "healthEndpoint": "/api/agent/status",
+      "responseValidator": "hand-agent-status-v1",
+      "component": "hand-agent",
+      "hostSelector": {"hostVar": "hand_agent_enabled", "match": "true"},
+      "shortName": "hand",
+      "peripheralDisconnect": {"signal": "camera", "alert": false},
+      "displayNames": {"adminChip": "手認識", "notice": "手認識カメラ"},
+      "statusSignals": ["endpoint"]
     }
   }
 }

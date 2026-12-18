@@ -42,6 +42,20 @@ services:
       - ../../clients/barcode-agent/.env
     restart: unless-stopped
 
+  hand-agent:
+    logging: *default-logging
+    profiles:
+      - hand
+    build:
+      context: ../..
+      dockerfile: infrastructure/docker/Dockerfile.hand-agent
+    network_mode: host
+    user: "0:0"
+    privileged: true
+    env_file:
+      - ../../clients/hand-agent/.env
+    restart: unless-stopped
+
   torque-agent:
     logging: *default-logging
     profiles:

@@ -105,7 +105,7 @@ class ClientAgentsHardenedPrepTest(unittest.TestCase):
                     if task['name'] == 'Read numeric groups required by enabled agents')
         self.assertEqual(task['when'], 'item.services | intersect(release_kiosk_enabled_services) | length > 0')
         self.assertEqual({item['name']: item['services'] for item in task['loop']}, {
-            'plugdev': ['nfc-agent'], 'dialout': ['barcode-agent'],
+            'plugdev': ['nfc-agent'], 'dialout': ['barcode-agent'], 'video': ['hand-agent'],
             'input': ['nfc-agent', 'torque-agent'],
         })
 

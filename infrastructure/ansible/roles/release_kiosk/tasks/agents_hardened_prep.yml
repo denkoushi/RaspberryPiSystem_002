@@ -21,6 +21,7 @@
       loop:
         - {name: plugdev, services: ['nfc-agent']}
         - {name: dialout, services: ['barcode-agent']}
+        - {name: video, services: ['hand-agent']}
         - {name: input, services: ['nfc-agent', 'torque-agent']}
       when: item.services | intersect(release_kiosk_enabled_services) | length > 0
       register: release_kiosk_hardened_groups
@@ -47,13 +48,6 @@
       when: not (item.skipped | default(false))
       loop_control:
         label: "{{ item.item.name }}"
-
-    - name: Resolve the video group for the hand camera
-      ansible.builtin.getent:
-        database: group
-        key: video
-      register: release_kiosk_video_group
-      when: "'hand-agent' in release_kiosk_enabled_services"
 
     - name: Inspect the host PC/SC socket permissions
       ansible.builtin.stat:

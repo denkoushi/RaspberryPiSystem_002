@@ -367,6 +367,7 @@ class StagingInventoryBoundaryTest(unittest.TestCase):
                             f"{GHCR_NAMESPACE}/raspisys-nfc-agent:{STANDARD_SHA}",
                             f"{GHCR_NAMESPACE}/raspisys-barcode-agent:{STANDARD_SHA}",
                             f"{GHCR_NAMESPACE}/raspisys-torque-agent:{STANDARD_SHA}",
+                            f"{GHCR_NAMESPACE}/raspisys-hand-agent:{STANDARD_SHA}",
                         ],
                     },
                 ],
