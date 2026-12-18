@@ -498,7 +498,8 @@ export function usePlanningBoardWriteQueue(options: Options) {
                 uncheckedFseibans: result.uncheckedFseibans ?? current.confirmedOrder?.uncheckedFseibans ?? latest.current.uncheckedFseibans ?? [],
                 sourceRevision: current.sourceRevision, stale };
             }
-            if (next.skipBoardRefresh && next.affectsLoad === false) {
+            // Test bars come back only for lanes that mix them; the test-bar overlay is kept by the read, so those still read.
+            if (next.skipBoardRefresh && next.affectsLoad === false && !result.testBars) {
               for (const item of result.items ?? []) current.unreadSaves.add(item.itemId);
               latest.current.invalidateBoard?.();
             } else needsRefresh = true;

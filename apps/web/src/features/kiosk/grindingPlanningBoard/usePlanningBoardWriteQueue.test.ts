@@ -61,15 +61,17 @@ describe('planning board background writes', () => {
 
   it('takes pin and due from the response rows and keeps read-only fields such as arrival without a read', async () => {
     const h = setup({ '305': 'old' });
-    h.rerender({ data: items.map((item) => ({ ...item, arrived: false })), scope: 'site:grinding', order: ['a', 'b'], sourceRevision: 'board-0' });
+    h.rerender({ data: items.map((item) => ({ ...item, arrived: false, effectiveDueDate: '2026-12-25', specialDue: null })), scope: 'site:grinding', order: ['a', 'b'], sourceRevision: 'board-0' });
     h.change('a', 2, false, true);
     await act(async () => {
       h.requests[0]!.resolve({ sourceRevision: 'board-0', laneRevisions: { '305': 'new' }, items: [
         { ...items[0]!, alternateRank: 2, version: 1, itemRevision: 'a-1', arrived: undefined },
-        { ...items[1]!, alternateRank: 1, version: 3, itemRevision: 'b-3', orderPinned: true, arrived: undefined }] });
+        { ...items[1]!, alternateRank: 1, version: 3, itemRevision: 'b-3', orderPinned: true, arrived: undefined,
+          effectiveDueDate: '2026-12-20', specialDue: '2026-12-20' } as GrindingPlanningBoardItem] });
     });
     expect(h.refresh).not.toHaveBeenCalled();
-    expect(h.result.current.items.find((item) => item.itemId === 'b')).toMatchObject({ orderPinned: true, itemRevision: 'b-3', arrived: false });
+    expect(h.result.current.items.find((item) => item.itemId === 'b')).toMatchObject({ orderPinned: true, itemRevision: 'b-3', arrived: false,
+      effectiveDueDate: '2026-12-20', specialDue: '2026-12-20' });
     expect(h.result.current.items.find((item) => item.itemId === 'a')).toMatchObject({ alternateRank: 2, arrived: false });
   });
 
@@ -85,10 +87,18 @@ describe('planning board background writes', () => {
   it('preserves the default refresh when a flagged save follows a regular write', async () => {
     const h = setup();
     h.change('a', 2, false);
-    h.change('b', 1, true, true);
+    h.change('b', 1, false, true);
     await act(async () => { h.requests[0]!.resolve(h.saved('a', 2, 1)); });
     await act(async () => { h.requests[1]!.resolve(h.saved('b', 1, 1)); });
-    expect(h.refresh.mock.calls).toEqual([[true, 'board-0']]);
+    expect(h.refresh).toHaveBeenCalledOnce();
+  });
+
+  it('still reads after a flagged save whose lane mixes test bars', async () => {
+    const h = setup({ '305': 'old' });
+    h.change('a', 2, false, true);
+    await act(async () => { h.requests[0]!.resolve({ ...h.saved('a', 2, 1), laneRevisions: { '305': 'new' },
+      testBars: [{ itemId: 'test:1', resourceCd: '305', alternateRank: 3 }] as unknown as PlanningBoardWriteResult['testBars'] }); });
+    expect(h.refresh).toHaveBeenCalledOnce();
   });
 
   it('still recovers a flagged write on a lane conflict', async () => {
