@@ -126,22 +126,35 @@ function FingerPointer({ deviceId, board, onStop }: {
     dispatchClick(target);
   }
 
-  // 判定と枠は One Euro / pinchOrigin の座標のまま、印だけを検出間隔に合わせて動かす。
-  const motion = useRef({
-    at: -Infinity, duration: 0, pending: false, pinching: false,
-    x: 0, y: 0, fromX: 0, fromY: 0, toX: 0, toY: 0, lastX: 0, lastY: 0
-  });
+  // 判定と枠は One Euro / pinchOrigin の座標のまま、印だけを動かす。
+  // Pi4 では検出1回に約150ms かかるので、検出の合間は直近の速度で先へ進め(最大で間隔の半分・40px)、
+  // 30ms のならしで新しい検出につなぐ。止まった指での行き過ぎは 40px 以内。
+  const motion = useRef({ active: false, snap: true, pinching: false, at: 0, dt: 0, px: 0, py: 0, vx: 0, vy: 0, x: 0, y: 0 });
   useLayoutEffect(() => {
     idleTimer.current = window.setTimeout(onStop, 300_000);
     const m = motion.current;
+    let last = performance.now();
     let request = requestAnimationFrame(function step() {
-      if (m.pending && cursor.current) {
-        const t = m.duration ? Math.min(1, (performance.now() - m.at) / m.duration) : 1;
-        m.x = m.fromX + (m.toX - m.fromX) * t;
-        m.y = m.fromY + (m.toY - m.fromY) * t;
-        cursor.current.style.transform = `translate(${m.x}px, ${m.y}px) scale(${m.pinching ? 0.7 : 1})`;
-        m.pending = t < 1;
+      const now = performance.now();
+      if (m.active && cursor.current) {
+        const ahead = Math.min(Math.max(0, now - m.at), m.dt / 2);
+        let lx = m.vx * ahead;
+        let ly = m.vy * ahead;
+        const length = Math.hypot(lx, ly);
+        if (length > 40) { lx *= 40 / length; ly *= 40 / length; }
+        const tx = Math.max(0, Math.min(window.innerWidth, m.px + lx));
+        const ty = Math.max(0, Math.min(window.innerHeight, m.py + ly));
+        const a = m.snap ? 1 : 1 - Math.exp(-(now - last) / 30);
+        m.snap = false;
+        const x = m.x + (tx - m.x) * a;
+        const y = m.y + (ty - m.y) * a;
+        if (Math.abs(x - m.x) + Math.abs(y - m.y) > 0.05 || a === 1) {
+          m.x = x;
+          m.y = y;
+          cursor.current.style.transform = `translate(${x}px, ${y}px) scale(${m.pinching ? 0.7 : 1})`;
+        }
       }
+      last = now;
       request = requestAnimationFrame(step);
     });
     return () => {
@@ -160,8 +173,7 @@ function FingerPointer({ deviceId, board, onStop }: {
     const hit = gesture(result, now, !!root, (x, y, current) => fingerTarget(x, y, current, root),
       `${route}:${listener?.scope ?? ''}`);
     if (!hit) {
-      motion.current.at = -Infinity;
-      motion.current.pending = false;
+      motion.current.active = false;
       disarm();
       listener?.onFrame(null, now);
       showTarget(null);
@@ -171,8 +183,7 @@ function FingerPointer({ deviceId, board, onStop }: {
     idleTimer.current = window.setTimeout(onStop, 300_000);
     window.clearTimeout(hideTimer.current);
     hideTimer.current = window.setTimeout(() => {
-      motion.current.at = -Infinity;
-      motion.current.pending = false;
+      motion.current.active = false;
       if (cursor.current) cursor.current.hidden = true;
       showTarget(null);
     }, 400);
@@ -180,21 +191,17 @@ function FingerPointer({ deviceId, board, onStop }: {
     cursor.current.hidden = false;
     const m = motion.current;
     const dt = now - m.at;
-    // 初回・手の再捕捉・つまみ中は直ちに判定位置に合わせる。
-    m.duration = !hit.pinching && dt > 0 && dt <= 300 ? dt : 0;
-    const dx = hit.x - m.lastX;
-    const dy = hit.y - m.lastY;
-    // 速度 × 検出間隔の 1/3。急停止時の戻りは 6px 以内に抑える。
-    const lead = m.duration && !m.pinching ? Math.min(1 / 3, 6 / Math.hypot(dx, dy)) : 0;
-    m.fromX = m.duration ? m.x : hit.x;
-    m.fromY = m.duration ? m.y : hit.y;
-    m.toX = Math.max(0, Math.min(window.innerWidth, hit.x + dx * lead));
-    m.toY = Math.max(0, Math.min(window.innerHeight, hit.y + dy * lead));
-    m.lastX = hit.x;
-    m.lastY = hit.y;
+    // 初回・手の再捕捉・つまみ中は先読みせず、判定位置にすぐ合わせる。
+    const follow = m.active && !hit.pinching && dt > 0 && dt <= 300;
+    m.vx = follow ? (hit.x - m.px) / dt : 0;
+    m.vy = follow ? (hit.y - m.py) / dt : 0;
+    m.dt = follow ? dt : 0;
+    m.snap = !follow;
+    m.px = hit.x;
+    m.py = hit.y;
     m.at = now;
     m.pinching = hit.pinching;
-    m.pending = true;
+    m.active = true;
     if (hit.pinching) cursor.current.dataset.pinching = '';
     else delete cursor.current.dataset.pinching;
     cursor.current.style.backgroundColor = hit.pinching ? '#38bdf8' : 'rgb(56 189 248 / 25%)';

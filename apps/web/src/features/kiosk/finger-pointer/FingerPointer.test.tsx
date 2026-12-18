@@ -133,7 +133,7 @@ it.each(['pointerdown', 'mousedown'])('runs onMouseDown and click but skips focu
   expect(click).toHaveBeenCalledOnce();
 });
 
-it('moves throughout the detection interval and snaps to the unpredicted pinch origin', () => {
+it('keeps moving ahead between detections within 40px and snaps to the unpredicted pinch origin', () => {
   const at = vi.fn((_x: number) => target);
   Object.defineProperty(document, 'elementFromPoint', { configurable: true, value: at });
   wait(320);
@@ -147,13 +147,12 @@ it('moves throughout the detection interval and snaps to the unpredicted pinch o
   wait(80);
   const middle = x();
   expect(middle).toBeGreaterThan(start);
-  expect(middle).toBeLessThan(origin);
   wait(48);
   const near = x();
   expect(near).toBeGreaterThan(middle);
   wait(32);
-  expect(x()).toBeGreaterThan(near);
-  expect(x()).toBeCloseTo(origin + 6);
+  expect(x()).toBeGreaterThan(origin);
+  expect(x()).toBeLessThanOrEqual(origin + 40);
   frame(0.15, 0.4);
   wait(160);
   frame(0.15, 0.4);
