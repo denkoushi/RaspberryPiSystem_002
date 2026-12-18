@@ -201,11 +201,6 @@ if __name__ == "__main__":
     if sys.argv[1] == "verify-stop":
         verify_blue_stopped(sys.argv[2], sys.argv[3])
     elif sys.argv[1] == "verify-empty":
-        from active_model_state import business_ds41f_1214_switch_enabled
         from business_tensorfold import TARGET
         verify_rank_stopped(sys.argv[2])
         verify_rank_stopped("system-prod-trtllm-rank1", TARGET)
-        if business_ds41f_1214_switch_enabled():
-            from business_ds41f_1214 import runtime_status
-            # Without a marker only a fully stopped kit can be attributed safely.
-            runtime_status("")

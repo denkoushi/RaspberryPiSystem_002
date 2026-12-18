@@ -33,19 +33,17 @@ class PreparedTests(unittest.TestCase):
             snapshot = root / 'models--deepseek-ai--DeepSeek-V4.1-Flash-1214/snapshots' / ds.REVISION
             snapshot.mkdir(parents=True)
             (snapshot / 'config.json').write_text('{}')
-            weights = {f'model-{i:05d}-of-00048.safetensors': f'{i:064x}' for i in range(17, 43)}
-            for name in weights:
-                (snapshot / name).write_text('fixture')
+            weights = {f'model-{i:05d}-of-00048.safetensors': hashlib.sha256(str(i).encode()).hexdigest()
+                       for i in range(17, 43)}
+            for i, name in enumerate(weights, 17):
+                (snapshot / name).write_text(str(i))
             (snapshot / 'model.safetensors.index.json').write_text(json.dumps({'weight_map': dict(enumerate(weights))}))
             marker = root / 'verified.json'
-            data = dict(snapshot=str(snapshot), weights=weights, imageId='sha256:' + 'a' * 64,
-                        kitRevision='abcdef', engram={'static': 4},
-                        configSha256=hashlib.sha256(config.read_bytes()).hexdigest(),
-                        memguardSha256=hashlib.sha256(guard.read_bytes()).hexdigest())
-            marker.write_text(json.dumps(data))
+            business = root / 'business.json'
+            release = config.read_bytes()
             (root / 'bin').mkdir()
             for name, command in [('git', 'if [ "$1" = rev-parse ]; then echo abcdef; fi'),
-                                  ('spark', 'exit 1'), ('docker', 'echo ' + data['imageId']), ('mountpoint', 'exit 0')]:
+                                  ('spark', 'exit 1'), ('docker', 'echo sha256:' + 'a' * 64), ('mountpoint', 'exit 0')]:
                 path = root / 'bin' / name
                 path.write_text('#!/bin/sh\n' + command + '\n')
                 path.chmod(0o755)
@@ -61,9 +59,27 @@ class PreparedTests(unittest.TestCase):
             mismatch = False
             profile = load_model_profile_manifest(ROOT / 'model-registry.examples' / ds.DS41F_1214_PROFILE / 'manifest.json')
             with patch.object(ds, 'KIT', str(root)), patch.object(ds, 'PREPARED', str(marker)), \
+                    patch.object(ds, 'BUSINESS_CONFIG', str(business)), \
                     patch.object(ds, '_run', side_effect=local), patch.object(ds, '_observations', return_value=[IDLE, IDLE]), \
                     patch.dict(os.environ, BLUE_REMOTE_WORKER_MARKER_PATH=str(root / 'worker')):
+                local(ds._check_script(0, str(snapshot)), None, None)
+                data = json.loads(marker.read_text())
+                self.assertEqual(data['weights'], weights)
+                self.assertEqual(config.read_bytes(), release)
+                cluster = json.loads(business.read_text())
+                docker = cluster['docker_run_args']
+                self.assertEqual(docker[docker.index('--log-driver') + 1], 'none')
+                self.assertIn('dgx.profile=' + profile.id, docker)
+                generated = business.read_bytes()
+                for wrong in (generated.replace(b'127.0.0.1', b'0.0.0.0'), generated.replace(b'none', b'json-file')):
+                    business.write_bytes(wrong)
+                    marker.write_text(json.dumps({**data, 'configSha256': hashlib.sha256(wrong).hexdigest()}))
+                    with self.assertRaisesRegex(RuntimeError, ds.UNPREPARED):
+                        ds.check_prepared(profile)
+                business.write_bytes(generated)
+                marker.write_text(json.dumps(data))
                 assets = ds.check_prepared(profile)
+                self.assertEqual(assets['host'], '127.0.0.1')
                 self.assertEqual(assets['weightsRevision'], 'sha256:' + hashlib.sha256(
                     json.dumps(weights, sort_keys=True).encode()).hexdigest())
                 self.assertTrue(assets['prefixCaching'])
@@ -78,12 +94,16 @@ class PreparedTests(unittest.TestCase):
                     with self.assertRaisesRegex(RuntimeError, ds.UNPREPARED):
                         ds.check_prepared(profile)
                 marker.write_text(json.dumps(data))
+                os.utime(marker, (1, 1))
+                with self.assertRaisesRegex(RuntimeError, ds.UNPREPARED):
+                    ds.check_prepared(profile)
+                marker.write_text(json.dumps(data))
                 (snapshot / next(iter(weights))).unlink()
                 with self.assertRaisesRegex(RuntimeError, ds.UNPREPARED):
                     ds.check_prepared(profile)
 
 
-IDLE = dict(running=False, closed=True, guardStopped=True, now='2026-12-18T10:00:00Z')
+IDLE = dict(running=False, gpuReleased=True, closed=True, guardStopped=True, now='2026-12-18T10:00:00Z')
 
 
 class RuntimeTests(unittest.TestCase):
@@ -92,18 +112,22 @@ class RuntimeTests(unittest.TestCase):
         self.addCleanup(directory.cleanup)
         self.path = Path(directory.name) / 'worker.json'
         self.assets = dict(weightsRevision='sha256:weights', imageId='sha256:image', snapshots=['/a', '/b'],
-                           prefixCaching=True, mmProcessorCacheGiB=0, requestResponseLogging=False, host='0.0.0.0')
+                           prefixCaching=True, mmProcessorCacheGiB=0, requestResponseLogging=False, host='127.0.0.1')
         self.generation = 'a' * 32
         env = patch.dict(os.environ, BLUE_REMOTE_WORKER_MARKER_PATH=str(self.path),
                          BLUE_MODEL_PROFILE_ID=ds.DS41F_1214_PROFILE, BLUE_SERVER_ADAPTER=ds.ADAPTER,
                          DGX_DS41F_1214_ASSETS=ds.asset_digest(self.assets))
         env.start()
         self.addCleanup(env.stop)
-        self.nodes = [dict(running=True, closed=i == 1, guardStopped=False, id=f'id{i}',
-                           startedAt='2026-12-18T10:00:01Z', image=self.assets['imageId'], logDriver='json-file',
+        self.nodes = [dict(running=True, gpuReleased=False, labels={'dgx.profile': ds.DS41F_1214_PROFILE},
+                           closed=i == 1, guardStopped=False, id=f'id{i}',
+                           startedAt='2026-12-18T10:00:01Z', image=self.assets['imageId'], logDriver='none',
                            mounts=[dict(Source=path, Destination='/models', RW=False),
                                    dict(Source='/kit/cache', Destination='/cache', RW=True)])
                       for i, path in enumerate(self.assets['snapshots'])]
+        log = patch.object(ds, 'START_LOG', str(self.path.parent / 'startup.log'))
+        log.start()
+        self.addCleanup(log.stop)
         observations = patch.object(ds, '_observations', return_value=[IDLE, IDLE])
         self.inspect = observations.start()
         self.addCleanup(observations.stop)
@@ -117,6 +141,9 @@ class RuntimeTests(unittest.TestCase):
             ds.start(self.generation)
             self.assertEqual(launch.call_args.args[0], [*ds.SPARK, 'start', '--apply', '--replace'])
             self.assertTrue(launch.call_args.kwargs['start_new_session'])
+            self.assertIn(ds.BUSINESS_CONFIG, launch.call_args.args[0])
+            self.assertEqual(launch.call_args.kwargs['stdout'].name, ds.START_LOG)
+            self.assertEqual(launch.call_args.kwargs['stderr'], subprocess.STDOUT)
         self.inspect.return_value = self.nodes
 
     def test_bind_both_ranks_and_collect_unverified_isolation_only(self):
@@ -126,8 +153,8 @@ class RuntimeTests(unittest.TestCase):
         self.assertNotIn('privateSharing', result)
         evidence = result['privateSharingEvidence']
         self.assertFalse(evidence['isolationVerified'])
-        self.assertEqual(evidence['logDriver'], 'json-file')
-        self.assertEqual(evidence['host'], '0.0.0.0')
+        self.assertEqual(evidence['logDriver'], 'none')
+        self.assertEqual(evidence['host'], '127.0.0.1')
         self.assertTrue(evidence['ranks'][1]['mounts'][1]['RW'])
         self.assertEqual(json.loads(self.path.read_text())['ranks'][1][0], 'id1')
 
@@ -140,7 +167,7 @@ class RuntimeTests(unittest.TestCase):
             with patch.dict(self.nodes[1], {key: value}), self.assertRaisesRegex(RuntimeError, 'generation_mismatch'):
                 ds.runtime_status(self.generation, bind=True)
         self.inspect.return_value = [self.nodes[0], IDLE]
-        self.assertEqual(ds.runtime_status(self.generation)['failureReason'], 'business_rank_state_inconsistent')
+        self.assertEqual(ds.runtime_status(self.generation)['failureReason'], 'business_rank_exited')
 
     def test_existing_private_marker_or_unowned_rank_blocks_replacement(self):
         self.path.write_text('{"adapter":"ds41f_1214_tp2"}')
@@ -160,6 +187,13 @@ class RuntimeTests(unittest.TestCase):
             ds.start(self.generation)
         self.assertTrue(self.path.exists())
         with patch.object(subprocess, 'run') as run:
+            with patch.object(ds.fcntl, 'flock', side_effect=BlockingIOError), patch.object(os, 'killpg') as kill:
+                self.inspect.return_value = self.nodes
+                with self.assertRaisesRegex(RuntimeError, 'stop_unverified'):
+                    ds.stop(self.generation)
+                kill.assert_not_called()
+                self.assertEqual(run.call_args.args[0][0], 'flock')
+                run.reset_mock()
             for leftover in (dict(IDLE, guardStopped=False), dict(IDLE, closed=False), self.nodes[1]):
                 self.inspect.return_value = [IDLE, leftover]
                 with self.assertRaisesRegex(RuntimeError, 'stop_unverified'):
@@ -172,5 +206,68 @@ class RuntimeTests(unittest.TestCase):
             self.inspect.side_effect = None
             self.inspect.return_value = [IDLE, IDLE]
             ds.stop(self.generation)
+            run.assert_not_called()
+            self.assertFalse(self.path.exists())
+
+    def test_rank_skew_is_pending_but_loss_of_first_rank_or_launcher_is_terminal(self):
+        self.launch()
+        with self.assertRaisesRegex(RuntimeError, 'generation_mismatch'):
+            ds.require_running('old', bind=True)
+        self.inspect.return_value = [IDLE, IDLE]
+        with self.assertRaisesRegex(RuntimeError, 'rank_exited'):
+            ds.require_running(self.generation, bind=True)
+        self.inspect.return_value = [self.nodes[0], IDLE]
+        with patch.object(ds, '_launcher_stopped', return_value=False):
+            with self.assertRaisesRegex(ValueError, 'not ready'):
+                ds.require_running(self.generation, bind=True)
+            self.assertIsNone(ds.runtime_status(self.generation)['failureReason'])
+            self.inspect.return_value = [IDLE, IDLE]
+            with self.assertRaisesRegex(RuntimeError, 'rank_exited'):
+                ds.require_running(self.generation)
+        with self.assertRaisesRegex(RuntimeError, 'rank_exited'):
+            ds.require_running(self.generation)
+
+    def test_unbound_foreign_container_never_receives_cluster_stop(self):
+        self.launch()
+        with patch.object(subprocess, 'run') as run:
+            for key, value in [('labels', {}), ('image', 'wrong'), ('startedAt', '2026-12-18T09:59:00Z'),
+                               ('mounts', []), ('logDriver', 'json-file')]:
+                with patch.dict(self.nodes[1], {key: value}), self.assertRaisesRegex(RuntimeError, 'generation_mismatch'):
+                    ds.stop(self.generation)
+            run.assert_not_called()
+            self.assertTrue(self.path.exists())
+
+    def test_stale_lock_does_not_block_verified_stop_or_signal_reused_pid(self):
+        self.launch()
+        self.inspect.side_effect = [self.nodes, [IDLE, IDLE]]
+        with patch.object(ds.fcntl, 'flock', side_effect=BlockingIOError), \
+                patch.object(os, 'getpgid', side_effect=ProcessLookupError), patch.object(os, 'killpg') as kill, \
+                patch.object(subprocess, 'run') as run:
+            run.return_value.returncode = 1
+            ds.stop(self.generation)
+            kill.assert_not_called()
             self.assertEqual(run.call_args.args[0], [*ds.SPARK, 'stop', '--apply'])
             self.assertFalse(self.path.exists())
+
+    def test_gpu_process_on_either_node_retains_marker(self):
+        self.launch()
+        ds.runtime_status(self.generation, bind=True)
+        for i in range(2):
+            stopped = [IDLE, IDLE]
+            stopped[i] = dict(IDLE, gpuReleased=False)
+            self.inspect.side_effect = [self.nodes, stopped]
+            with patch.object(subprocess, 'run'), self.assertRaisesRegex(RuntimeError, 'stop_unverified'):
+                ds.stop(self.generation)
+            self.assertTrue(self.path.exists())
+
+
+class ObservationTests(unittest.TestCase):
+    def test_failed_guard_is_stopped_and_gpu_processes_are_independent_of_docker(self):
+        def output(gpu):
+            return '{"status":"absent","pid":0}\nfailed\nclosed\n' + gpu + '\n2026-12-18T10:00:00Z\n'
+        with patch.object(ds, '_run', side_effect=[output('free'), output('busy')]) as run:
+            nodes = ds._observations()
+            self.assertTrue(ds._clear(nodes))
+            self.assertEqual([n['gpuReleased'] for n in nodes], [True, False])
+            self.assertEqual([call.args[1] for call in run.call_args_list], [None, ds.TARGET])
+            self.assertIn('nvidia-smi --query-compute-apps=pid', ds.OBSERVE)

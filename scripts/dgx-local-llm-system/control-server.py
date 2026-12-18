@@ -329,9 +329,13 @@ def business_runtime_status(config: ControlConfig) -> dict:
             and state["businessTransition"] == "ready" and not state.get("businessFailureReason")))
     elif state["selectedBusinessProfileId"] == DS41F_1214_PROFILE:
         from business_ds41f_1214 import runtime_status as ds_status
-        if not business_ds41f_1214_switch_enabled():
-            raise BusinessRestoreUnavailableError("business 1214 switch is disabled")
         result = ds_status(generation)
+        if (state["businessTransition"] == "loading" and not result["launcherStopped"]
+                and not result["failureReason"] and not all(r["running"] for r in result["ranks"])):
+            # CP treats a split pair as failed and an idle pair as releasable.
+            # Both slots are occupied by this launch. Readiness uses raw ranks.
+            for rank in result["ranks"]:
+                rank.update(running=True, gpuReleased=False)
     elif state["selectedBusinessProfileId"] == BUSINESS_QWEN38_PROFILE_ID:
         from business_qwen38 import runtime_status as qwen_runtime_status
         profile = find_model_profile(config.model_registry_root, BUSINESS_QWEN38_PROFILE_ID)
@@ -441,7 +445,7 @@ def monitor_business_ready(config: ControlConfig, identity: tuple, profile: Mode
                     for vision in ((False, True) if ds1214 else (False,)):
                         if vision:
                             # Synthetic 64x64 black PNG, independent of any user input.
-                            png = "iVBORw0KGgoAAAANSUhEUgAAAEAAAABAAQAAAACCEkxzAAAADklEQVR4AWMYBaOADAAAAkAAAcJ+A18AAAAASUVORK5CYII="
+                            png = "iVBORw0KGgoAAAANSUhEUgAAAEAAAABAAQAAAACCEkxzAAAAD0lEQVR4nGNgGAWjgHwAAAJAAAFZNqEDAAAAAElFTkSuQmCC"
                             body["messages"][0]["content"] = [
                                 {"type": "text", "text": "Name the color."},
                                 {"type": "image_url", "image_url": {"url": "data:image/png;base64," + png}}]
@@ -478,6 +482,13 @@ def monitor_business_ready(config: ControlConfig, identity: tuple, profile: Mode
                 return
             except Exception as exc:
                 last_error = exc
+                if ds1214 and isinstance(exc, RuntimeError) and str(exc) in {
+                        "business_rank_exited", "business_runtime_generation_mismatch",
+                        "business_rank_state_inconsistent", "business_api_listener_closed"}:
+                    rank_exited = True
+                    if previously_exited:
+                        failure = str(exc)
+                        break
                 time.sleep(5)
     finally:
         if stop_rank_logs is not None:
@@ -487,7 +498,7 @@ def monitor_business_ready(config: ControlConfig, identity: tuple, profile: Mode
             with business_state_lock(config.active_model_state_path):
                 state = business_selection_state(config.active_model_state_path)
                 if (state["selectedBusinessProfileId"], state["selectionRevision"], state.get("businessGeneration")) == identity and state["businessTransition"] == "loading":
-                    if failure == "business_rank_exited":
+                    if failure == "business_rank_exited" and not ds1214:
                         capture_rank_exit(profile, config.active_model_state_path, log_tails=log_tails)
                     state.update(businessTransition="failed", businessFailureReason=failure)
                     replace_active_payload(config.active_model_state_path, state)

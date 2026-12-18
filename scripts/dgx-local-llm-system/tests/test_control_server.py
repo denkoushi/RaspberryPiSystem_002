@@ -1,3 +1,4 @@
+import base64
 import importlib.util
 import io
 import json
@@ -7,6 +8,7 @@ import threading
 import unittest
 import urllib.error
 import urllib.request
+import zlib
 from dataclasses import replace
 from http.server import ThreadingHTTPServer
 from pathlib import Path
@@ -932,8 +934,14 @@ class BusinessSwitchContractTests(unittest.TestCase):
                 requests.append(request)
                 return io.BytesIO(json.dumps({'data': [{'id': ds.SERVED}]} if request.data is None else
                                              {'choices': [{'message': {'content': 'OK'}}]}).encode())
-            ready = dict(prepared=True, failureReason=None, apiListenerClosed=False,
+            ready = dict(prepared=True, failureReason=None, apiListenerClosed=False, launcherStopped=True,
                          ranks=[dict(running=True)] * 2, generation=identity[2])
+            pending = dict(ready, launcherStopped=False, apiListenerClosed=True,
+                           ranks=[dict(running=True, gpuReleased=False), dict(running=False, gpuReleased=True)])
+            with patch.object(ds, 'runtime_status', return_value=pending):
+                status = self.request('/system/resource-state', method='GET')[1]['businessRuntime']
+                self.assertIsNone(status['failureReason'])
+                self.assertTrue(all(r['running'] and not r['gpuReleased'] for r in status['ranks']))
             with patch.object(ds, 'runtime_status', return_value=ready) as inspect, \
                     patch.object(self.module.urllib.request, 'urlopen', side_effect=reply), \
                     patch.object(self.module.time, 'monotonic', side_effect=[0, 1801, 2101]), \
@@ -946,9 +954,41 @@ class BusinessSwitchContractTests(unittest.TestCase):
                 text, vision = (json.loads(req.data) for req in requests[1:])
                 self.assertEqual(text['model'], ds.SERVED)
                 self.assertEqual(vision['messages'][0]['content'][1]['type'], 'image_url')
-            with patch.object(ds, 'runtime_status', return_value=ready):
+                url = vision['messages'][0]['content'][1]['image_url']['url']
+                png = base64.b64decode(url.split(',', 1)[1], validate=True)
+                self.assertEqual(png[:8], b'\x89PNG\r\n\x1a\n')
+                self.assertEqual(png[16:26], bytes.fromhex('00000040 00000040 01 00'))
+                offset = png.index(b'IDAT')
+                length = int.from_bytes(png[offset-4:offset], 'big')
+                # One filter byte and eight bytes of 1-bit black pixels per row.
+                self.assertEqual(zlib.decompress(png[offset+4:offset+4+length]), bytes(64 * 9))
+            with patch.dict('os.environ', {'BUSINESS_DS41F_1214_SWITCH_ENABLED': 'false'}), \
+                    patch.object(ds, 'runtime_status', return_value=ready):
                 status = self.request('/system/resource-state', method='GET')[1]['businessRuntime']
                 self.assertEqual((status['modelProfileId'], status['selectionRevision']), identity[:2])
+                self.assertEqual(self.request('/stop-force')[0], 200)
+                self.assertIn(('blue-stop', {'DGX_BUSINESS_GENERATION': identity[2]}), self.calls)
+
+    def test_1214_monitor_stops_after_two_terminal_observations(self):
+        from unittest.mock import patch
+        import business_ds41f_1214 as ds
+        from model_profiles import load_model_profile_manifest
+        profile = load_model_profile_manifest(
+            MODULE_PATH.parent / 'model-registry.examples' / ds.DS41F_1214_PROFILE / 'manifest.json')
+        identity = (profile.id, 1, 'abc')
+        for reason in ('business_rank_exited', 'business_runtime_generation_mismatch'):
+            state = self.state_value()
+            state.update(modelProfileId=profile.id, selectedBusinessProfileId=profile.id,
+                         selectionRevision=1, businessGeneration='abc', businessTransition='loading')
+            self.module.replace_active_payload(self.config.active_model_state_path, state)
+            with patch.object(ds, 'runtime_status', side_effect=RuntimeError(reason)) as inspect, \
+                    patch.object(self.module.time, 'monotonic', side_effect=[0, 1, 6, 2101]), \
+                    patch.object(self.module.time, 'sleep') as sleep, patch('business_qwen38.capture_rank_exit') as capture:
+                self.monitor.temp_original(self.config, identity, profile)
+                self.assertEqual(self.state_value()['businessFailureReason'], reason)
+                self.assertEqual(inspect.call_count, 2)
+                sleep.assert_called_once_with(5)
+                capture.assert_not_called()
 
     def test_migrate_only_valid_business_state_and_preserve_off_serialization(self):
         from unittest.mock import patch
