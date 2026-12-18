@@ -129,6 +129,9 @@ describe('procedure review prompt', () => {
   it('rejects a knowledge number formed at the rewrite boundary', () => {
     expect(rewriteOne('番号17を確認', '番号', 'K').rejected).toEqual({ internal_reference: 1 });
     expect(rewriteOne('K17と番号17を確認', '番号', 'K').rejected).toEqual({ internal_reference: 1 });
+    expect(rewriteOne('K17と番号17を確認', 'K17と番号', '次にK').rejected).toEqual({ internal_reference: 1 });
+    expect(rewriteOne('K 17を確認', 'K ', 'K').rejected).toEqual({ internal_reference: 1 });
+    expect(rewriteOne('K17の後に確認', '確認', '点検').rejected).toEqual({});
   });
 
   it('keeps different questions and choices at the same anchor', () => {
