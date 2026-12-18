@@ -321,35 +321,37 @@ describe('grinding planning board service orchestration', () => {
     }
   });
 
-  it.each(['ORDER-A', 'ORDER-B'])('handles a %s update during list construction with the same scope', async (fseiban) => {
+  it.each(['ORDER-A', 'ORDER-B'])('serves a %s piece update during list construction once without keeping it', async (fseiban) => {
     await usePieceGenerations();
+    mocks.readGrindingPlanningBoardSnapshotGenerationToken.mockResolvedValue(JSON.stringify({ rowsRevision: '1' }));
     mocks.pieceSets = [pieceSet('ORDER-A'), pieceSet('ORDER-B')];
     const projection = mocks.projectGrindingPlanningBoard.getMockImplementation()!();
     mocks.projectGrindingPlanningBoard.mockImplementationOnce(() => {
       mocks.pieceSets.find((set) => set.fseiban === fseiban)!.version += 1;
       return projection;
     });
-    const read = getGrindingPlanningBoard({ siteKey: 'site-a', category: 'grinding', view: 'seiban', includeLoad: false,
-      snapshotStore: createStore() });
-    if (fseiban === 'ORDER-A') await expect(read).rejects.toMatchObject({ statusCode: 409 });
-    else await expect(read).resolves.toBeDefined();
+    const snapshotStore = createStore();
+    await expect(getGrindingPlanningBoard({ ...request, includeLoad: false, snapshotStore })).resolves.toBeDefined();
+    // Only ORDER-A is in the selected piece scope, so only its update is drift; that build is not kept for reuse.
+    expect(reusablePlanningPayloads.get(snapshotStore)?.size ?? 0).toBe(fseiban === 'ORDER-A' ? 0 : 1);
   });
 
-  it.each([true, false])('invalidates the global load population for B updates (list: %s)', async (list) => {
+  it.each([true, false])('keeps serving across B piece updates of the global load population (list: %s)', async (list) => {
     await usePieceGenerations();
+    mocks.readGrindingPlanningBoardSnapshotGenerationToken.mockResolvedValue(JSON.stringify({ rowsRevision: '1' }));
     mocks.pieceSets = [pieceSet('ORDER-A'), pieceSet('ORDER-B')];
     const params = { siteKey: 'site-a', category: 'grinding' as const, view: 'seiban' as const, includeLoad: true,
       snapshotStore: createStore() };
     if (list) {
       const first = await getGrindingPlanningBoard(params);
       mocks.pieceSets[1]!.version += 1;
-      await expect(getGrindingPlanningBoard({ ...params, snapshotId: first.snapshotId, cursor: 1 })).rejects.toMatchObject({ statusCode: 409 });
+      await expect(getGrindingPlanningBoard({ ...params, snapshotId: first.snapshotId, cursor: 1 })).resolves.toBeDefined();
     } else {
       const summary = vi.spyOn(loadSummary, 'readGrindingPlanningBoardLoadSummary').mockImplementationOnce(async () => {
         mocks.pieceSets[1]!.version += 1;
         return { load: [], unknownRequiredMinutesCount: 0 };
       });
-      try { await expect(getGrindingPlanningBoardLoad(params)).rejects.toMatchObject({ statusCode: 409 }); }
+      try { await expect(getGrindingPlanningBoardLoad(params)).resolves.toHaveProperty('load'); }
       finally { summary.mockRestore(); }
     }
   });
