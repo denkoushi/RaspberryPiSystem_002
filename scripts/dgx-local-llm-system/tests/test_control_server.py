@@ -1000,13 +1000,16 @@ class BusinessSwitchContractTests(unittest.TestCase):
                 self.assertEqual(self.request('/stop-force')[0], 200)
                 self.assertIn(('blue-stop', {'DGX_BUSINESS_GENERATION': identity[2]}), self.calls)
 
+    def ready_1214_state(self):
+        profile = self.install_1214_manifest()
+        return dict(self.state_value(), modelProfileId=profile, activeProfileId=profile,
+                    selectedBusinessProfileId=profile, businessTransition='ready',
+                    businessGeneration='current', selectionRevision=4)
+
     def test_1214_sharing_only_inspects_active_ready_generation_and_withdraws_before_stop(self):
         from unittest.mock import patch
         import business_ds41f_1214 as ds
-        profile = self.install_1214_manifest()
-        ready = dict(self.state_value(), modelProfileId=profile, activeProfileId=profile,
-                     selectedBusinessProfileId=profile, businessTransition='ready',
-                     businessGeneration='current', selectionRevision=4)
+        ready = self.ready_1214_state()
         def observe(generation, *, selection_revision):
             result = dict(generation=generation, launcherStopped=True, failureReason=None)
             if selection_revision is not None:
@@ -1041,9 +1044,7 @@ class BusinessSwitchContractTests(unittest.TestCase):
 
     def test_1214_sharing_withdraws_before_stop_with_only_active_profile_id(self):
         from unittest.mock import patch
-        profile = self.install_1214_manifest()
-        ready = dict(self.state_value(), activeProfileId=profile, selectedBusinessProfileId=profile,
-                     businessTransition='ready', businessGeneration='current', selectionRevision=4)
+        ready = self.ready_1214_state()
         ready.pop('modelProfileId', None)
         self.state.write_text(json.dumps(ready))
         stopped = []
@@ -1055,9 +1056,7 @@ class BusinessSwitchContractTests(unittest.TestCase):
 
     def test_1214_sharing_withdraw_write_failure_still_stops_both_backends_and_fails(self):
         from unittest.mock import patch
-        profile = self.install_1214_manifest()
-        self.state.write_text(json.dumps(dict(self.state_value(), modelProfileId=profile, activeProfileId=profile,
-            selectedBusinessProfileId=profile, businessTransition='ready', businessGeneration='current', selectionRevision=4)))
+        self.state.write_text(json.dumps(self.ready_1214_state()))
         stopped = []
         self.handler = self.module.make_handler(self.config, lambda cmd, env=None: stopped.append(cmd))
         with patch.dict('os.environ', BUSINESS_DS41F_1214_SWITCH_ENABLED='1', DGX_PRIVATE_SHARED_DS41F_1214_ENABLED='1'), \
