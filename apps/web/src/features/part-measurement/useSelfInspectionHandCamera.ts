@@ -24,6 +24,7 @@ export function useSelfInspectionHandCamera(
     const canvas = canvasRef.current!;
     const ctx = canvas.getContext('2d');
     let worker: Worker | undefined;
+    let stall = 0;
     let detector: HandLandmarker | undefined;
     let stream: MediaStream | null = null;
     let disposed = false;
@@ -37,6 +38,7 @@ export function useSelfInspectionHandCamera(
     function dispose() {
       disposed = true;
       cancelAnimationFrame(request);
+      window.clearTimeout(stall);
       worker?.terminate();
       worker = undefined;
       stopCameraStream(stream);
@@ -159,6 +161,7 @@ export function useSelfInspectionHandCamera(
       function fallback() {
         if (disposed) return;
         cancelAnimationFrame(request);
+        window.clearTimeout(stall);
         worker?.terminate();
         worker = undefined;
         void initMain().then(() => {
@@ -170,7 +173,8 @@ export function useSelfInspectionHandCamera(
       async function send() {
         if (disposed || !worker) return;
         const now = performance.now();
-        if (!takeFrame(now, 0)) {
+        // 前と同じく最短 66ms は空け、Pi4 の GPU と CPU を休ませる。
+        if (!takeFrame(now, 66)) {
           request = requestAnimationFrame(send);
           return;
         }
@@ -179,6 +183,8 @@ export function useSelfInspectionHandCamera(
           bitmap = await createImageBitmap(video);
           if (disposed || !worker) return bitmap.close();
           worker.postMessage({ bitmap, now }, [bitmap]);
+          // 例外にならずに返事が途絶えたときも、メインスレッドの経路へ切り替える。
+          stall = window.setTimeout(() => { if (worker) fallback(); }, 3000);
         } catch {
           bitmap?.close();
           if (worker) fallback();
@@ -191,6 +197,7 @@ export function useSelfInspectionHandCamera(
         worker.onerror = worker.onmessageerror = () => { if (worker) fallback(); };
         worker.onmessage = ({ data }: MessageEvent<HandCameraReply>) => {
           if (!worker || disposed) return;
+          window.clearTimeout(stall);
           if (data === 'failed') return fallback();
           try {
             if (data !== 'ready') {

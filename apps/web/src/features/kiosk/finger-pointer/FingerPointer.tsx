@@ -127,9 +127,9 @@ function FingerPointer({ deviceId, board, onStop }: {
   }
 
   // 判定と枠は One Euro / pinchOrigin の座標のまま、印だけを動かす。
-  // Pi4 では検出1回に約150ms かかるので、検出の合間は直近の速度で先へ進め(最大で間隔の半分・40px)、
-  // 30ms のならしで新しい検出につなぐ。止まった指での行き過ぎは 40px 以内。
-  const motion = useRef({ active: false, snap: true, pinching: false, at: 0, dt: 0, px: 0, py: 0, vx: 0, vy: 0, x: 0, y: 0 });
+  // Pi4 では検出1回に約150ms かかるので、検出の合間は直近の速度のまま先へ進め(最大で1間隔・60px)、
+  // 30ms のならしで新しい検出につなぐ。一定の速さの指では印も一定の速さで動く。止まった指での行き過ぎは 60px 以内。
+  const motion = useRef({ active: false, snap: true, pinching: false, shownPinch: false, at: 0, dt: 0, px: 0, py: 0, vx: 0, vy: 0, x: 0, y: 0 });
   useLayoutEffect(() => {
     idleTimer.current = window.setTimeout(onStop, 300_000);
     const m = motion.current;
@@ -137,18 +137,19 @@ function FingerPointer({ deviceId, board, onStop }: {
     let request = requestAnimationFrame(function step() {
       const now = performance.now();
       if (m.active && cursor.current) {
-        const ahead = Math.min(Math.max(0, now - m.at), m.dt / 2);
+        const ahead = Math.min(Math.max(0, now - m.at), m.dt);
         let lx = m.vx * ahead;
         let ly = m.vy * ahead;
         const length = Math.hypot(lx, ly);
-        if (length > 40) { lx *= 40 / length; ly *= 40 / length; }
+        if (length > 60) { lx *= 60 / length; ly *= 60 / length; }
         const tx = Math.max(0, Math.min(window.innerWidth, m.px + lx));
         const ty = Math.max(0, Math.min(window.innerHeight, m.py + ly));
         const a = m.snap ? 1 : 1 - Math.exp(-(now - last) / 30);
         m.snap = false;
         const x = m.x + (tx - m.x) * a;
         const y = m.y + (ty - m.y) * a;
-        if (Math.abs(x - m.x) + Math.abs(y - m.y) > 0.05 || a === 1) {
+        if (Math.abs(x - m.x) + Math.abs(y - m.y) > 0.05 || a === 1 || m.shownPinch !== m.pinching) {
+          m.shownPinch = m.pinching;
           m.x = x;
           m.y = y;
           cursor.current.style.transform = `translate(${x}px, ${y}px) scale(${m.pinching ? 0.7 : 1})`;
@@ -192,7 +193,8 @@ function FingerPointer({ deviceId, board, onStop }: {
     const m = motion.current;
     const dt = now - m.at;
     // 初回・手の再捕捉・つまみ中は先読みせず、判定位置にすぐ合わせる。
-    const follow = m.active && !hit.pinching && dt > 0 && dt <= 300;
+    // つまみを離した直後は、つまみ始めの固定位置との差を速さと見なさない。
+    const follow = m.active && !m.pinching && !hit.pinching && dt > 0 && dt <= 300;
     m.vx = follow ? (hit.x - m.px) / dt : 0;
     m.vy = follow ? (hit.y - m.py) / dt : 0;
     m.dt = follow ? dt : 0;
