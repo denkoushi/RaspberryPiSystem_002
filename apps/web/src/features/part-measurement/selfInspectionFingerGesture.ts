@@ -178,7 +178,8 @@ export function createSelfInspectionFingerGesture() {
     }
 
     let pinchStart = false;
-    if (!pinching && !pinchFrames) {
+    const frozen = pinching || pinchFrames > 0;
+    if (!frozen) {
       // 単発の誤判定では基準を捨てず、確定したつまみを離したときだけ置き直す。
       if (wasPinching) {
         previousBase = null;
@@ -220,7 +221,7 @@ export function createSelfInspectionFingerGesture() {
     }
     lastBase = base;
     return {
-      ...position, frozen: pinching || pinchFrames > 0, intervalMs: intervalMs || 190, target, pinching, pinchStart, pinchAt,
+      ...position, frozen, intervalMs: intervalMs || 190, target, pinching, pinchStart, pinchAt,
       pinchFolded: pinchFolded || folded, openBoard, closeBoard
     };
   };

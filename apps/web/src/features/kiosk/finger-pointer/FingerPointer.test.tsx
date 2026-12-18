@@ -14,6 +14,7 @@ const click = vi.fn();
 const commit = vi.fn();
 const onFrame = vi.fn();
 let target: HTMLElement;
+const at = vi.fn((_x: number, _y: number) => target);
 function Controls() {
   const finger = useFingerInput()!;
   return <>
@@ -47,7 +48,8 @@ beforeEach(async () => {
   });
   target = screen.getByText('選択');
   target.getBoundingClientRect = () => new DOMRect(490, 330, 50, 50);
-  Object.defineProperty(document, 'elementFromPoint', { configurable: true, value: () => target });
+  at.mockClear();
+  Object.defineProperty(document, 'elementFromPoint', { configurable: true, value: at });
   fireEvent.click(screen.getByText('ON'));
 });
 
@@ -133,19 +135,21 @@ it.each(['pointerdown', 'mousedown'])('runs onMouseDown and click but skips focu
   expect(click).toHaveBeenCalledOnce();
 });
 
+function lastHitX() {
+  return at.mock.lastCall![0];
+}
+
 function cursorX() {
   const cursor = document.querySelector<HTMLElement>('.will-change-transform')!;
   return parseFloat(cursor.style.transform.slice('translate('.length));
 }
 
 it('snaps to the hit position on the first close frame during interpolation', () => {
-  const at = vi.fn((_x: number) => target);
-  Object.defineProperty(document, 'elementFromPoint', { configurable: true, value: at });
   frame(1);
   wait(190);
   const start = cursorX();
   frame(1, 0.45);
-  const aim = at.mock.lastCall![0];
+  const aim = lastHitX();
   wait(80);
   expect(cursorX()).toBeGreaterThan(start);
   expect(cursorX()).toBeLessThan(aim);
@@ -158,14 +162,12 @@ it('snaps to the hit position on the first close frame during interpolation', ()
 });
 
 it('interpolates to the measured position without overshooting and stays there on pinch', () => {
-  const at = vi.fn((_x: number) => target);
-  Object.defineProperty(document, 'elementFromPoint', { configurable: true, value: at });
   wait(320);
   frame(1);
   wait(160);
   const start = cursorX();
   frame(1, 0.45);
-  const origin = at.mock.lastCall![0];
+  const origin = lastHitX();
   wait(80);
   const middle = cursorX();
   expect(middle).toBeGreaterThan(start);
