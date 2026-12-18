@@ -1,5 +1,5 @@
 import { prisma } from '../../../lib/prisma.js';
-import { loadClientInventories, networkFields, visibleNetworkDevices } from '../../clients/network-device.service.js';
+import { autoFields, loadClientInventories, networkFields, visibleNetworkDevices } from '../../clients/network-device.service.js';
 import { getResourceNameMapByResourceCds } from '../../production-schedule/resource-master.service.js';
 import { loadDailyInspections } from './daily-inspection.service.js';
 import { loadInventoryUsage } from './inventory-usage.service.js';
@@ -38,7 +38,7 @@ export async function loadDeviceLedger(): Promise<DeviceLedger> {
     const group = isSignage ? 'サイネージ' : statusClientId.endsWith('-server') ? 'サーバー' : 'キオスク';
     clients.push({ group, name, ...fields });
   }
-  return { clients, network: network.filter(device => device.role?.trim()).map(networkFields) };
+  return { clients, network: network.filter(device => device.role?.trim()).map(device => networkFields(device, autoFields(device.radios))) };
 }
 
 export async function loadWeeklySummaryPageData(sendDateYmd: string): Promise<WeeklySummaryPageData> {

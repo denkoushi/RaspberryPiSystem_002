@@ -36,7 +36,8 @@ export async function saveInventory(clientId: string, report: unknown, receivedA
   const parsed = inventorySchema.safeParse(report);
   if (!parsed.success) return;
   const { wifi, ...hardware } = parsed.data;
-  if (wifi === undefined && !Object.values(hardware).some(Boolean)) return;
+  const hasHardware = Object.values(hardware).some(Boolean);
+  if (wifi === undefined && !hasHardware) return;
   await prisma.$transaction(async tx => {
     let legacyBssid: string | null | undefined = wifi === null ? null : undefined;
     if (wifi) {
@@ -70,14 +71,17 @@ export async function saveInventory(clientId: string, report: unknown, receivedA
     }
     // wifi 省略は取得失敗、明示的な null は未接続。
     // 本体・ストレージは毎回まるごと置き換える(読めなかった欄に前の部品の値を残さない)。
+    // 無線の切断だけの報告(本体の欄が1つも無い)では、保存済みの本体・ストレージを残す。
     const values = {
-      body: hardware.body ?? null,
-      cpu: hardware.cpu ?? null,
-      memory: hardware.memory ?? null,
-      storage: hardware.storage ?? null,
-      storageType: hardware.storageType ?? null,
-      capacity: hardware.capacity ?? null,
-      manfid: hardware.manfid ?? null,
+      ...(hasHardware && {
+        body: hardware.body ?? null,
+        cpu: hardware.cpu ?? null,
+        memory: hardware.memory ?? null,
+        storage: hardware.storage ?? null,
+        storageType: hardware.storageType ?? null,
+        capacity: hardware.capacity ?? null,
+        manfid: hardware.manfid ?? null
+      }),
       bssid: legacyBssid,
       radioBssid: wifi === null ? null : wifi?.bssid,
       frequency: wifi === undefined ? undefined : wifi?.frequency ?? null,
@@ -123,7 +127,7 @@ export async function assignNetworkRadio(bssid: string, assignment: { deviceId: 
   });
 }
 
-function autoFields(radios: NetworkRadio[]) {
+export function autoFields(radios: NetworkRadio[]) {
   const source = radios.find(r => r.autoModel);
   return {
     maker: source?.autoMaker || radios.find(r => r.autoMaker)?.autoMaker || null,
@@ -136,8 +140,11 @@ function autoFields(radios: NetworkRadio[]) {
 
 const wifiGeneration = (spec: string) => Number(/Wi-Fi\s*(\d+)/i.exec(spec)?.[1] ?? 0);
 
-export function networkFields(device: NetworkDevice & { radios: NetworkRadio[] }) {
-  const auto = autoFields(device.radios);
+// 手入力を自動の値より優先する。週次台帳と旧画面用の一覧の両方でこれを使う。
+export function networkFields(
+  device: Pick<NetworkDevice, 'role' | 'maker' | 'model' | 'spec'>,
+  auto: ReturnType<typeof autoFields>
+) {
   return {
     role: device.role,
     maker: device.maker || auto.maker,
@@ -179,7 +186,7 @@ export async function listNetworkDevices() {
   for (const { statusClientId, name } of clients) {
     if (statusClientId === null) continue;
     const names = namesById.get(statusClientId) ?? [];
-    if (!names.includes(name)) names.push(name);
+    names.push(name);
     namesById.set(statusClientId, names);
   }
   const clientNames = (inventories: { clientId: string }[]) =>

@@ -83,10 +83,10 @@ describe('client registration routes', () => {
       const result = await app.inject({ method: 'GET', url: machinesUrl });
       expect(result.json()).toEqual({
         devices: [{
-          ...device, auto: { maker: 'HUAWEI', model: 'E5', spec: 'Wi-Fi 4' }, clients: ['端末A', '端末B', '端末A'],
+          ...device, auto: { maker: 'HUAWEI', model: 'E5', spec: 'Wi-Fi 4' }, clients: ['端末A', '端末A', '端末B', '端末A'],
           radios: [
-            { bssid: second, ssid: 'test', band: '2.4GHz', clients: ['端末A', '端末B'] },
-            { bssid, ssid: 'test_5G', band: '5GHz', clients: ['端末A', '端末B', '端末A'] }
+            { bssid: second, ssid: 'test', band: '2.4GHz', clients: ['端末A', '端末A', '端末B'] },
+            { bssid, ssid: 'test_5G', band: '5GHz', clients: ['端末A', '端末A', '端末B', '端末A'] }
           ]
         }],
         unassignedRadios: [{ ...other, band: '6GHz' }]

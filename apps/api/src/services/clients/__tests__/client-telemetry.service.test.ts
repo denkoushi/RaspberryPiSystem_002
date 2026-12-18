@@ -280,6 +280,9 @@ describe('client-telemetry.service', () => {
       expect(prisma.clientInventory.upsert).toHaveBeenCalledWith(expect.objectContaining({
         update: expect.objectContaining({ bssid: null, radioBssid: null, frequency: null })
       }));
+      const { update } = vi.mocked(prisma.clientInventory.upsert).mock.calls.at(-1)![0] as { update: object };
+      expect(update).not.toHaveProperty('body');
+      expect(update).not.toHaveProperty('memory');
     });
 
     it('不正な報告や台帳の障害で状態報告を止めない', async () => {

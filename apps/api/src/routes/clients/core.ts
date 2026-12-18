@@ -10,6 +10,7 @@ import {
   bssidSchema,
   listNetworkDevices,
   networkEditSchema,
+  networkFields,
   updateNetworkDevice
 } from '../../services/clients/network-device.service.js';
 import { applyPeripheralReports } from '../../services/clients/client-peripheral-state.service.js';
@@ -108,7 +109,7 @@ export async function registerClientCoreRoutes(app: FastifyInstance): Promise<vo
     const { devices } = await listNetworkDevices();
     return {
       devices: devices.map(({ id, role, maker, model, spec, auto, radios, included, clients }) => ({
-        id, role, maker: maker || auto.maker, model: model || auto.model, spec: spec || auto.spec,
+        id, ...networkFields({ role, maker, model, spec }, auto),
         ssid: radios[0]?.ssid ?? null, automatic: false, included,
         readOnly: { maker: false, model: false, spec: false }, clients
       }))
