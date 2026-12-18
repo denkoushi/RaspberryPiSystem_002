@@ -1,3 +1,5 @@
+import { performance } from 'node:perf_hooks';
+
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { HttpOnDemandLocalLlmRuntimeController } from '../http-on-demand-local-llm-runtime.controller.js';
@@ -423,6 +425,68 @@ describe('DGX business selection authority', () => {
     expect(calls).toHaveLength(2);
     expect(fetchImpl.mock.calls[0][0]).toBe('http://cp.test/start');
     for (const [, init] of calls) expect(JSON.parse(String(init?.body))).toEqual({ reason: 'business-restore' });
+  });
+
+  const ds1214 = 'business_deepseek_v41_flash_1214_tp2';
+  it.each([
+    [ds1214, true, 2_160_000],
+    ['business_deepseek_v41_flash_tp2', true, 1000],
+    [null, true, 2_160_000],
+    ['business_glm53_flash_fp4_tp2', false, 1000],
+  ] as const)('uses the deadline for selection=%s enabled=%s', async (selected, enabled, timeout) => {
+    resetMainLocalLlmRuntimeControlQueueForTests();
+    let now = 0;
+    let probes = 0;
+    let reads = 0;
+    const clock = vi.spyOn(performance, 'now').mockImplementation(() => now);
+    try {
+      const controller = new HttpOnDemandLocalLlmRuntimeController({
+        fetchImpl: async (url) => {
+          if (String(url).endsWith('/start')) return new Response('ok');
+          if (String(url).endsWith('/system/model-profiles')) {
+            reads++;
+            if (!selected) throw new Error('DGX unavailable');
+            return Response.json({ state: { selectedBusinessProfileId: selected, selectionRevision: 1,
+              businessTransition: 'loading' } });
+          }
+          now = ++probes === 1 ? timeout - 1 : probes === 2 ? timeout : 3_000_000;
+          return new Response('', { status: 503 });
+        },
+        startUrl: 'http://cp.test/start', stopUrl: 'http://cp.test/stop', controlToken: 'ctrl',
+        healthCheckBaseUrl: 'http://cp.test', llmToken: 'business', readyTimeoutMs: 1000,
+        startRequestTimeoutMs: 1000, stopRequestTimeoutMs: 1000, healthPollIntervalMs: 1,
+        runtimeIntentEnv: { runtimeStartProfileEnabled: true, businessDeepseekSwitchEnabled: true,
+          businessDs41f1214SwitchEnabled: enabled }, provider: testProvider,
+      });
+      await expect(controller.ensureReady('document_summary')).rejects.toThrow('did not become healthy in time');
+      expect(probes).toBe(2);
+      if (!enabled) expect(reads).toBe(0);
+    } finally {
+      clock.mockRestore();
+    }
+  });
+
+  it('aborts the 1214 health wait when DGX reports failed', async () => {
+    resetMainLocalLlmRuntimeControlQueueForTests();
+    let probes = 0;
+    const controller = new HttpOnDemandLocalLlmRuntimeController({
+      fetchImpl: async (url) => {
+        if (String(url).endsWith('/start')) return new Response('ok');
+        if (String(url).endsWith('/system/model-profiles')) {
+          return Response.json({ state: { selectedBusinessProfileId: ds1214, selectionRevision: 1,
+            businessTransition: probes ? 'failed' : 'loading' } });
+        }
+        probes++;
+        return new Response('', { status: 503 });
+      },
+      startUrl: 'http://cp.test/start', stopUrl: 'http://cp.test/stop', controlToken: 'ctrl',
+      healthCheckBaseUrl: 'http://cp.test', llmToken: 'business', readyTimeoutMs: 1000,
+      startRequestTimeoutMs: 1000, stopRequestTimeoutMs: 1000, healthPollIntervalMs: 1,
+      runtimeIntentEnv: { runtimeStartProfileEnabled: true, businessDeepseekSwitchEnabled: true,
+        businessDs41f1214SwitchEnabled: true }, provider: testProvider,
+    });
+    await expect(controller.ensureReady('document_summary')).rejects.toThrow('1214 transition failed');
+    expect(probes).toBe(1);
   });
 });
 

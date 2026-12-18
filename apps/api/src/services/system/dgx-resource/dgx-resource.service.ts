@@ -216,6 +216,7 @@ export function createDgxResourceService(deps: DgxResourceServiceDeps): DgxResou
         pollIntervalMs: env.LOCAL_LLM_RUNTIME_HEALTH_POLL_INTERVAL_MS,
         retryStart: () => start(env.BUSINESS_DEEPSEEK_SWITCH_ENABLED ? 'business-model-selection' : 'return_to_business_retry'),
       });
+      if (ready === 'failed') throw new Error('DeepSeek 1214 transition failed');
       if (!ready) {
         const reason = 'モデルの準備が時間内に終わりませんでした。状態を確認して、もう一度お試しください。';
         store.finishReturn(reason);

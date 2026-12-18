@@ -443,19 +443,47 @@ describe('business DeepSeek 1214 selection gate', () => {
     await expect(test.svc.executeAction({ type: 'RETURN_TO_BUSINESS', modelProfileId: ds1214 })).rejects.toMatchObject({ statusCode: 409 });
     expect(test.fetchImpl.mock.calls.some(([url]) => String(url).endsWith('/start'))).toBe(false);
   });
+  function setup1214() {
+    env.BUSINESS_DEEPSEEK_SWITCH_ENABLED = true;
+    env.BUSINESS_DS41F_1214_SWITCH_ENABLED = true;
+    const test = setup(); test.profile.id = ds1214; test.upstream.activeProfileId = ds1214;
+    const originalFetch = test.fetchImpl.getMockImplementation()!;
+    test.fetchImpl.mockImplementation(async (input, init) => String(input).endsWith('/system/business-model-switch-capability')
+      ? Response.json({ enabled: true, contractVersion: 1, supportedBusinessProfileIds: [ds1214] }) : originalFetch(input, init));
+    return test;
+  }
+
+  it.each([undefined, 'loading', 'failed'])('checks 1214 transition %s before accepting healthy probes', async (transition) => {
+    const test = setup1214();
+    if (transition) Object.assign(test.upstream.state, {
+      selectedBusinessProfileId: ds1214, selectionRevision: 1, businessTransition: transition,
+    });
+    env.LOCAL_LLM_RUNTIME_HEALTH_POLL_INTERVAL_MS = 900_000;
+    const started = Date.now();
+    await test.svc.executeAction({ type: 'RETURN_TO_BUSINESS', modelProfileId: ds1214 });
+    await vi.runAllTimersAsync();
+    const result = test.stateStore.getBusinessReturn();
+    expect(result.state).toBe('failed');
+    if (transition === 'failed') {
+      expect(Date.now() - started).toBeLessThan(900_000);
+      expect(result.failureReasonJa).not.toContain('時間内');
+      expect(test.fetchImpl.mock.calls.filter(([url]) => String(url).endsWith('/start'))).toHaveLength(1);
+    } else {
+      expect(result.failureReasonJa).toContain('時間内');
+    }
+  });
+
   it.each([
     [false, 'available', false],
     [undefined, 'available', false],
     [true, 'unavailable', false],
     [true, 'available', true],
   ] as const)('checks 1214 enabled=%s and status=%s', async (enabled, status, startable) => {
-    env.BUSINESS_DEEPSEEK_SWITCH_ENABLED = true;
-    env.BUSINESS_DS41F_1214_SWITCH_ENABLED = true;
-    const test = setup(); test.profile.id = ds1214; test.upstream.activeProfileId = ds1214;
+    const test = setup1214();
     Object.assign(test.profile, { enabled, status, expectedColdStartSec: 1800 });
-    const originalFetch = test.fetchImpl.getMockImplementation()!;
-    test.fetchImpl.mockImplementation(async (input, init) => String(input).endsWith('/system/business-model-switch-capability')
-      ? Response.json({ enabled: true, contractVersion: 1, supportedBusinessProfileIds: [ds1214] }) : originalFetch(input, init));
+    Object.assign(test.upstream.state, {
+      selectedBusinessProfileId: ds1214, selectionRevision: 1, businessTransition: 'ready',
+    });
     expect((await test.svc.getOverview()).modelProfiles[0]).toMatchObject({ id: ds1214, expectedColdStartSec: 1800, startable });
     if (!startable) {
       await expect(test.svc.executeAction({ type: 'RETURN_TO_BUSINESS', modelProfileId: ds1214 })).rejects.toMatchObject({ statusCode: 409 });

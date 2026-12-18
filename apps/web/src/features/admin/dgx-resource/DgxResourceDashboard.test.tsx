@@ -68,6 +68,16 @@ describe('DGX switch console', () => {
     expect(screen.getByText('検閲なしは個人用のため非表示')).toBeInTheDocument();
     expect(container.textContent).not.toMatch(/internal-|業務モデル|RETURN_TO_BUSINESS|not_observed|insufficient_memory|DGX_RESOURCE_|Strict Ready|指紋|KB-/);
   });
+  it('shows the estimated AI downtime when confirming a 1214 switch', async () => {
+    const data = overview();
+    Object.assign(data.modelProfiles[1], { id: 'business_deepseek_v41_flash_1214_tp2',
+      displayName: 'DeepSeek V4.1 Flash 1214', expectedColdStartSec: 1800 });
+    mount(data); await loaded();
+    const target = row('DeepSeek V4.1 Flash 1214');
+    fireEvent.click(target.getByRole('button', { name: '切り替える' }));
+    expect(target.getByText('切り替え中は AI 機能が約30分止まります')).toBeInTheDocument();
+  });
+
   it('distinguishes DeepSeek 1214 and shows its initial startup estimate', async () => {
     const data = overview();
     data.modelProfiles.push(

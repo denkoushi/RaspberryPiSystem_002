@@ -125,6 +125,7 @@ Qwen フラグを切る前に、画面で GLM か DeepSeek に切り替えてお
 `BUSINESS_DS41F_1214_SWITCH_ENABLED=false` が既定。Pi5 と DGX の両方でこのフラグと
 `BUSINESS_DEEPSEEK_SWITCH_ENABLED` を有効にし、CP の `supportedBusinessProfileIds` に
 1214 があり、プロファイルが `enabled=true` かつ `available` の場合に選択できる。
+Pi5 では Vault の `vault_api_business_ds41f_1214_switch_enabled`（既定 `false`）で 1214 のフラグを設定する。
 初回起動は約30分、API の起動待ち上限は2160秒。フラグを切る前に GLM または DeepSeek 1017 に切り替え、ready を確認する。
 
 業務DeepSeek（tensorfold）は `response_format` / `guided_*` を受け付けない。gatewayは業務DeepSeek宛ての
