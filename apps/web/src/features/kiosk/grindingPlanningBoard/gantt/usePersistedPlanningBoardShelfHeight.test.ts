@@ -1,6 +1,8 @@
 import { act, renderHook } from '@testing-library/react';
 import { beforeEach, describe, expect, it } from 'vitest';
 
+import { PLANNING_BOARD_LARGE_SCREEN_ZOOM as LARGE } from '../usePlanningBoardLargeScreen';
+
 import {
   clampShelfVisualHeight, isShelfHeightRatio, SEIBAN_SHELF_HEIGHT_STORAGE_KEY, shelfRatioToLayoutHeight, usePersistedPlanningBoardShelfHeight
 } from './usePersistedPlanningBoardShelfHeight';
@@ -25,13 +27,16 @@ describe('shelf height persistence', () => {
   it('clamps to the minimum body height and to the space left for the header and the gantt', () => {
     expect(clampShelfVisualHeight(10, 1000, 1)).toBe(120);
     expect(clampShelfVisualHeight(900, 1000, 1)).toBe(604);
-    expect(clampShelfVisualHeight(10, 1000, 0.7)).toBeCloseTo(84);
-    expect(clampShelfVisualHeight(900, 1000, 0.7)).toBeCloseTo(722.8);
+    expect(clampShelfVisualHeight(10, 1000, LARGE)).toBeCloseTo(120 * LARGE);
+    expect(clampShelfVisualHeight(900, 1000, LARGE)).toBeCloseTo(Math.min(750, 1000 - 360 * LARGE) - 36 * LARGE);
+    // A drag that starts above the ceiling keeps its start height instead of jumping down.
+    expect(clampShelfVisualHeight(480, 768, 1, 476)).toBe(476);
+    expect(clampShelfVisualHeight(470, 768, 1, 476)).toBe(470);
   });
 
   it('converts a visual ratio to a layout height under page zoom', () => {
     expect(shelfRatioToLayoutHeight(0.4, 1000, 1)).toBe(400);
-    expect(shelfRatioToLayoutHeight(0.35, 2000, 0.7)).toBeCloseTo(1000);
+    expect(shelfRatioToLayoutHeight(0.35, 2000, LARGE)).toBeCloseTo(700 / LARGE);
     expect(shelfRatioToLayoutHeight(0.9, 1000, 1)).toBe(604);
   });
 

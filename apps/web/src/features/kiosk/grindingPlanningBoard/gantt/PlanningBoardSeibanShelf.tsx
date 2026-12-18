@@ -129,7 +129,7 @@ export const PlanningBoardSeibanShelf = memo(forwardRef<HTMLDivElement, Props>(f
   const entryMode = entered && (enteredOnly ? 'only' : 'all');
   const { open, changeOpen } = usePersistedPlanningBoardShelf();
   const { heightPx: savedHeightPx, saveVisualHeight } = usePersistedPlanningBoardShelfHeight();
-  const resize = useRef<{ pointerId: number; startY: number; startHeight: number; previous: string; visual: number; moved: boolean } | null>(null);
+  const resize = useRef<{ pointerId: number; startY: number; startHeight: number; previous: string; visual: number; moved: boolean; root: HTMLElement | null } | null>(null);
   const [fontStep, changeFontStep] = usePersistedPlanningBoardGanttFontStep();
   const fontIndex = GANTT_FONT_STEPS.indexOf(fontStep as typeof GANTT_FONT_STEPS[number]);
   const [remaining, setRemaining] = useState(false);
@@ -356,7 +356,11 @@ export const PlanningBoardSeibanShelf = memo(forwardRef<HTMLDivElement, Props>(f
   }, [clearDrag]);
   useEffect(() => { clearDrag(); }, [disabled, frozen, open, clearDrag]);
   // Folding the shelf mid-drag removes the handle before its pointerup arrives.
-  useEffect(() => { if (!open) resize.current = null; }, [open]);
+  useEffect(() => {
+    if (open) return;
+    resize.current?.root?.removeAttribute('data-resizing');
+    resize.current = null;
+  }, [open]);
   useEffect(() => {
     if (drag.current?.ids.some(id => !bars.has(id))) { suppressClick.current = true; clearDrag(); }
   }, [bars, clearDrag]);
@@ -459,7 +463,7 @@ export const PlanningBoardSeibanShelf = memo(forwardRef<HTMLDivElement, Props>(f
     if (!element || resize.current || event.button !== 0) return;
     event.currentTarget.setPointerCapture?.(event.pointerId);
     const startHeight = element.getBoundingClientRect().height;
-    resize.current = { pointerId: event.pointerId, startY: event.clientY, startHeight, previous: element.style.height, visual: startHeight, moved: false };
+    resize.current = { pointerId: event.pointerId, startY: event.clientY, startHeight, previous: element.style.height, visual: startHeight, moved: false, root: event.currentTarget.parentElement };
     event.currentTarget.parentElement?.setAttribute('data-resizing', '');
   };
   const moveResize = (event: PointerEvent<HTMLDivElement>) => {
@@ -469,7 +473,7 @@ export const PlanningBoardSeibanShelf = memo(forwardRef<HTMLDivElement, Props>(f
     // A tap or a tiny wobble keeps the default height formula.
     if (!state.moved && Math.abs(state.startY - event.clientY) < 4) return;
     state.moved = true;
-    state.visual = clampShelfVisualHeight(state.startHeight + state.startY - event.clientY, window.innerHeight, pageZoom());
+    state.visual = clampShelfVisualHeight(state.startHeight + state.startY - event.clientY, window.innerHeight, pageZoom(), state.startHeight);
     element.style.height = `${state.visual / pageZoom()}px`;
   };
   const endResize = (event: PointerEvent<HTMLDivElement>, save: boolean) => {
@@ -477,7 +481,7 @@ export const PlanningBoardSeibanShelf = memo(forwardRef<HTMLDivElement, Props>(f
     if (!state || state.pointerId !== event.pointerId) return;
     resize.current = null;
     event.currentTarget.parentElement?.removeAttribute('data-resizing');
-    if (save && state.moved) saveVisualHeight(state.visual);
+    if (save && state.moved) saveVisualHeight(state.visual, state.startHeight);
     else if (shelfViewport.current) shelfViewport.current.style.height = state.previous;
   };
   return <div ref={ref} data-testid="planning-seiban-shelf" className={clsx('shrink-0 border-t-2 border-slate-600 bg-slate-900', open && 'relative [&[data-resizing]]:border-slate-200')}>

@@ -16,8 +16,9 @@ export const isShelfHeightRatio = (value: unknown): value is number | null =>
   value === null || (typeof value === 'number' && value > 0 && value < 1);
 
 // visual = on-screen pixels (pointer / getBoundingClientRect); layout = CSS style pixels (visual / zoom).
-export function clampShelfVisualHeight(visual: number, innerHeight: number, zoom: number): number {
-  const max = Math.min(MAX_WINDOW_RATIO * innerHeight, innerHeight - RESERVED_ABOVE_SHELF * zoom) - (SHELF_TOOLBAR_HEIGHT + SHELF_BORDER) * zoom;
+// `keepUpTo` raises the ceiling so a drag that starts above it (the default height plus chip space) does not jump.
+export function clampShelfVisualHeight(visual: number, innerHeight: number, zoom: number, keepUpTo = 0): number {
+  const max = Math.max(keepUpTo, Math.min(MAX_WINDOW_RATIO * innerHeight, innerHeight - RESERVED_ABOVE_SHELF * zoom) - (SHELF_TOOLBAR_HEIGHT + SHELF_BORDER) * zoom);
   return Math.max(SHELF_MIN_BODY_HEIGHT * zoom, Math.min(max, visual));
 }
 
@@ -34,8 +35,8 @@ export function usePersistedPlanningBoardShelfHeight() {
     window.addEventListener('resize', onResize);
     return () => window.removeEventListener('resize', onResize);
   }, []);
-  const saveVisualHeight = useCallback((visualPx: number) => {
-    changeRatio(clampShelfVisualHeight(visualPx, window.innerHeight, pageZoom()) / window.innerHeight);
+  const saveVisualHeight = useCallback((visualPx: number, keepUpTo = 0) => {
+    changeRatio(clampShelfVisualHeight(visualPx, window.innerHeight, pageZoom(), keepUpTo) / window.innerHeight);
   }, [changeRatio]);
   const heightPx = ratio === null ? null : shelfRatioToLayoutHeight(ratio, window.innerHeight, pageZoom());
   return { heightPx, saveVisualHeight };
