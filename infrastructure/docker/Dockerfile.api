@@ -26,7 +26,6 @@ COPY package.json pnpm-lock.yaml pnpm-workspace.yaml turbo.json tsconfig.base.js
 COPY patches ./patches
 COPY apps/api/package.json ./apps/api/package.json
 COPY packages/shared-types/package.json ./packages/shared-types/package.json
-COPY packages/kiosk-sop-core/package.json ./packages/kiosk-sop-core/package.json
 COPY packages/part-search-core/package.json ./packages/part-search-core/package.json
 COPY packages/slip-match-core/package.json ./packages/slip-match-core/package.json
 COPY packages/shelf-layout-core/package.json ./packages/shelf-layout-core/package.json
@@ -55,9 +54,6 @@ COPY scripts/hermes-search ./scripts/hermes-search
 COPY docs/kiosk-operation-guide ./docs/kiosk-operation-guide
 
 WORKDIR /app/packages/shared-types
-RUN nice -n 10 pnpm build
-
-WORKDIR /app/packages/kiosk-sop-core
 RUN nice -n 10 pnpm build
 
 WORKDIR /app/packages/part-search-core
@@ -160,7 +156,6 @@ COPY --from=workspace /app/pnpm-workspace.yaml ./pnpm-workspace.yaml
 COPY --from=workspace /app/patches ./patches
 COPY --from=workspace /app/apps/api/package.json ./apps/api/package.json
 COPY --from=workspace /app/packages/shared-types/package.json ./packages/shared-types/package.json
-COPY --from=workspace /app/packages/kiosk-sop-core/package.json ./packages/kiosk-sop-core/package.json
 COPY --from=workspace /app/packages/part-search-core/package.json ./packages/part-search-core/package.json
 COPY --from=workspace /app/packages/slip-match-core/package.json ./packages/slip-match-core/package.json
 COPY --from=workspace /app/packages/shelf-layout-core/package.json ./packages/shelf-layout-core/package.json
@@ -234,7 +229,6 @@ FROM api-runtime AS api
 # build の dev node_modules は持ち込まない（--exclude=node_modules）。
 COPY --from=build --exclude=node_modules /app/apps/api ./apps/api
 COPY --from=build --exclude=node_modules /app/packages/shared-types ./packages/shared-types
-COPY --from=build --exclude=node_modules /app/packages/kiosk-sop-core ./packages/kiosk-sop-core
 COPY --from=build --exclude=node_modules /app/packages/part-search-core ./packages/part-search-core
 COPY --from=build --exclude=node_modules /app/packages/slip-match-core ./packages/slip-match-core
 COPY --from=build --exclude=node_modules /app/packages/shelf-layout-core ./packages/shelf-layout-core

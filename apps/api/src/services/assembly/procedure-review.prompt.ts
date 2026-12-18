@@ -1,4 +1,4 @@
-import { sha256 as sha256Hex } from '@raspi-system/kiosk-sop-core/node';
+import { sha256Hex } from '../../lib/sha256.js';
 import type { ProcedureDocumentReviewItem } from '@raspi-system/shared-types';
 import type { TextChatMessage } from '../inference/ports/text-completion.port.js';
 import { extractJsonObject } from '../../lib/llm-json.js';
