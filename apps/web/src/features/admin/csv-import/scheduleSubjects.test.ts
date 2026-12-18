@@ -67,7 +67,7 @@ describe('scheduleGmailSubjects', () => {
       { type: 'itemInventoryGmail' as const, source: '[ItemlistRaspi-photo]' },
       { type: 'employees' as const, source: '従業員' }
     ];
-    const sources = { patterns: [], dashboards };
+    const sources = { patterns: [], dashboards, configs: [] };
     expect(scheduleGmailSubjects({ provider: undefined, targets }, { ...sources, defaultProvider: 'gmail' })).toEqual([
       '部品納期個数',
       '[ItemlistRaspi-photo]',
@@ -91,8 +91,24 @@ describe('scheduleGmailSubjects', () => {
             { type: 'items', source: '工具' }
           ]
         },
-        { patterns, dashboards: [], configs: [{ importType: 'items', allowedScheduledImport: false }] }
+        {
+          patterns,
+          dashboards: [],
+          configs: [
+            { importType: 'items', enabled: true, allowedScheduledImport: false },
+            { importType: 'employees', enabled: false, allowedScheduledImport: false }
+          ]
+        }
       )
     ).toEqual(['従業員マスタ', '従業員A']);
+  });
+
+  it('取込設定が読めていない間はマスタ系の件名を出さない', () => {
+    expect(
+      scheduleGmailSubjects(
+        { provider: 'gmail', targets: [{ type: 'employees', source: '従業員' }, { type: 'machineSignalGmail', source: 'AirGridFlexSignal' }] },
+        { patterns: [], dashboards: [], configs: undefined }
+      )
+    ).toEqual(['AirGridFlexSignal']);
   });
 });

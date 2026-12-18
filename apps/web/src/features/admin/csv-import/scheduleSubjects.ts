@@ -4,6 +4,7 @@ import {
   PROCEDURE_MATERIAL_APP_GMAIL_SUBJECT,
   PROCEDURE_MATERIAL_GMAIL_SUBJECT_TOKEN
 } from '../../../api/backup';
+import { uniqueNonEmpty } from '../../../lib/unique-non-empty';
 
 import type { CsvImportConfig, CsvImportSchedule, CsvImportSubjectPattern } from '../../../api/backup';
 import type { CsvDashboard } from '../../../api/domains/csv-visualization';
@@ -11,7 +12,8 @@ import type { CsvDashboard } from '../../../api/domains/csv-visualization';
 type ScheduleSubjectSources = {
   patterns: CsvImportSubjectPattern[];
   dashboards: Pick<CsvDashboard, 'id' | 'gmailSubjectPattern'>[];
-  configs?: Pick<CsvImportConfig, 'importType' | 'allowedScheduledImport'>[];
+  /** 取込設定。読めていない間（undefined）はマスタ系の件名を出さない */
+  configs?: Pick<CsvImportConfig, 'importType' | 'enabled' | 'allowedScheduledImport'>[];
   defaultProvider?: string;
 };
 
@@ -21,11 +23,12 @@ type ScheduleSubjectSources = {
  * - csvDashboards: 件名パターン（有効・そのダッシュボード）→ ダッシュボードの件名。無効なダッシュボードは出さない
  * - 件名が固定の種別: その件名（D社日程会議議事録は件名で絞らないので出さない）
  * - マスタ系: 件名パターン（有効・その種別）→ スケジュールに書かれた件名。
- *   API は種別ごとに最初の対象の候補を使い回すので、同じ種別は最初の対象だけ。自動取込を禁止した種別は出さない
+ *   API は種別ごとに最初の対象の候補を使い回すので、同じ種別は最初の対象だけ。
+ *   有効な設定で自動取込を禁止した種別は出さない（無効な設定は API も使わない）
  */
 export function scheduleGmailSubjects(
   schedule: Pick<CsvImportSchedule, 'provider' | 'targets'>,
-  { patterns, dashboards, configs = [], defaultProvider }: ScheduleSubjectSources
+  { patterns, dashboards, configs, defaultProvider }: ScheduleSubjectSources
 ): string[] {
   if ((schedule.provider || defaultProvider) !== 'gmail') return [];
 
@@ -49,17 +52,13 @@ export function scheduleGmailSubjects(
     } else if (FIXED_GMAIL_SUBJECT_BY_TARGET_TYPE[target.type]) {
       candidates.push(FIXED_GMAIL_SUBJECT_BY_TARGET_TYPE[target.type]);
     } else {
+      if (!configs || seenTypes.has(target.type)) continue;
       const config = configs.find(({ importType }) => importType === target.type);
-      if ((config && !config.allowedScheduledImport) || seenTypes.has(target.type)) continue;
+      if (config?.enabled && !config.allowedScheduledImport) continue;
       seenTypes.add(target.type);
       candidates.push(...enabledPatterns((p) => p.importType === target.type), target.source);
     }
   }
 
-  const subjects = new Set<string>();
-  for (const candidate of candidates) {
-    const trimmed = candidate?.trim();
-    if (trimmed) subjects.add(trimmed);
-  }
-  return [...subjects];
+  return uniqueNonEmpty(candidates);
 }
