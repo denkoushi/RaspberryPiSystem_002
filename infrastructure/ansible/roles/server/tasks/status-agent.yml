@@ -1,11 +1,6 @@
 ---
 # status-agent設定ファイルとsystemdユニットの配布（Pi5サーバー側）
 
-- name: Ensure status-agent configuration directory exists
-  ansible.builtin.file:
-    path: /etc
-    state: directory
-
 - name: Create status-agent configuration file
   ansible.builtin.template:
     src: "{{ playbook_dir }}/../templates/status-agent.conf.j2"
@@ -45,5 +40,4 @@
     state: "{{ 'restarted' if (status_agent_config_result.changed | default(false)) or (status_agent_service_result.changed | default(false)) or (status_agent_timer_result.changed | default(false)) else 'started' }}"
     daemon_reload: true
   when: status_agent_client_id is defined
-  register: status_agent_timer_enable_result
 
