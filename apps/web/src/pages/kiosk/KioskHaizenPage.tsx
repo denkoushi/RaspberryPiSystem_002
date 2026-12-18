@@ -5,7 +5,7 @@ import { Link, useLocation } from 'react-router-dom';
 import { useDeleteHaizenPlacement, useHaizenOverview, useHaizenShelves, useHaizenUnplacedParts } from '../../api/hooks/haizen-overview';
 import { buildHaizenDueRows, buildHaizenUnplacedRows, formatHaizenBranch, haizenNewest } from '../../features/kiosk/haizen/haizenDueRows';
 import { HaizenListTableRow } from '../../features/kiosk/haizen/HaizenListTableRow';
-import { formatHaizenClock, formatHaizenPlacedAt, matchesHaizenSearch, normalizeHaizenSearch, parseHaizenSpeech, searchKinds, timeSincePlaced } from '../../features/kiosk/haizen/haizenSearch';
+import { formatHaizenClock, formatHaizenPlacedAt, haizenRowKey, matchesHaizenSearch, normalizeHaizenSearch, parseHaizenSpeech, searchKinds, timeSincePlaced } from '../../features/kiosk/haizen/haizenSearch';
 import { HaizenShelfHoverCard } from '../../features/kiosk/haizen/HaizenShelfHoverCard';
 import { haizenShelfName } from '../../features/kiosk/haizen/haizenShelfName';
 import { HaizenShelfPhoto } from '../../features/kiosk/haizen/HaizenShelfPhoto';
@@ -89,7 +89,7 @@ export function KioskHaizenPage() {
     return { byShelf, byOrder };
   }, [rows]);
   const hits = useMemo(() => (query ? rows.filter(row => matchesHaizenSearch(row, query)) : []), [query, rows]);
-  const hitIds = useMemo(() => new Set(hits.map(row => `${row.source}:${row.id}`)), [hits]);
+  const hitIds = useMemo(() => new Set(hits.map(row => haizenRowKey(row))), [hits]);
   const hitShelves = useMemo(() => new Set(hits.map(row => row.shelfCodeRaw)), [hits]);
   const visibleShelves = shelves.filter(shelf => !query || hitShelves.has(shelf.shelfCodeRaw));
   const unplacedRows = useMemo<HaizenListRow[]>(() => (includeUnplaced ? buildHaizenUnplacedRows(unplaced.data ?? []) : []), [includeUnplaced, unplaced.data]);
@@ -99,7 +99,7 @@ export function KioskHaizenPage() {
       ? buildHaizenDueRows(rows, unplacedRows)
       : [...rows].sort(haizenNewest), [listOrder, shelves, grouped, rows, unplacedRows]);
   // 配置済みの行は hits の判定を使い回し、全部品の検索を1回で済ませる。
-  const listRows: HaizenListRow[] = orderedListRows.filter(row => !query || (row.unplaced ? matchesHaizenSearch(row, query) : hitIds.has(`${row.source}:${row.id}`)));
+  const listRows: HaizenListRow[] = orderedListRows.filter(row => !query || (row.unplaced ? matchesHaizenSearch(row, query) : hitIds.has(haizenRowKey(row))));
   // 行は検索の有無と種類だけを見るので、番号の字が変わっても同じ値を渡して描き直しを避ける。
   const hasQuery = query !== null;
   const rowQuery = useMemo<HaizenSearch | null>(() => (hasQuery ? { kind: search.kind, text: '' } : null), [hasQuery, search.kind]);
@@ -192,16 +192,16 @@ export function KioskHaizenPage() {
           {items.length === 0 && <p className="py-12 text-center text-inv-muted">空き — この棚には何も置かれていません</p>}
           {items.map(row => {
             const siblings = [...new Set((grouped.byOrder.get(row.manufacturingOrderBarcodeRaw) ?? []).filter(other => other.branchNo !== row.branchNo && other.shelfCodeRaw !== row.shelfCodeRaw).map(other => other.shelfCodeRaw))];
-            return <article key={`${row.source}:${row.id}`} aria-label={`${row.fhinmei || '品名未登録'} 分配${formatHaizenBranch(row.branchNo)}`} className={`${invCard} grid grid-cols-[minmax(0,1fr)_auto_auto_auto] gap-x-4 gap-y-2 bg-inv-s2 px-4 py-3 ${hitIds.has(`${row.source}:${row.id}`) ? 'border-2 border-inv-cyan' : ''}`}>
+            return <article key={haizenRowKey(row)} aria-label={`${row.fhinmei || '品名未登録'} 分配${formatHaizenBranch(row.branchNo)}`} className={`${invCard} grid grid-cols-[minmax(0,1fr)_auto_auto_auto] gap-x-4 gap-y-2 bg-inv-s2 px-4 py-3 ${hitIds.has(haizenRowKey(row)) ? 'border-2 border-inv-cyan' : ''}`}>
               <h3 className="break-words text-[22px] font-black">{row.fhinmei || '品名未登録'}</h3>
               <div className="text-right text-sm tabular-nums text-inv-muted"><strong className="text-2xl text-inv-text">{timeSincePlaced(row.updatedAt, now)}</strong><br /><time dateTime={row.updatedAt}>{formatHaizenPlacedAt(row.updatedAt)}</time></div>
               <Link className={`${invButton} h-12`} to={`/kiosk/inventory/haizen/trail?order=${encodeURIComponent(row.manufacturingOrderBarcodeRaw)}`}><TrailIcon />足取り</Link>
-              <button type="button" aria-label="消す" disabled={deletion.isPending} className="flex h-12 w-12 items-center justify-center rounded-xl border border-inv-line2 bg-inv-s1 text-xl text-inv-muted hover:border-inv-red hover:text-inv-red disabled:opacity-40" onClick={() => setConfirmId(`${row.source}:${row.id}`)}>🗑</button>
+              <button type="button" aria-label="消す" disabled={deletion.isPending} className="flex h-12 w-12 items-center justify-center rounded-xl border border-inv-line2 bg-inv-s1 text-xl text-inv-muted hover:border-inv-red hover:text-inv-red disabled:opacity-40" onClick={() => setConfirmId(haizenRowKey(row))}>🗑</button>
               <dl className="col-span-full flex flex-wrap gap-x-5 gap-y-2">
-                {([['fseiban', '製番', row.fseiban], ['fhincd', '品番', row.fhincd], ['machineName', '機種名', normalizeMachineName(row.machineName)], ['order', '製造オーダー', row.manufacturingOrderBarcodeRaw], ['branch', '分配', formatHaizenBranch(row.branchNo)]] as const).map(([kind, label, value]) => <div key={kind} className="flex items-baseline gap-2"><dt className="text-sm text-inv-muted">{label}</dt><dd className="break-all font-mono text-lg font-bold">{hitIds.has(`${row.source}:${row.id}`) && query?.kind === kind ? <mark className="rounded bg-inv-cyan px-1 text-inv-cyan-ink">{value || '—'}</mark> : value || '—'}</dd></div>)}
+                {([['fseiban', '製番', row.fseiban], ['fhincd', '品番', row.fhincd], ['machineName', '機種名', normalizeMachineName(row.machineName)], ['order', '製造オーダー', row.manufacturingOrderBarcodeRaw], ['branch', '分配', formatHaizenBranch(row.branchNo)]] as const).map(([kind, label, value]) => <div key={kind} className="flex items-baseline gap-2"><dt className="text-sm text-inv-muted">{label}</dt><dd className="break-all font-mono text-lg font-bold">{hitIds.has(haizenRowKey(row)) && query?.kind === kind ? <mark className="rounded bg-inv-cyan px-1 text-inv-cyan-ink">{value || '—'}</mark> : value || '—'}</dd></div>)}
               </dl>
               {siblings.length > 0 && <div className="col-span-full flex flex-wrap items-center gap-2 text-sm text-inv-muted">分けて置いた残りは{siblings.map(code => <button type="button" key={code} className={invButtonGhost} onClick={() => openShelf(code)}>{haizenShelfName(shelfByCode.get(code) ?? { shelfCodeRaw: code })}</button>)}</div>}
-              {confirmId === `${row.source}:${row.id}` && <div className="col-span-full flex flex-wrap items-center gap-3 border-t border-inv-line pt-2">
+              {confirmId === haizenRowKey(row) && <div className="col-span-full flex flex-wrap items-center gap-3 border-t border-inv-line pt-2">
                 <strong className="mr-auto text-inv-red">この品物を消しますか？</strong>
                 <button type="button" className={invButtonDanger} disabled={deletion.isPending} onClick={() => void deleteItem(row)}>🗑 消す</button>
                 <button type="button" className={invButton} disabled={deletion.isPending} onClick={() => setConfirmId(null)}>やめる</button>
@@ -226,7 +226,7 @@ export function KioskHaizenPage() {
       </div> : <div aria-label="棚の一覧" className={`grid auto-rows-max content-start gap-3 ${gridSizes[size]}`}>
         {visibleShelves.map(shelf => {
           const parts = grouped.byShelf.get(shelf.shelfCodeRaw) ?? [];
-          const matching = parts.filter(row => hitIds.has(`${row.source}:${row.id}`));
+          const matching = parts.filter(row => hitIds.has(haizenRowKey(row)));
           return <button type="button" key={shelf.shelfCodeRaw} aria-label={`棚 ${shelf.shelfCodeRaw} ${shelf.displayLabel || ''}`}
             aria-describedby={tooltip?.shelf.shelfCodeRaw === shelf.shelfCodeRaw ? tooltipId : undefined}
             onPointerEnter={event => { if (event.pointerType !== 'touch' && (window.matchMedia?.('(hover: hover)').matches ?? true)) showTooltip(shelf, event.currentTarget); }}
