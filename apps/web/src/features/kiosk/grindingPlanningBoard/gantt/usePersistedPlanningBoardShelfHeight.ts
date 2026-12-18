@@ -25,6 +25,11 @@ export function clampShelfVisualHeight(visual: number, innerHeight: number, zoom
   return Math.max(SHELF_MIN_BODY_HEIGHT * zoom, Math.min(max, visual));
 }
 
+/** The tallest shelf body in layout px; the default height is capped with it too, so a drag never starts above it. */
+export function shelfMaxLayoutHeight(innerHeight: number, zoom: number): number {
+  return clampShelfVisualHeight(Infinity, innerHeight, zoom) / zoom;
+}
+
 export function shelfRatioToLayoutHeight(ratio: number, innerHeight: number, zoom: number): number {
   return clampShelfVisualHeight(ratio * innerHeight, innerHeight, zoom) / zoom;
 }
@@ -42,5 +47,5 @@ export function usePersistedPlanningBoardShelfHeight() {
     changeRatio(clampShelfVisualHeight(visualPx, window.innerHeight, pageZoom()) / window.innerHeight);
   }, [changeRatio]);
   const heightPx = ratio === null ? null : shelfRatioToLayoutHeight(ratio, window.innerHeight, pageZoom());
-  return { heightPx, saveVisualHeight };
+  return { heightPx, maxHeightPx: shelfMaxLayoutHeight(window.innerHeight, pageZoom()), saveVisualHeight };
 }

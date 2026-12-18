@@ -746,3 +746,20 @@ it('scrolls the gantt to a placed tile when it is selected, but not when deselec
   expect(onRevealItem).toHaveBeenCalledOnce();
   expect(screen.getByTestId('planning-shelf-tile-b')).toHaveAttribute('aria-pressed', 'true');
 });
+
+it('caps the default shelf height with the drag ceiling, so dragging up from it never shrinks the shelf', () => {
+  vi.stubGlobal('PointerEvent', MouseEvent);
+  vi.spyOn(window, 'innerHeight', 'get').mockReturnValue(768);
+  render(<PlanningBoardSeibanShelf {...props} />);
+  const viewport = screen.getByRole('group', { name: '製番の棚' });
+  // 768 - 360 (header and the gantt minimum) - 36 (toolbar and border)
+  expect(viewport.style.height).toContain('372px');
+  vi.spyOn(viewport, 'getBoundingClientRect').mockReturnValue({ height: 372 } as DOMRect);
+  const handle = screen.getByRole('separator', { name: '製番の棚の高さ' });
+  fireEvent.pointerDown(handle, { button: 0, pointerId: 1, clientY: 400 });
+  fireEvent.pointerMove(handle, { pointerId: 1, clientY: 390 });
+  expect(viewport.style.height).toBe('372px');
+  fireEvent.pointerMove(handle, { pointerId: 1, clientY: 450 });
+  expect(viewport.style.height).toBe('322px');
+  vi.unstubAllGlobals();
+});

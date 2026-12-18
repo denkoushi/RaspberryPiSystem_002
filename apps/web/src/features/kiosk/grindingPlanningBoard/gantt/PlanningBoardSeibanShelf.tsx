@@ -128,7 +128,7 @@ export const PlanningBoardSeibanShelf = memo(forwardRef<HTMLDivElement, Props>(f
   const enteredOnly = entered?.only ?? false;
   const entryMode = entered && (enteredOnly ? 'only' : 'all');
   const { open, changeOpen } = usePersistedPlanningBoardShelf();
-  const { heightPx: savedHeightPx, saveVisualHeight } = usePersistedPlanningBoardShelfHeight();
+  const { heightPx: savedHeightPx, maxHeightPx: maxShelfHeightPx, saveVisualHeight } = usePersistedPlanningBoardShelfHeight();
   const resize = useRef<{ pointerId: number; startY: number; startHeight: number; visual: number; moved: boolean; root: HTMLElement | null } | null>(null);
   const [fontStep, changeFontStep] = usePersistedPlanningBoardGanttFontStep();
   const fontIndex = GANTT_FONT_STEPS.indexOf(fontStep as typeof GANTT_FONT_STEPS[number]);
@@ -458,7 +458,7 @@ export const PlanningBoardSeibanShelf = memo(forwardRef<HTMLDivElement, Props>(f
   const unavailable = disabled || frozen;
   const completableSelected = [...activeSelected].map(id => bars.get(id)!.item)
     .filter((item): item is GrindingPlanningBoardItem => item.kind !== 'test' && !item.standardHoursMissing && !completion.pendingIds.has(item.itemId));
-  const defaultShelfHeight = `min(calc(min(420px, 39dvh) + var(--shelf-extra-chip-height)), ${DEFAULT_MAX_WINDOW_RATIO * 100}dvh)`;
+  const defaultShelfHeight = `min(calc(min(420px, 39dvh) + var(--shelf-extra-chip-height)), ${DEFAULT_MAX_WINDOW_RATIO * 100}dvh, ${maxShelfHeightPx}px)`;
   const startResize = (event: PointerEvent<HTMLDivElement>) => {
     const element = shelfViewport.current;
     if (!element || resize.current || event.button !== 0) return;
