@@ -110,8 +110,6 @@ export type NormalGanttBar = Omit<GanttBar, 'item'> & { item: GrindingPlanningBo
 export const isNormalGanttBar = (bar: GanttBar): bar is NormalGanttBar => bar.item.kind !== 'test';
 /** The board items of the normal bars, leaving out test bars. */
 export const planningBoardNormalItems = (bars: readonly GanttBar[]): GrindingPlanningBoardItem[] => bars.filter(isNormalGanttBar).map((bar) => bar.item);
-/** A machine's names as one label. */
-export const planningBoardResourceNameLabel = (names: readonly string[] | undefined): string | undefined => names?.join(' / ');
 export const planningBoardBarStart = (bar: GanttBar): number => bar.segments?.[0]?.start ?? bar.start ?? bar.end ?? Infinity;
 export type GanttRow = { key: string; label: string; detail: string; bars: GanttBar[]; flagged: boolean; connectors: { start: number; end: number }[] };
 export type GanttGroup = { key: string; label: string; resource: string | null; category?: 'grinding' | 'cutting'; rows: GanttRow[] };

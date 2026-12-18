@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom';
 
 import { planningBoardItemResource } from '../planningBoardItemResource';
 
+import { isPlanningBoardEscape } from './planningBoardEscape';
 import { isNormalGanttBar, planningBoardLaneResources } from './planningBoardGanttLayout';
 import { PlanningBoardValueSheetButton, planningBoardValueCount } from './PlanningBoardShelfResourceActions';
 
@@ -38,10 +39,7 @@ export function usePlanningBoardToolbarValueSheet(layout: GanttLayout, singleRes
   useEffect(() => setPickedResource(null), [byResource]);
   useEffect(() => {
     if (!picked) return;
-    // Like the other board popovers: Esc closes an open dialog or popover first.
-    const close = (event: KeyboardEvent) => {
-      if (event.key === 'Escape' && !event.defaultPrevented && !document.querySelector('[role="dialog"], [data-planning-board-popover], [data-forward-queue]')) setPickedResource(null);
-    };
+    const close = (event: KeyboardEvent) => { if (isPlanningBoardEscape(event)) setPickedResource(null); };
     document.addEventListener('keydown', close);
     return () => document.removeEventListener('keydown', close);
   }, [picked]);

@@ -8,6 +8,7 @@ import { PLANNING_BOARD_TWO_MACHINE, planningBoardPair, planningBoardResourceMat
 import { resolveGrindingPlanningBoardResource } from '../sortGrindingPlanningBoardItems';
 import { usePlanningBoardQueryData } from '../usePlanningBoardQueryData';
 
+import { isPlanningBoardEscape } from './planningBoardEscape';
 import { buildPlanningBoardGanttLayout } from './planningBoardGanttLayout';
 import { usePersistedPlanningBoardEnteredView } from './usePersistedPlanningBoardEnteredView';
 import { usePersistedPlanningBoardGanttMode } from './usePersistedPlanningBoardGanttMode';
@@ -89,7 +90,7 @@ export function usePlanningBoardGantt(options: Omit<GanttLayoutOptions, 'scale' 
     if (!enabled || !singleResourceCd) return;
     const escape = (event: KeyboardEvent) => {
       // Dialogs close on window; inspect the still-mounted overlay before leaving single mode.
-      if (event.key === 'Escape' && !event.defaultPrevented && !document.querySelector('[role="dialog"], [data-planning-board-popover], [data-forward-queue]')) {
+      if (isPlanningBoardEscape(event)) {
         if (valueSheetResource && planningBoardResourceMatches(singleResourceCd, valueSheetResource, paneResources)) setValueSheetResource(null);
         else if (!machineSelectionLocked) changeSingleResource(null);
       }

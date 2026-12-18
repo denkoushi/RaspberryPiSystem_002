@@ -3,11 +3,11 @@ import { isAxiosError } from 'axios';
 import { Fragment, memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import { useKioskSameModelResourceGroups, useReplaceKioskSameModelResourceGroups, useUpdateKioskGrindingPlanningBoardResourcePartMinutes } from '../../../../api/hooks/production-schedule';
+import { formatResourceJapaneseNames } from '../../leaderOrderBoard/formatResourceCdWithJapaneseNames';
 import { normalizeMachineName } from '../../productionSchedule/machineName';
 import { usePlanningBoardOffline } from '../offline/planningBoardOfflineContext';
 import { isPlanningBoardItemOn, planningBoardItemResource } from '../planningBoardItemResource';
 
-import { planningBoardResourceNameLabel } from './planningBoardGanttLayout';
 import { setPlanningBoardMinutesFailure } from './planningBoardMinutesFailures';
 
 import type { KioskSameModelResourceGroupsRequest, ProductionScheduleSameModelMinutesConflictDetails, GrindingPlanningBoardItem, GrindingPlanningBoardResourceMinutesResponse, GrindingPlanningBoardResourcePartMinutesRequest } from '@raspi-system/shared-types';
@@ -426,7 +426,7 @@ export function PlanningBoardResourceMinutesSheet({ picker, resourceCds, resourc
   }
   const blocked = props.disabled || offline.frozen || isSaving || mutation.isPending;
   const name = (cd: string) => {
-    const resourceName = query.data?.resources.find((row) => row.resourceCd === cd)?.resourceName ?? planningBoardResourceNameLabel(resourceNameMap?.[cd]);
+    const resourceName = query.data?.resources.find((row) => row.resourceCd === cd)?.resourceName ?? formatResourceJapaneseNames(resourceNameMap?.[cd]);
     return `${cd}${resourceName ? ` ${resourceName}` : ''}`;
   };
   const saveGroups = async (heading: string, body: KioskSameModelResourceGroupsRequest) => {
@@ -460,7 +460,7 @@ export function PlanningBoardResourceMinutesSheet({ picker, resourceCds, resourc
       {picker.resources.map(cd => <button key={cd} type="button" aria-pressed={cd === props.resourceCd} disabled={isSaving || mutation.isPending}
         onClick={() => picker.select(cd)}
         className="flex h-11 items-center gap-2 rounded-lg border-2 border-slate-700 px-3.5 font-bold text-slate-400 aria-pressed:border-amber-400 aria-pressed:bg-slate-900 aria-pressed:text-slate-100">
-        <b className="font-mono text-[17px] text-slate-100">{cd}</b>{planningBoardResourceNameLabel(resourceNameMap?.[cd])}
+        <b className="font-mono text-[17px] text-slate-100">{cd}</b>{formatResourceJapaneseNames(resourceNameMap?.[cd])}
         <span className="font-mono text-amber-300">{picker.count(cd)}</span>
       </button>)}
     </div>}
