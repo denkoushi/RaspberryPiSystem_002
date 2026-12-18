@@ -48,6 +48,8 @@ export interface CsvImportTarget {
 }
 
 export const PROCEDURE_MATERIAL_GMAIL_SUBJECT_TOKEN = '[Procedure-material]';
+/** 要領書の素材アプリから送るメールの件名（API の PROCEDURE_MATERIAL_APP_GMAIL_SUBJECT と同じ） */
+export const PROCEDURE_MATERIAL_APP_GMAIL_SUBJECT = 'ProcedureMaterial';
 export const ITEM_INVENTORY_GMAIL_SUBJECT_TOKEN = '[ItemlistRaspi-photo]';
 export const ITEM_INVENTORY_GMAIL_SUBJECT_TOKENS = [ITEM_INVENTORY_GMAIL_SUBJECT_TOKEN, '[ItemlistRaspi-photo-sendai]'] as const;
 /** 設備稼働ログ（信号灯センサーの日報）のメール件名。専用の取り込みが使う固定値 */

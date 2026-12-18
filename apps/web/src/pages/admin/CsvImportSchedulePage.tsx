@@ -1,6 +1,6 @@
 import { useMemo, useState } from 'react';
 
-import { useBackupConfig, useCsvImportSubjectPatterns, useCsvDashboards } from '../../api/hooks';
+import { useBackupConfig, useCsvImportConfigs, useCsvImportSubjectPatterns, useCsvDashboards } from '../../api/hooks';
 import { Card } from '../../components/ui/Card';
 import { Dialog } from '../../components/ui/Dialog';
 import { CsvImportScheduleBoard, boardButtonClassName } from '../../features/admin/csv-import/CsvImportScheduleBoard';
@@ -17,6 +17,7 @@ export function CsvImportSchedulePage() {
   const { data: subjectPatternData } = useCsvImportSubjectPatterns();
   const { data: csvDashboardsData } = useCsvDashboards({ enabled: true });
   const { data: backupConfig } = useBackupConfig();
+  const { data: csvImportConfigs } = useCsvImportConfigs();
   const [showPatterns, setShowPatterns] = useState(false);
 
   const subjectPatterns = useMemo(
@@ -62,7 +63,12 @@ export function CsvImportSchedulePage() {
               board={board}
               scheduleId={selectedSchedule.id}
               cron={selectedSchedule.schedule}
-              subjects={scheduleGmailSubjects(selectedSchedule, subjectPatterns, csvDashboardsData ?? [], backupConfig?.storage.provider)}
+              subjects={scheduleGmailSubjects(selectedSchedule, {
+                patterns: subjectPatterns,
+                dashboards: csvDashboardsData ?? [],
+                configs: csvImportConfigs,
+                defaultProvider: backupConfig?.storage?.provider
+              })}
               showDScheduleMinutesRuns={selectedSchedule.targets?.some(({ type }) => type === 'dScheduleMinutesGmail') ?? false}
               isRunning={run.runningScheduleIds.includes(selectedSchedule.id)}
               runDisabled={run.runningScheduleId !== null || run.runningScheduleIds.includes(selectedSchedule.id) || !selectedSchedule.enabled}
