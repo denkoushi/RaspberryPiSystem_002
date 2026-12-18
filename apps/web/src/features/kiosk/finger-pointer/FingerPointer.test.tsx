@@ -133,6 +133,34 @@ it.each(['pointerdown', 'mousedown'])('runs onMouseDown and click but skips focu
   expect(click).toHaveBeenCalledOnce();
 });
 
+it('keeps moving ahead between detections within 60px and snaps to the unpredicted pinch origin', () => {
+  const at = vi.fn((_x: number) => target);
+  Object.defineProperty(document, 'elementFromPoint', { configurable: true, value: at });
+  wait(320);
+  frame(1);
+  wait(160);
+  const cursor = document.querySelector<HTMLElement>('.will-change-transform')!;
+  const x = () => parseFloat(cursor.style.transform.slice('translate('.length));
+  const start = x();
+  frame(0.5, 0.4);
+  const origin = at.mock.lastCall![0];
+  wait(80);
+  const middle = x();
+  expect(middle).toBeGreaterThan(start);
+  wait(48);
+  const near = x();
+  expect(near).toBeGreaterThan(middle);
+  wait(32);
+  expect(x()).toBeGreaterThan(origin);
+  expect(x()).toBeLessThanOrEqual(origin + 60);
+  frame(0.15, 0.4);
+  wait(160);
+  frame(0.15, 0.4);
+  wait(16);
+  expect(click).toHaveBeenCalledOnce();
+  expect(x()).toBeCloseTo(origin);
+});
+
 it('shrinks the pinched cursor and stops writing transforms after it hides', () => {
   wait(301);
   twice(0.15);
