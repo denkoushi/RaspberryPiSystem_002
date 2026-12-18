@@ -71,6 +71,15 @@
 - 電圧低下と温度: `vcgencmd get_throttled`、`vcgencmd measure_temp`(温度は status-agent も送っている)
 - 「常時撮影でも落ちない」は、テストと CI では確かめられない。カメラを付けた端末で長時間動かして確かめる。
 
+## 2026-12-18 hand-agent(Pi4 で手を毎秒約30回検出)
+
+- 原因: ブラウザ内の tasks-vision は sendai01 で毎秒約5回しか更新できず、フィルタの調整ではポインタがマウス並みにならない。
+- 対処(PR #3836): Pi4 に常駐の `clients/hand-agent`(LiteRT の lite・2スレッド、追跡中 約28ms/コマ)。`ws://127.0.0.1:7074/stream` に手の21点と立体の21点を流す。有効は inventory の `hand_agent_enabled`(sendai01 だけ)。画面は先にエージェントへつなぎ、1.5秒で開かない、開いて5秒で最初のコマが無い、1秒コマが途切れた、のどれかでブラウザ検出に戻る。
+- 高頻度の判定はエージェント経路だけ: `capturedAt` で時間を測る、One Euro Filter(Casiez 2012)、速さは100ms 以上の幅、確定は190ms 続いて1コマの外れを許す、250ms 以上の途切れで途中状態を捨てる、つまみの的は指が近づき始めた時点の位置(arXiv 2602.01061 の「確定直前ではなく動作開始前の位置」)。ブラウザ検出の端末は main と同じ判定。
+- カメラの取り合い: エージェントは V4L2 でカメラを持つので、ブラウザの他の機能(写真、バーコード、作業台カメラ、WebRTC)が開けない。`apps/web/src/utils/camera.ts` の `getVideoMedia` を通すと、開く前に手の接続を外し、`stopCameraStream` で閉じたらつなぎ直す。映像を止めるときは `track.stop()` を直接呼ばず `stopCameraStream` を使うこと(呼ばないと手の検出が戻らない)。
+- 実測(sendai01): OpenCV の `CAP_PROP_BUFFERSIZE=1` で 30→19fps に落ちたので使わない。手が無い間は手のひら探し(約58ms)を0.15秒に1回へ間引く。`exposure_dynamic_framerate` は開くとき 0、閉じるとき元の値に戻す(戻ることを実機で確認)。
+- 未確認: 手がある状態の実カメラでの更新回数と、手袋での精度。
+
 ## Open Items
 
 - 常時撮影を使う側(自主検査の「指で入力」、別の作業)で、`keepCameraStreamAlive` をつなぎ、Fix 1 の負荷の抑え方を入れる。この PR は部品と端末の設定までで、画面からはまだ呼んでいない。
