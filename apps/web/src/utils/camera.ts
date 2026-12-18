@@ -26,8 +26,19 @@ export async function getCameraStream(deviceId?: string, { width, height } = { w
   };
 
   try {
-    const stream = await navigator.mediaDevices.getUserMedia(constraints);
-    return stream;
+    try {
+      return await navigator.mediaDevices.getUserMedia(constraints);
+    } catch (firstError) {
+      // USB再接続直後の一時的な失敗は1秒待って1回だけ再試行する
+      if (
+        firstError instanceof DOMException &&
+        (firstError.name === 'NotReadableError' || firstError.name === 'AbortError')
+      ) {
+        await new Promise((resolve) => setTimeout(resolve, 1000));
+        return await navigator.mediaDevices.getUserMedia(constraints);
+      }
+      throw firstError;
+    }
   } catch (error) {
     throw new Error(`カメラへのアクセスに失敗しました: ${error instanceof Error ? error.message : String(error)}`);
   }

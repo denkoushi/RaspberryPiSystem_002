@@ -159,6 +159,18 @@
               ansible.builtin.debug:
                 msg: "Kiosk USB audio input policy was not applied on {{ inventory_hostname }}; the release continues. Reason: {{ ansible_failed_result.msg | default('unknown') }}"
 
+        - name: Converge the Pi4 kiosk USB camera power rule
+          when: manage_kiosk_browser | default(false) | bool
+          block:
+            - name: Apply the shared kiosk USB camera power rule
+              ansible.builtin.include_role:
+                name: kiosk
+                tasks_from: usb-camera-power
+          rescue:
+            - name: Report the unapplied USB camera power rule without failing the release
+              ansible.builtin.debug:
+                msg: "Kiosk USB camera power rule was not applied on {{ inventory_hostname }}; the release continues. Reason: {{ ansible_failed_result.msg | default('unknown') }}"
+
         - name: Converge the Pi4 kiosk Mozc keymap
           when: manage_kiosk_browser | default(false) | bool
           block:
