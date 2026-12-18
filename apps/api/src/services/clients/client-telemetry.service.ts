@@ -10,7 +10,7 @@ import { isForeignKeyViolation } from '../../lib/prisma-errors.js';
 import { loadClientInventories, saveInventory } from './network-device.service.js';
 import { logger } from '../../lib/logger.js';
 import { invalidateSiteDirectory } from '../../lib/site-directory.js';
-import { resolveSiteKeyFromScopeKey } from '../../lib/location-scope-resolver.js';
+import { resolveDeviceScopeKey, resolveSiteKeyFromScopeKey } from '../../lib/location-scope-resolver.js';
 import { loadAlertsDispatcherConfig, resolveRouteKey } from '../alerts/alerts-config.js';
 import {
   resolveTelemetryAlertDecision,
@@ -138,11 +138,19 @@ async function findRegisteredSiteKey(key: string): Promise<string | undefined> {
  * そうでなければ既定の拠点（登録済みのときだけ）にする。実行時には推測しないため、ここで一度だけ明示値にして
  * 管理画面で見える・直せる形にする。
  */
-async function resolveRegisteredSiteKeyForNewDevice(location: string | undefined): Promise<string | undefined> {
+async function resolveRegisteredSiteKeyForNewDevice(location: string | undefined, name: string): Promise<string | undefined> {
   // 「拠点 - 端末」の拠点部分。区切りが無ければ場所全体（登録済み拠点名そのものなら、その拠点）。
   const candidate = location ? resolveSiteKeyFromScopeKey(location) : '';
   const fromLocation = candidate ? await findRegisteredSiteKey(candidate) : undefined;
-  return fromLocation ?? findRegisteredSiteKey(DEFAULT_SITE_KEY_FOR_NEW_DEVICE);
+  if (fromLocation) return fromLocation;
+  // 同じ場所の端末に拠点が設定済みなら、それに合わせる（拠点が食い違うと、その場所の端末がすべて拠点を決められなくなる）。
+  const scopeKey = resolveDeviceScopeKey({ location, name });
+  const sameScope = await prisma.clientDevice.findFirst({
+    where: { siteKey: { not: null }, OR: [{ location: scopeKey }, { location: null, name: scopeKey }] },
+    select: { siteKey: true },
+  });
+  if (sameScope?.siteKey) return sameScope.siteKey;
+  return findRegisteredSiteKey(DEFAULT_SITE_KEY_FOR_NEW_DEVICE);
 }
 
 export async function registerClientDeviceAdmin(params: {
@@ -153,7 +161,7 @@ export async function registerClientDeviceAdmin(params: {
 }) {
   const now = new Date();
   const location = normalizeOptionalLocation(params.location);
-  const siteKeyForNewDevice = await resolveRegisteredSiteKeyForNewDevice(location);
+  const siteKeyForNewDevice = await resolveRegisteredSiteKeyForNewDevice(location, params.name);
   const device = await prisma.clientDevice.upsert({
     where: { apiKey: params.apiKey },
     update: {

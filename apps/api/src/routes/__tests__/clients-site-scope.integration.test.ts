@@ -145,9 +145,9 @@ describe('site assignment administration', () => {
     const headers = { ...createAuthHeader(adminToken), 'Content-Type': 'application/json' };
     const onSite = `site-scope-new-${Date.now()}`;
     const unknown = `site-scope-new-unknown-${Date.now()}`;
-    await app.inject({ method: 'POST', url: '/api/clients', headers, payload: { apiKey: onSite, name: 'n1', location: '第2工場 - New01' } });
+    await app.inject({ method: 'POST', url: '/api/clients', headers, payload: { apiKey: onSite, name: 'n1', location: '第1工場 - New01' } });
     await app.inject({ method: 'POST', url: '/api/clients', headers, payload: { apiKey: unknown, name: 'n2', location: '未登録工場 - New02' } });
-    expect((await prisma.clientDevice.findUnique({ where: { apiKey: onSite } }))?.siteKey).toBe('第2工場');
+    expect((await prisma.clientDevice.findUnique({ where: { apiKey: onSite } }))?.siteKey).toBe('第1工場');
     expect((await prisma.clientDevice.findUnique({ where: { apiKey: unknown } }))?.siteKey).toBe('第2工場');
     await prisma.clientDevice.deleteMany({ where: { apiKey: { in: [onSite, unknown] } } });
   });

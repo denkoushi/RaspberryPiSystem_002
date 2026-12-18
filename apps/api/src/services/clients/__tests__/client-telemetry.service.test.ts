@@ -114,6 +114,20 @@ describe('client-telemetry.service', () => {
     }));
   });
 
+  it('follows the site already set on a device with the same location instead of the default', async () => {
+    vi.mocked(prisma.site.findUnique).mockImplementation((async ({ where }: { where: { key: string } }) =>
+      (['第1工場', '第2工場'].includes(where.key) ? { key: where.key } : null)) as never);
+    vi.mocked(prisma.clientDevice.findFirst).mockResolvedValueOnce({ siteKey: '第1工場' } as never);
+    vi.mocked(prisma.clientDevice.upsert).mockResolvedValue({ id: 'device-7' } as never);
+    await registerClientDeviceAdmin({ apiKey: 'client-key-e', name: 'e', location: '仙台工場 - Sendai-01' });
+    expect(prisma.clientDevice.findFirst).toHaveBeenCalledWith(expect.objectContaining({
+      where: expect.objectContaining({ OR: [{ location: '仙台工場 - Sendai-01' }, { location: null, name: '仙台工場 - Sendai-01' }] }),
+    }));
+    expect(prisma.clientDevice.upsert).toHaveBeenCalledWith(expect.objectContaining({
+      create: expect.objectContaining({ siteKey: '第1工場' }),
+    }));
+  });
+
   it('leaves the site unset when the default site is not registered', async () => {
     vi.mocked(prisma.site.findUnique).mockResolvedValue(null);
     vi.mocked(prisma.clientDevice.upsert).mockResolvedValue({ id: 'device-5' } as never);
