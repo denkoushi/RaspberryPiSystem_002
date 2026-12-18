@@ -1,3 +1,5 @@
+import { uniqueNonEmpty } from '@raspi-system/shared-types';
+
 import type {
   KioskProductionScheduleLeaderboardBoardQueryParams,
   KioskProductionScheduleLeaderboardPhasedQueryParams
@@ -9,13 +11,7 @@ export type LeaderboardBoardPhasedBaseFetchParams =
 
 /** 登録製番 OR（`activeQueries`）を API `q` へ（カンマ区切り・空除去） */
 export function buildLeaderboardSeibanOrQueryText(seibanTokens: readonly string[]): string | undefined {
-  const tokens = Array.from(
-    new Set(
-      seibanTokens
-        .map((s) => s.trim())
-        .filter((s) => s.length > 0)
-    )
-  );
+  const tokens = uniqueNonEmpty(seibanTokens);
   if (tokens.length === 0) return undefined;
   return tokens.join(',');
 }

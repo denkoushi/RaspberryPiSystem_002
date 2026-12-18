@@ -1,14 +1,7 @@
+import { uniqueNonEmpty } from '@raspi-system/shared-types';
 /** 入力CDを順序どおり一意化する（順位ボードのスロット行と同等の運用）。 */
 export function normalizeDistinctOrderedResourceCds(ordered: readonly string[]): string[] {
-  const seen = new Set<string>();
-  const out: string[] = [];
-  for (const raw of ordered) {
-    const t = String(raw ?? '').trim();
-    if (!t.length || seen.has(t)) continue;
-    seen.add(t);
-    out.push(t);
-  }
-  return out;
+  return uniqueNonEmpty(ordered);
 }
 
 import { filterLeaderBoardSlotResourceCds } from './isLeaderBoardExcludedResourceSlotCd';

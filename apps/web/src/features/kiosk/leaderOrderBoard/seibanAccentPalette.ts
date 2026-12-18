@@ -1,3 +1,4 @@
+import { uniqueNonEmpty } from '@raspi-system/shared-types';
 /**
  * 順位ボード行左縁の識別色を安定割当する（Tailwind クラスはリテラル列挙）。
  * - **フィルタが 1 件以上**: リスト順とアクセントを対応付けし、リスト外の製番行は製番文字列ハッシュで配色。
@@ -38,15 +39,7 @@ const SEIBAN_ROW_ACCENT_PALETTE = [
 ] as const;
 
 function normalizeFilters(activeFilters: readonly string[]): string[] {
-  const out: string[] = [];
-  const seen = new Set<string>();
-  for (const f of activeFilters) {
-    const t = f.trim();
-    if (!t.length || seen.has(t)) continue;
-    seen.add(t);
-    out.push(t);
-  }
-  return out;
+  return uniqueNonEmpty(activeFilters);
 }
 
 /** フィルタ集合外の製番行向け：文字列から安定したインデックス */

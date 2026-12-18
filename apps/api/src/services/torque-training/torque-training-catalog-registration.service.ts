@@ -1,3 +1,4 @@
+import { uniqueNonEmpty } from '@raspi-system/shared-types';
 import { Prisma } from '@prisma/client';
 
 import { prisma } from '../../lib/prisma.js';
@@ -113,7 +114,7 @@ type ExistingVersion = {
 };
 
 function uniqueTrimmed(values: readonly string[] | undefined): string[] {
-  return [...new Set((values ?? []).map((value) => value.trim()).filter(Boolean))];
+  return uniqueNonEmpty(values ?? []);
 }
 
 function decimal(value: Prisma.Decimal.Value): Prisma.Decimal {

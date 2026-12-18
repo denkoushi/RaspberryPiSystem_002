@@ -1,3 +1,5 @@
+import { uniqueNonEmpty } from '@raspi-system/shared-types';
+
 import type { SignageSchedule, VisualizationDashboard } from '../../../api/client';
 
 export const DAYS_OF_WEEK = [
@@ -11,14 +13,7 @@ export const DAYS_OF_WEEK = [
 ];
 
 export function parseResourceCdListInput(text: string): string[] {
-  return Array.from(
-    new Set(
-      text
-        .split(/[\n,，]+/)
-        .map((s) => s.trim())
-        .filter((s) => s.length > 0)
-    )
-  );
+  return uniqueNonEmpty(text.split(/[\n,，]+/));
 }
 
 export const PALLET_VIZ_DATA_SOURCE = 'pallet_visualization_board';
