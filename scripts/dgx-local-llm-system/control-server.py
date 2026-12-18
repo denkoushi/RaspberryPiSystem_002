@@ -54,7 +54,7 @@ from dgx_llm_single_active_guard import (  # noqa: E402
     validate_both_backend_stops_configured,
 )
 from active_model_state import (active_model_state_to_api, read_active_model_state, write_active_model_state,
-    business_switch_enabled, business_qwen38_switch_enabled, business_selection_state, business_state_lock, replace_active_payload,
+    business_switch_enabled, business_qwen38_switch_enabled, business_loading_matches, business_selection_state, business_state_lock, replace_active_payload,
     BUSINESS_PROFILES, DEEPSEEK_PROFILE, GLM_PROFILE, BUSINESS_QWEN38_PROFILE_ID, BusinessLockTimeout,
     DS41F_1214_PROFILE, business_ds41f_1214_switch_enabled,
     business_force_drain, positive_env_seconds, control_command_timeout, control_request_budget,
@@ -416,7 +416,7 @@ def monitor_business_ready(config: ControlConfig, identity: tuple, profile: Mode
             try:
                 with business_state_lock(config.active_model_state_path, exclusive=False):
                     state = business_selection_state(config.active_model_state_path)
-                    if (state["selectedBusinessProfileId"], state["selectionRevision"], state.get("businessGeneration")) != identity or state["businessTransition"] != "loading":
+                    if not business_loading_matches(state, identity):
                         return
                     if ds1214:
                         require_running(identity[2], bind=True)
@@ -459,7 +459,7 @@ def monitor_business_ready(config: ControlConfig, identity: tuple, profile: Mode
                         raise ValueError("empty inference probe")
                 with business_state_lock(config.active_model_state_path, exclusive=False):
                     state = business_selection_state(config.active_model_state_path)
-                    if (state["selectedBusinessProfileId"], state["selectionRevision"], state.get("businessGeneration")) != identity or state["businessTransition"] != "loading":
+                    if not business_loading_matches(state, identity):
                         return
                     if ds1214:
                         require_running(identity[2])
@@ -473,7 +473,7 @@ def monitor_business_ready(config: ControlConfig, identity: tuple, profile: Mode
                             raise ValueError("runtime not ready")
                 with business_state_lock(config.active_model_state_path):
                     state = business_selection_state(config.active_model_state_path)
-                    if (state["selectedBusinessProfileId"], state["selectionRevision"], state.get("businessGeneration")) == identity and state["businessTransition"] == "loading":
+                    if business_loading_matches(state, identity):
                         if stop_rank_logs is not None:
                             stop_rank_logs()
                             stop_rank_logs = None
@@ -503,7 +503,7 @@ def monitor_business_ready(config: ControlConfig, identity: tuple, profile: Mode
         try:
             with business_state_lock(config.active_model_state_path):
                 state = business_selection_state(config.active_model_state_path)
-                if (state["selectedBusinessProfileId"], state["selectionRevision"], state.get("businessGeneration")) == identity and state["businessTransition"] == "loading":
+                if business_loading_matches(state, identity):
                     if failure == "business_rank_exited" and not ds1214:
                         capture_rank_exit(profile, config.active_model_state_path, log_tails=log_tails)
                     state.update(businessTransition="failed", businessFailureReason=failure)

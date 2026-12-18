@@ -240,7 +240,7 @@ def _startup_attach(container_id: str, target: str | None, timeout: int):
 
 def start_rank_startup_logs(profile: ModelProfile, identity: tuple, state_path: str, timeout: int):
     """Start bounded live tails for the recorded generation and return their stop function."""
-    from active_model_state import business_selection_state, business_state_lock
+    from active_model_state import business_loading_matches, business_selection_state, business_state_lock
 
     limit = 8192
     stopped = threading.Event()
@@ -260,8 +260,7 @@ def start_rank_startup_logs(profile: ModelProfile, identity: tuple, state_path: 
                     try:
                         with business_state_lock(state_path, exclusive=False, blocking=False):
                             state = business_selection_state(state_path)
-                            if (state['selectedBusinessProfileId'], state['selectionRevision'],
-                                    state.get('businessGeneration'), state['businessTransition']) != (*identity, 'loading'):
+                            if not business_loading_matches(state, identity):
                                 tails.clear()
                                 return
                             for key, _ in events:

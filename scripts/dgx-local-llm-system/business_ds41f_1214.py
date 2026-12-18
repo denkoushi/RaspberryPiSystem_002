@@ -96,7 +96,10 @@ cluster = json.loads(raw)
 model = cluster['models'][cluster['model']]
 hub = model['hub'].replace('{home}', os.path.expandvars(cluster['host']['home']))
 assert Path(hub).is_absolute() and '$' not in hub
-assert (Path(hub) / model['snapshot']).resolve(strict=True) == snapshot.resolve(strict=True)
+relative = Path(model['snapshot'])
+assert not relative.is_absolute() and '..' not in relative.parts
+served = (Path(hub) / relative).resolve(strict=True)
+assert served.is_relative_to(Path(hub).resolve(strict=True)) and served == snapshot.resolve(strict=True)
 docker, = (a for a in arrays(cluster) if '--network=host' in a)
 assert not any(arg.startswith('--log-driver') or 'dgx.profile=' in arg for arg in docker)
 docker.extend(['--log-driver', 'none', '--label', 'dgx.profile=' + profile])

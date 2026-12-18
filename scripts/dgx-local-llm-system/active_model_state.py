@@ -146,6 +146,12 @@ def replace_active_payload(path: str, payload: dict) -> None:
     tmp.replace(target)
 
 
+def business_loading_matches(state: dict, identity: tuple) -> bool:
+    """True while the selection, revision and generation are still the loading launch."""
+    return ((state["selectedBusinessProfileId"], state["selectionRevision"], state.get("businessGeneration")) == tuple(identity)
+            and state["businessTransition"] == "loading")
+
+
 def business_selection_state(path: str, registry_root: str | None = None) -> dict:
     """Only the control server calls this with a registry to migrate old state."""
     from model_profiles import validate_startable_profile, BusinessRestoreUnavailableError

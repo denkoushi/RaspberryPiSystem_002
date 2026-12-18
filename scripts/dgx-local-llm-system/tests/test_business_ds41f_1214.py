@@ -89,9 +89,11 @@ class PreparedTests(unittest.TestCase):
                 # A release serving another snapshot is refused before anything is written.
                 other = root / 'models--deepseek-ai--DeepSeek-V4.1-Flash-1214/snapshots' / ('0' * 40)
                 other.mkdir()
-                config.write_text(release_config(str(other.relative_to(root))))
-                with self.assertRaises(subprocess.CalledProcessError):
-                    local(ds._check_script(0, str(snapshot)), None, None)
+                # So is an absolute snapshot path, which would bypass the mounted hub.
+                for wrong in (str(other.relative_to(root)), str(snapshot)):
+                    config.write_text(release_config(wrong))
+                    with self.assertRaises(subprocess.CalledProcessError):
+                        local(ds._check_script(0, str(snapshot)), None, None)
                 self.assertFalse(marker.exists() or business.exists())
                 config.write_text(release_config(served))
                 local(ds._check_script(0, str(snapshot)), None, None)
