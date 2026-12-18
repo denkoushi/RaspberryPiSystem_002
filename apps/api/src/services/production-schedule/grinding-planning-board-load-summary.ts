@@ -8,6 +8,7 @@ import { getGrindingPlanningBoardResourceMinutes } from './grinding-planning-boa
 import { resolveRequiredMinutes } from './grinding-planning-board-required-minutes.js';
 import { SESSAKU_PIECE_INCLUDE_SETUP_SQL, SESSAKU_PIECE_LOAD_JOINS_SQL } from './sessaku-pieces/piece-load.sql.js';
 import { Prisma } from '@prisma/client';
+import { isSamePlanningGenerationIgnoringScheduleImport } from './grinding-planning-board/generation-compare.js';
 import type {
   GrindingPlanningBoardResourceMinutesResponse,
   GrindingPlanningBoardCategory,
@@ -121,6 +122,8 @@ type AggregateCacheEntry = {
   generationToken: string;
   promise: Promise<LoadSummaryAggregateRow[]>;
   completedAtMs?: number;
+  /** Computed while the schedule import moved the generation: served once, never kept. */
+  drifted?: boolean;
 };
 const aggregateCaches = new WeakMap<GrindingPlanningBoardLoadSummaryDbClient, {
   completed: Map<string, AggregateCacheEntry>;
@@ -495,16 +498,18 @@ async function readMaterializedLoadAggregates(
     siteKey: params.siteKey, dashboardId, generationToken: context.generationToken,
     promise: context.performance.measure('loadSummaryCompute', async () => {
       const rows = await compute();
-      if (await context.readGenerationToken() !== context.generationToken) {
+      const generationAfter = await context.readGenerationToken();
+      if (!isSamePlanningGenerationIgnoringScheduleImport(context.generationToken, generationAfter)) {
         throw new ApiError(409, '一覧の元データが更新されています。再読み込みしてください', undefined, 'STALE_PLANNING_BOARD_SNAPSHOT');
       }
+      entry.drifted = generationAfter !== context.generationToken;
       return rows;
     })
   };
   inFlight.set(key, entry);
   try {
     const rows = await entry.promise;
-    if (inFlight.get(key) === entry) {
+    if (inFlight.get(key) === entry && !entry.drifted) {
       entry.completedAtMs = Date.now();
       completed.set(key, entry);
       if (completed.size > MAX_LOAD_SUMMARY_CACHE_ENTRIES) completed.delete(completed.keys().next().value!);

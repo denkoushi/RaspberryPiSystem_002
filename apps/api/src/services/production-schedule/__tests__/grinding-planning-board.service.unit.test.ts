@@ -136,7 +136,8 @@ import * as planningSource from '../grinding-planning-board/planning-source.js';
 import * as loadSummary from '../grinding-planning-board-load-summary.js';
 import { createGrindingPlanningBoardStartupWarmup } from '../grinding-planning-board/startup-warmup.js';
 import { clearLeaderboardCanonicalRowCacheForTests } from '../leaderboard/leaderboard-canonical-row-cache.js';
-import { readPlanningSnapshotGenerationToken, reusablePlanningPayloads } from '../grinding-planning-board/state.js';
+import { isSamePlanningGenerationIgnoringScheduleImport, readPlanningSnapshotGenerationToken, reusablePlanningPayloads } from '../grinding-planning-board/state.js';
+import { planningGenerationToken } from './planning-generation-token.js';
 
 let databaseGeneration = 0;
 let overrideResourceFingerprint = 'empty-overrides';
@@ -284,12 +285,21 @@ describe('grinding planning board service orchestration', () => {
   }
 
   const pieceSet = (fseiban: string) => ({ fseiban, fhincd: 'PART-A', fsigencd: '305', fkojun: '1', id: `set-${fseiban}`, version: 1 });
+  const createStore = () => createInMemoryLeaderboardShellSnapshotStore({ defaultTtlMs: 60_000 });
+  const request = { siteKey: 'site-a', category: 'grinding' as const, view: 'seiban' as const };
+  const useTwoItems = async () => {
+    const projection = await mocks.projectGrindingPlanningBoard();
+    const items = [projection.items[0], { ...projection.items[0], itemId: 'row:item-b' }];
+    mocks.projectGrindingPlanningBoard.mockReset().mockReturnValue({ ...projection, allItems: items, items });
+    return items;
+  };
 
-  it('keeps paging and reusing A after unrelated B changes, but rejects A updates, deletion and recreation', async () => {
+  it('keeps paging and reusing A after unrelated B changes, and rebuilds the first page after A updates, deletion and recreation', async () => {
     await usePieceGenerations();
+    mocks.readGrindingPlanningBoardSnapshotGenerationToken.mockResolvedValue(JSON.stringify({ rowsRevision: '1' }));
     mocks.pieceSets = [pieceSet('ORDER-A'), pieceSet('ORDER-B')];
     const params = { siteKey: 'site-a', category: 'grinding' as const, view: 'seiban' as const,
-      includeLoad: false, includePieces: true, snapshotStore: createInMemoryLeaderboardShellSnapshotStore({ defaultTtlMs: 60_000 }) };
+      includeLoad: false, includePieces: true, snapshotStore: createStore() };
     const first = await getGrindingPlanningBoard(params);
     mocks.pieceSets[1]!.version += 1;
     await expect(getGrindingPlanningBoard({ ...params, snapshotId: first.snapshotId, cursor: 1 })).resolves.toBeDefined();
@@ -302,40 +312,46 @@ describe('grinding planning board service orchestration', () => {
       if (change === 'update') mocks.pieceSets[0]!.version += 1;
       if (change === 'delete') mocks.pieceSets.shift();
       if (change === 'recreate') mocks.pieceSets.unshift({ ...pieceSet('ORDER-A'), id: 'recreated-a' });
-      await expect(getGrindingPlanningBoard({ ...params, snapshotId: baseline.snapshotId, cursor: 1 }))
-        .rejects.toMatchObject({ statusCode: 409, code: 'STALE_PLANNING_BOARD_SNAPSHOT' });
+      // A piece-set version also moves when the schedule import rewrites the parent row, so the
+      // continuation keeps serving its snapshot; a new first page must not reuse the old payload.
+      await expect(getGrindingPlanningBoard({ ...params, snapshotId: baseline.snapshotId, cursor: 1 })).resolves.toBeDefined();
+      const before = mocks.projectGrindingPlanningBoard.mock.calls.length;
+      await getGrindingPlanningBoard(params);
+      expect(mocks.projectGrindingPlanningBoard.mock.calls.length).toBeGreaterThan(before);
     }
   });
 
-  it.each(['ORDER-A', 'ORDER-B'])('handles a %s update during list construction with the same scope', async (fseiban) => {
+  it.each(['ORDER-A', 'ORDER-B'])('serves a %s piece update during list construction once without keeping it', async (fseiban) => {
     await usePieceGenerations();
+    mocks.readGrindingPlanningBoardSnapshotGenerationToken.mockResolvedValue(JSON.stringify({ rowsRevision: '1' }));
     mocks.pieceSets = [pieceSet('ORDER-A'), pieceSet('ORDER-B')];
     const projection = mocks.projectGrindingPlanningBoard.getMockImplementation()!();
     mocks.projectGrindingPlanningBoard.mockImplementationOnce(() => {
       mocks.pieceSets.find((set) => set.fseiban === fseiban)!.version += 1;
       return projection;
     });
-    const read = getGrindingPlanningBoard({ siteKey: 'site-a', category: 'grinding', view: 'seiban', includeLoad: false,
-      snapshotStore: createInMemoryLeaderboardShellSnapshotStore({ defaultTtlMs: 60_000 }) });
-    if (fseiban === 'ORDER-A') await expect(read).rejects.toMatchObject({ statusCode: 409 });
-    else await expect(read).resolves.toBeDefined();
+    const snapshotStore = createStore();
+    await expect(getGrindingPlanningBoard({ ...request, includeLoad: false, snapshotStore })).resolves.toBeDefined();
+    // Only ORDER-A is in the selected piece scope, so only its update is drift; that build is not kept for reuse.
+    expect(reusablePlanningPayloads.get(snapshotStore)?.size ?? 0).toBe(fseiban === 'ORDER-A' ? 0 : 1);
   });
 
-  it.each([true, false])('invalidates the global load population for B updates (list: %s)', async (list) => {
+  it.each([true, false])('keeps serving across B piece updates of the global load population (list: %s)', async (list) => {
     await usePieceGenerations();
+    mocks.readGrindingPlanningBoardSnapshotGenerationToken.mockResolvedValue(JSON.stringify({ rowsRevision: '1' }));
     mocks.pieceSets = [pieceSet('ORDER-A'), pieceSet('ORDER-B')];
     const params = { siteKey: 'site-a', category: 'grinding' as const, view: 'seiban' as const, includeLoad: true,
-      snapshotStore: createInMemoryLeaderboardShellSnapshotStore({ defaultTtlMs: 60_000 }) };
+      snapshotStore: createStore() };
     if (list) {
       const first = await getGrindingPlanningBoard(params);
       mocks.pieceSets[1]!.version += 1;
-      await expect(getGrindingPlanningBoard({ ...params, snapshotId: first.snapshotId, cursor: 1 })).rejects.toMatchObject({ statusCode: 409 });
+      await expect(getGrindingPlanningBoard({ ...params, snapshotId: first.snapshotId, cursor: 1 })).resolves.toBeDefined();
     } else {
       const summary = vi.spyOn(loadSummary, 'readGrindingPlanningBoardLoadSummary').mockImplementationOnce(async () => {
         mocks.pieceSets[1]!.version += 1;
         return { load: [], unknownRequiredMinutesCount: 0 };
       });
-      try { await expect(getGrindingPlanningBoardLoad(params)).rejects.toMatchObject({ statusCode: 409 }); }
+      try { await expect(getGrindingPlanningBoardLoad(params)).resolves.toHaveProperty('load'); }
       finally { summary.mockRestore(); }
     }
   });
@@ -569,7 +585,7 @@ describe('grinding planning board service orchestration', () => {
     });
 
   it('refreshes outsourced routing on snapshot and warm reads without changing cached items or revisions', async () => {
-    const snapshotStore = createInMemoryLeaderboardShellSnapshotStore({ defaultTtlMs: 60_000 });
+    const snapshotStore = createStore();
     const params = { siteKey: 'site-a', category: 'grinding' as const, view: 'resource' as const, snapshotStore, pageSize: 1 };
     mocks.findOutsourcedRoutingArrivalByItemId.mockResolvedValue(new Map([['row:item-a', 'pending']]));
     const first = await getGrindingPlanningBoard(params);
@@ -768,7 +784,7 @@ describe('grinding planning board service orchestration', () => {
     mocks.prisma.csvDashboardRow.findMany.mockResolvedValue([dueDetail]);
     vi.spyOn(planningSource, 'readPlanningSource').mockResolvedValueOnce({ baseWhere: { strings: ['TRUE'], values: [] } as never,
       generationToken: 'generation', rows: [mocks.sourceRow], details: new Map([[mocks.sourceRow.id, dueDetail]]), progressRows: [] });
-    const snapshotStore = createInMemoryLeaderboardShellSnapshotStore({ defaultTtlMs: 60_000 });
+    const snapshotStore = createStore();
     const board = await getGrindingPlanningBoard({ siteKey: 'site-a', category: 'grinding', view: 'resource', dueSource, includeLoad: false, snapshotStore });
     const item = board.items[0]!;
     expect(item.originalDueDate).toBe(dueSource === 'scaw' ? '2026-09-20' : '2026-09-10');
@@ -823,7 +839,7 @@ describe('grinding planning board service orchestration', () => {
     mocks.prisma.$queryRaw.mockImplementation((sql, ...values) => Array.isArray(sql) && sql.join(' ').includes('SELECT b."sourceRowId", b."itemKey"')
       ? readBlinks(sql.join(' '), ...values) : raw(sql, ...values));
     const result = await getGrindingPlanningBoard({ siteKey: 'site-a', category, view: 'resource',
-      includeLoad: false, snapshotStore: createInMemoryLeaderboardShellSnapshotStore({ defaultTtlMs: 60_000 }) });
+      includeLoad: false, snapshotStore: createStore() });
     expect(result.items[0]).toMatchObject({ itemId: item.itemId, isCompleted });
     expect(result.items[0]!.completionBlinking).toBe(expected);
     expect(result.items[0]!.completionBlinkCreatedAt).toBe(expected ? createdAt.toISOString() : undefined);
@@ -935,7 +951,7 @@ describe('grinding planning board service orchestration', () => {
     mocks.prisma.$queryRaw.mockImplementation(async (sql, ...values) => JSON.stringify(sql).includes('effectiveItems')
       ? input.map(({ rowData }) => ({ originalResourceCd: rowData.FSIGENCD, effectiveResourceCd: rowData.FSIGENCD,
         itemCount: 1n, unknownItemCount: 0n, requiredMinutesSum: 30 })) : raw(sql, ...values));
-    const snapshotStore = createInMemoryLeaderboardShellSnapshotStore({ defaultTtlMs: 60_000 });
+    const snapshotStore = createStore();
     const params = { siteKey: 'site-a', category: 'all' as const, view: 'resource' as const, snapshotStore };
     try {
       const baseline = await getGrindingPlanningBoard(params);
@@ -989,7 +1005,7 @@ describe('grinding planning board service orchestration', () => {
       if (JSON.stringify(sql).includes('ProductionScheduleGrindingPlanningBoardOverride')) return [];
       return mockPlanningSourceQuery(sql, rows) ?? rows;
     });
-    const snapshotStore = createInMemoryLeaderboardShellSnapshotStore({ defaultTtlMs: 60_000 });
+    const snapshotStore = createStore();
     const params = { siteKey: 'site-a', category: 'all' as const, view: 'resource' as const, snapshotStore };
     const result = await getGrindingPlanningBoard(params);
     expect(result.items.map((item) => item.originalResourceCd).sort()).toEqual(['100', '305']);
@@ -1015,7 +1031,7 @@ describe('grinding planning board service orchestration', () => {
     ]));
     const response = await getGrindingPlanningBoard({
       siteKey: 'site-a', category: 'grinding', view: 'seiban',
-      snapshotStore: createInMemoryLeaderboardShellSnapshotStore({ defaultTtlMs: 60_000 })
+      snapshotStore: createStore()
     });
     expect(response.items[0]?.materialArrivalStatus).toBe('ordered');
     expect(response.items[0]?.materialArrivalBasis).toBe(basis === 'part' ? 'part' : undefined);
@@ -1028,7 +1044,7 @@ describe('grinding planning board service orchestration', () => {
     ]);
     mocks.prisma.mobilePlacementShelf.findMany.mockResolvedValue([{ shelfCodeRaw: 'A', displayLabel }]);
     const response = await getGrindingPlanningBoard({ siteKey: 'site-a', category: 'all', view: 'seiban',
-      snapshotStore: createInMemoryLeaderboardShellSnapshotStore({ defaultTtlMs: 60_000 }) });
+      snapshotStore: createStore() });
     expect(response.items[0]?.placement).toEqual({ shelves: [
       { shelfCodeRaw: 'A', label: displayLabel ?? 'A', placedAt: '2026-10-24T06:20:00.000Z' }
     ] });
@@ -1052,7 +1068,7 @@ describe('grinding planning board service orchestration', () => {
     });
     mocks.prisma.mobilePlacementShelf.findMany.mockResolvedValue([{ shelfCodeRaw: 'A', displayLabel: '棚A' }]);
     const response = await getGrindingPlanningBoard({ siteKey: 'site-a', category: 'all', view: 'seiban', pageSize: 3,
-      snapshotStore: createInMemoryLeaderboardShellSnapshotStore({ defaultTtlMs: 60_000 }) });
+      snapshotStore: createStore() });
     expect(response.items[0]?.placement).toEqual({ shelves: [
       { shelfCodeRaw: 'A', label: '棚A', placedAt: '2026-10-25T06:20:00.000Z' },
       { shelfCodeRaw: 'B', label: 'B', placedAt: '2026-10-24T06:20:00.000Z' }
@@ -1067,7 +1083,7 @@ describe('grinding planning board service orchestration', () => {
   });
 
   it('refreshes placement on snapshot and warm reads without changing revisions or cached items', async () => {
-    const snapshotStore = createInMemoryLeaderboardShellSnapshotStore({ defaultTtlMs: 60_000 });
+    const snapshotStore = createStore();
     const params = { siteKey: 'site-a', category: 'all' as const, view: 'seiban' as const, snapshotStore };
     const first = await getGrindingPlanningBoard(params);
     expect(first.items[0]).not.toHaveProperty('placement');
@@ -1104,7 +1120,7 @@ describe('grinding planning board service orchestration', () => {
   });
 
   it('omits load SQL and keeps deferred and legacy snapshots separate', async () => {
-    const snapshotStore = createInMemoryLeaderboardShellSnapshotStore({ defaultTtlMs: 60_000 });
+    const snapshotStore = createStore();
     const params = { siteKey: 'site-a', category: 'grinding' as const, view: 'seiban' as const, snapshotStore };
     const deferred = await getGrindingPlanningBoard({ ...params, includeLoad: false });
     const loadQueries = () => mocks.prisma.$queryRaw.mock.calls.filter(([sql]) => JSON.stringify(sql).includes('effectiveItems'));
@@ -1138,7 +1154,7 @@ describe('grinding planning board service orchestration', () => {
       return baseQuery(sql);
     });
     const params = { siteKey: 'site-a', category: 'grinding' as const, view: 'resource' as const, includeLoad: false,
-      snapshotStore: createInMemoryLeaderboardShellSnapshotStore({ defaultTtlMs: 60_000 }) };
+      snapshotStore: createStore() };
     const first = await getGrindingPlanningBoard(params);
     expect(first.items.find((item) => item.standardHoursMissing)).toMatchObject({ processOrder: '710', requiredMinutes: null, requiredMinutesKnown: false, isCompleted: false });
     await getGrindingPlanningBoard(params);
@@ -1152,7 +1168,7 @@ describe('grinding planning board service orchestration', () => {
   });
 
   it('returns legacy load through the separate endpoint without reading source details', async () => {
-    const snapshotStore = createInMemoryLeaderboardShellSnapshotStore({ defaultTtlMs: 60_000 });
+    const snapshotStore = createStore();
     const legacy = await getGrindingPlanningBoard({ siteKey: 'site-a', category: 'grinding', view: 'seiban', snapshotStore });
     mocks.prisma.$queryRaw.mockClear();
     mocks.prisma.csvDashboardRow.findMany.mockClear();
@@ -1194,7 +1210,7 @@ describe('grinding planning board service orchestration', () => {
     mocks.isProductionScheduleGrindingResourceCd.mockImplementation((cd: string) => cd === '305');
     mocks.isProductionScheduleCuttingResourceCd.mockImplementation((cd: string) => cd === '581');
     const params = { siteKey: 'site-a', category: 'grinding' as const, view: 'seiban' as const,
-      snapshotStore: createInMemoryLeaderboardShellSnapshotStore({ defaultTtlMs: 60_000 }) };
+      snapshotStore: createStore() };
     const grinding = await getGrindingPlanningBoard(params);
     const cutting = await getGrindingPlanningBoardLoad({ siteKey: 'site-a', category: 'cutting' });
     expect(grinding.unknownRequiredMinutesCount).toBe(1);
@@ -1208,7 +1224,7 @@ describe('grinding planning board service orchestration', () => {
   });
 
   it('reuses a first page without a snapshot ID after one generation check', async () => {
-    const snapshotStore = createInMemoryLeaderboardShellSnapshotStore({ defaultTtlMs: 60_000 });
+    const snapshotStore = createStore();
     const params = { siteKey: 'site-a', category: 'grinding' as const, view: 'seiban' as const, snapshotStore };
     const first = await getGrindingPlanningBoard(params);
     mocks.prisma.$queryRaw.mockClear();
@@ -1230,8 +1246,6 @@ describe('grinding planning board service orchestration', () => {
     });
     afterEach(() => vi.mocked(planningSource.readPlanningSource).mockRestore());
 
-    const createStore = () => createInMemoryLeaderboardShellSnapshotStore({ defaultTtlMs: 60_000 });
-    const request = { siteKey: 'site-a', category: 'grinding' as const, view: 'seiban' as const };
     const changeGeneration = (version = 1, seibanOrder = ['ORDER-A']) => {
       overrideResourceFingerprint = `override-resources-${version}`;
       mocks.prisma.productionScheduleGrindingPlanningBoardState.findUnique.mockResolvedValue({ ...mocks.state, version, seibanOrder });
@@ -1545,7 +1559,7 @@ describe('grinding planning board service orchestration', () => {
     { siteKey: 'site-b' }, { category: 'cutting' as const }, { view: 'resource' as const },
     { fseibans: ['unregistered'] }, { completionFilter: 'incomplete' as const }
   ])('does not share a first page across different filters: %j', async (changed) => {
-    const snapshotStore = createInMemoryLeaderboardShellSnapshotStore({ defaultTtlMs: 60_000 });
+    const snapshotStore = createStore();
     const params = { siteKey: 'site-a', category: 'grinding' as const, view: 'seiban' as const, snapshotStore };
     const first = await getGrindingPlanningBoard(params);
     const next = await getGrindingPlanningBoard({ ...params, ...changed });
@@ -1554,7 +1568,7 @@ describe('grinding planning board service orchestration', () => {
   });
 
   it.each(['csv', 'state', 'override', 'resource', 'machine-name', 'minute-source', 'part-minutes'])('rebuilds without a supplied ID after %s changes', async (change) => {
-    const snapshotStore = createInMemoryLeaderboardShellSnapshotStore({ defaultTtlMs: 60_000 });
+    const snapshotStore = createStore();
     const params = { siteKey: 'site-a', category: 'grinding' as const, view: 'seiban' as const, snapshotStore };
     const first = await getGrindingPlanningBoard(params);
     const revision = { _count: { _all: 3 }, _max: { updatedAt: new Date('2026-09-12T00:00:00Z') } };
@@ -1574,7 +1588,7 @@ describe('grinding planning board service orchestration', () => {
   });
 
   it('rebuilds when the generation changed since the reusable first page was built', async () => {
-    const snapshotStore = createInMemoryLeaderboardShellSnapshotStore({ defaultTtlMs: 60_000 });
+    const snapshotStore = createStore();
     const params = { siteKey: 'site-a', category: 'grinding' as const, view: 'seiban' as const, snapshotStore };
     await getGrindingPlanningBoard(params);
     mocks.readGrindingPlanningBoardSnapshotGenerationToken.mockClear();
@@ -1586,14 +1600,14 @@ describe('grinding planning board service orchestration', () => {
   });
 
   it('retains payloads after store deletion and keeps them isolated between stores', async () => {
-    const snapshotStore = createInMemoryLeaderboardShellSnapshotStore({ defaultTtlMs: 60_000 });
+    const snapshotStore = createStore();
     const params = { siteKey: 'site-a', category: 'grinding' as const, view: 'seiban' as const, snapshotStore };
     const first = await getGrindingPlanningBoard(params);
     snapshotStore.delete(first.snapshotId!);
     const afterDelete = await getGrindingPlanningBoard(params);
     expect(afterDelete.snapshotId).not.toBe(first.snapshotId);
     expect(mocks.projectGrindingPlanningBoard).toHaveBeenCalledTimes(1);
-    const other = await getGrindingPlanningBoard({ ...params, snapshotStore: createInMemoryLeaderboardShellSnapshotStore({ defaultTtlMs: 60_000 }) });
+    const other = await getGrindingPlanningBoard({ ...params, snapshotStore: createStore() });
     expect(other.snapshotId).not.toBe(afterDelete.snapshotId);
     expect(mocks.projectGrindingPlanningBoard).toHaveBeenCalledTimes(2);
   });
@@ -1683,7 +1697,7 @@ describe('grinding planning board service orchestration', () => {
   it('gives a reused first page a full cursor lifetime without expiring previous readers', async () => {
     const clock = vi.spyOn(Date, 'now').mockReturnValue(Date.now());
     try {
-      const snapshotStore = createInMemoryLeaderboardShellSnapshotStore({ defaultTtlMs: 60_000 });
+      const snapshotStore = createStore();
       const params = { siteKey: 'site-a', category: 'grinding' as const, view: 'seiban' as const, snapshotStore };
       const first = await getGrindingPlanningBoard(params);
       clock.mockReturnValue(Date.now() + 55_000);
@@ -1698,10 +1712,8 @@ describe('grinding planning board service orchestration', () => {
   });
 
   it('keeps pagination independent of first-page size', async () => {
-    const projection = await mocks.projectGrindingPlanningBoard();
-    const items = [projection.items[0], { ...projection.items[0], itemId: 'row:item-b' }];
-    mocks.projectGrindingPlanningBoard.mockReset().mockReturnValue({ ...projection, allItems: items, items });
-    const snapshotStore = createInMemoryLeaderboardShellSnapshotStore({ defaultTtlMs: 60_000 });
+    const items = await useTwoItems();
+    const snapshotStore = createStore();
     const params = { siteKey: 'site-a', category: 'grinding' as const, view: 'seiban' as const, snapshotStore };
     const first = await getGrindingPlanningBoard({ ...params, pageSize: 1 });
     const larger = await getGrindingPlanningBoard({ ...params, pageSize: 2 });
@@ -1714,7 +1726,7 @@ describe('grinding planning board service orchestration', () => {
   });
 
   it('projects a paged board with resources, progress, and a snapshot binding', async () => {
-    const snapshotStore = createInMemoryLeaderboardShellSnapshotStore({ defaultTtlMs: 60_000 });
+    const snapshotStore = createStore();
     const response = await getGrindingPlanningBoard({
       siteKey: 'site-a',
       category: 'grinding',
@@ -1759,7 +1771,7 @@ describe('grinding planning board service orchestration', () => {
       siteKey: 'site-a',
       category: 'grinding',
       view: 'seiban',
-      snapshotStore: createInMemoryLeaderboardShellSnapshotStore({ defaultTtlMs: 60_000 })
+      snapshotStore: createStore()
     })).rejects.toMatchObject({ code: 'STALE_PLANNING_BOARD_SNAPSHOT' });
     expect(mocks.prisma.$queryRaw.mock.calls.filter(([sql]) => !JSON.stringify(sql).includes('string_agg('))).toHaveLength(0);
   });
@@ -1773,13 +1785,13 @@ describe('grinding planning board service orchestration', () => {
       siteKey: 'site-a',
       category: 'grinding',
       view: 'seiban',
-      snapshotStore: createInMemoryLeaderboardShellSnapshotStore({ defaultTtlMs: 60_000 })
+      snapshotStore: createStore()
     })).rejects.toMatchObject({ code: 'STALE_PLANNING_BOARD_SNAPSHOT' });
     expect(mocks.readGrindingPlanningBoardSnapshotGenerationToken).toHaveBeenCalledTimes(2);
   });
 
   it('rejects a cursor read against an older snapshot generation', async () => {
-    const snapshotStore = createInMemoryLeaderboardShellSnapshotStore({ defaultTtlMs: 60_000 });
+    const snapshotStore = createStore();
     const first = await getGrindingPlanningBoard({
       siteKey: 'site-a',
       category: 'grinding',
@@ -1799,11 +1811,62 @@ describe('grinding planning board service orchestration', () => {
     })).rejects.toMatchObject({ code: 'STALE_PLANNING_BOARD_SNAPSHOT' });
   });
 
+  describe('CSV import writing during every build', () => {
+    // Each read sees a newer raw-row revision and piece-set fingerprint, as during the 07:08 import.
+    const importToken = async (varying: 'rowsRevision' | 'progressCount') => {
+      await usePieceGenerations();
+      mocks.pieceSets = [pieceSet('ORDER-A')];
+      let n = 0;
+      mocks.readGrindingPlanningBoardSnapshotGenerationToken.mockImplementation(async () => {
+        n += 1;
+        if (varying === 'rowsRevision') mocks.pieceSets[0]!.version += 1;
+        return JSON.stringify({ payloadVersion: 2, rowsRevision: varying === 'rowsRevision' ? String(n) : '1', progressCount: varying === 'progressCount' ? String(n) : '1' });
+      });
+    };
+
+    it('serves the first page and a continuation when only the import-driven sources change', async () => {
+      await importToken('rowsRevision');
+      const items = await useTwoItems();
+      const snapshotStore = createStore();
+      const params = { ...request, snapshotStore };
+      const first = await getGrindingPlanningBoard({ ...params, pageSize: 1 });
+      expect(first.items.map((item) => item.itemId)).toEqual([items[0].itemId]);
+      expect(first.nextCursor).toBe('1');
+      // A build that saw the drift is not kept for reuse, so it cannot replace a newer entry.
+      expect(reusablePlanningPayloads.get(snapshotStore)?.size ?? 0).toBe(0);
+      const second = await getGrindingPlanningBoard({ ...params, cursor: 1, snapshotId: first.snapshotId });
+      expect(second.items.map((item) => item.itemId)).toEqual(['row:item-b']);
+      expect(second.nextCursor).toBeNull();
+    });
+
+    it('serves the load when only the raw row revision changes', async () => {
+      await importToken('rowsRevision');
+      await expect(getGrindingPlanningBoardLoad({ siteKey: 'site-a', category: 'grinding' })).resolves.toHaveProperty('load');
+    });
+
+    it('still rejects when another generation component changes', async () => {
+      await importToken('progressCount');
+      await expect(getGrindingPlanningBoard({ ...request, snapshotStore: createStore() })).rejects.toMatchObject({ code: 'STALE_PLANNING_BOARD_SNAPSHOT' });
+    });
+  });
+
+  describe('isSamePlanningGenerationIgnoringScheduleImport', () => {
+    const token = planningGenerationToken;
+    it('compares generations', () => {
+      expect(isSamePlanningGenerationIgnoringScheduleImport(token('1'), token('1'))).toBe(true);
+      expect(isSamePlanningGenerationIgnoringScheduleImport(token('1'), token('2'))).toBe(true);
+      expect(isSamePlanningGenerationIgnoringScheduleImport(token('1'), token('2', '2'))).toBe(false);
+      expect(isSamePlanningGenerationIgnoringScheduleImport(token('1'), token('1', '1', 2))).toBe(false);
+      expect(isSamePlanningGenerationIgnoringScheduleImport('before', 'after')).toBe(false);
+      expect(isSamePlanningGenerationIgnoringScheduleImport('same', 'same')).toBe(true);
+    });
+  });
+
   it('keeps the default at 160 and reads generation once per continuation capped at 640', async () => {
     const projection = mocks.projectGrindingPlanningBoard.getMockImplementation()!();
     const items = Array.from({ length: 1441 }, (_, index) => ({ ...projection.items[0], itemId: `row:${index}` }));
     mocks.projectGrindingPlanningBoard.mockReturnValue({ ...projection, allItems: items, items });
-    const snapshotStore = createInMemoryLeaderboardShellSnapshotStore({ defaultTtlMs: 60_000 });
+    const snapshotStore = createStore();
     const params = { siteKey: 'site-a', category: 'grinding' as const, view: 'seiban' as const, includeLoad: false, snapshotStore };
     const first = await getGrindingPlanningBoard(params);
     expect(first.items).toHaveLength(160);
@@ -1823,7 +1886,7 @@ describe('grinding planning board service orchestration', () => {
   });
 
   it('rejects a cursor when the before-read generation differs from the stored snapshot', async () => {
-    const snapshotStore = createInMemoryLeaderboardShellSnapshotStore({ defaultTtlMs: 60_000 });
+    const snapshotStore = createStore();
     const first = await getGrindingPlanningBoard({
       siteKey: 'site-a',
       category: 'grinding',
@@ -1896,7 +1959,7 @@ describe('grinding planning board service orchestration', () => {
       category: 'grinding',
       view: 'seiban',
       pageSize: 1,
-      snapshotStore: createInMemoryLeaderboardShellSnapshotStore({ defaultTtlMs: 60_000 })
+      snapshotStore: createStore()
     });
 
     expect(response.items).toHaveLength(1);
