@@ -101,37 +101,34 @@ describe('procedure review prompt', () => {
     expect(result.items[2].after).toBe('作業者Aと山川');
   });
 
-  it('does not let a label already printed on the page stand for a masked name', () => {
-    const printed = buildProcedureReviewPrompt({
-      name: '', headings: [], elements: [{ id: 'field', text: '〈作業者A〉が確認\n山川が測る' }],
-      mask: createNameMasker([{ displayName: '山川 太郎', lastName: '山川', firstName: '太郎' }], reviewMaskOptions)
+  // 1つの欄の原文に、引用と置換前をそろえた直しを1件だけ当てる。
+  const rewriteOne = (
+    text: string, anchor: string, after: string,
+    names: Parameters<typeof createNameMasker>[0] = []
+  ) => {
+    const page = buildProcedureReviewPrompt({
+      name: '', headings: [], elements: [{ id: 'field', text }], mask: createNameMasker(names, reviewMaskOptions)
     });
-    const result = validateReviewItems(JSON.stringify({ items: [
-      { ...rewrite, field: '欄1', anchor: '〈作業者A〉が確認', before: '〈作業者A〉が確認', after: '〈作業者A〉が点検' }
-    ] }), printed.fields, 1)!;
+    return validateReviewItems(JSON.stringify({ items: [
+      { ...rewrite, field: '欄1', anchor, before: anchor, after }
+    ] }), page.fields, 1)!;
+  };
+
+  it('does not let a label already printed on the page stand for a masked name', () => {
+    const result = rewriteOne('〈作業者A〉が確認\n山川が測る', '〈作業者A〉が確認', '〈作業者A〉が点検',
+      [{ displayName: '山川 太郎', lastName: '山川', firstName: '太郎' }]);
     expect(result.items).toEqual([]);
     expect(result.rejected).toEqual({ unknown_label: 1 });
   });
 
   it('checks knowledge numbers only in the proposed text', () => {
-    const page = buildProcedureReviewPrompt({
-      name: '', headings: [], elements: [{ id: 'field', text: 'R5で確認' }], mask: createNameMasker([], reviewMaskOptions)
-    });
-    const check = (after: string) => validateReviewItems(JSON.stringify({ items: [
-      { ...rewrite, field: '欄1', anchor: '確認', before: '確認', after }
-    ] }), page.fields, 1)!;
-    expect(check('点検').rejected).toEqual({});
-    expect(check('K17で点検').rejected).toEqual({ internal_reference: 1 });
+    expect(rewriteOne('R5で確認', '確認', '点検').rejected).toEqual({});
+    expect(rewriteOne('R5で確認', '確認', 'K17で点検').rejected).toEqual({ internal_reference: 1 });
   });
 
   it('rejects a knowledge number formed at the rewrite boundary', () => {
-    const page = buildProcedureReviewPrompt({
-      name: '', headings: [], elements: [{ id: 'field', text: '番号17を確認' }], mask: createNameMasker([], reviewMaskOptions)
-    });
-    const result = validateReviewItems(JSON.stringify({ items: [
-      { ...rewrite, field: '欄1', anchor: '番号', before: '番号', after: 'K' }
-    ] }), page.fields, 1)!;
-    expect(result.rejected).toEqual({ internal_reference: 1 });
+    expect(rewriteOne('番号17を確認', '番号', 'K').rejected).toEqual({ internal_reference: 1 });
+    expect(rewriteOne('K17と番号17を確認', '番号', 'K').rejected).toEqual({ internal_reference: 1 });
   });
 
   it('keeps different questions and choices at the same anchor', () => {
