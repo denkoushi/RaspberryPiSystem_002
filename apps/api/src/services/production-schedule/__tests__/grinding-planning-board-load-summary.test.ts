@@ -387,10 +387,14 @@ describe('materialized load aggregate cache', () => {
   });
 
   it('accepts a generation that differs only in the raw row revision', async () => {
-    const { params, readGenerationToken } = setup();
+    const { params, readGenerationToken, aggregateCalls } = setup();
     const token = (rowsRevision: string) => planningGenerationToken(rowsRevision);
     readGenerationToken.mockResolvedValue(token('2'));
-    await expect(readGrindingPlanningBoardLoadSummary({ ...params, cache: { ...params.cache, generationToken: token('1') } })).resolves.toBeDefined();
+    const drifted = { ...params, cache: { ...params.cache, generationToken: token('1') } };
+    await expect(readGrindingPlanningBoardLoadSummary(drifted)).resolves.toBeDefined();
+    // The drifted aggregate is not kept, so the same key computes again.
+    await readGrindingPlanningBoardLoadSummary(drifted);
+    expect(aggregateCalls()).toBe(2);
   });
 
   it('recomputes a completed aggregate after its fixed lifetime', async () => {
