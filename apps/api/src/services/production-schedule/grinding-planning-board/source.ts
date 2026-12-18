@@ -1,3 +1,4 @@
+import { uniqueNonEmpty } from '@raspi-system/shared-types';
 import { resolveSessakuPieceItemKeys, sessakuPieceIdFromItemId, type SessakuPieceLogicalKey } from '../sessaku-pieces/piece-key.js';
 import { BOARD_DUE_JOINS_SQL, BOARD_MANUAL_UPDATED_AT_SQL } from '../d-schedule-minutes/board-due.sql.js';
 import { buildScheduleRowPresenceCondition } from '../schedule-row-presence.service.js';
@@ -50,7 +51,7 @@ export type SessakuLaneSourceScope = {
 };
 
 export async function readWinnerRowsByFseibans(client: DbClient, fseibans: readonly string[], laneScope?: SessakuLaneSourceScope): Promise<WinnerRow[]> {
-  const values = [...new Set(fseibans.map((value) => value.trim()).filter(Boolean))];
+  const values = uniqueNonEmpty(fseibans);
   if (values.length === 0) return [];
   let scope = Prisma.sql`TRUE`;
   if (laneScope) {
