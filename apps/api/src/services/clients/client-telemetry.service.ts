@@ -139,9 +139,9 @@ async function findRegisteredSiteKey(key: string): Promise<string | undefined> {
  * 管理画面で見える・直せる形にする。
  */
 async function resolveRegisteredSiteKeyForNewDevice(location: string | undefined, name: string): Promise<string | undefined> {
-  // 「拠点 - 端末」の拠点部分。区切りが無ければ場所全体（登録済み拠点名そのものなら、その拠点）。
-  const candidate = location ? resolveSiteKeyFromScopeKey(location) : '';
-  const fromLocation = candidate ? await findRegisteredSiteKey(candidate) : undefined;
+  // 端末の場所（無ければ端末名）の「拠点 - 端末」の拠点部分。区切りが無ければ全体。実行時の拠点の解決と同じ扱い。
+  const scopeKey = resolveDeviceScopeKey({ location, name });
+  const fromLocation = await findRegisteredSiteKey(resolveSiteKeyFromScopeKey(scopeKey));
   if (fromLocation) return fromLocation;
   // 同じ場所の端末に拠点が一意に決まっていれば、それに合わせる（実行時の拠点の解決と同じ対応表で判定する。
   // 食い違うと、その場所の端末がすべて拠点を決められなくなる）。
@@ -149,7 +149,7 @@ async function resolveRegisteredSiteKeyForNewDevice(location: string | undefined
     where: { siteKey: { not: null } },
     select: { name: true, location: true, siteKey: true },
   });
-  const sameScope = buildExplicitSiteMap(rows).get(resolveDeviceScopeKey({ location, name }));
+  const sameScope = buildExplicitSiteMap(rows).get(scopeKey);
   if (sameScope) return sameScope;
   return findRegisteredSiteKey(DEFAULT_SITE_KEY_FOR_NEW_DEVICE);
 }
