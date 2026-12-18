@@ -1,3 +1,4 @@
+import { CSV_INGEST_CHUNK_TX_OPTIONS } from './csv-dashboard-ingest-tx-options.js';
 import { requestProductionSchedulePartNameLookupRebuild } from '../production-schedule/production-schedule-part-name-lookup-rebuild.js';
 import { readSessakuPieceSets } from '../production-schedule/sessaku-pieces/piece-key.js';
 import { publishSessakuPieceSourceCreates } from '../production-schedule/sessaku-pieces/piece-source-publication.js';
@@ -55,7 +56,6 @@ export class CsvDashboardIngestor {
   private static readonly COMPLETED_PROGRESS_VALUE = '完了';
   private static readonly SAFE_SQL_IDENTIFIER = /^[A-Za-z_][A-Za-z0-9_]*$/;
   private static readonly COMPLETION_TX_TIMEOUT_MS = 60_000;
-  private static readonly CHUNK_TX_OPTIONS = { timeout: 30_000, maxWait: 15_000 };
   private static readonly COMPLETION_TX_MAX_WAIT_MS = 15_000;
   private dedupCleanupService = new CsvDashboardDedupCleanupService();
   private progressSyncFromCsvService = new ProgressSyncFromCsvService();
@@ -336,7 +336,7 @@ export class CsvDashboardIngestor {
                     sourceRowOrdinal: u.sourceRowOrdinal, sourceIngestRunStartedAt: u.sourceIngestRunStartedAt
                   } });
                   await publishSessakuPieceProgress(tx, states);
-                }, CsvDashboardIngestor.CHUNK_TX_OPTIONS);
+                }, CSV_INGEST_CHUNK_TX_OPTIONS);
               } else await prisma.$transaction([
                 ...(isProductionScheduleDashboard ? [prelockPlanningSourceWrites(prisma, rowIds)] : []),
                 ...chunk.map((u) =>
@@ -352,7 +352,7 @@ export class CsvDashboardIngestor {
                   })
                 )
               // The default 5s limit expired during the busy morning ingest (2026-12-18 07:16 JST, P2028).
-              ], CsvDashboardIngestor.CHUNK_TX_OPTIONS);
+              ], CSV_INGEST_CHUNK_TX_OPTIONS);
             }
           }
           if (isProductionScheduleDashboard) {
@@ -471,7 +471,7 @@ export class CsvDashboardIngestor {
                 const result = await this.dedupCleanupService.deleteDuplicateLosersForKeys({ ...cleanupParams, keys }, tx);
                 await publishSessakuPieceProgress(tx, states);
                 return result;
-              }, CsvDashboardIngestor.CHUNK_TX_OPTIONS);
+              }, CSV_INGEST_CHUNK_TX_OPTIONS);
               deletedCount += result.deletedCount;
             }
           } else deletedCount = (await this.dedupCleanupService.deleteDuplicateLosersForKeys(cleanupParams)).deletedCount;
