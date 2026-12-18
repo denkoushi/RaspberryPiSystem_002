@@ -18,11 +18,11 @@ from unittest.mock import Mock, patch
 MODULE_PATH = Path(__file__).resolve().parents[1] / "gateway-server.py"
 
 
-def sse_response(*chunks):
+def sse_response(side_effect):
     response = io.BytesIO()
     response.status = 200
     response.headers = {'Content-Type': 'text/event-stream'}
-    response.read1 = Mock(side_effect=[*chunks, b''])
+    response.read1 = Mock(side_effect=side_effect)
     return response
 
 
@@ -1003,10 +1003,7 @@ class GatewayStreamingTests(unittest.TestCase):
     def test_stream_read_failure_after_first_chunk_closes_without_second_response(self):
         gateway = self._gateway()
         first = b"data: hello\n\n"
-        upstream = io.BytesIO()
-        upstream.status = 200
-        upstream.headers = {"Content-Type": "text/event-stream"}
-        upstream.read1 = Mock(side_effect=[first, TimeoutError("timed out")])
+        upstream = sse_response([first, TimeoutError("timed out")])
         with patch.object(self.module.urllib.request, "urlopen", return_value=upstream):
             with self._request(gateway, b'{"stream":true}') as response:
                 self.assertEqual(response.status, 200)
@@ -1514,10 +1511,7 @@ class BusinessRoutingContractTests(unittest.TestCase):
             self.assertEqual(self.request(shared='3:generation-3')[0], 200)
 
     def test_shared_stream_uses_matching_generation_and_does_not_log_output(self):
-        response = io.BytesIO()
-        response.status = 200
-        response.headers = {'Content-Type': 'text/event-stream'}
-        response.read1 = Mock(side_effect=[b'data: {"model":"internal","choices":[{"delta":{"content":"private-output"}}]}\n\n', b''])
+        response = sse_response([b'data: {"model":"internal","choices":[{"delta":{"content":"private-output"}}]}\n\n', b''])
         with patch.dict(os.environ, {'DGX_PRIVATE_SHARED_DEEPSEEK_ENABLED': 'true'}), \
                 patch.object(self.module.sys, 'stderr', new_callable=io.StringIO) as logs, \
                 patch.object(self.module, 'business_urlopen', return_value=response) as upstream:
@@ -1597,10 +1591,7 @@ class BusinessRoutingContractTests(unittest.TestCase):
     def test_sse_alias_auth_and_raw_deepseek_body(self):
         chunks = [b'data: {"model":"internal","choices":[{"delta":{"content":"he',
                   b'llo"}}]}\n\ndata: [DONE]\n\n', b'']
-        response = io.BytesIO()
-        response.status = 200
-        response.headers = {'Content-Type': 'text/event-stream'}
-        response.read1 = Mock(side_effect=chunks)
+        response = sse_response(chunks)
         with patch.object(self.module, 'business_urlopen', return_value=response) as upstream:
             status, body = self.request(payload={'model': 'system-prod-primary', 'stream': True, 'messages': []})
         self.assertEqual(status, 200)
@@ -1620,10 +1611,7 @@ class BusinessRoutingContractTests(unittest.TestCase):
                b'data: final keepalive')
         # Split every byte, including data:, UTF-8/non-JSON and CRLF boundaries.
         for chunks in ([raw, b''], [bytes([c]) for c in raw] + [b'']):
-            response = io.BytesIO()
-            response.status = 200
-            response.headers = {'Content-Type': 'text/event-stream'}
-            response.read1 = Mock(side_effect=chunks)
+            response = sse_response(chunks)
             with self.subTest(chunks=len(chunks)), patch.object(self.module, 'business_urlopen', return_value=response):
                 status, body = self.request(payload={'stream': True, 'messages': []})
             self.assertEqual(status, 200)
@@ -1812,8 +1800,8 @@ class BusinessDs41f1214RoutingTests(unittest.TestCase):
         self.assertEqual(self.request(path='/v1/images/generations', payload={'prompt': 'image'})[0], 400)
 
     def test_stream_alias_on_every_chunk(self):
-        response = sse_response(b'data: {"model":"deepseek-v4.1-flash","choices":[]}\n\n',
-            b'data: {"model":"deepseek-', b'v4.1-flash","usage":{}}\n\ndata: [DONE]\n\n')
+        response = sse_response([b'data: {"model":"deepseek-v4.1-flash","choices":[]}\n\n',
+            b'data: {"model":"deepseek-', b'v4.1-flash","usage":{}}\n\ndata: [DONE]\n\n', b''])
         with patch.object(self.module, 'business_urlopen', return_value=response) as upstream:
             status, body = self.request(payload={'model': 'system-prod-primary', 'stream': True, 'messages': []})
         self.assertEqual(status, 200)
@@ -1844,7 +1832,7 @@ class BusinessDs41f1214RoutingTests(unittest.TestCase):
         self.assertEqual(status, 200)
         self.assertEqual(self.calls[-1][1], 'http://127.0.0.1:8000/v1/models?limit=10')
         self.assertEqual(json.loads(body), {'object': 'list', 'data': [{'id': 'system-prod-primary'}]})
-        response = sse_response(b'data: {"model":"deepseek-v4.1-flash","choices":[]}\n\ndata: [DONE]\n\n')
+        response = sse_response([b'data: {"model":"deepseek-v4.1-flash","choices":[]}\n\ndata: [DONE]\n\n', b''])
         with patch.object(self.module, 'business_urlopen', return_value=response) as upstream:
             status, body = self.request(path='/v1/chat/completions?foo=1',
                 payload={'model': 'system-prod-primary', 'stream': True, 'messages': []})
@@ -2002,10 +1990,7 @@ class BusinessQwenRoutingTests(unittest.TestCase):
         self.assertEqual([model['id'] for model in json.loads(body)['data']], ['system-prod-primary'])
 
     def test_sse_preserves_business_alias_and_qwen_defaults(self):
-        response = io.BytesIO()
-        response.status = 200
-        response.headers = {'Content-Type': 'text/event-stream'}
-        response.read1 = Mock(side_effect=[b'data: {"model":"internal","choices":[]}\n\ndata: [DONE]\n\n', b''])
+        response = sse_response([b'data: {"model":"internal","choices":[]}\n\ndata: [DONE]\n\n', b''])
         with patch.object(self.module, 'business_urlopen', return_value=response) as upstream:
             status, body = self.request(payload={'messages': [], 'stream': True,
                 'response_format': {'type': 'json_object'}})
