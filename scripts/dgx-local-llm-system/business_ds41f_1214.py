@@ -12,7 +12,7 @@ import subprocess
 import sys
 
 from active_model_state import DS41F_1214_PROFILE, business_ds41f_1214_switch_enabled, replace_active_payload
-from business_qwen38 import _run
+from business_qwen38 import _run, build_sharing_evidence
 from business_tensorfold import ROOT, TARGET, ssh_command, started_since, worker_marker_path
 
 ADAPTER = 'business_spark_ds41f_1214'
@@ -39,7 +39,7 @@ python3 -I - "$@" <<'VERIFY'
 import hashlib, json, os, re, subprocess, sys, tempfile
 from pathlib import Path
 
-marker, config, business_config, revision, rank, profile, *prepare = sys.argv[1:]
+marker, config, business_config, revision, rank, profile, sharing, *prepare = sys.argv[1:]
 stamp = Path(marker)
 data = {'snapshot': prepare[0], 'weights': {}} if prepare else json.loads(stamp.read_text())
 snapshot = Path(data['snapshot'])
@@ -104,6 +104,8 @@ assert served.is_relative_to(Path(hub).resolve(strict=True)) and served == snaps
 docker, = (a for a in arrays(cluster) if '--network=host' in a)
 assert not any(arg.startswith('--log-driver') or 'dgx.profile=' in arg for arg in docker)
 docker.extend(['--log-driver', 'none', '--label', 'dgx.profile=' + profile])
+if sharing == '1':
+    docker.extend(['-e', 'VLLM_SERVER_DEV_MODE=1'])
 args, = (a for a in arrays(cluster) if '--served-model-name' in a)
 def option(name):
     assert args.count(name) == 1
@@ -138,7 +140,8 @@ VERIFY
 
 
 def _check_script(rank, *snapshot):
-    args = [PREPARED, CONFIG, BUSINESS_CONFIG, REVISION, str(rank), DS41F_1214_PROFILE, *snapshot]
+    args = [PREPARED, CONFIG, BUSINESS_CONFIG, REVISION, str(rank), DS41F_1214_PROFILE,
+            '1' if sharing_enabled() else '0', *snapshot]
     return f'cd {shlex.quote(KIT)}\nset -- {shlex.join(args)}\n' + CHECK
 
 
@@ -207,10 +210,14 @@ date -u +%FT%T.%6NZ
 '''
 
 
-def _observations():
+def _observations(*, sharing=False):
+    script = OBSERVE
+    if sharing:
+        inspect = INSPECT[:-1] + ',"path":{{json .Path}},"args":{{json .Args}},"env":{{json .Config.Env}}}'
+        script = OBSERVE.replace(INSPECT, inspect)
     nodes = []
     for target in (None, TARGET):
-        raw, guard, listener, gpu, now = _run(OBSERVE, target, subprocess.run).splitlines()
+        raw, guard, listener, gpu, now = _run(script, target, subprocess.run).splitlines()
         node = json.loads(raw)
         running = node['status'] == 'running'
         if (node['status'] not in ('running', 'absent', 'exited', 'created') or running != (node['pid'] > 0)
@@ -271,6 +278,72 @@ def _evidence(marker, nodes):
                 for i, n in enumerate(nodes)]}
 
 
+def sharing_enabled():
+    return os.environ.get('DGX_PRIVATE_SHARED_DS41F_1214_ENABLED', '') in {'true', '1'}
+
+
+def sharing_evidence(generation):
+    weights = os.environ.get('DGX_PRIVATE_SHARED_DS41F_1214_WEIGHTS_REVISION', '').strip()
+    runtime = os.environ.get('DGX_PRIVATE_SHARED_DS41F_1214_RUNTIME_IDENTITY', '').strip()
+    if not sharing_enabled() or not weights or not runtime:
+        return None
+    return build_sharing_evidence(generation, weights, runtime)
+
+
+def _runtime_identity(assets, nodes):
+    # Pin the complete reviewed launch, including image defaults and rank-specific
+    # arguments. Container IDs and start times are fenced separately by the marker.
+    kit = {key: assets[key] for key in ('kitRevision', 'configSha256', 'memguardSha256', 'imageId')}
+    ranks = [{'path': n['path'], 'args': n['args'], 'env': sorted(n['env']),
+              'mounts': sorted((m['Destination'], m['Source'], m['RW']) for m in n['mounts'])}
+             for n in nodes]
+    return 'vllm:ds41f_1214_tp2:8000:sha256:' + asset_digest(dict(kit, ranks=ranks))
+
+
+def runtime_identity():
+    marker = json.loads(worker_marker_path().read_text())
+    if not _owned(marker, marker.get('generation')):
+        raise RuntimeError('business_runtime_generation_mismatch')
+    nodes = _observations(sharing=True)
+    for rank, node in enumerate(nodes):
+        if not node['running'] or _rank_identity(marker, rank, node) != marker['ranks'][rank]:
+            raise RuntimeError('business_runtime_generation_mismatch')
+    return _runtime_identity(marker['assets'], nodes)
+
+
+def _sharing_inspected(assets, nodes, expected):
+    try:
+        if (len(nodes) != 2 or nodes[0]['closed'] or not nodes[1]['closed']
+                or assets['weightsRevision'] != expected['weightsRevision']
+                or assets['host'] != '127.0.0.1' or assets['prefixCaching'] is not True
+                or type(assets['mmProcessorCacheGiB']) not in (int, float)
+                or assets['mmProcessorCacheGiB'] != 0 or assets['requestResponseLogging'] is not False):
+            return False
+        for rank, node in enumerate(nodes):
+            args = [a.replace('_', '-') if a.startswith('--') else a for a in node['args']]
+            env = node['env']
+            if (node['path'] != 'vllm' or args[:2] != ['serve', '/models']
+                    or any(m['RW'] is not False for m in node['mounts'])
+                    or [e for e in env if e.startswith('VLLM_SERVER_DEV_MODE=')] != ['VLLM_SERVER_DEV_MODE=1']
+                    or any(e.startswith(('VLLM_LOGGING_CONFIG_PATH=', 'VLLM_TRACE_FUNCTION=',
+                                         'VLLM_ENABLE_RESPONSES_API_STORE=')) for e in env)):
+                return False
+            options = {'--node-rank': str(rank), '--nnodes': '2', '--tensor-parallel-size': '2',
+                       '--mm-processor-cache-gb': '0', '--enable-prefix-caching': None}
+            options.update({'--headless': None} if rank else
+                           {'--host': '127.0.0.1', '--port': '8000', '--served-model-name': SERVED})
+            for name, value in options.items():
+                if args.count(name) != 1 or (value is not None and args[args.index(name) + 1] != value):
+                    return False
+            if any(a.startswith(('--enable-log-', '--no-disable-log-', '--log-config', '--kv-transfer',
+                                 '--no-enable-prefix-caching', '--config', '--middleware', '--otlp-'))
+                   or (a.startswith('--') and '=' in a) for a in args):
+                return False
+        return _runtime_identity(assets, nodes) == expected['runtimeIdentity']
+    except (AttributeError, IndexError, KeyError, TypeError, ValueError):
+        return False
+
+
 def _rank_identity(marker, rank, node):
     assets = marker['assets']
     identity = [node['id'], node['startedAt']]
@@ -286,7 +359,7 @@ def _rank_identity(marker, rank, node):
     return identity
 
 
-def runtime_status(generation, *, bind=False, marker_path=None):
+def runtime_status(generation, *, bind=False, marker_path=None, selection_revision=None):
     path = worker_marker_path(marker_path)
     try:
         marker = json.loads(path.read_text())
@@ -294,7 +367,8 @@ def runtime_status(generation, *, bind=False, marker_path=None):
         marker = {}
     if marker.get('adapter') == ADAPTER and not _owned(marker, generation):
         raise RuntimeError('business_runtime_generation_mismatch')
-    nodes = _observations()
+    expected = sharing_evidence(generation) if type(selection_revision) is int and not bind else None
+    nodes = _observations(sharing=expected is not None)
     result = {'generation': generation, 'prepared': True, 'failureReason': None,
               'launcherStopped': _launcher_stopped(path),
               'watchdogStopped': all(n['guardStopped'] for n in nodes),
@@ -321,16 +395,24 @@ def runtime_status(generation, *, bind=False, marker_path=None):
             bindings[i] = identity
             changed = True
     if changed:
+        if sharing_enabled() and type(selection_revision) is int:
+            marker.setdefault('selectionRevision', selection_revision)
         replace_active_payload(str(path), marker)
     if all(n['running'] for n in nodes) and all(bindings):
         if nodes[0]['closed'] and result['launcherStopped']:
             result['failureReason'] = 'business_api_listener_closed'
-        result['privateSharingEvidence'] = _evidence(marker, nodes)
+        if not sharing_enabled():
+            result['privateSharingEvidence'] = _evidence(marker, nodes)
+        # Do not attest while the detached launcher can still write its startup log.
+        elif (expected and result['launcherStopped'] and not result['failureReason']
+              and type(marker.get('selectionRevision')) is int and marker['selectionRevision'] == selection_revision
+              and _sharing_inspected(marker['assets'], nodes, expected)):
+            result['privateSharingEvidence'] = expected
     return result
 
 
-def require_running(generation, *, bind=False):
-    status = runtime_status(generation, bind=bind)
+def require_running(generation, *, bind=False, selection_revision=None):
+    status = runtime_status(generation, bind=bind, selection_revision=selection_revision)
     if status['failureReason']:
         raise RuntimeError(status['failureReason'])
     if (not status['prepared'] or status['apiListenerClosed']
@@ -420,6 +502,9 @@ if __name__ == '__main__':
     try:
         if sys.argv[1] == 'prepare':
             prepare(*sys.argv[2:])
+            sys.exit(0)
+        if sys.argv[1] == 'runtime-identity':
+            print(runtime_identity())
             sys.exit(0)
         if sys.argv[1] == 'start' and not business_ds41f_1214_switch_enabled():
             raise RuntimeError('business_ds41f_1214_switch_disabled')

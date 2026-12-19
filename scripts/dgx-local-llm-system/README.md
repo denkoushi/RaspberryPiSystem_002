@@ -246,7 +246,8 @@ curl -sS -X POST http://127.0.0.1:38081/start \
 ### Business Qwen3.8 Flash の段階導入
 
 業務 Qwen3.8 FP8 TP2 の画像対応と、既定 off の `DGX_PRIVATE_SHARED_QWEN38_ENABLED` による
-業務優先・交代制の共用は [運用正本](../../docs/runbooks/dgx-system-prod-local-llm.md#業務-glm--deepseek--qwen38-切替既定-off) を参照。
+業務優先・交代制の共用、および DeepSeek V4.1 Flash 1214 の独立した共用フラグ
+`DGX_PRIVATE_SHARED_DS41F_1214_ENABLED`（既定 off）と両 rank の照合条件は [運用正本](../../docs/runbooks/dgx-system-prod-local-llm.md#業務-glm--deepseek--qwen38-切替既定-off) を参照。
 
 **2026-11-16 に重みを削除し、`business_qwen38_flash_next_nvfp4` は無効にした。以下の NVFP4 の導入・cache 準備・`/start` 手順は履歴として残すもので、今は使えない。**
 

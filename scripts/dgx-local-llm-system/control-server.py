@@ -53,11 +53,11 @@ from dgx_llm_single_active_guard import (  # noqa: E402
     single_active_guard_enabled,
     validate_both_backend_stops_configured,
 )
-from active_model_state import (active_model_state_to_api, read_active_model_state, write_active_model_state,
+from active_model_state import (running_profile_id, active_model_state_to_api, read_active_model_state, write_active_model_state,
     business_switch_enabled, business_qwen38_switch_enabled, business_loading_matches, business_selection_state, business_state_lock, replace_active_payload,
     BUSINESS_PROFILES, DEEPSEEK_PROFILE, GLM_PROFILE, BUSINESS_QWEN38_PROFILE_ID, BusinessLockTimeout,
     DS41F_1214_PROFILE, business_ds41f_1214_switch_enabled,
-    business_force_drain, positive_env_seconds, control_command_timeout, control_request_budget,
+    business_draining, business_force_drain, positive_env_seconds, control_command_timeout, control_request_budget,
     _control_request, request_timeout)  # noqa: E402
 from model_profiles import (  # noqa: E402
     BusinessRestoreUnavailableError,
@@ -328,8 +328,13 @@ def business_runtime_status(config: ControlConfig) -> dict:
             os.environ.get("DGX_PRIVATE_SHARED_DEEPSEEK_ENABLED", "") in {"true", "1"}
             and state["businessTransition"] == "ready" and not state.get("businessFailureReason")))
     elif state["selectedBusinessProfileId"] == DS41F_1214_PROFILE:
-        from business_ds41f_1214 import runtime_status as ds_status
-        result = ds_status(generation)
+        from business_ds41f_1214 import runtime_status as ds_status, sharing_enabled
+        sharing = (sharing_enabled() and business_ds41f_1214_switch_enabled()
+                   and running_profile_id(state) == DS41F_1214_PROFILE
+                   and state.get('activeProfileId', DS41F_1214_PROFILE) == DS41F_1214_PROFILE
+                   and state['businessTransition'] == 'ready' and not state.get('businessFailureReason')
+                   and not business_draining(config.active_model_state_path))
+        result = ds_status(generation, selection_revision=state['selectionRevision'] if sharing else None)
         if (state["businessTransition"] == "loading" and not result["launcherStopped"]
                 and not result["failureReason"] and not all(r["running"] for r in result["ranks"])):
             # CP treats a split pair as failed and an idle pair as releasable.
@@ -369,7 +374,7 @@ def capture_qwen_rank_exit(config: ControlConfig, *, state: dict | None = None,
             if state is None:
                 state = json.loads(Path(config.active_model_state_path).read_text(encoding="utf-8"))
             if BUSINESS_QWEN38_PROFILE_ID not in (
-                    state.get("selectedBusinessProfileId"), state.get("modelProfileId") or state.get("activeProfileId")):
+                    state.get("selectedBusinessProfileId"), running_profile_id(state)):
                 return
             if business_qwen38_switch_enabled():
                 profile = find_model_profile(config.model_registry_root, BUSINESS_QWEN38_PROFILE_ID)
@@ -419,7 +424,7 @@ def monitor_business_ready(config: ControlConfig, identity: tuple, profile: Mode
                     if not business_loading_matches(state, identity):
                         return
                     if ds1214:
-                        require_running(identity[2], bind=True)
+                        require_running(identity[2], bind=True, selection_revision=identity[1])
                     if profile.id == BUSINESS_QWEN38_PROFILE_ID:
                         # The Qwen monitor is registered only after record_generation succeeds.
                         if stop_rank_logs is None:
@@ -770,12 +775,24 @@ def make_handler(config: ControlConfig, command_runner: CommandRunner = run_shel
             if reason in {"keep-warm", "business-restore"} and not (recovery and self.path == "/stop-force"):
                 assert_selection_request(state, body)
             stop_env = None
-            if state.get("modelProfileId") in (DEEPSEEK_PROFILE, DS41F_1214_PROFILE):
+            if running_profile_id(state) in (DEEPSEEK_PROFILE, DS41F_1214_PROFILE):
                 stop_env = {"DGX_BUSINESS_GENERATION": state.get("businessGeneration", "")}
             if self.path != "/start":
                 backend, source = ("blue", "recovery") if recovery else resolve_effective_backend(config)
                 # Selection never changes on a private stop or recovery stop.
                 command = resolve_command(config, self.path[1:], backend)
+                withdraw_error = None
+                if (running_profile_id(state) == DS41F_1214_PROFILE
+                        and state["businessTransition"] == "ready"
+                        and (self.path == "/stop-force" or command != ":")):
+                    from business_ds41f_1214 import sharing_enabled
+                    if sharing_enabled():
+                        state["businessTransition"] = "idle"
+                        try:
+                            replace_active_payload(config.active_model_state_path, state)
+                        except Exception as error:
+                            # Still attempt the stops; the failed withdrawal is reported below.
+                            withdraw_error = error
                 try:
                     if self.path == "/stop-force" or command != ":":
                         capture_qwen_rank_exit(config, state=None if recovery else state)
@@ -791,7 +808,11 @@ def make_handler(config: ControlConfig, command_runner: CommandRunner = run_shel
                             raise errors[0]
                     else:
                         run_command(command, stop_env)
+                    if withdraw_error is not None:
+                        raise withdraw_error
                 except Exception as exc:
+                    if withdraw_error is not None and exc is not withdraw_error:
+                        log_business_failure(self.path[1:], state.get("modelProfileId"), state.get("businessGeneration"), withdraw_error, secrets=(config.token,))
                     log_business_failure(self.path[1:], state.get("modelProfileId"), state.get("businessGeneration"), exc, secrets=(config.token,))
                     state.update(businessTransition="failed", businessFailureReason=(
                         "business_selection_recovery_required" if recovery else "business_runtime_stop_unverified"))
