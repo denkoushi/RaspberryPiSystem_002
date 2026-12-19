@@ -1,5 +1,6 @@
 import {
   procedureDocumentReviewResponseSchema,
+  type ProcedureDocumentReviewOutcome,
   type ProcedureDocumentReviewRequest,
   type ProcedureDocumentReviewResponse
 } from '@raspi-system/shared-types';
@@ -37,12 +38,37 @@ export async function getLatestProcedureDocumentReview(
   documentId: string, query: Partial<Pick<ProcedureDocumentReviewRequest, 'pageIndex' | 'elementId'>> = {}
 ) {
   requireEnabled();
+  const where = query.pageIndex !== undefined && !query.elementId ? { ...query, scope: 'PAGE' } : query;
   const document = await prisma.assemblyProcedureDocument.findUnique({
     where: { id: documentId },
-    select: { reviews: { where: query, orderBy: { createdAt: 'desc' }, take: 1, select: reviewSelect } }
+    select: { reviews: { where, orderBy: { createdAt: 'desc' }, take: 1, select: reviewSelect } }
   });
   if (!document) throw new ApiError(404, '手順書が見つかりません');
   return response(document.reviews[0] ?? null);
+}
+
+export async function setProcedureDocumentReviewOutcome(
+  documentId: string, itemId: string, { outcome, outcomeText, beforeTextHash }: ProcedureDocumentReviewOutcome
+) {
+  requireEnabled();
+  const kinds = {
+    ACCEPTED: ['REWRITE', 'ADD'], DISMISSED: ['REWRITE', 'ADD', 'QUESTION'],
+    USEFUL: ['QUESTION'], DECIDED: ['DECIDE'], HELD: ['DECIDE']
+  };
+  const { count } = await prisma.assemblyProcedureDocumentReviewItem.updateMany({
+    where: { id: itemId, review: { documentId }, ...(outcome && { kind: { in: kinds[outcome] } }) },
+    data: {
+      outcome, outcomeText: outcomeText ?? null, outcomeAt: outcome ? new Date() : null,
+      outcomeBeforeTextHash: outcome === 'ACCEPTED' || outcome === 'DECIDED' ? beforeTextHash ?? null : null
+    }
+  });
+  if (!count) {
+    if (outcome && await prisma.assemblyProcedureDocumentReviewItem.findFirst({
+      where: { id: itemId, review: { documentId } }, select: { id: true }
+    })) throw new ApiError(400, '添削項目の種類に合わない結果です');
+    throw new ApiError(404, '該当する添削項目が見つかりません');
+  }
+  return { outcome, outcomeText: outcomeText ?? null };
 }
 
 let running = false;

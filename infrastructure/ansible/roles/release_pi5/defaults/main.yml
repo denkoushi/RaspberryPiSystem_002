@@ -78,3 +78,6 @@ release_pi5_answer_cache_image: ""
 release_pi5_answer_cache_dir: "{{ release_pi5_project_dir }}/storage/hermes-search/answer-cache"
 
 release_pi5_hermes_trial_catalog: "{{ lookup('ansible.builtin.file', role_path ~ '/files/hermes-trial-settings.json') | from_json }}"
+
+# Procedure document review (添削) in the kiosk procedure editor.
+procedure_document_review_enabled: true

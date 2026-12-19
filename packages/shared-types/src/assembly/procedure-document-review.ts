@@ -15,11 +15,25 @@ export const procedureDocumentReviewQuerySchema = z.object({
   elementId: elementId.optional()
 });
 
+const textHash = z.string().regex(/^[a-f0-9]{64}$/);
+const outcome = z.enum(['ACCEPTED', 'DISMISSED', 'USEFUL', 'DECIDED', 'HELD']).nullable();
+
+export const procedureDocumentReviewOutcomeSchema = z.union([
+  z.object({ outcome: z.literal('DECIDED'), outcomeText: nonBlank.max(500), beforeTextHash: textHash.optional() }),
+  z.object({ outcome: outcome.unwrap().exclude(['DECIDED']).nullable(), outcomeText: z.null().optional(), beforeTextHash: textHash.optional() })
+]);
+
+export type ProcedureDocumentReviewOutcome = z.infer<typeof procedureDocumentReviewOutcomeSchema>;
+
 const item = z.object({
+  outcome,
+  outcomeText: z.string().nullable(),
+  // 採用・決定の直前の欄の文字のハッシュ。紙面を保存せずに読み直したとき、欄が採用前に戻ったかをこれで見る。
+  outcomeBeforeTextHash: textHash.nullable().optional(),
   id: z.string(),
   pageIndex,
   elementId,
-  elementTextHash: z.string().regex(/^[a-f0-9]{64}$/),
+  elementTextHash: textHash,
   anchor: nonBlank,
   note: nonBlank,
   before: z.null(),

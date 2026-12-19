@@ -27,11 +27,13 @@ import { AssemblyProcedureDocumentPageImportDialog } from './AssemblyProcedureDo
 import { AssemblyProcedureDocumentPublishDialog } from './AssemblyProcedureDocumentPublishDialog';
 import { AssemblyProcedureLayoutSuggestionPanel } from './AssemblyProcedureLayoutSuggestionPanel';
 import { AssemblyProcedureOverlayTypeDialog } from './AssemblyProcedureOverlayTypeDialog';
+import { AssemblyProcedureReviewPanel } from './AssemblyProcedureReviewPanel';
 import { AssemblyProcedureTextCandidateDialog } from './AssemblyProcedureTextCandidateDialog';
 import { buildCleanSteps } from './cleanViewSteps';
 import { DocumentEditorMaterials } from './DocumentEditorMaterials';
 import { useMaterialDrag } from './useMaterialDrag';
 import { useProcedureLiveMeeting } from './useProcedureLiveMeeting';
+import { useProcedureReview } from './useProcedureReview';
 import { useProcedureMeetingInput } from './useProcedureVoiceInput';
 import { useRotationImagePreload } from './useRotationImagePreload';
 
@@ -48,23 +50,9 @@ export function AssemblyProcedureDocumentEditorScreen({ context, onNavigateToDoc
   const feedback = feedbackData?.feedback;
   const setFeedbackTarget = useSetAssemblyProcedureDocumentFeedbackTarget(documentId);
   const { mutate: mutateFeedbackRating, isPending: feedbackRatingPending } = useSetAssemblyProcedureDocumentFeedbackRating(documentId);
-  const [openFeedbackId, setOpenFeedbackId] = useState<string | null>(null);
-  const feedbackOpen = Boolean(feedback && documentId && openFeedbackId === documentId);
-  const feedbackAvailable = Boolean(feedback && documentId);
-  const layoutActive = controller.layoutSuggestions.state.status !== 'idle';
-  const cancelLayout = controller.layoutSuggestions.cancel;
-  const feedbackButton = useMemo(() => ({
-    available: feedbackAvailable,
-    open: feedbackOpen,
-    toggle: () => {
-      if (feedbackOpen) {
-        setOpenFeedbackId(null);
-      } else if (feedbackAvailable && documentId) {
-        if (layoutActive) cancelLayout();
-        setOpenFeedbackId(documentId);
-      }
-    },
-  }), [feedbackAvailable, feedbackOpen, documentId, layoutActive, cancelLayout]);
+  const review = useProcedureReview(Boolean(feedback));
+  const { feedbackButton, close: closePanel } = review;
+  const feedbackOpen = feedbackButton.open || review.reviewOpen;
   const nightlyTarget = feedbackData?.nightlyTarget;
   const { mutate: mutateFeedbackTarget, isPending: feedbackTargetPending } = setFeedbackTarget;
   const nightlyTargetButton = useMemo(() => ({
@@ -74,9 +62,9 @@ export function AssemblyProcedureDocumentEditorScreen({ context, onNavigateToDoc
   }), [nightlyTarget, controller.readOnly, feedbackTargetPending, mutateFeedbackTarget]);
   const startLayoutSuggestion = controller.layoutSuggestions.start;
   const startLayout = useCallback(() => {
-    setOpenFeedbackId(null);
+    closePanel();
     return startLayoutSuggestion();
-  }, [startLayoutSuggestion]);
+  }, [startLayoutSuggestion, closePanel]);
   const shelfResources = useShelfResources(controller.accessGranted);
   const { setSelectedOverlayId, setErrorMessage, addBlankPage: addControllerBlankPage, pages: controllerPages, placeMaterial: placeControllerMaterial, replaceSelectedImageMaterial: replaceControllerImageMaterial } = controller;
   const { rotateSelectedImage, rotationPreview } = controller;
@@ -215,11 +203,11 @@ export function AssemblyProcedureDocumentEditorScreen({ context, onNavigateToDoc
   const partsPaneVisible = partsPaneOpen && !feedbackWithSpread;
   const togglePartsPaneVisible = useCallback(() => {
     if (feedbackWithSpread) {
-      setOpenFeedbackId(null);
+      closePanel();
       if (partsPaneOpen) return;
     }
     togglePartsPane();
-  }, [feedbackWithSpread, partsPaneOpen, togglePartsPane]);
+  }, [feedbackWithSpread, partsPaneOpen, togglePartsPane, closePanel]);
   const [spread, setSpread] = useState({ documentId, start: 0 });
   const keepSpread = twoPage && spread.documentId === documentId && spread.start < pages.length - 1 &&
     (pagePosition === spread.start || pagePosition === spread.start + 1);
@@ -474,7 +462,8 @@ export function AssemblyProcedureDocumentEditorScreen({ context, onNavigateToDoc
           ) : null}
         </section>
         <aside className={`col-start-4 flex min-h-0 min-w-0 flex-col border-l border-[#27313b] bg-[#161c22] [container:assembly-details/inline-size] max-[1099px]:absolute max-[1099px]:col-auto max-[1099px]:right-20 max-[1099px]:top-4 max-[1099px]:bottom-4 max-[1099px]:z-50 max-[1099px]:w-[340px] max-[1099px]:rounded-[14px] max-[1099px]:border max-[1099px]:bg-[#161c22f5] ${partsPaneVisible ? 'max-[1099px]:max-w-[calc(100%-480px)]' : 'max-[1099px]:max-w-[calc(100%-200px)]'} ${feedbackOpen || (!cleanView && controller.selectedElement) ? '' : 'max-[1099px]:hidden'}`} data-testid="assembly-document-editor-details">
-          {feedbackOpen && feedback ? <AssemblyProcedureDocumentFeedbackPanel feedback={feedback} visiblePages={twoPage ? [spreadStart + 1, spreadStart + 2] : [pagePosition + 1]} pageCount={pages.length} ratingDisabled={feedbackRatingPending}
+          {review.reviewOpen && <AssemblyProcedureReviewPanel actions={review} layerRef={overlayLayerRef} />}
+          {feedbackButton.open && feedback ? <AssemblyProcedureDocumentFeedbackPanel feedback={feedback} visiblePages={twoPage ? [spreadStart + 1, spreadStart + 2] : [pagePosition + 1]} pageCount={pages.length} ratingDisabled={feedbackRatingPending}
             onRate={(section, itemIndex, verdict) => mutateFeedbackRating({ feedbackId: feedback.id, section, itemIndex, verdict })} /> : null}
           <div hidden={feedbackOpen} className={`${feedbackOpen ? 'hidden' : 'flex'} shrink-0 flex-col items-start gap-2 border-b border-[#27313b] px-[14px] py-[10px] text-[17px] text-[#9fadb9]`}>
             <b className="w-full whitespace-normal break-words text-[#eef3f6]">{context ? [context.processName.startsWith('共通') ? '' : context.modelCode, context.processName, controller.document?.name ?? '要領書'].filter(Boolean).join(' › ') : controller.document?.name ?? '手順書'}</b>
