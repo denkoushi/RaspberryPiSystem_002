@@ -10,8 +10,6 @@ const base = {
   note: '確認', options: null, outcome: null, outcomeText: null
 };
 
-const applied = (before: string, item: { before: string; after: string }) => ({ before, after: before.replace(item.before, item.after) });
-
 describe('procedure review text', () => {
   it('matches the server SHA-256 for exact UTF-8 text without Web Crypto', () => {
     fc.assert(fc.property(fc.string({ unit: 'grapheme' }), text => {
@@ -28,28 +26,14 @@ describe('procedure review text', () => {
     }));
   });
 
-  it('tracks the rewritten occurrence even when another line already has the replacement', () => {
-    const before = 'みる\n見る';
+  it('keeps an accepted rewrite through later edits until the field returns to the reviewed text', () => {
+    const before = '準備\n手順をみる\n記録';
     const item = { ...base, kind: 'REWRITE' as const, anchor: 'みる', before: 'みる', after: '見る',
       elementTextHash: reviewTextHash(before) };
-    expect(containsReviewChange('見る\n見る', item, null, applied(before, item))).toBe(true);
-    expect(containsReviewChange('確認する\n見る', item, null, applied(before, item))).toBe(false);
-    expect(containsReviewChange('見る\n確認する', item, null, applied(before, item))).toBe(true);
-    expect(containsReviewChange('見る。\n見る', item, null, applied(before, item))).toBe(true);
-  });
-
-  it('keeps a rewrite accepted when other text on the same line is edited', () => {
-    const before = '手順をみる';
-    const item = { ...base, kind: 'REWRITE' as const, anchor: 'みる', before: 'みる', after: '見る',
-      elementTextHash: reviewTextHash(before) };
-    expect(containsReviewChange('手順を見る。', item, null, applied(before, item))).toBe(true);
-    expect(containsReviewChange('手順の見る', item, null, applied(before, item))).toBe(true);
-    expect(containsReviewChange('手順を確認する。', item, null, applied(before, item))).toBe(false);
-    const twice = '手順をみる\n図を見る';
-    const other = { ...item, elementTextHash: reviewTextHash(twice) };
-    expect(containsReviewChange('手順を確認する\n図を見る', other, null, applied(twice, other))).toBe(false);
-    expect(containsReviewChange('手順を確認する。図を見る', item, null, applied(before, item))).toBe(false);
-    expect(containsReviewChange('手順を見る。\n図を見る', other, null, applied(twice, other))).toBe(true);
+    expect(containsReviewChange('準備\n手順を見る\n記録', item)).toBe(true);
+    expect(containsReviewChange('段取り\n手順を見る\n記録する', item)).toBe(true);
+    expect(containsReviewChange('段取り\n記録する', item)).toBe(true);
+    expect(containsReviewChange(before, item)).toBe(false);
   });
 
   it('does not add a second decision even when the first one has no space after the colon', () => {

@@ -245,7 +245,7 @@ describe('procedure review in the document editor', () => {
     expect(button('先に記録')).toBeDisabled();
   });
 
-  it('clears an adoption when only a different occurrence remains', async () => {
+  it('keeps an adoption through later edits and clears it when the field returns to the text before it', async () => {
     const before = 'みる\n見る';
     mocks.load.mockResolvedValue(documentWith([{ ...field, text: before }]));
     vi.mocked(api.get).mockResolvedValue({ data: { review: { ...data.review,
@@ -254,6 +254,8 @@ describe('procedure review in the document editor', () => {
     await click(card('漢字にする').getByText('採用'));
     expect(text()).toBe('見る\n見る');
     await act(async () => { editor.updateElement({ ...field, text: '確認する\n見る' }); });
+    expect(api.post).toHaveBeenCalledTimes(1);
+    await act(async () => { editor.updateElement({ ...field, text: before }); });
     expect(api.post).toHaveBeenLastCalledWith(expect.stringContaining('/rewrite/'), { outcome: null }, expect.anything());
   });
 
