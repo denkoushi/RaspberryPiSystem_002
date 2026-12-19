@@ -62,8 +62,8 @@ from typing import Callable
 from glm_runtime_config import glm_runtime_config
 from business_tensorfold import ssh_command
 from business_diagnostics import log_business_failure  # noqa: E402
-from active_model_state import (active_model_state_to_api, read_active_model_state, business_switch_enabled,
-    business_selection_state, business_state_lock, GLM_PROFILE, DEEPSEEK_PROFILE,
+from active_model_state import (running_profile_id, active_model_state_to_api, read_active_model_state, business_switch_enabled,
+    business_selection_state, business_state_lock, replace_active_payload, GLM_PROFILE, DEEPSEEK_PROFILE,
     BUSINESS_QWEN38_PROFILE_ID, business_qwen38_switch_enabled,
     DS41F_1214_PROFILE, business_ds41f_1214_switch_enabled,
     business_draining, positive_env_seconds, control_request_budget)
@@ -91,7 +91,8 @@ _QWEN_PRIVATE_CACHE_SALT = secrets.token_hex(32)
 
 class QwenOwnerExclusive:
     """One admission gate for the single gateway process and both vLLM ranks."""
-    def __init__(self):
+    def __init__(self, *, private_marker=None):
+        self.private_marker = private_marker
         self.condition = threading.Condition()
         self.identity = None
         self.owner = 'unknown'
@@ -99,6 +100,16 @@ class QwenOwnerExclusive:
         self.transitioning = False
         self.business_waiters = 0
         self.active = {'business': set(), 'private': set()}
+
+    def _private_recorded(self, identity):
+        try:
+            record = json.loads(self.private_marker.read_text())
+        except FileNotFoundError:
+            return False
+        # An unreadable or invalid record is never proof of a clean generation.
+        if type(record['selectionRevision']) is not int or not isinstance(record['generation'], str):
+            raise ValueError('private_shared_isolation_failed')
+        return (record['selectionRevision'], record['generation']) == identity
 
     @contextmanager
     def request(self, owner, identity, handler, reset, draining):
@@ -144,6 +155,10 @@ class QwenOwnerExclusive:
                         continue
                     if business and self.owner == 'business':
                         break
+                    if (business and self.private_marker is not None and self.owner == 'unknown'
+                            and not self.active['private'] and not self._private_recorded(identity)):
+                        self.owner = 'business'
+                        break
                     if not business and self.owner == 'private':
                         if not self.uncleared:
                             break
@@ -178,6 +193,8 @@ class QwenOwnerExclusive:
                                         private._business_abort()
                                     break
                                 self.condition.wait(min(remaining, 0.05))
+                            if self.private_marker is not None and self.active['private']:
+                                raise ValueError('private_shared_busy')
                         # Admission is closed, but completion must remain possible.
                         self.condition.release()
                         try:
@@ -194,10 +211,24 @@ class QwenOwnerExclusive:
                         if not business and (cleared is None or cancelled()):
                             # No private inference was admitted. Keep the previous
                             # isolation state and let business skip another reset.
-                            if self.identity == identity:
+                            if self.identity == identity and self.private_marker is None:
                                 self.owner = 'business'
                             raise ValueError('private_shared_busy')
                         self.uncleared = not cleared
+                        # 1214 never admits the next owner after a failed reset,
+                        # even on the return to business or after a gateway restart.
+                        if self.private_marker is not None:
+                            if cleared is not True:
+                                self.owner = 'unknown'
+                                raise ValueError('private_shared_isolation_failed')
+                            if business:
+                                self.private_marker.unlink(missing_ok=True)
+                            else:
+                                if draining() or handler._business_timed_out:
+                                    raise ValueError('business_draining')
+                                # Publish under the admission lock before forwarding any private body.
+                                replace_active_payload(str(self.private_marker), {
+                                    'selectionRevision': identity[0], 'generation': identity[1]})
                         self.owner = owner if business or cleared else 'business'
                         if not business and not cleared:
                             raise ValueError('private_shared_isolation_failed')
@@ -218,7 +249,7 @@ class QwenOwnerExclusive:
                 self.condition.notify_all()
 
 
-def reset_qwen_caches(base, proxy, cancelled=lambda: False):
+def reset_qwen_caches(base, proxy, cancelled=lambda: False, *, strict=False):
     deadline = time.monotonic() + QWEN_CACHE_RESET_SECONDS
     _business_request.reset_deadline = deadline
     expired = threading.Event()
@@ -258,8 +289,10 @@ def reset_qwen_caches(base, proxy, cancelled=lambda: False):
                 return None
             if expired.is_set() or time.monotonic() >= deadline:
                 return False
-            status, _, _ = proxy('POST', base + endpoint, b'', {})
+            status, body, _ = proxy('POST', base + endpoint, b'', {})
             if not 200 <= status < 300:
+                return False
+            if strict and body and json.loads(body).get('success') is not True:
                 return False
         return not expired.is_set() and time.monotonic() < deadline
     except Exception:
@@ -429,7 +462,7 @@ def business_routing_required(config: GatewayConfig) -> bool:
 
 def business_route(config: GatewayConfig) -> tuple[str, dict[str, str], str]:
     state = business_selection_state(config.active_model_state_path)
-    profile = state.get("modelProfileId") or state.get("activeProfileId")
+    profile = running_profile_id(state)
     active = read_active_model_state(config.active_model_state_path)
     generation = state.get("businessGeneration")
     legacy_glm = (not generation and state["selectedBusinessProfileId"] == GLM_PROFILE
@@ -463,7 +496,7 @@ def attest_private_sharing(config: GatewayConfig, runtime: dict) -> dict:
         _, _, profile = business_route(config)
         flag = ('DGX_PRIVATE_SHARED_QWEN38_ENABLED' if profile == BUSINESS_QWEN38_PROFILE_ID
                 else 'DGX_PRIVATE_SHARED_DEEPSEEK_ENABLED')
-        if os.environ.get(flag, '') not in {'true', '1'}:
+        if profile != DS41F_1214_PROFILE and os.environ.get(flag, '') not in {'true', '1'}:
             return runtime
         state = business_selection_state(config.active_model_state_path)
         generation = state["businessGeneration"]
@@ -474,7 +507,15 @@ def attest_private_sharing(config: GatewayConfig, runtime: dict) -> dict:
         if profile == BUSINESS_QWEN38_PROFILE_ID:
             expected = qwen_sharing_evidence(generation)
         ranks = runtime['ranks']
-        if (profile not in {DEEPSEEK_PROFILE, BUSINESS_QWEN38_PROFILE_ID} or runtime['modelProfileId'] != profile
+        if profile == DS41F_1214_PROFILE:
+            from business_ds41f_1214 import sharing_evidence
+            expected = sharing_evidence(generation)
+            if (not expected or state.get('businessFailureReason') or business_draining(config.active_model_state_path)
+                    or state.get('activeProfileId', profile) != profile
+                    or not isinstance(ranks, list) or any(type(r['rank']) is not int for r in ranks)):
+                return runtime
+        if (profile not in {DEEPSEEK_PROFILE, BUSINESS_QWEN38_PROFILE_ID, DS41F_1214_PROFILE}
+                or runtime['modelProfileId'] != profile
                 or runtime['generation'] != generation
                 or type(runtime['selectionRevision']) is not int
                 or runtime['selectionRevision'] != state['selectionRevision']
@@ -1317,6 +1358,8 @@ def make_handler(
     proxy_impl: Callable[[str, str, bytes, dict[str, str]], tuple[int, bytes, str]] = proxy_request,
 ) -> type[BaseHTTPRequestHandler]:
     qwen_owner = QwenOwnerExclusive()
+    ds1214_owner = QwenOwnerExclusive(
+        private_marker=Path(config.active_model_state_path + '.ds41f-1214-private.json'))
     class Handler(BaseHTTPRequestHandler):
         server_version = "dgx-local-llm-gateway/1.0"
 
@@ -1463,7 +1506,11 @@ def make_handler(
                     if status == 200:
                         try:
                             runtime = json.loads(body)["businessRuntime"]
-                            if any(os.environ.get(flag, "") in {"true", "1"} for flag in (
+                            ds_sharing = False
+                            if isinstance(runtime, dict) and runtime.get("modelProfileId") == DS41F_1214_PROFILE:
+                                from business_ds41f_1214 import sharing_enabled
+                                ds_sharing = sharing_enabled()
+                            if ds_sharing or any(os.environ.get(flag, "") in {"true", "1"} for flag in (
                                     "DGX_PRIVATE_SHARED_DEEPSEEK_ENABLED", "DGX_PRIVATE_SHARED_QWEN38_ENABLED")):
                                 with business_state_lock(config.active_model_state_path, exclusive=False, blocking=False):
                                     runtime = attest_private_sharing(config, runtime)
@@ -1887,10 +1934,19 @@ def make_handler(
                     profile = snapshot["selectedBusinessProfileId"]
                     generation = snapshot.get("businessGeneration")
                     base, auth, profile = business_route(config)
+                    ds1214 = profile == DS41F_1214_PROFILE
+                    upstream_model = "system-prod-primary"
+                    if ds1214:
+                        from business_ds41f_1214 import SERVED, sharing_evidence
+                        upstream_model = SERVED
                     resource_status = resource_body = None
                     if shared is not None:
                         state = business_selection_state(config.active_model_state_path)
-                        if (profile not in {DEEPSEEK_PROFILE, BUSINESS_QWEN38_PROFILE_ID}
+                        # CP shares only the model list and stateless chat, never stored responses.
+                        if (profile not in {DEEPSEEK_PROFILE, BUSINESS_QWEN38_PROFILE_ID, DS41F_1214_PROFILE}
+                                or (ds1214 and (sharing_evidence(generation) is None or
+                                    (method, urlsplit(self.path).path.rstrip('/')) not in {
+                                        ('GET', '/v1/models'), ('POST', '/v1/chat/completions')}))
                                 or (profile == BUSINESS_QWEN38_PROFILE_ID and os.environ.get('DGX_PRIVATE_SHARED_QWEN38_ENABLED', '') not in {'true', '1'})
                                 or len(self.headers.get_all("X-Private-Shared-Runtime")) != 1
                                 or shared != f"{state['selectionRevision']}:{state['businessGeneration']}"):
@@ -1903,10 +1959,6 @@ def make_handler(
                         if shared != f"{proof.get('selectionRevision')}:{proof.get('generation')}":
                             self._send(409, b"", "application/json")
                             return
-                    upstream_model = "system-prod-primary"
-                    if profile == DS41F_1214_PROFILE:
-                        from business_ds41f_1214 import SERVED
-                        upstream_model = SERVED
                     vllm = profile in (BUSINESS_QWEN38_PROFILE_ID, DS41F_1214_PROFILE)
                     route_path = urlsplit(self.path).path
                     models_route = route_path.rstrip("/") == "/v1/models"
@@ -1944,12 +1996,13 @@ def make_handler(
                         elif profile == BUSINESS_QWEN38_PROFILE_ID and route_path.rstrip("/").endswith("/chat/completions"):
                             payload.setdefault("chat_template_kwargs", {}).setdefault("enable_thinking", False)
                             body = json.dumps(payload, ensure_ascii=False).encode()
-                    admission = (qwen_owner.request('private' if shared is not None else 'business',
+                    owner = ds1214_owner if ds1214 else qwen_owner
+                    admission = (owner.request('private' if shared is not None else 'business',
                         (snapshot['selectionRevision'], generation), self,
-                        lambda cancelled: reset_qwen_caches(base, proxy_impl, cancelled),
+                        lambda cancelled: reset_qwen_caches(base, proxy_impl, cancelled, strict=ds1214),
                         lambda: business_draining(config.active_model_state_path))
-                        if (profile == BUSINESS_QWEN38_PROFILE_ID and method == 'POST'
-                            and os.environ.get('DGX_PRIVATE_SHARED_QWEN38_ENABLED', '') in {'true', '1'})
+                        if method == 'POST' and (ds1214 or (profile == BUSINESS_QWEN38_PROFILE_ID
+                            and os.environ.get('DGX_PRIVATE_SHARED_QWEN38_ENABLED', '') in {'true', '1'}))
                         else nullcontext())
                     if vllm:
                         if resource_status is None:
@@ -2004,7 +2057,8 @@ def make_handler(
                     log_business_failure("inference", profile, generation, exc,
                         secrets=(*config.llm_shared_tokens, config.runtime_control_token, _QWEN_PRIVATE_CACHE_SALT))
                 if shared is not None:
-                    if profile == BUSINESS_QWEN38_PROFILE_ID and str(exc) in {'private_shared_busy', 'private_shared_isolation_failed'}:
+                    if profile in (BUSINESS_QWEN38_PROFILE_ID, DS41F_1214_PROFILE) and str(exc) in {
+                            'private_shared_busy', 'private_shared_isolation_failed'}:
                         self._send_json(409, {'error': {'code': str(exc)}})
                     else:
                         self._send(409, b"", "application/json")

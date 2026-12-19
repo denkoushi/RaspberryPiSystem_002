@@ -128,6 +128,20 @@ Qwen フラグを切る前に、画面で GLM か DeepSeek に切り替えてお
 Pi5 では Vault の `vault_api_business_ds41f_1214_switch_enabled`（既定 `false`）で 1214 のフラグを設定する。
 初回起動は約30分、API の起動待ち上限は2160秒。フラグを切る前に GLM または DeepSeek 1017 に切り替え、ready を確認する。
 
+業務 DeepSeek V4.1 Flash 1214 の共用は control / gateway の `DGX_PRIVATE_SHARED_DS41F_1214_ENABLED`（既定 false）で個別に制御する。
+両方に CP と合意した次の値を設定する。既定は両方とも空で、片方でも空または不一致なら証明を出さない。
+
+- `DGX_PRIVATE_SHARED_DS41F_1214_WEIGHTS_REVISION` は両台で検証した26ファイルの SHA-256 一覧から算出する `weightsRevision`。
+- `DGX_PRIVATE_SHARED_DS41F_1214_RUNTIME_IDENTITY` は共用フラグを有効にして `prepare` と起動を行い、両 rank の稼働後に
+  node1 で `python3 /srv/dgx/system-prod/bin/business_ds41f_1214.py runtime-identity` を実行して得た
+  `vllm:ds41f_1214_tp2:8000:sha256:<digest>` を設定する。kit、設定、memguard、image ID と両 rank の実行パス、引数、環境、マウントを含む。
+  信頼済みの構成で外部 KV 保存・会話保存・要求応答ログがなく、マウントが静的資産の読み取り専用に限られることを事前に確認する。
+
+フラグを有効にして起動した世代で、両 rank の vLLM 直接起動、dev mode、prefix caching、mm processor cache 0、Docker log driver none、
+起動ログの書き込み終了と ready を確認してから、認証済み gateway の `GET /system/resource-state` に `businessRuntime.privateSharing` が出る。
+私用は世代と選択リビジョンが一致するモデル一覧とチャットのみ。Qwen と同じ私用 salt と交代時の3種のキャッシュ消去を使い、
+1214 は消去失敗時に私用への交代を409、業務への交代を503で止める。無効化は CP 側の共用を閉じてから 1214 を停止し、両フラグを切る。
+
 業務DeepSeek（tensorfold）は `response_format` / `guided_*` を受け付けない。gatewayは業務DeepSeek宛ての
 `/chat/completions` からこれらを外し、JSONオブジェクトだけで答える指示（schemaがあれば併記）をsystemに足す。
 非ストリーム応答は本文から `<think>` とコードフェンスを除いてJSONオブジェクトを取り出し、`content` を置き換える。

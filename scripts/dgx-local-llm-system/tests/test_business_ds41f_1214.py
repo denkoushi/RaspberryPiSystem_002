@@ -96,12 +96,18 @@ class PreparedTests(unittest.TestCase):
                         local(ds._check_script(0, str(snapshot)), None, None)
                 self.assertFalse(marker.exists() or business.exists())
                 config.write_text(release_config(served))
-                local(ds._check_script(0, str(snapshot)), None, None)
+                with patch.dict(os.environ, DGX_PRIVATE_SHARED_DS41F_1214_ENABLED='true'):
+                    local(ds._check_script(0, str(snapshot)), None, None)
+                    docker = json.loads(business.read_text())['docker_run_args']
+                    self.assertEqual(docker[-2:], ['-e', 'VLLM_SERVER_DEV_MODE=1'])
+                with patch.dict(os.environ, DGX_PRIVATE_SHARED_DS41F_1214_ENABLED='false'):
+                    local(ds._check_script(0, str(snapshot)), None, None)
                 data = json.loads(marker.read_text())
                 self.assertEqual(data['weights'], weights)
                 self.assertEqual(config.read_bytes(), release)
                 cluster = json.loads(business.read_text())
                 docker = cluster['docker_run_args']
+                self.assertNotIn('VLLM_SERVER_DEV_MODE=1', docker)
                 self.assertEqual(docker[docker.index('--log-driver') + 1], 'none')
                 self.assertIn('dgx.profile=' + profile.id, docker)
                 generated = business.read_bytes()
@@ -192,6 +198,65 @@ class RuntimeTests(unittest.TestCase):
         self.assertEqual(evidence['host'], '127.0.0.1')
         self.assertTrue(evidence['ranks'][1]['mounts'][1]['RW'])
         self.assertEqual(json.loads(self.path.read_text())['ranks'][1][0], 'id1')
+
+    def shared_launch(self):
+        self.assets.update(kitRevision='kit', memguardSha256='script', configSha256='config')
+        for rank, node in enumerate(self.nodes):
+            args = ['serve', '/models', '--node-rank', str(rank), '--nnodes', '2',
+                    '--tensor-parallel-size', '2', '--enable-prefix-caching', '--mm-processor-cache-gb', '0']
+            args.extend(['--headless'] if rank else ['--host', '127.0.0.1', '--port', '8000',
+                                                    '--served-model-name', ds.SERVED])
+            node.update(path='vllm', args=args, env=['VLLM_SERVER_DEV_MODE=1'], mounts=node['mounts'][:1])
+        flags = patch.dict(os.environ, DGX_DS41F_1214_ASSETS=ds.asset_digest(self.assets),
+            DGX_PRIVATE_SHARED_DS41F_1214_ENABLED='1',
+            DGX_PRIVATE_SHARED_DS41F_1214_WEIGHTS_REVISION=self.assets['weightsRevision'],
+            DGX_PRIVATE_SHARED_DS41F_1214_RUNTIME_IDENTITY=ds._runtime_identity(self.assets, self.nodes))
+        flags.start()
+        self.addCleanup(flags.stop)
+        self.launch()
+        pending = ds.runtime_status(self.generation, bind=True, selection_revision=3)
+        self.assertNotIn('privateSharingEvidence', pending)
+
+    def test_sharing_requires_both_pins_and_bound_revision(self):
+        self.shared_launch()
+        def inspect(revision=3):
+            return ds.runtime_status(self.generation, selection_revision=revision).get('privateSharingEvidence')
+        self.assertEqual(inspect(), ds.sharing_evidence(self.generation))
+        self.assertTrue(self.inspect.call_args.kwargs['sharing'])
+        with patch.object(ds, '_launcher_stopped', return_value=False):
+            self.assertIsNone(inspect())
+        for revision in (None, 4, 3.0):
+            self.assertIsNone(inspect(revision))
+        for key in ('WEIGHTS_REVISION', 'RUNTIME_IDENTITY'):
+            for value in ('', 'wrong'):
+                with patch.dict(os.environ, {'DGX_PRIVATE_SHARED_DS41F_1214_' + key: value}):
+                    self.assertIsNone(inspect())
+        for key in ('kitRevision', 'configSha256', 'imageId', 'memguardSha256'):
+            changed = dict(self.assets, **{key: 'changed'})
+            self.assertNotEqual(ds._runtime_identity(changed, self.nodes), inspect()['runtimeIdentity'])
+        with patch.dict(self.nodes[1], env=['VLLM_SERVER_DEV_MODE=1', 'VLLM_OTHER=1']):
+            self.assertIsNone(inspect())
+        self.inspect.return_value = [self.nodes[0], IDLE]
+        self.assertIsNone(inspect())
+
+    def test_unsafe_rank_configuration_cannot_be_pinned(self):
+        self.shared_launch()
+        for node in self.nodes:
+            args = node['args']
+            for changes in (dict(args=args + ['--enable-log-requests']), dict(args=args + ['--enable-log-outputs']),
+                            dict(args=[a for a in args if a != '--enable-prefix-caching']),
+                            dict(args=args + ['--mm-processor-cache-gb', '1']),
+                            dict(args=args + ['--kv-transfer-config', '{}']), dict(path='sh'),
+                            dict(env=[]), dict(closed=not node['closed']),
+                            dict(mounts=node['mounts'] + [dict(Source='/logs', Destination='/logs', RW=True)])):
+                with self.subTest(rank=node['id'], changes=changes), patch.dict(node, changes), patch.dict(
+                        os.environ, DGX_PRIVATE_SHARED_DS41F_1214_RUNTIME_IDENTITY=ds._runtime_identity(
+                            self.assets, self.nodes)):
+                    status = ds.runtime_status(self.generation, selection_revision=3)
+                    self.assertNotIn('privateSharingEvidence', status)
+            with patch.dict(node):
+                del node['args']
+                self.assertNotIn('privateSharingEvidence', ds.runtime_status(self.generation, selection_revision=3))
 
     def test_no_rebinding_after_restart_or_wrong_generation(self):
         self.launch()

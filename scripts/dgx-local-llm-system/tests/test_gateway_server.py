@@ -26,6 +26,11 @@ def sse_response(side_effect):
     return response
 
 
+def assert_cache_reset_sequence(test, calls, expected_count):
+    resets = [call[1].rsplit('/', 1)[1] for call in calls if '/reset_' in call[1]]
+    test.assertEqual(resets, ['reset_prefix_cache', 'reset_mm_cache', 'reset_encoder_cache'] * expected_count)
+
+
 def load_module():
     module_dir = str(MODULE_PATH.parent)
     if module_dir not in sys.path:
@@ -1740,14 +1745,21 @@ class BusinessDs41f1214RoutingTests(unittest.TestCase):
         self.state.write_text(json.dumps(self.value))
         self.runtime['modelProfileId'] = profile
         self.models = [{'id': 'deepseek-v4.1-flash'}, {'id': 'private-model'}]
+        self.reset_status = 200
+        self.reset_bodies = {}
+        self.marker = Path(str(self.state) + '.ds41f-1214-private.json')
 
         def proxy(method, url, body, headers):
             self.calls.append((method, url, body, headers))
+            if '/reset_' in url:
+                response = self.reset_bodies.get(url.rsplit('/', 1)[1], b'{"success":true}')
+                return self.reset_status, response, 'application/json'
             if url.endswith('/system/resource-state'):
                 return 200, json.dumps({'businessRuntime': self.runtime}).encode(), 'application/json'
             if url.split('?')[0].rstrip('/').endswith('/v1/models'):
                 return 200, json.dumps({'data': self.models}).encode(), 'application/json'
             return 200, b'{"model":"deepseek-v4.1-flash","choices":[]}', 'application/json'
+        self.proxy = proxy
         self.handler = self.module.make_handler(self.config, proxy)
 
     def test_disabled_switch_never_falls_back_to_blue(self):
@@ -1846,6 +1858,209 @@ class BusinessDs41f1214RoutingTests(unittest.TestCase):
         self.assertEqual(self.request()[0], 503)
         self.assertEqual(self.request('GET', '/v1/models')[0], 503)
         self.assertFalse(any(c[0] == 'POST' for c in self.calls))
+
+    def enable_sharing(self):
+        flags = patch.dict(os.environ, DGX_PRIVATE_SHARED_DEEPSEEK_ENABLED='false',
+            DGX_PRIVATE_SHARED_QWEN38_ENABLED='false', DGX_PRIVATE_SHARED_DS41F_1214_ENABLED='true',
+            DGX_PRIVATE_SHARED_DS41F_1214_WEIGHTS_REVISION='weights',
+            DGX_PRIVATE_SHARED_DS41F_1214_RUNTIME_IDENTITY='kit')
+        flags.start()
+        self.addCleanup(flags.stop)
+        self.runtime['privateSharingEvidence'] = {
+            'generation': 'generation-3', 'weightsRevision': 'weights', 'runtimeIdentity': 'kit',
+            'prefixCaching': True, 'prefixCacheIsolation': 'salt+owner-exclusive-reset',
+            'mmProcessorCacheGiB': 0, 'ownerExclusive': True, 'logDriver': 'none',
+            'requestResponseLogging': False, 'persistsConversations': False}
+
+    def snapshot(self):
+        status, body = self.request('GET', '/system/resource-state', runtime_token='control-key')
+        self.assertEqual(status, 200)
+        runtime = json.loads(body)['businessRuntime']
+        self.assertNotIn('privateSharingEvidence', runtime)
+        return runtime.get('privateSharing')
+
+    def test_private_proof_only_with_authenticated_current_ready_generation(self):
+        self.enable_sharing()
+        self.assertEqual(self.request('GET', '/system/resource-state')[0], 403)
+        self.runtime['privateSharing'] = {'untrusted': True}
+        self.assertEqual(self.snapshot(), {**self.runtime['privateSharingEvidence'],
+                                          'selectionRevision': 3, 'generationFenced': True})
+        for changes in (dict(businessTransition='loading'), dict(businessTransition='idle'),
+                        dict(businessGeneration='next'), dict(selectionRevision=4),
+                        dict(modelProfileId=self.module.DEEPSEEK_PROFILE), dict(activeProfileId=self.module.DEEPSEEK_PROFILE)):
+            self.state.write_text(json.dumps({**self.value, **changes}))
+            self.assertIsNone(self.snapshot())
+            self.assertEqual(self.request(shared='3:generation-3')[0], 409)
+        self.state.write_text(json.dumps(self.value))
+        with patch.object(self.module, 'business_draining', return_value=True):
+            self.assertIsNone(self.snapshot())
+        self.assertFalse(any(c[0] == 'POST' for c in self.calls))
+
+    def test_private_disabled_empty_or_wrong_pin_never_forwards(self):
+        self.enable_sharing()
+        for key, value in [('ENABLED', 'false'), ('WEIGHTS_REVISION', ''), ('WEIGHTS_REVISION', 'other'),
+                           ('RUNTIME_IDENTITY', ' '), ('RUNTIME_IDENTITY', 'other')]:
+            with self.subTest(key=key, value=value), patch.dict(os.environ, {
+                    'DGX_PRIVATE_SHARED_DS41F_1214_' + key: value}):
+                self.assertIsNone(self.snapshot())
+                self.assertEqual(self.request(shared='3:generation-3')[0], 409)
+                self.assertTrue(all(c[1].endswith('/system/resource-state') for c in self.calls))
+
+    def test_private_rechecks_ranks_evidence_and_header_before_forwarding(self):
+        self.enable_sharing()
+        for header in ('2:generation-3', '3:old', ''):
+            self.assertEqual(self.request(shared=header)[0], 409)
+        self.assertEqual(self.request(shared='3:generation-3',
+            extra_headers='X-Private-Shared-Runtime: 3:generation-3\r\n')[0], 409)
+        self.assertEqual(self.request(path='/v1/responses', shared='3:generation-3')[0], 409)
+        self.assertEqual(self.calls, [])
+        evidence = self.runtime['privateSharingEvidence']
+        for target, changes in ((self.runtime['ranks'][1], dict(generation='old')),
+                                (self.runtime['ranks'][0], dict(running=False)),
+                                (self.runtime, dict(selectionRevision=3.0)),
+                                (evidence, dict(mmProcessorCacheGiB=False)),
+                                (evidence, dict(requestResponseLogging=True)),
+                                (evidence, dict(persistsConversations=True)),
+                                (evidence, dict(ownerExclusive=False))):
+            with patch.dict(target, changes):
+                self.assertIsNone(self.snapshot())
+                self.assertEqual(self.request(shared='3:generation-3')[0], 409)
+        self.assertTrue(all(c[1].endswith('/system/resource-state') for c in self.calls))
+
+    def test_private_salt_and_owner_reset_both_directions(self):
+        self.enable_sharing()
+        for shared in (None, '3:generation-3', '3:generation-3', None):
+            status, _ = self.request(shared=shared, payload={'cache_salt': 'caller', 'messages': []})
+            self.assertEqual(status, 200)
+            _, url, body, headers = self.calls[-1]
+            self.assertTrue(url.endswith('/v1/chat/completions'))
+            self.assertEqual(headers, {'Content-Type': 'application/json'})
+            self.assertEqual(json.loads(body)['model'], 'deepseek-v4.1-flash')
+            if shared:
+                self.assertEqual(json.loads(body)['cache_salt'], self.module._QWEN_PRIVATE_CACHE_SALT)
+            else:
+                self.assertNotIn('cache_salt', json.loads(body))
+        assert_cache_reset_sequence(self, self.calls, 2)
+
+    def test_first_business_post_without_private_use_skips_reset(self):
+        self.enable_sharing()
+        self.reset_status = 500
+        self.assertEqual(self.request()[0], 200)
+        self.assertFalse(self.marker.exists())
+        self.marker.write_text(json.dumps({'selectionRevision': 3, 'generation': 'previous'}))
+        self.handler = self.module.make_handler(self.config, self.proxy)
+        self.assertEqual(self.request()[0], 200)
+        self.assertFalse(any('/reset_' in c[1] for c in self.calls))
+
+    def test_restart_without_sharing_settings_requires_reset_until_success(self):
+        self.enable_sharing()
+        for key in ('ENABLED', 'WEIGHTS_REVISION', 'RUNTIME_IDENTITY'):
+            with self.subTest(missing=key):
+                self.assertEqual(self.request(shared='3:generation-3')[0], 200)
+                record = {'selectionRevision': 3, 'generation': 'generation-3'}
+                self.assertEqual(json.loads(self.marker.read_text()), record)
+                with patch.dict(os.environ, {'DGX_PRIVATE_SHARED_DS41F_1214_' + key: ''}):
+                    self.handler = self.module.make_handler(self.config, self.proxy)
+                    self.calls.clear()
+                    self.reset_status = 500
+                    self.assertEqual(self.request()[0], 503)
+                    self.reset_status = 200
+                    for endpoint, body in [('reset_prefix_cache', b'{"success":1}'),
+                                           ('reset_mm_cache', b'not json'),
+                                           ('reset_encoder_cache', b'{"success":false}')]:
+                        with patch.dict(self.reset_bodies, {endpoint: body}):
+                            self.assertEqual(self.request()[0], 503)
+                            self.assertEqual(json.loads(self.marker.read_text()), record)
+                    self.assertFalse(any(c[1].endswith('/completions') for c in self.calls))
+                    self.calls.clear()
+                    self.assertEqual(self.request()[0], 200)
+                    self.assertFalse(self.marker.exists())
+                    self.handler = self.module.make_handler(self.config, self.proxy)
+                    self.assertEqual(self.request()[0], 200)
+                    self.assertEqual([c[1].rsplit('/', 1)[1] for c in self.calls if c[0] == 'POST'],
+                        ['reset_prefix_cache', 'reset_mm_cache', 'reset_encoder_cache', 'completions', 'completions'])
+
+    def test_unresponsive_private_stream_blocks_business_even_after_abort(self):
+        self.enable_sharing()
+        reading, release = threading.Event(), threading.Event()
+        def read(_):
+            reading.set()
+            release.wait(3)
+            return b''
+        with patch.object(self.module, 'business_urlopen', return_value=sse_response(read)), \
+                patch.object(self.module, 'QWEN_BUSINESS_PREEMPT_SECONDS', 0), \
+                patch.object(self.module, 'QWEN_BUSINESS_DRAIN_SECONDS', 0):
+            worker = threading.Thread(target=self.request, kwargs={
+                'shared': '3:generation-3', 'payload': {'stream': True, 'messages': []}})
+            worker.start()
+            try:
+                self.assertTrue(reading.wait(1))
+                self.calls.clear()
+                self.assertEqual(self.request()[0], 503)
+                self.assertFalse(any(c[0] == 'POST' for c in self.calls))
+                self.assertTrue(self.marker.exists())
+            finally:
+                release.set()
+                worker.join(1)
+            self.assertFalse(worker.is_alive())
+        self.assertEqual(self.request()[0], 200)
+
+    def test_cancelled_private_reset_does_not_grant_business_ownership(self):
+        self.enable_sharing()
+        self.assertEqual(self.request(shared='3:generation-3')[0], 200)
+        self.handler = self.module.make_handler(self.config, self.proxy)
+        resetting, cancelled = threading.Event(), threading.Event()
+        results = []
+        def reset(base, proxy, cancel, **kwargs):
+            if resetting.is_set():
+                return False
+            resetting.set()
+            for _ in range(200):
+                if cancel():
+                    cancelled.set()
+                    return None
+                cancelled.wait(0.005)
+            return False
+        with patch.object(self.module, 'reset_qwen_caches', side_effect=reset) as resets:
+            worker = threading.Thread(target=lambda: results.append(self.request(shared='3:generation-3')[0]))
+            worker.start()
+            self.assertTrue(resetting.wait(1))
+            self.assertEqual(self.request()[0], 503)
+            worker.join(2)
+            self.assertTrue(cancelled.is_set())
+            self.assertEqual(results, [409])
+            self.assertEqual(resets.call_count, 2)
+            self.assertTrue(self.marker.exists())
+
+    def test_failed_reset_never_admits_next_owner(self):
+        self.enable_sharing()
+        for shared, failure in (('3:generation-3', 409), (None, 503)):
+            self.calls.clear()
+            self.reset_status = 500
+            self.assertEqual(self.request(shared=shared)[0], failure)
+            self.assertFalse(any(c[1].endswith('/completions') for c in self.calls))
+            self.reset_status = 200
+            self.assertEqual(self.request(shared=shared)[0], 200)
+
+    def test_private_stream_holds_generation_lock_and_does_not_retry(self):
+        self.enable_sharing()
+        blocked = []
+        def chunks(_):
+            try:
+                with self.module.business_state_lock(str(self.state), blocking=False):
+                    blocked.append(False)
+            except BlockingIOError:
+                blocked.append(True)
+            if len(blocked) > 1:
+                raise ConnectionResetError()
+            return b'data: {"model":"deepseek-v4.1-flash","choices":[]}\n\n'
+        with patch.object(self.module, 'business_urlopen', return_value=sse_response(chunks)) as upstream:
+            status, body = self.request(shared='3:generation-3', payload={'stream': True, 'messages': []})
+        self.assertEqual(status, 200)
+        self.assertEqual(blocked, [True, True])
+        upstream.assert_called_once()
+        self.assertEqual(json.loads(upstream.call_args.args[0].data)['cache_salt'], self.module._QWEN_PRIVATE_CACHE_SALT)
+        self.assertIn(b'system-prod-primary', body)
 
     def test_private_refused_even_with_matching_identity_and_sharing_flags(self):
         self.assertEqual(self.request(shared='3:generation-3')[0], 409)
@@ -2081,8 +2296,19 @@ class BusinessQwenRoutingTests(unittest.TestCase):
             before = len(self.calls)
             self.assertEqual(self.request(path='/v1/images/generations', shared=shared, payload={'prompt': 'image'})[0], 400)
             self.assertFalse(any(call[0] == 'POST' for call in self.calls[before:]))
-        self.assertEqual([call[1].rsplit('/', 1)[1] for call in self.calls if '/reset_' in call[1]],
-                         ['reset_prefix_cache', 'reset_mm_cache', 'reset_encoder_cache'] * 3)
+        assert_cache_reset_sequence(self, self.calls, 3)
+
+    def test_1214_flags_do_not_change_qwen_proof_or_forwarding(self):
+        self.enable_sharing()
+        with patch.dict(os.environ, DGX_PRIVATE_SHARED_DS41F_1214_ENABLED='true',
+                        DGX_PRIVATE_SHARED_DS41F_1214_WEIGHTS_REVISION='other',
+                        DGX_PRIVATE_SHARED_DS41F_1214_RUNTIME_IDENTITY='other'):
+            status, body = self.request('GET', '/system/resource-state', runtime_token='control-key')
+            self.assertEqual(status, 200)
+            self.assertEqual(json.loads(body)['businessRuntime']['privateSharing'],
+                             {**self.runtime['privateSharingEvidence'], 'selectionRevision': 3, 'generationFenced': True})
+            self.assertEqual(self.request(shared='3:generation-3')[0], 200)
+            self.assertTrue(self.calls[-1][1].endswith(':38083/v1/chat/completions'))
 
     def test_qwen_only_resource_status_publishes_proof_and_both_flags_off_strip_it(self):
         self.enable_sharing()
@@ -2247,8 +2473,7 @@ class BusinessQwenRoutingTests(unittest.TestCase):
         self.assertNotIn(b'[DONE]', results[0][1])
         peer.settimeout(1)
         self.assertEqual(peer.recv(1), b'')
-        self.assertEqual([call[1].rsplit('/', 1)[1] for call in self.calls if '/reset_' in call[1]],
-                         ['reset_prefix_cache', 'reset_mm_cache', 'reset_encoder_cache'] * 2)
+        assert_cache_reset_sequence(self, self.calls, 2)
 
     def test_business_reset_failure_and_private_retry_recovery(self):
         self.enable_sharing()
