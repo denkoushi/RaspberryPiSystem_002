@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { groupMaterials, groupWorkInstructionCandidates } from './procedure-material-grouping';
+import { groupShelfCards, groupMaterials, groupWorkInstructionCandidates } from './procedure-material-grouping';
 
 import type { ProcedureMaterialDto, ProcedureWorkInstructionCandidate } from './procedure-material-types';
 
@@ -221,5 +221,31 @@ describe('groupWorkInstructionCandidates', () => {
     expect(groupWorkInstructionCandidates(items, '外径').map((group) => ({ title: group.title, items: group.items.map((item) => item.candidateKey) }))).toEqual([{ title: 'DFD1', items: ['a'] }]);
     expect(groupWorkInstructionCandidates(items, 'missing')).toEqual([]);
     expect(groupWorkInstructionCandidates([])).toEqual([]);
+  });
+});
+
+describe('groupShelfCards', () => {
+  it('combines photos only across the same source record and keeps each PDF page separate', () => {
+    const date = '2026-10-07T00:00:00Z';
+    const make = (id: string, overrides: Partial<ProcedureMaterialDto>) => material(id, '同じ件名', date, overrides);
+    const mail = (id: string, message: string) => make(id, { gmailMessageId: message });
+    const app = (id: string, message: string, photoIndex: number) => make(id, { origin: 'APP', gmailMessageId: message, appRef: { photoIndex } });
+    const knowledge = (id: string, key: string) => make(id, { origin: 'KNOWLEDGE', gmailDedupeKey: `knowledge:${key}:image:${id}` });
+    const work = (id: string, version: string, step: number) => make(id, { origin: 'WORK_INSTRUCTION', gmailDedupeKey: `work-instruction:row:${version}:${step}:image:${id}` });
+    const items = [
+      mail('m1', 'mail'), mail('m2', 'mail'), mail('another', 'other-mail'),
+      make('p2', { gmailMessageId: 'mail', gmailDedupeKey: 'mail:pdf:p2' }),
+      make('p1', { gmailMessageId: 'mail', originalFileName: '資料 p1.jpg' }),
+      make('pdf', { kind: 'PDF', gmailMessageId: 'mail', gmailDedupeKey: 'mail:pdf' }),
+      app('a2', 'mail', 2), app('a1', 'mail', 1), app('a3', 'other-app-post', 1),
+      knowledge('k1', 'source:post'), knowledge('k2', 'source:post'), knowledge('k3', 'source:other-post'),
+      knowledge('s1', 'procedure:doc:1:step'), knowledge('s2', 'procedure:doc:1:step'), knowledge('s3', 'procedure:doc:1:other-step'),
+      work('w1', 'version', 1), work('w2', 'version', 2), work('w3', 'other-version', 1),
+    ];
+    expect(groupShelfCards(items, false).map((card) => card.map(({ id }) => id))).toEqual([
+      ['m1', 'm2'], ['another'], ['p2'], ['p1'], ['pdf'], ['a1', 'a2'], ['a3'],
+      ['k1', 'k2'], ['k3'], ['s1', 's2'], ['s3'], ['w1', 'w2'], ['w3'],
+    ]);
+    expect(groupShelfCards(items, true)).toHaveLength(items.length);
   });
 });

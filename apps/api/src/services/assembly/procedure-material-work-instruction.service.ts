@@ -11,7 +11,7 @@ import { FileStorageAlreadyExistsError } from '../file-storage/file-storage-erro
 import { getFileStorageRuntime } from '../file-storage/file-storage-runtime.js';
 import type { WorkInstructionGroupSummaryView, WorkInstructionGroupView } from '../work-instructions/domain/types.js';
 import { normalizeWorkInstructionPartNumber } from '../work-instructions/domain/normalization.js';
-import { readPartNamesByPartNumbers } from '../work-instructions/repositories/prisma-work-instruction-part-names.js';
+import { readMachineNamesByPartNumbers, readPartNamesByPartNumbers } from '../work-instructions/repositories/prisma-work-instruction-part-names.js';
 import type { WorkInstructionReadService } from '../work-instructions/work-instruction-read.service.js';
 import { getWorkInstructionServices } from '../work-instructions/work-instruction-service.factory.js';
 
@@ -88,11 +88,20 @@ export class ProcedureMaterialWorkInstructionService {
       }
     }
     const imported = await this.db.procedureMaterial.findMany({ where: { gmailDedupeKey: { in: items.map((item) => item.candidateKey) } }, select: { gmailDedupeKey: true } });
-    const partNames = await readPartNamesByPartNumbers(this.db, items.map((item) => item.partNumber));
+    const parts = items.map((item) => item.partNumber);
+    const [partNames, machineNames] = await Promise.all([
+      readPartNamesByPartNumbers(this.db, parts), readMachineNamesByPartNumbers(this.db, parts),
+    ]);
     const keys = new Set(imported.map((item) => item.gmailDedupeKey));
-    return { items: items.map(({ candidateKey, partNumber, shootingTarget, step, memo, assetId, sourceModified }) => ({
-      candidateKey, partNumber, partName: partNames.get(normalizeWorkInstructionPartNumber(partNumber) ?? '') ?? null, shootingTarget, step, memo: memo.slice(0, 200), assetId, sourceModified, alreadyImported: keys.has(candidateKey),
-    })) };
+    return { items: items.map(({ candidateKey, partNumber, shootingTarget, step, memo, assetId, sourceModified }) => {
+      const partKey = normalizeWorkInstructionPartNumber(partNumber) ?? '';
+      const names = machineNames.get(partKey);
+      return {
+        candidateKey, partNumber, partName: partNames.get(partKey) ?? null, shootingTarget, step, memo: memo.slice(0, 200), assetId, sourceModified,
+        ...(memo.length > 200 ? { body: memo } : {}),
+        ...(names?.length ? { machineNames: names } : {}), alreadyImported: keys.has(candidateKey),
+      };
+    }) };
   }
 
   async readImage(assetId: string) {

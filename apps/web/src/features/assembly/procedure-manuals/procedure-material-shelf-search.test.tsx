@@ -15,14 +15,17 @@ describe('material shelf search boundaries', () => {
     render(<ShelfFilterChips tab="placed" hasWorkDates={false} filters={emptyShelfFilters} disabled={false} onChange={vi.fn()} />);
     expect(screen.getByRole('button', { name: 'アプリ' })).toBeInTheDocument();
   });
-  it('marks all normalized case-insensitive matches and skips text whose normalization changes its length', () => {
-    const { container } = render(<><ShelfHighlight text="MH-1 / mh-1" query="ＭＨ－１" /><ShelfHighlight text="㍉ MH-1" query="MH-1" /></>);
-    expect([...container.querySelectorAll('mark')].map((mark) => mark.textContent)).toEqual(['MH-1', 'mh-1']);
+  it('marks all matches in the original text through kana composition, folding, spacing and width changes', () => {
+    const { container } = render(<>
+      <ShelfHighlight text="MH-1 / mh-1" query="ＭＨ－１" />
+      <ShelfHighlight text="㍉ MH-1" query="MH-1" />
+      <ShelfHighlight text={'前 ブ ラ ケ ッ ト / ﾌﾞﾗｹｯﾄ / フ\u3099ラケット 後'} query="ぶらけっと" />
+      <ShelfHighlight text={'\ufb00e\u0301'} query="é" />
+    </>);
+    expect([...container.querySelectorAll('mark')].map((mark) => mark.textContent)).toEqual([
+      'MH-1', 'mh-1', 'MH-1', 'ブ ラ ケ ッ ト', 'ﾌﾞﾗｹｯﾄ', 'フ\u3099ラケット', 'e\u0301',
+    ]);
     expect(container).toHaveTextContent('㍉ MH-1');
-  });
-  it('skips highlighting when expansion and composition cancel out in length', () => {
-    const { container } = render(<ShelfHighlight text={'\ufb00e\u0301'} query="é" />);
-    expect(container.querySelector('mark')).toBeNull();
   });
   it('includes only Gmail PDF page photos alongside PDF rows without removing them from photo results', () => {
     const material = { id: 'pdf', kind: 'PDF', origin: 'GMAIL' } as ProcedureMaterialDto;

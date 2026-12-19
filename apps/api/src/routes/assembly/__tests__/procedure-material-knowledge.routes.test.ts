@@ -43,6 +43,7 @@ describe('procedure-material knowledge routes', () => {
       assets: { readOriginal: vi.fn().mockResolvedValue(bytes), readDisplay: vi.fn().mockResolvedValue(bytes), save: writes.assets },
     };
     const db = {
+      $queryRaw: vi.fn().mockResolvedValue([]),
       procedureMaterial: { findMany: vi.fn().mockResolvedValue([]), findUnique: vi.fn().mockResolvedValue(null), create: vi.fn().mockResolvedValue({ id: 'material' }) },
       knowledgeProcedure: { findMany: vi.fn().mockResolvedValue([document]), update: writes.procedure },
       knowledgeProcedureMaterial: { findMany: vi.fn().mockResolvedValue([{ sourceId: 'source-1', procedure: header }]), update: writes.material },
@@ -69,11 +70,11 @@ describe('procedure-material knowledge routes', () => {
     const { db } = await harness(); db.procedureMaterial.findMany.mockResolvedValue([{ gmailDedupeKey: sourceKey }]);
     const response = await app.inject(`${base}/knowledge-candidates`);
     expect(response.statusCode).toBe(200);
-    expect(response.json().items).toEqual([
-      { candidateKey: sourceKey, kind: 'TEXT', title: 'Chat タイトル', summary: '整理した要約', preview: '元の投稿本文', sourceLabel: 'Chat 投稿', alreadyImported: true },
+    expect(response.json().items).toMatchObject([
+      { candidateKey: sourceKey, kind: 'TEXT', title: 'Chat タイトル', summary: '整理した要約', preview: '元の投稿本文', body: '元の投稿本文', partNumber: 'DFD1', receivedAt: '2026-10-01T00:00:00.000Z', sourceLabel: 'Chat 投稿', alreadyImported: true },
       { candidateKey: photoKey, kind: 'PHOTO', title: 'Chat タイトル', preview: '工具の写真', sourceLabel: 'Chat 投稿', imageId, alreadyImported: false },
       { candidateKey: stepKey, kind: 'TEXT', title: '締める', preview: '締める\nボルトを締める\n指に注意', sourceLabel: '手順書: 承認済み手順', alreadyImported: false },
-      { candidateKey: `knowledge:procedure:procedure-1:2:step-1:image:${imageId}`, kind: 'PHOTO', title: '締める', preview: 'ボルト', sourceLabel: '手順書: 承認済み手順', imageId, alreadyImported: false },
+      { candidateKey: `knowledge:procedure:procedure-1:2:step-1:image:${imageId}`, kind: 'PHOTO', title: '締める', preview: 'ボルト', body: '締める\nボルトを締める\n指に注意', partNumber: 'DFD1', sourceLabel: '手順書: 承認済み手順', imageId, alreadyImported: false },
     ]);
   });
   it.each([['dfd1', 4], ['組立', 4], ['モータ', 4], ['投稿本文', 2], ['ボルトを', 2], ['承認済み', 4], ['工具なし', 0]])('filters q=%s case insensitively before limiting', async (q, count) => {

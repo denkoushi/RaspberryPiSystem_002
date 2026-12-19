@@ -144,7 +144,7 @@ describe('procedure material search (real PostgreSQL)', () => {
     expect(new Set(items.map((item) => item.id))).toEqual(new Set([hint.id, filename.id, repeated.id, directOnly.id]));
     for (const id of [hint.id, filename.id, repeated.id]) expect(items.find((item) => item.id === id)?.partName).toBe(name);
     expect(items.find((item) => item.id === directOnly.id)?.partName).toBeNull();
-    expect((await fixtureMaterials()).find((item) => item.id === hint.id)?.partName).toBeNull();
+    expect((await fixtureMaterials()).find((item) => item.id === hint.id)).toMatchObject({ partNumber: part, partName: name });
   });
 
   it('escapes regex punctuation in stored parts and selects the smallest of multiple matched parts', async () => {
