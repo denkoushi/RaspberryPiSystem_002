@@ -50,10 +50,6 @@ function quotedLine(text: string, target: string) {
   return text.slice(text.lastIndexOf('\n', start) + 1, end < 0 ? text.length : end);
 }
 
-function occurrences(text: string, part: string) {
-  return text.split(part).length - 1;
-}
-
 export const DECISION_PREFIX = '→決定:';
 
 export function decisionLine(decision: string) {
@@ -64,23 +60,24 @@ function hasLines(text: string, addition: string) {
   return ('\n' + text + '\n').includes('\n' + addition + '\n');
 }
 
-export function containsReviewChange(text: string, item: ProcedureDocumentReviewItem, decision?: string | null, before?: string) {
+export function containsReviewChange(text: string, item: ProcedureDocumentReviewItem, decision?: string | null, edit?: { before: string; after: string }) {
   if (item.kind === 'DECIDE') return !!decision && hasLines(text, decisionLine(decision));
   if (item.kind === 'ADD') return hasLines(text, item.after);
   if (item.kind !== 'REWRITE' || reviewTextHash(text) === item.elementTextHash) return false;
   // 再読込後は採用時の原文がないため、保存済みの記録は置換語が消えたときだけ外す。
-  if (before === undefined) return text.includes(item.after);
-  // 採用した箇所を、同じ行の左側か右側の文字ごと照合する(同じ行の反対側を直しても外さない)。
-  // 原文の中で同じ並びが何度も出るときは、そのすべてが残っている場合だけ採用済みとする。
-  const at = before.indexOf(item.before);
-  if (at < 0) return false;
-  const left = before.slice(0, at);
-  const right = before.slice(at + item.before.length);
-  const expected = '\n' + left + item.after + right + '\n';
-  const current = '\n' + text + '\n';
-  const withLeft = '\n' + left.slice(left.lastIndexOf('\n') + 1) + item.after;
-  const withRight = item.after + right.split('\n')[0] + '\n';
-  return [withLeft, withRight].some(part => occurrences(current, part) >= Math.max(1, occurrences(expected, part)));
+  if (!edit) return text.includes(item.after);
+  // 採用した直後の文字と今の文字を比べ、書き換えられた範囲が採用した箇所に掛かっていれば外す。
+  const at = edit.before.indexOf(item.before);
+  if (at < 0 || edit.after.slice(at, at + item.after.length) !== item.after) return false;
+  let start = 0;
+  while (start < edit.after.length && start < text.length && edit.after[start] === text[start]) start++;
+  let end = 0;
+  while (end < edit.after.length - start && end < text.length - start &&
+    edit.after[edit.after.length - 1 - end] === text[text.length - 1 - end]) end++;
+  const changedEnd = edit.after.length - end;
+  // 採用した箇所の後ろへの書き足し(句点など)は残す。前や中への書き足しと、箇所に掛かる書き換えは外す。
+  if (start >= at + item.after.length) return true;
+  return start === changedEnd ? start < at : changedEnd <= at;
 }
 
 export function reviewedText(text: string, item: ProcedureDocumentReviewItem, decision?: string, original = text) {

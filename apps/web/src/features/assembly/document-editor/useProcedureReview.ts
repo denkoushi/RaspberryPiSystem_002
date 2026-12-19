@@ -151,9 +151,9 @@ export function useProcedureReview(hasFeedback: boolean) {
     for (const item of items.values()) {
       if (item.outcome !== 'ACCEPTED' && item.outcome !== 'DECIDED') continue;
       const field = editor.elements.find(element => element.id === item.elementId);
-      const before = records.get(item.id)?.edit?.before;
-      if (field?.kind !== 'TEXT' || field.text === before ||
-          !containsReviewChange(field.text, item, item.outcomeText, before)) {
+      const edit = records.get(item.id)?.edit;
+      if (field?.kind !== 'TEXT' || field.text === edit?.before ||
+          !containsReviewChange(field.text, item, item.outcomeText, edit)) {
         missing.set(item.id, item);
         items.set(item.id, { ...item, outcome: null, outcomeText: null });
       }
