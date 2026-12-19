@@ -17,5 +17,4 @@
     owner: root
     group: root
     mode: '0644'
-  register: wayvnc_config_result
   notify: restart wayvnc

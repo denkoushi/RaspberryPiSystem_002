@@ -19,12 +19,18 @@ from profile_capabilities import capabilities_to_api
 
 GLM_PROFILE = "business_glm53_flash_fp4_tp2"
 DEEPSEEK_PROFILE = "business_deepseek_v41_flash_tp2"
+DS41F_1214_PROFILE = "business_deepseek_v41_flash_1214_tp2"
 BUSINESS_QWEN38_PROFILE_ID = "business_qwen38_flash_next_orcarouter_fp8_tp2"
-BUSINESS_PROFILES = {GLM_PROFILE, DEEPSEEK_PROFILE, BUSINESS_QWEN38_PROFILE_ID}
+BUSINESS_PROFILES = {GLM_PROFILE, DEEPSEEK_PROFILE, DS41F_1214_PROFILE, BUSINESS_QWEN38_PROFILE_ID}
 
 
 def business_switch_enabled() -> bool:
     return os.environ.get("BUSINESS_DEEPSEEK_SWITCH_ENABLED", "") in {"true", "1"}
+
+
+def business_ds41f_1214_switch_enabled() -> bool:
+    return (business_switch_enabled()
+            and os.environ.get("BUSINESS_DS41F_1214_SWITCH_ENABLED", "") in {"true", "1"})
 
 
 def business_qwen38_switch_enabled() -> bool:
@@ -138,6 +144,12 @@ def replace_active_payload(path: str, payload: dict) -> None:
     tmp = target.with_suffix(target.suffix + ".tmp")
     tmp.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     tmp.replace(target)
+
+
+def business_loading_matches(state: dict, identity: tuple) -> bool:
+    """True while the selection, revision and generation are still the loading launch."""
+    return ((state["selectedBusinessProfileId"], state["selectionRevision"], state.get("businessGeneration")) == tuple(identity)
+            and state["businessTransition"] == "loading")
 
 
 def business_selection_state(path: str, registry_root: str | None = None) -> dict:
@@ -278,6 +290,8 @@ def read_active_model_state(path: str) -> ActiveModelState | None:
         return None
     declared = _parse_capabilities_list(body.get("declaredCapabilities"))
     runtime_ready = _parse_capabilities_list(body.get("runtimeReadyCapabilities"))
+    if profile_id == DS41F_1214_PROFILE and body.get("runtimeReadyCapabilities") == []:
+        runtime_ready = ()
     if body.get("runtimeReadyCapabilities") is None:
         runtime_ready = declared
     vision_reason = body.get("visionReadyReason")

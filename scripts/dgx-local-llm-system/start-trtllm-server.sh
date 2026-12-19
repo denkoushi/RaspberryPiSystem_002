@@ -5,6 +5,9 @@ set -euo pipefail
 # 新しい設定では BLUE_* を推奨しつつ、既存の TRTLLM_* 互換も維持する。
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+if [[ "${BLUE_MODEL_PROFILE_ID:-}" == "business_deepseek_v41_flash_1214_tp2" ]]; then
+  exec python3 "${SCRIPT_DIR}/business_ds41f_1214.py" start
+fi
 if [[ "${BLUE_MODEL_PROFILE_ID:-}" == "business_deepseek_v41_flash_tp2" ]]; then
   exec "${SCRIPT_DIR}/tensorfold-2x-adapter.sh"
 fi
@@ -126,6 +129,7 @@ fi
 # holds GPUs this start needs; stop it first so business restore cannot collide.
 WORKER_MARKER="${BLUE_REMOTE_WORKER_MARKER_PATH:-/srv/dgx/system-prod/state/blue-remote-worker.json}"
 if [[ "${BLUE_SERVER_ADAPTER:-}" != "dsv41_tensorfold_2x" &&
+      "${BLUE_SERVER_ADAPTER:-}" != "ds41f_1214_tp2" &&
       "${BLUE_SERVER_ADAPTER:-}" != "glm53_tensorfold_2x" && -f "${WORKER_MARKER}" ]] &&
   python3 -c 'import json,sys; sys.exit(0 if "adapter" in json.load(open(sys.argv[1])) else 1)' "${WORKER_MARKER}"; then
   # Container mode reaches the marker branch even when the next profile is host mode.
@@ -138,6 +142,10 @@ if [[ -n "${BLUE_SERVER_ADAPTER:-}" ]]; then
     dsv41_tensorfold_2x|glm53_tensorfold_2x)
       # This adapter stops the existing blue workload before switching ranks.
       exec "${SCRIPT_DIR}/tensorfold-2x-adapter.sh"
+      ;;
+    ds41f_1214_tp2)
+      [[ -x "${SCRIPT_DIR}/ds41f-1214-adapter.sh" ]] || { echo "ds41f-1214-adapter.sh missing: install it with DGXSparkControlPlane infra/dgx-manual/ds41f-1214" >&2; exit 1; }
+      exec "${SCRIPT_DIR}/ds41f-1214-adapter.sh" start
       ;;
     qwen38_flash_next|glm53_flash_tp2)
       if [[ "${MODE}" == "container" ]]; then

@@ -18,6 +18,14 @@ from unittest.mock import Mock, patch
 MODULE_PATH = Path(__file__).resolve().parents[1] / "gateway-server.py"
 
 
+def sse_response(side_effect):
+    response = io.BytesIO()
+    response.status = 200
+    response.headers = {'Content-Type': 'text/event-stream'}
+    response.read1 = Mock(side_effect=side_effect)
+    return response
+
+
 def load_module():
     module_dir = str(MODULE_PATH.parent)
     if module_dir not in sys.path:
@@ -995,10 +1003,7 @@ class GatewayStreamingTests(unittest.TestCase):
     def test_stream_read_failure_after_first_chunk_closes_without_second_response(self):
         gateway = self._gateway()
         first = b"data: hello\n\n"
-        upstream = io.BytesIO()
-        upstream.status = 200
-        upstream.headers = {"Content-Type": "text/event-stream"}
-        upstream.read1 = Mock(side_effect=[first, TimeoutError("timed out")])
+        upstream = sse_response([first, TimeoutError("timed out")])
         with patch.object(self.module.urllib.request, "urlopen", return_value=upstream):
             with self._request(gateway, b'{"stream":true}') as response:
                 self.assertEqual(response.status, 200)
@@ -1506,10 +1511,7 @@ class BusinessRoutingContractTests(unittest.TestCase):
             self.assertEqual(self.request(shared='3:generation-3')[0], 200)
 
     def test_shared_stream_uses_matching_generation_and_does_not_log_output(self):
-        response = io.BytesIO()
-        response.status = 200
-        response.headers = {'Content-Type': 'text/event-stream'}
-        response.read1 = Mock(side_effect=[b'data: {"model":"internal","choices":[{"delta":{"content":"private-output"}}]}\n\n', b''])
+        response = sse_response([b'data: {"model":"internal","choices":[{"delta":{"content":"private-output"}}]}\n\n', b''])
         with patch.dict(os.environ, {'DGX_PRIVATE_SHARED_DEEPSEEK_ENABLED': 'true'}), \
                 patch.object(self.module.sys, 'stderr', new_callable=io.StringIO) as logs, \
                 patch.object(self.module, 'business_urlopen', return_value=response) as upstream:
@@ -1589,10 +1591,7 @@ class BusinessRoutingContractTests(unittest.TestCase):
     def test_sse_alias_auth_and_raw_deepseek_body(self):
         chunks = [b'data: {"model":"internal","choices":[{"delta":{"content":"he',
                   b'llo"}}]}\n\ndata: [DONE]\n\n', b'']
-        response = io.BytesIO()
-        response.status = 200
-        response.headers = {'Content-Type': 'text/event-stream'}
-        response.read1 = Mock(side_effect=chunks)
+        response = sse_response(chunks)
         with patch.object(self.module, 'business_urlopen', return_value=response) as upstream:
             status, body = self.request(payload={'model': 'system-prod-primary', 'stream': True, 'messages': []})
         self.assertEqual(status, 200)
@@ -1612,10 +1611,7 @@ class BusinessRoutingContractTests(unittest.TestCase):
                b'data: final keepalive')
         # Split every byte, including data:, UTF-8/non-JSON and CRLF boundaries.
         for chunks in ([raw, b''], [bytes([c]) for c in raw] + [b'']):
-            response = io.BytesIO()
-            response.status = 200
-            response.headers = {'Content-Type': 'text/event-stream'}
-            response.read1 = Mock(side_effect=chunks)
+            response = sse_response(chunks)
             with self.subTest(chunks=len(chunks)), patch.object(self.module, 'business_urlopen', return_value=response):
                 status, body = self.request(payload={'stream': True, 'messages': []})
             self.assertEqual(status, 200)
@@ -1728,6 +1724,133 @@ class BusinessRoutingContractTests(unittest.TestCase):
                 self.assertNotIn(secret, output.getvalue())
             if expected == 503:
                 self.assertEqual(json.loads(body)['error']['code'], 'business_runtime_unavailable')
+
+
+class BusinessDs41f1214RoutingTests(unittest.TestCase):
+    request = BusinessRoutingContractTests.request
+
+    def setUp(self):
+        BusinessRoutingContractTests.setUp(self)
+        flags = patch.dict(os.environ, {'BUSINESS_DS41F_1214_SWITCH_ENABLED': 'true',
+            'DGX_PRIVATE_SHARED_DEEPSEEK_ENABLED': 'true', 'DGX_PRIVATE_SHARED_QWEN38_ENABLED': 'true'})
+        flags.start()
+        self.addCleanup(flags.stop)
+        profile = self.module.DS41F_1214_PROFILE
+        self.value.update(modelProfileId=profile, selectedBusinessProfileId=profile)
+        self.state.write_text(json.dumps(self.value))
+        self.runtime['modelProfileId'] = profile
+        self.models = [{'id': 'deepseek-v4.1-flash'}, {'id': 'private-model'}]
+
+        def proxy(method, url, body, headers):
+            self.calls.append((method, url, body, headers))
+            if url.endswith('/system/resource-state'):
+                return 200, json.dumps({'businessRuntime': self.runtime}).encode(), 'application/json'
+            if url.split('?')[0].rstrip('/').endswith('/v1/models'):
+                return 200, json.dumps({'data': self.models}).encode(), 'application/json'
+            return 200, b'{"model":"deepseek-v4.1-flash","choices":[]}', 'application/json'
+        self.handler = self.module.make_handler(self.config, proxy)
+
+    def test_disabled_switch_never_falls_back_to_blue(self):
+        for flag in ('BUSINESS_DS41F_1214_SWITCH_ENABLED', 'BUSINESS_DEEPSEEK_SWITCH_ENABLED'):
+            with self.subTest(flag=flag), patch.dict(os.environ, {flag: 'false'}):
+                self.assertEqual(self.request()[0], 503)
+                self.assertEqual(self.request('GET', '/v1/models')[0], 503)
+                self.assertEqual(self.calls, [])
+
+    def test_active_selection_and_ready_required(self):
+        for changes in ({'selectedBusinessProfileId': self.module.DEEPSEEK_PROFILE},
+                {'modelProfileId': self.module.DEEPSEEK_PROFILE}, {'businessTransition': 'loading'},
+                {'businessTransition': 'failed'}, {'businessGeneration': ''}):
+            with self.subTest(changes=changes):
+                self.state.write_text(json.dumps({**self.value, **changes}))
+                self.assertEqual(self.request()[0], 503)
+                self.assertEqual(self.calls, [])
+
+    def test_runtime_must_match_selection_revision_generation_and_both_ranks(self):
+        ranks = self.runtime['ranks']
+        for changes in ({'modelProfileId': self.module.DEEPSEEK_PROFILE}, {'selectionRevision': 2},
+                {'generation': 'old'}, {'ranks': [ranks[0], {**ranks[1], 'generation': 'old'}]},
+                {'ranks': [{**ranks[0], 'running': False}, ranks[1]]}):
+            with self.subTest(changes=changes), patch.dict(self.runtime, changes):
+                self.calls.clear()
+                status, body = self.request()
+                self.assertEqual(status, 503)
+                self.assertEqual(json.loads(body)['error']['code'], 'business_runtime_unavailable')
+                self.assertEqual([c[1] for c in self.calls], [self.config.runtime_control_base_url + '/system/resource-state'])
+
+    def test_json_alias_and_caller_options_without_identity_or_cache_salt(self):
+        payload = {'model': 'system-prod-primary', 'messages': [{'role': 'user', 'content': 'hello'}],
+            'chat_template_kwargs': {'enable_thinking': True}, 'response_format': {'type': 'json_object'}}
+        status, body = self.request(payload={**payload, 'cache_salt': 'caller'},
+            extra_headers='X-User-Id: someone\r\nX-Forwarded-For: 192.0.2.1\r\n')
+        self.assertEqual(status, 200)
+        self.assertEqual(json.loads(body), {'model': 'system-prod-primary', 'choices': []})
+        self.assertEqual([c[1] for c in self.calls], [
+            self.config.runtime_control_base_url + '/system/resource-state',
+            'http://127.0.0.1:8000/v1/models', 'http://127.0.0.1:8000/v1/chat/completions'])
+        self.assertEqual(json.loads(self.calls[-1][2]), {**payload, 'model': 'deepseek-v4.1-flash'})
+        for call in self.calls[1:]:
+            self.assertEqual(call[3], {'Content-Type': 'application/json'})
+
+    def test_vision_input_passes_through(self):
+        messages = [{'role': 'user', 'content': [{'type': 'text', 'text': 'Describe'},
+            {'type': 'image_url', 'image_url': {'url': 'data:image/png;base64,iVBORw0KGgo='}}]}]
+        self.assertEqual(self.request(payload={'messages': messages})[0], 200)
+        self.assertEqual(json.loads(self.calls[-1][2])['messages'], messages)
+        self.assertEqual(self.request(path='/v1/images/generations', payload={'prompt': 'image'})[0], 400)
+
+    def test_stream_alias_on_every_chunk(self):
+        response = sse_response([b'data: {"model":"deepseek-v4.1-flash","choices":[]}\n\n',
+            b'data: {"model":"deepseek-', b'v4.1-flash","usage":{}}\n\ndata: [DONE]\n\n', b''])
+        with patch.object(self.module, 'business_urlopen', return_value=response) as upstream:
+            status, body = self.request(payload={'model': 'system-prod-primary', 'stream': True, 'messages': []})
+        self.assertEqual(status, 200)
+        request = upstream.call_args.args[0]
+        self.assertEqual(request.full_url, 'http://127.0.0.1:8000/v1/chat/completions')
+        self.assertEqual(json.loads(request.data)['model'], 'deepseek-v4.1-flash')
+        self.assertEqual(body.count(b'"model": "system-prod-primary"'), 2)
+        self.assertNotIn(b'deepseek-v4.1-flash', body)
+        self.assertIn(b'data: [DONE]', body)
+
+    def test_models_only_lists_public_alias(self):
+        for path in ('/v1/models', '/v1/models/'):
+            with self.subTest(path=path):
+                status, body = self.request('GET', path)
+                self.assertEqual(status, 200)
+                self.assertEqual(self.calls[-1][1], 'http://127.0.0.1:8000' + path)
+                self.assertEqual(json.loads(body), {'object': 'list', 'data': [{'id': 'system-prod-primary'}]})
+
+    def test_image_routes_refused_for_every_method(self):
+        for method in ('GET',):
+            with self.subTest(method=method):
+                self.calls.clear()
+                self.assertEqual(self.request(method, '/v1/images/generations?x=1')[0], 400)
+                self.assertEqual(self.calls, [])
+
+    def test_query_string_keeps_routing_and_is_forwarded(self):
+        status, body = self.request('GET', '/v1/models?limit=10')
+        self.assertEqual(status, 200)
+        self.assertEqual(self.calls[-1][1], 'http://127.0.0.1:8000/v1/models?limit=10')
+        self.assertEqual(json.loads(body), {'object': 'list', 'data': [{'id': 'system-prod-primary'}]})
+        response = sse_response([b'data: {"model":"deepseek-v4.1-flash","choices":[]}\n\ndata: [DONE]\n\n', b''])
+        with patch.object(self.module, 'business_urlopen', return_value=response) as upstream:
+            status, body = self.request(path='/v1/chat/completions?foo=1',
+                payload={'model': 'system-prod-primary', 'stream': True, 'messages': []})
+        self.assertEqual(status, 200)
+        self.assertEqual(upstream.call_args.args[0].full_url, 'http://127.0.0.1:8000/v1/chat/completions?foo=1')
+        self.assertIn(b'data: [DONE]', body)
+        self.assertNotIn(b'deepseek-v4.1-flash', body)
+
+    def test_wrong_upstream_model_refused(self):
+        self.models = [{'id': 'system-prod-primary'}]
+        self.assertEqual(self.request()[0], 503)
+        self.assertEqual(self.request('GET', '/v1/models')[0], 503)
+        self.assertFalse(any(c[0] == 'POST' for c in self.calls))
+
+    def test_private_refused_even_with_matching_identity_and_sharing_flags(self):
+        self.assertEqual(self.request(shared='3:generation-3')[0], 409)
+        self.assertEqual(self.request('GET', '/v1/models', shared='3:generation-3')[0], 409)
+        self.assertEqual(self.calls, [])
 
 
 class BusinessQwenRoutingTests(unittest.TestCase):
@@ -1867,10 +1990,7 @@ class BusinessQwenRoutingTests(unittest.TestCase):
         self.assertEqual([model['id'] for model in json.loads(body)['data']], ['system-prod-primary'])
 
     def test_sse_preserves_business_alias_and_qwen_defaults(self):
-        response = io.BytesIO()
-        response.status = 200
-        response.headers = {'Content-Type': 'text/event-stream'}
-        response.read1 = Mock(side_effect=[b'data: {"model":"internal","choices":[]}\n\ndata: [DONE]\n\n', b''])
+        response = sse_response([b'data: {"model":"internal","choices":[]}\n\ndata: [DONE]\n\n', b''])
         with patch.object(self.module, 'business_urlopen', return_value=response) as upstream:
             status, body = self.request(payload={'messages': [], 'stream': True,
                 'response_format': {'type': 'json_object'}})

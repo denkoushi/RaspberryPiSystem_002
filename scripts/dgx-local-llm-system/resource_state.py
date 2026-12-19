@@ -11,6 +11,7 @@ import re
 
 from model_profiles import ModelProfile
 from glm_runtime_config import glm_runtime_config
+from business_tensorfold import ssh_command
 
 
 def verify_rank_stopped(name: str, target: str | None = None) -> None:
@@ -24,7 +25,7 @@ def verify_rank_stopped(name: str, target: str | None = None) -> None:
     if target is not None:
         if not re.fullmatch(r"[a-zA-Z0-9_.-]+@[a-zA-Z0-9_.-]+", target):
             raise RuntimeError("business_runtime_stop_unverified")
-        command = ["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10", "--", target, shlex.join(command)]
+        command = ssh_command(target, shlex.join(command))
     subprocess.run(command, check=True, capture_output=True, text=True, timeout=20)
 
 
@@ -32,7 +33,12 @@ def verify_blue_stopped(marker_path: str, container: str) -> None:
     marker = json.loads(Path(marker_path).read_text())
     if marker.get("business") is True:
         from business_tensorfold import runtime_status, pending_generation
-        status = runtime_status(marker["generation"], pending=pending_generation(marker["generation"], marker_path))
+        from business_ds41f_1214 import ADAPTER as DS41F_1214_ADAPTER
+        if marker.get("adapter") == DS41F_1214_ADAPTER:
+            from business_ds41f_1214 import runtime_status as ds_status
+            status = ds_status(marker["generation"], marker_path=marker_path)
+        else:
+            status = runtime_status(marker["generation"], pending=pending_generation(marker["generation"], marker_path))
         if not (all(not r["running"] and r["gpuReleased"] for r in status["ranks"])
                 and all(status[k] for k in ("launcherStopped", "watchdogStopped", "apiListenerClosed"))):
             raise RuntimeError("business_runtime_stop_unverified")
@@ -48,8 +54,8 @@ def verify_blue_stopped(marker_path: str, container: str) -> None:
         if not isinstance(clone, str) or not clone.startswith("/") or "\n" in clone:
             raise RuntimeError("business_runtime_stop_unverified")
         inspect = ["bash", "-eu", "-c", 'cd "$1"; source scripts/config.sh; printf "%s" "$CONTAINER_NAME"', "bash", clone]
-        actual_name = subprocess.run(["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10", "--", marker["sshTarget"],
-            shlex.join(inspect)], check=True, capture_output=True, text=True, timeout=20).stdout.strip()
+        actual_name = subprocess.run(ssh_command(marker["sshTarget"],
+            shlex.join(inspect)), check=True, capture_output=True, text=True, timeout=20).stdout.strip()
         verify_rank_stopped(actual_name)
         verify_rank_stopped(actual_name, marker["sshTarget"])
         command = ["bash", "-eu", "-c", 'cd "$1"; source scripts/config.sh; source scripts/nodes.sh; '
@@ -60,8 +66,8 @@ def verify_blue_stopped(marker_path: str, container: str) -> None:
             'worker 1 "if test -e $MEMGUARD_REMOTE_DIR/memguard.pid; then '
             'pid=\\$(cat $MEMGUARD_REMOTE_DIR/memguard.pid); if kill -0 \\$pid 2>/dev/null; then exit 1; fi; fi"; fi',
             "bash", clone]
-        subprocess.run(["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10", "--", marker["sshTarget"],
-                        shlex.join(command)], check=True, capture_output=True, text=True, timeout=30)
+        subprocess.run(ssh_command(marker["sshTarget"],
+                        shlex.join(command)), check=True, capture_output=True, text=True, timeout=30)
 
 
 def glm_business_runtime(generation: str) -> dict:
@@ -77,7 +83,7 @@ def glm_business_runtime(generation: str) -> dict:
                   'printf "%s\\n%s\\n" "$running" "$released"')
         command = ["bash", "-c", script]
         if target:
-            command = ["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10", "--", target, shlex.join(command)]
+            command = ssh_command(target, shlex.join(command))
         values = subprocess.run(command, check=True, capture_output=True, text=True, timeout=20).stdout.splitlines()
         if len(values) != 2 or any(v not in {"true", "false"} for v in values):
             raise RuntimeError("business_runtime_status_unavailable")

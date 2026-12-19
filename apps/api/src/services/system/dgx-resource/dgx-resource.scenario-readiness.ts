@@ -29,12 +29,18 @@ export async function waitBusinessReadiness(input: {
   timeoutMs: number;
   pollIntervalMs: number;
   retryStart: () => Promise<void>;
-}): Promise<boolean> {
+}): Promise<boolean | 'failed'> {
   const deadline = Date.now() + input.timeoutMs;
   let streak = 0;
   let retried = false;
   while (Date.now() < deadline) {
-    const ready = businessReady(await input.collect(), input.modelProfileId);
+    const snapshot = await input.collect();
+    const state = snapshot.modelProfiles.activeRuntimeState;
+    const is1214 = input.modelProfileId === 'business_deepseek_v41_flash_1214_tp2';
+    const selected = state?.selectedBusinessProfileId === input.modelProfileId;
+    if (is1214 && selected && state?.businessTransition === 'failed') return 'failed';
+    const ready = (!is1214 || (selected && state?.businessTransition === 'ready')) &&
+      businessReady(snapshot, input.modelProfileId);
     if (Date.now() >= deadline) return false;
     streak = ready ? streak + 1 : 0;
     if (streak >= 2) return true;

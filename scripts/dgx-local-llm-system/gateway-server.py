@@ -60,10 +60,12 @@ from pathlib import Path
 from typing import Callable
 
 from glm_runtime_config import glm_runtime_config
+from business_tensorfold import ssh_command
 from business_diagnostics import log_business_failure  # noqa: E402
 from active_model_state import (active_model_state_to_api, read_active_model_state, business_switch_enabled,
     business_selection_state, business_state_lock, GLM_PROFILE, DEEPSEEK_PROFILE,
     BUSINESS_QWEN38_PROFILE_ID, business_qwen38_switch_enabled,
+    DS41F_1214_PROFILE, business_ds41f_1214_switch_enabled,
     business_draining, positive_env_seconds, control_request_budget)
 from gateway_llm_auth import load_llm_shared_tokens_from_env, llm_shared_token_ok
 from model_profiles import UnknownModelProfileError, find_model_profile, load_model_profiles, model_profile_to_api
@@ -413,13 +415,14 @@ def resolve_backend_base_url(config: GatewayConfig) -> str:
 def business_routing_required(config: GatewayConfig) -> bool:
     if business_switch_enabled():
         return True
-    # Disabling the flags must fence a still-selected Qwen runtime instead of
-    # falling back to the legacy blue route on its shared private/business port.
+    # Disabling the flags must fence a still-selected runtime instead of
+    # falling back to the legacy blue route.
     try:
         with open(config.active_model_state_path, encoding="utf-8") as source:
             state = json.load(source)
-        return isinstance(state, dict) and BUSINESS_QWEN38_PROFILE_ID in {
-            state.get("modelProfileId"), state.get("activeProfileId"), state.get("selectedBusinessProfileId")}
+        return isinstance(state, dict) and any(
+            profile in (BUSINESS_QWEN38_PROFILE_ID, DS41F_1214_PROFILE) for profile in (
+                state.get("modelProfileId"), state.get("activeProfileId"), state.get("selectedBusinessProfileId")))
     except (OSError, ValueError, TypeError):
         return False
 
@@ -443,6 +446,9 @@ def business_route(config: GatewayConfig) -> tuple[str, dict[str, str], str]:
         if not key:
             raise ValueError("business_upstream_key_missing")
         return "http://192.168.100.11:8889", {"Authorization": "Bearer " + key}, profile
+    if profile == DS41F_1214_PROFILE and business_ds41f_1214_switch_enabled():
+        from business_ds41f_1214 import BASE_URL
+        return BASE_URL, {}, profile
     if profile == BUSINESS_QWEN38_PROFILE_ID and business_qwen38_switch_enabled():
         return "http://127.0.0.1:38083", {}, profile
     raise ValueError("business_runtime_unavailable")
@@ -789,7 +795,7 @@ def run_local_command(command: str, cwd: str, timeout_sec: int) -> tuple[int, st
 def run_worker_command(target: str, command: str, timeout: int) -> dict:
     try:
         proc = subprocess.run(
-            ["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10", "--", target, command],
+            ssh_command(target, command),
             timeout=timeout,
             capture_output=True,
             text=True,
@@ -1897,7 +1903,17 @@ def make_handler(
                         if shared != f"{proof.get('selectionRevision')}:{proof.get('generation')}":
                             self._send(409, b"", "application/json")
                             return
+                    upstream_model = "system-prod-primary"
+                    if profile == DS41F_1214_PROFILE:
+                        from business_ds41f_1214 import SERVED
+                        upstream_model = SERVED
+                    vllm = profile in (BUSINESS_QWEN38_PROFILE_ID, DS41F_1214_PROFILE)
+                    route_path = urlsplit(self.path).path
+                    models_route = route_path.rstrip("/") == "/v1/models"
                     headers = {"Content-Type": "application/json", **auth}
+                    if vllm and "/images" in route_path:
+                        self._send_json(400, {"error": {"code": "image_requests_unsupported"}})
+                        return
                     if method == "POST":
                         try:
                             payload = json.loads(body)
@@ -1905,28 +1921,27 @@ def make_handler(
                                 raise ValueError("invalid_request")
                             if payload.get("model", "system-prod-primary") != "system-prod-primary":
                                 raise ValueError("unsupported_model")
-                            if ((profile == DEEPSEEK_PROFILE and (business_has_unsupported_image(payload) or "/images" in self.path))
-                                    or (profile == BUSINESS_QWEN38_PROFILE_ID and "/images" in self.path)):
+                            if profile == DEEPSEEK_PROFILE and (business_has_unsupported_image(payload) or "/images" in route_path):
                                 raise ValueError("image_requests_unsupported")
                             if shared is not None and private_has_unsupported_image_url(payload):
                                 raise ValueError('private_shared_image_url_unsupported')
-                            if profile == BUSINESS_QWEN38_PROFILE_ID and "chat_template_kwargs" in payload and not isinstance(payload["chat_template_kwargs"], dict):
+                            if vllm and "chat_template_kwargs" in payload and not isinstance(payload["chat_template_kwargs"], dict):
                                 raise ValueError("invalid_chat_template_kwargs")
                         except (ValueError, UnicodeDecodeError) as error:
                             self._send_json(400, {"error": {"code": str(error)}})
                             return
-                        payload["model"] = "system-prod-primary"
-                        if profile == BUSINESS_QWEN38_PROFILE_ID:
+                        payload["model"] = upstream_model
+                        if vllm:
                             payload.pop('cache_salt', None)
                             if shared is not None:
                                 payload['cache_salt'] = _QWEN_PRIVATE_CACHE_SALT
                         body = json.dumps(payload, ensure_ascii=False).encode()
                         if profile == GLM_PROFILE:
                             body = inject_blue_chat_completions_defaults(self.path, body, "blue", config)
-                        elif profile == DEEPSEEK_PROFILE and self.path.rstrip("/").endswith("/chat/completions"):
+                        elif profile == DEEPSEEK_PROFILE and route_path.rstrip("/").endswith("/chat/completions"):
                             payload, json_mode = deepseek_json_request(payload)
                             body = json.dumps(payload, ensure_ascii=False).encode()
-                        elif profile == BUSINESS_QWEN38_PROFILE_ID and self.path.rstrip("/").endswith("/chat/completions"):
+                        elif profile == BUSINESS_QWEN38_PROFILE_ID and route_path.rstrip("/").endswith("/chat/completions"):
                             payload.setdefault("chat_template_kwargs", {}).setdefault("enable_thinking", False)
                             body = json.dumps(payload, ensure_ascii=False).encode()
                     admission = (qwen_owner.request('private' if shared is not None else 'business',
@@ -1936,7 +1951,7 @@ def make_handler(
                         if (profile == BUSINESS_QWEN38_PROFILE_ID and method == 'POST'
                             and os.environ.get('DGX_PRIVATE_SHARED_QWEN38_ENABLED', '') in {'true', '1'})
                         else nullcontext())
-                    if profile == BUSINESS_QWEN38_PROFILE_ID:
+                    if vllm:
                         if resource_status is None:
                             resource_status, resource_body, _ = proxy_impl("GET", config.runtime_control_base_url + "/system/resource-state", b"",
                                 {"X-Runtime-Control-Token": config.runtime_control_token})
@@ -1952,24 +1967,25 @@ def make_handler(
                                 or {rank.get("rank") for rank in ranks} != {0, 1}
                                 or any(rank.get("running") is not True or rank.get("generation") != generation for rank in ranks)):
                             raise ValueError("business_runtime_unavailable")
-                        if self.path != "/v1/models":
+                        if not models_route:
                             status, models_body, _ = proxy_impl("GET", base + "/v1/models", b"", headers)
                             models = json.loads(models_body).get("data", []) if status == 200 else []
-                            if not any(isinstance(model, dict) and model.get("id") == "system-prod-primary" for model in models):
+                            if not any(isinstance(model, dict) and model.get("id") == upstream_model for model in models):
                                 raise ValueError("business_alias_unavailable")
                     with admission:
-                        if method == "POST" and self.path.rstrip("/").endswith("/completions") and payload.get("stream") is True:
+                        if method == "POST" and route_path.rstrip("/").endswith("/completions") and payload.get("stream") is True:
                             self._proxy_stream(base + self.path, body, headers, business=True)
                             return
                         status, response, content_type = proxy_impl(method, base + self.path, body, headers)
-                        if profile == BUSINESS_QWEN38_PROFILE_ID and self._business_timed_out:
+                        if vllm and self._business_timed_out:
                             raise TimeoutError('business_request_cancelled')
                         if 200 <= status < 300:
-                            if self.path == "/v1/models":
+                            if models_route:
                                 models = json.loads(response).get("data", [])
-                                if not any(m.get("id") == "system-prod-primary" for m in models):
+                                models = [{**m, "id": "system-prod-primary"} for m in models if m.get("id") == upstream_model]
+                                if not models:
                                     raise ValueError("business_alias_unavailable")
-                                response = json.dumps({"object": "list", "data": [m for m in models if m.get("id") == "system-prod-primary"]}).encode()
+                                response = json.dumps({"object": "list", "data": models}).encode()
                             else:
                                 response = deepseek_json_response(response) if json_mode else business_response_alias(response)
                         self._send(status, response, content_type)

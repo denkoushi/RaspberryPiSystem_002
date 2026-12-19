@@ -149,6 +149,51 @@ class DeepSeekAdapterTests(unittest.TestCase):
             time.sleep(0.01)
         self.fail("detached launch did not execute")
 
+    def test_business_1214_disabled_only_blocks_start(self):
+        env = dict(BLUE_MODEL_PROFILE_ID="business_deepseek_v41_flash_1214_tp2",
+                   BLUE_SERVER_ADAPTER="business_spark_ds41f_1214",
+                   BUSINESS_DEEPSEEK_SWITCH_ENABLED="true", BUSINESS_DS41F_1214_SWITCH_ENABLED="false")
+        self.write_marker({"business": True, "adapter": env["BLUE_SERVER_ADAPTER"], "generation": "g",
+                           "ranks": [None, None]})
+        result = self.run_script("start-trtllm-server.sh", **env)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("business_ds41f_1214_switch_disabled", result.stderr)
+        self.assertTrue(self.marker.exists())
+        for name, command in {
+                "docker": "exit 0", "ss": "exit 0", "systemctl": "echo failed", "nvidia-smi": "exit 0",
+                "ssh": """echo '{"status":"absent","pid":0}'
+echo inactive
+echo closed
+echo free
+echo now""",
+        }.items():
+            path = self.bin / name
+            path.write_text("#!/bin/sh\n" + command + "\n")
+            path.chmod(0o755)
+        result = self.run_script("stop-trtllm-server.sh", **env)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertFalse(self.marker.exists())
+        # Unmarked stops never inspect the kit or another service on port 8000.
+        (self.bin / "systemctl").write_text("#!/bin/sh\nexit 1\n")
+        (self.bin / "ss").write_text('#!/bin/sh\ncase "$*" in *8000*) echo open;; esac\n')
+        env["BUSINESS_DS41F_1214_SWITCH_ENABLED"] = "true"
+        result = self.run_script("stop-trtllm-server.sh", **env)
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_private_1214_delegates_start_and_stop_without_ssh_target(self):
+        self.write_marker({"adapter": "ds41f_1214_tp2"})
+        adapter = self.bin / "ds41f-1214-adapter.sh"
+        adapter.write_text('#!/bin/sh\necho "private $1"\n')
+        adapter.chmod(0o755)
+        for action in ("start", "stop"):
+            script = self.bin / (action + "-trtllm-server.sh")
+            script.write_text((MODULE_DIR / script.name).read_text())
+            result = self.run_script(script, BLUE_MODEL_PROFILE_ID="private_deepseek_v41_flash_1214_tp2",
+                                     BLUE_SERVER_ADAPTER="ds41f_1214_tp2", BUSINESS_DEEPSEEK_SWITCH_ENABLED="true")
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(result.stdout.strip(), "private " + action)
+        self.assertFalse(self.events())
+
     def test_dispatch_stops_glm_then_verifies_and_marks_before_detached_launch(self):
         self.write_marker({"sshTarget": "user@spark2.example", "containerName": "system-prod-trtllm-rank1"})
         started = time.monotonic()

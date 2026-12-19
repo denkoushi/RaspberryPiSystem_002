@@ -28,7 +28,8 @@ export function parseDgxActiveModelRuntimeState(state: unknown): DgxActiveModelR
   const selected = asString(state.selectedBusinessProfileId);
   const revision = state.selectionRevision;
   const transition = state.businessTransition;
-  const selection: Partial<DgxActiveModelRuntimeState> = (selected === 'business_glm53_flash_fp4_tp2' || selected === 'business_deepseek_v41_flash_tp2' || selected === 'business_qwen38_flash_next_orcarouter_fp8_tp2') && Number.isSafeInteger(revision) && (revision as number) >= 0 &&
+  const selection: Partial<DgxActiveModelRuntimeState> = (selected === 'business_glm53_flash_fp4_tp2' || selected === 'business_deepseek_v41_flash_tp2' || selected === 'business_qwen38_flash_next_orcarouter_fp8_tp2' ||
+    selected === 'business_deepseek_v41_flash_1214_tp2') && Number.isSafeInteger(revision) && (revision as number) >= 0 &&
     (transition === 'idle' || transition === 'loading' || transition === 'ready' || transition === 'failed')
     ? { selectedBusinessProfileId: selected, selectionRevision: revision as number, businessTransition: transition }
     : {};

@@ -26,6 +26,19 @@ import resource_state
 
 
 class PendingGenerationTests(unittest.TestCase):
+    def test_1214_pending_stop_requires_launcher_memguard_listener_and_both_ranks(self):
+        import business_ds41f_1214 as ds
+        with tempfile.TemporaryDirectory() as root:
+            marker = Path(root) / 'marker'
+            marker.write_text(json.dumps({'business': True, 'adapter': ds.ADAPTER, 'generation': 'pending'}))
+            clear = dict(ranks=[dict(running=False, gpuReleased=True)] * 2, launcherStopped=True,
+                         watchdogStopped=True, apiListenerClosed=True)
+            for field in ('launcherStopped', 'watchdogStopped', 'apiListenerClosed', 'ranks'):
+                value = [clear['ranks'][0], dict(running=True, gpuReleased=False)] if field == 'ranks' else False
+                with self.subTest(field=field), patch.object(ds, 'runtime_status', return_value={**clear, field:value}):
+                    with self.assertRaisesRegex(RuntimeError, 'stop_unverified'):
+                        resource_state.verify_blue_stopped(str(marker), 'spark-ds41f')
+
     def test_pending_stopped_previous_generation_is_recoverable_but_confirmed_is_strict(self):
         lines = 'true\n' + 'false\ntrue\ntrue\ntrue\ntrue\n\nold\n\n2026-11-02T12:00:00+00:00\n' * 2
         with patch.object(tensorfold, 'remote', return_value=lines):
