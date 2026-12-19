@@ -54,10 +54,10 @@ function occurrences(text: string, part: string) {
   return text.split(part).length - 1;
 }
 
-export const DECISION_PREFIX = '→決定: ';
+export const DECISION_PREFIX = '→決定:';
 
 export function decisionLine(decision: string) {
-  return DECISION_PREFIX + decision;
+  return `${DECISION_PREFIX} ${decision}`;
 }
 
 function hasLines(text: string, addition: string) {
@@ -70,21 +70,17 @@ export function containsReviewChange(text: string, item: ProcedureDocumentReview
   if (item.kind !== 'REWRITE' || reviewTextHash(text) === item.elementTextHash) return false;
   // 再読込後は採用時の原文がないため、保存済みの記録は置換語が消えたときだけ外す。
   if (before === undefined) return text.includes(item.after);
-  // 置き換えた語が採用前の原文より多く残っていれば採用済み(同じ行の別の箇所を直しても外さない)。
-  if (item.after && occurrences(text, item.after) > occurrences(before, item.after)) return true;
-  // 置き換えた語が増えていないときは、採用した箇所の行ごと照合する。
+  // 採用した箇所を、同じ行の左側か右側の文字ごと照合する(同じ行の反対側を直しても外さない)。
+  // 原文の中で同じ並びが何度も出るときは、そのすべてが残っている場合だけ採用済みとする。
   const at = before.indexOf(item.before);
   if (at < 0) return false;
   const left = before.slice(0, at);
   const right = before.slice(at + item.before.length);
-  const line = left.slice(left.lastIndexOf('\n') + 1) + item.after + right.split('\n')[0];
-  if (!hasLines(text, line)) return false;
   const expected = '\n' + left + item.after + right + '\n';
-  const match = '\n' + line + '\n';
-  if (expected.indexOf(match) === expected.lastIndexOf(match)) return true;
   const current = '\n' + text + '\n';
-  const start = left.lastIndexOf('\n') + 1;
-  return current.startsWith(expected.slice(0, start + match.length)) || current.endsWith(expected.slice(start));
+  const withLeft = '\n' + left.slice(left.lastIndexOf('\n') + 1) + item.after;
+  const withRight = item.after + right.split('\n')[0] + '\n';
+  return [withLeft, withRight].some(part => occurrences(current, part) >= Math.max(1, occurrences(expected, part)));
 }
 
 export function reviewedText(text: string, item: ProcedureDocumentReviewItem, decision?: string, original = text) {

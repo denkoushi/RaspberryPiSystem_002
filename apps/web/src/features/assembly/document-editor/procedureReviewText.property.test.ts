@@ -32,7 +32,7 @@ describe('procedure review text', () => {
       elementTextHash: reviewTextHash(before) };
     expect(containsReviewChange('見る\n見る', item, null, before)).toBe(true);
     expect(containsReviewChange('確認する\n見る', item, null, before)).toBe(false);
-    expect(containsReviewChange('見る\n確認する', item, null, before)).toBe(true);
+    expect(containsReviewChange('見る\n確認する', item, null, before)).toBe(false);
     expect(containsReviewChange('見る。\n見る', item, null, before)).toBe(true);
   });
 
@@ -42,6 +42,16 @@ describe('procedure review text', () => {
       elementTextHash: reviewTextHash(before) };
     expect(containsReviewChange('手順を見る。', item, null, before)).toBe(true);
     expect(containsReviewChange('手順を確認する。', item, null, before)).toBe(false);
+    const twice = '手順をみる\n図を見る';
+    const other = { ...item, elementTextHash: reviewTextHash(twice) };
+    expect(containsReviewChange('手順を確認する\n図を見る', other, null, twice)).toBe(false);
+    expect(containsReviewChange('手順を見る。\n図を見る', other, null, twice)).toBe(true);
+  });
+
+  it('does not add a second decision even when the first one has no space after the colon', () => {
+    const item = { ...base, kind: 'DECIDE' as const, anchor: '順序', before: null, after: null, options: ['先に記録', '後で記録'] };
+    expect(reviewedText('順序を決める\n→決定:先に記録', item, '後で記録')).toBeNull();
+    expect(reviewedText('順序を決める', item, '後で記録')).toBe('順序を決める\n→決定: 後で記録');
   });
 
   it('inserts after the whole quoted line only if the quote is unique', () => {
