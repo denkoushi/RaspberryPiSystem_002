@@ -14,6 +14,11 @@ export function searchValue(row: HaizenOverviewRow, kind: HaizenSearchKind): str
   return kind === 'machineName' ? normalizeMachineName(row.machineName, { maxChars: Infinity }) : row[kind] ?? '';
 }
 
+/** 配置済みの行を見分けるキー(同じ id でも source が違えば別の行)。 */
+export function haizenRowKey(row: Pick<HaizenOverviewRow, 'source' | 'id'>): string {
+  return `${row.source}:${row.id}`;
+}
+
 export function matchesHaizenSearch(row: HaizenOverviewRow, query: HaizenSearch): boolean {
   const needle = normalizeHaizenSearch(query.text);
   return needle.length > 0 && normalizeHaizenSearch(searchValue(row, query.kind)).includes(needle);
