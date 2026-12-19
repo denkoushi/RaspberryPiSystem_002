@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useEffectEvent, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState } from 'react';
 
 import { getProcedureReview, recordProcedureReviewOutcome, requestProcedureReview } from '../../../api/domains/assembly/procedure-review';
 import { readAssemblyApiErrorMessage } from '../assemblyUiHelpers';
@@ -35,6 +35,9 @@ export function useProcedureReview(hasFeedback: boolean) {
   const reviewOpen = Boolean(available && panel?.id === id && panel?.review);
   const elementId = selectedElement?.kind === 'TEXT' ? selectedElement.id : undefined;
   const [loaded, setLoaded] = useState<Review>(null);
+  const currentPage = useRef(pageIndex);
+  useLayoutEffect(() => { currentPage.current = pageIndex; }, [pageIndex]);
+  const [reload, setReload] = useState(0);
   const [running, setRunning] = useState(false);
   const [recording, setRecording] = useState(false);
   const request = useRef<AbortController | null>(null);
@@ -108,7 +111,7 @@ export function useProcedureReview(hasFeedback: boolean) {
     return () => controller.abort();
   // reportLoadError は useEffectEvent なので依存配列に入れない。
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [id, reviewOpen, pageIndex, selectedOverlayId, elementId]);
+  }, [id, reviewOpen, pageIndex, selectedOverlayId, elementId, reload]);
 
   const locked = editor.readOnly || !editor.editLeaseMine || editor.editLeaseUnavailable || editor.conflict;
   const disabled = locked || editor.busy || running || recording;
@@ -124,11 +127,12 @@ export function useProcedureReview(hasFeedback: boolean) {
       const expectedEditVersion = editor.isDirty ? await editor.save() : editor.document?.editVersion ?? 0;
       if (signal.aborted || expectedEditVersion == null) return;
       const next = await requestProcedureReview(id, { pageIndex, elementId, expectedEditVersion }, editLeaseToken, signal);
-      if (!signal.aborted) setLoaded(next);
+      if (!signal.aborted && currentPage.current === pageIndex) setLoaded(next);
     } catch (error) {
       if (!signal.aborted && !editor.onEditLeaseError(error)) setErrorMessage(reviewError(error));
     } finally {
       if (!signal.aborted) {
+        if (currentPage.current !== pageIndex) setReload(count => count + 1);
         generating.current = null;
         setRunning(false);
       }
@@ -146,16 +150,17 @@ export function useProcedureReview(hasFeedback: boolean) {
     }
     for (const item of items.values()) {
       if (item.outcome !== 'ACCEPTED' && item.outcome !== 'DECIDED') continue;
-      const field = elements.find(element => element.id === item.elementId);
-      if (field?.kind !== 'TEXT' || field.text === records.get(item.id)?.edit?.before ||
-          !containsReviewChange(field.text, item, item.outcomeText)) {
+      const field = editor.elements.find(element => element.id === item.elementId);
+      const before = records.get(item.id)?.edit?.before;
+      if (field?.kind !== 'TEXT' || field.text === before ||
+          !containsReviewChange(field.text, item, item.outcomeText, before)) {
         missing.set(item.id, item);
         items.set(item.id, { ...item, outcome: null, outcomeText: null });
       }
     }
-    const review = loaded && { ...loaded, items: loaded.items.map(item => items.get(item.id) ?? item) };
+    const review = loaded?.pageIndex === pageIndex ? { ...loaded, items: loaded.items.map(item => items.get(item.id) ?? item) } : null;
     return { review, missing };
-  }, [loaded, records, elements]);
+  }, [loaded, records, editor.elements, pageIndex]);
   const fields = useMemo(() => {
     const fields = new Map<string, { element: AssemblyProcedureTextOverlayElement; hash: string }>();
     if (!review) return fields;
@@ -216,7 +221,19 @@ export function useProcedureReview(hasFeedback: boolean) {
       return send(item, result, { before, after: next.element.text });
     }
     const edit = records.get(item.id)?.edit;
-    if (result.outcome === null && edit && field && field.element.text === edit.after) {
+    if (result.outcome === null && item.outcome === 'DECIDED') {
+      const element = editor.elements.find(candidate => candidate.id === item.elementId);
+      if (element?.kind !== 'TEXT' || !item.outcomeText) return;
+      const line = '\n→決定: ' + item.outcomeText + '\n';
+      const padded = element.text + '\n';
+      const at = padded.indexOf(line);
+      if (at < 0 || at !== padded.lastIndexOf(line)) return;
+      const text = element.text.slice(0, at) + element.text.slice(at + line.length - 1);
+      const key = `${review.id}:${item.elementId}:`;
+      const original = originals.current.get(key + reviewTextHash(element.text));
+      if (original !== undefined) originals.current.set(key + reviewTextHash(text), original);
+      editor.updateElement({ ...element, text });
+    } else if (result.outcome === null && edit && field && field.element.text === edit.after) {
       editor.updateElement({ ...field.element, text: edit.before });
     }
     return send(item, result);

@@ -54,14 +54,31 @@ function hasLines(text: string, addition: string) {
   return ('\n' + text + '\n').includes('\n' + addition + '\n');
 }
 
-export function containsReviewChange(text: string, item: ProcedureDocumentReviewItem, decision?: string | null) {
+export function containsReviewChange(text: string, item: ProcedureDocumentReviewItem, decision?: string | null, before?: string) {
   if (item.kind === 'DECIDE') return !!decision && hasLines(text, `→決定: ${decision}`);
   if (item.kind === 'ADD') return hasLines(text, item.after);
-  return item.kind === 'REWRITE' && text.includes(item.after) && reviewTextHash(text) !== item.elementTextHash;
+  if (item.kind !== 'REWRITE' || reviewTextHash(text) === item.elementTextHash) return false;
+  // 再読込後は採用時の原文がないため、保存済みの記録は置換語が消えたときだけ外す。
+  if (before === undefined) return text.includes(item.after);
+  const at = before.indexOf(item.before);
+  if (at < 0) return false;
+  const left = before.slice(0, at);
+  const right = before.slice(at + item.before.length);
+  const line = left.slice(left.lastIndexOf('\n') + 1) + item.after + right.split('\n')[0];
+  if (!hasLines(text, line)) return false;
+  const expected = '\n' + left + item.after + right + '\n';
+  const match = '\n' + line + '\n';
+  const first = expected.indexOf(match);
+  const last = expected.lastIndexOf(match);
+  if (first === last) return true;
+  const current = '\n' + text + '\n';
+  const start = left.lastIndexOf('\n') + 1;
+  return current.startsWith(expected.slice(0, start + match.length)) || current.endsWith(expected.slice(start));
 }
 
 export function reviewedText(text: string, item: ProcedureDocumentReviewItem, decision?: string, original = text) {
   if (item.kind === 'QUESTION') return null;
+  if (item.kind === 'DECIDE' && /(?:^|\n)→決定:/.test(text)) return null;
   const target = item.before ?? item.anchor;
   const start = text.indexOf(target);
   if (start < 0 || start !== text.lastIndexOf(target)) return null;

@@ -177,6 +177,9 @@ async function installApiFixtures(page, sheetId, unexpectedRequests) {
     if (path.endsWith('/photo-process-badges') && request.method() === 'GET') {
       return json(route, { badges: {} });
     }
+    if (path.endsWith('/review') && request.method() === 'GET') {
+      return json(route, { message: 'Not Found' }, 404);
+    }
     if (path.endsWith('/feedback') && request.method() === 'GET') {
       return json(route, { feedback: null, nightlyTarget: true });
     }

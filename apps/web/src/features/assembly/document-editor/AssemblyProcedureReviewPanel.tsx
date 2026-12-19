@@ -1,3 +1,4 @@
+import { procedureDocumentReviewOutcomeSchema } from '@raspi-system/shared-types';
 import { useLayoutEffect, useState, type RefObject } from 'react';
 
 import { useAssemblyProcedureDocumentEditor } from './AssemblyProcedureDocumentEditorContext';
@@ -23,7 +24,11 @@ function ReviewCard({ item, actions, selected, onQuote }: {
   const { disabled, record, change } = actions;
   const resend = actions.retry(item);
   const stale = item.kind !== 'QUESTION' && !item.outcome && !change(item);
-  const decide = (outcomeText: string) => record(item, { outcome: 'DECIDED', outcomeText });
+  const decision = (outcomeText: string) => procedureDocumentReviewOutcomeSchema.safeParse({ outcome: 'DECIDED', outcomeText });
+  const decide = (outcomeText: string) => {
+    const result = decision(outcomeText);
+    if (result.success) void record(item, result.data);
+  };
   return <article className={`rounded-[10px] border bg-[#1b2733] p-3 ${selected ? 'border-[#5fc3e8]' : 'border-[#2c3a48]'} ${item.outcome ? 'opacity-60' : ''}`}>
     <div className="mb-1.5 flex flex-wrap items-center gap-2 text-[0.88em]">
       <span className={`rounded-full px-2 py-0.5 font-bold text-[#0b1520] ${color}`}>{kind}</span>
@@ -40,11 +45,11 @@ function ReviewCard({ item, actions, selected, onQuote }: {
       <button type="button" className={`${button} mt-2`} disabled={disabled} onClick={() => void record(item, { outcome: null })}>取り消す</button>
     </> : item.kind === 'DECIDE' ? <div className="mt-2 grid gap-1.5">
       {item.options.map((option, index) => <button key={index} type="button" className={`${button} bg-[#202e3b] py-1 text-left`}
-        disabled={disabled || stale || !change(item, option)} onClick={() => void decide(option)}>{option}</button>)}
+        disabled={disabled || stale || !decision(option).success || !change(item, option)} onClick={() => void decide(option)}>{option}</button>)}
       <div className="flex flex-wrap gap-1.5">
         <input maxLength={500} aria-label="自由記入" placeholder="自由記入" className="min-h-11 min-w-0 flex-1 basis-24 rounded-lg border border-[#3a4b5c] bg-[#202e3b] px-2"
           disabled={disabled || stale} value={input} onChange={event => setInput(event.target.value)} />
-        <button type="button" className={button} disabled={disabled || !input.trim() || !change(item, input.trim())} onClick={() => void decide(input.trim())}>決定</button>
+        <button type="button" className={button} disabled={disabled || !decision(input.trim()).success || !change(item, input.trim())} onClick={() => void decide(input.trim())}>決定</button>
         <button type="button" className={button} disabled={disabled} onClick={() => void record(item, { outcome: 'HELD' })}>保留</button>
       </div>
     </div> : <>

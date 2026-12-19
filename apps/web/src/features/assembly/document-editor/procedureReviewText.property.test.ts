@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto';
 import fc from 'fast-check';
 import { describe, expect, it } from 'vitest';
 
-import { reviewedText, reviewTextHash } from './procedureReviewText';
+import { containsReviewChange, reviewedText, reviewTextHash } from './procedureReviewText';
 
 const base = {
   id: 'item', pageIndex: 0, elementId: 'field', elementTextHash: 'a'.repeat(64),
@@ -24,6 +24,15 @@ describe('procedure review text', () => {
       expect(reviewedText(left + 'あああ' + right, item)).toBeNull();
       expect(reviewedText(left + right, item)).toBeNull();
     }));
+  });
+
+  it('tracks the rewritten occurrence even when another line already has the replacement', () => {
+    const before = 'みる\n見る';
+    const item = { ...base, kind: 'REWRITE' as const, anchor: 'みる', before: 'みる', after: '見る',
+      elementTextHash: reviewTextHash(before) };
+    expect(containsReviewChange('見る\n見る', item, null, before)).toBe(true);
+    expect(containsReviewChange('確認する\n見る', item, null, before)).toBe(false);
+    expect(containsReviewChange('見る\n確認する', item, null, before)).toBe(true);
   });
 
   it('inserts after the whole quoted line only if the quote is unique', () => {

@@ -178,7 +178,7 @@ describe('procedure review in the document editor', () => {
     expect(api.post).toHaveBeenLastCalledWith(expect.stringContaining('/rewrite/'), { outcome: null }, expect.anything());
   });
 
-  it('blocks duplicate additions and decisions after cancelling an earlier card', async () => {
+  it('keeps the addition and removes only the cancelled custom decision', async () => {
     await open();
     await click(card('手順を補う').getByText('採用'));
     fireEvent.change(screen.getByLabelText('自由記入'), { target: { value: '先に行う' } });
@@ -187,9 +187,43 @@ describe('procedure review in the document editor', () => {
     expect(card('手順を補う').getByText('採用')).toBeDisabled();
     await click(card('漢字にする').getByText('採用'));
     await click(card('順序を決める').getByText('取り消す'));
-    expect(button('決定')).toBeDisabled();
+    expect(button('決定')).toBeEnabled();
     expect(button('先に記録')).toBeEnabled();
-    expect(text()).toBe('作業者Aが見る\n準備する\n［要記入］\n記録\n→決定: 先に行う');
+    expect(text()).toBe('作業者Aが見る\n準備する\n［要記入］\n記録');
+  });
+
+  it('replaces a cancelled decision without reverting a later rewrite', async () => {
+    await open();
+    await click(button('先に記録'));
+    await click(card('漢字にする').getByText('採用'));
+    await click(card('順序を決める').getByText('取り消す'));
+    expect(text()).toBe(original.replace('みる', '見る'));
+    await click(button('後で記録'));
+    expect(text()).toBe(original.replace('みる', '見る') + '\n→決定: 後で記録');
+  });
+
+  it('keeps ambiguous decision lines and prevents another decision', async () => {
+    await open();
+    await click(button('先に記録'));
+    const duplicate = text() + '\n→決定: 先に記録';
+    act(() => editor.updateElement({ ...field, text: duplicate }));
+    await click(button('取り消す'));
+    expect(text()).toBe(duplicate);
+    expect(screen.queryByRole('button', { name: '後で記録' })).toBeNull();
+    expect(api.post).toHaveBeenCalledTimes(1);
+  });
+
+  it('disables only options that cannot be recorded', async () => {
+    const valid = 'あ'.repeat(500);
+    const invalid = valid + 'い';
+    vi.mocked(api.get).mockResolvedValue({ data: { review: { ...data.review,
+      items: [items[0], { ...items[2], options: [valid, invalid] }] } } });
+    await open();
+    expect(button(valid)).toBeEnabled();
+    expect(button(invalid)).toBeDisabled();
+    await click(button(invalid));
+    expect(text()).toBe(original);
+    expect(api.post).not.toHaveBeenCalled();
   });
 
   it('blocks a still unique quote on a rewritten line but allows other lines', async () => {
@@ -209,6 +243,29 @@ describe('procedure review in the document editor', () => {
     expect(screen.getByText('［要記入］1')).toBeVisible();
     act(() => editor.updateElement({ ...field, text: text() + '変更' }));
     expect(button('先に記録')).toBeDisabled();
+  });
+
+  it('clears an adoption when only a different occurrence remains', async () => {
+    const before = 'みる\n見る';
+    mocks.load.mockResolvedValue(documentWith([{ ...field, text: before }]));
+    vi.mocked(api.get).mockResolvedValue({ data: { review: { ...data.review,
+      items: [{ ...items[0], elementTextHash: createHash('sha256').update(before).digest('hex') }] } } });
+    await open();
+    await click(card('漢字にする').getByText('採用'));
+    expect(text()).toBe('見る\n見る');
+    await act(async () => { editor.updateElement({ ...field, text: '確認する\n見る' }); });
+    expect(api.post).toHaveBeenLastCalledWith(expect.stringContaining('/rewrite/'), { outcome: null }, expect.anything());
+  });
+
+  it('keeps the adoption when Escape discards a temporary deletion', async () => {
+    await open();
+    await click(card('漢字にする').getByText('採用'));
+    act(() => editor.onInlineDraftChange({ ...field, text: '' }));
+    expect(button('取り消す')).toBeEnabled();
+    act(() => editor.onInlineDraftChange(null));
+    expect(text()).toBe(original.replace('みる', '見る'));
+    expect(button('取り消す')).toBeEnabled();
+    expect(api.post).toHaveBeenCalledTimes(1);
   });
 
   it('rejects stale text even during an uncommitted inline edit', async () => {
@@ -270,6 +327,27 @@ describe('procedure review in the document editor', () => {
     vi.mocked(api.post).mockRejectedValueOnce({ response: { status, data: { message: '範囲が長すぎます' } } });
     await click(button('このページを添削'));
     expect(screen.getByRole('alert')).toHaveTextContent(message);
+  });
+
+  it('finishes generation and fetches the current page after navigation', async () => {
+    const doc = documentWith([field]);
+    doc.pages.push({ pageIndex: 1, imageRelativePath: '/second.png', overlays: [] });
+    mocks.load.mockResolvedValue(doc);
+    await open();
+    const pending = Promise.withResolvers<{ data: typeof data }>();
+    vi.mocked(api.post).mockReturnValueOnce(pending.promise as ReturnType<typeof api.post>);
+    vi.mocked(api.get).mockResolvedValue({ data: { review: { ...data.review, id: 'second', pageIndex: 1,
+      items: [{ ...items[3], id: 'second-question', pageIndex: 1, note: '次の質問' }] } } });
+    await click(button('このページを添削'));
+    act(() => editor.setSelectedPageIndex(1));
+    expect(vi.mocked(api.post).mock.calls[0][2]?.signal?.aborted).toBe(false);
+    await act(async () => pending.resolve({ data }));
+    expect(await screen.findByText('次の質問')).toBeVisible();
+    expect(screen.queryByText('担当は固定？')).toBeNull();
+    expect(screen.queryByText('保留')).toBeNull();
+    expect(api.get).toHaveBeenLastCalledWith(expect.any(String), expect.objectContaining({
+      params: expect.objectContaining({ pageIndex: 1 })
+    }));
   });
 
   it('keeps the list and receives the generated review across selection changes', async () => {
