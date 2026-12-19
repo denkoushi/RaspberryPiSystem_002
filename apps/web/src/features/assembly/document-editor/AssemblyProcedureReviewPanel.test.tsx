@@ -140,7 +140,8 @@ describe('procedure review in the document editor', () => {
     await click(card(note).getByRole('button', { name: label }));
     expect(text()).toBe(expected);
     expect(api.post).toHaveBeenCalledWith(expect.stringMatching(/\/items\/.*\/outcome$/),
-      outcome === 'DECIDED' ? { outcome, outcomeText: label } : { outcome }, { headers: { 'x-procedure-edit-token': 'lease' } });
+      { ...(outcome === 'DECIDED' ? { outcome, outcomeText: label } : { outcome }), beforeTextHash: createHash('sha256').update(original).digest('hex') },
+      { headers: { 'x-procedure-edit-token': 'lease' } });
     await click(button('元に戻す'));
     expect(text()).toBe(original);
     expect(button('元に戻す')).toBeDisabled();
@@ -259,6 +260,14 @@ describe('procedure review in the document editor', () => {
     expect(api.post).toHaveBeenLastCalledWith(expect.stringContaining('/rewrite/'), { outcome: null }, expect.anything());
   });
 
+  it('clears a saved adoption when the reloaded field is back to the text before it', async () => {
+    const hash = (value: string) => createHash('sha256').update(value).digest('hex');
+    vi.mocked(api.get).mockResolvedValue({ data: { review: { ...data.review, items: [{ ...items[0],
+      elementTextHash: hash('しめる\n' + original), outcome: 'ACCEPTED', outcomeBeforeTextHash: hash(original) }] } } });
+    await open();
+    expect(api.post).toHaveBeenLastCalledWith(expect.stringContaining('/rewrite/'), { outcome: null }, expect.anything());
+  });
+
   it('keeps the adoption when Escape discards a temporary deletion', async () => {
     await open();
     await click(card('漢字にする').getByText('採用'));
@@ -291,7 +300,7 @@ describe('procedure review in the document editor', () => {
     await click(button('決定'));
     expect(text()).toBe(original + '\n→決定: 作業者Aに任せる');
     expect(api.post).toHaveBeenLastCalledWith(expect.stringContaining('/decide/'),
-      { outcome: 'DECIDED', outcomeText: '作業者Aに任せる' }, expect.anything());
+      { outcome: 'DECIDED', outcomeText: '作業者Aに任せる', beforeTextHash: createHash('sha256').update(original).digest('hex') }, expect.anything());
   });
 
   it('waits for normal save and sends the returned version with the selected field and long timeout', async () => {

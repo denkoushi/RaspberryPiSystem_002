@@ -3982,6 +3982,7 @@ model AssemblyProcedureDocumentReviewItem {
   options         Json?
   outcome         String?
   outcomeText     String?
+  outcomeBeforeTextHash String?
   outcomeAt       DateTime?
   review          AssemblyProcedureDocumentReview @relation(fields: [reviewId], references: [id], onDelete: Cascade)
 

@@ -151,7 +151,9 @@ export function useProcedureReview(hasFeedback: boolean) {
     for (const item of items.values()) {
       if (item.outcome !== 'ACCEPTED' && item.outcome !== 'DECIDED') continue;
       const field = editor.elements.find(element => element.id === item.elementId);
+      const beforeHash = records.get(item.id)?.result.beforeTextHash ?? item.outcomeBeforeTextHash;
       if (field?.kind !== 'TEXT' || field.text === records.get(item.id)?.edit?.before ||
+          (beforeHash && reviewTextHash(field.text) === beforeHash) ||
           !containsReviewChange(field.text, item, item.outcomeText)) {
         missing.set(item.id, item);
         items.set(item.id, { ...item, outcome: null, outcomeText: null });
@@ -217,7 +219,7 @@ export function useProcedureReview(hasFeedback: boolean) {
       const key = `${review.id}:${item.elementId}:`;
       originals.current.set(key + reviewTextHash(next.element.text), next.original);
       editor.updateElement(next.element);
-      return send(item, result, { before, after: next.element.text });
+      return send(item, { ...result, beforeTextHash: reviewTextHash(before) }, { before, after: next.element.text });
     }
     const edit = records.get(item.id)?.edit;
     if (result.outcome === null && item.outcome === 'DECIDED') {

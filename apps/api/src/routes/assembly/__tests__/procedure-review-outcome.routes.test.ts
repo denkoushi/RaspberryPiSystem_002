@@ -50,7 +50,7 @@ describe('procedure review outcome', () => {
     );
     expect(prisma.assemblyProcedureDocumentReviewItem.updateMany).toHaveBeenCalledWith({
       where: expect.objectContaining({ id: itemId, review: { documentId } }),
-      data: { outcome, outcomeText, outcomeAt: outcome ? expect.any(Date) : null }
+      data: { outcome, outcomeText, outcomeAt: outcome ? expect.any(Date) : null, outcomeBeforeTextHash: null }
     });
   });
 

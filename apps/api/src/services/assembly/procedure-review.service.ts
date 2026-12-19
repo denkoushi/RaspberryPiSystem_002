@@ -48,7 +48,7 @@ export async function getLatestProcedureDocumentReview(
 }
 
 export async function setProcedureDocumentReviewOutcome(
-  documentId: string, itemId: string, { outcome, outcomeText }: ProcedureDocumentReviewOutcome
+  documentId: string, itemId: string, { outcome, outcomeText, beforeTextHash }: ProcedureDocumentReviewOutcome
 ) {
   requireEnabled();
   const kinds = {
@@ -57,7 +57,10 @@ export async function setProcedureDocumentReviewOutcome(
   };
   const { count } = await prisma.assemblyProcedureDocumentReviewItem.updateMany({
     where: { id: itemId, review: { documentId }, ...(outcome && { kind: { in: kinds[outcome] } }) },
-    data: { outcome, outcomeText: outcomeText ?? null, outcomeAt: outcome ? new Date() : null }
+    data: {
+      outcome, outcomeText: outcomeText ?? null, outcomeAt: outcome ? new Date() : null,
+      outcomeBeforeTextHash: outcome === 'ACCEPTED' || outcome === 'DECIDED' ? beforeTextHash ?? null : null
+    }
   });
   if (!count) {
     if (outcome && await prisma.assemblyProcedureDocumentReviewItem.findFirst({
