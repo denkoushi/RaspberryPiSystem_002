@@ -175,9 +175,12 @@ def check_prepared(profile=None, *, runner=subprocess.run) -> dict:
             nodes.append(json.loads(_run(_check_script(rank), target, runner)))
         snapshots = [n.pop('snapshot') for n in nodes]
         sources = [n.pop('modelSource') for n in nodes]
+        # Each rank builds its own Engram cache (file names carry the rank), so
+        # sizes are verified per node and only the remaining pins must agree.
+        engrams = [n.pop('engram') for n in nodes]
         if nodes[0] != nodes[1]:
             raise ValueError('rank mismatch')
-        assets = {**nodes[0], 'snapshots': snapshots, 'modelSources': sources}
+        assets = {**nodes[0], 'snapshots': snapshots, 'modelSources': sources, 'engrams': engrams}
         if profile is not None:
             path = worker_marker_path()
             if os.path.lexists(path):
