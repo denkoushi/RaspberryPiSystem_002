@@ -4,7 +4,7 @@ import { getProcedureReview, recordProcedureReviewOutcome, requestProcedureRevie
 import { readAssemblyApiErrorMessage } from '../assemblyUiHelpers';
 
 import { useAssemblyProcedureDocumentEditor } from './AssemblyProcedureDocumentEditorContext';
-import { containsReviewChange, reviewedText, reviewTextHash } from './procedureReviewText';
+import { containsReviewChange, decisionLine, reviewedText, reviewTextHash } from './procedureReviewText';
 
 import type { AssemblyProcedureTextOverlayElement, ProcedureDocumentReviewItem, ProcedureDocumentReviewOutcome, ProcedureDocumentReviewResponse } from '@raspi-system/shared-types';
 
@@ -224,7 +224,7 @@ export function useProcedureReview(hasFeedback: boolean) {
     if (result.outcome === null && item.outcome === 'DECIDED') {
       const element = editor.elements.find(candidate => candidate.id === item.elementId);
       if (element?.kind !== 'TEXT' || !item.outcomeText) return;
-      const line = '\n→決定: ' + item.outcomeText + '\n';
+      const line = '\n' + decisionLine(item.outcomeText) + '\n';
       const padded = element.text + '\n';
       const at = padded.indexOf(line);
       if (at < 0 || at !== padded.lastIndexOf(line)) return;

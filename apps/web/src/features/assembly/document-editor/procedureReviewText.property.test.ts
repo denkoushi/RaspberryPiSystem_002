@@ -33,6 +33,15 @@ describe('procedure review text', () => {
     expect(containsReviewChange('見る\n見る', item, null, before)).toBe(true);
     expect(containsReviewChange('確認する\n見る', item, null, before)).toBe(false);
     expect(containsReviewChange('見る\n確認する', item, null, before)).toBe(true);
+    expect(containsReviewChange('見る。\n見る', item, null, before)).toBe(true);
+  });
+
+  it('keeps a rewrite accepted when other text on the same line is edited', () => {
+    const before = '手順をみる';
+    const item = { ...base, kind: 'REWRITE' as const, anchor: 'みる', before: 'みる', after: '見る',
+      elementTextHash: reviewTextHash(before) };
+    expect(containsReviewChange('手順を見る。', item, null, before)).toBe(true);
+    expect(containsReviewChange('手順を確認する。', item, null, before)).toBe(false);
   });
 
   it('inserts after the whole quoted line only if the quote is unique', () => {

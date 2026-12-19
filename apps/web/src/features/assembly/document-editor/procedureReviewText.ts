@@ -50,16 +50,29 @@ function quotedLine(text: string, target: string) {
   return text.slice(text.lastIndexOf('\n', start) + 1, end < 0 ? text.length : end);
 }
 
+function occurrences(text: string, part: string) {
+  return text.split(part).length - 1;
+}
+
+export const DECISION_PREFIX = '→決定: ';
+
+export function decisionLine(decision: string) {
+  return DECISION_PREFIX + decision;
+}
+
 function hasLines(text: string, addition: string) {
   return ('\n' + text + '\n').includes('\n' + addition + '\n');
 }
 
 export function containsReviewChange(text: string, item: ProcedureDocumentReviewItem, decision?: string | null, before?: string) {
-  if (item.kind === 'DECIDE') return !!decision && hasLines(text, `→決定: ${decision}`);
+  if (item.kind === 'DECIDE') return !!decision && hasLines(text, decisionLine(decision));
   if (item.kind === 'ADD') return hasLines(text, item.after);
   if (item.kind !== 'REWRITE' || reviewTextHash(text) === item.elementTextHash) return false;
   // 再読込後は採用時の原文がないため、保存済みの記録は置換語が消えたときだけ外す。
   if (before === undefined) return text.includes(item.after);
+  // 置き換えた語が採用前の原文より多く残っていれば採用済み(同じ行の別の箇所を直しても外さない)。
+  if (item.after && occurrences(text, item.after) > occurrences(before, item.after)) return true;
+  // 置き換えた語が増えていないときは、採用した箇所の行ごと照合する。
   const at = before.indexOf(item.before);
   if (at < 0) return false;
   const left = before.slice(0, at);
@@ -68,9 +81,7 @@ export function containsReviewChange(text: string, item: ProcedureDocumentReview
   if (!hasLines(text, line)) return false;
   const expected = '\n' + left + item.after + right + '\n';
   const match = '\n' + line + '\n';
-  const first = expected.indexOf(match);
-  const last = expected.lastIndexOf(match);
-  if (first === last) return true;
+  if (expected.indexOf(match) === expected.lastIndexOf(match)) return true;
   const current = '\n' + text + '\n';
   const start = left.lastIndexOf('\n') + 1;
   return current.startsWith(expected.slice(0, start + match.length)) || current.endsWith(expected.slice(start));
@@ -78,7 +89,7 @@ export function containsReviewChange(text: string, item: ProcedureDocumentReview
 
 export function reviewedText(text: string, item: ProcedureDocumentReviewItem, decision?: string, original = text) {
   if (item.kind === 'QUESTION') return null;
-  if (item.kind === 'DECIDE' && /(?:^|\n)→決定:/.test(text)) return null;
+  if (item.kind === 'DECIDE' && ('\n' + text).includes('\n' + DECISION_PREFIX)) return null;
   const target = item.before ?? item.anchor;
   const start = text.indexOf(target);
   if (start < 0 || start !== text.lastIndexOf(target)) return null;
@@ -90,7 +101,7 @@ export function reviewedText(text: string, item: ProcedureDocumentReviewItem, de
   } else {
     const lineEnd = text.indexOf('\n', end);
     const at = lineEnd === -1 ? text.length : lineEnd;
-    const addition = item.kind === 'ADD' ? item.after : `→決定: ${decision ?? ''}`;
+    const addition = item.kind === 'ADD' ? item.after : decisionLine(decision ?? '');
     if (hasLines(text, addition)) return null;
     result = text.slice(0, at) + '\n' + addition + text.slice(at);
   }
