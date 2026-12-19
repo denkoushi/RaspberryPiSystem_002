@@ -53,7 +53,7 @@ class PreparedTests(unittest.TestCase):
             guard.write_text('patched')
             cache = root / 'cache/spark-ds41f/engram-264-v1'
             cache.mkdir(parents=True)
-            (cache / 'static').write_bytes(b'data')
+            (cache / 'engram-layer1-tp2-rank0-f9.packed').write_bytes(b'data')
             snapshot = root / 'models--deepseek-ai--DeepSeek-V4.1-Flash-1214/snapshots' / ds.REVISION
             snapshot.mkdir(parents=True)
             (snapshot / 'config.json').write_text('{}')
@@ -77,6 +77,9 @@ class PreparedTests(unittest.TestCase):
                 out = subprocess.run(['bash', '-eu', '-c', script], check=True, text=True, capture_output=True,
                                      env={**os.environ, 'PATH': str(root / 'bin') + os.pathsep + os.environ['PATH']})
                 node = json.loads(out.stdout)
+                if target:
+                    # Engram cache file names are rank-specific on the real kit.
+                    node['engram'] = {name.replace('rank0', 'rank1'): size for name, size in node['engram'].items()}
                 if target and mismatch:
                     node['weightsRevision'] = 'different'
                 return json.dumps(node)
@@ -121,6 +124,8 @@ class PreparedTests(unittest.TestCase):
                 assets = ds.check_prepared(profile)
                 self.assertEqual(assets['host'], '127.0.0.1')
                 self.assertEqual(assets['modelSources'], [str(root)] * 2)
+                self.assertEqual([sorted(e) for e in assets['engrams']],
+                                 [['engram-layer1-tp2-rank0-f9.packed'], ['engram-layer1-tp2-rank1-f9.packed']])
                 self.assertEqual(assets['weightsRevision'], 'sha256:' + hashlib.sha256(
                     json.dumps(weights, sort_keys=True).encode()).hexdigest())
                 self.assertTrue(assets['prefixCaching'])
