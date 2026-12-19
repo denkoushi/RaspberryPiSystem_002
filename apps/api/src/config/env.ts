@@ -62,6 +62,7 @@ const envSchema = z
     ...procedureMaterialEnvShape,
     ...procedureVideoEnvShape,
     ...procedureDocumentFeedbackEnvShape,
+    PROCEDURE_DOCUMENT_REVIEW_ENABLED: z.enum(['true', 'false']).default('false'),
   })
   .superRefine((value, ctx) => {
     const businessHermesFields = [

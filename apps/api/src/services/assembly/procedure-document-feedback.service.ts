@@ -4,6 +4,7 @@ import { env } from '../../config/env.js';
 import { DomainHttpError } from '../../lib/errors.js';
 import { logger } from '../../lib/logger.js';
 import { prisma } from '../../lib/prisma.js';
+import { loadNameMaskEmployees } from './procedure-name-mask-employees.js';
 import { getInferenceRuntime } from '../inference/inference-runtime.js';
 import { getLocalLlmRuntimeController } from '../inference/runtime/get-local-llm-runtime-controller.js';
 import { runAssemblyTransaction } from './assembly-transaction.js';
@@ -203,7 +204,7 @@ export async function runProcedureDocumentFeedback(signal: AbortSignal) {
   `;
   if (!candidates.length) return { selected: 0, saved: 0 };
   const [employees, additions] = await Promise.all([
-    prisma.employee.findMany({ orderBy: { id: 'asc' }, select: { displayName: true, lastName: true, firstName: true } }),
+    loadNameMaskEmployees(),
     loadAdoptedFeedbackAdditions(),
   ]);
   let saved = 0;

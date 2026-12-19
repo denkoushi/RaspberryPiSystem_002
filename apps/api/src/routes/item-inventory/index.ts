@@ -14,6 +14,7 @@ import { requireClientDevice } from '../kiosk/shared.js';
 import { BackupConfigLoader } from '../../services/backup/backup-config.loader.js';
 import { getItemInventoryServices } from '../../services/item-inventory/item-inventory-service.factory.js';
 import { DEFAULT_INVENTORY_PLANT } from '../../services/item-inventory/item-inventory.helpers.js';
+import { withClientDisconnectAbort } from '../../lib/client-disconnect-abort.js';
 import { INVENTORY_OPTION_FIELDS } from '../../services/item-inventory/item-inventory.service.js';
 import {
   SHARED_DUE_MANAGEMENT_PASSWORD_LOCATION,
@@ -399,12 +400,7 @@ export function registerItemInventoryRoutes(app: FastifyInstance): void {
       ? await prisma.inventoryImportPhoto.findFirst({ where: { id: body.photoId, payloadId: body.payloadId }, select: { photoUrl: true } })
       : await prisma.inventoryItemPhoto.findFirst({ where: { id: body.photoId, inventoryItemId: body.itemId, inventoryItem: { deletedAt: null } }, select: { photoUrl: true } });
     if (!photo) throw new ApiError(404, '写真が見つかりません');
-    const controller = new AbortController();
-    const abort = () => { if (!reply.raw.writableEnded) controller.abort(); };
-    reply.raw.on('close', abort);
-    try {
-      return await new ToolFieldSuggestionService().suggest(photo.photoUrl, controller.signal);
-    } finally { reply.raw.off('close', abort); }
+    return withClientDisconnectAbort(reply, signal => new ToolFieldSuggestionService().suggest(photo.photoUrl, signal));
   });
 
   app.post('/item-inventory/photos/read-region', { preHandler: [authorizeManageOrKiosk], config: { rateLimit: { max: 4, timeWindow: '1 minute' } } }, async (request, reply) => {
@@ -416,12 +412,7 @@ export function registerItemInventoryRoutes(app: FastifyInstance): void {
       ? await prisma.inventoryImportPhoto.findFirst({ where: { id: body.photoId, payloadId: body.payloadId }, select: { photoUrl: true } })
       : await prisma.inventoryItemPhoto.findFirst({ where: { id: body.photoId, inventoryItemId: body.itemId, inventoryItem: { deletedAt: null } }, select: { photoUrl: true } });
     if (!photo) throw new ApiError(404, '写真が見つかりません');
-    const controller = new AbortController();
-    const abort = () => { if (!reply.raw.writableEnded) controller.abort(); };
-    reply.raw.on('close', abort);
-    try {
-      return await new PhotoRegionReadService().read(photo.photoUrl, body.bbox, controller.signal);
-    } finally { reply.raw.off('close', abort); }
+    return withClientDisconnectAbort(reply, signal => new PhotoRegionReadService().read(photo.photoUrl, body.bbox, signal));
   });
 
   app.post('/item-inventory/imports/:id/register', { preHandler: [authorizeManageOrKiosk] }, async (request) => {

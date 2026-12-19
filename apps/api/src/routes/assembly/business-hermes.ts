@@ -19,6 +19,7 @@ import {
 } from '../../services/business-hermes/business-hermes-consultation.service.js';
 import type { requireClientDevice } from '../kiosk/shared.js';
 import { createReceiptLog, type ReceiptLog } from '../../services/business-hermes/hermes-search-receipt-log.js';
+import { withClientDisconnectAbort } from '../../lib/client-disconnect-abort.js';
 import { recordVoiceQuestionTurn } from '../../services/assembly/procedure-speech-voice-turns.js';
 
 const paramsSchema = z.object({ id: z.string().guid() });
@@ -233,22 +234,18 @@ export async function registerBusinessHermesRoutes(
     config: { rateLimit: { max: 12, timeWindow: '1 minute' } }
   }, async (request, reply) => {
     const body = chatBodySchema.parse(request.body);
-    if (body.consultationId && body.message) {
-      const abortController = new AbortController();
-      const onClose = () => {
-        if (!reply.raw.writableEnded) abortController.abort();
-      };
-      reply.raw.once('close', onClose);
-      try {
+    const { consultationId, message } = body;
+    if (consultationId && message) {
+      return withClientDisconnectAbort(reply, async signal => {
         const caller = await consultationCaller(request);
         const clientDeviceId = caller.kind === 'device' ? caller.clientDeviceId : undefined;
         // 声の質問は答えを待たずに先に記録する(取りやめてすぐ言い直したときも、聞いた順に並ぶように)。失敗は記録側で warn だけ。
-        if (body.inputMode === 'voice') void recordVoiceTurn({ consultationId: body.consultationId, message: body.message, askedAt: new Date(), speechAlternatives: body.speechAlternatives });
+        if (body.inputMode === 'voice') void recordVoiceTurn({ consultationId, message, askedAt: new Date(), speechAlternatives: body.speechAlternatives });
         return await consultationService.chat({
           caller,
           ...(clientDeviceId ? { clientDeviceId } : {}),
-          consultationId: body.consultationId,
-          message: body.message,
+          consultationId,
+          message,
           selection: body.selection,
           scanValue: body.scanValue,
           ...(body.inputMode === 'voice' ? { voice: {
@@ -257,11 +254,9 @@ export async function registerBusinessHermesRoutes(
             ...(body.voiceTiming ? { timing: body.voiceTiming } : {})
           } } : {}),
           actor: request.user ? { userId: request.user.id, role: request.user.role } : undefined,
-          signal: abortController.signal
+          signal
         });
-      } finally {
-        reply.raw.off('close', onClose);
-      }
+      });
     }
     return chatService.chat({
       ...body,

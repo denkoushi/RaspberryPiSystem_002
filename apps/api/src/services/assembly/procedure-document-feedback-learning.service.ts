@@ -2,6 +2,7 @@ import { Prisma } from '@prisma/client';
 import { env } from '../../config/env.js';
 import { lockByTextKey } from '../../lib/advisory-lock.js';
 import { prisma } from '../../lib/prisma.js';
+import { loadNameMaskEmployees } from './procedure-name-mask-employees.js';
 import type { TextChatMessage } from '../inference/ports/text-completion.port.js';
 import { getLocalLlmRuntimeController } from '../inference/runtime/get-local-llm-runtime-controller.js';
 import { runAssemblyTransaction } from './assembly-transaction.js';
@@ -98,9 +99,7 @@ export async function runProcedureDocumentFeedbackLearning(options: Options = {}
       },
     }),
     materials ? materials.adoptedAdditions ?? [] : loadAdoptedFeedbackAdditions(),
-    materials ? materials.employees ?? [] : prisma.employee.findMany({
-      orderBy: { id: 'asc' }, select: { displayName: true, lastName: true, firstName: true },
-    }),
+    materials ? materials.employees ?? [] : loadNameMaskEmployees(),
   ]);
   const byId = new Map(feedback.map(row => [row.id, row]));
   const documents = selected.map(({ id, revisionRootId }) => {

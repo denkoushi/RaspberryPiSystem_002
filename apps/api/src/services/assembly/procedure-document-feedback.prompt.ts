@@ -1,3 +1,4 @@
+import { createNameMasker } from './procedure-review-names.js';
 import { createHash } from 'node:crypto';
 import type { Employee } from '@prisma/client';
 import type { TextChatMessage } from '../inference/ports/text-completion.port.js';
@@ -42,33 +43,8 @@ export function buildProcedureDocumentFeedbackPrompt(modelInput: string, additio
 }
 
 export function createNameRedactor(employees: Pick<Employee, 'displayName' | 'lastName' | 'firstName'>[]) {
-  const aliases = new Map<string, number>();
-  employees.forEach(({ displayName, lastName, firstName }, index) => {
-    const last = lastName?.trim();
-    const first = firstName?.trim();
-    const fullNames = last && first ? [last + first, `${last} ${first}`, `${last}\u3000${first}`] : [];
-    for (const name of [displayName.trim(), last, first, ...fullNames]) {
-      if (name && Array.from(name).length >= 2 && !aliases.has(name)) aliases.set(name, index);
-    }
-  });
-  if (!aliases.size) return (text: string) => text;
-  const pattern = new RegExp([...aliases.keys()]
-    .sort((a, b) => b.length - a.length)
-    .map(name => name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'))
-    .join('|'), 'gu');
-  const labels = new Map<number, string>();
-  return (text: string) => text.replace(pattern, name => {
-    const employee = aliases.get(name)!;
-    const previous = labels.get(employee);
-    if (previous) return previous;
-    let label = '';
-    for (let n = labels.size + 1; n > 0; n = Math.floor((n - 1) / 26)) {
-      label = String.fromCharCode(65 + (n - 1) % 26) + label;
-    }
-    const replacement = `作業者${label}`;
-    labels.set(employee, replacement);
-    return replacement;
-  });
+  const mask = createNameMasker(employees, { honorifics: false, label: suffix => '作業者' + suffix });
+  return (text: string) => mask(text).masked;
 }
 
 export function parseFeedback(raw: string, redact: (text: string) => string, allowEmpty = false) {
