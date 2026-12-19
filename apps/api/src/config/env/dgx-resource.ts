@@ -1,5 +1,6 @@
 import { z } from 'zod';
 
+// 業務モデルの切り替えフラグ。api コンテナを作り直したときだけ読み込まれる(同じ image の再反映 settled では入らない)。
 const modelSwitchEnabled = z
   .preprocess((v) => (typeof v === 'string' ? v.trim().toLowerCase() : v), z.enum(['true', 'false', '1', '0']).default('false'))
   .transform((v) => v === 'true' || v === '1');
