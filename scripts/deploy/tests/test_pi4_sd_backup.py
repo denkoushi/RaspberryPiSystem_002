@@ -69,10 +69,14 @@ class TargetsTest(unittest.TestCase):
         ansible = ROOT / "infrastructure/ansible"
         inventory = yaml.safe_load((ansible / "inventory.yml").read_text())
         hosts = inventory["all"]["children"]["clients"]["children"]["kiosk"]["hosts"]
-        expected_ssd_hosts = {"raspi4-sendai-01"}
         for name, host in hosts.items():
-            expected_type = "ssd" if name in expected_ssd_hosts else "sd"
-            self.assertEqual(host.get("kiosk_storage_type", "sd"), expected_type)
+            raw_type = host.get("kiosk_storage_type")
+            self.assertTrue(
+                raw_type is None or (isinstance(raw_type, str) and raw_type in plan.VALID_STORAGE_TYPES),
+                f"invalid kiosk_storage_type for {name}: {raw_type!r}",
+            )
+        ssd_hosts = {name for name, host in hosts.items() if host.get("kiosk_storage_type") == "ssd"}
+        self.assertIn("raspi4-sendai-01", ssd_hosts)
 
         play = yaml.safe_load((ansible / "playbooks/deploy-pi4-sd-backup.yml").read_text())[0]
         tasks = play["tasks"]
@@ -105,17 +109,17 @@ class TargetsTest(unittest.TestCase):
 
         records = [
             {"host": name, "address": name, "user": host["ansible_user"],
-             **({"storage_type": "ssd"} if name in expected_ssd_hosts else {})}
+             **({"storage_type": "ssd"} if name in ssd_hosts else {})}
             for name, host in hosts.items() if name not in excluded
         ]
         expected = "[\n" + ",\n".join("  " + json.dumps(record) for record in records) + "\n]\n"
         self.assertEqual(render(), expected)
         self.assertEqual(
             {t.host for t in plan.load_targets(render()) if t.storage_type == "ssd"},
-            expected_ssd_hosts - set(excluded),
+            ssd_hosts - set(excluded),
         )
 
-        sample = next(iter(expected_ssd_hosts - set(excluded)))
+        sample = next(iter(ssd_hosts - set(excluded)))
         records_without_sample = [
             {k: v for k, v in record.items() if not (record["host"] == sample and k == "storage_type")}
             for record in records
@@ -152,7 +156,7 @@ class TargetsTest(unittest.TestCase):
 class BackupCommandTest(unittest.TestCase):
     def test_rsync_excludes_by_storage_and_partition(self) -> None:
         ssd = plan.Target(TARGET.host, TARGET.address, TARGET.user, storage_type="ssd")
-        chromium = ("Cache", "Code Cache", "GPUCache", "IndexedDB", "Service Worker", "CacheStorage")
+        chromium = ("GPUCache", "IndexedDB", "Service Worker")
         self.assertEqual(plan.SSD_ROOT_EXCLUDES, tuple(f"/home/*/.config/chromium/*/{name}" for name in chromium))
         for target, paths in ((TARGET, plan.ROOT_EXCLUDES), (ssd, plan.ROOT_EXCLUDES + plan.SSD_ROOT_EXCLUDES)):
             args = plan.rsync_args(target, "root", "/m", ssh_user="u")

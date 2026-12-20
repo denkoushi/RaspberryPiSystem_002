@@ -47,13 +47,15 @@ ROOT_EXCLUDES = (
     "/var/swap",
     "/lost+found",
 )
+# SSD kiosks hold persistent offline caches under Chromium's profile.
+# HTTP Cache / Code Cache under ~/.cache/chromium are already excluded by /home/*/.cache,
+# and excluding Service Worker also skips Service Worker/CacheStorage.
+# Skipping live Chromium LevelDB (IndexedDB) avoids rsyncing inconsistent databases or
+# rolling back synced state on restore; offline caches rebuild from the server online.
 SSD_ROOT_EXCLUDES = (
-    "/home/*/.config/chromium/*/Cache",
-    "/home/*/.config/chromium/*/Code Cache",
     "/home/*/.config/chromium/*/GPUCache",
     "/home/*/.config/chromium/*/IndexedDB",
     "/home/*/.config/chromium/*/Service Worker",
-    "/home/*/.config/chromium/*/CacheStorage",
 )
 
 # Archive mode with hard links, numeric owners, and no crossing into other

@@ -18,10 +18,28 @@ def _text(path: str) -> str:
 class KioskJournaldTest(unittest.TestCase):
     def test_persistent_journal_limits(self):
         tasks = yaml.safe_load(_text("release_kiosk/tasks/host-journald.yml"))[0]["block"]
-        content = next(task["ansible.builtin.copy"]["content"] for task in tasks
-                       if task.get("ansible.builtin.copy", {}).get("dest") ==
-                       "/etc/systemd/journald.conf.d/50-raspi-persistent.conf")
-        template = Environment(keep_trailing_newline=True).from_string(content)
+        assert_idx, assert_task = next(
+            (i, task) for i, task in enumerate(tasks)
+            if "ansible.builtin.assert" in task
+            and "kiosk_storage_type" in str(task["ansible.builtin.assert"].get("that", ""))
+        )
+        copy_idx, copy_task = next(
+            (i, task) for i, task in enumerate(tasks)
+            if task.get("ansible.builtin.copy", {}).get("dest") ==
+            "/etc/systemd/journald.conf.d/50-raspi-persistent.conf"
+        )
+        self.assertLess(assert_idx, copy_idx)
+
+        env = Environment(keep_trailing_newline=True)
+        assert_expr = env.compile_expression(assert_task["ansible.builtin.assert"]["that"][0])
+        self.assertTrue(assert_expr())
+        for valid in (None, "sd", "ssd"):
+            self.assertTrue(assert_expr(kiosk_storage_type=valid))
+        for invalid in ("nvme", "", "SSD", 123, False, []):
+            with self.subTest(invalid=invalid):
+                self.assertFalse(assert_expr(kiosk_storage_type=invalid))
+
+        template = env.from_string(copy_task["ansible.builtin.copy"]["content"])
         original = """# Managed by Ansible (roles/release_kiosk/tasks/host-journald.yml).
 [Journal]
 Storage=persistent
@@ -30,6 +48,7 @@ SystemKeepFree=1G
 SyncIntervalSec=5m
 """
         self.assertEqual(template.render(), original)
+        self.assertEqual(template.render(kiosk_storage_type=None), original)
         self.assertEqual(template.render(kiosk_storage_type="sd"), original)
         self.assertEqual(template.render(kiosk_storage_type="ssd"), original.replace("200M", "2G"))
 
@@ -51,8 +70,7 @@ def test_pi5_cgroup_memory_is_imported_after_journald_and_env_gated():
     assert "rescue:" in body
 
 
-def test_pi5_cgroup_env_is_forwarded_and_validated(monkeypatch):
-    monkeypatch.syspath_prepend(str(ROOT / "scripts/deploy"))
+def test_pi5_cgroup_env_is_forwarded_and_validated():
     spec = importlib.util.spec_from_file_location("standard_release", ROOT / "scripts/deploy/standard-ansible-release.py")
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
