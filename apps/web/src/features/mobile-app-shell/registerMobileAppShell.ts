@@ -20,6 +20,18 @@ export function isMobileAppShellPath(pathname: string): boolean {
     pathname === '/kiosk/purchase-order-lookup' || pathname === '/kiosk/purchase-order-lookup/';
 }
 
+export function isPlanningBoardPath(pathname: string): boolean {
+  return pathname === '/kiosk/production-schedule/planning-board' ||
+    pathname === '/kiosk/production-schedule/planning-board/';
+}
+
+export function isOfflinePlanningBoardAppShell(pathname: string): boolean {
+  return isPlanningBoardPath(pathname) && (
+    (typeof navigator !== 'undefined' && !navigator.onLine) ||
+    (typeof document !== 'undefined' && document.querySelector('meta[name="kiosk-planning-board-offline"]') !== null)
+  );
+}
+
 export function isOfflineMobileAppShell(pathname: string): boolean {
   return isMobileAppShellPath(pathname) && (
     !navigator.onLine || document.querySelector('meta[name="mobile-app-shell-offline"]') !== null

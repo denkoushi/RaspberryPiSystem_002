@@ -103,3 +103,25 @@ describe('mobile app shell registration', () => {
     expect(isOfflineMobileAppShell('/kiosk/tag')).toBe(false);
   });
 });
+
+it('keeps the board separate from mobile registration on SD terminals', async () => {
+  const shell = await import('./registerMobileAppShell');
+  const board = '/kiosk/production-schedule/planning-board';
+  const paths = [board, board + '/', board + '//', board + '/child', board + '-other', '/kiosk/production-schedule', '/kiosk/viewer'];
+  expect(paths.map(shell.isPlanningBoardPath)).toEqual([true, true, false, false, false, false, false]);
+  expect(shell.isOfflinePlanningBoardAppShell(board)).toBe(false);
+  for (const path of [board, board + '/']) {
+    shell.registerMobileAppShell(path);
+    expect(shell.isMobileAppShellPath(path)).toBe(false);
+  }
+  expect(register).not.toHaveBeenCalled();
+  const meta = document.createElement('meta');
+  meta.name = 'kiosk-planning-board-offline';
+  document.head.append(meta);
+  try {
+    expect(paths.map(shell.isOfflinePlanningBoardAppShell)).toEqual(paths.map(shell.isPlanningBoardPath));
+    expect(shell.isOfflineMobileAppShell(board)).toBe(false);
+  } finally { meta.remove(); }
+  vi.stubGlobal('navigator', { onLine: false });
+  expect(paths.map(shell.isOfflinePlanningBoardAppShell)).toEqual(paths.map(shell.isPlanningBoardPath));
+});

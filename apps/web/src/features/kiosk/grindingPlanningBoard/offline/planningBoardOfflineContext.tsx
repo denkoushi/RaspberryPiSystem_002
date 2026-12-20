@@ -137,6 +137,7 @@ const disabled = {
   refreshRead: async (_key: string): Promise<boolean> => false,
   subscribeFreeze: (_listener: () => void): (() => void) => noop
 };
+export const PlanningBoardDeployConfirmed = createContext(true);
 const OfflineContext = createContext(disabled);
 export const usePlanningBoardOffline = () => useContext(OfflineContext);
 
@@ -209,6 +210,9 @@ function BoardSession({ children, config, expectedSite, changeSite }: {
   children: ReactNode; config: BoardOfflineConfig;
 }) {
   const [notification, setNotification] = useState<string | null>(null);
+  const deployStatusConfirmed = useContext(PlanningBoardDeployConfirmed);
+  const deployStatusConfirmedRef = useRef(deployStatusConfirmed);
+  useLayoutEffect(() => { deployStatusConfirmedRef.current = deployStatusConfirmed; }, [deployStatusConfirmed]);
   const notificationTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const [displayedAt, setDisplayedAt] = useState<number | null>(null);
   const [restored, setRestored] = useState<BoardSnapshot>();
@@ -241,7 +245,7 @@ function BoardSession({ children, config, expectedSite, changeSite }: {
         Array.isArray(data.runsThroughBreaksResources) && data.runsThroughBreaksResources.every((value: unknown) => typeof value === 'string');
     } });
     const gate = createPlanningBoardWriteGate(
-      () => { controller.checkElapsed(); return controller.isRunning() && controller.getSnapshot().phase === 'online' && identity.current === getResolvedClientKey(); },
+      () => { controller.checkElapsed(); return controller.isRunning() && deployStatusConfirmedRef.current && controller.getSnapshot().phase === 'online' && identity.current === getResolvedClientKey(); },
       () => controller.getSnapshot().generation,
       () => {
         clearTimeout(notificationTimer.current);
