@@ -8,6 +8,7 @@ import { DEFAULT_PLANNING_BOARD_SCOPE } from '../types';
 
 import { isPlanningBoardFinalPath, PLANNING_BOARD_NO_CACHE_HEADERS } from './planningBoardHttp';
 import { useFrozenValue, usePlanningBoardOffline } from './planningBoardOfflineContext';
+import { BoardPageMismatch, PlanningBoardPageCache, StaleBoardRead } from './planningBoardPageCache';
 import { normalizeScope, type BoardAuxiliary } from './planningBoardSnapshotStore';
 
 import type { KioskGrindingPlanningBoardQuery } from '../../../../api/client';
@@ -128,7 +129,7 @@ function useOfflineRead<T>(key: string, scope: unknown, fetcher: (signal: AbortS
       const next = { data, isError: false, error: null, scopeKey, plant }; if (mounted.current) { persist(data); setResult(next); latest.current.publishRead(generation); } return next;
     } catch (error) {
       const next = { data: undefined, isError: true, error, scopeKey, plant };
-      if (mounted.current && !abort.signal.aborted && generation === gate.generation() && scopeKey === activeScope.current) {
+      if (mounted.current && !abort.signal.aborted && !(error instanceof StaleBoardRead) && generation === gate.generation() && scopeKey === activeScope.current) {
         setResult((previous) => previous.data && previous.plant === plant && (!isolateScope || previous.scopeKey === scopeKey) ? previous : next);
       }
       return next;
@@ -163,44 +164,73 @@ function useOfflineRead<T>(key: string, scope: unknown, fetcher: (signal: AbortS
 function useRequest() {
   const { gate, reportRead } = usePlanningBoardOffline();
   return async <T,>(path: string, signal: AbortSignal, valid: (data: T) => boolean,
-    params?: unknown, body?: unknown, options?: { background?: boolean }): Promise<T> => {
+    params?: unknown, body?: unknown, options?: {
+      background?: boolean;
+      headers?: Record<string, string>;
+      isCurrent?: () => boolean;
+      staleError?: () => Error;
+      onNotModified?: (headers: Record<string, unknown>) => T;
+      onResponse?: (headers: Record<string, unknown>, data: T, status: number) => void;
+    }): Promise<T> => {
     const generation = gate.generation(); const identity = getResolvedClientKey();
-    const config = { signal, timeout: 15_000, params, headers: PLANNING_BOARD_NO_CACHE_HEADERS,
-      ...(options?.background ? { kioskTelemetry: 'background' as const } : {}) };
+    const current = () => !signal.aborted && identity === getResolvedClientKey() && generation === gate.generation() && (options?.isCurrent?.() ?? true);
+    if (!current() && options?.staleError) throw options.staleError();
+    const config = {
+      signal, timeout: 15_000, params,
+      headers: { ...PLANNING_BOARD_NO_CACHE_HEADERS, ...options?.headers },
+      ...(options?.onNotModified ? { validateStatus: (status: number) => (status >= 200 && status < 300) || status === 304 } : {}),
+      ...(options?.background ? { kioskTelemetry: 'background' as const } : {})
+    };
     const response = body === undefined ? await api.get<T>(path, config) : await api.post<T>(path, body, config);
-    if (signal.aborted || identity !== getResolvedClientKey() || generation !== gate.generation() || response.status < 200 || response.status >= 300 || !response.data || typeof response.data !== 'object' || !valid(response.data)) throw new Error('Invalid board response');
+    if (!current()) throw options?.staleError ? options.staleError() : new Error('Invalid board response');
     if (!isPlanningBoardFinalPath(response, path)) throw new Error('Redirected board response');
+    let data: T;
+    if (response.status === 304 && options?.onNotModified) {
+      data = options.onNotModified(response.headers);
+    } else if (response.status >= 200 && response.status < 300 && response.data && typeof response.data === 'object' && valid(response.data)) {
+      data = response.data;
+    } else {
+      throw new Error('Invalid board response');
+    }
     if (!options?.background) {
       const date = Date.parse(response.headers.date);
       responses.set(signal, { fetchedAt: Number.isFinite(date) ? date : null });
     }
     if (!options?.background && (path.startsWith(base) || path === '/kiosk/production-schedule/resources' || path === '/kiosk/production-schedule/d-schedule-minutes')) reportRead(generation, response.headers.date);
-    return response.data;
+    options?.onResponse?.(response.headers, data, response.status);
+    return data;
   };
 }
 
 export function useOfflineBoard(params: KioskGrindingPlanningBoardQuery, options?: { refetchIntervalMs?: number | false }) {
-  const request = useRequest();
   const { persistence } = usePlanningBoardOffline();
+  const request = useRequest();
+  const cacheRef = useRef<PlanningBoardPageCache | null>(null);
   const query = useOfflineRead('board', params, async (signal) => {
-    const first = await request<GrindingPlanningBoardResponse>(base, signal, (data) => Array.isArray(data.items) && typeof data.sourceRevision === 'string' && typeof data.siteKey === 'string', { ...params, includeLoad: false, cursor: 0, pageSize: INITIAL_BOARD_PAGE_SIZE });
-    persistence?.confirmSite(first.siteKey);
-    const items = [...first.items]; const seen = new Set(items.map((item) => item.itemId));
-    let cursor = first.nextCursor; let previous = 0; let pageIndex = 0;
-    while (cursor != null) {
-      const next = Number(cursor);
-      if (!Number.isInteger(next) || next <= previous) throw new Error('Invalid cursor');
-      const fetchedAt = responses.get(signal)?.fetchedAt;
-      if (fetchedAt !== undefined && pageIndex % PARTIAL_SAVE_PAGE_STRIDE === 0) {
-        void persistence?.store.save({ complete: false, board: { ...first, items: [...items], nextCursor: cursor },
-          scope: normalizeScope(params), fetchedAt, count: items.length, cursor: previous, pageSize: previous ? NEXT_BOARD_PAGE_SIZE : INITIAL_BOARD_PAGE_SIZE });
+    const cache = (cacheRef.current ??= new PlanningBoardPageCache());
+    return cache.read(params, (pageParams, pageOptions) => request<GrindingPlanningBoardResponse>(
+      base, signal, pageOptions.valid, pageParams, undefined, pageOptions
+    ), async (readPage) => {
+      const first = await readPage(0, INITIAL_BOARD_PAGE_SIZE);
+      persistence?.confirmSite(first.siteKey);
+      const items = [...first.items]; const seen = new Set(items.map((item) => item.itemId));
+      if (seen.size !== items.length) throw new BoardPageMismatch('Duplicate item');
+      let cursor = first.nextCursor; let previous = 0; let pageIndex = 0;
+      while (cursor != null) {
+        const next = Number(cursor);
+        if (!Number.isInteger(next) || next <= previous) throw new BoardPageMismatch('Invalid cursor');
+        const fetchedAt = responses.get(signal)?.fetchedAt;
+        if (fetchedAt !== undefined && pageIndex % PARTIAL_SAVE_PAGE_STRIDE === 0) {
+          void persistence?.store.save({ complete: false, board: { ...first, items: [...items], nextCursor: cursor },
+            scope: normalizeScope(params), fetchedAt, count: items.length, cursor: previous, pageSize: previous ? NEXT_BOARD_PAGE_SIZE : INITIAL_BOARD_PAGE_SIZE });
+        }
+        const page = await readPage(next, NEXT_BOARD_PAGE_SIZE, first.snapshotId);
+        if (page.snapshotId !== first.snapshotId || page.sourceRevision !== first.sourceRevision || page.siteKey !== first.siteKey || page.category !== first.category || page.view !== first.view) throw new BoardPageMismatch('Changed snapshot');
+        for (const item of page.items) { if (seen.has(item.itemId)) throw new BoardPageMismatch('Duplicate item'); seen.add(item.itemId); items.push(item); }
+        previous = next; cursor = page.nextCursor; pageIndex += 1;
       }
-      const page = await request<GrindingPlanningBoardResponse>(base, signal, (data) => Array.isArray(data.items), { ...params, includeLoad: false, cursor: next, pageSize: NEXT_BOARD_PAGE_SIZE, snapshotId: first.snapshotId });
-      if (page.snapshotId !== first.snapshotId || page.sourceRevision !== first.sourceRevision || page.siteKey !== first.siteKey || page.category !== first.category || page.view !== first.view) throw new Error('Changed snapshot');
-      for (const item of page.items) { if (seen.has(item.itemId)) throw new Error('Duplicate item'); seen.add(item.itemId); items.push(item); }
-      previous = next; cursor = page.nextCursor; pageIndex += 1;
-    }
-    return { ...first, items, nextCursor: null };
+      return { ...first, items, nextCursor: null };
+    });
   }, true, options?.refetchIntervalMs);
   return { ...query, hasStableData: !!query.data && !query.isPlaceholderData, scopeReady: !!query.data && !query.isPlaceholderData, isComplete: !!query.data,
     isAppending: false, appendError: null };

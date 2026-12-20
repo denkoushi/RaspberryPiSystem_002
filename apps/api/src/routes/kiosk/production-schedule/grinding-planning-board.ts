@@ -1,3 +1,5 @@
+import { ifNoneMatchSatisfied } from '../../../lib/http-etag.js';
+import { sha256Hex } from '../../../lib/sha256.js';
 import { getSameModelResourceGroupsForSite, replaceSameModelResourceGroupsForSite, kioskSameModelGroupsSchema } from '../../../services/production-schedule/same-model-resource-groups.service.js';
 import { ApiError } from '../../../lib/errors.js';
 import { alignPlanningBoardMountTiming, updatePlanningBoardMountTiming } from '../../../services/production-schedule/grinding-planning-board/mount-auto-completion.js';
@@ -282,11 +284,12 @@ export async function registerProductionScheduleGrindingPlanningBoardRoute(
     return { chipsByPartKey: chipsByPartKey ?? {} };
   });
 
-  app.get('/kiosk/production-schedule/grinding-planning-board', { config: { rateLimit: TERMINAL_ROUTE_RATE_LIMIT } }, async (request) => {
+  app.get('/kiosk/production-schedule/grinding-planning-board', { config: { rateLimit: TERMINAL_ROUTE_RATE_LIMIT } }, async (request, reply) => {
     const { clientDevice } = await deps.requireClientDevice(request.headers['x-client-key']);
     const scope = deps.resolveLocationScopeContext(clientDevice);
     const query = querySchema.parse(request.query);
-    return getGrindingPlanningBoard({
+    const wantsConditional = request.headers['x-planning-board-conditional'] === '1';
+    const result = await getGrindingPlanningBoard({
       plant: query.plant,
       scheduleSource: query.scheduleSource,
       dueSource: query.dueSource,
@@ -303,6 +306,24 @@ export async function registerProductionScheduleGrindingPlanningBoardRoute(
       ...(query.includeMountedSeibans ? { includeMountedSeibans: true } : {}),
       snapshotStore: deps.leaderboardShellSnapshotStore
     });
+    if (!wantsConditional) return result;
+    reply.header('Cache-Control', 'no-cache, no-store');
+    const vary = String(reply.getHeader('Vary') ?? '').split(',').map((name) => name.trim()).filter(Boolean);
+    for (const name of ['x-client-key', 'x-planning-board-conditional', 'accept-encoding']) {
+      if (!vary.some((existing) => existing.toLowerCase() === name)) vary.push(name);
+    }
+    reply.header('Vary', vary.join(', '));
+    const { snapshotId, ...page } = result;
+    if (typeof snapshotId === 'string') reply.header('X-Planning-Board-Snapshot-Id', snapshotId);
+
+    // The continuation handle and content encoding can change without changing the page.
+    const conditions = { ...query };
+    delete conditions.snapshotId;
+    const serialized = JSON.stringify({ siteKey: scope.siteKey, conditions, page });
+    const etag = `W/"pb-${sha256Hex(serialized).slice(0, 32)}"`;
+    reply.header('ETag', etag);
+    if (ifNoneMatchSatisfied(request.headers['if-none-match'], etag)) return reply.code(304).send();
+    return result;
   });
 
   app.get('/kiosk/production-schedule/grinding-planning-board/arrival-revision', { config: { rateLimit: TERMINAL_ROUTE_RATE_LIMIT } }, async (request, reply) => {

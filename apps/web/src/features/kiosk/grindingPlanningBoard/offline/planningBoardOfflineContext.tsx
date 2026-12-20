@@ -8,6 +8,7 @@ import { reportKioskException } from '../../errorTelemetry';
 import { createPlanningBoardConnectivity } from './planningBoardConnectivity';
 import { isPlanningBoardFinalPath, PLANNING_BOARD_NO_CACHE_HEADERS } from './planningBoardHttp';
 import { DEFAULT_PLANNING_BOARD_OFFLINE_CONFIG } from './planningBoardOfflineConfig';
+import { StaleBoardRead } from './planningBoardPageCache';
 import { createPlanningBoardSnapshotStore, normalizeScope } from './planningBoardSnapshotStore';
 import { createPlanningBoardWriteGate, passThroughPlanningBoardWriteGate } from './planningBoardWriteGate';
 
@@ -222,6 +223,7 @@ function BoardSession({ children, config, expectedSite, changeSite }: {
   const lastReadDate = useRef<number | null>(null);
   const clock = useRef<{ server: number; mono: number } | undefined>(undefined);
   const activeReads = useRef(new Set<AbortController>());
+  const refreshReads = useRef(new Map<string, number>());
   const reads = useRef(new Map<string, BoardReadParticipant>());
   const staged = useRef(new Map<string, unknown>());
   const freezeListeners = useRef(new Set<() => void>());
@@ -297,16 +299,19 @@ function BoardSession({ children, config, expectedSite, changeSite }: {
   const refreshRead = useCallback(async (key: string) => {
     if (!gate.canWrite()) return false;
     const participant = reads.current.get(key); if (!participant) return false;
+    const seq = (refreshReads.current.get(key) ?? 0) + 1;
+    refreshReads.current.set(key, seq);
     const generation = gate.generation(); const abort = new AbortController();
     activeReads.current.add(abort);
     const timeout = setTimeout(() => abort.abort(), config.lossAfterMs);
     try {
       const data = await participant.read(abort.signal);
-      if (abort.signal.aborted || generation !== gate.generation() || identity.current !== getResolvedClientKey() || reads.current.get(key) !== participant) return false;
+      if (abort.signal.aborted || generation !== gate.generation() || identity.current !== getResolvedClientKey() ||
+        reads.current.get(key) !== participant || refreshReads.current.get(key) !== seq) return false;
       participant.commit(data);
       return true;
     } catch (error: unknown) {
-      if (abort.signal.aborted) return false;
+      if (abort.signal.aborted || error instanceof StaleBoardRead || refreshReads.current.get(key) !== seq) return false;
       throw error;
     } finally { clearTimeout(timeout); activeReads.current.delete(abort); }
   }, [gate, config.lossAfterMs]);
