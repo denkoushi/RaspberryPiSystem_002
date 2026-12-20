@@ -50,6 +50,9 @@ export function DgxResourceDashboard() {
   const overview = overviewQuery.data;
   const returning = overview?.businessReturn.state === 'in_progress';
   const running = overview?.business.llm.state === 'ok';
+  const canInterrupt = overview?.businessReturn.profileId === 'business_deepseek_v41_flash_1214_tp2' &&
+    (returning || overview.businessReturn.state === 'failed');
+  const stopDisabled = mutation.isPending || overviewQuery.isError || (returning && !canInterrupt);
   const controlsDisabled = mutation.isPending || returning || overviewQuery.isError;
   // Models whose files are absent on the DGX cannot be started or deleted, so they are not listed.
   const profiles = (overview?.modelProfiles ?? []).filter((profile) => profile.isActive || profile.unavailableKind !== 'no_storage');
@@ -67,7 +70,7 @@ export function DgxResourceDashboard() {
   const unavailable = profiles.filter((profile) => !usable.includes(profile));
   const cancel = () => { setOpen(null); setDeleteId(null); setMenu(null); setError(null); setDeletePreview(null); setConfirmation(''); };
   const run = async (profile?: Profile) => {
-    if (controlsDisabled) return;
+    if (profile ? controlsDisabled : stopDisabled) return;
     setError(null);
     try {
       await mutation.mutateAsync(profile ? { type: 'RETURN_TO_BUSINESS', modelProfileId: profile.id } : { type: 'STOP_BUSINESS_LLM' });
@@ -122,11 +125,11 @@ export function DgxResourceDashboard() {
     {overview && <>
       {overview.alerts.filter((item) => item.id === 'model_mismatch' && overview.business.matchesIntent === false && overview.business.intendedProfile && running && !returning).map((item) => <aside className="dgx-alert" aria-label="注意" key={item.id}>{item.messageJa}</aside>)}
       <div className="dgx-grid">
-        <DgxResourceStatusPanel overview={overview} stopControls={<>
+        <DgxResourceStatusPanel overview={overview} stopControls={((running && !returning) || canInterrupt) && <>
           {stopConfirm ? <><span className="dgx-inline-q">AI 機能が止まります</span><div className="dgx-stop-actions">
             <button className="dgx-ghost" type="button" disabled={mutation.isPending} onClick={() => { setStopConfirm(false); setError(null); }}>やめる</button>
-            <button className="dgx-del" type="button" disabled={controlsDisabled} onClick={() => void run()}>止める</button>
-          </div></> : <button className="dgx-btn-stop" type="button" disabled={controlsDisabled} onClick={() => { cancel(); setStopConfirm(true); }}>⏻ 停止</button>}
+            <button className="dgx-del" type="button" disabled={stopDisabled} onClick={() => void run()}>止める</button>
+          </div></> : <button className="dgx-btn-stop" type="button" disabled={stopDisabled} onClick={() => { cancel(); setStopConfirm(true); }}>⏻ 停止</button>}
           {error?.target === 'stop' && <p className="dgx-operation-error" role="alert">{error.message}</p>}
         </>} />
         <section className="dgx-models" aria-label="モデル">

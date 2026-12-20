@@ -126,16 +126,26 @@ Qwen フラグを切る前に、画面で GLM か DeepSeek に切り替えてお
 `BUSINESS_DEEPSEEK_SWITCH_ENABLED` を有効にし、CP の `supportedBusinessProfileIds` に
 1214 があり、プロファイルが `enabled=true` かつ `available` の場合に選択できる。
 Pi5 では Vault の `vault_api_business_ds41f_1214_switch_enabled`（既定 `false`）で 1214 のフラグを設定する。
-初回起動は約30分、API の起動待ち上限は2160秒。フラグを切る前に GLM または DeepSeek 1017 に切り替え、ready を確認する。
+起動受付後の待ち上限はキット60分、業務65分、CP 68分、Pi5 69分。CP の予約は75分。
+制御要求の既定は業務360秒、gateway 390秒、CP 405秒、Pi5 420秒。フラグを切る前に別の業務モデルの ready を確認する。
 
-業務 DeepSeek V4.1 Flash 1214 の共用は control / gateway の `DGX_PRIVATE_SHARED_DS41F_1214_ENABLED`（既定 false）で個別に制御する。
-両方に CP と合意した次の値を設定する。既定は両方とも空で、片方でも空または不一致なら証明を出さない。
+1214 の共用は既定で無効。初回も再準備時も次の順序を守る。
 
-- `DGX_PRIVATE_SHARED_DS41F_1214_WEIGHTS_REVISION` は両台で検証した26ファイルの SHA-256 一覧から算出する `weightsRevision`。
-- `DGX_PRIVATE_SHARED_DS41F_1214_RUNTIME_IDENTITY` は共用フラグを有効にして `prepare` と起動を行い、両 rank の稼働後に
-  node1 で `python3 /srv/dgx/system-prod/bin/business_ds41f_1214.py runtime-identity` を実行して得た
-  `vllm:ds41f_1214_tp2:8000:sha256:<digest>` を設定する。kit、設定、memguard、image ID と両 rank の実行パス、引数、環境、マウントを含む。
-  信頼済みの構成で外部 KV 保存・会話保存・要求応答ログがなく、マウントが静的資産の読み取り専用に限られることを事前に確認する。
+1. CP の共用を閉じ、control、gateway、CP の `DGX_PRIVATE_SHARED_DS41F_1214_WEIGHTS_REVISION` と
+   `DGX_PRIVATE_SHARED_DS41F_1214_RUNTIME_IDENTITY` を両方空にする。共用する場合は control と gateway の
+   `DGX_PRIVATE_SHARED_DS41F_1214_ENABLED` を有効にする。
+2. 両台の停止を確認し、node1 で control と同じ切り替え・共用フラグを使って
+   `python3 /srv/dgx/system-prod/bin/business_ds41f_1214.py prepare NODE1_SNAPSHOT NODE2_SNAPSHOT` を実行する。
+   起動時は旧モデルを止める前にキットの計画表示を確認する。リセット用の dev mode はループバック限定。
+3. 両 rank が ready になったら業務推論を確認する。共用する場合だけ node1 で同じフラグを使い
+   `python3 /srv/dgx/system-prod/bin/business_ds41f_1214.py runtime-identity` を実行する。
+4. 合成入力で両台の `/cache` に入力由来の情報が残らないこと、利用記録消失時の prefix 消去と失敗時の拒否、
+   salt と消去による CED の分離、priority 1・10・20 の受理を実機で検証する。未確認なら共用を閉じたままにする。
+   全項目合格時だけ、管理者が worker marker と同じディレクトリの `ds41f-1214-identity.json` の
+   `assets`、`weightsRevision`、`runtimeIdentity` に検証結果 `noRequestPersistence`、`prefixResetVerified`、
+   `cedIsolationVerified`、`priorityVerified`（各 JSON 真偽値）を加え、別ファイル `ds41f-1214-isolation.json` に記録する。
+   再 prepare 後は再検証する。
+5. 出力された `weightsRevision` と `runtimeIdentity` を手順1の変数に control、gateway、CP の順で反映し、最後に CP の共用を有効にする。
 
 フラグを有効にして起動した世代で、両 rank の vLLM 直接起動、dev mode、prefix caching、mm processor cache 0、Docker log driver none、
 起動ログの書き込み終了と ready を確認してから、認証済み gateway の `GET /system/resource-state` に `businessRuntime.privateSharing` が出る。

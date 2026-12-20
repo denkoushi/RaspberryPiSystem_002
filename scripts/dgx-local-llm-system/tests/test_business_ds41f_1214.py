@@ -17,6 +17,17 @@ from model_profiles import load_model_profile_manifest
 
 
 class PreparedTests(unittest.TestCase):
+    def test_plan_exit_zero_alone_does_not_authorize_stop(self):
+        from unittest.mock import Mock
+        runner = Mock(return_value=subprocess.CompletedProcess([], 0, 'preflight: clean\n', ''))
+        ds._preflight(runner)
+        self.assertEqual(runner.call_args.args[0], [*ds.SPARK, 'start', '--replace'])
+        self.assertIn('config/business-ds41f-1214.local.json', ds.SPARK)
+        for output in ('preflight: --apply would refuse:', '--apply would refuse: drift\npreflight: clean', ''):
+            runner.return_value.stdout = output
+            with self.assertRaisesRegex(RuntimeError, ds.UNPREPARED):
+                ds._preflight(runner)
+
     def test_worker_marker_path_precedence(self):
         with patch.dict(os.environ, BLUE_REMOTE_WORKER_MARKER_PATH=''):
             self.assertEqual(tf.worker_marker_path(), Path('/srv/dgx/system-prod/state/blue-remote-worker.json'))
@@ -41,7 +52,11 @@ class PreparedTests(unittest.TestCase):
             config = root / ds.CONFIG
             config.parent.mkdir(parents=True)
             served = 'models--deepseek-ai--DeepSeek-V4.1-Flash-1214/snapshots/' + ds.REVISION
-            release_config = lambda snap: json.dumps(dict(shape='tp2-direct', image='spark-ds41f:1214',
+            site = root / 'config/site.json'
+            site.parent.mkdir()
+            site.write_text('{"shape":"tp2-direct"}')
+            release_config = lambda snap: json.dumps(dict(shapes={'tp2-direct': {'nodes': 2}},
+                container=dict(name='spark-ds41f', image='spark-ds41f:1214'), deployment=dict(launch_enabled=True),
                 model='v41-flash-1214', host=dict(home=str(root)),
                 models={'v41-flash-1214': dict(hub='{home}', snapshot=snap)},
                 docker_run_args=['--network=host', '--gpus=all'],
@@ -63,11 +78,11 @@ class PreparedTests(unittest.TestCase):
                 (snapshot / name).write_text(str(i))
             (snapshot / 'model.safetensors.index.json').write_text(json.dumps({'weight_map': dict(enumerate(weights))}))
             marker = root / 'verified.json'
-            business = root / 'business.json'
+            business = root / ds.BUSINESS_CONFIG
             release = config.read_bytes()
             (root / 'bin').mkdir()
             for name, command in [('git', 'if [ "$1" = rev-parse ]; then echo abcdef; fi'),
-                                  ('spark', 'exit 1'), ('docker', 'echo sha256:' + 'a' * 64), ('mountpoint', 'exit 0')]:
+                                  ('spark', 'echo preflight: clean'), ('docker', 'echo sha256:' + 'a' * 64), ('mountpoint', 'exit 0')]:
                 path = root / 'bin' / name
                 path.write_text('#!/bin/sh\n' + command + '\n')
                 path.chmod(0o755)
@@ -86,7 +101,7 @@ class PreparedTests(unittest.TestCase):
             mismatch = False
             profile = load_model_profile_manifest(ROOT / 'model-registry.examples' / ds.DS41F_1214_PROFILE / 'manifest.json')
             with patch.object(ds, 'KIT', str(root)), patch.object(ds, 'PREPARED', str(marker)), \
-                    patch.object(ds, 'BUSINESS_CONFIG', str(business)), \
+                    patch.object(ds, '_preflight'), \
                     patch.object(ds, '_run', side_effect=local), patch.object(ds, '_observations', return_value=[IDLE, IDLE]), \
                     patch.dict(os.environ, BLUE_REMOTE_WORKER_MARKER_PATH=str(root / 'worker')):
                 # A release serving another snapshot is refused before anything is written.
@@ -99,6 +114,14 @@ class PreparedTests(unittest.TestCase):
                         local(ds._check_script(0, str(snapshot)), None, None)
                 self.assertFalse(marker.exists() or business.exists())
                 config.write_text(release_config(served))
+                site.write_text('{"shape":"tp4-ring"}')
+                with self.assertRaises(subprocess.CalledProcessError):
+                    local(ds._check_script(0, str(snapshot)), None, None)
+                site.write_text('{"shape":"tp2-direct"}')
+                business.symlink_to(config)
+                with self.assertRaises(subprocess.CalledProcessError):
+                    local(ds._check_script(0, str(snapshot)), None, None)
+                business.unlink()
                 with patch.dict(os.environ, DGX_PRIVATE_SHARED_DS41F_1214_ENABLED='true'):
                     local(ds._check_script(0, str(snapshot)), None, None)
                     docker = json.loads(business.read_text())['docker_run_args']
@@ -111,6 +134,10 @@ class PreparedTests(unittest.TestCase):
                 cluster = json.loads(business.read_text())
                 docker = cluster['docker_run_args']
                 self.assertNotIn('VLLM_SERVER_DEV_MODE=1', docker)
+                self.assertFalse(cluster['host']['defragment_before_start'])
+                with patch.dict(os.environ, DGX_PRIVATE_SHARED_DS41F_1214_ENABLED='true'):
+                    with self.assertRaisesRegex(RuntimeError, ds.UNPREPARED):
+                        ds.check_prepared(profile)
                 self.assertEqual(docker[docker.index('--log-driver') + 1], 'none')
                 self.assertIn('dgx.profile=' + profile.id, docker)
                 generated = business.read_bytes()
@@ -149,7 +176,7 @@ class PreparedTests(unittest.TestCase):
                     ds.check_prepared(profile)
 
 
-IDLE = dict(running=False, gpuReleased=True, closed=True, guardStopped=True, now='2026-12-18T10:00:00Z')
+IDLE = dict(status='absent', running=False, gpuReleased=True, closed=True, guardStopped=True, now='2026-12-18T10:00:00Z')
 
 
 class RuntimeTests(unittest.TestCase):
@@ -166,7 +193,7 @@ class RuntimeTests(unittest.TestCase):
         env.start()
         self.addCleanup(env.stop)
         self.nodes = [dict(running=True, gpuReleased=False, labels={'dgx.profile': ds.DS41F_1214_PROFILE},
-                           closed=i == 1, guardStopped=False, id=f'id{i}',
+                           closed=i == 1, listenerOwned=i == 0, steady=True, guardStopped=False, id=f'id{i}',
                            startedAt='2026-12-18T10:00:01Z', image=self.assets['imageId'], logDriver='none',
                            mounts=[dict(Source=path, Destination='/hub', RW=False),
                                    dict(Source='/kit/cache', Destination='/cache', RW=True)])
@@ -185,8 +212,11 @@ class RuntimeTests(unittest.TestCase):
         with patch.object(subprocess, 'Popen') as launch:
             launch.return_value.pid = 12345
             ds.start(self.generation)
-            self.assertEqual(launch.call_args.args[0], [*ds.SPARK, 'start', '--apply', '--replace'])
+            self.assertEqual(launch.call_args.args[0][-2:], ['start', '--apply'])
+            self.assertNotIn('--replace', launch.call_args.args[0])
+            self.path.with_name('ds41f-1214-started').write_text(self.generation)
             self.assertTrue(launch.call_args.kwargs['start_new_session'])
+            launch.return_value.stdin.write.assert_called_once_with(b'go\n')
             self.assertIn(ds.BUSINESS_CONFIG, launch.call_args.args[0])
             self.assertEqual(launch.call_args.kwargs['stdout'].name, ds.START_LOG)
             self.assertEqual(launch.call_args.kwargs['stderr'], subprocess.STDOUT)
@@ -205,27 +235,64 @@ class RuntimeTests(unittest.TestCase):
         self.assertEqual(json.loads(self.path.read_text())['ranks'][1][0], 'id1')
 
     def shared_launch(self):
-        self.assets.update(kitRevision='kit', memguardSha256='script', configSha256='config')
+        self.assets.update(kitRevision='kit', memguardSha256='script', configSha256='config', sharingPrepared=True)
+        # Sanitized business-cluster.json fields and the actual tp2-direct
+        # recipe.resolve / config.expected_command outputs (kit 585cf27ce).
+        fixture = json.loads((ROOT / 'tests/fixtures/business-ds41f-1214.json').read_text())
+        docker = fixture['container']['docker_run_args']
+        env = [f'{k}={v}' for k, v in fixture['environment'].items()] + [docker[docker.index('-e') + 1]]
         for rank, node in enumerate(self.nodes):
-            args = ['serve', '/models', '--node-rank', str(rank), '--nnodes', '2',
-                    '--tensor-parallel-size', '2', '--enable-prefix-caching', '--mm-processor-cache-gb', '0']
-            args.extend(['--headless'] if rank else ['--host', '127.0.0.1', '--port', '8000',
-                                                    '--served-model-name', ds.SERVED])
-            node.update(path='vllm', args=args, env=['VLLM_SERVER_DEV_MODE=1'], mounts=node['mounts'][:1])
+            hub, cache = fixture['resolvedMounts']
+            node.update(path='vllm', args=['serve', *fixture['commands'][rank]], env=env.copy(),
+                        mounts=[dict(Source=self.assets['modelSources'][rank], Destination=hub[1], RW=hub[2]=='rw'),
+                                dict(Source=cache[0].replace('{checkout}', ds.KIT), Destination=cache[1], RW=cache[2]=='rw')])
         flags = patch.dict(os.environ, DGX_DS41F_1214_ASSETS=ds.asset_digest(self.assets),
             DGX_PRIVATE_SHARED_DS41F_1214_ENABLED='1',
-            DGX_PRIVATE_SHARED_DS41F_1214_WEIGHTS_REVISION=self.assets['weightsRevision'],
-            DGX_PRIVATE_SHARED_DS41F_1214_RUNTIME_IDENTITY=ds._runtime_identity(self.assets, self.nodes))
+            DGX_PRIVATE_SHARED_DS41F_1214_WEIGHTS_REVISION='', DGX_PRIVATE_SHARED_DS41F_1214_RUNTIME_IDENTITY='')
         flags.start()
         self.addCleanup(flags.stop)
         self.launch()
         pending = ds.runtime_status(self.generation, bind=True, selection_revision=3)
         self.assertNotIn('privateSharingEvidence', pending)
+        pins = ds.runtime_identity()
+        self.assertEqual(pins['weightsRevision'], self.assets['weightsRevision'])
+        os.environ.update(DGX_PRIVATE_SHARED_DS41F_1214_WEIGHTS_REVISION=pins['weightsRevision'],
+                          DGX_PRIVATE_SHARED_DS41F_1214_RUNTIME_IDENTITY=pins['runtimeIdentity'])
+
+    def test_ready_requires_steady_owned_listener_and_kit_success(self):
+        self.launch()
+        for rank, change in [(0, dict(listenerOwned=False)), (1, dict(steady=False)), (1, dict(closed=False))]:
+            with patch.dict(self.nodes[rank], change), self.assertRaisesRegex(RuntimeError, 'mismatch'):
+                ds.require_running(self.generation, bind=True)
+        with patch.object(ds, '_launcher_stopped', return_value=False), self.assertRaises(ValueError):
+            ds.require_running(self.generation)
+        self.path.with_name('ds41f-1214-started').unlink()
+        with self.assertRaisesRegex(RuntimeError, 'kit_start_failed'):
+            ds.require_running(self.generation)
+
+    def test_no_sharing_with_premature_or_stale_pins(self):
+        self.shared_launch()
+        ds._receipt(self.path).unlink()
+        self.assertNotIn('privateSharingEvidence', ds.runtime_status(self.generation, selection_revision=3))
+        self.path.unlink()
+        self.inspect.return_value = [IDLE, IDLE]
+        self.launch()
+        ds.runtime_status(self.generation, bind=True, selection_revision=3)
+        with self.assertRaisesRegex(RuntimeError, ds.UNPREPARED):
+            ds.runtime_identity()
 
     def test_sharing_requires_both_pins_and_bound_revision(self):
         self.shared_launch()
         def inspect(revision=3):
             return ds.runtime_status(self.generation, selection_revision=revision).get('privateSharingEvidence')
+        self.assertIsNone(inspect())  # Pinning the command line is not an isolation test.
+        proof = self.path.with_name('ds41f-1214-isolation.json')
+        verified = dict(json.loads(ds._receipt(self.path).read_text()), noRequestPersistence=True,
+                        prefixResetVerified=True, cedIsolationVerified=True, priorityVerified=True)
+        for key in verified:
+            proof.write_text(json.dumps({**verified, key: 1}))
+            self.assertIsNone(inspect())
+        proof.write_text(json.dumps(verified))
         self.assertEqual(inspect(), ds.sharing_evidence(self.generation))
         self.assertTrue(self.inspect.call_args.kwargs['sharing'])
         with patch.object(ds, '_launcher_stopped', return_value=False):
@@ -248,7 +315,11 @@ class RuntimeTests(unittest.TestCase):
         self.shared_launch()
         for node in self.nodes:
             args = node['args']
-            for changes in (dict(args=args + ['--enable-log-requests']), dict(args=args + ['--enable-log-outputs']),
+            for key in ds.CACHE_ENV:
+                with patch.dict(node, env=[e for e in node['env'] if not e.startswith(key + '=')] + [key + '=/cache/../tmp']):
+                    with self.assertRaisesRegex(RuntimeError, ds.UNPREPARED):
+                        ds.runtime_identity()
+            for changes in (dict(args=['serve', '/models', *args[2:]]), dict(args=args + ['--enable-log-requests']), dict(args=args + ['--enable-log-outputs']),
                             dict(args=[a for a in args if a != '--enable-prefix-caching']),
                             dict(args=args + ['--mm-processor-cache-gb', '1']),
                             dict(args=args + ['--kv-transfer-config', '{}']), dict(path='sh'),
@@ -257,6 +328,8 @@ class RuntimeTests(unittest.TestCase):
                 with self.subTest(rank=node['id'], changes=changes), patch.dict(node, changes), patch.dict(
                         os.environ, DGX_PRIVATE_SHARED_DS41F_1214_RUNTIME_IDENTITY=ds._runtime_identity(
                             self.assets, self.nodes)):
+                    with self.assertRaisesRegex(RuntimeError, ds.UNPREPARED):
+                        ds.runtime_identity()
                     status = ds.runtime_status(self.generation, selection_revision=3)
                     self.assertNotIn('privateSharingEvidence', status)
             with patch.dict(node):
@@ -286,6 +359,63 @@ class RuntimeTests(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError, 'stop_unverified'):
                 ds.start(self.generation)
             launch.assert_not_called()
+
+    def test_no_launch_before_pid_is_durable(self):
+        original = ds.replace_active_payload
+        def save(path, marker):
+            if 'pid' in marker:
+                raise OSError('interrupted')
+            original(path, marker)
+        with patch.object(subprocess, 'Popen') as launch, patch.object(ds, 'replace_active_payload', side_effect=save):
+            with self.assertRaises(OSError):
+                ds.start(self.generation)
+            launch.return_value.stdin.write.assert_not_called()
+            command = launch.call_args.args[0]
+        result = subprocess.run(command[:5] + ['true'], input=b'')
+        self.assertNotEqual(result.returncode, 0)
+        ds.stop(self.generation)
+        self.assertFalse(self.path.exists())
+
+    def test_interrupted_start_stops_guard_before_first_container(self):
+        self.launch()
+        self.inspect.side_effect = [[dict(IDLE, guardStopped=False), IDLE], [IDLE, IDLE]]
+        with patch.object(subprocess, 'run') as run, patch.object(ds, '_run'):
+            ds.stop(self.generation)
+            self.assertEqual(run.call_args.args[0], [*ds.SPARK, 'stop', '--apply', '--parallel'])
+        self.assertFalse(self.path.exists())
+
+    def test_stop_removes_only_same_exited_pair_after_checking_both(self):
+        self.launch()
+        for i, node in enumerate(self.nodes):
+            node['id'] = str(i) * 64
+        exited = [dict(node, **dict(IDLE, status='exited')) for node in self.nodes]
+        with patch.object(subprocess, 'run'), patch.object(ds, '_run') as run:
+            for other in (self.nodes[1], dict(exited[1], id='c'*64), dict(exited[1], labels={})):
+                self.inspect.side_effect = [self.nodes, [exited[0], other]]
+                with self.assertRaises(RuntimeError):
+                    ds.stop(self.generation)
+                self.assertTrue(self.path.exists())
+                self.assertFalse(any(c.args[0].startswith('docker rm') for c in run.call_args_list))
+            self.inspect.side_effect = [self.nodes, exited, [IDLE, IDLE]]
+            ds.stop(self.generation)
+            self.assertEqual([c.args[:2] for c in run.call_args_list[-2:]],
+                             [('docker rm ' + '0'*64, None), ('docker rm ' + '1'*64, ds.TARGET)])
+            self.assertFalse(self.path.exists())
+
+    def test_unmarked_stop_after_disabling_switch_checks_active_1214_only(self):
+        state = self.path.with_name('active.json')
+        with patch.dict(os.environ, BUSINESS_DS41F_1214_SWITCH_ENABLED='false',
+                        DGX_ACTIVE_MODEL_STATE_PATH=str(state)):
+            state.write_text('{"modelProfileId":"other"}')
+            ds.verify_unmarked_stop()
+            self.inspect.assert_not_called()
+            state.write_text(json.dumps({'activeProfileId': ds.DS41F_1214_PROFILE}))
+            self.inspect.return_value = [IDLE, self.nodes[1]]
+            with self.assertRaisesRegex(RuntimeError, 'stop_unverified'):
+                ds.verify_unmarked_stop()
+            self.inspect.return_value = [dict(IDLE, closed=False), IDLE]
+            ds.verify_unmarked_stop()
+            self.assertTrue(ds.runtime_status(self.generation)['apiListenerClosed'])
 
     def test_pending_marker_survives_interrupted_start_and_failed_stop_proof(self):
         with patch.object(subprocess, 'Popen', side_effect=OSError('failed')), self.assertRaises(OSError):
@@ -356,29 +486,35 @@ class RuntimeTests(unittest.TestCase):
             self.assertEqual(run.call_args.args[0][0], 'flock')
             self.assertTrue(self.path.exists())
         self.inspect.side_effect = [self.nodes, [IDLE, IDLE]]
-        with patch.object(subprocess, 'run') as run:
+        with patch.object(subprocess, 'run') as run, patch.object(ds, '_run'):
             ds.stop(self.generation)
-            self.assertEqual(run.call_args.args[0], [*ds.SPARK, 'stop', '--apply'])
+            self.assertEqual(run.call_args.args[0], [*ds.SPARK, 'stop', '--apply', '--parallel'])
             self.assertFalse(self.path.exists())
 
-    def test_stop_retry_ignores_only_unchanged_preexisting_stopped_containers(self):
-        previous = [dict(self.nodes[i], **IDLE, status=status, id=f'old{i}', startedAt='2026-12-18T09:00:00Z')
+    def test_remove_by_id_only_after_both_stopped_then_require_absence(self):
+        previous = [dict(IDLE, status=status, id=str(i)*64, startedAt='2026-12-18T09:00:00Z')
                     for i, status in enumerate(('exited', 'created'))]
-        self.inspect.return_value = previous
-        self.launch()
-        self.inspect.return_value = previous
-        self.assertEqual(ds.runtime_status(self.generation)['failureReason'], 'business_rank_exited')
-        with patch.object(subprocess, 'run') as run:
-            for change in ({'id': 'other'}, {'startedAt': '2026-12-18T09:01:00Z'}):
-                with patch.dict(previous[0], change), self.assertRaisesRegex(RuntimeError, 'generation_mismatch'):
-                    ds.stop(self.generation)
-                self.assertTrue(self.path.exists())
-            with patch.dict(previous[0], gpuReleased=False), self.assertRaisesRegex(RuntimeError, 'stop_unverified'):
-                ds.stop(self.generation)
-            self.assertTrue(self.path.exists())
-            ds.stop(self.generation)
+        with patch.object(ds, '_run') as run:
+            self.inspect.return_value = [previous[0], self.nodes[1]]
+            with self.assertRaisesRegex(RuntimeError, 'stop_unverified'):
+                ds.start(self.generation)
             run.assert_not_called()
+            self.inspect.return_value = previous
+            with self.assertRaisesRegex(RuntimeError, 'stop_unverified'):
+                ds.start(self.generation)
             self.assertFalse(self.path.exists())
+            run.reset_mock()
+            self.inspect.side_effect = [previous, [IDLE, IDLE]]
+            self.launch()
+            self.assertEqual([c.args[:2] for c in run.call_args_list],
+                             [('docker rm ' + '0'*64, None), ('docker rm ' + '1'*64, ds.TARGET)])
+
+    def test_unmarked_stop_requires_both_idle(self):
+        self.inspect.return_value = [IDLE, self.nodes[1]]
+        with self.assertRaisesRegex(RuntimeError, 'stop_unverified'):
+            ds.verify_empty()
+        self.inspect.return_value = [IDLE, IDLE]
+        ds.verify_empty()
 
     def test_gpu_process_on_either_node_retains_marker(self):
         self.launch()
@@ -387,16 +523,72 @@ class RuntimeTests(unittest.TestCase):
             stopped = [IDLE, IDLE]
             stopped[i] = dict(IDLE, gpuReleased=False)
             self.inspect.side_effect = [self.nodes, stopped]
-            with patch.object(subprocess, 'run'), self.assertRaisesRegex(RuntimeError, 'stop_unverified'):
+            with patch.object(subprocess, 'run'), patch.object(ds, '_run'), self.assertRaisesRegex(RuntimeError, 'stop_unverified'):
                 ds.stop(self.generation)
             self.assertTrue(self.path.exists())
 
 
 class ObservationTests(unittest.TestCase):
+    def test_listener_membership_and_worker_cache_only_for_same_generation(self):
+        def output(port):
+            raw = json.dumps({'status': 'running', 'pid': 123})
+            return raw + '\nsteady\n' + port + '\nnow\n'
+        with patch.object(ds, '_worker_cache', None), patch.object(ds, '_run', side_effect=[
+                output('owned'), output('closed'), output('other'),
+                output('other'), output('closed'), output('owned'), output('closed')]) as run:
+            self.assertTrue(ds._steady(ds._observations(worker_key='a')))
+            self.assertFalse(ds._steady(ds._observations(worker_key='a')))
+            self.assertEqual(run.call_count, 3)
+            self.assertFalse(ds._steady(ds._observations(worker_key='b')))
+            self.assertTrue(ds._steady(ds._observations(sharing=True)))
+            self.assertEqual(run.call_count, 7)
+
+    def test_socket_cgroup_matches_full_docker_id_without_sudo(self):
+        cid = 'a' * 64
+        script = ds.OBSERVE[ds.OBSERVE.index('listeners='):ds.OBSERVE.index('# Intersect GPU')]
+        def inspect(name, rows):
+            env = dict(os.environ, name=name, rows=rows)
+            return subprocess.run(['bash', '-eu', '-c', 'ss() { echo "$rows"; }\n' + script],
+                                  env=env, check=True, capture_output=True, text=True).stdout.strip()
+        row = 'LISTEN 0 10 127.0.0.1:8000 0.0.0.0:* cgroup:/system.slice/docker-' + cid + '.scope'
+        self.assertNotIn('sudo', script)
+        self.assertEqual(inspect(cid, row), 'owned')
+        self.assertEqual(inspect('', row), 'other')
+        self.assertEqual(inspect(cid, row + '\n' + row.replace(cid, 'b'*64)), 'other')
+        self.assertEqual(inspect(cid, row.replace('127.0.0.1', '*')), 'other')
+        self.assertEqual(inspect(cid, row.split(' cgroup:')[0]), 'other')
+
+    def test_gpu_filter_uses_owned_pids_without_arguments(self):
+        with tempfile.TemporaryDirectory() as folder:
+            for command, body in {
+                'docker': '''case "$*" in
+                    "ps -a"*) ;;
+                    "ps "*) echo business ;;
+                    "top business -eo pid,comm") printf "PID COMMAND\\n123 vllm\\n456 other\\n" ;;
+                    *) exit 1 ;;
+                esac''',
+                'nvidia-smi': 'printf "123\\n789\\n"',
+                'systemctl': 'echo inactive',
+                'ss': 'exit 0',
+            }.items():
+                path = Path(folder) / command
+                path.write_text('#!/bin/sh\n' + body + '\n')
+                path.chmod(0o755)
+            def observe(script, target, runner):
+                return subprocess.run(['bash', '-eu', '-c', script], capture_output=True, check=True, text=True,
+                                      env={'PATH': folder + os.pathsep + os.environ['PATH']}).stdout
+            with patch.object(ds, '_run', side_effect=observe), patch('sys.stderr') as stderr:
+                nodes = ds._observations()
+                self.assertFalse(ds._gpu_free(nodes))
+                self.assertEqual(nodes[0]['gpuProcesses'], ['123 vllm'])
+                stderr.write.assert_any_call('123 vllm')
+                (Path(folder) / 'nvidia-smi').write_text('#!/bin/sh\necho 789\n')
+                self.assertTrue(ds._gpu_free(ds._observations()))
+
     def test_failed_guard_is_stopped_and_gpu_processes_are_independent_of_docker(self):
         def output(gpu):
-            return '{"status":"absent","pid":0}\nfailed\nclosed\n' + gpu + '\n2026-12-18T10:00:00Z\n'
-        with patch.object(ds, '_run', side_effect=[output('free'), output('busy')]) as run:
+            return '{"status":"absent","pid":0}\nfailed\nclosed\n' + (gpu + '\n' if gpu else '') + '2026-12-18T10:00:00Z\n'
+        with patch.object(ds, '_run', side_effect=[output(''), output('123 vllm')]) as run:
             nodes = ds._observations()
             self.assertTrue(ds._clear(nodes))
             self.assertEqual([n['gpuReleased'] for n in nodes], [True, False])

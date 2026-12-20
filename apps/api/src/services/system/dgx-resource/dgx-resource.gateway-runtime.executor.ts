@@ -5,6 +5,7 @@ import {
   MAIN_LOCAL_LLM_RUNTIME_CONTROL_PRIORITIES,
 } from '../../inference/runtime/local-llm-runtime-command-queue.js';
 
+import { DS1214_REQUEST_MS, postBusinessStart } from '../../inference/config/business-runtime-readiness.js';
 import { createTimeoutSignal } from './dgx-resource.probes.js';
 
 export type GatewayRuntimeExecutorDeps = {
@@ -26,7 +27,8 @@ export async function executeGatewayRuntimeStartStop(
   deps: GatewayRuntimeExecutorDeps,
   action: 'start' | 'stop' | 'stop_force',
   reason?: string,
-  modelProfileId?: string
+  modelProfileId?: string,
+  cancel?: AbortSignal
 ): Promise<void> {
   const startUrl = env.LOCAL_LLM_RUNTIME_CONTROL_START_URL?.trim();
   const stopUrl = env.LOCAL_LLM_RUNTIME_CONTROL_STOP_URL?.trim();
@@ -41,6 +43,8 @@ export async function executeGatewayRuntimeStartStop(
   }
 
   const targetUrl = resolveGatewayRuntimeControlUrl(action, startUrl!, stopUrl!);
+  const switching1214 = env.BUSINESS_DEEPSEEK_SWITCH_ENABLED && env.BUSINESS_DS41F_1214_SWITCH_ENABLED;
+  const longStart = switching1214 && action === 'start';
   const timeoutMs =
     action === 'start'
       ? env.LOCAL_LLM_RUNTIME_START_REQUEST_TIMEOUT_MS
@@ -55,13 +59,14 @@ export async function executeGatewayRuntimeStartStop(
   await enqueueMainLocalLlmRuntimeControl(
     `dgx_gateway_runtime_${action}`,
     async () => {
-      const { signal, cleanup } = createTimeoutSignal(timeoutMs);
+      const { signal: deadline, cleanup } = createTimeoutSignal(switching1214 ? Math.max(timeoutMs, DS1214_REQUEST_MS) : timeoutMs);
+      const signal = cancel ? AbortSignal.any([deadline, cancel]) : deadline;
       try {
         const requestBody =
           action === 'start' && modelProfileId
             ? { reason: reason ?? 'dgx_resource_ui', modelProfileId }
             : { reason: reason ?? 'dgx_resource_ui' };
-        const response = await deps.fetchImpl(targetUrl, {
+        const init = {
           method: 'POST',
           headers: {
             'Content-Type': 'application/json',
@@ -69,7 +74,9 @@ export async function executeGatewayRuntimeStartStop(
           },
           body: JSON.stringify(requestBody),
           signal,
-        });
+        };
+        const response = longStart ? await postBusinessStart(deps.fetchImpl, targetUrl, init, signal)
+          : await deps.fetchImpl(targetUrl, init);
         if (!response.ok) {
           const text = await response.text().catch(() => '');
           throw new ApiError(

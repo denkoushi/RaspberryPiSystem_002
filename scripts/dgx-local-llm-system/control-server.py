@@ -145,7 +145,10 @@ class CommandRunner(Protocol):
 
 
 def run_shell(command: str, extra_env: dict[str, str] | None = None) -> None:
-    timeout = request_timeout(control_command_timeout())
+    limit = control_command_timeout()
+    if business_ds41f_1214_switch_enabled() and extra_env and 'DGX_BUSINESS_GENERATION' in extra_env:
+        limit = max(limit, 240)
+    timeout = request_timeout(limit)
     env = os.environ.copy()
     if extra_env:
         env.update(extra_env)
@@ -312,7 +315,7 @@ def assert_selection_request(state: dict, body: dict) -> None:
         raise SelectionConflict("stale or mismatching business selection")
 
 
-def business_runtime_status(config: ControlConfig) -> dict:
+def business_runtime_status(config: ControlConfig, *, inference=False) -> dict:
     from business_tensorfold import runtime_status
     state = business_selection_state(config.active_model_state_path)
     generation = state.get("businessGeneration")
@@ -329,12 +332,13 @@ def business_runtime_status(config: ControlConfig) -> dict:
             and state["businessTransition"] == "ready" and not state.get("businessFailureReason")))
     elif state["selectedBusinessProfileId"] == DS41F_1214_PROFILE:
         from business_ds41f_1214 import runtime_status as ds_status, sharing_enabled
-        sharing = (sharing_enabled() and business_ds41f_1214_switch_enabled()
+        sharing = (not inference and sharing_enabled() and business_ds41f_1214_switch_enabled()
                    and running_profile_id(state) == DS41F_1214_PROFILE
                    and state.get('activeProfileId', DS41F_1214_PROFILE) == DS41F_1214_PROFILE
                    and state['businessTransition'] == 'ready' and not state.get('businessFailureReason')
                    and not business_draining(config.active_model_state_path))
-        result = ds_status(generation, selection_revision=state['selectionRevision'] if sharing else None)
+        result = ds_status(generation, selection_revision=state['selectionRevision'] if sharing else None,
+                           ready=inference and state['businessTransition'] == 'ready' and not state.get('businessFailureReason'))
         if (state["businessTransition"] == "loading" and not result["launcherStopped"]
                 and not result["failureReason"] and not all(r["running"] for r in result["ranks"])):
             # CP treats a split pair as failed and an idle pair as releasable.
@@ -397,7 +401,7 @@ def monitor_business_ready(config: ControlConfig, identity: tuple, profile: Mode
     if ds1214:
         from business_ds41f_1214 import BASE_URL, SERVED, require_running
         model = SERVED
-    startup_timeout = 2100 if ds1214 else 1200
+    startup_timeout = 65 * 60 if ds1214 else 1200
     deadline = time.monotonic() + startup_timeout
     failure = "business_readiness_timeout"
     last_error = TimeoutError(failure)
@@ -458,9 +462,12 @@ def monitor_business_ready(config: ControlConfig, identity: tuple, profile: Mode
                             {"type": "image_url", "image_url": {"url": "data:image/png;base64," + png}}]
                     request = urllib.request.Request(base + "/v1/chat/completions", data=json.dumps(body).encode(), headers={**headers, "Content-Type": "application/json"})
                     with urllib.request.urlopen(request, timeout=30) as response:
+                        if ds1214 and response.status != 200:
+                            raise ValueError("inference probe status")
                         message = json.load(response)["choices"][0]["message"]
                     # The short probe budget can be spent on reasoning alone.
-                    if not any(isinstance(message.get(k), str) and message[k].strip() for k in ("content", "reasoning_content", "reasoning")):
+                    fields = ("content", "reasoning_content", "reasoning")
+                    if not any(isinstance(message.get(k), str) and message[k].strip() for k in fields):
                         raise ValueError("empty inference probe")
                 with business_state_lock(config.active_model_state_path, exclusive=False):
                     state = business_selection_state(config.active_model_state_path)
@@ -495,6 +502,7 @@ def monitor_business_ready(config: ControlConfig, identity: tuple, profile: Mode
             except Exception as exc:
                 last_error = exc
                 if ds1214 and isinstance(exc, RuntimeError) and str(exc) in {
+                        "business_kit_start_failed", "business_runtime_guard_or_listener_mismatch",
                         "business_rank_exited", "business_runtime_generation_mismatch",
                         "business_rank_state_inconsistent", "business_api_listener_closed"}:
                     rank_exited = True
@@ -510,6 +518,8 @@ def monitor_business_ready(config: ControlConfig, identity: tuple, profile: Mode
             with business_state_lock(config.active_model_state_path):
                 state = business_selection_state(config.active_model_state_path)
                 if business_loading_matches(state, identity):
+                    if ds1214:
+                        cleanup_1214_launch(config, identity[2])
                     if failure == "business_rank_exited" and not ds1214:
                         capture_rank_exit(profile, config.active_model_state_path, log_tails=log_tails)
                     state.update(businessTransition="failed", businessFailureReason=failure)
@@ -528,12 +538,23 @@ def monitor_business_ready(config: ControlConfig, identity: tuple, profile: Mode
 _business_monitors: dict[str, tuple[tuple, threading.Thread]] = {}
 
 
+def cleanup_1214_launch(config, generation):
+    from business_ds41f_1214 import stop, worker_marker_path
+    try:
+        if generation and os.path.lexists(worker_marker_path()):
+            stop(generation)
+    except (ValueError, RuntimeError, OSError, KeyError, TypeError, subprocess.SubprocessError) as error:
+        log_business_failure("cleanup-launch", DS41F_1214_PROFILE, generation, error, secrets=(config.token,))
+
+
 def recover_business_loading(config: ControlConfig, state: dict) -> dict:
     # Caller holds the lifecycle lock, so a start cannot race registration.
     identity = (state["selectedBusinessProfileId"], state["selectionRevision"], state.get("businessGeneration"))
     monitor = _business_monitors.get(config.active_model_state_path)
     if state["businessTransition"] == "loading" and not (
             monitor and monitor[0] == identity and monitor[1].is_alive()):
+        if identity[0] == DS41F_1214_PROFILE:
+            cleanup_1214_launch(config, identity[2])
         state.update(businessTransition="failed", businessFailureReason="business_control_restarted")
         replace_active_payload(config.active_model_state_path, state)
     return state
@@ -586,7 +607,8 @@ def make_handler(config: ControlConfig, command_runner: CommandRunner = run_shel
                 return
             if self.path == "/system/resource-state" and business_switch_enabled():
                 try:
-                    self._send_json(200, {"ok": True, "businessRuntime": business_runtime_status(config)})
+                    self._send_json(200, {"ok": True, "businessRuntime": business_runtime_status(
+                        config, inference=self.headers.get("X-Business-Inference") == "1")})
                 except Exception:
                     self._send_json(503, {"ok": False, "code": "BUSINESS_RUNTIME_UNAVAILABLE"})
                 return
@@ -821,6 +843,11 @@ def make_handler(config: ControlConfig, command_runner: CommandRunner = run_shel
                     return
                 if command != ":" and not recovery:
                     state["businessTransition"] = "idle"
+                    if DS41F_1214_PROFILE in (running_profile_id(state), state["selectedBusinessProfileId"]):
+                        state.pop("businessFailureReason", None)
+                        state.update(runtimeReadyCapabilities=[], visionReadyReason=None)
+                        write_resource_state_best_effort(config, owner="business", status="released",
+                            action=self.path[1:], reason=None, profile=None, backend=backend, guarantee_level="post_only")
                 replace_active_payload(config.active_model_state_path, state)
                 self._send_json(200, {"ok": True, "action": self.path[1:], "backend": backend, "backendSource": source})
                 return
@@ -843,12 +870,6 @@ def make_handler(config: ControlConfig, command_runner: CommandRunner = run_shel
                         check_prepared()
                     except RuntimeError as error:
                         raise BusinessRestoreUnavailableError(str(error)) from error
-                elif profile_id == DS41F_1214_PROFILE:
-                    from business_ds41f_1214 import asset_digest, check_prepared as check_ds_prepared
-                    try:
-                        ds_assets = asset_digest(check_ds_prepared(profile))
-                    except RuntimeError as error:
-                        raise BusinessRestoreUnavailableError(str(error)) from error
                 elif profile_id == BUSINESS_QWEN38_PROFILE_ID:
                     from business_qwen38 import check_prepared as check_qwen_prepared
                     try:
@@ -856,11 +877,17 @@ def make_handler(config: ControlConfig, command_runner: CommandRunner = run_shel
                     except RuntimeError as error:
                         raise BusinessRestoreUnavailableError(str(error)) from error
                 # Duplicate UI clicks and keep-warm do not create a new generation.
-                if (profile_id == selected and state.get("modelProfileId") == selected
+                if (profile_id == selected and running_profile_id(state) == selected
                         and (state["businessTransition"] == "loading" or (
                             state["businessTransition"] == "ready" and business_active_running(config)))):
                     self._send_json(200, {"ok": True, "action": "start", "backend": profile.backend})
                     return
+                if profile_id == DS41F_1214_PROFILE:
+                    from business_ds41f_1214 import asset_digest, check_prepared as check_ds_prepared
+                    try:
+                        ds_assets = asset_digest(check_ds_prepared(profile))
+                    except RuntimeError as error:
+                        raise BusinessRestoreUnavailableError(str(error)) from error
                 if explicit:
                     state["selectedBusinessProfileId"] = profile_id
                     state["selectionRevision"] += 1
@@ -901,6 +928,8 @@ def make_handler(config: ControlConfig, command_runner: CommandRunner = run_shel
                     backend=profile.backend, guarantee_level="post_only")
             except Exception as exc:
                 log_business_failure("start", profile.id, state.get("businessGeneration"), exc, secrets=(config.token,))
+                if profile.id == DS41F_1214_PROFILE:
+                    cleanup_1214_launch(config, state.get("businessGeneration"))
                 if profile.id == BUSINESS_QWEN38_PROFILE_ID:
                     capture_qwen_rank_exit(config, profile=profile)
                     try:

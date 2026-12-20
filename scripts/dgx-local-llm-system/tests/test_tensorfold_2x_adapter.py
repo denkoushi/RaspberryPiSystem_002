@@ -164,7 +164,6 @@ class DeepSeekAdapterTests(unittest.TestCase):
                 "ssh": """echo '{"status":"absent","pid":0}'
 echo inactive
 echo closed
-echo free
 echo now""",
         }.items():
             path = self.bin / name
@@ -173,12 +172,14 @@ echo now""",
         result = self.run_script("stop-trtllm-server.sh", **env)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertFalse(self.marker.exists())
-        # Unmarked stops never inspect the kit or another service on port 8000.
+        # An unmarked stop must still check both nodes when the business switch is enabled.
         (self.bin / "systemctl").write_text("#!/bin/sh\nexit 1\n")
         (self.bin / "ss").write_text('#!/bin/sh\ncase "$*" in *8000*) echo open;; esac\n')
-        env["BUSINESS_DS41F_1214_SWITCH_ENABLED"] = "true"
         result = self.run_script("stop-trtllm-server.sh", **env)
         self.assertEqual(result.returncode, 0, result.stderr)
+        env["BUSINESS_DS41F_1214_SWITCH_ENABLED"] = "true"
+        result = self.run_script("stop-trtllm-server.sh", **env)
+        self.assertNotEqual(result.returncode, 0)
 
     def test_private_1214_delegates_start_and_stop_without_ssh_target(self):
         self.write_marker({"adapter": "ds41f_1214_tp2"})

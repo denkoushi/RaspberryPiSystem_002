@@ -963,9 +963,11 @@ class BusinessSwitchContractTests(unittest.TestCase):
                 # /stop-force must be able to take the state lock while a probe runs.
                 with self.module.business_state_lock(config.active_model_state_path, blocking=False):
                     pass
-                return io.BytesIO(json.dumps({'data': [{'id': ds.SERVED}]} if request.data is None else
-                                             {'choices': [{'message': {'content': 'OK'}}]}).encode())
-            ready = dict(prepared=True, failureReason=None, apiListenerClosed=False, launcherStopped=True,
+                response = io.BytesIO(json.dumps({'data': [{'id': ds.SERVED}]} if request.data is None else
+                    {'choices': [{'message': {'reasoning_content' if len(requests) == 2 else 'reasoning': 'OK'}}]}).encode())
+                response.status = 200
+                return response
+            ready = dict(steady=True, prepared=True, failureReason=None, apiListenerClosed=False, launcherStopped=True,
                          ranks=[dict(running=True)] * 2, generation=identity[2])
             pending = dict(ready, launcherStopped=False, apiListenerClosed=True,
                            ranks=[dict(running=True, gpuReleased=False), dict(running=False, gpuReleased=True)])
@@ -975,7 +977,7 @@ class BusinessSwitchContractTests(unittest.TestCase):
                 self.assertTrue(all(r['running'] and not r['gpuReleased'] for r in status['ranks']))
             with patch.object(ds, 'runtime_status', return_value=ready) as inspect, \
                     patch.object(self.module.urllib.request, 'urlopen', side_effect=reply), \
-                    patch.object(self.module.time, 'monotonic', side_effect=[0, 1801, 2101]), \
+                    patch.object(self.module.time, 'monotonic', side_effect=[0, 3899, 3901]), \
                     patch.object(self.module.time, 'sleep', side_effect=AssertionError('probe retried')):
                 self.monitor.temp_original(config, identity, launched)
                 self.assertEqual(inspect.call_count, 2)
@@ -1006,11 +1008,25 @@ class BusinessSwitchContractTests(unittest.TestCase):
                     selectedBusinessProfileId=profile, businessTransition='ready',
                     businessGeneration='current', selectionRevision=4)
 
+    def test_ready_1214_start_skips_kit_checks_for_selection_and_restore(self):
+        from unittest.mock import patch
+        state = self.ready_1214_state()
+        self.state.write_text(json.dumps(state))
+        with patch.dict('os.environ', BUSINESS_DS41F_1214_SWITCH_ENABLED='1'), \
+                patch.object(self.module, 'business_active_running', return_value=True), \
+                patch('business_ds41f_1214.check_prepared') as check:
+            for reason in ('business-model-selection', 'keep-warm', 'business-restore'):
+                self.assertEqual(self.request(modelProfileId=state['modelProfileId'], reason=reason,
+                                 selectionRevision=state['selectionRevision'])[0], 200)
+            check.assert_not_called()
+            self.assertEqual(self.state_value(), state)
+            self.assertFalse(self.calls)
+
     def test_1214_sharing_only_inspects_active_ready_generation_and_withdraws_before_stop(self):
         from unittest.mock import patch
         import business_ds41f_1214 as ds
         ready = self.ready_1214_state()
-        def observe(generation, *, selection_revision):
+        def observe(generation, *, selection_revision, ready):
             result = dict(generation=generation, launcherStopped=True, failureReason=None)
             if selection_revision is not None:
                 self.assertEqual((selection_revision, generation), (4, 'current'))
@@ -1040,6 +1056,8 @@ class BusinessSwitchContractTests(unittest.TestCase):
                 stopped.append((cmd, self.state_value()['businessTransition'])))
             self.assertEqual(self.request('/stop-force')[0], 200)
             self.assertEqual(stopped[0], ('blue-stop', 'idle'))
+            self.assertEqual(self.state_value()['runtimeReadyCapabilities'], [])
+            self.assertNotIn('businessFailureReason', self.state_value())
             self.assertIsNone(evidence())
 
     def test_1214_sharing_withdraws_before_stop_with_only_active_profile_id(self):
@@ -1064,6 +1082,20 @@ class BusinessSwitchContractTests(unittest.TestCase):
             status, body = self.request('/stop-force')
         self.assertEqual((status, body['code']), (503, 'business_runtime_stop_unverified'))
         self.assertEqual(stopped, ['blue-stop', 'green-stop'])
+
+    def test_1214_restart_cancels_only_the_interrupted_generation_and_stop_clears_failure(self):
+        from unittest.mock import patch
+        state = self.ready_1214_state()
+        state.update(businessTransition='loading', runtimeReadyCapabilities=['text', 'vision'])
+        self.state.write_text(json.dumps(state))
+        with patch('business_ds41f_1214.worker_marker_path', return_value=self.state), \
+                patch('business_ds41f_1214.stop') as stop:
+            self.module.recover_business_loading(self.config, state)
+            stop.assert_called_once_with(state['businessGeneration'])
+        self.assertEqual(self.state_value()['businessFailureReason'], 'business_control_restarted')
+        self.assertEqual(self.request('/stop-force')[0], 200)
+        self.assertNotIn('businessFailureReason', self.state_value())
+        self.assertEqual(self.state_value()['runtimeReadyCapabilities'], [])
 
     def test_1214_monitor_stops_after_two_terminal_observations(self):
         from unittest.mock import patch

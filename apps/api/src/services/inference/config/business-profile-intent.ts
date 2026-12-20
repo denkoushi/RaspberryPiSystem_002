@@ -1,3 +1,4 @@
+import { DS1214_PROFILE } from './dgx-active-model-runtime-state.js';
 import type { InferenceProviderDefinition } from './inference-provider.types.js';
 import type { BusinessProfileIntentSource } from './business-profile-intent-store.js';
 import { getBusinessProfileIntentStore } from './business-profile-intent-store.js';
@@ -32,7 +33,7 @@ export function isBusinessProfileSwitchEnabled(id: string, env: BusinessProfileI
   if (id === 'business_qwen38_flash_next_orcarouter_fp8_tp2') {
     return !!(env.businessDeepseekSwitchEnabled && env.businessQwen38SwitchEnabled);
   }
-  if (id === 'business_deepseek_v41_flash_1214_tp2') {
+  if (id === DS1214_PROFILE) {
     return !!(env.businessDeepseekSwitchEnabled && env.businessDs41f1214SwitchEnabled);
   }
   return true;
