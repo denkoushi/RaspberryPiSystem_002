@@ -1,9 +1,14 @@
+import Fastify from 'fastify';
+import compress from '@fastify/compress';
 import { boardRevision } from '../../../../services/production-schedule/grinding-planning-board/state.js';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { ApiError } from '../../../../lib/errors.js';
 import { prisma } from '../../../../lib/prisma.js';
+import type { StandardLocationScopeContext } from '../../../../lib/location-scope-resolver.js';
 import { PRODUCTION_SCHEDULE_DASHBOARD_ID } from '../../../../services/production-schedule/constants.js';
+import { createInMemoryLeaderboardShellSnapshotStore } from '../../../../services/production-schedule/leaderboard/leaderboard-shell-snapshot.store.js';
+import { registerProductionScheduleGrindingPlanningBoardRoute } from '../grinding-planning-board.js';
 
 const mocks = vi.hoisted(() => ({
   createTestBar: vi.fn(), mutateTestBar: vi.fn(),
@@ -1206,5 +1211,97 @@ describe('test bar parts route', () => {
         expect(response.json()).toMatchObject({ testBar: { partName: partName.trim(), version: 3 } });
       }
     } finally { await app.close(); }
+  });
+});
+
+describe('planning board conditional GET', () => {
+  const url = '/kiosk/production-schedule/grinding-planning-board?cursor=0&pageSize=1';
+  const page = { items: [{ itemId: 'a', arrived: false }], nextCursor: 1, snapshotId: 'old' };
+  const optIn = { 'x-planning-board-conditional': '1' };
+  let app: Awaited<ReturnType<typeof createApp>>;
+
+  beforeEach(async () => {
+    mocks.get.mockReset().mockResolvedValue(page);
+    app = await createApp(async () => ({ id: 'device-1' }), 'site-a');
+  });
+
+  afterEach(async () => {
+    await app.close();
+    vi.resetAllMocks();
+  });
+
+  it('skips validators for ordinary clients, even when If-None-Match is sent without opt-in', async () => {
+    for (const headers of [undefined, { 'if-none-match': 'W/"pb-00000000000000000000000000000000"' }]) {
+      const response = await app.inject({ url, headers });
+      expect(response.statusCode).toBe(200);
+      expect(response.json()).toEqual(page);
+      expect(response.headers.etag).toBeUndefined();
+      expect(response.headers['x-planning-board-snapshot-id']).toBeUndefined();
+    }
+  });
+
+  it('returns a fresh continuation handle even on 304 and invalidates when page content or query changes', async () => {
+    const first = await app.inject({ url, headers: optIn });
+    expect(first.statusCode).toBe(200);
+    expect(first.json()).toEqual(page);
+    const etag = String(first.headers.etag);
+    expect(etag).toMatch(/^W\/"pb-[0-9a-f]{32}"$/);
+    mocks.get.mockResolvedValueOnce({ ...page, snapshotId: 'new' });
+    const headers = { ...optIn, 'if-none-match': etag };
+    const same = await app.inject({ url, headers });
+    expect(same.statusCode).toBe(304);
+    expect(same.body).toBe('');
+    for (const response of [first, same]) {
+      expect(response.headers).toMatchObject({
+        etag, 'cache-control': 'no-cache, no-store',
+        'x-planning-board-snapshot-id': response === first ? 'old' : 'new'
+      });
+      expect(response.headers.vary).toContain('x-client-key');
+      expect(response.headers.vary).toContain('x-planning-board-conditional');
+      expect(response.headers.vary).toContain('accept-encoding');
+    }
+    expect(same.headers.vary).toBe(first.headers.vary);
+    const next = await app.inject({ url: `/kiosk/production-schedule/grinding-planning-board?cursor=1&snapshotId=${same.headers['x-planning-board-snapshot-id']}` });
+    expect(next.statusCode).toBe(200);
+    expect(mocks.get).toHaveBeenLastCalledWith(expect.objectContaining({ cursor: 1, snapshotId: 'new' }));
+    mocks.get.mockResolvedValueOnce({ ...page, items: [{ itemId: 'a', arrived: true }] });
+    const changed = await app.inject({ url, headers });
+    expect(changed.statusCode).toBe(200);
+    expect(changed.headers.etag).not.toBe(etag);
+    expect(changed.json().items[0].arrived).toBe(true);
+    const other = await app.inject({ url: url + '&includeMountedSeibans=true', headers });
+    expect(other.statusCode).toBe(200);
+    expect(other.headers.etag).not.toBe(etag);
+  });
+
+  it('keeps Vary identical between compressed 200 and 304 responses while preserving existing Vary values', async () => {
+    const compressedApp = Fastify();
+    await compressedApp.register(compress, { global: true, threshold: 1024, encodings: ['gzip', 'br'] });
+    compressedApp.addHook('onRequest', async (_request, reply) => {
+      reply.header('Vary', 'Origin');
+    });
+    const clientDevice = { id: 'device-1', apiKey: 'key-1', name: 'terminal-1', location: 'site-a', statusClientId: null };
+    const scope = { deviceScopeKey: 'site-a - terminal-1', siteKey: 'site-a', deviceName: 'terminal-1', infraHost: 'terminal-1', credentialIdentity: { clientDeviceId: 'device-1', apiKey: 'key-1', statusClientId: null }, canProxyOtherDevices: false } as unknown as StandardLocationScopeContext;
+    await registerProductionScheduleGrindingPlanningBoardRoute(compressedApp, {
+      requireClientDevice: async (rawClientKey) => ({ clientKey: String(rawClientKey ?? ''), clientDevice }),
+      resolveLocationScopeContext: () => scope,
+      resolveTargetLocation: ({ actorLocation }) => actorLocation,
+      leaderboardShellSnapshotStore: createInMemoryLeaderboardShellSnapshotStore({ defaultTtlMs: 60_000 })
+    });
+    const largePage = { items: Array.from({ length: 80 }, (_, index) => ({ itemId: `item-${index}`, note: 'x'.repeat(30) })), nextCursor: null, snapshotId: 'snap-1' };
+    mocks.get.mockResolvedValue(largePage);
+    try {
+      const first = await compressedApp.inject({ url, headers: { ...optIn, 'accept-encoding': 'gzip' } });
+      expect(first.statusCode).toBe(200);
+      expect(first.headers['content-encoding']).toBe('gzip');
+      const same = await compressedApp.inject({ url, headers: { ...optIn, 'accept-encoding': 'gzip', 'if-none-match': String(first.headers.etag) } });
+      expect(same.statusCode).toBe(304);
+      expect(first.headers.vary).toBe(same.headers.vary);
+      expect(String(same.headers.vary).toLowerCase().split(',').map((v) => v.trim())).toEqual([
+        'origin', 'x-client-key', 'x-planning-board-conditional', 'accept-encoding'
+      ]);
+    } finally {
+      await compressedApp.close();
+    }
   });
 });
