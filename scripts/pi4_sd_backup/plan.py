@@ -14,6 +14,7 @@ from pathlib import Path
 from typing import Iterable, Mapping, Sequence
 
 BACKUP_TAG = "pi4-sd"
+VALID_STORAGE_TYPES = ("sd", "ssd")
 PARTS = ("table", "boot", "root")
 # Only the partition table is still read as a stream. boot.tar and root.tar are the
 # names of the tar streams that runs before 2026-12 stored; restore still reads them.
@@ -45,6 +46,14 @@ ROOT_EXCLUDES = (
     "/swapfile",
     "/var/swap",
     "/lost+found",
+)
+SSD_ROOT_EXCLUDES = (
+    "/home/*/.config/chromium/*/Cache",
+    "/home/*/.config/chromium/*/Code Cache",
+    "/home/*/.config/chromium/*/GPUCache",
+    "/home/*/.config/chromium/*/IndexedDB",
+    "/home/*/.config/chromium/*/Service Worker",
+    "/home/*/.config/chromium/*/CacheStorage",
 )
 
 # Archive mode with hard links, numeric owners, and no crossing into other
@@ -81,6 +90,7 @@ class Target:
     host: str
     address: str
     user: str
+    storage_type: str = "sd"
 
 
 def load_targets(raw: str) -> list[Target]:
@@ -102,10 +112,15 @@ def load_targets(raw: str) -> list[Target]:
             raise PlanError(f"invalid address for {host}")
         if not USER_PATTERN.match(user):
             raise PlanError(f"invalid SSH user for {host}")
+        storage_type = record.get("storage_type")
+        if storage_type is None:
+            storage_type = "sd"
+        if not isinstance(storage_type, str) or storage_type not in VALID_STORAGE_TYPES:
+            raise PlanError(f"invalid storage_type for {host}: {storage_type!r}")
         if host in seen:
             raise PlanError(f"duplicate host: {host}")
         seen.add(host)
-        targets.append(Target(host=host, address=address, user=user))
+        targets.append(Target(host=host, address=address, user=user, storage_type=storage_type))
     return targets
 
 
@@ -197,12 +212,14 @@ def rsync_args(
         raise PlanError("rsync bwlimit must be non-negative")
     _check_ssh_user(ssh_user)
     host = f"[{target.address}]" if ":" in target.address else target.address
-    excludes = [f"--exclude={path}" for path in ROOT_EXCLUDES] if part == "root" else []
+    excludes = ROOT_EXCLUDES if part == "root" else ()
+    if part == "root" and target.storage_type == "ssd":
+        excludes += SSD_ROOT_EXCLUDES
     return [
         *RSYNC_COMMON,
         *([f"--bwlimit={bwlimit}"] if bwlimit else []),
         *RSYNC_PART_OPTIONS[part],
-        *excludes,
+        *(f"--exclude={path}" for path in excludes),
         "--rsync-path=sudo -n rsync",
         "--rsh=" + " ".join(["runuser", "-u", ssh_user, "--", "ssh", *SSH_OPTIONS]),
         f"{target.user}@{host}:{REMOTE_SOURCES[part]}",

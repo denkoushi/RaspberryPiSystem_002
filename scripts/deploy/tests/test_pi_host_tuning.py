@@ -1,5 +1,6 @@
 import importlib.util
 import os
+import unittest
 from pathlib import Path
 from unittest import mock
 
@@ -12,6 +13,25 @@ ROLES = ROOT / "infrastructure/ansible/roles"
 
 def _text(path: str) -> str:
     return (ROLES / path).read_text()
+
+
+class KioskJournaldTest(unittest.TestCase):
+    def test_persistent_journal_limits(self):
+        tasks = yaml.safe_load(_text("release_kiosk/tasks/host-journald.yml"))[0]["block"]
+        content = next(task["ansible.builtin.copy"]["content"] for task in tasks
+                       if task.get("ansible.builtin.copy", {}).get("dest") ==
+                       "/etc/systemd/journald.conf.d/50-raspi-persistent.conf")
+        template = Environment(keep_trailing_newline=True).from_string(content)
+        original = """# Managed by Ansible (roles/release_kiosk/tasks/host-journald.yml).
+[Journal]
+Storage=persistent
+SystemMaxUse=200M
+SystemKeepFree=1G
+SyncIntervalSec=5m
+"""
+        self.assertEqual(template.render(), original)
+        self.assertEqual(template.render(kiosk_storage_type="sd"), original)
+        self.assertEqual(template.render(kiosk_storage_type="ssd"), original.replace("200M", "2G"))
 
 
 def test_pi5_cgroup_memory_is_imported_after_journald_and_env_gated():
@@ -31,7 +51,8 @@ def test_pi5_cgroup_memory_is_imported_after_journald_and_env_gated():
     assert "rescue:" in body
 
 
-def test_pi5_cgroup_env_is_forwarded_and_validated():
+def test_pi5_cgroup_env_is_forwarded_and_validated(monkeypatch):
+    monkeypatch.syspath_prepend(str(ROOT / "scripts/deploy"))
     spec = importlib.util.spec_from_file_location("standard_release", ROOT / "scripts/deploy/standard-ansible-release.py")
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)

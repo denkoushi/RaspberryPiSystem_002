@@ -103,7 +103,22 @@
         - plan.py
         - runner.py
 
-    - name: Write the kiosk list the backup reads (host, address, SSH user; no secrets)
+    - name: Validate kiosk_storage_type for backup targets before writing targets.json
+      ansible.builtin.assert:
+        that:
+          - >-
+            (hostvars[item].kiosk_storage_type is not defined)
+            or (hostvars[item].kiosk_storage_type is none)
+            or (
+              hostvars[item].kiosk_storage_type is string
+              and hostvars[item].kiosk_storage_type in ['sd', 'ssd']
+            )
+        fail_msg: >-
+          Invalid kiosk_storage_type for {{ item }}:
+          {{ hostvars[item].kiosk_storage_type | default('undefined') | to_json }} (expected 'sd' or 'ssd')
+      loop: "{{ groups['kiosk'] | difference(pi4_sd_backup_excluded_hosts) }}"
+
+    - name: Write the kiosk list the backup reads (host, address, SSH user, optional storage type)
       ansible.builtin.copy:
         dest: "{{ pi4_sd_backup_targets_file }}"
         owner: root
@@ -112,7 +127,7 @@
         content: |
           [
           {% for kiosk in groups['kiosk'] | difference(pi4_sd_backup_excluded_hosts) %}
-            {"host": {{ kiosk | to_json }}, "address": {{ hostvars[kiosk].ansible_host | to_json }}, "user": {{ hostvars[kiosk].ansible_user | to_json }}}{{ "," if not loop.last else "" }}
+            {"host": {{ kiosk | to_json }}, "address": {{ hostvars[kiosk].ansible_host | to_json }}, "user": {{ hostvars[kiosk].ansible_user | to_json }}{% if hostvars[kiosk].kiosk_storage_type is defined and hostvars[kiosk].kiosk_storage_type is not none and hostvars[kiosk].kiosk_storage_type != 'sd' %}, "storage_type": {{ hostvars[kiosk].kiosk_storage_type | to_json }}{% endif %}}{{ "," if not loop.last else "" }}
           {% endfor %}
           ]
 

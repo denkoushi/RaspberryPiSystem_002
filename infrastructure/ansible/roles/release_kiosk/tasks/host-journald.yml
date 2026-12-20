@@ -29,7 +29,7 @@
           # Managed by Ansible (roles/release_kiosk/tasks/host-journald.yml).
           [Journal]
           Storage=persistent
-          SystemMaxUse=200M
+          SystemMaxUse={{ '2G' if (kiosk_storage_type | default('sd')) == 'ssd' else '200M' }}
           SystemKeepFree=1G
           SyncIntervalSec=5m
       register: release_kiosk_journald_dropin

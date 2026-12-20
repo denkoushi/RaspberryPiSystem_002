@@ -10,7 +10,7 @@ update-frequency: medium
 
 # Pi4 SD-card backup and card replacement Runbook
 
-Once a week the Business Pi5 backs up every Pi4 kiosk's SD card to its own SSD and then copies the backup to Google Drive. Since the change decided on 2026-12-13, the Pi5 keeps a plain copy (mirror) of each kiosk under `/var/lib/raspi-pi4-sd-backup/mirror/<host>` and fetches only changed files with rsync, then snapshots the mirror with restic. When a card dies, the Pi5 writes that kiosk's latest backup from its SSD onto a new card, which takes minutes over the LAN, and the card goes back into the same kiosk. The Drive copy is used only when the Pi5 itself is lost. The design and the identity rule are in [ADR-20260930](../decisions/ADR-20260930-pi4-sd-card-backup.md).
+Once a week the Business Pi5 backs up each Pi4 kiosk's boot drive to its own SSD and then copies the backup to Google Drive. Since the change decided on 2026-12-13, the Pi5 keeps a plain copy (mirror) of each kiosk under `/var/lib/raspi-pi4-sd-backup/mirror/<host>` and fetches only changed files with rsync, then snapshots the mirror with restic. When a card dies, the Pi5 writes that kiosk's latest backup from its SSD onto a new card, which takes minutes over the LAN, and the card goes back into the same kiosk. The Drive copy is used only when the Pi5 itself is lost. The design and the identity rule are in [ADR-20260930](../decisions/ADR-20260930-pi4-sd-card-backup.md).
 
 Warnings that a card is failing come from the status-agent SD health logs (see [status-agent guide](../guides/status-agent.md) section 5). A kiosk that stops reporting entirely triggers the heartbeat alert (section 5.2).
 
@@ -21,7 +21,9 @@ This is not part of the standard fleet deploy. Run it on the Pi5 from a clean ch
     cd /opt/RaspberryPiSystem_002/infrastructure/ansible
     ansible-playbook playbooks/deploy-pi4-sd-backup.yml --limit raspberrypi5
 
-This installs `/opt/raspi-pi4-sd-backup` and rsync, creates the root-only directory `/var/lib/raspi-pi4-sd-backup` for the repository and the mirrors (about 7 GB per kiosk), writes `/etc/raspi-pi4-sd-backup/targets.json` from the `kiosk` inventory group minus `pi4_sd_backup_excluded_hosts` (raspi4-assembly-02 is on a mobile router at about 15 KB/s and timed out on 2026-10-27), and installs the backup service, its failure-alert service, and a timer. The timer is disabled unless `-e pi4_sd_backup_timer_enabled=true` is passed; pass it on every update once the timer is in use. Run the playbook again after adding or removing a kiosk in the inventory.
+This installs `/opt/raspi-pi4-sd-backup` and rsync, creates the root-only directory `/var/lib/raspi-pi4-sd-backup` for the repository and the mirrors (about 7 GB per kiosk), writes `/etc/raspi-pi4-sd-backup/targets.json` from the `kiosk` inventory group minus `pi4_sd_backup_excluded_hosts` (raspi4-assembly-02 is on a mobile router at about 15 KB/s and timed out on 2026-10-27), and installs the backup service, its failure-alert service, and a timer. The timer is disabled unless `-e pi4_sd_backup_timer_enabled=true` is passed; pass it on every update once the timer is in use. Run the playbook again after adding or removing a kiosk or changing its storage type in the inventory.
+
+For SSD-booted kiosks (`kiosk_storage_type: ssd`), the root backup also skips each Chromium profile's `Cache`, `Code Cache`, `GPUCache`, `IndexedDB`, `Service Worker`, and `CacheStorage` directories. On the next sync, rsync's `--delete-excluded` removes these directories from the Pi5 mirror. A restore from that backup cannot recover unsynced data held in IndexedDB.
 
 ## First backup and enabling the weekly timer
 
@@ -50,7 +52,7 @@ When every kiosk shows a backup, enable the Sunday 12:00 JST timer:
 
 ## Replacing a dead card
 
-You need a new card at least as large as the kiosk's used space (`list` shows the size). A card of the same size as the old one is safest. You also need a USB card reader plugged into the Pi5, or the Pi5's own SD slot (it boots from its SSD, so the slot is free).
+You need a new card at least as large as the kiosk's used space (`list` shows the size). A card of the same size as the old one is safest. For an SSD-booted kiosk (`kiosk_storage_type: ssd`), use a replacement USB SSD instead; if you restore onto a different media type than before, update `kiosk_storage_type` in `inventory.yml` and re-run `deploy-pi4-sd-backup.yml` (with `-e pi4_sd_backup_timer_enabled=true` when the timer is in use) and the kiosk's standard release so both backup exclusions and journald limits match. You also need a USB card reader plugged into the Pi5, or the Pi5's own SD slot (it boots from its SSD, so the slot is free).
 
 1. Take the dead card out of the kiosk. From now on it must never go back into any device, because the restored card carries the same terminal identity. Destroy it or label it clearly.
 2. Put the new card in the USB reader on the Pi5 and find its device name. Pick the disk whose size matches the card and whose transport is `usb`, for example `/dev/sdb`. A card in the Pi5's built-in slot shows as `/dev/mmcblk0` with transport `mmc`. The Pi5's own SSD holds `/` and is refused anyway. If the desktop mounted the card under `/media`, unmount it first with `udisksctl unmount -b <partition>`.

@@ -39,7 +39,7 @@ M0（2026-11-01）で各ホストの `free -m` を読み取り専用で確認し
 | 動かしてはいけないもの | Pi5 の API / Web / Postgres / gateway を追加しない。標準の端末 agent 以外のコンテナを便宜的に同居させない。許可された業務 agent は上記3種類である（[release defaults](../../infrastructure/ansible/roles/release_kiosk/defaults/main.yml)）。 |
 | 常時の実測メモリ | total 約3.7GB、used 約0.8〜1.4GB、available 約2.4〜3.0GB。swap は未測定。 |
 | 更新中のメモリ | 未測定。標準更新は1台約8分。 |
-| 保存先 | SD 保護を考慮する。journald は再起動を越えて残し、`SystemMaxUse=200M`、`SystemKeepFree=1G` とする（[host-journald.yml](../../infrastructure/ansible/roles/release_kiosk/tasks/host-journald.yml)）。Docker の NFC・トルクのデータ volume も書き込み先である（上記 client compose）。ログを失う読み取り専用化を無条件に適用しない。 |
+| 保存先 | SD 保護を考慮する。journald は再起動を越えて残し、SD 起動では `SystemMaxUse=200M`、SSD 起動（`kiosk_storage_type: ssd`）では `SystemMaxUse=2G` とする。どちらも `SystemKeepFree=1G` とする（[host-journald.yml](../../infrastructure/ansible/roles/release_kiosk/tasks/host-journald.yml)）。Docker の NFC・トルクのデータ volume も書き込み先である（上記 client compose）。ログを失う読み取り専用化を無条件に適用しない。 |
 
 ## Pi3
 
