@@ -4501,12 +4501,8 @@ class Pi5CanonicalStandardRouteTests(unittest.TestCase):
             for task in runtime
             if task["name"] == "Define the expected Business Hermes runtime environment"
         )["ansible.builtin.set_fact"]["business_hermes_candidate_env_expected_service_lines"]
-        self.assertTrue(
-            any(
-                line.startswith("BUSINESS_HERMES_TIMEOUT_MS=")
-                for line in expected
-            )
-        )
+        # The guide deadline is read only by the API, so changing it must not block a release.
+        self.assertFalse(any(line.startswith("BUSINESS_HERMES_TIMEOUT_MS=") for line in expected))
         self.assertFalse(any(line.startswith("BUSINESS_HERMES_CHAT_TIMEOUT_MS=") for line in expected))
         self.assertFalse(any(line.startswith("BUSINESS_HERMES_EGRESS_TIMEOUT_MS=") for line in expected))
 
