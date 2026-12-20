@@ -59,4 +59,10 @@ it('applies the 10 MiB limit after replacement', async () => {
 it('keeps an existing UUID and replaces other event keys with UUID v4', () => {
   expect(resolvePhotoBorrowRecordId(input.clientRecordId)).toBe(input.clientRecordId);
   expect(resolvePhotoBorrowRecordId('nfc:123')).toMatch(/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/i);
+  const spy = vi.spyOn(crypto, 'randomUUID').mockImplementation(() => { throw new Error('unavailable'); });
+  try {
+    expect(resolvePhotoBorrowRecordId('nfc:456')).toMatch(/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/i);
+  } finally {
+    spy.mockRestore();
+  }
 });
