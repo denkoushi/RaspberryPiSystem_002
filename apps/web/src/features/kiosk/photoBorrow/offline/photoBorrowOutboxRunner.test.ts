@@ -120,3 +120,22 @@ it('serializes competing submissions at capacity and recovers after rejection', 
   expect(results[50]).toMatchObject({ status: 'rejected', reason: new Error('未送信の上限に達しました') });
   expect(await runner.refresh()).toHaveLength(50);
 });
+
+it('saves a new capture without waiting for an in-flight backlog upload', async () => {
+  online = false;
+  await runner.submit({ ...input, employeeTagUid: 'FIRST' }, '2026-12-01T00:00:00Z');
+  online = true;
+  let finishFirst!: (loan: { id: string }) => void;
+  api.photoBorrow
+    .mockImplementationOnce(() => new Promise(resolve => { finishFirst = resolve; }))
+    .mockRejectedValueOnce({ isAxiosError: true });
+  const flushing = runner.flush();
+  await vi.waitFor(() => expect(api.photoBorrow).toHaveBeenCalledTimes(1));
+  const second = await runner.submit({ ...input, employeeTagUid: 'SECOND' }, '2026-12-02T00:00:00Z');
+  expect(second.status).toBe('pending');
+  expect(records.size).toBe(2);
+  api.photoBorrow.mockResolvedValueOnce({ id: 'loan-2' });
+  finishFirst({ id: 'loan-1' });
+  await flushing;
+  expect(records.size).toBe(0);
+});

@@ -34,6 +34,8 @@ import { KioskReturnPage } from './KioskReturnPage';
 import type { Loan } from '../../api/types';
 import type { AxiosError } from 'axios';
 
+const PHOTO_BORROW_TAG_LOOKUP_TIMEOUT_MS = 3_000;
+
 export function KioskPhotoBorrowPage() {
   useKioskConfig(); // 初期設定取得（キャッシュ用途）
   const resolvedClientKey = getResolvedClientKey();
@@ -253,7 +255,7 @@ export function KioskPhotoBorrowPage() {
         try {
           // APIで計測機器タグなら計測機器持出ページへ遷移
           const instrument = offlineEnabled
-            ? await getMeasuringInstrumentByTagUid(nfcEvent.uid, { timeout: 3_000 })
+            ? await getMeasuringInstrumentByTagUid(nfcEvent.uid, { timeout: PHOTO_BORROW_TAG_LOOKUP_TIMEOUT_MS })
             : await getMeasuringInstrumentByTagUid(nfcEvent.uid);
           if (!pageMountedRef.current) return;
           if (instrument) {
@@ -267,7 +269,7 @@ export function KioskPhotoBorrowPage() {
 
         try {
           const rigging = offlineEnabled
-            ? await getRiggingGearByTagUid(nfcEvent.uid, { timeout: 3_000 })
+            ? await getRiggingGearByTagUid(nfcEvent.uid, { timeout: PHOTO_BORROW_TAG_LOOKUP_TIMEOUT_MS })
             : await getRiggingGearByTagUid(nfcEvent.uid);
           if (!pageMountedRef.current) return;
           if (rigging) {

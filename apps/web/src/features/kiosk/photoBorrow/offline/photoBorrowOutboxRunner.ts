@@ -2,8 +2,8 @@ import { isAxiosError } from 'axios';
 
 import { getResolvedClientKey, photoBorrow } from '../../../../api/client';
 import { getApiErrorMessage } from '../../../../api/errors';
-import { isRetryableHttpError } from '../../../../lib/retryable-http-error';
 import { isKioskOffline } from '../../connectivity/kioskConnectivityState';
+import { isRetryableLoanError } from '../../loan/offline/loanOutboxRunner';
 
 import { photoBorrowOfflineQueueStore, resolvePhotoBorrowRecordId } from './photoBorrowOfflineQueueStore';
 import { setStoredPhotoBorrowOutboxRecords } from './photoBorrowOutboxPresence';
@@ -12,10 +12,6 @@ import type { PhotoBorrowQueueRecord } from './photoBorrowOfflineQueueStore';
 import type { PhotoBorrowPayload } from '../../../../api/domains/tools';
 
 export const PHOTO_BORROW_OUTBOX_TIMEOUT_MS = 15_000;
-
-export function isRetryablePhotoBorrowError(error: unknown) {
-  return !(isAxiosError(error) && error.code === 'ERR_CANCELED') && isRetryableHttpError(error);
-}
 
 const offline = () => (typeof navigator !== 'undefined' && navigator.onLine === false) || isKioskOffline();
 
@@ -28,10 +24,13 @@ function send({ employeeTagUid, photoData, clientId, note }: PhotoBorrowPayload,
 export function createPhotoBorrowOutboxRunner(store = photoBorrowOfflineQueueStore) {
   const listeners = new Set<(records: PhotoBorrowQueueRecord[]) => void>();
   const sentListeners = new Set<() => void>();
-  let tail = Promise.resolve();
-  function enqueue<T>(operation: () => Promise<T>) {
-    const result = tail.then(operation);
-    tail = result.then(() => undefined, () => undefined);
+  const inFlight = new Set<string>();
+  let storageTail = Promise.resolve();
+  let draining: Promise<void> | undefined;
+
+  function withStorage<T>(operation: () => Promise<T>) {
+    const result = storageTail.then(operation);
+    storageTail = result.then(() => undefined, () => undefined);
     return result;
   }
 
@@ -41,70 +40,105 @@ export function createPhotoBorrowOutboxRunner(store = photoBorrowOfflineQueueSto
     return saved;
   }
 
-  async function refresh() {
+  async function refreshUnlocked() {
     const records = await store.list();
     setStoredPhotoBorrowOutboxRecords(records.length > 0);
     listeners.forEach(listener => listener(records));
     return records;
   }
 
-  async function drain() {
-    if (offline()) return;
-    // The shared store lists records in scannedAt order.
-    for (const record of await refresh()) {
-      if (offline()) break;
-      if (record.status !== 'pending') continue;
+  async function drainLoop() {
+    while (!offline()) {
+      const next = await withStorage(async () => {
+        const records = await refreshUnlocked();
+        const candidate = records.find(item => item.status === 'pending' && !inFlight.has(item.clientRecordId));
+        if (candidate) inFlight.add(candidate.clientRecordId);
+        return candidate;
+      });
+      if (!next) break;
       try {
-        await send(record, record.clientRecordId);
+        await send(next, next.clientRecordId);
       } catch (error) {
-        if (isRetryablePhotoBorrowError(error)) break;
-        if (!isAxiosError(error)) throw error;
+        if (isRetryableLoanError(error)) {
+          inFlight.delete(next.clientRecordId);
+          break;
+        }
+        if (!isAxiosError(error)) {
+          inFlight.delete(next.clientRecordId);
+          throw error;
+        }
         const status = error.response?.status;
-        if (!status || status < 400 || status >= 500) throw error;
+        if (!status || status < 400 || status >= 500) {
+          inFlight.delete(next.clientRecordId);
+          throw error;
+        }
         const message = getApiErrorMessage(error, '', { responseOnly: true }).trim();
-        await put({
-          ...record, status: 'needs_check',
-          message: message || '登録内容を確認してください'
+        await withStorage(async () => {
+          const current = (await store.list()).find(item => item.clientRecordId === next.clientRecordId);
+          if (current) {
+            await put({
+              ...current, status: 'needs_check',
+              message: message || '登録内容を確認してください'
+            });
+          }
+          await refreshUnlocked();
+        }).finally(() => {
+          inFlight.delete(next.clientRecordId);
         });
-        await refresh();
         continue;
       }
-      await store.remove(record.clientRecordId);
+      await withStorage(async () => {
+        await store.remove(next.clientRecordId);
+        await refreshUnlocked();
+      }).finally(() => {
+        inFlight.delete(next.clientRecordId);
+      });
       sentListeners.forEach(listener => listener());
-      await refresh();
     }
   }
 
+  function flush() {
+    if (!draining) {
+      draining = drainLoop().finally(() => {
+        draining = undefined;
+      });
+    }
+    return draining;
+  }
+
   return {
-    submit(input: PhotoBorrowPayload, scannedAt = new Date().toISOString()) {
+    async submit(input: PhotoBorrowPayload, scannedAt = new Date().toISOString()) {
       const clientRecordId = resolvePhotoBorrowRecordId(input.idempotencyKey);
-      return enqueue(async () => {
-        if (!offline()) {
-          try {
-            const loan = await send(input, clientRecordId);
-            sentListeners.forEach(listener => listener());
-            return { status: 'sent', loan } as const;
-          } catch (error) {
-            if (!isRetryablePhotoBorrowError(error)) throw error;
-          }
+      if (!offline()) {
+        try {
+          const loan = await send(input, clientRecordId);
+          sentListeners.forEach(listener => listener());
+          return { status: 'sent', loan } as const;
+        } catch (error) {
+          if (!isRetryableLoanError(error)) throw error;
         }
+      }
+      return withStorage(async () => {
         const record = await put({ ...input, clientRecordId, scannedAt, status: 'pending' });
-        await refresh();
+        await refreshUnlocked();
         return { status: 'pending', record } as const;
       });
     },
-    flush: () => enqueue(drain),
-    refresh: () => enqueue(refresh),
-    retry: (id: string) => enqueue(async () => {
-      const record = (await store.list()).find(item => item.clientRecordId === id);
-      if (record?.status !== 'needs_check') return;
-      await put({ ...record, status: 'pending', message: undefined });
-      await refresh();
-      await drain();
-    }),
-    remove: (id: string) => enqueue(async () => {
+    flush,
+    refresh: () => withStorage(refreshUnlocked),
+    async retry(id: string) {
+      const updated = await withStorage(async () => {
+        const record = (await store.list()).find(item => item.clientRecordId === id);
+        if (record?.status !== 'needs_check') return false;
+        await put({ ...record, status: 'pending', message: undefined });
+        await refreshUnlocked();
+        return true;
+      });
+      if (updated) await flush();
+    },
+    remove: (id: string) => withStorage(async () => {
       await store.remove(id);
-      await refresh();
+      await refreshUnlocked();
     }),
     subscribe(listener: (records: PhotoBorrowQueueRecord[]) => void) {
       listeners.add(listener);
