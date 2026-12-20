@@ -68,13 +68,23 @@ def palm_crop(box):
     return crop_matrix(box[0], box[1], rotation(box[4] - box[2]), 2.6, -0.5)
 
 
-def tracking_crop(points):
+def tracking_crop(points, displacement=None):
     # hand_landmarks_to_rect_calculator.cc uses a subset and weights MCP 9 twice.
     xy = points[:, :2]
     axes = rotation((xy[5] + 2 * xy[9] + xy[13]) * 0.25 - xy[0])
     local = xy[[0, 1, 2, 3, 5, 6, 9, 10, 13, 14, 17, 18]] @ axes
     lo, hi = local.min(axis=0), local.max(axis=0)
-    return crop_matrix(axes @ ((lo + hi) * 0.5), hi - lo, axes, 2.0, -0.1)
+    center = axes @ ((lo + hi) * 0.5)
+    size = hi - lo
+    scale = 2.0
+    if displacement is not None:
+        speed = np.hypot(*displacement)
+        side = max(size)
+        if speed > 0 and side > 0:
+            center += displacement * min(0.55, 0.35 * side / speed)
+            amount = min(1.0, max(0.0, (speed / side - 0.05) / 0.3))
+            scale += 0.45 * amount * amount * (3 - 2 * amount)
+    return crop_matrix(center, size, axes, scale, -0.1)
 
 
 def project(points, matrix):
@@ -96,11 +106,13 @@ class Model:
         self.outputs = [d["index"] for d in sorted(self.engine.get_output_details(), key=lambda d: d["name"])]
         self.side = int(inp["shape"][1])
         self.rgb = np.empty((self.side, self.side, 3), dtype=np.uint8)
+        self.rgb_cont = np.empty_like(self.rgb)
 
     def run(self, frame, matrix, border):
         cv2.warpAffine(frame, matrix, (self.side, self.side), dst=self.rgb,
                        flags=cv2.INTER_LINEAR | cv2.WARP_INVERSE_MAP, borderMode=border)
-        np.multiply(self.rgb[:, :, ::-1], np.float32(1 / 255), out=self.tensor()[0])
+        cv2.cvtColor(self.rgb, cv2.COLOR_BGR2RGB, dst=self.rgb_cont)
+        np.multiply(self.rgb_cont, np.float32(1 / 255), out=self.tensor()[0])
         self.engine.invoke()
         return [self.engine.get_tensor(i).ravel() for i in self.outputs]
 
@@ -117,7 +129,7 @@ class Tracker:
             palm = directory / "palm_detection_lite.tflite"
             hand = directory / "hand_landmark_lite.tflite"
         self.palm, self.hand = Model(palm, threads), Model(hand, threads)
-        self.crop = None
+        self.crop = self.previous_center = None
         self.world = []
         self.palm_calls = 0
 
@@ -125,6 +137,7 @@ class Tracker:
         height, width = frame.shape[:2]
         start = perf_counter()
         if self.crop is None:
+            self.previous_center = None
             self.palm_calls += 1
             side = max(width, height)
             matrix = np.array([[side / 192, 0, (width - side) / 2],
@@ -143,7 +156,7 @@ class Tracker:
         if timings is not None:
             timings["landmark"].append((end - start) * 1000)
         if presence[0] <= 0.5:
-            self.crop = None
+            self.crop = self.previous_center = None
             return []
         if len(rest) >= 2:
             # world_landmark_projection_calculator.cc: 切り出しの回転だけを戻す。
@@ -152,7 +165,11 @@ class Tracker:
             world[:, :2] = world[:, :2] @ axes.T
             self.world = world.tolist()
         points = project(raw.reshape(21, 3), self.crop)
-        self.crop = tracking_crop(points)
+        # 手首と指の付け根で測り、指先の開閉は移動に含めない。
+        center = points[[0, 5, 9, 13, 17], :2].mean(axis=0)
+        displacement = None if self.previous_center is None else center - self.previous_center
+        self.crop = tracking_crop(points, displacement)
+        self.previous_center = center
         points /= (width, height, width)
         if timings is not None:
             timings["project_track"].append((perf_counter() - end) * 1000)

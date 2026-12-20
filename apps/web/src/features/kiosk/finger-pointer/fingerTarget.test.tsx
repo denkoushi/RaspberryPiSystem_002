@@ -92,3 +92,20 @@ it('recognizes common danger variants, pressed danger tone and visible deletion 
   </>);
   expect(Array.from(container.querySelectorAll('button'), isDangerous)).toEqual([true, true, true, true, false]);
 });
+
+it('uses board rectangles in gaps without bypassing visibility or direct hits', () => {
+  const { a, b } = buttons();
+  const board = a.parentElement!;
+  a.dataset.fingerValue = '1';
+  b.dataset.fingerValue = '2';
+  at.mockClear();
+  expect(fingerTarget(53, 30, null, board)).toBe(b);
+  expect(at).toHaveBeenCalledTimes(2);
+  expect(fingerTarget(53, 30, a, board)).toBe(a);
+  expect(fingerTarget(54, 30, a, board)).toBe(b);
+  expect(fingerTarget(119, 30, b, board)).toBeNull();
+  b.disabled = true;
+  expect(fingerTarget(53, 30, null, board)).toBe(a);
+  at.mockReturnValue(document.body);
+  expect(fingerTarget(53, 30, a, board)).toBeNull();
+});

@@ -36,7 +36,8 @@ export function stillVisible(el: HTMLElement, board: HTMLElement | null, x: numb
   return !!hit && el.contains(hit);
 }
 
-const offsets = [12, 24].flatMap((radius) => Array.from({ length: 8 }, (_, i) => {
+export const SNAP_RADIUS = 24;
+const offsets = [12, SNAP_RADIUS].flatMap((radius) => Array.from({ length: 8 }, (_, i) => {
   const angle = i * Math.PI / 4;
   return { x: radius * Math.cos(angle), y: radius * Math.sin(angle) };
 }));
@@ -46,12 +47,24 @@ export function fingerTarget(x: number, y: number, current: HTMLElement | null, 
   const at = (px: number, py: number) => document.elementFromPoint(px, py)?.closest<HTMLElement>(targets);
   const direct = at(x, y);
   if (direct && available(direct, board)) return direct;
+  if (board) {
+    // 隙間だけで前のタイルを優先。直撃は常に上の判定を使う。
+    const nearby = [];
+    for (const tile of board.querySelectorAll<HTMLElement>('[data-finger-value]')) {
+      const gap = distance(tile.getBoundingClientRect(), x, y);
+      if (gap <= SNAP_RADIUS) nearby.push({ tile, gap });
+    }
+    nearby.sort((a, b) => a.gap - b.gap);
+    const held = nearby.find(({ tile, gap }) => tile === current && gap <= 16);
+    if (held && held.gap <= nearby[0].gap + 4 && stillVisible(held.tile, board, x, y)) return held.tile;
+    return nearby.find(({ tile }) => stillVisible(tile, board, x, y))?.tile ?? null;
+  }
   if (current && distance(current.getBoundingClientRect(), x, y) <= 16 && stillVisible(current, board, x, y)) {
     return current;
   }
 
   let nearest: HTMLElement | null = null;
-  let best = 24;
+  let best = SNAP_RADIUS;
   const seen = new Set<HTMLElement>();
   for (const offset of offsets) {
     const candidate = at(x + offset.x, y + offset.y);

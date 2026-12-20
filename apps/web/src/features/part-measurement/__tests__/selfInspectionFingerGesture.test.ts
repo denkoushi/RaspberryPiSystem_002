@@ -314,10 +314,10 @@ it.each([true, false])('keeps the agent target at the onset of finger approach (
   expect(frame(approachingPalm(0.025, 0.07), 264).target).toBe(b);
   for (let i = 0; i <= 7; i++) {
     const hit = frame(moved(i === 3 ? palm : pinch, 0.025), 297 + i * 33);
-    expect(hit).toMatchObject({ x: aim.x, target: aim.target, pinchStart: i === 6 });
+    expect(hit).toMatchObject({ x: aim.x, target: aim.target, pinchStart: i === 5 });
   }
   for (let i = 0; i <= 6; i++) {
-    expect(frame(i === 2 ? pinch : palm, 561 + i * 33).pinching).toBe(i < 6);
+    expect(frame(i === 2 ? pinch : palm, 561 + i * 33).pinching).toBe(i < 3);
   }
 });
 
@@ -325,8 +325,8 @@ it('selects the destination when the fingers keep approaching while moving betwe
   const { b, frame } = agentButtons(40);
   for (let i = 1; i <= 14; i++) frame(approachingPalm(i * 0.009, 0.15 - i * 0.007), (6 + i) * 33);
   const closed = moved(pinch, 14 * 0.009);
-  for (let i = 21; i < 27; i++) frame(closed, i * 33);
-  expect(frame(closed, 27 * 33)).toMatchObject({ target: b, pinchStart: true });
+  for (let i = 21; i < 26; i++) frame(closed, i * 33);
+  expect(frame(closed, 26 * 33)).toMatchObject({ target: b, pinchStart: true });
 });
 
 it('tolerates an isolated wrong fist or palm frame in a 190 ms agent hold', () => {
@@ -348,5 +348,70 @@ it.each(['capture', 'delivery'])('requires an open hand after an agent %s gap of
   for (let i = 0; i <= 9; i++) expect(frame(pinch, i * 33).pinchStart).toBe(false);
   for (let i = 10; i <= 16; i++) expect(frame(fist, i * 33).closeBoard).toBe(false);
   for (let i = 17; i <= 23; i++) frame(palm, i * 33);
-  for (let i = 24; i <= 30; i++) expect(frame(pinch, i * 33).pinchStart).toBe(i === 30);
+  for (let i = 24; i <= 30; i++) expect(frame(pinch, i * 33).pinchStart).toBe(i === 29);
+});
+
+it('separates agent press and release times', () => {
+  const { frame } = agentButtons(20);
+  expect(frame(pinch, 230).pinchProgress).toBe(0);
+  expect(frame(pinch, 300).pinchProgress).toBe(0.5);
+  expect(frame(pinch, 369).pinchStart).toBe(false);
+  expect(frame(pinch, 370)).toMatchObject({ pinchProgress: 1, pinchStart: true });
+  expect(frame(palm, 400).pinching).toBe(true);
+  expect(frame(palm, 479).pinching).toBe(true);
+  expect(frame(palm, 480)).toMatchObject({ pinching: false, pinchProgress: 0 });
+});
+
+it.each([[33, 66], [33, 81], [33, 55, 77]])('keeps only movement through one short miss starting at %i', (...times) => {
+  const { frame } = agentButtons(20);
+  const start = frame(palm, 230);
+  const end = times.pop()!;
+  for (const t of times) expect(frame({ ...palm, landmarks: [] }, 230 + t)).toBeNull();
+  const next = frame(moved(palm, 0.01), 230 + end);
+  if (end === 66) expect(next.x).toBeLessThan(start.x);
+  else expect(next.x).toBe(start.x);
+  for (let i = 1; i <= 7; i++) expect(frame(pinch, 230 + end + 33 * i).pinchStart).toBe(false);
+});
+
+it('accelerates the first stroke and damps fine adjustments only over a target', () => {
+  function shift(dx: number, target: HTMLElement | null) {
+    const gesture = createSelfInspectionFingerGesture();
+    const start = gesture({ ...palm, capturedAt: 0 }, 0, false, () => target)!;
+    return start.x - gesture({ ...moved(palm, dx), capturedAt: 33 }, 33, false)!.x;
+  }
+  const tile = document.createElement('div');
+  expect(shift(0.03, null)).toBeGreaterThan(30);
+  expect(shift(0.03, tile)).toBe(shift(0.03, null));
+  expect(shift(0.003, tile)).toBeLessThan(shift(0.003, null));
+});
+
+it('keeps alternating one-pixel camera jitter below one screen pixel after settling', () => {
+  const gesture = createSelfInspectionFingerGesture();
+  const xs = Array.from({ length: 90 }, (_, i) =>
+    gesture({ ...moved(palm, (i % 2) / 320), capturedAt: 33 * i }, 33 * i, false)!.x);
+  expect(Math.max(...xs.slice(30)) - Math.min(...xs.slice(30))).toBeLessThan(1);
+});
+
+it('preserves the current target for hysteresis across one missed agent frame', () => {
+  const gesture = createSelfInspectionFingerGesture();
+  const tile = document.createElement('div');
+  const seen: Array<HTMLElement | null> = [];
+  const resolve = (_x: number, _y: number, current: HTMLElement | null) => {
+    seen.push(current);
+    return tile;
+  };
+  gesture({ ...palm, capturedAt: 0 }, 0, false, resolve);
+  expect(gesture({ ...palm, landmarks: [], capturedAt: 33 }, 33, false, resolve)).toBeNull();
+  gesture({ ...moved(palm, 0.005), capturedAt: 66 }, 66, false, resolve);
+  expect(seen).toEqual([null, tile]);
+});
+
+it('evaluates settled state independently of target precision damping', () => {
+  const gesture = createSelfInspectionFingerGesture();
+  const tile = document.createElement('div');
+  const step = (hand: HandLandmarkerResult, at: number) => gesture({ ...hand, capturedAt: at }, at, false, () => tile)!;
+  for (let i = 0; i <= 4; i++) step(moved(palm, i * 0.015), i * 33);
+  for (let i = 5; i <= 9; i++) {
+    expect(step(moved(pinch, i * 0.015), i * 33).pinchStart).toBe(false);
+  }
 });

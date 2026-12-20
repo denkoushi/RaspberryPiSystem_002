@@ -5,7 +5,7 @@ import { clamp } from '../../../lib/number-utils';
 import { createSelfInspectionFingerGesture } from '../../part-measurement/selfInspectionFingerGesture';
 import { useSelfInspectionHandCamera } from '../../part-measurement/useSelfInspectionHandCamera';
 
-import { fingerTarget, isDangerous, stillVisible } from './fingerTarget';
+import { fingerTarget, isDangerous, SNAP_RADIUS, stillVisible } from './fingerTarget';
 
 import type { ReactNode, RefObject } from 'react';
 
@@ -88,12 +88,17 @@ function FingerPointer({ deviceId, board, onStop }: {
   const cursor = useRef<HTMLDivElement>(null);
   const outline = useRef<HTMLDivElement>(null);
   const hideTimer = useRef(0);
+  const missTimer = useRef(0);
   const idleTimer = useRef(0);
   const armTimer = useRef(0);
   const armed = useRef<{ target: HTMLElement; at: number } | null>(null);
   const readyAt = useRef(0);
 
+  const shown = useRef<{ target: HTMLElement; rect: DOMRect; armed: boolean } | null>(null);
+
   function disarm() {
+    if (!armed.current) return;
+    shown.current = null;
     armed.current = null;
     window.clearTimeout(armTimer.current);
     if (outline.current) outline.current.style.borderColor = '#38bdf8';
@@ -107,13 +112,21 @@ function FingerPointer({ deviceId, board, onStop }: {
 
   function showTarget(target: HTMLElement | null) {
     const box = outline.current!;
-    box.hidden = !target;
-    if (!target) return;
+    if (box.hidden !== !target) box.hidden = !target;
+    if (!target) {
+      shown.current = null;
+      return;
+    }
     const rect = target.getBoundingClientRect();
+    const highlight = armed.current?.target === target;
+    const last = shown.current;
+    if (last?.target === target && last.armed === highlight && last.rect.left === rect.left &&
+        last.rect.top === rect.top && last.rect.width === rect.width && last.rect.height === rect.height) return;
+    shown.current = { target, rect, armed: highlight };
     box.style.transform = `translate(${rect.left - 4}px, ${rect.top - 4}px)`;
     box.style.width = `${rect.width + 8}px`;
     box.style.height = `${rect.height + 8}px`;
-    box.style.borderColor = armed.current?.target === target ? '#ef4444' : '#38bdf8';
+    box.style.borderColor = highlight ? '#ef4444' : '#38bdf8';
   }
 
   function click(target: HTMLElement, now: number) {
@@ -127,29 +140,58 @@ function FingerPointer({ deviceId, board, onStop }: {
     dispatchClick(target);
   }
 
-  // ならした検出間隔をかけて判定位置まで動かし、次の位置は先読みしない。
-  const motion = useRef({ active: false, pinching: false, shownPinch: false, at: 0, duration: 0, px: 0, py: 0, fromX: 0, fromY: 0, x: 0, y: 0 });
+  // 判定座標(px, py)と表示座標(x, y)は分け、予測値を次の速度計算にも使わない。
+  const motion = useRef({
+    active: false, request: 0, at: 0, duration: 0, px: 0, py: 0, fromX: 0, fromY: 0, x: 0, y: 0,
+    capturedAt: undefined as number | undefined, vx: 0, vy: 0, predict: false, progress: 0, shownProgress: -1
+  });
+
+  function stopMotion() {
+    const m = motion.current;
+    if (m.request) cancelAnimationFrame(m.request);
+    m.request = 0;
+    m.active = false;
+    m.predict = false;
+    m.vx = m.vy = 0;
+  }
+
+  function clearLost(now: number, hideCursor: boolean) {
+    window.clearTimeout(missTimer.current);
+    missTimer.current = 0;
+    stopMotion();
+    if (hideCursor && cursor.current) cursor.current.hidden = true;
+    disarm();
+    board.current?.onFrame(null, now);
+    if (outline.current) showTarget(null);
+  }
+
+  function step() {
+    const m = motion.current;
+    m.request = 0;
+    if (!m.active || !cursor.current) return;
+    const elapsed = performance.now() - m.at;
+    const a = m.duration ? clamp(elapsed / m.duration, 0, 1) : 1;
+    // 吸着範囲(24px)より先へ描画を進めない。上限に達したらその位置で止める。
+    const speed = Math.hypot(m.vx, m.vy);
+    const maxLead = m.predict && speed > 0 ? Math.min(12, SNAP_RADIUS / speed) : 0;
+    const lead = maxLead > 0 ? clamp(elapsed - m.duration, 0, maxLead) : 0;
+    const x = clamp(m.fromX + (m.px - m.fromX) * a + m.vx * lead, 0, window.innerWidth);
+    const y = clamp(m.fromY + (m.py - m.fromY) * a + m.vy * lead, 0, window.innerHeight);
+    if (x !== m.x || y !== m.y || m.shownProgress !== m.progress) {
+      m.shownProgress = m.progress;
+      m.x = x;
+      m.y = y;
+      cursor.current.style.transform = `translate(${x}px, ${y}px) scale(${1 - 0.3 * m.progress})`;
+    }
+    if (a < 1 || (maxLead > 0 && elapsed < m.duration + maxLead)) m.request = requestAnimationFrame(step);
+  }
+
   useLayoutEffect(() => {
     idleTimer.current = window.setTimeout(onStop, 300_000);
-    const m = motion.current;
-    let request = requestAnimationFrame(function step() {
-      const now = performance.now();
-      if (m.active && cursor.current) {
-        const a = clamp((now - m.at) / m.duration, 0, 1);
-        const x = m.fromX + (m.px - m.fromX) * a;
-        const y = m.fromY + (m.py - m.fromY) * a;
-        if (x !== m.x || y !== m.y || m.shownPinch !== m.pinching) {
-          m.shownPinch = m.pinching;
-          m.x = x;
-          m.y = y;
-          cursor.current.style.transform = `translate(${x}px, ${y}px) scale(${m.pinching ? 0.7 : 1})`;
-        }
-      }
-      request = requestAnimationFrame(step);
-    });
     return () => {
-      cancelAnimationFrame(request);
+      stopMotion();
       window.clearTimeout(hideTimer.current);
+      window.clearTimeout(missTimer.current);
       window.clearTimeout(idleTimer.current);
       window.clearTimeout(armTimer.current);
     };
@@ -162,38 +204,62 @@ function FingerPointer({ deviceId, board, onStop }: {
     const root = listener?.root ?? null;
     const hit = gesture(result, now, !!root, (x, y, current) => fingerTarget(x, y, current, root),
       `${route}:${listener?.scope ?? ''}`);
+    const m = motion.current;
     if (!hit) {
-      motion.current.active = false;
-      disarm();
-      listener?.onFrame(null, now);
-      showTarget(null);
+      if (gesture.keepingMotion() && m.active) {
+        // 補間途中なら目標座標(px, py)まで進めて止め、先読みだけ解除する。
+        if (now - m.at >= m.duration && m.request) {
+          cancelAnimationFrame(m.request);
+          m.request = 0;
+        }
+        m.predict = false;
+        m.vx = m.vy = 0;
+        window.clearTimeout(missTimer.current);
+        // カメラフックは2コマ目以降の連続欠落を間引くため、保持期限(80ms)で確実に片付ける。
+        missTimer.current = window.setTimeout(() => clearLost(performance.now(), true), 80);
+        return;
+      }
+      clearLost(now, result.capturedAt !== undefined);
       return;
     }
+    window.clearTimeout(missTimer.current);
+    missTimer.current = 0;
     window.clearTimeout(idleTimer.current);
     idleTimer.current = window.setTimeout(onStop, 300_000);
     window.clearTimeout(hideTimer.current);
     hideTimer.current = window.setTimeout(() => {
-      motion.current.active = false;
+      stopMotion();
       if (cursor.current) cursor.current.hidden = true;
       showTarget(null);
     }, 400);
 
     cursor.current.hidden = false;
-    const m = motion.current;
-    if (hit.frozen || !m.active || m.px !== hit.x || m.py !== hit.y) {
-      const interpolate = result.capturedAt === undefined && m.active && !hit.frozen;
-      m.fromX = interpolate ? m.x : hit.x;
-      m.fromY = interpolate ? m.y : hit.y;
+    const agent = result.capturedAt !== undefined;
+    const dt = result.capturedAt !== undefined && m.capturedAt !== undefined ? result.capturedAt - m.capturedAt : 0;
+    const moving = m.active && !hit.frozen;
+    const track = moving && !hit.target && !hit.pinchProgress && dt >= 16 && dt <= 60 && now - m.at <= 60;
+    const vx = track ? (hit.x - m.px) / dt : 0;
+    const vy = track ? (hit.y - m.py) / dt : 0;
+    const speed = Math.hypot(vx, vy);
+    const prior = Math.hypot(m.vx, m.vy);
+    m.predict = prior > 0 && speed >= prior * 0.85 && vx * m.vx + vy * m.vy > 0.95 * speed * prior;
+    m.vx = vx;
+    m.vy = vy;
+    m.capturedAt = result.capturedAt;
+    if (agent || !moving || m.px !== hit.x || m.py !== hit.y) {
+      m.fromX = !moving ? hit.x : m.x;
+      m.fromY = !moving ? hit.y : m.y;
       m.px = hit.x;
       m.py = hit.y;
       m.at = now;
-      m.duration = hit.intervalMs;
+      m.duration = !moving ? 0 : agent ? Math.min(22, hit.intervalMs * 0.65) : hit.intervalMs;
     }
-    m.pinching = hit.pinching;
+    m.progress = hit.pinchProgress;
     m.active = true;
+    if (!m.request) m.request = requestAnimationFrame(step);
     if (hit.pinching) cursor.current.dataset.pinching = '';
     else delete cursor.current.dataset.pinching;
-    cursor.current.style.backgroundColor = hit.pinching ? '#38bdf8' : 'rgb(56 189 248 / 25%)';
+    cursor.current.style.backgroundColor = `rgb(56 189 248 / ${25 + 75 * hit.pinchProgress}%)`;
 
     if (hit.pinchStart && hit.pinchAt < readyAt.current) hit.pinchStart = false;
     if (hit.pinching && hit.target && !stillVisible(hit.target, root, hit.x, hit.y)) hit.target = null;
