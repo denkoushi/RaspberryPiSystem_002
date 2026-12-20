@@ -111,8 +111,8 @@ export async function deleteMeasuringInstrumentGenreImage(genreId: string, slot:
   return data.genre;
 }
 
-export async function getMeasuringInstrumentByTagUid(tagUid: string) {
-  const { data } = await api.get<{ instrument: MeasuringInstrument }>(`/measuring-instruments/by-tag/${tagUid}`);
+export async function getMeasuringInstrumentByTagUid(tagUid: string, options?: { timeout?: number }) {
+  const { data } = await api.get<{ instrument: MeasuringInstrument }>(`/measuring-instruments/by-tag/${tagUid}`, options);
   return data.instrument;
 }
 

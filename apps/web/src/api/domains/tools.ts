@@ -265,9 +265,10 @@ export interface PhotoBorrowPayload {
   idempotencyKey?: string;
 }
 
-export async function photoBorrow(payload: PhotoBorrowPayload, clientKey?: string) {
+export async function photoBorrow(payload: PhotoBorrowPayload, clientKey?: string, options?: { timeout?: number }) {
   const { idempotencyKey, ...body } = payload;
   const { data } = await api.post<{ loan: Loan }>('/tools/loans/photo-borrow', body, {
+    ...(options?.timeout !== undefined ? { timeout: options.timeout } : {}),
     headers: {
       ...(clientKey ? { 'x-client-key': clientKey } : {}),
       ...(idempotencyKey ? { 'Idempotency-Key': idempotencyKey } : {}),
