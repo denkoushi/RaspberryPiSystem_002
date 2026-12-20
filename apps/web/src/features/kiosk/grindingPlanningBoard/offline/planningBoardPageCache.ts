@@ -1,17 +1,11 @@
 import { getResolvedClientKey } from '../../../../api/client';
 import { isStalePlanningBoardSnapshotError } from '../../../../api/hooks/production-schedule/stalePlanningBoardSnapshotError';
+import { parseEntityTag, weakEntityTag } from '../../offline/httpEtag';
 
 import type { KioskGrindingPlanningBoardQuery } from '../../../../api/client';
 import type { GrindingPlanningBoardResponse as Board } from '@raspi-system/shared-types';
 
 const MAX_PAGES = 64;
-const ENTITY_TAG = /^(?:W\/)?"[^"\r\n]*"$/;
-const parseEntityTag = (value: unknown): string | undefined => {
-  if (typeof value !== 'string') return undefined;
-  const trimmed = value.trim();
-  return ENTITY_TAG.test(trimmed) ? trimmed : undefined;
-};
-const weakEntityTag = (tag: string) => tag.replace(/^W\//, '');
 type Page = { etag: string; data: Board };
 type ReadPage = (cursor: number, pageSize: number, snapshotId?: string) => Promise<Board>;
 export type FetchBoardPage = (

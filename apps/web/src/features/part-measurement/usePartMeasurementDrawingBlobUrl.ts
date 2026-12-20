@@ -1,8 +1,10 @@
 import { useLayoutEffect, useState } from 'react';
 
 import { api } from '../../api/client';
+import { createKioskImageLoader } from '../kiosk/offlineImageCache/kioskImageBlobLoader';
 
 const MAX_CACHE_ENTRIES = 30;
+const kioskLoader = createKioskImageLoader(MAX_CACHE_ENTRIES);
 
 const ALLOWED_DERIVATIVE_WIDTHS = [1280, 1920, 2560, 4096] as const;
 
@@ -60,7 +62,12 @@ export function usePartMeasurementDrawingBlobUrl(
   const [blobUrl, setBlobUrl] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
+  const trimmedPath = drawingImageRelativePath?.trim();
+  const cacheKey = trimmedPath ? buildDrawingCacheKey(trimmedPath, displayWidth) : null;
+  const local = kioskLoader.useImage(cacheKey, '図面の読み込みに失敗しました');
+
   useLayoutEffect(() => {
+    if (local.enabled) return;
     let cancelled = false;
     let heldKey: string | null = null;
 
@@ -70,15 +77,13 @@ export function usePartMeasurementDrawingBlobUrl(
       heldKey = null;
     };
 
-    const trimmedPath = drawingImageRelativePath?.trim();
-    if (!trimmedPath) {
+    if (!cacheKey) {
       releaseHeld();
       setBlobUrl(null);
       setError(null);
       return;
     }
 
-    const cacheKey = buildDrawingCacheKey(trimmedPath, displayWidth);
     releaseHeld();
 
     const cachedBlobUrl = getCachedDrawingBlobUrl(cacheKey);
@@ -112,9 +117,9 @@ export function usePartMeasurementDrawingBlobUrl(
       cancelled = true;
       releaseHeld();
     };
-  }, [drawingImageRelativePath, displayWidth]);
+  }, [drawingImageRelativePath, displayWidth, cacheKey, local.enabled]);
 
-  return { blobUrl, error };
+  return local.enabled ? { blobUrl: local.blobUrl, error: local.error } : { blobUrl, error };
 }
 
 /** @internal test helper */
@@ -122,6 +127,7 @@ export function __resetPartMeasurementDrawingBlobUrlCacheForTests(): void {
   for (const entry of drawingBlobCache.values()) {
     revokePartMeasurementDrawingBlobUrl(entry.blobUrl);
   }
+  kioskLoader.reset();
   drawingBlobCache.clear();
   pendingFetches.clear();
 }
