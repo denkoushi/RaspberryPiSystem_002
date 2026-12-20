@@ -1,6 +1,7 @@
 import { useLayoutEffect, useMemo, useSyncExternalStore } from 'react';
 
 import { api } from '../../../api/client';
+import { weakEntityTag } from '../offline/httpEtag';
 
 import { isCacheableKioskImagePath, kioskImageScope, normalizeImagePath, parseImageEtag } from './kioskImageCachePolicy';
 import { imageIdentity, readImage, updateImage } from './kioskImageIndexedDb';
@@ -12,15 +13,28 @@ type Entry = {
   listeners: Set<() => void>;
   owner: symbol;
   evict: () => void;
+  revalidate: (key: string) => void;
   version?: Version;
   failed: boolean;
   pending: boolean;
+  needsValidation: boolean;
 };
 
 function retire(version?: Version) {
   if (!version) return;
   version.retired = true;
   if (!version.readers) URL.revokeObjectURL?.(version.url);
+}
+
+async function canDecodeImageBlob(blob: Blob): Promise<boolean> {
+  if (blob.type === 'image/svg+xml' || typeof globalThis.createImageBitmap !== 'function') return true;
+  try {
+    const bitmap = await globalThis.createImageBitmap(blob);
+    bitmap.close?.();
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 function responseTag(headers: AxiosResponse['headers'] | undefined): unknown {
@@ -45,7 +59,8 @@ async function fetchImage(path: string, etag: string | null, current: () => bool
   if (response.status === 304) {
     const tag = responseTag(response.headers);
     const hasTag = tag !== undefined && tag !== null && (typeof tag !== 'string' || tag.trim() !== '');
-    if (hasTag && parseImageEtag(tag)?.replace(/^W\//, '') !== etag.replace(/^W\//, '') && current()) {
+    const parsedTag = hasTag ? parseImageEtag(tag) : null;
+    if (hasTag && (!parsedTag || weakEntityTag(parsedTag) !== weakEntityTag(etag)) && current()) {
       return full();
     }
   }
@@ -55,6 +70,23 @@ async function fetchImage(path: string, etag: string | null, current: () => bool
 // Both hooks can request the same path. Charge it to the LRU that first loaded it.
 const entries = new Map<string, Entry>();
 let scope: string | null = null;
+let onlineListenerBound = false;
+
+function handleOnline() {
+  const key = kioskImageScope();
+  if (!key || scope !== key) return;
+  for (const entry of entries.values()) {
+    if (entry.listeners.size > 0 && entry.needsValidation && !entry.pending) {
+      entry.revalidate(key);
+    }
+  }
+}
+
+function ensureOnlineListener() {
+  if (onlineListenerBound || typeof window === 'undefined') return;
+  onlineListenerBound = true;
+  window.addEventListener('online', handleOnline);
+}
 
 export function invalidateKioskImageCache(rawPath: string): void {
   if (!isCacheableKioskImagePath(rawPath)) return;
@@ -105,26 +137,43 @@ export function createKioskImageLoader(limit: number) {
       entry.listeners.forEach(notify => notify());
     };
     const identity = await imageIdentity(key, path);
-    const cached = identity && await readImage(identity, current);
+    let cached = identity ? await readImage(identity, current) : undefined;
     try {
       if (!current()) return;
-      if (cached) publish(cached.blob);
+      if (cached && !entry.version) {
+        if (await canDecodeImageBlob(cached.blob)) {
+          if (!current()) return;
+          publish(cached.blob);
+        } else {
+          if (!current()) return;
+          cached = undefined;
+          if (identity) await updateImage(identity, 'delete', current);
+        }
+      }
       const response = await fetchImage(path, cached?.etag ?? null, current);
       if (!current()) return;
       if (response.status === 304 && cached?.etag) {
+        entry.needsValidation = false;
         await updateImage(cached, 'touch', current);
         return;
       }
       if (response.status != null && response.status !== 200) throw Object.assign(new Error('Image request failed'), { response });
       const blob = response.data;
-      if (!(blob instanceof Blob) || !blob.size) throw new Error('Invalid image');
+      if (!(blob instanceof Blob) || !blob.size || !(await canDecodeImageBlob(blob))) throw new Error('Invalid image');
+      if (!current()) return;
+      entry.needsValidation = false;
       publish(blob);
       if (identity) await updateImage(identity, { blob, etag: parseImageEtag(responseTag(response.headers)) }, current);
     } catch (error) {
       if (!current()) return;
       const status = (error as { response?: { status?: number } } | null)?.response?.status;
       const denied = status !== undefined && [401, 403, 404, 410].includes(status);
-      if (denied || !entry.version) publish();
+      if (denied || !entry.version) {
+        entry.needsValidation = false;
+        publish();
+      } else {
+        entry.needsValidation = true;
+      }
       if (denied && identity) await updateImage(identity, 'delete', current);
     } finally {
       entry.pending = false;
@@ -149,13 +198,25 @@ export function createKioskImageLoader(limit: number) {
       }
       function subscribe(notify: () => void) {
         if (!eligible || key !== kioskImageScope()) return () => {};
+        ensureOnlineListener();
         if (scope !== key) {
           reset();
           scope = key;
         }
         if (!path || !key) return () => {};
         const existing = entries.get(path);
-        const entry: Entry = existing ?? { owner, evict, listeners: new Set(), failed: false, pending: true };
+        const entry: Entry = existing ?? {
+          owner,
+          evict,
+          revalidate: (activeKey: string) => {
+            entry.pending = true;
+            void load(path, activeKey, entry);
+          },
+          listeners: new Set(),
+          failed: false,
+          pending: true,
+          needsValidation: false
+        };
         entries.delete(path);
         entries.set(path, entry);
         const changed = () => {
@@ -165,6 +226,7 @@ export function createKioskImageLoader(limit: number) {
         entry.listeners.add(changed);
         if (!existing) void load(path, key, entry);
         else if (entry.failed) changed();
+        else if (entry.needsValidation && !entry.pending) entry.revalidate(key);
         return () => {
           entry.listeners.delete(changed);
           entry.evict();

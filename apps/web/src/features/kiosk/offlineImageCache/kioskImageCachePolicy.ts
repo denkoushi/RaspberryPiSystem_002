@@ -1,5 +1,6 @@
 import { getResolvedClientKey } from '../../../api/http';
 import { isKioskPath } from '../kioskSeamlessUpdate';
+import { parseEntityTag } from '../offline/httpEtag';
 import { readCached } from '../offline/offlineFlagCache';
 
 export function kioskImageScope(): string | null {
@@ -41,10 +42,6 @@ export function isKioskPdfPageImagePath(path: string): boolean {
   return path.includes('/storage/pdf-pages/');
 }
 
-const ENTITY_TAG = /^(?:W\/)?"[^"\r\n]*"$/;
-
 export function parseImageEtag(value: unknown): string | null {
-  if (typeof value !== 'string') return null;
-  const trimmed = value.trim();
-  return ENTITY_TAG.test(trimmed) ? trimmed : null;
+  return parseEntityTag(value) ?? null;
 }

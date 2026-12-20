@@ -226,3 +226,71 @@ it('replaces an undecodable protected image with its fallback and evicts it for 
   fireEvent.error(await recovered.findByAltText('next'));
   expect(recovered.getByText('broken')).toBeTruthy();
 });
+
+it('retries ETag validation on online event and on subsequent mount after offline fallback', async () => {
+  const { first, second, reject } = await reload();
+  second.unmount();
+  await act(async () => reject(new Error('offline')));
+  expect(first.result.current.blobUrl).toBe('blob:2');
+
+  get.mockResolvedValueOnce({ status: 200, data: new Blob(['v2'], { type: 'image/png' }), headers: { etag: '"two"' } } as never);
+  await act(async () => {
+    window.dispatchEvent(new Event('online'));
+  });
+  await waitFor(() => expect(first.result.current.blobUrl).toBe('blob:3'));
+  expect(get).toHaveBeenCalledTimes(3);
+  expect(get).toHaveBeenLastCalledWith(
+    'storage/part-measurement-drawings/a.png?w=1920',
+    expect.objectContaining({ headers: { 'If-None-Match': '"one"' } })
+  );
+  first.unmount();
+
+  __resetPartMeasurementDrawingBlobUrlCacheForTests();
+  get
+    .mockRejectedValueOnce(new Error('offline'))
+    .mockResolvedValueOnce({ status: 304, headers: { etag: '"two"' } } as never);
+  const next = renderHook(useDrawing);
+  await waitFor(() => expect(next.result.current.blobUrl).toBe('blob:4'));
+  await waitFor(() => expect(get).toHaveBeenCalledTimes(4));
+  next.unmount();
+
+  const reopened = renderHook(useDrawing);
+  expect(reopened.result.current.blobUrl).toBe('blob:4');
+  await waitFor(() => expect(get).toHaveBeenCalledTimes(5));
+  expect(get).toHaveBeenLastCalledWith(
+    'storage/part-measurement-drawings/a.png?w=1920',
+    expect.objectContaining({ headers: { 'If-None-Match': '"two"' } })
+  );
+  reopened.unmount();
+});
+
+it('evicts undecodable cached drawings before display and rejects corrupt 200 responses', async () => {
+  get.mockResolvedValueOnce(ok as never);
+  const initial = renderHook(useDrawing);
+  await waitFor(() => expect(rows.size).toBe(1));
+  initial.unmount();
+  __resetPartMeasurementDrawingBlobUrlCacheForTests();
+
+  const close = vi.fn();
+  const createImageBitmapMock = vi.fn()
+    .mockRejectedValueOnce(new Error('corrupt persisted blob'))
+    .mockResolvedValueOnce({ close });
+  vi.stubGlobal('createImageBitmap', createImageBitmapMock);
+  get.mockResolvedValueOnce({ status: 200, data: new Blob(['clean'], { type: 'image/png' }), headers: { etag: '"two"' } } as never);
+
+  const hook = renderHook(useDrawing);
+  await waitFor(() => expect(hook.result.current.blobUrl).toBe('blob:2'));
+  expect(get).toHaveBeenLastCalledWith('storage/part-measurement-drawings/a.png?w=1920', { responseType: 'blob' });
+  expect(close).toHaveBeenCalledTimes(1);
+  expect(firstRow().etag).toBe('"two"');
+  hook.unmount();
+
+  __resetPartMeasurementDrawingBlobUrlCacheForTests();
+  rows.clear();
+  blobs.clear();
+  createImageBitmapMock.mockRejectedValueOnce(new Error('corrupt response'));
+  get.mockResolvedValueOnce({ status: 200, data: new Blob(['bad'], { type: 'image/png' }), headers: { etag: '"three"' } } as never);
+  const bad = renderHook(useDrawing);
+  await waitFor(() => expect(bad.result.current.error).toBe('図面の読み込みに失敗しました'));
+  expect(rows.size).toBe(0);
+});
