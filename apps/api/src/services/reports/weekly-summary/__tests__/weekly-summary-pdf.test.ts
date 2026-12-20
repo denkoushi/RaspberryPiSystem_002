@@ -3,7 +3,7 @@ import { afterAll, describe, expect, it, vi } from 'vitest';
 
 import * as browserPool from '../../../signage/loan-grid/playwright/playwright-browser-pool.js';
 import { aggregateInventoryUsage, inventoryPeriod } from '../inventory-usage.js';
-import { buildLabels } from '../page-data.js';
+import { assembleWeeklySummaryPageData, buildLabels } from '../page-data.js';
 import { buildWeeklySummaryHtml, renderWeeklySummaryPdf } from '../weekly-summary-pdf.js';
 import { EMPTY, makePageData, NORMAL, type FixtureSize } from './page-fixture.js';
 
@@ -100,7 +100,7 @@ const count = (text: string, token: string) => text.split(token).length - 1;
 describe.runIf(BROWSER)('weekly summary PDF (real browser)', () => {
   afterAll(browserPool.closeSharedChromium);
 
-  it('状況表の直前に切削・研削の順で各2図を置き、同じ寸法のマスと区画内の名前を描く', async () => {
+  it('状況表の直前に切削・研削の順で各2図を置き、区画内に名前を描く', async () => {
     const data = makePageData(NORMAL);
     for (const machine of data.coverage.machines) {
       machine.cols[0]!.pg = 'A';
@@ -119,7 +119,7 @@ describe.runIf(BROWSER)('weekly summary PDF (real browser)', () => {
           next: maps.map(s => s.nextElementSibling.querySelector('h1').textContent),
           diagrams: maps.flatMap(s => [...s.querySelectorAll('svg')].map(svg => {
             const cells = [...svg.querySelectorAll('rect:not(.frame)')];
-            return [cells.length, new Set(cells.map(c => c.getAttribute('width'))).size];
+            return cells.length;
           })),
           fits: maps.every(s => s.querySelector('.area') && [...s.querySelectorAll('.area')].every(g =>
             g.getBBox().width <= +g.dataset.width + 0.1 && g.getBBox().height <= +g.dataset.height + 0.1)),
@@ -127,8 +127,30 @@ describe.runIf(BROWSER)('weekly summary PDF (real browser)', () => {
       })()`);
       expect(result).toEqual({
         pages: pageCount(pdf), order: ['切削', '研削'], next: ['機種別自主検査マップ', '機種別自主検査状況'],
-        diagrams: [[15, 1], [15, 1], [66, 1], [66, 1]], fits: true,
+        diagrams: [15, 15, 66, 66], fits: true,
       });
+    } finally {
+      await page.close();
+    }
+  }, 120_000);
+
+  it('件数の少ない区画があっても、大きい区画のマスは潰れない', async () => {
+    const data = makePageData(NORMAL);
+    data.coverage.machines = [{
+      m: 'A-1',
+      cols: [{ nm: '大', h: '', pg: 'A', dr: true }, { nm: '小', h: '', pg: 'B', dr: true }],
+      rows: Array.from({ length: 300 }, (_, i) => ({ s: String(i), cells: ['todo', i === 0 ? 'done' : 'none'] })),
+    }];
+    const browser = await browserPool.getSharedChromium();
+    const page = await browser.newPage();
+    try {
+      await page.setContent(buildWeeklySummaryHtml(assembleWeeklySummaryPageData(data as never)));
+      const widths = await page.evaluate(`(() => {
+        const svg = document.querySelector('section.covmap svg');
+        return [...svg.querySelectorAll('rect:not(.frame)')].map(c => +c.getAttribute('width'));
+      })()`) as number[];
+      expect(widths).toHaveLength(301);
+      expect(Math.max(...widths)).toBeGreaterThan(15);
     } finally {
       await page.close();
     }

@@ -266,11 +266,11 @@ function drawMap(groups, key) {
     areas.push(...squarify(item[key],x+pad,y+header,w-2*pad,h-header-pad));
   }
 
-  // 一番制約の厳しい区画に合わせ、図内の全マスを同じ寸法にする。
-  const pitch = Math.min(...areas.map(cellSize));
-  const size = pitch*0.86;
+  // 面積どおりの寸法を基準にし、収まらない区画だけ縮める(小さな区画で図全体のマスを潰さない)。
+  const base = Math.sqrt(width*height/areas.reduce((sum,{item})=>sum+item.total,0))*0.9;
   for (const area of areas) {
     const {item,x,y,w,h} = area;
+    const pitch = Math.min(base,cellSize(area)), size = pitch*0.86;
     const cols = Math.min(item.total,Math.floor(w/pitch+1e-9));
     const left = x+(w-cols*pitch+pitch-size)/2;
     const top = y+(h-Math.ceil(item.total/cols)*pitch+pitch-size)/2;
@@ -278,7 +278,7 @@ function drawMap(groups, key) {
     for (const [state] of mapLegend) {
       for (let n=0; n<item.counts[state]; n++,i++) {
         const cx = left+(i%cols)*pitch, cy = top+Math.floor(i/cols)*pitch;
-        svg += `<rect x="${cx}" y="${cy}" width="${size}" height="${size}" fill="var(--${state})"/>`;
+        svg += `<rect x="${cx.toFixed(1)}" y="${cy.toFixed(1)}" width="${size.toFixed(1)}" height="${size.toFixed(1)}" fill="var(--${state})"/>`;
       }
     }
     svg += areaLabel(area);
