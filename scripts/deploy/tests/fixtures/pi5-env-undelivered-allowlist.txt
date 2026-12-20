@@ -37,7 +37,6 @@ BUSINESS_HERMES_IMAGE  # Pi5 API 以外向け(VITE_*、compose 用 PI5_* ・イ�
 BUSINESS_HERMES_MODEL  # 本番には 2026-08-04 の値で入っている。値を変えるときは書き込み一覧へ移す
 BUSINESS_HERMES_PROVIDER  # 本番には 2026-08-04 の値で入っている。値を変えるときは書き込み一覧へ移す
 BUSINESS_HERMES_RUNTIME_ENV_FILE  # Pi5 API 以外向け(VITE_*、compose 用 PI5_* ・イメージ・ファイルパスなど)
-BUSINESS_HERMES_TIMEOUT_MS  # 本番には 2026-08-04 の値で入っている。値を変えるときは書き込み一覧へ移す
 BUSINESS_HERMES_WEB_BASE_URL  # 本番に無い。A2UI サイネージの描画が既定の 127.0.0.1:4173 を見る。書き込み一覧へ移すかは未決
 DGX_RESOURCE_AGENT_CONTAINER_HEALTH_URL  # 本番には 2026-08-04 の値で入っている。値を変えるときは書き込み一覧へ移す
 DGX_RESOURCE_AGENT_CONTAINER_RUNTIME_CONTROL_TOKEN  # 本番には 2026-08-04 の値で入っている。値を変えるときは書き込み一覧へ移す

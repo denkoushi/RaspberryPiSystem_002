@@ -127,6 +127,8 @@
     - { key: BUSINESS_HERMES_CHAT_MODEL, value: "{{ business_hermes_chat_model }}" }
     - { key: BUSINESS_HERMES_MCP_API_KEY, value: "{{ business_hermes_chat_mcp_api_key }}" }
     - { key: BUSINESS_HERMES_CHAT_TIMEOUT_MS, value: "{{ api_business_hermes_chat_timeout_ms }}" }
+    # 手順ガイドの待ち時間。1214 は512トークンに約15秒かかるため 30 秒(2026-12-20)
+    - { key: BUSINESS_HERMES_TIMEOUT_MS, value: "{{ api_business_hermes_timeout_ms }}" }
     # compose.env は前回の自分をコピーして作るため、Vault の新しい値はここで渡さないと API に届かない
     - { key: BACKUP_ENCRYPTION_KEY, value: "{{ backup_encryption_key | default('') }}" }
     # 写真持出ギャラリーの埋め込みモデルとしきい値。DGX の埋め込みサーバーと組で変える（ADR-20261007）

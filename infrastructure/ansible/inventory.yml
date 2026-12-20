@@ -75,7 +75,7 @@ all:
           business_hermes_web_base_url: "https://gateway"
           api_business_hermes_api_key: "{{ business_hermes_api_key }}"
           api_business_hermes_model: "{{ business_hermes_model }}"
-          api_business_hermes_timeout_ms: "8000"
+          api_business_hermes_timeout_ms: "30000"
           api_business_hermes_chat_timeout_ms: "180000"
           # Independent consultation Hermes. It is opt-in so the existing
           # assembly-guide service keeps its current behavior. Enabled by the approved rollout.
