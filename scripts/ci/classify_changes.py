@@ -179,6 +179,13 @@ def is_pi4_kiosk_release_file(path: str) -> bool:
     )
 POLICY_PATHS = frozenset({".gitleaksignore"})
 WEB_UNIT_TEST_FILE = re.compile(r"\.test\.[cm]?[jt]sx?$")
+DGX_LOCAL_LLM_SYSTEM_PREFIX = "scripts/dgx-local-llm-system"
+# Developer / DGX host tools that are never copied into Pi images or Ansible roles.
+REPO_POLICY_ONLY_TOOL_PREFIXES = (
+    "scripts/git_lifecycle",
+    DGX_LOCAL_LLM_SYSTEM_PREFIX,
+)
+JS_TS_CODEQL_EXTENSIONS = (".js", ".jsx", ".mjs", ".cjs", ".ts", ".tsx", ".mts", ".cts")
 HERMES_SEARCH_PREFIX = "scripts/hermes-search"
 # Dockerfile.api copies this guide into the API image, and Hermes reads it at
 # run time, so it is an image input even though it lives under docs/.
@@ -380,7 +387,9 @@ def _base_categories_for_path(path: str) -> frozenset[str] | None:
         )
     if _has_prefix(normalized, "scripts/ci"):
         return FULL_SUITE
-    if _has_prefix(normalized, "scripts/git_lifecycle"):
+    if any(
+        _has_prefix(normalized, prefix) for prefix in REPO_POLICY_ONLY_TOOL_PREFIXES
+    ):
         return frozenset({"repo_policy"})
     if normalized in GLOBAL_PATHS:
         return FULL_SUITE
@@ -556,6 +565,10 @@ def codeql_for_path(path: str) -> bool:
         return False
     return (
         normalized.endswith(".py")
+        or (
+            _has_prefix(normalized, DGX_LOCAL_LLM_SYSTEM_PREFIX)
+            and normalized.endswith(JS_TS_CODEQL_EXTENSIONS)
+        )
         or _has_prefix(normalized, "apps/api")
         or _has_prefix(normalized, "apps/web")
         or _has_prefix(normalized, "packages")
@@ -639,7 +652,9 @@ def release_pair_for_path(path: str) -> bool:
         return False
     if _signage_artifact_exclusive_path(normalized):
         return False
-    if _has_prefix(normalized, "scripts/git_lifecycle"):
+    if any(
+        _has_prefix(normalized, prefix) for prefix in REPO_POLICY_ONLY_TOOL_PREFIXES
+    ):
         return False
     if normalized in GLOBAL_PATHS:
         return True

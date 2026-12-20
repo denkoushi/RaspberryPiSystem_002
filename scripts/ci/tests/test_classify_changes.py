@@ -303,6 +303,40 @@ class ClassifyChangesTests(unittest.TestCase):
                 self.assertFalse(result["runtimeRehearsal"])
                 self.assertEqual(result["pi4AgentMatrix"], [])
 
+    def test_dgx_local_llm_system_paths_select_repo_policy_only(self) -> None:
+        for status, relative_path, codeql in (
+            ("M", "control-server.py", True),
+            ("A", "tests/test_control_server.py", True),
+            ("M", "control-server.mjs", True),
+            ("M", "example.js", True),
+            ("M", "example.jsx", True),
+            ("M", "example.cjs", True),
+            ("M", "example.ts", True),
+            ("M", "example.tsx", True),
+            ("M", "example.mts", True),
+            ("M", "example.cts", True),
+            ("M", "README.md", False),
+            ("M", "Dockerfile.embedding-eg2", False),
+            ("M", "compose.yaml.example", False),
+            ("M", "start-gateway-server.sh", False),
+            ("M", "systemd/dgx-llm-control.service", False),
+            ("M", "model-registry.examples/business_deepseek_v41_flash_1214_tp2/manifest.json", False),
+        ):
+            path = f"scripts/dgx-local-llm-system/{relative_path}"
+            with self.subTest(status=status, path=path):
+                result = self.classify(Change(status, path))
+                self.assertEqual(self.selected(result), {"repo_policy"})
+                self.assertFalse(result["fullSuite"])
+                self.assertEqual(result["failClosedReasons"], [])
+                self.assertEqual(result["codeql"], codeql)
+                self.assertFalse(result["dockerApi"])
+                self.assertFalse(result["dockerWeb"])
+                self.assertFalse(result["releasePair"])
+                self.assertFalse(result["runtimeRehearsal"])
+                self.assertFalse(result["torqueComposition"])
+                self.assertEqual(result["pi4AgentMatrix"], [])
+                self.assertEqual(result["pi4AgentServices"], [])
+
     def test_pi4_agent_dockerfiles_select_client_image_contracts_only(self) -> None:
         expected = {
             "infrastructure/docker/Dockerfile.nfc-agent": "nfc-agent",
