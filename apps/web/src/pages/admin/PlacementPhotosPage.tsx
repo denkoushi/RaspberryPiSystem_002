@@ -6,6 +6,7 @@ import { getPlacementPhoto, listPlacementPhotos, type PlacementPhoto } from '../
 import { Button } from '../../components/ui/Button';
 import { Dialog } from '../../components/ui/Dialog';
 import { useAuth } from '../../contexts/AuthContext';
+import { formatHaizenBranch } from '../../features/kiosk/haizen/haizenDueRows';
 
 function PhotoImage({ id, variant, large = false }: { id: string; variant: 'crop' | 'full'; large?: boolean }) {
   const [url, setUrl] = useState<string>();
@@ -52,7 +53,7 @@ function PlacementPhotosContent() {
           <td className="px-2 py-3"><time dateTime={photo.placedAt}>{time(photo.placedAt)}</time></td>
           <td className="px-2 py-3"><div className="font-mono font-medium">{photo.number ?? '—'}</div>
             <div className="text-xs text-slate-500">{photo.slipKind === 'purchase_order' ? '現品票' : photo.slipKind === 'manufacturing_order' ? '移動票' : '—'}</div></td>
-          <td className="px-2 py-3">{photo.branchNo === 0 ? 'なし' : photo.branchNo ?? '—'}</td>
+          <td className="px-2 py-3">{formatHaizenBranch(photo.branchNo)}</td>
           <td className="px-2 py-3 font-medium">{photo.shelfCodeRaw ?? '—'}</td>
           <td className="px-2 py-3">{photo.deviceName}</td>
           <td className="px-2 py-3"><div className="flex gap-2">

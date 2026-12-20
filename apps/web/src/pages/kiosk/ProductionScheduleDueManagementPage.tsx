@@ -29,7 +29,7 @@ import { DueManagementLayoutShell } from '../../components/kiosk/dueManagement/D
 import { DueManagementLeftRail } from '../../components/kiosk/dueManagement/DueManagementLeftRail';
 import { DueManagementResourceFilterControls } from '../../components/kiosk/dueManagement/DueManagementResourceFilterControls';
 import { KioskDatePickerModal } from '../../components/kiosk/KioskDatePickerModal';
-import { KioskKeyboardModal } from '../../components/kiosk/KioskKeyboardModal';
+import { KioskKeyboardDraftModal } from '../../components/kiosk/KioskKeyboardModal';
 import { KioskNoteModal } from '../../components/kiosk/KioskNoteModal';
 import { readProductionBuildConfig } from '../../config/productionBuildConfig';
 import { movePriorityItem, normalizeDueDateInput } from '../../features/kiosk/productionSchedule/dueManagement';
@@ -197,7 +197,6 @@ export function ProductionScheduleDueManagementPage() {
   const [searchInput, setSearchInput] = useState('');
   const [showSelectedOnly, setShowSelectedOnly] = useState(false);
   const [isKeyboardOpen, setIsKeyboardOpen] = useState(false);
-  const [keyboardValue, setKeyboardValue] = useState('');
   const [sectionOpen, setSectionOpen] = useCollapsibleSectionPersistence(
     DUE_MANAGEMENT_SECTION_OPEN_STORAGE_KEY,
     {
@@ -493,12 +492,11 @@ export function ProductionScheduleDueManagementPage() {
   };
 
   const openKeyboard = () => {
-    setKeyboardValue(searchInput);
     setIsKeyboardOpen(true);
   };
 
-  const confirmKeyboard = () => {
-    setSearchInput(keyboardValue);
+  const confirmKeyboard = (value: string) => {
+    setSearchInput(value);
     setIsKeyboardOpen(false);
   };
 
@@ -724,10 +722,9 @@ export function ProductionScheduleDueManagementPage() {
           onCancel={() => setIsDatePickerOpen(false)}
           onCommit={commitDueDate}
         />
-        <KioskKeyboardModal
+        <KioskKeyboardDraftModal
           isOpen={isKeyboardOpen}
-          value={keyboardValue}
-          onChange={setKeyboardValue}
+          initialValue={searchInput}
           onCancel={() => setIsKeyboardOpen(false)}
           onConfirm={confirmKeyboard}
         />
@@ -1226,10 +1223,9 @@ export function ProductionScheduleDueManagementPage() {
         onCancel={() => setIsDatePickerOpen(false)}
         onCommit={commitDueDate}
       />
-      <KioskKeyboardModal
+      <KioskKeyboardDraftModal
         isOpen={isKeyboardOpen}
-        value={keyboardValue}
-        onChange={setKeyboardValue}
+        initialValue={searchInput}
         onCancel={() => setIsKeyboardOpen(false)}
         onConfirm={confirmKeyboard}
       />

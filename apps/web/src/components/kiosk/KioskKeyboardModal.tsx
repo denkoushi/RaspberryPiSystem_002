@@ -1,3 +1,5 @@
+import { useState } from 'react';
+
 import { ASCENDING_DIGIT_KEYS } from '../../features/kiosk/KioskDigitTenkey';
 import { Button } from '../ui/Button';
 import { Dialog } from '../ui/Dialog';
@@ -104,5 +106,34 @@ export function KioskKeyboardModal({
         </Button>
       </div>
     </Dialog>
+  );
+}
+
+// 下書きの値を自前で持ち、キーを押しても呼び出し元のページを描き直さない。開くたびに initialValue から始まる。
+export function KioskKeyboardDraftModal({
+  isOpen,
+  initialValue,
+  onCancel,
+  onConfirm
+}: {
+  isOpen: boolean;
+  initialValue: string;
+  onCancel: () => void;
+  onConfirm: (value: string) => void;
+}) {
+  const [draft, setDraft] = useState(initialValue);
+  const [wasOpen, setWasOpen] = useState(isOpen);
+  if (wasOpen !== isOpen) {
+    setWasOpen(isOpen);
+    if (isOpen) setDraft(initialValue);
+  }
+  return (
+    <KioskKeyboardModal
+      isOpen={isOpen}
+      value={draft}
+      onChange={setDraft}
+      onCancel={onCancel}
+      onConfirm={() => onConfirm(draft)}
+    />
   );
 }

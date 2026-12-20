@@ -7,7 +7,7 @@ import { buildHaizenDueRows, formatHaizenBranch } from '../../features/kiosk/hai
 import { formatHaizenClock, timeSincePlaced } from '../../features/kiosk/haizen/haizenSearch';
 import { haizenShelfName } from '../../features/kiosk/haizen/haizenShelfName';
 import { HaizenShelfPhoto } from '../../features/kiosk/haizen/HaizenShelfPhoto';
-import { effectiveVerifyResult, RecheckBadge, verifyResults } from '../../features/kiosk/haizen/haizenVerifyResult';
+import { effectiveVerifyResult, filterVerifyRecordsByResult, RecheckBadge, verifyResults } from '../../features/kiosk/haizen/haizenVerifyResult';
 import { invCard } from '../../features/kiosk/inventory/inventoryUi';
 import { normalizeMachineName } from '../../features/kiosk/productionSchedule/machineName';
 import { buildViewerSearchIndex, emptyViewerSearchWords, matchesViewerSearch, normalizeViewerValue, normalizeViewerWords, viewerSearchFields, viewerShelfNames, viewerShelfValue } from '../../features/kiosk/viewer/viewerSearch';
@@ -236,9 +236,7 @@ const VerifyHistory = memo(function VerifyHistory({
     for (const record of periodRecords) counts[effectiveVerifyResult(record)]++;
     return counts;
   }, [periodRecords]);
-  const records = useMemo(() => periodRecords
-    .filter(record => result === 'all' || effectiveVerifyResult(record) === result)
-    .sort((a, b) => b.verifiedAt.localeCompare(a.verifiedAt)), [periodRecords, result]);
+  const records = useMemo(() => filterVerifyRecordsByResult(periodRecords, result), [periodRecords, result]);
   const selected = records.find(record => record.id === recordId) ?? records[0];
   return <div hidden={hidden} className={hidden ? undefined : 'flex min-h-0 flex-1 flex-col'}>
     <div className="flex shrink-0 gap-2 border-b border-inv-line px-3 py-2.5">

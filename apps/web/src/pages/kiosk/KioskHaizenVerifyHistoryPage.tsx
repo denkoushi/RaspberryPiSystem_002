@@ -1,11 +1,12 @@
-import { useState } from 'react';
+import { memo, useCallback, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 
 import { useHaizenShelves } from '../../api/hooks/haizen-overview';
 import { useHaizenVerifyRecords } from '../../api/hooks/haizen-records';
+import { formatHaizenBranch } from '../../features/kiosk/haizen/haizenDueRows';
 import { formatHaizenClock, timeSincePlaced } from '../../features/kiosk/haizen/haizenSearch';
 import { haizenShelfName } from '../../features/kiosk/haizen/haizenShelfName';
-import { effectiveVerifyResult, RecheckBadge, verifyResults } from '../../features/kiosk/haizen/haizenVerifyResult';
+import { effectiveVerifyResult, filterVerifyRecordsByResult, RecheckBadge, verifyResults } from '../../features/kiosk/haizen/haizenVerifyResult';
 import { TrailIcon } from '../../features/kiosk/inventory/InventoryIcons';
 import { invButton, invButtonGhost, invCard, invPanel, invSurface, invTitle } from '../../features/kiosk/inventory/inventoryUi';
 import { ASCENDING_DIGIT_KEYS } from '../../features/kiosk/KioskDigitTenkey';
@@ -17,6 +18,21 @@ import type { HaizenVerifyRecord } from '../../features/kiosk/haizen/haizenRecor
 const dateTime = (value: string) => `${new Date(value).toLocaleDateString('ja-JP', { month: '2-digit', day: '2-digit' })} ${formatHaizenClock(value)}`;
 const recheckTime = (value: string) => { const d = new Date(value); return `${d.getMonth() + 1}/${d.getDate()} ${formatHaizenClock(value)}`; };
 
+type VerifyRowProps = { record: HaizenVerifyRecord; selected: boolean; onSelect: (id: string) => void; now: number; shelfLabel: (code: string) => string };
+
+const VerifyHistoryRow = memo(function VerifyHistoryRow({ record, selected, onSelect, now, shelfLabel }: VerifyRowProps) {
+  return <tr onClick={() => onSelect(record.id)} className={`cursor-pointer border-t border-inv-line hover:bg-inv-cyan/10 ${selected ? 'bg-inv-cyan/10' : ''}`}>
+    <td className="px-3.5 py-3"><div className="relative inline-block"><button type="button" aria-label={`${verifyResults[record.result].label} ${record.transfer.orderNo}`} onClick={() => onSelect(record.id)} className={`flex h-9 w-9 items-center justify-center rounded-full text-xl font-bold ${verifyResults[record.result].color} ${verifyResults[record.result].background}`}>{verifyResults[record.result].mark}</button><RecheckBadge outcome={record.recheckOutcome} size="sm" /></div></td>
+    <td className="whitespace-nowrap px-3.5 py-3 text-right text-sm text-inv-muted"><strong className="text-2xl text-inv-text">{timeSincePlaced(record.verifiedAt, now)}</strong><br /><time dateTime={record.verifiedAt}>{dateTime(record.verifiedAt)}</time></td>
+    <td className="px-3.5 py-3 font-mono text-[19px] font-bold">{record.transfer.orderNo}</td>
+    <td className="px-3.5 py-3 text-[22px] font-black">{record.fhinmei || '—'}</td>
+    <td className="px-3.5 py-3 font-mono text-[19px] font-bold">{record.transfer.fseiban || '—'}</td>
+    <td className="px-3.5 py-3 font-mono text-[19px] font-bold">{record.actual.slipNo || '—'}</td>
+    <td className="px-3.5 py-3 text-sm text-inv-muted">{record.deviceName}</td>
+    <td className="px-3.5 py-3 font-mono text-[19px] font-bold text-inv-amber">{record.placedShelfCodeRaw ? <>{shelfLabel(record.placedShelfCodeRaw)}<div className="text-sm">分配{formatHaizenBranch(record.branchNo)}</div></> : '—'}</td>
+  </tr>;
+});
+
 export function KioskHaizenVerifyHistoryPage() {
   const [days, setDays] = useState<1 | 7 | 30>(7);
   const [text, setText] = useState('');
@@ -26,13 +42,14 @@ export function KioskHaizenVerifyHistoryPage() {
   const [resourceSettings, setResourceSettings] = useState(false);
   const records = useHaizenVerifyRecords(days);
   const master = useHaizenShelves();
-  const all = records.data?.records ?? [];
-  const devices = [...new Set(all.map(record => record.deviceName))];
-  const base = all.filter(record => (!device || record.deviceName === device) && [record.transfer.orderNo, record.actual.slipNo, record.transfer.fseiban, record.actual.fseiban, record.transfer.partNo, record.actual.partNo].some(value => value?.includes(text.trim())));
-  const rows = base.filter(record => result === 'all' || effectiveVerifyResult(record) === result).sort((a, b) => b.verifiedAt.localeCompare(a.verifiedAt));
+  const all = useMemo(() => records.data?.records ?? [], [records.data]);
+  const devices = useMemo(() => [...new Set(all.map(record => record.deviceName))], [all]);
+  const base = useMemo(() => all.filter(record => (!device || record.deviceName === device) && [record.transfer.orderNo, record.actual.slipNo, record.transfer.fseiban, record.actual.fseiban, record.transfer.partNo, record.actual.partNo].some(value => value?.includes(text.trim()))), [all, device, text]);
+  const rows = useMemo(() => filterVerifyRecordsByResult(base, result), [base, result]);
   const selected = rows.find(record => record.id === selectedId) ?? rows[0];
-  const shelfLabel = (code: string) => haizenShelfName(master.data?.shelves.find(shelf => shelf.shelfCodeRaw === code) ?? { shelfCodeRaw: code });
-  const now = Date.now();
+  const shelfLabel = useCallback((code: string) => haizenShelfName(master.data?.shelves.find(shelf => shelf.shelfCodeRaw === code) ?? { shelfCodeRaw: code }), [master.data]);
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- データ更新時だけ現在時刻を取り直す
+  const now = useMemo(() => Date.now(), [records.dataUpdatedAt]);
   return <section className={`${invSurface} [&_button:focus-visible]:outline [&_button:focus-visible]:outline-2 [&_button:focus-visible]:outline-inv-cyan`}>
     <div className="flex shrink-0 flex-nowrap items-center gap-2 whitespace-nowrap">
       <Link to="/kiosk/inventory/haizen" className={invButtonGhost}>‹ 配膳の場所へ</Link>
@@ -66,16 +83,7 @@ export function KioskHaizenVerifyHistoryPage() {
       <div className={`${invPanel} max-h-full overflow-x-auto overflow-y-auto`}>
         {rows.length === 0 ? <p className="py-12 text-center text-inv-muted">{records.isPending ? '読込中…' : '記録はありません'}</p> : <table aria-label="照合の記録" className="w-full border-collapse text-left tabular-nums">
           <thead className="sticky top-0 z-10 bg-inv-s2 text-[15px] text-inv-muted"><tr>{['結果', '照合した日時', '製造オーダー', '品名', '製番', '現品票', '端末', '置いた棚'].map(label => <th key={label} scope="col" className={`whitespace-nowrap px-3.5 py-3 ${label === '照合した日時' ? 'text-right' : ''}`}>{label}</th>)}</tr></thead>
-          <tbody>{rows.map(record => <tr key={record.id} onClick={() => setSelectedId(record.id)} className={`cursor-pointer border-t border-inv-line hover:bg-inv-cyan/10 ${record.id === selected?.id ? 'bg-inv-cyan/10' : ''}`}>
-            <td className="px-3.5 py-3"><div className="relative inline-block"><button type="button" aria-label={`${verifyResults[record.result].label} ${record.transfer.orderNo}`} onClick={() => setSelectedId(record.id)} className={`flex h-9 w-9 items-center justify-center rounded-full text-xl font-bold ${verifyResults[record.result].color} ${verifyResults[record.result].background}`}>{verifyResults[record.result].mark}</button><RecheckBadge outcome={record.recheckOutcome} size="sm" /></div></td>
-            <td className="whitespace-nowrap px-3.5 py-3 text-right text-sm text-inv-muted"><strong className="text-2xl text-inv-text">{timeSincePlaced(record.verifiedAt, now)}</strong><br /><time dateTime={record.verifiedAt}>{dateTime(record.verifiedAt)}</time></td>
-            <td className="px-3.5 py-3 font-mono text-[19px] font-bold">{record.transfer.orderNo}</td>
-            <td className="px-3.5 py-3 text-[22px] font-black">{record.fhinmei || '—'}</td>
-            <td className="px-3.5 py-3 font-mono text-[19px] font-bold">{record.transfer.fseiban || '—'}</td>
-            <td className="px-3.5 py-3 font-mono text-[19px] font-bold">{record.actual.slipNo || '—'}</td>
-            <td className="px-3.5 py-3 text-sm text-inv-muted">{record.deviceName}</td>
-            <td className="px-3.5 py-3 font-mono text-[19px] font-bold text-inv-amber">{record.placedShelfCodeRaw ? <>{shelfLabel(record.placedShelfCodeRaw)}<div className="text-sm">分配{record.branchNo === 0 ? 'なし' : record.branchNo ?? '—'}</div></> : '—'}</td>
-          </tr>)}</tbody>
+          <tbody>{rows.map(record => <VerifyHistoryRow key={record.id} record={record} selected={record.id === selected?.id} onSelect={setSelectedId} now={now} shelfLabel={shelfLabel} />)}</tbody>
         </table>}
       </div>
       {selected && <div className={`${invPanel} flex min-w-0 flex-col gap-4 p-4 lg:sticky lg:top-0`}>
@@ -100,7 +108,7 @@ export function KioskHaizenVerifyHistoryPage() {
             </dl>
           </section>)}
         </div>
-        {selected.placedShelfCodeRaw && <div className={`${invCard} bg-inv-s2 px-4 py-3`}><dl className="flex flex-wrap gap-x-5 gap-y-2"><div className="flex items-baseline gap-2"><dt className="text-sm text-inv-muted">置いた棚</dt><dd className="font-mono text-lg font-bold text-inv-amber">{shelfLabel(selected.placedShelfCodeRaw)}</dd></div><div className="flex items-baseline gap-2"><dt className="text-sm text-inv-muted">分配</dt><dd className="font-mono text-lg font-bold">{selected.branchNo === 0 ? 'なし' : selected.branchNo ?? '—'}</dd></div></dl></div>}
+        {selected.placedShelfCodeRaw && <div className={`${invCard} bg-inv-s2 px-4 py-3`}><dl className="flex flex-wrap gap-x-5 gap-y-2"><div className="flex items-baseline gap-2"><dt className="text-sm text-inv-muted">置いた棚</dt><dd className="font-mono text-lg font-bold text-inv-amber">{shelfLabel(selected.placedShelfCodeRaw)}</dd></div><div className="flex items-baseline gap-2"><dt className="text-sm text-inv-muted">分配</dt><dd className="font-mono text-lg font-bold">{formatHaizenBranch(selected.branchNo)}</dd></div></dl></div>}
         <Link className={invButton} to={`/kiosk/inventory/haizen/trail?order=${encodeURIComponent(selected.transfer.orderNo)}`}><TrailIcon />足取り</Link>
       </div>}
     </div>
