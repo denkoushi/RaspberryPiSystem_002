@@ -391,3 +391,25 @@ it('keeps the cursor visible and smoothly interpolates across one missed agent f
   wait(80);
   expect(raf).not.toHaveBeenCalled();
 });
+
+it('expires a tolerated single miss after 80 ms when the camera hook suppresses further empty frames', () => {
+  const raf = vi.spyOn(window, 'requestAnimationFrame');
+  const outline = document.querySelector<HTMLElement>('.rounded-lg.border-\\[3px\\]')!;
+  frame(1, 0.5, false, 0);
+  wait(32);
+  frame(1, 0.47, false, 32);
+  const targetX = lastHitX();
+  // 補間途中で1コマ欠落しても実測目標までは進み、その後 80ms 経過で片付く。
+  act(() => camera.mock.lastCall![0]({ landmarks: [], capturedAt: 40 }));
+  expect(document.querySelector('.will-change-transform')).toBeVisible();
+  expect(outline).toBeVisible();
+  wait(32);
+  expect(cursorX()).toBeCloseTo(targetX);
+  expect(document.querySelector('.will-change-transform')).toBeVisible();
+  wait(48);
+  expect(document.querySelector('.will-change-transform')).not.toBeVisible();
+  expect(outline).not.toBeVisible();
+  raf.mockClear();
+  wait(80);
+  expect(raf).not.toHaveBeenCalled();
+});

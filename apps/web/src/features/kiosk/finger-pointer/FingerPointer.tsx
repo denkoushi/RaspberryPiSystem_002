@@ -88,6 +88,7 @@ function FingerPointer({ deviceId, board, onStop }: {
   const cursor = useRef<HTMLDivElement>(null);
   const outline = useRef<HTMLDivElement>(null);
   const hideTimer = useRef(0);
+  const missTimer = useRef(0);
   const idleTimer = useRef(0);
   const armTimer = useRef(0);
   const armed = useRef<{ target: HTMLElement; at: number } | null>(null);
@@ -142,8 +143,7 @@ function FingerPointer({ deviceId, board, onStop }: {
   // 判定座標(px, py)と表示座標(x, y)は分け、予測値を次の速度計算にも使わない。
   const motion = useRef({
     active: false, request: 0, at: 0, duration: 0, px: 0, py: 0, fromX: 0, fromY: 0, x: 0, y: 0,
-    capturedAt: undefined as number | undefined, vx: 0, vy: 0, predict: false, progress: 0, shownProgress: -1,
-    missed: 0, scope: ''
+    capturedAt: undefined as number | undefined, vx: 0, vy: 0, predict: false, progress: 0, shownProgress: -1
   });
 
   function stopMotion() {
@@ -152,8 +152,17 @@ function FingerPointer({ deviceId, board, onStop }: {
     m.request = 0;
     m.active = false;
     m.predict = false;
-    m.missed = 0;
     m.vx = m.vy = 0;
+  }
+
+  function clearLost(now: number, hideCursor: boolean) {
+    window.clearTimeout(missTimer.current);
+    missTimer.current = 0;
+    stopMotion();
+    if (hideCursor && cursor.current) cursor.current.hidden = true;
+    disarm();
+    board.current?.onFrame(null, now);
+    if (outline.current) showTarget(null);
   }
 
   function step() {
@@ -182,6 +191,7 @@ function FingerPointer({ deviceId, board, onStop }: {
     return () => {
       stopMotion();
       window.clearTimeout(hideTimer.current);
+      window.clearTimeout(missTimer.current);
       window.clearTimeout(idleTimer.current);
       window.clearTimeout(armTimer.current);
     };
@@ -192,27 +202,28 @@ function FingerPointer({ deviceId, board, onStop }: {
     const now = performance.now();
     const listener = board.current;
     const root = listener?.root ?? null;
-    const scope = `${route}:${listener?.scope ?? ''}`;
-    const hit = gesture(result, now, !!root, (x, y, current) => fingerTarget(x, y, current, root), scope);
+    const hit = gesture(result, now, !!root, (x, y, current) => fingerTarget(x, y, current, root),
+      `${route}:${listener?.scope ?? ''}`);
     const m = motion.current;
     if (!hit) {
-      const dropGap = result.capturedAt !== undefined && m.capturedAt !== undefined
-        ? result.capturedAt - m.capturedAt : Infinity;
-      if (m.active && m.missed === 0 && !m.progress && m.scope === scope && dropGap >= 0 && dropGap <= 80) {
-        m.missed = 1;
-        if (m.request) cancelAnimationFrame(m.request);
-        m.request = 0;
+      if (gesture.keepingMotion() && m.active) {
+        // 補間途中なら目標座標(px, py)まで進めて止め、先読みだけ解除する。
+        if (now - m.at >= m.duration && m.request) {
+          cancelAnimationFrame(m.request);
+          m.request = 0;
+        }
         m.predict = false;
         m.vx = m.vy = 0;
+        window.clearTimeout(missTimer.current);
+        // カメラフックは2コマ目以降の連続欠落を間引くため、保持期限(80ms)で確実に片付ける。
+        missTimer.current = window.setTimeout(() => clearLost(performance.now(), true), 80);
         return;
       }
-      stopMotion();
-      if (result.capturedAt !== undefined) cursor.current.hidden = true;
-      disarm();
-      listener?.onFrame(null, now);
-      showTarget(null);
+      clearLost(now, result.capturedAt !== undefined);
       return;
     }
+    window.clearTimeout(missTimer.current);
+    missTimer.current = 0;
     window.clearTimeout(idleTimer.current);
     idleTimer.current = window.setTimeout(onStop, 300_000);
     window.clearTimeout(hideTimer.current);
@@ -223,8 +234,6 @@ function FingerPointer({ deviceId, board, onStop }: {
     }, 400);
 
     cursor.current.hidden = false;
-    m.missed = 0;
-    m.scope = scope;
     const agent = result.capturedAt !== undefined;
     const dt = result.capturedAt !== undefined && m.capturedAt !== undefined ? result.capturedAt - m.capturedAt : 0;
     const moving = m.active && !hit.frozen;

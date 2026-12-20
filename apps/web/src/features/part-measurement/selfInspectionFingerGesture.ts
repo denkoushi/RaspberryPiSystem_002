@@ -141,7 +141,7 @@ export function createSelfInspectionFingerGesture() {
   let previousNormal: [number, number, number] | null = null;
   let previousAt = 0;
 
-  return (
+  const update = (
     result: HandLandmarkerResult & { heightOverWidth?: number; capturedAt?: number }, receivedAt: number, open: boolean,
     resolveTarget?: (x: number, y: number, current: HTMLElement | null) => HTMLElement | null,
     scope = ''
@@ -357,4 +357,5 @@ export function createSelfInspectionFingerGesture() {
       pinchFolded: pinchFolded || folded, openBoard, closeBoard
     };
   };
+  return Object.assign(update, { keepingMotion: () => missing });
 }
