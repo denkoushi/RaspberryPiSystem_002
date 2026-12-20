@@ -104,6 +104,7 @@ operator は配置先 manifest の head/worker model path、SSH target、master 
 不備は旧モデル停止前に `business_qwen38_unprepared` で拒否する。所有 profile の変更では停止中も含め両 rank を再作成し、
 要求ログを有効にしない。gateway は選択・active・ready・世代と upstream の業務 alias を確認し、private alias のみなら拒否する。
 Qwen の `chat_template_kwargs.enable_thinking` は未指定なら false。GLM / DeepSeek の要求変換を適用しない。
+DeepSeek V4.1 Flash 1214 の業務要求（私用の共用要求を除く `/chat/completions`）も、`enable_thinking` が未指定なら false を入れる（`max_tokens` が小さいと思考で使い切り、答えが空になるため）。
 Qwen の共用は control / gateway の `DGX_PRIVATE_SHARED_QWEN38_ENABLED=true` と両 rank の実設定の証明が必要（既定 off）。
 runtimeIdentity は `vllm:qwen38_fp8_tp2:38083`、weightsRevision は manifest の固定 Hub revision
 `5638ef95592d5c0b6a83791f55b09051565cfd9b`。両 rank は dev mode、mm processor cache 0、Docker log driver none とし、

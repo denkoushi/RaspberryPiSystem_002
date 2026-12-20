@@ -35,7 +35,7 @@
 | API | `http://<DGX Spark 2 の直結 IP>:8888/v1`、モデル名 `DeepSeek-V4.1-Flash-1017`、キーなし（`API_KEY=1` で必須にできる） |
 | 窓 | 1048576 トークン、同時 4 本、drafts（投機デコード）オン、画像オン |
 | サンプリング既定 | temperature 1.0、top_p 0.95、top_k 20（`scripts/config.sh`） |
-| 思考 | チャットテンプレートの既定でオン。リクエストで `chat_template_kwargs: {"enable_thinking": false}` を送ると切れる。`max_tokens` は思考と答えの合計 |
+| 思考 | チャットテンプレートの既定でオン。リクエストで `chat_template_kwargs: {"enable_thinking": false}` を送ると切れる。`max_tokens` は思考と答えの合計。業務ゲートウェイ経由の業務要求は、未指定なら false が入る |
 
 起動と停止（Spark 2 で）:
 

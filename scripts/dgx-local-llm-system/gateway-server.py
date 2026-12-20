@@ -2001,6 +2001,12 @@ def make_handler(
                         elif profile == BUSINESS_QWEN38_PROFILE_ID and route_path.rstrip("/").endswith("/chat/completions"):
                             payload.setdefault("chat_template_kwargs", {}).setdefault("enable_thinking", False)
                             body = json.dumps(payload, ensure_ascii=False).encode()
+                        elif (profile == DS41F_1214_PROFILE and shared is None
+                                and route_path.rstrip("/").endswith("/chat/completions")):
+                            # 1214 thinks by default; a short max_tokens is then spent on reasoning and
+                            # the answer comes back empty. Business callers opt in with enable_thinking.
+                            payload.setdefault("chat_template_kwargs", {}).setdefault("enable_thinking", False)
+                            body = json.dumps(payload, ensure_ascii=False).encode()
                     owner = ds1214_owner if ds1214 else qwen_owner
                     admission = (owner.request('private' if shared is not None else 'business',
                         (snapshot['selectionRevision'], generation), self,
