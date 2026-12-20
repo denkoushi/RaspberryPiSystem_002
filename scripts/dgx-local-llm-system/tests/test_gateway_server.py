@@ -2342,6 +2342,19 @@ class BusinessQwenRoutingTests(unittest.TestCase):
                 self.assertEqual(self.request(path=path, shared='3:generation-3', payload={
                     field: [{'content': [{'type': 'input_image', 'image_url': image}]}]})[0], 200)
 
+    def test_shared_tool_schema_named_image_url_is_not_an_image(self):
+        self.enable_sharing()
+        tool = {'type': 'function', 'function': {'name': 'vision_analyze', 'parameters': {
+            'type': 'object', 'properties': {'image_url': {'type': 'string'}}}}}
+        for path, field in (('/v1/chat/completions', 'messages'), ('/v1/responses', 'input')):
+            with self.subTest(path=path):
+                payload = {field: [{'role': 'user', 'content': 'OK'}], 'tools': [tool]}
+                self.assertEqual(self.request(path=path, shared='3:generation-3', payload=payload)[0], 200)
+                payload[field] = [{'content': [{'type': 'image_url', 'image_url': {'url': 'https://example.test/a'}}]}]
+                status, body = self.request(path=path, shared='3:generation-3', payload=payload)
+                self.assertEqual(status, 400)
+                self.assertEqual(json.loads(body)['error']['code'], 'private_shared_image_url_unsupported')
+
     def test_shared_failures_never_call_business_diagnostics(self):
         self.enable_sharing()
         for error in (ValueError('private_shared_busy'), RuntimeError('private-input-output-detail')):

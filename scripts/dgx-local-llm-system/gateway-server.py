@@ -1975,7 +1975,10 @@ def make_handler(
                                 raise ValueError("unsupported_model")
                             if profile == DEEPSEEK_PROFILE and (business_has_unsupported_image(payload) or "/images" in route_path):
                                 raise ValueError("image_requests_unsupported")
-                            if shared is not None and private_has_unsupported_image_url(payload):
+                            # Tool definitions are schemas, not images: a tool parameter named
+                            # image_url (Hermes vision_analyze) must not reject a text request.
+                            if shared is not None and private_has_unsupported_image_url(
+                                    {key: value for key, value in payload.items() if key != 'tools'}):
                                 raise ValueError('private_shared_image_url_unsupported')
                             if vllm and "chat_template_kwargs" in payload and not isinstance(payload["chat_template_kwargs"], dict):
                                 raise ValueError("invalid_chat_template_kwargs")
