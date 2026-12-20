@@ -444,6 +444,49 @@ describe.each([
 });
 
 describe('business DeepSeek 1214 selection gate', () => {
+  it.each([true, false])('waits for CP handoff without prematurely probing, interrupt=%s', async (interrupt) => {
+    const test = setupSupportedModel(ds1214, true);
+    Object.assign(test.upstream.state, { selectedBusinessProfileId: ds1214, selectionRevision: 1, businessTransition: 'ready' });
+    const originalFetch = test.fetchImpl.getMockImplementation()!;
+    let starts = 0;
+    test.fetchImpl.mockImplementation(async (url, init) => {
+      if (String(url).endsWith('/start') && ++starts === 1) {
+        return Response.json({ action: 'business-preemption-pending' }, { status: 202, headers: { 'Retry-After': '2' } });
+      }
+      return originalFetch(url, init);
+    });
+    await test.svc.executeAction({ type: 'RETURN_TO_BUSINESS', modelProfileId: ds1214 });
+    await vi.advanceTimersByTimeAsync(1999);
+    expect(starts).toBe(1);
+    expect(test.stateStore.getBusinessReturn().phase).toBe('starting');
+    if (interrupt) await test.svc.executeAction({ type: 'STOP_BUSINESS_LLM' });
+    await vi.runAllTimersAsync();
+    expect(starts).toBe(interrupt ? 1 : 2);
+    expect(test.stateStore.getBusinessReturn().state).toBe(interrupt ? 'idle' : 'succeeded');
+  });
+
+  it('retains a failed 1214 reason and clears it on stop', async () => {
+    const test = setupSupportedModel(ds1214, true);
+    Object.assign(test.upstream.state, { selectedBusinessProfileId: ds1214, selectionRevision: 1,
+      businessTransition: 'failed', businessFailureReason: 'business_rank_exited' });
+    await test.svc.executeAction({ type: 'RETURN_TO_BUSINESS', modelProfileId: ds1214 });
+    await vi.runAllTimersAsync();
+    expect(test.stateStore.getBusinessReturn().failureReasonJa).toContain('推論プロセス');
+    await test.svc.executeAction({ type: 'STOP_BUSINESS_LLM' });
+    expect(test.stateStore.getBusinessReturn()).toMatchObject({ state: 'idle', failureReasonJa: null });
+  });
+
+  it('interrupts readiness without a late retry or completion', async () => {
+    const test = setupSupportedModel(ds1214, true);
+    await test.svc.executeAction({ type: 'RETURN_TO_BUSINESS', modelProfileId: ds1214 });
+    await vi.advanceTimersByTimeAsync(20);
+    expect(test.stateStore.getBusinessReturn().phase).toBe('checking');
+    await test.svc.executeAction({ type: 'STOP_BUSINESS_LLM' });
+    await vi.runAllTimersAsync();
+    expect(test.fetchImpl.mock.calls.filter(([url]) => String(url).endsWith('/start'))).toHaveLength(1);
+    expect(test.stateStore.getBusinessReturn().state).toBe('idle');
+  });
+
   it.each([undefined, 'loading', 'failed'])('checks 1214 transition %s before accepting healthy probes', async (transition) => {
     const test = setupSupportedModel(ds1214, true);
     if (transition) Object.assign(test.upstream.state, {
@@ -461,6 +504,7 @@ describe('business DeepSeek 1214 selection gate', () => {
       expect(test.fetchImpl.mock.calls.filter(([url]) => String(url).endsWith('/start'))).toHaveLength(1);
     } else {
       expect(result.failureReasonJa).toContain('時間内');
+      expect(Date.now() - started).toBe(68 * 60_000);
     }
   });
 

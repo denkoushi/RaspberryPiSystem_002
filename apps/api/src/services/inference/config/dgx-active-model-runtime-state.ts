@@ -13,6 +13,7 @@ export type DgxActiveModelRuntimeState = {
   visionReadyReason: string | null;
   selectedBusinessProfileId?: string;
   selectionRevision?: number;
+  businessFailureReason?: string;
   businessTransition?: 'idle' | 'loading' | 'ready' | 'failed';
 };
 
@@ -33,5 +34,9 @@ export function parseDgxActiveModelRuntimeState(state: unknown): DgxActiveModelR
     (transition === 'idle' || transition === 'loading' || transition === 'ready' || transition === 'failed')
     ? { selectedBusinessProfileId: selected, selectionRevision: revision as number, businessTransition: transition }
     : {};
+  if (selection.businessTransition === 'failed' && selected === 'business_deepseek_v41_flash_1214_tp2' &&
+      typeof state.businessFailureReason === 'string' && /^business_[a-z0-9_]{1,80}$/.test(state.businessFailureReason)) {
+    selection.businessFailureReason = state.businessFailureReason;
+  }
   return { runtimeReadyCapabilities, visionReadyReason, ...selection };
 }

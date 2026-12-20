@@ -13,6 +13,26 @@ export type BusinessReturn = {
 /** Shared by route service instances; survives navigation, not API process restart. */
 export class DgxResourceStateStore {
   private busy = false;
+  private pendingStart?: AbortController;
+
+  watchStart(): AbortSignal {
+    this.pendingStart = new AbortController();
+    return this.pendingStart.signal;
+  }
+
+  // Transfer the operation lock to stop. The aborted monitor cannot release it.
+  interruptStart(): boolean {
+    if (!this.pendingStart || !this.busy) return false;
+    this.pendingStart.abort();
+    this.pendingStart = undefined;
+    return true;
+  }
+
+  clearReturn(): void {
+    this.businessReturn = {
+      state: 'idle', phase: null, profileId: null, startedAt: null, finishedAt: null, failureReasonJa: null,
+    };
+  }
   private businessReturn: BusinessReturn = {
     state: 'idle', phase: null, profileId: null, startedAt: null, finishedAt: null, failureReasonJa: null,
   };
@@ -26,7 +46,7 @@ export class DgxResourceStateStore {
     return true;
   }
 
-  release(): void { this.busy = false; }
+  release(): void { this.pendingStart = undefined; this.busy = false; }
 
   getBusinessReturn(): BusinessReturn { return { ...this.businessReturn }; }
 

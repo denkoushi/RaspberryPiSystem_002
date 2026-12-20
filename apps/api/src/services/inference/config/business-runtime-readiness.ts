@@ -7,6 +7,29 @@ import {
 
 export type { DgxActiveModelRuntimeState };
 
+export const DS1214_PROFILE = 'business_deepseek_v41_flash_1214_tp2';
+export const DS1214_READY_MS = 68 * 60_000;
+// Gateway control request budget (360 s) plus forwarding and transport margins.
+export const DS1214_REQUEST_MS = 420_000;
+
+export async function postBusinessStart(fetchImpl: typeof fetch, url: string, init: RequestInit, signal: AbortSignal) {
+  for (;;) {
+    signal.throwIfAborted();
+    const response = await fetchImpl(url, { ...init, signal });
+    if (response.status !== 202) return response;
+    const pending = await response.json().catch(() => null);
+    if (pending?.action !== 'business-preemption-pending') throw new Error('Unexpected DGX start response');
+    const seconds = Number(response.headers.get('Retry-After'));
+    const delay = Number.isFinite(seconds) && seconds > 0 ? Math.min(seconds * 1000, DS1214_REQUEST_MS) : 1000;
+    await new Promise<void>((resolve, reject) => {
+      signal.throwIfAborted();
+      const abort = () => { clearTimeout(timer); reject(signal.reason); };
+      const timer = setTimeout(() => { signal.removeEventListener('abort', abort); resolve(); }, delay);
+      signal.addEventListener('abort', abort, { once: true });
+    });
+  }
+}
+
 export const CAPABILITY_VISION = 'vision';
 
 /** 業務 on-demand で profile 実送信後に DGX state を検証する用途 */

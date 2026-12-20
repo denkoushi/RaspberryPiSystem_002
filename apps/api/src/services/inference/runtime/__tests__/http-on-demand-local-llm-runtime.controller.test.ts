@@ -409,6 +409,7 @@ describe('DGX business selection authority', () => {
       if (String(input).endsWith('/system/model-profiles')) return Response.json({ activeProfileId: selected,
         state: { selectedBusinessProfileId: selected, selectionRevision: 9,
           businessTransition: 'ready', runtimeReadyCapabilities: ['text'] } });
+      if (String(input).endsWith('/v1/chat/completions')) return Response.json({ choices: [{ message: { reasoning: 'OK' } }] });
       return new Response('ok', { status: 200 });
     });
     const deps = { fetchImpl, ...businessControllerDefaults,
@@ -434,13 +435,13 @@ describe('DGX business selection authority', () => {
 
   const ds1214 = 'business_deepseek_v41_flash_1214_tp2';
   it.each([
-    [ds1214, true, 2_160_000],
-    [ds1214, true, 2_160_000, true, false],
-    [ds1214, true, 2_160_000, true, true],
+    [ds1214, true, 4_080_000],
+    [ds1214, true, 4_080_000, true, false],
+    [ds1214, true, 4_080_000, true, true],
     ['business_deepseek_v41_flash_tp2', true, 1000, true, false],
     ['business_deepseek_v41_flash_tp2', true, 1000, true, true],
     ['business_deepseek_v41_flash_tp2', true, 1000],
-    [null, true, 2_160_000],
+    [null, true, 4_080_000],
     ['business_glm53_flash_fp4_tp2', false, 1000],
   ] as const)('uses the deadline for selection=%s enabled=%s (%#)', async (selected, enabled, timeout, failFirst = false, simple = false) => {
     resetMainLocalLlmRuntimeControlQueueForTests();
@@ -474,6 +475,29 @@ describe('DGX business selection authority', () => {
     } finally {
       clock.mockRestore();
     }
+  });
+
+  it('requires a 200 with nonempty content or reasoning from the first 1214 choice', async () => {
+    resetMainLocalLlmRuntimeControlQueueForTests();
+    const replies = [
+      Response.json({ choices: [{ message: { content: 'OK' } }] }, { status: 202 }),
+      Response.json({ choices: [{ message: { content: ' ', reasoning_content: 'OK' } }, { message: { content: 'OK' } }] }),
+      Response.json({ choices: [{ message: { content: 'OK' } }] }),
+    ];
+    const controller = new HttpOnDemandLocalLlmRuntimeController({
+      ...businessControllerDefaults,
+      fetchImpl: async (url) => {
+        if (String(url).endsWith('/start')) return new Response('ok');
+        if (String(url).endsWith('/system/model-profiles')) return Response.json({
+          activeProfileId: ds1214, state: { selectedBusinessProfileId: ds1214, selectionRevision: 1,
+            businessTransition: 'ready', runtimeReadyCapabilities: ['text'] } });
+        return replies.shift()!;
+      },
+      runtimeIntentEnv: { runtimeStartProfileEnabled: true, businessDeepseekSwitchEnabled: true,
+        businessDs41f1214SwitchEnabled: true },
+    });
+    await controller.ensureReady('document_summary');
+    expect(replies).toHaveLength(0);
   });
 
   it('aborts the 1214 health wait when DGX reports failed', async () => {

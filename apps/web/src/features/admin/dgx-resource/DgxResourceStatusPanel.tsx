@@ -68,7 +68,7 @@ export function DgxResourceStatusPanel({ overview, stopControls }: { overview: D
             <div className="dgx-ro" key={title}><small>{title}</small><b>{value ?? '—'}<em>{unit}</em></b></div>)}</div>
         </>
       </div>
-      <div className="dgx-g-act">{running && !returning && stopControls}</div>
+      <div className="dgx-g-act">{stopControls}</div>
     </div>
   </section>;
 }

@@ -83,7 +83,7 @@ export type DgxModelRuntimeProfile = {
 
 export type DgxResourceSharedState = {
   owner: 'business' | 'private' | 'experiment' | 'unknown';
-  status: 'preparing' | 'ready' | 'released' | 'unknown';
+  status: 'preparing' | 'ready' | 'released' | 'failed' | 'unknown';
   updatedAt: string;
   action: string;
   reason: string | null;
@@ -180,7 +180,7 @@ export function parseDgxResourceSharedState(value: unknown): DgxResourceSharedSt
   const backend = asString(value.backend);
   return {
     owner: owner === 'business' || owner === 'private' || owner === 'experiment' ? owner : 'unknown',
-    status: status === 'preparing' || status === 'ready' || status === 'released' ? status : 'unknown',
+    status: status === 'preparing' || status === 'ready' || status === 'released' || status === 'failed' ? status : 'unknown',
     updatedAt: asString(value.updatedAt) ?? '',
     action: asString(value.action) ?? '',
     reason: asString(value.reason) ?? null,

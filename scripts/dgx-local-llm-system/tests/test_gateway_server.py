@@ -1965,7 +1965,7 @@ class BusinessDs41f1214RoutingTests(unittest.TestCase):
                     self.reset_status = 500
                     self.assertEqual(self.request()[0], 503)
                     self.reset_status = 200
-                    for endpoint, body in [('reset_prefix_cache', b'{"success":1}'),
+                    for endpoint, body in [('reset_prefix_cache', b''), ('reset_prefix_cache', b'{"success":1}'),
                                            ('reset_mm_cache', b'not json'),
                                            ('reset_encoder_cache', b'{"success":false}')]:
                         with patch.dict(self.reset_bodies, {endpoint: body}):
@@ -1975,6 +1975,8 @@ class BusinessDs41f1214RoutingTests(unittest.TestCase):
                     self.calls.clear()
                     self.assertEqual(self.request()[0], 200)
                     self.assertFalse(self.marker.exists())
+                    self.assertEqual([(c[0], c[2]) for c in self.calls if c[1].endswith('/reset_prefix_cache')],
+                                     [('POST', b'')])
                     self.handler = self.module.make_handler(self.config, self.proxy)
                     self.assertEqual(self.request()[0], 200)
                     self.assertEqual([c[1].rsplit('/', 1)[1] for c in self.calls if c[0] == 'POST'],

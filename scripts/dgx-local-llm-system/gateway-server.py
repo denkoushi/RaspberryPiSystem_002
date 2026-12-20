@@ -275,7 +275,7 @@ def reset_qwen_caches(base, proxy, cancelled=lambda: False, *, strict=False):
             if expired.is_set() or time.monotonic() >= deadline:
                 return False
             status, body, _ = proxy('POST', base + '/reset_prefix_cache', b'', {})
-            if not 200 <= status < 300:
+            if not 200 <= status < 300 or (strict and status != 200):
                 return False
             success = json.loads(body).get('success')
             if success is True:
@@ -2009,8 +2009,12 @@ def make_handler(
                         else nullcontext())
                     if vllm:
                         if resource_status is None:
+                            check_headers = {"X-Runtime-Control-Token": config.runtime_control_token}
+                            if ds1214:
+                                # This read cannot issue sharing evidence. Private admission always rechecks both ranks.
+                                check_headers["X-Business-Inference"] = "1"
                             resource_status, resource_body, _ = proxy_impl("GET", config.runtime_control_base_url + "/system/resource-state", b"",
-                                {"X-Runtime-Control-Token": config.runtime_control_token})
+                                check_headers)
                         runtime = json.loads(resource_body).get("businessRuntime", {}) if resource_status == 200 else {}
                         ranks = runtime.get("ranks", [])
                         if (runtime.get("modelProfileId") != profile

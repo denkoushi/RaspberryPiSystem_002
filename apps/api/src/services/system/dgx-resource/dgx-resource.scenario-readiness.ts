@@ -1,4 +1,4 @@
-import { evaluateVisionRuntimeReadyFromOverview } from '../../inference/config/business-runtime-readiness.js';
+import { DS1214_PROFILE, evaluateVisionRuntimeReadyFromOverview } from '../../inference/config/business-runtime-readiness.js';
 
 import { profileDeclaresVision, type DgxModelProfilesOverview } from './dgx-resource.model-profiles.js';
 
@@ -28,23 +28,30 @@ export async function waitBusinessReadiness(input: {
   modelProfileId: string;
   timeoutMs: number;
   pollIntervalMs: number;
+  signal?: AbortSignal;
   retryStart: () => Promise<void>;
-}): Promise<boolean | 'failed'> {
+}): Promise<boolean | { failureReason: string | undefined }> {
   const deadline = Date.now() + input.timeoutMs;
   let streak = 0;
   let retried = false;
   while (Date.now() < deadline) {
+    input.signal?.throwIfAborted();
     const snapshot = await input.collect();
+    input.signal?.throwIfAborted();
     const state = snapshot.modelProfiles.activeRuntimeState;
-    const is1214 = input.modelProfileId === 'business_deepseek_v41_flash_1214_tp2';
+    const is1214 = input.modelProfileId === DS1214_PROFILE;
     const selected = state?.selectedBusinessProfileId === input.modelProfileId;
-    if (is1214 && selected && state?.businessTransition === 'failed') return 'failed';
+    if (is1214 && selected && state?.businessTransition === 'failed') {
+      const resource = snapshot.modelProfiles.resourceState;
+      const reason = resource?.modelProfileId === DS1214_PROFILE && resource.status === 'failed' ? resource.reason : undefined;
+      return { failureReason: state.businessFailureReason ?? reason ?? undefined };
+    }
     const ready = (!is1214 || (selected && state?.businessTransition === 'ready')) &&
       businessReady(snapshot, input.modelProfileId);
     if (Date.now() >= deadline) return false;
     streak = ready ? streak + 1 : 0;
     if (streak >= 2) return true;
-    if (!ready && !retried) {
+    if (!is1214 && !ready && !retried) {
       retried = true;
       await input.retryStart();
     }

@@ -27,6 +27,9 @@ MODE="${BLUE_SERVER_MODE:-${TRTLLM_SERVER_MODE:-container}}"
 PID_PATH="${BLUE_SERVER_PID_PATH:-${TRTLLM_SERVER_PID_PATH:-/srv/dgx/system-prod/logs/trtllm-server.pid}}"
 
 if [[ "${MODE}" == "host" ]]; then
+  if [[ ! -e "${WORKER_MARKER}" && "${BUSINESS_DEEPSEEK_SWITCH_ENABLED:-}" =~ ^(true|1)$ && "${BUSINESS_DS41F_1214_SWITCH_ENABLED:-}" =~ ^(true|1)$ ]]; then
+    python3 "${SCRIPT_DIR}/business_ds41f_1214.py" verify-empty
+  fi
   if [[ ! -f "${PID_PATH}" ]]; then
     echo "pid file not found: ${PID_PATH}"
     exit 0

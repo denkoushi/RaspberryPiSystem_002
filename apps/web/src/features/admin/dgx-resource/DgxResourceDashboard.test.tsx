@@ -57,6 +57,18 @@ describe('DGX switch console', () => {
     id: 'business_deepseek_v41_flash_1214_tp2', displayName: 'DeepSeek V4.1 Flash 1214', expectedColdStartSec: 1800,
   };
 
+  it.each(['in_progress', 'failed'] as const)('allows a confirmed stop while 1214 is %s', async (state) => {
+    const data = overview();
+    data.business.llm.state = 'down';
+    data.businessReturn = { ...data.businessReturn, profileId: ds1214.id, state };
+    mount(data);
+    await loaded();
+    fireEvent.click(screen.getByRole('button', { name: /停止/ }));
+    expect(postDgxResourceAction).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: '止める' }));
+    await waitFor(() => expect(vi.mocked(postDgxResourceAction).mock.calls[0]?.[0]).toEqual({ type: 'STOP_BUSINESS_LLM' }));
+  });
+
   it('shows the active row, switches, censorship chips and no intent or start button', async () => {
     const { container } = mount(); await loaded();
     expect(row('モデル A').getByText('稼働中')).toBeInTheDocument();

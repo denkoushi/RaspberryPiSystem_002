@@ -10,17 +10,18 @@ import shlex
 import signal
 import subprocess
 import sys
+import time
 
-from active_model_state import DS41F_1214_PROFILE, business_ds41f_1214_switch_enabled, replace_active_payload
+from active_model_state import request_timeout, DS41F_1214_PROFILE, business_ds41f_1214_switch_enabled, replace_active_payload
 from business_qwen38 import _run, build_sharing_evidence
 from business_tensorfold import ROOT, TARGET, ssh_command, started_since, worker_marker_path
 
 ADAPTER = 'business_spark_ds41f_1214'
 KIT = '/home/ubudgxkoushi/projects/spark-ds41f'
 CONFIG = 'releases/spark-ds41f-1214/cluster.json'
-BUSINESS_CONFIG = ROOT + '/state/ds41f-1214-cluster.json'
+BUSINESS_CONFIG = 'config/business-ds41f-1214.local.json'
 START_LOG = ROOT + '/logs/business-ds41f-1214-start.log'
-SPARK = ['bin/spark', '--cluster-config', BUSINESS_CONFIG, 'cluster']
+SPARK = ['bin/spark', '--cluster-config', BUSINESS_CONFIG, '--shape', 'tp2-direct', 'cluster']
 SERVED = 'deepseek-v4.1-flash'
 BASE_URL = 'http://127.0.0.1:8000'
 REVISION = '8108c1f477ea07125394e8be834696f6f9b13cfe'
@@ -92,13 +93,19 @@ def arrays(obj):
         for child in obj.values():
             yield from arrays(child)
 cluster = json.loads(raw)
+# The remote doctor independently resolves the site recipe on each node.
+assert json.loads(Path('config/site.json').read_text())['shape'] == 'tp2-direct'
+assert cluster['shapes']['tp2-direct']['nodes'] == 2
+cluster['default_shape'] = 'tp2-direct'
+assert cluster['container']['name'] == 'spark-ds41f' and cluster['container']['image'] == 'spark-ds41f:1214'
+assert cluster['deployment']['launch_enabled'] is True
 # The kit mounts the selected model's hub at /hub; refuse a release that serves
 # any snapshot other than the verified one before the current model is stopped.
 model = cluster['models'][cluster['model']]
 hub = model['hub'].replace('{home}', os.path.expandvars(cluster['host']['home']))
 assert Path(hub).is_absolute() and '$' not in hub
 relative = Path(model['snapshot'])
-assert not relative.is_absolute() and '..' not in relative.parts
+assert relative.parts == snapshot.parts[-3:]
 served = (Path(hub) / relative).resolve(strict=True)
 assert served.is_relative_to(Path(hub).resolve(strict=True)) and served == snapshot.resolve(strict=True)
 docker, = (a for a in arrays(cluster) if '--network=host' in a)
@@ -116,6 +123,8 @@ assert not any(str(a).startswith(('--host=', '--enable-log-requests', '--enable-
 args[args.index('--host') + 1] = '127.0.0.1'
 expected = json.dumps(cluster, indent=2).encode()
 dest = Path(business_config)
+assert not dest.is_absolute() and dest.resolve() == Path.cwd() / dest and not dest.is_symlink()
+subprocess.run(['git', 'check-ignore', '-q', '--', dest], check=True)
 pins = dict(imageId=image, kitRevision=subprocess.check_output(['git','rev-parse','HEAD'], text=True).strip(),
             memguardSha256=hashlib.sha256(Path('scripts/memguard-start.sh').read_bytes()).hexdigest(),
             configSha256=hashlib.sha256(expected).hexdigest())
@@ -128,9 +137,9 @@ if prepare:
         if path == stamp:
             assert all(modified(snapshot / n) == t for n, t in verified.items())
         Path(tmp.name).replace(path)
-assert dest.read_bytes() == expected and all(data[k] == v for k, v in pins.items())
+assert dest.is_file() and not dest.is_symlink() and dest.read_bytes() == expected and all(data[k] == v for k, v in pins.items())
 print(json.dumps({**{k:data[k] for k in ('imageId','kitRevision','configSha256','memguardSha256','engram')},
-    'weightsRevision':'sha256:' + hashlib.sha256(json.dumps(weights, sort_keys=True).encode()).hexdigest(),
+    'preparedAt':stamp.stat().st_mtime_ns, 'sharingPrepared':sharing == '1', 'weightsRevision':'sha256:' + hashlib.sha256(json.dumps(weights, sort_keys=True).encode()).hexdigest(),
     'snapshot':str(snapshot.resolve(strict=True)), 'modelSource':hub, 'host':option('--host'),
     'prefixCaching':'--enable-prefix-caching' in args,
     'mmProcessorCacheGiB':float(option('--mm-processor-cache-gb')),
@@ -158,6 +167,16 @@ def prepare(local_snapshot, remote_snapshot):
     check_prepared()
 
 
+def _preflight(runner):
+    # cluster.py returns 0 even when the plan would refuse --apply.
+    plan = runner([*SPARK, 'start', '--replace'], cwd=KIT, check=True, text=True,
+                  capture_output=True, timeout=request_timeout(120),
+                  env={**os.environ, 'HF_HUB_OFFLINE': '1'})
+    if ('preflight: clean' not in plan.stdout.splitlines()
+            or any(s in plan.stdout + plan.stderr for s in ('--apply would refuse', 'ERROR:'))):
+        raise RuntimeError(UNPREPARED)
+
+
 def check_prepared(profile=None, *, runner=subprocess.run) -> dict:
     if profile is not None and (
             profile.id != DS41F_1214_PROFILE or profile.backend != 'blue'
@@ -173,6 +192,7 @@ def check_prepared(profile=None, *, runner=subprocess.run) -> dict:
         nodes = []
         for rank, target in enumerate((None, TARGET)):
             nodes.append(json.loads(_run(_check_script(rank), target, runner)))
+        prepared_at = [n.pop('preparedAt') for n in nodes]
         snapshots = [n.pop('snapshot') for n in nodes]
         sources = [n.pop('modelSource') for n in nodes]
         # Each rank builds its own Engram cache (file names carry the rank), so
@@ -180,17 +200,18 @@ def check_prepared(profile=None, *, runner=subprocess.run) -> dict:
         engrams = [n.pop('engram') for n in nodes]
         if nodes[0] != nodes[1]:
             raise ValueError('rank mismatch')
-        assets = {**nodes[0], 'snapshots': snapshots, 'modelSources': sources, 'engrams': engrams}
+        assets = {**nodes[0], 'preparedAt': prepared_at, 'snapshots': snapshots, 'modelSources': sources, 'engrams': engrams}
         if profile is not None:
             path = worker_marker_path()
+            own_marker = False
             if os.path.lexists(path):
                 previous = json.loads(path.read_text())
                 if previous.get('adapter') == 'ds41f_1214_tp2':
                     raise RuntimeError(UNPREPARED)
-                if previous.get('adapter') == ADAPTER and previous.get('business') is True:
-                    return assets
-            if not _launcher_stopped(path) or not _clear(_observations()):
+                own_marker = previous.get('adapter') == ADAPTER and previous.get('business') is True
+            if not own_marker and (not _launcher_stopped(path) or not _clear(_observations())):
                 raise RuntimeError(UNPREPARED)
+            _preflight(runner)
         return assets
     except (AttributeError, KeyError, TypeError, ValueError, OSError, subprocess.SubprocessError) as error:
         raise RuntimeError(UNPREPARED) from error
@@ -198,37 +219,86 @@ def check_prepared(profile=None, *, runner=subprocess.run) -> dict:
 
 INSPECT = r'''{"id":{{json .Id}},"startedAt":{{json .State.StartedAt}},"status":{{json .State.Status}},"pid":{{.State.Pid}},"created":{{json .Created}},"labels":{{json .Config.Labels}},"image":{{json .Image}},"logDriver":{{json .HostConfig.LogConfig.Type}},"mounts":{{json .Mounts}}}'''
 OBSERVE = r'''
-name=$(docker ps -a --filter 'name=^/spark-ds41f$' --format '{{.Names}}')
+name=$(docker ps -a --no-trunc --filter 'name=^/spark-ds41f$' --format '{{.ID}}')
 if test -n "$name"; then
     docker inspect -f ''' + shlex.quote(INSPECT) + r''' "$name"
 else
     echo '{"status":"absent","pid":0}'
 fi
-systemctl show -p ActiveState --value spark-ds41f-memguard.service
+guard=$(systemctl show -p ActiveState --value spark-ds41f-memguard.service)
+if test "$guard" = active; then
+    settings=$(systemctl show -p Environment --value spark-ds41f-memguard.service)
+    case " $settings " in *" MEMGUARD_PHASE=steady "*) guard=steady;; esac
+fi
+echo "$guard"
 listeners=$(ss -H -ltn 'sport = :8000')
-if test -n "$listeners"; then echo open; else echo closed; fi
-gpu_pids=$(nvidia-smi --query-compute-apps=pid --format=csv,noheader,nounits)
-if test -n "$gpu_pids"; then echo busy; else echo free; fi
+if test -z "$listeners"; then
+    echo closed
+else
+    sudo -n ss -H -ltnp 'sport = :8000' | python3 -I -c '
+import json, re, sys
+rows = [line.split(None, 5) for line in sys.stdin]
+pids = [re.findall(r"pid=(\d+),", row[5]) for row in rows if len(row)==6 and row[3]=="127.0.0.1:8000"]
+print(json.dumps(pids if len(rows)==len(pids) else []))'
+    test -n "$name"
+    docker top "$name" -eo pid | awk 'NR>1 {print $1}' | paste -sd, -
+fi
+# Intersect GPU users with the business containers. Never inspect command lines.
+gpu=$(nvidia-smi --query-compute-apps=pid --format=csv,noheader,nounits | tr '\n' ' ')
+containers=$(docker ps --filter 'name=^/system-prod-trtllm$' --filter 'name=^/system-prod-trtllm-rank1$' \
+    --filter 'name=^/business-dsv41-1017-exl3-tf$' --filter 'name=^/spark-ds41f$' --format '{{.ID}}')
+for id in $containers; do
+    members=$(docker top "$id" -eo pid,comm)
+    printf '%s\n' "$members" | awk -v gpu="$gpu" 'BEGIN {split(gpu, p); for (i in p) used[p[i]]=1}
+        $1 in used {print $1, $2}'
+done
 date -u +%FT%T.%6NZ
 '''
 
 
-def _observations(*, sharing=False):
-    script = OBSERVE
+_worker_cache = None
+
+
+def _observations(*, sharing=False, worker_key=None):
+    global _worker_cache
+    script = 'set -o pipefail\n' + OBSERVE
     if sharing:
-        inspect = INSPECT[:-1] + ',"path":{{json .Path}},"args":{{json .Args}},"env":{{json .Config.Env}}}'
-        script = OBSERVE.replace(INSPECT, inspect)
+        inspect = (INSPECT[:-1] + '{{if and .State.Running (eq (index .Config.Labels "dgx.profile") "'
+                   + DS41F_1214_PROFILE + '")}},"path":{{json .Path}},"args":{{json .Args}},'
+                   '"env":{{json .Config.Env}}{{end}}}')
+        script = script.replace(INSPECT, inspect)
     nodes = []
     for target in (None, TARGET):
-        raw, guard, listener, gpu, now = _run(script, target, subprocess.run).splitlines()
+        cache = _worker_cache
+        if target and worker_key and cache and cache[0] == worker_key and time.monotonic() < cache[1]:
+            nodes.append(cache[2])
+            continue
+        raw, guard, listener, *rows, now = _run(script, target, subprocess.run).splitlines()
         node = json.loads(raw)
         running = node['status'] == 'running'
         if (node['status'] not in ('running', 'absent', 'exited', 'created') or running != (node['pid'] > 0)
-                or listener not in ('open', 'closed') or gpu not in ('free', 'busy') or not guard):
+                or not guard):
             raise RuntimeError('business_runtime_status_unavailable')
-        nodes.append(dict(node, running=running, closed=listener == 'closed', guardStopped=guard in ('inactive', 'failed'),
-                          gpuReleased=not running and gpu == 'free', now=now))
+        owned = False
+        if listener != 'closed':
+            pids = json.loads(listener)
+            members = set(rows.pop(0).split(','))
+            owned = running and bool(pids) and all(group and set(group) <= members for group in pids)
+        if any(not re.fullmatch(r'\d+ \S+', row) for row in rows):
+            raise RuntimeError('business_runtime_status_unavailable')
+        nodes.append(dict(node, running=running, closed=listener == 'closed', listenerOwned=owned,
+                          steady=guard == 'steady', guardStopped=guard in ('inactive', 'failed'),
+                          gpuReleased=not running and not rows, gpuProcesses=rows, now=now))
+        if target and worker_key and running and nodes[-1]['steady'] and nodes[-1]['closed']:
+            _worker_cache = (worker_key, time.monotonic() + 5, nodes[-1])
     return nodes
+
+
+def _gpu_free(nodes):
+    for node in nodes:
+        for process in node.get('gpuProcesses', []):
+            print(process, file=sys.stderr)
+    return all(n['gpuReleased'] for n in nodes)
 
 
 def _clear(nodes):
@@ -303,20 +373,54 @@ def _runtime_identity(assets, nodes):
     return 'vllm:ds41f_1214_tp2:8000:sha256:' + asset_digest(dict(kit, ranks=ranks))
 
 
+def _receipt(path):
+    return path.with_name('ds41f-1214-identity.json')
+
+
+def _verified_pins(path, assets, expected):
+    try:
+        return json.loads(_receipt(path).read_text()) == {
+            'assets': asset_digest(assets), 'weightsRevision': expected['weightsRevision'],
+            'runtimeIdentity': expected['runtimeIdentity']}
+    except (OSError, ValueError, KeyError, TypeError):
+        return False
+
+
 def runtime_identity():
-    marker = json.loads(worker_marker_path().read_text())
-    if not _owned(marker, marker.get('generation')):
-        raise RuntimeError('business_runtime_generation_mismatch')
+    path = worker_marker_path()
+    marker = json.loads(path.read_text())
+    assets = marker['assets']
+    if (not sharing_enabled() or not marker.get('sharingCandidate') or not assets.get('sharingPrepared')
+            or not _owned(marker, marker.get('generation')) or not _launcher_stopped(path)
+            or type(marker.get('selectionRevision')) is not int or not _launch_ok(path, marker['generation'])
+            or check_prepared() != assets):
+        raise RuntimeError(UNPREPARED)
     nodes = _observations(sharing=True)
     for rank, node in enumerate(nodes):
         if not node['running'] or _rank_identity(marker, rank, node) != marker['ranks'][rank]:
             raise RuntimeError('business_runtime_generation_mismatch')
-    return _runtime_identity(marker['assets'], nodes)
+    pins = {'weightsRevision': assets['weightsRevision'], 'runtimeIdentity': _runtime_identity(assets, nodes)}
+    if not _sharing_inspected(assets, nodes, pins) or json.loads(path.read_text()) != marker:
+        raise RuntimeError(UNPREPARED)
+    # A new prepare invalidates the receipt, even for identical weights.
+    replace_active_payload(str(_receipt(path)), {'assets': asset_digest(assets), **pins})
+    return pins
+
+
+JIT = '/cache/spark-ds41f/jit'
+CACHE_ENV = {'TILELANG_CACHE_DIR': JIT + '/tilelang', 'CUDA_CACHE_PATH': JIT + '/nv-compute',
+             'TRITON_CACHE_DIR': JIT + '/triton', 'VLLM_CACHE_ROOT': JIT + '/vllm',
+             'VLLM_CACHE_DIR': JIT + '/vllm', 'XDG_CACHE_HOME': JIT}
+
+
+def _steady(nodes):
+    return (len(nodes) == 2 and all(n.get('steady') and n['running'] for n in nodes)
+            and not nodes[0]['closed'] and nodes[0].get('listenerOwned') is True and nodes[1]['closed'])
 
 
 def _sharing_inspected(assets, nodes, expected):
     try:
-        if (len(nodes) != 2 or nodes[0]['closed'] or not nodes[1]['closed']
+        if (not _steady(nodes) or assets.get('sharingPrepared') is not True
                 or assets['weightsRevision'] != expected['weightsRevision']
                 or assets['host'] != '127.0.0.1' or assets['prefixCaching'] is not True
                 or type(assets['mmProcessorCacheGiB']) not in (int, float)
@@ -325,21 +429,32 @@ def _sharing_inspected(assets, nodes, expected):
         for rank, node in enumerate(nodes):
             args = [a.replace('_', '-') if a.startswith('--') else a for a in node['args']]
             env = node['env']
-            if (node['path'] != 'vllm' or args[:2] != ['serve', '/models']
-                    or any(m['RW'] is not False for m in node['mounts'])
+            mounts = node['mounts']
+            model = '/hub/models--deepseek-ai--DeepSeek-V4.1-Flash-1214/snapshots/' + REVISION
+            if (node['path'] != 'vllm' or args[:2] != ['serve', model]
+                    or len(mounts) != 2
+                    or not any(m['Destination'] == '/hub' and m['Source'] == assets['modelSources'][rank]
+                               and m['RW'] is False for m in mounts)
+                    or not any(m['Destination'] == '/cache' and m['Source'] == KIT + '/cache'
+                               and m['RW'] is True for m in mounts)
+                    or any([e for e in env if e.startswith(key + '=')] != [key + '=' + value]
+                           for key, value in CACHE_ENV.items())
                     or [e for e in env if e.startswith('VLLM_SERVER_DEV_MODE=')] != ['VLLM_SERVER_DEV_MODE=1']
                     or any(e.startswith(('VLLM_LOGGING_CONFIG_PATH=', 'VLLM_TRACE_FUNCTION=',
+                                         'VLLM_MEDIA_CACHE=', 'VLLM_V1_USE_OUTLINES_CACHE=',
+                                         'VLLM_DEBUG_DUMP_PATH=', 'SPARK_DS41F_ENGRAM_TIMELINE=',
                                          'VLLM_ENABLE_RESPONSES_API_STORE=')) for e in env)):
                 return False
             options = {'--node-rank': str(rank), '--nnodes': '2', '--tensor-parallel-size': '2',
                        '--mm-processor-cache-gb': '0', '--enable-prefix-caching': None}
-            options.update({'--headless': None} if rank else
-                           {'--host': '127.0.0.1', '--port': '8000', '--served-model-name': SERVED})
+            options.update({'--host': '127.0.0.1', '--port': '8000', '--served-model-name': SERVED})
+            if args.count('--headless') != rank:
+                return False
             for name, value in options.items():
                 if args.count(name) != 1 or (value is not None and args[args.index(name) + 1] != value):
                     return False
             if any(a.startswith(('--enable-log-', '--no-disable-log-', '--log-config', '--kv-transfer',
-                                 '--no-enable-prefix-caching', '--config', '--middleware', '--otlp-'))
+                                 '--kv-offloading-', '--no-enable-prefix-caching', '--config', '--middleware', '--otlp-'))
                    or (a.startswith('--') and '=' in a) for a in args):
                 return False
         return _runtime_identity(assets, nodes) == expected['runtimeIdentity']
@@ -362,7 +477,7 @@ def _rank_identity(marker, rank, node):
     return identity
 
 
-def runtime_status(generation, *, bind=False, marker_path=None, selection_revision=None):
+def runtime_status(generation, *, bind=False, marker_path=None, selection_revision=None, ready=False):
     path = worker_marker_path(marker_path)
     try:
         marker = json.loads(path.read_text())
@@ -371,13 +486,19 @@ def runtime_status(generation, *, bind=False, marker_path=None, selection_revisi
     if marker.get('adapter') == ADAPTER and not _owned(marker, generation):
         raise RuntimeError('business_runtime_generation_mismatch')
     expected = sharing_evidence(generation) if type(selection_revision) is int and not bind else None
-    nodes = _observations(sharing=expected is not None)
+    # Only a bound ready generation can reuse node 2. Launch/stop proofs are always live.
+    worker_key = None
+    if ready and not bind and not expected and _owned(marker, generation) and all(marker['ranks']):
+        worker_key = (generation, asset_digest(marker['ranks']))
+    nodes = _observations(sharing=expected is not None, worker_key=worker_key)
     result = {'generation': generation, 'prepared': True, 'failureReason': None,
-              'launcherStopped': _launcher_stopped(path),
+              'launcherStopped': _launcher_stopped(path), 'steady': _steady(nodes),
               'watchdogStopped': all(n['guardStopped'] for n in nodes),
               'apiListenerClosed': all(n['closed'] for n in nodes),
               'ranks': [{'rank': i, 'generation': generation, 'running': n['running'],
                          'gpuReleased': n['gpuReleased']} for i, n in enumerate(nodes)]}
+    if marker_path is not None:
+        _gpu_free(nodes)
     if not _owned(marker, generation):
         if not bind and result['launcherStopped'] and _clear(nodes):
             return result
@@ -388,7 +509,7 @@ def runtime_status(generation, *, bind=False, marker_path=None, selection_revisi
     changed = False
     for i, node in enumerate(nodes):
         if not node['running']:
-            # An exited container from before this launch may still await replacement.
+            # An exited rank from this generation is terminal even before binding.
             if result['launcherStopped'] or bindings[i] or (
                     node.get('status') == 'exited' and started_since(node['startedAt'], marker['since'][i])):
                 result['failureReason'] = 'business_rank_exited'
@@ -401,14 +522,21 @@ def runtime_status(generation, *, bind=False, marker_path=None, selection_revisi
         if sharing_enabled() and type(selection_revision) is int:
             marker.setdefault('selectionRevision', selection_revision)
         replace_active_payload(str(path), marker)
+    if ready and (not all(bindings) or not result['launcherStopped']):
+        result['failureReason'] = 'business_runtime_generation_mismatch'
     if all(n['running'] for n in nodes) and all(bindings):
         if nodes[0]['closed'] and result['launcherStopped']:
             result['failureReason'] = 'business_api_listener_closed'
+        elif result['launcherStopped'] and not _launch_ok(path, generation):
+            result['failureReason'] = 'business_kit_start_failed'
+        elif result['launcherStopped'] and not result['steady']:
+            result['failureReason'] = 'business_runtime_guard_or_listener_mismatch'
         if not sharing_enabled():
             result['privateSharingEvidence'] = _evidence(marker, nodes)
         # Do not attest while the detached launcher can still write its startup log.
         elif (expected and result['launcherStopped'] and not result['failureReason']
               and type(marker.get('selectionRevision')) is int and marker['selectionRevision'] == selection_revision
+              and marker.get('sharingCandidate') and _verified_pins(path, marker['assets'], expected)
               and _sharing_inspected(marker['assets'], nodes, expected)):
             result['privateSharingEvidence'] = expected
     return result
@@ -418,13 +546,20 @@ def require_running(generation, *, bind=False, selection_revision=None):
     status = runtime_status(generation, bind=bind, selection_revision=selection_revision)
     if status['failureReason']:
         raise RuntimeError(status['failureReason'])
-    if (not status['prepared'] or status['apiListenerClosed']
+    if (not status['prepared'] or not status['launcherStopped'] or not status['steady'] or status['apiListenerClosed']
             or not all(r['running'] for r in status['ranks'])):
         raise ValueError('runtime not ready')
 
 
 def asset_digest(assets):
     return hashlib.sha256(json.dumps(assets, sort_keys=True).encode()).hexdigest()
+
+
+def _launch_ok(path, generation):
+    try:
+        return path.with_name('ds41f-1214-started').read_text() == generation
+    except OSError:
+        return False
 
 
 def _stopped_identity(node):
@@ -445,19 +580,62 @@ def start(generation):
     with _lock(path).open('a') as lock:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         nodes = _observations()
-        if os.path.lexists(path) or not _clear(nodes) or not all(n['gpuReleased'] for n in nodes):
+        if os.path.lexists(path) or not _gpu_free(nodes) or not _clear(nodes):
             raise RuntimeError('business_runtime_stop_unverified')
+        # Verify both nodes before deleting either. Removing by full ID without
+        # force also refuses a concurrent restart and cannot target a new name.
+        previous = [_stopped_identity(n) for n in nodes]
+        for target, stopped in zip((None, TARGET), previous):
+            if stopped:
+                if not re.fullmatch('[0-9a-f]{64}', stopped[0]):
+                    raise RuntimeError('business_runtime_stop_unverified')
+                _run('docker rm ' + stopped[0], target, subprocess.run)
+        if any(previous):
+            nodes = _observations()
+            if not _clear(nodes) or not _gpu_free(nodes) or any(n['status'] != 'absent' for n in nodes):
+                raise RuntimeError('business_runtime_stop_unverified')
+        pins = sharing_evidence(generation)
+        unconfigured = not any(os.environ.get('DGX_PRIVATE_SHARED_DS41F_1214_' + key)
+                               for key in ('WEIGHTS_REVISION', 'RUNTIME_IDENTITY'))
         marker = {'business': True, 'adapter': ADAPTER, 'generation': generation, 'assets': assets,
-                  'preexisting': [_stopped_identity(n) for n in nodes],
+                  'sharingCandidate': sharing_enabled() and assets.get('sharingPrepared') is True
+                      and (unconfigured or bool(pins and _verified_pins(path, assets, pins))),
                   'since': [n['now'] for n in nodes], 'ranks': [None, None], 'lockFd': lock.fileno()}
         replace_active_payload(str(path), marker)
-        # Only the detached cluster launcher writes here. Container logging is disabled.
+        # No --replace: even a racing container must never become a rollback target.
+        # The shell holds the lock through the kit exit and publishes success only on 0.
+        command = ['bash', '-c', 'result=$1; shift; "$@" && printf %s "$DGX_BUSINESS_GENERATION" > "$result"',
+                   'ds41f-launch', str(path.with_name('ds41f-1214-started')), *SPARK, 'start', '--apply']
         with open(START_LOG, 'wb') as log:
-            process = subprocess.Popen([*SPARK, 'start', '--apply', '--replace'], cwd=KIT,
-                env={**os.environ, 'HF_HUB_OFFLINE': '1'}, start_new_session=True, pass_fds=(lock.fileno(),),
+            process = subprocess.Popen(command, cwd=KIT,
+                env={**os.environ, 'HF_HUB_OFFLINE': '1', 'DGX_BUSINESS_GENERATION': generation},
+                start_new_session=True, pass_fds=(lock.fileno(),),
                 stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT)
         marker['pid'] = process.pid
         replace_active_payload(str(path), marker)
+
+
+def verify_empty():
+    nodes = _observations()
+    if not _gpu_free(nodes) or not _clear(nodes) or not _launcher_stopped(worker_marker_path()):
+        raise RuntimeError('business_runtime_stop_unverified')
+
+
+def cancel_launcher(generation):
+    path = worker_marker_path()
+    if _launcher_stopped(path):
+        return
+    marker = json.loads(path.read_text())
+    if not _owned(marker, generation):
+        raise RuntimeError('business_runtime_generation_mismatch')
+    pid = _launcher_group(path, marker)
+    if not pid:
+        # Never signal a recycled pid. The caller must still prove lock release.
+        return
+    try:
+        os.killpg(pid, signal.SIGTERM)
+    except ProcessLookupError:
+        pass
 
 
 def stop(generation):
@@ -470,12 +648,7 @@ def stop(generation):
         try:
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:
-            pid = _launcher_group(path, marker)
-            if pid:
-                try:
-                    os.killpg(pid, signal.SIGTERM)
-                except ProcessLookupError:
-                    pass
+            cancel_launcher(marker['generation'])
             if subprocess.run(['flock', '-w', '8', str(lock.fileno())], pass_fds=(lock.fileno(),)).returncode:
                 raise RuntimeError('business_runtime_stop_unverified')
         if json.loads(path.read_text()) != marker:
@@ -493,7 +666,10 @@ def stop(generation):
                 _rank_identity(marker, i, node)
                 owned = True
         if owned:
-            subprocess.run([*SPARK, 'stop', '--apply'], cwd=KIT, timeout=90, check=True,
+            for target in (None, TARGET):
+                _run(f'cd {shlex.quote(KIT)}; test -f {BUSINESS_CONFIG} && test ! -L {BUSINESS_CONFIG} '
+                     f'&& test ! -L config || exit 1', target, subprocess.run)
+            subprocess.run([*SPARK, 'stop', '--apply', '--parallel'], cwd=KIT, timeout=150, check=True,
                            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     verify_blue_stopped(str(path), 'spark-ds41f')
     if json.loads(path.read_text()) != marker:
@@ -503,11 +679,14 @@ def stop(generation):
 
 if __name__ == '__main__':
     try:
+        if sys.argv[1] == 'verify-empty':
+            verify_empty()
+            sys.exit(0)
         if sys.argv[1] == 'prepare':
             prepare(*sys.argv[2:])
             sys.exit(0)
         if sys.argv[1] == 'runtime-identity':
-            print(runtime_identity())
+            print(json.dumps(runtime_identity(), sort_keys=True))
             sys.exit(0)
         if sys.argv[1] == 'start' and not business_ds41f_1214_switch_enabled():
             raise RuntimeError('business_ds41f_1214_switch_disabled')
