@@ -11,6 +11,9 @@ from contextlib import redirect_stdout
 from pathlib import Path
 from unittest.mock import Mock, call, patch
 
+import yaml
+from jinja2 import Environment
+
 ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(ROOT / "scripts"))
 
@@ -51,7 +54,94 @@ def full_run(host: str, run_id: str, prefix: str) -> list[dict[str, object]]:
 class TargetsTest(unittest.TestCase):
     def test_loads_valid_targets(self) -> None:
         raw = json.dumps([{"host": "raspi4-a", "address": "192.168.10.5", "user": "tools03"}])
-        self.assertEqual(plan.load_targets(raw), [plan.Target("raspi4-a", "192.168.10.5", "tools03")])
+        self.assertEqual(plan.load_targets(raw), [plan.Target("raspi4-a", "192.168.10.5", "tools03", "sd")])
+
+    def test_storage_type(self) -> None:
+        record = {"host": "raspi4-a", "address": "1.2.3.4", "user": "u"}
+        for value, expected in ((None, "sd"), ("sd", "sd"), ("ssd", "ssd")):
+            raw = json.dumps([dict(record, storage_type=value)])
+            self.assertEqual(plan.load_targets(raw)[0].storage_type, expected)
+        for value in ("nvme", "", 123, False, []):
+            with self.subTest(value=value), self.assertRaises(plan.PlanError):
+                plan.load_targets(json.dumps([dict(record, storage_type=value)]))
+
+    def test_inventory_and_rendered_targets(self) -> None:
+        ansible = ROOT / "infrastructure/ansible"
+        group_vars = yaml.safe_load((ansible / "group_vars/all.yml").read_text())
+        valid_storage_types = group_vars["kiosk_valid_storage_types"]
+        self.assertEqual(tuple(valid_storage_types), plan.VALID_STORAGE_TYPES)
+        inventory = yaml.safe_load((ansible / "inventory.yml").read_text())
+        hosts = inventory["all"]["children"]["clients"]["children"]["kiosk"]["hosts"]
+        for name, host in hosts.items():
+            raw_type = host.get("kiosk_storage_type")
+            self.assertTrue(
+                raw_type is None or (isinstance(raw_type, str) and raw_type in plan.VALID_STORAGE_TYPES),
+                f"invalid kiosk_storage_type for {name}: {raw_type!r}",
+            )
+        ssd_hosts = {name for name, host in hosts.items() if host.get("kiosk_storage_type") == "ssd"}
+        self.assertIn("raspi4-sendai-01", ssd_hosts)
+
+        play = yaml.safe_load((ansible / "playbooks/deploy-pi4-sd-backup.yml").read_text())[0]
+        tasks = play["tasks"]
+        assert_idx, assert_task = next(
+            (i, task) for i, task in enumerate(tasks)
+            if "ansible.builtin.assert" in task
+            and "kiosk_storage_type" in str(task["ansible.builtin.assert"].get("that", ""))
+        )
+        write_idx, write_task = next(
+            (i, task) for i, task in enumerate(tasks)
+            if task.get("ansible.builtin.copy", {}).get("dest") == "{{ pi4_sd_backup_targets_file }}"
+        )
+        self.assertLess(assert_idx, write_idx)
+
+        env = Environment(trim_blocks=True, keep_trailing_newline=True)
+        env.filters.update(to_json=json.dumps, difference=lambda items, excluded: [i for i in items if i not in excluded])
+        assert_expr = env.compile_expression(assert_task["ansible.builtin.assert"]["that"][0])
+        template = env.from_string(write_task["ansible.builtin.copy"]["content"])
+        excluded = play["vars"]["pi4_sd_backup_excluded_hosts"]
+        # Substitute resolved addresses for inventory expressions that require network vars.
+        hostvars = {name: dict(host, ansible_host=name) for name, host in hosts.items()}
+        active_hosts = [name for name in hosts if name not in excluded]
+
+        for name in active_hosts:
+            self.assertTrue(assert_expr(item=name, hostvars=hostvars, kiosk_valid_storage_types=valid_storage_types))
+
+        def render():
+            return template.render(groups={"kiosk": list(hosts)}, hostvars=hostvars,
+                                   pi4_sd_backup_excluded_hosts=excluded)
+
+        records = [
+            {"host": name, "address": name, "user": host["ansible_user"],
+             **({"storage_type": "ssd"} if name in ssd_hosts else {})}
+            for name, host in hosts.items() if name not in excluded
+        ]
+        expected = "[\n" + ",\n".join("  " + json.dumps(record) for record in records) + "\n]\n"
+        self.assertEqual(render(), expected)
+        self.assertEqual(
+            {t.host for t in plan.load_targets(render()) if t.storage_type == "ssd"},
+            ssd_hosts - set(excluded),
+        )
+
+        sample = next(iter(ssd_hosts - set(excluded)))
+        records_without_sample = [
+            {k: v for k, v in record.items() if not (record["host"] == sample and k == "storage_type")}
+            for record in records
+        ]
+        expected_without_sample = "[\n" + ",\n".join("  " + json.dumps(record) for record in records_without_sample) + "\n]\n"
+        for sd_equiv in ("sd", None):
+            hostvars[sample]["kiosk_storage_type"] = sd_equiv
+            self.assertTrue(assert_expr(item=sample, hostvars=hostvars, kiosk_valid_storage_types=valid_storage_types))
+            self.assertEqual(render(), expected_without_sample)
+        del hostvars[sample]["kiosk_storage_type"]
+        self.assertTrue(assert_expr(item=sample, hostvars=hostvars, kiosk_valid_storage_types=valid_storage_types))
+        self.assertEqual(render(), expected_without_sample)
+
+        for bad in ("nvme", "", 123, False, []):
+            with self.subTest(bad=bad):
+                hostvars[sample]["kiosk_storage_type"] = bad
+                self.assertFalse(assert_expr(item=sample, hostvars=hostvars, kiosk_valid_storage_types=valid_storage_types))
+                with self.assertRaises(plan.PlanError):
+                    plan.load_targets(render())
 
     def test_rejects_shell_metacharacters_and_duplicates(self) -> None:
         for record in (
@@ -67,6 +157,17 @@ class TargetsTest(unittest.TestCase):
 
 
 class BackupCommandTest(unittest.TestCase):
+    def test_rsync_excludes_by_storage_and_partition(self) -> None:
+        ssd = plan.Target(TARGET.host, TARGET.address, TARGET.user, storage_type="ssd")
+        chromium = ("GPUCache", "IndexedDB", "Service Worker")
+        self.assertEqual(plan.SSD_ROOT_EXCLUDES, tuple(f"/home/*/.config/chromium/*/{name}" for name in chromium))
+        for target, paths in ((TARGET, plan.ROOT_EXCLUDES), (ssd, plan.ROOT_EXCLUDES + plan.SSD_ROOT_EXCLUDES)):
+            args = plan.rsync_args(target, "root", "/m", ssh_user="u")
+            self.assertEqual([a for a in args if a.startswith("--exclude=")], [f"--exclude={p}" for p in paths])
+        boot = plan.rsync_args(ssd, "boot", "/m", ssh_user="u")
+        self.assertEqual(boot, plan.rsync_args(TARGET, "boot", "/m", ssh_user="u"))
+        self.assertFalse(any(a.startswith("--exclude=") for a in boot))
+
     def test_rsync_bandwidth_limit_defaults_to_5000_kib_per_second(self) -> None:
         args = plan.rsync_args(TARGET, "root", "/m", ssh_user="u")
         self.assertIn("--bwlimit=5000", args)

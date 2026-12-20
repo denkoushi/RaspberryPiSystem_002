@@ -1,5 +1,6 @@
 import importlib.util
 import os
+import unittest
 from pathlib import Path
 from unittest import mock
 
@@ -12,6 +13,46 @@ ROLES = ROOT / "infrastructure/ansible/roles"
 
 def _text(path: str) -> str:
     return (ROLES / path).read_text()
+
+
+class KioskJournaldTest(unittest.TestCase):
+    def test_persistent_journal_limits(self):
+        tasks = yaml.safe_load(_text("release_kiosk/tasks/host-journald.yml"))[0]["block"]
+        assert_idx, assert_task = next(
+            (i, task) for i, task in enumerate(tasks)
+            if "ansible.builtin.assert" in task
+            and "kiosk_storage_type" in str(task["ansible.builtin.assert"].get("that", ""))
+        )
+        copy_idx, copy_task = next(
+            (i, task) for i, task in enumerate(tasks)
+            if task.get("ansible.builtin.copy", {}).get("dest") ==
+            "/etc/systemd/journald.conf.d/50-raspi-persistent.conf"
+        )
+        self.assertLess(assert_idx, copy_idx)
+
+        group_vars = yaml.safe_load((ROOT / "infrastructure/ansible/group_vars/all.yml").read_text())
+        valid_storage_types = group_vars["kiosk_valid_storage_types"]
+        env = Environment(keep_trailing_newline=True)
+        assert_expr = env.compile_expression(assert_task["ansible.builtin.assert"]["that"][0])
+        self.assertTrue(assert_expr(kiosk_valid_storage_types=valid_storage_types))
+        for valid in (None, "sd", "ssd"):
+            self.assertTrue(assert_expr(kiosk_storage_type=valid, kiosk_valid_storage_types=valid_storage_types))
+        for invalid in ("nvme", "", "SSD", 123, False, []):
+            with self.subTest(invalid=invalid):
+                self.assertFalse(assert_expr(kiosk_storage_type=invalid, kiosk_valid_storage_types=valid_storage_types))
+
+        template = env.from_string(copy_task["ansible.builtin.copy"]["content"])
+        original = """# Managed by Ansible (roles/release_kiosk/tasks/host-journald.yml).
+[Journal]
+Storage=persistent
+SystemMaxUse=200M
+SystemKeepFree=1G
+SyncIntervalSec=5m
+"""
+        self.assertEqual(template.render(), original)
+        self.assertEqual(template.render(kiosk_storage_type=None), original)
+        self.assertEqual(template.render(kiosk_storage_type="sd"), original)
+        self.assertEqual(template.render(kiosk_storage_type="ssd"), original.replace("200M", "2G"))
 
 
 def test_pi5_cgroup_memory_is_imported_after_journald_and_env_gated():

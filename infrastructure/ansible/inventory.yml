@@ -621,6 +621,7 @@ all:
               # 仙台工場 1号機(Pi4 9台目、SSD 起動)
               ansible_host: "{{ current_network.raspi4_sendai_01_ip | default(local_network.raspi4_sendai_01_ip) }}"
               ansible_user: raspi4-sendai-01
+              kiosk_storage_type: ssd
               client_agents_hardened: true
               # 画面のセッションを sudo の無い専用ユーザーで動かす(初回導入の後に有効化)
               kiosk_unprivileged_session_enabled: true
