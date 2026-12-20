@@ -1806,6 +1806,20 @@ class BusinessDs41f1214RoutingTests(unittest.TestCase):
         for call in (self.calls[1], self.calls[-1]):
             self.assertEqual(call[3], {'Content-Type': 'application/json'})
 
+    def test_business_chat_defaults_to_no_thinking_unless_caller_chooses(self):
+        for given, expected in (({}, {'enable_thinking': False}),
+                ({'reasoning_effort': 'xhigh'}, {'enable_thinking': False}),
+                ({'chat_template_kwargs': {'other': 1}}, {'other': 1, 'enable_thinking': False}),
+                ({'chat_template_kwargs': {'enable_thinking': True}}, {'enable_thinking': True})):
+            with self.subTest(given=given):
+                self.calls.clear()
+                payload = {'model': 'system-prod-primary', 'messages': [], 'max_tokens': 512, **given}
+                self.assertEqual(self.request(payload=payload)[0], 200)
+                sent = json.loads(self.calls[-1][2])
+                self.assertEqual(sent['chat_template_kwargs'], expected)
+                self.assertEqual(sent.get('reasoning_effort'), given.get('reasoning_effort'))
+                self.assertEqual(sent['max_tokens'], 512)
+
     def test_vision_input_passes_through(self):
         messages = [{'role': 'user', 'content': [{'type': 'text', 'text': 'Describe'},
             {'type': 'image_url', 'image_url': {'url': 'data:image/png;base64,iVBORw0KGgo='}}]}]
@@ -1940,8 +1954,10 @@ class BusinessDs41f1214RoutingTests(unittest.TestCase):
             self.assertEqual(json.loads(body)['model'], 'deepseek-v4.1-flash')
             if shared:
                 self.assertEqual(json.loads(body)['cache_salt'], self.module._QWEN_PRIVATE_CACHE_SALT)
+                self.assertNotIn('chat_template_kwargs', json.loads(body))
             else:
                 self.assertNotIn('cache_salt', json.loads(body))
+                self.assertEqual(json.loads(body)['chat_template_kwargs'], {'enable_thinking': False})
         assert_cache_reset_sequence(self, self.calls, 3)
 
     def test_missing_invalid_or_stale_record_never_skips_reset(self):
