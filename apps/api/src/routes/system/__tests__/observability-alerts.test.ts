@@ -36,6 +36,17 @@ describe('POST observability alerts', () => {
     ]);
   });
 
+  it('uses the same key whichever API slot (instance) raised the alert', async () => {
+    await post([
+      { labels: { alertname: 'ClientDiskUsageHigh', instance: 'api-blue:8080' }, endsAt: '2026-12-13T00:05:00Z' },
+      { labels: { alertname: 'ClientDiskUsageHigh', instance: 'api-green:8080' }, endsAt: '0001-01-01T00:00:00Z' }
+    ]);
+    expect(mocks.deliver.mock.calls.map(([n]) => n.key)).toEqual([
+      'observability:ClientDiskUsageHigh',
+      'observability:ClientDiskUsageHigh'
+    ]);
+  });
+
   it('rejects a malformed payload', async () => {
     expect((await post([{ labels: {} }])).statusCode).toBe(400);
     expect(mocks.deliver).not.toHaveBeenCalled();

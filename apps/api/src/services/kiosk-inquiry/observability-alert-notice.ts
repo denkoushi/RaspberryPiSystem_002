@@ -23,12 +23,12 @@ function isResolved(endsAt: string | undefined, now: Date): boolean {
   return ends.getTime() <= now.getTime();
 }
 
+// キーに instance(api-blue:8080 / api-green:8080)を入れない。入れると blue/green の切替のたびに同じ警告が別の通知として出直す。
 export function toObservabilityNotice(alert: ObservabilityAlert, now: Date): SystemNotice {
   const alertname = alert.labels.alertname;
-  const instance = alert.labels.instance?.trim();
   const summary = alert.annotations?.summary?.trim();
   return {
-    key: instance ? `observability:${alertname}:${instance}` : `observability:${alertname}`,
+    key: `observability:${alertname}`,
     title: '監視の警告',
     body: summary || `監視で異常を検知しました(${alertname})。`,
     state: isResolved(alert.endsAt, now) ? 'recovered' : 'open'

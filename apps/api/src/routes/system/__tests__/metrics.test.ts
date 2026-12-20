@@ -22,7 +22,7 @@ beforeEach(async () => {
     itemCount: 4,
     clientStatuses: [
       {
-        clientId: 'pi4-01',
+        clientId: 'raspi4-01',
         hostname: 'host "a"\nb\\c',
         cpuUsage: 12.5,
         memoryUsage: 40,
@@ -31,7 +31,7 @@ beforeEach(async () => {
         lastSeen: new Date(Date.now() - 600_000)
       },
       {
-        clientId: 'pi4-02',
+        clientId: 'raspi4-02',
         hostname: 'plain',
         cpuUsage: 1,
         memoryUsage: 2,
@@ -40,13 +40,22 @@ beforeEach(async () => {
         lastSeen: new Date(Date.now() + 5_000)
       },
       {
-        clientId: 'pi4-old',
+        clientId: 'raspi4-old',
         hostname: 'old',
         cpuUsage: 99,
         memoryUsage: 99,
         diskUsage: 99,
         temperature: 99,
         lastSeen: new Date(Date.now() - 2 * 24 * 3600_000)
+      },
+      {
+        clientId: 'mac-kiosk-1',
+        hostname: 'Mac',
+        cpuUsage: 95,
+        memoryUsage: 95,
+        diskUsage: 91,
+        temperature: 90,
+        lastSeen: new Date(Date.now() - 600_000)
       }
     ]
   });
@@ -91,9 +100,16 @@ describe('GET /system/metrics', () => {
     expect(body).toContain('client_status_max_memory_usage_percent 40');
     expect(body).toContain('client_status_max_disk_usage_percent 70');
     expect(body).toContain('client_status_max_temperature_celsius 55.5');
-    expect(body).not.toContain('pi4-01');
+    expect(body).not.toContain('raspi4-01');
     expect(body).not.toContain('client_id');
     expect(body).not.toContain('hostname');
+  });
+
+  it('does not count the development Mac (outside the heartbeat client pattern)', async () => {
+    const body = (await app.inject({ method: 'GET', url: '/system/metrics' })).body;
+    expect(body).toContain('client_status_active_devices_total 2');
+    expect(body).toContain('client_status_max_disk_usage_percent 70');
+    expect(body).not.toContain('client_status_max_disk_usage_percent 91');
   });
 
   it('omits max temperature when no active device has one', async () => {
@@ -103,7 +119,7 @@ describe('GET /system/metrics', () => {
       employeeCount: 0,
       itemCount: 0,
       clientStatuses: [
-        { clientId: 'x', hostname: 'x', cpuUsage: 1, memoryUsage: 2, diskUsage: 3, temperature: null, lastSeen: new Date() }
+        { clientId: 'raspi4-x', hostname: 'x', cpuUsage: 1, memoryUsage: 2, diskUsage: 3, temperature: null, lastSeen: new Date() }
       ]
     });
     const response = await app.inject({ method: 'GET', url: '/system/metrics' });

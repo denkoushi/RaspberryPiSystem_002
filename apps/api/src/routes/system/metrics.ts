@@ -1,5 +1,6 @@
 import type { FastifyInstance } from 'fastify';
 import { env } from '../../config/env.js';
+import { isMonitoredClient, loadHeartbeatAlertConfig } from '../../services/clients/client-heartbeat-alert-policy.js';
 import { snapshotEventLoopObservability } from '../../services/system/event-loop-observability.js';
 import { snapshotHttpMetrics } from '../../services/system/http-metrics-counter.js';
 import {
@@ -15,10 +16,14 @@ export function escapePrometheusLabelValue(value: string): string {
 
 const STALE_HEARTBEAT_MS = 5 * 60 * 1000;
 
-/** 端末識別情報(client_id / hostname)を含めない集約値のみを出す(未認証エンドポイントのため) */
+/**
+ * 端末識別情報(client_id / hostname)を含めない集約値のみを出す(未認証エンドポイントのため)。
+ * 集計するのは定期連絡の監視と同じ対象(CLIENT_HEARTBEAT_CLIENT_ID_PATTERN)だけで、開発用 Mac などは数えない。
+ */
 export function renderClientStatusMetrics(
   statuses: MetricsClientStatusSnapshot[],
-  nowMs: number
+  nowMs: number,
+  isMonitored: (clientId: string) => boolean = (clientId) => isMonitoredClient(clientId, loadHeartbeatAlertConfig())
 ): string[] {
   const lines: string[] = [];
   const gauge = (name: string, help: string, value: number) => {
@@ -26,7 +31,9 @@ export function renderClientStatusMetrics(
     lines.push(`# TYPE ${name} gauge`);
     lines.push(`${name} ${value}`);
   };
-  const active = statuses.filter((s) => nowMs - s.lastSeen.getTime() <= ACTIVE_CLIENT_WINDOW_MS);
+  const active = statuses.filter(
+    (s) => isMonitored(s.clientId) && nowMs - s.lastSeen.getTime() <= ACTIVE_CLIENT_WINDOW_MS
+  );
   const stale = active.filter((s) => nowMs - s.lastSeen.getTime() > STALE_HEARTBEAT_MS);
   const max = (values: number[]) => (values.length === 0 ? 0 : Math.max(...values));
   gauge('client_status_active_devices_total', 'Devices that reported within the last 24 hours', active.length);

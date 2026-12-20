@@ -40,28 +40,28 @@ groups:
   - name: raspi-clients
     rules:
       - alert: ClientDiskUsageHigh
-        expr: client_status_max_disk_usage_percent > 85
+        expr: max without (instance) (client_status_max_disk_usage_percent) > 85
         for: 10m
         labels:
           severity: warning
         annotations:
           summary: "端末の最大ディスク使用率 {{ $value }}%"
       - alert: ClientMemoryUsageHigh
-        expr: client_status_max_memory_usage_percent > 90
+        expr: max without (instance) (client_status_max_memory_usage_percent) > 90
         for: 10m
         labels:
           severity: warning
         annotations:
           summary: "端末の最大メモリ使用率 {{ $value }}%"
       - alert: ClientTemperatureHigh
-        expr: client_status_max_temperature_celsius > 80
+        expr: max without (instance) (client_status_max_temperature_celsius) > 80
         for: 5m
         labels:
           severity: warning
         annotations:
           summary: "端末の最高温度 {{ $value }}℃"
       - alert: ClientHeartbeatLost
-        expr: client_status_stale_devices_total > 0
+        expr: max without (instance) (client_status_stale_devices_total) > 0
         for: 1m
         labels:
           severity: warning
