@@ -86,3 +86,15 @@ it('keeps the lost time while hidden on a screen with its own band', async () =>
   view.rerender(<KioskConnectivityStatus hidden={false} />);
   expect(screen.getByRole('status')).toHaveTextContent('06:03 から');
 });
+
+it('unlocks only while the reading route allows interaction, even with a hidden band', async () => {
+  vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(false);
+  disconnect();
+  const view = render(<KioskConnectivityStatus hidden />);
+  await advance(0);
+  expect(screen.getByTestId('kiosk-input-lock')).toBeInTheDocument();
+  view.rerender(<KioskConnectivityStatus hidden allowInteraction />);
+  expect(screen.queryByTestId('kiosk-input-lock')).toBeNull();
+  view.rerender(<KioskConnectivityStatus hidden allowInteraction={false} />);
+  expect(screen.getByTestId('kiosk-input-lock')).toBeInTheDocument();
+});

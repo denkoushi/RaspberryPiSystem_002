@@ -145,3 +145,140 @@ describe('offline page reload script', () => {
     expect(fetchMock).toHaveBeenCalledOnce();
   });
 });
+
+const board = '/kiosk/production-schedule/planning-board';
+const shell = 'kiosk-planning-board-shell-v1';
+function terminal() {
+  const entries = new Map<string, Response>();
+  const key = (input: string | Request) => new URL(typeof input === 'string' ? input : input.url, origin).href;
+  const cache = {
+    match: async (input: Request | string) => entries.get(key(input))?.clone(),
+    put: async (input: string, response: Response) => { entries.set(key(input), response); },
+    keys: async () => [...entries.keys()].map(url => ({ url })),
+    delete: async (input: Request) => entries.delete(key(input))
+  };
+  const open = vi.fn(async (_name: string) => cache);
+  const state = { version: 'a', online: true, missing: '', windows: 1, client: board };
+  const html = () => new Response(`<head><script src="/assets/${state.version}.js"></script></head>`, { headers: { 'content-type': 'text/html' } });
+  const fetch = vi.fn(async (input: Request | string) => {
+    if (!state.online) throw new Error('offline');
+    const path = new URL(key(input)).pathname;
+    if (path === '/app-shell-manifest.json') return Response.json({
+      'index.html': { file: 'assets/' + state.version + '.js', imports: ['base'] },
+      base: { file: 'assets/base.js', css: ['assets/base.css'], dynamicImports: ['board'] },
+      board: { file: 'assets/lazy-' + state.version + '.js', assets: ['assets/font.woff'], imports: ['base'] }
+    });
+    if (path === state.missing) return new Response('', { status: 503 });
+    return path.startsWith('/assets/') ? new Response('network') : html();
+  });
+  function boot(source = workerSource) {
+    const listeners: Record<string, (event: Partial<FetchEvent> & { clientId?: string; resultingClientId?: string }) => void> = {};
+    const self = {
+      location: { origin }, skipWaiting: vi.fn(), clients: {
+        claim: vi.fn(),
+        matchAll: async () => Array.from({ length: state.windows }, (_, index) => ({ id: String(index + 1) })),
+        get: async () => ({ url: key(state.client) })
+      },
+      addEventListener(name: string, listener: typeof listeners[string]) { listeners[name] = listener; }
+    };
+    runInNewContext(source, { self, fetch, caches: { open }, URL, Response, AbortSignal, setTimeout, clearTimeout });
+    const pending: Promise<unknown>[] = [];
+    const waitUntil = (task: Promise<unknown>) => { pending.push(task); };
+    const flush = async () => { await Promise.all(pending.splice(0)); };
+    const install = () => { listeners.install({ waitUntil }); return flush(); };
+    const activate = () => { listeners.activate({ waitUntil }); return flush(); };
+    const visit = (path: string, mode = 'navigate') => {
+      let result: Promise<Response> | undefined;
+      listeners.fetch({ clientId: '1', resultingClientId: '1', request: { url: key(path), mode, method: 'GET' }, waitUntil, respondWith: task => { result = task; } });
+      if (!result) throw new Error('No response');
+      return result;
+    };
+    return { visit, install, activate, flush, self };
+  }
+  return { ...boot(), boot, entries, open, state, fetch, cache };
+}
+
+it('commits only complete manifest trees on install, preserves the last shell on failure and keeps activate fast', async () => {
+  const t = terminal();
+  t.state.missing = '/assets/lazy-a.js';
+  await t.install();
+  expect(t.self.skipWaiting).toHaveBeenCalledTimes(1);
+  expect(await t.cache.match('/index.html')).toBeUndefined();
+  t.state.missing = '';
+  await t.install();
+  for (const file of ['a.js', 'base.css', 'base.js', 'lazy-a.js', 'font.woff']) expect(await t.cache.match('/assets/' + file)).toBeDefined();
+  t.fetch.mockClear();
+  await t.activate();
+  // activate must only claim clients and never trigger network fetches that block other kiosk routes.
+  expect(t.fetch).not.toHaveBeenCalled();
+  t.state.version = 'b';
+  t.state.missing = '/assets/lazy-b.js';
+  await t.install();
+  t.state.online = false;
+  expect(await (await t.visit(board + '/')).text()).toContain('<head><meta name="kiosk-planning-board-offline" content="1"><script src="/assets/a.js">');
+  await t.flush();
+  t.entries.delete(origin + '/assets/a.js');
+  expect((await t.visit(board)).status).toBe(503);
+  expect(t.open.mock.calls.every(args => args[0] === shell)).toBe(true);
+});
+
+it.each(['__raspi_kiosk_web_release', '__raspi_web_runtime_recovery', '__raspi_kiosk_idle_update'])('refreshes via network for %s', async query => {
+  const t = terminal();
+  await t.install();
+  t.state.windows = 2;
+  t.state.version = 'b';
+  const path = board + '?' + query + '=1';
+  expect(await (await t.visit(path)).text()).toBe('<head><script src="/assets/b.js"></script></head>');
+  await t.flush();
+  expect(await t.cache.match('/assets/a.js')).toBeDefined();
+  t.state.windows = 1;
+  await t.visit(board);
+  await t.flush();
+  expect(await t.cache.match('/assets/a.js')).toBeUndefined();
+  t.state.version = 'c';
+  // Serving cached 'b' while background update commits 'c' must keep 'b' assets for the running tab.
+  expect(await (await t.visit(board)).text()).toContain('/assets/b.js');
+  await t.flush();
+  expect(await t.cache.match('/assets/b.js')).toBeDefined();
+  expect(await t.cache.match('/assets/c.js')).toBeDefined();
+  t.state.online = false;
+  const offlineRes = await t.visit(path);
+  if (query === '__raspi_kiosk_idle_update') {
+    expect(await offlineRes.text()).toContain('kiosk-planning-board-offline');
+  } else {
+    expect(offlineRes.status).toBe(503);
+    expect(await offlineRes.text()).toContain('つながっていません');
+  }
+});
+
+it('serves assets only to same-origin board clients and keeps other kiosk offline pages', async () => {
+  const t = terminal();
+  await t.install();
+  t.fetch.mockClear();
+  await t.visit('/assets/a.js', 'cors');
+  expect(t.fetch).not.toHaveBeenCalled();
+  for (const path of ['/kiosk', '/kiosk/borrow', '/kiosk/production-schedule', board + '-other', board + '/sub', 'https://other.test' + board]) {
+    t.state.client = path;
+    t.state.online = true;
+    expect(await (await t.visit('/assets/a.js', 'cors')).text()).toBe('network');
+    expect(t.fetch).toHaveBeenCalledOnce();
+    t.fetch.mockClear();
+    if (path.startsWith('/')) {
+      t.state.online = false;
+      expect((await t.visit(path)).status).toBe(503);
+      t.fetch.mockClear();
+    }
+  }
+});
+
+it('ignores retained shell data after a network-only worker takes over and restarts', async () => {
+  const t = terminal();
+  await t.install();
+  const previous = workerSource.slice(0, workerSource.indexOf('function directlyReferencedAssets')) + `
+    self.addEventListener('activate', event => event.waitUntil(self.clients.claim()));
+    self.addEventListener('fetch', event => event.respondWith(networkFirst(event.request)));`;
+  await t.boot(previous).activate();
+  t.state.online = false;
+  expect((await t.boot(previous).visit(board)).status).toBe(503);
+  expect(await t.cache.match('/index.html')).toBeDefined();
+});
