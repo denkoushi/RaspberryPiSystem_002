@@ -1,13 +1,14 @@
 import type { LocalLlmRuntimeUseCase } from '../runtime/local-llm-runtime-control.port.js';
 
 import {
+  DS1214_PROFILE,
   type DgxActiveModelRuntimeState,
   parseDgxActiveModelRuntimeState,
 } from './dgx-active-model-runtime-state.js';
 
 export type { DgxActiveModelRuntimeState };
 
-export const DS1214_PROFILE = 'business_deepseek_v41_flash_1214_tp2';
+export { DS1214_PROFILE };
 export const DS1214_READY_MS = 69 * 60_000;
 // Control 360s < gateway 390s < CP 405s < Pi5 420s. CP waits 68 min for readiness.
 export const DS1214_REQUEST_MS = 420_000;

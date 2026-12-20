@@ -7,6 +7,8 @@ export const asString = (value: unknown): string | undefined =>
 export const asStringArray = (value: unknown): string[] =>
   Array.isArray(value) ? value.filter((v): v is string => typeof v === 'string' && v.trim().length > 0) : [];
 
+export const DS1214_PROFILE = 'business_deepseek_v41_flash_1214_tp2';
+
 /** DGX active_model_state の Pi5 向け最小契約（未報告フィールドは null 扱い） */
 export type DgxActiveModelRuntimeState = {
   runtimeReadyCapabilities: readonly string[];
@@ -30,11 +32,11 @@ export function parseDgxActiveModelRuntimeState(state: unknown): DgxActiveModelR
   const revision = state.selectionRevision;
   const transition = state.businessTransition;
   const selection: Partial<DgxActiveModelRuntimeState> = (selected === 'business_glm53_flash_fp4_tp2' || selected === 'business_deepseek_v41_flash_tp2' || selected === 'business_qwen38_flash_next_orcarouter_fp8_tp2' ||
-    selected === 'business_deepseek_v41_flash_1214_tp2') && Number.isSafeInteger(revision) && (revision as number) >= 0 &&
+    selected === DS1214_PROFILE) && Number.isSafeInteger(revision) && (revision as number) >= 0 &&
     (transition === 'idle' || transition === 'loading' || transition === 'ready' || transition === 'failed')
     ? { selectedBusinessProfileId: selected, selectionRevision: revision as number, businessTransition: transition }
     : {};
-  if (selection.businessTransition === 'failed' && selected === 'business_deepseek_v41_flash_1214_tp2' &&
+  if (selection.businessTransition === 'failed' && selected === DS1214_PROFILE &&
       typeof state.businessFailureReason === 'string' && /^business_[a-z0-9_]{1,80}$/.test(state.businessFailureReason)) {
     selection.businessFailureReason = state.businessFailureReason;
   }
