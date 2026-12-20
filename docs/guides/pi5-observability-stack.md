@@ -41,7 +41,7 @@ curl -s 'http://127.0.0.1:9428/select/logsql/query' --data-urlencode 'query=_tim
 
 ## アラート
 
-ルールは `infrastructure/docker/observability/alerts.yml`。vmalert の状態は `docker compose -f docker-compose.observability.yml exec vmalert wget -qO- localhost:8880/api/v1/alerts`。
+ルールは `infrastructure/docker/observability/alerts.yml`。vmalert は `observability/` ディレクトリごと mount し、`-configCheckInterval=1m` で変更を読み込むので、標準の反映で alerts.yml が更新されれば1分ほどで効く(作り直しは不要)。この設定を入れる前から動いている vmalert には、一度だけ上の `up -d` で作り直すと入る。vmalert の状態は `docker compose -f docker-compose.observability.yml exec vmalert wget -qO- localhost:8880/api/v1/alerts`。
 
 通知は vmalert が `-notifier.url=http://api:8080/api/system/observability/alerts` へ Alertmanager v2 形式で送り、API が `deliverSystemNotice` でフローティングChatのシステム通知にする(キーは `observability:<alertname>` で、`instance` は入れない。blue/green の切替のたびに同じ警告が出直さないよう、端末のルールは `max without (instance)` でまとめる。復旧は `endsAt` が過去になったとき)。受け口 `POST /api/system/observability/alerts/api/v2/alerts` は Docker 内部ネットワークからの直接の接続だけを受け付け、プロキシ(Caddy)経由の要求は 404 を返す。
 

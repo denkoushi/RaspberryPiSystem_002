@@ -105,11 +105,14 @@ services:
       - -notifier.url=http://api-blue:8080/api/system/observability/alerts
       - -notifier.url=http://api-green:8080/api/system/observability/alerts
       - -evaluationInterval=30s
+      # alerts.yml の変更を作り直しなしで読み込む(git の書き換えでファイルが差し替わっても、下のディレクトリ mount なら新しい中身が見える)
+      - -configCheckInterval=1m
       - -httpListenAddr=:8880
     depends_on:
       - victoriametrics
     volumes:
-      - ./observability/alerts.yml:/etc/vmalert/alerts.yml:ro
+      # ファイル1つの bind mount は git の書き換え後も古いファイルを見続けるため、ディレクトリごと mount する
+      - ./observability:/etc/vmalert:ro
     networks:
       - default
     logging: *observability-logging
