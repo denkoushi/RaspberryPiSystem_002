@@ -3,12 +3,12 @@ import { useEffect, useState } from 'react';
 import { resolveKioskDocumentPageImageUrl } from '../../api/domains/signage';
 import { useProtectedImageBlobUrl } from '../../hooks/useProtectedImageBlobUrl';
 
-import { isAssemblyProcedureImagePath } from './KioskDocumentPageImage';
+import { usesProtectedPageImage } from './KioskDocumentPageImage';
 
 export const DEFAULT_PROCEDURE_PAGE_ASPECT = 1 / 1.414;
 
 export function useAssemblyProcedurePageSize(path: string | undefined) {
-  const protectedPath = path && isAssemblyProcedureImagePath(path);
+  const protectedPath = path && usesProtectedPageImage(path);
   const { blobUrl } = useProtectedImageBlobUrl(protectedPath ? path : null);
   const src = protectedPath ? blobUrl : path && resolveKioskDocumentPageImageUrl(path);
   const [measured, setMeasured] = useState<{ src: string; width: number; height: number }>();

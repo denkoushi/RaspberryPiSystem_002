@@ -1,8 +1,12 @@
 import { useLayoutEffect, useState } from 'react';
 
 import { api } from '../api/client';
+import { createKioskImageLoader } from '../features/kiosk/offlineImageCache/kioskImageBlobLoader';
+import { normalizeImagePath } from '../features/kiosk/offlineImageCache/kioskImageCachePolicy';
 
 export const PROTECTED_IMAGE_BLOB_CACHE_MAX_ENTRIES = 60;
+
+const kioskLoader = createKioskImageLoader(PROTECTED_IMAGE_BLOB_CACHE_MAX_ENTRIES);
 
 type CacheEntry = {
   blobUrl: string;
@@ -12,10 +16,6 @@ type CacheEntry = {
 const cache = new Map<string, CacheEntry>();
 const inFlightFetches = new Map<string, Promise<string>>();
 const pendingConsumers = new Map<string, number>();
-
-function normalizePath(path: string): string {
-  return path.replace(/^\/(?:api\/)?/, '');
-}
 
 function touch(path: string): string | null {
   const entry = cache.get(path);
@@ -108,14 +108,20 @@ export function useProtectedImageBlobUrl(
   const [blobUrl, setBlobUrl] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
+  const trimmed = imagePath?.trim();
+  const local = kioskLoader.useImage(
+    !trimmed || /^(data|blob):/.test(trimmed) || (refreshIntervalMs && refreshIntervalMs > 0) ? null : trimmed,
+    '画像の読み込みに失敗しました'
+  );
+
   useLayoutEffect(() => {
+    if (local.enabled) return;
     let cancelled = false;
     let heldPath: string | null = null;
     const releaseHeld = () => {
       if (heldPath) release(heldPath);
       heldPath = null;
     };
-    const trimmed = imagePath?.trim();
     setBlobUrl(null);
     setError(null);
     if (!trimmed) return releaseHeld;
@@ -123,7 +129,7 @@ export function useProtectedImageBlobUrl(
       setBlobUrl(trimmed);
       return releaseHeld;
     }
-    const path = normalizePath(trimmed);
+    const path = normalizeImagePath(trimmed);
     if (refreshIntervalMs && refreshIntervalMs > 0) {
       let ownedUrl: string | null = null;
       let fetching = false;
@@ -185,14 +191,15 @@ export function useProtectedImageBlobUrl(
       cancelled = true;
       releaseHeld();
     };
-  }, [imagePath, refreshIntervalMs]);
+  }, [imagePath, trimmed, refreshIntervalMs, local.enabled]);
 
-  return { blobUrl, error };
+  return local.enabled ? { blobUrl: local.blobUrl, error: local.error } : { blobUrl, error };
 }
 
 /** @internal */
 export function __resetProtectedImageBlobUrlCacheForTests(): void {
   for (const entry of cache.values()) revoke(entry.blobUrl);
+  kioskLoader.reset();
   cache.clear();
   inFlightFetches.clear();
   pendingConsumers.clear();
@@ -200,5 +207,5 @@ export function __resetProtectedImageBlobUrlCacheForTests(): void {
 
 /** @internal */
 export function __protectedImageBlobCacheSizeForTests(): number {
-  return cache.size;
+  return cache.size + kioskLoader.size();
 }

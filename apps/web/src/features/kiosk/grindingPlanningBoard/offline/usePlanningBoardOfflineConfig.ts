@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 
 import { getMobilePlacementClientCapabilities, getResolvedClientKey } from '../../../../api/client';
+import { clearKioskImageLocalCache } from '../../offlineImageCache/kioskImageIndexedDb';
 import { syncKioskOfflineShell } from '../../offlineShell/registerKioskOfflineShell';
 
 import { readCached, writeCached } from './offlineFlagCache';
@@ -16,6 +17,7 @@ export function usePlanningBoardOfflineConfig() {
         const enabled = capabilities.planningBoardOfflineEnabled === true;
         const changed = enabled !== readCached(clientKey);
         writeCached(clientKey, enabled);
+        if (changed && !enabled) void clearKioskImageLocalCache();
         // The reload/startup worker follows the terminal setting without waiting for the next page load.
         if (changed) syncKioskOfflineShell({ force: true });
         setOfflineEnabled(enabled);
