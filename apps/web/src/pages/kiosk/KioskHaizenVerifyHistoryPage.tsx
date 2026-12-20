@@ -3,9 +3,10 @@ import { Link } from 'react-router-dom';
 
 import { useHaizenShelves } from '../../api/hooks/haizen-overview';
 import { useHaizenVerifyRecords } from '../../api/hooks/haizen-records';
+import { formatHaizenBranch } from '../../features/kiosk/haizen/haizenDueRows';
 import { formatHaizenClock, timeSincePlaced } from '../../features/kiosk/haizen/haizenSearch';
 import { haizenShelfName } from '../../features/kiosk/haizen/haizenShelfName';
-import { effectiveVerifyResult, RecheckBadge, verifyResults } from '../../features/kiosk/haizen/haizenVerifyResult';
+import { effectiveVerifyResult, filterVerifyRecordsByResult, RecheckBadge, verifyResults } from '../../features/kiosk/haizen/haizenVerifyResult';
 import { TrailIcon } from '../../features/kiosk/inventory/InventoryIcons';
 import { invButton, invButtonGhost, invCard, invPanel, invSurface, invTitle } from '../../features/kiosk/inventory/inventoryUi';
 import { ASCENDING_DIGIT_KEYS } from '../../features/kiosk/KioskDigitTenkey';
@@ -28,7 +29,7 @@ const VerifyHistoryRow = memo(function VerifyHistoryRow({ record, selected, onSe
     <td className="px-3.5 py-3 font-mono text-[19px] font-bold">{record.transfer.fseiban || '—'}</td>
     <td className="px-3.5 py-3 font-mono text-[19px] font-bold">{record.actual.slipNo || '—'}</td>
     <td className="px-3.5 py-3 text-sm text-inv-muted">{record.deviceName}</td>
-    <td className="px-3.5 py-3 font-mono text-[19px] font-bold text-inv-amber">{record.placedShelfCodeRaw ? <>{shelfLabel(record.placedShelfCodeRaw)}<div className="text-sm">分配{record.branchNo === 0 ? 'なし' : record.branchNo ?? '—'}</div></> : '—'}</td>
+    <td className="px-3.5 py-3 font-mono text-[19px] font-bold text-inv-amber">{record.placedShelfCodeRaw ? <>{shelfLabel(record.placedShelfCodeRaw)}<div className="text-sm">分配{formatHaizenBranch(record.branchNo)}</div></> : '—'}</td>
   </tr>;
 });
 
@@ -44,7 +45,7 @@ export function KioskHaizenVerifyHistoryPage() {
   const all = useMemo(() => records.data?.records ?? [], [records.data]);
   const devices = useMemo(() => [...new Set(all.map(record => record.deviceName))], [all]);
   const base = useMemo(() => all.filter(record => (!device || record.deviceName === device) && [record.transfer.orderNo, record.actual.slipNo, record.transfer.fseiban, record.actual.fseiban, record.transfer.partNo, record.actual.partNo].some(value => value?.includes(text.trim()))), [all, device, text]);
-  const rows = useMemo(() => base.filter(record => result === 'all' || effectiveVerifyResult(record) === result).sort((a, b) => b.verifiedAt.localeCompare(a.verifiedAt)), [base, result]);
+  const rows = useMemo(() => filterVerifyRecordsByResult(base, result), [base, result]);
   const selected = rows.find(record => record.id === selectedId) ?? rows[0];
   const shelfLabel = useCallback((code: string) => haizenShelfName(master.data?.shelves.find(shelf => shelf.shelfCodeRaw === code) ?? { shelfCodeRaw: code }), [master.data]);
   // eslint-disable-next-line react-hooks/exhaustive-deps -- データ更新時だけ現在時刻を取り直す
@@ -107,7 +108,7 @@ export function KioskHaizenVerifyHistoryPage() {
             </dl>
           </section>)}
         </div>
-        {selected.placedShelfCodeRaw && <div className={`${invCard} bg-inv-s2 px-4 py-3`}><dl className="flex flex-wrap gap-x-5 gap-y-2"><div className="flex items-baseline gap-2"><dt className="text-sm text-inv-muted">置いた棚</dt><dd className="font-mono text-lg font-bold text-inv-amber">{shelfLabel(selected.placedShelfCodeRaw)}</dd></div><div className="flex items-baseline gap-2"><dt className="text-sm text-inv-muted">分配</dt><dd className="font-mono text-lg font-bold">{selected.branchNo === 0 ? 'なし' : selected.branchNo ?? '—'}</dd></div></dl></div>}
+        {selected.placedShelfCodeRaw && <div className={`${invCard} bg-inv-s2 px-4 py-3`}><dl className="flex flex-wrap gap-x-5 gap-y-2"><div className="flex items-baseline gap-2"><dt className="text-sm text-inv-muted">置いた棚</dt><dd className="font-mono text-lg font-bold text-inv-amber">{shelfLabel(selected.placedShelfCodeRaw)}</dd></div><div className="flex items-baseline gap-2"><dt className="text-sm text-inv-muted">分配</dt><dd className="font-mono text-lg font-bold">{formatHaizenBranch(selected.branchNo)}</dd></div></dl></div>}
         <Link className={invButton} to={`/kiosk/inventory/haizen/trail?order=${encodeURIComponent(selected.transfer.orderNo)}`}><TrailIcon />足取り</Link>
       </div>}
     </div>

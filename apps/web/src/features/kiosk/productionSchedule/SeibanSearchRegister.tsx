@@ -1,6 +1,6 @@
 import { useRef, useState } from 'react';
 
-import { KioskKeyboardModal } from '../../../components/kiosk/KioskKeyboardModal';
+import { KioskKeyboardDraftModal } from '../../../components/kiosk/KioskKeyboardModal';
 import { useSingleFlight } from '../../../hooks/useSingleFlight';
 
 import { useSeibanVoiceInput } from './useSeibanVoiceInput';
@@ -48,7 +48,6 @@ export function SeibanSearchRegister({
 }: SeibanSearchRegisterProps) {
   const { run, pending } = useSingleFlight();
   const [keyboardOpen, setKeyboardOpen] = useState(false);
-  const [keyboardValue, setKeyboardValue] = useState('');
   const currentValueRef = useRef(value);
   currentValueRef.current = value;
   const voice = useSeibanVoiceInput(value, showVoiceButton && !inputDisabled, (seiban) => {
@@ -91,10 +90,7 @@ export function SeibanSearchRegister({
         />
         {showKeyboardButton ? <button
           type="button"
-          onClick={() => {
-            setKeyboardValue(value);
-            setKeyboardOpen(true);
-          }}
+          onClick={() => setKeyboardOpen(true)}
           disabled={inputDisabled}
           className={keyboardButtonClassName}
           aria-label="キーボードを開く"
@@ -129,14 +125,13 @@ export function SeibanSearchRegister({
       </div>
       {voice.error ? <div role="status" className="mt-1 text-xs text-rose-300">{voice.error}</div> : null}
       {error}
-      <KioskKeyboardModal
+      <KioskKeyboardDraftModal
         isOpen={keyboardOpen}
-        value={keyboardValue}
-        onChange={setKeyboardValue}
+        initialValue={value}
         onCancel={() => setKeyboardOpen(false)}
-        onConfirm={() => {
+        onConfirm={(next) => {
           voice.manualEdit();
-          onChange(keyboardValue);
+          onChange(next);
           setKeyboardOpen(false);
         }}
       />

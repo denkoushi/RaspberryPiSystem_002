@@ -19,6 +19,8 @@ export function haizenRowKey(row: Pick<HaizenOverviewRow, 'source' | 'id'>): str
   return `${row.source}:${row.id}`;
 }
 
+export const isHaizenRowHit = (hitIds: ReadonlySet<string>, row: Pick<HaizenOverviewRow, 'source' | 'id'>): boolean => hitIds.has(haizenRowKey(row));
+
 export function matchesHaizenSearch(row: HaizenOverviewRow, query: HaizenSearch): boolean {
   const needle = normalizeHaizenSearch(query.text);
   return needle.length > 0 && normalizeHaizenSearch(searchValue(row, query.kind)).includes(needle);
