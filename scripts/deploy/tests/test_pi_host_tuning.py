@@ -30,14 +30,16 @@ class KioskJournaldTest(unittest.TestCase):
         )
         self.assertLess(assert_idx, copy_idx)
 
+        group_vars = yaml.safe_load((ROOT / "infrastructure/ansible/group_vars/all.yml").read_text())
+        valid_storage_types = group_vars["kiosk_valid_storage_types"]
         env = Environment(keep_trailing_newline=True)
         assert_expr = env.compile_expression(assert_task["ansible.builtin.assert"]["that"][0])
-        self.assertTrue(assert_expr())
+        self.assertTrue(assert_expr(kiosk_valid_storage_types=valid_storage_types))
         for valid in (None, "sd", "ssd"):
-            self.assertTrue(assert_expr(kiosk_storage_type=valid))
+            self.assertTrue(assert_expr(kiosk_storage_type=valid, kiosk_valid_storage_types=valid_storage_types))
         for invalid in ("nvme", "", "SSD", 123, False, []):
             with self.subTest(invalid=invalid):
-                self.assertFalse(assert_expr(kiosk_storage_type=invalid))
+                self.assertFalse(assert_expr(kiosk_storage_type=invalid, kiosk_valid_storage_types=valid_storage_types))
 
         template = env.from_string(copy_task["ansible.builtin.copy"]["content"])
         original = """# Managed by Ansible (roles/release_kiosk/tasks/host-journald.yml).

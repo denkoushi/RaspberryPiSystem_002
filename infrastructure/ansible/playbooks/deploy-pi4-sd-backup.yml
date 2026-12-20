@@ -111,11 +111,12 @@
             or (hostvars[item].kiosk_storage_type is none)
             or (
               hostvars[item].kiosk_storage_type is string
-              and hostvars[item].kiosk_storage_type in ['sd', 'ssd']
+              and hostvars[item].kiosk_storage_type in kiosk_valid_storage_types
             )
         fail_msg: >-
           Invalid kiosk_storage_type for {{ item }}:
-          {{ hostvars[item].kiosk_storage_type | default('undefined') | to_json }} (expected 'sd' or 'ssd')
+          {{ hostvars[item].kiosk_storage_type | default('undefined') | to_json }}
+          (expected one of {{ kiosk_valid_storage_types | join(', ') }})
       loop: "{{ groups['kiosk'] | difference(pi4_sd_backup_excluded_hosts) }}"
 
     - name: Write the kiosk list the backup reads (host, address, SSH user, optional storage type)

@@ -16,11 +16,12 @@
             or (kiosk_storage_type is none)
             or (
               kiosk_storage_type is string
-              and kiosk_storage_type in ['sd', 'ssd']
+              and kiosk_storage_type in kiosk_valid_storage_types
             )
         fail_msg: >-
           Invalid kiosk_storage_type for {{ inventory_hostname }}:
-          {{ kiosk_storage_type | default('undefined') | to_json }} (expected 'sd' or 'ssd')
+          {{ kiosk_storage_type | default('undefined') | to_json }}
+          (expected one of {{ kiosk_valid_storage_types | join(', ') }})
 
     - name: Ensure the journald drop-in directory exists
       ansible.builtin.file:

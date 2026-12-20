@@ -67,6 +67,9 @@ class TargetsTest(unittest.TestCase):
 
     def test_inventory_and_rendered_targets(self) -> None:
         ansible = ROOT / "infrastructure/ansible"
+        group_vars = yaml.safe_load((ansible / "group_vars/all.yml").read_text())
+        valid_storage_types = group_vars["kiosk_valid_storage_types"]
+        self.assertEqual(tuple(valid_storage_types), plan.VALID_STORAGE_TYPES)
         inventory = yaml.safe_load((ansible / "inventory.yml").read_text())
         hosts = inventory["all"]["children"]["clients"]["children"]["kiosk"]["hosts"]
         for name, host in hosts.items():
@@ -101,7 +104,7 @@ class TargetsTest(unittest.TestCase):
         active_hosts = [name for name in hosts if name not in excluded]
 
         for name in active_hosts:
-            self.assertTrue(assert_expr(item=name, hostvars=hostvars))
+            self.assertTrue(assert_expr(item=name, hostvars=hostvars, kiosk_valid_storage_types=valid_storage_types))
 
         def render():
             return template.render(groups={"kiosk": list(hosts)}, hostvars=hostvars,
@@ -127,16 +130,16 @@ class TargetsTest(unittest.TestCase):
         expected_without_sample = "[\n" + ",\n".join("  " + json.dumps(record) for record in records_without_sample) + "\n]\n"
         for sd_equiv in ("sd", None):
             hostvars[sample]["kiosk_storage_type"] = sd_equiv
-            self.assertTrue(assert_expr(item=sample, hostvars=hostvars))
+            self.assertTrue(assert_expr(item=sample, hostvars=hostvars, kiosk_valid_storage_types=valid_storage_types))
             self.assertEqual(render(), expected_without_sample)
         del hostvars[sample]["kiosk_storage_type"]
-        self.assertTrue(assert_expr(item=sample, hostvars=hostvars))
+        self.assertTrue(assert_expr(item=sample, hostvars=hostvars, kiosk_valid_storage_types=valid_storage_types))
         self.assertEqual(render(), expected_without_sample)
 
         for bad in ("nvme", "", 123, False, []):
             with self.subTest(bad=bad):
                 hostvars[sample]["kiosk_storage_type"] = bad
-                self.assertFalse(assert_expr(item=sample, hostvars=hostvars))
+                self.assertFalse(assert_expr(item=sample, hostvars=hostvars, kiosk_valid_storage_types=valid_storage_types))
                 with self.assertRaises(plan.PlanError):
                     plan.load_targets(render())
 

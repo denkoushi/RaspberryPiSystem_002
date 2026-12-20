@@ -521,3 +521,8 @@ kiosk_unprivileged_session_groups: []
 kiosk_gui_user: "{{ kiosk_unprivileged_session_user if (kiosk_unprivileged_session_enabled | bool) else ansible_user }}"
 kiosk_gui_home: "{{ getent_passwd[kiosk_gui_user][4] if (kiosk_unprivileged_session_enabled | bool) else '/home/' ~ ansible_user }}"
 kiosk_gui_uid: "{{ getent_passwd[kiosk_gui_user][1] }}"
+
+# Allowed values for per-host kiosk_storage_type (kept in sync with scripts/pi4_sd_backup/plan.py).
+kiosk_valid_storage_types:
+  - sd
+  - ssd
