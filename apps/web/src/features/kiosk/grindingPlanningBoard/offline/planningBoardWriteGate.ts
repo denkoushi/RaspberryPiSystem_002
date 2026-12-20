@@ -3,6 +3,7 @@ export class PlanningBoardWriteBlockedError extends Error {
 }
 export interface PlanningBoardWriteGate {
   canWrite(): boolean;
+  hasInFlight(): boolean;
   assertCanWrite(): void;
   attempt(): boolean;
   generation(): number;
@@ -17,7 +18,7 @@ export function createPlanningBoardWriteGate(
   const pending = new Set<Promise<unknown>>();
   const listeners = new Set<() => void>();
   const gate: PlanningBoardWriteGate = {
-    canWrite, generation,
+    canWrite, generation, hasInFlight: () => pending.size > 0,
     assertCanWrite() { if (!canWrite()) { rejected(); throw new PlanningBoardWriteBlockedError(); } },
     attempt() { if (canWrite()) return true; rejected(); return false; },
     async run(operation) {

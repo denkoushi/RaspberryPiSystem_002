@@ -3,7 +3,7 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react
 import { useUpdateKioskGrindingPlanningBoardArrival, useUpdateKioskGrindingPlanningBoardFirstProcessArrival } from '../../../api/hooks';
 import { usePersistedArrivalFilter } from '../usePersistedArrivalFilter';
 
-import { useFrozenValue, usePlanningBoardOffline } from './offline/planningBoardOfflineContext';
+import { useFrozenValue, usePlanningBoardOffline, useRestoredOverride } from './offline/planningBoardOfflineContext';
 import { isPlanningBoardWriteConflict, planningBoardStaleWriteMessage } from './planningBoardWriteConflict';
 
 import type { GrindingPlanningBoardFirstProcessState, GrindingPlanningBoardItem, GrindingPlanningBoardResponse } from '@raspi-system/shared-types';
@@ -11,9 +11,12 @@ import type { GrindingPlanningBoardFirstProcessState, GrindingPlanningBoardItem,
 type CancelEntry = { siteKey: string; arrived: boolean; savedWith?: GrindingPlanningBoardResponse; newerResponse?: boolean };
 
 export function usePlanningBoardArrival(data: GrindingPlanningBoardResponse | undefined, _nowMs: number, dueSource?: 'excel' | 'scaw', onConflict?: (message: string) => Promise<void>) {
-  const { gate, snapshot, enabled, refreshRead } = usePlanningBoardOffline();
+  const { gate, snapshot, enabled, refreshRead, restored } = usePlanningBoardOffline();
   useLayoutEffect(() => { if (enabled && snapshot.phase === 'online') { setOverlay(new Map()); setFirstProcessOverlay(new Map()); setCancelOverlay(new Map()); } }, [enabled, snapshot.phase]);
-  const { arrivalFilterEnabled, toggleArrivalFilter } = usePersistedArrivalFilter('kiosk-planning-board-arrival-filter');
+  const { arrivalFilterEnabled: localFilter, toggleArrivalFilter: toggleLocal } = usePersistedArrivalFilter('kiosk-planning-board-arrival-filter');
+  const [arrivalFilterEnabled, changeFilter] = useRestoredOverride(restored?.display.arrivalFilterEnabled, localFilter,
+    next => { if (next !== localFilter) toggleLocal(); });
+  const toggleArrivalFilter = () => changeFilter(!arrivalFilterEnabled);
   const mutation = useUpdateKioskGrindingPlanningBoardArrival(dueSource);
   const firstProcessMutation = useUpdateKioskGrindingPlanningBoardFirstProcessArrival(dueSource);
   const [firstProcessOverlay, setFirstProcessOverlay] = useState<ReadonlyMap<string, { siteKey: string; state: GrindingPlanningBoardFirstProcessState }>>(new Map());

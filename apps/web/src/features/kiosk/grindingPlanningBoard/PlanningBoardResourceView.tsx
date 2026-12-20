@@ -4,7 +4,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import { INSPECTION_DRAWING_PLACE_POINTER_MOVE_THRESHOLD_PX } from '../../part-measurement/inspection-drawing/inspectionDrawingCanvasPointer';
 import { formatResourceCdWithJapaneseNames } from '../leaderOrderBoard/formatResourceCdWithJapaneseNames';
 
-import { usePlanningBoardOffline } from './offline/planningBoardOfflineContext';
+import { usePlanningBoardOffline, useResourceViewport } from './offline/planningBoardOfflineContext';
 import { pageZoom } from './pageZoom';
 import { PlanningBoardItemTable } from './PlanningBoardItemTable';
 import { samePlanningBoardReorderBand } from './planningBoardReorderBand';
@@ -170,7 +170,8 @@ export function PlanningBoardResourceView({
   bulkDisabled = false
 }: PlanningBoardResourceViewProps) {
   const [draggedItemId, setDraggedItemId] = useState<string | null>(null);
-  const { gate } = usePlanningBoardOffline(); const pendingResourceDragRef = useRef<PendingResourceDrag | null>(null);
+  const { gate } = usePlanningBoardOffline();
+  const resourceViewport = useResourceViewport(); const pendingResourceDragRef = useRef<PendingResourceDrag | null>(null);
   const suppressedResourceClickPointerIdRef = useRef<number | null>(null);
   const validResources = useMemo(() => new Set(resources), [resources]);
 
@@ -599,7 +600,7 @@ export function PlanningBoardResourceView({
                     <span aria-hidden="true">{isExpanded ? '↥' : '↧'}</span>
                   </button>
                 </header>
-                <div className="min-h-0 flex-1 overflow-y-auto" style={{ scrollbarGutter: 'stable' }} data-resource-scroll>
+                <div className="min-h-0 flex-1 overflow-y-auto" style={{ scrollbarGutter: 'stable' }} data-resource-scroll {...resourceViewport(resource)}>
                   <PlanningBoardItemTable
                     virtualize
                     scanFocusKey={scanFocusKey}
