@@ -97,7 +97,7 @@ function businessSwitchFlags() {
 
 function switchProfileAllowed(id: string): boolean {
   const flags = businessSwitchFlags();
-  if (id === 'business_qwen38_flash_next_orcarouter_fp8_tp2' || id === 'business_deepseek_v41_flash_1214_tp2') {
+  if (id === 'business_qwen38_flash_next_orcarouter_fp8_tp2' || id === DS1214_PROFILE) {
     return isBusinessProfileSwitchEnabled(id, flags);
   }
   return !flags.businessDeepseekSwitchEnabled ||
@@ -324,7 +324,7 @@ export function createDgxResourceService(deps: DgxResourceServiceDeps): DgxResou
         },
         modelProfiles: profiles.available.filter((profile) => profile.businessOrchestrationEligible).map((profile) => ({
           id: profile.id, displayName: displayName(profile),
-          ...(profile.id === 'business_deepseek_v41_flash_1214_tp2' && profile.expectedColdStartSec
+          ...(profile.id === DS1214_PROFILE && profile.expectedColdStartSec
             ? { expectedColdStartSec: profile.expectedColdStartSec } : {}),
           backendLabel: isVllmProfile(profile) ? 'vLLM' as const
             : profile.runtimeProfile?.engine === 'llama.cpp' ? 'llama.cpp' as const : null,

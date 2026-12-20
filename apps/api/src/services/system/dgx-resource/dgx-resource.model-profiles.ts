@@ -1,3 +1,4 @@
+import { DS1214_PROFILE } from '../../inference/config/dgx-active-model-runtime-state.js';
 import { isBusinessProfileSwitchEnabled } from '../../inference/config/business-profile-intent.js';
 import {
   asString,
@@ -217,7 +218,7 @@ export function normalizeDgxModelProfile(value: unknown): DgxBusinessModelProfil
     recommended: value.recommended === true,
     ...(typeof value.censored === 'boolean' ? { censored: value.censored } : {}),
     businessOrchestrationEligible: value.businessOrchestrationEligible !== false,
-    enabled: id === 'business_deepseek_v41_flash_1214_tp2' ? value.enabled === true : value.enabled !== false,
+    enabled: id === DS1214_PROFILE ? value.enabled === true : value.enabled !== false,
     status: status === 'available' || status === 'unavailable' ? status : 'unknown',
     ...(asString(value.descriptionJa) ? { descriptionJa: asString(value.descriptionJa)! } : {}),
     ...(asString(value.sourceModelRef) ? { sourceModelRef: asString(value.sourceModelRef)! } : {}),
@@ -384,7 +385,7 @@ export async function fetchBusinessModelSwitchCapability(input: {
     if (!isRecord(value) || value.enabled !== true || value.contractVersion !== 1) return () => false;
     const supported = asStringArray(value.supportedBusinessProfileIds);
     return (id) => (id !== 'business_qwen38_flash_next_orcarouter_fp8_tp2' &&
-      id !== 'business_deepseek_v41_flash_1214_tp2') || supported.includes(id);
+      id !== DS1214_PROFILE) || supported.includes(id);
   } catch {
     return () => false;
   } finally {
