@@ -49,7 +49,10 @@ export async function loadWeeklySummaryPageData(sendDateYmd: string): Promise<We
     loadInventoryUsage(sendDateYmd),
     loadDeviceLedger(),
   ]);
-  const resourceCds = [...new Set(self.parts.map((p) => p.insight.key.resourceCd))];
+  const resourceCds = [...new Set([
+    ...self.parts.map((p) => p.insight.key.resourceCd),
+    ...coverage.machines.flatMap((m) => m.columns.map((c) => c.resourceCd)),
+  ])];
   const nameMap = await getResourceNameMapByResourceCds(resourceCds);
   const resourceNames = new Map<string, string>();
   for (const cd of resourceCds) {

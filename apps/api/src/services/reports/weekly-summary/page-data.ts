@@ -1,5 +1,6 @@
 import {
   mean,
+  PRODUCTION_SCHEDULE_ALL_PLANTS_GRINDING_RESOURCE_CDS,
   sampleStandardDeviation,
   SELF_INSPECTION_REDUCTION_CPK_ALMOST_FROM,
   SELF_INSPECTION_REDUCTION_MAX_GAP_RATIO,
@@ -50,6 +51,7 @@ export type PagePart = PartBase & { items: PageItem[] };
 export type CoverageMachine = {
   m: string; cols: { nm: string; h: string; pg: string; dr: boolean }[]; rows: { s: string; cells: string[] }[];
 };
+
 export type DailyPageData = {
   days: string[];
   m: { no: string; nm: string; cl: string; c: Record<string, string>; ab: [string, string[]][] }[];
@@ -183,6 +185,63 @@ export function buildLabels(sendDateYmd: string, days: readonly string[], period
     selfPeriod: formatPeriod(ymdOf(send - periodDays * DAY_MS), lastDay),
     dailyPeriod: days.length ? formatPeriod(days[0]!, days[days.length - 1]!) : '',
   };
+}
+
+const grinding = new Set<string>(PRODUCTION_SCHEDULE_ALL_PLANTS_GRINDING_RESOURCE_CDS);
+const mapState = new Map<string, keyof ReturnType<typeof emptyCounts>>([
+  ['done', 'done'], ['wip', 'done'], ['miss', 'miss'], ['missm', 'miss'],
+  ['nd', 'nd'], ['nt', 'nd'], ['before', 'nd'], ['todo', 'todo'],
+]);
+const emptyCounts = () => ({ done: 0, miss: 0, nd: 0, todo: 0 });
+type MapArea = { name: string; total: number; counts: ReturnType<typeof emptyCounts> };
+
+function areaFor(areas: Map<string, MapArea>, key: string, name: string) {
+  let area = areas.get(key);
+  if (!area) {
+    area = { name, total: 0, counts: emptyCounts() };
+    areas.set(key, area);
+  }
+  return area;
+}
+
+/** 状況表の改ページ前のセルを、機械別と部品別にそれぞれ一度ずつ数える。 */
+export function coverageMaps(machines: CoverageMachine[], resourceNames: Record<string, string>) {
+  return ['切削', '研削'].flatMap((category) => {
+    const counts = emptyCounts();
+    let serials = 0;
+    let total = 0;
+    const groups = machines.flatMap((machine) => {
+      const resources = new Map<string, MapArea>();
+      const parts = new Map<string, MapArea>();
+      const rows = new Set<number>();
+      let size = 0;
+      machine.cols.forEach(({ pg, nm, h }, column) => {
+        if (grinding.has(pg) !== (category === '研削')) return;
+        const partKey = JSON.stringify([nm, h]);
+        machine.rows.forEach(({ cells }, row) => {
+          const state = mapState.get(cells[column] ?? '');
+          if (!state) return; // none
+          rows.add(row);
+          counts[state]++;
+          size++;
+          const resource = areaFor(resources, pg, resourceNames[pg] || pg);
+          const part = areaFor(parts, partKey, h ? `${nm} ${h}` : nm);
+          resource.counts[state]++;
+          resource.total++;
+          part.counts[state]++;
+          part.total++;
+        });
+      });
+      if (!size) return [];
+      serials += rows.size;
+      total += size;
+      return [{
+        name: machine.m.normalize('NFKC').split('-')[0]!.trim(),
+        total: size, resources: [...resources.values()], parts: [...parts.values()],
+      }];
+    });
+    return total ? [{ category, serials, total, counts, groups }] : [];
+  });
 }
 
 const COVERAGE_CODE: Partial<Record<CoverageState, string>> = {

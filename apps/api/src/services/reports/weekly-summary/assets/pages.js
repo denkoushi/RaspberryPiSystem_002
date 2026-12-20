@@ -185,6 +185,146 @@ ${foot(LB.selfPeriod)}
 </section>`,s=>s).forEach((h,k)=>add(h,k?null:`自主検査サマリー${proc?` ${proc}`:''}`,LB.selfPeriod));
 });
 
+/* 機種別自主検査マップ */
+const mapLegend = [
+  ['done','検査済み'], ['miss','加工済み・未検査'], ['nd','検査図面なし'], ['todo','加工前']
+];
+
+// 短辺に沿って、最も細長い区画の縦横比が改善する間だけ同じ列に加える。
+function squarify(items, x, y, w, h) {
+  const sorted = [...items].sort((a,b)=>b.total-a.total);
+  const scale = w*h / sorted.reduce((sum,item)=>sum+item.total,0);
+  const boxes = [];
+  let start = 0;
+  while (start < sorted.length) {
+    const side = Math.min(w,h);
+    const largest = sorted[start].total*scale;
+    let end = start, sum = 0, best = Infinity;
+    while (end < sorted.length) {
+      const smallest = sorted[end].total*scale;
+      const thickness = (sum+smallest)/side;
+      const worst = Math.max(largest/thickness**2, thickness**2/smallest);
+      if (worst > best) break;
+      best = worst;
+      sum += smallest;
+      end++;
+    }
+    const vertical = w >= h, thickness = sum/side;
+    let offset = 0;
+    for (; start < end; start++) {
+      const item = sorted[start], length = item.total*scale/thickness;
+      // 元の集計値と座標を分離する。
+      boxes.push(vertical
+        ? {item,x,y:y+offset,w:thickness,h:length}
+        : {item,x:x+offset,y,w:length,h:thickness});
+      offset += length;
+    }
+    if (vertical) { x += thickness; w -= thickness; }
+    else { y += thickness; h -= thickness; }
+  }
+  return boxes;
+}
+
+// 列数を増やすと幅の上限は下がり、高さの上限は上がる。交点の前後を比べる。
+function cellSize({item,w,h}) {
+  let low = 1, high = item.total;
+  const height = cols=>h/Math.ceil(item.total/cols);
+  while (low < high) {
+    const mid = Math.floor((low+high)/2);
+    if (w/mid > height(mid)) low = mid+1;
+    else high = mid;
+  }
+  const fit = cols=>Math.min(w/cols,height(cols));
+  return low === 1 ? fit(low) : Math.max(fit(low),fit(low-1));
+}
+
+function areaLabel({item,x,y,w,h}) {
+  if (w < 14 || h < 20) return '';
+  const name = item.name.normalize('NFKC').replace(/\s+/g,' ').trim();
+  const choices = [[name]];
+  const split = name.search(/[ (]/);
+  if (split > 0) choices.push([name.slice(0,split),name.slice(split).trim()]);
+  const chars = [...name], mid = Math.ceil(chars.length/2);
+  if (chars.length > 3) choices.push([chars.slice(0,mid).join(''),chars.slice(mid).join('')]);
+  const size = Math.min(26,Math.max(10,Math.sqrt(w*h)/6));
+  return `<g class="area" transform="translate(${x+w/2} ${y+h/2})" data-width="${w-6}" data-height="${h-4}" font-size="${size}">`+
+    choices.map(lines=>`<g>${lines.map((line,i)=>`<text y="${i*1.1}em">${esc(line)}</text>`).join('')}
+      <text y="${lines.length*1.1*size}" font-size="82%">${item.total}</text></g>`).join('')+'</g>';
+}
+
+function drawMap(groups, key) {
+  const width = 688, height = 430;
+  let svg = `<svg viewBox="0 0 ${width} ${height}">`;
+  const areas = [];
+  for (const {item,x,y,w,h} of squarify(groups,0,0,width,height)) {
+    const pad = Math.min(3,w/8,h/8), header = w>60 && h>40 ? 19 : pad;
+    const inset = Math.min(1,pad/2);
+    svg += `<rect class="frame" x="${x+inset}" y="${y+inset}" width="${w-2*inset}" height="${h-2*inset}" rx="3"/>`;
+    if (header > pad) {
+      svg += `<text class="model" x="${x+6}" y="${y+14}" data-width="${w-12}">${esc(item.name)} ${item.total.toLocaleString('ja-JP')}工程</text>`;
+    }
+    areas.push(...squarify(item[key],x+pad,y+header,w-2*pad,h-header-pad));
+  }
+
+  // 面積どおりの寸法を基準にし、収まらない区画だけ縮める(小さな区画で図全体のマスを潰さない)。
+  const base = Math.sqrt(width*height/areas.reduce((sum,{item})=>sum+item.total,0))*0.9;
+  for (const area of areas) {
+    const {item,x,y,w,h} = area;
+    const pitch = Math.min(base,cellSize(area)), size = pitch*0.86;
+    const cols = Math.min(item.total,Math.floor(w/pitch+1e-9));
+    const left = x+(w-cols*pitch+pitch-size)/2;
+    const top = y+(h-Math.ceil(item.total/cols)*pitch+pitch-size)/2;
+    let i = 0;
+    for (const [state] of mapLegend) {
+      for (let n=0; n<item.counts[state]; n++,i++) {
+        const cx = left+(i%cols)*pitch, cy = top+Math.floor(i/cols)*pitch;
+        svg += `<rect x="${cx.toFixed(1)}" y="${cy.toFixed(1)}" width="${size.toFixed(1)}" height="${size.toFixed(1)}" fill="var(--${state})"/>`;
+      }
+    }
+    svg += areaLabel(area);
+  }
+  return svg+'</svg>';
+}
+
+// 太字の実寸で改行候補を選ぶ。工程数も含めて収め、8px 未満になる名前は省く。
+function fitMapLabels() {
+  for (const label of root.querySelectorAll('.covmap .area')) {
+    const fontSize = +label.getAttribute('font-size');
+    let best = null;
+    for (const lines of label.children) {
+      const box = lines.getBBox();
+      const scale = Math.min(1,label.dataset.width/box.width,label.dataset.height/box.height);
+      if (scale*fontSize < 8) continue;
+      if (!best || scale > best.scale*1.15) {
+        best = {lines,box,scale};
+      }
+    }
+    if (!best) { label.remove(); continue; }
+    const {lines,box,scale} = best;
+    label.replaceChildren(lines);
+    lines.setAttribute('transform',`scale(${scale}) translate(${-box.x-box.width/2} ${-box.y-box.height/2})`);
+  }
+  for (const label of root.querySelectorAll('.covmap .model')) {
+    const limit = +label.dataset.width;
+    if (label.getComputedTextLength() > limit) label.textContent = label.textContent.replace(/ [\d,]+工程$/,'');
+    const size = Math.min(13,13*limit/label.getComputedTextLength());
+    if (size < 8) label.remove();
+    else label.style.fontSize = size+'px';
+  }
+}
+
+for (const {category,groups,serials,total,counts} of PD.maps) {
+  const title = '機種別自主検査マップ', period = `${LB.asOf} 時点`;
+  const legend = mapLegend.map(([state,name])=>
+    `<span><i style="background:var(--${state})"></i>${name}<b>${Math.round(counts[state]*100/total)}%</b></span>`).join('');
+  add(`<section class="page covmap"><h1>${title}</h1>
+    <div class="sub">${category} ${groups.length}機種・製番${serials}台 計${total.toLocaleString('ja-JP')}工程/1マス=1工程</div>
+    <div class="legend">${legend}</div>
+    <div class="ch">機械ごと</div>${drawMap(groups,'resources')}
+    <div class="ch">部品ごと</div>${drawMap(groups,'parts')}
+    ${foot(period)}</section>`,title,period,{l2:{a:category,b:'',c:''}});
+}
+
 /* 機種別自主検査状況 */
 function covPage(L){
   const mc=COV.machines[L.machine],cols=mc.cols.slice(L.cols.start,L.cols.end),rows=mc.rows.slice(L.rows.start,L.rows.end).map(r=>({s:r.s,cells:r.cells.slice(L.cols.start,L.cols.end)}));
@@ -375,6 +515,8 @@ pages.forEach((pg,i)=>{if(pg.key==null)return;
 const tocItems=toc.map(r=>({html:`<a class="l${r.l}${r.b?'':' w'}" href="#p${r.n}"><b>${esc(r.a)}</b>${r.b?`<span>${esc(r.b)}</span>`:''}<span>${esc(r.c)}</span><i>${r.n}</i></a>`}));
 const cover=flow(tocItems,(k,inner)=>`<section class="page insp-p cover"><h1>週次サマリー</h1><div class="toc">${inner}</div><div class="foot"><span></span><b class="fper">${esc(LB.asOf)}</b><span></span></div></section>`,s=>s.querySelector('.toc'));
 root.innerHTML=cover.join('')+pages.map((pg,i)=>fillFoot(fillPP(pg.html,j=>firstPage[j]??'—'),`${i+1} / ${N}`).replace(/^<section/,`<section id="p${i+1}"`)).join('');
+
+fitMapLabels();
 
 /* 枠に収まらない長い文字だけ、収まるまで小さくする */
 const shrink=(e,r)=>[e,...e.querySelectorAll('*')].map(x=>[x,parseFloat(getComputedStyle(x).fontSize)*r]).forEach(([x,v])=>{x.style.fontSize=`${v}px`});
