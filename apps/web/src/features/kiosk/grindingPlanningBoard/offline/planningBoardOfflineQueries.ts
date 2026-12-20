@@ -4,6 +4,7 @@ import { api, getResolvedClientKey } from '../../../../api/client';
 import { useKioskGrindingPlanningBoardProgressive, useKioskGrindingPlanningBoardLoad, useKioskProductionScheduleResources, useKioskGrindingPlanningBoardDueDetail, useKioskGrindingPlanningBoardProcessChips } from '../../../../api/hooks';
 import { isForwardDragActive, subscribeForwardDragActivity } from '../gantt/planningBoardForwardDrop';
 import { collectPlanningBoardProcessChipParts } from '../planningBoardProcessChipData';
+import { DEFAULT_PLANNING_BOARD_SCOPE } from '../types';
 
 import { isPlanningBoardFinalPath, PLANNING_BOARD_NO_CACHE_HEADERS } from './planningBoardHttp';
 import { useFrozenValue, usePlanningBoardOffline } from './planningBoardOfflineContext';
@@ -46,12 +47,16 @@ export function dragDeferredInterval(run: () => void, intervalMs: number, immedi
   return () => { clearTimeout(catchUp); clearInterval(timer); unsubscribe(); };
 }
 
+const INITIAL_BOARD_PAGE_SIZE = 160;
+const NEXT_BOARD_PAGE_SIZE = 640;
+const PARTIAL_SAVE_PAGE_STRIDE = 4;
+
 // Each participant has its own signal, including all pages/batches of that read.
 const responses = new WeakMap<AbortSignal, { fetchedAt: number | null; scopeKey?: string }>();
 const adopted = new WeakMap<object, { fetchedAt: number | null; scopeKey?: string }>();
 function chipsScope(parts: GrindingPlanningBoardProcessChipsRequest['parts'], scheduleSource?: GrindingPlanningBoardScheduleSource, plant?: PlanningBoardPlant) {
   return { parts: [...new Set(parts.map(({ fseiban, productNo, fhincd }) => JSON.stringify([fseiban.trim(), productNo.trim(), fhincd.trim()])))].sort(),
-    scheduleSource: scheduleSource ?? 'both', plant };
+    scheduleSource: scheduleSource ?? DEFAULT_PLANNING_BOARD_SCOPE.scheduleSource, plant };
 }
 
 function savedAuxiliary(auxiliary: BoardAuxiliary, key: string, scopeKey: string) {
@@ -178,22 +183,22 @@ export function useOfflineBoard(params: KioskGrindingPlanningBoardQuery, options
   const request = useRequest();
   const { persistence } = usePlanningBoardOffline();
   const query = useOfflineRead('board', params, async (signal) => {
-    const first = await request<GrindingPlanningBoardResponse>(base, signal, (data) => Array.isArray(data.items) && typeof data.sourceRevision === 'string' && typeof data.siteKey === 'string', { ...params, includeLoad: false, cursor: 0, pageSize: 160 });
+    const first = await request<GrindingPlanningBoardResponse>(base, signal, (data) => Array.isArray(data.items) && typeof data.sourceRevision === 'string' && typeof data.siteKey === 'string', { ...params, includeLoad: false, cursor: 0, pageSize: INITIAL_BOARD_PAGE_SIZE });
     persistence?.confirmSite(first.siteKey);
     const items = [...first.items]; const seen = new Set(items.map((item) => item.itemId));
-    let cursor = first.nextCursor; let previous = 0;
+    let cursor = first.nextCursor; let previous = 0; let pageIndex = 0;
     while (cursor != null) {
       const next = Number(cursor);
       if (!Number.isInteger(next) || next <= previous) throw new Error('Invalid cursor');
       const fetchedAt = responses.get(signal)?.fetchedAt;
-      if (fetchedAt !== undefined) {
+      if (fetchedAt !== undefined && pageIndex % PARTIAL_SAVE_PAGE_STRIDE === 0) {
         void persistence?.store.save({ complete: false, board: { ...first, items: [...items], nextCursor: cursor },
-          scope: normalizeScope(params), fetchedAt, count: items.length, cursor: previous, pageSize: previous ? 640 : 160 });
+          scope: normalizeScope(params), fetchedAt, count: items.length, cursor: previous, pageSize: previous ? NEXT_BOARD_PAGE_SIZE : INITIAL_BOARD_PAGE_SIZE });
       }
-      const page = await request<GrindingPlanningBoardResponse>(base, signal, (data) => Array.isArray(data.items), { ...params, includeLoad: false, cursor: next, pageSize: 640, snapshotId: first.snapshotId });
+      const page = await request<GrindingPlanningBoardResponse>(base, signal, (data) => Array.isArray(data.items), { ...params, includeLoad: false, cursor: next, pageSize: NEXT_BOARD_PAGE_SIZE, snapshotId: first.snapshotId });
       if (page.snapshotId !== first.snapshotId || page.sourceRevision !== first.sourceRevision || page.siteKey !== first.siteKey || page.category !== first.category || page.view !== first.view) throw new Error('Changed snapshot');
       for (const item of page.items) { if (seen.has(item.itemId)) throw new Error('Duplicate item'); seen.add(item.itemId); items.push(item); }
-      previous = next; cursor = page.nextCursor;
+      previous = next; cursor = page.nextCursor; pageIndex += 1;
     }
     return { ...first, items, nextCursor: null };
   }, true, options?.refetchIntervalMs);

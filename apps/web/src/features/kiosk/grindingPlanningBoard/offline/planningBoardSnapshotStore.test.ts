@@ -4,7 +4,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { getResolvedClientKey } from '../../../../api/client';
 import { reportKioskException } from '../../errorTelemetry';
 
-import { createPlanningBoardSnapshotStore, normalizeScope } from './planningBoardSnapshotStore';
+import { createPlanningBoardSnapshotStore, MAX_SAVED_PLANNING_BOARD_SCOPES, normalizeScope } from './planningBoardSnapshotStore';
 import { mockSnapshotDb } from './planningBoardSnapshotTestDb';
 
 import type { BoardSnapshot } from './planningBoardSnapshotStore';
@@ -143,4 +143,16 @@ it('updates lastDisplayed when switching to another saved scope offline', async 
   expect((await store.restore())?.board.snapshotId).toBe('grind-1');
   await store.selectScope(JSON.stringify(cutting.scope));
   expect((await createPlanningBoardSnapshotStore().restore())?.board.snapshotId).toBe('cut-1');
+});
+it('caps retained distinct scopes per site while protecting current and previous generations', async () => {
+  const total = MAX_SAVED_PLANNING_BOARD_SCOPES + 3;
+  for (let i = 0; i < total; i += 1) {
+    const base = snapshot(`scope-${i}`, 'site-a', 'grinding');
+    await store.save({ ...base, fetchedAt: 1000 + i, scope: normalizeScope({ category: 'grinding', view: 'resource', includePieces: true, fseibans: [`S-${i}`] }) });
+  }
+  expect(db.snapshots.size).toBe(MAX_SAVED_PLANNING_BOARD_SCOPES);
+  const kept = [...db.snapshots.values()].map(v => v.board.snapshotId);
+  expect(kept).toContain(`scope-${total - 1}`);
+  expect(kept).toContain(`scope-${total - 2}`);
+  expect(kept).not.toContain('scope-0');
 });

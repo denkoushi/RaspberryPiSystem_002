@@ -5,7 +5,7 @@ import { getResolvedClientKey } from '../../../../api/client';
 import { reportKioskException } from '../../errorTelemetry';
 import { GANTT_MODES } from '../gantt/usePersistedPlanningBoardGanttMode';
 import { GANTT_SCALES } from '../gantt/usePersistedPlanningBoardGanttScale';
-import { PLANNING_BOARD_ALLOCATIONS, PLANNING_BOARD_STATUSES, PLANNING_BOARD_DUE_SOURCES, PLANNING_BOARD_VIEWS } from '../types';
+import { DEFAULT_PLANNING_BOARD_SCOPE, PLANNING_BOARD_ALLOCATIONS, PLANNING_BOARD_STATUSES, PLANNING_BOARD_DUE_SOURCES, PLANNING_BOARD_VIEWS } from '../types';
 import { isCategory } from '../usePlanningBoardCategory';
 import { isScheduleSource } from '../usePlanningBoardScheduleSource';
 
@@ -16,11 +16,17 @@ import type { PlanningBoardAllocation } from '../types';
 import type { GrindingPlanningBoardResponse } from '@raspi-system/shared-types';
 import type { DBSchema, IDBPDatabase } from 'idb';
 
+export const MAX_SAVED_PLANNING_BOARD_SCOPES = 8;
 export function normalizeScope(query: KioskGrindingPlanningBoardQuery) {
   return {
-    plant: query.plant ?? 'mishima', scheduleSource: query.scheduleSource ?? 'both', category: query.category,
-    completionFilter: query.completionFilter ?? 'all', dueSource: query.dueSource ?? 'excel',
-    includePieces: query.includePieces ?? false, view: query.view, fseibans: [...new Set(query.fseibans)].sort()
+    plant: query.plant ?? DEFAULT_PLANNING_BOARD_SCOPE.plant,
+    scheduleSource: query.scheduleSource ?? DEFAULT_PLANNING_BOARD_SCOPE.scheduleSource,
+    category: query.category,
+    completionFilter: query.completionFilter ?? DEFAULT_PLANNING_BOARD_SCOPE.completionFilter,
+    dueSource: query.dueSource ?? DEFAULT_PLANNING_BOARD_SCOPE.dueSource,
+    includePieces: query.includePieces ?? DEFAULT_PLANNING_BOARD_SCOPE.includePieces,
+    view: query.view,
+    fseibans: [...new Set(query.fseibans)].sort()
   };
 }
 export type BoardPreferences = {
@@ -232,10 +238,24 @@ export function createPlanningBoardSnapshotStore() {
           nextRef = ref;
           await snapshots.put(snapshot, ref);
           await pointers.put({ ...identity, current: ref, previous, display: input.display }, id);
+          const keptOthers: string[] = [];
           for (const other of await snapshots.getAllKeys()) {
             if (other === ref || other === previous || !other.startsWith(prefix)) continue;
             if (!other.startsWith(sitePrefix) || other.startsWith(scope) || (previous && other.startsWith(previous.slice(0, previous.lastIndexOf(':') + 1)) && !other.endsWith(':partial'))) {
               await snapshots.delete(other);
+            } else if (!other.endsWith(':partial')) {
+              keptOthers.push(other);
+            }
+          }
+          const maxOthers = Math.max(0, MAX_SAVED_PLANNING_BOARD_SCOPES - (previous && previous !== ref ? 2 : 1));
+          if (keptOthers.length > maxOthers) {
+            const ranked = await Promise.all(keptOthers.map(async other => ({
+              other,
+              fetchedAt: (await snapshots.get(other))?.fetchedAt ?? -Infinity
+            })));
+            ranked.sort((a, b) => a.fetchedAt - b.fetchedAt);
+            for (const item of ranked.slice(0, ranked.length - maxOthers)) {
+              await snapshots.delete(item.other);
             }
           }
         } else {
