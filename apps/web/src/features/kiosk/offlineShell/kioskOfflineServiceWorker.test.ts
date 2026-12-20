@@ -4,6 +4,8 @@ import { runInNewContext } from 'node:vm';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import workerSource from '../../../../public/kiosk-offline-sw.js?raw';
+import mobileWorkerSource from '../../../../public/sw.js?raw';
+import { isPlanningBoardPath } from '../../mobile-app-shell/registerMobileAppShell';
 
 const origin = 'https://factory.test';
 type FetchEvent = {
@@ -158,7 +160,7 @@ function terminal() {
     delete: async (input: Request) => entries.delete(key(input))
   };
   const open = vi.fn(async (_name: string) => cache);
-  const state = { version: 'a', online: true, missing: '', windows: 1, client: board };
+  const state = { version: 'a', online: true, missing: '', windows: 1, client: board, installing: false, waiting: false };
   const html = () => new Response(`<head><script src="/assets/${state.version}.js"></script></head>`, { headers: { 'content-type': 'text/html' } });
   const fetch = vi.fn(async (input: Request | string) => {
     if (!state.online) throw new Error('offline');
@@ -174,7 +176,12 @@ function terminal() {
   function boot(source = workerSource) {
     const listeners: Record<string, (event: Partial<FetchEvent> & { clientId?: string; resultingClientId?: string }) => void> = {};
     const self = {
-      location: { origin }, skipWaiting: vi.fn(), clients: {
+      location: { origin }, skipWaiting: vi.fn(),
+      registration: {
+        get installing() { return state.installing ? {} : null; },
+        get waiting() { return state.waiting ? {} : null; }
+      },
+      clients: {
         claim: vi.fn(),
         matchAll: async () => Array.from({ length: state.windows }, (_, index) => ({ id: String(index + 1) })),
         get: async () => ({ url: key(state.client) })
@@ -281,4 +288,67 @@ it('ignores retained shell data after a network-only worker takes over and resta
   t.state.online = false;
   expect((await t.boot(previous).visit(board)).status).toBe(503);
   expect(await t.cache.match('/index.html')).toBeDefined();
+});
+
+it('skips asset collection while another worker is installing/waiting or when network HTML differs from warmed build', async () => {
+  const t = terminal();
+  await t.install();
+  t.state.version = 'b';
+  t.state.installing = true;
+  await t.visit(board + '?__raspi_kiosk_web_release=1');
+  await t.flush();
+  expect(await t.cache.match('/assets/a.js')).toBeDefined();
+  t.state.installing = false;
+  t.state.waiting = true;
+  await t.visit(board);
+  await t.flush();
+  expect(await t.cache.match('/assets/a.js')).toBeDefined();
+  t.state.waiting = false;
+
+  // Simulate release switch between the navigation response (b) and /index.html fetch during warming (c).
+  const baseFetch = t.fetch.getMockImplementation()!;
+  t.fetch.mockImplementation(async (input: Request | string) => {
+    const path = new URL(typeof input === 'string' ? input : input.url, origin).pathname;
+    if (path === board) {
+      t.state.version = 'c';
+      return new Response('<head><script src="/assets/b.js"></script></head>', { headers: { 'content-type': 'text/html' } });
+    }
+    return baseFetch(input);
+  });
+  await t.visit(board + '?__raspi_kiosk_web_release=2');
+  await t.flush();
+  expect(await t.cache.match('/assets/b.js')).toBeDefined();
+  expect(await t.cache.match('/assets/c.js')).toBeDefined();
+});
+
+it('keeps manifest asset validation in sync with sw.js and path matching in sync with app code', () => {
+  const extract = (source: string) => {
+    const sandbox: Record<string, unknown> = {
+      self: { location: { origin }, addEventListener: vi.fn() },
+      URL, Response, setTimeout, clearTimeout
+    };
+    runInNewContext(`${source}\n;this.__exports = { directlyReferencedAssets, referencedAssets, isPlanningBoardPath: typeof isPlanningBoardPath === 'function' ? isPlanningBoardPath : null };`, sandbox);
+    return sandbox.__exports as {
+      directlyReferencedAssets: (html: string) => Set<string>;
+      referencedAssets: (html: string, manifest: Record<string, unknown>) => Set<string>;
+      isPlanningBoardPath: ((path: string) => boolean) | null;
+    };
+  };
+  const kioskSw = extract(workerSource);
+  const mobileSw = extract(mobileWorkerSource);
+  const sampleHtml = '<head><link rel="stylesheet" href="/assets/app.css"><script src="/assets/main.js"></script></head>';
+  const sampleManifest = {
+    'index.html': { file: 'assets/main.js', css: ['assets/app.css'], imports: ['dep'] },
+    dep: { file: 'assets/dep.js', assets: ['assets/font.woff2'], dynamicImports: ['lazy'] },
+    lazy: { file: 'assets/lazy.js' }
+  };
+  expect([...kioskSw.directlyReferencedAssets(sampleHtml)]).toEqual([...mobileSw.directlyReferencedAssets(sampleHtml)]);
+  expect([...kioskSw.referencedAssets(sampleHtml, sampleManifest)]).toEqual([...mobileSw.referencedAssets(sampleHtml, sampleManifest)]);
+  expect(() => kioskSw.referencedAssets(sampleHtml, {})).toThrow();
+  expect(() => mobileSw.referencedAssets(sampleHtml, {})).toThrow();
+  expect(() => kioskSw.referencedAssets(sampleHtml, { 'index.html': { file: 'other/main.js' } })).toThrow();
+  expect(() => mobileSw.referencedAssets(sampleHtml, { 'index.html': { file: 'other/main.js' } })).toThrow();
+
+  const paths = [board, board + '/', board + '//', board + '/sub', board + '-other', '/kiosk/production-schedule', '/kiosk', '/kiosk/viewer'];
+  expect(paths.map(p => kioskSw.isPlanningBoardPath!(p))).toEqual(paths.map(isPlanningBoardPath));
 });

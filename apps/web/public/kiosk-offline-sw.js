@@ -137,10 +137,15 @@ async function updateShell(collectForClientId, servedHtml) {
   await cache.put(INDEX, new Response(html, { headers: {
     'content-type': 'text/html; charset=utf-8', [DIRECT]: JSON.stringify([...directlyReferencedAssets(html)])
   } }));
-  // Only delete older assets when this single window is already running the committed HTML.
-  if (!collectForClientId || (servedHtml !== undefined && servedHtml !== html)) return;
+  // Only delete older assets when this single window is already running the committed HTML
+  // and no installing/waiting worker is concurrently populating the same cache.
+  if (!collectForClientId || typeof servedHtml !== 'string' || servedHtml !== html) return;
+  if (self.registration?.installing || self.registration?.waiting) return;
   const windows = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
   if (windows.some((client) => client?.id !== collectForClientId)) return;
+  if (self.registration?.installing || self.registration?.waiting) return;
+  const committedIndex = await cache.match(INDEX);
+  if (!committedIndex || await committedIndex.text() !== html) return;
   for (const request of await cache.keys()) {
     if (new URL(request.url).pathname.startsWith('/assets/') && !urls.has(request.url)) await cache.delete(request);
   }
@@ -183,7 +188,8 @@ async function boardNavigation(request, url, resultingClientId) {
     // Never fall back to a stale shell on release verification / runtime recovery reloads.
     return (idleUpdate && (await cachedShell())?.response) || offlineResponse();
   });
-  return { response, update: !failed && isHtml(response) ? warmPlanningBoardShell(resultingClientId) : undefined };
+  const servedHtml = !failed && isHtml(response) ? await response.clone().text().catch(() => undefined) : undefined;
+  return { response, update: !failed && isHtml(response) ? warmPlanningBoardShell(resultingClientId, servedHtml) : undefined };
 }
 
 async function boardAsset(event) {
