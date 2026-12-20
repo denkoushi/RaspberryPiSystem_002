@@ -1799,9 +1799,11 @@ class BusinessDs41f1214RoutingTests(unittest.TestCase):
         self.assertEqual(json.loads(body), {'model': 'system-prod-primary', 'choices': []})
         self.assertEqual([c[1] for c in self.calls], [
             self.config.runtime_control_base_url + '/system/resource-state',
-            'http://127.0.0.1:8000/v1/models', 'http://127.0.0.1:8000/v1/chat/completions'])
+            'http://127.0.0.1:8000/v1/models', 'http://127.0.0.1:8000/reset_prefix_cache',
+            'http://127.0.0.1:8000/reset_mm_cache', 'http://127.0.0.1:8000/reset_encoder_cache',
+            'http://127.0.0.1:8000/v1/chat/completions'])
         self.assertEqual(json.loads(self.calls[-1][2]), {**payload, 'model': 'deepseek-v4.1-flash'})
-        for call in self.calls[1:]:
+        for call in (self.calls[1], self.calls[-1]):
             self.assertEqual(call[3], {'Content-Type': 'application/json'})
 
     def test_vision_input_passes_through(self):
@@ -1940,17 +1942,35 @@ class BusinessDs41f1214RoutingTests(unittest.TestCase):
                 self.assertEqual(json.loads(body)['cache_salt'], self.module._QWEN_PRIVATE_CACHE_SALT)
             else:
                 self.assertNotIn('cache_salt', json.loads(body))
-        assert_cache_reset_sequence(self, self.calls, 2)
+        assert_cache_reset_sequence(self, self.calls, 3)
 
-    def test_first_business_post_without_private_use_skips_reset(self):
+    def test_missing_invalid_or_stale_record_never_skips_reset(self):
         self.enable_sharing()
-        self.reset_status = 500
-        self.assertEqual(self.request()[0], 200)
-        self.assertFalse(self.marker.exists())
-        self.marker.write_text(json.dumps({'selectionRevision': 3, 'generation': 'previous'}))
+        for record in (None, 'not json', '{}', '{"selectionRevision":3,"generation":"previous","cleared":true}'):
+            self.marker.unlink(missing_ok=True)
+            if record:
+                self.marker.write_text(record)
+            self.calls.clear()
+            self.reset_status = 500
+            self.assertEqual(self.request()[0], 503)
+            self.assertFalse(any(c[1].endswith('/completions') for c in self.calls))
+            self.reset_status = 200
+            self.assertEqual(self.request()[0], 200)
+            self.assertTrue(json.loads(self.marker.read_text())['cleared'])
+
+    def test_lost_private_record_on_restart_blocks_business_until_reset(self):
+        self.enable_sharing()
+        self.assertEqual(self.request(shared='3:generation-3')[0], 200)
+        self.marker.unlink()
         self.handler = self.module.make_handler(self.config, self.proxy)
+        self.calls.clear()
+        self.reset_status = 503
+        self.assertEqual(self.request()[0], 503)
+        self.assertFalse(any(c[1].endswith('/completions') for c in self.calls))
+        self.reset_status = 200
         self.assertEqual(self.request()[0], 200)
-        self.assertFalse(any('/reset_' in c[1] for c in self.calls))
+        self.assertEqual(self.request()[0], 200)
+        self.assertEqual(sum(c[1].endswith('/reset_prefix_cache') for c in self.calls), 2)
 
     def test_restart_without_sharing_settings_requires_reset_until_success(self):
         self.enable_sharing()
@@ -1974,13 +1994,13 @@ class BusinessDs41f1214RoutingTests(unittest.TestCase):
                     self.assertFalse(any(c[1].endswith('/completions') for c in self.calls))
                     self.calls.clear()
                     self.assertEqual(self.request()[0], 200)
-                    self.assertFalse(self.marker.exists())
+                    self.assertTrue(json.loads(self.marker.read_text())['cleared'])
                     self.assertEqual([(c[0], c[2]) for c in self.calls if c[1].endswith('/reset_prefix_cache')],
                                      [('POST', b'')])
                     self.handler = self.module.make_handler(self.config, self.proxy)
                     self.assertEqual(self.request()[0], 200)
                     self.assertEqual([c[1].rsplit('/', 1)[1] for c in self.calls if c[0] == 'POST'],
-                        ['reset_prefix_cache', 'reset_mm_cache', 'reset_encoder_cache', 'completions', 'completions'])
+                        ['reset_prefix_cache', 'reset_mm_cache', 'reset_encoder_cache', 'completions'] * 2)
 
     def test_unresponsive_private_stream_blocks_business_even_after_abort(self):
         self.enable_sharing()

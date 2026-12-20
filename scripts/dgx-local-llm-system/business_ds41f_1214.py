@@ -11,6 +11,7 @@ import signal
 import subprocess
 import sys
 import time
+from pathlib import Path
 
 from active_model_state import request_timeout, DS41F_1214_PROFILE, business_ds41f_1214_switch_enabled, replace_active_payload
 from business_qwen38 import _run, build_sharing_evidence
@@ -40,7 +41,7 @@ python3 -I - "$@" <<'VERIFY'
 import hashlib, json, os, re, subprocess, sys, tempfile
 from pathlib import Path
 
-marker, config, business_config, revision, rank, profile, sharing, *prepare = sys.argv[1:]
+marker, config, business_config, revision, rank, profile, sharing, switching, *prepare = sys.argv[1:]
 stamp = Path(marker)
 data = {'snapshot': prepare[0], 'weights': {}} if prepare else json.loads(stamp.read_text())
 snapshot = Path(data['snapshot'])
@@ -97,6 +98,8 @@ cluster = json.loads(raw)
 assert json.loads(Path('config/site.json').read_text())['shape'] == 'tp2-direct'
 assert cluster['shapes']['tp2-direct']['nodes'] == 2
 cluster['default_shape'] = 'tp2-direct'
+# The optional VM compaction shell is outside the memguard sudoers policy.
+cluster['host']['defragment_before_start'] = False
 assert cluster['container']['name'] == 'spark-ds41f' and cluster['container']['image'] == 'spark-ds41f:1214'
 assert cluster['deployment']['launch_enabled'] is True
 # The kit mounts the selected model's hub at /hub; refuse a release that serves
@@ -111,7 +114,8 @@ assert served.is_relative_to(Path(hub).resolve(strict=True)) and served == snaps
 docker, = (a for a in arrays(cluster) if '--network=host' in a)
 assert not any(arg.startswith('--log-driver') or 'dgx.profile=' in arg for arg in docker)
 docker.extend(['--log-driver', 'none', '--label', 'dgx.profile=' + profile])
-if sharing == '1':
+# The loopback reset endpoint is needed even after private sharing is withdrawn.
+if sharing == '1' or switching == '1':
     docker.extend(['-e', 'VLLM_SERVER_DEV_MODE=1'])
 args, = (a for a in arrays(cluster) if '--served-model-name' in a)
 def option(name):
@@ -125,7 +129,7 @@ expected = json.dumps(cluster, indent=2).encode()
 dest = Path(business_config)
 assert not dest.is_absolute() and dest.resolve() == Path.cwd() / dest and not dest.is_symlink()
 subprocess.run(['git', 'check-ignore', '-q', '--', dest], check=True)
-pins = dict(imageId=image, kitRevision=subprocess.check_output(['git','rev-parse','HEAD'], text=True).strip(),
+pins = dict(sharingPrepared=sharing == '1', imageId=image, kitRevision=subprocess.check_output(['git','rev-parse','HEAD'], text=True).strip(),
             memguardSha256=hashlib.sha256(Path('scripts/memguard-start.sh').read_bytes()).hexdigest(),
             configSha256=hashlib.sha256(expected).hexdigest())
 if prepare:
@@ -150,14 +154,21 @@ VERIFY
 
 def _check_script(rank, *snapshot):
     args = [PREPARED, CONFIG, BUSINESS_CONFIG, REVISION, str(rank), DS41F_1214_PROFILE,
-            '1' if sharing_enabled() else '0', *snapshot]
+            '1' if sharing_enabled() else '0', '1' if business_ds41f_1214_switch_enabled() else '0', *snapshot]
     return f'cd {shlex.quote(KIT)}\nset -- {shlex.join(args)}\n' + CHECK
+
+
+def _pins_configured():
+    return any(os.environ.get('DGX_PRIVATE_SHARED_DS41F_1214_' + key, '').strip()
+               for key in ('WEIGHTS_REVISION', 'RUNTIME_IDENTITY'))
 
 
 def prepare(local_snapshot, remote_snapshot):
     """Run once on idle node1: business_ds41f_1214.py prepare NODE1_SNAPSHOT NODE2_SNAPSHOT."""
     if os.path.lexists(worker_marker_path()):
         raise RuntimeError('business_runtime_stop_unverified')
+    if sharing_enabled() and _pins_configured():
+        raise RuntimeError(UNPREPARED)
     # Hashing the full shards is an operator action outside the request timeout.
     for rank, snapshot in enumerate((local_snapshot, remote_snapshot)):
         command = ['bash', '-eu', '-c', _check_script(rank, snapshot)]
@@ -203,6 +214,10 @@ def check_prepared(profile=None, *, runner=subprocess.run) -> dict:
         assets = {**nodes[0], 'preparedAt': prepared_at, 'snapshots': snapshots, 'modelSources': sources, 'engrams': engrams}
         if profile is not None:
             path = worker_marker_path()
+            if sharing_enabled() and _pins_configured():
+                pins = sharing_evidence(None)
+                if not pins or not _verified_pins(path, assets, pins):
+                    raise RuntimeError(UNPREPARED)
             own_marker = False
             if os.path.lexists(path):
                 previous = json.loads(path.read_text())
@@ -231,17 +246,20 @@ if test "$guard" = active; then
     case " $settings " in *" MEMGUARD_PHASE=steady "*) guard=steady;; esac
 fi
 echo "$guard"
-listeners=$(ss -H -ltn 'sport = :8000')
+# Host networking shares the port table, but each socket retains its cgroup.
+listeners=$(ss -H -O -ltn --cgroup 'sport = :8000')
 if test -z "$listeners"; then
     echo closed
 else
-    sudo -n ss -H -ltnp 'sport = :8000' | python3 -I -c '
-import json, re, sys
-rows = [line.split(None, 5) for line in sys.stdin]
-pids = [re.findall(r"pid=(\d+),", row[5]) for row in rows if len(row)==6 and row[3]=="127.0.0.1:8000"]
-print(json.dumps(pids if len(rows)==len(pids) else []))'
-    test -n "$name"
-    docker top "$name" -eo pid | awk 'NR>1 {print $1}' | paste -sd, -
+    printf '%s\n' "$listeners" | python3 -I -c '
+import re, sys
+rows = [line.split() for line in sys.stdin]
+cid = sys.argv[1]
+owned = re.fullmatch("[0-9a-f]{64}", cid) and rows and all(
+    len(row) >= 6 and row[3] == "127.0.0.1:8000" and
+    any(field in ("cgroup:/system.slice/docker-" + cid + ".scope", "cgroup:/docker/" + cid)
+        for field in row[5:]) for row in rows)
+print("owned" if owned else "other")' "$name"
 fi
 # Intersect GPU users with the business containers. Never inspect command lines.
 gpu=$(nvidia-smi --query-compute-apps=pid --format=csv,noheader,nounits | tr '\n' ' ')
@@ -279,11 +297,7 @@ def _observations(*, sharing=False, worker_key=None):
         if (node['status'] not in ('running', 'absent', 'exited', 'created') or running != (node['pid'] > 0)
                 or not guard):
             raise RuntimeError('business_runtime_status_unavailable')
-        owned = False
-        if listener != 'closed':
-            pids = json.loads(listener)
-            members = set(rows.pop(0).split(','))
-            owned = running and bool(pids) and all(group and set(group) <= members for group in pids)
+        owned = running and listener == 'owned'
         if any(not re.fullmatch(r'\d+ \S+', row) for row in rows):
             raise RuntimeError('business_runtime_status_unavailable')
         nodes.append(dict(node, running=running, closed=listener == 'closed', listenerOwned=owned,
@@ -382,6 +396,20 @@ def _verified_pins(path, assets, expected):
         return json.loads(_receipt(path).read_text()) == {
             'assets': asset_digest(assets), 'weightsRevision': expected['weightsRevision'],
             'runtimeIdentity': expected['runtimeIdentity']}
+    except (OSError, ValueError, KeyError, TypeError):
+        return False
+
+
+def _isolation_verified(path, assets, expected):
+    # Supplied separately after testing this prepared image. runtime-identity
+    # attests only to launch configuration, never to cache contents or behavior.
+    try:
+        proof = json.loads(path.with_name('ds41f-1214-isolation.json').read_text())
+        return (proof['assets'] == asset_digest(assets)
+                and proof['weightsRevision'] == expected['weightsRevision']
+                and proof['runtimeIdentity'] == expected['runtimeIdentity']
+                and all(proof[key] is True for key in
+                        ('noRequestPersistence', 'prefixResetVerified', 'cedIsolationVerified', 'priorityVerified')))
     except (OSError, ValueError, KeyError, TypeError):
         return False
 
@@ -500,7 +528,10 @@ def runtime_status(generation, *, bind=False, marker_path=None, selection_revisi
     if marker_path is not None:
         _gpu_free(nodes)
     if not _owned(marker, generation):
-        if not bind and result['launcherStopped'] and _clear(nodes):
+        if (not bind and result['launcherStopped'] and result['watchdogStopped']
+                and all(not n['running'] for n in nodes)):
+            # CP asks whether the 1214 listener remains, not whether TTS is listening.
+            result['apiListenerClosed'] = True
             return result
         raise RuntimeError('business_runtime_generation_mismatch')
     bindings = marker['ranks']
@@ -537,6 +568,7 @@ def runtime_status(generation, *, bind=False, marker_path=None, selection_revisi
         elif (expected and result['launcherStopped'] and not result['failureReason']
               and type(marker.get('selectionRevision')) is int and marker['selectionRevision'] == selection_revision
               and marker.get('sharingCandidate') and _verified_pins(path, marker['assets'], expected)
+              and _isolation_verified(path, marker['assets'], expected)
               and _sharing_inspected(marker['assets'], nodes, expected)):
             result['privateSharingEvidence'] = expected
     return result
@@ -568,6 +600,27 @@ def _stopped_identity(node):
     return None
 
 
+def _remove_stopped(nodes):
+    # Check both nodes before removing either. A non-forced rm by full ID
+    # cannot delete a running container or a replacement with the same name.
+    if len(nodes) != 2 or not _clear(nodes) or not _gpu_free(nodes):
+        raise RuntimeError('business_runtime_stop_unverified')
+    removals = []
+    for target, node in zip((None, TARGET), nodes):
+        if node['status'] == 'absent':
+            continue
+        if not _stopped_identity(node) or not re.fullmatch('[0-9a-f]{64}', node['id']):
+            raise RuntimeError('business_runtime_stop_unverified')
+        removals.append((target, node['id']))
+    for target, cid in removals:
+        _run('docker rm ' + cid, target, subprocess.run)
+    if removals:
+        nodes = _observations()
+        if not _clear(nodes) or not _gpu_free(nodes) or any(n['status'] != 'absent' for n in nodes):
+            raise RuntimeError('business_runtime_stop_unverified')
+    return nodes
+
+
 def start(generation):
     if (os.environ.get('BLUE_MODEL_PROFILE_ID') != DS41F_1214_PROFILE
             or os.environ.get('BLUE_SERVER_ADAPTER') != ADAPTER
@@ -580,23 +633,11 @@ def start(generation):
     with _lock(path).open('a') as lock:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         nodes = _observations()
-        if os.path.lexists(path) or not _gpu_free(nodes) or not _clear(nodes):
+        if os.path.lexists(path):
             raise RuntimeError('business_runtime_stop_unverified')
-        # Verify both nodes before deleting either. Removing by full ID without
-        # force also refuses a concurrent restart and cannot target a new name.
-        previous = [_stopped_identity(n) for n in nodes]
-        for target, stopped in zip((None, TARGET), previous):
-            if stopped:
-                if not re.fullmatch('[0-9a-f]{64}', stopped[0]):
-                    raise RuntimeError('business_runtime_stop_unverified')
-                _run('docker rm ' + stopped[0], target, subprocess.run)
-        if any(previous):
-            nodes = _observations()
-            if not _clear(nodes) or not _gpu_free(nodes) or any(n['status'] != 'absent' for n in nodes):
-                raise RuntimeError('business_runtime_stop_unverified')
+        nodes = _remove_stopped(nodes)
         pins = sharing_evidence(generation)
-        unconfigured = not any(os.environ.get('DGX_PRIVATE_SHARED_DS41F_1214_' + key)
-                               for key in ('WEIGHTS_REVISION', 'RUNTIME_IDENTITY'))
+        unconfigured = not _pins_configured()
         marker = {'business': True, 'adapter': ADAPTER, 'generation': generation, 'assets': assets,
                   'sharingCandidate': sharing_enabled() and assets.get('sharingPrepared') is True
                       and (unconfigured or bool(pins and _verified_pins(path, assets, pins))),
@@ -604,20 +645,42 @@ def start(generation):
         replace_active_payload(str(path), marker)
         # No --replace: even a racing container must never become a rollback target.
         # The shell holds the lock through the kit exit and publishes success only on 0.
-        command = ['bash', '-c', 'result=$1; shift; "$@" && printf %s "$DGX_BUSINESS_GENERATION" > "$result"',
+        # EOF before PID publication (including parent death) must not start the kit.
+        command = ['bash', '-c', 'read -r go && test "$go" = go || exit 1; '
+                   'result=$1; shift; "$@" && printf %s "$DGX_BUSINESS_GENERATION" > "$result"',
                    'ds41f-launch', str(path.with_name('ds41f-1214-started')), *SPARK, 'start', '--apply']
         with open(START_LOG, 'wb') as log:
             process = subprocess.Popen(command, cwd=KIT,
                 env={**os.environ, 'HF_HUB_OFFLINE': '1', 'DGX_BUSINESS_GENERATION': generation},
                 start_new_session=True, pass_fds=(lock.fileno(),),
-                stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT)
-        marker['pid'] = process.pid
-        replace_active_payload(str(path), marker)
+                stdin=subprocess.PIPE, stdout=log, stderr=subprocess.STDOUT)
+        with process.stdin:
+            marker['pid'] = process.pid
+            replace_active_payload(str(path), marker)
+            process.stdin.write(b'go\n')
+
+
+def verify_unmarked_stop():
+    path = worker_marker_path()
+    if not business_ds41f_1214_switch_enabled():
+        # An already running or pending generation can outlive its enable flags.
+        active = Path(os.environ.get('DGX_ACTIVE_MODEL_STATE_PATH') or ROOT + '/state/active-model-profile.json')
+        try:
+            state = json.loads(active.read_text())
+        except (FileNotFoundError, ValueError):
+            state = {}
+        if (not path.with_name('ds41f-1214-started').exists() and _launcher_stopped(path)
+                and not any(isinstance(state, dict) and state.get(k) == DS41F_1214_PROFILE for k in
+                            ('modelProfileId', 'activeProfileId', 'selectedBusinessProfileId'))):
+            return
+    verify_empty()
 
 
 def verify_empty():
     nodes = _observations()
-    if not _gpu_free(nodes) or not _clear(nodes) or not _launcher_stopped(worker_marker_path()):
+    # An unrelated listener (e.g. TTS) is not a running 1214 rank.
+    if (not _gpu_free(nodes) or any(n['running'] or not n['guardStopped'] for n in nodes)
+            or not _launcher_stopped(worker_marker_path())):
         raise RuntimeError('business_runtime_stop_unverified')
 
 
@@ -639,7 +702,6 @@ def cancel_launcher(generation):
 
 
 def stop(generation):
-    from resource_state import verify_blue_stopped
     path = worker_marker_path()
     marker = json.loads(path.read_text())
     if not _owned(marker, generation or marker.get('generation')):
@@ -655,11 +717,13 @@ def stop(generation):
             raise RuntimeError('business_runtime_generation_mismatch')
         # The kit name is shared with private 1214. An interrupted launch may
         # precede binding, so verify its label, image, mount and start time too.
-        owned = any(marker['ranks'])
-        for i, node in enumerate(_observations()):
+        before = _observations()
+        # The kit arms both startup guards before creating either container.
+        owned = any(marker['ranks']) or (marker.get('pid') and any(not n['guardStopped'] for n in before))
+        for i, node in enumerate(before):
             stopped = _stopped_identity(node)
-            if stopped and marker['ranks'][i] is None and stopped == marker.get('preexisting', [None, None])[i]:
-                continue
+            if stopped and stopped == marker.get('preexisting', [None, None])[i]:
+                raise RuntimeError('business_runtime_generation_mismatch')
             if node['running'] or stopped:
                 if marker['ranks'][i] is None and not marker.get('pid'):
                     raise RuntimeError('business_runtime_stop_unverified')
@@ -671,16 +735,23 @@ def stop(generation):
                      f'&& test ! -L config || exit 1', target, subprocess.run)
             subprocess.run([*SPARK, 'stop', '--apply', '--parallel'], cwd=KIT, timeout=150, check=True,
                            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-    verify_blue_stopped(str(path), 'spark-ds41f')
-    if json.loads(path.read_text()) != marker:
-        raise RuntimeError('business_runtime_generation_mismatch')
-    path.unlink()
+        stopped = _observations()
+        for i, node in enumerate(stopped):
+            if node.get('status') != 'absent':
+                if not _stopped_identity(node) or node['id'] != before[i].get('id'):
+                    raise RuntimeError('business_runtime_stop_unverified')
+                _rank_identity(marker, i, node)
+        _remove_stopped(stopped)
+        if json.loads(path.read_text()) != marker:
+            raise RuntimeError('business_runtime_generation_mismatch')
+        path.with_name('ds41f-1214-started').unlink(missing_ok=True)
+        path.unlink()
 
 
 if __name__ == '__main__':
     try:
         if sys.argv[1] == 'verify-empty':
-            verify_empty()
+            verify_unmarked_stop()
             sys.exit(0)
         if sys.argv[1] == 'prepare':
             prepare(*sys.argv[2:])

@@ -504,7 +504,7 @@ describe('business DeepSeek 1214 selection gate', () => {
       expect(test.fetchImpl.mock.calls.filter(([url]) => String(url).endsWith('/start'))).toHaveLength(1);
     } else {
       expect(result.failureReasonJa).toContain('時間内');
-      expect(Date.now() - started).toBe(68 * 60_000);
+      expect(Date.now() - started).toBe(69 * 60_000);
     }
   });
 

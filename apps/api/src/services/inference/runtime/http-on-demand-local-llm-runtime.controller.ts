@@ -116,16 +116,18 @@ export class HttpOnDemandLocalLlmRuntimeController implements LocalLlmRuntimeCon
 
   /** 共有 controller の HTTP ready（/start + health probe）。用途別 capability は ensureReady 側で検証する。 */
   private async startSharedRuntimeUntilHttpHealthy(useCase: LocalLlmRuntimeUseCase): Promise<void> {
-    const watch1214 = this.usesBusinessSelection(useCase) &&
+    const switching = this.usesBusinessSelection(useCase) &&
       isBusinessProfileSwitchEnabled(DS1214_PROFILE, this.deps.runtimeIntentEnv);
-    const started = await enqueueMainLocalLlmRuntimeControl(`runtime_ensure:${useCase}`, async () => {
-      const began = performance.now();
-      await this.postStart(useCase, began, watch1214);
-      if (!watch1214) await this.pollHealthUntilReady(useCase, began, false);
-      return began;
+    const { started, accepted, is1214 } = await enqueueMainLocalLlmRuntimeControl(`runtime_ensure:${useCase}`, async () => {
+      const started = performance.now();
+      await this.postStart(useCase, started, switching);
+      const accepted = performance.now();
+      const is1214 = switching ? await this.check1214Transition() : false;
+      if (is1214 === false) await this.pollHealthUntilReady(useCase, started, false);
+      return { started, accepted, is1214 };
     }, resolveMainLocalLlmRuntimeControlPriorityForUseCase(useCase));
-    // Do not hold the command queue against an operator stop during the long readiness wait.
-    if (watch1214) await this.pollHealthUntilReady(useCase, started, true);
+    // Keep operator stop available during the long wait. CP handoff is already complete.
+    if (is1214 !== false) await this.pollHealthUntilReady(useCase, accepted, is1214);
     log.info(
       {
         useCase,
@@ -200,7 +202,7 @@ export class HttpOnDemandLocalLlmRuntimeController implements LocalLlmRuntimeCon
     }
   }
 
-  private async postStart(useCase: LocalLlmRuntimeUseCase, batchStarted: number, watch1214: boolean): Promise<string | undefined> {
+  private async postStart(useCase: LocalLlmRuntimeUseCase, batchStarted: number, switching: boolean): Promise<string | undefined> {
     const profileId = this.deps.provider
       ? resolveRuntimeStartProfileIdForUseCase(useCase, this.deps.runtimeIntentEnv, this.deps.provider)
       : undefined;
@@ -234,8 +236,15 @@ export class HttpOnDemandLocalLlmRuntimeController implements LocalLlmRuntimeCon
       );
     }
 
-    const longStart = watch1214 || (sendProfile && profileId === DS1214_PROFILE);
-    const signal = AbortSignal.timeout(longStart ? Math.max(DS1214_REQUEST_MS, this.deps.startRequestTimeoutMs) : this.deps.startRequestTimeoutMs);
+    const longStart = switching || (sendProfile && profileId === DS1214_PROFILE);
+    let requestMs = this.deps.startRequestTimeoutMs;
+    if (longStart) requestMs = Math.max(requestMs, DS1214_REQUEST_MS);
+    if (switching && this.deps.readyTimeoutMs > requestMs) {
+      const current = await this.fetchBusinessState().catch(() => null);
+      const selected = current?.state?.selectedBusinessProfileId;
+      if (selected && selected !== DS1214_PROFILE) requestMs = this.deps.readyTimeoutMs;
+    }
+    const signal = AbortSignal.timeout(requestMs);
     const init = {
       method: 'POST',
       headers: {
@@ -316,8 +325,7 @@ export class HttpOnDemandLocalLlmRuntimeController implements LocalLlmRuntimeCon
     );
   }
 
-  private async pollHealthUntilReady(useCase: LocalLlmRuntimeUseCase, batchStarted: number, watch1214: boolean): Promise<void> {
-    let is1214 = watch1214 ? await this.check1214Transition() : false;
+  private async pollHealthUntilReady(useCase: LocalLlmRuntimeUseCase, batchStarted: number, is1214: boolean | undefined): Promise<void> {
     const deadline = () => batchStarted + (is1214 === false ? this.deps.readyTimeoutMs : DS1214_READY_MS);
     const waitForNextProbe = async () => {
       await new Promise((r) => setTimeout(r, this.deps.healthPollIntervalMs));
@@ -373,7 +381,7 @@ export class HttpOnDemandLocalLlmRuntimeController implements LocalLlmRuntimeCon
             body: JSON.stringify({
               model: readyProbeModel,
               messages: [{ role: 'user', content: 'ready' }],
-              max_tokens: 1,
+              max_tokens: is1214 === false ? 1 : 16,
               temperature: 0,
               ...(this.usesBusinessSelection(useCase) ? {} : { chat_template_kwargs: { enable_thinking: false } }),
             }),
@@ -392,8 +400,9 @@ export class HttpOnDemandLocalLlmRuntimeController implements LocalLlmRuntimeCon
         const signal = AbortSignal.timeout(perReqMs);
         const r = await this.deps.fetchImpl(readyProbeUrl, { ...requestInit, signal });
         if (is1214 !== false && requestInit.method === 'POST') {
-          const message = r.status === 200 ? (await r.json())?.choices?.[0]?.message : undefined;
-          if ([message?.content, message?.reasoning].some(value => typeof value === 'string' && value.trim())) return;
+          const choices = r.status === 200 ? (await r.json())?.choices : undefined;
+          const message = Array.isArray(choices) ? choices[0]?.message : undefined;
+          if ([message?.content, message?.reasoning_content, message?.reasoning].some(value => typeof value === 'string' && value.trim())) return;
         } else if (r.ok) {
           await r.text().catch(() => '');
           return;

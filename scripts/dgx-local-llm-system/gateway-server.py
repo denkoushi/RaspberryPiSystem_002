@@ -101,15 +101,15 @@ class QwenOwnerExclusive:
         self.business_waiters = 0
         self.active = {'business': set(), 'private': set()}
 
-    def _private_recorded(self, identity):
+    def _business_cleared(self, identity):
+        if self.private_marker is None:
+            return True
         try:
             record = json.loads(self.private_marker.read_text())
-        except FileNotFoundError:
+            return (type(record['selectionRevision']) is int and record['cleared'] is True
+                    and (record['selectionRevision'], record['generation']) == identity)
+        except (OSError, ValueError, KeyError, TypeError):
             return False
-        # An unreadable or invalid record is never proof of a clean generation.
-        if type(record['selectionRevision']) is not int or not isinstance(record['generation'], str):
-            raise ValueError('private_shared_isolation_failed')
-        return (record['selectionRevision'], record['generation']) == identity
 
     @contextmanager
     def request(self, owner, identity, handler, reset, draining):
@@ -154,11 +154,11 @@ class QwenOwnerExclusive:
                         self.condition.wait(0.05)
                         continue
                     if business and self.owner == 'business':
-                        break
-                    if (business and self.private_marker is not None and self.owner == 'unknown'
-                            and not self.active['private'] and not self._private_recorded(identity)):
-                        self.owner = 'business'
-                        break
+                        if self._business_cleared(identity):
+                            break
+                        if self.active['business']:
+                            self.condition.wait(0.05)
+                            continue
                     if not business and self.owner == 'private':
                         if not self.uncleared:
                             break
@@ -221,15 +221,17 @@ class QwenOwnerExclusive:
                             if cleared is not True:
                                 self.owner = 'unknown'
                                 raise ValueError('private_shared_isolation_failed')
+                            if self.identity != identity or draining() or handler._business_timed_out:
+                                raise ValueError('business_draining')
+                            # A restart always begins with unknown ownership. While running,
+                            # only a readable receipt of our own reset can skip another one.
+                            record = {'selectionRevision': identity[0], 'generation': identity[1]}
                             if business:
-                                self.private_marker.unlink(missing_ok=True)
-                            else:
-                                if draining() or handler._business_timed_out:
-                                    raise ValueError('business_draining')
-                                # Publish under the admission lock before forwarding any private body.
-                                replace_active_payload(str(self.private_marker), {
-                                    'selectionRevision': identity[0], 'generation': identity[1]})
+                                record['cleared'] = True
+                            replace_active_payload(str(self.private_marker), record)
                         self.owner = owner if business or cleared else 'business'
+                        if business and self.private_marker is not None:
+                            break
                         if not business and not cleared:
                             raise ValueError('private_shared_isolation_failed')
                     finally:
@@ -290,7 +292,7 @@ def reset_qwen_caches(base, proxy, cancelled=lambda: False, *, strict=False):
             if expired.is_set() or time.monotonic() >= deadline:
                 return False
             status, body, _ = proxy('POST', base + endpoint, b'', {})
-            if not 200 <= status < 300:
+            if not 200 <= status < 300 or (strict and status != 200):
                 return False
             if strict and body and json.loads(body).get('success') is not True:
                 return False

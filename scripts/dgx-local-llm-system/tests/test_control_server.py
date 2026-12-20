@@ -964,7 +964,7 @@ class BusinessSwitchContractTests(unittest.TestCase):
                 with self.module.business_state_lock(config.active_model_state_path, blocking=False):
                     pass
                 response = io.BytesIO(json.dumps({'data': [{'id': ds.SERVED}]} if request.data is None else
-                    {'choices': [{'message': {'reasoning' if len(requests) == 2 else 'content': 'OK'}}]}).encode())
+                    {'choices': [{'message': {'reasoning_content' if len(requests) == 2 else 'reasoning': 'OK'}}]}).encode())
                 response.status = 200
                 return response
             ready = dict(steady=True, prepared=True, failureReason=None, apiListenerClosed=False, launcherStopped=True,
@@ -1007,6 +1007,20 @@ class BusinessSwitchContractTests(unittest.TestCase):
         return dict(self.state_value(), modelProfileId=profile, activeProfileId=profile,
                     selectedBusinessProfileId=profile, businessTransition='ready',
                     businessGeneration='current', selectionRevision=4)
+
+    def test_ready_1214_start_skips_kit_checks_for_selection_and_restore(self):
+        from unittest.mock import patch
+        state = self.ready_1214_state()
+        self.state.write_text(json.dumps(state))
+        with patch.dict('os.environ', BUSINESS_DS41F_1214_SWITCH_ENABLED='1'), \
+                patch.object(self.module, 'business_active_running', return_value=True), \
+                patch('business_ds41f_1214.check_prepared') as check:
+            for reason in ('business-model-selection', 'keep-warm', 'business-restore'):
+                self.assertEqual(self.request(modelProfileId=state['modelProfileId'], reason=reason,
+                                 selectionRevision=state['selectionRevision'])[0], 200)
+            check.assert_not_called()
+            self.assertEqual(self.state_value(), state)
+            self.assertFalse(self.calls)
 
     def test_1214_sharing_only_inspects_active_ready_generation_and_withdraws_before_stop(self):
         from unittest.mock import patch
@@ -1074,9 +1088,10 @@ class BusinessSwitchContractTests(unittest.TestCase):
         state = self.ready_1214_state()
         state.update(businessTransition='loading', runtimeReadyCapabilities=['text', 'vision'])
         self.state.write_text(json.dumps(state))
-        with patch('business_ds41f_1214.cancel_launcher') as cancel:
+        with patch('business_ds41f_1214.worker_marker_path', return_value=self.state), \
+                patch('business_ds41f_1214.stop') as stop:
             self.module.recover_business_loading(self.config, state)
-            cancel.assert_called_once_with(state['businessGeneration'])
+            stop.assert_called_once_with(state['businessGeneration'])
         self.assertEqual(self.state_value()['businessFailureReason'], 'business_control_restarted')
         self.assertEqual(self.request('/stop-force')[0], 200)
         self.assertNotIn('businessFailureReason', self.state_value())

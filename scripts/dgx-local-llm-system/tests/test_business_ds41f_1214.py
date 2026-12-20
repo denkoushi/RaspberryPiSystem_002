@@ -134,6 +134,10 @@ class PreparedTests(unittest.TestCase):
                 cluster = json.loads(business.read_text())
                 docker = cluster['docker_run_args']
                 self.assertNotIn('VLLM_SERVER_DEV_MODE=1', docker)
+                self.assertFalse(cluster['host']['defragment_before_start'])
+                with patch.dict(os.environ, DGX_PRIVATE_SHARED_DS41F_1214_ENABLED='true'):
+                    with self.assertRaisesRegex(RuntimeError, ds.UNPREPARED):
+                        ds.check_prepared(profile)
                 self.assertEqual(docker[docker.index('--log-driver') + 1], 'none')
                 self.assertIn('dgx.profile=' + profile.id, docker)
                 generated = business.read_bytes()
@@ -212,6 +216,7 @@ class RuntimeTests(unittest.TestCase):
             self.assertNotIn('--replace', launch.call_args.args[0])
             self.path.with_name('ds41f-1214-started').write_text(self.generation)
             self.assertTrue(launch.call_args.kwargs['start_new_session'])
+            launch.return_value.stdin.write.assert_called_once_with(b'go\n')
             self.assertIn(ds.BUSINESS_CONFIG, launch.call_args.args[0])
             self.assertEqual(launch.call_args.kwargs['stdout'].name, ds.START_LOG)
             self.assertEqual(launch.call_args.kwargs['stderr'], subprocess.STDOUT)
@@ -280,6 +285,14 @@ class RuntimeTests(unittest.TestCase):
         self.shared_launch()
         def inspect(revision=3):
             return ds.runtime_status(self.generation, selection_revision=revision).get('privateSharingEvidence')
+        self.assertIsNone(inspect())  # Pinning the command line is not an isolation test.
+        proof = self.path.with_name('ds41f-1214-isolation.json')
+        verified = dict(json.loads(ds._receipt(self.path).read_text()), noRequestPersistence=True,
+                        prefixResetVerified=True, cedIsolationVerified=True, priorityVerified=True)
+        for key in verified:
+            proof.write_text(json.dumps({**verified, key: 1}))
+            self.assertIsNone(inspect())
+        proof.write_text(json.dumps(verified))
         self.assertEqual(inspect(), ds.sharing_evidence(self.generation))
         self.assertTrue(self.inspect.call_args.kwargs['sharing'])
         with patch.object(ds, '_launcher_stopped', return_value=False):
@@ -346,6 +359,63 @@ class RuntimeTests(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError, 'stop_unverified'):
                 ds.start(self.generation)
             launch.assert_not_called()
+
+    def test_no_launch_before_pid_is_durable(self):
+        original = ds.replace_active_payload
+        def save(path, marker):
+            if 'pid' in marker:
+                raise OSError('interrupted')
+            original(path, marker)
+        with patch.object(subprocess, 'Popen') as launch, patch.object(ds, 'replace_active_payload', side_effect=save):
+            with self.assertRaises(OSError):
+                ds.start(self.generation)
+            launch.return_value.stdin.write.assert_not_called()
+            command = launch.call_args.args[0]
+        result = subprocess.run(command[:5] + ['true'], input=b'')
+        self.assertNotEqual(result.returncode, 0)
+        ds.stop(self.generation)
+        self.assertFalse(self.path.exists())
+
+    def test_interrupted_start_stops_guard_before_first_container(self):
+        self.launch()
+        self.inspect.side_effect = [[dict(IDLE, guardStopped=False), IDLE], [IDLE, IDLE]]
+        with patch.object(subprocess, 'run') as run, patch.object(ds, '_run'):
+            ds.stop(self.generation)
+            self.assertEqual(run.call_args.args[0], [*ds.SPARK, 'stop', '--apply', '--parallel'])
+        self.assertFalse(self.path.exists())
+
+    def test_stop_removes_only_same_exited_pair_after_checking_both(self):
+        self.launch()
+        for i, node in enumerate(self.nodes):
+            node['id'] = str(i) * 64
+        exited = [dict(node, **dict(IDLE, status='exited')) for node in self.nodes]
+        with patch.object(subprocess, 'run'), patch.object(ds, '_run') as run:
+            for other in (self.nodes[1], dict(exited[1], id='c'*64), dict(exited[1], labels={})):
+                self.inspect.side_effect = [self.nodes, [exited[0], other]]
+                with self.assertRaises(RuntimeError):
+                    ds.stop(self.generation)
+                self.assertTrue(self.path.exists())
+                self.assertFalse(any(c.args[0].startswith('docker rm') for c in run.call_args_list))
+            self.inspect.side_effect = [self.nodes, exited, [IDLE, IDLE]]
+            ds.stop(self.generation)
+            self.assertEqual([c.args[:2] for c in run.call_args_list[-2:]],
+                             [('docker rm ' + '0'*64, None), ('docker rm ' + '1'*64, ds.TARGET)])
+            self.assertFalse(self.path.exists())
+
+    def test_unmarked_stop_after_disabling_switch_checks_active_1214_only(self):
+        state = self.path.with_name('active.json')
+        with patch.dict(os.environ, BUSINESS_DS41F_1214_SWITCH_ENABLED='false',
+                        DGX_ACTIVE_MODEL_STATE_PATH=str(state)):
+            state.write_text('{"modelProfileId":"other"}')
+            ds.verify_unmarked_stop()
+            self.inspect.assert_not_called()
+            state.write_text(json.dumps({'activeProfileId': ds.DS41F_1214_PROFILE}))
+            self.inspect.return_value = [IDLE, self.nodes[1]]
+            with self.assertRaisesRegex(RuntimeError, 'stop_unverified'):
+                ds.verify_unmarked_stop()
+            self.inspect.return_value = [dict(IDLE, closed=False), IDLE]
+            ds.verify_unmarked_stop()
+            self.assertTrue(ds.runtime_status(self.generation)['apiListenerClosed'])
 
     def test_pending_marker_survives_interrupted_start_and_failed_stop_proof(self):
         with patch.object(subprocess, 'Popen', side_effect=OSError('failed')), self.assertRaises(OSError):
@@ -460,19 +530,33 @@ class RuntimeTests(unittest.TestCase):
 
 class ObservationTests(unittest.TestCase):
     def test_listener_membership_and_worker_cache_only_for_same_generation(self):
-        def output(pids):
+        def output(port):
             raw = json.dumps({'status': 'running', 'pid': 123})
-            port = 'closed' if pids is None else json.dumps([pids]) + '\n123,124'
             return raw + '\nsteady\n' + port + '\nnow\n'
         with patch.object(ds, '_worker_cache', None), patch.object(ds, '_run', side_effect=[
-                output(['123', '124']), output(None), output(['124', '888']),
-                output([]), output(None), output(['123']), output(None)]) as run:
+                output('owned'), output('closed'), output('other'),
+                output('other'), output('closed'), output('owned'), output('closed')]) as run:
             self.assertTrue(ds._steady(ds._observations(worker_key='a')))
             self.assertFalse(ds._steady(ds._observations(worker_key='a')))
             self.assertEqual(run.call_count, 3)
             self.assertFalse(ds._steady(ds._observations(worker_key='b')))
             self.assertTrue(ds._steady(ds._observations(sharing=True)))
             self.assertEqual(run.call_count, 7)
+
+    def test_socket_cgroup_matches_full_docker_id_without_sudo(self):
+        cid = 'a' * 64
+        script = ds.OBSERVE[ds.OBSERVE.index('listeners='):ds.OBSERVE.index('# Intersect GPU')]
+        def inspect(name, rows):
+            env = dict(os.environ, name=name, rows=rows)
+            return subprocess.run(['bash', '-eu', '-c', 'ss() { echo "$rows"; }\n' + script],
+                                  env=env, check=True, capture_output=True, text=True).stdout.strip()
+        row = 'LISTEN 0 10 127.0.0.1:8000 0.0.0.0:* cgroup:/system.slice/docker-' + cid + '.scope'
+        self.assertNotIn('sudo', script)
+        self.assertEqual(inspect(cid, row), 'owned')
+        self.assertEqual(inspect('', row), 'other')
+        self.assertEqual(inspect(cid, row + '\n' + row.replace(cid, 'b'*64)), 'other')
+        self.assertEqual(inspect(cid, row.replace('127.0.0.1', '*')), 'other')
+        self.assertEqual(inspect(cid, row.split(' cgroup:')[0]), 'other')
 
     def test_gpu_filter_uses_owned_pids_without_arguments(self):
         with tempfile.TemporaryDirectory() as folder:

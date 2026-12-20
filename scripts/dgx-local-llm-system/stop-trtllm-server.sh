@@ -26,10 +26,14 @@ CONTAINER_NAME="${BLUE_CONTAINER_NAME:-${TRTLLM_CONTAINER_NAME:-system-prod-trtl
 MODE="${BLUE_SERVER_MODE:-${TRTLLM_SERVER_MODE:-container}}"
 PID_PATH="${BLUE_SERVER_PID_PATH:-${TRTLLM_SERVER_PID_PATH:-/srv/dgx/system-prod/logs/trtllm-server.pid}}"
 
-if [[ "${MODE}" == "host" ]]; then
-  if [[ ! -e "${WORKER_MARKER}" && "${BUSINESS_DEEPSEEK_SWITCH_ENABLED:-}" =~ ^(true|1)$ && "${BUSINESS_DS41F_1214_SWITCH_ENABLED:-}" =~ ^(true|1)$ ]]; then
+verify_unmarked_1214() {
+  if [[ ! -e "${WORKER_MARKER}" ]]; then
     python3 "${SCRIPT_DIR}/business_ds41f_1214.py" verify-empty
   fi
+}
+
+if [[ "${MODE}" == "host" ]]; then
+  verify_unmarked_1214
   if [[ ! -f "${PID_PATH}" ]]; then
     echo "pid file not found: ${PID_PATH}"
     exit 0
@@ -119,4 +123,6 @@ if [[ "${BUSINESS_DEEPSEEK_SWITCH_ENABLED:-false}" == true || "${BUSINESS_DEEPSE
   if [[ "${MARKER_VERIFIED}" != true ]]; then
     python3 "${SCRIPT_DIR}/resource_state.py" verify-empty "${CONTAINER_NAME}"
   fi
+else
+  verify_unmarked_1214
 fi

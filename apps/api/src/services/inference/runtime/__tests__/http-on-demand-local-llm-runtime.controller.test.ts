@@ -3,7 +3,7 @@ import { performance } from 'node:perf_hooks';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { HttpOnDemandLocalLlmRuntimeController } from '../http-on-demand-local-llm-runtime.controller.js';
-import { resetMainLocalLlmRuntimeControlQueueForTests } from '../local-llm-runtime-command-queue.js';
+import { enqueueMainLocalLlmRuntimeControl, resetMainLocalLlmRuntimeControlQueueForTests } from '../local-llm-runtime-command-queue.js';
 
 const defaultRuntimeIntentEnv = { runtimeStartProfileEnabled: false };
 
@@ -435,13 +435,13 @@ describe('DGX business selection authority', () => {
 
   const ds1214 = 'business_deepseek_v41_flash_1214_tp2';
   it.each([
-    [ds1214, true, 4_080_000],
-    [ds1214, true, 4_080_000, true, false],
-    [ds1214, true, 4_080_000, true, true],
+    [ds1214, true, 4_140_000],
+    [ds1214, true, 4_140_000, true, false],
+    [ds1214, true, 4_140_000, true, true],
     ['business_deepseek_v41_flash_tp2', true, 1000, true, false],
     ['business_deepseek_v41_flash_tp2', true, 1000, true, true],
     ['business_deepseek_v41_flash_tp2', true, 1000],
-    [null, true, 4_080_000],
+    [null, true, 4_140_000],
     ['business_glm53_flash_fp4_tp2', false, 1000],
   ] as const)('uses the deadline for selection=%s enabled=%s (%#)', async (selected, enabled, timeout, failFirst = false, simple = false) => {
     resetMainLocalLlmRuntimeControlQueueForTests();
@@ -453,14 +453,17 @@ describe('DGX business selection authority', () => {
     try {
       const controller = new HttpOnDemandLocalLlmRuntimeController({
         fetchImpl: async (url) => {
-          if (String(url).endsWith('/start')) return new Response('ok');
+          if (String(url).endsWith('/start')) {
+            if (selected === ds1214) now = 400_000;
+            return new Response('ok');
+          }
           if (String(url).endsWith('/system/model-profiles')) {
             reads++;
             if (!selected || (failFirst && reads === 1)) throw new Error('DGX unavailable');
             return Response.json({ state: { selectedBusinessProfileId: selected, selectionRevision: 1,
               businessTransition: 'loading' } });
           }
-          now = probeTimes[probes++] ?? 3_000_000;
+          now = (selected === ds1214 ? 400_000 : 0) + (probeTimes[probes++] ?? 5_000_000);
           return new Response('', { status: 503 });
         },
         ...businessControllerDefaults,
@@ -481,8 +484,9 @@ describe('DGX business selection authority', () => {
     resetMainLocalLlmRuntimeControlQueueForTests();
     const replies = [
       Response.json({ choices: [{ message: { content: 'OK' } }] }, { status: 202 }),
-      Response.json({ choices: [{ message: { content: ' ', reasoning_content: 'OK' } }, { message: { content: 'OK' } }] }),
-      Response.json({ choices: [{ message: { content: 'OK' } }] }),
+      Response.json({ choices: [{ message: { content: ' ', reasoning_content: ' ' } }, { message: { content: 'OK' } }] }),
+      Response.json({ choices: { 0: { message: { content: 'OK' } } } }),
+      Response.json({ choices: [{ message: { reasoning_content: 'OK' } }] }),
     ];
     const controller = new HttpOnDemandLocalLlmRuntimeController({
       ...businessControllerDefaults,
@@ -498,6 +502,41 @@ describe('DGX business selection authority', () => {
     });
     await controller.ensureReady('document_summary');
     expect(replies).toHaveLength(0);
+  });
+
+  it('keeps the Qwen handoff budget and queue while 1214 is available', async () => {
+    resetMainLocalLlmRuntimeControlQueueForTests();
+    const selected = 'business_qwen38_flash_next_orcarouter_fp8_tp2';
+    const order: string[] = [];
+    const timeout = vi.spyOn(AbortSignal, 'timeout');
+    let starts = 0;
+    try {
+      const controller = new HttpOnDemandLocalLlmRuntimeController({
+        ...businessControllerDefaults, readyTimeoutMs: 900_000,
+        runtimeIntentEnv: { runtimeStartProfileEnabled: true, businessDeepseekSwitchEnabled: true,
+          businessDs41f1214SwitchEnabled: true, businessQwen38SwitchEnabled: true },
+        fetchImpl: async (url) => {
+          if (String(url).endsWith('/system/model-profiles')) return Response.json({ activeProfileId: selected,
+            state: { selectedBusinessProfileId: selected, selectionRevision: 1, businessTransition: 'ready' } });
+          if (String(url).endsWith('/start')) {
+            if (++starts === 1) {
+              void enqueueMainLocalLlmRuntimeControl('next', async () => { order.push('next'); });
+              return Response.json({ action: 'business-preemption-pending' },
+                { status: 202, headers: { 'Retry-After': '0.001' } });
+            }
+            return new Response('ok');
+          }
+          order.push('probe');
+          return new Response('ok');
+        },
+      });
+      await controller.ensureReady('document_summary');
+      expect(starts).toBe(2);
+      expect(timeout).toHaveBeenCalledWith(900_000);
+      expect(order).toEqual(['probe', 'next']);
+    } finally {
+      timeout.mockRestore();
+    }
   });
 
   it('aborts the 1214 health wait when DGX reports failed', async () => {
