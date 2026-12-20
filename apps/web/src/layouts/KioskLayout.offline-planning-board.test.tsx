@@ -22,6 +22,7 @@ vi.mock('../features/kiosk/useKioskSessionBootstrap', () => ({ useKioskSessionBo
 vi.mock('../features/kiosk/useKioskSeamlessWebUpdate', () => ({ useKioskSeamlessWebUpdate: vi.fn() }));
 vi.mock('../features/kiosk/inventory/offline/useInventoryOutboxReplay', () => ({ useInventoryOutboxReplay: vi.fn() }));
 vi.mock('../features/kiosk/loan/offline/useLoanOutboxReplay', () => ({ useLoanOutboxReplay: vi.fn() }));
+vi.mock('../features/kiosk/photoBorrow/offline/usePhotoBorrowOutboxReplay', () => ({ usePhotoBorrowOutboxReplay: vi.fn() }));
 vi.mock('../features/kiosk/pallet-visualization/offline/usePalletOutboxReplay', () => ({ usePalletOutboxReplay: vi.fn() }));
 vi.mock('../features/kiosk/InventoryNfcRouter', () => ({ InventoryNfcRouter: () => null }));
 vi.mock('../components/KioskRedirect', () => ({ KioskRedirect: () => null }));
@@ -97,4 +98,12 @@ it('keeps the same gate closed after a successful board refresh until deployment
   expect(original.canWrite()).toBe(true);
   view.rerender(tree(false));
   expect(original.canWrite()).toBe(false);
+});
+
+it('shows the offline band without locking photo controls', () => {
+  vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(false);
+  status.data = { isMaintenance: false };
+  mount('/kiosk/photo');
+  expect(screen.getByText('圏外')).toBeInTheDocument();
+  expect(screen.queryByTestId('kiosk-input-lock')).toBeNull();
 });

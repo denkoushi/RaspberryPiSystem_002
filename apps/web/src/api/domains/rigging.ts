@@ -60,8 +60,8 @@ export async function getRiggingGear(id: string) {
   return data.riggingGear;
 }
 
-export async function getRiggingGearByTagUid(tagUid: string) {
-  const { data } = await api.get<{ riggingGear: RiggingGear }>(`/rigging-gears/by-tag/${encodeURIComponent(tagUid)}`);
+export async function getRiggingGearByTagUid(tagUid: string, options?: { timeout?: number }) {
+  const { data } = await api.get<{ riggingGear: RiggingGear }>(`/rigging-gears/by-tag/${encodeURIComponent(tagUid)}`, options);
   return data.riggingGear;
 }
 

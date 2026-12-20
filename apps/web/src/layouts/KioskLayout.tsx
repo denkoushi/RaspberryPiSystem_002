@@ -30,6 +30,7 @@ import {
 import { usesKioskImmersiveLayout } from '../features/kiosk/kioskImmersiveLayoutPolicy';
 import { useLoanOutboxReplay } from '../features/kiosk/loan/offline/useLoanOutboxReplay';
 import { usePalletOutboxReplay } from '../features/kiosk/pallet-visualization/offline/usePalletOutboxReplay';
+import { usePhotoBorrowOutboxReplay } from '../features/kiosk/photoBorrow/offline/usePhotoBorrowOutboxReplay';
 import { KioskPortalControls } from '../features/kiosk/portal/KioskPortalControls';
 import { useKioskPortalLargeScreen } from '../features/kiosk/portal/useKioskPortalLargeScreen';
 import { useKioskDeployment } from '../features/kiosk/useKioskDeployment';
@@ -51,6 +52,7 @@ export function KioskLayout() {
   useInventoryOutboxReplay();
   useLoanOutboxReplay();
   usePalletOutboxReplay();
+  usePhotoBorrowOutboxReplay();
   const clientKey = getResolvedClientKey();
   const callTargetsQuery = useKioskCallTargets();
   const selfClientId = callTargetsQuery.data?.selfClientId ?? '';
@@ -60,6 +62,7 @@ export function KioskLayout() {
   const isPortal = location.pathname.replace(/\/$/, '') === KIOSK_INITIAL_ROUTE_PATHS.portal;
   const { largeScreen: portalLargeScreen, toggleLargeScreen } = useKioskPortalLargeScreen();
   const immersiveKioskLayout = usesKioskImmersiveLayout(location.pathname);
+  const photoBorrowRoute = location.pathname.replace(/\/$/, '') === '/kiosk/photo';
   const planningBoardRoute = isPlanningBoardPath(location.pathname);
   const headerRef = useRef<HTMLElement>(null);
   const handleRef = useRef<HTMLButtonElement>(null);
@@ -112,7 +115,7 @@ export function KioskLayout() {
       )}
     >
       {planningBoardRoute && <div id={PLANNING_BOARD_BANNER_SLOT} className="relative z-[100] shrink-0" />}
-      <KioskConnectivityStatus hidden={planningBoardRoute || hasOwnOfflineIndicator(location.pathname)} allowInteraction={planningBoardRoute} />
+      <KioskConnectivityStatus hidden={planningBoardRoute || hasOwnOfflineIndicator(location.pathname)} allowInteraction={planningBoardRoute || photoBorrowRoute} />
       {/* 設定変更を監視してリダイレクト */}
       <KioskRedirect />
       <InventoryNfcRouter />

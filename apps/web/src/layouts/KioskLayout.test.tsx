@@ -8,6 +8,7 @@ import { kioskWebNavigation } from '../features/kiosk/kioskWebActivation';
 import { KioskLayout } from './KioskLayout';
 
 const palletReplay = vi.hoisted(() => ({ hook: vi.fn() }));
+vi.mock('../features/kiosk/photoBorrow/offline/usePhotoBorrowOutboxReplay', () => ({ usePhotoBorrowOutboxReplay: vi.fn() }));
 vi.mock('../features/kiosk/pallet-visualization/offline/usePalletOutboxReplay', () => ({ usePalletOutboxReplay: palletReplay.hook }));
 
 const replay = vi.hoisted(() => ({ flush: vi.fn(), onSent: vi.fn(), offSent: vi.fn(), invalidateQueries: vi.fn() }));
@@ -53,7 +54,7 @@ vi.mock('../features/nfc/nfcRuntimeContract', () => ({
 
 vi.mock('../components/kiosk/KioskHeader', () => ({ KioskHeader: () => <div>kiosk-header</div> }));
 vi.mock('../components/kiosk/KioskMaintenanceScreen', () => ({ KioskMaintenanceScreen: () => <div>maintenance-screen</div> }));
-vi.mock('../features/kiosk/connectivity/KioskConnectivityStatus', () => ({ KioskConnectivityStatus: ({ hidden }: { hidden: boolean }) => <div>{hidden ? 'connectivity-hidden' : 'connectivity-status'}</div> }));
+vi.mock('../features/kiosk/connectivity/KioskConnectivityStatus', () => ({ KioskConnectivityStatus: ({ hidden, allowInteraction }: { hidden: boolean; allowInteraction: boolean }) => <div data-interactive={allowInteraction}>{hidden ? 'connectivity-hidden' : 'connectivity-status'}</div> }));
 vi.mock('../components/KioskRedirect', () => ({ KioskRedirect: () => <div>normal-kiosk-content</div> }));
 vi.mock('../features/kiosk/InventoryNfcRouter', () => ({ InventoryNfcRouter: () => null }));
 vi.mock('../hooks/useKioskBottomRightHeaderReveal', async (importOriginal) => {
@@ -72,6 +73,12 @@ vi.mock('../hooks/useKioskBottomRightHeaderReveal', async (importOriginal) => {
 });
 
 describe('KioskLayout deploy status handling', () => {
+  it.each(['/kiosk/photo', '/kiosk/photo/'])('keeps the connectivity band interactive on %s', path => {
+    deployStatus = { isMaintenance: false };
+    render(<MemoryRouter initialEntries={[path]}><KioskLayout /></MemoryRouter>);
+    expect(screen.getByText('connectivity-status')).toHaveAttribute('data-interactive', 'true');
+  });
+
   it.each([['/kiosk/assembly/check-sheets', false], ['/kiosk/assembly/manuals', false], ['/kiosk/assembly/manuals/workshop', false], ['/kiosk/assembly', true]])('reserves the full height for assembly workspaces (%s)', (path, padded) => {
     deployStatus = { isMaintenance: false };
     render(<MemoryRouter initialEntries={[path]}><KioskLayout /></MemoryRouter>);

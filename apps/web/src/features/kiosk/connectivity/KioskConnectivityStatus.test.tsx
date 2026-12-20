@@ -4,6 +4,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
 import { DEFAULT_PLANNING_BOARD_OFFLINE_CONFIG } from '../grindingPlanningBoard/offline/planningBoardOfflineConfig';
 
+import { isKioskOffline } from './kioskConnectivityState';
 import { KioskConnectivityStatus } from './KioskConnectivityStatus';
 
 const mocks = vi.hoisted(() => ({ get: vi.fn(), enabled: true }));
@@ -26,7 +27,7 @@ beforeEach(() => {
 afterEach(() => { vi.useRealTimers(); vi.restoreAllMocks(); });
 
 it('shows when the connection was lost, then the recovery, then nothing', async () => {
-  render(<StrictMode><KioskConnectivityStatus hidden={false} /></StrictMode>);
+  const { unmount } = render(<StrictMode><KioskConnectivityStatus hidden={false} /></StrictMode>);
   await advance(20_000);
   expect(screen.queryByRole('status')).toBeNull();
 
@@ -34,11 +35,13 @@ it('shows when the connection was lost, then the recovery, then nothing', async 
   await advance(10_000);
   expect(screen.queryByRole('status')).toBeNull();
   await advance(90_000);
+  expect(isKioskOffline()).toBe(true);
   expect(screen.getByRole('status')).toHaveTextContent('圏外つながっていません06:03 から');
   expect(document.documentElement.style.getPropertyValue('--mobile-top-band')).toBe('52px');
 
   connect();
   await advance(10_000);
+  expect(isKioskOffline()).toBe(false);
   expect(screen.getByRole('status')).toHaveTextContent('復帰つながりました');
   await advance(3_000);
   expect(screen.queryByRole('status')).toBeNull();
@@ -47,6 +50,9 @@ it('shows when the connection was lost, then the recovery, then nothing', async 
   disconnect();
   await advance(20_000);
   expect(screen.getByRole('status')).toHaveTextContent('06:05 から');
+  expect(isKioskOffline()).toBe(true);
+  unmount();
+  expect(isKioskOffline()).toBe(false);
 });
 
 it('shows the band at once when the page opens without a network', async () => {

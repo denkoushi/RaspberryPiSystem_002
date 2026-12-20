@@ -7,6 +7,7 @@ import { PLANNING_BOARD_NO_CACHE_HEADERS } from '../grindingPlanningBoard/offlin
 import { usePlanningBoardOfflineConfig } from '../grindingPlanningBoard/offline/usePlanningBoardOfflineConfig';
 
 import { KIOSK_CONNECTIVITY_BAND_HEIGHT, KioskConnectivityBand } from './KioskConnectivityBand';
+import { setKioskOffline } from './kioskConnectivityState';
 import { setKioskInputLocked, useKioskInputLocked } from './kioskInputLock';
 
 import type { BoardOfflineConfig } from '../grindingPlanningBoard/offline/planningBoardOfflineConfig';
@@ -57,6 +58,10 @@ function Monitor({ config, hidden, allowInteraction }: { config: BoardOfflineCon
 
   // Refreshing lasts only until the effect above reports it; counting it avoids a frame without the band.
   const offline = phase === 'offline' || phase === 'refreshing';
+  useLayoutEffect(() => {
+    setKioskOffline(offline);
+    return () => { setKioskOffline(false); };
+  }, [offline]);
   // The planning board guards writes itself and keeps reading controls available.
   const shouldLock = offline && !allowInteraction;
   useLayoutEffect(() => {
