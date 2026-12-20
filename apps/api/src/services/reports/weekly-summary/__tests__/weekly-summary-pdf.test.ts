@@ -100,6 +100,40 @@ const count = (text: string, token: string) => text.split(token).length - 1;
 describe.runIf(BROWSER)('weekly summary PDF (real browser)', () => {
   afterAll(browserPool.closeSharedChromium);
 
+  it('状況表の直前に切削・研削の順で各2図を置き、同じ寸法のマスと区画内の名前を描く', async () => {
+    const data = makePageData(NORMAL);
+    for (const machine of data.coverage.machines) {
+      machine.cols[0]!.pg = 'A';
+      machine.cols[1]!.nm = 'ＷＷＷＷＷＷＷＷ 長い部品の名前';
+    }
+    const browser = await browserPool.getSharedChromium();
+    const pdf = await renderWeeklySummaryPdf(browser, data);
+    const page = await browser.newPage();
+    try {
+      await page.setContent(buildWeeklySummaryHtml(data));
+      const result = await page.evaluate(`(() => {
+        const maps = [...document.querySelectorAll('section.covmap')];
+        return {
+          pages: document.querySelectorAll('section.page').length,
+          order: maps.map(s => s.querySelector('.sub').textContent.split(' ')[0]),
+          next: maps.map(s => s.nextElementSibling.querySelector('h1').textContent),
+          diagrams: maps.flatMap(s => [...s.querySelectorAll('svg')].map(svg => {
+            const cells = [...svg.querySelectorAll('rect:not(.frame)')];
+            return [cells.length, new Set(cells.map(c => c.getAttribute('width'))).size];
+          })),
+          fits: maps.every(s => s.querySelector('.area') && [...s.querySelectorAll('.area')].every(g =>
+            g.getBBox().width <= +g.dataset.width + 0.1 && g.getBBox().height <= +g.dataset.height + 0.1)),
+        };
+      })()`);
+      expect(result).toEqual({
+        pages: pageCount(pdf), order: ['切削', '研削'], next: ['機種別自主検査マップ', '機種別自主検査状況'],
+        diagrams: [[15, 1], [15, 1], [66, 1], [66, 1]], fits: true,
+      });
+    } finally {
+      await page.close();
+    }
+  }, 120_000);
+
   it('(a) 普通の件数: ページ数が一致し、PDF に動くものが無い', async () => {
     const { pdf, sections } = await renderReal(NORMAL);
     expect(pdf.subarray(0, 5).toString()).toBe('%PDF-');
