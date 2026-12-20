@@ -1,10 +1,18 @@
+import { useState } from 'react';
+
 import { resolveKioskDocumentPageImageUrl } from '../../api/domains/signage';
 import { useProtectedImageBlobUrl } from '../../hooks/useProtectedImageBlobUrl';
+import { invalidateKioskImageCache } from '../kiosk/offlineImageCache/kioskImageBlobLoader';
+import { isKioskImageLocalCacheEnabled, isKioskPdfPageImagePath } from '../kiosk/offlineImageCache/kioskImageCachePolicy';
 
 import type { ReactEventHandler, ReactNode } from 'react';
 
 export function isAssemblyProcedureImagePath(imagePath: string): boolean {
   return imagePath.includes('/storage/assembly-procedure-images/');
+}
+
+export function usesProtectedPageImage(path: string): boolean {
+  return isAssemblyProcedureImagePath(path) || (isKioskPdfPageImagePath(path) && isKioskImageLocalCacheEnabled());
 }
 
 type KioskDocumentPageImageProps = {
@@ -24,12 +32,15 @@ export function KioskDocumentPageImage({
   errorFallback = null,
   onLoad
 }: KioskDocumentPageImageProps) {
-  const protectedPath = isAssemblyProcedureImagePath(pageUrl);
+  const protectedPath = usesProtectedPageImage(pageUrl);
   const { blobUrl, error } = useProtectedImageBlobUrl(protectedPath ? pageUrl : null);
 
+  const [decodeFailure, setDecodeFailure] = useState<{ pageUrl: string; blobUrl: string } | null>(null);
+  const decodeFailed = decodeFailure?.pageUrl === pageUrl && (blobUrl === null || decodeFailure.blobUrl === blobUrl);
+
   if (protectedPath) {
-    if (error) {
-      return <>{errorFallback ?? <p className="text-sm text-red-600">{error}</p>}</>;
+    if (error || decodeFailed) {
+      return <>{errorFallback ?? <p className="text-sm text-red-600">{error ?? '画像の読み込みに失敗しました'}</p>}</>;
     }
     if (!blobUrl) {
       return <>{loadingFallback}</>;
@@ -41,6 +52,10 @@ export function KioskDocumentPageImage({
         className={className}
         draggable={false}
         onLoad={onLoad}
+        onError={() => {
+          setDecodeFailure({ pageUrl, blobUrl });
+          invalidateKioskImageCache(pageUrl);
+        }}
       />
     );
   }
