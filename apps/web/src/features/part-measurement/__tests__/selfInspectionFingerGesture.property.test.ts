@@ -26,3 +26,15 @@ it('never leaves the screen and stays fixed whenever the fingers meet', () => {
     }
   }));
 });
+
+it('bounds agent pinch progress and never fires before the hold threshold', () => {
+  fc.assert(fc.property(fc.integer({ min: 0, max: 249 }), (elapsed) => {
+    const gesture = createSelfInspectionFingerGesture();
+    const hand = handLandmarks({ x: 0.5, y: 0.5, z: 0, visibility: 1 }, { 0: { y: 0.7 }, 17: { x: 0.7 } });
+    const result = { landmarks: [hand], worldLandmarks: [], handedness: [], handednesses: [] };
+    gesture({ ...result, capturedAt: 0 }, 0, false);
+    const hit = gesture({ ...result, capturedAt: elapsed }, elapsed, false)!;
+    expect(hit.pinchProgress).toBe(Math.min(1, elapsed / 140));
+    expect(hit.pinchStart).toBe(elapsed >= 140);
+  }));
+});

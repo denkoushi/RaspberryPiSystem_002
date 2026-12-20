@@ -14,7 +14,7 @@ const click = vi.fn();
 const commit = vi.fn();
 const onFrame = vi.fn();
 let target: HTMLElement;
-const at = vi.fn((_x: number, _y: number) => target);
+const at = vi.fn((_x: number, _y: number): HTMLElement | null => target);
 function Controls() {
   const finger = useFingerInput()!;
   return <>
@@ -66,7 +66,7 @@ function wait(ms: number) {
   act(() => { vi.advanceTimersByTime(ms); });
 }
 
-function frame(ratio: number, x = 0.5, folded = false) {
+function frame(ratio: number, x = 0.5, folded = false, capturedAt?: number) {
   const dx = x - 0.5;
   const joints: Record<number, { x?: number; y: number }> = { 5: { x: 0.4 + dx, y: 0.6 }, 17: { x: 0.6 + dx, y: 0.6 }, 9: { y: 0.6 } };
   for (const i of [8, 12, 16, 20]) {
@@ -75,7 +75,7 @@ function frame(ratio: number, x = 0.5, folded = false) {
   }
   joints[4] = { x: x + 0.2 * ratio, y: joints[8].y };
   const hand = handLandmarks({ x: 0.5 + dx, y: 0.8 }, joints);
-  act(() => { camera.mock.lastCall![0]({ landmarks: [hand] }); });
+  act(() => { camera.mock.lastCall![0]({ landmarks: [hand], capturedAt }); });
 }
 
 function twice(ratio: number) {
@@ -314,4 +314,80 @@ it('turns off five minutes after the last hand, including when frames stop', () 
   expect(document.querySelector('video')).toBeInTheDocument();
   wait(1);
   expect(document.querySelector('video')).toBeNull();
+});
+
+it('interpolates agent motion, contracts while closing and stops scheduling when lost', () => {
+  const raf = vi.spyOn(window, 'requestAnimationFrame');
+  frame(1, 0.5, false, 0);
+  wait(32);
+  const start = cursorX();
+  frame(1, 0.47, false, 32);
+  const measured = lastHitX();
+  wait(16);
+  expect(cursorX()).toBeGreaterThan(start);
+  expect(cursorX()).toBeLessThan(measured);
+  wait(16);
+  expect(cursorX()).toBeCloseTo(measured);
+  frame(0.15, 0.47, false, 64);
+  frame(0.15, 0.47, false, 134);
+  wait(16);
+  expect(document.querySelector<HTMLElement>('.will-change-transform')!.style.transform).toContain('scale(0.85)');
+  expect(click).not.toHaveBeenCalled();
+  act(() => camera.mock.lastCall![0]({ landmarks: [], capturedAt: 166 }));
+  expect(document.querySelector('.will-change-transform')).not.toBeVisible();
+  raf.mockClear();
+  wait(80);
+  expect(raf).not.toHaveBeenCalled();
+});
+
+it('predicts only the display for a steady stroke away from controls and holds the capped lead without jumping back', () => {
+  const raf = vi.spyOn(window, 'requestAnimationFrame');
+  at.mockImplementation(() => null);
+  try {
+    for (let i = 0; i <= 2; i++) {
+      frame(1, 0.5 - i * 0.02, false, i * 32);
+      wait(32);
+    }
+    const measured = at.mock.calls.at(-17)![0];
+    const previous = at.mock.calls.at(-34)![0];
+    const cap = measured + (measured - previous) * 12 / 32;
+    const predicted = cursorX();
+    expect(predicted).toBeGreaterThan(measured);
+    expect(predicted).toBeLessThanOrEqual(cap);
+    wait(64);
+    const settled = cursorX();
+    expect(settled).toBeGreaterThanOrEqual(predicted);
+    expect(settled).toBeLessThanOrEqual(cap + 1e-6);
+    raf.mockClear();
+    wait(48);
+    expect(cursorX()).toBeCloseTo(settled);
+    expect(raf).not.toHaveBeenCalled();
+  } finally {
+    at.mockImplementation(() => target);
+  }
+});
+
+it('keeps the cursor visible and smoothly interpolates across one missed agent frame, then hides on a second miss', () => {
+  const raf = vi.spyOn(window, 'requestAnimationFrame');
+  frame(1, 0.5, false, 0);
+  wait(32);
+  const beforeMiss = cursorX();
+  act(() => camera.mock.lastCall![0]({ landmarks: [], capturedAt: 32 }));
+  expect(document.querySelector('.will-change-transform')).toBeVisible();
+  expect(cursorX()).toBeCloseTo(beforeMiss);
+  wait(32);
+  frame(1, 0.47, false, 64);
+  const recovered = lastHitX();
+  wait(16);
+  expect(cursorX()).toBeGreaterThan(beforeMiss);
+  expect(cursorX()).toBeLessThan(recovered);
+  wait(16);
+  expect(cursorX()).toBeCloseTo(recovered);
+  act(() => camera.mock.lastCall![0]({ landmarks: [], capturedAt: 96 }));
+  expect(document.querySelector('.will-change-transform')).toBeVisible();
+  act(() => camera.mock.lastCall![0]({ landmarks: [], capturedAt: 128 }));
+  expect(document.querySelector('.will-change-transform')).not.toBeVisible();
+  raf.mockClear();
+  wait(80);
+  expect(raf).not.toHaveBeenCalled();
 });

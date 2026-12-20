@@ -48,15 +48,61 @@ def test_tracking_box_ignores_fingertips_and_shifts_before_squaring():
     np.testing.assert_allclose(matrix[:, :2] * 224, np.eye(2) * 120)
 
 
+def test_tracking_crop_predicts_and_limits_fast_motion():
+    points = np.full((21, 3), 50, dtype=np.float32)
+    points[0, 1] = 90
+    points[5, 0], points[13, 0] = 20, 80
+    for dx, shift, scale in [(0, 0, 2), (12, 6.6, 2.225), (1000, 21, 2.45)]:
+        matrix = tracking_crop(points, np.array([dx, 0], np.float32))
+        np.testing.assert_allclose(matrix @ [112, 112, 1], [50 + shift, 66], atol=1e-5)
+        np.testing.assert_allclose(matrix[:, :2] * 224, np.eye(2) * 60 * scale, atol=1e-5)
+
+
 def test_redetect_only_after_loss():
     tracker = Tracker.__new__(Tracker)
     tracker.crop = np.eye(2, 3, dtype=np.float32)
+    tracker.previous_center = np.ones(2)
     tracker.palm_calls = 0
     tracker.hand = type("Hand", (), {"run": lambda *_: (None, [0.1])})()
     tracker.palm = type("Palm", (), {"run": lambda *_: (np.zeros((2016, 18)), np.zeros(2016))})()
     frame = np.zeros((240, 320, 3), np.uint8)
     assert tracker.process(frame) == [] and tracker.palm_calls == 0
+    assert tracker.previous_center is None
     assert tracker.process(frame) == [] and tracker.palm_calls == 1
+
+
+def test_process_passes_frame_displacement_to_tracking_crop():
+    tracker = Tracker.__new__(Tracker)
+    tracker.crop = np.array([[1, 0, 0], [0, 1, 0]], dtype=np.float32)
+    tracker.previous_center = None
+    tracker.palm_calls = 0
+    tracker.rgb = np.zeros((224, 224, 3), np.uint8)
+    tracker.rgb_cont = np.zeros((224, 224, 3), np.uint8)
+    targets = []
+    for dx in (0.0, 12.0):
+        pts = np.full((21, 3), 50.0, dtype=np.float32)
+        pts[:, 0] += dx
+        pts[0, 1] = 90.0
+        pts[5, 0], pts[13, 0] = 20.0 + dx, 80.0 + dx
+        targets.append(pts)
+    outputs = iter(targets)
+
+    def run(_frame, matrix, _border):
+        img_pts = next(outputs).copy()
+        inv = cv2.invertAffineTransform(matrix)
+        img_pts[:, :2] = cv2.transform(img_pts[None, :, :2], inv)[0]
+        return img_pts.reshape(-1), [0.9], None, np.zeros(63, np.float32)
+
+    tracker.hand = type("Hand", (), {"run": staticmethod(run)})()
+    tracker.palm = type("Palm", (), {"run": lambda *_: (np.zeros((2016, 18)), np.zeros(2016))})()
+    frame = np.zeros((240, 320, 3), np.uint8)
+    assert tracker.process(frame)
+    first_center = tracker.crop @ [112, 112, 1]
+    assert tracker.process(frame)
+    second_center = tracker.crop @ [112, 112, 1]
+    # 1フレーム目中心(50,66)から dx=12 移動すると、+12 に加えて先読み(+6.6)が乗る。
+    np.testing.assert_allclose(first_center, [50.0, 66.0], atol=1e-4)
+    np.testing.assert_allclose(second_center, [68.6, 66.0], atol=1e-4)
 
 
 @pytest.mark.skipif(not os.getenv("HAND_AGENT_MODEL_DIR"), reason="local LiteRT models required")
