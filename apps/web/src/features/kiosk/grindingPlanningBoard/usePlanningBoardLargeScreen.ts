@@ -1,5 +1,7 @@
 import { useCallback, useLayoutEffect, useState } from 'react';
 
+import { usePlanningBoardOffline } from './offline/planningBoardOfflineContext';
+
 export const PLANNING_BOARD_LARGE_SCREEN_ZOOM = 0.7;
 export const LARGE_SCREEN_STORAGE_KEY = 'kiosk-planning-board-large-screen';
 
@@ -14,7 +16,8 @@ function loadEnabled(): boolean {
 }
 
 export function usePlanningBoardLargeScreen() {
-  const [largeScreen, setLargeScreen] = useState(loadEnabled);
+  const initial = usePlanningBoardOffline().restored?.display.largeScreen;
+  const [largeScreen, setLargeScreen] = useState(() => initial ?? loadEnabled());
   const changeLargeScreen = useCallback((enabled: boolean) => {
     setLargeScreen(enabled);
     try {

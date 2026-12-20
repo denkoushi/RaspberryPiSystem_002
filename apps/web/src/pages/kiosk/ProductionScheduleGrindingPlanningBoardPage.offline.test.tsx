@@ -1,18 +1,23 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, cleanup, fireEvent, render, renderHook, screen, within } from '@testing-library/react';
+import { openDB } from 'idb';
 import { useState } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { api } from '../../api/client';
+import * as telemetry from '../../features/kiosk/errorTelemetry';
 import { DEFAULT_PLANNING_BOARD_OFFLINE_CONFIG } from '../../features/kiosk/grindingPlanningBoard/offline/planningBoardOfflineConfig';
 import { usePlanningBoardOffline } from '../../features/kiosk/grindingPlanningBoard/offline/planningBoardOfflineContext';
 import { PlanningBoardOfflineProvider } from '../../features/kiosk/grindingPlanningBoard/offline/PlanningBoardOfflineProvider';
+import { mockSnapshotDb } from '../../features/kiosk/grindingPlanningBoard/offline/planningBoardSnapshotTestDb';
 import { usePlanningBoardNow } from '../../features/kiosk/grindingPlanningBoard/offline/usePlanningBoardNow';
+import * as chipData from '../../features/kiosk/grindingPlanningBoard/planningBoardProcessChipData';
 
 import { PlanningBoardPage, ProductionScheduleGrindingPlanningBoardPage } from './ProductionScheduleGrindingPlanningBoardPage';
 
 import type { AxiosResponse } from 'axios';
 
+vi.mock('idb', () => ({ openDB: vi.fn() }));
 vi.mock('../../api/hooks/self-inspection-nonconformities', () => ({ useMachineShopNonconformities: () => ({ data: undefined }) }));
 
 const board = () => ({
@@ -61,12 +66,188 @@ describe('planning board offline page', () => {
     });
     vi.spyOn(api, 'post').mockResolvedValue(response({ chipsByPartKey: {} }));
   });
-  afterEach(() => { cleanup(); document.getElementById('planning-board-connectivity-slot')?.remove(); vi.useRealTimers(); vi.restoreAllMocks(); });
+  afterEach(() => { cleanup(); vi.unstubAllGlobals(); document.getElementById('planning-board-connectivity-slot')?.remove(); vi.useRealTimers(); vi.restoreAllMocks(); });
   const mount = async (waitForSecondProbe = true, clock = false) => {
     const client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
     render(<QueryClientProvider client={client}><PlanningBoardOfflineProvider config={{ ...DEFAULT_PLANNING_BOARD_OFFLINE_CONFIG, enabled: true }}><Inspect />{clock && <ClockHarness />}<PlanningBoardPage /></PlanningBoardOfflineProvider></QueryClientProvider>);
     await advance(); if (waitForSecondProbe) await advance(5000);
   };
+  it('restores the frozen projection, auxiliary reads, viewport and server clock into a fresh client and replaces them on recovery', async () => {
+    const db = mockSnapshotDb();
+    localStorage.setItem('kiosk-client-key', JSON.stringify('client-key-board-a'));
+    current.items.push({ ...current.items[0]!, itemId: 'b', itemRevision: 'item-b', fhincd: 'PART-B', fhinmei: '部品B' });
+    const chipsByPartKey = { '26-1041\0P-A\0PART-A': [{ rowId: 'chip-a', resourceCd: '305', isCompleted: false }] };
+    vi.mocked(api.post).mockResolvedValue(response({ chipsByPartKey }));
+    const put = vi.spyOn(api, 'put').mockImplementation(() => new Promise(() => undefined));
+    await mount(true, true);
+    const viewport = document.querySelector<HTMLElement>('[data-gantt-viewport]')!;
+    viewport.scrollLeft = 123;
+    fireEvent.scroll(viewport);
+    fireEvent.click(screen.getByRole('button', { name: 'ガント', exact: true }));
+    await advance(500);
+    expect(await control.persistence!.store.restore()).toMatchObject({ display: { scroll: { gantt: [123, 0] } } });
+    fireEvent.click(within(screen.getByTestId('planning-board-item-b')).getByRole('button', { name: '完了にする' }));
+    await advance();
+    reachable = false;
+    await advance(15000);
+    const renderTime = sampledClock();
+    expect(db.current().board.items).toHaveLength(2);
+    expect(db.current().frozenDisplay?.items.map(item => item.itemId)).toEqual(['a']);
+    expect(db.current().hasUnconfirmedWrites).toBe(true);
+    // Recovery can fetch chips for more parts than the frozen projection shows.
+    const auxiliary = db.current().auxiliary;
+    const chipKey = Object.keys(auxiliary).find(key => key.startsWith('chips:'))!;
+    const chipScope = JSON.parse(chipKey.slice(6));
+    chipScope.parts.push(JSON.stringify(['26-1041', 'P-C', 'PART-C']));
+    auxiliary['chips:' + JSON.stringify(chipScope)] = auxiliary[chipKey]!;
+    delete auxiliary[chipKey];
+    cleanup();
+    put.mockClear();
+    vi.mocked(api.post).mockClear();
+    vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(false);
+    const buildChips = vi.spyOn(chipData, 'buildPlanningBoardProcessChipsByPart');
+    await mount(false, true);
+    expect(buildChips).toHaveBeenCalledWith([expect.objectContaining({ itemId: 'a' })], chipsByPartKey);
+    expect(screen.getByText('部品A')).toBeVisible();
+    expect(screen.queryByText('部品B')).not.toBeInTheDocument();
+    expect(screen.getByText('12:00 の表示')).toBeVisible();
+    expect(sampledClock()).toBe(renderTime);
+    expect(control.restored?.display.ganttEnabled).toBe(false);
+    expect(Object.keys(control.restored!.auxiliary)).toEqual(expect.arrayContaining([
+      expect.stringMatching(/^load:/), expect.stringMatching(/^chips:/), expect.stringMatching(/^resources:/)
+    ]));
+    expect(control.gate.canWrite()).toBe(false);
+    fireEvent.click(within(screen.getByTestId('planning-board-item-a')).getByRole('button', { name: '完了にする' }));
+    await advance(30000);
+    expect(sampledClock()).toBe(renderTime);
+    expect(put).not.toHaveBeenCalled();
+    expect(api.post).not.toHaveBeenCalled();
+    current = board();
+    current.items[0]!.fhinmei = '更新後';
+    reachable = true;
+    await advance(10000); await advance(200);
+    expect(control.snapshot.phase).toBe('online');
+    expect(screen.getByText('更新後')).toBeVisible();
+    expect(control.restored).toBeUndefined();
+    expect(db.current().frozenDisplay).toBeUndefined();
+    expect(db.current().hasUnconfirmedWrites).toBe(false);
+  });
+  it('restores the Gantt scroll offset and retains per-participant HTTP dates', async () => {
+    mockSnapshotDb();
+    const originalGet = get.getMockImplementation()!;
+    get.mockImplementation(async (url, config) => {
+      const result = await originalGet(url, config);
+      return url.endsWith('/load') ? { ...result, headers: { date: 'Tue, 10 Nov 2026 02:59:00 GMT' } } : result;
+    });
+    await mount();
+    const viewport = document.querySelector<HTMLElement>('[data-gantt-viewport]')!;
+    viewport.scrollLeft = 725;
+    viewport.scrollTop = 42;
+    fireEvent.scroll(viewport);
+    await advance(200);
+    cleanup();
+    reachable = false;
+    vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(false);
+    await mount(false);
+    const restored = document.querySelector<HTMLElement>('[data-gantt-viewport]')!;
+    Object.defineProperty(restored, 'clientWidth', { configurable: true, value: 3840 });
+    fireEvent(window, new Event('resize'));
+    expect(restored.scrollTop).toBe(42);
+    expect(restored.scrollLeft).toBe(725);
+    fireEvent(window, new Event('resize'));
+    expect(restored.scrollLeft).toBe(725);
+    const saved = control.restored!;
+    expect(saved.fetchedAt).toBe(Date.parse('2026-11-10T03:00:00Z'));
+    expect(Object.entries(saved.auxiliary).find(([id]) => id.startsWith('load:'))?.[1].fetchedAt).toBe(Date.parse('2026-11-10T02:59:00Z'));
+  });
+  it('saves and restores an unknown HTTP date and reports it once', async () => {
+    const db = mockSnapshotDb();
+    const report = vi.spyOn(telemetry, 'reportKioskException').mockImplementation(() => undefined);
+    const original = get.getMockImplementation()!;
+    get.mockImplementation(async (url, config) => ({ ...await original(url, config), headers: {} }));
+    vi.mocked(api.post).mockResolvedValue({ ...response({ chipsByPartKey: {} }), headers: {} });
+    await mount();
+    expect(db.current().fetchedAt).toBeNull();
+    expect(db.current().display.displayedAt).toBeNull();
+    expect(report).toHaveBeenCalledTimes(1);
+    expect(report).toHaveBeenCalledWith('window_error', new Error('Planning board response missing HTTP Date header'));
+    cleanup();
+    reachable = false;
+    vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(false);
+    await mount(false);
+    expect(control.restored?.fetchedAt).toBeNull();
+    expect(screen.getByText('--:-- の表示')).toBeVisible();
+  });
+  it.each([false, true])('switches only to saved offline categories (restart %s)', async restart => {
+    const db = mockSnapshotDb();
+    await mount();
+    const saved = structuredClone(db.current());
+    saved.scope.category = saved.board.category = 'cutting';
+    saved.board.items[0]!.fhinmei = '切削部品';
+    saved.display.ganttEnabled = false;
+    const currentKey = [...db.lastDisplayed.values()][0]!.current;
+    db.snapshots.set(currentKey.replace('"grinding"', '"cutting"'), saved);
+    reachable = false;
+    await advance(15000);
+    if (restart) {
+      cleanup();
+      vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(false);
+      await mount(false);
+    }
+    vi.mocked(api.post).mockClear();
+    const put = vi.spyOn(api, 'put');
+    const select = (name: string) => {
+      fireEvent.click(screen.getByRole('button', { name: '工程' }));
+      fireEvent.click(within(screen.getByRole('group', { name: '工程' })).getByRole('button', { name }));
+    };
+    select('切削');
+    expect(screen.getByText('切削部品')).toBeVisible();
+    expect(control.gate.canWrite()).toBe(false);
+    select('両方');
+    expect(screen.getByText('圏外のため操作できません')).toBeVisible();
+    expect(screen.getByText('切削部品')).toBeVisible();
+    expect(api.post).not.toHaveBeenCalled();
+    expect(put).not.toHaveBeenCalled();
+  });
+  it('keeps the shell and shows read failure without a snapshot on first offline boot', async () => {
+    mockSnapshotDb();
+    reachable = false;
+    vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(false);
+    await mount(false);
+    expect(screen.getByText('圏外')).toBeVisible();
+    expect(screen.getByText('一覧を読み込めませんでした。')).toBeVisible();
+    expect(control.gate.canWrite()).toBe(false);
+    expect(control.restored).toBeUndefined();
+  });
+  it('isolates site changes and does not show the previous client on offline boot', async () => {
+    const db = mockSnapshotDb();
+    localStorage.setItem('kiosk-client-key', JSON.stringify('client-key-board-a'));
+    await mount();
+    expect(db.current().board.siteKey).toBe('site-1');
+    reachable = false;
+    await advance(15000);
+    current = board();
+    current.siteKey = 'site-2';
+    current.items[0]!.fhinmei = '新所属';
+    reachable = true;
+    await advance(10000); await advance(500);
+    expect(db.current().board.siteKey).toBe('site-2');
+    expect([...db.lastDisplayed.values()][0]?.previous).toBeUndefined();
+    cleanup();
+    reachable = false;
+    localStorage.setItem('kiosk-client-key', JSON.stringify('client-key-board-b'));
+    vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(false);
+    await mount(false);
+    expect(control.restored).toBeUndefined();
+    expect(screen.getByText('一覧を読み込めませんでした。')).toBeVisible();
+  });
+  it('does not open IndexedDB with the capability disabled', async () => {
+    mockSnapshotDb();
+    vi.mocked(openDB).mockClear();
+    render(<QueryClientProvider client={new QueryClient()}><PlanningBoardOfflineProvider><PlanningBoardPage /></PlanningBoardOfflineProvider></QueryClientProvider>);
+    await advance(5000);
+    expect(openDB).not.toHaveBeenCalled();
+  });
   const advanceServerClock = () => {
     const originalGet = get.getMockImplementation()!;
     const started = performance.now();
@@ -186,7 +367,9 @@ describe('planning board offline page', () => {
     expect(screen.getByTestId('planning-board-item-a')).toBeVisible();
   });
   it.each(['complete', 'incomplete'] as const)('requires a new rank selection after rereading the unproven lane changed by %s', async (intent) => {
-    current.items.push({ ...current.items[0]!, itemId: 'b', itemRevision: 'item-b', fhinmei: '部品B' });
+    current.items.push({ ...current.items[0]!, itemId: 'b', itemRevision: 'item-b', fhincd: 'PART-B', fhinmei: '部品B' });
+    const chipsByPartKey = { '26-1041\0P-A\0PART-A': [{ rowId: 'chip-a', resourceCd: '305', isCompleted: false }] };
+    vi.mocked(api.post).mockResolvedValue(response({ chipsByPartKey }));
     const put = vi.spyOn(api, 'put').mockImplementation(async (url) => response(url.endsWith('/rank')
       ? { sourceRevision: 'revision-2', laneRevisions: { '305': 'lane-3' }, itemRevision: 'ranked-b', overrideVersion: 2, alternateRank: 1 }
       : { rowData: {} }));

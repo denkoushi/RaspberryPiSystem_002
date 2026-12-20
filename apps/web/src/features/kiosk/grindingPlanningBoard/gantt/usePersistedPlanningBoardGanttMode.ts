@@ -1,12 +1,13 @@
 import { useCallback, useState } from 'react';
 
-export type PlanningBoardGanttMode = 'forward' | 'backward';
+export const GANTT_MODES = ['forward', 'backward'] as const;
+export type PlanningBoardGanttMode = typeof GANTT_MODES[number];
 export const GANTT_MODE_STORAGE_KEY = 'kiosk-planning-board-gantt-mode';
 
 function loadMode(): PlanningBoardGanttMode {
   try {
     const saved = JSON.parse(window.localStorage.getItem(GANTT_MODE_STORAGE_KEY) ?? 'null');
-    if (saved?.schemaVersion === 1 && (saved.mode === 'forward' || saved.mode === 'backward')) return saved.mode;
+    if (saved?.schemaVersion === 1 && GANTT_MODES.includes(saved.mode)) return saved.mode;
   } catch {
     // A kiosk may prohibit local storage.
   }

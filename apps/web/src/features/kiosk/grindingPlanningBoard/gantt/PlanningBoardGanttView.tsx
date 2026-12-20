@@ -5,7 +5,7 @@ import { createPortal } from 'react-dom';
 
 import { useMachineSignalResourceUptime } from '../../../../api/hooks/machine-signal';
 import { normalizeMachineName } from '../../productionSchedule/machineName';
-import { usePlanningBoardOffline } from '../offline/planningBoardOfflineContext';
+import { usePlanningBoardOffline, usePlanningBoardViewport } from '../offline/planningBoardOfflineContext';
 import { useOfflineUptime } from '../offline/planningBoardOfflineQueries';
 import { pageZoom } from '../pageZoom';
 import { hasPlanningBoardMinutesRow } from '../planningBoardItemResource';
@@ -394,9 +394,9 @@ export const PlanningBoardGanttView = forwardRef<PlanningBoardGanttHandle, Plann
       ? previous.start + viewport.current.scrollLeft / previous.dayWidth
       : home;
     viewport.current.scrollLeft = Math.max(0, (firstDay - layout.start) * dayWidth);
-    previousAxis.current = { start: layout.start, dayWidth, scale, forward, homeKey, step, today: layout.today };
-    measureWindow();
+    previousAxis.current = { start: layout.start, dayWidth, scale, forward, homeKey, step, today: layout.today }; measureWindow();
   }, [dayWidth, layout.start, layout.today, layout.now, scale, forward, homeKey, measureWindow, singleResourceCd, singleMode]);
+  const persistence = usePlanningBoardViewport(viewport, measureWindow, viewportWidth);
   const nudge = (direction: 1 | -1) => {
     if (viewport.current) viewport.current.scrollLeft = Math.max(0, viewport.current.scrollLeft + direction * NUDGE_DAYS * dayWidth);
   };
@@ -533,7 +533,7 @@ export const PlanningBoardGanttView = forwardRef<PlanningBoardGanttHandle, Plann
       <PlanningBoardGanttAlerts minutesError={minutesError} capacityError={capacityError} siteKey={resourceMinutes?.siteKey} items={resourceMinutesItems} />{toolbarSheet.button}
       {resourceHead && (resourceHeadContainer ? createPortal(resourceHead, resourceHeadContainer) : <div className="group-data-[top-hidden]/board:hidden">{resourceHead}</div>)}{shelfActionsContainer && createPortal(shelfResourceActions, shelfActionsContainer)}<div className={clsx('relative', fitPane && 'flex min-h-0 flex-1 flex-col')}>
       {/* An opaque background lets Chromium scroll this pane on the compositor at DPR 1; a transparent one repaints the whole pane per scroll step (0.40 s vs 0.07 s on the 4K Pi 4). */}
-      <div ref={viewport} data-gantt-viewport onScroll={() => { queuePopover.current?.closeUnlessPinned(); updateWindow(); }} className={clsx('relative overflow-auto bg-slate-900', fitPane ? 'min-h-0 flex-1 overscroll-contain' : 'min-h-48')}
+      <div ref={viewport} data-gantt-viewport onScroll={(event) => { persistence?.scroll('gantt', event.currentTarget); queuePopover.current?.closeUnlessPinned(); updateWindow(); }} className={clsx('relative overflow-auto bg-slate-900', fitPane ? 'min-h-0 flex-1 overscroll-contain' : 'min-h-48')}
         style={{ height: fitPane ? undefined : viewportHeight ?? undefined, overflowAnchor: 'none', scrollPaddingBottom: `${bottomInset}px` }} tabIndex={0} aria-label="ガントの日付と工程"
         {...blankTap} onPointerDown={startPan} {...headShift.handlers}
         onAuxClick={(event) => { if (event.button === 1) event.preventDefault(); }}>

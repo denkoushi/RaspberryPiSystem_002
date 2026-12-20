@@ -14,7 +14,8 @@ import type {
 } from '@raspi-system/shared-types';
 
 const gateOverride = vi.hoisted(() => ({ current: undefined as PlanningBoardWriteGate | undefined }));
-vi.mock('./offline/planningBoardOfflineContext', () => ({
+vi.mock('./offline/planningBoardOfflineContext', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('./offline/planningBoardOfflineContext')>()),
   usePlanningBoardOffline: () => ({ gate: gateOverride.current ?? passThroughPlanningBoardWriteGate, frozen: false })
 }));
 afterEach(() => { gateOverride.current = undefined; });

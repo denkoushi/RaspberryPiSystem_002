@@ -2,7 +2,7 @@ import { isEnteredPlanningBoardBar } from '@raspi-system/shared-types';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 
 import { useKioskGrindingPlanningBoardResourceMinutes, useUpdateKioskGrindingPlanningBoardResourceMinutesSource, useKioskGrindingPlanningBoardResourceCapacity, useUpdateKioskGrindingPlanningBoardResourceCapacity } from '../../../../api/hooks';
-import { useFrozenValue, usePlanningBoardOffline } from '../offline/planningBoardOfflineContext';
+import { useFrozenValue, usePlanningBoardOffline, useRestoredOverride } from '../offline/planningBoardOfflineContext';
 import { useOfflineResourceMinutes, useOfflineResourceCapacity } from '../offline/planningBoardOfflineQueries';
 import { PLANNING_BOARD_TWO_MACHINE, planningBoardPair, planningBoardResourceMatches } from '../planningBoardTwoMachine';
 import { resolveGrindingPlanningBoardResource } from '../sortGrindingPlanningBoardItems';
@@ -30,10 +30,12 @@ export function usePlanningBoardGantt(options: Omit<GanttLayoutOptions, 'scale' 
   plant?: ProductionSchedulePlant;
   preferenceScope: string;
 }) {
-  const { gate, enabled: offlineEnabled, refreshRead } = usePlanningBoardOffline();
+  const { gate, enabled: offlineEnabled, refreshRead, restored } = usePlanningBoardOffline();
   const { enabled, machineSelectionLocked, preferenceScope, items, resources, seibanOrder, view, allocation, today, now, category, resourceCategories, laneOrder, arrivalFilterEnabled } = options;
-  const { mode, changeMode } = usePersistedPlanningBoardGanttMode();
-  const { scale, homeKey, changeScale } = usePlanningBoardGanttScale();
+  const modeChoice = usePersistedPlanningBoardGanttMode();
+  const [mode, changeMode] = useRestoredOverride(restored?.display.mode, modeChoice.mode, modeChoice.changeMode);
+  const { scale: localScale, homeKey, changeScale: setScale } = usePlanningBoardGanttScale();
+  const [scale, changeScale] = useRestoredOverride(restored?.display.scale, localScale, setScale);
   const offlineMinutes = useOfflineResourceMinutes(enabled);
   const onlineMinutes = useKioskGrindingPlanningBoardResourceMinutes(enabled && !offlineEnabled);
   const minutes = offlineEnabled ? offlineMinutes : onlineMinutes;
