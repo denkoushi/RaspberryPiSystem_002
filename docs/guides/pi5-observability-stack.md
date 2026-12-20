@@ -37,13 +37,13 @@ curl -s 'http://127.0.0.1:8428/api/v1/query' --data-urlencode 'query=client_stat
 curl -s 'http://127.0.0.1:9428/select/logsql/query' --data-urlencode 'query=_time:15m "http_request_completed" level:warn' --data-urlencode 'limit=20'
 ```
 
-出力するメトリクス: `http_requests_total{status_class}`、`http_requests_slow_total`(1秒以上)、`client_status_active_devices_total`、`client_status_stale_devices_total`、`client_status_max_{cpu_usage,memory_usage,disk_usage}_percent`、`client_status_max_temperature_celsius`(温度のある端末が無ければ出さない)。直近24時間に通信のある端末だけを集約し、未認証エンドポイントのため端末名・client_id は出さない(端末別の値は管理画面で見る)。端末のメトリクスは API 側で `SYSTEM_METRICS_DB_AGGREGATES_TTL_MS` の間キャッシュされ、スクレイプのたびに DB を引かない。
+出力するメトリクス: `http_requests_total{status_class}`、`http_requests_slow_total`(1秒以上)、`client_status_active_devices_total`、`client_status_stale_devices_total`、`client_status_max_{cpu_usage,memory_usage,disk_usage}_percent`、`client_status_max_temperature_celsius`(温度のある端末が無ければ出さない)。直近24時間に通信があり、定期連絡の監視と同じ対象(`CLIENT_HEARTBEAT_CLIENT_ID_PATTERN`、既定 `^(raspi|raspberrypi|zero-edge-)`)の端末だけを集約する(開発用 Mac `mac-kiosk-*` などは数えない)。未認証エンドポイントのため端末名・client_id は出さない(端末別の値は管理画面で見る)。端末のメトリクスは API 側で `SYSTEM_METRICS_DB_AGGREGATES_TTL_MS` の間キャッシュされ、スクレイプのたびに DB を引かない。
 
 ## アラート
 
 ルールは `infrastructure/docker/observability/alerts.yml`。vmalert の状態は `docker compose -f docker-compose.observability.yml exec vmalert wget -qO- localhost:8880/api/v1/alerts`。
 
-通知は vmalert が `-notifier.url=http://api:8080/api/system/observability/alerts` へ Alertmanager v2 形式で送り、API が `deliverSystemNotice` でフローティングChatのシステム通知にする(キーは `observability:<alertname>`、復旧は `endsAt` が過去になったとき)。受け口 `POST /api/system/observability/alerts/api/v2/alerts` は Docker 内部ネットワークからの直接の接続だけを受け付け、プロキシ(Caddy)経由の要求は 404 を返す。
+通知は vmalert が `-notifier.url=http://api:8080/api/system/observability/alerts` へ Alertmanager v2 形式で送り、API が `deliverSystemNotice` でフローティングChatのシステム通知にする(キーは `observability:<alertname>` で、`instance` は入れない。blue/green の切替のたびに同じ警告が出直さないよう、端末のルールは `max without (instance)` でまとめる。復旧は `endsAt` が過去になったとき)。受け口 `POST /api/system/observability/alerts/api/v2/alerts` は Docker 内部ネットワークからの直接の接続だけを受け付け、プロキシ(Caddy)経由の要求は 404 を返す。
 
 ## ロールバック
 
