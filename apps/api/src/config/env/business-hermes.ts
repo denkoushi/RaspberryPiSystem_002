@@ -23,7 +23,7 @@ export const businessHermesEnvShape = {
   BUSINESS_HERMES_API_KEY: optionalTrimmed,
   BUSINESS_HERMES_MODEL: optionalTrimmed,
   // Native consultation Responses may perform multiple read-only tool calls.
-  // Keep their bounded investigation deadline separate from the 8s guide.
+  // Keep their bounded investigation deadline separate from the short guide deadline.
   BUSINESS_HERMES_TIMEOUT_MS: z.coerce.number().int().min(500).max(30_000).default(8_000),
   BUSINESS_HERMES_CHAT_TIMEOUT_MS: z.coerce.number().int().min(500).max(300_000).default(180_000),
   /** Dedicated native Responses/MCP Hermes instance for consultation cases. */
