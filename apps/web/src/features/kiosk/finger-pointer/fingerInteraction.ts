@@ -177,16 +177,18 @@ export function createFingerInteraction() {
     }
   }
 
-  function press(anchorX: number, anchorY: number, target: HTMLElement | null) {
+  function press(anchorX: number, anchorY: number, target: HTMLElement | null, dispatchPoint?: { x: number; y: number }) {
     cancel();
     element = target ?? document.elementFromPoint(anchorX, anchorY);
     clickable = !!target;
-    lastX = dispatchX = anchorX;
-    lastY = dispatchY = anchorY;
+    lastX = anchorX;
+    lastY = anchorY;
+    dispatchX = dispatchPoint?.x ?? anchorX;
+    dispatchY = dispatchPoint?.y ?? anchorY;
     const rect = target?.getBoundingClientRect();
     if (rect && rect.width > 0 && rect.height > 0 &&
-        (anchorX < rect.left || anchorX > rect.right || anchorY < rect.top || anchorY > rect.bottom)) {
-      const inner = innerPoint(rect, anchorX, anchorY);
+        (dispatchX < rect.left || dispatchX > rect.right || dispatchY < rect.top || dispatchY > rect.bottom)) {
+      const inner = innerPoint(rect, dispatchX, dispatchY);
       dispatchX = inner.x;
       dispatchY = inner.y;
     }

@@ -5,6 +5,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { handLandmarks } from '../../part-measurement/__tests__/handLandmarksFixture';
 
 import { FingerPointerProvider, useFingerInput } from './FingerPointer';
+import { magneticCursorPosition } from './fingerTarget';
 
 const camera = vi.hoisted(() => vi.fn());
 vi.mock('../../part-measurement/useSelfInspectionHandCamera', () => ({ useSelfInspectionHandCamera: camera }));
@@ -145,30 +146,32 @@ function cursorX() {
   return parseFloat(cursor.style.transform.slice('translate('.length));
 }
 
-it('snaps to the hit position on the first close frame during interpolation', () => {
+it('eases into the locked snap position on the first browser close frame', () => {
   frame(1);
   wait(190);
   const start = cursorX();
   frame(1, 0.45);
   const aim = lastHitX();
+  const locked = magneticCursorPosition(aim, window.innerHeight / 2, target, true).x;
   wait(80);
   expect(cursorX()).toBeGreaterThan(start);
-  expect(cursorX()).toBeLessThan(aim);
   frame(0.15, 0.45);
   wait(16);
-  expect(cursorX()).toBeCloseTo(aim);
+  expect(cursorX()).not.toBeCloseTo(locked);
   expect(click).not.toHaveBeenCalled();
-  wait(48);
-  expect(cursorX()).toBeCloseTo(aim);
+  wait(64);
+  expect(cursorX()).toBeCloseTo(locked);
 });
 
-it('interpolates to the measured position without overshooting and stays there on pinch', () => {
+it('interpolates to the snapped position without overshooting and pulls inward on browser pinch', () => {
   wait(320);
   frame(1);
   wait(160);
   const start = cursorX();
   frame(1, 0.45);
   const origin = lastHitX();
+  const snapped = magneticCursorPosition(origin, window.innerHeight / 2, target, false).x;
+  const locked = magneticCursorPosition(origin, window.innerHeight / 2, target, true).x;
   wait(80);
   const middle = cursorX();
   expect(middle).toBeGreaterThan(start);
@@ -176,14 +179,14 @@ it('interpolates to the measured position without overshooting and stays there o
   const near = cursorX();
   expect(near).toBeGreaterThan(middle);
   wait(32);
-  expect(near).toBeLessThan(origin);
-  expect(cursorX()).toBeCloseTo(origin);
+  expect(near).toBeLessThan(snapped);
+  expect(cursorX()).toBeCloseTo(snapped);
   frame(0.15, 0.4);
   wait(160);
   frame(0.15, 0.4);
   wait(16);
   expect(click).toHaveBeenCalledOnce();
-  expect(cursorX()).toBeCloseTo(origin);
+  expect(cursorX()).toBeCloseTo(locked);
 });
 
 it('stops for at most 10% of each interval during constant motion at 190 ms per detection', () => {
@@ -440,11 +443,17 @@ it('locks to a nearby control and flashes only on agent release', () => {
   expect(cursorX()).toBeGreaterThan(window.innerWidth / 2);
   grip();
   expect(commit).toHaveBeenCalledOnce();
+  const x = cursorX();
+  const y = window.innerHeight / 2;
+  expect(x).toBeCloseTo(window.innerWidth / 2 + 23.2);
+  expect(commit.mock.calls[0][0]).toMatchObject({ clientX: x, clientY: y });
   expect(click).not.toHaveBeenCalled();
   openHand();
   expect(click).toHaveBeenCalledOnce();
   const ring = document.querySelector('[data-finger-ripple]');
   expect(ring).toBeVisible();
+  expect(click.mock.calls[0][0]).toMatchObject({ clientX: x, clientY: y });
+  expect(ring).toHaveStyle({ transform: `translate(${x}px, ${y}px) scale(0.7)` });
   wait(270);
   expect(ring).not.toBeVisible();
 });
@@ -457,6 +466,7 @@ it('continues a captured drag across short losses without clicking', () => {
   grip();
   agentFrame(0.15, 32, 0.46);
   expect(document.querySelector('[data-dragging]')).toBeVisible();
+  expect(document.querySelector('[data-dragging]')).toHaveStyle({ borderColor: 'rgb(245, 158, 11)' });
   for (let i = 0; i < 3; i++) {
     wait(25);
     act(() => camera.mock.lastCall![0]({ landmarks: [], capturedAt: performance.timeOrigin + performance.now() }));
@@ -490,6 +500,7 @@ it('arms danger without pressing until the second agent grip', () => {
   grip();
   openHand();
   expect(commit).not.toHaveBeenCalled();
+  expect(document.querySelector('[data-finger-ripple]')!.previousElementSibling).toHaveStyle({ borderColor: 'rgb(239, 68, 68)' });
   grip();
   expect(commit).toHaveBeenCalledOnce();
   openHand();
@@ -532,4 +543,33 @@ it.each(['route', 'lost'])('cancels a pressed agent pointer on %s without clicki
   expect(cancel).toHaveBeenCalledOnce();
   openHand();
   expect(click).not.toHaveBeenCalled();
+});
+
+it('tightens the cyan lock and finishes one 65ms ease-out across repeated frames', () => {
+  const center = window.innerWidth / 2;
+  target.getBoundingClientRect = () => new DOMRect(center + 5, 300, 40, 168);
+  wait(304);
+  for (let i = 0; i < 4; i++) agentFrame(1);
+  const start = cursorX();
+  const end = center + 23.2;
+  expect(start).toBeCloseTo(center + 11.625);
+  const cursor = document.querySelector<HTMLElement>('[data-locked]')!;
+  const outline = document.querySelector<HTMLElement>('[data-finger-ripple]')!.previousElementSibling as HTMLElement;
+  expect(outline.style.transform).toBe(`translate(${center + 3}px, 298px)`);
+  expect(outline.style.width).toBe('44px');
+  expect(outline.style.height).toBe('172px');
+  expect(outline.style.borderColor).toBe('rgb(34, 211, 238)');
+  expect(outline.style.boxShadow).toBe('0 0 0 4px rgb(34 211 238 / 40%)');
+  expect(cursor.style.borderColor).toBe('rgb(34, 211, 238)');
+  expect(cursor.style.boxShadow).toBe('0 0 0 5px rgb(34 211 238 / 35%)');
+  expect(cursor.style.backgroundColor).toBe('rgba(34, 211, 238, 0.45)');
+  agentFrame(1);
+  expect(cursorX()).toBeCloseTo(end - (end - start) * (1 - 32 / 65) ** 2);
+  agentFrame(1);
+  expect(cursorX()).toBeLessThan(end);
+  wait(16);
+  expect(cursorX()).toBe(end);
+  agentFrame(1);
+  wait(80);
+  expect(cursorX()).toBe(end);
 });

@@ -4,7 +4,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { Button } from '../../../components/ui/Button';
 import { kioskFlowButtonClass } from '../kioskFlowButtonTheme';
 
-import { fingerTarget, isDangerous, magneticCursorPosition, magneticPoint, STICKY_RELEASE_RADIUS } from './fingerTarget';
+import { fingerTarget, isDangerous, magneticCursorPosition, magneticPoint, SNAP_RADIUS, STICKY_RELEASE_RADIUS } from './fingerTarget';
 
 const original = Object.getOwnPropertyDescriptor(document, 'elementFromPoint');
 const at = vi.fn();
@@ -46,13 +46,13 @@ it('keeps the previous button through 16px of empty space only', () => {
   expect(fingerTarget(67, 30, a, null)).toBe(b);
 });
 
-it('probes eight directions at 12 and 24px in a gap without scanning the document', () => {
+it('probes eight directions at 16 and 32px in a gap without scanning the document', () => {
   const { a } = buttons();
   const scan = vi.spyOn(document, 'querySelectorAll');
   at.mockClear().mockImplementation((x: number, y: number) => x < 50 && y < 50 ? a.firstChild : null);
   expect(fingerTarget(66, 66, null, null)).toBe(a);
   expect(at).toHaveBeenCalledTimes(17);
-  for (const radius of [12, 24]) {
+  for (const radius of [16, 32]) {
     for (let i = 0; i < 8; i++) {
       const angle = Math.PI * i / 4;
       expect(at).toHaveBeenCalledWith(expect.closeTo(66 + radius * Math.cos(angle)), expect.closeTo(66 + radius * Math.sin(angle)));
@@ -61,12 +61,12 @@ it('probes eight directions at 12 and 24px in a gap without scanning the documen
   expect(scan).not.toHaveBeenCalled();
 });
 
-it('snaps to the nearest edge up to 24px and ignores covered controls', () => {
+it('snaps to the nearest edge up to 32px and ignores covered controls', () => {
   const { a, b } = buttons();
   expect(fingerTarget(51, 30, null, null)).toBe(a);
   expect(fingerTarget(53, 30, null, null)).toBe(b);
-  expect(fingerTarget(118, 30, null, null)).toBe(b);
-  expect(fingerTarget(119, 30, null, null)).toBeNull();
+  expect(fingerTarget(126, 30, null, null)).toBe(b);
+  expect(fingerTarget(127, 30, null, null)).toBeNull();
   at.mockReturnValue(document.body);
   expect(fingerTarget(30, 30, a, null)).toBeNull();
 });
@@ -79,7 +79,7 @@ it.each(['disabled', 'aria-disabled', 'inert', 'hidden', 'visibility', 'opacity'
   else if (kind === 'display') parent.style.display = 'none';
   else if (kind === 'disabled') a.disabled = true;
   else parent.setAttribute(kind, 'true');
-  expect(fingerTarget(29, 30, a, null)).toBeNull();
+  expect(fingerTarget(20, 30, a, null)).toBeNull();
 });
 
 it('recognizes common danger variants, pressed danger tone and visible deletion names', () => {
@@ -103,7 +103,7 @@ it('uses board rectangles in gaps without bypassing visibility or direct hits', 
   expect(at).toHaveBeenCalledTimes(2);
   expect(fingerTarget(53, 30, a, board)).toBe(a);
   expect(fingerTarget(54, 30, a, board)).toBe(b);
-  expect(fingerTarget(119, 30, b, board)).toBeNull();
+  expect(fingerTarget(127, 30, b, board)).toBeNull();
   b.disabled = true;
   expect(fingerTarget(53, 30, null, board)).toBe(a);
   at.mockReturnValue(document.body);
@@ -135,11 +135,46 @@ it('keeps a slow aim across a shared edge until the sticky radius is exceeded', 
   expect(resolve(59)).toBe(b);
 });
 
-it('pulls outside points inward and caps locked center attraction', () => {
+it('pulls outside points inward smoothly and caps locked center attraction per axis', () => {
   const { a } = buttons();
-  expect(magneticCursorPosition(60, 30, a, false)).toEqual({ x: 49.2, y: 30 });
-  expect(magneticCursorPosition(60, 30, a, true)).toEqual({ x: 44.7, y: 30 });
-  expect(magneticCursorPosition(20, 30, a, true)).toEqual({ x: 23.5, y: 30 });
-  expect(magneticPoint(0, 50, new DOMRect(0, 0, 500, 100), true)).toEqual({ x: 20, y: 50 });
-  expect(magneticCursorPosition(75, 30, a, true)).toEqual({ x: 75, y: 30 });
+  expect(magneticCursorPosition(60, 30, a, false)).toEqual({ x: 44.0625, y: 30 });
+  expect(magneticCursorPosition(60, 30, a, true)).toEqual({ x: 31.8, y: 30 });
+  expect(magneticCursorPosition(20, 30, a, true)).toEqual({ x: 28.5, y: 30 });
+  expect(magneticPoint(0, 50, new DOMRect(0, 0, 260, 100), true)).toEqual({ x: 88, y: 50 });
+  // 横幅 > 260 の巨大要素は X 軸の中心寄せを行わず、Y 軸のみ引き寄せる。
+  expect(magneticPoint(0, 10, new DOMRect(0, 0, 500, 100), true)).toEqual({ x: 0, y: 44 });
+  expect(magneticCursorPosition(83, 30, a, true)).toEqual({ x: 83, y: 30 });
+  // 未ロック時の縁またぎ(gap → 0+)で不連続に跳ねない。
+  const wideBtn = new DOMRect(0, 0, 260, 100);
+  const justOutside = magneticPoint(260.001, 50, wideBtn, false);
+  const onEdge = magneticPoint(260, 50, wideBtn, false);
+  expect(Math.hypot(justOutside.x - onEdge.x, justOutside.y - onEdge.y)).toBeLessThan(0.01);
+});
+
+it('holds a sticky gap through 22px even when another control is closer', () => {
+  expect(SNAP_RADIUS).toBe(32);
+  expect(STICKY_RELEASE_RADIUS).toBe(22);
+  const { a, b } = buttons();
+  b.getBoundingClientRect = () => new DOMRect(75, 10, 40, 40);
+  at.mockImplementation((x: number) => x < 50 ? a : x >= 75 ? b : null);
+  expect(fingerTarget(72, 30, a, null, { sticky: true })).toBe(a);
+  expect(fingerTarget(73, 30, a, null, { sticky: true })).toBe(b);
+});
+
+it('caps slow attraction and skips center snap on range and text inputs', () => {
+  const { a } = buttons();
+  expect(magneticCursorPosition(20, 30, a, false)).toEqual({ x: 23.5, y: 30 });
+  expect(magneticPoint(0, 50, new DOMRect(0, 0, 260, 100), false)).toEqual({ x: 36, y: 50 });
+  const range = document.createElement('input');
+  range.type = 'range';
+  const text = document.createElement('input');
+  text.type = 'text';
+  const area = document.createElement('textarea');
+  for (const el of [range, text, area]) {
+    el.getBoundingClientRect = () => new DOMRect(0, 0, 200, 80);
+    for (const locked of [true, false]) {
+      expect(magneticCursorPosition(12, 40, el, locked)).toEqual({ x: 12, y: 40 });
+    }
+    expect(magneticCursorPosition(-10, 40, el, true)).toEqual({ x: 8, y: 40 });
+  }
 });

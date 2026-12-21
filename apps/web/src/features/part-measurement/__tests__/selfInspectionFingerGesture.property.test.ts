@@ -92,6 +92,31 @@ it('keeps magnetic coordinates finite, on screen and no farther from the control
     const gap = (a: number, b: number) => Math.hypot(Math.max(0, a - width), Math.max(0, b - height));
     expect([p.x, p.y].every((v) => Number.isFinite(v) && v >= 0 && v <= 1000)).toBe(true);
     expect(gap(p.x, p.y)).toBeLessThanOrEqual(gap(x, y));
-    if (!gap(x, y)) expect(Math.hypot(p.x - x, p.y - y)).toBeLessThanOrEqual(20 + 1e-9);
+    if (!gap(x, y)) expect(Math.hypot(p.x - x, p.y - y)).toBeLessThanOrEqual((locked ? 88 : 36) + 1e-9);
+  }));
+  fc.assert(fc.property(fc.integer({ min: 16, max: 260 }), fc.integer({ min: 16, max: 260 }), (width, height) => {
+    const rect = new DOMRect(0, 0, width, height);
+    const out = magneticPoint(width + 0.001, height / 2, rect, false);
+    const edge = magneticPoint(width, height / 2, rect, false);
+    expect(Math.hypot(out.x - edge.x, out.y - edge.y)).toBeLessThan(0.05);
+  }));
+});
+
+it('holds button jitter still and moves only by the excess at release', () => {
+  const button = document.createElement('button');
+  fc.assert(fc.property(fc.integer({ min: -21, max: 21 }), fc.boolean(), (jitter, right) => {
+    const gesture = createSelfInspectionFingerGesture();
+    const step = (capturedAt: number, dx: number) => {
+      const x = 0.5 + dx;
+      const hand = handLandmarks({ x, y: 0.5 }, { 0: { y: 0.7 }, 17: { x: x + 0.2 }, 4: { x: x + 0.2 } });
+      return gesture({ landmarks: [hand], worldLandmarks: [], handedness: [], handednesses: [], capturedAt },
+        capturedAt, false, () => button)!;
+    };
+    const start = step(0, 0);
+    expect(step(85, 0).locked).toBe(true);
+    expect(step(118, jitter / 1000)).toMatchObject({ locked: true, x: start.x, y: start.y });
+    const resumed = step(151, right ? 0.02201 : -0.02201);
+    expect(resumed.locked).toBe(false);
+    expect(Math.abs(resumed.x - start.x)).toBeLessThan(0.05);
   }));
 });

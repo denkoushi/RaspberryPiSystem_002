@@ -61,6 +61,14 @@ export function FingerPointerProvider({ children }: { children: ReactNode }) {
   );
 }
 
+const COLOR_IDLE = '#38bdf8';
+const COLOR_LOCKED = '#22d3ee';
+const COLOR_DRAG = '#f59e0b';
+const COLOR_DANGER = '#ef4444';
+const SNAP_EASE_MS = 65;
+const SNAP_RETARGET_EPSILON = 0.5;
+const SNAP_EASE_MIN_DISTANCE = 2;
+
 function FingerPointer({ deviceId, board, onStop }: {
   deviceId: string;
   board: FingerInput['board'];
@@ -88,7 +96,7 @@ function FingerPointer({ deviceId, board, onStop }: {
     shown.current = null;
     armed.current = null;
     window.clearTimeout(armTimer.current);
-    if (outline.current) outline.current.style.borderColor = '#38bdf8';
+    if (outline.current) outline.current.style.borderColor = COLOR_IDLE;
   }
 
   useLayoutEffect(() => {
@@ -114,11 +122,13 @@ function FingerPointer({ deviceId, board, onStop }: {
     if (last?.target === target && last.armed === highlight && last.locked === locked && last.rect.left === rect.left &&
         last.rect.top === rect.top && last.rect.width === rect.width && last.rect.height === rect.height) return;
     shown.current = { target, rect, armed: highlight, locked };
-    box.style.boxShadow = locked && !highlight ? '0 0 0 2px rgb(56 189 248 / 35%)' : '';
-    box.style.transform = `translate(${rect.left - 4}px, ${rect.top - 4}px)`;
-    box.style.width = `${rect.width + 8}px`;
-    box.style.height = `${rect.height + 8}px`;
-    box.style.borderColor = highlight ? '#ef4444' : '#38bdf8';
+    const tight = locked && !highlight;
+    const pad = tight ? 2 : 4;
+    box.style.transform = `translate(${rect.left - pad}px, ${rect.top - pad}px)`;
+    box.style.width = `${rect.width + pad * 2}px`;
+    box.style.height = `${rect.height + pad * 2}px`;
+    box.style.borderColor = highlight ? COLOR_DANGER : locked ? COLOR_LOCKED : COLOR_IDLE;
+    box.style.boxShadow = tight ? '0 0 0 4px rgb(34 211 238 / 40%)' : '';
   }
 
   function canPress(target: HTMLElement | null, now: number) {
@@ -154,7 +164,7 @@ function FingerPointer({ deviceId, board, onStop }: {
 
   // 判定座標(px, py)と表示座標(x, y)は分け、予測値を次の速度計算にも使わない。
   const motion = useRef({
-    active: false, request: 0, at: 0, duration: 0, px: 0, py: 0, fromX: 0, fromY: 0, x: 0, y: 0,
+    active: false, easeOut: false, request: 0, at: 0, duration: 0, px: 0, py: 0, fromX: 0, fromY: 0, x: 0, y: 0,
     capturedAt: undefined as number | undefined, vx: 0, vy: 0, predict: false, progress: 0, shownProgress: -1
   });
 
@@ -183,8 +193,9 @@ function FingerPointer({ deviceId, board, onStop }: {
     m.request = 0;
     if (!m.active || !cursor.current) return;
     const elapsed = performance.now() - m.at;
-    const a = m.duration ? clamp(elapsed / m.duration, 0, 1) : 1;
-    // 吸着範囲(24px)より先へ描画を進めない。上限に達したらその位置で止める。
+    const t = m.duration ? clamp(elapsed / m.duration, 0, 1) : 1;
+    const a = m.easeOut ? 1 - (1 - t) ** 2 : t;
+    // 吸着範囲(32px)より先へ描画を進めない。上限に達したらその位置で止める。
     const speed = Math.hypot(m.vx, m.vy);
     const maxLead = m.predict && speed > 0 ? Math.min(12, SNAP_RADIUS / speed) : 0;
     const lead = maxLead > 0 ? clamp(elapsed - m.duration, 0, maxLead) : 0;
@@ -196,7 +207,7 @@ function FingerPointer({ deviceId, board, onStop }: {
       m.y = y;
       cursor.current.style.transform = `translate(${x}px, ${y}px) scale(${1 - 0.3 * m.progress})`;
     }
-    if (a < 1 || (maxLead > 0 && elapsed < m.duration + maxLead)) m.request = requestAnimationFrame(step);
+    if (t < 1 || (maxLead > 0 && elapsed < m.duration + maxLead)) m.request = requestAnimationFrame(step);
   }
 
   useLayoutEffect(() => {
@@ -264,14 +275,17 @@ function FingerPointer({ deviceId, board, onStop }: {
       hit.pinchStart = false;
     }
     if (armed.current && hit.target && armed.current.target !== hit.target) disarm();
+    let pressedPoint: { x: number; y: number } | undefined;
     if (root || (listener && hit.openBoard)) {
       disarm();
       controller.cancel();
       listener?.onFrame(hit, now);
     } else if (hit.pinchStart && !(listener && hit.pinchFolded)) {
       if ((agent || hit.target) && canPress(hit.target, now)) {
-        if (agent) controller.press(hit.x, hit.y, hit.target);
-        else if (hit.target) controller.dispatchImmediateClick(hit.target);
+        if (agent) {
+          pressedPoint = hit.target ? magneticCursorPosition(hit.x, hit.y, hit.target, true) : undefined;
+          controller.press(hit.x, hit.y, hit.target, pressedPoint);
+        } else if (hit.target) controller.dispatchImmediateClick(hit.target);
       }
     } else if (agent && hit.pinching) {
       controller.move(hit.x, hit.y);
@@ -285,8 +299,8 @@ function FingerPointer({ deviceId, board, onStop }: {
     const dragging = state.phase === 'dragging';
     const locked = hit.locked && !!hit.target && !armed.current && !dragging;
     const point = state.phase === 'pressed'
-      ? magneticCursorPosition(state.anchorX, state.anchorY, hit.target, true)
-      : agent && hit.frozen && hit.target
+      ? pressedPoint ?? magneticCursorPosition(state.anchorX, state.anchorY, hit.target, true)
+      : hit.frozen && hit.target
         ? magneticCursorPosition(hit.x, hit.y, hit.target, true)
         : !dragging && (hit.locked || hit.slow)
           ? magneticCursorPosition(hit.x, hit.y, hit.target, hit.locked)
@@ -302,13 +316,16 @@ function FingerPointer({ deviceId, board, onStop }: {
     m.vx = vx;
     m.vy = vy;
     m.capturedAt = result.capturedAt;
-    if (agent || !moving || m.px !== point.x || m.py !== point.y) {
-      m.fromX = !moving ? point.x : m.x;
-      m.fromY = !moving ? point.y : m.y;
+    const retarget = moving ? agent || m.px !== point.x || m.py !== point.y
+      : !m.active || Math.hypot(point.x - m.px, point.y - m.py) > SNAP_RETARGET_EPSILON;
+    if (retarget) {
+      m.easeOut = !moving && m.active && Math.hypot(point.x - m.x, point.y - m.y) > SNAP_EASE_MIN_DISTANCE;
+      m.fromX = moving || m.easeOut ? m.x : point.x;
+      m.fromY = moving || m.easeOut ? m.y : point.y;
       m.px = point.x;
       m.py = point.y;
       m.at = now;
-      m.duration = !moving ? 0 : agent ? Math.min(22, hit.intervalMs * 0.65) : hit.intervalMs;
+      m.duration = !moving ? (m.easeOut ? SNAP_EASE_MS : 0) : agent ? Math.min(22, hit.intervalMs * 0.65) : hit.intervalMs;
     }
     m.progress = hit.pinchProgress;
     m.active = true;
@@ -316,9 +333,11 @@ function FingerPointer({ deviceId, board, onStop }: {
     cursor.current.toggleAttribute('data-pinching', hit.pinching);
     cursor.current.toggleAttribute('data-dragging', dragging);
     cursor.current.toggleAttribute('data-locked', locked);
-    cursor.current.style.borderColor = dragging ? '#f59e0b' : '#38bdf8';
-    cursor.current.style.boxShadow = dragging ? '0 0 0 3px rgb(245 158 11 / 35%)' : '';
-    cursor.current.style.backgroundColor = dragging ? '#f59e0b' : `rgb(56 189 248 / ${25 + 75 * hit.pinchProgress}%)`;
+    cursor.current.style.borderColor = dragging ? COLOR_DRAG : locked ? COLOR_LOCKED : COLOR_IDLE;
+    cursor.current.style.boxShadow = dragging ? '0 0 0 3px rgb(245 158 11 / 35%)'
+      : locked ? '0 0 0 5px rgb(34 211 238 / 35%)' : '';
+    cursor.current.style.backgroundColor = dragging ? COLOR_DRAG
+      : locked ? `rgb(34 211 238 / ${45 + 55 * hit.pinchProgress}%)` : `rgb(56 189 248 / ${25 + 75 * hit.pinchProgress}%)`;
     showTarget(dragging ? null : hit.target, locked);
   }, onStop, deviceId);
 

@@ -148,3 +148,20 @@ it('does not click untargeted elements on release while still supporting blank-s
   expect(controller.release(20, 10)).toEqual({ clicked: false, dragged: false, x: 20, y: 10 });
   expect(events).toEqual(['pointerdown', 'mousedown', 'focus', 'pointerup', 'mouseup']);
 });
+
+it('dispatches at the snapped point but starts dragging from the raw anchor', () => {
+  const { controller, el } = setup();
+  const points: number[][] = [];
+  for (const type of ['mousedown', 'mouseup', 'click'] as const) {
+    el.addEventListener(type, (event) => points.push([event.clientX, event.clientY]));
+  }
+  controller.press(20, 10, el, { x: 90, y: 25 });
+  expect(controller.move(21, 10).phase).toBe('pressed');
+  expect(controller.release(21, 10)).toMatchObject({ clicked: true, x: 90, y: 25 });
+  expect(points).toEqual([[90, 25], [90, 25], [90, 25]]);
+  controller.press(20, 10, el, { x: 115, y: -1 });
+  expect(controller.release(20, 10)).toMatchObject({ x: 102, y: 8 });
+  expect(points.slice(3)).toEqual([[102, 8], [102, 8], [102, 8]]);
+  controller.press(20, 10, el, { x: 90, y: 25 });
+  expect(controller.move(20 + DRAG_THRESHOLD_BUTTON, 10).phase).toBe('dragging');
+});
