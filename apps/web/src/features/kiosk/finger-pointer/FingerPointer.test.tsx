@@ -20,6 +20,7 @@ function Controls() {
   return <>
     {finger.camera && <button onClick={() => finger.setEnabled(true)}>ON</button>}
     <button onClick={() => { finger.board.current = { scope: 'inspection', root: null, onFrame }; }}>盤</button>
+    <button onClick={() => { finger.board.current = { scope: 'tiles', root: target.parentElement, onFrame }; }}>候補</button>
     <Link to="/next">次</Link>
     <button onMouseDown={commit} onClick={click}>選択</button>
   </>;
@@ -36,7 +37,7 @@ beforeEach(async () => {
   vi.stubGlobal('PointerEvent', class extends MouseEvent {
     constructor(type: string, init: PointerEventInit) {
       super(type, init);
-      Object.assign(this, { pointerType: init.pointerType, isPrimary: init.isPrimary });
+      Object.assign(this, { pointerId: init.pointerId, pointerType: init.pointerType, isPrimary: init.isPrimary });
     }
   });
   camera.mockReturnValue({});
@@ -329,11 +330,13 @@ it('interpolates agent motion, contracts while closing and stops scheduling when
   wait(16);
   expect(cursorX()).toBeCloseTo(measured);
   frame(0.15, 0.47, false, 64);
-  frame(0.15, 0.47, false, 134);
+  frame(0.15, 0.47, false, 104);
   wait(16);
   expect(document.querySelector<HTMLElement>('.will-change-transform')!.style.transform).toContain('scale(0.85)');
   expect(click).not.toHaveBeenCalled();
-  act(() => camera.mock.lastCall![0]({ landmarks: [], capturedAt: 166 }));
+  act(() => camera.mock.lastCall![0]({ landmarks: [], capturedAt: 136 }));
+  expect(document.querySelector('.will-change-transform')).toBeVisible();
+  wait(120);
   expect(document.querySelector('.will-change-transform')).not.toBeVisible();
   raf.mockClear();
   wait(80);
@@ -412,4 +415,121 @@ it('expires a tolerated single miss after 80 ms when the camera hook suppresses 
   raf.mockClear();
   wait(80);
   expect(raf).not.toHaveBeenCalled();
+});
+
+function agentFrame(ratio: number, ms = 32, x = 0.5) {
+  wait(ms);
+  frame(ratio, x, false, performance.timeOrigin + performance.now());
+}
+
+function grip() {
+  agentFrame(0.15);
+  agentFrame(0.15, 80);
+}
+
+function openHand() {
+  agentFrame(1);
+  agentFrame(1, 70);
+}
+
+it('locks to a nearby control and flashes only on agent release', () => {
+  target.getBoundingClientRect = () => new DOMRect(window.innerWidth / 2 + 5, window.innerHeight / 2 - 20, 40, 40);
+  wait(301);
+  for (let i = 0; i < 6; i++) agentFrame(1);
+  expect(document.querySelector('[data-locked]')).toBeVisible();
+  expect(cursorX()).toBeGreaterThan(window.innerWidth / 2);
+  grip();
+  expect(commit).toHaveBeenCalledOnce();
+  expect(click).not.toHaveBeenCalled();
+  openHand();
+  expect(click).toHaveBeenCalledOnce();
+  const ring = document.querySelector('[data-finger-ripple]');
+  expect(ring).toBeVisible();
+  wait(270);
+  expect(ring).not.toBeVisible();
+});
+
+it('continues a captured drag across short losses without clicking', () => {
+  wait(301);
+  target.addEventListener('pointerdown', (event) => target.setPointerCapture(event.pointerId));
+  const move = vi.fn();
+  target.addEventListener('pointermove', move);
+  grip();
+  agentFrame(0.15, 32, 0.46);
+  expect(document.querySelector('[data-dragging]')).toBeVisible();
+  for (let i = 0; i < 3; i++) {
+    wait(25);
+    act(() => camera.mock.lastCall![0]({ landmarks: [], capturedAt: performance.timeOrigin + performance.now() }));
+  }
+  agentFrame(0.15, 32, 0.44);
+  expect(move).toHaveBeenCalledTimes(2);
+  openHand();
+  expect(document.querySelector('[data-dragging]')).toBeNull();
+  expect(click).not.toHaveBeenCalled();
+});
+
+it('grabs blank space to scroll', () => {
+  const blank = target.parentElement!;
+  blank.style.overflow = 'auto';
+  blank.scrollBy = vi.fn();
+  Object.defineProperty(blank, 'scrollHeight', { value: 500 });
+  const previous = target;
+  target = blank;
+  wait(301);
+  grip();
+  agentFrame(0.15, 32, 0.46);
+  expect(blank.scrollBy).toHaveBeenCalledOnce();
+  target = previous;
+  openHand();
+  expect(click).not.toHaveBeenCalled();
+});
+
+it('arms danger without pressing until the second agent grip', () => {
+  wait(301);
+  target.className = 'bg-red-600';
+  grip();
+  openHand();
+  expect(commit).not.toHaveBeenCalled();
+  grip();
+  expect(commit).toHaveBeenCalledOnce();
+  openHand();
+  expect(click).toHaveBeenCalledOnce();
+});
+
+it('suppresses agent presses started within 300ms of navigation', () => {
+  wait(301);
+  fireEvent.click(screen.getByText('次'));
+  wait(250);
+  grip();
+  openHand();
+  expect(commit).not.toHaveBeenCalled();
+  grip();
+  openHand();
+  expect(click).toHaveBeenCalledOnce();
+});
+
+it('passes the agent pinch start immediately to the inspection board', () => {
+  wait(301);
+  target.dataset.fingerValue = '1';
+  fireEvent.click(screen.getByText('候補'));
+  grip();
+  expect(onFrame.mock.lastCall![0].pinchStart).toBe(true);
+  expect(onFrame.mock.lastCall![0].target).toBe(target);
+  expect(commit).not.toHaveBeenCalled();
+});
+
+it.each(['route', 'lost'])('cancels a pressed agent pointer on %s without clicking', (reason) => {
+  wait(301);
+  const cancel = vi.fn();
+  target.addEventListener('pointercancel', cancel);
+  grip();
+  if (reason === 'route') fireEvent.click(screen.getByText('次'));
+  else {
+    wait(30);
+    act(() => camera.mock.lastCall![0]({ landmarks: [], capturedAt: performance.timeOrigin + performance.now() }));
+    wait(120);
+  }
+  expect(cancel).toHaveBeenCalledOnce();
+  openHand();
+  expect(click).not.toHaveBeenCalled();
 });

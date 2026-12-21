@@ -1,14 +1,22 @@
 const selector = [
   'button', 'a[href]', '[role="button"]', '[role="link"]', '[role="tab"]',
-  '[role="menuitem"]', '[role="option"]', 'input[type="checkbox"]', 'input[type="radio"]',
+  '[role="menuitem"]', '[role="option"]', 'input:not([type="hidden"])', 'textarea',
   'summary', 'label:has(input)', '[data-finger-value]'
 ].join(',');
+
+// 合成クリックでネイティブピッカーを開けない input 型は対象外にする。
+const UNSUPPORTED_INPUT_TYPES = new Set([
+  'hidden', 'file', 'date', 'time', 'datetime-local', 'month', 'week', 'color'
+]);
 
 function available(el: HTMLElement, board: HTMLElement | null) {
   if (!(el instanceof HTMLElement) || !el.isConnected || (board && !board.contains(el))) return false;
   if (el.closest('[disabled],:disabled,[aria-disabled="true"],[inert],[hidden]')) return false;
-  if (el instanceof HTMLLabelElement && el.control?.matches(':disabled,[aria-disabled="true"],[inert]')) return false;
-  if (el instanceof HTMLInputElement && !el.matches('[type="checkbox"],[type="radio"]')) return false;
+  if (el instanceof HTMLLabelElement) {
+    if (el.control?.matches(':disabled,[aria-disabled="true"],[inert]')) return false;
+    if (el.control instanceof HTMLInputElement && UNSUPPORTED_INPUT_TYPES.has(el.control.type)) return false;
+  }
+  if (el instanceof HTMLInputElement && UNSUPPORTED_INPUT_TYPES.has(el.type)) return false;
   const rect = el.getBoundingClientRect();
   if (!rect.width || !rect.height) return false;
   if (el.checkVisibility) return el.checkVisibility({ opacityProperty: true, visibilityProperty: true });
@@ -19,7 +27,9 @@ function available(el: HTMLElement, board: HTMLElement | null) {
   return true;
 }
 
-function distance(rect: DOMRect, x: number, y: number) {
+type Bounds = Pick<DOMRect, 'left' | 'top' | 'right' | 'bottom' | 'width' | 'height'>;
+
+function distance(rect: Bounds, x: number, y: number) {
   return Math.hypot(Math.max(rect.left - x, 0, x - rect.right), Math.max(rect.top - y, 0, y - rect.bottom));
 }
 
@@ -37,15 +47,56 @@ export function stillVisible(el: HTMLElement, board: HTMLElement | null, x: numb
 }
 
 export const SNAP_RADIUS = 24;
+export const STICKY_RELEASE_RADIUS = 12;
+const MAX_CENTER_PULL = 20;
+
+export function innerPoint(rect: Bounds, x: number, y: number) {
+  const padX = Math.min(8, rect.width / 2);
+  const padY = Math.min(8, rect.height / 2);
+  return {
+    x: Math.max(rect.left + padX, Math.min(x, rect.right - padX)),
+    y: Math.max(rect.top + padY, Math.min(y, rect.bottom - padY))
+  };
+}
+
+export function magneticPoint(x: number, y: number, rect: Bounds, locked: boolean) {
+  if (!Number.isFinite(x) || !Number.isFinite(y)) return { x: 0, y: 0 };
+  const gap = distance(rect, x, y);
+  if (!(rect.width > 0 && rect.height > 0 && gap <= SNAP_RADIUS)) return { x, y };
+  if (gap > 0) {
+    const inner = innerPoint(rect, x, y);
+    const pull = locked ? 0.85 : 0.6;
+    return { x: x + (inner.x - x) * pull, y: y + (inner.y - y) * pull };
+  }
+  if (!locked) return { x, y };
+  const dx = rect.left + rect.width / 2 - x;
+  const dy = rect.top + rect.height / 2 - y;
+  const pull = Math.min(0.35, MAX_CENTER_PULL / (Math.hypot(dx, dy) || 1));
+  return { x: x + dx * pull, y: y + dy * pull };
+}
+
+export function magneticCursorPosition(x: number, y: number, target: HTMLElement | null, locked: boolean) {
+  return target ? magneticPoint(x, y, target.getBoundingClientRect(), locked) : { x, y };
+}
+
 const offsets = [12, SNAP_RADIUS].flatMap((radius) => Array.from({ length: 8 }, (_, i) => {
   const angle = i * Math.PI / 4;
   return { x: radius * Math.cos(angle), y: radius * Math.sin(angle) };
 }));
 
-export function fingerTarget(x: number, y: number, current: HTMLElement | null, board: HTMLElement | null) {
+export function fingerTarget(x: number, y: number, current: HTMLElement | null, board: HTMLElement | null, options?: { sticky?: boolean }) {
   const targets = board ? '[data-finger-value]' : selector;
   const at = (px: number, py: number) => document.elementFromPoint(px, py)?.closest<HTMLElement>(targets);
   const direct = at(x, y);
+  if (!board && options?.sticky && current && direct !== current) {
+    const gap = distance(current.getBoundingClientRect(), x, y);
+    if (gap <= STICKY_RELEASE_RADIUS && stillVisible(current, board, x, y)) {
+      const rect = direct?.getBoundingClientRect();
+      const tinyCenter = rect && Math.min(rect.width, rect.height) <= STICKY_RELEASE_RADIUS &&
+        gap > 4 && Math.hypot(rect.left + rect.width / 2 - x, rect.top + rect.height / 2 - y) < gap;
+      if (!tinyCenter) return current;
+    }
+  }
   if (direct && available(direct, board)) return direct;
   if (board) {
     // 隙間だけで前のタイルを優先。直撃は常に上の判定を使う。
