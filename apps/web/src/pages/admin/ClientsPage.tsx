@@ -59,7 +59,7 @@ const FORM_FIELD_LABELS: Record<keyof ClientForm, string> = {
   haizenScanMode: 'スキャン用途',
   isSignage: 'サイネージ',
   procedureBoard: '手順づくり',
-  planningBoardOffline: '圏外表示'
+  planningBoardOffline: 'ローカル運用'
 };
 const FORM_FIELDS = Object.keys(FORM_FIELD_LABELS) as Array<keyof ClientForm>;
 
@@ -607,14 +607,14 @@ export function ClientsPage() {
                                   [row.device?.canProxyOtherDevices, '代理', '代理操作'],
                                   [row.device?.haizenEdgeEnabled, '配膳', 'Zero2W配膳'],
                                   [row.device?.procedureBoardEnabled === true, '手順', '手順づくり'],
-                                  [row.device?.planningBoardOfflineEnabled === true, '圏外', '圏外表示']
+                                  [row.device?.planningBoardOfflineEnabled === true, 'ローカル', 'ローカル運用']
                                 ] as const
                               ).map(([enabled, short, title]) =>
                                 enabled ? (
                                   <span
                                     key={short}
                                     title={title}
-                                    className="rounded border border-slate-400 px-1.5 text-xs font-bold text-slate-700"
+                                    className="whitespace-nowrap rounded border border-slate-400 px-1.5 text-xs font-bold text-slate-700"
                                   >
                                     {short}
                                   </span>
@@ -885,8 +885,8 @@ export function ClientsPage() {
                         onChange={(procedureBoard) => patchForm({ procedureBoard })}
                       />
                       <Switch
-                        label="圏外表示"
-                        ariaLabel="圏外表示を許可"
+                        label="ローカル運用"
+                        ariaLabel="ローカル運用を許可"
                         checked={form.planningBoardOffline}
                         onChange={(planningBoardOffline) => patchForm({ planningBoardOffline })}
                       />
