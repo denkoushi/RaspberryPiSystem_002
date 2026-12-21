@@ -10,27 +10,36 @@ import subprocess
 import sys
 import tempfile
 import time
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 START = 'Starting kiosk package integrity summary'
 END = 'Kiosk package integrity summary completed.'
+# Weekly scan plus one day; a rotated log must not hide a scan that stopped.
+MAX_RUN_AGE = timedelta(days=8)
 ALERT_NAME = re.compile(r'alert-\d{8}-\d{6}(?:[ -][A-Za-z0-9_-]+)?\.json\Z')
 # All remote inputs are JSON on stdin, never shell syntax. Only read operations.
 REMOTE = r'''
 import json, pathlib, re, sys
 q = json.load(sys.stdin)
 result = {'log': '', 'alerts': []}
-try:
-    with open(q['log_path'], 'rb') as f:
-        f.seek(0, 2)
-        size = f.tell()
-        f.seek(max(0, size - q['log_byte_cap']))
-        data = f.read(q['log_byte_cap'])
-        if size > q['log_byte_cap']:
-            data = data.partition(b'\n')[2]
-        result['log'] = data.decode('utf-8', 'replace')
-except FileNotFoundError:
-    pass
+# The weekly scan is rotated within a day, so fall back to the previous log.
+for path in (q['log_path'], q['log_path'] + '.1'):
+    try:
+        with open(path, 'rb') as f:
+            f.seek(0, 2)
+            size = f.tell()
+            f.seek(max(0, size - q['log_byte_cap']))
+            data = f.read(q['log_byte_cap'])
+            if size > q['log_byte_cap']:
+                data = data.partition(b'\n')[2]
+    except FileNotFoundError:
+        continue
+    text = data.decode('utf-8', 'replace')
+    completed = 'Package integrity check completed.' in text
+    if completed or not result['log']:
+        result['log'] = text
+    if completed:
+        break
 pattern = re.compile(r'alert-\d{8}-\d{6}(?:[ -][A-Za-z0-9_-]+)?\.json\Z')
 directory = pathlib.Path(q['alerts_dir'])
 names = sorted(p.name for p in directory.iterdir() if pattern.fullmatch(p.name) and p.is_file()) if directory.is_dir() else []
@@ -154,7 +163,10 @@ def fetch(config, runner=ssh_runner, now=None):
             latest = latest_run(result['log'])
             status = 'ok' if latest else 'no_completed_run'
             if latest:
-                _, completed, body = latest
+                at, completed, body = latest
+                # Scan logs carry local time without an offset.
+                if now.replace(tzinfo=None) - at.replace(tzinfo=None) > MAX_RUN_AGE:
+                    status = 'stale_completed_run'
             if watermark is None:
                 atomic_write(state, result['newest'], 0o600)
             else:
