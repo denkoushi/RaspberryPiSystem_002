@@ -108,7 +108,7 @@ describe('Private security review', () => {
 
   it('accepts fenced JSON after one schema retry and caps finding strings', async () => {
     await bundle(undefined, { security: 'fixture', errors: '', changes: '' });
-    complete.mockResolvedValueOnce({ ...emptyAnswer, rawText: '{"findings":[]}' }).mockResolvedValueOnce({ ...emptyAnswer,
+    complete.mockResolvedValueOnce({ ...emptyAnswer, rawText: '{"findings":"none"}' }).mockResolvedValueOnce({ ...emptyAnswer,
       rawText: '```json\n' + JSON.stringify({ findings: [{ ...finding, what: 'x'.repeat(1100) }], refusedOrVague: false }) + '\n```' });
     const report = await run();
     expect(report?.status).toBe('ok');

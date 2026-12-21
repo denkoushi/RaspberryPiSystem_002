@@ -21,6 +21,7 @@ describe('review answer contract', () => {
     expect(securityReviewChunkAnswerSchema.parse({ ...legacy, vagueReason: 'x'.repeat(201) }).vagueReason).toBe('x'.repeat(200));
     expect(() => securityReviewChunkAnswerSchema.parse({ ...legacy, vagueReason: 1 })).toThrow();
     expect(() => securityReviewChunkAnswerSchema.parse({ ...legacy, extra: true })).toThrow();
+    expect(securityReviewChunkAnswerSchema.parse({ findings: [] })).toEqual({ findings: [], refusedOrVague: false });
   });
 
   it('accepts legacy failed records and bounds optional details and paths', () => {
