@@ -17,6 +17,8 @@ export function isMobileAppShellPath(pathname: string): boolean {
     isKioskViewerPath(pathname) ||
     pathname === '/kiosk/viewer/inspection-drawing' ||
     pathname.startsWith('/kiosk/viewer/inspection-drawing/') ||
+    pathname === '/kiosk/viewer/self-inspection' ||
+    pathname.startsWith('/kiosk/viewer/self-inspection/') ||
     pathname === '/kiosk/purchase-order-lookup' || pathname === '/kiosk/purchase-order-lookup/';
 }
 

@@ -88,6 +88,7 @@ export const updateClientSchema = z.object({
   haizenScanMode: z.enum(['shelf', 'grinding_arrival']).optional(),
   shelfLayoutEditEnabled: z.boolean().optional(),
   procedureBoardEnabled: z.boolean().optional(),
+  selfInspectionNameAuthEnabled: z.boolean().optional(),
   planningBoardOfflineEnabled: z.boolean().optional(),
   localOperationEnabled: z.boolean().optional(),
   /** 明示拠点（Site.key）。null で未設定（location 文字列からの推測）に戻す */

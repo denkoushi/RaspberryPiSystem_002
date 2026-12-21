@@ -14,6 +14,7 @@ export interface ClientDevice {
   /** キオスク棚レイアウト編集を許可 */
   shelfLayoutEditEnabled?: boolean;
   procedureBoardEnabled?: boolean | null;
+  selfInspectionNameAuthEnabled?: boolean;
   planningBoardOfflineEnabled?: boolean;
   localOperationEnabled?: boolean;
   /** 明示拠点（Site.key）。未設定なら location 文字列から推測される */
@@ -51,6 +52,7 @@ export async function updateClient(
     haizenScanMode?: 'shelf' | 'grinding_arrival';
     shelfLayoutEditEnabled?: boolean;
     procedureBoardEnabled?: boolean;
+    selfInspectionNameAuthEnabled?: boolean;
     planningBoardOfflineEnabled?: boolean;
     localOperationEnabled?: boolean;
     siteKey?: string | null;

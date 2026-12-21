@@ -549,6 +549,7 @@ model ClientDevice {
   localOperationEnabled                         Boolean                                        @default(false)
   /// キオスク棚レイアウト編集（区画フロアプラン・マス割当）を許可する端末
   shelfLayoutEditEnabled                        Boolean                                        @default(false)
+  selfInspectionNameAuthEnabled                 Boolean                                        @default(false)
   /// 明示的な拠点（未設定時は location 文字列から推測する旧互換）
   siteKey                                       String?
   site                                          Site?                                          @relation(fields: [siteKey], references: [key], onDelete: Restrict, onUpdate: Cascade)
@@ -5400,7 +5401,7 @@ model SelfInspectionInspectorMeasurementValue {
   @@index([judgementStatus], map: "SelfInspectionInspectorValue_idx_judgement_status")
 }
 
-/// 画面を開くたびの測定者／検査員NFC認証。Reactの一時状態とは別に監査証跡を保持する。
+/// 画面を開くたびの測定者／検査員認証。Reactの一時状態とは別に監査証跡を保持する。
 model SelfInspectionMeasurementActorAuthentication {
   id                        String                               @id @default(uuid())
   sessionId                 String
@@ -5408,7 +5409,8 @@ model SelfInspectionMeasurementActorAuthentication {
   employeeId                String?
   employeeCodeSnapshot      String
   employeeNameSnapshot      String
-  employeeNfcTagUidSnapshot String
+  /// 名前選択による作業者確認の場合のみ null。
+  employeeNfcTagUidSnapshot String?
   clientDeviceId            String?
   clientDeviceNameSnapshot  String?
   authenticatedAt           DateTime                             @default(now())

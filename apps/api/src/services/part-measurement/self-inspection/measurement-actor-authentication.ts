@@ -3,19 +3,19 @@ import type { Prisma, SelfInspectionMeasurementActorMode } from '@prisma/client'
 import { ApiError } from '../../../lib/errors.js';
 import { assertSelfInspectionSessionActive } from '../self-inspection-invalidation-errors.js';
 import { assertActiveEmployee } from '../active-employee.js';
+import type { SelfInspectionRegistrationRequirementPolicy } from '../self-inspection-registration-policy.service.js';
 
-export type MeasurementActorAuthenticationInput = {
-  employeeTagUid: string;
-  measurementMode: 'operator' | 'inspector';
-  clientDeviceId?: string | null;
-};
+export type MeasurementActorAuthenticationInput = (
+  | { employeeTagUid: string; measurementMode: 'operator' | 'inspector' }
+  | { employeeId: string; measurementMode: 'operator' }
+) & { clientDeviceId?: string | null };
 
 export type MeasurementActorAuthenticationContext = {
   id: string;
   employeeId: string;
   employeeCodeSnapshot: string;
   employeeNameSnapshot: string;
-  employeeNfcTagUidSnapshot: string;
+  employeeNfcTagUidSnapshot: string | null;
   mode: SelfInspectionMeasurementActorMode;
 };
 
@@ -27,14 +27,60 @@ function serializeActorMode(mode: SelfInspectionMeasurementActorMode): 'operator
   return mode === 'INSPECTOR' ? 'inspector' : 'operator';
 }
 
-/** NFCを受け付けた時点の社員・端末・モードを不変に記録する。 */
+async function isNameAuthDevice(db: Prisma.TransactionClient, clientDeviceId: string) {
+  const device = await db.clientDevice.findUnique({
+    where: { id: clientDeviceId },
+    select: { selfInspectionNameAuthEnabled: true }
+  });
+  return device?.selfInspectionNameAuthEnabled === true;
+}
+
+export async function requireNameAuthDevice(db: Prisma.TransactionClient, clientDeviceId?: string | null) {
+  if (!clientDeviceId) throw new ApiError(401, '端末の識別が必要です');
+  if (!(await isNameAuthDevice(db, clientDeviceId))) {
+    throw new ApiError(403, 'この端末では自主検査の名前確認は許可されていません');
+  }
+}
+
+/**
+ * 名前確認を許可した端末(aiwa タブレット)には測定器の NFC タグが無いので、
+ * その端末の入力だけは「計測機器の使用前点検」を求めない。キオスクの扱いは変えない。
+ */
+export async function registrationPolicyForDevice(
+  db: Prisma.TransactionClient,
+  policy: SelfInspectionRegistrationRequirementPolicy,
+  clientDeviceId?: string | null
+): Promise<SelfInspectionRegistrationRequirementPolicy> {
+  if (!policy.requireMeasuringInstrumentTag || !clientDeviceId) return policy;
+  return (await isNameAuthDevice(db, clientDeviceId)) ? { ...policy, requireMeasuringInstrumentTag: false } : policy;
+}
+
+/**
+ * 完了・公差外承認では、そのセッションに名前確認(許可した端末でだけ作れる)の記録があるときだけ
+ * 「計測機器の使用前点検」を求めない。入力時の判定(名前確認で入れた記録だけを外す)とそろえる。
+ */
+export async function registrationPolicyForSession(
+  db: Prisma.TransactionClient,
+  policy: SelfInspectionRegistrationRequirementPolicy,
+  sessionId: string
+): Promise<SelfInspectionRegistrationRequirementPolicy> {
+  if (!policy.requireMeasuringInstrumentTag) return policy;
+  const nameAuth = await db.selfInspectionMeasurementActorAuthentication.findFirst({
+    where: { sessionId, employeeNfcTagUidSnapshot: null },
+    select: { id: true }
+  });
+  return nameAuth ? { ...policy, requireMeasuringInstrumentTag: false } : policy;
+}
+
+/** 確認時点の社員・端末・モードを不変に記録する。 */
 export async function createMeasurementActorAuthentication(
   db: Prisma.TransactionClient,
   sessionId: string,
   input: MeasurementActorAuthenticationInput
 ) {
-  const uid = input.employeeTagUid.trim();
-  if (!uid) {
+  const byName = 'employeeId' in input;
+  const uid = byName ? null : input.employeeTagUid.trim();
+  if (!byName && !uid) {
     throw new ApiError(400, '測定者のNFCタグが必要です');
   }
   const session = await db.selfInspectionSession.findUnique({
@@ -46,10 +92,11 @@ export async function createMeasurementActorAuthentication(
   if (session.completedAt) throw new ApiError(409, '完了済みの自主検査は認証できません');
 
   const employee = await db.employee.findFirst({
-    where: { nfcTagUid: uid },
+    where: byName ? { id: input.employeeId } : { nfcTagUid: uid },
     select: { id: true, employeeCode: true, displayName: true, nfcTagUid: true, status: true }
   });
-  if (!employee?.nfcTagUid) {
+  if (!employee || (!byName && !employee.nfcTagUid)) {
+    if (byName) throw new ApiError(404, '従業員が登録されていません');
     throw new ApiError(404, '従業員のNFCタグが登録されていません');
   }
   assertActiveEmployee(employee, '有効な社員のみ自主検査を入力できます');
@@ -72,7 +119,7 @@ export async function createMeasurementActorAuthentication(
       employeeId: employee.id,
       employeeCodeSnapshot: employee.employeeCode,
       employeeNameSnapshot: employee.displayName,
-      employeeNfcTagUidSnapshot: employee.nfcTagUid,
+      employeeNfcTagUidSnapshot: byName ? null : employee.nfcTagUid,
       clientDeviceId: clientDevice.id,
       clientDeviceNameSnapshot: clientDevice.name
     }
@@ -121,6 +168,9 @@ export async function requireMeasurementActorAuthentication(
   }
   if ((authentication.clientDeviceId ?? null) !== (input.clientDeviceId ?? null)) {
     throw new ApiError(403, '別のキオスク端末で認証されたNFCタグは使用できません');
+  }
+  if (authentication.employeeNfcTagUidSnapshot === null) {
+    await requireNameAuthDevice(db, input.clientDeviceId);
   }
   if (!authentication.employeeId) {
     throw new ApiError(403, '有効な社員のNFC認証が必要です');

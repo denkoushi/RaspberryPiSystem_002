@@ -39,7 +39,7 @@ type ClientForm = {
   haizenEdge: boolean;
   haizenScanMode: 'shelf' | 'grinding_arrival';
   isSignage: boolean;
-  procedureBoard: boolean;
+  procedureBoard: boolean; selfInspectionNameAuth: boolean;
   planningBoardOffline: boolean;
   localOperation: boolean;
 };
@@ -60,6 +60,7 @@ const FORM_FIELD_LABELS: Record<keyof ClientForm, string> = {
   haizenScanMode: 'スキャン用途',
   isSignage: 'サイネージ',
   procedureBoard: '手順づくり',
+  selfInspectionNameAuth: '自主検査の名前確認',
   planningBoardOffline: '圏外表示',
   localOperation: 'ローカル運用'
 };
@@ -80,6 +81,7 @@ function formFromDevice(device: ClientDevice): ClientForm {
     haizenScanMode: device.haizenScanMode ?? 'shelf',
     isSignage: device.isSignage === true,
     procedureBoard: device.procedureBoardEnabled === true,
+    selfInspectionNameAuth: device.selfInspectionNameAuthEnabled === true,
     planningBoardOffline: device.planningBoardOfflineEnabled === true,
     localOperation: device.localOperationEnabled === true
   };
@@ -318,7 +320,7 @@ export function ClientsPage() {
           haizenEdgeEnabled: form.haizenEdge,
           haizenScanMode: form.haizenScanMode,
           isSignage: form.isSignage,
-          procedureBoardEnabled: form.procedureBoard,
+          procedureBoardEnabled: form.procedureBoard, selfInspectionNameAuthEnabled: form.selfInspectionNameAuth,
           planningBoardOfflineEnabled: form.planningBoardOffline,
           localOperationEnabled: form.localOperation,
           siteKey: form.siteKey || null,
@@ -621,6 +623,7 @@ export function ClientsPage() {
                                   [row.device?.canProxyOtherDevices, '代理', '代理操作'],
                                   [row.device?.haizenEdgeEnabled, '配膳', 'Zero2W配膳'],
                                   [row.device?.procedureBoardEnabled === true, '手順', '手順づくり'],
+                                  [row.device?.selfInspectionNameAuthEnabled === true, '名前確認', '自主検査の名前確認'],
                                   [row.device?.planningBoardOfflineEnabled === true, '圏外', '圏外表示'],
                                   [row.device?.localOperationEnabled === true, 'ローカル', 'ローカル運用']
                                 ] as const
@@ -899,6 +902,7 @@ export function ClientsPage() {
                         checked={form.procedureBoard}
                         onChange={(procedureBoard) => patchForm({ procedureBoard })}
                       />
+                      <Switch label="自主検査の名前確認" ariaLabel="自主検査の名前確認を許可" checked={form.selfInspectionNameAuth} onChange={(selfInspectionNameAuth) => patchForm({ selfInspectionNameAuth })} />
                       <Switch
                         label="圏外表示"
                         ariaLabel="圏外表示を許可"

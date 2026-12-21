@@ -22,7 +22,7 @@ import { PlacementDeleteSyncJob } from './features/mobile-placement/part-search/
 import { MobileSyncProvider } from './features/mobile-placement/sync/MobileSyncProvider';
 import { TailscaleOffBand } from './features/mobile-placement/sync/TailscaleOffBand';
 import { INSPECTION_DRAWING_PRINT_PRODUCTION_ENABLED } from './features/part-measurement/inspection-drawing/inspectionDrawingPrintConstants';
-import { TABLET_INSPECTION_DRAWING_EDITOR_ROUTE, TABLET_INSPECTION_DRAWING_LIBRARY_PATH } from './features/part-measurement/inspection-drawing/tabletInspectionDrawingRoutes';
+import { TABLET_INSPECTION_DRAWING_EDITOR_ROUTE, TABLET_INSPECTION_DRAWING_LIBRARY_PATH, TABLET_SELF_INSPECTION_ROUTE } from './features/part-measurement/inspection-drawing/tabletInspectionDrawingRoutes';
 import { CallAutoSwitchLayout } from './features/webrtc/components/CallAutoSwitchLayout';
 import { AdminLayout } from './layouts/AdminLayout';
 import { KioskLayout } from './layouts/KioskLayout';
@@ -278,11 +278,10 @@ const KioskWorkInstructionEditorPage = kioskLazy(() =>
   }))
 );
 
-const MobileScanBenchPage = lazy(() =>
-  import('./pages/kiosk/MobileScanBenchPage').then((module) => ({ default: module.MobileScanBenchPage }))
-);
+const MobileScanBenchPage = lazy(() => import('./pages/kiosk/MobileScanBenchPage').then((module) => ({ default: module.MobileScanBenchPage })));
 
 const lazyRouteElement = (element: ReactNode) => <Suspense fallback={<RouteLoadingScreen />}>{element}</Suspense>;
+const TabletSelfInspectionRoutes = lazy(() => import('./pages/kiosk/self-inspection-tablet/TabletSelfInspectionRoutes'));
 const TabletInspectionDrawingCreatePage = lazy(() => import('./pages/kiosk/TabletInspectionDrawingCreatePage'));
 const TabletInspectionDrawingLibraryRoute = lazy(() => import('./features/part-measurement/inspection-drawing/TabletInspectionDrawingLibrary').then((module) => ({ default: module.TabletInspectionDrawingLibraryRoute })));
 
@@ -299,6 +298,7 @@ function App() {
     <HermesPageContextProvider>
       <Routes>
       <Route path="/kiosk/mobile-placement/scan-bench" element={lazyRouteElement(<MobileScanBenchPage />)} />
+      <Route path={TABLET_SELF_INSPECTION_ROUTE} element={lazyRouteElement(<TabletSelfInspectionRoutes />)} />
       <Route path={TABLET_INSPECTION_DRAWING_LIBRARY_PATH} element={lazyRouteElement(<TabletInspectionDrawingLibraryRoute />)} />
       <Route path={TABLET_INSPECTION_DRAWING_EDITOR_ROUTE} element={lazyRouteElement(<TabletInspectionDrawingCreatePage />)} />
       <Route path="/" element={<KioskRedirect />} />
@@ -583,7 +583,7 @@ function App() {
       </Route>
       <Route path="*" element={<Navigate to="/kiosk" replace />} />
       </Routes>
-      {!matchPath(TABLET_INSPECTION_DRAWING_EDITOR_ROUTE, pathname) && <HermesFloatingChat />}
+      {!matchPath(TABLET_INSPECTION_DRAWING_EDITOR_ROUTE, pathname) && !matchPath(TABLET_SELF_INSPECTION_ROUTE, pathname) && <HermesFloatingChat />}
       <KioskScreenWatchHost />
     </HermesPageContextProvider>
   );
