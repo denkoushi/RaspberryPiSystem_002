@@ -1,3 +1,4 @@
+import { boardTransaction, type BoardOperation } from './board-transaction.js';
 import type { Prisma, ProductionScheduleGrindingPlanningBoardMount, ProductionScheduleGrindingPlanningBoardTestBar } from '@prisma/client';
 import {
   earliestPlanningBoardCountingStart, firstCountingPlanningBoardBar, planningBoardMountMinutes, unitSetupMinutesByResource,
@@ -32,8 +33,8 @@ type PresenceCutoff = Date | null;
  * timing reads it once before taking locks. A row's completion rereads it under its locks: with an older cutoff a row gone
  * meanwhile would still head its lane and be completed.
  */
-async function readPresenceCutoff(): Promise<PresenceCutoff> {
-  return (await readScheduleRowPresence()).cutoff;
+async function readPresenceCutoff(client?: Prisma.TransactionClient): Promise<PresenceCutoff> {
+  return (await readScheduleRowPresence(client)).cutoff;
 }
 
 async function readHeads(tx: Prisma.TransactionClient, siteKey: string, state: PlanningState, resources: Iterable<string>, presenceCutoff: PresenceCutoff) {
@@ -86,10 +87,10 @@ function elapsed(now: Date, started: Date, minutes: number | null | undefined): 
   return minutes != null && Number.isFinite(minutes) && minutes > 0 && now.getTime() - started.getTime() >= minutes * MINUTE_MS;
 }
 
-export async function updatePlanningBoardMountTiming({ siteKey, itemId, sourceRowId, expectedCountingStartedAt, countingStartedAt }: GrindingPlanningBoardMountTimingRequest & { siteKey: string }, now?: Date): Promise<GrindingPlanningBoardMountTimingResponse> {
+export async function updatePlanningBoardMountTiming({ siteKey, itemId, sourceRowId, expectedCountingStartedAt, countingStartedAt }: GrindingPlanningBoardMountTimingRequest & { siteKey: string }, now?: Date, op?: BoardOperation): Promise<GrindingPlanningBoardMountTimingResponse> {
   const stale = () => new ApiError(409, '取り付けまたは加工順が更新されています', undefined, 'STALE_PLANNING_BOARD_MOUNT');
   const presenceCutoff = await readPresenceCutoff();
-  return prisma.$transaction(async (tx) => {
+  return boardTransaction(op, async (tx) => {
     const state = await lockState(tx, siteKey);
     const expected = new Date(expectedCountingStartedAt);
     let mount: Mount | TestMount | null;
@@ -122,7 +123,7 @@ export async function updatePlanningBoardMountTiming({ siteKey, itemId, sourceRo
       });
     if (!saved.count) throw stale();
     return { countingStartedAt: next.toISOString() };
-  }, { timeout: 30_000 });
+  });
 }
 
 async function completeMount(siteKey: string, mount: Mount, item: GrindingPlanningBoardItem, now: Date) {
@@ -204,8 +205,8 @@ function nextCountingStart(mount: Mount | TestMount, observedAt: Date) {
   return mount.countingStartedAt ?? new Date(Math.max(mount.mountedAt!.getTime(), observedAt.getTime()));
 }
 
-async function alignMountTiming(siteKey: string, presenceCutoff: PresenceCutoff, now?: Date, mounts?: readonly Mount[], startOnly = false) {
-  return prisma.$transaction(async (tx) => {
+async function alignMountTiming(siteKey: string, presenceCutoff: PresenceCutoff, now?: Date, mounts?: readonly Mount[], startOnly = false, client?: Prisma.TransactionClient) {
+  const align = async (tx: Prisma.TransactionClient) => {
     const siteMounts = mounts ?? await tx.productionScheduleGrindingPlanningBoardMount.findMany({
       where: { ...activeMounts, siteKey }
     });
@@ -246,11 +247,16 @@ async function alignMountTiming(siteKey: string, presenceCutoff: PresenceCutoff,
       });
     }
     return { ready, readyTests };
-  }, { timeout: 30_000 });
+  };
+  return client ? align(client) : prisma.$transaction(align, { timeout: 30_000 });
 }
 
 /** Starts counting for a mount that just became its machine's head, without completing or stopping anything. */
-export async function alignPlanningBoardMountTiming(siteKey: string): Promise<void> {
+export async function alignPlanningBoardMountTiming(siteKey: string, client?: Prisma.TransactionClient): Promise<void> {
+  if (client) {
+    await alignMountTiming(siteKey, await readPresenceCutoff(client), undefined, undefined, true, client);
+    return;
+  }
   try {
     await alignMountTiming(siteKey, await readPresenceCutoff(), undefined, undefined, true);
   } catch (error) {

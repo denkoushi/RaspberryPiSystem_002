@@ -3,9 +3,13 @@ import { useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { getResolvedClientKey } from '../../../../api/client';
 import { getMobilePlacementClientCapabilities } from '../../../../api/domains/mobile-placement';
 import {
-  updateKioskGrindingPlanningBoardPins, updateKioskGrindingPlanningBoardRank,
+  updateKioskGrindingPlanningBoardOverrides, updateKioskGrindingPlanningBoardResourceMove,
+  updateKioskGrindingPlanningBoardSeibanOrder, updateKioskGrindingPlanningBoardSeibanChecks,
+  updateKioskGrindingPlanningBoardArrival, updateKioskGrindingPlanningBoardFirstProcessArrival,
+  updateKioskGrindingPlanningBoardMountTiming, updateKioskGrindingPlanningBoardPins, updateKioskGrindingPlanningBoardRank,
   updateKioskGrindingPlanningBoardResourceOrder, updateKioskGrindingPlanningBoardResourceOrderBulk
 } from '../../../../api/domains/production-schedule/grinding-planning-board';
+import { savePlanningBoardCompletion } from '../../../../api/domains/production-schedule/schedule';
 
 import { createPlanningBoardOutbox, PlanningBoardOutboxInvalidResponseError, PlanningBoardOutboxPreconditionError, project, scopeKey } from './planningBoardOutbox';
 import { partition } from './planningBoardSnapshotStore';
@@ -19,6 +23,47 @@ import type {
 
 async function send(op: PlanningBoardOperation, board: GrindingPlanningBoardResponse) {
   switch (op.operationType) {
+    case 'overrides': return updateKioskGrindingPlanningBoardOverrides(op.payload, op.operationId);
+    case 'resource-move': return updateKioskGrindingPlanningBoardResourceMove(op.payload, op.operationId);
+    case 'seiban-order':
+    case 'seiban-checks': {
+      const result = op.operationType === 'seiban-order' ? await updateKioskGrindingPlanningBoardSeibanOrder(op.payload, op.operationId)
+        : await updateKioskGrindingPlanningBoardSeibanChecks(op.payload, op.operationId);
+      if (!Array.isArray(result.uncheckedFseibans) || (op.operationType === 'seiban-order' &&
+          !('seibanOrder' in result && Array.isArray(result.seibanOrder)))) throw new PlanningBoardOutboxInvalidResponseError('未確認の応答');
+      return { ...result, items: [] };
+    }
+    case 'arrival':
+    case 'first-process-arrival':
+    case 'mount-timing':
+    case 'completion': {
+      const { itemId } = op.payload;
+      const projected = project({ ...op, board }, [op]);
+      const items = projected.items.filter(i => i.itemId === itemId);
+      const result = { sourceRevision: board.sourceRevision, items };
+      const invalid = new PlanningBoardOutboxInvalidResponseError('未確認の応答');
+      if (op.operationType === 'mount-timing') {
+        const { countingStartedAt } = await updateKioskGrindingPlanningBoardMountTiming(op.payload, op.operationId);
+        if (!Number.isFinite(Date.parse(countingStartedAt))) throw invalid;
+        return { ...result, countingStartedAt, items: items.map(i => ({ ...i, countingStartedAt })),
+          testBars: board.testBars?.map(i => i.itemId === itemId ? { ...i, countingStartedAt } : i) };
+      }
+      if (op.operationType === 'completion') {
+        const saved = await savePlanningBoardCompletion({ ...op.payload, laneCategory: op.category }, op.operationId);
+        if (saved.itemId !== itemId || !saved.itemRevision || !Number.isInteger(saved.overrideVersion) ||
+            saved.isCompleted !== (op.payload.intent === 'complete')) throw invalid;
+        return { ...result, sourceRevision: saved.sourceRevision, laneRevisions: saved.laneRevisions, previousLaneRevisions: saved.previousLaneRevisions,
+          items: items.map(i => ({ ...i, itemRevision: saved.itemRevision, version: saved.overrideVersion })) };
+      }
+      if (op.operationType === 'arrival') {
+        const saved = await updateKioskGrindingPlanningBoardArrival(op.payload, op.operationId);
+        if (saved.itemId !== itemId || saved.manualArrivalDate === undefined) throw invalid;
+        return { ...result, items: items.map(i => ({ ...i, manualArrivalDate: saved.manualArrivalDate })) };
+      }
+      const saved = await updateKioskGrindingPlanningBoardFirstProcessArrival(op.payload, op.operationId);
+      if (saved.itemId !== itemId || saved.firstProcessState !== op.payload.state) throw invalid;
+      return result;
+    }
     case 'pins': return updateKioskGrindingPlanningBoardPins(op.payload, op.operationId);
     case 'resource-order': return updateKioskGrindingPlanningBoardResourceOrder(op.payload, op.operationId);
     case 'resource-order/bulk': return updateKioskGrindingPlanningBoardResourceOrderBulk(op.payload, op.operationId);
@@ -190,8 +235,10 @@ export function enqueueLocalPlanningBoardWrite(params: {
   const { outbox, base, local, dueSource, laneResources, laneBaseline, laneKey, itemIds, staleError, isCurrent, onSaved, onFailed, onError } = params;
   if (!base || !outbox) return false;
   const request = structuredClone(local);
-  request.payload.dueSource = dueSource;
-  if (request.operationType !== 'pins') {
+  if (request.operationType !== 'seiban-order' && request.operationType !== 'seiban-checks' &&
+      request.operationType !== 'mount-timing') request.payload.dueSource = dueSource;
+  if (request.operationType === 'rank' || request.operationType === 'resource-order' || request.operationType === 'resource-order/bulk' ||
+      request.operationType === 'overrides' || request.operationType === 'resource-move') {
     const lanes = (laneResources ?? []).map(laneKey);
     if (!lanes.length || lanes.some(key => !laneBaseline?.[key])) {
       onError(staleError());

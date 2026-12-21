@@ -1,4 +1,5 @@
-import { PRODUCTION_SCHEDULE_WRITE_TX_OPTIONS } from '../production-schedule-write-tx-options.js';
+import { BoardRevisionError } from './board-revision-error.js';
+import { boardTransaction, type BoardOperation } from './board-transaction.js';
 import type { GrindingPlanningBoardArrivalRequest, GrindingPlanningBoardArrivalResponse, GrindingPlanningBoardFirstProcessArrivalRequest, GrindingPlanningBoardFirstProcessArrivalResponse, GrindingPlanningBoardItem } from '@raspi-system/shared-types';
 import { ApiError } from '../../../lib/errors.js';
 import { prisma } from '../../../lib/prisma.js';
@@ -20,12 +21,12 @@ function siblingPieceKeys(items: Iterable<GrindingPlanningBoardItem>, item: Grin
 
 export async function updateGrindingPlanningBoardArrival(params: GrindingPlanningBoardArrivalRequest & {
   siteKey: string; recorded: boolean;
-}): Promise<GrindingPlanningBoardArrivalResponse> {
+}, op?: BoardOperation): Promise<GrindingPlanningBoardArrivalResponse> {
   const sourceRowIds = await discoverSourceRows([params.itemId]);
   await ensurePlanningBoardState(params.siteKey);
   const policy = await getResourceCategoryPolicy({ siteKey: params.siteKey });
   const pieceKeys = await readLivePieceKeys(prisma, [...sourceRowIds.values()]);
-  return prisma.$transaction(async (client) => {
+  return boardTransaction(op, async (client) => {
     const sourceRowId = sourceRowIds.get(params.itemId)!;
     await acquireSessakuPieceLogicalLocks(client, pieceKeys);
     if (pieceKeys.length) await lockState(client, params.siteKey);
@@ -38,6 +39,17 @@ export async function updateGrindingPlanningBoardArrival(params: GrindingPlannin
     let arrivalDate: string | null = null;
     const key = { csvDashboardId: PRODUCTION_SCHEDULE_DASHBOARD_ID, siteKey: params.siteKey,
       itemKey: item.itemId };
+    if (params.expectedManualArrivalDate !== undefined) {
+      const current = await client.productionScheduleGrindingPlanningBoardArrival.findFirst({
+        where: { ...key, itemKey: { in: item.parentItemId ? [item.itemId, item.parentItemId] : [item.itemId] } },
+        orderBy: { arrivalDate: 'desc' }, select: { arrivalDate: true }
+      });
+      const date = current?.arrivalDate.toISOString().slice(0, 10) ?? null;
+      if (date !== params.expectedManualArrivalDate) {
+        throw new BoardRevisionError('到着状態が更新されています', 'STALE_PLANNING_BOARD', 'arrival:' + item.itemId, JSON.stringify(date));
+      }
+      if (params.recorded && date) return { itemId: item.itemId, manualArrivalDate: date };
+    }
     if (params.recorded) {
       const existing = await client.productionScheduleGrindingPlanningBoardArrival.findFirst({
         where: key, orderBy: { arrivalDate: 'desc' }, select: { arrivalDate: true }
@@ -65,17 +77,17 @@ export async function updateGrindingPlanningBoardArrival(params: GrindingPlannin
       }
     }
     return { itemId: params.itemId, manualArrivalDate: arrivalDate };
-  }, PRODUCTION_SCHEDULE_WRITE_TX_OPTIONS).catch((error: unknown) => rethrowWriteConflict(error, 'STALE_PLANNING_BOARD'));
+  }).catch((error: unknown) => rethrowWriteConflict(error, 'STALE_PLANNING_BOARD'));
 }
 
 export async function updateGrindingPlanningBoardFirstProcessArrival(params: GrindingPlanningBoardFirstProcessArrivalRequest & {
   siteKey: string;
-}): Promise<GrindingPlanningBoardFirstProcessArrivalResponse> {
+}, op?: BoardOperation): Promise<GrindingPlanningBoardFirstProcessArrivalResponse> {
   const sourceRowIds = await discoverSourceRows([params.itemId]);
   await ensurePlanningBoardState(params.siteKey);
   const policy = await getResourceCategoryPolicy({ siteKey: params.siteKey });
   const pieceKeys = await readLivePieceKeys(prisma, [...sourceRowIds.values()]);
-  return prisma.$transaction(async (client) => {
+  return boardTransaction(op, async (client) => {
     const sourceRowId = sourceRowIds.get(params.itemId)!;
     await acquireSessakuPieceLogicalLocks(client, pieceKeys);
     if (pieceKeys.length) await lockState(client, params.siteKey);
@@ -92,6 +104,24 @@ export async function updateGrindingPlanningBoardFirstProcessArrival(params: Gri
     if (!arrival?.isFirstProcess) throw new ApiError(409, '最初の工程ではありません', undefined, 'NOT_FIRST_PROCESS');
     const key = { csvDashboardId: PRODUCTION_SCHEDULE_DASHBOARD_ID, siteKey: params.siteKey,
       itemKey: item.itemId };
+    if (params.expectedFirstProcessState !== undefined) {
+      const manual = await client.productionScheduleGrindingPlanningBoardFirstProcessArrival.findFirst({
+        where: { ...key, itemKey: { in: item.parentItemId ? [item.itemId, item.parentItemId] : [item.itemId] } },
+        orderBy: { recordedAt: 'desc' }, select: { state: true, recordedAt: true }
+      });
+      let state = manual?.state ?? null;
+      // A later placement or successful verification supersedes an exclusion, as on the board read.
+      const product = item.productNo.trim();
+      if (manual && state === 'excluded' && product && (
+        await client.orderPlacementBranchState.findFirst({ where: { slipKind: 'manufacturing_order',
+          manufacturingOrderBarcodeRaw: product, updatedAt: { gt: manual.recordedAt } }, select: { updatedAt: true } }) ||
+        await client.mobileSlipVerifyRecord.findFirst({ where: { outcome: 'match', transferOrderBarcodeRaw: product,
+          verifiedAt: { gt: manual.recordedAt } }, select: { verifiedAt: true } })
+      )) state = null;
+      if (state !== params.expectedFirstProcessState) {
+        throw new BoardRevisionError('初工程到着状態が更新されています', 'STALE_PLANNING_BOARD', 'first-process-arrival:' + item.itemId, JSON.stringify(state));
+      }
+    }
     if (params.state !== null) {
       const data = { state: params.state, recordedAt: new Date() };
       await client.productionScheduleGrindingPlanningBoardFirstProcessArrival.upsert({
@@ -120,5 +150,5 @@ export async function updateGrindingPlanningBoardFirstProcessArrival(params: Gri
       }
     }
     return { itemId: params.itemId, firstProcessState: params.state };
-  }, PRODUCTION_SCHEDULE_WRITE_TX_OPTIONS).catch((error: unknown) => rethrowWriteConflict(error, 'STALE_PLANNING_BOARD'));
+  }).catch((error: unknown) => rethrowWriteConflict(error, 'STALE_PLANNING_BOARD'));
 }

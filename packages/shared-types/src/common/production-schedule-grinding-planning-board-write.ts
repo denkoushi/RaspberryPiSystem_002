@@ -205,12 +205,15 @@ export interface GrindingPlanningBoardResourceOrderResponse {
 }
 
 export interface GrindingPlanningBoardSeibanOrderRequest {
+  expectedSeibanOrder?: string[];
   expectedUncheckedFseibans?: string[];
   sourceRevision: string;
   fseibans: string[];
 }
 
 export interface GrindingPlanningBoardSeibanChecksRequest {
+  expectedAlternatePartKeys?: string[];
+  expectedSeibanOrder?: string[];
   expectedUncheckedFseibans?: string[];
   sourceRevision: string;
   uncheckedFseibans: string[];
@@ -219,6 +222,7 @@ export interface GrindingPlanningBoardSeibanChecksRequest {
 }
 
 export interface GrindingPlanningBoardSeibanChecksResponse {
+  seibanOrder?: string[];
   sourceRevision: string;
   uncheckedFseibans: string[];
   alternatePartKeys?: string[];
@@ -232,6 +236,7 @@ export interface GrindingPlanningBoardResourceCapacityRequest {
 }
 
 export interface GrindingPlanningBoardArrivalRequest {
+  expectedManualArrivalDate?: string | null;
   dueSource?: 'excel' | 'scaw';
   itemId: string;
   itemRevision: string;
@@ -239,6 +244,7 @@ export interface GrindingPlanningBoardArrivalRequest {
 }
 
 export interface GrindingPlanningBoardFirstProcessArrivalRequest extends GrindingPlanningBoardArrivalRequest {
+  expectedFirstProcessState?: GrindingPlanningBoardFirstProcessState;
   state: GrindingPlanningBoardFirstProcessState;
 }
 

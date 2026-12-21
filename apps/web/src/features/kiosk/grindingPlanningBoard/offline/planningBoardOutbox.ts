@@ -1,16 +1,20 @@
-import { classifyPlanningBoardConflict, PLANNING_BOARD_OPERATION_LEDGER_RETENTION_MS } from '@raspi-system/shared-types';
+import { grindingPlanningBoardLaneKey, classifyPlanningBoardConflict, PLANNING_BOARD_OPERATION_LEDGER_RETENTION_MS } from '@raspi-system/shared-types';
 import { openDB } from 'idb';
 
+import { applyOptimisticOverride } from '../planningBoardPageModel';
 import { samePlanningBoardReorderBand } from '../planningBoardReorderBand';
 import { resolveGrindingPlanningBoardResource, sortGrindingPlanningBoardItems, sortMixedPlanningBoardLane } from '../sortGrindingPlanningBoardItems';
 
 import type {
-  GrindingPlanningBoardResponse as Board, GrindingPlanningBoardOverridesResponse as Result,
+  GrindingPlanningBoardResponse as Board, GrindingPlanningBoardOverridesResponse, PlanningBoardExpectedVersions,
   PlanningBoardOperation as Operation, PlanningBoardOperationScope as Scope, PlanningBoardOperationRequest as Request,
   PlanningBoardConflictDetails
 } from '@raspi-system/shared-types';
 import type { DBSchema } from 'idb';
 
+export type Result = GrindingPlanningBoardOverridesResponse & {
+  seibanOrder?: string[]; uncheckedFseibans?: string[]; alternatePartKeys?: string[]; countingStartedAt?: string;
+};
 export class PlanningBoardOutboxPreconditionError extends Error {}
 export class PlanningBoardOutboxInvalidResponseError extends Error {}
 type BaseQuery = { view: string; completionFilter: string; dueSource: string };
@@ -24,7 +28,51 @@ export function project(confirmed: Confirmed, operations: readonly Operation[]):
   for (const op of operations.filter(o => sameScope(o, confirmed)).sort((a, b) => a.sequence - b.sequence)) {
     if (seen.has(op.operationId)) continue;
     seen.add(op.operationId);
-    if (op.operationType === 'pins') {
+    if (op.operationType === 'seiban-order') {
+      const { fseibans, addByDueDate } = op.payload;
+      const order = addByDueDate ? [...new Set([...board.registeredFseibans, ...fseibans])] : fseibans;
+      board = { ...board, registeredFseibans: order, seibanOrder: order,
+        uncheckedFseibans: (op.payload.expectedUncheckedFseibans ?? board.uncheckedFseibans).filter(id => order.includes(id)) };
+    } else if (op.operationType === 'seiban-checks') {
+      const { uncheckedFseibans, alternateChange } = op.payload;
+      if (alternateChange) {
+        const keys = new Set(board.alternatePartKeys);
+        for (const key of alternateChange.keys) {
+          if (alternateChange.checked) keys.add(key); else keys.delete(key);
+        }
+        board = { ...board, alternatePartKeys: [...keys] };
+      } else board = { ...board, uncheckedFseibans };
+    } else if (op.operationType === 'mount-timing') {
+      const { itemId, countingStartedAt } = op.payload;
+      const shift = <T extends BoardBar>(i: T) => i.itemId === itemId ? { ...i, countingStartedAt } : i;
+      board = { ...board, items: board.items.map(shift), testBars: board.testBars?.map(shift) };
+    } else if (op.operationType === 'arrival') {
+      const { itemId, recorded } = op.payload;
+      const date = new Date(op.createdAt + 9 * 3600000).toISOString().slice(0, 10);
+      board = { ...board, items: board.items.map(i => i.itemId !== itemId ? i : { ...i,
+        manualArrivalDate: recorded ? i.manualArrivalDate ?? date : null, arrived: recorded || Boolean(i.arrivedWithoutManual) }) };
+    } else if (op.operationType === 'first-process-arrival') {
+      const { itemId, state } = op.payload;
+      board = { ...board, items: board.items.map(i => i.itemId !== itemId ? i : { ...i,
+        firstProcessState: state, arrived: state ? state === 'arrived' : Boolean(i.arrivedWithoutManual) }) };
+    } else if (op.operationType === 'completion') {
+      const { itemId, intent } = op.payload;
+      const isCompleted = intent === 'complete';
+      board = { ...board, items: board.items.map(i => i.itemId !== itemId ? i : { ...i,
+        isCompleted, completionSource: isCompleted ? 'manual' : null, mountedResourceCd: null, mountedPalletNo: null, countingStartedAt: null }) };
+    } else if (op.operationType === 'overrides') {
+      const patches = new Map(op.payload.items.map(i => [i.itemId, i]));
+      board = { ...board, items: board.items.map(i => {
+        const patch = patches.get(i.itemId);
+        if (!patch) return i;
+        const updated = applyOptimisticOverride(i, patch);
+        return patch.mountedResourceCd === undefined ? updated : { ...updated, mountedResourceCd: patch.mountedResourceCd,
+          mountedPalletNo: patch.mountedPalletNo ?? null, countingStartedAt: patch.mountedResourceCd ? i.countingStartedAt : null };
+      }), testBars: board.testBars?.map(i => {
+        const patch = patches.get(i.itemId);
+        return !patch ? i : { ...i, alternateRank: patch.alternateRank ?? i.alternateRank, resourceCd: patch.resourceCd ?? i.resourceCd };
+      }) };
+    } else if (op.operationType === 'pins') {
       const { pinned } = op.payload;
       const ids = new Set(op.payload.items.map(i => i.itemId));
       board = { ...board, items: board.items.map(i => ids.has(i.itemId) ? { ...i, orderPinned: pinned } : i) };
@@ -33,7 +81,11 @@ export function project(confirmed: Confirmed, operations: readonly Operation[]):
       board = { ...board, items: board.items.map(i => i.itemId === itemId ? { ...i, alternateRank } : i) };
     } else {
       let ids: string[];
-      if (op.operationType === 'resource-order/bulk') {
+      if (op.operationType === 'resource-move') {
+        const { move, items } = op.payload;
+        board = { ...board, items: board.items.map(i => i.itemId === move.itemId ? applyOptimisticOverride(i, move) : i) };
+        ids = items.map(i => i.itemId);
+      } else if (op.operationType === 'resource-order/bulk') {
         ids = op.payload.items.map(i => i.itemId);
       } else {
         const { itemId, targetItemId, placement } = op.payload;
@@ -58,16 +110,29 @@ export function project(confirmed: Confirmed, operations: readonly Operation[]):
   return board;
 }
 
-function versions({ payload: p }: Request) {
+function versions({ payload: p }: Request): PlanningBoardExpectedVersions {
+  if ('expectedCountingStartedAt' in p) return { items: [], expectedCountingStartedAt: p.expectedCountingStartedAt };
+  if ('fseibans' in p || 'uncheckedFseibans' in p) return { sourceRevision: p.sourceRevision, items: [],
+    expectedSeibanOrder: p.expectedSeibanOrder, expectedUncheckedFseibans: p.expectedUncheckedFseibans,
+    expectedAlternatePartKeys: 'alternateChange' in p ? p.expectedAlternatePartKeys : undefined };
   const items = 'items' in p ? p.items : [
     { itemId: p.itemId, itemRevision: p.itemRevision, overrideVersion: p.overrideVersion },
     ...('targetItemId' in p ? [{ itemId: p.targetItemId, itemRevision: p.targetItemRevision, overrideVersion: p.targetOverrideVersion }] : [])
   ];
-  return { sourceRevision: p.sourceRevision, items, laneRevisions: 'laneRevisions' in p ? p.laneRevisions : undefined };
+  return { sourceRevision: 'sourceRevision' in p ? p.sourceRevision : undefined, items,
+    ...('expectedManualArrivalDate' in p ? { expectedManualArrivalDate: p.expectedManualArrivalDate } : {}),
+    ...('expectedFirstProcessState' in p ? { expectedFirstProcessState: p.expectedFirstProcessState } : {}),
+    ...('expectedCompleted' in p ? { expectedCompleted: p.expectedCompleted } : {}),
+    ...('move' in p ? { expectedMountedResourceCd: p.move.expectedMountedResourceCd } : {}),
+    laneRevisions: 'laneRevisions' in p ? p.laneRevisions : undefined };
 }
 
 function overlaps(a: Operation, b: Operation) {
-  return a.siteKey === b.siteKey && (a.targetIds.some(id => b.targetIds.includes(id)) ||
+  if (a.siteKey !== b.siteKey) return false;
+  if (a.operationType.startsWith('seiban-') && b.operationType.startsWith('seiban-')) return true;
+  const other = a.operationType === 'seiban-order' ? b : b.operationType === 'seiban-order' ? a : undefined;
+  if (other && ['resource-order', 'resource-order/bulk', 'resource-move', 'overrides', 'rank'].includes(other.operationType)) return true;
+  return (a.targetIds.some(id => b.targetIds.includes(id)) ||
     (a.plant === b.plant && Object.keys(a.expected.laneRevisions ?? {}).some(key => b.expected.laneRevisions?.[key])));
 }
 
@@ -86,20 +151,53 @@ function sameItemExceptRank(before: BoardBar, after: BoardBar) {
   return true;
 }
 
-function advance(next: Operation, prior: Operation, result: Result, base: Board) {
-  if (next.state !== 'pending' || next.devicePartition !== prior.devicePartition || next.siteKey !== prior.siteKey) return;
+function advance(next: Operation, prior: Operation, result: Result, base: Board, timing?: { from: string; to: string }) {
+  if (next.state !== 'pending' || next.firstSentAt != null || next.devicePartition !== prior.devicePartition || next.siteKey !== prior.siteKey) return;
   if (!overlaps(next, prior) && !result.items.some(row => next.targetIds.includes(row.itemId))) return;
   next.dependencyIds = next.dependencyIds.filter(id => id !== prior.operationId);
   const p = next.payload;
   const sameLaneScope = next.plant === prior.plant && next.category === prior.category;
   const sharedLane = sameLaneScope && prior.operationType === 'resource-order' && 'laneRevisions' in p && Boolean(p.laneRevisions) &&
     Object.entries(p.laneRevisions!).some(([key, value]) => value === prior.expected.laneRevisions?.[key]);
-  if (p.sourceRevision === prior.expected.sourceRevision) p.sourceRevision = result.sourceRevision;
-  if (sameLaneScope && 'laneRevisions' in p && p.laneRevisions) {
-    for (const [key, value] of Object.entries(p.laneRevisions)) {
-      if (value === prior.expected.laneRevisions?.[key] && result.laneRevisions?.[key]) p.laneRevisions[key] = result.laneRevisions[key];
+  if (next.operationType === 'seiban-order' || next.operationType === 'seiban-checks') {
+    const payload = next.payload;
+    const before = prior.expected;
+    if (prior.operationType.startsWith('seiban-') && payload.sourceRevision === before.sourceRevision) {
+      payload.sourceRevision = result.sourceRevision;
+      if (result.seibanOrder && before.expectedSeibanOrder &&
+          JSON.stringify(payload.expectedSeibanOrder) === JSON.stringify(before.expectedSeibanOrder)) {
+        payload.expectedSeibanOrder = result.seibanOrder;
+      }
+      if (result.uncheckedFseibans && before.expectedUncheckedFseibans &&
+          JSON.stringify(payload.expectedUncheckedFseibans) === JSON.stringify(before.expectedUncheckedFseibans)) {
+        payload.expectedUncheckedFseibans = result.uncheckedFseibans;
+      }
+      if ('alternateChange' in payload && result.alternatePartKeys && before.expectedAlternatePartKeys &&
+          JSON.stringify(payload.expectedAlternatePartKeys) === JSON.stringify(before.expectedAlternatePartKeys)) {
+        payload.expectedAlternatePartKeys = result.alternatePartKeys;
+      }
+    }
+  } else if ('sourceRevision' in p && p.sourceRevision === prior.expected.sourceRevision) {
+    p.sourceRevision = result.sourceRevision;
+  }
+  if (next.operationType === 'mount-timing' && prior.operationType === 'mount-timing' && timing &&
+      next.payload.itemId === prior.payload.itemId && next.payload.expectedCountingStartedAt === timing.from) {
+    const delta = Date.parse(next.payload.countingStartedAt) - Date.parse(timing.from);
+    timing.from = next.payload.countingStartedAt;
+    next.payload.expectedCountingStartedAt = timing.to;
+    timing.to = next.payload.countingStartedAt = new Date(Date.parse(timing.to) + delta).toISOString();
+  }
+  const lanes = next.expected.laneRevisions;
+  if (sameLaneScope && lanes) {
+    for (const [key, value] of Object.entries(lanes)) {
+      if (value !== prior.expected.laneRevisions?.[key] || !result.laneRevisions?.[key] ||
+          (result.previousLaneRevisions && result.previousLaneRevisions[key] !== value)) continue;
+      lanes[key] = result.laneRevisions[key];
+      if ('laneRevisions' in p && p.laneRevisions) p.laneRevisions[key] = lanes[key];
     }
   }
+  // The mount and completion state normally already reflect the local projection.
+  // Only rebase a still-matching precondition for the immediate dependent edit.
   const rows: BoardBar[] = [...result.items, ...(result.testBars ?? [])];
   for (const ref of next.expected.items) {
     const row = rows.find(i => i.itemId === ref.itemId);
@@ -112,15 +210,43 @@ function advance(next: Operation, prior: Operation, result: Result, base: Board)
     const provedByLaneRankStep = Boolean(before && before.itemRevision === ref.itemRevision && before.version === ref.overrideVersion &&
       sameItemExceptRank(before, row));
     if (!provedByExpected && !provedByLaneRankStep) continue;
+    if (next.operationType === 'arrival' && prior.operationType === 'arrival' && row.kind !== 'test' &&
+        row.manualArrivalDate !== undefined && prior.expected.expectedManualArrivalDate !== undefined) {
+      const date = new Date(prior.createdAt + 9 * 3600000).toISOString().slice(0, 10);
+      const projected = prior.payload.recorded ? prior.expected.expectedManualArrivalDate ?? date : null;
+      if (next.payload.expectedManualArrivalDate === prior.expected.expectedManualArrivalDate ||
+          next.payload.expectedManualArrivalDate === projected) next.payload.expectedManualArrivalDate = row.manualArrivalDate;
+    }
+    if (next.operationType === 'first-process-arrival' && prior.operationType === 'first-process-arrival' && row.kind !== 'test' &&
+        row.firstProcessState !== undefined && prior.expected.expectedFirstProcessState !== undefined &&
+        next.payload.expectedFirstProcessState === prior.expected.expectedFirstProcessState) {
+      next.payload.expectedFirstProcessState = row.firstProcessState;
+    }
+    if (next.operationType === 'completion' && prior.operationType === 'completion' &&
+        next.payload.expectedCompleted === prior.payload.expectedCompleted && row.kind !== 'test') {
+      next.payload.expectedCompleted = row.isCompleted;
+    }
+    if (prior.operationType === 'overrides' && row.kind !== 'test') {
+      const change = prior.payload.items.find(i => i.itemId === ref.itemId);
+      const target = next.operationType === 'overrides' ? next.payload.items.find(i => i.itemId === ref.itemId)
+        : next.operationType === 'resource-move' && next.payload.move.itemId === ref.itemId ? next.payload.move : undefined;
+      if (target && change?.mountedResourceCd !== undefined && target.expectedMountedResourceCd === change.expectedMountedResourceCd &&
+          row.mountedResourceCd === change.mountedResourceCd) target.expectedMountedResourceCd = row.mountedResourceCd;
+    }
     if ('targetItemId' in p && p.targetItemId === ref.itemId) {
       p.targetItemRevision = row.itemRevision;
       p.targetOverrideVersion = row.version;
     } else {
       const item = 'items' in p ? p.items.find(i => i.itemId === ref.itemId) : p;
-      if (item) { item.itemRevision = row.itemRevision; item.overrideVersion = row.version; }
+      if ('move' in p && p.move.itemId === ref.itemId) {
+        p.move.itemRevision = row.itemRevision;
+        p.move.overrideVersion = row.version;
+      }
+      if (item && 'itemRevision' in item) { item.itemRevision = row.itemRevision; item.overrideVersion = row.version; }
     }
   }
   next.expected = versions(next);
+  if (next.operationType === 'completion' || next.operationType === 'mount-timing') next.expected.laneRevisions = lanes;
   next.updatedAt = Date.now();
 }
 
@@ -167,10 +293,22 @@ export function createPlanningBoardOutbox(devicePartition: string, options: {
     const { board, completionFilter, dueSource, ...request } = structuredClone(input);
     const key = scopeKey(request);
     const now = Date.now();
+    if (request.operationType === 'seiban-order' || request.operationType === 'seiban-checks') {
+      request.payload.expectedSeibanOrder ??= board.registeredFseibans;
+      if (request.operationType === 'seiban-checks' && request.payload.alternateChange) {
+        request.payload.expectedAlternatePartKeys ??= board.alternatePartKeys ?? [];
+      }
+    }
     const expected = versions(request);
     if (request.devicePartition !== devicePartition || board.siteKey !== request.siteKey || board.nextCursor != null ||
-        (request.operationType !== 'pins' && !Object.keys(expected.laneRevisions ?? {}).length)) throw new PlanningBoardOutboxPreconditionError('確定版を取得してください');
+        (['resource-order/bulk', 'resource-order', 'rank', 'overrides', 'resource-move'].includes(request.operationType) && !Object.keys(expected.laneRevisions ?? {}).length)) throw new PlanningBoardOutboxPreconditionError('確定版を取得してください');
     await commit(data => {
+      if (request.operationType === 'completion' || request.operationType === 'mount-timing') {
+        const current = project({ ...request, board: data.bases[key] ?? board }, data.operations);
+        const row = current.items.find(i => i.itemId === request.payload.itemId) ?? current.testBars?.find(i => i.itemId === request.payload.itemId);
+        const lane = row && grindingPlanningBoardLaneKey(row.kind === 'test' ? row.resourceCd : row.effectiveResourceCd ?? row.originalResourceCd);
+        if (lane && board.laneRevisions?.[lane]) expected.laneRevisions = { [lane]: board.laneRevisions[lane] };
+      }
       const op: Operation = { ...request, schemaVersion: 1, sequence: ++data.sequence, operationId: crypto.randomUUID(),
         expected, dependencyIds: [], state: 'pending', createdAt: now, updatedAt: now, attempts: 0 };
       op.dependencyIds = data.operations.filter(o => overlaps(o, op)).map(o => o.operationId);
@@ -253,10 +391,20 @@ export function createPlanningBoardOutbox(devicePartition: string, options: {
               : target.laneRevisions;
             return {
               ...target,
-              sourceRevision: full || target.sourceRevision === op.expected.sourceRevision ? result.sourceRevision : target.sourceRevision,
+              ...(full && result.seibanOrder ? { registeredFseibans: result.seibanOrder, seibanOrder: result.seibanOrder } : {}),
+              ...(full && result.uncheckedFseibans ? { uncheckedFseibans: result.uncheckedFseibans } : {}),
+              ...(full && result.alternatePartKeys ? { alternatePartKeys: result.alternatePartKeys } : {}),
+              sourceRevision: full && result.seibanOrder && result.uncheckedFseibans ? result.sourceRevision : target.sourceRevision,
               items: target.items.map(i => {
                 const updated = rows.get(i.itemId);
                 if (!updated) return i;
+                if (op.operationType === 'arrival' && (i.manualArrivalDate ?? null) === op.expected.expectedManualArrivalDate) {
+                  return { ...i, manualArrivalDate: updated.manualArrivalDate, arrived: Boolean(updated.manualArrivalDate || i.arrivedWithoutManual) };
+                }
+                if (op.operationType === 'first-process-arrival' && (i.firstProcessState ?? null) === op.expected.expectedFirstProcessState) {
+                  return { ...i, firstProcessState: updated.firstProcessState, arrived: updated.arrived };
+                }
+                if (op.operationType === 'arrival' || op.operationType === 'first-process-arrival') return i;
                 if (full) return updated;
                 const proved = provedItems.get(i.itemId);
                 return proved && proved.itemRevision === i.itemRevision && proved.overrideVersion === i.version ? updated : i;
@@ -273,7 +421,9 @@ export function createPlanningBoardOutbox(devicePartition: string, options: {
             else if (otherBoard.siteKey === op.siteKey) d.bases[otherKey] = updateBoard(otherBoard, false);
           }
           d.operations = d.operations.filter(o => o.operationId !== operationId);
-          for (const next of d.operations) if (next.sequence > op.sequence) advance(next, op, result, base);
+          const timing = op.operationType === 'mount-timing' && result.countingStartedAt
+            ? { from: op.payload.countingStartedAt, to: result.countingStartedAt } : undefined;
+          for (const next of d.operations) if (next.sequence > op.sequence) advance(next, op, result, base, timing);
         });
       }
     });

@@ -258,7 +258,7 @@ export const PlanningBoardSeibanShelf = memo(forwardRef<HTMLDivElement, Props>(f
       const target = batch.targetId ? bars.get(batch.targetId) : null;
       if (!bar || bar.item.kind === 'test' || bar.item.isCompleted || batch.targetId && !target) { cancelPlacement(); return; }
       if (atDestination(bar, batch)) { setSelected(current => { const next = new Set(current); next.delete(id); return next; }); continue; }
-      if (!gate.attempt()) { cancelPlacement(); return; }
+      if (!gate.attemptLocal()) { cancelPlacement(); return; }
       batch.waiting = { id, signature: signature(bar) };
       batch.sawPending = false;
       // Cutting has no arrival; grinding remembers the origin only when placing recorded no arrival to undo.
@@ -381,7 +381,7 @@ export const PlanningBoardSeibanShelf = memo(forwardRef<HTMLDivElement, Props>(f
     const current = drag.current;
     if (!current || current.pointerId !== event.pointerId || !getDrop || !onDragPreview) return;
     if (!current.active && Math.hypot(event.clientX - current.x, event.clientY - current.y) < 8) return;
-    if (!current.active && !gate.attempt()) { suppressClick.current = true; clearDrag(); return; }
+    if (!current.active && !gate.attemptLocal()) { suppressClick.current = true; clearDrag(); return; }
     const starting = !current.active;
     current.active = true;
     suppressClick.current = true;

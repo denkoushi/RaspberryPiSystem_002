@@ -125,7 +125,7 @@ export function useUpdateKioskGrindingPlanningBoardResourceOrderBulk(options?: {
 export function useUpdateKioskGrindingPlanningBoardSeibanOrder(options?: { invalidateOnSuccess?: boolean }) {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: updateKioskGrindingPlanningBoardSeibanOrder,
+    mutationFn: (payload: Parameters<typeof updateKioskGrindingPlanningBoardSeibanOrder>[0]) => updateKioskGrindingPlanningBoardSeibanOrder(payload),
     onSuccess: () => {
       if (options?.invalidateOnSuccess === false) return;
       void queryClient.invalidateQueries({ queryKey: productionScheduleQueryKeys.grindingPlanningBoardAll });

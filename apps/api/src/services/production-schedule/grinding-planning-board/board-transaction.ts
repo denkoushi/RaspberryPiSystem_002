@@ -1,4 +1,5 @@
 import { Prisma } from '@prisma/client';
+import type { GrindingPlanningBoardMountTimingResponse } from '@raspi-system/shared-types';
 
 import { ApiError } from '../../../lib/errors.js';
 import { prisma } from '../../../lib/prisma.js';
@@ -14,7 +15,17 @@ export type BoardOperation = Identity & Pick<OperationRequest, 'operationType' |
 
 type Item = { itemId: string; itemRevision: string };
 export type BoardRevisionInput = {
-  sourceRevision: string;
+  sourceRevision?: string;
+  expectedManualArrivalDate?: string | null;
+  manualArrivalDate?: string | null;
+  expectedFirstProcessState?: string | null;
+  firstProcessState?: string | null;
+  expectedSeibanOrder?: string[];
+  seibanOrder?: string[];
+  expectedUncheckedFseibans?: string[];
+  uncheckedFseibans?: string[];
+  expectedAlternatePartKeys?: string[];
+  alternatePartKeys?: string[];
   laneRevisions?: Record<string, string>;
   items?: Item[];
   testBars?: Item[];
@@ -22,11 +33,25 @@ export type BoardRevisionInput = {
   itemRevision?: string;
 };
 
-export function revisionMap(result: BoardRevisionInput) {
-  const revisions: Record<string, string> = { board: result.sourceRevision };
+export function setRevision(values: string[]) {
+  return JSON.stringify([...new Set(values)].sort());
+}
+
+export function revisionMap(result: BoardRevisionInput, expected = false) {
+  const revisions: Record<string, string> = result.sourceRevision ? { board: result.sourceRevision } : {};
   for (const [lane, revision] of Object.entries(result.laneRevisions ?? {})) revisions['lane:' + lane] = revision;
   for (const item of [...result.items ?? [], ...result.testBars ?? []]) revisions['item:' + item.itemId] = item.itemRevision;
   if (result.itemId && result.itemRevision) revisions['item:' + result.itemId] = result.itemRevision;
+  const date = expected ? result.expectedManualArrivalDate : result.manualArrivalDate;
+  const first = expected ? result.expectedFirstProcessState : result.firstProcessState;
+  if (result.itemId && date !== undefined) revisions['arrival:' + result.itemId] = JSON.stringify(date);
+  if (result.itemId && first !== undefined) revisions['first-process-arrival:' + result.itemId] = JSON.stringify(first);
+  const order = expected ? result.expectedSeibanOrder : result.seibanOrder;
+  const checks = expected ? result.expectedUncheckedFseibans : result.uncheckedFseibans;
+  const alternate = expected ? result.expectedAlternatePartKeys : result.alternatePartKeys;
+  if (order) revisions['seiban:order'] = JSON.stringify(order);
+  if (checks) revisions['seiban:checks'] = setRevision(checks);
+  if (alternate) revisions['seiban:alternate'] = setRevision(alternate);
   return revisions;
 }
 
@@ -50,7 +75,7 @@ export async function replayOperation(op: BoardOperation, tx: Prisma.Transaction
 
 const options = { isolationLevel: Prisma.TransactionIsolationLevel.ReadCommitted, timeout: 30000, maxWait: 15000 };
 
-export async function boardTransaction<T extends BoardRevisionInput | null>(
+export async function boardTransaction<T extends BoardRevisionInput | GrindingPlanningBoardMountTimingResponse | null>(
   op: BoardOperation | undefined, write: (tx: Prisma.TransactionClient) => Promise<T>
 ): Promise<T> {
   if (!op) return prisma.$transaction(write, options);
@@ -65,7 +90,7 @@ export async function boardTransaction<T extends BoardRevisionInput | null>(
       const result = await write(tx);
       // A null probe releases board locks before the mixed-lane writer takes over.
       if (!result) return result;
-      const revisions = revisionMap(result);
+      const revisions: Record<string, string> = 'countingStartedAt' in result ? {} : revisionMap(result);
       // Responses also contain untouched neighbours and test bars from other lanes.
       const targetKeys = Object.keys(op.expected).filter(key => revisions[key] && revisions[key] !== op.expected[key]);
       inserting = true;

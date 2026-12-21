@@ -55,12 +55,14 @@ export function createPlanningBoardSeibanActions({
     projectOrder: (order: string[]) => string[], additions?: string[],
     onAccepted?: () => void, onRejected?: () => void
   ): Promise<boolean> => {
-    if (gate && !gate.attempt()) return Promise.resolve(false);
+    if (gate && !gate.attemptLocal()) return Promise.resolve(false);
     if (!data || !scopeReady || writeBlocked || allocation === 'original') return Promise.resolve(false);
     setOrderRegistrationError(null);
     return new Promise((resolve) => {
       const nextOrder = projectOrder(registeredFseibans);
-      const accepted = enqueueWrite({ label: '製番順', itemIds: [], seibans: [...new Set([...registeredFseibans, ...nextOrder])], order: true, guardOrder: true,
+      const accepted = enqueueWrite({ localRequest: { operationType: 'seiban-order', payload: { sourceRevision: data.sourceRevision,
+        expectedUncheckedFseibans: data.uncheckedFseibans ?? data.excelNonMachineFseibans ?? [],
+        fseibans: additions ?? nextOrder, addByDueDate: Boolean(additions) } }, label: '製番順', itemIds: [], seibans: [...new Set([...registeredFseibans, ...nextOrder])], order: true, guardOrder: true,
         apply: (display) => ({ ...display, order: projectOrder(display.order) }),
         save: async (context) => {
           const save = () => updateOrder.mutateAsync({ sourceRevision: context.sourceRevision, ...(context.expectedUncheckedFseibans ? { expectedUncheckedFseibans: context.expectedUncheckedFseibans } : {}), ...(additions ? { fseibans: additions, addByDueDate: true } : { fseibans: projectOrder(context.order) }) });

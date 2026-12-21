@@ -5,6 +5,7 @@ export type PlanningBoardAlternateChange = NonNullable<GrindingPlanningBoardSeib
 
 /** The seiban-check write: board visibility, or (with alternateChange) only the alternate-mode part checks. */
 export function planningBoardCheckWrite(options: {
+  sourceRevision?: string;
   uncheckedFseibans: readonly string[];
   nextUncheckedFseibans: string[];
   alternateChange?: PlanningBoardAlternateChange;
@@ -14,6 +15,8 @@ export function planningBoardCheckWrite(options: {
   const { nextUncheckedFseibans, alternateChange } = options;
   const checked = options.uncheckedFseibans.filter((value) => !nextUncheckedFseibans.includes(value));
   return {
+    localRequest: { operationType: 'seiban-checks', payload: { sourceRevision: options.sourceRevision ?? '',
+      expectedUncheckedFseibans: [...options.uncheckedFseibans], uncheckedFseibans: nextUncheckedFseibans, alternateChange } },
     affectsLoad: false, label: alternateChange ? '交互' : '製番チェック',
     itemIds: [], seibans: checked, order: true, guardOrder: true,
     apply: (display) => {
