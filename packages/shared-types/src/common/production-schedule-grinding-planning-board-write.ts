@@ -12,6 +12,7 @@ import type {
   SessakuPieceQuantityWarning,
   GrindingPlanningBoardRequiredMinutesSource,
   ProductionScheduleSameModelResourceGroup,
+  GrindingPlanningBoardResourceMinutesResponse,
   GrindingPlanningBoardResourcePartMinutesSnapshot,
   GrindingPlanningBoardResourcePartOpMinutes,
 } from './production-schedule-grinding-planning-board.js';
@@ -295,6 +296,7 @@ export interface GrindingPlanningBoardArrivalResponse {
   manualArrivalDate: string | null;
 }
 export interface SessakuPiecesSplitRequest {
+  laneCategory?: GrindingPlanningBoardCategory;
   dueSource?: 'excel' | 'scaw';
   parentItemId: string;
   targetPieceId?: string;
@@ -303,6 +305,7 @@ export interface SessakuPiecesSplitRequest {
   itemRevision: string;
 }
 export interface SessakuPiecesMergeRequest {
+  laneCategory?: GrindingPlanningBoardCategory;
   dueSource?: 'excel' | 'scaw';
   parentItemId: string;
   pieceIds: string[];
@@ -310,6 +313,7 @@ export interface SessakuPiecesMergeRequest {
   itemRevisions: Record<string, string>;
 }
 export interface SessakuPieceOpSplitRequest {
+  laneCategory?: GrindingPlanningBoardCategory;
   dueSource?: 'excel' | 'scaw';
   itemId: string;
   fromOpNo: number;
@@ -332,6 +336,7 @@ export type SessakuPieceOpSplitResponse = SessakuPiecesMutationResponse;
 export type SessakuPieceOpMergeResponse = SessakuPiecesMutationResponse;
 
 export interface SessakuPieceCompletionRequest {
+  laneCategory?: GrindingPlanningBoardCategory;
   itemId?: string;
   dueSource?: 'excel' | 'scaw';
   intent: 'complete' | 'incomplete';
@@ -339,6 +344,11 @@ export interface SessakuPieceCompletionRequest {
   itemRevision: string;
 }
 export interface SessakuPiecesMutationResponse {
+  laneRevisions?: GrindingPlanningBoardLaneRevisions;
+  previousLaneRevisions?: GrindingPlanningBoardLaneRevisions;
+  resourceMinutes?: GrindingPlanningBoardResourceMinutesResponse;
+  previousItemRevisions?: Record<string, string>;
+  parentItem?: GrindingPlanningBoardItem;
   /** 変更前の ID（選択を外すためのもの） */
   affectedItemIds?: string[];
   parentItemId: string;

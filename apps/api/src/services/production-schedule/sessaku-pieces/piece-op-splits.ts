@@ -22,7 +22,7 @@ export async function writePieceOpSplit(tx: Prisma.TransactionClient, c: PieceOp
     assertCuttingPieceSet(c.set);
     const piece = c.set?.pieces.find((candidate) => candidate.id === pieceId);
     const item = c.current.pieces.find((candidate) => candidate.itemId === params.itemId);
-    assertRevision(item, params.itemRevision);
+    assertRevision(item, params.itemRevision, params.itemId);
     if (!piece || !c.set || !item) conflict();
     if (c.external) conflict('EXTERNALLY_COMPLETED_ITEM');
     if (c.set.quantityWarning) conflict('PIECE_QUANTITY_CONFLICT');

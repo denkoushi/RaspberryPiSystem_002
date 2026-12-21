@@ -5,6 +5,7 @@ import { applyOptimisticOverride } from '../planningBoardPageModel';
 import { samePlanningBoardReorderBand } from '../planningBoardReorderBand';
 import { resolveGrindingPlanningBoardResource, sortGrindingPlanningBoardItems, sortMixedPlanningBoardLane } from '../sortGrindingPlanningBoardItems';
 
+import { acceptPiece, advancePiece, pieceOverlap, pieceVersions, projectPiece, structural, type PieceData, type PieceResult } from './planningBoardOutboxPieces';
 import { acceptAdvanced, pruneTestBars, projectAdvanced, resolveAliases, sameItemExceptRank, type AdvancedData } from './planningBoardOutboxTestBars';
 
 import type {
@@ -14,7 +15,7 @@ import type {
 } from '@raspi-system/shared-types';
 import type { DBSchema } from 'idb';
 
-export type Result = GrindingPlanningBoardOverridesResponse & {
+export type Result = GrindingPlanningBoardOverridesResponse & PieceResult & {
   scopeRevision?: string; sourceGenerationToken?: string; pair?: PlanningPairRecord;
   testBar?: GrindingPlanningBoardTestBar; nextTestBarSequence?: number;
   seibanOrder?: string[]; uncheckedFseibans?: string[]; alternatePartKeys?: string[]; countingStartedAt?: string;
@@ -33,7 +34,8 @@ export function project(confirmed: Confirmed, operations: readonly Operation[]):
   for (const op of operations.filter(o => sameScope(o, confirmed)).sort((a, b) => a.sequence - b.sequence)) {
     if (seen.has(op.operationId)) continue;
     seen.add(op.operationId);
-    if (op.operationType === 'seiban-order') {
+    if ('fhincd' in op.payload) board = projectPiece(board, op);
+    else if (op.operationType === 'seiban-order') {
       const { fseibans, addByDueDate } = op.payload;
       const order = addByDueDate ? [...new Set([...board.registeredFseibans, ...fseibans])] : fseibans;
       board = { ...board, registeredFseibans: order, seibanOrder: order,
@@ -116,12 +118,13 @@ export function project(confirmed: Confirmed, operations: readonly Operation[]):
       const ranks = new Map(ids.map((id, i) => [id, i + 1]));
       const rank = <T extends { itemId: string }>(i: T) => ranks.has(i.itemId) ? { ...i, alternateRank: ranks.get(i.itemId)! } : i;
       board = { ...board, items: board.items.map(rank), testBars: board.testBars?.map(rank) };
-    } else board = projectAdvanced(board, op);
+    } else board = projectAdvanced(board, op as Operation & import('@raspi-system/shared-types').PlanningBoardAdvancedRequest);
   }
   return board;
 }
 
 function versions({ payload: p }: Request): PlanningBoardExpectedVersions {
+  if ('fhincd' in p) return pieceVersions(p);
   if ('scopeRevision' in p) return { items: [], scopeRevision: p.scopeRevision, sourceGenerationToken: p.sourceGenerationToken };
   if ('expectedMemberships' in p) return { items: [], expectedMemberships: p.expectedMemberships };
   if ('tempId' in p) return { sourceRevision: p.sourceRevision, laneRevisions: p.laneRevisions, items: p.afterItem ? [p.afterItem] : [] };
@@ -150,6 +153,7 @@ function validProcess(op: Scope & Request) {
 
 function overlaps(a: Operation, b: Operation) {
   if (a.siteKey !== b.siteKey) return false;
+  if (pieceOverlap(a, b)) return true;
   if (a.operationType === 'due-scope' && b.operationType === 'due-scope' && a.payload.fseiban === b.payload.fseiban) return true;
   if (a.operationType.startsWith('seiban-') && b.operationType.startsWith('seiban-')) return a.category === b.category;
   const other = a.operationType === 'seiban-order' ? b : b.operationType === 'seiban-order' ? a : undefined;
@@ -161,9 +165,13 @@ function overlaps(a: Operation, b: Operation) {
 
 function advance(next: Operation, prior: Operation, result: Result, base: Board, timing?: { from: string; to: string }) {
   if (next.state !== 'pending' || next.firstSentAt != null || next.devicePartition !== prior.devicePartition || next.siteKey !== prior.siteKey) return;
-  if (prior.operationType !== 'due-scope' && !next.dependencyIds.includes(prior.operationId) && !overlaps(next, prior) && !result.items.some(row => next.targetIds.includes(row.itemId))) return;
+  const pieceLane = !!result.pieceResult && next.plant === prior.plant && next.category === prior.category &&
+    Object.entries(next.expected.laneRevisions ?? {}).some(([key, rev]) => result.previousLaneRevisions?.[key] === rev);
+  if (!pieceLane && prior.operationType !== 'due-scope' && !next.dependencyIds.includes(prior.operationId) && !overlaps(next, prior) && !result.items.some(row => next.targetIds.includes(row.itemId))) return;
   next.dependencyIds = next.dependencyIds.filter(id => id !== prior.operationId);
+  advancePiece(next, prior, result);
   const p = next.payload;
+  if ('fhincd' in p) return;
   if ('scopeRevision' in p && prior.operationType === 'due-scope' && p.fseiban === prior.payload.fseiban &&
       p.scopeRevision === prior.payload.scopeRevision && p.sourceGenerationToken === result.sourceGenerationToken && result.scopeRevision) {
     p.scopeRevision = result.scopeRevision;
@@ -207,8 +215,9 @@ function advance(next: Operation, prior: Operation, result: Result, base: Board,
   const lanes = next.expected.laneRevisions;
   if (sameLaneScope && lanes) {
     for (const [key, value] of Object.entries(lanes)) {
-      if (!result.laneRevisions?.[key] || (prior.operationType !== 'due-scope' && value !== prior.expected.laneRevisions?.[key]) ||
-          ((prior.operationType === 'due-scope' || result.previousLaneRevisions) && result.previousLaneRevisions?.[key] !== value)) continue;
+      const usePrevious = prior.operationType === 'due-scope' || 'fhincd' in prior.payload;
+      if (!result.laneRevisions?.[key] || (!usePrevious && value !== prior.expected.laneRevisions?.[key]) ||
+          ((usePrevious || result.previousLaneRevisions) && result.previousLaneRevisions?.[key] !== value)) continue;
       lanes[key] = result.laneRevisions[key];
       if ('laneRevisions' in p && p.laneRevisions) p.laneRevisions[key] = lanes[key];
     }
@@ -222,7 +231,9 @@ function advance(next: Operation, prior: Operation, result: Result, base: Board,
     const expected = prior.expected.items.find(i => i.itemId === ref.itemId);
     const provedByDue = prior.operationType === 'due-scope' && 'previousItemRevision' in row && 'previousOverrideVersion' in row &&
       row.previousItemRevision === ref.itemRevision && row.previousOverrideVersion === ref.overrideVersion;
-    const provedByExpected = provedByDue || Boolean(expected && expected.itemRevision === ref.itemRevision && expected.overrideVersion === ref.overrideVersion);
+    const provedByPiece = 'fhincd' in prior.payload && result.previousItemRevisions?.[ref.itemId] !== undefined &&
+      result.previousItemRevisions[ref.itemId] === ref.itemRevision;
+    const provedByExpected = provedByPiece || provedByDue || Boolean(expected && expected.itemRevision === ref.itemRevision && expected.overrideVersion === ref.overrideVersion);
     const before = !provedByExpected && sharedLane
       ? (base.items.find(i => i.itemId === ref.itemId) ?? base.testBars?.find(i => i.itemId === ref.itemId))
       : undefined;
@@ -270,7 +281,7 @@ function advance(next: Operation, prior: Operation, result: Result, base: Board,
   next.updatedAt = Date.now();
 }
 
-export type OutboxData = AdvancedData & { sequence: number; operations: Operation[]; bases: Record<string, Board>; baseQueries?: Record<string, BaseQuery> };
+export type OutboxData = PieceData & AdvancedData & { sequence: number; operations: Operation[]; bases: Record<string, Board>; baseQueries?: Record<string, BaseQuery> };
 type PairParts = Array<{ partName: string; partCode: string }>;
 interface OutboxDB extends DBSchema {
   devices: { key: string; value: OutboxData | PairParts };
@@ -346,6 +357,32 @@ export function createPlanningBoardOutbox(devicePartition: string, options: {
       }
       const op: Operation = { ...request, schemaVersion: 1, sequence: ++data.sequence, operationId: crypto.randomUUID(),
         expected, dependencyIds: [], state: 'pending', createdAt: now, updatedAt: now, attempts: 0 };
+      if ('fhincd' in op.payload) {
+        const p = op.payload;
+        const cds = data.resourceMinutes?.[op.siteKey]?.sameModelResourceGroups?.find(group =>
+          'resourceCd' in p && group.resourceCds.includes(p.resourceCd))?.resourceCds;
+        const related = board.items.filter(i => 'parentItemId' in p ? (i.parentItemId ?? i.itemId) === p.parentItemId :
+          i.fhincd?.trim() === p.fhincd && (cds ?? [p.resourceCd]).includes(i.opSplitSourceResourceCd ?? i.effectiveResourceCd ?? i.originalResourceCd ?? ''));
+        op.targetIds = [...new Set([...op.targetIds, ...related.map(i => i.itemId)])];
+      }
+      const stale = data.staleBoardParts?.[op.siteKey];
+      if (stale && op.operationType !== 'resource-minutes/value') {
+        const parts = new Set(board.items.filter(i => op.targetIds.includes(i.itemId)).map(i => i.fhincd?.trim()));
+        if ('fhincd' in op.payload) parts.add(op.payload.fhincd.trim());
+        const freshSeq = data.freshBoardSnapshots?.[key]?.[board.snapshotId] ?? 0;
+        for (const part of parts) {
+          if (!part || !Object.hasOwn(stale, part)) continue;
+          if (freshSeq < stale[part]!) throw new PlanningBoardOutboxPreconditionError('保存中…');
+        }
+      }
+      if (data.operations.some(o => {
+        if (o.siteKey !== op.siteKey) return false;
+        if (structural(o)) return overlaps(o, op);
+        if (o.operationType !== 'resource-minutes/value' || (op.operationType === 'resource-minutes/value' && !structural(op))) return false;
+        const part = o.payload.fhincd.trim();
+        return overlaps(o, op) || board.items.some(i => i.fhincd?.trim() === part &&
+          (op.targetIds.includes(i.itemId) || op.expected.items.some(ref => ref.itemId === i.itemId)));
+      })) throw new PlanningBoardOutboxPreconditionError('保存中…');
       resolveAliases(data, op);
       if (op.operationType === 'test-bar/restore') {
         const deleted = data.deletedBars?.[op.payload.id];
@@ -422,16 +459,24 @@ export function createPlanningBoardOutbox(devicePartition: string, options: {
         }
         await commit(d => {
           const base = d.bases[key];
+          if (op.operationType === 'resource-minutes/value') {
+            const stale = (d.staleBoardParts ??= {})[op.siteKey] ??= {};
+            stale[op.payload.fhincd.trim()] = ++d.sequence;
+          }
+          if (result.minutesResult) (d.resourceMinutes ??= {})[op.siteKey] = result.minutesResult;
           acceptAdvanced(d, op, result, base);
           const rows = new Map(result.items.map(item => [item.itemId, item]));
           const provedItems = new Map(op.expected.items.map(item => [item.itemId, item]));
           const updateBoard = (target: Board, full: boolean): Board => {
+            target = acceptPiece(target, op, result);
             if (op.operationType === 'due-scope') target = projectAdvanced(target, op);
             const allowedResources = target.resources
               ? new Set([...target.resources, ...(target.testBars ?? []).map(b => b.resourceCd)]) : undefined;
+            const checkedLanes = Boolean(result.previousLaneRevisions);
             const nextLanes = target.laneRevisions && result.laneRevisions
               ? Object.fromEntries(Object.entries(target.laneRevisions).map(([lane, rev]) => [
-                lane, full || rev === op.expected.laneRevisions?.[lane] ? (result.laneRevisions![lane] ?? rev) : rev
+                lane, (full && !checkedLanes) || rev === op.expected.laneRevisions?.[lane] || rev === result.previousLaneRevisions?.[lane]
+                  ? (result.laneRevisions![lane] ?? rev) : rev
               ]))
               : target.laneRevisions;
             return {
@@ -443,7 +488,7 @@ export function createPlanningBoardOutbox(devicePartition: string, options: {
               sourceRevision: full && (result.testBar || (result.seibanOrder && result.uncheckedFseibans)) ? result.sourceRevision : target.sourceRevision,
               items: target.items.map(i => {
                 const updated = rows.get(i.itemId);
-                if (!updated) return i;
+                if (!updated || result.pieceResult) return i;
                 if (op.operationType === 'arrival' && (i.manualArrivalDate ?? null) === op.expected.expectedManualArrivalDate) {
                   return { ...i, manualArrivalDate: updated.manualArrivalDate, arrived: Boolean(updated.manualArrivalDate || i.arrivedWithoutManual) };
                 }
@@ -457,7 +502,7 @@ export function createPlanningBoardOutbox(devicePartition: string, options: {
                 const proved = provedItems.get(i.itemId);
                 return proved && proved.itemRevision === i.itemRevision && proved.overrideVersion === i.version ? updated : i;
               }),
-              laneRevisions: full ? { ...target.laneRevisions, ...result.laneRevisions } : nextLanes,
+              laneRevisions: full && !checkedLanes ? { ...target.laneRevisions, ...result.laneRevisions } : nextLanes,
               testBars: full && result.testBar?.deletedAt
                 ? [...(result.testBars ?? target.testBars ?? []).filter(b => b.itemId !== result.testBar!.itemId &&
                   (!allowedResources || allowedResources.has(b.resourceCd))), result.testBar]
@@ -490,5 +535,19 @@ export function createPlanningBoardOutbox(devicePartition: string, options: {
     const parts = await (await db).get('devices', partsKey(site, plant));
     return Array.isArray(parts) ? parts : [];
   }
-  return { enqueue, read, replay, savePairs, savePairParts, readPairParts, close: async () => (await db).close() };
+  const saveMinutes = (value: NonNullable<PieceData['resourceMinutes']>[string]) => commit(d => {
+    if (value.siteKey && !d.operations.some(op => op.siteKey === value.siteKey && op.operationType === 'resource-minutes/value')) (d.resourceMinutes ??= {})[value.siteKey] = value;
+  });
+  const markBoardFresh = (scope: string, snapshotId: string, staleSeq: number) => commit(d => {
+    const staleSites = d.staleBoardParts;
+    if (!staleSites || !Object.values(staleSites).some(parts => Object.keys(parts).length > 0)) return;
+    const scopeSnapshots = (d.freshBoardSnapshots ??= {})[scope] ??= {};
+    if ((scopeSnapshots[snapshotId] ?? 0) >= staleSeq) return;
+    scopeSnapshots[snapshotId] = staleSeq;
+    const keys = Object.keys(scopeSnapshots);
+    if (keys.length > 16) {
+      for (const old of keys.slice(0, keys.length - 16)) delete scopeSnapshots[old];
+    }
+  });
+  return { saveMinutes, markBoardFresh, enqueue, read, replay, savePairs, savePairParts, readPairParts, close: async () => (await db).close() };
 }

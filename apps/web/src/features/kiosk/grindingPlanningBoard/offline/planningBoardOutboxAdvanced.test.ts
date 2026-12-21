@@ -4,7 +4,8 @@ import { beforeEach, expect, it, vi } from 'vitest';
 import { api } from '../../../../api/http';
 
 import { sendAdvanced } from './planningBoardAdvancedReplay';
-import { createPlanningBoardOutbox, project, scopeKey } from './planningBoardOutbox';
+import { createPlanningBoardOutbox, PlanningBoardOutboxPreconditionError, project, scopeKey } from './planningBoardOutbox';
+import { projectMinutes } from './planningBoardOutboxPieces';
 import { projectDueDetail, projectPairs, pruneTestBars, resolveAliases } from './planningBoardOutboxTestBars';
 
 import type { Confirmed, OutboxData, Result } from './planningBoardOutbox';
@@ -271,4 +272,186 @@ it('filters unrelated bars on delete and restores a tombstone after reload and a
   pruneTestBars(stored!);
   expect(stored!.deletedBars).toEqual({});
   expect(stored!.testBarIds).toEqual({});
+});
+
+const piece = { parentItemId: 'parent', fhincd: 'F', itemRevision: 'v1', expectedPieceSetVersion: 1 };
+const item = { ...piece, itemId: 'i' };
+const done = { ...item, pieceId: 'p', intent: 'complete' as const };
+const minutes = { resourceCd: 'A', fhincd: 'F', perUnitMinutes: 4, setupMinutes: 2, expectedMinutes: null, expectedOpIds: [] };
+const changes: PlanningBoardOperationRequest[] = [
+  { operationType: 'piece/split', payload: { ...piece, quantities: [1, 1] } },
+  { operationType: 'piece/merge', payload: { ...piece, pieceIds: ['p', 'q'], itemRevisions: { i: 'v1' } } },
+  { operationType: 'piece/ops-split', payload: { ...item, fromOpNo: 2 } },
+  { operationType: 'piece/ops-merge', payload: item },
+  { operationType: 'piece/ops-clear', payload: { ...item, scope: 'piece' } },
+  { operationType: 'piece/ops-configure', payload: { ...item, resourceCd: 'A', minutes: [4], expectedMinutes: null, expectedOpIds: [] } },
+  { operationType: 'resource-minutes/value', payload: { ...minutes, ops: [{ opNo: 1, minutes: 4 }] } }
+];
+it.each(changes)('restores $operationType and blocks dependent writes through conflict', async request => {
+  await enqueue(request, ['i']);
+  const [saved] = (await open().read()).operations;
+  expect(saved.operationType).toBe(request.operationType);
+  if (!('fhincd' in request.payload)) throw new Error();
+  const body = saved.operationType === 'resource-minutes/value'
+    ? { siteKey: 's', values: [], savedOpIds: ['op'], savedMinutes: null }
+    : { parentItemId: 'parent', pieces: [], pieceSetVersion: 2 };
+  const method = saved.operationType === 'resource-minutes/value' ? api.put : api.post;
+  vi.mocked(method).mockResolvedValueOnce({ data: body });
+  if (saved.operationType === 'resource-minutes/value' || saved.operationType === 'piece/split' ||
+      saved.operationType === 'piece/merge' || saved.operationType === 'piece/ops-split' || saved.operationType === 'piece/ops-merge' ||
+      saved.operationType === 'piece/ops-clear' || saved.operationType === 'piece/ops-configure') {
+    await sendAdvanced(saved, 's0');
+    expect(method).toHaveBeenLastCalledWith(expect.stringContaining(saved.operationType.replace('piece/', 'pieces/').replace('ops-', 'ops/')),
+      expect.any(Object), { headers: { 'x-planning-board-operation-id': saved.operationId } });
+  }
+  await expect(enqueue({ operationType: 'piece/completion', payload: done }, ['i'])).rejects.toThrow();
+  send.mockRejectedValueOnce({ response: { status: 409, data: { errorCode: 'STALE_SESSAKU_PIECES' } } });
+  await open().replay();
+  expect((await open().read()).operations[0]).toMatchObject({ operationId: saved.operationId, state: 'conflict' });
+  await expect(enqueue({ operationType: 'piece/op-completion', payload: { ...done, opNo: 1 } }, ['i'])).rejects.toThrow();
+  await open().replay();
+  expect(send).toHaveBeenCalledTimes(1);
+});
+it('projects piece completion and undo after reopening and advances by exact item ID', async () => {
+  await enqueue({ operationType: 'piece/completion', payload: done }, ['i']);
+  expect((await view()).items[0].isCompleted).toBe(true);
+  await enqueue({ operationType: 'piece/op-completion', payload: { ...done, opNo: 1, intent: 'incomplete' } }, ['i']);
+  expect((await view()).items[0].isCompleted).toBe(false);
+  const response = { parentItemId: 'parent', previousItemRevisions: { i: 'v1' }, pieceSetVersion: 2, pieces: [{ itemId: 'i', itemRevision: 'v2' }] };
+  vi.mocked(api.put).mockResolvedValue({ data: response });
+  send.mockImplementation(op => {
+    if (op.operationType !== 'piece/completion' && op.operationType !== 'piece/op-completion') throw new Error();
+    return sendAdvanced(op, 's0');
+  });
+  await open().replay();
+  expect(send.mock.calls[1][0].payload).toMatchObject({ itemRevision: 'v2', expectedPieceSetVersion: 2 });
+  expect((await open().read()).operations).toHaveLength(0);
+});
+it('restores minutes, projects processing and setup, then chains confirmed values', async () => {
+  const snapshot = { siteKey: 's', values: [], ownSourceResourceCds: [] };
+  await open().saveMinutes(snapshot);
+  const board = { ...base.board, items: [{ ...base.board.items[0], fhincd: 'F', plannedQuantity: 3, effectiveResourceCd: 'A' }] };
+  for (const perUnitMinutes of [4, 5]) await open().enqueue({ ...base, board, operationType: 'resource-minutes/value',
+    payload: { ...minutes, perUnitMinutes }, targetIds: ['A:F'] });
+  await expect(enqueue({ operationType: 'piece/completion', payload: done }, ['other'])).rejects.toThrow('保存中…');
+  await expect(enqueue(override, ['i'])).rejects.toThrow('保存中…');
+  const state = await open().read();
+  expect(projectMinutes(state.resourceMinutes!.s, state.operations).values[0].perUnitMinutes).toBe(5);
+  expect((await view()).items[0].requiredMinutes).toBe(17);
+  const savedMinutes = { perUnitMinutes: 4, setupMinutes: 2, ops: [] };
+  send.mockResolvedValue({ items: [], sourceRevision: 's0', minutesResult: { ...snapshot, savedOpIds: [], savedMinutes } });
+  await open().replay();
+  expect(send.mock.calls[1][0].expected).toMatchObject({ expectedMinutes: savedMinutes, expectedOpIds: [] });
+  expect((await open().read()).operations).toHaveLength(0);
+});
+
+const override = { operationType: 'overrides' as const, payload: { ...guard,
+  items: [{ itemId: 'i', itemRevision: 'v1', overrideVersion: 1, expectedMountedResourceCd: null, mountedResourceCd: 'A' }] } };
+function sendConfirmedPiece(op: PlanningBoardOperation) {
+  if (op.operationType !== 'piece/completion' && op.operationType !== 'piece/op-completion' && op.operationType !== 'piece/merge') throw new Error();
+  return sendAdvanced(op, 's0');
+}
+const changed = { ...base.board.items[0], parentItemId: 'parent', itemRevision: 'v2', version: 2 };
+const reply = { sourceRevision: 's0', items: [changed] };
+
+it('advances a pending piece after an override with matching revision', async () => {
+  await enqueue(override, ['i']);
+  await enqueue({ operationType: 'piece/completion', payload: done }, ['i']);
+  send.mockResolvedValueOnce(reply).mockResolvedValueOnce(reply);
+  await open().replay();
+  expect(send.mock.calls[1][0]).toMatchObject({ payload: { itemRevision: 'v2', expectedPieceSetVersion: 1 },
+    expected: { expectedItemRevisions: { i: 'v2' } } });
+});
+
+it('advances an override from a confirmed operation completion', async () => {
+  await enqueue({ operationType: 'piece/op-completion', payload: { ...done, opNo: 1 } }, ['i']);
+  await enqueue(override, ['i']);
+  vi.mocked(api.put).mockResolvedValueOnce({ data: { parentItemId: 'parent', pieceSetVersion: 2,
+    previousItemRevisions: { i: 'v1' }, pieces: [changed] } });
+  send.mockImplementationOnce(sendConfirmedPiece).mockResolvedValueOnce(reply);
+  await open().replay();
+  expect(send.mock.calls[1][0].payload).toMatchObject({ items: [{ itemRevision: 'v2', overrideVersion: 2 }] });
+});
+
+it('keeps a stale sibling revision when another terminal changed it before completion', async () => {
+  await enqueue({ operationType: 'piece/completion', payload: done }, ['i']);
+  await enqueue({ operationType: 'piece/completion', payload: { ...done, itemId: 'j', pieceId: 'q' } }, ['j']);
+  vi.mocked(api.put).mockResolvedValueOnce({ data: { parentItemId: 'parent', pieceSetVersion: 2,
+    previousItemRevisions: { i: 'v1', j: 'remote' }, pieces: [changed, { ...changed, itemId: 'j' }] } });
+  send.mockImplementationOnce(sendConfirmedPiece).mockRejectedValueOnce(new Error('offline'));
+  await open().replay();
+  expect(send.mock.calls[1][0].payload).toMatchObject({ itemRevision: 'v1', expectedPieceSetVersion: 2 });
+});
+
+it('replaces all merged pieces with the confirmed parent before the next read', async () => {
+  const board = { ...base.board, items: [changed, { ...changed, itemId: 'j' }] };
+  await open().enqueue({ ...base, board, targetIds: ['i', 'j'], operationType: 'piece/merge',
+    payload: { ...piece, pieceIds: ['p', 'q'], itemRevisions: { i: 'v2', j: 'v2' } } });
+  vi.mocked(api.post).mockResolvedValueOnce({ data: { parentItemId: 'parent', pieceSetVersion: 3,
+    parentItem: { ...base.board.items[0], itemId: 'parent' }, pieces: [] } });
+  send.mockImplementationOnce(sendConfirmedPiece);
+  await open().replay();
+  expect((await view()).items.map(i => i.itemId)).toEqual(['parent']);
+});
+
+it('advances only matching lane revisions for another bar and base after piece completion', async () => {
+  await open().enqueue({ ...base, board: { ...base.board, laneRevisions: { A: '0', B: 'old' } }, targetIds: ['i'],
+    operationType: 'piece/completion', payload: done });
+  await enqueue({ ...override, payload: { ...override.payload, laneRevisions: { A: '0', B: 'old' },
+    items: [{ ...override.payload.items[0], itemId: 'other' }] } }, ['other']);
+  vi.mocked(api.put).mockResolvedValueOnce({ data: { parentItemId: 'parent', pieceSetVersion: 2, pieces: [changed],
+    previousLaneRevisions: { A: '0', B: 'remote' }, laneRevisions: { A: '1', B: 'new' } } });
+  send.mockImplementationOnce(sendConfirmedPiece).mockResolvedValueOnce(reply);
+  await open().replay();
+  expect(api.put).toHaveBeenLastCalledWith(expect.stringContaining('/pieces/p/completion'),
+    expect.objectContaining({ laneCategory: 'cutting' }), expect.anything());
+  expect(send.mock.calls[1][0].payload).toMatchObject({ laneRevisions: { A: '1', B: 'old' } });
+  expect((await open().read()).bases[scopeKey(base)]?.laneRevisions).toMatchObject({ A: '1', B: 'old' });
+});
+
+it('holds a confirmed minutes edit across scopes until each scope is freshly reloaded', async () => {
+  const board = { ...base.board, snapshotId: 'before', items: [{ ...changed, fhincd: ' F ' }] };
+  await open().enqueue({ ...base, board, operationType: 'resource-minutes/value', payload: minutes, targetIds: ['A:F'] });
+  send.mockResolvedValueOnce({ items: [], sourceRevision: 's0', minutesResult: { siteKey: 's', ownSourceResourceCds: [], values: [] } });
+  await open().replay();
+  const request = { ...base, board, operationType: 'piece/completion' as const, payload: done, targetIds: ['i'] };
+  const otherScope = { ...request, category: 'all' as const, board: { ...board, category: 'all' as const, snapshotId: 'other-old' } };
+  await expect(open().enqueue(request)).rejects.toBeInstanceOf(PlanningBoardOutboxPreconditionError);
+  await expect(open().enqueue({ ...base, board, ...override, targetIds: ['i'] })).rejects.toThrow('保存中…');
+  // A pre-existing snapshot from another scope must not clear the hold for either scope.
+  await expect(open().enqueue(otherScope)).rejects.toBeInstanceOf(PlanningBoardOutboxPreconditionError);
+  await expect(open().enqueue(request)).rejects.toBeInstanceOf(PlanningBoardOutboxPreconditionError);
+  const firstStale = (await open().read()).staleBoardParts!.s.F;
+  // A newer minutes confirmation after reload started must remain held against the earlier reload token.
+  await open().enqueue({ ...base, board, operationType: 'resource-minutes/value', payload: { ...minutes, perUnitMinutes: 5 }, targetIds: ['A:F'] });
+  send.mockResolvedValueOnce({ items: [], sourceRevision: 's0', minutesResult: { siteKey: 's', ownSourceResourceCds: [], values: [] } });
+  await open().replay();
+  await open().markBoardFresh(scopeKey(base), 'after-first', firstStale);
+  await expect(open().enqueue({ ...request, board: { ...board, snapshotId: 'after-first' } })).rejects.toBeInstanceOf(PlanningBoardOutboxPreconditionError);
+  const latestStale = (await open().read()).staleBoardParts!.s.F;
+  await open().markBoardFresh(scopeKey(base), 'after-a', latestStale);
+  // Another tab holding either the same or a distinct pre-confirmation snapshot in the same scope must remain rejected.
+  await expect(open().enqueue(request)).rejects.toBeInstanceOf(PlanningBoardOutboxPreconditionError);
+  await expect(open().enqueue({ ...request, board: { ...board, snapshotId: 'before-tab-b' } })).rejects.toBeInstanceOf(PlanningBoardOutboxPreconditionError);
+  await expect(open().enqueue(otherScope)).rejects.toBeInstanceOf(PlanningBoardOutboxPreconditionError);
+  // Once that tab's fresh snapshot (or a subsequent periodic reload registered by the tab) is marked fresh, offline enqueue succeeds.
+  await open().markBoardFresh(scopeKey(base), 'after-periodic-reload', latestStale);
+  await open().enqueue({ ...request, board: { ...board, snapshotId: 'after-periodic-reload' } });
+  expect((await open().read()).operations).toHaveLength(1);
+});
+
+it('commits configured minutes and operation IDs together with the piece response', async () => {
+  const resourceMinutes = { siteKey: 's', ownSourceResourceCds: ['A'], savedOpIds: ['new'], savedOpNos: [1],
+    savedMinutes: { perUnitMinutes: 4, setupMinutes: 0, ops: [{ opNo: 1, minutes: 4 }] },
+    values: [{ resourceCd: 'A', fhincd: 'F', perUnitMinutes: 4, ops: [{ id: 'new', opNo: 1, minutes: 4 }] }] };
+  await open().saveMinutes({ siteKey: 's', ownSourceResourceCds: [], values: [] });
+  await enqueue({ operationType: 'piece/ops-configure', payload: { ...item, resourceCd: 'A', minutes: [4],
+    expectedMinutes: null, expectedOpIds: [] } }, ['i']);
+  vi.mocked(api.post).mockResolvedValueOnce({ data: { parentItemId: 'parent', pieceSetVersion: 2, pieces: [changed], resourceMinutes } });
+  send.mockImplementationOnce(op => {
+    if (op.operationType !== 'piece/ops-configure') throw new Error();
+    return sendAdvanced(op, 's0');
+  });
+  await open().replay();
+  expect((await open().read()).resourceMinutes?.s).toEqual(resourceMinutes);
 });

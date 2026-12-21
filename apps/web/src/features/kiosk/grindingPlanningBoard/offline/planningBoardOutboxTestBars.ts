@@ -128,6 +128,7 @@ export function resolveAliases(data: AdvancedData, op: Operation) {
     for (const e of p.expectedMemberships) if (e.pairId) e.pairId = pairServerId(data.pairIds?.[e.pairId]) ?? e.pairId;
     return;
   }
+  if ('fhincd' in p) return;
   const lookup = (id: string) => id.startsWith('test:') ? data.testBarIds?.[id.slice(5)] : undefined;
   const resolve = (id: string) => lookup(id)?.serverItemId ?? id;
   op.targetIds = op.targetIds.map(resolve);

@@ -179,11 +179,13 @@ export function usePlanningBoardOutbox(enabled: boolean, gate: PlanningBoardWrit
     if (!operations.length) setBlocked(false);
   }, [operations.length]);
   const blocked = operations.length > 0 && (sendBlocked || (online && !gate.canWrite()));
-  return useMemo(() => ({ setSite, blocked, operations, issues, pendingCount: operations.length, supportedOperations, enqueue, replay, failed,
+  return useMemo(() => ({ site, setSite, blocked, operations, issues, pendingCount: operations.length, supportedOperations, enqueue, replay, failed,
+    resourceMinutes: state?.data.resourceMinutes, saveMinutes: state?.store.saveMinutes,
+    staleBoardParts: state?.data.staleBoardParts, freshBoardSnapshots: state?.data.freshBoardSnapshots, markBoardFresh: state?.store.markBoardFresh,
     readPairParts: state?.store.readPairParts, savePairParts: state?.store.savePairParts,
     pairs: state?.data.pairs, savePairs: state?.store.savePairs, testBarIds: state?.data.testBarIds,
     devicePartition: state?.devicePartition, bases: state?.data.bases, baseQueries: state?.data.baseQueries }),
-  [blocked, operations, issues, supportedOperations, enqueue, replay, failed, state]);
+  [site, blocked, operations, issues, supportedOperations, enqueue, replay, failed, state]);
 }
 
 
@@ -193,7 +195,7 @@ export function useProjectedBoard(outbox: ReturnType<typeof usePlanningBoardOutb
   refresh: (key: string) => Promise<boolean>) {
   const setSite = outbox?.setSite;
   useLayoutEffect(() => { setSite?.(board?.siteKey ?? ''); }, [setSite, board?.siteKey]);
-  const { devicePartition, bases, baseQueries, operations } = outbox ?? {};
+  const { devicePartition, bases, baseQueries, operations, staleBoardParts, freshBoardSnapshots, markBoardFresh } = outbox ?? {};
   const pendingRead = useRef<{ key: string; snapshotId: string } | undefined>(undefined);
   const localBase = useMemo(() => {
     if (!devicePartition || !board || !ready) return;
@@ -210,6 +212,65 @@ export function useProjectedBoard(outbox: ReturnType<typeof usePlanningBoardOutb
       (held?.key === key && held.snapshotId === board.snapshotId));
     return { ...scope, board: useSaved ? saved : board };
   }, [devicePartition, bases, baseQueries, operations, board, ready, category, plant, scheduleSource, completionFilter, dueSource]);
+  const currentQuery = localBase && board
+    ? `${scopeKey(localBase)}\0${board.view}\0${completionFilter ?? ''}\0${dueSource ?? ''}` : '';
+  const boardRef = useRef<{ queryKey: string; snapshotId: string } | undefined>(undefined);
+  boardRef.current = board && currentQuery ? { queryKey: currentQuery, snapshotId: board.snapshotId } : undefined;
+  const minutesPending = operations?.some(op => op.operationType === 'resource-minutes/value' || op.operationType === 'piece/ops-configure');
+  const hadMinutes = useRef(false);
+  useLayoutEffect(() => {
+    if (hadMinutes.current && !minutesPending) {
+      void refresh('resource-minutes').catch(() => undefined);
+      void refresh('board').catch(() => undefined);
+    }
+    hadMinutes.current = Boolean(minutesPending);
+  }, [minutesPending, refresh]);
+  const staleSeq = useMemo(() => {
+    const parts = board ? staleBoardParts?.[board.siteKey] : undefined;
+    const seqs = parts ? Object.values(parts) : [];
+    return seqs.length ? Math.max(...seqs) : 0;
+  }, [board, staleBoardParts]);
+  const refreshingStale = useRef('');
+  const pendingFresh = useRef<{ queryKey: string; staleSeq: number; beforeSnapshotId: string } | undefined>(undefined);
+  const tabFreshSeq = useRef<Map<string, number>>(new Map());
+  useLayoutEffect(() => {
+    if (!localBase || !board || !currentQuery || !staleSeq || !markBoardFresh) return;
+    const key = scopeKey(localBase);
+    const snapshotSeq = freshBoardSnapshots?.[key]?.[board.snapshotId] ?? 0;
+    if (snapshotSeq >= staleSeq) {
+      tabFreshSeq.current.set(currentQuery, Math.max(tabFreshSeq.current.get(currentQuery) ?? 0, snapshotSeq));
+      return;
+    }
+    const awaiting = pendingFresh.current;
+    if (awaiting && awaiting.queryKey === currentQuery && awaiting.staleSeq === staleSeq && board.snapshotId !== awaiting.beforeSnapshotId) {
+      pendingFresh.current = undefined;
+      tabFreshSeq.current.set(currentQuery, Math.max(tabFreshSeq.current.get(currentQuery) ?? 0, awaiting.staleSeq));
+      void markBoardFresh(key, board.snapshotId, awaiting.staleSeq).catch(() => undefined);
+      return;
+    }
+    // This tab already loaded a post-confirmation board for this exact query; carry freshness to subsequent periodic reloads without an extra GET.
+    if ((tabFreshSeq.current.get(currentQuery) ?? 0) >= staleSeq) {
+      void markBoardFresh(key, board.snapshotId, staleSeq).catch(() => undefined);
+      return;
+    }
+    const token = `${currentQuery}\0${staleSeq}\0${board.snapshotId}`;
+    if (refreshingStale.current === token) return;
+    refreshingStale.current = token;
+    const beforeSnapshotId = board.snapshotId;
+    void refresh('board').then(ok => {
+      if (refreshingStale.current === token) refreshingStale.current = '';
+      if (!ok || boardRef.current?.queryKey !== currentQuery) return;
+      if (boardRef.current.snapshotId !== beforeSnapshotId) {
+        pendingFresh.current = undefined;
+        tabFreshSeq.current.set(currentQuery, Math.max(tabFreshSeq.current.get(currentQuery) ?? 0, staleSeq));
+        void markBoardFresh(key, boardRef.current.snapshotId, staleSeq).catch(() => undefined);
+      } else {
+        pendingFresh.current = { queryKey: currentQuery, staleSeq, beforeSnapshotId };
+      }
+    }).catch(() => {
+      if (refreshingStale.current === token) refreshingStale.current = '';
+    });
+  }, [localBase, board, currentQuery, staleSeq, freshBoardSnapshots, markBoardFresh, refresh]);
   useLayoutEffect(() => {
     if (!localBase || !board) return;
     const key = scopeKey(localBase);
@@ -244,7 +305,7 @@ export function enqueueLocalPlanningBoardWrite(params: {
   if (!base || !outbox) return false;
   const request = structuredClone(local);
   if (request.operationType !== 'seiban-order' && request.operationType !== 'seiban-checks' &&
-      request.operationType !== 'mount-timing' && request.operationType !== 'pair/create' && request.operationType !== 'pair/delete') request.payload.dueSource = dueSource;
+      request.operationType !== 'mount-timing' && request.operationType !== 'pair/create' && request.operationType !== 'pair/delete' && request.operationType !== 'resource-minutes/value') request.payload.dueSource = dueSource;
   if ('tempId' in request.payload || 'expectedVersion' in request.payload || request.operationType === 'rank' || request.operationType === 'resource-order' || request.operationType === 'resource-order/bulk' ||
       request.operationType === 'overrides' || request.operationType === 'resource-move') {
     const lanes = (laneResources ?? []).map(laneKey);

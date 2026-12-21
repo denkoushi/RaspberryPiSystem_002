@@ -50,7 +50,8 @@ describe('Kiosk procedure board HTTP contract', () => {
         'resource-order/bulk', 'resource-order', 'rank', 'pins',
         'resource-move', 'overrides', 'seiban-checks', 'seiban-order', 'arrival', 'first-process-arrival', 'mount-timing', 'completion',
         'due-scope', 'test-bar/create', 'test-bar/delete', 'test-bar/restore', 'test-bar/completion', 'test-bar/mount',
-        'test-bar/minutes', 'test-bar/name', 'pair/create', 'pair/delete'
+        'test-bar/minutes', 'test-bar/name', 'pair/create', 'pair/delete',
+        'piece/split', 'piece/merge', 'piece/completion', 'piece/op-completion', 'piece/ops-configure', 'piece/ops-clear', 'piece/ops-split', 'piece/ops-merge', 'resource-minutes/value'
       ] });
       if (value === true) await expect(capabilities.requireProcedureBoardEnabled('device-1')).resolves.toBeUndefined();
       else await expect(capabilities.requireProcedureBoardEnabled('device-1')).rejects.toMatchObject({ statusCode: 403, code: 'PROCEDURE_BOARD_FORBIDDEN' });

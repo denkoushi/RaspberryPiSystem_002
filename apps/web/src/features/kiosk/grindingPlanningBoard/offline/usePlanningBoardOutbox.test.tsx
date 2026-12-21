@@ -120,3 +120,35 @@ it.each(['read', 'replay'])('ignores a late %s failure after changing stores', a
   expect(view.result.current.failed).toBe(false);
   view.unmount();
 });
+
+it('carries stale-board freshness across periodic reloads only within the same query', async () => {
+  const scope = { devicePartition: 'd', siteKey: 's', plant: 'sendai', scheduleSource: 'both', category: 'cutting' } as const;
+  const key = scopeKey(scope);
+  const markBoardFresh = vi.fn(async () => undefined);
+  const refresh = vi.fn(async () => true);
+  const makeBoard = (snapshotId: string, view = 'resource') =>
+    ({ siteKey: 's', view, snapshotId, items: [] }) as unknown as NonNullable<Parameters<typeof useProjectedBoard>[1]>;
+  const outbox = {
+    devicePartition: 'd', bases: {}, baseQueries: {}, operations: [],
+    staleBoardParts: { s: { F: 2 } }, freshBoardSnapshots: {}, markBoardFresh
+  } as unknown as ReturnType<typeof usePlanningBoardOutbox>;
+  const view = renderHook(
+    ({ board, completionFilter }: { board: NonNullable<Parameters<typeof useProjectedBoard>[1]>; completionFilter: string }) =>
+      useProjectedBoard(outbox, board, true, { ...scope, completionFilter, dueSource: 'excel' }, refresh),
+    { initialProps: { board: makeBoard('before'), completionFilter: 'incomplete' } }
+  );
+  await waitFor(() => expect(refresh).toHaveBeenCalledTimes(1));
+  // Fresh snapshot arrives for the same query -> marks fresh without an extra refresh.
+  view.rerender({ board: makeBoard('after-1'), completionFilter: 'incomplete' });
+  await waitFor(() => expect(markBoardFresh).toHaveBeenCalledWith(key, 'after-1', 2));
+  expect(refresh).toHaveBeenCalledTimes(1);
+  // Subsequent periodic reload on the same query -> carries freshness with zero extra GETs.
+  view.rerender({ board: makeBoard('after-2'), completionFilter: 'incomplete' });
+  await waitFor(() => expect(markBoardFresh).toHaveBeenCalledWith(key, 'after-2', 2));
+  expect(refresh).toHaveBeenCalledTimes(1);
+  // Switching filter within the same scope to a cached older snapshot must require refresh and must NOT mark it fresh.
+  view.rerender({ board: makeBoard('cached-old'), completionFilter: 'completed' });
+  await waitFor(() => expect(refresh).toHaveBeenCalledTimes(2));
+  expect(markBoardFresh).not.toHaveBeenCalledWith(key, 'cached-old', 2);
+  view.unmount();
+});

@@ -6,7 +6,7 @@ import { ApiError } from '../../../lib/errors.js';
 import { prisma } from '../../../lib/prisma.js';
 import { PRODUCTION_SCHEDULE_DASHBOARD_ID } from '../constants.js';
 import { getGrindingPlanningBoardResourceCapacity } from '../grinding-planning-board-resource-capacity.service.js';
-import { getGrindingPlanningBoardResourceMinutes, saveGrindingPlanningBoardResourcePartMinutes } from '../grinding-planning-board-resource-minutes.service.js';
+import { getGrindingPlanningBoardResourceMinutes, requireMinutesExpectation, saveGrindingPlanningBoardResourcePartMinutes } from '../grinding-planning-board-resource-minutes.service.js';
 import { runSessakuPieceOperation, type PieceAuditContext } from './piece-audit.js';
 import { sessakuPieceIdFromItemId, resolveSessakuPieceItemKeys, sessakuPieceParentItemId, sessakuPieceItemIds } from './piece-key.js';
 import { replaceSiteItems, flushSiteItems, inheritReplacementPlacement } from './piece-lane-writes.js';
@@ -19,6 +19,7 @@ type Request = (SessakuPieceOpsConfigureRequest | SessakuPieceOpsClearRequest) &
 
 export async function mutateSessakuPieceOperationConfiguration(input: Request, dependencies: PieceOpSplitDependencies): Promise<SessakuPiecesMutationResponse> {
   const configure = 'minutes' in input;
+  if (configure && input.audit?.boardOperation) requireMinutesExpectation(input);
   const body = configure ? sessakuPieceOpsConfigureSchema.parse(input) : sessakuPieceOpsClearSchema.parse(input);
   const params = { ...input, ...body };
   const pieceId = sessakuPieceIdFromItemId(params.itemId)!;
@@ -36,7 +37,7 @@ export async function mutateSessakuPieceOperationConfiguration(input: Request, d
     assertCuttingPieceSet(c.set);
     const item = c.current.pieces.find((candidate) => candidate.itemId === params.itemId);
     const piece = c.set?.pieces.find((candidate) => candidate.id === pieceId);
-    assertRevision(item, params.itemRevision);
+    assertRevision(item, params.itemRevision, params.itemId);
     if (!item || !piece || !c.set) conflict();
     if (c.external) conflict('EXTERNALLY_COMPLETED_ITEM');
     if (c.set.quantityWarning) conflict('PIECE_QUANTITY_CONFLICT');
@@ -145,7 +146,13 @@ export async function mutateSessakuPieceOperationConfiguration(input: Request, d
       }
     }
     // Reconcile against the new intervals: old source ranges may retain obsolete evidence or close a unit too early.
-    if (definition) await saveGrindingPlanningBoardResourcePartMinutes(tx, definition, c.definitionKeys);
+    if (definition) {
+      const saved = await saveGrindingPlanningBoardResourcePartMinutes(tx, definition, c.definitionKeys, params.audit?.boardOperation);
+      if (params.audit?.boardOperation) {
+        c.resourceMinutes = { ...await getGrindingPlanningBoardResourceMinutes({ siteKey: params.siteKey }, tx),
+          savedOpIds: saved.ops.map(op => op.id), savedOpNos: saved.ops.map(op => op.opNo), savedMinutes: saved.minutes };
+      }
+    }
     // Completed bars/hidden sites may be outside the unfinished lane writer.
     const obsolete = removed.filter((id) => id.startsWith('pieceops:') && (!configure || !opNos.slice(1).some((opNo) => id.endsWith(`:${opNo}`))));
     if (obsolete.length) await deletePieceBoardRecords(tx, {

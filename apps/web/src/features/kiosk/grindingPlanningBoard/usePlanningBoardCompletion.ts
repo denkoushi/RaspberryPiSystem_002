@@ -7,6 +7,7 @@ import { reportSessakuPieceError } from '../errorTelemetry';
 
 import { planningBoardCanMount } from './gantt/usePlanningBoardMountDoubleTap';
 import { usePlanningBoardOffline } from './offline/planningBoardOfflineContext';
+import { PlanningBoardOutboxPreconditionError } from './offline/planningBoardOutbox';
 import { planningBoardItemCategory } from './planningBoardPageModel';
 import { PieceOperationBlockedError } from './planningBoardPieceOps';
 import { planningBoardWriteErrorMessage } from './planningBoardWriteConflict';
@@ -189,7 +190,7 @@ export function usePlanningBoardCompletion({ data, boardQuery, category, plant, 
     });
   }, [data, boardQuery.isPlaceholderData, completionPendingItemIds]);
   const toggleCompletion = useCallback(async (item: GrindingPlanningBoardItem, intent: 'complete' | 'incomplete', opNo?: number) => {
-    if (item.kind === 'piece' ? !gate.attempt() : !gate.attemptLocal()) return;
+    if (!gate.attemptLocal()) return;
     const data = latestDataRef.current;
     const generation = gate.generation();
     const currentItem = currentItemsRef.current.find((candidate) => candidate.itemId === item.itemId) ?? item;
@@ -222,7 +223,19 @@ export function usePlanningBoardCompletion({ data, boardQuery, category, plant, 
       }));
     };
     try {
-      if (localOperationEnabled && currentItem.kind !== 'piece') {
+      if (localOperationEnabled && currentItem.kind === 'piece') {
+        if (!outbox || !localBase) return;
+        const base = { ...localBase, targetIds: [item.itemId] };
+        const payload = { parentItemId: parentId!, fhincd: currentItem.fhincd, pieceId: currentItem.pieceId!,
+            intent, itemId: item.itemId, itemRevision: currentItem.itemRevision, expectedPieceSetVersion: currentItem.pieceSetVersion!,
+            dueSource: localBase.dueSource as 'excel' | 'scaw' };
+        await outbox.enqueue(opNo == null ? { ...base, operationType: 'piece/completion', payload }
+          : { ...base, operationType: 'piece/op-completion', payload: { ...payload, opNo } });
+        if (intent === 'complete') onCompleted(currentItem, opNo);
+        else onIncomplete();
+        return;
+      }
+      if (localOperationEnabled) {
         if (!outbox || !localBase) return;
         await outbox.enqueue({ ...localBase, targetIds: [item.itemId], operationType: 'completion', payload: {
           rowId: currentItem.sourceRowId, itemId: item.itemId, itemRevision: currentItem.itemRevision,
@@ -284,6 +297,10 @@ export function usePlanningBoardCompletion({ data, boardQuery, category, plant, 
       else if (intent === 'incomplete') onIncomplete();
     } catch (error) {
       if (generation !== gate.generation()) return;
+      if (error instanceof PlanningBoardOutboxPreconditionError) {
+        notify(error.message, 'error');
+        return;
+      }
       if (currentItem.kind === 'piece' && !(error instanceof PieceOperationBlockedError)) reportSessakuPieceError(intent === 'complete' ? 'complete' : 'uncomplete', currentItem, error);
       setCompletionOverlay((current) => {
         const next = new Map(current);

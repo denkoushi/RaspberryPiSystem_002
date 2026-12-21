@@ -1,3 +1,5 @@
+import { BoardRevisionError } from './grinding-planning-board/board-revision-error.js';
+import { boardTransaction, setRevision, type BoardOperation } from './grinding-planning-board/board-transaction.js';
 import { readSameModelResourceGroups, sameModelResourceCds, representativeResourceCd } from './same-model-resource-resolver.js';
 import { acquireFkojunstStatusMailCriticalTransactionLock } from './fkojunst-status-mail-critical-lock.js';
 import { lockOperationDefinitionPieces, reconcileOperationDefinitionPieces } from './sessaku-pieces/piece-operation-definitions.js';
@@ -107,9 +109,29 @@ export async function updateGrindingPlanningBoardResourceMinutesSource(
   return getGrindingPlanningBoardResourceMinutes(params);
 }
 
+function minutesRevision(value: MinutesSnapshot | null) {
+  return JSON.stringify(value && [value.perUnitMinutes, value.setupMinutes,
+    [...value.ops].sort((a,b) => a.opNo - b.opNo).map(o => [o.opNo, o.minutes, o.setupMinutes])]);
+}
+
+export function requireMinutesExpectation(body: unknown) {
+  if (!body || typeof body !== 'object' || !('expectedOpIds' in body) || !body.expectedOpIds ||
+      !('expectedMinutes' in body) || body.expectedMinutes === undefined) throw new ApiError(400, '加工時間の期待値が必要です');
+}
+
 export async function updateGrindingPlanningBoardResourcePartMinutes(
-  params: GrindingPlanningBoardResourcePartMinutesRequest & { siteKey: string }
+  params: GrindingPlanningBoardResourcePartMinutesRequest & { siteKey: string }, operation?: BoardOperation
 ): Promise<GrindingPlanningBoardResourceMinutesResponse> {
+  if (operation) {
+    requireMinutesExpectation(params);
+    return boardTransaction(operation, async tx => {
+      const keys = await lockOperationDefinitionPieces(tx, params.fhincd);
+      const result = await saveGrindingPlanningBoardResourcePartMinutes(tx, params, keys, operation);
+      const snapshot = await getGrindingPlanningBoardResourceMinutes(params, tx);
+      const savedOpIds = result.ops.map(o => o.id);
+      return { ...snapshot, savedOpIds, savedOpNos: result.ops.map(o => o.opNo), savedMinutes: result.minutes };
+    });
+  }
   const { fhincd } = resourcePartMinutesSchema.parse(params);
   const result = await prisma.$transaction(async (tx) => {
     const keys = await lockOperationDefinitionPieces(tx, fhincd);
@@ -123,7 +145,7 @@ export async function updateGrindingPlanningBoardResourcePartMinutes(
 export async function saveGrindingPlanningBoardResourcePartMinutes(
   tx: Prisma.TransactionClient,
   params: GrindingPlanningBoardResourcePartMinutesRequest & { siteKey: string },
-  keys: Awaited<ReturnType<typeof lockOperationDefinitionPieces>>
+  keys: Awaited<ReturnType<typeof lockOperationDefinitionPieces>>, operation?: BoardOperation
 ) {
   const { resourceCd: requestedResourceCd, fhincd, perUnitMinutes, setupMinutes, ops, expectedOpIds, expectedMinutes } = resourcePartMinutesSchema.parse(params);
   const groups = await readSameModelResourceGroups(params.siteKey, tx);
@@ -133,6 +155,15 @@ export async function saveGrindingPlanningBoardResourcePartMinutes(
     where: { csvDashboardId_siteKey_resourceCd: { csvDashboardId: key.csvDashboardId, siteKey: key.siteKey, resourceCd } },
     create: { csvDashboardId: key.csvDashboardId, siteKey: key.siteKey, resourceCd, source: 'own' }, update: {}
   })));
+  const record = (ops: { id: string; opNo: number }[], minutes: MinutesSnapshot | null) => {
+    if (operation) {
+      const target = resourceCd + ':' + fhincd;
+      operation.resultRevisions = { ...operation.resultRevisions,
+        ['resource-minutes-ops:' + target]: setRevision(ops.map(o => o.id)),
+        ['resource-minutes:' + target]: minutesRevision(minutes) };
+    }
+    return { ops, minutes };
+  };
   if (expectedOpIds !== undefined || expectedMinutes !== undefined) {
     const current = await tx.productionScheduleGrindingPlanningBoardResourcePartMinutes.findUnique({
       where: { csvDashboardId_siteKey_resourceCd_fhincd: key }, include: { ops: true }
@@ -148,6 +179,15 @@ export async function saveGrindingPlanningBoardResourcePartMinutes(
           (op.setupMinutes === null || saved.setupMinutes === null ? op.setupMinutes === saved.setupMinutes : close(op.setupMinutes, saved.setupMinutes));
       });
     const minutesChanged = expectedMinutes !== undefined && !matchesCurrent(expectedMinutes);
+    if (operation) {
+      const target = resourceCd + ':' + fhincd;
+      const opKey = 'resource-minutes-ops:' + target;
+      const minutesKey = 'resource-minutes:' + target;
+      operation.expected[opKey] = setRevision(current?.ops.map(o => o.id) ?? []);
+      operation.expected[minutesKey] = minutesRevision(current);
+      if (idsChanged) throw new BoardRevisionError('他の端末で工程が変わりました。表を開き直してください', 'OPERATION_SET_CHANGED', opKey, operation.expected[opKey]);
+      if (minutesChanged) throw new BoardRevisionError('他の端末で加工時間が変わりました。表を開き直してください', 'RESOURCE_MINUTES_CHANGED', minutesKey, operation.expected[minutesKey]);
+    }
     if (idsChanged || minutesChanged) {
       const nextOps = resolveOperations(ops, current?.ops ?? [], setupMinutes);
       const operationMinutes = nextOps.reduce((sum, op) => sum + op.minutes, 0);
@@ -178,7 +218,7 @@ export async function saveGrindingPlanningBoardResourcePartMinutes(
   if (perUnitMinutes === null) {
     await tx.productionScheduleGrindingPlanningBoardResourcePartMinutes.deleteMany({ where: key });
     await reconcileOperationDefinitionPieces(tx, { siteKey: params.siteKey, resourceCd }, keys, []);
-    return { ops: [], minutes: null };
+    return record([], null);
   }
   // An omitted ops field preserves registered operations for existing clients.
   const saved = await tx.productionScheduleGrindingPlanningBoardResourcePartMinutes.upsert({
@@ -227,9 +267,9 @@ export async function saveGrindingPlanningBoardResourcePartMinutes(
     where: { partMinutesId: saved.id }, select: { id: true, opNo: true }, orderBy: { opNo: 'asc' }
   });
   await enableOwnSource();
-  return { ops: savedOps, minutes: {
+  return record(savedOps, {
     perUnitMinutes: nextOps.length ? nextOps.reduce((sum, op) => sum + op.minutes, 0) : perUnitMinutes,
     setupMinutes: nextOps.length ? operationSetup : setupMinutes,
     ops: nextOps.map((op) => ({ opNo: op.opNo, minutes: op.minutes, setupMinutes: op.setupMinutes }))
-  } };
+  });
 }
