@@ -1391,6 +1391,21 @@ describe('ProductionScheduleGrindingPlanningBoardPage', () => {
     expect(screen.getByTestId('planning-board-seiban-26-1044')).toBeInTheDocument();
   });
 
+  it('keeps registered seibans readable and disables editing in all', () => {
+    localStorage.setItem(CATEGORY_STORAGE_KEY, JSON.stringify({ schemaVersion: 1, category: 'all' }));
+    renderSeibanBoard();
+    fireEvent.click(screen.getAllByRole('button', { name: '製番登録ペインを開く' })[0]);
+    const drawer = within(screen.getByRole('dialog', { name: '製番登録' }));
+    for (const name of [/^26-1042 /, '全て解除', '製番26-1042を上へ', '製番26-1041を下へ']) {
+      const button = drawer.getByRole('button', { name });
+      expect(button).toBeDisabled();
+      fireEvent.click(button);
+    }
+    expect(drawer.queryByRole('button', { name: '交互' })).toBeNull();
+    expect(mocks.order).not.toHaveBeenCalled();
+    expect(mocks.checks).not.toHaveBeenCalled();
+  });
+
   it('persists optimistic toggles and clear-all through the write queue, with no remove control', async () => {
     let finish!: (result: { sourceRevision: string; uncheckedFseibans: string[] }) => void;
     mocks.checks.mockImplementationOnce(() => new Promise((resolve) => { finish = resolve; }));
@@ -1400,11 +1415,11 @@ describe('ProductionScheduleGrindingPlanningBoardPage', () => {
     expect(within(drawer).queryByRole('button', { name: /登録を解除/ })).not.toBeInTheDocument();
     fireEvent.click(within(drawer).getByRole('button', { name: /^26-1042 / }));
     expect(screen.queryByTestId('planning-board-seiban-26-1042')).not.toBeInTheDocument();
-    expect(mocks.checks).toHaveBeenCalledWith({ sourceRevision: 'board-1', uncheckedFseibans: ['26-1042'] });
+    expect(mocks.checks).toHaveBeenCalledWith({ process: 'grinding', sourceRevision: 'board-1', uncheckedFseibans: ['26-1042'] });
     fireEvent.click(within(drawer).getByRole('button', { name: '全て解除' }));
     expect(mocks.checks).toHaveBeenCalledTimes(1);
     await act(async () => finish({ sourceRevision: 'checks-2', uncheckedFseibans: ['26-1042'] }));
-    expect(mocks.checks).toHaveBeenLastCalledWith({ sourceRevision: 'checks-2', uncheckedFseibans: ['26-1041', '26-1042'] });
+    expect(mocks.checks).toHaveBeenLastCalledWith({ process: 'grinding', sourceRevision: 'checks-2', uncheckedFseibans: ['26-1041', '26-1042'] });
     expect(mocks.order).not.toHaveBeenCalled();
   });
 
@@ -1431,7 +1446,8 @@ describe('ProductionScheduleGrindingPlanningBoardPage', () => {
     ['register', 'editor open', 0]
   ] as const)('refreshes after %s and %s only when the saved split is relevant', async (action, outcome, expected) => {
     vi.useFakeTimers();
-    const data = { ...fixture(), uncheckedFseibans: action === 'check' ? ['26-1042'] : [] };
+    localStorage.setItem(CATEGORY_STORAGE_KEY, JSON.stringify({ schemaVersion: 1, category: 'cutting' }));
+    const data = { ...fixture(), category: 'cutting', uncheckedFseibans: action === 'check' ? ['26-1042'] : [] };
     mocks.snapshot.mockReturnValue({ data, isLoading: false, isError: false, refetch: mocks.refetch });
     const save = action === 'register' ? mocks.order : mocks.checks;
     if (outcome === 'failure') save.mockRejectedValueOnce(new Error('save failed'));
@@ -2112,7 +2128,7 @@ describe('ProductionScheduleGrindingPlanningBoardPage', () => {
     if (action === 'clear') {
       await waitFor(() => expect(mocks.checks).toHaveBeenCalledWith(expect.objectContaining({ uncheckedFseibans: ['26-1041', '26-1043'] })));
     } else {
-      await waitFor(() => expect(mocks.order).toHaveBeenCalledWith(expect.objectContaining({ fseibans: swapped })));
+      await waitFor(() => expect(mocks.order).toHaveBeenCalledWith(expect.objectContaining({ process: 'cutting', fseibans: swapped })));
     }
   });
 
@@ -2134,7 +2150,7 @@ describe('ProductionScheduleGrindingPlanningBoardPage', () => {
     const check = drawer.getByRole('checkbox', { name: '製番26-1041を交互' });
     fireEvent.click(check);
     await waitFor(() => expect(mocks.checks).toHaveBeenCalledWith({
-      sourceRevision: 'board-1', uncheckedFseibans: ['26-1042'], alternateChange: { keys: [key], checked: true }
+      process: 'cutting', sourceRevision: 'board-1', uncheckedFseibans: ['26-1042'], alternateChange: { keys: [key], checked: true }
     }));
     expect(check).toHaveAttribute('aria-checked', 'true');
     fireEvent.click(drawer.getByRole('button', { name: '資源' }));
@@ -4493,7 +4509,7 @@ describe('ProductionScheduleGrindingPlanningBoardPage', () => {
     expect(mocks.order).toHaveBeenCalledTimes(1);
     resolveOrder?.({ sourceRevision: 'board-2', seibanOrder: ['26-1042', '26-1041'] });
     await waitFor(() => expect(mocks.order).toHaveBeenCalledTimes(2));
-    expect(mocks.order.mock.calls[1]?.[0]).toEqual({ sourceRevision: 'board-2', fseibans: ['26-1041', '26-1042'] });
+    expect(mocks.order.mock.calls[1]?.[0]).toEqual({ process: 'grinding', sourceRevision: 'board-2', fseibans: ['26-1041', '26-1042'] });
   });
 
   it('製番登録成功後に古いsnapshotで追加製番を消さない', async () => {
@@ -4515,7 +4531,7 @@ describe('ProductionScheduleGrindingPlanningBoardPage', () => {
     fireEvent.click(within(drawer).getByRole('button', { name: '登録' }));
 
     await waitFor(() => expect(mocks.order).toHaveBeenCalledWith({
-      sourceRevision: 'board-1',
+      process: 'grinding', sourceRevision: 'board-1',
       fseibans: ['26-1043'], addByDueDate: true
     }));
     await waitFor(() => expect(within(drawer).getAllByRole('button', { name: /26-1043/ }).length).toBeGreaterThan(0));
@@ -4538,7 +4554,7 @@ describe('ProductionScheduleGrindingPlanningBoardPage', () => {
 
     await act(async () => finish({ sourceRevision: 'board-2', seibanOrder: ['26-1043', '26-1041', '26-1042'] }));
     expect(mocks.order).toHaveBeenLastCalledWith({
-      sourceRevision: 'board-2', fseibans: ['26-1043', '26-1042', '26-1041']
+      process: 'grinding', sourceRevision: 'board-2', fseibans: ['26-1043', '26-1042', '26-1041']
     });
   });
 

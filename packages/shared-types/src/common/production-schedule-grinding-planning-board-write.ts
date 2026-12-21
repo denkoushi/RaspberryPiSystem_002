@@ -1,4 +1,5 @@
 import type {
+  GrindingPlanningBoardProcess,
   GrindingPlanningBoardScheduleSource,
   GrindingPlanningBoardCategory,
   GrindingPlanningBoardDueScope,
@@ -217,6 +218,7 @@ export interface GrindingPlanningBoardResourceOrderResponse {
 }
 
 export interface GrindingPlanningBoardSeibanOrderRequest {
+  process: GrindingPlanningBoardProcess;
   expectedSeibanOrder?: string[];
   expectedUncheckedFseibans?: string[];
   sourceRevision: string;
@@ -224,6 +226,7 @@ export interface GrindingPlanningBoardSeibanOrderRequest {
 }
 
 export interface GrindingPlanningBoardSeibanChecksRequest {
+  process: GrindingPlanningBoardProcess;
   expectedAlternatePartKeys?: string[];
   expectedSeibanOrder?: string[];
   expectedUncheckedFseibans?: string[];

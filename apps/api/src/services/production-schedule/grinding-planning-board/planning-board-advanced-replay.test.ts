@@ -24,6 +24,7 @@ const db = vi.hoisted(() => {
     },
     productionScheduleGrindingPlanningBoardState: { ...empty, findUnique: async () => ({ version: boardVersion, updatedAt: new Date(boardVersion) }),
       findUniqueOrThrow: async () => ({ seibanOrder: [] }), update: async () => ({ version: ++boardVersion, seibanOrder: [] }) },
+    productionScheduleGrindingPlanningBoardProcessState: empty,
     productionScheduleSessakuPieceSet: { findMany: async () => [] },
     productionScheduleGrindingPlanningBoardTestBarPartName: { upsert: vi.fn() },
     productionScheduleGrindingPlanningBoardTestBar: {
@@ -64,7 +65,8 @@ const db = vi.hoisted(() => {
       deleteMany: async ({ where }: { where: { id: string } }) => ({ count: Number(pairs.delete(where.id)) })
     }
   };
-  return { ledger, pairs, tx, scopes, rows, write, align: vi.fn((_: string, client?: unknown) => {
+  const state = { id: 's', seibanOrder: [], processStates: { grinding: { seibanOrder: [] }, cutting: { seibanOrder: [] } } };
+  return { state, ledger, pairs, tx, scopes, rows, write, align: vi.fn((_: string, client?: unknown) => {
     if (client !== tx) for (const row of rows.values()) row.countingStartedAt = new Date('2026-01-01T00:00:00Z');
   }), rewarm: vi.fn() };
 });
@@ -84,7 +86,7 @@ vi.mock('../due-management-location-scope-adapter.service.js', () => ({
 }));
 vi.mock('./state.js', async original => ({
   ...await original<typeof import('./state.js')>(), ensurePlanningBoardState: vi.fn(), assertBoardRevision: vi.fn(),
-  lockState: async () => ({ id: 's', seibanOrder: [] })
+  lockState: async () => db.state
 }));
 vi.mock('../policies/resource-category-policy.service.js', async original => ({
   ...await original<typeof import('../policies/resource-category-policy.service.js')>(), getResourceCategoryPolicy: async () => ({}),
@@ -96,7 +98,7 @@ vi.mock('./source.js', async original => ({
 }));
 vi.mock('./write.js', async original => ({
   ...await original<typeof import('./write.js')>(), projectCurrentItems: () => new Map(),
-  resolveCurrentProjectionInTransaction: async () => ({ masterResourceCds: new Set(['700']), state: { seibanOrder: [] }, byItemId: new Map() })
+  resolveCurrentProjectionInTransaction: async () => ({ masterResourceCds: new Set(['700']), state: db.state, byItemId: new Map() })
 }));
 vi.mock('./lane-revisions.js', async original => ({
   ...await original<typeof import('./lane-revisions.js')>(), savedPlanningLaneRevisions: () => ({})

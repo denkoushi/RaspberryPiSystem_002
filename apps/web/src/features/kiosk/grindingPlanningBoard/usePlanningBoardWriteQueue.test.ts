@@ -46,11 +46,11 @@ describe('planning board background writes', () => {
     const key = (name: string) => JSON.stringify(['a', name, '1', '021']);
     const alternateOrder = { keys: [key('Z'), key('A')] };
     const saveChecks = vi.fn().mockResolvedValue({ sourceRevision: 'next' });
-    const write = planningBoardCheckWrite({ uncheckedFseibans: [], nextUncheckedFseibans: [], alternateOrder, saveChecks, onChecked: vi.fn() });
+    const write = planningBoardCheckWrite({ process: 'cutting', uncheckedFseibans: [], nextUncheckedFseibans: [], alternateOrder, saveChecks, onChecked: vi.fn() });
     const display = { items: [], order: ['a'], uncheckedFseibans: [], alternatePartKeys: ['A', 'X', 'Z'].map(key) };
     expect(write.apply(display).alternatePartKeys).toEqual(['Z', 'X', 'A'].map(key));
     await write.save({ sourceRevision: 'current', order: ['a'], item: item => item, laneGuard: () => ({}) });
-    expect(saveChecks).toHaveBeenCalledWith({ sourceRevision: 'current', uncheckedFseibans: [], alternateOrder });
+    expect(saveChecks).toHaveBeenCalledWith({ process: 'cutting', sourceRevision: 'current', uncheckedFseibans: [], alternateOrder });
   });
 
   it('keeps saved ranks and guards the next write with the acknowledged revisions without a read', async () => {

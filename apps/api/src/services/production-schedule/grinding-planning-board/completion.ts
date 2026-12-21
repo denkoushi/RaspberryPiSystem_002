@@ -1,4 +1,5 @@
 import { readMissingStandardHoursBoardRows } from '../missing-standard-hours-process.js';
+import { GRINDING_PLANNING_BOARD_PROCESSES } from '@raspi-system/shared-types';
 import { Prisma } from '@prisma/client';
 
 import { logger } from '../../../lib/logger.js';
@@ -15,15 +16,21 @@ import { saveSeibanOrderInTransaction } from './write.js';
 
 /** Called after schedule ingest and completion sync, never from a board read. */
 export async function pruneCompletedGrindingPlanningBoardSeibans(): Promise<void> {
-  const boards = await prisma.productionScheduleGrindingPlanningBoardState.findMany({
-    where: { csvDashboardId: PRODUCTION_SCHEDULE_DASHBOARD_ID }, select: { siteKey: true, seibanOrder: true }
+  const boards = await prisma.productionScheduleGrindingPlanningBoardProcessState.findMany({
+    where: { csvDashboardId: PRODUCTION_SCHEDULE_DASHBOARD_ID, process: { in: [...GRINDING_PLANNING_BOARD_PROCESSES] } }, select: { siteKey: true, seibanOrder: true }
   });
+  const snapshots = new Map<string, Set<string>>();
   for (const board of boards) {
+    const order = snapshots.get(board.siteKey) ?? new Set<string>();
+    for (const seiban of stateOrder(board)) order.add(seiban);
+    snapshots.set(board.siteKey, order);
+  }
+  for (const [siteKey, order] of snapshots) {
     try {
-      await pruneBoard(board.siteKey, stateOrder(board));
+      await pruneBoard(siteKey, [...order]);
     } catch (error) {
       // One failing site must not stop the other boards from being pruned.
-      logger.error({ err: error, siteKey: board.siteKey }, '[pruneCompletedGrindingPlanningBoardSeibans] site prune failed');
+      logger.error({ err: error, siteKey }, '[pruneCompletedGrindingPlanningBoardSeibans] site prune failed');
     }
   }
 }
@@ -74,10 +81,12 @@ async function pruneBoard(siteKey: string, snapshotOrder: string[]): Promise<voi
     try {
       await prisma.$transaction(async (client) => {
         const state = await lockState(client, siteKey);
-        const order = stateOrder(state);
         // Seibans added after the snapshot were not judged, so they are never in `completed`.
-        if (!order.some((fseiban) => completed.has(fseiban))) return;
-        await saveSeibanOrderInTransaction(client, state, order.filter((fseiban) => !completed.has(fseiban)));
+        const keep = (fseiban: string) => !completed.has(fseiban);
+        await saveSeibanOrderInTransaction(client, state, {
+          grinding: stateOrder(state.processStates.grinding).filter(keep),
+          cutting: stateOrder(state.processStates.cutting).filter(keep)
+        });
       }, { isolationLevel: Prisma.TransactionIsolationLevel.ReadCommitted });
       return;
     } catch (error) {

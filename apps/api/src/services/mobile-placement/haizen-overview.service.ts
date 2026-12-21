@@ -19,12 +19,11 @@ export const HAIZEN_OVERVIEW_LIMIT = 3000;
 
 async function readHaizenBoardOrder(siteKey: string | null) {
   if (!siteKey) return [];
-  const state = await prisma.productionScheduleGrindingPlanningBoardState.findUnique({
-    where: { csvDashboardId_siteKey: { csvDashboardId: PRODUCTION_SCHEDULE_DASHBOARD_ID, siteKey } },
+  const state = await prisma.productionScheduleGrindingPlanningBoardProcessState.findUnique({
+    where: { csvDashboardId_siteKey_process: { process: 'cutting', csvDashboardId: PRODUCTION_SCHEDULE_DASHBOARD_ID, siteKey } },
     select: { seibanOrder: true }
   });
-  if (state) return stateOrder(state);
-  return readInitialBoardOrder();
+  return state ? stateOrder(state) : readInitialBoardOrder();
 }
 
 export async function getHaizenMaterialView(siteKey: string | null, scheduleSource: GrindingPlanningBoardScheduleSource) {

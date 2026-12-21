@@ -1,6 +1,8 @@
 import { useLayoutEffect, useMemo, useRef } from 'react';
 
-import { sortGrindingPlanningBoardItems } from './sortGrindingPlanningBoardItems';
+import { isVisibleByArrival } from '../isVisibleByArrival';
+
+import { activePlanningBoardItem, sortGrindingPlanningBoardItems } from './sortGrindingPlanningBoardItems';
 
 import type { PlanningBoardAllocation } from './types';
 import type { PlanningBoardDisplayItem } from './usePlanningBoardWriteQueue';
@@ -16,6 +18,17 @@ type Options = {
   selectedItemIdsByCategory: Record<string, ReadonlySet<string>>;
   category: GrindingPlanningBoardCategory;
 };
+
+export function usePlanningBoardItemFilters(displayItems: GrindingPlanningBoardItem[], data: Pick<GrindingPlanningBoardResponse, 'category' | 'resourceCategories' | 'processStates'> | undefined,
+  allocation: PlanningBoardAllocation, activeFseibans: ReadonlySet<string>, arrivalFilterEnabled: boolean, focus?: string | null) {
+  const eligible = useMemo(() => data?.category === 'all' && data.processStates
+    ? displayItems.filter(activePlanningBoardItem({ ...data, allocation, activeFseibans })) : displayItems,
+  [displayItems, data, allocation, activeFseibans]);
+  const arrivalItems = useMemo(() => eligible.filter(item => isVisibleByArrival(item, arrivalFilterEnabled)), [eligible, arrivalFilterEnabled]);
+  const ganttItems = useMemo(() => eligible.filter(item => focus ? item.fseiban === focus : activeFseibans.has(item.fseiban)),
+    [eligible, focus, activeFseibans]);
+  return { arrivalItems, ganttItems };
+}
 
 export function usePlanningBoardPageItems({
   displayItems, registeredFseibans, view, allocation, data, activeFseibans, selectedItemIdsByCategory, category

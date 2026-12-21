@@ -189,9 +189,19 @@ export function sortGrindingPlanningBoardProjectionItems(
   items: readonly GrindingPlanningBoardItem[],
   seibanOrder: readonly string[],
   view: GrindingPlanningBoardView = 'seiban',
-  allocation: 'original' | 'alternate' = 'alternate'
+  allocation: 'original' | 'alternate' = 'alternate',
+  seibanOrderForResource?: GrindingPlanningBoardProjectionInput['seibanOrderForResource']
 ): GrindingPlanningBoardItem[] {
-  const orderMap = new Map(seibanOrder.map((fseiban, index) => [fseiban, index] as const));
+  // Lanes of the same process share one order and one index.
+  const indexes = new Map<readonly string[], Map<string, number>>();
+  const indexFor = (order: readonly string[]) => {
+    let index = indexes.get(order);
+    if (!index) {
+      index = new Map(order.map((fseiban, i) => [fseiban, i]));
+      indexes.set(order, index);
+    }
+    return index;
+  };
   return [...items].sort((left, right) => {
     const leftResource = allocation === 'original' ? left.originalResourceCd : left.effectiveResourceCd;
     const rightResource = allocation === 'original' ? right.originalResourceCd : right.effectiveResourceCd;
@@ -206,6 +216,7 @@ export function sortGrindingPlanningBoardProjectionItems(
       const rank = compareNullableRank(left.alternateRank, right.alternateRank);
       if (rank !== 0) return rank;
     }
+    const orderMap = indexFor(view === 'resource' && seibanOrderForResource ? seibanOrderForResource(leftResource) : seibanOrder);
     const seiban =
       (orderMap.get(left.fseiban) ?? Number.MAX_SAFE_INTEGER) -
       (orderMap.get(right.fseiban) ?? Number.MAX_SAFE_INTEGER);
@@ -571,10 +582,11 @@ export function projectGrindingPlanningBoard(
   const missing = projectMissingStandardHoursItems(params);
   const allItems = [...(params.includePieces ? pieces : parents), ...missing];
   const sortedAllItems = sortGrindingPlanningBoardProjectionItems(
-    allItems,
+    params.isItemActive ? allItems.filter(params.isItemActive) : allItems,
     params.seibanOrder,
     params.view,
-    params.allocation
+    params.allocation,
+    params.seibanOrderForResource
   );
   const items = params.selectedFseibans
     ? sortedAllItems.filter((item) => params.selectedFseibans?.has(item.fseiban))

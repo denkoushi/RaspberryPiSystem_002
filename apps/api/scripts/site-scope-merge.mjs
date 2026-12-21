@@ -56,13 +56,18 @@ async function buildPlan(client, { source, target, assignDevices }) {
   if (!site) throw new Error(`Target site is not registered: ${target}`);
 
   const states = await client.productionScheduleGrindingPlanningBoardState.findMany({
-    where: { csvDashboardId: PRODUCTION_SCHEDULE_DASHBOARD_ID, siteKey: { in: [source, target] } }
+    where: { csvDashboardId: PRODUCTION_SCHEDULE_DASHBOARD_ID, siteKey: { in: [source, target] } },
+    select: { id: true, siteKey: true, version: true, processStates: true }
   });
   const sourceState = states.find((state) => state.siteKey === source) ?? null;
   const targetState = states.find((state) => state.siteKey === target) ?? null;
-  const targetOrder = asStringArray(targetState?.seibanOrder);
-  const appended = asStringArray(sourceState?.seibanOrder).filter((fseiban) => !targetOrder.includes(fseiban));
-  const mergedOrder = [...targetOrder, ...appended];
+  const orders = ['grinding', 'cutting'].map((process) => {
+    const targetRow = targetState?.processStates.find((row) => row.process === process);
+    const targetOrder = asStringArray(targetRow?.seibanOrder);
+    const sourceOrder = asStringArray(sourceState?.processStates.find((row) => row.process === process)?.seibanOrder);
+    const appended = sourceOrder.filter((fseiban) => !targetOrder.includes(fseiban));
+    return { process, targetOrder, appended, mergedOrder: [...targetOrder, ...appended] };
+  });
 
   const overrides = await client.productionScheduleGrindingPlanningBoardOverride.findMany({
     where: { csvDashboardId: PRODUCTION_SCHEDULE_DASHBOARD_ID, siteKey: { in: [source, target] } }
@@ -80,7 +85,7 @@ async function buildPlan(client, { source, target, assignDevices }) {
       })
     : [];
 
-  return { source, target, sourceState, targetState, targetOrder, appended, mergedOrder, movedOverrides, conflictingOverrides, devices };
+  return { source, target, sourceState, targetState, orders, movedOverrides, conflictingOverrides, devices };
 }
 
 function summarize(plan) {
@@ -88,10 +93,8 @@ function summarize(plan) {
     source: plan.source,
     target: plan.target,
     registeredSeibans: {
-      target: plan.targetOrder,
-      appendedFromSource: plan.appended,
-      merged: plan.mergedOrder,
-      createsTargetState: plan.targetState === null && plan.appended.length > 0
+      orders: plan.orders,
+      createsTargetState: plan.targetState === null && plan.orders.some(({ appended }) => appended.length > 0)
     },
     overrides: {
       move: plan.movedOverrides.length,
@@ -103,7 +106,8 @@ function summarize(plan) {
 }
 
 async function apply(plan, backupPath) {
-  const writesTargetState = plan.appended.length > 0;
+  const changes = plan.orders.filter(({ appended }) => appended.length > 0);
+  const writesTargetState = changes.length > 0;
   const createdTargetStateId = writesTargetState && !plan.targetState ? randomUUID() : null;
   // The expected post-merge state lets --restore refuse to overwrite later edits.
   const backup = {
@@ -114,7 +118,7 @@ async function apply(plan, backupPath) {
     targetState: plan.targetState,
     createdTargetStateId,
     mergedTargetState: writesTargetState
-      ? { seibanOrder: plan.mergedOrder, version: plan.targetState ? plan.targetState.version + 1 : 1 }
+      ? { changes, version: (plan.targetState?.version ?? 0) + 1 }
       : null,
     movedOverrides: plan.movedOverrides,
     devices: plan.devices
@@ -122,23 +126,22 @@ async function apply(plan, backupPath) {
   writeFileSync(backupPath, `${JSON.stringify(backup, null, 2)}\n`, { flag: 'wx' });
 
   await prisma.$transaction(async (tx) => {
-    if (plan.appended.length > 0) {
-      if (plan.targetState) {
-        const updated = await tx.productionScheduleGrindingPlanningBoardState.updateMany({
-          where: { id: plan.targetState.id, version: plan.targetState.version },
-          data: { seibanOrder: plan.mergedOrder, version: { increment: 1 } }
-        });
-        if (updated.count !== 1) throw new Error('Target board state changed during the merge; re-run the dry run');
-      } else {
+    if (writesTargetState) {
+      const id = createdTargetStateId ?? plan.targetState.id;
+      if (createdTargetStateId) {
         await tx.productionScheduleGrindingPlanningBoardState.create({
-          data: {
-            id: createdTargetStateId,
-            csvDashboardId: PRODUCTION_SCHEDULE_DASHBOARD_ID,
-            siteKey: plan.target,
-            seibanOrder: plan.mergedOrder
-          }
+          data: { id, csvDashboardId: PRODUCTION_SCHEDULE_DASHBOARD_ID, siteKey: plan.target, seibanOrder: [], version: 0 }
         });
       }
+      await lockTarget(tx, id, plan.targetState?.version ?? 0);
+      for (const { process, mergedOrder } of changes) {
+        const key = { csvDashboardId: PRODUCTION_SCHEDULE_DASHBOARD_ID, siteKey: plan.target, process };
+        await tx.productionScheduleGrindingPlanningBoardProcessState.upsert({
+          where: { csvDashboardId_siteKey_process: key },
+          create: { ...key, seibanOrder: mergedOrder }, update: { seibanOrder: mergedOrder }
+        });
+      }
+      await tx.productionScheduleGrindingPlanningBoardState.update({ where: { id }, data: { version: { increment: 1 } } });
     }
     for (const row of plan.movedOverrides) {
       const moved = await tx.productionScheduleGrindingPlanningBoardOverride.updateMany({
@@ -157,6 +160,11 @@ async function apply(plan, backupPath) {
   });
 }
 
+async function lockTarget(tx, id, version) {
+  const [row] = await tx.$queryRaw`SELECT "version" FROM "ProductionScheduleGrindingPlanningBoardState" WHERE "id" = ${id} FOR UPDATE`;
+  if (!row || row.version !== version) throw new Error('Target board state changed; aborted without writing');
+}
+
 const sameOrder = (left, right) => JSON.stringify(asStringArray(left)) === JSON.stringify(asStringArray(right));
 
 /**
@@ -168,20 +176,28 @@ async function restore(backupPath) {
   await prisma.$transaction(async (tx) => {
     if (backup.mergedTargetState) {
       const stateId = backup.createdTargetStateId ?? backup.targetState?.id;
-      const current = await tx.productionScheduleGrindingPlanningBoardState.findUnique({ where: { id: stateId } });
-      if (
-        !current ||
-        current.version !== backup.mergedTargetState.version ||
-        !sameOrder(current.seibanOrder, backup.mergedTargetState.seibanOrder)
-      ) {
-        throw new Error('The target 製番ボード changed after the merge; restore aborted without writing');
+      const { changes, version } = backup.mergedTargetState;
+      if (!changes) throw new Error('This backup predates process-specific board orders');
+      await lockTarget(tx, stateId, version);
+      for (const { process, mergedOrder } of changes) {
+        const where = { csvDashboardId_siteKey_process: { csvDashboardId: PRODUCTION_SCHEDULE_DASHBOARD_ID, siteKey: backup.target, process } };
+        const current = await tx.productionScheduleGrindingPlanningBoardProcessState.findUnique({ where });
+        if (!current || !sameOrder(current.seibanOrder, mergedOrder)) {
+          throw new Error('The target 製番ボード changed after the merge; restore aborted without writing');
+        }
+        const previous = backup.targetState?.processStates.find((row) => row.process === process);
+        if (previous) {
+          await tx.productionScheduleGrindingPlanningBoardProcessState.update({ where, data: { seibanOrder: previous.seibanOrder } });
+        } else {
+          await tx.productionScheduleGrindingPlanningBoardProcessState.delete({ where });
+        }
       }
       if (backup.createdTargetStateId) {
         await tx.productionScheduleGrindingPlanningBoardState.delete({ where: { id: stateId } });
       } else {
         await tx.productionScheduleGrindingPlanningBoardState.update({
           where: { id: stateId },
-          data: { seibanOrder: backup.targetState.seibanOrder, version: { increment: 1 } }
+          data: { version: { increment: 1 } }
         });
       }
     }

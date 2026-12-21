@@ -131,7 +131,7 @@ export function usePlanningBoardTestBars({ data, alternate, scope, items = data?
   };
   const rankedLane = (resource: string) => {
     const normal = sortGrindingPlanningBoardItems(items.filter((item) => !item.standardHoursMissing && !item.isCompleted &&
-      resolveGrindingPlanningBoardResource(item, 'alternate') === resource), data?.seibanOrder ?? [], 'resource', 'alternate');
+      resolveGrindingPlanningBoardResource(item, 'alternate') === resource), data?.seibanOrder ?? [], 'resource', 'alternate', data);
     const lane: GrindingPlanningBoardBar[] = [...normal, ...bars.filter((bar) => !bar.isCompleted && !bar.deletedAt && bar.resourceCd === resource)];
     sortMixedPlanningBoardLane(lane);
     return lane;

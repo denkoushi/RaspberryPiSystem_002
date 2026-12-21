@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest';
 
 import { addAlternatePart, alternateLane, alternatePartRanks, compareAlternateParts, type AlternatePart } from './planningBoardAlternateOrder';
-import { planningBoardLaneOrder, planningBoardOrderMetrics } from './planningBoardAutoOrder';
-import { buildForwardPlanningBoardGanttLayout } from './planningBoardGanttLayout';
+import { planningBoardAutoOrder, planningBoardLaneOrder, planningBoardOrderMetrics } from './planningBoardAutoOrder';
+import { buildForwardPlanningBoardGanttLayout, buildPlanningBoardGanttLayout } from './planningBoardGanttLayout';
 import { mergeUnitOrderLane, planningBoardUnitOrder } from './planningBoardUnitOrder';
 
 import type { GanttLayoutOptions } from './planningBoardGanttLayout';
@@ -174,6 +174,45 @@ describe('cutting alternate selection', () => {
       fseiban: name, productNo: name, piecePosition: position, originalResourceCd: resource, ...extra
     });
   const key = (name: string, resource = '021') => JSON.stringify([name, name, name, resource]);
+
+  it('omits unchecked and unregistered grinding bars from all layouts and automatic orders', () => {
+    const items = ['021', '305'].flatMap(cd => ['A', 'B', 'C'].map(name => unit(name, 1, cd)));
+    const input: GanttLayoutOptions = {
+      ...options(items), category: 'all', resourceCategories: { '021': 'cutting', '305': 'grinding' },
+      processStates: {
+        grinding: { registeredFseibans: ['A', 'C'], uncheckedFseibans: ['A'], alternatePartKeys: [] },
+        cutting: { registeredFseibans: ['A', 'B'], uncheckedFseibans: [], alternatePartKeys: [] }
+      }
+    };
+    const expected = { '021': ['A1021', 'B1021'], '305': ['C1305'] };
+    expect(planningBoardLaneOrder(input)).toEqual(expected);
+    expect(planningBoardAutoOrder(input, new Set())).toEqual(expected);
+    for (const mode of ['forward', 'backward'] as const) {
+      const { groups } = buildPlanningBoardGanttLayout({ ...input, mode });
+      for (const [cd, order] of Object.entries(expected)) {
+        expect(groups.find(group => group.resource === cd)!.rows.flatMap(row => row.bars.map(bar => bar.item.itemId))).toEqual(order);
+      }
+    }
+  });
+
+  it('uses the order and alternate selection of each machine in all views', () => {
+    const items = ['021', '305'].flatMap(cd => [unit('A', 1, cd), unit('A', 2, cd), unit('B', 1, cd), unit('B', 2, cd)]);
+    const input: GanttLayoutOptions = {
+      ...options(items), items, category: 'all', resourceCategories: { '021': 'cutting', '305': 'grinding' }, seibanOrder: ['A', 'B'],
+      processStates: {
+        grinding: { registeredFseibans: ['A', 'B'], uncheckedFseibans: [], alternatePartKeys: [] },
+        cutting: { registeredFseibans: ['B', 'A'], uncheckedFseibans: [], alternatePartKeys: [key('A'), key('B')] }
+      }
+    };
+    const expected = { '021': ['B1021', 'A1021', 'B2021', 'A2021'], '305': ['A1305', 'A2305', 'B1305', 'B2305'] };
+    expect(planningBoardLaneOrder(input)).toEqual(expected);
+    for (const mode of ['forward', 'backward'] as const) {
+      const { groups } = buildPlanningBoardGanttLayout({ ...input, mode });
+      for (const [cd, order] of Object.entries(expected)) {
+        expect(groups.find(group => group.resource === cd)!.rows.flatMap(row => row.bars.map(bar => bar.item.itemId))).toEqual(order);
+      }
+    }
+  });
 
   it('sorts checked parts by saved position then unchecked parts by product', () => {
     const parts = new Map<string, AlternatePart>();

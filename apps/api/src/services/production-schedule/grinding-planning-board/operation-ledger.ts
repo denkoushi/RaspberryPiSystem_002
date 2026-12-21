@@ -29,7 +29,7 @@ export function boardOperation(header: unknown, siteKey: string, clientDeviceId:
   // mixed-lane writer increments it, and supplies its locked pre-write value.
   if (!request.operationType.startsWith('seiban-')) delete expected.board;
   if (body.targetItemId && body.targetItemRevision) expected['item:' + body.targetItemId] = body.targetItemRevision;
-  return { expected, siteKey, clientDeviceId, operationId: header, operationType: request.operationType,
+  return { expected, process: body.process, siteKey, clientDeviceId, operationId: header, operationType: request.operationType,
     routePath: request.routePath, requestHash: operationHash(request), replayed: false, responseStatus: 200 };
 }
 

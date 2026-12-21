@@ -193,6 +193,20 @@ describeDatabase('planning board lane versions (PostgreSQL)', () => {
     await expectBump(f, laneKeys(lanes), () => model.delete({ where }));
   }));
 
+  it.each(['grinding', 'cutting'])('ProcessState bumps all lanes only at its site for %s', process => withFixture(async f => {
+    const { tx, site } = f;
+    const model = tx.productionScheduleGrindingPlanningBoardProcessState;
+    const where = { csvDashboardId_siteKey_process: { ...site, process } };
+    await tx.productionScheduleGrindingPlanningBoardState.create({ data: { ...site, seibanOrder: [] } });
+    await model.delete({ where });
+    await expectBump(f, laneKeys(lanes), () => model.create({ data: { ...site, process, seibanOrder: ['A', 'B'] } }));
+    await expectBump(f, laneKeys(lanes), () => model.update({ where, data: { seibanOrder: ['B', 'A'] } }));
+    await expectBump(f, laneKeys(lanes), () => model.update({ where, data: { uncheckedFseibans: ['B'] } }));
+    await expectBump(f, laneKeys(lanes), () => model.update({ where, data: { alternatePartKeys: ['["A","PART","1","MAIN"]'] } }));
+    await expectBump(f, [], () => model.update({ where, data: { updatedAt: nextDay } }));
+    await expectBump(f, laneKeys(lanes), () => model.delete({ where }));
+  }));
+
   it('Override bumps the original, previous effective and new lanes', () => withFixture(async (f) => {
     const { tx, site, row: { itemKey } } = f;
     const model = tx.productionScheduleGrindingPlanningBoardOverride;
@@ -497,9 +511,15 @@ describeDatabase('planning board lane versions (PostgreSQL)', () => {
     });
     try {
       await laneVersions.create({ data: { csvDashboardId, siteKey, resourceCd: 'MAIN' } });
-      const state = await states.create({ data: { csvDashboardId, siteKey, seibanOrder: ['SEIBAN-A'], uncheckedFseibans: [] } });
+      const process = 'grinding';
+      await states.create({ data: { csvDashboardId, siteKey, seibanOrder: [] } });
+      await dbClient.productionScheduleGrindingPlanningBoardProcessState.update({
+        where: { csvDashboardId_siteKey_process: { csvDashboardId, siteKey, process } },
+        data: { seibanOrder: ['SEIBAN-A'], uncheckedFseibans: [] }
+      });
       vi.doMock('../../../lib/prisma.js', () => ({ prisma: dbClient }));
-      const { boardRevision } = await import('../grinding-planning-board/state.js');
+      const { boardRevision, getOrCreateState } = await import('../grinding-planning-board/state.js');
+      const state = await getOrCreateState(siteKey, dbClient, process);
       const { updateGrindingPlanningBoardSeibanOrder } = await import('../grinding-planning-board/write.js');
       await blocker.connect();
       await blocker.query('BEGIN');
@@ -509,7 +529,7 @@ describeDatabase('planning board lane versions (PostgreSQL)', () => {
 
       const writer = Promise.withResolvers<number>();
       saved = updateGrindingPlanningBoardSeibanOrder({
-        siteKey, sourceRevision: boardRevision(state), fseibans: []
+        siteKey, process, sourceRevision: boardRevision(state), fseibans: []
       }, async (tx) => {
         const [row] = await tx.$queryRaw<Array<{ pid: number }>>`SELECT pg_backend_pid() AS pid`;
         writer.resolve(row.pid);
@@ -524,7 +544,7 @@ describeDatabase('planning board lane versions (PostgreSQL)', () => {
       const error = await saved;
       expect(error).toBeInstanceOf(ApiError);
       expect(error).toMatchObject({ statusCode: 409, code: 'STALE_PLANNING_BOARD_ORDER' });
-      expect(await states.findUnique({ where: { id: state.id } })).toMatchObject({ version: state.version, seibanOrder: ['SEIBAN-A'] });
+      expect(await getOrCreateState(siteKey, dbClient, process)).toMatchObject({ version: state.version, seibanOrder: ['SEIBAN-A'] });
     } finally {
       await blocker.end();
       await saved;
@@ -1298,6 +1318,7 @@ const dependencies: Record<string, { handler: string; unversioned?: string } | {
   },
   ProductionScheduleGrindingPlanningBoardOverride: a1Handler,
   ProductionScheduleGrindingPlanningBoardState: a1Handler,
+  ProductionScheduleGrindingPlanningBoardProcessState: a1Handler,
   ProductionScheduleGrindingPlanningBoardTestBar: a1Handler,
   ProductionScheduleGrindingPlanningBoardLaneVersion: { excluded: 'Output of the flush and lane registration.' },
   PlanningBoardLaneChange: { excluded: 'Transaction-local flush signal with a separately checked deferred trigger.' },
@@ -1489,7 +1510,7 @@ it('requires a dependency inventory decision for Prisma and fixed SQL in the boa
   expect([...missing].sort()).toEqual([]);
   expect([...referenced]).toEqual(expect.arrayContaining([
     'ProductionScheduleSessakuPieceOpSplit', 'ProductionScheduleSameModelResourceMember', 'CsvDashboardRow',
-    'ProductionScheduleGrindingPlanningBoardResourcePartOpMinutes', 'MobileSlipVerifyRecord'
+    'ProductionScheduleGrindingPlanningBoardResourcePartOpMinutes', 'MobileSlipVerifyRecord', 'ProductionScheduleGrindingPlanningBoardProcessState'
   ]));
 });
 

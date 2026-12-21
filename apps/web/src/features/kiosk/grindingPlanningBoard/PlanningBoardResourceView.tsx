@@ -9,7 +9,7 @@ import { usePlanningBoardOffline, useResourceViewport } from './offline/planning
 import { pageZoom } from './pageZoom';
 import { PlanningBoardItemTable } from './PlanningBoardItemTable';
 import { samePlanningBoardReorderBand } from './planningBoardReorderBand';
-import { resolveGrindingPlanningBoardResource, sortGrindingPlanningBoardItems, sortPlanningBoardResources } from './sortGrindingPlanningBoardItems';
+import { planningBoardResourceState, resolveGrindingPlanningBoardResource, sortGrindingPlanningBoardItems, sortPlanningBoardResources } from './sortGrindingPlanningBoardItems';
 import { usePlanningBoardPaneOrder } from './usePlanningBoardPaneOrder';
 
 import type { PlanningBoardAllocation } from './types';
@@ -23,7 +23,7 @@ export type PlanningBoardResourceViewProps = {
   focusedSeiban?: string | null;
   scanFocusKey?: number;
   seibanOrder: readonly string[];
-  alternatePartKeys?: readonly string[];
+  alternatePartKeys?: readonly string[]; processStates?: GrindingPlanningBoardResponse['processStates'];
   resources: readonly string[];
   category?: GrindingPlanningBoardCategory;
   resourceCategories?: GrindingPlanningBoardResponse['resourceCategories'];
@@ -149,7 +149,7 @@ export function PlanningBoardResourceView({
   items,
   focusedSeiban = null,
   scanFocusKey = 0,
-  seibanOrder, alternatePartKeys,
+  seibanOrder, alternatePartKeys, processStates,
   resources,
   category, resourceCategories, canMoveResource,
   resourceNameMap,
@@ -453,10 +453,10 @@ export function PlanningBoardResourceView({
     if (gate.attempt()) onResourceClick(item);
   }, [gate, onResourceClick]);
 
-  const seibanRankByFseiban = useMemo(
-    () => new Map(seibanOrder.map((fseiban, index) => [fseiban, index + 1] as const)),
-    [seibanOrder]
-  );
+  const seibanRanks = useMemo(() => {
+    const orders = [seibanOrder, ...Object.values(processStates ?? {}).map(state => state.registeredFseibans)];
+    return new Map(orders.map(order => [order, new Map(order.map((fseiban, index) => [fseiban, index + 1]))]));
+  }, [seibanOrder, processStates]);
   const groups = useMemo(() => {
     const byResource = new Map<string, GrindingPlanningBoardItem[]>();
     for (const resource of resources) byResource.set(resource, []);
@@ -466,12 +466,12 @@ export function PlanningBoardResourceView({
       group.push(item);
       byResource.set(resource, group);
     }
-    const alternate = laneAlternation({ seibanOrder, allocation, category, alternatePartKeys });
+    const selection = { seibanOrder, allocation, category, alternatePartKeys, processStates, resourceCategories }, alternate = laneAlternation(selection);
     return [...byResource.entries()].map(([resource, resourceItems]) => {
-      const sorted = sortGrindingPlanningBoardItems(resourceItems, seibanOrder, 'resource', allocation);
+      const sorted = sortGrindingPlanningBoardItems(resourceItems, seibanOrder, 'resource', allocation, selection);
       return [resource, alternate?.(sorted, resource) ?? sorted] as const;
     });
-  }, [allocation, items, resources, seibanOrder, category, alternatePartKeys]);
+  }, [allocation, items, resources, seibanOrder, category, alternatePartKeys, processStates, resourceCategories]);
 
   const paneResources = useMemo(() => groups.map(([resource]) => resource), [groups]);
   const paneResourceSet = useMemo(() => new Set(paneResources), [paneResources]);
@@ -626,7 +626,7 @@ export function PlanningBoardResourceView({
                     bulkDisabled={bulkDisabled}
                     showRank
                     showSeiban
-                    seibanRankByFseiban={seibanRankByFseiban}
+                    seibanRankByFseiban={seibanRanks.get(planningBoardResourceState({ category, processStates, resourceCategories }, resource)?.registeredFseibans ?? seibanOrder)}
                     showColumnHeaders={false}
                     tableLabel={`資源CD ${resource}の工程アイテム`}
                   />

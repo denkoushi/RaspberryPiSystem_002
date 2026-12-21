@@ -108,7 +108,7 @@ export function project(confirmed: Confirmed, operations: readonly Operation[]):
         const tests = board.testBars?.filter(t => !t.isCompleted && !t.deletedAt && t.resourceCd === resource);
         const ordered = (source.kind === 'test' || !source.specialDue) && tests?.length
           ? sortMixedPlanningBoardLane([...lane, ...tests])
-          : sortGrindingPlanningBoardItems(lane, board.registeredFseibans, 'resource', 'alternate');
+          : sortGrindingPlanningBoardItems(lane, board.registeredFseibans, 'resource', 'alternate', board);
         ids = ordered.map(i => i.itemId).filter(id => id !== itemId);
         if (!ids.includes(targetItemId)) continue;
         ids.splice(ids.indexOf(targetItemId) + Number(placement === 'after'), 0, itemId);
@@ -143,10 +143,15 @@ function versions({ payload: p }: Request): PlanningBoardExpectedVersions {
     laneRevisions: 'laneRevisions' in p ? p.laneRevisions : undefined };
 }
 
+function validProcess(op: Scope & Request) {
+  if (op.operationType !== 'seiban-order' && op.operationType !== 'seiban-checks') return true;
+  return (op.category === 'grinding' || op.category === 'cutting') && op.payload.process === op.category;
+}
+
 function overlaps(a: Operation, b: Operation) {
   if (a.siteKey !== b.siteKey) return false;
   if (a.operationType === 'due-scope' && b.operationType === 'due-scope' && a.payload.fseiban === b.payload.fseiban) return true;
-  if (a.operationType.startsWith('seiban-') && b.operationType.startsWith('seiban-')) return true;
+  if (a.operationType.startsWith('seiban-') && b.operationType.startsWith('seiban-')) return a.category === b.category;
   const other = a.operationType === 'seiban-order' ? b : b.operationType === 'seiban-order' ? a : undefined;
   if (other && ['resource-order', 'resource-order/bulk', 'resource-move', 'overrides', 'rank'].includes(other.operationType)) return true;
   return (a.targetIds.some(id => b.targetIds.includes(id)) ||
@@ -292,18 +297,22 @@ export function createPlanningBoardOutbox(devicePartition: string, options: {
   // recovery boards in a single serializable IndexedDB transaction.
   async function read() {
     const data = await (await db).get('devices', devicePartition);
-    return data && !Array.isArray(data) ? data : empty();
+    if (!data || Array.isArray(data)) return empty();
+    // Older seiban edits have no explicit process. Discard them before projection or replay.
+    return data.operations.every(validProcess) ? data : commit();
   }
-  async function commit(update: (data: OutboxData) => void) {
+  async function commit(update?: (data: OutboxData) => void) {
     const tx = (await db).transaction('devices', 'readwrite');
     try {
       const data = (await tx.store.get(devicePartition)) ?? empty();
       if (Array.isArray(data)) throw new Error('Invalid outbox');
-      update(data);
+      data.operations = data.operations.filter(validProcess);
+      update?.(data);
       pruneTestBars(data);
       await tx.store.put(data, devicePartition);
       await tx.done;
       options.changed(data);
+      return data;
     } catch (error) {
       try { tx.abort(); } catch { /* already aborted */ }
       await tx.done.catch(() => undefined);
@@ -326,7 +335,7 @@ export function createPlanningBoardOutbox(devicePartition: string, options: {
       request.targetIds.push(...board.items.filter(i => rows.has(i.sourceRowId)).map(i => i.itemId));
     }
     const expected = versions(request);
-    if (request.devicePartition !== devicePartition || board.siteKey !== request.siteKey || board.nextCursor != null ||
+    if (!validProcess(request) || request.devicePartition !== devicePartition || board.siteKey !== request.siteKey || board.nextCursor != null ||
         (['resource-order/bulk', 'resource-order', 'rank', 'overrides', 'resource-move'].includes(request.operationType) && !Object.keys(expected.laneRevisions ?? {}).length)) throw new PlanningBoardOutboxPreconditionError('確定版を取得してください');
     await commit(data => {
       if (request.operationType === 'completion' || request.operationType === 'mount-timing') {

@@ -31,7 +31,7 @@ export function usePlanningBoardGantt(options: Omit<GanttLayoutOptions, 'scale' 
   preferenceScope: string;
 }) {
   const { gate, enabled: offlineEnabled, refreshRead, restored } = usePlanningBoardOffline();
-  const { enabled, machineSelectionLocked, preferenceScope, items, resources, seibanOrder, view, allocation, today, now, category, resourceCategories, laneOrder, alternatePartKeys, arrivalFilterEnabled } = options;
+  const { enabled, machineSelectionLocked, preferenceScope, items, resources, seibanOrder, view, allocation, today, now, category, resourceCategories, processStates, laneOrder, alternatePartKeys, arrivalFilterEnabled } = options;
   const modeChoice = usePersistedPlanningBoardGanttMode();
   const [mode, changeMode] = useRestoredOverride(restored?.display.mode, modeChoice.mode, modeChoice.changeMode);
   const { scale: localScale, homeKey, changeScale: setScale } = usePlanningBoardGanttScale();
@@ -112,8 +112,8 @@ export function usePlanningBoardGantt(options: Omit<GanttLayoutOptions, 'scale' 
   const effectiveView = singleResourceCd ? 'resource' : view;
   const layout = useMemo(() => buildPlanningBoardGanttLayout({
     testBars: enabled ? layoutTests : undefined,
-    items: enabled ? layoutItems : EMPTY_ITEMS, allocation, view: effectiveView, seibanOrder, resources: resourceOrder, resourceMinutes: layoutMinutes, dailyHoursByResource, runsThroughBreaks, today, scale, mode: effectiveMode, now, category, resourceCategories, laneOrder, alternatePartKeys, arrivalFilterEnabled: only ? false : arrivalFilterEnabled
-  }), [layoutTests, enabled, layoutItems, allocation, effectiveView, seibanOrder, resourceOrder, layoutMinutes, dailyHoursByResource, runsThroughBreaks, today, scale, effectiveMode, now, category, resourceCategories, laneOrder, alternatePartKeys, arrivalFilterEnabled, only]);
+    items: enabled ? layoutItems : EMPTY_ITEMS, allocation, view: effectiveView, seibanOrder, resources: resourceOrder, resourceMinutes: layoutMinutes, dailyHoursByResource, runsThroughBreaks, today, scale, mode: effectiveMode, now, category, resourceCategories, processStates, laneOrder, alternatePartKeys, arrivalFilterEnabled: only ? false : arrivalFilterEnabled
+  }), [layoutTests, enabled, layoutItems, allocation, effectiveView, seibanOrder, resourceOrder, layoutMinutes, dailyHoursByResource, runsThroughBreaks, today, scale, effectiveMode, now, category, resourceCategories, processStates, laneOrder, alternatePartKeys, arrivalFilterEnabled, only]);
   const [selectingTestBarPosition, setSelectingTestBarPosition] = useState(false);
   useEffect(() => { setSelectingTestBarPosition(false); }, [enabled, effectiveMode, effectiveView, singleResourceCd, allocation, preferenceScope]);
   const testBarInsertion = { active: selectingTestBarPosition, setActive: setSelectingTestBarPosition };

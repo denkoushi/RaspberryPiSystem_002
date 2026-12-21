@@ -43,6 +43,17 @@ beforeEach(() => {
   });
 });
 
+it('discards stored seiban edits without a process before projecting or replaying them', async () => {
+  await enqueue({ operationType: 'seiban-order', payload: { process: 'cutting', sourceRevision: 's0', fseibans: [] } }, []);
+  await enqueue({ operationType: 'seiban-checks', payload: { process: 'cutting', sourceRevision: 's0', uncheckedFseibans: ['1'] } }, []);
+  await enqueue(move);
+  for (const op of stored!.operations) Reflect.deleteProperty(op.payload, 'process');
+  expect(await view()).toMatchObject({ registeredFseibans: ['1'], uncheckedFseibans: [] });
+  await create().replay();
+  expect(send.mock.calls.map(([op]) => op.operationType)).toEqual(['resource-move']);
+  expect(stored!.operations).toEqual([]);
+});
+
 it('restores move, mount, completion and undo, then advances only committed references once', async () => {
   await enqueue(move);
   await enqueue(mount);
@@ -78,8 +89,8 @@ it.each(['unsupported', 'conflict'])('holds a %s destination and dependents but 
 });
 
 it('projects registration and checks, arrivals and cancellation, and rebases a clamped timing step', async () => {
-  await enqueue({ operationType: 'seiban-order', payload: { sourceRevision: 's0', expectedUncheckedFseibans: [], fseibans: ['2'], addByDueDate: true } }, []);
-  await enqueue({ operationType: 'seiban-checks', payload: { sourceRevision: 's0', expectedUncheckedFseibans: [], uncheckedFseibans: ['1'] } }, []);
+  await enqueue({ operationType: 'seiban-order', payload: { process: 'cutting', sourceRevision: 's0', expectedUncheckedFseibans: [], fseibans: ['2'], addByDueDate: true } }, []);
+  await enqueue({ operationType: 'seiban-checks', payload: { process: 'cutting', sourceRevision: 's0', expectedUncheckedFseibans: [], uncheckedFseibans: ['1'] } }, []);
   await enqueue({ operationType: 'arrival', payload: { ...ref, recorded: true } });
   expect((await view()).items[0].arrived).toBe(true);
   await enqueue({ operationType: 'arrival', payload: { ...ref, recorded: false } });
@@ -93,7 +104,7 @@ it('projects registration and checks, arrivals and cancellation, and rebases a c
     ...(op.operationType === 'seiban-order' ? { seibanOrder: ['2', '1'], uncheckedFseibans: [] } : {}) }));
   await create().replay();
   expect(send).toHaveBeenCalledTimes(8);
-  expect(send.mock.calls[1][0].payload).toMatchObject({ sourceRevision: 's1', expectedSeibanOrder: ['2', '1'], expectedUncheckedFseibans: [] });
+  expect(send.mock.calls[1][0].payload).toMatchObject({ process: 'cutting', sourceRevision: 's1', expectedSeibanOrder: ['2', '1'], expectedUncheckedFseibans: [] });
   expect(send.mock.calls[6][0].payload).toMatchObject({ expectedCountingStartedAt: at(5), countingStartedAt: at(6) });
   expect(send.mock.calls[7][0].payload).toMatchObject({ expectedCountingStartedAt: at(6), countingStartedAt: at(7) });
   expect(stored!.operations).toEqual([]);
@@ -110,8 +121,8 @@ it('uses the existing direct write queue when local operation is disabled', asyn
 });
 
 it.each<PlanningBoardOperationRequest>([
-  { operationType: 'seiban-order', payload: { sourceRevision: 's0', expectedUncheckedFseibans: [], fseibans: ['1'] } },
-  { operationType: 'seiban-checks', payload: { sourceRevision: 's0', expectedUncheckedFseibans: [], uncheckedFseibans: ['1'] } },
+  { operationType: 'seiban-order', payload: { process: 'cutting', sourceRevision: 's0', expectedUncheckedFseibans: [], fseibans: ['1'] } },
+  { operationType: 'seiban-checks', payload: { process: 'cutting', sourceRevision: 's0', expectedUncheckedFseibans: [], uncheckedFseibans: ['1'] } },
   { operationType: 'arrival', payload: { ...ref, recorded: false } },
   { operationType: 'first-process-arrival', payload: { ...ref, state: 'arrived' } },
   { operationType: 'mount-timing', payload: { itemId: 'i', expectedCountingStartedAt: '2026-01-01T00:00:00Z', countingStartedAt: '2026-01-01T00:01:00Z' } }
@@ -139,7 +150,7 @@ it('advances unchanged item versions through arrival, cancellation and first-pro
 
 it('keeps the viewed order and revision together after an independent lane acknowledgement', async () => {
   await enqueue(move);
-  await enqueue({ operationType: 'seiban-order', payload: { sourceRevision: 's0', expectedUncheckedFseibans: [], fseibans: [] } }, []);
+  await enqueue({ operationType: 'seiban-order', payload: { process: 'cutting', sourceRevision: 's0', expectedUncheckedFseibans: [], fseibans: [] } }, []);
   send.mockResolvedValueOnce({ sourceRevision: 'remote', items: [] }).mockRejectedValueOnce({
     response: { status: 409, data: { details: { conflict: { kind: 'version_conflict', origin: 'other_terminal' } } } } });
   await create().replay();

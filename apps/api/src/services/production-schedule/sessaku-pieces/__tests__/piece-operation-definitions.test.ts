@@ -24,7 +24,7 @@ const tx = {
   $queryRaw: vi.fn(), productionScheduleSessakuPiece: { update: vi.fn(), updateMany: vi.fn() },
   productionScheduleGrindingPlanningBoardResourcePartMinutes: { findMany: vi.fn() },
   productionScheduleGrindingPlanningBoardResourcePartOpMinutes: { findMany: vi.fn() },
-  productionScheduleGrindingPlanningBoardState: { findMany: vi.fn() },
+  productionScheduleGrindingPlanningBoardProcessState: { findMany: vi.fn() },
   productionScheduleGrindingPlanningBoardOverride: { findMany: mocks.overrides, groupBy: mocks.overrideSites },
   productionScheduleSessakuPieceSet: { findMany: vi.fn(), updateMany: vi.fn() },
   productionScheduleSessakuPieceOpCompletion: { deleteMany: vi.fn(), findMany: vi.fn(), createMany: vi.fn() },
@@ -45,7 +45,7 @@ beforeEach(() => {
     createdAt: now, updatedAt: now, pieces: [{ id: 'p', pieceSetId: 'set', position: 1, quantity: 1, sourcePieceId: null, isCompleted: false,
       completedAt: null, createdAt: now, updatedAt: now }] };
   tx.productionScheduleSessakuPieceSet.findMany.mockImplementation(async () => [set]);
-  tx.productionScheduleGrindingPlanningBoardState.findMany.mockResolvedValue([{ siteKey: 'site', seibanOrder: ['S'] }]);
+  tx.productionScheduleGrindingPlanningBoardProcessState.findMany.mockResolvedValue([{ siteKey: 'site', seibanOrder: ['S'] }]);
   tx.productionScheduleGrindingPlanningBoardResourcePartMinutes.findMany.mockResolvedValue([]);
   mocks.rows.mockResolvedValue([row]); mocks.logical.mockResolvedValue(new Set([encodeSessakuPieceKey(key)]));
   mocks.overrides.mockResolvedValue([]);
@@ -134,7 +134,7 @@ describe('operation definition replacement', () => {
     expect(mocks.logical).not.toHaveBeenCalled(); expect(mocks.board).not.toHaveBeenCalled();
   });
   it('locks off-board keys even when no site displays any seiban', async () => {
-    tx.productionScheduleGrindingPlanningBoardState.findMany.mockResolvedValue([{ siteKey: 'site', seibanOrder: [] }]);
+    tx.productionScheduleGrindingPlanningBoardProcessState.findMany.mockResolvedValue([{ siteKey: 'site', seibanOrder: [] }]);
     tx.$queryRaw.mockResolvedValueOnce([key]).mockResolvedValue([]);
     expect(await lockOperationDefinitionPieces(client, 'PART')).toEqual([key]);
     expect(mocks.logical).toHaveBeenCalledExactlyOnceWith(client, [key]);
@@ -186,7 +186,7 @@ describe('operation definition replacement', () => {
   });
   it('does not fill saving-site operations for a piece matching that resource only elsewhere', async () => {
     set.pieces[0].isCompleted = true;
-    tx.productionScheduleGrindingPlanningBoardState.findMany.mockResolvedValue([
+    tx.productionScheduleGrindingPlanningBoardProcessState.findMany.mockResolvedValue([
       { siteKey: 'site', seibanOrder: ['S'] }, { siteKey: 'other', seibanOrder: ['S'] }
     ]);
     mocks.overrides.mockResolvedValue([{ siteKey: 'site', itemKey: 'piece:p', overrideResourceCd: '022' }]);
@@ -273,7 +273,7 @@ describe('operation definition replacement', () => {
     await reconcile([2]); expect(records).toEqual([]); expect(set.pieces[0].isCompleted).toBe(false);
   });
   it('deletes removed operations off-board using the replacement instead of the stored definition', async () => {
-    tx.productionScheduleGrindingPlanningBoardState.findMany.mockResolvedValue([{ siteKey: 'site', seibanOrder: ['OTHER'] }]);
+    tx.productionScheduleGrindingPlanningBoardProcessState.findMany.mockResolvedValue([{ siteKey: 'site', seibanOrder: ['OTHER'] }]);
     tx.productionScheduleGrindingPlanningBoardResourcePartMinutes.findMany.mockResolvedValue([
       { siteKey: 'site', resourceCd: '021', fhincd: 'PART', ops: [{ opNo: 1 }, { opNo: 2 }] }
     ]);
@@ -288,7 +288,7 @@ describe('operation definition replacement', () => {
     expect(mocks.progress).not.toHaveBeenCalled();
   });
   it.each([false, true])('deletes obsolete off-board evidence after an override moves 021 to undefined resource 022 (completed=%s)', async (isCompleted) => {
-    tx.productionScheduleGrindingPlanningBoardState.findMany.mockResolvedValue([]);
+    tx.productionScheduleGrindingPlanningBoardProcessState.findMany.mockResolvedValue([]);
     set.pieces[0].isCompleted = isCompleted;
     const before = { ...set.pieces[0] };
     mocks.overrides.mockResolvedValue([{ siteKey: 'site', itemKey: 'piece:p', overrideResourceCd: '022' }]);
@@ -311,7 +311,7 @@ describe('operation definition replacement', () => {
     expect(mocks.progress).not.toHaveBeenCalled();
   });
   it('does not retain off-board 021 evidence merely because unrelated resource 022 defines the number', async () => {
-    tx.productionScheduleGrindingPlanningBoardState.findMany.mockResolvedValue([]);
+    tx.productionScheduleGrindingPlanningBoardProcessState.findMany.mockResolvedValue([]);
     tx.productionScheduleGrindingPlanningBoardResourcePartMinutes.findMany.mockResolvedValue([
       { siteKey: 'site', resourceCd: '021', fhincd: 'PART', ops: [{ opNo: 1 }, { opNo: 2 }] },
       { siteKey: 'other', resourceCd: '022', fhincd: 'PART', ops: [{ opNo: 2 }] }
@@ -329,7 +329,7 @@ describe('operation definition replacement', () => {
     expect(tx.productionScheduleSessakuPiece.updateMany).not.toHaveBeenCalled();
   });
   it.each([false, true])('leaves a delete-only set unchanged when no obsolete records exist (completed=%s)', async (isCompleted) => {
-    tx.productionScheduleGrindingPlanningBoardState.findMany.mockResolvedValue([]);
+    tx.productionScheduleGrindingPlanningBoardProcessState.findMany.mockResolvedValue([]);
     set.pieces[0].isCompleted = isCompleted;
     const before = structuredClone(set);
     await reconcile([1, 3]);
@@ -346,7 +346,7 @@ describe('operation definition replacement', () => {
     expect(mocks.progress).not.toHaveBeenCalled();
   });
   it.each(['021', '022'])('retains off-board evidence from another site/resource %s in the effective-resource union', async (resourceCd) => {
-    tx.productionScheduleGrindingPlanningBoardState.findMany.mockResolvedValue([]);
+    tx.productionScheduleGrindingPlanningBoardProcessState.findMany.mockResolvedValue([]);
     mocks.overrides.mockResolvedValue([
       { siteKey: 'other', itemKey: 'piece:p', overrideResourceCd: '022' }
     ]);
@@ -362,7 +362,7 @@ describe('operation definition replacement', () => {
     expect(tx.productionScheduleSessakuPiece.updateMany).not.toHaveBeenCalled();
   });
   it.each([true, false])('only deletes off-board evidence with completion=%s', async (isCompleted) => {
-    tx.productionScheduleGrindingPlanningBoardState.findMany.mockResolvedValue([]);
+    tx.productionScheduleGrindingPlanningBoardProcessState.findMany.mockResolvedValue([]);
     set.pieces[0].isCompleted = isCompleted;
     const before = { ...set.pieces[0] };
     records.push({ pieceId: 'p', opNo: 2 });
@@ -382,7 +382,7 @@ describe('operation definition replacement', () => {
     expect(mocks.progress).not.toHaveBeenCalled();
   });
   it.each([null, '022'])('resolves an off-board own override %s before the parent and base resource', async (ownResource) => {
-    tx.productionScheduleGrindingPlanningBoardState.findMany.mockResolvedValue([]);
+    tx.productionScheduleGrindingPlanningBoardProcessState.findMany.mockResolvedValue([]);
     mocks.overrides.mockResolvedValue([
       { siteKey: 'other', itemKey: sessakuPieceParentItemId(key), overrideResourceCd: '023' },
       { siteKey: 'other', itemKey: 'piece:p', overrideResourceCd: ownResource }
@@ -396,7 +396,7 @@ describe('operation definition replacement', () => {
     expect(records).toEqual(ownResource === null ? [] : [{ pieceId: 'p', opNo: 1 }]);
   });
   it('inherits off-board parent overrides at sites with no board state', async () => {
-    tx.productionScheduleGrindingPlanningBoardState.findMany.mockResolvedValue([]);
+    tx.productionScheduleGrindingPlanningBoardProcessState.findMany.mockResolvedValue([]);
     mocks.overrides.mockResolvedValue([
       { siteKey: 'other', itemKey: sessakuPieceParentItemId(key), overrideResourceCd: '022' }
     ]);
@@ -407,7 +407,7 @@ describe('operation definition replacement', () => {
     expect(records).toEqual([{ pieceId: 'p', opNo: 1 }]);
   });
   it.each(['external', 'missing winner'])('deletes obsolete off-board evidence without consulting %s', async (reason) => {
-    tx.productionScheduleGrindingPlanningBoardState.findMany.mockResolvedValue([]);
+    tx.productionScheduleGrindingPlanningBoardProcessState.findMany.mockResolvedValue([]);
     external = reason === 'external';
     if (reason === 'missing winner') mocks.rows.mockResolvedValue([]);
     records.push({ pieceId: 'p', opNo: 2 });
@@ -437,7 +437,7 @@ describe('operation definition replacement', () => {
     expect(tx.productionScheduleSessakuPieceOpCompletion.createMany).not.toHaveBeenCalled();
   });
   it('bounds off-board set/override reads and deletions to batches of 300', async () => {
-    tx.productionScheduleGrindingPlanningBoardState.findMany.mockResolvedValue([]);
+    tx.productionScheduleGrindingPlanningBoardProcessState.findMany.mockResolvedValue([]);
     const sets = Array.from({ length: 601 }, (_, i) => ({ ...set, id: `set${i}`, fseiban: `S${i}`,
       pieces: [{ ...set.pieces[0], id: `p${i}`, pieceSetId: `set${i}` }] }));
     tx.productionScheduleSessakuPieceSet.findMany.mockImplementation(async ({ where }) =>
@@ -469,7 +469,7 @@ describe('operation definition replacement', () => {
     expect(tx.productionScheduleSessakuPiece.updateMany).not.toHaveBeenCalled();
   });
   it('uses other site overrides for cross-site operation records even outside the requesting board', async () => {
-    tx.productionScheduleGrindingPlanningBoardState.findMany.mockResolvedValue([
+    tx.productionScheduleGrindingPlanningBoardProcessState.findMany.mockResolvedValue([
       { siteKey: 'site', seibanOrder: ['OTHER'] }, { siteKey: 'other', seibanOrder: ['S'] }
     ]);
     mocks.overrides.mockResolvedValue([
@@ -481,7 +481,7 @@ describe('operation definition replacement', () => {
     expect(tx.productionScheduleSessakuPieceSet.updateMany).toHaveBeenCalledTimes(1);
   });
   it('lets an own null resource suppress parent inheritance separately at each site', async () => {
-    tx.productionScheduleGrindingPlanningBoardState.findMany.mockResolvedValue([{ siteKey: 'other', seibanOrder: ['S'] }]);
+    tx.productionScheduleGrindingPlanningBoardProcessState.findMany.mockResolvedValue([{ siteKey: 'other', seibanOrder: ['S'] }]);
     mocks.overrides.mockResolvedValue([
       { siteKey: 'other', itemKey: sessakuPieceParentItemId(key), overrideResourceCd: '021' },
       { siteKey: 'other', itemKey: 'piece:p', overrideResourceCd: null }
@@ -533,7 +533,7 @@ describe('operation definition replacement', () => {
     ]);
     mocks.overrides.mockResolvedValue(Array.from({ length: 2000 }, (_, i) => ['site', 'third'].map((siteKey) =>
       ({ siteKey, itemKey: `piece:p${i}`, overrideResourceCd: '022' }))).flat());
-    tx.productionScheduleGrindingPlanningBoardState.findMany.mockResolvedValue([
+    tx.productionScheduleGrindingPlanningBoardProcessState.findMany.mockResolvedValue([
       { siteKey: 'site', seibanOrder: ['S'] }, { siteKey: 'other', seibanOrder: ['S'] }
     ]);
     records = set.pieces.flatMap((piece) => [{ pieceId: piece.id, opNo: 1 }, { pieceId: piece.id, opNo: 20 }]);
@@ -605,7 +605,7 @@ describe('parent-row operation batching', () => {
   });
   it('counts a registered site without board state or overrides as inheriting the base resource', async () => {
     tx.site.findMany.mockResolvedValue([{ key: 'site' }, { key: 'idle' }]);
-    tx.productionScheduleGrindingPlanningBoardState.findMany.mockResolvedValue([{ siteKey: 'site', seibanOrder: ['OTHER'] }]);
+    tx.productionScheduleGrindingPlanningBoardProcessState.findMany.mockResolvedValue([{ siteKey: 'site', seibanOrder: ['OTHER'] }]);
     mocks.overrides.mockResolvedValue([{ siteKey: 'site', itemKey: 'piece:p', overrideResourceCd: '022' }]);
     tx.productionScheduleGrindingPlanningBoardResourcePartMinutes.findMany.mockResolvedValue([
       { siteKey: 'idle', resourceCd: '021', fhincd: 'PART', ops: [{ opNo: 2 }] },
@@ -660,7 +660,7 @@ describe('same-model operation definitions', () => {
 });
 
 it('retains delete-only evidence for a raw effective resource defined at any site', async () => {
-  tx.productionScheduleGrindingPlanningBoardState.findMany.mockResolvedValue([]);
+  tx.productionScheduleGrindingPlanningBoardProcessState.findMany.mockResolvedValue([]);
   mocks.overrides.mockResolvedValue([{ siteKey: 'other', itemKey: 'piece:p', overrideResourceCd: '022' }]);
   tx.productionScheduleSameModelResourceGroup.findMany.mockImplementation(async ({ where }) => where.siteKey === 'site'
     ? [{ members: [{ resourceCd: '021' }, { resourceCd: '022' }] }] : []);

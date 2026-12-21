@@ -15,10 +15,17 @@ vi.mock('../../../lib/prisma.js', () => ({ prisma: {
 vi.mock('../grinding-planning-board/test-bars.js', async (original) => ({
   ...await original<typeof import('../grinding-planning-board/test-bars.js')>(), reorderPlanningTestBarLane: mocks.reorder
 }));
-vi.mock('../grinding-planning-board/state.js', () => ({
-  getOrCreateState: vi.fn(async () => ({})), lockState: vi.fn(async () => ({})),
-  assertBoardRevision: vi.fn(), stateOrder: () => ['lot'], ensurePlanningBoardState: vi.fn()
-}));
+vi.mock('../grinding-planning-board/state.js', async (original) => {
+  const state = await original<typeof import('../grinding-planning-board/state.js')>();
+  const board = state.planningState({ id: 'board', siteKey: 'site', version: 1 }, {
+    grinding: { seibanOrder: ['lot'], uncheckedFseibans: [], alternatePartKeys: [] },
+    cutting: { seibanOrder: [], uncheckedFseibans: [], alternatePartKeys: [] }
+  });
+  return {
+    ...state, getOrCreateState: vi.fn(async () => board), lockState: vi.fn(async () => board),
+    assertBoardRevision: vi.fn(), ensurePlanningBoardState: vi.fn()
+  };
+});
 vi.mock('../grinding-planning-board/source.js', async (original) => ({
   ...await original<typeof import('../grinding-planning-board/source.js')>(),
   readOverrides: vi.fn(async (_client, _siteKey, itemIds: string[]) =>

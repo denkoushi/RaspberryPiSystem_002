@@ -3,7 +3,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const mocks = vi.hoisted(() => ({ findMany: vi.fn(), zero2w: vi.fn(), resolve: vi.fn(), queryRaw: vi.fn(), board: vi.fn(), search: vi.fn(), kinds: vi.fn() }));
 vi.mock('../../../lib/prisma.js', () => ({ prisma: { $queryRaw: mocks.queryRaw, orderPlacementBranchState: { findMany: mocks.findMany }, haizenCurrentPlacement: { findMany: mocks.zero2w },
-  productionScheduleGrindingPlanningBoardState: { findUnique: mocks.board }, productionScheduleDScheduleMinutesKindMembership: { findMany: mocks.kinds } } }));
+  productionScheduleGrindingPlanningBoardProcessState: { findUnique: mocks.board }, productionScheduleDScheduleMinutesKindMembership: { findMany: mocks.kinds } } }));
 vi.mock('../../production-schedule/seiban-machine-display-names.service.js', () => ({ resolveSeibanMachineDisplayNamesBatched: mocks.resolve }));
 vi.mock('../../production-schedule/production-schedule-search-state.service.js', () => ({ getProductionScheduleSearchState: mocks.search }));
 
@@ -22,12 +22,12 @@ describe('haizen material view', () => {
     ]);
     expect(await getHaizenMaterialView('site-a', source)).toEqual({ seibanOrder: ['DUPE', 'G', 'D'], excludedFseibans: excluded });
     expect(mocks.board).toHaveBeenCalledWith({
-      where: { csvDashboardId_siteKey: { csvDashboardId: PRODUCTION_SCHEDULE_DASHBOARD_ID, siteKey: 'site-a' } }, select: { seibanOrder: true }
+      where: { csvDashboardId_siteKey_process: { process: 'cutting', csvDashboardId: PRODUCTION_SCHEDULE_DASHBOARD_ID, siteKey: 'site-a' } }, select: { seibanOrder: true }
     });
     expect(mocks.kinds).toHaveBeenCalledTimes(source === 'both' ? 0 : 1);
     expect(mocks.search).not.toHaveBeenCalled();
   });
-  it('uses the shared seed order before the board is opened, and no board order on an unassigned device', async () => {
+  it('falls back to the shared search history without a cutting row and returns no order without a site', async () => {
     mocks.board.mockResolvedValue(null);
     mocks.search.mockResolvedValue({ state: { history: [' B ', 'A', 'B'] } });
     expect(await getHaizenMaterialView('site-a', 'both')).toEqual({ seibanOrder: ['B', 'A'], excludedFseibans: [] });

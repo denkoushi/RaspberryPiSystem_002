@@ -10,7 +10,7 @@ import { PRODUCTION_SCHEDULE_DASHBOARD_ID as csvDashboardId } from '../constants
 import { buildGrindingPlanningBoardRowItemId } from '../grinding-planning-board-projection.js';
 import { getResourceCategoryPolicy } from '../policies/resource-category-policy.service.js';
 import { splitSessakuUnitsForSeibans } from '../sessaku-pieces/auto-unit-split.scheduler.js';
-import { boardLaneRevisions } from './lane-revisions.js';
+import { boardLaneRevisions, resourceSeibanOrder } from './lane-revisions.js';
 import * as timing from './mount-auto-completion.js';
 import { boardRevision, readState } from './state.js';
 import { resolveCurrentProjectionInTransaction } from './write.js';
@@ -54,7 +54,7 @@ describe.skipIf(!dedicated)('PostgreSQL planning workflow', () => {
     const item = projection.byItemId.get(itemId)!;
     const other = projection.byItemId.get(neighbourKey)!;
     return { neighbour: { itemId: neighbourKey, itemRevision: other.itemRevision, overrideVersion: other.version }, ref: { itemId, itemRevision: item.itemRevision, overrideVersion: item.version },
-      laneRevisions: boardLaneRevisions(['700', '701'], [item, other], [], projection.state.seibanOrder as string[]), sourceRevision: boardRevision(projection.state) };
+      laneRevisions: boardLaneRevisions(['700', '701'], [item, other], [], resourceSeibanOrder(projection.state, projection.policy)), sourceRevision: boardRevision(projection.state) };
   };
   const request = (path: string, payload: object, id?: string, method: 'POST' | 'DELETE' | 'PUT' = 'PUT', device = siteKey) =>
     app.inject({ method, url: '/kiosk/production-schedule/' + (path === 'completion' ? rowId : 'grinding-planning-board') + '/' + path,
@@ -98,14 +98,14 @@ describe.skipIf(!dedicated)('PostgreSQL planning workflow', () => {
   it('runs both seiban split triggers once per save', async () => {
     const sourceRevision = boardRevision(await readState(prisma, siteKey));
     const align = vi.spyOn(timing, 'alignPlanningBoardMountTiming');
-    const empty = await twice('seiban-order', { sourceRevision, expectedSeibanOrder: [fseiban], expectedUncheckedFseibans: [], fseibans: [] });
+    const empty = await twice('seiban-order', { process: 'cutting', sourceRevision, expectedSeibanOrder: [fseiban], expectedUncheckedFseibans: [], fseibans: [] });
     expect(align).toHaveBeenCalledTimes(1);
     align.mockRestore();
-    const order = await twice('seiban-order', { sourceRevision: empty.sourceRevision, expectedSeibanOrder: [], expectedUncheckedFseibans: [], fseibans: [fseiban] }, 'POST');
-    const hidden = await twice('seiban-checks', { sourceRevision: order.sourceRevision, expectedSeibanOrder: [fseiban], expectedUncheckedFseibans: [], uncheckedFseibans: [fseiban] });
-    const stale = await request('seiban-checks', { sourceRevision: hidden.sourceRevision, expectedSeibanOrder: [fseiban], expectedUncheckedFseibans: [], uncheckedFseibans: [] }, 'stale');
+    const order = await twice('seiban-order', { process: 'cutting', sourceRevision: empty.sourceRevision, expectedSeibanOrder: [], expectedUncheckedFseibans: [], fseibans: [fseiban] }, 'POST');
+    const hidden = await twice('seiban-checks', { process: 'cutting', sourceRevision: order.sourceRevision, expectedSeibanOrder: [fseiban], expectedUncheckedFseibans: [], uncheckedFseibans: [fseiban] });
+    const stale = await request('seiban-checks', { process: 'cutting', sourceRevision: hidden.sourceRevision, expectedSeibanOrder: [fseiban], expectedUncheckedFseibans: [], uncheckedFseibans: [] }, 'stale');
     expect(stale.json().details.conflict.kind).toBe('version_conflict');
-    await twice('seiban-checks', { sourceRevision: hidden.sourceRevision, expectedSeibanOrder: [fseiban], expectedUncheckedFseibans: [fseiban], uncheckedFseibans: [] });
+    await twice('seiban-checks', { process: 'cutting', sourceRevision: hidden.sourceRevision, expectedSeibanOrder: [fseiban], expectedUncheckedFseibans: [fseiban], uncheckedFseibans: [] });
     expect(splitSessakuUnitsForSeibans).toHaveBeenCalledTimes(2);
   });
 
@@ -128,13 +128,13 @@ describe.skipIf(!dedicated)('PostgreSQL planning workflow', () => {
 
   it('checks explicit seiban state across independent writes and detects a remote order change', async () => {
     const initial = await read();
-    await twice('seiban-order', { sourceRevision: initial.sourceRevision, expectedSeibanOrder: [fseiban],
+    await twice('seiban-order', { process: 'cutting', sourceRevision: initial.sourceRevision, expectedSeibanOrder: [fseiban],
       expectedUncheckedFseibans: [], fseibans: [fseiban, secondSeiban] });
     const { ref, laneRevisions, sourceRevision } = await read();
     const item = { ...ref, expectedMountedResourceCd: null, entered: false };
     const entry = await twice('overrides', { entryOrder: true, sourceRevision, laneRevisions, items: [item] });
     expect(entry.sourceRevision).not.toBe(sourceRevision);
-    const guard = { sourceRevision, expectedSeibanOrder: [fseiban, secondSeiban], expectedUncheckedFseibans: [] };
+    const guard = { process: 'cutting', sourceRevision, expectedSeibanOrder: [fseiban, secondSeiban], expectedUncheckedFseibans: [] };
     await twice('seiban-checks', { ...guard, uncheckedFseibans: [] });
     const alternateChange = { keys: [JSON.stringify([fseiban, 'PART', '1', '700'])], checked: true };
     const checks = { ...guard, uncheckedFseibans: [], alternateChange };
@@ -151,7 +151,7 @@ describe.skipIf(!dedicated)('PostgreSQL planning workflow', () => {
     const stale = await request('seiban-order', { ...guard, sourceRevision: independent.json().sourceRevision, fseibans: [fseiban] }, randomUUID(), 'PUT', remote);
     expect(stale.statusCode, stale.body).toBe(409);
     expect(stale.json().details.conflict.origin).toBe('other_terminal');
-    expect((await readState(prisma, siteKey)).seibanOrder).toEqual([secondSeiban, fseiban]);
+    expect((await readState(prisma, siteKey)).processStates.cutting.seibanOrder).toEqual([secondSeiban, fseiban]);
   });
 
   it('requires lane, override and mount guards only for local overrides', async () => {
