@@ -1,5 +1,5 @@
 import { PRODUCTION_SCHEDULE_PLANTS } from '@raspi-system/shared-types';
-import { openDB } from 'idb';
+import { deleteDB, openDB } from 'idb';
 
 import { getResolvedClientKey } from '../../../../api/client';
 import { reportKioskException } from '../../errorTelemetry';
@@ -123,9 +123,51 @@ function begin(id: string, generation: number) {
   return true;
 }
 
+const DB_NAME = 'kiosk-planning-board-offline';
+let snapshotGeneration = 0;
+let dbPromise: Promise<IDBPDatabase<SnapshotDB>> | undefined;
+const pendingDisplaySaves = new Set<Promise<void>>();
+
+function openSnapshotDb(): Promise<IDBPDatabase<SnapshotDB>> {
+  if (!dbPromise) {
+    const release = () => { if (dbPromise === opening) dbPromise = undefined; };
+    const opening = openDB<SnapshotDB>(DB_NAME, 1, {
+      upgrade(database) { database.createObjectStore('snapshots'); database.createObjectStore('lastDisplayed'); },
+      blocking() {
+        release();
+        void opening.then(db => db.close());
+      },
+      terminated: release
+    }).catch(error => { release(); throw error; });
+    dbPromise = opening;
+  }
+  return dbPromise;
+}
+
+async function closeSnapshotDb() {
+  const pending = dbPromise;
+  dbPromise = undefined;
+  (await pending?.catch(() => undefined))?.close();
+}
+
+export { closeSnapshotDb as resetPlanningBoardSnapshotDbForTests };
+
+export async function clearPlanningBoardLocalSnapshots(): Promise<boolean> {
+  // Invalidate pending saves from providers being unmounted during opt-out.
+  snapshotGeneration++;
+  try {
+    await closeSnapshotDb();
+    // One browser profile serves one kiosk, so delete the entire database.
+    await deleteDB(DB_NAME);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 export function createPlanningBoardSnapshotStore() {
+  const generation = snapshotGeneration;
   const key = getResolvedClientKey();
-  let dbPromise: Promise<IDBPDatabase<SnapshotDB>> | undefined;
   let partitionPromise: ReturnType<typeof partition> | undefined;
   let persistence: Promise<void> | undefined;
   let currentRef: string | undefined;
@@ -139,15 +181,14 @@ export function createPlanningBoardSnapshotStore() {
   }
   async function connect() {
     const device = await (partitionPromise ??= partition(key));
-    if (!device || key !== getResolvedClientKey()) return;
-    const db = await (dbPromise ??= openDB<SnapshotDB>('kiosk-planning-board-offline', 1, {
-      upgrade(database) { database.createObjectStore('snapshots'); database.createObjectStore('lastDisplayed'); },
-      terminated() { dbPromise = undefined; }
-    }).catch(error => { dbPromise = undefined; throw error; }));
+    if (generation !== snapshotGeneration || !device || key !== getResolvedClientKey()) return;
+    const db = await openSnapshotDb();
+    if (generation !== snapshotGeneration || key !== getResolvedClientKey()) return;
     return { db, device, id: JSON.stringify([device.origin, device.devicePartition]) };
   }
   async function restore(): Promise<BoardSnapshot | undefined> {
     try {
+      if (pendingDisplaySaves.size) await Promise.all([...pendingDisplaySaves]);
       const connection = await connect();
       if (!connection) return;
       const { db, device, id } = connection;
@@ -271,19 +312,24 @@ export function createPlanningBoardSnapshotStore() {
       }
     } catch { failed(); }
   }
-  async function saveDisplay(display: Display) {
-    try {
-      const connection = await connect();
-      if (!connection || !currentRef || !validDisplay(display) || key !== getResolvedClientKey()) return;
-      const { db, device, id } = connection;
-      const tx = db.transaction('lastDisplayed', 'readwrite');
-      const pointers = tx.objectStore('lastDisplayed');
-      const pointer = await pointers.get(id);
-      if (pointer && matches(pointer, device) && pointer.current === currentRef) {
-        await pointers.put({ ...pointer, display }, id);
-      }
-      await tx.done;
-    } catch { failed(); }
+  function saveDisplay(display: Display) {
+    const task = (async () => {
+      try {
+        const connection = await connect();
+        if (!connection || !currentRef || !validDisplay(display) || key !== getResolvedClientKey()) return;
+        const { db, device, id } = connection;
+        const tx = db.transaction('lastDisplayed', 'readwrite');
+        const pointers = tx.objectStore('lastDisplayed');
+        const pointer = await pointers.get(id);
+        if (pointer && matches(pointer, device) && pointer.current === currentRef) {
+          await pointers.put({ ...pointer, display }, id);
+        }
+        await tx.done;
+      } catch { failed(); }
+    })();
+    pendingDisplaySaves.add(task);
+    void task.finally(() => { pendingDisplaySaves.delete(task); });
+    return task;
   }
   async function selectScope(scopeKey: string) {
     const ref = scopeRefs.get(scopeKey);

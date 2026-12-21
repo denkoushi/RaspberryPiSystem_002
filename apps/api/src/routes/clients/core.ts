@@ -90,6 +90,7 @@ export async function registerClientCoreRoutes(app: FastifyInstance): Promise<vo
       shelfLayoutEditEnabled: body.shelfLayoutEditEnabled,
       procedureBoardEnabled: body.procedureBoardEnabled,
       planningBoardOfflineEnabled: body.planningBoardOfflineEnabled,
+      localOperationEnabled: body.localOperationEnabled,
       siteKey: body.siteKey,
       isSignage: body.isSignage,
       signagePreviewTargetDeviceId: body.signagePreviewTargetDeviceId,

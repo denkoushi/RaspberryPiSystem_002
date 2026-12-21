@@ -57,7 +57,7 @@ function apiData(path: string, revision: number) {
   switch (path.split('/').pop()) {
     case 'deploy-status': return { isMaintenance: false };
     case 'client-capabilities':
-    case 'capabilities': return { planningBoardOfflineEnabled: true };
+    case 'capabilities': return { planningBoardOfflineEnabled: true, localOperationEnabled: true };
     case 'targets': return { selfClientId: null, targets: [] };
     case 'resource-capacity': return { dailyHoursByResource: {}, runsThroughBreaksResources: [] };
     case 'resource-minutes': return { values: [], ownSourceResourceCds: [] };
@@ -158,8 +158,8 @@ test('restores the same board after reload, tab and process restart, then refres
     context = await launch(dir);
     let page = watch(context.pages()[0]);
     await page.goto(origin + board);
-    await page.waitForFunction(key => localStorage.getItem('kiosk.planning-board.offline-enabled:' + key) === 'true' &&
-      navigator.serviceWorker.controller?.scriptURL.endsWith('/kiosk-offline-sw.js'), clientKey);
+    await page.waitForFunction(key => localStorage.getItem('kiosk.local-operation.enabled:' + key) === 'true' &&
+      navigator.serviceWorker.controller?.scriptURL.endsWith('/kiosk-offline-sw.js?boardShell=1'), clientKey);
     await expect.poll(() => page.evaluate(async name => {
       const cache = await caches.open(name);
       return (await cache.match('/index.html')) ? (await cache.keys()).length : 0;

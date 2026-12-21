@@ -1,5 +1,6 @@
 export type BoardOfflineConfig = Readonly<{
   enabled: boolean;
+  localOperationEnabled?: boolean;
   lossAfterMs: number;
   refreshTimeoutMs: number;
   probeIntervalMs: number;
@@ -19,6 +20,7 @@ type OfflineEnv = Pick<ImportMetaEnv,
 
 export const DEFAULT_PLANNING_BOARD_OFFLINE_CONFIG: BoardOfflineConfig = Object.freeze({
   enabled: false,
+  localOperationEnabled: false,
   lossAfterMs: 15_000,
   refreshTimeoutMs: 45_000,
   probeIntervalMs: 5_000,
@@ -52,6 +54,7 @@ export function readPlanningBoardOfflineConfig(env: OfflineEnv): BoardOfflineCon
   const successes = numeric(env.VITE_PLANNING_BOARD_OFFLINE_RECOVERY_SUCCESSES, defaults.recoverySuccesses, true);
   return Object.freeze({
     enabled: env.VITE_PLANNING_BOARD_OFFLINE_ENABLED === 'true',
+    localOperationEnabled: false,
     lossAfterMs,
     refreshTimeoutMs: numeric(env.VITE_PLANNING_BOARD_OFFLINE_REFRESH_TIMEOUT_MS, defaults.refreshTimeoutMs, true),
     probeIntervalMs,

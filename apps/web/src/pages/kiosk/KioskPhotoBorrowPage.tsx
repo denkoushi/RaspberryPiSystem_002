@@ -43,7 +43,7 @@ export function KioskPhotoBorrowPage() {
   // 返却一覧は全クライアント分を表示（過去の貸出も見落とさないため）
   const loansQuery = useActiveLoans(undefined, resolvedClientKey);
   const photoBorrowMutation = usePhotoBorrowMutation(resolvedClientKey);
-  const { enabled: offlineEnabled } = usePlanningBoardOfflineConfig();
+  const { localOperationEnabled: offlineEnabled } = usePlanningBoardOfflineConfig();
   const { pending, needsCheck } = usePhotoBorrowOfflineQueue(offlineEnabled);
   const [savedPhoto, setSavedPhoto] = useState<string | null>(null);
   const [confirmDelete, setConfirmDelete] = useState<string | null>(null);

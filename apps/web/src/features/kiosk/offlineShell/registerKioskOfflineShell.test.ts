@@ -31,6 +31,14 @@ const flush = async () => { for (let i = 0; i < 5; i += 1) await Promise.resolve
 const setFlag = (value: string) => localStorage.setItem('kiosk.planning-board.offline-enabled:terminal-1', value);
 
 describe('kiosk offline shell registration', () => {
+  it('registers the board shell with local operation alone', async () => {
+    localStorage.setItem('kiosk.local-operation.enabled:terminal-1', 'true');
+    const { syncKioskOfflineShell } = await import('./registerKioskOfflineShell');
+    syncKioskOfflineShell();
+    await flush();
+    expect(register).toHaveBeenCalledExactlyOnceWith('/kiosk-offline-sw.js?boardShell=1', { scope: '/kiosk' });
+  });
+
   it('flag true: drops the /kiosk/ worker and registers the /kiosk worker once', async () => {
     setFlag('true');
     const { syncKioskOfflineShell } = await import('./registerKioskOfflineShell');

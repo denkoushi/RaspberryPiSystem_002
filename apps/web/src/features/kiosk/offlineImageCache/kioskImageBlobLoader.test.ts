@@ -11,7 +11,7 @@ import { __resetProtectedImageBlobUrlCacheForTests, useProtectedImageBlobUrl } f
 import { KioskDocumentPageImage } from '../../assembly/KioskDocumentPageImage';
 import { useAssemblyProcedurePageSize } from '../../assembly/useAssemblyProcedurePageSize';
 import { __resetPartMeasurementDrawingBlobUrlCacheForTests, usePartMeasurementDrawingBlobUrl } from '../../part-measurement/usePartMeasurementDrawingBlobUrl';
-import { writeCached } from '../grindingPlanningBoard/offline/offlineFlagCache';
+import { writeLocalOperationCached } from '../grindingPlanningBoard/offline/offlineFlagCache';
 
 import { blobs, db, rows } from './imageDbTestDouble';
 import { resetKioskImageDbForTests } from './kioskImageIndexedDb';
@@ -38,7 +38,7 @@ beforeEach(() => {
   vi.mocked(openDB).mockResolvedValue(db as never);
   vi.mocked(getResolvedClientKey).mockReturnValue('terminal-a');
   window.history.replaceState(null, '', '/kiosk/assembly');
-  writeCached('terminal-a', true);
+  writeLocalOperationCached('terminal-a', true);
   let n = 0;
   vi.stubGlobal('URL', class extends URL {
     static createObjectURL = vi.fn(() => 'blob:' + ++n);
@@ -137,9 +137,9 @@ it.each([{ response: { status: 503 } }, { response: { status: 408 } }, { respons
 it.each(['key', 'flag'])('discards a late response after a %s change', async change => {
   const { first, second, respond } = await reload();
   if (change === 'key') {
-    writeCached('terminal-b', true);
+    writeLocalOperationCached('terminal-b', true);
     vi.mocked(getResolvedClientKey).mockReturnValue('terminal-b');
-  } else writeCached('terminal-a', false);
+  } else writeLocalOperationCached('terminal-a', false);
   get.mockRejectedValue(new Error('offline'));
   first.rerender();
   expect(first.result.current.blobUrl).toBeNull();
@@ -154,7 +154,7 @@ it.each(['key', 'flag'])('discards a late response after a %s change', async cha
 
 it.each([['/admin/doc', true], ['/kiosk/doc', false]] as const)('bypasses persistence on %s when enabled=%s', async (route, enabled) => {
   window.history.replaceState(null, '', route);
-  writeCached('terminal-a', enabled);
+  writeLocalOperationCached('terminal-a', enabled);
   get.mockResolvedValue(ok as never);
   const hook = renderHook(useDrawing);
   renderHook(() => useProtectedImageBlobUrl('/api/storage/a'));
@@ -172,7 +172,7 @@ it('never caches live images', async () => {
 });
 
 it.each([true, false])('routes PDF display and sizing together when enabled=%s', async enabled => {
-  writeCached('terminal-a', enabled);
+  writeLocalOperationCached('terminal-a', enabled);
   get.mockResolvedValue(ok as never);
   const pageUrl = '/api/storage/pdf-pages/doc/a.png';
   const view = render(createElement(KioskDocumentPageImage, { pageUrl }));

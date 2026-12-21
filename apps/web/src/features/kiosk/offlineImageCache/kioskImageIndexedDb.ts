@@ -79,12 +79,14 @@ async function closeImages() {
 
 export { closeImages as resetKioskImageDbForTests };
 
-export async function clearKioskImageLocalCache() {
+export async function clearKioskImageLocalCache(): Promise<boolean> {
   try {
     await closeImages();
+    // One browser profile serves one kiosk, so delete the entire database.
     await deleteDB(DB_NAME);
+    return true;
   } catch {
-    // Storage may be unavailable on this terminal.
+    return false;
   }
 }
 
