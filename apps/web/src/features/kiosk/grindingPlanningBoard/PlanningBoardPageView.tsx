@@ -213,6 +213,7 @@ export function PlanningBoardPageView({
           <PlanningBoardResourceView
             preferenceScope={`${data.siteKey}:${category}`}
             items={visibleItems}
+            alternatePartKeys={gantt.alternatePartKeys}
             focusedSeiban={focusedSeiban}
             scanFocusKey={scanFocusKey}
             seibanOrder={registeredFseibans}

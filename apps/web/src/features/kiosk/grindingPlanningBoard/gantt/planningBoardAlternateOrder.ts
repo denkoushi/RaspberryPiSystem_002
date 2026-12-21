@@ -1,0 +1,101 @@
+import { isUnitPiece } from '@raspi-system/shared-types';
+
+import { isVisibleByArrival } from '../../isVisibleByArrival';
+import {
+  comparePlanningBoardItemPosition, comparePlanningBoardPieceSlot, compareProcessOrder, planningBoardPartFields
+} from '../sortGrindingPlanningBoardItems';
+
+import type { GanttLayoutOptions } from './planningBoardGanttLayout';
+import type { GrindingPlanningBoardBar, GrindingPlanningBoardItem } from '@raspi-system/shared-types';
+
+export function movableUnitPiece(item: GrindingPlanningBoardBar): item is GrindingPlanningBoardItem {
+  return isUnitPiece(item) && !item.orderPinned && !item.entered && !item.specialDue;
+}
+
+export function roundParts<T>(parts: readonly T[][]): T[] {
+  const rounds: T[][] = [];
+  for (const part of parts) part.forEach((unit, index) => (rounds[index] ??= []).push(unit));
+  return rounds.flat();
+}
+
+export type AlternatePart = {
+  key: string;
+  resource: string;
+  item: GrindingPlanningBoardItem;
+  units: Map<string, GrindingPlanningBoardItem[]>;
+};
+
+function alternatePartKey(item: GrindingPlanningBoardItem, resource: string) {
+  return JSON.stringify([...planningBoardPartFields(item), resource]);
+}
+
+// Same part on two lanes can be selected independently. Op ranges share one physical unit.
+export function addAlternatePart(parts: Map<string, AlternatePart>, item: GrindingPlanningBoardItem, resource: string, key = alternatePartKey(item, resource)) {
+  let part = parts.get(key);
+  if (!part) {
+    part = { key, resource, item, units: new Map() };
+    parts.set(key, part);
+  }
+  const unit = item.pieceId ?? item.itemId;
+  const bars = part.units.get(unit);
+  if (bars) bars.push(item);
+  else part.units.set(unit, [item]);
+}
+
+export function compareAlternateParts(a: AlternatePart, b: AlternatePart) {
+  return a.item.productNo.localeCompare(b.item.productNo, 'ja') ||
+    a.item.fhincd.localeCompare(b.item.fhincd, 'ja') || a.resource.localeCompare(b.resource) ||
+    a.key.localeCompare(b.key);
+}
+
+/** Only checked slots participate. A manual gap stays at its exact lane index. */
+export function alternateLane<T extends GrindingPlanningBoardBar>(
+  lane: readonly T[], resource: string, seibanRanks: ReadonlyMap<string, number>,
+  selected: ReadonlySet<string>, visible: (item: GrindingPlanningBoardItem) => boolean
+): readonly T[] {
+  const parts = new Map<string, AlternatePart>();
+  const slots: number[] = [];
+  const movable: { item: T; checked: boolean }[] = [];
+  lane.forEach((item, index) => {
+    if (!movableUnitPiece(item) || item.isCompleted || !visible(item)) return;
+    slots.push(index);
+    const key = alternatePartKey(item, resource);
+    const checked = selected.has(key);
+    movable.push({ item, checked });
+    if (checked) addAlternatePart(parts, item, resource, key);
+  });
+  if (parts.size < 2) return lane;
+  const checked = [...parts.values()].sort((a, b) =>
+    (seibanRanks.get(a.item.fseiban) ?? Infinity) - (seibanRanks.get(b.item.fseiban) ?? Infinity) ||
+    a.item.fseiban.localeCompare(b.item.fseiban, 'ja') || compareAlternateParts(a, b));
+
+  const compareUnits = (a: GrindingPlanningBoardItem, b: GrindingPlanningBoardItem) =>
+    compareProcessOrder(a.processOrder, b.processOrder) || comparePlanningBoardPieceSlot(a, b) ||
+    comparePlanningBoardItemPosition(a, b);
+  const units = (part: AlternatePart) => [...part.units.values()].map(bars => bars.sort(compareUnits))
+    .sort((a, b) => compareUnits(a[0]!, b[0]!));
+  // Checked units form one block at the first checked unit; unchecked units keep their relative order.
+  const block = roundParts(checked.map(units)).flat() as T[];
+  const firstChecked = movable.findIndex(entry => entry.checked);
+  const replacements = [
+    ...movable.slice(0, firstChecked).map(entry => entry.item),
+    ...block,
+    ...movable.slice(firstChecked).filter(entry => !entry.checked).map(entry => entry.item)
+  ];
+  const result = [...lane];
+  slots.forEach((slot, index) => { result[slot] = replacements[index]! as T; });
+  return result;
+}
+
+export type LaneSelection = Pick<GanttLayoutOptions, 'seibanOrder' | 'allocation' | 'category' | 'alternatePartKeys' | 'arrivalFilterEnabled'> & {
+  activeFseibans?: ReadonlySet<string>;
+};
+
+/** Apply after rank sorting and merging test bars, including when replaying a proposed order. */
+export function laneAlternation(options: LaneSelection) {
+  if (!options.alternatePartKeys?.length || options.allocation !== 'alternate' || options.category === 'grinding') return;
+  const ranks = new Map(options.seibanOrder.map((seiban, index) => [seiban, index]));
+  const selected = new Set(options.alternatePartKeys);
+  return <T extends GrindingPlanningBoardBar>(lane: readonly T[], resource: string) => alternateLane(lane, resource, ranks, selected,
+    item => (!options.activeFseibans || options.activeFseibans.has(item.fseiban)) && isVisibleByArrival(item, Boolean(options.arrivalFilterEnabled)));
+}

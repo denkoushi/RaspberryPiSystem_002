@@ -326,6 +326,27 @@ describe('planning board background writes', () => {
     await act(async () => h.requests[2].resolve(h.saved('b', 4, 1)));
     expect(h.result.current.items.map((item) => item.alternateRank)).toEqual([1, 4]);
   });
+  it('keeps alternate keys through queued green saves and recovers server keys on conflict', async () => {
+    const h = setup();
+    const change = (alternatePartKeys: string[]) => act(() => {
+      h.result.current.enqueue({ label: '交互', itemIds: [], seibans: [], order: true, guardOrder: true,
+        apply: display => ({ ...display, alternatePartKeys }), save: h.save });
+    });
+    change(['first']);
+    expect(h.result.current.alternatePartKeys).toEqual(['first']);
+    act(() => { h.result.current.enqueue({ label: '製番チェック', itemIds: [], seibans: [], order: true, guardOrder: true,
+      apply: display => ({ ...display, uncheckedFseibans: ['b'] }), save: h.save }); });
+    await act(async () => h.requests[0].resolve({ alternatePartKeys: ['first'], uncheckedFseibans: [], sourceRevision: 'board-1' }));
+    expect(h.save.mock.calls[1][0].sourceRevision).toBe('board-1');
+    await act(async () => h.requests[1].resolve({ uncheckedFseibans: ['b'], sourceRevision: 'board-2' }));
+    expect(h.result.current.alternatePartKeys).toEqual(['first']);
+    h.refresh.mockResolvedValue({ isError: false, data: { items, sourceRevision: 'board-3', alternatePartKeys: ['remote'] } });
+    change(['second']);
+    change(['third']);
+    await act(async () => h.requests[2].reject(staleLane));
+    expect(h.result.current.alternatePartKeys).toEqual(['remote']);
+    expect(h.save).toHaveBeenCalledTimes(3);
+  });
   it('keeps optimistic checks above old responses and uses acknowledged revisions for queued checks', async () => {
     const h = setup();
     const check = (uncheckedFseibans: string[]) => act(() => { h.result.current.enqueue({

@@ -55,6 +55,31 @@ beforeEach(() => {
 });
 
 describe('board check persistence', () => {
+  it('merges alternate checks by lane under the board revision without materializing legacy green checks', async () => {
+    const first = JSON.stringify(['A', 'P', '1', '021']);
+    const second = JSON.stringify(['A', 'P', '1', '099']);
+    const initial = boardRevision(mocks.state);
+    const change = (keys: string[], checked: boolean, sourceRevision = boardRevision(mocks.state)) =>
+      updateGrindingPlanningBoardSeibanChecks({ siteKey: 'site', sourceRevision, uncheckedFseibans: ['B'],
+        alternateChange: { keys, checked } });
+    mocks.minutes.mockResolvedValue([{ fseiban: 'C', assigneesKnown: true, assignees: ['組立課'] }]);
+    const saved = await change([first, first, JSON.stringify(['absent', 'P', '', '021'])], true);
+    expect(saved).toMatchObject({ alternatePartKeys: [first], uncheckedFseibans: ['C'] });
+    expect(mocks.state.uncheckedFseibans).toBeNull();
+    expect(mocks.state.version).toBe(1);
+    await expect(change([second], true, initial)).rejects.toMatchObject({ statusCode: 409 });
+    await change([first], true);
+    expect(mocks.update).toHaveBeenCalledTimes(1);
+    expect(await change([second], true)).toMatchObject({ alternatePartKeys: [first, second] });
+    expect(await change([first], false)).toMatchObject({ alternatePartKeys: [second] });
+    const green = await updateGrindingPlanningBoardSeibanChecks({
+      siteKey: 'site', sourceRevision: boardRevision(mocks.state), uncheckedFseibans: ['B']
+    });
+    expect(green).toMatchObject({ alternatePartKeys: [second], uncheckedFseibans: ['B'] });
+    await updateGrindingPlanningBoardSeibanOrder({ siteKey: 'site', sourceRevision: green.sourceRevision, fseibans: ['B'] });
+    expect(mocks.state).toMatchObject({ alternatePartKeys: [], uncheckedFseibans: ['B'] });
+  });
+
   it('saves a normalized board-scoped set, prunes absent seibans and keeps order unchanged', async () => {
     const order = [...mocks.state.seibanOrder];
     const revision = boardRevision(mocks.state);

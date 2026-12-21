@@ -1,7 +1,8 @@
-import { ganttRequiredMinutes, isUnitPiece, planningBoardUnitSetupMinutes, unitSetupMinutesByResource } from '@raspi-system/shared-types';
+import { ganttRequiredMinutes, planningBoardUnitSetupMinutes, unitSetupMinutesByResource } from '@raspi-system/shared-types';
 
 import { resolveGrindingPlanningBoardSortDueDate } from '../sortGrindingPlanningBoardItems';
 
+import { movableUnitPiece, roundParts } from './planningBoardAlternateOrder';
 import { planningBoardLaneOrder } from './planningBoardAutoOrder';
 
 import type { GanttLayoutOptions } from './planningBoardGanttLayout';
@@ -24,7 +25,7 @@ export function planningBoardUnitOrder(options: GanttLayoutOptions, resources: r
   const lanes = resources.map(resource => (current[resource] ?? []).map(id => byId.get(id)!));
   const rank = new Map(lanes.flat().map((item, index) => [item.itemId, index]));
   const origin = new Map(lanes.flatMap((lane, index) => lane.map(item => [item.itemId, resources[index]!] as const)));
-  const movable = (item: GrindingPlanningBoardBar): item is GrindingPlanningBoardItem => isUnitPiece(item) && !item.orderPinned && !item.entered && !item.specialDue && constraints.visibleItemIds.has(item.itemId);
+  const movable = (item: GrindingPlanningBoardBar): item is GrindingPlanningBoardItem => movableUnitPiece(item) && constraints.visibleItemIds.has(item.itemId);
   const due = (item: GrindingPlanningBoardItem) => resolveGrindingPlanningBoardSortDueDate(item, options.allocation);
   const compare = (a: GrindingPlanningBoardItem, b: GrindingPlanningBoardItem) => due(a).localeCompare(due(b)) || rank.get(a.itemId)! - rank.get(b.itemId)!;
   const groups = (items: GrindingPlanningBoardItem[]) => {
@@ -89,9 +90,7 @@ export function planningBoardUnitOrder(options: GanttLayoutOptions, resources: r
   }
   resources.forEach((resource, index) => {
     const parts = groups(assigned[index]!);
-    const ordered = method === 'round'
-      ? Array.from({ length: Math.max(0, ...parts.map(part => part.length)) }, (_, round) => parts.flatMap(part => part[round] ? [part[round]!] : [])).flat()
-      : parts.flat();
+    const ordered = method === 'round' ? roundParts(parts) : parts.flat();
     let next = 0;
     const lane: string[] = [];
     for (const item of lanes[index]!) {

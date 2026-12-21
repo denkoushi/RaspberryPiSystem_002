@@ -3,6 +3,7 @@ import { useMemo, useRef } from 'react';
 
 import { isVisibleByArrival } from '../isVisibleByArrival';
 
+import { laneAlternation } from './gantt/planningBoardAlternateOrder';
 import { planningBoardAutoOrder, planningBoardLaneOrder, planningBoardOrderMetrics } from './gantt/planningBoardAutoOrder';
 import { buildForwardPlanningBoardGanttLayout, isNormalGanttBar, planningBoardGanttResourceGroup, planningBoardVisibleBars } from './gantt/planningBoardGanttLayout';
 import { mergeUnitOrderLane, planningBoardUnitOrder } from './gantt/planningBoardUnitOrder';
@@ -43,6 +44,8 @@ type Options = {
   category: GrindingPlanningBoardCategory;
   data: Omit<GrindingPlanningBoardResponse, 'snapshotId' | 'nextCursor'> | undefined;
   registeredFseibans: string[];
+  alternatePartKeys?: readonly string[];
+  activeFseibans?: ReadonlySet<string>;
   scheduleSource?: GrindingPlanningBoardScheduleSource;
   bulkReady: boolean;
   rankMutationReady: boolean;
@@ -86,7 +89,7 @@ type Options = {
 
 export function usePlanningBoardPageGantt({
   focusedFseiban, sortedItemsBySeiban, view, visibleItems, ganttItems, arrivalFilterEnabled, nowMs, ganttEnabled, allocation, category,
-  data, registeredFseibans, scheduleSource, bulkReady, rankMutationReady, writeBlocked, writeQueue, orderPreview,
+  data, registeredFseibans, alternatePartKeys, activeFseibans, scheduleSource, bulkReady, rankMutationReady, writeBlocked, writeQueue, orderPreview,
   plant = 'mishima', resourceOrderHistory, historyScope, currentItemsRef, hasPendingSeiban, enqueueWrite, updateResourceOrderBulkAsync, updateResourceMoveAsync, updateOverridesAsync,
   setColorBySeiban, setFocusedFseiban, setOpenFseibans, setFocusedSeiban, setScanFocusKey, setScanNotice,
   scopeReady, pinMode, canMoveResource, snapshotResourceOrder: normalSnapshotResourceOrder, notify, resourceOrderHistoryId, enqueueOverrides,
@@ -100,36 +103,62 @@ export function usePlanningBoardPageGantt({
   );
   const orderItems = useMemo(() => ganttItems.filter((item) => !item.standardHoursMissing && isVisibleByArrival(item, arrivalFilterEnabled)), [ganttItems, arrivalFilterEnabled]);
   const ganttNow = useMemo(() => new Date(nowMs), [nowMs]);
-  const tests = usePlanningBoardTestBars({ data, scope: plant, items: writeQueue.items, enqueue: enqueueWrite, testBarTiming: writeQueue.testBarTiming,
+  const selection = useMemo(() => ({ seibanOrder: registeredFseibans, allocation, category, alternatePartKeys, activeFseibans, arrivalFilterEnabled }),
+    [registeredFseibans, allocation, category, alternatePartKeys, activeFseibans, arrivalFilterEnabled]);
+  const alternate = useMemo(() => laneAlternation(selection), [selection]);
+  const tests = usePlanningBoardTestBars({ data, alternate, scope: plant, items: writeQueue.items, enqueue: enqueueWrite, testBarTiming: writeQueue.testBarTiming,
     disabled: !scopeReady || !rankMutationReady || writeBlocked || Boolean(orderPreview) || pinMode || allocation !== 'alternate',
     remember: (item, action, restoreAfterItemId) => { const id = ++resourceOrderHistoryId.current;
       setResourceOrderHistory((history) => appendResourceOrderHistory(history, { id, scope: historyScope, orders: [], testBarUndo: { item, action, restoreAfterItemId } })); }
   });
   const baseGantt = usePlanningBoardGantt({ plant, enabled: ganttEnabled, enteredOrderSupported: data?.enteredOrderSupported, machineSelectionLocked: Boolean(orderPreview), items: ganttItems, testBars: tests.bars, arrivalFilterEnabled, allocation, view, category, resourceCategories: data?.resourceCategories,
-    seibanOrder: registeredFseibans, resources: data?.resources ?? EMPTY_ORDER,
+    seibanOrder: registeredFseibans, alternatePartKeys, resources: data?.resources ?? EMPTY_ORDER,
     today, now: ganttNow, preferenceScope: `${data?.siteKey ?? ''}:${category}` });
-  const gantt = { ...baseGantt, testBarControls: { ...tests, reorder: (item: GrindingPlanningBoardBar, target: GrindingPlanningBoardBar, placement: 'before' | 'after', fromShelf?: true) => {
-    if (tests.disabled || isPendingPlanningTestBar(item) || isPendingPlanningTestBar(target) || item.isCompleted || target.isCompleted) return;
-    const resource = resolveGrindingPlanningBoardResource(item, 'alternate');
-    if (!resource || resource !== resolveGrindingPlanningBoardResource(target, 'alternate')) return;
-    const before = snapshotResourceOrder(resource);
-    const ids = before.itemIds.filter((id) => id !== item.itemId);
-    const at = ids.indexOf(target.itemId); if (at < 0) return;
-    ids.splice(at + (placement === 'after' ? 1 : 0), 0, item.itemId);
-    const id = ++resourceOrderHistoryId.current;
-    enqueueResourceOrder({ resourceCd: resource, itemIds: ids }, '順番', () => rememberResourceOrder(id, before, fromShelf ? item.itemId : undefined));
-  } } };
-  const snapshotResourceOrder = (resource: string): ResourceOrderSnapshot => {
+  const readLane = (resource: string) => {
     const original = normalSnapshotResourceOrder(resource);
-    const readonlyIds = new Set(currentItemsRef.current.filter((item) => item.standardHoursMissing).map((item) => item.itemId));
-    const normal = { ...original, itemIds: original.itemIds.filter((id) => !readonlyIds.has(id)) };
-    const byId = new Map(currentItemsRef.current.map((item) => [item.itemId, item]));
-    const laneTests = tests.bars.filter((item) => item.resourceCd === resource && !item.isCompleted && !item.deletedAt);
-    if (!laneTests.length) return normal;
-    const mixed: GrindingPlanningBoardBar[] = [...normal.itemIds.flatMap((id) => byId.get(id) ? [byId.get(id)!] : []), ...laneTests];
-    sortMixedPlanningBoardLane(mixed);
-    return { resourceCd: resource, itemIds: mixed.map((item) => item.itemId) };
+    const byId = new Map(currentItemsRef.current.map(item => [item.itemId, item]));
+    const laneTests = tests.bars.filter(item => item.resourceCd === resource && !item.isCompleted && !item.deletedAt);
+    const ranked: GrindingPlanningBoardBar[] = original.itemIds.flatMap(id => {
+      const item = byId.get(id);
+      return item && !item.standardHoursMissing ? [item] : [];
+    });
+    if (laneTests.length) {
+      ranked.push(...laneTests);
+      sortMixedPlanningBoardLane(ranked);
+    }
+    const lane = alternate?.(ranked, resource) ?? ranked;
+    return { lane, alternating: lane !== ranked };
   };
+  const snapshotResourceOrder = (resource: string): ResourceOrderSnapshot => ({
+    resourceCd: resource, itemIds: readLane(resource).lane.map(item => item.itemId)
+  });
+  // The single-item API resolves the anchor against stored ranks. Send the displayed
+  // sequence through the existing mixed-lane bulk write whenever alternation is active.
+  const reorderLane = (item: GrindingPlanningBoardBar, target: GrindingPlanningBoardBar, placement: 'before' | 'after',
+    fromShelf?: true, alternatingOnly = false) => {
+    const resource = resolveGrindingPlanningBoardResource(item, 'alternate');
+    if (!resource || resource !== resolveGrindingPlanningBoardResource(target, 'alternate')) return false;
+    const { lane, alternating } = readLane(resource);
+    if (alternatingOnly && !alternating) return false;
+    if (tests.disabled || (alternating && !bulkReady) || isPendingPlanningTestBar(item) || isPendingPlanningTestBar(target) || item.isCompleted || target.isCompleted) return true;
+    const proposed = lane.filter(member => member.itemId !== item.itemId);
+    const at = proposed.findIndex(member => member.itemId === target.itemId);
+    if (at < 0 || proposed.length === lane.length) return true;
+    proposed.splice(at + Number(placement === 'after'), 0, item);
+    if (alternatingOnly && proposed.every((member, index) => member.itemId === lane[index]!.itemId)) return true;
+    if (alternating && alternate?.(proposed, resource).some((member, index) => member.itemId !== proposed[index]!.itemId)) {
+      notify('交互の順を変えるには対象部品のチェックを外してください。', 'error');
+      return true;
+    }
+    const before = { resourceCd: resource, itemIds: lane.map(member => member.itemId) };
+    const id = ++resourceOrderHistoryId.current;
+    if (!enqueueResourceOrder({ resourceCd: resource, itemIds: proposed.map(member => member.itemId) }, '順番',
+      () => rememberResourceOrder(id, before, fromShelf ? item.itemId : undefined))) {
+      notify('対象の工程が変わったため並べ替えできません。表示を確認してください。', 'error');
+    }
+    return true;
+  };
+  const gantt = { ...baseGantt, testBarControls: { ...tests, reorder: reorderLane } };
   const orderActionsBlocked = !bulkReady || !rankMutationReady || writeBlocked || gantt.capacityPending;
   const orderActionsDisabled = orderActionsBlocked || writeQueue.pending;
   const enteredOnly = gantt.enteredView?.only ?? false;
@@ -138,7 +167,7 @@ export function usePlanningBoardPageGantt({
     only: enteredOnly, savedTests, disabled: !updateOverridesAsync || !data?.enteredOrderSupported || !scopeReady || orderActionsBlocked || Boolean(orderPreview) ||
       allocation !== 'alternate' || pinMode,
     tests, currentItems: () => currentItemsRef.current, enqueue: enqueueWrite, save: request => updateOverridesAsync!(request),
-    seibanOrder: registeredFseibans, canMoveResource, hasPendingSeiban, notify,
+    seibanOrder: registeredFseibans, selection, canMoveResource, hasPendingSeiban, notify,
     remember: enteredUndo => {
       const id = ++resourceOrderHistoryId.current;
       setResourceOrderHistory(history => appendResourceOrderHistory(history, { id, scope: historyScope, orders: [], enteredUndo }));
@@ -287,7 +316,8 @@ export function usePlanningBoardPageGantt({
       else itemsByResource.set(resource, [item]);
     }
     for (const [resourceCd, members] of itemsByResource) {
-      const visible = sortGrindingPlanningBoardItems(members, registeredFseibans, 'resource', allocation);
+      const ranked = sortGrindingPlanningBoardItems(members, registeredFseibans, 'resource', allocation);
+      const visible = alternate?.(ranked, resourceCd) ?? ranked;
       const sorted = [...visible].sort((a, b) => {
         const leftEntered = a.entered, rightEntered = b.entered;
         if (leftEntered || rightEntered) return Number(Boolean(rightEntered)) - Number(Boolean(leftEntered));
@@ -295,9 +325,10 @@ export function usePlanningBoardPageGantt({
         return resolveGrindingPlanningBoardSortDueDate(a, allocation).localeCompare(resolveGrindingPlanningBoardSortDueDate(b, allocation)) ||
           compareProcessOrder(a.processOrder, b.processOrder) || a.itemId.localeCompare(b.itemId);
       });
-      if (sorted.every((item, index) => item.itemId === visible[index]!.itemId)) continue;
+      const ordered = alternate?.(sorted, resourceCd) ?? sorted;
+      if (ordered.every((item, index) => item.itemId === visible[index]!.itemId)) continue;
       const before = snapshotResourceOrder(resourceCd);
-      const itemIds = mergeVisibleResourceOrder(before.itemIds, sorted.map((item) => item.itemId));
+      const itemIds = mergeVisibleResourceOrder(before.itemIds, ordered.map((item) => item.itemId));
       if (!enqueueResourceOrder({ resourceCd, itemIds }, '納期順', () => rememberResourceOrder(id, before))) {
         notify(`並べ替える対象は資源ごとに${RESOURCE_ORDER_ITEM_LIMIT}件までです。表示を確認してください。`, 'error');
       }
@@ -307,7 +338,7 @@ export function usePlanningBoardPageGantt({
     if (!gate.attempt()) return;
     if (gantt.mode !== 'forward' || view !== 'resource' || allocation !== 'alternate' || orderActionsDisabled) return;
     const options: GanttLayoutOptions = { items: ganttItems.filter((item) => !item.standardHoursMissing), testBars: tests.bars, arrivalFilterEnabled, allocation, view, category, resourceCategories: data?.resourceCategories,
-      seibanOrder: registeredFseibans, resources: data?.resources ?? EMPTY_ORDER, resourceMinutes: gantt.resourceMinutes, dailyHoursByResource: gantt.dailyHoursByResource, runsThroughBreaks: gantt.runsThroughBreaks,
+      seibanOrder: registeredFseibans, alternatePartKeys, resources: data?.resources ?? EMPTY_ORDER, resourceMinutes: gantt.resourceMinutes, dailyHoursByResource: gantt.dailyHoursByResource, runsThroughBreaks: gantt.runsThroughBreaks,
       today, scale: gantt.scale, now: ganttNow };
     const resources: string[] = gantt.singleResourceCd ? planningBoardPair(gantt.singleResourceCd, gantt.singleResourceLanes) ?? [gantt.singleResourceCd] : [];
     const unitMethod = resources.length && orderItems.some(item => !item.isCompleted && isUnitPiece(item) &&
@@ -316,11 +347,11 @@ export function usePlanningBoardPageGantt({
     if (unitMethod) {
       const base = previous ? { ...previous.options, items: options.items, scale: gantt.scale } : options;
       const current = previous?.current ?? planningBoardLaneOrder(base);
-      const { proposal, resourceChanges } = planningBoardUnitOrder(base, resources, unitMethod, {
+      const { proposal: rawProposal, resourceChanges } = planningBoardUnitOrder(base, resources, unitMethod, {
         visibleItemIds: new Set(orderItems.map(item => item.itemId)), canMoveResource,
         hasPendingSeiban: (fseiban) => hasPendingSeiban(fseiban, true)
       });
-      if (resources.some(resource => proposal[resource]!.length > RESOURCE_ORDER_ITEM_LIMIT || (current[resource]?.length ?? 0) > RESOURCE_ORDER_ITEM_LIMIT) || resourceChanges.length > 2000) {
+      if (resources.some(resource => rawProposal[resource]!.length > RESOURCE_ORDER_ITEM_LIMIT || (current[resource]?.length ?? 0) > RESOURCE_ORDER_ITEM_LIMIT) || resourceChanges.length > 2000) {
         notify(`並べ替える対象は資源ごとに${RESOURCE_ORDER_ITEM_LIMIT}件までです。表示を確認してください。`, 'error'); return;
       }
       const changes = new Map(resourceChanges.map(change => [change.itemId, change]));
@@ -328,6 +359,7 @@ export function usePlanningBoardPageGantt({
         const change = changes.get(item.itemId);
         return change ? applyOptimisticOverride(item, { ...change, itemRevision: item.itemRevision }) : item;
       }) };
+      const proposal = alternate ? { ...rawProposal, ...planningBoardLaneOrder({ ...previewOptions, laneOrder: rawProposal }) } : rawProposal;
       const layout = buildForwardPlanningBoardGanttLayout({ ...previewOptions, laneOrder: proposal });
       setPinMode(false);
       setOrderPreview({ layout: { value: layout, scale: gantt.scale, options: previewOptions, laneOrder: proposal }, options: previewOptions, sourceRevision: previous?.sourceRevision ?? sourceRevision, laneRevisions: previous?.laneRevisions ?? writeQueue.viewedLaneRevisions(),
@@ -338,8 +370,9 @@ export function usePlanningBoardPageGantt({
     }
     const current = planningBoardLaneOrder(options);
     const visibleProposal = planningBoardAutoOrder({ ...options, items: orderItems }, new Set(orderItems.filter((item) => item.orderPinned).map((item) => item.itemId)));
-    const proposal = Object.fromEntries(Object.entries(current).map(([resource, itemIds]) =>
+    const rawProposal = Object.fromEntries(Object.entries(current).map(([resource, itemIds]) =>
       [resource, mergeVisibleResourceOrder(itemIds, visibleProposal[resource] ?? [])]));
+    const proposal = alternate ? planningBoardLaneOrder({ ...options, laneOrder: rawProposal }) : rawProposal;
     const changed = Object.keys(proposal).filter((resource) => proposal[resource]!.some((id, index) => id !== current[resource]?.[index]));
     if (!changed.length) { notify('並べ替える必要はありません', 'success'); return; }
     if (changed.some((resource) => proposal[resource]!.length > RESOURCE_ORDER_ITEM_LIMIT)) {
@@ -475,9 +508,10 @@ export function usePlanningBoardPageGantt({
       const laneTests = tests.bars.filter((item) => item.resourceCd === snapshot.resourceCd && !item.isCompleted && !item.deletedAt);
       const mixedOrder: GrindingPlanningBoardBar[] = [...currentOrder, ...laneTests];
       if (laneTests.length) sortMixedPlanningBoardLane(mixedOrder);
-      const visibleIds = new Set(mixedOrder.filter((item) => item.kind === 'test' || isVisibleByArrival(item, arrivalFilterEnabled)).map((item) => item.itemId));
+      const ordered = alternate?.(mixedOrder, snapshot.resourceCd) ?? mixedOrder;
+      const visibleIds = new Set(ordered.filter((item) => item.kind === 'test' || isVisibleByArrival(item, arrivalFilterEnabled)).map((item) => item.itemId));
       const itemIds = !shelf && arrivalFilterEnabled
-        ? mergeVisibleResourceOrder(mixedOrder.map((item) => item.itemId), snapshot.itemIds.filter((itemId) => visibleIds.has(itemId))) : snapshot.itemIds;
+        ? mergeVisibleResourceOrder(ordered.map((item) => item.itemId), snapshot.itemIds.filter((itemId) => visibleIds.has(itemId))) : snapshot.itemIds;
       if (!enqueueResourceOrder({ ...snapshot, itemIds }, '順番を戻す', saved, undefined, undefined, restoredItems))
         notify('対象の工程が変わったため順番を戻せません。表示を確認してください。', 'error');
     }
@@ -517,6 +551,8 @@ export function usePlanningBoardPageGantt({
   return {
     focusItems, gantt: { ...gantt, enteredOrder: gantt.enteredView && { ...gantt.enteredView, commit: enteredOrder.commit } },
     orderActionsDisabled, ganttLayout, lastResourceOrder, handleOrderScan,
+    reorderAlternate: alternate && ((item: GrindingPlanningBoardItem, target: GrindingPlanningBoardItem, placement: GrindingPlanningBoardResourceOrderPlacement, fromShelf?: true) =>
+      reorderLane(item, target, placement, fromShelf, true)),
     moveResourceInGantt, ganttMoves: { onResourceMove: moveResourceInGantt, onShelfReturn: returnToShelf }, sortResourceOrdersByDue, proposeResourceOrder: () => proposeResourceOrder(), applyResourceOrder, togglePin,
     undoResourceOrder: () => { restoreResourceOrder(lastResourceOrder); },
     changeOrderMethod: (method: UnitOrderMethod) => proposeResourceOrder(method, orderPreview)

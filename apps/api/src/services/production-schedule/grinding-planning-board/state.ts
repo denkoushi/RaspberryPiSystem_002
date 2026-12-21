@@ -28,6 +28,11 @@ export function stateOrder(state: { seibanOrder: Prisma.JsonValue }): string[] {
   return Array.isArray(state.seibanOrder) ? uniqueFseibans(state.seibanOrder.filter((value): value is string => typeof value === 'string')) : [];
 }
 
+export function stateAlternatePartKeys(state: PlanningState): string[] {
+  return Array.isArray(state.alternatePartKeys)
+    ? state.alternatePartKeys.filter((key): key is string => typeof key === 'string') : [];
+}
+
 export function stateUncheckedFseibans(state: PlanningState, legacyUnchecked: readonly string[] = []): string[] {
   const unchecked = new Set(Array.isArray(state.uncheckedFseibans) ? state.uncheckedFseibans : legacyUnchecked);
   return stateOrder(state).filter((fseiban) => unchecked.has(fseiban));
@@ -243,7 +248,7 @@ export async function lockState(client: Prisma.TransactionClient, siteKey: strin
   let rows: PlanningState[];
   try {
     rows = await client.$queryRaw<PlanningState[]>`
-      SELECT "id", "version", "seibanOrder", "uncheckedFseibans" FROM "ProductionScheduleGrindingPlanningBoardState"
+      SELECT "id", "version", "seibanOrder", "uncheckedFseibans", "alternatePartKeys" FROM "ProductionScheduleGrindingPlanningBoardState"
       WHERE "csvDashboardId" = ${PRODUCTION_SCHEDULE_DASHBOARD_ID} AND "siteKey" = ${siteKey} FOR UPDATE
     `;
   } catch (error) {

@@ -1,12 +1,13 @@
 import { describe, expect, it } from 'vitest';
 
-import { planningBoardOrderMetrics } from './planningBoardAutoOrder';
+import { alternateLane } from './planningBoardAlternateOrder';
+import { planningBoardLaneOrder, planningBoardOrderMetrics } from './planningBoardAutoOrder';
 import { buildForwardPlanningBoardGanttLayout } from './planningBoardGanttLayout';
 import { mergeUnitOrderLane, planningBoardUnitOrder } from './planningBoardUnitOrder';
 
 import type { GanttLayoutOptions } from './planningBoardGanttLayout';
 import type { UnitOrderMethod } from './planningBoardUnitOrder';
-import type { GrindingPlanningBoardItem } from '@raspi-system/shared-types';
+import type { GrindingPlanningBoardBar, GrindingPlanningBoardItem } from '@raspi-system/shared-types';
 
 const piece = (id: string, part: string, extra: Partial<GrindingPlanningBoardItem> = {}): GrindingPlanningBoardItem => ({
   itemId: id, kind: 'piece', itemRevision: id, version: 1, sourceRowId: id, parentItemId: `parent-${part}`,
@@ -164,5 +165,83 @@ describe('mergeUnitOrderLane', () => {
   it('keeps hidden items in place, drops moved-out pieces and appends moved-in pieces', () => {
     expect(mergeUnitOrderLane(['a', 'h1', 'b', 'c', 'h2'], ['a', 'b', 'c'], ['c', 'a'])).toEqual(['c', 'h1', 'a', 'h2']);
     expect(mergeUnitOrderLane(['h1', 'a', 'h2'], ['a'], ['x', 'a', 'y'])).toEqual(['h1', 'x', 'h2', 'a', 'y']);
+  });
+});
+
+describe('cutting alternate selection', () => {
+  const unit = (name: string, position: number, resource = '021', extra: Partial<GrindingPlanningBoardItem> = {}) =>
+    piece(name + position + resource, name, {
+      fseiban: name, productNo: name, piecePosition: position, originalResourceCd: resource, ...extra
+    });
+  const key = (name: string, resource = '021') => JSON.stringify([name, name, name, resource]);
+
+  it('keeps manually ranked unchecked pieces in front and in the middle of the lane', () => {
+    const input = options([unit('A', 1), unit('A', 2), unit('B', 1), unit('B', 2), unit('X', 1), unit('Y', 1)]);
+    input.items = input.items.map((item, i) => ({ ...item, alternateRank: [2, 3, 5, 6, 1, 4][i]! }));
+    input.seibanOrder = ['A', 'B', 'X', 'Y'];
+    input.category = 'cutting';
+    input.alternatePartKeys = [key('B'), key('A')];
+    const current = planningBoardLaneOrder(input)['021']!;
+    expect(current.map(id => id.slice(0, 2))).toEqual(['X1', 'A1', 'B1', 'A2', 'B2', 'Y1']);
+    expect(buildForwardPlanningBoardGanttLayout(input).groups[0]!.rows[0]!.bars.map(bar => bar.item.itemId)).toEqual(current);
+  });
+
+  it('keeps the server counting head when a mounted unit moves in the planned sequence', () => {
+    const mounted = { mountedResourceCd: '021' };
+    const input = options([unit('B', 1, '021', mounted), unit('A', 1, '021', mounted)]);
+    const layout = buildForwardPlanningBoardGanttLayout({ ...input, category: 'cutting',
+      seibanOrder: ['A', 'B'], alternatePartKeys: [key('A'), key('B')] });
+    const bars = layout.groups[0]!.rows[0]!.bars;
+    expect(bars.map(bar => bar.item.itemId)).toEqual(['A1021', 'B1021']);
+    expect(bars.find(bar => bar.mountedHead)?.item.itemId).toBe('B1021');
+  });
+
+  it('cycles unequal units in drawer order across selected slots on each lane', () => {
+    const input = options([
+      unit('C', 2), unit('B', 1), unit('A', 3), unit('X', 1), unit('C', 1), unit('A', 1),
+      unit('Y', 1), unit('A', 2), unit('D', 1), unit('B', 2, '022'), unit('A', 1, '022')
+    ]);
+    const layout = buildForwardPlanningBoardGanttLayout({
+      ...input, category: 'cutting', seibanOrder: ['X', 'A', 'Y', 'B', 'C', 'D'],
+      alternatePartKeys: [key('C'), key('B'), key('A'), key('A', '022')]
+    });
+    const ids = (resource: string) => layout.groups.find(group => group.resource === resource)!.rows[0]!.bars
+      .map(bar => bar.item.itemId.slice(0, 2));
+    expect(ids('021')).toEqual(['A1', 'B1', 'C1', 'A2', 'C2', 'A3', 'X1', 'Y1', 'D1']);
+    expect(ids('022')).toEqual(['B2', 'A1']);
+  });
+
+  it('places the checked parts as one block at the first checked unit and keeps unchecked units in order', () => {
+    const items = [unit('A', 1), unit('A', 2), unit('X', 1), unit('B', 1), unit('B', 2), unit('Y', 1)];
+    const ranks = new Map([['A', 0], ['X', 1], ['B', 2], ['Y', 3]]);
+    const ids = (lane: readonly GrindingPlanningBoardBar[]) => lane.map(item => item.itemId.slice(0, 2));
+    expect(ids(alternateLane(items, '021', ranks, new Set([key('A'), key('B')]), () => true)))
+      .toEqual(['A1', 'B1', 'A2', 'B2', 'X1', 'Y1']);
+    const dragged = [items[5]!, ...items.slice(0, 5)];
+    expect(ids(alternateLane(dragged, '021', ranks, new Set([key('A'), key('B')]), () => true)))
+      .toEqual(['Y1', 'A1', 'B1', 'A2', 'B2', 'X1']);
+  });
+
+  it('keeps operation ranges together and separates identical part codes by product and seiban', () => {
+    const items = [
+      unit('A', 2), unit('C', 1, '021', { fhincd: 'A' }),
+      unit('B', 1, '021', { fseiban: 'A', fhincd: 'A' }),
+      ...[2, 1].map(op => unit('A', 1, '021', { itemId: 'op' + op, pieceId: 'a', opRange: { fromOpNo: op, toOpNo: op } }))
+    ];
+    const selected = new Set(items.map(item => JSON.stringify([item.fseiban, item.fhincd, item.productNo, '021'])));
+    const result = alternateLane(items, '021', new Map([['A', 0], ['C', 1]]), selected, () => true);
+    expect(result.map(item => item.itemId)).toEqual(['op1', 'op2', 'B1021', 'C1021', 'A2021']);
+  });
+
+  it('keeps all fixed, hidden, non-unit and test slots while cycling the remaining pieces', () => {
+    const items = [
+      unit('A', 1), unit('X', 1, '021', { orderPinned: true }), unit('Y', 1, '021', { entered: true }),
+      unit('A', 2), unit('Z', 1, '021', { specialDue: { kind: 'today', expiresAt: '2026-12-21' } }),
+      unit('H', 1), unit('N', 1, '021', { unitRequiredMinutes: undefined }),
+      { itemId: 'test', kind: 'test' } as GrindingPlanningBoardBar, unit('B', 1)
+    ];
+    const result = alternateLane(items, '021', new Map([['A', 0], ['B', 1]]),
+      new Set([key('A'), key('B')]), item => item.fseiban !== 'H');
+    expect(result).toEqual([items[0], items[1], items[2], items[8], ...items.slice(4, 8), items[3]]);
   });
 });
