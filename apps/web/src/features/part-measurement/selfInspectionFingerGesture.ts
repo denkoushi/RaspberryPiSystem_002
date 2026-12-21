@@ -54,111 +54,80 @@ const MAX_AIM_SPEED = 1500;
 const HOLD_MS = 190;
 export const AGENT_PINCH_HOLD_MS = 80;
 export const AGENT_RELEASE_HOLD_MS = 70;
-export const AGENT_PINCH_MISS_TOLERANCE_MS = 120;
+export const AGENT_PINCH_MISS_TOLERANCE_MS = 150;
 const STILL_ENTER_RADIUS = 0.0065;
 const STILL_EXIT_RADIUS = 0.009;
 const STILL_LOCK_MS = 110;
 const STILL_WINDOW_SPEED = 0.015;
-const TARGET_STILL_ENTER_RADIUS = 0.014;
-const TARGET_STILL_EXIT_RADIUS = 0.022;
+const TARGET_STILL_ENTER_RADIUS = 0.008;
+const TARGET_STILL_EXIT_RADIUS = 0.012;
 const TARGET_STILL_LOCK_MS = 85;
 const TARGET_STILL_WINDOW_SPEED = 0.06;
-const RECOVERY_MS = 80;
+export const RECOVERY_MS = 150;
 const GAP_MS = 250;
 const SPEED_WINDOW_MS = 100;
-const APPROACH_DELTA = 0.02;
-const STABILIZER_MIN_CUTOFF = 0.5;
-const STABILIZER_BETA = 4;
-const STABILIZER_BETA2 = 1200;
-const STABILIZER_KNEE = 0.08;
-const STABILIZER_DERIVATIVE_CUTOFF = 5;
 const STABILIZER_SPEED_WINDOW_MS = 115;
+const APPROACH_DELTA = 0.02;
 
 function alpha(hz: number, dt: number) {
   return 1 / (1 + 1000 / (2 * Math.PI * hz * dt));
 }
 
 function axisCutoff(axisSpeed: number) {
-  return STABILIZER_MIN_CUTOFF + STABILIZER_BETA * axisSpeed
-    + STABILIZER_BETA2 * Math.max(0, axisSpeed - STABILIZER_KNEE) ** 2;
+  return 1 + 6 * axisSpeed + 150 * Math.max(0, axisSpeed - 0.05) ** 2;
 }
 
-// 映像幅を単位に座標は各軸の2段速度ローパスで平滑化し、ゲイン・低速判定の速度は
-// 115ms窓の正味速度の2フレーム平均で生理的手振れ帯(6〜12Hz)の脈動と整流ドリフトを抑える。
-// (静止ロック突入とつまみ確定前の静止判定 settled は既存境界を保つため motion[] の100ms窓を使う。)
+// 倍率に使う速さは窓の両端から求める。震えに合わせて倍率が変わると、横へ動かす間に縦へずれていくため。
 function createAgentStabilizer() {
-  let rawX = 0;
-  let rawY = 0;
+  let raw: Point3 | null = null;
   let smoothX = 0;
   let smoothY = 0;
-  let v1x = 0;
-  let v1y = 0;
-  let v2x = 0;
-  let v2y = 0;
-  let lastWinVx = 0;
-  let lastWinVy = 0;
-  let time = 0;
-  let hasBase = false;
+  let outX = 0;
+  let outY = 0;
+  let vx = 0;
+  let vy = 0;
   let hasVelocity = false;
-  let hasWindowVelocity = false;
-  const samples: { at: number; x: number; y: number }[] = [];
-
-  function clear() {
-    hasBase = hasVelocity = hasWindowVelocity = false;
-    v1x = v1y = v2x = v2y = lastWinVx = lastWinVy = time = 0;
-    samples.length = 0;
-  }
+  let time = 0;
+  let samples: { at: number; x: number; y: number }[] = [];
 
   function reset(point: Point3) {
-    clear();
-    rawX = smoothX = point.x;
-    rawY = smoothY = point.y;
-    hasBase = true;
-    samples.push({ at: 0, x: point.x, y: point.y });
+    raw = point;
+    smoothX = outX = point.x;
+    smoothY = outY = point.y;
+    hasVelocity = false;
+    time = 0;
+    samples = [{ at: 0, x: point.x, y: point.y }];
   }
 
   function step(point: Point3, dt: number) {
-    if (!hasBase || !Number.isFinite(dt) || dt <= 0) {
+    if (!raw || !Number.isFinite(dt) || dt <= 0) {
       reset(point);
       return { dx: 0, dy: 0, speed: 0 };
     }
-    const ivx = (point.x - rawX) * 1000 / dt;
-    const ivy = (point.y - rawY) * 1000 / dt;
-    if (!hasVelocity) {
-      v1x = v2x = ivx;
-      v1y = v2y = ivy;
-      hasVelocity = true;
-    } else {
-      const ad = alpha(STABILIZER_DERIVATIVE_CUTOFF, dt);
-      v1x += ad * (ivx - v1x);
-      v1y += ad * (ivy - v1y);
-      v2x += ad * (v1x - v2x);
-      v2y += ad * (v1y - v2y);
-    }
-    const prevSmoothX = smoothX;
-    const prevSmoothY = smoothY;
-    smoothX += alpha(axisCutoff(Math.abs(v2x)), dt) * (point.x - smoothX);
-    smoothY += alpha(axisCutoff(Math.abs(v2y)), dt) * (point.y - smoothY);
-    rawX = point.x;
-    rawY = point.y;
+    const ad = hasVelocity ? alpha(2, dt) : 1;
+    vx += ad * ((point.x - raw.x) * 1000 / dt - vx);
+    vy += ad * ((point.y - raw.y) * 1000 / dt - vy);
+    hasVelocity = true;
+    raw = point;
     time += dt;
     samples.push({ at: time, x: point.x, y: point.y });
     while (samples.length > 2 && time - samples[1].at >= STABILIZER_SPEED_WINDOW_MS) samples.shift();
-    const oldest = samples[0];
-    const span = time - oldest.at;
-    const winVx = span > 0 ? (point.x - oldest.x) * 1000 / span : ivx;
-    const winVy = span > 0 ? (point.y - oldest.y) * 1000 / span : ivy;
-    const speed = Math.hypot(
-      hasWindowVelocity ? (lastWinVx + winVx) / 2 : winVx,
-      hasWindowVelocity ? (lastWinVy + winVy) / 2 : winVy
-    );
-    lastWinVx = winVx;
-    lastWinVy = winVy;
-    hasWindowVelocity = true;
-    return { dx: smoothX - prevSmoothX, dy: smoothY - prevSmoothY, speed };
+    const speed = Math.hypot(point.x - samples[0].x, point.y - samples[0].y) * 1000 / (time - samples[0].at);
+    // 横へ動かす間の縦の震えを通さないよう、軸ごとに速さを見て追従を強める。
+    smoothX += alpha(axisCutoff(Math.abs(vx)), dt) * (point.x - smoothX);
+    smoothY += alpha(axisCutoff(Math.abs(vy)), dt) * (point.y - smoothY);
+
+    // 平滑点から映像幅の0.1%だけ遊びを残し、超えた分だけ追従する。
+    const distance = Math.hypot(smoothX - outX, smoothY - outY);
+    const fraction = distance > 0.001 ? 1 - 0.001 / distance : 0;
+    const dx = (smoothX - outX) * fraction;
+    const dy = (smoothY - outY) * fraction;
+    outX += dx;
+    outY += dy;
+    return { dx, dy, speed };
   }
 
-  return { clear, reset, step };
+  return { clear() { raw = null; }, reset, step };
 }
 
 // ブラウザは連続2コマ。エージェントは1コマの外れまで保留し、一致したコマでのみ確定。
@@ -188,28 +157,28 @@ function movementGain(speed: number) {
   return LOW_GAIN * (1 + 1.5 * clamp((speed - 0.3) / 0.35, 0, 1));
 }
 
-// 30fps エージェント経路の画面サイズ連動ゲイン(rec1 実測の中央値 0.19/秒・上位1割 0.65/秒を基準)。
-// 1920x1080 (4:3) では low=1152(静止・1px揺れ帯 <=0.10/秒)、medium=3264(0.25/秒で視野60%≒1958px)、
-// high=3840(0.65/秒以上)。ボタン上では precision で最大40%減速(約691 ≒ 29px/cm)する。
+function smoothstep(value: number) {
+  const x = clamp(value, 0, 1);
+  return x * x * (3 - 2 * x);
+}
+
 function agentMovementGain(speed: number, screenScale: number) {
-  const low = Math.max(LOW_GAIN, screenScale * 0.6);
+  const low = Math.max(LOW_GAIN, screenScale) * 0.35;
   const medium = Math.max(LOW_GAIN * 1.9, screenScale * 1.7);
   const high = Math.max(LOW_GAIN * 2.5, screenScale * 2);
-  if (speed <= 0.1) return low;
-  if (speed <= 0.25) return low + (medium - low) * (speed - 0.1) / (0.25 - 0.1);
-  return medium + (high - medium) * clamp((speed - 0.25) / (0.65 - 0.25), 0, 1);
+  if (speed <= 0.25) return low + (medium - low) * smoothstep((speed - 0.05) / 0.2);
+  return medium + (high - medium) * smoothstep((speed - 0.25) / 0.4);
 }
 
 function moveAgent(
   position: { x: number; y: number },
   { dx, dy, speed }: { dx: number; dy: number; speed: number },
-  screenScale: number,
-  precision = 1
+  screenScale: number
 ) {
   // 1コマ欠落後の高速復帰で頭打ちにせず、誤検出ジャンプは画面基準幅の22%(1920pxで約422px)で止める。
   const agentMaxMovePx = Math.max(MAX_MOVE_PX, screenScale * 0.22);
   const length = Math.hypot(dx, dy);
-  const gain = agentMovementGain(speed, screenScale) * precision;
+  const gain = agentMovementGain(speed, screenScale);
   const scale = length ? Math.min(gain, agentMaxMovePx / length) : 0;
   position.x = clamp(position.x - dx * scale, 0, window.innerWidth);
   position.y = clamp(position.y + dy * scale, 0, window.innerHeight);
@@ -384,6 +353,11 @@ export function createSelfInspectionFingerGesture() {
     const aspect = Number.isFinite(result.heightOverWidth) && result.heightOverWidth! > 0 ? result.heightOverWidth! : 3 / 4;
     const screenScale = Math.max(window.innerWidth, window.innerHeight / aspect);
     const base = { x: hand[5].x, y: hand[5].y * aspect };
+    if (agent) {
+      const palm = [0, 5, 9, 13, 17];
+      base.x = palm.reduce((sum, i) => sum + hand[i].x, 0) / palm.length;
+      base.y = palm.reduce((sum, i) => sum + hand[i].y, 0) * aspect / palm.length;
+    }
     const windowSpeed = span >= SPEED_WINDOW_MS ? distance2d(base, past.base) * 1000 / span : 0;
     let index = motion.length - 1;
     while (index >= 0 && now - motion[index].at < 25) index--;
@@ -456,13 +430,6 @@ export function createSelfInspectionFingerGesture() {
       const maxSpeed = target ? TARGET_STILL_WINDOW_SPEED : STILL_WINDOW_SPEED;
       const drift = stillAnchor ? distance2d(base, stillAnchor) : 0;
       if (locked && stillAnchor && drift > exitRadius) {
-        // ロック境界から外へ出た分だけフィルタに渡す。
-        const fraction = exitRadius / drift;
-        previousBase = {
-          x: stillAnchor.x + (base.x - stillAnchor.x) * fraction,
-          y: stillAnchor.y + (base.y - stillAnchor.y) * fraction
-        };
-        stabilizer.reset(previousBase);
         stillAnchor = null;
         locked = false;
       }
@@ -497,13 +464,11 @@ export function createSelfInspectionFingerGesture() {
       tooFast = false;
       const length = previousBase ? distance2d(base, previousBase) : 0;
       if (agent) {
-        if (rebase || locked) {
+        if (rebase) {
           stabilizer.reset(base);
-          if (locked) slow = true;
         } else {
           const stabilized = stabilizer.step(base, dt);
-          const precision = target ? 1 - 0.4 * Math.max(0, 1 - stabilized.speed / 0.25) ** 2 : 1;
-          moveAgent(position, stabilized, screenScale, precision);
+          moveAgent(position, stabilized, screenScale);
           slow = stabilized.speed < 0.18;
         }
         previousBase = base;
