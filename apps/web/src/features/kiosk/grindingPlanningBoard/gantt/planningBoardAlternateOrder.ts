@@ -2,7 +2,7 @@ import { isUnitPiece } from '@raspi-system/shared-types';
 
 import { isVisibleByArrival } from '../../isVisibleByArrival';
 import {
-  comparePlanningBoardItemPosition, comparePlanningBoardPieceSlot, compareProcessOrder, planningBoardPartFields
+  activePlanningBoardItem, comparePlanningBoardItemPosition, comparePlanningBoardPieceSlot, compareProcessOrder, planningBoardPartFields, planningBoardResourceState
 } from '../sortGrindingPlanningBoardItems';
 
 import type { GanttLayoutOptions } from './planningBoardGanttLayout';
@@ -109,15 +109,26 @@ export function alternateLane<T extends GrindingPlanningBoardBar>(
   return result;
 }
 
-export type LaneSelection = Pick<GanttLayoutOptions, 'seibanOrder' | 'allocation' | 'category' | 'alternatePartKeys' | 'arrivalFilterEnabled'> & {
+export type LaneSelection = Pick<GanttLayoutOptions, 'seibanOrder' | 'allocation' | 'category' | 'resourceCategories' | 'processStates' | 'alternatePartKeys' | 'arrivalFilterEnabled'> & {
   activeFseibans?: ReadonlySet<string>;
 };
 
 /** Apply after rank sorting and merging test bars, including when replaying a proposed order. */
 export function laneAlternation(options: LaneSelection) {
-  if (!options.alternatePartKeys?.length || options.allocation !== 'alternate' || options.category === 'grinding') return;
-  const ranks = new Map(options.seibanOrder.map((seiban, index) => [seiban, index]));
-  const selected = alternatePartRanks(options.alternatePartKeys);
-  return <T extends GrindingPlanningBoardBar>(lane: readonly T[], resource: string) => alternateLane(lane, resource, ranks, selected,
-    item => (!options.activeFseibans || options.activeFseibans.has(item.fseiban)) && isVisibleByArrival(item, Boolean(options.arrivalFilterEnabled)));
+  if (options.allocation !== 'alternate') return;
+  const states = options.category === 'all' ? options.processStates : undefined;
+  if (!options.alternatePartKeys?.length && !Object.values(states ?? {}).some(state => state.alternatePartKeys.length)) return;
+  const prepare = (order: readonly string[], keys?: readonly string[]) => ({
+    ranks: new Map(order.map((seiban, index) => [seiban, index])), selected: alternatePartRanks(keys)
+  });
+  const active = activePlanningBoardItem(options);
+  const fallback = prepare(options.seibanOrder, options.alternatePartKeys);
+  const byState = new Map(Object.values(states ?? {}).map(state => [state, prepare(state.registeredFseibans, state.alternatePartKeys)]));
+  return <T extends GrindingPlanningBoardBar>(lane: readonly T[], resource: string) => {
+    const state = planningBoardResourceState(options, resource);
+    const { ranks, selected } = state ? byState.get(state)! : fallback;
+    if (!selected.size) return lane;
+    return alternateLane(lane, resource, ranks, selected,
+      item => active(item) && isVisibleByArrival(item, Boolean(options.arrivalFilterEnabled)));
+  };
 }

@@ -19,7 +19,7 @@ const mocks = vi.hoisted(() => {
     },
     updatedAt: new Date('2026-09-09T00:00:00.000Z')
   };
-  const state = { id: 'state-1', version: 0, seibanOrder: ['ORDER-A'] };
+  const state = { id: 'state-1', siteKey: 'site-a', version: 0, seibanOrder: ['ORDER-A'] };
   const prisma = {
     $queryRaw: vi.fn(),
     $executeRaw: vi.fn(),
@@ -37,6 +37,7 @@ const mocks = vi.hoisted(() => {
     orderPlacementBranchState: { findMany: vi.fn() },
     mobilePlacementShelf: { findMany: vi.fn() },
     mobileSlipVerifyRecord: { groupBy: vi.fn().mockResolvedValue([]) },
+    productionScheduleGrindingPlanningBoardProcessState: { findMany: vi.fn(), upsert: vi.fn() },
     productionScheduleGrindingPlanningBoardState: {
       findUnique: vi.fn(),
       create: vi.fn(),
@@ -124,6 +125,7 @@ import {
   getGrindingPlanningBoard,
   getGrindingPlanningBoardLoad,
   scheduleGrindingPlanningBoardRewarm,
+  updateGrindingPlanningBoardSeibanChecks,
   updateGrindingPlanningBoardSeibanOrder,
   updateGrindingPlanningBoardArrival,
   updateGrindingPlanningBoardFirstProcessArrival,
@@ -158,6 +160,11 @@ function mockPlanningSourceQuery(sql: unknown, rows: ReadonlyArray<{
       isCompleted: false
     }));
   }
+}
+
+function mockProcesses(seibanOrder: string[], uncheckedFseibans: string[] | null = []) {
+  mocks.prisma.productionScheduleGrindingPlanningBoardProcessState.findMany.mockResolvedValue(
+    ['grinding', 'cutting'].map(process => ({ process, seibanOrder, uncheckedFseibans })));
 }
 
 function configurePersistence(): void {
@@ -225,6 +232,7 @@ function configurePersistence(): void {
     progress: { bySeiban: new Map([['ORDER-A', { completed: 0, total: 1 }]]) }
   });
   prisma.productionScheduleGrindingPlanningBoardState.findUnique.mockResolvedValue(state);
+  mockProcesses(state.seibanOrder);
   prisma.productionScheduleSessakuPieceSet.findMany.mockResolvedValue([]);
   for (const table of [prisma.productionScheduleSameModelResourceGroup, prisma.productionScheduleGrindingPlanningBoardResourceCapacity, prisma.productionScheduleGrindingPlanningBoardResourceMinutesSource, prisma.productionScheduleGrindingPlanningBoardResourcePartMinutes]) {
     table.findMany.mockResolvedValue([]);
@@ -406,7 +414,7 @@ describe('grinding planning board service orchestration', () => {
     ['both', ['D', 'GENERAL', 'DUAL', 'MANUAL']]
   ] as const)('filters %s before projection and retains all registrations', async (scheduleSource, visible) => {
     const registered = ['D', 'GENERAL', 'DUAL', 'MANUAL'];
-    mocks.prisma.productionScheduleGrindingPlanningBoardState.findUnique.mockResolvedValue({ ...mocks.state, seibanOrder: registered });
+    mockProcesses(registered);
     mocks.listKinds.mockResolvedValue(new Map([['D', ['D_COMPANY']], ['GENERAL', ['INTERNAL']], ['DUAL', ['INTERNAL', 'D_COMPANY']]]));
     const template = mocks.projectGrindingPlanningBoard.getMockImplementation()!({} as never);
     mocks.projectGrindingPlanningBoard.mockImplementation(({ selectedFseibans }) => {
@@ -464,15 +472,75 @@ describe('grinding planning board service orchestration', () => {
     } finally { summary.mockRestore(); }
   });
 
+  it.each(['grinding', 'cutting'] as const)('isolates order, checks and alternates written to %s', async process => {
+    const other = process === 'grinding' ? 'cutting' : 'grinding';
+    const key = JSON.stringify(['ORDER-A', 'part', '', '305']);
+    const rows = [process, other].map(process => ({
+      process, seibanOrder: ['ORDER-A', 'B'], uncheckedFseibans: ['B'], alternatePartKeys: [] as string[]
+    }));
+    const table = mocks.prisma.productionScheduleGrindingPlanningBoardProcessState;
+    table.findMany.mockResolvedValue(rows);
+    table.upsert.mockImplementation(async ({ where, update }) =>
+      Object.assign(rows.find(row => row.process === where.csvDashboardId_siteKey_process.process)!, update));
+    let version = 0;
+    mocks.prisma.productionScheduleGrindingPlanningBoardState.update.mockImplementation(async () => ({ version: ++version }));
+    const siteKey = 'site-a';
+    const read = (category: 'cutting' | 'grinding' | 'all') =>
+      getGrindingPlanningBoard({ siteKey, category, view: 'seiban', includeLoad: false });
+    const before = await read(other);
+    const reordered = await updateGrindingPlanningBoardSeibanOrder({
+      siteKey, process, sourceRevision: before.sourceRevision, fseibans: ['B', 'ORDER-A']
+    });
+    const advance = () => {
+      const header = { ...mocks.state, version };
+      mocks.prisma.productionScheduleGrindingPlanningBoardState.findUnique.mockResolvedValue(header);
+      mocks.prisma.$queryRaw.mockResolvedValueOnce([header]);
+    };
+    advance();
+    const checked = await updateGrindingPlanningBoardSeibanChecks({
+      siteKey, process, sourceRevision: reordered.sourceRevision, uncheckedFseibans: ['ORDER-A']
+    });
+    advance();
+    const alternate = await updateGrindingPlanningBoardSeibanChecks({
+      siteKey, process, sourceRevision: checked.sourceRevision, uncheckedFseibans: [],
+      alternateChange: { keys: [key], checked: true }
+    });
+    expect(version).toBe(3);
+    mocks.prisma.productionScheduleGrindingPlanningBoardState.findUnique.mockResolvedValue({ ...mocks.state, version });
+    expect(await read(process)).toMatchObject({ sourceRevision: alternate.sourceRevision,
+      registeredFseibans: ['B', 'ORDER-A'], uncheckedFseibans: ['ORDER-A'], alternatePartKeys: [key] });
+    expect(await read(other)).toMatchObject({ sourceRevision: alternate.sourceRevision,
+      registeredFseibans: ['ORDER-A', 'B'], uncheckedFseibans: ['B'], alternatePartKeys: [] });
+  });
+
+  it('merges registrations in grinding-first order, unchecks seibans checked in no process and handles missing process rows', async () => {
+    const table = mocks.prisma.productionScheduleGrindingPlanningBoardProcessState;
+    const key = JSON.stringify(['B', 'part', '', '1']);
+    table.findMany.mockResolvedValue([
+      { process: 'cutting', seibanOrder: ['B', 'C', 'ORDER-A'], uncheckedFseibans: ['C', 'B'], alternatePartKeys: [key] },
+      { process: 'grinding', seibanOrder: ['ORDER-A', 'B'], uncheckedFseibans: ['ORDER-A', 'B'] }
+    ]);
+    const read = () => getGrindingPlanningBoard({ siteKey: 'site-a', category: 'all', view: 'seiban', includeLoad: false });
+    expect(await read()).toMatchObject({
+      registeredFseibans: ['ORDER-A', 'B', 'C'], uncheckedFseibans: ['B', 'C'],
+      processStates: {
+        grinding: { registeredFseibans: ['ORDER-A', 'B'], alternatePartKeys: [] },
+        cutting: { registeredFseibans: ['B', 'C', 'ORDER-A'], alternatePartKeys: [key] }
+      }
+    });
+    table.findMany.mockResolvedValue([]);
+    expect(await read()).toMatchObject({ registeredFseibans: [], uncheckedFseibans: [], alternatePartKeys: [] });
+  });
+
   it('derives unchecked seibans for legacy boards and returns persisted checks instead when saved', async () => {
-    mocks.prisma.productionScheduleGrindingPlanningBoardState.findUnique.mockResolvedValue({ ...mocks.state, uncheckedFseibans: null });
+    mockProcesses(mocks.state.seibanOrder, null);
     mocks.prisma.productionScheduleDScheduleMinutes.findMany.mockResolvedValue([
       { fseiban: 'ORDER-A', assigneesKnown: true, assignees: ['組立課'] },
       { fseiban: 'ABSENT', assigneesKnown: true, assignees: [] }
     ]);
     const legacy = await getGrindingPlanningBoard({ siteKey: 'site-a', category: 'grinding', view: 'seiban' });
     expect(legacy.uncheckedFseibans).toEqual(['ORDER-A']);
-    mocks.prisma.productionScheduleGrindingPlanningBoardState.findUnique.mockResolvedValue({ ...mocks.state, uncheckedFseibans: [] });
+    mockProcesses(mocks.state.seibanOrder, []);
     const saved = await getGrindingPlanningBoard({ siteKey: 'site-a', category: 'grinding', view: 'seiban' });
     expect(saved.uncheckedFseibans).toEqual([]);
     expect(mocks.prisma.productionScheduleGrindingPlanningBoardState.update).not.toHaveBeenCalled();
@@ -855,9 +923,7 @@ describe('grinding planning board service orchestration', () => {
   });
 
   it('adds registered seibans with active blinks to a cutting completion read', async () => {
-    mocks.prisma.productionScheduleGrindingPlanningBoardState.findUnique.mockResolvedValue({
-      ...mocks.state, seibanOrder: ['VISIBLE', 'MOUNTED', 'UNRELATED']
-    });
+    mockProcesses(['VISIBLE', 'MOUNTED', 'UNRELATED']);
     const raw = mocks.prisma.$queryRaw.getMockImplementation()!;
     const readBlinkSeibans = vi.fn().mockResolvedValue([{ fseiban: 'MOUNTED' }, { fseiban: 'UNREGISTERED' }]);
     mocks.prisma.$queryRaw.mockImplementation((sql, ...values) => Array.isArray(sql) && sql.join(' ').includes('SELECT DISTINCT BTRIM(r."rowData"->>\'FSEIBAN\'')
@@ -986,6 +1052,28 @@ describe('grinding planning board service orchestration', () => {
         expect((await getGrindingPlanningBoardLoad(query)).load).toEqual(board.load);
       }
     } finally { source.mockRestore(); }
+  });
+
+  it('keeps the combined list but filters all bars by registration and checks on each machine', async () => {
+    const actual = await vi.importActual<typeof import('../grinding-planning-board-projection.js')>('../grinding-planning-board-projection.js');
+    mocks.projectGrindingPlanningBoard.mockImplementation(actual.projectGrindingPlanningBoard);
+    mocks.isProductionScheduleGrindingResourceCd.mockImplementation((cd: string) => cd === '305');
+    mocks.isProductionScheduleCuttingResourceCd.mockImplementation((cd: string) => cd === '100');
+    mocks.prisma.productionScheduleGrindingPlanningBoardProcessState.findMany.mockResolvedValue([
+      { process: 'grinding', seibanOrder: ['A', 'C'], uncheckedFseibans: ['A'] },
+      { process: 'cutting', seibanOrder: ['A', 'B'], uncheckedFseibans: [] }
+    ]);
+    const rows = ['305', '100'].flatMap(FSIGENCD => ['A', 'B', 'C'].map(FSEIBAN => ({
+      ...mocks.sourceRow, id: FSIGENCD + FSEIBAN, rowData: { ...mocks.sourceRow.rowData, FSIGENCD, FSEIBAN }
+    })));
+    const [detail] = await mocks.prisma.csvDashboardRow.findMany();
+    vi.spyOn(planningSource, 'readPlanningSource').mockResolvedValueOnce({
+      baseWhere: {} as never, generationToken: 'all', rows, details: new Map(rows.map(row => [row.id, detail])), progressRows: []
+    });
+    const result = await getGrindingPlanningBoard({ siteKey: 'site-a', category: 'all', view: 'resource', includeLoad: false, snapshotStore: createStore() });
+    expect(result.registeredFseibans).toEqual(['A', 'C', 'B']);
+    expect(result.uncheckedFseibans).toEqual([]);
+    expect(result.items.map(item => item.sourceRowId)).toEqual(['100A', '100B', '305C']);
   });
 
   it('projects both categories, excludes invalid resources, and retains policy maps in snapshots', async () => {
@@ -1248,7 +1336,8 @@ describe('grinding planning board service orchestration', () => {
 
     const changeGeneration = (version = 1, seibanOrder = ['ORDER-A']) => {
       overrideResourceFingerprint = `override-resources-${version}`;
-      mocks.prisma.productionScheduleGrindingPlanningBoardState.findUnique.mockResolvedValue({ ...mocks.state, version, seibanOrder });
+      mocks.prisma.productionScheduleGrindingPlanningBoardState.findUnique.mockResolvedValue({ ...mocks.state, version });
+      mockProcesses(seibanOrder);
       mocks.prisma.productionScheduleGrindingPlanningBoardOverride.aggregate.mockResolvedValue({ _count: { _all: version }, _max: { updatedAt: new Date(version) } });
     };
     const pauseMachineNames = () => {
@@ -1990,6 +2079,7 @@ describe('grinding planning board service orchestration', () => {
     const transactionClient = {
       $queryRaw: mocks.prisma.$queryRaw,
       productionScheduleDScheduleMinutes: mocks.prisma.productionScheduleDScheduleMinutes,
+      productionScheduleGrindingPlanningBoardProcessState: mocks.prisma.productionScheduleGrindingPlanningBoardProcessState,
       productionScheduleGrindingPlanningBoardState: {
         update: mocks.prisma.productionScheduleGrindingPlanningBoardState.update
       }
@@ -1997,11 +2087,11 @@ describe('grinding planning board service orchestration', () => {
     mocks.prisma.$transaction.mockImplementation(async (callback: (client: typeof transactionClient) => Promise<unknown>) => callback(transactionClient));
     const sourceRevision = JSON.stringify({
       boardVersion: 0,
-      orderHash: createHash('sha256').update(JSON.stringify(['ORDER-A'])).digest('hex')
+      orderHash: createHash('sha256').update(JSON.stringify([['ORDER-A'], ['ORDER-A']])).digest('hex')
     });
 
     const result = await updateGrindingPlanningBoardSeibanOrder({
-      siteKey: 'site-a',
+      process: 'grinding', siteKey: 'site-a',
       sourceRevision,
       fseibans: ['ORDER-A', 'ORDER-B']
     });
@@ -2014,6 +2104,7 @@ describe('grinding planning board service orchestration', () => {
     const transactionClient = {
       $queryRaw: mocks.prisma.$queryRaw,
       productionScheduleDScheduleMinutes: mocks.prisma.productionScheduleDScheduleMinutes,
+      productionScheduleGrindingPlanningBoardProcessState: mocks.prisma.productionScheduleGrindingPlanningBoardProcessState,
       productionScheduleGrindingPlanningBoardState: {
         update: mocks.prisma.productionScheduleGrindingPlanningBoardState.update
       }
@@ -2021,8 +2112,8 @@ describe('grinding planning board service orchestration', () => {
     mocks.prisma.$transaction.mockImplementation(async (callback: (client: typeof transactionClient) => Promise<unknown>) => callback(transactionClient));
 
     await expect(updateGrindingPlanningBoardSeibanOrder({
-      siteKey: 'site-a',
-      sourceRevision: JSON.stringify({ boardVersion: 99, orderHash: createHash('sha256').update(JSON.stringify(['ORDER-A'])).digest('hex') }),
+      process: 'grinding', siteKey: 'site-a',
+      sourceRevision: JSON.stringify({ boardVersion: 99, orderHash: createHash('sha256').update(JSON.stringify([['ORDER-A'], ['ORDER-A']])).digest('hex') }),
       fseibans: ['ORDER-A']
     })).rejects.toMatchObject({ code: 'STALE_PLANNING_BOARD_ORDER' });
     expect(mocks.prisma.productionScheduleGrindingPlanningBoardState.update).not.toHaveBeenCalled();
@@ -2031,7 +2122,7 @@ describe('grinding planning board service orchestration', () => {
 
 
 describe('bulk grinding resource order service', () => {
-  const revision = JSON.stringify({ boardVersion: 0, orderHash: createHash('sha256').update(JSON.stringify(['ORDER-A'])).digest('hex') });
+  const revision = JSON.stringify({ boardVersion: 0, orderHash: createHash('sha256').update(JSON.stringify([['ORDER-A'], ['ORDER-A']])).digest('hex') });
   let items: Array<{ itemId: string; itemRevision: string; version: number; sourceRowId: string; fseiban: string; originalResourceCd: string; effectiveResourceCd: string; isCompleted: boolean }>;
   const writeRanks = vi.fn((sql: Prisma.Sql) => {
     const keys = sql.values[4] as string[];
@@ -2275,8 +2366,9 @@ describe('bulk grinding resource order service', () => {
     items.push(hidden);
     const state = { ...mocks.state, seibanOrder: ['ORDER-A', 'HIDDEN'] };
     const sourceRevision = JSON.stringify({ boardVersion: state.version,
-      orderHash: createHash('sha256').update(JSON.stringify(state.seibanOrder)).digest('hex') });
+      orderHash: createHash('sha256').update(JSON.stringify([state.seibanOrder, state.seibanOrder])).digest('hex') });
     mocks.prisma.productionScheduleGrindingPlanningBoardState.findUnique.mockResolvedValue(state);
+    mockProcesses(state.seibanOrder);
     mocks.listKinds.mockResolvedValue(new Map([['ORDER-A', ['D_COMPANY']], ['HIDDEN', ['INTERNAL']]]));
     const read = mocks.prisma.$queryRaw.getMockImplementation()!;
     mocks.prisma.$queryRaw.mockImplementation(async (...args) => {

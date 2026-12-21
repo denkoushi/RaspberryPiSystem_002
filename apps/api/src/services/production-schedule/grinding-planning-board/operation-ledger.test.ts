@@ -100,7 +100,7 @@ describe.skipIf(!dedicated)('PostgreSQL operation ledger', () => {
   });
 
   it('cannot attribute an empty lane after X → Y → X to a prior terminal', async () => {
-    const laneRevisions = planningLaneRevisions([], [], [], ['1']);
+    const laneRevisions = planningLaneRevisions([], [], () => [], ['1']);
     const [lane] = Object.keys(laneRevisions);
     expect(laneRevisions[lane!]).toBe(emptyPlanningLaneRevision);
     const prior = operation('empty');
@@ -137,7 +137,7 @@ describe.skipIf(!dedicated)('PostgreSQL operation ledger', () => {
 
   it.each(['resource-order', 'resource-order/bulk'])('replays %s on a real test-bar lane', async operationType => {
     const { PRODUCTION_SCHEDULE_DASHBOARD_ID: csvDashboardId } = await import('../constants.js');
-    const { boardRevision } = await import('./state.js');
+    const { boardRevision, getOrCreateState } = await import('./state.js');
     const { projectPlanningTestBar } = await import('./test-bars.js');
     const { updateGrindingPlanningBoardResourceOrder, updateGrindingPlanningBoardResourceOrderBulk } = await import('./write.js');
     const scope = { siteKey: site, csvDashboardId };
@@ -149,7 +149,7 @@ describe.skipIf(!dedicated)('PostgreSQL operation ledger', () => {
         await prisma.productionScheduleGrindingPlanningBoardTestBar.create({ data: {
           ...scope, sequence, resourceCd: '1', minutes: 10, alternateRank: sequence
         } }))));
-      const common = { siteKey: site, sourceRevision: boardRevision(state) };
+      const common = { siteKey: site, sourceRevision: boardRevision(await getOrCreateState(site, prisma)) };
       const single = { ...common, itemId: b.itemId, itemRevision: b.itemRevision,
         targetItemId: a.itemId, targetItemRevision: a.itemRevision, placement: 'before' as const };
       const bulk = { ...common, resourceCd: '1', items: [b, a] };

@@ -7,6 +7,7 @@ export type PlanningBoardAlternateChange = NonNullable<GrindingPlanningBoardSeib
 
 /** Board visibility, alternate checks or visible part order. */
 export function planningBoardCheckWrite(options: {
+  process: GrindingPlanningBoardSeibanChecksRequest['process'];
   sourceRevision?: string;
   uncheckedFseibans: readonly string[];
   nextUncheckedFseibans: string[];
@@ -18,7 +19,7 @@ export function planningBoardCheckWrite(options: {
   const { nextUncheckedFseibans, alternateChange, alternateOrder } = options;
   const checked = options.uncheckedFseibans.filter((value) => !nextUncheckedFseibans.includes(value));
   return {
-    localRequest: { operationType: 'seiban-checks', payload: { sourceRevision: options.sourceRevision ?? '',
+    localRequest: { operationType: 'seiban-checks', payload: { process: options.process, sourceRevision: options.sourceRevision ?? '',
       expectedUncheckedFseibans: [...options.uncheckedFseibans], uncheckedFseibans: nextUncheckedFseibans,
       ...(alternateOrder ? { alternateOrder } : {}), ...(alternateChange ? { alternateChange } : {}) } },
     affectsLoad: false, label: alternateOrder ? '交互順' : alternateChange ? '交互' : '製番チェック',
@@ -36,12 +37,13 @@ export function planningBoardCheckWrite(options: {
       return { ...display, alternatePartKeys: [...keys] };
     },
     save: (context) => options.saveChecks({
+      process: options.process,
       sourceRevision: context.sourceRevision,
       ...(context.expectedUncheckedFseibans ? { expectedUncheckedFseibans: context.expectedUncheckedFseibans } : {}),
       uncheckedFseibans: nextUncheckedFseibans,
       ...(alternateOrder ? { alternateOrder } : {}),
       ...(alternateChange ? { alternateChange } : {})
     }),
-    onSaved: checked.length ? () => options.onChecked(checked) : undefined
+    onSaved: options.process === 'cutting' && checked.length ? () => options.onChecked(checked) : undefined
   };
 }

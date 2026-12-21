@@ -34,6 +34,25 @@ function buildInput(pieces: Array<{ position: number; quantity: number; isComple
 }
 
 describe('projectGrindingPlanningBoard properties', () => {
+  it('preserves the individual process orders on an all-resource board', () => {
+    const lotOrder = fc.shuffledSubarray(['A', 'B', 'C', 'D'], { minLength: 4 });
+    fc.assert(fc.property(lotOrder, lotOrder, (grinding, cutting) => {
+      const input = buildInput([{ position: 1, quantity: 1, isCompleted: false }], 1, 0);
+      const parent = input.rows[0]!;
+      const rows = ['305', '021'].flatMap(FSIGENCD => grinding.map(FSEIBAN => ({
+        ...parent, id: FSIGENCD + FSEIBAN, rowData: { ...parent.rowData as Record<string, unknown>, FSIGENCD, FSEIBAN }
+      })));
+      const result = projectGrindingPlanningBoard({
+        ...input, rows, details: new Map(rows.map(row => [row.id, input.details.get('row')!])),
+        category: 'all', view: 'resource', seibanOrder: grinding, includePieces: false,
+        seibanOrderForResource: resource => resource === '305' ? grinding : cutting
+      });
+      const lane = (cd: string) => result.items.filter(item => item.effectiveResourceCd === cd).map(item => item.fseiban);
+      expect(lane('305')).toEqual(grinding);
+      expect(lane('021')).toEqual(cutting);
+    }));
+  });
+
   it('preserves positive original minutes across proportional pieces without own minutes and leaves zero minutes unknown', () => {
     fc.assert(fc.property(parts, fc.integer({ min: 1, max: 60000 }), (pieces, originalHundredths) => {
       const original = originalHundredths / 100;

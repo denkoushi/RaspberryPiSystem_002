@@ -5,7 +5,7 @@ const mocks = vi.hoisted(() => ({ split: vi.fn(), batch: vi.fn(), items: [] as G
 vi.mock('../../../../lib/prisma.js', () => ({ prisma: {
   $transaction: mocks.transaction,
   $queryRaw: mocks.query,
-  productionScheduleGrindingPlanningBoardState: { findUniqueOrThrow: mocks.state },
+  productionScheduleGrindingPlanningBoardProcessState: { findUnique: mocks.state },
   productionScheduleSessakuPieceHistory: { findMany: mocks.history, createMany: mocks.mark },
   productionScheduleSessakuPieceSet: { findMany: mocks.sets }
 } }));
@@ -65,7 +65,7 @@ describe('automatic unit split', () => {
         ? sql.join('').includes('pg_blocking_pids') ? Promise.resolve([{ waiting: false }]) : sql.join('').includes('set_config') ? mocks.timeout(sql, ...values) : mocks.tryLock(sql, ...values)
         : mocks.query(sql),
       $executeRaw: (sql: TemplateStringsArray) => { mocks.execute(sql.join('')); return Promise.resolve(0); },
-      productionScheduleGrindingPlanningBoardState: { findUniqueOrThrow: mocks.state },
+      productionScheduleGrindingPlanningBoardProcessState: { findUnique: mocks.state },
       productionScheduleSessakuPieceSet: { findMany: mocks.sets },
       productionScheduleSessakuPieceHistory: { findMany: mocks.history }
     }));

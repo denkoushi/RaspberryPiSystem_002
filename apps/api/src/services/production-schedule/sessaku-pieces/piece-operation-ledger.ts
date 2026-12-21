@@ -2,8 +2,8 @@ import { PLANNING_BOARD_OPERATION_HEADER } from '@raspi-system/shared-types';
 import type { FastifyRequest } from 'fastify';
 
 import { ApiError } from '../../../lib/errors.js';
-import { PRODUCTION_SCHEDULE_DASHBOARD_ID } from '../constants.js';
 import { planningBarResource, savedPlanningLaneRevisions } from '../grinding-planning-board/lane-revisions.js';
+import { readState } from '../grinding-planning-board/state.js';
 import { readPlanningLanes, readPlanningTestBars } from '../grinding-planning-board/test-bars.js';
 import { getResourceCategoryPolicy } from '../policies/resource-category-policy.service.js';
 import { BoardRevisionError } from '../grinding-planning-board/board-revision-error.js';
@@ -40,9 +40,7 @@ export async function capturePieceRevisions(tx: Prisma.TransactionClient, curren
   const previousItemRevisions = Object.fromEntries(rows.map(row => [row.itemId, row.itemRevision]));
   if (!op) return { previousItemRevisions };
   for (const row of rows) op.expected['item:' + row.itemId] = row.itemRevision;
-  const state = await tx.productionScheduleGrindingPlanningBoardState.findUniqueOrThrow({
-    where: { csvDashboardId_siteKey: { csvDashboardId: PRODUCTION_SCHEDULE_DASHBOARD_ID, siteKey } }
-  });
+  const state = await readState(tx, siteKey);
   const policy = await getResourceCategoryPolicy({ siteKey }, tx);
   // Replacements inherit placement or fall back to the original resource.
   const resources = new Set(rows.flatMap(row => [planningBarResource(row), row.originalResourceCd]));

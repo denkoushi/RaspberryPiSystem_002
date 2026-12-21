@@ -41,6 +41,17 @@ const pair = { operationType: 'pair/create' as const, payload: { id: 'local-p', 
 const remove = { operationType: 'pair/delete' as const, payload: { id: 'local-p', expectedMemberships: [
   { partCode: 'a', partner: 'b', pairId: 'local-p' }, { partCode: 'b', partner: 'a', pairId: 'local-p' }] } };
 
+it('drops a legacy seiban edit without a process and replays the queued due scope', async () => {
+  await enqueue({ operationType: 'seiban-order', payload: { process: 'cutting', sourceRevision: 's0', fseibans: [] } }, []);
+  await enqueue(due, ['r']);
+  Reflect.deleteProperty(stored!.operations[0].payload, 'process');
+  send.mockResolvedValueOnce({ sourceRevision: 's0', items: [], sourceGenerationToken: 'g', scopeRevision: 'next' });
+  await open().replay();
+  expect(send).toHaveBeenCalledTimes(1);
+  expect(send.mock.calls[0][0]).toMatchObject({ operationType: 'due-scope', payload: { laneCategory: 'cutting', fseiban: 'S' } });
+  expect(stored!.operations).toEqual([]);
+});
+
 it('saves the selected due scope and sends its original snapshot with the operation header', async () => {
   await enqueue(due, ['r']);
   expect((await view()).items[0].effectiveDueDate).toBe(due.payload.dueDate);

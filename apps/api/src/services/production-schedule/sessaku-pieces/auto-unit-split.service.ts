@@ -160,11 +160,11 @@ async function setPreprocessingStatementTimeout(runner: Prisma.TransactionClient
 
 async function readBoardOrder(runner: Prisma.TransactionClient, siteKey: string, runnerDeadline: number) {
   await setPreprocessingStatementTimeout(runner, runnerDeadline);
-  const state = await runner.productionScheduleGrindingPlanningBoardState.findUniqueOrThrow({
-    where: { csvDashboardId_siteKey: { csvDashboardId: PRODUCTION_SCHEDULE_DASHBOARD_ID, siteKey } }
+  const state = await runner.productionScheduleGrindingPlanningBoardProcessState.findUnique({
+    where: { csvDashboardId_siteKey_process: { process: 'cutting', csvDashboardId: PRODUCTION_SCHEDULE_DASHBOARD_ID, siteKey } }
   });
   assertRunnerDeadline(runnerDeadline);
-  return stateOrder(state);
+  return state ? stateOrder(state) : [];
 }
 
 async function autoSplitLocked(runner: Prisma.TransactionClient, params: AutoUnitSplitParams, deadline: number, runnerDeadline: number,

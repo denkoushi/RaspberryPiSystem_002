@@ -8,7 +8,7 @@ import { projectPlanningTestBar } from '../grinding-planning-board/test-bars.js'
 
 const mocks = vi.hoisted(() => ({
   findMany: vi.fn(), findFirst: vi.fn(), count: vi.fn(), updateMany: vi.fn(), project: vi.fn(), testBars: vi.fn(),
-  lockState: vi.fn(async () => ({ id: 'board' })), lockSourceRows: vi.fn(async () => undefined),
+  lockState: vi.fn(async () => ({ id: 'board', processStates: { cutting: { seibanOrder: ['S'], uncheckedFseibans: [] } } })), lockSourceRows: vi.fn(async () => undefined),
   testTable: { findMany: vi.fn(), findFirst: vi.fn(), updateMany: vi.fn() }, boardTable: { update: vi.fn() },
   row: vi.fn(), piece: vi.fn(), op: vi.fn(), warn: vi.fn(), presence: vi.fn(), gone: new Map<string, Date>(), laneKeys: vi.fn(), winners: vi.fn()
 }));
@@ -32,7 +32,10 @@ vi.mock('../schedule-row-presence.service.js', async (original) => ({
   ...await original<typeof import('../schedule-row-presence.service.js')>(), readScheduleRowPresence: mocks.presence
 }));
 vi.mock('../grinding-planning-board/state.js', () => ({
-  lockState: mocks.lockState, readState: async () => ({}), readStateUncheckedFseibans: async () => [], stateOrder: () => ['S']
+  checkedSeibanOrder: ({ seibanOrder, uncheckedFseibans }: { seibanOrder: string[]; uncheckedFseibans?: string[] }) =>
+    seibanOrder.filter(value => !(uncheckedFseibans ?? []).includes(value)),
+  lockState: mocks.lockState, readState: async () => ({ processStates: { cutting: { seibanOrder: ['S'], uncheckedFseibans: [] } } }),
+  planningState: (_state: unknown, states: Record<string, unknown>, process: string) => states[process]
 }));
 vi.mock('../grinding-planning-board/source-row-lock.js', () => ({ lockPlanningSourceRows: mocks.lockSourceRows }));
 vi.mock('../grinding-planning-board/test-bars.js', async (original) => ({
@@ -296,7 +299,7 @@ it('resets a test bar behind earlier work and completes it after its own minutes
   expect(target.countingStartedAt).toEqual(date(1));
 
   // A reorder after the timing pass must still stop completion under the board lock.
-  mocks.lockState.mockImplementationOnce(async () => { previous.isCompleted = false; return { id: 'board' }; });
+  mocks.lockState.mockImplementationOnce(async () => { previous.isCompleted = false; return { id: 'board', processStates: { cutting: { seibanOrder: ['S'], uncheckedFseibans: [] } } }; });
   await tick(date(6));
   expect(target.completedAt).toBeNull();
   await tick(date(7));

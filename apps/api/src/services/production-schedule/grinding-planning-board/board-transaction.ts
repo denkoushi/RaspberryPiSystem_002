@@ -1,4 +1,5 @@
 import { Prisma } from '@prisma/client';
+import type { GrindingPlanningBoardProcess } from '@raspi-system/shared-types';
 
 import { ApiError } from '../../../lib/errors.js';
 import { prisma } from '../../../lib/prisma.js';
@@ -6,6 +7,7 @@ import { prisma } from '../../../lib/prisma.js';
 type Identity = { siteKey: string; clientDeviceId: string; operationId: string };
 export type OperationRequest = { operationType: string; method: string; routePath: string; body: unknown };
 export type BoardOperation = Identity & Pick<OperationRequest, 'operationType' | 'routePath'> & {
+  process?: GrindingPlanningBoardProcess;
   resultRevisions?: Record<string, string>;
   expected: Record<string, string>;
   requestHash: string;
@@ -15,6 +17,7 @@ export type BoardOperation = Identity & Pick<OperationRequest, 'operationType' |
 
 type Item = { itemId: string; itemRevision: string };
 export type BoardRevisionInput = {
+  process?: GrindingPlanningBoardProcess;
   sourceRevision?: string;
   expectedManualArrivalDate?: string | null;
   manualArrivalDate?: string | null;
@@ -38,7 +41,7 @@ export function setRevision(values: string[]) {
   return JSON.stringify([...new Set(values)].sort());
 }
 
-export function revisionMap(result: BoardRevisionInput, expected = false) {
+export function revisionMap(result: BoardRevisionInput, expected = false, process = result.process) {
   const revisions: Record<string, string> = result.sourceRevision ? { board: result.sourceRevision } : {};
   for (const [lane, revision] of Object.entries(result.laneRevisions ?? {})) revisions['lane:' + lane] = revision;
   for (const item of [...result.items ?? [], ...result.testBars ?? []]) revisions['item:' + item.itemId] = item.itemRevision;
@@ -51,9 +54,9 @@ export function revisionMap(result: BoardRevisionInput, expected = false) {
   const order = expected ? result.expectedSeibanOrder : result.seibanOrder;
   const checks = expected ? result.expectedUncheckedFseibans : result.uncheckedFseibans;
   const alternate = expected ? result.expectedAlternatePartKeys : result.alternatePartKeys;
-  if (order) revisions['seiban:order'] = JSON.stringify(order);
-  if (checks) revisions['seiban:checks'] = setRevision(checks);
-  if (alternate) revisions['seiban:alternate'] = JSON.stringify(alternate);
+  if (order) revisions[`seiban:${process}:order`] = JSON.stringify(order);
+  if (checks) revisions[`seiban:${process}:checks`] = setRevision(checks);
+  if (alternate) revisions[`seiban:${process}:alternate`] = JSON.stringify(alternate);
   return revisions;
 }
 
@@ -92,7 +95,7 @@ export async function boardTransaction<T extends object | null>(
       const result = await write(tx);
       // A null probe releases board locks before the mixed-lane writer takes over.
       if (!result) return result;
-      const revisions: Record<string, string> = 'countingStartedAt' in result ? {} : revisionMap(result as BoardRevisionInput);
+      const revisions: Record<string, string> = 'countingStartedAt' in result ? {} : revisionMap(result as BoardRevisionInput, false, op.process);
       Object.assign(revisions, op.resultRevisions);
       // Responses also contain untouched neighbours and test bars from other lanes.
       const targetKeys = Object.keys(op.expected).filter(key => revisions[key] && revisions[key] !== op.expected[key]);

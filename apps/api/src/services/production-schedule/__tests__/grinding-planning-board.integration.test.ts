@@ -91,7 +91,6 @@ type Fixture = {
   seibans: string[];
   splitIds: string[];
   resourceNames: string[];
-  sharedStateBefore: { id: string; csvDashboardId: string; location: string; state: Prisma.JsonValue } | null;
 };
 
 const fixtures: Fixture[] = [];
@@ -115,19 +114,13 @@ async function ensureDashboard(): Promise<void> {
 
 async function createFixture(): Promise<Fixture> {
   const prefix = `grinding-board-it-${randomUUID()}`;
-  const sharedState = await db().kioskProductionScheduleSearchState.findUnique({
-    where: { csvDashboardId_location: { csvDashboardId: PRODUCTION_SCHEDULE_DASHBOARD_ID, location: 'shared' } }
-  });
   const fixture: Fixture = {
     prefix,
     siteKey: `${prefix}-site`,
     rowIds: [],
     seibans: [],
     splitIds: [],
-    resourceNames: [`${prefix}-305`, `${prefix}-581`, `${prefix}-1`],
-    sharedStateBefore: sharedState
-      ? { id: sharedState.id, csvDashboardId: sharedState.csvDashboardId, location: sharedState.location, state: sharedState.state }
-      : null
+    resourceNames: [`${prefix}-305`, `${prefix}-581`, `${prefix}-1`]
   };
   await db().productionScheduleResourceMaster.createMany({
     data: [
@@ -150,6 +143,15 @@ function rowData(spec: RowSpec, index: number): Record<string, string> {
     FHINMEI: spec.fhinmei ?? 'integration part',
     FSIGENSHOYORYO: spec.requiredMinutes === undefined ? '30' : spec.requiredMinutes ?? ''
   };
+}
+
+async function seedBoard(fixture: Fixture) {
+  await db().productionScheduleGrindingPlanningBoardState.create({
+    data: {
+      csvDashboardId: PRODUCTION_SCHEDULE_DASHBOARD_ID, siteKey: fixture.siteKey,
+      seibanOrder: fixture.seibans, uncheckedFseibans: [], alternatePartKeys: []
+    }
+  });
 }
 
 async function addRows(fixture: Fixture, specs: readonly RowSpec[]): Promise<string[]> {
@@ -197,16 +199,7 @@ async function addRows(fixture: Fixture, specs: readonly RowSpec[]): Promise<str
       }))
     });
 
-    // Each isolated fixture needs a registered seiban order so the planning
-    // board exercises its normal shared-history seed path. Restore the exact
-    // pre-fixture shared row during cleanup below.
-    const historyRows = await Promise.all(fixture.rowIds.map((id) => db().csvDashboardRow.findUniqueOrThrow({ where: { id }, select: { rowData: true } })));
-    const history = historyRows.map((row) => String((row.rowData as Record<string, unknown>).FSEIBAN ?? '')).filter(Boolean);
-    await db().kioskProductionScheduleSearchState.upsert({
-      where: { csvDashboardId_location: { csvDashboardId: PRODUCTION_SCHEDULE_DASHBOARD_ID, location: 'shared' } },
-      create: { csvDashboardId: PRODUCTION_SCHEDULE_DASHBOARD_ID, location: 'shared', state: { history } },
-      update: { state: { history } }
-    });
+    if (fixture.rowIds.length === rows.length) await seedBoard(fixture);
   }
 
   for (const { id, data, spec } of rows) {
@@ -275,17 +268,6 @@ async function cleanupFixture(fixture: Fixture): Promise<void> {
     where: { csvDashboardId: PRODUCTION_SCHEDULE_DASHBOARD_ID, location: fixture.siteKey }
   });
   await db().productionScheduleResourceMaster.deleteMany({ where: { resourceName: { in: fixture.resourceNames } } });
-  if (fixture.sharedStateBefore) {
-    await db().kioskProductionScheduleSearchState.upsert({
-      where: { id: fixture.sharedStateBefore.id },
-      create: fixture.sharedStateBefore,
-      update: { state: fixture.sharedStateBefore.state }
-    });
-  } else {
-    await db().kioskProductionScheduleSearchState.deleteMany({
-      where: { csvDashboardId: PRODUCTION_SCHEDULE_DASHBOARD_ID, location: 'shared' }
-    });
-  }
 }
 
 function boardItem(response: GrindingPlanningBoardResponse, predicate: (item: GrindingPlanningBoardItem) => boolean): GrindingPlanningBoardItem {
@@ -491,47 +473,38 @@ describeIntegration('grinding planning board service real Postgres integration',
     }
   });
 
-  it('seeds the site order from shared history once and keeps later site order isolated', async () => {
+  it.each(['grinding', 'cutting'] as const)('isolates %s order, checks and alternate parts from the other process and site', async process => {
     const fixture = await createFixture();
-    await addRows(fixture, [
-      { fseiban: `${fixture.prefix}-A`, fhincd: 'PART-A', processOrder: '1', productNo: '1' },
-      { fseiban: `${fixture.prefix}-B`, fhincd: 'PART-B', processOrder: '1', productNo: '2' }
-    ]);
-    const oldShared = await db().kioskProductionScheduleSearchState.findUnique({
-      where: { csvDashboardId_location: { csvDashboardId: PRODUCTION_SCHEDULE_DASHBOARD_ID, location: 'shared' } }
+    const { siteKey, prefix } = fixture;
+    const a = `${prefix}-A`, b = `${prefix}-B`;
+    await addRows(fixture, [{ fseiban: a }, { fseiban: b }]);
+    const before = await boardFor(fixture, { category: process });
+    expect(before.registeredFseibans).toEqual([a, b]);
+    const changed = await service().updateGrindingPlanningBoardSeibanOrder({
+      siteKey, process, sourceRevision: before.sourceRevision, fseibans: [b, a]
     });
-    const sharedHistory = [`${fixture.prefix}-B`, `${fixture.prefix}-A`];
+    const checks = await service().updateGrindingPlanningBoardSeibanChecks({
+      siteKey, process, sourceRevision: changed.sourceRevision, uncheckedFseibans: [a]
+    });
+    const key = JSON.stringify([b, 'PART-1', '2', '305']);
+    const alternate = await service().updateGrindingPlanningBoardSeibanChecks({
+      siteKey, process, sourceRevision: checks.sourceRevision, uncheckedFseibans: [a], alternateChange: { keys: [key], checked: true }
+    });
+    const updated = await boardFor(fixture, { category: process });
+    expect(updated).toMatchObject({
+      boardVersion: before.boardVersion + 3, sourceRevision: alternate.sourceRevision,
+      registeredFseibans: [b, a], uncheckedFseibans: [a], alternatePartKeys: [key]
+    });
+    const other = await boardFor(fixture, { category: process === 'grinding' ? 'cutting' : 'grinding' });
+    expect(other).toMatchObject({
+      sourceRevision: updated.sourceRevision, registeredFseibans: [a, b], uncheckedFseibans: [], alternatePartKeys: []
+    });
+    const secondSite = { ...fixture, siteKey: `${prefix}-other-site` };
     try {
-      await db().kioskProductionScheduleSearchState.upsert({
-        where: { csvDashboardId_location: { csvDashboardId: PRODUCTION_SCHEDULE_DASHBOARD_ID, location: 'shared' } },
-        create: { csvDashboardId: PRODUCTION_SCHEDULE_DASHBOARD_ID, location: 'shared', state: { history: sharedHistory } },
-        update: { state: { history: sharedHistory } }
-      });
-      const first = await boardFor(fixture);
-      expect(first.registeredFseibans.slice(0, 2)).toEqual(sharedHistory);
-      const reordered = await service().updateGrindingPlanningBoardSeibanOrder({
-        siteKey: fixture.siteKey,
-        sourceRevision: first.sourceRevision,
-        fseibans: [sharedHistory[1]!, sharedHistory[0]!]
-      });
-      expect(reordered.seibanOrder).toEqual([sharedHistory[1]!, sharedHistory[0]!]);
-
-      const secondSite = { ...fixture, siteKey: `${fixture.prefix}-other-site` };
-      const second = await boardFor(secondSite);
-      expect(second.registeredFseibans.slice(0, 2)).toEqual(sharedHistory);
-      expect((await db().productionScheduleGrindingPlanningBoardState.findUnique({ where: { csvDashboardId_siteKey: { csvDashboardId: PRODUCTION_SCHEDULE_DASHBOARD_ID, siteKey: fixture.siteKey } } }))?.seibanOrder).toEqual([sharedHistory[1]!, sharedHistory[0]!]);
-      expect((await db().productionScheduleGrindingPlanningBoardState.findUnique({ where: { csvDashboardId_siteKey: { csvDashboardId: PRODUCTION_SCHEDULE_DASHBOARD_ID, siteKey: secondSite.siteKey } } }))?.seibanOrder).toEqual(sharedHistory);
-      await db().productionScheduleGrindingPlanningBoardState.deleteMany({ where: { siteKey: secondSite.siteKey } });
+      const second = await boardFor(secondSite, { category: 'all' });
+      expect(second).toMatchObject({ registeredFseibans: [], uncheckedFseibans: [], alternatePartKeys: [] });
     } finally {
-      if (oldShared) {
-        await db().kioskProductionScheduleSearchState.upsert({
-          where: { id: oldShared.id },
-          create: { id: oldShared.id, csvDashboardId: oldShared.csvDashboardId, location: oldShared.location, state: oldShared.state },
-          update: { state: oldShared.state }
-        });
-      } else {
-        await db().kioskProductionScheduleSearchState.deleteMany({ where: { csvDashboardId: PRODUCTION_SCHEDULE_DASHBOARD_ID, location: 'shared' } });
-      }
+      await db().productionScheduleGrindingPlanningBoardState.deleteMany({ where: { siteKey: secondSite.siteKey } });
     }
   });
 
@@ -640,9 +613,9 @@ describeIntegration('grinding planning board service real Postgres integration',
       { fseiban: `${fixture.prefix}-REGISTERED`, fhincd: 'PART-REGISTERED', processOrder: '1', productNo: '1', requiredMinutes: '10' },
       { fseiban: `${fixture.prefix}-UNREGISTERED`, fhincd: 'PART-UNREGISTERED', processOrder: '1', productNo: '2', requiredMinutes: '20' }
     ]);
-    await db().kioskProductionScheduleSearchState.update({
-      where: { csvDashboardId_location: { csvDashboardId: PRODUCTION_SCHEDULE_DASHBOARD_ID, location: 'shared' } },
-      data: { state: { history: [`${fixture.prefix}-REGISTERED`] } }
+    await db().productionScheduleGrindingPlanningBoardProcessState.updateMany({
+      where: { siteKey: fixture.siteKey, process: 'grinding' },
+      data: { seibanOrder: [`${fixture.prefix}-REGISTERED`] }
     });
 
     const response = await boardFor(fixture);
@@ -835,6 +808,7 @@ describeIntegration('grinding planning board service real Postgres integration',
 
     const otherSite = { ...fixture, siteKey: `${fixture.siteKey}-other` };
     try {
+      await seedBoard(otherSite);
       const otherBoard = await boardFor(otherSite, { view: 'resource' });
       expect(otherBoard.items.every((item) => item.specialDue == null)).toBe(true);
     } finally {
@@ -1394,14 +1368,10 @@ describeIntegration('grinding planning board service real Postgres integration',
       { fseiban: outside, fhincd: 'PART-OUT-2', dueDate: '2026-09-15', processOrder: '2' },
       { fseiban: cutting, fhincd: 'PART-CUT', resourceCd: '700', dueDate: '2026-09-16' }
     ]);
-    await db().kioskProductionScheduleSearchState.update({
-      where: { csvDashboardId_location: { csvDashboardId: PRODUCTION_SCHEDULE_DASHBOARD_ID, location: 'shared' } },
-      data: { state: { history: [] } }
+    await db().productionScheduleGrindingPlanningBoardProcessState.updateMany({
+      where: { siteKey: fixture.siteKey }, data: { seibanOrder: [] }
     });
-    expect((await db().kioskProductionScheduleSearchState.findUniqueOrThrow({
-      where: { csvDashboardId_location: { csvDashboardId: PRODUCTION_SCHEDULE_DASHBOARD_ID, location: 'shared' } },
-      select: { state: true }
-    })).state).toEqual({ history: [] });
+    expect((await boardFor(fixture)).registeredFseibans).toEqual([]);
     await db().productionScheduleSeibanDueDate.create({
       data: {
         csvDashboardId: PRODUCTION_SCHEDULE_DASHBOARD_ID,
@@ -1469,7 +1439,7 @@ describeIntegration('grinding planning board service real Postgres integration',
     })));
     const current = await boardFor(fixture);
     await expect(service().updateGrindingPlanningBoardSeibanOrder({
-      siteKey: fixture.siteKey, sourceRevision: current.sourceRevision, fseibans
+      siteKey: fixture.siteKey, process: 'grinding', sourceRevision: current.sourceRevision, fseibans
     })).resolves.toMatchObject({ seibanOrder: fseibans });
   });
 

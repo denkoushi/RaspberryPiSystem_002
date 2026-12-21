@@ -41,14 +41,13 @@ import { usePlanningBoardDueActions } from '../../features/kiosk/grindingPlannin
 import { usePlanningBoardNotices } from '../../features/kiosk/grindingPlanningBoard/usePlanningBoardNotices';
 import { usePlanningBoardPageData } from '../../features/kiosk/grindingPlanningBoard/usePlanningBoardPageData';
 import { usePlanningBoardPageGantt } from '../../features/kiosk/grindingPlanningBoard/usePlanningBoardPageGantt';
-import { usePlanningBoardPageItems } from '../../features/kiosk/grindingPlanningBoard/usePlanningBoardPageItems';
+import { usePlanningBoardItemFilters, usePlanningBoardPageItems } from '../../features/kiosk/grindingPlanningBoard/usePlanningBoardPageItems';
 import { usePlanningBoardPagePreferences } from '../../features/kiosk/grindingPlanningBoard/usePlanningBoardPagePreferences';
 import { LocalPieceBase, usePieceChanges } from '../../features/kiosk/grindingPlanningBoard/usePlanningBoardPieceActions';
 import { usePlanningBoardQueryData } from '../../features/kiosk/grindingPlanningBoard/usePlanningBoardQueryData';
 import { PlanningBoardShelfCompletionContext, usePlanningBoardShelfCompletion } from '../../features/kiosk/grindingPlanningBoard/usePlanningBoardShelfCompletion';
 import { usePlanningBoardSplitRefresh } from '../../features/kiosk/grindingPlanningBoard/usePlanningBoardSplitRefresh';
 import { usePlanningBoardWriteQueue } from '../../features/kiosk/grindingPlanningBoard/usePlanningBoardWriteQueue';
-import { isVisibleByArrival } from '../../features/kiosk/isVisibleByArrival';
 import { useUnsavedChangesGuard } from '../../features/navigation/useUnsavedChangesGuard';
 import { useSingleFlight } from '../../hooks/useSingleFlight';
 
@@ -235,7 +234,8 @@ export function PlanningBoardPage() {
     completePiece: pieceMutations.completion.mutateAsync, completePieceOp: pieceMutations.opCompletion?.mutateAsync, saveMount: updateOverridesAsync, notify, onCompleted, onIncomplete
   });
   const heldItems = useFrozenValue(liveDisplayItems); const displayItems = restored?.frozenDisplay?.items ?? heldItems; const shelfCompletion = usePlanningBoardShelfCompletion({ plant, scheduleSource, category, view, completionFilter: status, dueSource }, displayItems, hiddenCompletedItems, toggleCompletion, completionPendingItemIds, !bulkReady || interactionLocked || writeQueue.blocked, bulkReady);
-  const arrivalItems = useMemo(() => displayItems.filter((item) => isVisibleByArrival(item, arrivalFilterEnabled)), [displayItems, arrivalFilterEnabled]); const ganttItems = useMemo(() => displayItems.filter((item) => view === 'seiban' && focusedFseiban ? item.fseiban === focusedFseiban : activeFseibans.has(item.fseiban)), [displayItems, view, focusedFseiban, activeFseibans]);
+  const { arrivalItems, ganttItems } = usePlanningBoardItemFilters(displayItems, data, allocation, activeFseibans,
+    arrivalFilterEnabled, view === 'seiban' ? focusedFseiban : null);
 
   const chipParts = useMemo(() => collectPlanningBoardProcessChipParts(displayItems), [displayItems]);
   const chipsQuery = usePlanningBoardPageChips(chipParts, scheduleSource, plant);
@@ -481,8 +481,8 @@ export function PlanningBoardPage() {
   }, [historyScope]);
   const snapshotResourceOrder = useCallback((resource: string): ResourceOrderSnapshot => ({ resourceCd: resource,
     itemIds: sortGrindingPlanningBoardItems(currentItemsRef.current.filter((candidate) => !candidate.standardHoursMissing && !candidate.isCompleted &&
-      (resolveGrindingPlanningBoardResource(candidate, 'alternate') ?? '未設定') === resource), registeredFseibans, 'resource', 'alternate').map((candidate) => candidate.itemId)
-  }), [registeredFseibans]);
+      (resolveGrindingPlanningBoardResource(candidate, 'alternate') ?? '未設定') === resource), registeredFseibans, 'resource', 'alternate', data).map((candidate) => candidate.itemId)
+  }), [registeredFseibans, data]);
 
   const {
     focusItems, gantt, orderActionsDisabled, ganttLayout, lastResourceOrder, handleOrderScan,
@@ -521,7 +521,7 @@ export function PlanningBoardPage() {
         if (!source || !target) return display;
         const ordered = sortGrindingPlanningBoardItems(display.items.filter((candidate) =>
           resolveGrindingPlanningBoardResource(candidate, allocation) === resolveGrindingPlanningBoardResource(source, allocation) &&
-          samePlanningBoardReorderBand(candidate, source)), display.order, 'resource', 'alternate');
+          samePlanningBoardReorderBand(candidate, source)), display.order, 'resource', 'alternate', data);
         const from = ordered.findIndex((candidate) => candidate.itemId === source.itemId);
         if (from < 0 || !ordered.some((candidate) => candidate.itemId === target.itemId)) return display;
         const [moved] = ordered.splice(from, 1);
@@ -571,12 +571,13 @@ export function PlanningBoardPage() {
     }, offline.displayedAt);
   });
   const scheduleSplitRefresh = usePlanningBoardSplitRefresh(`${rankScopeKey}:${dueSource}`, boardRefreshPaused || offline.frozen, boardQuery.refetch, gantt.unitSplitEnabledByResource);
-  const persistChecks = (nextUncheckedFseibans: string[], alternateChange?: PlanningBoardAlternateChange, alternateOrder?: { keys: string[]; expectedKeys: string[] }) => { if (!gate.attemptLocal() || !data || interactionLocked || writeBlocked) return;
-    enqueueWrite(planningBoardCheckWrite({ sourceRevision, uncheckedFseibans, nextUncheckedFseibans, alternateChange, alternateOrder, saveChecks: updateChecks.mutateAsync, onChecked: scheduleSplitRefresh })); };
+  const orderReadOnly = category === 'all' || data?.category !== category || allocation === 'original' || interactionLocked;
+  const persistChecks = (nextUncheckedFseibans: string[], alternateChange?: PlanningBoardAlternateChange, alternateOrder?: { keys: string[]; expectedKeys: string[] }) => { if (orderReadOnly || !gate.attemptLocal() || writeBlocked) return;
+    enqueueWrite(planningBoardCheckWrite({ process: category, sourceRevision, uncheckedFseibans, nextUncheckedFseibans, alternateChange, alternateOrder, saveChecks: updateChecks.mutateAsync, onChecked: scheduleSplitRefresh })); };
   const changeSingleResource = (resource: string | null) => { if (resource) setView('resource'); gantt.changeSingleResource(resource); };
 
   const { refreshAfterOrderConflict, addSeibans, addSeiban, moveSeiban } = createPlanningBoardSeibanActions({
-    gate, data, scopeReady, writeBlocked, allocation, setOrderRegistrationError: (error) => drawerRef.current?.setRegistrationError(error),
+    gate, data, scopeReady: scopeReady && !orderReadOnly, writeBlocked, allocation, setOrderRegistrationError: (error) => drawerRef.current?.setRegistrationError(error),
     enqueueWrite: (write) => enqueueWrite({ ...write, affectsLoad: false }),
     registeredFseibans, drawerFseibans, updateOrder, notify, boardQuery,
     acceptRefreshedState, setOpenFseibans, scheduleSplitRefresh
@@ -717,23 +718,22 @@ export function PlanningBoardPage() {
         machineNameBySeiban={machineNames}
         onOpenDueDetail={openDueDetail}
         onRefreshOrder={refreshRequired ? () => void refreshAfterOrderConflict() : undefined}
-        onRegister={allocation === 'original' || !scopeReady ? async () => false : addSeiban}
-        onRegisterMany={allocation === 'original' || !scopeReady ? async () => false : addSeibans}
+        onRegister={orderReadOnly || !scopeReady ? async () => false : addSeiban} onRegisterMany={orderReadOnly || !scopeReady ? async () => false : addSeibans}
         onToggle={(fseiban) => {
-          if (!gate.attemptLocal() || interactionLocked) return;
+          if (orderReadOnly || !gate.attemptLocal()) return;
           setDueDetailTargetFseiban(fseiban);
           persistChecks(activeFseibans.has(fseiban)
             ? [...uncheckedFseibans, fseiban]
             : uncheckedFseibans.filter((value) => value !== fseiban));
         }}
         onClear={(shown) => {
-          if (gate.attemptLocal() && !interactionLocked) {
+          if (!orderReadOnly && gate.attemptLocal()) {
             persistChecks(registeredFseibans.filter((value) => uncheckedFseibans.includes(value) || shown.includes(value)));
             setDueDetailTargetFseiban(null);
           }
         }}
-        onMove={allocation === 'original' || writeBlocked || interactionLocked ? () => undefined : moveSeiban}
-        orderReadOnly={allocation === 'original' || interactionLocked}
+        onMove={orderReadOnly || writeBlocked ? () => undefined : moveSeiban}
+        orderReadOnly={orderReadOnly}
         orderBusy={writeBlocked || interactionLocked}
         orderStatus={interactionLocked ? (boardQuery.isError ? '一覧を読み込めませんでした。' : '一覧を読み込み中…') : null}
       />

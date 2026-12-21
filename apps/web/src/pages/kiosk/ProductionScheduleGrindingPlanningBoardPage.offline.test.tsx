@@ -14,6 +14,7 @@ import { clearPlanningBoardLocalSnapshots } from '../../features/kiosk/grindingP
 import { mockSnapshotDb } from '../../features/kiosk/grindingPlanningBoard/offline/planningBoardSnapshotTestDb';
 import { usePlanningBoardNow } from '../../features/kiosk/grindingPlanningBoard/offline/usePlanningBoardNow';
 import * as chipData from '../../features/kiosk/grindingPlanningBoard/planningBoardProcessChipData';
+import { CATEGORY_STORAGE_KEY } from '../../features/kiosk/grindingPlanningBoard/usePlanningBoardCategory';
 
 import { PlanningBoardPage, ProductionScheduleGrindingPlanningBoardPage } from './ProductionScheduleGrindingPlanningBoardPage';
 
@@ -476,8 +477,9 @@ describe('planning board offline page', () => {
     expect(panel.getByText('納期明細A')).toBeVisible();
   });
 
-  it('starts a new offline board read at ten seconds even while the registration refresh is pending', async () => {
-    current = { ...current, uncheckedFseibans: ['26-1041'] };
+  it.each(['cutting', 'grinding'])('refreshes pending registration for auto-split only in cutting (%s)', async category => {
+    localStorage.setItem(CATEGORY_STORAGE_KEY, JSON.stringify({ schemaVersion: 1, category }));
+    current = { ...current, category, resourceCategories: { '305': category }, uncheckedFseibans: ['26-1041'] };
     vi.spyOn(api, 'put').mockResolvedValue(response({ sourceRevision: 'revision-2', uncheckedFseibans: [] }));
     await mount(true, false, false);
     const originalGet = get.getMockImplementation()!;
@@ -492,8 +494,8 @@ describe('planning board offline page', () => {
     await advance(9_999);
     expect(reads).toHaveBeenCalledTimes(1);
     await advance(1);
-    expect(reads).toHaveBeenCalledTimes(2);
-    expect(reads.mock.calls[0]?.[0]?.aborted).toBe(true);
+    expect(reads).toHaveBeenCalledTimes(category === 'cutting' ? 2 : 1);
+    expect(reads.mock.calls[0]?.[0]?.aborted).toBe(category === 'cutting');
   });
   it('keeps a short interruption invisible, blocks writes at 15s, and keeps local browsing available', async () => {
     const put = vi.spyOn(api, 'put');

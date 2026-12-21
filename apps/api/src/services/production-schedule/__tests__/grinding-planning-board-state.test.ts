@@ -140,7 +140,7 @@ describe('load generation token', () => {
     const before = await readPlanningSnapshotGenerationDetails('site-a');
     const [query] = mocks.prisma.$queryRaw.mock.calls[0] as [Prisma.Sql];
     expect(query.sql).toMatch(/FROM "ProductionScheduleGrindingPlanningBoardCompletionBlink"\s+WHERE "dismissedAt" IS NULL\) AS "completionBlinkFingerprint"/);
-    expect(JSON.parse(before.generationToken).payloadFormat).toBe(8);
+    expect(JSON.parse(before.generationToken).payloadFormat).toBe(9);
     expect(query.sql).toContain('jsonb_build_array("id", "mountedAt", "countingStartedAt", "palletNo")::text, \',\' ORDER BY "id" COLLATE "C"');
     expect(query.sql).toMatch(/FROM "ProductionScheduleGrindingPlanningBoardTestBar"\s+WHERE "csvDashboardId" = \? AND "siteKey" = \? AND "mountedAt" IS NOT NULL\) AS "mountFingerprint"/);
     mocks.prisma.$queryRaw.mockResolvedValue([{ fingerprint: 'override-resources-1', mountFingerprint: 'changed' }]);

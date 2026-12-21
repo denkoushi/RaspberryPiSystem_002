@@ -1,3 +1,28 @@
+import {
+  scheduleSourceSchema,
+  pairPartNameSchema,
+  pairPartCodeSchema,
+  querySchema,
+  sourceRevisionSchema,
+  expectedUncheckedFseibans,
+  laneGuardShape,
+  palletNoSchema,
+  testBarIdSchema,
+  mountTimingBodySchema,
+  processChipsBodySchema,
+  overridesBodySchema,
+  arrivalBodySchema,
+  pinsBodySchema,
+  rankBodySchema,
+  resourceOrderBodySchema,
+  resourceOrderBulkBodySchema,
+  resourceMoveBodySchema,
+  processSchema,
+  orderBodySchema,
+  dueScopeRequestSchema,
+  seibanParamSchema,
+  parseFseibans
+} from './grinding-planning-board.schemas.js';
 import { ifNoneMatchSatisfied } from '../../../lib/http-etag.js';
 import { sha256Hex } from '../../../lib/sha256.js';
 import { planningBoardWriter } from './planning-board-operation.js';
@@ -19,8 +44,8 @@ import { getGrindingPlanningBoardResourceMinutes, updateGrindingPlanningBoardRes
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { z } from 'zod';
 
-import { PLANNING_BOARD_OPERATION_HEADER, GRINDING_PLANNING_BOARD_BLINK_DISMISS_ITEM_LIMIT, GRINDING_PLANNING_BOARD_RESOURCE_ORDER_ITEM_LIMIT, GRINDING_PLANNING_BOARD_SCHEDULE_SOURCES, uniqueNonEmpty } from '@raspi-system/shared-types';
-import type { GrindingPlanningBoardProcessChipsRequest, GrindingPlanningBoardProcessChipsResponse } from '@raspi-system/shared-types';
+import { GRINDING_PLANNING_BOARD_BLINK_DISMISS_ITEM_LIMIT, PLANNING_BOARD_OPERATION_HEADER } from '@raspi-system/shared-types';
+import type { GrindingPlanningBoardProcessChipsResponse } from '@raspi-system/shared-types';
 
 import { buildLeaderboardPartFooterChipLookupKey } from '../../../services/production-schedule/leaderboard/leaderboard-part-footer-chip-key.js';
 import { buildLeaderboardFooterChipsByPartKeyForScheduleRows } from '../../../services/production-schedule/leaderboard/leaderboard-part-footer-processes.service.js';
@@ -50,192 +75,6 @@ import {
 } from '../../../services/production-schedule/grinding-planning-board-resource-capacity.service.js';
 import { grindingPlanningBoardCategorySchema, type KioskRouteDeps } from './shared.js';
 import { TERMINAL_ROUTE_RATE_LIMIT } from '../../../lib/terminal-route-rate-limit.js';
-import { offsetDateTimeSchema } from '../../../lib/offset-datetime-schema.js';
-
-const scheduleSourceSchema = z.enum(GRINDING_PLANNING_BOARD_SCHEDULE_SOURCES).default('both');
-const pairPartNameSchema = z.string().refine((name) => Boolean(name.trim()) && !name.includes('\u0000') && [...name].length <= 200);
-const pairPartCodeSchema = pairPartNameSchema.transform((code) => code.trim());
-
-const querySchema = z.object({
-  plant: planningBoardPlantSchema.optional(),
-  scheduleSource: scheduleSourceSchema,
-  dueSource: grindingPlanningBoardDueSourceSchema,
-  view: z.enum(['seiban', 'resource']).default('seiban'),
-  category: grindingPlanningBoardCategorySchema,
-  includePieces: z.enum(['true', 'false']).optional().transform((value) => value === 'true'),
-  includeMountedSeibans: z.enum(['true', 'false']).optional().transform((value) => value === 'true'),
-  includeLoad: z.enum(['true', 'false']).default('true').transform((value) => value === 'true'),
-  fseibans: z.string().max(4000).optional(),
-  cursor: z.coerce.number().int().min(0).optional(),
-  snapshotId: z.string().min(1).max(200).optional(),
-  pageSize: z.coerce.number().int().min(1).max(640).optional(),
-  completionFilter: z.enum(['all', 'complete', 'incomplete']).default('all')
-}).superRefine((value, context) => {
-  if (value.snapshotId && value.cursor == null) {
-    context.addIssue({ code: z.ZodIssueCode.custom, path: ['cursor'], message: 'snapshotId 指定時は cursor が必要です' });
-  }
-  if (value.cursor != null && value.cursor > 0 && !value.snapshotId) {
-    context.addIssue({ code: z.ZodIssueCode.custom, path: ['snapshotId'], message: '続きの cursor には snapshotId が必要です' });
-  }
-});
-
-const sourceRevisionSchema = z.string().min(1).max(256);
-const laneCategorySchema = z.enum(['grinding', 'cutting', 'all']).optional();
-const expectedUncheckedFseibans = z.array(z.string().trim().min(1).max(100)).optional();
-const laneRevisionsSchema = z.record(z.string().min(1).max(20), z.string().regex(/^[0-9a-f]{64}$/)).optional();
-/** Every lane-checked save accepts both, so a new save type cannot drop one. */
-const laneGuardShape = { laneCategory: laneCategorySchema, laneRevisions: laneRevisionsSchema };
-const mountTimeSchema = offsetDateTimeSchema;
-const palletNoSchema = z.number().int().min(1).max(99);
-const testBarIdSchema = z.string().uuid();
-const mountTimingBodySchema = z.object({
-  itemId: z.string().min(1).max(1000),
-  sourceRowId: z.string().min(1).max(1000).optional(),
-  expectedCountingStartedAt: mountTimeSchema,
-  countingStartedAt: mountTimeSchema
-}).refine(({ itemId, sourceRowId }) => itemId.startsWith('test:')
-  ? sourceRowId === undefined && testBarIdSchema.safeParse(itemId.slice('test:'.length)).success
-  : sourceRowId !== undefined, { path: ['itemId'] });
-
-const processChipsBodySchema: z.ZodType<GrindingPlanningBoardProcessChipsRequest> = z.object({
-  parts: z.array(z.object({
-    fseiban: z.string().trim().min(1).max(100),
-    productNo: z.string().trim().max(100),
-    fhincd: z.string().trim().min(1).max(100)
-  })).max(1000)
-});
-
-const dueSchema = z.discriminatedUnion('kind', [
-  z.object({ kind: z.literal('date'), date: z.string() }),
-  z.object({ kind: z.literal('offsetDays'), days: z.number().int() }),
-  z.object({ kind: z.literal('restore') })
-]);
-
-const specialDueSchema = z.enum(['today', 'overnight']);
-
-const overridesBodySchema = z.object({
-  entryOrder: z.literal(true).optional(),
-  dueSource: grindingPlanningBoardDueSourceSchema,
-  sourceRevision: sourceRevisionSchema,
-  ...laneGuardShape,
-  items: z.array(z.object({
-    itemId: z.string().min(1).max(2_000),
-    itemRevision: z.string().min(1).max(200),
-    overrideVersion: z.number().int().min(0).optional(),
-    resourceCd: z.string().max(20).nullable().optional(),
-    mountedResourceCd: z.string().trim().min(1).max(20).nullable().optional(),
-    mountedPalletNo: palletNoSchema.nullable().optional(),
-    expectedMountedResourceCd: z.string().trim().min(1).max(20).nullable().optional(),
-    due: dueSchema.optional(),
-    specialDue: specialDueSchema.nullable().optional(),
-    entered: z.boolean().optional(),
-    alternateRank: z.number().int().min(1).max(2_147_483_647).nullable().optional()
-  })).min(1).max(2_000)
-});
-
-const arrivalBodySchema = z.object({
-  dueSource: grindingPlanningBoardDueSourceSchema,
-  itemId: z.string().min(1).max(1000),
-  itemRevision: z.string().min(1).max(200),
-  overrideVersion: z.number().int().min(0).optional()
-});
-
-const pinsBodySchema = z.object({
-  dueSource: grindingPlanningBoardDueSourceSchema,
-  sourceRevision: sourceRevisionSchema,
-  items: z.array(z.object({
-    itemId: z.string().min(1).max(2_000),
-    itemRevision: z.string().min(1).max(200),
-    overrideVersion: z.number().int().min(0).optional()
-  })).min(1).max(2_000),
-  pinned: z.boolean()
-});
-
-const rankBodySchema = z.object({
-  dueSource: grindingPlanningBoardDueSourceSchema,
-  sourceRevision: sourceRevisionSchema,
-  ...laneGuardShape,
-  itemId: z.string().min(1).max(2_000),
-  itemRevision: z.string().min(1).max(200),
-  overrideVersion: z.number().int().min(0).optional(),
-  alternateRank: z.number().int().min(1).max(2_147_483_647).nullable()
-});
-
-const resourceOrderBodySchema = z.object({
-  dueSource: grindingPlanningBoardDueSourceSchema,
-  scheduleSource: scheduleSourceSchema,
-  sourceRevision: sourceRevisionSchema,
-  ...laneGuardShape,
-  itemId: z.string().min(1).max(2_000),
-  itemRevision: z.string().min(1).max(200),
-  overrideVersion: z.number().int().min(0).optional(),
-  targetItemId: z.string().min(1).max(2_000),
-  targetItemRevision: z.string().min(1).max(200),
-  targetOverrideVersion: z.number().int().min(0).optional(),
-  placement: z.enum(['before', 'after'])
-});
-
-const rankedItemsSchema = z.array(z.object({
-  itemId: z.string().min(1).max(2_000),
-  itemRevision: z.string().min(1).max(200),
-  overrideVersion: z.number().int().min(0).optional(),
-  orderPinned: z.boolean().optional()
-})).min(1).max(GRINDING_PLANNING_BOARD_RESOURCE_ORDER_ITEM_LIMIT);
-const resourceOrderBulkBodySchema = z.object({
-  dueSource: grindingPlanningBoardDueSourceSchema,
-  scheduleSource: scheduleSourceSchema,
-  sourceRevision: sourceRevisionSchema,
-  ...laneGuardShape,
-  resourceCd: z.string().trim().min(1).max(20),
-  items: rankedItemsSchema
-}).refine((value) => new Set(value.items.map((item) => item.itemId)).size === value.items.length, { message: 'アイテムIDが重複しています' });
-
-const resourceMoveBodySchema = z.object({
-  dueSource: grindingPlanningBoardDueSourceSchema,
-  scheduleSource: scheduleSourceSchema,
-  sourceRevision: sourceRevisionSchema,
-  ...laneGuardShape,
-  move: z.object({
-    itemId: z.string().min(1).max(2_000),
-    itemRevision: z.string().min(1).max(200),
-    overrideVersion: z.number().int().min(0).optional(),
-    resourceCd: z.string().trim().min(1).max(20),
-    expectedMountedResourceCd: z.string().trim().min(1).max(20).nullable().optional()
-  }),
-  items: rankedItemsSchema
-}).refine((value) => new Set(value.items.map((item) => item.itemId)).size === value.items.length &&
-  value.items.some((item) => item.itemId === value.move.itemId && item.itemRevision === value.move.itemRevision && item.overrideVersion === value.move.overrideVersion),
-{ message: '移動するアイテムを含む重複しない並び順を指定してください' });
-
-const orderBodySchema = z.object({
-  sourceRevision: sourceRevisionSchema, expectedSeibanOrder: expectedUncheckedFseibans, expectedUncheckedFseibans,
-  fseibans: z.array(z.string().min(1).max(100))
-});
-
-const dueScopeSchema = z.discriminatedUnion('kind', [
-  z.object({ kind: z.literal('seiban') }),
-  z.object({ kind: z.literal('processing'), processingType: z.string().min(1).max(20) })
-]);
-
-const dueScopeRequestSchema = z.object({
-  laneCategory: laneCategorySchema,
-  // The shell generation token contains the serialized read context and can
-  // exceed the short sourceRevision limit used by the rank endpoints.
-  sourceGenerationToken: z.string().min(1).max(16_384),
-  scopeRevision: z.string().regex(/^[0-9a-f]{64}$/),
-  scope: dueScopeSchema,
-  dueDate: z.string().max(20),
-  dueSource: grindingPlanningBoardDueSourceSchema
-});
-
-const seibanParamSchema = z.object({
-  fseiban: z.string().transform((value) => value.trim()).pipe(z.string().min(1).max(20))
-});
-
-function parseFseibans(value: string | undefined): string[] | undefined {
-  if (!value) return undefined;
-  return uniqueNonEmpty(value.split(','));
-}
 
 async function splitAfterSeibanSave(request: FastifyRequest, siteKey: string, actorClientDeviceId: string | undefined, fseibans: string[]) {
   if (!fseibans.length) return;
@@ -558,19 +397,19 @@ export async function registerProductionScheduleGrindingPlanningBoardRoute(
   app.put('/kiosk/production-schedule/grinding-planning-board/seiban-checks', { config: { rateLimit: TERMINAL_ROUTE_RATE_LIMIT } }, async (request, reply) => {
     const { clientDevice } = await deps.requireClientDevice(request.headers['x-client-key']);
     const scope = deps.resolveLocationScopeContext(clientDevice);
-    const body = z.object({ sourceRevision: sourceRevisionSchema, expectedSeibanOrder: expectedUncheckedFseibans, expectedUncheckedFseibans,
+    const body = z.object({ process: processSchema, sourceRevision: sourceRevisionSchema, expectedSeibanOrder: expectedUncheckedFseibans, expectedUncheckedFseibans,
       uncheckedFseibans: z.array(z.string().trim().min(1).max(100)),
       expectedAlternatePartKeys: z.array(z.string().max(2000)).optional(),
       alternateChange: alternateChangeSchema.optional(),
       alternateOrder: alternateOrderSchema.optional()
     }).refine(value => !(value.alternateChange && value.alternateOrder)).parse(request.body);
     return saveOrder(request, reply, scope.siteKey, clientDevice.id, 'seiban-checks', body, async (...args) => {
-      const previousUnchecked = body.alternateChange || body.alternateOrder ? [] :
-        await readStateUncheckedFseibans(await getOrCreateState(scope.siteKey), prisma);
+      const previousUnchecked = body.process !== 'cutting' || body.alternateChange || body.alternateOrder ? [] :
+        await readStateUncheckedFseibans(await getOrCreateState(scope.siteKey, prisma, body.process), prisma);
       const result = await updateGrindingPlanningBoardSeibanChecks({ siteKey: scope.siteKey, ...body }, ...args);
       const unchecked = new Set(result.uncheckedFseibans);
       const checked = previousUnchecked.filter((fseiban) => !unchecked.has(fseiban));
-      if (!args[0]?.replayed) await splitAfterSeibanSave(request, scope.siteKey, clientDevice.id, checked);
+      if (body.process === 'cutting' && !args[0]?.replayed) await splitAfterSeibanSave(request, scope.siteKey, clientDevice.id, checked);
       return result;
     });
   });
@@ -584,14 +423,15 @@ export async function registerProductionScheduleGrindingPlanningBoardRoute(
       const scope = deps.resolveLocationScopeContext(clientDevice);
       const body = orderBodySchema.parse(request.body);
       return saveOrder(request, reply, scope.siteKey, clientDevice.id, 'seiban-order', body, async (...args) => {
-        const previousOrder = new Set(stateOrder(await getOrCreateState(scope.siteKey)));
+        const previousOrder = new Set(body.process === 'cutting'
+          ? stateOrder(await getOrCreateState(scope.siteKey, prisma, body.process)) : []);
         const params = {
           siteKey: scope.siteKey, ...body, ...(request.method === 'POST' ? { addByDueDate: true } : {})
         };
         const result = args.length ? await updateGrindingPlanningBoardSeibanOrder(params, undefined, args[0])
           : await updateGrindingPlanningBoardSeibanOrder(params);
         const added = result.seibanOrder.filter((fseiban) => !previousOrder.has(fseiban));
-        if (!args[0]?.replayed) await splitAfterSeibanSave(request, scope.siteKey, clientDevice.id, added);
+        if (body.process === 'cutting' && !args[0]?.replayed) await splitAfterSeibanSave(request, scope.siteKey, clientDevice.id, added);
         return result;
       });
     }

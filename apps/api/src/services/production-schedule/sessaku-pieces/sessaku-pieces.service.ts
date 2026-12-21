@@ -1,34 +1,33 @@
 import { assertRevision, capturePieceRevisions, pieceTransaction, stalePiece } from './piece-operation-ledger.js';
-import { resolvePieceOverrideBase } from '../grinding-planning-board/piece-override-base.js';
+import { timed, readProjectionSource, readCuttingBoards, projection, readLaneScope } from './piece-projection.js';
 import { deletePieceArrivalsOf, deletePiecesWithRecords } from './piece-board-records.js';
 import { mutateSessakuPieceOperationConfiguration } from './piece-op-configuration.js';
 import { mutateSessakuPieceOps, rememberPieceHistory, assertNoOperationCompletions } from './piece-op-splits.js';
 import { autoUnitSplitMetrics, isAutoUnitSplitYield } from './auto-unit-split-transaction.js';
-import { createLaneWrites, replaceSiteItems, flushSiteItems, copyBatchProjections, type LaneReplacementState } from './piece-lane-writes.js';
+import { replaceSiteItems, flushSiteItems, copyBatchProjections } from './piece-lane-writes.js';
 import { isAutoUnitSplitBusyError } from './piece-db-error.js';
 import { isFirstAutoUnitSplitProcess } from './auto-unit-split-candidates.js';
 import { readOperationDefinitionPieceKeys, readPieceOperationNumbers, syncWholePieceOperationCompletions } from './piece-operation-definitions.js';
-import { getGrindingPlanningBoardResourceCapacity } from '../grinding-planning-board-resource-capacity.service.js';
-import { getGrindingPlanningBoardResourceMinutes, resourcePartOpMinutesSchema } from '../grinding-planning-board-resource-minutes.service.js';
+import { resourcePartOpMinutesSchema } from '../grinding-planning-board-resource-minutes.service.js';
 import { sessakuPieceCompletionSchema } from './sessaku-pieces.schemas.js';
 import { readLaterProcesses, assertLaterProcessesEditable, nonGrindingLaterProcesses, type LaterProcess } from './piece-later-processes.js';
-import { runSessakuPieceOperation, readLaterPieceAuditSnapshots, collectLaterPiecePropagationAudits, pieceTimingStage, type PieceAuditContext, type PieceOperationTiming } from './piece-audit.js';
+import { runSessakuPieceOperation, readLaterPieceAuditSnapshots, collectLaterPiecePropagationAudits, type PieceAuditContext } from './piece-audit.js';
 import { acquireFkojunstStatusMailCriticalTransactionLock } from '../fkojunst-status-mail-critical-lock.js';
 import { prelockOrderAssignmentReleaseSlots } from '../order-assignment/order-assignment-release.repository.js';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { randomUUID } from 'node:crypto';
 import { Prisma } from '@prisma/client';
-import { isPlanningBoardUnitSplitEnabled, type GrindingPlanningBoardItem, type SessakuPieceCompletionRequest, type SessakuPiecesMergeRequest, type SessakuPiecesMutationResponse, type SessakuPiecesSplitRequest, type SessakuPieceOpSplitRequest, type SessakuPieceOpMergeRequest, type SessakuPieceOpsConfigureRequest, type SessakuPieceOpsClearRequest } from '@raspi-system/shared-types';
+import { isPlanningBoardUnitSplitEnabled, type SessakuPieceCompletionRequest, type SessakuPiecesMergeRequest, type SessakuPiecesMutationResponse, type SessakuPiecesSplitRequest, type SessakuPieceOpSplitRequest, type SessakuPieceOpMergeRequest, type SessakuPieceOpsConfigureRequest, type SessakuPieceOpsClearRequest } from '@raspi-system/shared-types';
 import { prisma } from '../../../lib/prisma.js';
 import { ApiError } from '../../../lib/errors.js';
 import { PRODUCTION_SCHEDULE_DASHBOARD_ID } from '../constants.js';
-import { buildGrindingPlanningBoardRowItemId, projectGrindingPlanningBoard } from '../grinding-planning-board-projection.js';
-import { readOverrides, readRanks, readRowDetails, readWinnerRowsByLogicalKeyFseibans, readWinnerRowsByFseibans, type SessakuLaneSourceScope } from '../grinding-planning-board/source.js';
-import { decodeRowItemId, type MountCompletionGuard } from '../grinding-planning-board/shared.js';
+import { buildGrindingPlanningBoardRowItemId } from '../grinding-planning-board-projection.js';
+import { readRanks, readRowDetails, readWinnerRowsByLogicalKeyFseibans } from '../grinding-planning-board/source.js';
+import { type MountCompletionGuard } from '../grinding-planning-board/shared.js';
 import { ensurePlanningBoardState, stateOrder } from '../grinding-planning-board/state.js';
 import { getResourceCategoryPolicy, isProductionScheduleCuttingResourceCd } from '../policies/resource-category-policy.service.js';
 import { acquireProductionScheduleParentRowLockInTransaction, acquireProductionScheduleParentRowLocksInTransaction } from '../order-assignment/production-schedule-parent-row-lock.service.js';
-import { sessakuPieceItemIds, sessakuPieceIdFromItemId, acquireSessakuPieceBoardStateLocks, acquireSessakuPieceLogicalLocks, decodeSessakuPieceParentItemId, findSessakuPieceWinner, piecesReferencing, readSessakuPieceSet, readSessakuPieceSets, sessakuPieceKeyFromRow, encodeSessakuPieceKey, resolveSessakuPieceItemKeys, sessakuPieceConflict, sessakuPieceParentItemId, sessakuPieceSetWhere, type SessakuPieceLogicalKey } from './piece-key.js';
+import { sessakuPieceItemIds, acquireSessakuPieceBoardStateLocks, acquireSessakuPieceLogicalLocks, decodeSessakuPieceParentItemId, findSessakuPieceWinner, piecesReferencing, readSessakuPieceSet, readSessakuPieceSets, sessakuPieceKeyFromRow, encodeSessakuPieceKey, resolveSessakuPieceItemKeys, sessakuPieceConflict, sessakuPieceParentItemId, sessakuPieceSetWhere, type SessakuPieceLogicalKey } from './piece-key.js';
 import { reconcileSessakuPieceQuantities } from './piece-quantity.js';
 import { reconcileSessakuPieceProgress } from './piece-completion.js';
 
@@ -38,89 +37,6 @@ function assertCuttingPieceSet(set: Awaited<ReturnType<typeof readSessakuPieceSe
 
 function conflict(code = 'STALE_SESSAKU_PIECES'): never {
   throw new ApiError(409, code === 'AUTO_UNIT_SPLIT_BUDGET' ? '自動分割の時間予算を超えました' : '片が更新されています。再読み込みしてください', undefined, code);
-}
-async function timed<T>(audit: PieceAuditContext | undefined, stage: Extract<keyof PieceOperationTiming, `${string}Ms`>, work: () => Promise<T>): Promise<T> {
-  const started = performance.now();
-  const calls = audit?.timing?.dbCallCount ?? 0;
-  try { return await pieceTimingStage.run(stage, work); }
-  finally {
-    if (audit?.timing) {
-      audit.timing[stage] += performance.now() - started;
-      const count = audit.timing.dbCallCount - calls;
-      if (stage === 'lockWaitMs') audit.timing.lockDbCallCount += count;
-      if (stage === 'beforeProjectionMs' || stage === 'afterProjectionMs') audit.timing.projectionDbCallCount += count;
-      if (stage === 'pieceCreationMs') audit.timing.pieceCreationDbCallCount += count;
-      if (stage === 'propagationMs') audit.timing.propagationDbCallCount += count;
-      if (stage === 'siteVersionMs') audit.timing.siteVersionDbCallCount += count;
-    }
-  }
-}
-async function readProjectionSource(tx: Prisma.TransactionClient, fseibans: string[], audit?: PieceAuditContext, laneScope?: SessakuLaneSourceScope) {
-  const rows = await timed(audit, 'sourceWinnerMs', () => readWinnerRowsByFseibans(tx, fseibans, laneScope));
-  if (audit?.timing) audit.timing.sourceRowCount += rows.length;
-  const details = await timed(audit, 'sourceDetailsMs', () => readRowDetails(tx, rows.map((row) => row.id)));
-  const pieceSets = await timed(audit, 'sourcePieceSetsMs', () => readSessakuPieceSets(tx, rows));
-  return { rows, details, pieceSets };
-}
-async function projection(tx: Prisma.TransactionClient, siteKey: string, key: SessakuPieceLogicalKey, allSiteRows = false,
-  source?: Awaited<ReturnType<typeof readProjectionSource>>, audit?: PieceAuditContext,
-  siteData?: { state: { seibanOrder: Prisma.JsonValue }; overrides: Awaited<ReturnType<typeof readOverrides>>; ranks: Awaited<ReturnType<typeof readRanks>> }, dueSource?: 'excel' | 'scaw') {
-  const state = siteData?.state ?? await tx.productionScheduleGrindingPlanningBoardState.findUniqueOrThrow({ where: { csvDashboardId_siteKey: { csvDashboardId: PRODUCTION_SCHEDULE_DASHBOARD_ID, siteKey } } });
-  const fseibans = allSiteRows ? [...stateOrder(state), key.fseiban] : [key.fseiban];
-  const shared = source ?? await readProjectionSource(tx, fseibans, audit);
-  const scope = new Set(fseibans.map((value) => value.trim()).filter(Boolean));
-  const rows = source ? shared.rows.filter((row) => scope.has(sessakuPieceKeyFromRow(row.rowData).fseiban)) : shared.rows;
-  const itemKeys = siteData ? [] : [...rows.map((row) => buildGrindingPlanningBoardRowItemId(row.rowData)),
-    ...[...shared.pieceSets.values()].flatMap((set) => set.pieces.flatMap(sessakuPieceItemIds))];
-  const overrides = siteData?.overrides ?? await timed(audit, 'overridesMs', () => readOverrides(tx, siteKey, itemKeys));
-  const ranks = siteData?.ranks ?? await timed(audit, 'ranksMs', () => readRanks(tx, rows.map((row) => row.id), siteKey));
-  // Split intervals need operation definitions even for placement: completed ranges leave the lane.
-  const hasOpSplits = [...shared.pieceSets.values()].some((set) => set.pieces.some((piece) => piece.opSplits?.length));
-  const resourceMinutes = allSiteRows && !hasOpSplits ? undefined : await timed(audit, 'resourceConfigMs', () => getGrindingPlanningBoardResourceMinutes({ siteKey }, tx));
-  const resourceCapacity = allSiteRows ? undefined : await timed(audit, 'resourceConfigMs', () => getGrindingPlanningBoardResourceCapacity({ siteKey }, tx));
-  const input = { dueSource, resourceMinutes, resourceCapacity, placementOnly: allSiteRows, rows, details: shared.details, overrides, pieceSets: shared.pieceSets, ranks, seibanOrder: stateOrder(state), category: 'all' as const, view: 'resource' as const };
-  // Lane replacement only consumes pieces; avoid projecting every parent a second time.
-  return timed(audit, 'projectMs', async (): Promise<LaneReplacementState & { parents: GrindingPlanningBoardItem[]; resourceCapacity: typeof resourceCapacity }> => ({ parents: allSiteRows ? [] : projectGrindingPlanningBoard(input).items, pieces: projectGrindingPlanningBoard({ ...input, includePieces: true }).items, seibanOrder: stateOrder(state), overrides, stateVersionIncrements: 0, laneWrites: createLaneWrites(overrides), resourceCapacity }));
-}
-async function readLaneScope(tx: Prisma.TransactionClient, sites: string[], key: SessakuPieceLogicalKey, removed: string[], later: LaterProcess[]): Promise<SessakuLaneSourceScope> {
-  // Later replacements share this projection, including their lanes at every affected site.
-  const targets = [{ key, removed }, ...later.filter((process) => process.hasWinner).map((process) => ({
-    key: process.key,
-    removed: process.set?.pieces.length ? process.set.pieces.flatMap(sessakuPieceItemIds) : [sessakuPieceParentItemId(process.key)]
-  }))];
-  const itemKeys = targets.flatMap((target) => [sessakuPieceParentItemId(target.key), ...target.removed]);
-  const selectedOverrides = await tx.productionScheduleGrindingPlanningBoardOverride.findMany({
-    where: { csvDashboardId: PRODUCTION_SCHEDULE_DASHBOARD_ID, siteKey: { in: sites }, itemKey: { in: itemKeys } }
-  });
-  const normalize = (value: string) => value.trim() || null;
-  const resources = new Set<string | null>();
-  for (const site of sites) {
-    const overrides = new Map(selectedOverrides.filter((o) => o.siteKey === site).map((o) => [o.itemKey, o]));
-    for (const target of targets) for (const itemId of target.removed) {
-      resources.add(normalize(resolvePieceOverrideBase(overrides, itemId, sessakuPieceParentItemId(target.key))?.overrideResourceCd ?? target.key.fsigencd));
-    }
-  }
-  // Discover inbound rows/pieces without loading every site's full override records.
-  // Keep trim semantics identical to the projection; empty overrides can create a null lane.
-  const resourceOverrides = await tx.productionScheduleGrindingPlanningBoardOverride.findMany({
-    where: { csvDashboardId: PRODUCTION_SCHEDULE_DASHBOARD_ID, siteKey: { in: sites }, overrideResourceCd: { not: null } },
-    select: { itemKey: true, overrideResourceCd: true }
-  });
-  const inboundIds = [...new Set(resourceOverrides.filter((o) => resources.has(normalize(o.overrideResourceCd!))).map((o) => o.itemKey))];
-  const inboundKeys = new Map<string, SessakuPieceLogicalKey>();
-  for (const itemId of inboundIds) {
-    const encoded = decodeRowItemId(itemId);
-    if (!encoded) continue;
-    const [fseiban, fhincd, fsigencd, fkojun, productNo] = JSON.parse(encoded) as string[];
-    if (productNo !== undefined) inboundKeys.set(encoded, { fseiban, fhincd, fsigencd, fkojun, productNo }); // 4要素は読み飛ばす
-  }
-  const pieceIds = inboundIds.map(sessakuPieceIdFromItemId).filter((id): id is string => id !== null);
-  if (pieceIds.length) {
-    const pieces = await tx.productionScheduleSessakuPiece.findMany({ where: { id: { in: pieceIds } },
-      select: { pieceSet: { select: { fseiban: true, fhincd: true, fsigencd: true, fkojun: true, productNo: true } } } });
-    for (const { pieceSet } of pieces) inboundKeys.set(sessakuPieceParentItemId(pieceSet), pieceSet);
-  }
-  return { targetFseiban: key.fseiban, resourceCds: [...resources].filter((value): value is string => value != null), inboundKeys: [...inboundKeys.values()] };
 }
 export async function beforeProjections(tx: Prisma.TransactionClient, sites: string[], key: SessakuPieceLogicalKey, removed: string[], later: LaterProcess[], audit?: PieceAuditContext, dueSource?: 'excel' | 'scaw') {
   const batch = autoUnitSplitBatch.getStore();
@@ -144,7 +60,7 @@ export async function beforeProjections(tx: Prisma.TransactionClient, sites: str
     }
     return batch.before;
   }
-  const states = await tx.productionScheduleGrindingPlanningBoardState.findMany({ where: { csvDashboardId: PRODUCTION_SCHEDULE_DASHBOARD_ID, ...(batch ? {} : { siteKey: { in: sites } }) } });
+  const states = await readCuttingBoards(tx, batch ? undefined : sites);
   // Source rows, details and piece sets are site independent and stable under the operation locks.
   const projectionSites = states.map((state) => state.siteKey);
   const laneScope = batch ? undefined : await timed(audit, 'laneDiscoveryMs', () => readLaneScope(tx, sites, key, removed, later));
@@ -380,7 +296,7 @@ async function operate(params: { laneCategory?: SessakuPieceCompletionRequest['l
       const relatedItemIds = later.flatMap((process) => [sessakuPieceParentItemId(process.key), ...(process.set?.pieces ?? []).flatMap(sessakuPieceItemIds)]);
       const siteOverrides = await tx.productionScheduleGrindingPlanningBoardOverride.findMany({ where: { csvDashboardId: PRODUCTION_SCHEDULE_DASHBOARD_ID, itemKey: { in: [...relatedItemIds, params.parentItemId, ...(set?.pieces ?? []).flatMap(sessakuPieceItemIds)] } }, select: { siteKey: true } });
       const overrideSites = new Set(siteOverrides.map((o) => o.siteKey));
-      const sites = (await tx.productionScheduleGrindingPlanningBoardState.findMany({ where: { csvDashboardId: PRODUCTION_SCHEDULE_DASHBOARD_ID }, orderBy: { siteKey: 'asc' } }))
+      const sites = (await readCuttingBoards(tx))
         .filter((state) => state.siteKey === params.siteKey || stateOrder(state).includes(key.fseiban) || overrideSites.has(state.siteKey)).map((s) => s.siteKey);
       const winner = await timed(params.audit, 'winnerReadMs', () => findSessakuPieceWinner(tx, key));
       if (!winner) conflict('SOURCE_ITEM_MISSING');
