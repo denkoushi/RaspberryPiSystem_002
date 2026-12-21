@@ -312,6 +312,16 @@ describe('Queued change results in nightly reports', () => {
     expect(rerun?.changeQueue?.reviewedCommits).toBe(0);
     expect(rerun?.status).toBe('ok');
   });
+  it('keeps low change findings in the queue result but leaves them out of the report', async () => {
+    await bundle(); await ensureQueue(root);
+    const done = path.join(root, 'queue/done', 'd'.repeat(40) + '.json');
+    const low = { ...finding, kind: 'changes' as const, severity: 'low' as const, what: 'Minor layout break' };
+    await atomicJson(done, { ...result('d'.repeat(40)), findings: [{ ...finding, kind: 'changes' }, low] });
+    complete.mockResolvedValue(emptyAnswer);
+    const report = await run();
+    expect(report?.findings).toEqual([{ ...finding, kind: 'changes' }]);
+    expect(JSON.parse(await readFile(done, 'utf8')).findings).toHaveLength(2);
+  });
   it.each(['results', 'counts', 'reportedAt'])('writes a partial report despite queue %s failure', async operation => {
     await bundle(); await ensureQueue(root);
     const filename = path.join(root, 'queue/done', 'a'.repeat(40) + '.json');

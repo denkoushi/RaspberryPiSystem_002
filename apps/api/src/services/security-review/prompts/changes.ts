@@ -1,1 +1,1 @@
-export const changesPrompt = 'Review deployed code changes for concrete security defects. Cite the file and line, explain the reachable failure, and avoid speculative findings.';
+export const changesPrompt = 'Review deployed code changes. List real problems the change introduces or touches: security defects (XSS, missing authorization, injection, secret exposure, SSRF, unsafe input) and reliability defects that a user or attacker can trigger (hangs, crashes, resource exhaustion). Cite the file and line and explain how the problem is reached.';
