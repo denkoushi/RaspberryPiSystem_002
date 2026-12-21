@@ -1,5 +1,7 @@
 import { ifNoneMatchSatisfied } from '../../../lib/http-etag.js';
 import { sha256Hex } from '../../../lib/sha256.js';
+import type { BoardOperation } from '../../../services/production-schedule/grinding-planning-board/board-transaction.js';
+import { boardOperation, classifyBoardError, replayOrWrite } from '../../../services/production-schedule/grinding-planning-board/operation-ledger.js';
 import { getSameModelResourceGroupsForSite, replaceSameModelResourceGroupsForSite, kioskSameModelGroupsSchema } from '../../../services/production-schedule/same-model-resource-groups.service.js';
 import { ApiError } from '../../../lib/errors.js';
 import { alignPlanningBoardMountTiming, updatePlanningBoardMountTiming } from '../../../services/production-schedule/grinding-planning-board/mount-auto-completion.js';
@@ -15,10 +17,10 @@ import { grindingPlanningBoardDueSourceSchema, planningBoardPlantSchema } from '
 import { readGrindingPlanningBoardArrivalRevision } from '../../../services/production-schedule/grinding-planning-board/read-arrival-revision.js';
 import { readScheduleSourceExcludedFseibans } from '../../../services/production-schedule/grinding-planning-board/schedule-source.js';
 import { getGrindingPlanningBoardResourceMinutes, updateGrindingPlanningBoardResourceMinutesSource, updateGrindingPlanningBoardResourcePartMinutes, resourceMinutesSourceSchema, resourcePartMinutesSchema } from '../../../services/production-schedule/grinding-planning-board-resource-minutes.service.js';
-import type { FastifyInstance, FastifyRequest } from 'fastify';
+import type { FastifyInstance, FastifyRequest, FastifyReply } from 'fastify';
 import { z } from 'zod';
 
-import { GRINDING_PLANNING_BOARD_BLINK_DISMISS_ITEM_LIMIT, GRINDING_PLANNING_BOARD_RESOURCE_ORDER_ITEM_LIMIT, GRINDING_PLANNING_BOARD_SCHEDULE_SOURCES, isValidTestBarPartName, TEST_BAR_MINUTES, uniqueNonEmpty } from '@raspi-system/shared-types';
+import { PLANNING_BOARD_OPERATION_HEADER, GRINDING_PLANNING_BOARD_BLINK_DISMISS_ITEM_LIMIT, GRINDING_PLANNING_BOARD_RESOURCE_ORDER_ITEM_LIMIT, GRINDING_PLANNING_BOARD_SCHEDULE_SOURCES, isValidTestBarPartName, TEST_BAR_MINUTES, uniqueNonEmpty } from '@raspi-system/shared-types';
 import type { GrindingPlanningBoardProcessChipsRequest, GrindingPlanningBoardProcessChipsResponse } from '@raspi-system/shared-types';
 
 import { buildLeaderboardPartFooterChipLookupKey } from '../../../services/production-schedule/leaderboard/leaderboard-part-footer-chip-key.js';
@@ -555,31 +557,52 @@ export async function registerProductionScheduleGrindingPlanningBoardRoute(
     return updateGrindingPlanningBoardFirstProcessArrival({ siteKey: scope.siteKey, ...body });
   });
 
-  app.put('/kiosk/production-schedule/grinding-planning-board/pins', { config: { rateLimit: TERMINAL_ROUTE_RATE_LIMIT } }, async (request) => {
+  async function saveOrder<T>(request: FastifyRequest, reply: FastifyReply, siteKey: string, device: string | undefined,
+    operationType: string, body: unknown, write: (...args: [] | [BoardOperation]) => Promise<T>) {
+    const header = request.headers[PLANNING_BOARD_OPERATION_HEADER];
+    if (header === undefined) {
+      const result = await write();
+      await afterBoardWrite(siteKey);
+      return result;
+    }
+    const op = boardOperation(header, siteKey, device, { operationType, method: request.method, routePath: request.routeOptions.url!, body: request.body }, body);
+    // Skip source discovery too: the original targets may no longer exist.
+    try {
+      const result = await replayOrWrite(op, write);
+      reply.code(op.responseStatus);
+      try {
+        await afterBoardWrite(siteKey);
+      } catch (err) {
+        request.log.warn({ err, siteKey, operationType, replayed: op.replayed }, 'Planning board post-commit alignment failed');
+      }
+      return result;
+    } catch (error) {
+      return classifyBoardError(error, op);
+    }
+  }
+
+  app.put('/kiosk/production-schedule/grinding-planning-board/pins', { config: { rateLimit: TERMINAL_ROUTE_RATE_LIMIT } }, async (request, reply) => {
     const { clientDevice } = await deps.requireClientDevice(request.headers['x-client-key']);
     const scope = deps.resolveLocationScopeContext(clientDevice);
     const body = pinsBodySchema.parse(request.body);
-    const result = await updateGrindingPlanningBoardPins({ siteKey: scope.siteKey, ...body });
-    await afterBoardWrite(scope.siteKey);
-    return result;
+    return saveOrder(request, reply, scope.siteKey, clientDevice.id, 'pins', body,
+      (...args) => updateGrindingPlanningBoardPins({ siteKey: scope.siteKey, ...body }, ...args));
   });
 
-  app.put('/kiosk/production-schedule/grinding-planning-board/rank', { config: { rateLimit: TERMINAL_ROUTE_RATE_LIMIT } }, async (request) => {
+  app.put('/kiosk/production-schedule/grinding-planning-board/rank', { config: { rateLimit: TERMINAL_ROUTE_RATE_LIMIT } }, async (request, reply) => {
     const { clientDevice } = await deps.requireClientDevice(request.headers['x-client-key']);
     const scope = deps.resolveLocationScopeContext(clientDevice);
     const body = rankBodySchema.parse(request.body);
-    const result = await updateGrindingPlanningBoardRank({ siteKey: scope.siteKey, ...body });
-    await afterBoardWrite(scope.siteKey);
-    return result;
+    return saveOrder(request, reply, scope.siteKey, clientDevice.id, 'rank', body,
+      (...args) => updateGrindingPlanningBoardRank({ siteKey: scope.siteKey, ...body }, ...args));
   });
 
-  app.put('/kiosk/production-schedule/grinding-planning-board/resource-order', { config: { rateLimit: TERMINAL_ROUTE_RATE_LIMIT } }, async (request) => {
+  app.put('/kiosk/production-schedule/grinding-planning-board/resource-order', { config: { rateLimit: TERMINAL_ROUTE_RATE_LIMIT } }, async (request, reply) => {
     const { clientDevice } = await deps.requireClientDevice(request.headers['x-client-key']);
     const scope = deps.resolveLocationScopeContext(clientDevice);
     const body = resourceOrderBodySchema.parse(request.body);
-    const result = await updateGrindingPlanningBoardResourceOrder({ siteKey: scope.siteKey, ...body });
-    await afterBoardWrite(scope.siteKey);
-    return result;
+    return saveOrder(request, reply, scope.siteKey, clientDevice.id, 'resource-order', body,
+      (...args) => updateGrindingPlanningBoardResourceOrder({ siteKey: scope.siteKey, ...body }, ...args));
   });
 
   app.put('/kiosk/production-schedule/grinding-planning-board/resource-move', { config: { rateLimit: TERMINAL_ROUTE_RATE_LIMIT } }, async (request) => {
@@ -591,13 +614,12 @@ export async function registerProductionScheduleGrindingPlanningBoardRoute(
     return result;
   });
 
-  app.put('/kiosk/production-schedule/grinding-planning-board/resource-order/bulk', { config: { rateLimit: TERMINAL_ROUTE_RATE_LIMIT } }, async (request) => {
+  app.put('/kiosk/production-schedule/grinding-planning-board/resource-order/bulk', { config: { rateLimit: TERMINAL_ROUTE_RATE_LIMIT } }, async (request, reply) => {
     const { clientDevice } = await deps.requireClientDevice(request.headers['x-client-key']);
     const scope = deps.resolveLocationScopeContext(clientDevice);
     const body = resourceOrderBulkBodySchema.parse(request.body);
-    const result = await updateGrindingPlanningBoardResourceOrderBulk({ siteKey: scope.siteKey, ...body });
-    await afterBoardWrite(scope.siteKey);
-    return result;
+    return saveOrder(request, reply, scope.siteKey, clientDevice.id, 'resource-order/bulk', body,
+      (...args) => updateGrindingPlanningBoardResourceOrderBulk({ siteKey: scope.siteKey, ...body }, ...args));
   });
 
   app.put('/kiosk/production-schedule/grinding-planning-board/seiban-checks', { config: { rateLimit: TERMINAL_ROUTE_RATE_LIMIT } }, async (request) => {

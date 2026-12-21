@@ -1349,6 +1349,9 @@ const dependencies: Record<string, { handler: string; unversioned?: string } | {
   ProductionScheduleGlobalRank: { excluded: 'Legacy rank; planning reads OrderAssignment.' },
   ProductionScheduleGlobalRankTemporaryOverride: { excluded: 'Legacy temporary rank; planning reads OrderAssignment.' },
   ProductionScheduleGlobalRowRank: { excluded: 'Legacy row rank; planning reads OrderAssignment.' },
+  ProductionScheduleGrindingPlanningBoardOperationLedger: {
+    excluded: 'Idempotency replay ledger and conflict-origin bookkeeping per client operationId; not read by the projection.'
+  },
   ProductionScheduleGrindingPlanningBoardTestBarPartName: { excluded: 'Name suggestions; the saved bar name is on TestBar.' },
   ProductionScheduleLoadBalanceClass: { excluded: 'Separate load-balancing settings.' },
   ProductionScheduleLoadBalanceTransferRule: { excluded: 'Separate load-balancing settings.' },
