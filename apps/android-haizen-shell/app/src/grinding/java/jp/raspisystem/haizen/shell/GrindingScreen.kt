@@ -20,6 +20,7 @@ import android.widget.Button
 import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.LinearLayout
+import android.widget.PopupMenu
 import android.widget.ScrollView
 import android.widget.TextView
 import androidx.camera.view.PreviewView
@@ -49,7 +50,7 @@ internal data class GrindingResult(val entry: GrindingOperation, val feedback: G
     } else feedback.title
 }
 
-internal class GrindingScreen(context: Context) : LinearLayout(context) {
+internal class GrindingScreen(context: Context, openPhotos: () -> Unit) : LinearLayout(context) {
     val title = text("研削", 16, 700, "#c8cfdb")
     val preview = PreviewView(context).apply {
         implementationMode = PreviewView.ImplementationMode.COMPATIBLE
@@ -93,6 +94,17 @@ internal class GrindingScreen(context: Context) : LinearLayout(context) {
         title.gravity = Gravity.CENTER_VERTICAL
         connection.gravity = Gravity.CENTER_VERTICAL
         header.addView(connection, LayoutParams(WRAP_CONTENT, MATCH_PARENT))
+        header.addView(text("⋮", 22, 700, "#c8cfdb").apply {
+            gravity = Gravity.CENTER
+            contentDescription = "メニュー"
+            setOnClickListener { anchor ->
+                PopupMenu(context, anchor).apply {
+                    menu.add("段取写真")
+                    setOnMenuItemClickListener { openPhotos(); true }
+                    show()
+                }
+            }
+        }, LayoutParams(dp(44), MATCH_PARENT))
         addView(update, LayoutParams(MATCH_PARENT, dp(48)).apply { bottomMargin = dp(12) })
         addView(header, LayoutParams(MATCH_PARENT, dp(24)))
 

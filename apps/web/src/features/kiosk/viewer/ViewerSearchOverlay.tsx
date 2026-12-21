@@ -18,7 +18,7 @@ export function ViewerSearchKeyboard({ keys, isEnabled, onKey, large = false, co
   keys: string[]; isEnabled: (key: string) => boolean; onKey: (key: string) => void; large?: boolean; compact?: boolean;
 }) {
   const base = large ? keyBase + ' !h-[68px]' : compact ? keyBase + ' !h-[52px]' : keyBase;
-  return <div className={large ? 'grid grid-cols-10 gap-2' : compact ? 'grid grid-cols-[repeat(10,minmax(0,52px))] gap-1.5' : 'grid grid-cols-10 gap-1.5'}>
+  return <div className={large ? 'grid grid-cols-10 gap-2' : compact ? 'grid grid-cols-[repeat(10,minmax(0,52px))] gap-1.5' : 'viewer-keys grid grid-cols-10 gap-1.5'}>
     {keys.map((key, position) => key === BLANK_KEY
       ? <button key={position} type="button" tabIndex={-1} aria-hidden="true" disabled className={`${base} invisible`} />
       : <button key={position} type="button" aria-label={key === '⌫' ? '1文字消す' : undefined} disabled={!isEnabled(key)} onClick={() => onKey(key)}
@@ -65,7 +65,7 @@ export function SearchKeyboardOverlay<F extends string, E extends Record<F, stri
     <div className={compact ? 'h-[336px] overflow-y-auto border-b border-inv-line' : 'min-h-0 flex-1 overflow-y-auto border-b border-inv-line'}>
       {hits.slice(0, MAX_SHOWN_HITS).map(entry => renderHit(entry, words))}
     </div>
-    <div className="flex shrink-0 flex-col gap-2 bg-[#0b1019] px-3 pb-3.5 pt-2.5">
+    <div className="viewer-keyboard flex shrink-0 flex-col gap-2 bg-[#0b1019] px-3 pb-3.5 pt-2.5">
       <div className="flex items-center gap-2">
         <div role="group" aria-label="探す項目" className={`grid min-w-0 flex-1 gap-1.5 ${compact ? 'grid-cols-4' : 'grid-cols-5'}`}>
           {fields.map(([field, label]) => {

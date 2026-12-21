@@ -1,7 +1,7 @@
 import fc from 'fast-check';
 import { describe, expect, it } from 'vitest';
 
-import { setupPhotoPages } from './setupPhotoManifest';
+import { photoIndex, photoMatches, setupPhotoPages } from './setupPhotoManifest';
 
 import type { SetupPhotoRow } from '../../api/domains/work-instructions';
 
@@ -11,6 +11,15 @@ const row: SetupPhotoRow = {
 };
 
 describe('setup photo manifest filters', () => {
+  it('matches normalized words in their own fields and keeps manifest order', () => {
+    const other = { ...row, id: '2', machine: 'MH2' };
+    const index = photoIndex([row, other, { ...row, partNumber: null }, { ...row, partsName: null }]);
+    const words = { part: 'ｋｔ', name: 'ベース', machine: 'mh' };
+    expect(photoMatches(index, words)).toEqual([row, other]);
+    expect(photoMatches(index, { ...words, machine: 'ＭＨ１' })).toEqual([row]);
+    expect(photoMatches(index, { ...words, name: 'KT' })).toEqual([]);
+  });
+
   const page = { limit: 20, offset: 0 };
 
   it.each(['ｋＴ１', 'ベース', 'mh-1', '_1%'])('normalizes each searchable field for %s', q => {

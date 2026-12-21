@@ -138,7 +138,9 @@ class GrindingActivity : ComponentActivity() {
         window.navigationBarColor = window.statusBarColor
         volumeControlStream = AudioManager.STREAM_MUSIC
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-        screen = GrindingScreen(this)
+        screen = GrindingScreen(this) {
+            startActivity(Intent(this, MainActivity::class.java))
+        }
         voice = GrindingVoiceChat(this, main, screen, beeper) {
             idle.active(SystemClock.elapsedRealtime())
             if (voice.foreground) checkIdle()
@@ -301,7 +303,7 @@ class GrindingActivity : ComponentActivity() {
     }
 
     private fun onBarcode(orders: List<String>) {
-        if (idle.asleep) return
+        if (!voice.foreground || idle.asleep) return
         val now = SystemClock.elapsedRealtime()
         val order = orders.filter { cooldown.accept(it, now) }.firstOrNull() ?: return
         idle.active(now)

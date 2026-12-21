@@ -9,17 +9,20 @@ import { useProtectedImageBlobUrl } from '../../hooks/useProtectedImageBlobUrl';
 import { normalizeWorkInstructionPartNumber } from '../../lib/workInstructionRules';
 import { BARCODE_FORMAT_PRESET_ONE_DIMENSIONAL_CORE, BarcodeScanModal, KIOSK_STANDARD_BARCODE_SCAN_SESSION } from '../barcode-scan';
 import { normalizeMachineName } from '../kiosk/productionSchedule/machineName';
+import { SearchKeyboardOverlay } from '../kiosk/viewer/ViewerSearchOverlay';
 import { HaizenIcon } from '../mobile-placement/haizen/HaizenIcon';
 import { pushClientKeyToNative } from '../mobile-placement/nativeLocalData';
 import { haizenSurface } from '../mobile-placement/ui/haizenPhoneTokens';
 import { ImageOverlayFrame } from '../overlays/ImageOverlayFrame';
 
-import { readSetupPhotoManifest, setupPhotoPages, type SetupPhotoManifest } from './setupPhotoManifest';
+import { emptyPhotoWords, photoIndex, photoMatches, type PhotoWords, readSetupPhotoManifest, setupPhotoPages, type SetupPhotoManifest } from './setupPhotoManifest';
 import { workInstructionRendererAssets } from './workInstructionRendererAssets';
 import './setupPhotoViewer.css';
 
 type Navigation = { tablet?: boolean; onBack: () => void };
 const targets = ['すべて', '研削', '切削'] as const;
+
+const fields: [keyof PhotoWords, string][] = [['part', '品番'], ['name', '部品名'], ['machine', '機械']];
 
 function heading(row: SetupPhotoRow) {
   return row.partNumber || row.partsName || normalizeMachineName(row.machine);
@@ -32,13 +35,14 @@ function subtitle(row: SetupPhotoRow) {
 // undefined while checking the shell, null for the existing HTTP path.
 const Manifest = createContext<SetupPhotoManifest | null | undefined>(null);
 
-function usePhotoRows(filters: { q?: string; target?: SetupPhotoTarget; partNumber?: string }, enabled = true) {
+function usePhotoRows(filters: { q?: string; target?: SetupPhotoTarget; partNumber?: string }, enabled = true,
+  search?: { words: PhotoWords; rows: SetupPhotoRow[] }) {
   const manifest = useContext(Manifest);
   const { q, target, partNumber } = filters;
-  const localPage = useMemo(() => enabled && manifest && setupPhotoPages(manifest.rows, { q, target, partNumber }),
-    [enabled, manifest, q, target, partNumber]);
+  const localPage = useMemo(() => enabled && manifest && setupPhotoPages(search?.rows ?? manifest.rows, { q, target, partNumber }),
+    [enabled, manifest, q, target, partNumber, search?.rows]);
   return useInfiniteQuery({
-    queryKey: ['work-instructions', 'setup-photos', filters, manifest?.version ?? (manifest === null ? 'http' : 'pending')],
+    queryKey: ['work-instructions', 'setup-photos', filters, search?.words, manifest?.version ?? (manifest === null ? 'http' : 'pending')],
     initialPageParam: 0,
     queryFn: async ({ pageParam, signal }) => {
       const params = { ...filters, limit: filters.partNumber ? 100 : 20, offset: pageParam };
@@ -166,6 +170,9 @@ const Result = memo(function Result({ row, open }: { row: SetupPhotoRow; open: (
 });
 
 function Search({ tablet, onBack, open }: Navigation & { open: (row: SetupPhotoRow) => void }) {
+  const manifest = useContext(Manifest);
+  const [keyboard, setKeyboard] = useState(false);
+  const [words, setWords] = useState(emptyPhotoWords);
   const [text, setText] = useState('');
   const [q, setQuery] = useState('');
   const [target, setTarget] = useState<SetupPhotoTarget>();
@@ -174,12 +181,26 @@ function Search({ tablet, onBack, open }: Navigation & { open: (row: SetupPhotoR
     const timer = window.setTimeout(() => setQuery(text.trim()), 200);
     return () => window.clearTimeout(timer);
   }, [text]);
-  const results = usePhotoRows({ q: q || undefined, target });
+  const index = useMemo(() => photoIndex(manifest?.rows ?? []), [manifest]);
+  const candidates = useMemo(() => target ? index.filter(({ row }) => row.target === target) : index, [index, target]);
+  const rows = useMemo(() => photoMatches(candidates, words), [candidates, words]);
+  const results = usePhotoRows({ q: manifest ? undefined : q || undefined, target }, true, manifest ? { words, rows } : undefined);
+  const close = (next: PhotoWords) => {
+    setWords(next);
+    setKeyboard(false);
+  };
+  if (manifest && keyboard) return <SearchKeyboardOverlay fields={fields} index={candidates} initialWords={words}
+    onClose={close} renderHit={({ row }, next) => <Result key={row.id} row={row} open={picked => {
+      close(next);
+      open(picked);
+    }} />} />;
   return <>
     <div className="sp-search">
       <div className="sp-search-input">
         {!tablet && <button type="button" className="sp-button" aria-label="メニューに戻る" onClick={onBack}>‹</button>}
-        <input aria-label="品番・部品名・機械" value={text} maxLength={200} onChange={event => setText(event.target.value)} />
+        {manifest ? <button type="button" className="sp-words truncate text-left" aria-label="品番・部品名・機械" onClick={() => setKeyboard(true)}>
+          {Object.values(words).filter(Boolean).join('　') || '品番・部品名・機械'}
+        </button> : <input disabled={manifest === undefined} aria-label="品番・部品名・機械" value={text} maxLength={200} onChange={event => setText(event.target.value)} />}
         <button type="button" className="sp-scan" aria-label="移動票の部品番号を読む" onClick={() => setScanning(true)}>
           <HaizenIcon name="scan" />
         </button>
@@ -189,7 +210,7 @@ function Search({ tablet, onBack, open }: Navigation & { open: (row: SetupPhotoR
           onClick={() => setTarget(label === 'すべて' ? undefined : label)}>{label}</button>)}
       </div>
     </div>
-    <div key={JSON.stringify([q, target])} className="sp-scroll" aria-busy={results.isFetching}>
+    <div key={JSON.stringify([q, target, words])} className="sp-scroll" aria-busy={results.isFetching}>
       {results.data?.pages.map(page => page.rows.map(row => <Result key={row.id} row={row} open={open} />))}
       {results.isPending ? <p className="sp-state">読込中…</p>
         : results.isSuccess && !results.data.pages.some(page => page.rows.length) && <p className="sp-state">0件</p>}
@@ -203,6 +224,7 @@ function Search({ tablet, onBack, open }: Navigation & { open: (row: SetupPhotoR
       formats={BARCODE_FORMAT_PRESET_ONE_DIMENSIONAL_CORE} {...KIOSK_STANDARD_BARCODE_SCAN_SESSION}
       onAbort={() => setScanning(false)} onSuccess={value => {
         const part = normalizeWorkInstructionPartNumber(value);
+        setWords({ ...emptyPhotoWords, part });
         setText(part);
         setQuery(part);
         setTarget(undefined);
@@ -319,5 +341,9 @@ export default function SetupPhotoViewer({ tablet = false, onBack }: Navigation)
 
 export function SetupPhotoPhone() {
   const navigate = useNavigate();
-  return <SetupPhotoViewer onBack={() => navigate('/kiosk/mobile-placement', { replace: true, state: { openHaizenMenu: true } })} />;
+  return <SetupPhotoViewer onBack={() => {
+    const native = (window as Window & { GrindingPhotos?: { close: () => void } }).GrindingPhotos;
+    if (native) native.close();
+    else navigate('/kiosk/mobile-placement', { replace: true, state: { openHaizenMenu: true } });
+  }} />;
 }

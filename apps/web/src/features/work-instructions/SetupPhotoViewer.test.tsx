@@ -246,7 +246,15 @@ describe('段取写真の端末保存', () => {
     mount();
     await screen.findByText('取付ブラケット');
     click('研削');
-    fireEvent.change(screen.getByRole('textbox'), { target: { value: 'Mh１' } });
+    click('品番・部品名・機械');
+    click('機械');
+    click('英数');
+    click('M');
+    expect(button('C')).toBeDisabled();
+    click('H');
+    click('1');
+    click('やめる');
+    expect(button('品番・部品名・機械')).toHaveTextContent('MH1');
     fireEvent.click(await screen.findByText('KT7381920'));
     fireEvent.click(await screen.findByRole('button', { name: '切削' }));
     expect(screen.getByText('荒加工')).toBeVisible();

@@ -1,5 +1,7 @@
 import { HAIZEN_NATIVE_ROOT, readNativeJson } from '../../api/haizenNativeLocal';
 import { normalizeWorkInstructionPartNumber } from '../../lib/workInstructionRules';
+import { normalizeMachineName } from '../kiosk/productionSchedule/machineName';
+import { matchesViewerSearch, normalizeViewerValue, normalizeViewerWords } from '../kiosk/viewer/viewerSearch';
 
 import type { getSetupPhotos, SetupPhotoRow } from '../../api/domains/work-instructions';
 
@@ -21,6 +23,23 @@ export async function readSetupPhotoManifest(): Promise<SetupPhotoManifest | nul
     // Older shells may return a 404 or the app's HTML entry point.
     return null;
   }
+}
+
+export const emptyPhotoWords = { part: '', name: '', machine: '' };
+export type PhotoWords = typeof emptyPhotoWords;
+
+export function photoIndex(rows: SetupPhotoRow[]) {
+  return rows.map(row => ({
+    row,
+    part: normalizeViewerValue(row.partNumber ?? ''),
+    name: normalizeViewerValue(row.partsName ?? ''),
+    machine: normalizeViewerValue(normalizeMachineName(row.machine))
+  }));
+}
+
+export function photoMatches(index: ReturnType<typeof photoIndex>, words: PhotoWords) {
+  const needles = normalizeViewerWords(words);
+  return index.filter(entry => matchesViewerSearch<keyof PhotoWords>(entry, needles)).map(entry => entry.row);
 }
 
 type Params = Parameters<typeof getSetupPhotos>[0];
