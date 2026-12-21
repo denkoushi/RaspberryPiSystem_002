@@ -16,6 +16,7 @@ import { acquireSessakuPieceLogicalLocks, encodeSessakuPieceKey, sessakuPieceKey
 import { Prisma, type ProductionScheduleGrindingPlanningBoardOverride } from '@prisma/client';
 import type { GrindingPlanningBoardSeibanChecksRequest, GrindingPlanningBoardSeibanChecksResponse, GrindingPlanningBoardCategory, GrindingPlanningBoardItem, GrindingPlanningBoardOverridesResponse, GrindingPlanningBoardRankRequest, GrindingPlanningBoardRankResponse, GrindingPlanningBoardOverridesRequest, GrindingPlanningBoardLaneRevisions, GrindingPlanningBoardResourceOrderRequest, GrindingPlanningBoardResourceMoveRequest, GrindingPlanningBoardResourceOrderBulkRequest, GrindingPlanningBoardResourceOrderResponse, GrindingPlanningBoardResourceCapacityResponse } from '@raspi-system/shared-types';
 import { ApiError } from '../../../lib/errors.js';
+import { boardTransaction, type BoardOperation } from './board-transaction.js';
 import { rethrowWriteConflict } from '../../../lib/serialization-failure.js';
 import { prisma } from '../../../lib/prisma.js';
 import { getResourceCategoryPolicy, isProductionScheduleGrindingResourceCd, normalizeProductionScheduleResourceCd } from '../policies/resource-category-policy.service.js';
@@ -240,11 +241,11 @@ export function projectCurrentItems(current: CurrentProjection, overrides: Reado
   return byItemId;
 }
 
-export async function updateGrindingPlanningBoardPins(params: { dueSource?: 'excel' | 'scaw'; siteKey: string; sourceRevision: string; items: Pick<OverrideRequest, 'itemId' | 'itemRevision' | 'overrideVersion'>[]; pinned: boolean }): Promise<GrindingPlanningBoardOverridesResponse> {
-  return updateGrindingPlanningBoardOverrides({ ...params, items: params.items.map((item) => ({ ...item, orderPinned: params.pinned })) });
+export async function updateGrindingPlanningBoardPins(params: { dueSource?: 'excel' | 'scaw'; siteKey: string; sourceRevision: string; items: Pick<OverrideRequest, 'itemId' | 'itemRevision' | 'overrideVersion'>[]; pinned: boolean }, op?: BoardOperation): Promise<GrindingPlanningBoardOverridesResponse> {
+  return updateGrindingPlanningBoardOverrides({ ...params, items: params.items.map((item) => ({ ...item, orderPinned: params.pinned })) }, op);
 }
 
-export async function updateGrindingPlanningBoardOverrides(params: GrindingPlanningBoardOverridesRequest & { siteKey: string }): Promise<GrindingPlanningBoardOverridesResponse> {
+export async function updateGrindingPlanningBoardOverrides(params: GrindingPlanningBoardOverridesRequest & { siteKey: string }, op?: BoardOperation): Promise<GrindingPlanningBoardOverridesResponse> {
   const itemIds = params.items.map((item) => item.itemId);
   if (new Set(itemIds).size !== itemIds.length) throw new ApiError(400, '対象アイテムが重複しています', undefined, 'DUPLICATE_ITEM');
   if (!params.entryOrder && params.items.some((request) => request.entered !== undefined || request.alternateRank !== undefined)) {
@@ -263,7 +264,7 @@ export async function updateGrindingPlanningBoardOverrides(params: GrindingPlann
     // predicate lock on the small override table turning independent items
     // into a false serialization conflict. RepeatableRead would also freeze the
     // snapshot before lockState waits, so a lane check could pass on stale overrides.
-    const result = await prisma.$transaction(async (client) => {
+    const result = await boardTransaction(op, async (client) => {
       const applied = await applyOverridesInTransaction({ dueSource: params.dueSource, pieceKeys, client, siteKey: params.siteKey, sourceRevision: params.sourceRevision, laneRevisions: params.laneRevisions, laneCategory: params.laneCategory, testRanks, entryOrder: params.entryOrder, requests, sourceRowIds, policy, workCalendarModeByResource });
       if (testRanks.length) {
         const { testBars, nameUsedAt } = await readPlanningTestBars(client, params.siteKey), tests = new Map(testBars.map((item) => [item.itemId, item]));
@@ -294,18 +295,15 @@ export async function updateGrindingPlanningBoardOverrides(params: GrindingPlann
       const laneRevisions = savedLaneRevisions(applied.lanes, applied.overrides, testBars);
       const previousLaneRevisions = applied.lanes && !params.entryOrder ? savedPlanningLaneRevisions(applied.lanes.current,
         applied.lanes.current.byItemId.values(), applied.lanes.testBars, applied.lanes.resources, params.laneCategory) : undefined;
-      return { state, items, testBars, laneRevisions, previousLaneRevisions };
-    }, { isolationLevel: Prisma.TransactionIsolationLevel.ReadCommitted, timeout: 30000, maxWait: 15000 });
-    return {
-      sourceRevision: boardRevision(result.state),
-      items: result.items, laneRevisions: result.laneRevisions, previousLaneRevisions: result.previousLaneRevisions, ...(result.testBars ? { testBars: result.testBars } : {})
-    };
+      return { sourceRevision: boardRevision(state), items, laneRevisions, previousLaneRevisions, ...(testBars ? { testBars } : {}) };
+    });
+    return result;
   } catch (error) {
     rethrowWriteConflict(error, 'STALE_PLANNING_BOARD', undefined, { uniqueViolation: true });
   }
 }
 
-export async function updateGrindingPlanningBoardRank(params: GrindingPlanningBoardRankRequest & { siteKey: string }): Promise<GrindingPlanningBoardRankResponse> {
+export async function updateGrindingPlanningBoardRank(params: GrindingPlanningBoardRankRequest & { siteKey: string }, op?: BoardOperation): Promise<GrindingPlanningBoardRankResponse> {
   if (params.alternateRank != null && (!Number.isSafeInteger(params.alternateRank) || params.alternateRank < 1 || params.alternateRank > MAX_ALTERNATE_RANK)) throw new ApiError(400, `個別順位は1以上${MAX_ALTERNATE_RANK}以下で指定してください`, undefined, 'INVALID_ALTERNATE_RANK');
   const sourceRowIds = await discoverSourceRows([params.itemId]);
   await ensurePlanningBoardState(params.siteKey);
@@ -313,7 +311,7 @@ export async function updateGrindingPlanningBoardRank(params: GrindingPlanningBo
   const workCalendarModeByResource = new Map<string, WorkCalendarMode>();
   const pieceKeys = await readLivePieceKeys(prisma, [...sourceRowIds.values()]);
   try {
-    return await prisma.$transaction(async (client) => {
+    return await boardTransaction(op, async (client) => {
       const result = await applyOverridesInTransaction({ ...params, pieceKeys, client, requests: [params], sourceRowIds, policy, workCalendarModeByResource });
       const [item, ...laterItems] = savedItemsWithLaterBars(projectCurrentItems(result.current, result.overrides), [params.itemId]);
       return {
@@ -322,7 +320,7 @@ export async function updateGrindingPlanningBoardRank(params: GrindingPlanningBo
         itemId: item.itemId, itemRevision: item.itemRevision, overrideVersion: item.version, alternateRank: item.alternateRank,
         ...(laterItems.length ? { laterItems } : {})
       };
-    }, { isolationLevel: Prisma.TransactionIsolationLevel.ReadCommitted, timeout: 30000, maxWait: 15000 });
+    });
   } catch (error) {
     rethrowWriteConflict(error, 'STALE_PLANNING_BOARD', undefined, { uniqueViolation: true });
   }
@@ -330,9 +328,9 @@ export async function updateGrindingPlanningBoardRank(params: GrindingPlanningBo
 
 export async function updateGrindingPlanningBoardResourceOrder(params: {
   siteKey: string;
-} & GrindingPlanningBoardResourceOrderRequest): Promise<GrindingPlanningBoardResourceOrderResponse> {
+} & GrindingPlanningBoardResourceOrderRequest, op?: BoardOperation): Promise<GrindingPlanningBoardResourceOrderResponse> {
   assertWritablePlanningItemIds([params.itemId, params.targetItemId]);
-  if (params.itemId.startsWith('test:') || params.targetItemId.startsWith('test:')) return reorderPlanningTestBarLane(params);
+  if (params.itemId.startsWith('test:') || params.targetItemId.startsWith('test:')) return op ? reorderPlanningTestBarLane(params, op) : reorderPlanningTestBarLane(params);
   if (params.itemId === params.targetItemId) {
     throw new ApiError(400, '同じアイテムの前後には移動できません', undefined, 'INVALID_RESOURCE_ORDER_TARGET');
   }
@@ -343,7 +341,7 @@ export async function updateGrindingPlanningBoardResourceOrder(params: {
   const policy = await getResourceCategoryPolicy({ siteKey: params.siteKey });
   const excluded = new Set(await readScheduleSourceExcludedFseibans(params.scheduleSource));
   try {
-    const result = await prisma.$transaction(async (client) => {
+    const result = await boardTransaction(op, async (client) => {
       await acquireSessakuPieceLogicalLocks(client, pieceKeys);
       const lockedState = await lockState(client, params.siteKey);
       if (!params.laneRevisions) assertBoardRevision(params.sourceRevision, lockedState);
@@ -399,7 +397,7 @@ export async function updateGrindingPlanningBoardResourceOrder(params: {
 
       const orderChanged = ordered.some((item, index) => item.itemId !== originalOrder[index]);
       if (!orderChanged) {
-        return { state: lockedState, laneRevisions: params.laneRevisions && savedPlanningLaneRevisions(current, current.byItemId.values(), testBars, [resource], params.laneCategory), items: ordered.filter((item) => !excluded.has(item.fseiban)) };
+        return { sourceRevision: boardRevision(lockedState), laneRevisions: params.laneRevisions && savedPlanningLaneRevisions(current, current.byItemId.values(), testBars, [resource], params.laneCategory), items: ordered.filter((item) => !excluded.has(item.fseiban)) };
       }
 
       const bandItems = ordered.filter((item) => planningBoardRankBand(item, true) === sourceSpecialDueBand);
@@ -407,13 +405,13 @@ export async function updateGrindingPlanningBoardResourceOrder(params: {
       const changed = bandItems.flatMap((item, index) => changedRankOverride(params.siteKey, current.overrides, item.itemId, item.parentItemId, index + 1) ?? []);
       const overrides = await writeRankOverrides(client, current.overrides, changed);
       const projectedItems = projectCurrentItems(current, overrides);
-      return { state: lockedState,
+      return { sourceRevision: boardRevision(lockedState),
         laneRevisions: params.laneRevisions && savedPlanningLaneRevisions(current, projectedItems.values(), testBars, [resource], params.laneCategory),
         items: savedItemsWithLaterBars(projectedItems, ordered.filter((item) => !excluded.has(item.fseiban)).map((item) => item.itemId)) };
-    }, { isolationLevel: Prisma.TransactionIsolationLevel.ReadCommitted, timeout: 30000, maxWait: 15000 });
+    });
     // Release the board locks before entering the mixed-lane transaction.
-    if (result === null) return reorderPlanningTestBarLane(params);
-    return { sourceRevision: boardRevision(result.state), items: result.items, laneRevisions: result.laneRevisions };
+    if (result === null) return op ? reorderPlanningTestBarLane(params, op) : reorderPlanningTestBarLane(params);
+    return result;
   } catch (error) {
     rethrowWriteConflict(error, 'STALE_PLANNING_BOARD', undefined, { uniqueViolation: true });
   }
@@ -421,8 +419,8 @@ export async function updateGrindingPlanningBoardResourceOrder(params: {
 
 export async function updateGrindingPlanningBoardResourceOrderBulk(params: {
   siteKey: string;
-} & GrindingPlanningBoardResourceOrderBulkRequest): Promise<GrindingPlanningBoardResourceOrderResponse> {
-  return saveGrindingPlanningBoardResourceOrderBulk(params);
+} & GrindingPlanningBoardResourceOrderBulkRequest, op?: BoardOperation): Promise<GrindingPlanningBoardResourceOrderResponse> {
+  return saveGrindingPlanningBoardResourceOrderBulk(params, undefined, op);
 }
 
 export async function updateGrindingPlanningBoardResourceMove(params: { siteKey: string } & GrindingPlanningBoardResourceMoveRequest): Promise<GrindingPlanningBoardResourceOrderResponse> {
@@ -434,11 +432,11 @@ export async function updateGrindingPlanningBoardResourceMove(params: { siteKey:
 }
 
 async function saveGrindingPlanningBoardResourceOrderBulk(params: { siteKey: string } & GrindingPlanningBoardResourceOrderBulkRequest,
-  move?: GrindingPlanningBoardResourceMoveRequest['move']): Promise<GrindingPlanningBoardResourceOrderResponse> {
+  move?: GrindingPlanningBoardResourceMoveRequest['move'], op?: BoardOperation): Promise<GrindingPlanningBoardResourceOrderResponse> {
   assertWritablePlanningItemIds(params.items.map((item) => item.itemId));
   const resource = resourceOrderLaneCd(params.resourceCd);
   if (!move && (params.items.some((item) => item.itemId.startsWith('test:')) || await hasPlanningTestBars(params.siteKey, resource))) {
-    return reorderPlanningTestBarLane(params);
+    return op ? reorderPlanningTestBarLane(params, op) : reorderPlanningTestBarLane(params);
   }
   const itemIds = params.items.map((item) => item.itemId);
   if (itemIds.length < 1 || itemIds.length > GRINDING_PLANNING_BOARD_RESOURCE_ORDER_ITEM_LIMIT || new Set(itemIds).size !== itemIds.length) {
@@ -454,7 +452,7 @@ async function saveGrindingPlanningBoardResourceOrderBulk(params: { siteKey: str
     : await readLivePieceKeys(prisma, [...sourceRows.values()]);
   const excluded = new Set(await readScheduleSourceExcludedFseibans(params.scheduleSource));
   try {
-    const result = await prisma.$transaction(async (client) => {
+    const result = await boardTransaction(op, async (client) => {
       await acquireSessakuPieceLogicalLocks(client, pieceKeys);
       const state = await lockState(client, params.siteKey);
       if (!params.laneRevisions) assertBoardRevision(params.sourceRevision, state);
@@ -520,8 +518,8 @@ async function saveGrindingPlanningBoardResourceOrderBulk(params: { siteKey: str
       return { sourceRevision: boardRevision(state),
         laneRevisions: params.laneRevisions && savedPlanningLaneRevisions(current, projected.values(), testBars, resources, params.laneCategory),
         items: savedItemsWithLaterBars(projected, itemIds) };
-    }, { isolationLevel: Prisma.TransactionIsolationLevel.ReadCommitted, timeout: 30000, maxWait: 15000 });
-    return result ?? reorderPlanningTestBarLane(params);
+    });
+    return result ?? (op ? reorderPlanningTestBarLane(params, op) : reorderPlanningTestBarLane(params));
   } catch (error) {
     rethrowWriteConflict(error, 'STALE_PLANNING_BOARD', undefined, { uniqueViolation: true });
   }

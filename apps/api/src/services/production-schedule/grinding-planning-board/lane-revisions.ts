@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto';
 import type { GrindingPlanningBoardBar, GrindingPlanningBoardCategory, GrindingPlanningBoardItem, GrindingPlanningBoardLaneRevisions, GrindingPlanningBoardTestBar } from '@raspi-system/shared-types';
 import { grindingPlanningBoardLaneKey as laneKey } from '@raspi-system/shared-types';
 
-import { ApiError } from '../../../lib/errors.js';
+import { BoardRevisionError } from './board-revision-error.js';
 import type { CurrentProjection } from './shared.js';
 import { sortGrindingPlanningBoardProjectionItems } from '../grinding-planning-board-projection.js';
 import { isCategoryResource } from './shared.js';
@@ -44,8 +44,9 @@ export function assertLaneRevisions(expected: GrindingPlanningBoardLaneRevisions
   tests: readonly GrindingPlanningBoardTestBar[], resources: readonly (string | null)[], category?: GrindingPlanningBoardCategory) {
   if (!expected) return;
   const revisions = savedPlanningLaneRevisions(current, current.byItemId.values(), tests, resources, category);
-  if (Object.entries(revisions).some(([key, revision]) => !Object.hasOwn(expected, key) || expected[key] !== revision)) {
-    throw new ApiError(409, '資源CD内の順番が更新されています。再読み込みしてください', undefined, 'STALE_PLANNING_BOARD_LANE');
+  const mismatch = Object.entries(revisions).find(([key, revision]) => !Object.hasOwn(expected, key) || expected[key] !== revision);
+  if (mismatch) {
+    throw new BoardRevisionError('資源CD内の順番が更新されています。再読み込みしてください', 'STALE_PLANNING_BOARD_LANE', 'lane:' + mismatch[0], mismatch[1]);
   }
 }
 

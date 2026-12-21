@@ -126,6 +126,36 @@ describe('planning board write due source', () => {
     ['arrival', 'updateArrival', { itemId: 'a', itemRevision: 'r1' }],
     ['first-process-arrival', 'updateFirstProcessArrival', { itemId: 'a', itemRevision: 'r1', state: 'arrived' }]
   ] as const;
+  it.each(cases.filter(([endpoint]) => ['pins', 'rank', 'resource-order', 'resource-order/bulk'].includes(endpoint)))('validates and scopes operation IDs for %s', async (endpoint, mock, payload) => {
+    const app = await createApp(async () => ({ id: 'device-1' }));
+    const lookup = vi.spyOn(prisma.productionScheduleGrindingPlanningBoardOperationLedger, 'findUnique').mockResolvedValue(null);
+    const send = (id: string, data: object = payload) => app.inject({ method: 'PUT', url: `/kiosk/production-schedule/grinding-planning-board/${endpoint}`,
+      headers: { 'x-planning-board-operation-id': id }, payload: data });
+    try {
+      for (const invalid of ['', 'bad/id', 'x'.repeat(129)]) {
+        const response = await send(invalid);
+        expect(response.statusCode).toBe(400);
+        expect(response.json().code).toBe('INVALID_OPERATION_ID');
+      }
+      expect(lookup).not.toHaveBeenCalled();
+      mocks[mock].mockResolvedValue({ items: [] });
+      mocks.alignMountTiming.mockRejectedValueOnce(new Error('alignment failed'));
+      expect((await send('terminal:1.a-b_c')).statusCode).toBe(200);
+      expect(mocks[mock]).toHaveBeenCalledWith(expect.objectContaining({ siteKey: 'site-a' }),
+        expect.objectContaining({ operationId: 'terminal:1.a-b_c', operationType: endpoint, clientDeviceId: 'device-1' }));
+      const op = mocks[mock].mock.calls[0]![1];
+      lookup.mockResolvedValue({ ...op, id: 'ledger', createdAt: new Date(), targetKeys: [], resultRevisions: {},
+        responseStatus: 201, responseBody: { saved: true } });
+      const replay = await send('terminal:1.a-b_c');
+      expect(replay.statusCode).toBe(201);
+      expect(replay.json()).toEqual({ saved: true });
+      const explicit = await send('terminal:1.a-b_c', { ...payload, dueSource: 'excel' });
+      expect(explicit.statusCode).toBe(409);
+      expect(explicit.json().code).toBe('OPERATION_ID_REUSED');
+      expect(mocks[mock]).toHaveBeenCalledTimes(1);
+      expect(mocks.alignMountTiming).toHaveBeenCalledTimes(2);
+    } finally { lookup.mockRestore(); await app.close(); }
+  });
   it.each(cases)('validates and forwards dueSource for %s', async (endpoint, mock, payload) => {
     const app = await createApp(async () => ({ id: 'device-1' }));
     mocks[mock].mockResolvedValue({ items: [] });

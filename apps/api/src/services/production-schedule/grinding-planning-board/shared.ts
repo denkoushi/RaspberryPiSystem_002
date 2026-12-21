@@ -4,6 +4,7 @@ import type { SessakuPieceSet } from '../sessaku-pieces/piece-key.js';
 import { Prisma, type ProductionScheduleGrindingPlanningBoardOverride } from '@prisma/client';
 import type { GrindingPlanningBoardScheduleSource, GrindingPlanningBoardResourceMinutesResponse, GrindingPlanningBoardCategory, GrindingPlanningBoardDueRequest, GrindingPlanningBoardItem, GrindingPlanningBoardLoad, GrindingPlanningBoardResponse, GrindingPlanningBoardSpecialDueKind, GrindingPlanningBoardView } from '@raspi-system/shared-types';
 import { ApiError } from '../../../lib/errors.js';
+import { BoardRevisionError } from './board-revision-error.js';
 import { prisma } from '../../../lib/prisma.js';
 import { getResourceCategoryPolicy, isProductionScheduleCuttingResourceCd, isProductionScheduleGrindingResourceCd, normalizeProductionScheduleResourceCd } from '../policies/resource-category-policy.service.js';
 import { productionSchedulePlantSchema, type ProductionSchedulePlant } from '../plant.js';
@@ -265,7 +266,7 @@ export function planningBoardArrivalDate(now = new Date()): string {
 export const grindingPlanningBoardDueSourceSchema = z.enum(['excel', 'scaw']).default('excel');
 
 export function assertItemRevision(expected: string, item: GrindingPlanningBoardItem, expectedVersion?: number): void {
-  if (expected !== item.itemRevision || (expectedVersion != null && expectedVersion !== item.version)) throw new ApiError(409, '対象アイテムが更新されています。再読み込みしてください', undefined, 'STALE_PLANNING_BOARD_ITEM');
+  if (expected !== item.itemRevision || (expectedVersion != null && expectedVersion !== item.version)) throw new BoardRevisionError('対象アイテムが更新されています。再読み込みしてください', 'STALE_PLANNING_BOARD_ITEM', 'item:' + item.itemId, item.itemRevision);
 }
 
 /** The resource-order lane named in a request: `未設定` is the lane without a resource. */
