@@ -7,6 +7,7 @@ import {
   resolveSelfInspectionSessionPlaceholderData,
   resolveSelfInspectionUnsavedEntryInitialData
 } from '../../features/part-measurement/selfInspectionSessionPlaceholder';
+import { tabletQuery, useTabletInspection } from '../../features/part-measurement/tabletInspectionContext';
 import {
   resolveOrCreateSelfInspectionSession,
   listSelfInspectionSessions,
@@ -53,13 +54,17 @@ export function useSelfInspectionSessions(
 ) {
   const interval =
     options?.pauseRefetch ? false : (options?.refetchIntervalMs !== undefined ? options.refetchIntervalMs : 30000);
-  return useQuery({
-    queryKey: selfInspectionQueryKeys.sessions(params),
-    queryFn: () => listSelfInspectionSessions(params),
-    placeholderData: (previousData) => previousData,
+  const tablet = useTabletInspection();
+  const scope = params?.plant ? tablet : undefined;
+  const query = useQuery({
+    ...tabletQuery(useQueryClient(), selfInspectionQueryKeys.sessions(params), () => listSelfInspectionSessions(params),
+      scope, params?.status === 'in_progress' || params?.status === 'review_pending'
+        ? { kind: 'list', status: params.status, resourceCd: params.resourceCd } : undefined),
+    placeholderData: (previousData) => scope ? undefined : previousData,
     refetchInterval: interval,
     enabled: options?.enabled ?? true
   });
+  return scope?.data.revoked(query.error) ? { ...query, data: undefined } : query;
 }
 
 export function useSelfInspectionInvalidations(
@@ -87,10 +92,12 @@ export function useSelfInspectionInvalidation(
 
 export function useInvalidateSelfInspectionItem() {
   const queryClient = useQueryClient();
+  const scope = useTabletInspection();
   return useMutation({
     mutationFn: (payload: Parameters<typeof invalidateSelfInspectionItem>[0]) =>
       invalidateSelfInspectionItem(payload),
     onSuccess: async (invalidation) => {
+      if (scope && invalidation.sessionId) scope.data.clearTabletSession(scope, queryClient, invalidation.sessionId);
       void queryClient.invalidateQueries({ queryKey: selfInspectionQueryKeys.sessionsAll });
       void queryClient.invalidateQueries({ queryKey: selfInspectionQueryKeys.sessionAll });
       void queryClient.invalidateQueries({ queryKey: selfInspectionQueryKeys.inspectorSessionAll });
@@ -177,11 +184,13 @@ export function useSelfInspectionSession(
 ) {
   const queryClient = useQueryClient();
   const entryIndex = options?.entryIndex;
+  const scope = useTabletInspection();
   const resolveUnsavedEntryInitial = () =>
     resolveSelfInspectionUnsavedEntryInitialData(
       queryClient
         .getQueryCache()
         .findAll({ queryKey: selfInspectionQueryKeys.sessionEntriesAll(sessionId) })
+        .filter(query => query.queryKey[3] === (scope && scope.data.tabletPartition(scope)))
         .map((query) => ({
           data: query.state.data as SelfInspectionSessionDetailDto | undefined,
           updatedAt: query.state.dataUpdatedAt
@@ -189,17 +198,20 @@ export function useSelfInspectionSession(
       sessionId,
       entryIndex
     );
-  const queryKey = selfInspectionQueryKeys.session(sessionId!, entryIndex);
+  const source = tabletQuery(queryClient, selfInspectionQueryKeys.session(sessionId!, entryIndex),
+    () => getSelfInspectionSession(sessionId!, { entryIndex }), scope,
+    { kind: 'session', id: sessionId!, entryIndex: entryIndex ?? 0, inspector: false });
   const query = useQuery({
-    queryKey,
-    queryFn: () => getSelfInspectionSession(sessionId!, { entryIndex }),
+    ...source,
     initialData: () => resolveUnsavedEntryInitial()?.data,
     // 元キャッシュの取得時刻を引き継ぎ、staleとしてマウント時に裏で再取得させる。
     initialDataUpdatedAt: () => resolveUnsavedEntryInitial()?.updatedAt,
-    placeholderData: (previousData) => resolveSelfInspectionSessionPlaceholderData(previousData, sessionId),
+    placeholderData: (previousData, previousQuery) =>
+      previousQuery?.queryKey[3] === (scope && scope.data.tabletPartition(scope))
+        ? resolveSelfInspectionSessionPlaceholderData(previousData, sessionId) : undefined,
     // 404(消えた古い記録)はやり直しても見つからないので、すぐ失敗として返す。それ以外は既定のやり直しのまま。
     retry: (failureCount, error) => {
-      if (isNotFoundQueryError(error)) return false;
+      if (isNotFoundQueryError(error) || scope?.data.revoked(error)) return false;
       const fallback = queryClient.getDefaultOptions().queries?.retry ?? 3;
       if (typeof fallback === 'function') return fallback(failureCount, error);
       return typeof fallback === 'number' ? failureCount < fallback : fallback;
@@ -207,8 +219,8 @@ export function useSelfInspectionSession(
     enabled: (options?.enabled ?? true) && Boolean(sessionId)
   });
   const isSeedPending =
-    !query.isPlaceholderData && isSelfInspectionSessionSeedPending(queryClient.getQueryState(queryKey));
-  return { ...query, isSeedPending };
+    !query.isPlaceholderData && isSelfInspectionSessionSeedPending(queryClient.getQueryState(source.queryKey));
+  return { ...query, data: scope?.data.revoked(query.error) ? undefined : query.data, isSeedPending };
 }
 
 export function useSelfInspectionInspectorMeasurementSession(
@@ -216,12 +228,17 @@ export function useSelfInspectionInspectorMeasurementSession(
   options?: { enabled?: boolean; entryIndex?: number }
 ) {
   const entryIndex = options?.entryIndex;
-  return useQuery({
-    queryKey: selfInspectionQueryKeys.inspectorSession(sessionId!, entryIndex),
-    queryFn: () => getSelfInspectionInspectorMeasurementSession(sessionId!, { entryIndex }),
-    placeholderData: (previousData) => resolveSelfInspectionSessionPlaceholderData(previousData, sessionId),
+  const scope = useTabletInspection();
+  const query = useQuery({
+    ...tabletQuery(useQueryClient(), selfInspectionQueryKeys.inspectorSession(sessionId!, entryIndex),
+      () => getSelfInspectionInspectorMeasurementSession(sessionId!, { entryIndex }), scope,
+      { kind: 'session', id: sessionId!, entryIndex: entryIndex ?? 0, inspector: true }),
+    placeholderData: (previousData, previousQuery) =>
+      previousQuery?.queryKey[3] === (scope && scope.data.tabletPartition(scope))
+        ? resolveSelfInspectionSessionPlaceholderData(previousData, sessionId) : undefined,
     enabled: (options?.enabled ?? true) && Boolean(sessionId)
   });
+  return scope?.data.revoked(query.error) ? { ...query, data: undefined } : query;
 }
 
 export function useResolveSelfInspectionSession() {
@@ -249,11 +266,13 @@ export function useAuthenticateSelfInspectionMeasurementActor() {
 
 export function useCreateSelfInspectionEntry() {
   const queryClient = useQueryClient();
+  const scope = useTabletInspection();
   return useMutation({
     mutationFn: ({ sessionId, body }: { sessionId: string; body: Parameters<typeof createSelfInspectionEntry>[1] }) =>
       createSelfInspectionEntry(sessionId, body),
     onSuccess: (entry, variables) => {
-      const needsApprovalStateRefresh = patchSelfInspectionSessionCachesAfterEntrySave(queryClient, variables.sessionId, entry);
+      const needsApprovalStateRefresh = patchSelfInspectionSessionCachesAfterEntrySave(queryClient, variables.sessionId, entry, 'operator', scope && scope.data.tabletPartition(scope));
+      if (scope) scope.data.saveTabletEntry(scope, variables.sessionId, entry, false);
       void queryClient.invalidateQueries({ queryKey: selfInspectionQueryKeys.inspectorSessionEntriesAll(variables.sessionId) });
       void queryClient.invalidateQueries({ queryKey: selfInspectionQueryKeys.sessionsAll });
       if (needsApprovalStateRefresh) {
@@ -265,6 +284,7 @@ export function useCreateSelfInspectionEntry() {
 
 export function useUpsertSelfInspectionDraftEntry() {
   const queryClient = useQueryClient();
+  const scope = useTabletInspection();
   return useMutation({
     mutationFn: ({
       sessionId,
@@ -274,7 +294,8 @@ export function useUpsertSelfInspectionDraftEntry() {
       body: Parameters<typeof upsertSelfInspectionDraftEntry>[1];
     }) => upsertSelfInspectionDraftEntry(sessionId, body),
     onSuccess: (entry, variables) => {
-      patchSelfInspectionSessionCachesAfterEntrySave(queryClient, variables.sessionId, entry);
+      patchSelfInspectionSessionCachesAfterEntrySave(queryClient, variables.sessionId, entry, 'operator', scope && scope.data.tabletPartition(scope));
+      if (scope) scope.data.saveTabletEntry(scope, variables.sessionId, entry, false);
       void queryClient.invalidateQueries({ queryKey: selfInspectionQueryKeys.inspectorSessionEntriesAll(variables.sessionId) });
     }
   });
@@ -282,6 +303,7 @@ export function useUpsertSelfInspectionDraftEntry() {
 
 export function useUpdateSelfInspectionEntry() {
   const queryClient = useQueryClient();
+  const scope = useTabletInspection();
   return useMutation({
     mutationFn: ({
       sessionId,
@@ -293,7 +315,8 @@ export function useUpdateSelfInspectionEntry() {
       body: Parameters<typeof updateSelfInspectionEntry>[2];
     }) => updateSelfInspectionEntry(sessionId, entryId, body),
     onSuccess: (entry, variables) => {
-      const needsApprovalStateRefresh = patchSelfInspectionSessionCachesAfterEntrySave(queryClient, variables.sessionId, entry);
+      const needsApprovalStateRefresh = patchSelfInspectionSessionCachesAfterEntrySave(queryClient, variables.sessionId, entry, 'operator', scope && scope.data.tabletPartition(scope));
+      if (scope) scope.data.saveTabletEntry(scope, variables.sessionId, entry, false);
       void queryClient.invalidateQueries({ queryKey: selfInspectionQueryKeys.inspectorSessionEntriesAll(variables.sessionId) });
       void queryClient.invalidateQueries({ queryKey: selfInspectionQueryKeys.sessionsAll });
       if (needsApprovalStateRefresh) {
@@ -305,6 +328,7 @@ export function useUpdateSelfInspectionEntry() {
 
 export function useCreateSelfInspectionInspectorEntry() {
   const queryClient = useQueryClient();
+  const scope = useTabletInspection();
   return useMutation({
     mutationFn: ({
       sessionId,
@@ -314,7 +338,8 @@ export function useCreateSelfInspectionInspectorEntry() {
       body: Parameters<typeof createSelfInspectionInspectorEntry>[1];
     }) => createSelfInspectionInspectorEntry(sessionId, body),
     onSuccess: (entry, variables) => {
-      patchSelfInspectionSessionCachesAfterEntrySave(queryClient, variables.sessionId, entry, 'inspector');
+      patchSelfInspectionSessionCachesAfterEntrySave(queryClient, variables.sessionId, entry, 'inspector', scope && scope.data.tabletPartition(scope));
+      if (scope) scope.data.saveTabletEntry(scope, variables.sessionId, entry, true);
       void queryClient.invalidateQueries({ queryKey: selfInspectionQueryKeys.inspectorSessionEntriesAll(variables.sessionId) });
       void queryClient.invalidateQueries({ queryKey: selfInspectionQueryKeys.recordApprovalsAll });
       void queryClient.invalidateQueries({ queryKey: selfInspectionQueryKeys.recordApprovalSession(variables.sessionId) });
@@ -325,6 +350,7 @@ export function useCreateSelfInspectionInspectorEntry() {
 
 export function useUpdateSelfInspectionInspectorEntry() {
   const queryClient = useQueryClient();
+  const scope = useTabletInspection();
   return useMutation({
     mutationFn: ({
       sessionId,
@@ -336,7 +362,8 @@ export function useUpdateSelfInspectionInspectorEntry() {
       body: Parameters<typeof updateSelfInspectionInspectorEntry>[2];
     }) => updateSelfInspectionInspectorEntry(sessionId, entryId, body),
     onSuccess: (entry, variables) => {
-      patchSelfInspectionSessionCachesAfterEntrySave(queryClient, variables.sessionId, entry, 'inspector');
+      patchSelfInspectionSessionCachesAfterEntrySave(queryClient, variables.sessionId, entry, 'inspector', scope && scope.data.tabletPartition(scope));
+      if (scope) scope.data.saveTabletEntry(scope, variables.sessionId, entry, true);
       void queryClient.invalidateQueries({ queryKey: selfInspectionQueryKeys.inspectorSessionEntriesAll(variables.sessionId) });
       void queryClient.invalidateQueries({ queryKey: selfInspectionQueryKeys.recordApprovalsAll });
       void queryClient.invalidateQueries({ queryKey: selfInspectionQueryKeys.recordApprovalSession(variables.sessionId) });
@@ -347,6 +374,7 @@ export function useUpdateSelfInspectionInspectorEntry() {
 
 export function useSaveSelfInspectionInspectorJudgements() {
   const queryClient = useQueryClient();
+  const scope = useTabletInspection();
   return useMutation({
     mutationFn: ({
       sessionId,
@@ -358,6 +386,7 @@ export function useSaveSelfInspectionInspectorJudgements() {
       body: Parameters<typeof saveSelfInspectionInspectorJudgements>[2];
     }) => saveSelfInspectionInspectorJudgements(sessionId, entryId, body),
     onSuccess: (_entry, variables) => {
+      if (scope) scope.data.clearTabletSession(scope, queryClient, variables.sessionId);
       void queryClient.invalidateQueries({ queryKey: selfInspectionQueryKeys.inspectorSessionEntriesAll(variables.sessionId) });
       void queryClient.invalidateQueries({ queryKey: selfInspectionQueryKeys.sessionsAll });
     }
@@ -366,9 +395,11 @@ export function useSaveSelfInspectionInspectorJudgements() {
 
 export function useCompleteSelfInspectionSession() {
   const queryClient = useQueryClient();
+  const scope = useTabletInspection();
   return useMutation({
     mutationFn: (sessionId: string) => completeSelfInspectionSession(sessionId),
     onSuccess: (session) => {
+      if (scope) scope.data.clearTabletSession(scope, queryClient, session.id);
       void queryClient.invalidateQueries({ queryKey: selfInspectionQueryKeys.sessionEntriesAll(session.id) });
       void queryClient.invalidateQueries({ queryKey: selfInspectionQueryKeys.sessionsAll });
     }
@@ -377,10 +408,12 @@ export function useCompleteSelfInspectionSession() {
 
 export function useApproveSelfInspectionOutOfToleranceReview() {
   const queryClient = useQueryClient();
+  const scope = useTabletInspection();
   return useMutation({
     mutationFn: ({ sessionId, comment }: { sessionId: string; comment?: string | null }) =>
       approveSelfInspectionOutOfToleranceReview(sessionId, { comment }),
     onSuccess: (session) => {
+      if (scope) scope.data.clearTabletSession(scope, queryClient, session.id);
       void queryClient.invalidateQueries({ queryKey: selfInspectionQueryKeys.outOfToleranceReviewsAll });
       void queryClient.invalidateQueries({ queryKey: selfInspectionQueryKeys.sessionEntriesAll(session.id) });
       void queryClient.invalidateQueries({ queryKey: selfInspectionQueryKeys.sessionsAll });
@@ -398,10 +431,12 @@ export function useResolveSelfInspectionRecordApprovalApprover() {
 
 export function useApproveSelfInspectionRecordApproval() {
   const queryClient = useQueryClient();
+  const scope = useTabletInspection();
   return useMutation({
     mutationFn: ({ sessionId, ...body }: { sessionId: string } & Parameters<typeof approveSelfInspectionRecordApproval>[1]) =>
       approveSelfInspectionRecordApproval(sessionId, body),
     onSuccess: (session) => {
+      if (scope) scope.data.clearTabletSession(scope, queryClient, session.id);
       void queryClient.invalidateQueries({ queryKey: selfInspectionQueryKeys.recordApprovalsAll });
       void queryClient.invalidateQueries({ queryKey: selfInspectionQueryKeys.recordApprovalSession(session.id) });
       void queryClient.invalidateQueries({ queryKey: selfInspectionQueryKeys.sessionEntriesAll(session.id) });
@@ -421,6 +456,7 @@ export function useVerifyKioskSelfInspectionRecordApprovalAccessPassword() {
 
 export function useResetSelfInspectionSession() {
   const queryClient = useQueryClient();
+  const scope = useTabletInspection();
   return useMutation({
     mutationFn: ({
       sessionId,
@@ -430,6 +466,7 @@ export function useResetSelfInspectionSession() {
       body: Parameters<typeof resetSelfInspectionSession>[1];
     }) => resetSelfInspectionSession(sessionId, body),
     onSuccess: async (result, variables) => {
+      if (scope) scope.data.clearTabletSession(scope, queryClient, variables.sessionId);
       void queryClient.invalidateQueries({ queryKey: selfInspectionQueryKeys.sessionEntriesAll(variables.sessionId) });
       void queryClient.invalidateQueries({ queryKey: selfInspectionQueryKeys.sessionEntriesAll(result.newSession.id) });
       void queryClient.invalidateQueries({ queryKey: selfInspectionQueryKeys.sessionsAll });

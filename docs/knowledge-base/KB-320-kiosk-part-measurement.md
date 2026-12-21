@@ -1959,3 +1959,10 @@ export RASPI_SERVER_HOST="<Pi5 のユーザー名>@<Pi5 の Tailscale IP>"
 - 組立の作業者は `AssemblyWorkSession.operatorEmployeeId` と、開始・再開履歴の `AssemblyWorkSessionOperatorAccess.employeeId`。自主検査は全入力の `SelfInspectionLotEntry.createdByEmployeeId` と `SelfInspectionInspectorEntry.inspectorEmployeeId`、および同じセッションの `SelfInspectionMeasurementOperation.authentication.employeeId`。複数人の場合も、いずれかの従業員 ID が一致すれば拒否する。
 - 2つの記録承認画面は既存のエラー表示でメッセージを表示する。暗証番号の再入力は要求しない。
 - 回帰確認: `record-approval-same-person.test.ts`、`record-approval-access.routes.test.ts`、`KioskAssemblyRecordApprovalPage.test.tsx`、`KioskSelfInspectionRecordApprovalPage.test.tsx`。
+
+## aiwa タブレットの自主検査データ（2026-12-21）
+
+- タブレット経路だけで、仕掛中・承認待ちの一覧、開いたセッションの検査項目・個体別の測定値、名前選択の名簿を既存の `mobileLocalDataStore`（IndexedDB）から先に表示する。端末キーの SHA-256 と工場で分離し、一覧は状態・資源、詳細はセッション・測定者／検査員・個体を区別する。
+- 表示時と一覧の60秒更新で `POST /part-measurement/self-inspection/local-data` に前回の各部分の版（JSON の SHA-256 の先頭96ビット）を渡す。変更なしは204。変更時はサーバー順で、既存部分の位置と新しい部分だけを返す。完了・削除・件数上限による脱落も反映する。
+- 形式・チェックサム不一致や差分を適用できない場合は版なしで再取得する。図面は既存の画像用 IndexedDB に端末・工場・画像パス・派生幅・図面更新日時別で保存し、破損・退避時は再取得する。
+- 書き込みはオンラインのみ。保存応答で測定値を反映し、完了・承認・初期化等では古い詳細を破棄して再照合する。端末の保存機能が使えない場合はサーバーから取得する。
