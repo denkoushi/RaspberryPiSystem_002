@@ -13,10 +13,10 @@ class SetupPhotoRulesTest {
 
     @Test fun onlyAcceptsGuidAndKnownSizes() {
         for (input in listOf("../x/320", "$newest/320/extra", "$newest/../320", "%2f/320",
-            "$newest/640", "$newest/original", "$newest/overlay-svg", "$newest/320.jpg", "$newest./320")) {
+            "$newest/640", "$newest/original.png", "$newest/overlay-svg", "$newest/320.jpg", "$newest./320")) {
             assertNull(input, SetupPhotoRules.parsePath(input))
         }
-        for (variant in listOf("320", "1080", "overlay-png", "overlay-webp", "overlay-jpeg", "overlay-tiff")) {
+        for (variant in listOf("320", "1080", "original", "overlay-png", "overlay-webp", "overlay-jpeg", "overlay-tiff")) {
             val image = SetupPhotoRules.parsePath("$newest/$variant")!!
             assertEquals("$newest.$variant", image.fileName)
         }
@@ -28,6 +28,33 @@ class SetupPhotoRulesTest {
         assertEquals("/edit-assets/$newest", overlay.path)
         assertEquals("image/png", overlay.mimeType)
         assertEquals("image/jpeg", Image(newest, "320").mimeType)
+    }
+
+    @Test fun keepsOnlyRequestedOriginalsStillInTheManifest() {
+        val original = Image(newest, "original")
+        assertEquals("/assets/$newest", original.path)
+        val gone = Image(older, "original").fileName
+        val saved = setOf(original.fileName, gone, SetupPhotoRules.FAILED)
+        val plan = SetupPhotoRules.plan(listOf(newest), emptyList(), saved)
+        assertEquals(setOf(gone), plan.deleteFiles)
+        assertEquals(listOf(Image(newest, "320"), Image(newest, "1080")), plan.toFetch)
+    }
+
+    @Test fun defersFailuresUntilSixHoursThenRetriesAfterAllFreshImages() {
+        val failed = Image(newest, "320")
+        val last = 1234L
+        val due = last + 6 * 60 * 60_000L
+        fun plan(now: Long) = SetupPhotoRules.plan(listOf(newest, older), listOf(overlay), emptySet(),
+            mapOf(failed.fileName to last), now)
+        val fresh = listOf(Image(older, "320"), Image(newest, "1080"), Image(older, "1080"), overlay)
+        assertEquals(fresh, plan(due - 1).toFetch)
+        assertEquals(fresh + failed, plan(due).toFetch)
+    }
+
+    @Test fun forgetsFailuresForCompletedAndRemovedPhotos() {
+        val saved = Image(newest, "320").fileName
+        val failed = mapOf(saved to 123L, Image(older, "320").fileName to 456L)
+        assertTrue(SetupPhotoRules.plan(listOf(newest), emptyList(), setOf(saved), failed).failed.isEmpty())
     }
 
     @Test fun smallBeforeLargeInManifestOrderWithoutDuplicates() {

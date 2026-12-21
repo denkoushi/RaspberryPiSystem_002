@@ -15,6 +15,7 @@ import android.os.SystemClock
 import android.speech.RecognitionListener
 import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
+import android.util.Log
 import android.view.Gravity
 import android.view.MotionEvent
 import android.view.View
@@ -37,9 +38,13 @@ import androidx.activity.result.contract.ActivityResultContracts
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.ByteArrayInputStream
+import java.io.DataInputStream
+import java.io.DataOutputStream
 import java.io.File
 import java.io.FileInputStream
 import java.io.FileNotFoundException
+import java.io.FilterInputStream
+import java.io.IOException
 import java.util.concurrent.FutureTask
 
 class MainActivity : ComponentActivity() {
@@ -206,6 +211,7 @@ class MainActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         kiosk.resume()
+        LocalDataPrefetchWorker.fetchSetupPhotos(this)
         if (::appUpdater.isInitialized) appUpdater.onResume()
         if (BuildConfig.HAIZEN_VIEWER) {
             LocalDataPrefetchWorker.fetchOnce(this)
@@ -250,6 +256,7 @@ class MainActivity : ComponentActivity() {
         }
         if (path.startsWith(setupPrefix)) {
             val image = SetupPhotoRules.parsePath(path.removePrefix(setupPrefix))
+            if (image?.variant == "original") return originalPhotoResponse(image)
             return setupPhotoResponse(image?.fileName, image?.mimeType ?: "image/jpeg")
         }
         val photoPrefix = "/__haizen-native/shelf-photo/"
@@ -265,6 +272,63 @@ class MainActivity : ComponentActivity() {
         } catch (_: FileNotFoundException) {
             WebResourceResponse("application/json", "utf-8", 404, "Not Found", headers,
                 ByteArrayInputStream(byteArrayOf()))
+        }
+    }
+
+    private fun originalPhotoResponse(image: SetupPhotoRules.Image): WebResourceResponse {
+        val directory = File(filesDir, SetupPhotoRules.DIRECTORY)
+        val target = File(directory, image.fileName)
+        val headers = mapOf("Cache-Control" to "no-store")
+        try {
+            if (!target.isFile) {
+                val key = LocalDataPrefetchWorker.clientKey(this)
+                if (key.isNullOrBlank()) return setupPhotoResponse(null, "image/jpeg")
+                val connection = LocalDataPrefetchWorker.openConnection(image.path, key, SetupPhotoRules.API)
+                var streaming = false
+                try {
+                    connection.connectTimeout = 5_000
+                    connection.readTimeout = 15_000
+                    if (connection.responseCode != 200) throw IOException("HTTP ${connection.responseCode}")
+                    val type = connection.contentType?.substringBefore(';') ?: throw IOException("Missing image type")
+                    if (!type.startsWith("image/")) throw IOException("Unexpected type: $type")
+                    val length = connection.contentLengthLong
+                    // The assets endpoint supplies Content-Length. Pass through if space cannot be guaranteed.
+                    if (length < 0 || length > filesDir.usableSpace - SetupPhotoRules.MIN_FREE_BYTES - type.length - 2) {
+                        val stream = object : FilterInputStream(connection.inputStream) {
+                            override fun close() {
+                                try { super.close() } finally { connection.disconnect() }
+                            }
+                        }
+                        streaming = true
+                        return WebResourceResponse(type, null, 200, "OK", headers, stream)
+                    }
+                    if (!directory.isDirectory && !directory.mkdirs()) throw IOException("Cannot create setup-photos")
+                    // Stage outside the directory swept by sync, on the same filesystem.
+                    val temporary = File.createTempFile("original-", ".tmp", filesDir)
+                    try {
+                        val copied = connection.inputStream.use { input ->
+                            DataOutputStream(temporary.outputStream()).use { output ->
+                                output.writeUTF(type) // Publish the original MIME type and bytes together.
+                                input.copyTo(output)
+                            }
+                        }
+                        if (copied == 0L || copied != length) throw IOException("Incomplete original")
+                        LocalDataPrefetchWorker.publish(temporary, target)
+                    } finally { temporary.delete() }
+                } finally {
+                    if (!streaming) connection.disconnect()
+                }
+            }
+            val stream = DataInputStream(target.inputStream())
+            try {
+                return WebResourceResponse(stream.readUTF(), null, 200, "OK", headers, stream)
+            } catch (e: Exception) {
+                stream.close()
+                throw e
+            }
+        } catch (e: Exception) {
+            Log.w("SetupPhoto", "Cannot open ${image.fileName}", e)
+            return setupPhotoResponse(null, "image/jpeg")
         }
     }
 

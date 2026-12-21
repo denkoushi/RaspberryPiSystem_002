@@ -8,10 +8,10 @@ Search and scroll through 段取写真 without waiting for Pi5 on every page. Ke
 
 ## Progress
 
-- [x] (2026-12-21 02:53Z) Trace published and legacy rows, photo identity and shell entry points.
-- [x] (2026-12-21 02:54Z) Implement the API, Android sync and web reader.
-- [x] (2026-12-21 02:55Z) Web TypeScript and 34 focused tests passed.
-- [ ] API checks need the generated Prisma client. Android JUnit needs writable Gradle locks.
+- [x] (2026-12-21) Implemented the API, Android sync and web reader. Initial web checks passed. The parent verified API and Android unit tests on Mac.
+- [x] (2026-12-21) Applied review fixes for sync retries and continuation, on-demand originals, resume and viewer paging.
+- [x] (2026-12-21) Web TypeScript and 39 focused tests passed after review.
+- [ ] Run the updated Android rules tests on Mac. This environment could not locate Java.
 
 ## Surprises & Discoveries
 
@@ -23,7 +23,7 @@ On 2026-12-21 Codex chose a full versioned list because deletes have no incremen
 
 ## Outcomes & Retrospective
 
-Local changes are implemented. API and Android validation remain blocked. Integration and deployment are outside this plan.
+Local changes are implemented. Integration and deployment are outside this plan.
 
 ## Context and Orientation
 
@@ -43,7 +43,7 @@ A matching version returns 304 without listing rows. Verify resume, deletion, se
 
 ## Idempotence and Recovery
 
-Replace the manifest only after parsing. Resume missing files even after 304. Keep the existing protected HTTP reader for cache misses and original photos.
+Replace the manifest only after parsing. Resume missing files even after 304. Cache originals on demand and keep the protected HTTP reader for misses.
 
 ## Artifacts and Notes
 

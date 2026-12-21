@@ -7,7 +7,7 @@ export type SetupPhotoManifest = { version: string; rows: SetupPhotoRow[] };
 
 export async function readSetupPhotoManifest(): Promise<SetupPhotoManifest | null> {
   try {
-    return await readNativeJson(`${HAIZEN_NATIVE_ROOT}/setup-photos/manifest`, 3000, async response => {
+    return await readNativeJson(`${HAIZEN_NATIVE_ROOT}/setup-photos/manifest`, 15_000, async response => {
       if (response.status !== 200) return null;
       const snapshot: SetupPhotoManifest = await response.json();
       if (typeof snapshot?.version !== 'string' || !snapshot.version || !Array.isArray(snapshot.rows)) return null;
@@ -23,8 +23,10 @@ export async function readSetupPhotoManifest(): Promise<SetupPhotoManifest | nul
   }
 }
 
-export function setupPhotoPage(rows: SetupPhotoRow[], params: Parameters<typeof getSetupPhotos>[0]) {
-  const { limit, offset, target } = params;
+type Params = Parameters<typeof getSetupPhotos>[0];
+
+export function setupPhotoPages(rows: SetupPhotoRow[], params: Omit<Params, 'limit' | 'offset'>) {
+  const { target } = params;
   const part = normalizeWorkInstructionPartNumber(params.partNumber);
   const term = params.q?.trim().normalize('NFKC').toLowerCase();
   // Filtering preserves the server's date, sourceModified and id tie breaks.
@@ -35,5 +37,7 @@ export function setupPhotoPage(rows: SetupPhotoRow[], params: Parameters<typeof 
       value => value?.normalize('NFKC').toLowerCase().includes(term)
     );
   });
-  return { rows: matches.slice(offset, offset + limit), limit, offset, hasMore: matches.length > offset + limit };
+  return ({ limit, offset }: Pick<Params, 'limit' | 'offset'>) => ({
+    rows: matches.slice(offset, offset + limit), limit, offset, hasMore: matches.length > offset + limit
+  });
 }

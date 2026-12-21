@@ -171,14 +171,19 @@ class LocalDataPrefetchWorker(context: Context, parameters: WorkerParameters) : 
         }
 
         internal fun <T> request(path: String, key: String, base: String = "/api/kiosk/mobile-local-data", read: (HttpURLConnection) -> T): T {
-            val connection = URL("${BuildConfig.HAIZEN_ORIGIN}$base$path").openConnection() as HttpURLConnection
+            val connection = openConnection(path, key, base)
             try {
-                connection.connectTimeout = 10_000
-                connection.readTimeout = 180_000
-                connection.instanceFollowRedirects = false
-                connection.setRequestProperty("x-client-key", key)
                 return read(connection)
             } finally { connection.disconnect() }
+        }
+
+        internal fun openConnection(path: String, key: String, base: String): HttpURLConnection {
+            val connection = URL("${BuildConfig.HAIZEN_ORIGIN}$base$path").openConnection() as HttpURLConnection
+            connection.connectTimeout = 10_000
+            connection.readTimeout = 180_000
+            connection.instanceFollowRedirects = false
+            connection.setRequestProperty("x-client-key", key)
+            return connection
         }
 
         // Periodic and immediate work have different unique names but share the same files.
@@ -199,14 +204,20 @@ class LocalDataPrefetchWorker(context: Context, parameters: WorkerParameters) : 
                 OneTimeWorkRequestBuilder<LocalDataPrefetchWorker>().setConstraints(constraints).build())
         }
 
+        fun fetchSetupPhotos(context: Context, policy: ExistingWorkPolicy = ExistingWorkPolicy.KEEP) {
+            if (clientKey(context).isNullOrBlank()) return
+            val constraints = Constraints.Builder().setRequiredNetworkType(NetworkType.UNMETERED).build()
+            WorkManager.getInstance(context).enqueueUniqueWork("setup-photos-immediate", policy,
+                OneTimeWorkRequestBuilder<SetupPhotoSyncWorker>().setConstraints(constraints).build())
+        }
+
         fun schedule(context: Context) {
             if (preferences(context).getString("client-key", null).isNullOrBlank()) return
             val constraints = Constraints.Builder().setRequiredNetworkType(NetworkType.UNMETERED).build()
             val manager = WorkManager.getInstance(context)
             manager.enqueueUniquePeriodicWork("setup-photos-periodic", ExistingPeriodicWorkPolicy.KEEP,
                 PeriodicWorkRequestBuilder<SetupPhotoSyncWorker>(15L, TimeUnit.MINUTES).setConstraints(constraints).build())
-            manager.enqueueUniqueWork("setup-photos-immediate", ExistingWorkPolicy.KEEP,
-                OneTimeWorkRequestBuilder<SetupPhotoSyncWorker>().setConstraints(constraints).build())
+            fetchSetupPhotos(context)
             manager.enqueueUniquePeriodicWork("local-data-periodic", ExistingPeriodicWorkPolicy.KEEP,
                 PeriodicWorkRequestBuilder<LocalDataPrefetchWorker>(if (BuildConfig.HAIZEN_VIEWER) 15L else 30L, TimeUnit.MINUTES).setConstraints(constraints).build())
             manager.enqueueUniqueWork("local-data-immediate", ExistingWorkPolicy.KEEP,
