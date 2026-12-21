@@ -14,7 +14,7 @@ import type { PartMeasurementTemplateItemDto } from '../../../features/part-meas
 
 const scan = vi.hoisted(() => ({ text: 'MO:２４１２２１０００９' }));
 const api = vi.hoisted(() => ({
-  schedule: vi.fn(), sessions: vi.fn(), detail: vi.fn(), authenticate: vi.fn(), autosave: vi.fn(),
+  employees: vi.fn(), schedule: vi.fn(), sessions: vi.fn(), detail: vi.fn(), authenticate: vi.fn(), autosave: vi.fn(),
   post: vi.fn(), update: vi.fn(), complete: vi.fn()
 }));
 
@@ -24,7 +24,8 @@ vi.mock('../../../api/client', async importOriginal => ({
   updateSelfInspectionEntry: api.update,
   completeSelfInspectionSession: api.complete,
   getResolvedClientKey: () => 'test',
-  getKioskEmployees: async () => [{ id: 'worker1', displayName: '佐藤' }, { id: 'worker2', displayName: '田中' }],
+  getKioskEmployees: api.employees,
+  issueSelfInspectionPaperReport: async () => ({ report: { id: 'paper1' } }),
   listSelfInspectionSessions: api.sessions,
   getSelfInspectionSession: api.detail,
   getSelfInspectionRegistrationPolicy: async () => ({ requireMeasuringInstrumentTag: false }),
@@ -77,11 +78,18 @@ function mount(path = tabletInspectionList) {
     <Routes>
       <Route path={tabletInspectionList} element={<TabletSelfInspectionList />} />
       <Route path={`${tabletInspectionList}/sessions/:sessionId`} element={<TabletSelfInspectionSession />} />
+      <Route path={`${tabletInspectionList}/record-approvals`} element={<div>承認画面</div>} />
+      <Route path={`${tabletInspectionList}/paper-reports/paper1/print`} element={<div>印刷画面</div>} />
     </Routes>
   </MemoryRouter></QueryClientProvider>);
 }
 beforeEach(() => {
   vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} });
+  api.employees.mockResolvedValue([
+    { id: 'worker1', displayName: '佐藤', department: '仙台 製造部', section: '機械課' },
+    { id: 'worker2', displayName: '田中', department: '製造部', section: '機械課' },
+    { id: 'worker3', displayName: '鈴木', department: '製造部', section: '組立課' }
+  ]);
   api.sessions.mockImplementation(async ({ status }) => ({ sessions: status === 'in_progress'
     ? [session, { ...session, id: 'two', productNo: '2412180031', fhincd: 'AX-02' }] : [] }));
   api.schedule.mockResolvedValue({ rows: [scheduleRow], hasMore: false });
@@ -119,8 +127,39 @@ it('文字キーで打った製造order・製番・品番を生産日程の検�
   expect(screen.queryByText('1字消す')).toBeNull();
   press('クリア');
   expect(screen.getByText('AX-02')).toBeInTheDocument();
-  press('2412210009');
-  expect(screen.getByRole('dialog', { name: '検査方法を選択' })).toBeInTheDocument();
+});
+
+it.each([
+  ['三島', '田中', '佐藤'],
+  ['仙台', '佐藤', '田中']
+])('%sの仕掛中の行から直接入力に進み、その工場の製造部機械課だけを表示する', async (plant, worker, other) => {
+  mount();
+  press(plant);
+  fireEvent.click(await screen.findByRole('button', { name: '2412210009' }));
+  expect(screen.queryByRole('dialog', { name: '検査方法を選択' })).toBeNull();
+  expect(await screen.findByRole('button', { name: worker })).toBeInTheDocument();
+  expect(api.detail).toHaveBeenCalledWith('one', expect.anything());
+  expect(screen.queryByRole('button', { name: other })).toBeNull();
+  expect(screen.queryByRole('button', { name: '鈴木' })).toBeNull();
+});
+
+it('選択した工場の機械課が0人なら全社員を表示する', async () => {
+  api.employees.mockResolvedValue([
+    { id: 'worker1', displayName: '佐藤', department: '仙台 製造部', section: '機械課' },
+    { id: 'worker3', displayName: '鈴木', department: '製造部', section: '組立課' }
+  ]);
+  mount(`${tabletInspectionList}/sessions/one`);
+  expect(await screen.findByRole('button', { name: '佐藤' })).toBeInTheDocument();
+  expect(button('鈴木')).toBeInTheDocument();
+});
+
+it('スキャンで仕掛中の予定が1件なら予定行IDではなく検査セッションへ直接進む', async () => {
+  api.schedule.mockResolvedValue({ rows: [{ ...scheduleRow, selfInspectionStatus: 'in_progress' }], hasMore: false });
+  mount();
+  press('製造order・製番・品番をスキャン');
+  press('scan');
+  expect(await screen.findByRole('button', { name: '作業者' })).toBeInTheDocument();
+  expect(api.detail).toHaveBeenCalledWith('one', expect.anything());
 });
 
 it('カメラの移動票を10桁に正規化し、資源未指定でも1件なら選択窓からタブレット入力へ進む', async () => {
@@ -134,6 +173,22 @@ it('カメラの移動票を10桁に正規化し、資源未指定でも1件な�
   await waitFor(() => expect(digitalInput).toBeEnabled());
   fireEvent.click(digitalInput);
   expect(await screen.findByRole('button', { name: '作業者' })).toBeInTheDocument();
+});
+
+it('記録確認・承認をタブレットの経路で開く', () => {
+  mount();
+  press('記録確認・承認');
+  expect(screen.getByText('承認画面')).toBeInTheDocument();
+});
+
+it('未開始の帳票紙印刷をタブレットの経路で開く', async () => {
+  mount();
+  press('製造order・製番・品番をスキャン');
+  press('scan');
+  const print = await screen.findByRole('button', { name: '帳票紙印刷' });
+  await waitFor(() => expect(print).toBeEnabled());
+  fireEvent.click(print);
+  expect(await screen.findByText('印刷画面')).toBeInTheDocument();
 });
 
 it('スキャンで複数の資源が該当するときは自動で選ばない', async () => {

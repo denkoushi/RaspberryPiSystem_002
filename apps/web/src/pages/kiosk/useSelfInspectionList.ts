@@ -1,10 +1,4 @@
-import {
-  useCallback,
-  useEffect,
-  useMemo,
-  useRef,
-  useState
-} from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 
 import { issueSelfInspectionPaperReport, resolveSelfInspectionNfcTagUid } from '../../api/client';
@@ -21,6 +15,7 @@ import { useKeyboardWedgeScan } from '../../features/barcode-scan';
 import { normalizeInspectionDrawingProcessGroup } from '../../features/part-measurement/inspection-drawing/inspectionDrawingCreateDraft';
 import { kioskInspectionDrawingPaperReportPrintPath } from '../../features/part-measurement/inspection-drawing/kioskInspectionDrawingRoutes';
 import { MANUFACTURING_ORDER_DIGIT_LENGTH, normalizeManufacturingOrderScanText } from '../../features/part-measurement/manufacturingOrderScan';
+import { KIOSK_SELF_INSPECTION_LIST_PATH } from '../../features/part-measurement/selfInspectionRoutes';
 import { buildProductFilterOptions, buildResourceFilterOptions, presentSelfInspectionCandidateRow, presentSelfInspectionSessionRow } from '../../features/part-measurement/selfInspectionTableModel';
 import { type SelfInspectionWorkflowTarget } from '../../features/part-measurement/SelfInspectionWorkflowModal';
 import { discardInspectorBorrowDrafts } from '../../features/part-measurement/useSelfInspectionEntryDrafts';
@@ -496,6 +491,11 @@ export function useSelfInspectionList(plant: ProductionSchedulePlant, entryPath?
       });
   }, [nameScanArmed, nfcEvent]);
 
+  const openInspectionRow = useCallback((row: SelfInspectionWorkflowTarget & { status: SelfInspectionStatus | null }) => {
+    if (!entryPath || !row.status || row.status === 'not_started') setInspectionWorkflowTarget(row);
+    else if (row.selfInspectionEntryPath) navigate(entryPath(row.selfInspectionEntryPath));
+  }, [entryPath, navigate]);
+
   useEffect(() => {
     if (!hasScannedProductFilter || (!trimmedResourceCd && !entryPath) || scheduleQuery.isFetching || resourceWipPending || paperIssueInFlight.current) return;
     if (rows.length !== 1 || resourceWipRows.length > 0 || (entryPath && (hasMore || page !== 1 || scheduleQuery.isError))) return;
@@ -503,8 +503,8 @@ export function useSelfInspectionList(plant: ProductionSchedulePlant, entryPath?
     const autoOpenKey = `${exactScannedProductNo}\0${trimmedResourceCd}\0${row.id}`;
     if (autoOpenedScanKeyRef.current === autoOpenKey) return;
     autoOpenedScanKeyRef.current = autoOpenKey;
-    setInspectionWorkflowTarget(row);
-  }, [entryPath, hasMore, page, scheduleQuery.isError, exactScannedProductNo, hasScannedProductFilter, resourceWipPending, resourceWipRows.length, rows, scheduleQuery.isFetching, trimmedResourceCd]);
+    openInspectionRow(row);
+  }, [openInspectionRow, entryPath, hasMore, page, scheduleQuery.isError, exactScannedProductNo, hasScannedProductFilter, resourceWipPending, resourceWipRows.length, rows, scheduleQuery.isFetching, trimmedResourceCd]);
 
   const handleOpenInspectionDigitalInput = useCallback(
     (target: SelfInspectionWorkflowTarget, selectedResourceCd: string) => {
@@ -547,11 +547,8 @@ export function useSelfInspectionList(plant: ProductionSchedulePlant, entryPath?
         });
         if (!paperIssueInFlight.current) return;
         setInspectionWorkflowTarget(null);
-        navigate(
-          kioskInspectionDrawingPaperReportPrintPath(paper.report.id, {
-            returnTo: inspectionPaperPrintReturnTo
-          })
-        );
+        navigate(entryPath ? entryPath(`${KIOSK_SELF_INSPECTION_LIST_PATH}/paper-reports/${paper.report.id}/print`)
+          : kioskInspectionDrawingPaperReportPrintPath(paper.report.id, { returnTo: inspectionPaperPrintReturnTo }));
       } catch (error) {
         if (paperIssueInFlight.current) window.alert(getApiErrorMessage(error, '紙帳票の発行に失敗しました。', { responseOnly: true }));
       } finally {
@@ -561,7 +558,7 @@ export function useSelfInspectionList(plant: ProductionSchedulePlant, entryPath?
         }
       }
     },
-    [inspectionPaperPrintReturnTo, navigate]
+    [entryPath, inspectionPaperPrintReturnTo, navigate]
   );
 
   const handleClear = useCallback(() => {
@@ -631,7 +628,7 @@ export function useSelfInspectionList(plant: ProductionSchedulePlant, entryPath?
     canShortenPartNumber, shortenPartNumber, canRestorePartNumber, restorePartNumber, partScanArmed,
     handleStartPartScan, hasSearchInput, isTextSearchTooShort, candidateSearchPending,
     resourceWipPending, hasListFilters, rows, page, hasMore, searchTableRows,
-    handleOpenInvalidation, setInspectionWorkflowTarget, hasScannedProductFilter,
+    handleOpenInvalidation, openInspectionRow, setInspectionWorkflowTarget, hasScannedProductFilter,
     exactScannedProductNo, scheduleQuery, setPage, wipListTruncated, wipListLimit, wipListPending,
     employeeFilter, wipTableRows, instructionTarget,
     instructionPartNumber, instructionGroupQuery, instructionManualSequence,

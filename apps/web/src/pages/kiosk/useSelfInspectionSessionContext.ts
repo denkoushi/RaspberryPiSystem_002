@@ -37,6 +37,7 @@ import { inspectorSlotStateForEntry, presentSelfInspectionInspectorSlotState } f
 import { kioskSelfInspectionSessionPath } from '../../features/part-measurement/selfInspectionRoutes';
 import { resolveSelfInspectionDrawingPanelPhase } from '../../features/part-measurement/selfInspectionSessionDrawingPanelState';
 import { resolveSelfInspectionRequiredEntryCount } from '../../features/part-measurement/selfInspectionSessionEntryCount';
+import { useSelfInspectionPath } from '../../features/part-measurement/selfInspectionTabletRoutes';
 import { usePartMeasurementDrawingBlobUrl, resolveKioskDrawingDisplayWidth } from '../../features/part-measurement/usePartMeasurementDrawingBlobUrl';
 import { useSelfInspectionEntryDrafts } from '../../features/part-measurement/useSelfInspectionEntryDrafts';
 import { useSelfInspectionGuidedFocus } from '../../features/part-measurement/useSelfInspectionGuidedFocus';
@@ -87,6 +88,7 @@ export type SelfInspectionSessionPageProps = {
 
 export function useSelfInspectionSessionContext({ mode = 'operator', sessionPath = kioskSelfInspectionSessionPath, drawingWidth, nameAuthDevice = false }: SelfInspectionSessionPageProps) {
   const isInspectorMode = mode === 'inspector';
+  const pathFor = useSelfInspectionPath();
   const navigate = useNavigate();
   const location = useLocation();
   const [searchParams] = useSearchParams();
@@ -151,7 +153,7 @@ export function useSelfInspectionSessionContext({ mode = 'operator', sessionPath
   const lastActorNfcEventKeyRef = useRef<string | null>(null);
   const isActiveRoute = useMatch(
     isInspectorMode
-      ? '/kiosk/part-measurement/self-inspection/sessions/:sessionId/inspector'
+      ? pathFor('/kiosk/part-measurement/self-inspection/sessions/:sessionId/inspector')
       : '/kiosk/part-measurement/self-inspection/sessions/:sessionId'
   );
   const nfcEvent = useNfcStream(Boolean(isActiveRoute));
@@ -234,7 +236,7 @@ export function useSelfInspectionSessionContext({ mode = 'operator', sessionPath
     session,
     selectedEntryIndex,
     nfcEvent,
-    enabled: Boolean(isActiveRoute && session && !isSessionReadOnly && activeMeasurementActorAuthentication),
+    enabled: Boolean(!nameAuthDevice && isActiveRoute && session && !isSessionReadOnly && activeMeasurementActorAuthentication),
     requireMeasuringInstrumentTag,
     ignoreEmployeeTags: true,
     onInstrumentTagResolved: handleInstrumentTagResolvedForPreUseInspection

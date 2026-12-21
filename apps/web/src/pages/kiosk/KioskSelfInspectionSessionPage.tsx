@@ -14,6 +14,7 @@ import { SelfInspectionOutOfToleranceControl } from '../../features/part-measure
 import { KIOSK_SELF_INSPECTION_LIST_PATH } from '../../features/part-measurement/selfInspectionRoutes';
 import { selfInspectionDrawingZoomEnabled } from '../../features/part-measurement/selfInspectionSessionDrawingPanelState';
 import { SelfInspectionSessionHeader } from '../../features/part-measurement/SelfInspectionSessionHeader';
+import { useSelfInspectionPath } from '../../features/part-measurement/selfInspectionTabletRoutes';
 
 import { useSelfInspectionSessionActions } from './useSelfInspectionSessionActions';
 import { useSelfInspectionSessionContext } from './useSelfInspectionSessionContext';
@@ -22,6 +23,7 @@ import type { SelfInspectionSessionPageProps } from './useSelfInspectionSessionC
 
 export function KioskSelfInspectionSessionPage(props: SelfInspectionSessionPageProps) {
   const sessionContext = useSelfInspectionSessionContext(props);
+  const pathFor = useSelfInspectionPath();
   const {
     resolvedSessionId, resolveMutation, startState, resolveError, sessionQuery, session,
     isSessionIdentityReady, isInspectorMode, requiredEntryCount, measurementActorLabel,
@@ -50,7 +52,7 @@ export function KioskSelfInspectionSessionPage(props: SelfInspectionSessionPageP
     isSavingEntry, inspectorActionsBlocked, saveInspectorJudgements, saveActionState,
     persistCurrentEntry, completeActionState, completeActionHint, completeSession,
     measurementStatusOverrides,
-  } = useSelfInspectionSessionActions(sessionContext);
+  } = useSelfInspectionSessionActions(sessionContext, pathFor(KIOSK_SELF_INSPECTION_LIST_PATH));
 
   if (!resolvedSessionId && resolveMutation.isPending) {
     return <div className="flex min-h-0 flex-1 items-center justify-center bg-slate-900 text-white">セッション作成中…</div>;
@@ -76,7 +78,7 @@ export function KioskSelfInspectionSessionPage(props: SelfInspectionSessionPageP
     return (
       <div className="flex min-h-0 flex-1 flex-col items-center justify-center gap-3 bg-slate-900 p-4 text-center text-amber-200">
         <p role="alert">検査記録を表示できません。</p>
-        <SelfInspectionKioskButton size="compact" onClick={() => navigate(KIOSK_SELF_INSPECTION_LIST_PATH)}>
+        <SelfInspectionKioskButton size="compact" onClick={() => navigate(pathFor(KIOSK_SELF_INSPECTION_LIST_PATH))}>
           一覧へ
         </SelfInspectionKioskButton>
       </div>
@@ -120,7 +122,7 @@ export function KioskSelfInspectionSessionPage(props: SelfInspectionSessionPageP
           fitToView();
         }}
         onResumeGuide={resumeGuided}
-        onBackToList={() => navigate(KIOSK_SELF_INSPECTION_LIST_PATH)}
+        onBackToList={() => navigate(pathFor(KIOSK_SELF_INSPECTION_LIST_PATH))}
         onReset={isInspectorMode ? undefined : () => setResetPhase('destructive')}
         resetDisabled={resetDisabled}
         workbenchCameraEnabled={workbenchCameraEnabled}

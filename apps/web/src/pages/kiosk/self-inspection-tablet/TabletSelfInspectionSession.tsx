@@ -5,6 +5,7 @@ import { useParams } from 'react-router-dom';
 import { api, getResolvedClientKey, type SelfInspectionMeasurementActorAuthenticationDto } from '../../../api/client';
 import { useKioskEmployees } from '../../../api/hooks';
 import { ConfirmDialog } from '../../../components/ui/ConfirmDialog';
+import { useKioskPlant } from '../../../features/kiosk/plant/useKioskPlant';
 import { useTabletDrawingRotation } from '../../../features/part-measurement/inspection-drawing/tabletInspectionDrawingRoutes';
 import { SelfInspectionAutosaveBadge } from '../../../features/part-measurement/SelfInspectionAutosaveBadge';
 import { listSelfInspectionEntrySlots } from '../../../features/part-measurement/selfInspectionEntrySlots';
@@ -32,6 +33,12 @@ function WorkerPicker({ sessionId, onAuthenticated }: {
   const [open, setOpen] = useState(true);
   const clientKey = getResolvedClientKey();
   const employees = useKioskEmployees(clientKey);
+  const [plant] = useKioskPlant();
+  const workers = useMemo(() => {
+    const department = plant === 'sendai' ? '仙台 製造部' : '製造部';
+    const matches = employees.data?.filter(worker => worker.department === department && worker.section === '機械課');
+    return matches?.length ? matches : employees.data;
+  }, [employees.data, plant]);
   const confirm = useMutation({
     mutationFn: async (employeeId: string) => {
       const { data } = await api.post<{ authentication: Authentication }>(
@@ -46,7 +53,7 @@ function WorkerPicker({ sessionId, onAuthenticated }: {
       <button className="text-lg font-bold text-cyan-200" aria-expanded={open} onClick={() => setOpen(!open)}>作業者</button>
       {confirm.isError && <p role="alert">{getSelfInspectionApiErrorMessage(confirm.error, '作業者の確認に失敗しました。')}</p>}
       {open && <div className="grid grid-cols-3 gap-2 overflow-y-auto">
-        {employees.data?.map(worker => <button className="tsi-btn" key={worker.id}
+        {workers?.map(worker => <button className="tsi-btn" key={worker.id}
           disabled={confirm.isPending} onClick={() => confirm.mutate(worker.id, { onSuccess: onAuthenticated })}>{worker.displayName}</button>)}
       </div>}
     </div>
