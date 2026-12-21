@@ -51,7 +51,7 @@ export function revisionMap(result: BoardRevisionInput, expected = false) {
   const alternate = expected ? result.expectedAlternatePartKeys : result.alternatePartKeys;
   if (order) revisions['seiban:order'] = JSON.stringify(order);
   if (checks) revisions['seiban:checks'] = setRevision(checks);
-  if (alternate) revisions['seiban:alternate'] = setRevision(alternate);
+  if (alternate) revisions['seiban:alternate'] = JSON.stringify(alternate);
   return revisions;
 }
 

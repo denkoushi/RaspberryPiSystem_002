@@ -22,8 +22,9 @@ export function planningBoardWriter(afterBoardWrite: (siteKey: string) => Promis
         if (operationType === 'first-process-arrival') z.object({ overrideVersion: z.number(), expectedFirstProcessState: z.string().nullable() }).parse(body);
         if (operationType.startsWith('seiban-')) {
           const list = z.array(z.string());
-          const expected = z.object({ expectedSeibanOrder: list, expectedUncheckedFseibans: list, alternateChange: z.object({}).optional() }).parse(body);
-          if (expected.alternateChange) z.object({ expectedAlternatePartKeys: list }).parse(body);
+          const expected = z.object({ expectedSeibanOrder: list, expectedUncheckedFseibans: list,
+            alternateChange: z.object({}).optional(), alternateOrder: z.object({}).optional() }).parse(body);
+          if (expected.alternateChange || expected.alternateOrder) z.object({ expectedAlternatePartKeys: list }).parse(body);
         }
         if (operationType === 'overrides' || operationType === 'resource-move') {
           const version = z.object({ overrideVersion: z.number() });

@@ -5,7 +5,7 @@ import { assertLaneRevisions, planningBarResource, savedPlanningLaneRevisions } 
 import { savedItemsWithLaterBars } from './saved-items.js';
 import { readOverrideLanes, type CheckedLanes } from './override-lanes.js';
 import { assertSeibanWriteRevision } from './seiban-write-revision.js';
-import { GRINDING_PLANNING_BOARD_RESOURCE_ORDER_ITEM_LIMIT, planningBoardRankBand, savedPlanningBoardAlternateRank } from '@raspi-system/shared-types';
+import { alternateOrderUnchanged, GRINDING_PLANNING_BOARD_RESOURCE_ORDER_ITEM_LIMIT, planningBoardRankBand, reorderAlternatePartKeys, savedPlanningBoardAlternateRank } from '@raspi-system/shared-types';
 import { discoverSourceRows } from './write-source.js';
 import { assertWritablePlanningItemIds } from '../missing-standard-hours-process.js';
 import { clearedTestBarMount, hasPlanningTestBars, readPlanningLaneResource, readPlanningLanes, readPlanningTestBars, reorderPlanningTestBarLane } from './test-bars.js';
@@ -556,19 +556,21 @@ export async function updateGrindingPlanningBoardSeibanChecks(params: GrindingPl
       const save = async () => {
         const current = await lockState(client, params.siteKey);
         await assertSeibanWriteRevision(client, current, params);
-        if (params.alternateChange) {
-          const registered = new Set(stateOrder(current));
+        if (params.alternateOrder) {
           const previous = stateAlternatePartKeys(current);
-          const keys = new Set(previous);
+          if (params.alternateOrder.expectedKeys && !alternateOrderUnchanged(previous, params.alternateOrder.expectedKeys)) throw new ApiError(409, '交互の並びが更新されています。再読み込みしてください', undefined, 'STALE_PLANNING_BOARD_ORDER');
+          const alternatePartKeys = reorderAlternatePartKeys(previous, params.alternateOrder.keys, stateOrder(current));
+          return alternatePartKeys.every((key, index) => key === previous[index]) ? current
+            : client.productionScheduleGrindingPlanningBoardState.update({ where: { id: current.id }, data: { alternatePartKeys, version: { increment: 1 } } });
+        }
+        if (params.alternateChange) {
+          const registered = new Set(stateOrder(current)), previous = stateAlternatePartKeys(current), keys = new Set(previous);
           for (const key of params.alternateChange.keys) {
             if (!registered.has(JSON.parse(key)[0])) continue;
-            if (params.alternateChange.checked) keys.add(key);
-            else keys.delete(key);
+            if (params.alternateChange.checked) keys.add(key); else keys.delete(key);
           }
-          if (keys.size === previous.length) return current;
-          return client.productionScheduleGrindingPlanningBoardState.update({
-            where: { id: current.id }, data: { alternatePartKeys: [...keys], version: { increment: 1 } }
-          });
+          return keys.size === previous.length ? current
+            : client.productionScheduleGrindingPlanningBoardState.update({ where: { id: current.id }, data: { alternatePartKeys: [...keys], version: { increment: 1 } } });
         }
         const requested = new Set(normalizeUniqueFseibans(params.uncheckedFseibans));
         const uncheckedFseibans = stateOrder(current).filter((fseiban) => requested.has(fseiban));

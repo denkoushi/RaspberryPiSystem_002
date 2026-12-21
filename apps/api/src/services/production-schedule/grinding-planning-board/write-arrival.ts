@@ -9,7 +9,7 @@ import { acquireProductionScheduleParentRowLockInTransaction } from '../order-as
 import { getResourceCategoryPolicy } from '../policies/resource-category-policy.service.js';
 import { enrichRowsWithProcessArrival } from '../process-arrival.service.js';
 import { acquireSessakuPieceLogicalLocks } from '../sessaku-pieces/piece-key.js';
-import { assertItemRevision, planningBoardArrivalDate } from './shared.js';
+import { assertItemRevision, planningBoardArrivalDate, resolveFirstProcessState } from './shared.js';
 import { ensurePlanningBoardState, lockState } from './state.js';
 import { readLivePieceKeys, resolveCurrentProjectionInTransaction } from './write.js';
 import { discoverSourceRows } from './write-source.js';
@@ -109,15 +109,14 @@ export async function updateGrindingPlanningBoardFirstProcessArrival(params: Gri
         where: { ...key, itemKey: { in: item.parentItemId ? [item.itemId, item.parentItemId] : [item.itemId] } },
         orderBy: { recordedAt: 'desc' }, select: { state: true, recordedAt: true }
       });
-      let state = manual?.state ?? null;
-      // A later placement or successful verification supersedes an exclusion, as on the board read.
       const product = item.productNo.trim();
-      if (manual && state === 'excluded' && product && (
-        await client.orderPlacementBranchState.findFirst({ where: { slipKind: 'manufacturing_order',
-          manufacturingOrderBarcodeRaw: product, updatedAt: { gt: manual.recordedAt } }, select: { updatedAt: true } }) ||
-        await client.mobileSlipVerifyRecord.findFirst({ where: { outcome: 'match', transferOrderBarcodeRaw: product,
-          verifiedAt: { gt: manual.recordedAt } }, select: { verifiedAt: true } })
-      )) state = null;
+      const [latestPlaced, latestVerified] = manual?.state === 'excluded' && product ? await Promise.all([
+        client.orderPlacementBranchState.findFirst({ where: { slipKind: 'manufacturing_order',
+          manufacturingOrderBarcodeRaw: product }, orderBy: { updatedAt: 'desc' }, select: { updatedAt: true } }),
+        client.mobileSlipVerifyRecord.findFirst({ where: { outcome: 'match', transferOrderBarcodeRaw: product },
+          orderBy: { verifiedAt: 'desc' }, select: { verifiedAt: true } })
+      ]) : [null, null];
+      const state = resolveFirstProcessState(manual, latestPlaced?.updatedAt, latestVerified?.verifiedAt);
       if (state !== params.expectedFirstProcessState) {
         throw new BoardRevisionError('初工程到着状態が更新されています', 'STALE_PLANNING_BOARD', 'first-process-arrival:' + item.itemId, JSON.stringify(state));
       }

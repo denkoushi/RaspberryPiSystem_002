@@ -8,19 +8,20 @@ import { assertBoardRevision, readStateUncheckedFseibans, stateOrder, stateAlter
 
 export async function assertSeibanWriteRevision(client: Prisma.TransactionClient, current: PlanningState,
   params: { sourceRevision: string; expectedSeibanOrder?: string[]; expectedUncheckedFseibans?: string[];
-    alternateChange?: unknown; expectedAlternatePartKeys?: string[] }) {
+    alternateChange?: unknown; alternateOrder?: unknown; expectedAlternatePartKeys?: string[] }) {
   if (!params.expectedSeibanOrder) assertBoardRevision(params.sourceRevision, current);
   else {
-    if (!params.expectedUncheckedFseibans || (params.alternateChange && !params.expectedAlternatePartKeys)) {
+    const expectsAlternate = Boolean(params.alternateChange || params.alternateOrder);
+    if (!params.expectedUncheckedFseibans || (expectsAlternate && !params.expectedAlternatePartKeys)) {
       throw new ApiError(400, '製番チェックの期待値が必要です');
     }
     const order = JSON.stringify(stateOrder(current));
     if (order !== JSON.stringify(params.expectedSeibanOrder)) {
       throw new BoardRevisionError('製番順が更新されています', 'STALE_PLANNING_BOARD', 'seiban:order', order);
     }
-    if (params.alternateChange && params.expectedAlternatePartKeys) {
-      const alternate = setRevision(stateAlternatePartKeys(current));
-      if (alternate !== setRevision(params.expectedAlternatePartKeys)) {
+    if (expectsAlternate && params.expectedAlternatePartKeys) {
+      const alternate = JSON.stringify(stateAlternatePartKeys(current));
+      if (alternate !== JSON.stringify(params.expectedAlternatePartKeys)) {
         throw new BoardRevisionError('交互チェックが更新されています', 'STALE_PLANNING_BOARD', 'seiban:alternate', alternate);
       }
     }

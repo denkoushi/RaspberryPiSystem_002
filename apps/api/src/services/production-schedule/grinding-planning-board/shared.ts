@@ -2,7 +2,7 @@ import { PLANNING_BOARD_MAX_DUE_OFFSET_DAYS, uniqueNonEmpty } from '@raspi-syste
 import { z } from 'zod';
 import type { SessakuPieceSet } from '../sessaku-pieces/piece-key.js';
 import { Prisma, type ProductionScheduleGrindingPlanningBoardOverride } from '@prisma/client';
-import type { GrindingPlanningBoardScheduleSource, GrindingPlanningBoardResourceMinutesResponse, GrindingPlanningBoardCategory, GrindingPlanningBoardDueRequest, GrindingPlanningBoardItem, GrindingPlanningBoardLoad, GrindingPlanningBoardResponse, GrindingPlanningBoardSpecialDueKind, GrindingPlanningBoardView } from '@raspi-system/shared-types';
+import type { GrindingPlanningBoardFirstProcessState, GrindingPlanningBoardScheduleSource, GrindingPlanningBoardResourceMinutesResponse, GrindingPlanningBoardCategory, GrindingPlanningBoardDueRequest, GrindingPlanningBoardItem, GrindingPlanningBoardLoad, GrindingPlanningBoardResponse, GrindingPlanningBoardSpecialDueKind, GrindingPlanningBoardView } from '@raspi-system/shared-types';
 import { ApiError } from '../../../lib/errors.js';
 import { BoardRevisionError } from './board-revision-error.js';
 import { prisma } from '../../../lib/prisma.js';
@@ -27,6 +27,7 @@ export const alternateChangeSchema = z.object({
   })).min(1).max(2000),
   checked: z.boolean()
 });
+export const alternateOrderSchema = z.object({ keys: alternateChangeSchema.shape.keys, expectedKeys: alternateChangeSchema.shape.keys.optional() });
 export type AlternateChange = z.infer<typeof alternateChangeSchema>;
 
 export const DEFAULT_PAGE_SIZE = 160;
@@ -261,6 +262,21 @@ export type AppliedOverrides = {
 
 export function planningBoardArrivalDate(now = new Date()): string {
   return new Date(now.getTime() + 9 * 60 * 60 * 1000).toISOString().slice(0, 10);
+}
+
+/** Shared between board reads and optimistic-lock checks so first-process arrival expectations always match the viewed state. */
+export function resolveFirstProcessState(
+  manual: { state: string; recordedAt: Date } | null | undefined,
+  latestPlacedAt: Date | null | undefined,
+  latestVerifiedAt: Date | null | undefined
+): GrindingPlanningBoardFirstProcessState | null {
+  if (!manual) return null;
+  if (manual.state === 'arrived') return 'arrived';
+  if (manual.state !== 'excluded') return null;
+  const recordedMs = manual.recordedAt.getTime();
+  const newerPlacement = (latestPlacedAt != null && latestPlacedAt.getTime() > recordedMs) ||
+    (latestVerifiedAt != null && latestVerifiedAt.getTime() > recordedMs);
+  return newerPlacement ? null : 'excluded';
 }
 
 export const grindingPlanningBoardDueSourceSchema = z.enum(['excel', 'scaw']).default('excel');

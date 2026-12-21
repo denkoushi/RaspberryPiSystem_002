@@ -3,6 +3,7 @@ import { describe, expect, it, vi } from 'vitest';
 
 import { usePlanningBoardUnitOpMutation } from './gantt/usePlanningBoardUnitOpMutation';
 import { passThroughPlanningBoardWriteGate } from './offline/planningBoardWriteGate';
+import { planningBoardCheckWrite } from './planningBoardCheckWrite';
 import { PLANNING_BOARD_REFRESH_TIMEOUT_MS } from './planningBoardWriteRecovery';
 import { usePlanningBoardWriteQueue } from './usePlanningBoardWriteQueue';
 
@@ -41,6 +42,17 @@ function setup(laneRevisions?: Record<string, string>) {
   return { ...hook, save, requests, refresh, onError, failed, change, saved };
 }
 describe('planning board background writes', () => {
+  it('previews and sends the complete visible alternate order', async () => {
+    const key = (name: string) => JSON.stringify(['a', name, '1', '021']);
+    const alternateOrder = { keys: [key('Z'), key('A')] };
+    const saveChecks = vi.fn().mockResolvedValue({ sourceRevision: 'next' });
+    const write = planningBoardCheckWrite({ uncheckedFseibans: [], nextUncheckedFseibans: [], alternateOrder, saveChecks, onChecked: vi.fn() });
+    const display = { items: [], order: ['a'], uncheckedFseibans: [], alternatePartKeys: ['A', 'X', 'Z'].map(key) };
+    expect(write.apply(display).alternatePartKeys).toEqual(['Z', 'X', 'A'].map(key));
+    await write.save({ sourceRevision: 'current', order: ['a'], item: item => item, laneGuard: () => ({}) });
+    expect(saveChecks).toHaveBeenCalledWith({ sourceRevision: 'current', uncheckedFseibans: [], alternateOrder });
+  });
+
   it('keeps saved ranks and guards the next write with the acknowledged revisions without a read', async () => {
     const h = setup({ '305': 'old' });
     h.change('a', 2, false, true);

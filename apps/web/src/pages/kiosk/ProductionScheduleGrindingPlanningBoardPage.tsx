@@ -619,8 +619,8 @@ export function PlanningBoardPage() {
     }, offline.displayedAt);
   });
   const scheduleSplitRefresh = usePlanningBoardSplitRefresh(`${rankScopeKey}:${dueSource}`, boardRefreshPaused || offline.frozen, boardQuery.refetch, gantt.unitSplitEnabledByResource);
-  const persistChecks = (nextUncheckedFseibans: string[], alternateChange?: PlanningBoardAlternateChange) => { if (!gate.attemptLocal() || !data || interactionLocked || writeBlocked) return;
-    enqueueWrite(planningBoardCheckWrite({ sourceRevision, uncheckedFseibans, nextUncheckedFseibans, alternateChange, saveChecks: updateChecks.mutateAsync, onChecked: scheduleSplitRefresh })); };
+  const persistChecks = (nextUncheckedFseibans: string[], alternateChange?: PlanningBoardAlternateChange, alternateOrder?: { keys: string[]; expectedKeys: string[] }) => { if (!gate.attemptLocal() || !data || interactionLocked || writeBlocked) return;
+    enqueueWrite(planningBoardCheckWrite({ sourceRevision, uncheckedFseibans, nextUncheckedFseibans, alternateChange, alternateOrder, saveChecks: updateChecks.mutateAsync, onChecked: scheduleSplitRefresh })); };
   const changeSingleResource = (resource: string | null) => { if (resource) setView('resource'); gantt.changeSingleResource(resource); };
 
   const { refreshAfterOrderConflict, addSeibans, addSeiban, moveSeiban } = createPlanningBoardSeibanActions({
@@ -634,11 +634,7 @@ export function PlanningBoardPage() {
   const returnFromFocus = useCallback(() => setFocusedFseiban(null), [setFocusedFseiban]);
   const toggleFocusAll = useCallback((selected: boolean) => toggleAll(focusItems, selected), [focusItems, toggleAll]);
   const paneActionsBySeiban = useMemo(() => {
-    const actions = new Map<string, {
-      onToggleOpen: () => void;
-      onFocus: () => void;
-      onToggleAll: (selected: boolean) => void;
-    }>();
+    const actions = new Map<string, { onToggleOpen: () => void; onFocus: () => void; onToggleAll: (selected: boolean) => void }>();
     for (const [fseiban, group] of itemsBySeiban) {
       actions.set(fseiban, {
         onToggleOpen: () => setOpenFseibans((current) => {
@@ -761,7 +757,7 @@ export function PlanningBoardPage() {
         ref={drawerRef}
         plant={plant}
         category={category} cutting={category === 'cutting' ? { items: displayItems, allocation, resources: gantt.singleResourceLanes, resourceCd: gantt.singleResourceCd, resourceNameMap: resourcesQuery.data?.resourceNameMap ?? {},
-          resourceLocked: Boolean(orderPreview) || offline.frozen, onResourceChange: changeSingleResource, alternatePartKeys, onAlternateChange: (keys, checked) => persistChecks(uncheckedFseibans, { keys, checked }) } : undefined}
+          resourceLocked: Boolean(orderPreview) || offline.frozen, onResourceChange: changeSingleResource, alternatePartKeys, onAlternateChange: (keys, checked) => persistChecks(uncheckedFseibans, { keys, checked }), onAlternateOrder: (keys, expectedKeys) => persistChecks(uncheckedFseibans, undefined, { keys, expectedKeys }) } : undefined}
         registeredFseibans={drawerFseibans}
         searchItems={displayItems}
         selectedFseibans={activeFseibans}

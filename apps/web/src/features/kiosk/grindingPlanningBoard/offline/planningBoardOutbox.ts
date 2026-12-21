@@ -1,4 +1,4 @@
-import { grindingPlanningBoardLaneKey, classifyPlanningBoardConflict, PLANNING_BOARD_OPERATION_LEDGER_RETENTION_MS } from '@raspi-system/shared-types';
+import { grindingPlanningBoardLaneKey, classifyPlanningBoardConflict, PLANNING_BOARD_OPERATION_LEDGER_RETENTION_MS, reorderAlternatePartKeys } from '@raspi-system/shared-types';
 import { openDB } from 'idb';
 
 import { applyOptimisticOverride } from '../planningBoardPageModel';
@@ -21,6 +21,7 @@ type BaseQuery = { view: string; completionFilter: string; dueSource: string };
 export type Confirmed = Scope & { board: Board } & Partial<Pick<BaseQuery, 'completionFilter' | 'dueSource'>>;
 export const scopeKey = (s: Scope) => JSON.stringify([s.devicePartition, s.siteKey, s.plant, s.scheduleSource, s.category]);
 const sameScope = (a: Scope, b: Scope) => scopeKey(a) === scopeKey(b);
+const jstArrivalDate = (createdAt: number) => new Date(createdAt + 9 * 3600000).toISOString().slice(0, 10);
 
 export function project(confirmed: Confirmed, operations: readonly Operation[]): Board {
   const seen = new Set<string>();
@@ -34,8 +35,10 @@ export function project(confirmed: Confirmed, operations: readonly Operation[]):
       board = { ...board, registeredFseibans: order, seibanOrder: order,
         uncheckedFseibans: (op.payload.expectedUncheckedFseibans ?? board.uncheckedFseibans).filter(id => order.includes(id)) };
     } else if (op.operationType === 'seiban-checks') {
-      const { uncheckedFseibans, alternateChange } = op.payload;
-      if (alternateChange) {
+      const { uncheckedFseibans, alternateChange, alternateOrder } = op.payload;
+      if (alternateOrder) {
+        board = { ...board, alternatePartKeys: reorderAlternatePartKeys(board.alternatePartKeys ?? [], alternateOrder.keys, board.registeredFseibans) };
+      } else if (alternateChange) {
         const keys = new Set(board.alternatePartKeys);
         for (const key of alternateChange.keys) {
           if (alternateChange.checked) keys.add(key); else keys.delete(key);
@@ -48,7 +51,7 @@ export function project(confirmed: Confirmed, operations: readonly Operation[]):
       board = { ...board, items: board.items.map(shift), testBars: board.testBars?.map(shift) };
     } else if (op.operationType === 'arrival') {
       const { itemId, recorded } = op.payload;
-      const date = new Date(op.createdAt + 9 * 3600000).toISOString().slice(0, 10);
+      const date = jstArrivalDate(op.createdAt);
       board = { ...board, items: board.items.map(i => i.itemId !== itemId ? i : { ...i,
         manualArrivalDate: recorded ? i.manualArrivalDate ?? date : null, arrived: recorded || Boolean(i.arrivedWithoutManual) }) };
     } else if (op.operationType === 'first-process-arrival') {
@@ -172,9 +175,13 @@ function advance(next: Operation, prior: Operation, result: Result, base: Board,
           JSON.stringify(payload.expectedUncheckedFseibans) === JSON.stringify(before.expectedUncheckedFseibans)) {
         payload.expectedUncheckedFseibans = result.uncheckedFseibans;
       }
-      if ('alternateChange' in payload && result.alternatePartKeys && before.expectedAlternatePartKeys &&
+      if (('alternateChange' in payload || 'alternateOrder' in payload) && result.alternatePartKeys && before.expectedAlternatePartKeys &&
           JSON.stringify(payload.expectedAlternatePartKeys) === JSON.stringify(before.expectedAlternatePartKeys)) {
         payload.expectedAlternatePartKeys = result.alternatePartKeys;
+        if ('alternateOrder' in payload && payload.alternateOrder?.expectedKeys) {
+          const wanted = new Set(payload.alternateOrder.expectedKeys);
+          payload.alternateOrder.expectedKeys = result.alternatePartKeys.filter(key => wanted.has(key));
+        }
       }
     }
   } else if ('sourceRevision' in p && p.sourceRevision === prior.expected.sourceRevision) {
@@ -212,7 +219,7 @@ function advance(next: Operation, prior: Operation, result: Result, base: Board,
     if (!provedByExpected && !provedByLaneRankStep) continue;
     if (next.operationType === 'arrival' && prior.operationType === 'arrival' && row.kind !== 'test' &&
         row.manualArrivalDate !== undefined && prior.expected.expectedManualArrivalDate !== undefined) {
-      const date = new Date(prior.createdAt + 9 * 3600000).toISOString().slice(0, 10);
+      const date = jstArrivalDate(prior.createdAt);
       const projected = prior.payload.recorded ? prior.expected.expectedManualArrivalDate ?? date : null;
       if (next.payload.expectedManualArrivalDate === prior.expected.expectedManualArrivalDate ||
           next.payload.expectedManualArrivalDate === projected) next.payload.expectedManualArrivalDate = row.manualArrivalDate;
@@ -295,7 +302,7 @@ export function createPlanningBoardOutbox(devicePartition: string, options: {
     const now = Date.now();
     if (request.operationType === 'seiban-order' || request.operationType === 'seiban-checks') {
       request.payload.expectedSeibanOrder ??= board.registeredFseibans;
-      if (request.operationType === 'seiban-checks' && request.payload.alternateChange) {
+      if (request.operationType === 'seiban-checks' && (request.payload.alternateChange || request.payload.alternateOrder)) {
         request.payload.expectedAlternatePartKeys ??= board.alternatePartKeys ?? [];
       }
     }

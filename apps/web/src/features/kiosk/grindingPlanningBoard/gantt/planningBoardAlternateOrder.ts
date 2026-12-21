@@ -46,7 +46,24 @@ export function addAlternatePart(parts: Map<string, AlternatePart>, item: Grindi
   else part.units.set(unit, [item]);
 }
 
-export function compareAlternateParts(a: AlternatePart, b: AlternatePart) {
+export function alternatePartRanks(keys: readonly string[] = []) {
+  const ranks = new Map<string, number>();
+  keys.forEach((key, index) => {
+    if (!ranks.has(key)) ranks.set(key, index);
+  });
+  return ranks;
+}
+
+export function moveAlternatePart(keys: readonly string[], index: number, step: -1 | 1) {
+  const next = [...keys];
+  next[index] = keys[index + step]!;
+  next[index + step] = keys[index]!;
+  return next;
+}
+
+export function compareAlternateParts(a: AlternatePart, b: AlternatePart, ranks: ReadonlyMap<string, number>) {
+  const difference = (ranks.get(a.key) ?? Infinity) - (ranks.get(b.key) ?? Infinity);
+  if (difference) return difference;
   return a.item.productNo.localeCompare(b.item.productNo, 'ja') ||
     a.item.fhincd.localeCompare(b.item.fhincd, 'ja') || a.resource.localeCompare(b.resource) ||
     a.key.localeCompare(b.key);
@@ -55,7 +72,7 @@ export function compareAlternateParts(a: AlternatePart, b: AlternatePart) {
 /** Fixed slots keep their lane indices while selected units form a single block. */
 export function alternateLane<T extends GrindingPlanningBoardBar>(
   lane: readonly T[], resource: string, seibanRanks: ReadonlyMap<string, number>,
-  selected: ReadonlySet<string>, visible: (item: GrindingPlanningBoardItem) => boolean
+  selected: ReadonlyMap<string, number>, visible: (item: GrindingPlanningBoardItem) => boolean
 ): readonly T[] {
   const parts = new Map<string, AlternatePart>();
   const slots: number[] = [];
@@ -71,7 +88,7 @@ export function alternateLane<T extends GrindingPlanningBoardBar>(
   if (parts.size < 2) return lane;
   const checked = [...parts.values()].sort((a, b) =>
     (seibanRanks.get(a.item.fseiban) ?? Infinity) - (seibanRanks.get(b.item.fseiban) ?? Infinity) ||
-    a.item.fseiban.localeCompare(b.item.fseiban, 'ja') || compareAlternateParts(a, b));
+    a.item.fseiban.localeCompare(b.item.fseiban, 'ja') || compareAlternateParts(a, b, selected));
 
   const compareUnits = (a: GrindingPlanningBoardItem, b: GrindingPlanningBoardItem) =>
     compareProcessOrder(a.processOrder, b.processOrder) || comparePlanningBoardPieceSlot(a, b) ||
@@ -100,7 +117,7 @@ export type LaneSelection = Pick<GanttLayoutOptions, 'seibanOrder' | 'allocation
 export function laneAlternation(options: LaneSelection) {
   if (!options.alternatePartKeys?.length || options.allocation !== 'alternate' || options.category === 'grinding') return;
   const ranks = new Map(options.seibanOrder.map((seiban, index) => [seiban, index]));
-  const selected = new Set(options.alternatePartKeys);
+  const selected = alternatePartRanks(options.alternatePartKeys);
   return <T extends GrindingPlanningBoardBar>(lane: readonly T[], resource: string) => alternateLane(lane, resource, ranks, selected,
     item => (!options.activeFseibans || options.activeFseibans.has(item.fseiban)) && isVisibleByArrival(item, Boolean(options.arrivalFilterEnabled)));
 }
