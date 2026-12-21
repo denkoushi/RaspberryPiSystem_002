@@ -57,7 +57,7 @@ export function unavailable(error: unknown): boolean {
 }
 const instructions = { changes: changesPrompt, security: securityPrompt, errors: errorsPrompt };
 // Change reviews ask for low items too: a model told to omit speculation returned nothing for real defects.
-// The nightly report drops the low items; see SecurityReviewService.
+// The nightly report lists the low items as well.
 const scope = {
   changes: { rule: 'Include low severity items if they are real. Omit style, test-only issues, and known findings. Each field must be at most 300 characters; at most 8 findings.', severity: 'high|medium|low', empty: 'no issue is found' },
   other: { rule: 'Report only medium/high issues with concrete impact. Omit style, generic hardening wishes, speculation, and known findings. Each field must be at most 200 characters; at most 5 findings.', severity: 'high|medium', empty: 'no medium/high issue is found' },

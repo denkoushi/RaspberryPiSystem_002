@@ -190,10 +190,8 @@ export class SecurityReviewService {
     const included: { filename: string; result: QueueResult }[] = [];
     try {
       for (const entry of await readQueueResults(root)) {
-        // Change reviews also ask for low items; the nightly report keeps only medium/high.
-        const reported = entry.result.findings.filter(item => item.severity === 'high' || item.severity === 'medium');
-        if (report.findings.length + reported.length > 10000) break;
-        report.findings.push(...reported);
+        if (report.findings.length + entry.result.findings.length > 10000) break;
+        report.findings.push(...entry.result.findings);
         included.push(entry);
         if (entry.result.status === 'failed') report.status = 'partial';
       }
