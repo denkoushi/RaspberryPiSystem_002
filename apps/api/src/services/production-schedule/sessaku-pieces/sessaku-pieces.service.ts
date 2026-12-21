@@ -1,3 +1,4 @@
+import { assertRevision, capturePieceRevisions, pieceTransaction, stalePiece } from './piece-operation-ledger.js';
 import { resolvePieceOverrideBase } from '../grinding-planning-board/piece-override-base.js';
 import { deletePieceArrivalsOf, deletePiecesWithRecords } from './piece-board-records.js';
 import { mutateSessakuPieceOperationConfiguration } from './piece-op-configuration.js';
@@ -8,17 +9,16 @@ import { isAutoUnitSplitBusyError } from './piece-db-error.js';
 import { isFirstAutoUnitSplitProcess } from './auto-unit-split-candidates.js';
 import { readOperationDefinitionPieceKeys, readPieceOperationNumbers, syncWholePieceOperationCompletions } from './piece-operation-definitions.js';
 import { getGrindingPlanningBoardResourceCapacity } from '../grinding-planning-board-resource-capacity.service.js';
-import { isPlanningBoardUnitSplitEnabled } from '@raspi-system/shared-types';
 import { getGrindingPlanningBoardResourceMinutes, resourcePartOpMinutesSchema } from '../grinding-planning-board-resource-minutes.service.js';
 import { sessakuPieceCompletionSchema } from './sessaku-pieces.schemas.js';
 import { readLaterProcesses, assertLaterProcessesEditable, nonGrindingLaterProcesses, type LaterProcess } from './piece-later-processes.js';
 import { runSessakuPieceOperation, readLaterPieceAuditSnapshots, collectLaterPiecePropagationAudits, pieceTimingStage, type PieceAuditContext, type PieceOperationTiming } from './piece-audit.js';
 import { acquireFkojunstStatusMailCriticalTransactionLock } from '../fkojunst-status-mail-critical-lock.js';
 import { prelockOrderAssignmentReleaseSlots } from '../order-assignment/order-assignment-release.repository.js';
-import { randomUUID } from 'node:crypto';
 import { AsyncLocalStorage } from 'node:async_hooks';
+import { randomUUID } from 'node:crypto';
 import { Prisma } from '@prisma/client';
-import type { GrindingPlanningBoardItem, SessakuPieceCompletionRequest, SessakuPiecesMergeRequest, SessakuPiecesMutationResponse, SessakuPiecesSplitRequest, SessakuPieceOpSplitRequest, SessakuPieceOpMergeRequest, SessakuPieceOpsConfigureRequest, SessakuPieceOpsClearRequest } from '@raspi-system/shared-types';
+import { isPlanningBoardUnitSplitEnabled, type GrindingPlanningBoardItem, type SessakuPieceCompletionRequest, type SessakuPiecesMergeRequest, type SessakuPiecesMutationResponse, type SessakuPiecesSplitRequest, type SessakuPieceOpSplitRequest, type SessakuPieceOpMergeRequest, type SessakuPieceOpsConfigureRequest, type SessakuPieceOpsClearRequest } from '@raspi-system/shared-types';
 import { prisma } from '../../../lib/prisma.js';
 import { ApiError } from '../../../lib/errors.js';
 import { PRODUCTION_SCHEDULE_DASHBOARD_ID } from '../constants.js';
@@ -297,8 +297,8 @@ export async function runAutoUnitSplitLot<T>(work: () => Promise<T>): Promise<T>
   }
 }
 
-async function operate(params: { verifyMount?: MountCompletionGuard; lockOperationDefinition?: boolean; dueSource?: 'excel' | 'scaw'; siteKey: string; parentItemId: string; expectedPieceSetVersion: number; audit?: PieceAuditContext; autoUnitSplit?: boolean; deadline?: number; discoverUnsplitLater?: boolean | ((set: Awaited<ReturnType<typeof readSessakuPieceSet>>) => boolean) }, action: (tx: Prisma.TransactionClient, context: {
-  key: SessakuPieceLogicalKey; winner: NonNullable<Awaited<ReturnType<typeof findSessakuPieceWinner>>>;
+async function operate(params: { laneCategory?: SessakuPieceCompletionRequest['laneCategory']; verifyMount?: MountCompletionGuard; lockOperationDefinition?: boolean; dueSource?: 'excel' | 'scaw'; siteKey: string; parentItemId: string; expectedPieceSetVersion: number; audit?: PieceAuditContext; autoUnitSplit?: boolean; deadline?: number; discoverUnsplitLater?: boolean | ((set: Awaited<ReturnType<typeof readSessakuPieceSet>>) => boolean) }, action: (tx: Prisma.TransactionClient, context: {
+  resourceMinutes?: SessakuPiecesMutationResponse['resourceMinutes']; key: SessakuPieceLogicalKey; winner: NonNullable<Awaited<ReturnType<typeof findSessakuPieceWinner>>>;
   set: Awaited<ReturnType<typeof readSessakuPieceSet>>; current: Awaited<ReturnType<typeof projection>>;
   definitionKeys: SessakuPieceLogicalKey[]; external: boolean; plannedQuantity: number | null; sites: string[]; later: LaterProcess[];
 }) => Promise<void>): Promise<SessakuPiecesMutationResponse> {
@@ -321,10 +321,10 @@ async function operate(params: { verifyMount?: MountCompletionGuard; lockOperati
     };
     // Promise.all can reject with sibling queries/probes still running. Drain this lot before
     // restoring its SAVEPOINT and shared memory; its proxy must stay invalid afterwards.
-    const transaction: typeof prisma.$transaction = batch
-      ? ((callback: (tx: Prisma.TransactionClient) => Promise<unknown>) => callback(batch.tx)
-        .finally(async () => { active = false; await Promise.allSettled(pending); })) as typeof prisma.$transaction
-      : prisma.$transaction.bind(prisma);
+    const transaction: (write: (tx: Prisma.TransactionClient) => Promise<SessakuPiecesMutationResponse>, options: { timeout: number; maxWait: number }) => Promise<SessakuPiecesMutationResponse> = batch
+      ? (callback) => callback(batch.tx)
+        .finally(async () => { active = false; await Promise.allSettled(pending); })
+      : params.audit?.boardOperation ? pieceTransaction(params.audit.boardOperation, params.expectedPieceSetVersion) : prisma.$transaction.bind(prisma);
     return transaction(async (rawTx) => {
       // Prisma can reject a timed-out interactive transaction while its callback is still running.
       // Check before AND after every awaited query, including writes in nested helpers.
@@ -390,24 +390,26 @@ async function operate(params: { verifyMount?: MountCompletionGuard; lockOperati
         await prelockOrderAssignmentReleaseSlots(tx, [...new Set([...lockedRowIds, winner.id])]); });
       const detail = (await timed(params.audit, 'rowDetailsMs', () => readRowDetails(tx, [winner.id]))).get(winner.id);
       if (params.audit) params.audit.beforeJson = { count: set?.pieces.length ?? 0, quantities: (set?.pieces ?? []).map((p) => p.quantity), pieceIds: (set?.pieces ?? []).map((p) => p.id), completedPieceIds: (set?.pieces ?? []).filter((p) => p.isCompleted).map((p) => p.id), plannedQuantity: detail?.orderSupplements[0]?.plannedQuantity ?? null };
-      if ((set?.version ?? 0) !== params.expectedPieceSetVersion) conflict();
+      if ((set?.version ?? 0) !== params.expectedPieceSetVersion) stalePiece('piece-set:' + params.parentItemId, set?.version ?? 0);
       const laterBefore = params.audit ? await timed(params.audit, 'laterAuditMs', () => readLaterPieceAuditSnapshots(tx, [key])) : [];
       if (params.audit?.timing) params.audit.timing.siteCount = sites.length;
       const current = await timed(params.audit, 'beforeProjectionMs', () => projection(tx, params.siteKey, key, false, undefined, undefined, undefined, params.dueSource));
+      const { previousItemRevisions, previousLaneRevisions, afterLanes } = await capturePieceRevisions(tx, current, params, params.audit?.boardOperation);
       await params.verifyMount?.(tx, winner.id);
       const writeStarted = performance.now();
       const beforeProjectionMs = params.audit?.timing?.beforeProjectionMs ?? 0;
       const batchProjectionMs = batch?.audit?.timing?.beforeProjectionMs ?? 0;
-      const { saved, result } = await (async () => {
+      const { saved, result, resourceMinutes } = await (async () => {
         try {
-          await action(tx, { key, winner, set, current, definitionKeys, external: detail?.productionScheduleExternalCompletion?.isExternallyCompleted === true, plannedQuantity: detail?.orderSupplements[0]?.plannedQuantity ?? null, sites, later });
+          const context: Parameters<typeof action>[1] = { key, winner, set, current, definitionKeys, external: detail?.productionScheduleExternalCompletion?.isExternallyCompleted === true, plannedQuantity: detail?.orderSupplements[0]?.plannedQuantity ?? null, sites, later };
+          await action(tx, context);
           const saved = await timed(params.audit, 'pieceSetReadMs', () => readSessakuPieceSet(tx, key));
           const result = await timed(params.audit, 'progressMs', () => reconcileSessakuPieceProgress(tx, key, { emptyIsIncomplete: true, source: params.autoUnitSplit ? {
             set: saved, rowId: winner.id, externallyCompleted: detail?.productionScheduleExternalCompletion?.isExternallyCompleted === true,
             previousCompleted: detail?.productionScheduleProgress?.isCompleted ?? null,
             plannedQuantity: detail?.orderSupplements[0]?.plannedQuantity ?? null
           } : undefined }));
-          return { saved, result };
+          return { saved, result, resourceMinutes: context.resourceMinutes };
         } finally {
           if (params.audit?.timing) params.audit.timing.writeMs += performance.now() - writeStarted - (params.audit.timing.beforeProjectionMs - beforeProjectionMs)
             - ((batch?.audit?.timing?.beforeProjectionMs ?? 0) - batchProjectionMs);
@@ -423,9 +425,10 @@ async function operate(params: { verifyMount?: MountCompletionGuard; lockOperati
           params.audit.resultPieceIds = [...new Set([...(params.audit.resultPieceIds ?? []), ...(changes[0].resultPieceIds ?? [])])];
         }
       }
+      const pieces = after.pieces.filter(item => item.parentItemId === params.parentItemId);
       return { affectedItemIds: [params.parentItemId, ...(set?.pieces ?? []).flatMap(sessakuPieceItemIds), ...relatedItemIds], parentItemId: params.parentItemId, pieceSetVersion: saved?.version ?? 0,
-        quantityWarning: saved?.quantityWarning as SessakuPiecesMutationResponse['quantityWarning'],
-        pieces: after.pieces.filter((item) => item.parentItemId === params.parentItemId),
+        quantityWarning: saved?.quantityWarning as SessakuPiecesMutationResponse['quantityWarning'], ...(afterLanes && { previousLaneRevisions, laneRevisions: await afterLanes(after) }), ...(resourceMinutes && { resourceMinutes }),
+        pieces, previousItemRevisions, parentItem: pieces.length ? undefined : after.parents.find(p => p.itemId === params.parentItemId),
         sourceRowId: winner.id, parentIsCompleted: result?.parentIsCompleted ?? false };
     }, { timeout: remainingMs, maxWait: params.deadline === undefined ? 15000 : Math.min(250, remainingMs) }).finally(() => { active = false; });
   };
@@ -440,9 +443,6 @@ async function operate(params: { verifyMount?: MountCompletionGuard; lockOperati
     }
   }
   conflict();
-}
-function assertRevision(item: GrindingPlanningBoardItem | undefined, expected: string | undefined) {
-  if (!item || item.itemRevision !== expected) conflict();
 }
 export async function splitSessakuPieces(params: SessakuPiecesSplitRequest & { siteKey: string; audit?: PieceAuditContext; autoUnitSplit?: boolean; deadline?: number }): Promise<SessakuPiecesMutationResponse> {
   if (!params.audit) return runSessakuPieceOperation({ action: params.autoUnitSplit ? 'auto_unit_split_lot' : 'split', siteKey: params.siteKey, expectedVersion: params.expectedPieceSetVersion,
@@ -565,7 +565,7 @@ export async function setSessakuPieceCompletion(params: PieceCompletionTarget): 
   return operate({ ...params, parentItemId: sessakuPieceParentItemId(key) }, async (tx, c) => {
     const piece = c.set?.pieces.find((p) => p.id === params.pieceId);
     if (!piece || !c.set) conflict();
-    assertRevision(c.current.pieces.find((p) => p.pieceId === piece.id && p.itemId === (params.itemId ?? `piece:${piece.id}`)), params.itemRevision);
+    assertRevision(c.current.pieces.find((p) => p.pieceId === piece.id && p.itemId === (params.itemId ?? `piece:${piece.id}`)), params.itemRevision, params.itemId);
     if (c.external && params.intent === 'incomplete') conflict('EXTERNALLY_COMPLETED_ITEM');
     if (c.external) return;
     const completed = params.intent === 'complete';
@@ -601,8 +601,8 @@ export async function setSessakuPieceOpCompletion(params: PieceCompletionTarget 
   return operate({ ...params, parentItemId: sessakuPieceParentItemId(key) }, async (tx, c) => {
     const piece = c.set?.pieces.find((piece) => piece.id === params.pieceId);
     const item = c.current.pieces.find((item) => item.pieceId === params.pieceId && (params.itemId ? item.itemId === params.itemId : !item.opRange || (item.ops ?? []).some((op) => op.opNo === opNo)));
+    assertRevision(item, body.itemRevision, params.itemId);
     if (!piece || !c.set || !item) conflict();
-    assertRevision(item, body.itemRevision);
     const definitions = piece.opSplits?.length
       ? c.current.pieces.filter((candidate) => candidate.pieceId === piece.id).flatMap((candidate) => candidate.ops ?? [])
       : await readPieceOperationNumbers(tx, params.siteKey, item);

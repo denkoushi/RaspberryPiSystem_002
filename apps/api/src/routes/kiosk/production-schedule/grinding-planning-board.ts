@@ -363,7 +363,8 @@ export async function registerProductionScheduleGrindingPlanningBoardRoute(
     const { clientDevice } = await deps.requireClientDevice(request.headers['x-client-key']);
     const scope = deps.resolveLocationScopeContext(clientDevice);
     const body = resourcePartMinutesSchema.parse(request.body);
-    return updateGrindingPlanningBoardResourcePartMinutes({ siteKey: scope.siteKey, ...body });
+    return saveOrder(request, undefined, scope.siteKey, clientDevice.id, 'resource-minutes/value', body,
+      (op?) => updateGrindingPlanningBoardResourcePartMinutes({ siteKey: scope.siteKey, ...body }, op));
   });
 
   app.get('/kiosk/production-schedule/grinding-planning-board/resource-capacity', { config: { rateLimit: TERMINAL_ROUTE_RATE_LIMIT } }, async (request) => {

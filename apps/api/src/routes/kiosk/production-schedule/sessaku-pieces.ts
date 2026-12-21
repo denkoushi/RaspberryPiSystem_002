@@ -1,3 +1,5 @@
+import { requireMinutesExpectation } from '../../../services/production-schedule/sessaku-pieces/piece-op-configuration.js';
+import { withPieceLedger } from '../../../services/production-schedule/sessaku-pieces/piece-operation-ledger.js';
 import { wakeSessakuAutoUnitSplit } from '../../../services/production-schedule/sessaku-pieces/auto-unit-split.scheduler.js';
 import { runSessakuPieceOperation, type PieceAuditContext } from '../../../services/production-schedule/sessaku-pieces/piece-audit.js';
 import { resolveDeviceName } from '../shared.js';
@@ -20,15 +22,16 @@ export async function registerSessakuPiecesRoutes(app: FastifyInstance, deps: Ki
       throw error;
     });
     let siteKey: string | undefined;
-    return runSessakuPieceOperation({ requestId: request.id, action, actorClientDeviceId: clientDevice.id,
+    return withPieceLedger(request, () => deps.resolveLocationScopeContext(clientDevice).siteKey, clientDevice.id, boardOperation =>
+      runSessakuPieceOperation({ boardOperation, requestId: request.id, action, actorClientDeviceId: clientDevice.id,
       actorDeviceName: resolveDeviceName(clientDevice) }, async (audit) => {
       siteKey = audit.siteKey = deps.resolveLocationScopeContext(clientDevice).siteKey;
       return operation(audit);
     }).then(async (result) => {
       // Piece writes can change which mounted bar heads its machine.
-      if (siteKey) await alignPlanningBoardMountTiming(siteKey);
+      if (siteKey && !boardOperation?.replayed) await alignPlanningBoardMountTiming(siteKey);
       return result;
-    });
+    }));
   };
   app.post(`${base}/auto-unit-split`, { config: { rateLimit: TERMINAL_ROUTE_RATE_LIMIT } }, async (request) => {
     await deps.requireClientDevice(request.headers['x-client-key']);
@@ -44,6 +47,7 @@ export async function registerSessakuPiecesRoutes(app: FastifyInstance, deps: Ki
       return setSessakuPieceOpCompletion({ ...body, siteKey: audit.siteKey!, pieceId, opNo, audit });
     }));
   app.post(`${base}/ops/configure`, { config: { rateLimit: TERMINAL_ROUTE_RATE_LIMIT } }, async (request) => perform(request, 'op_configure', async (audit) => {
+    if (audit.boardOperation) requireMinutesExpectation(request.body);
     const body = sessakuPieceOpsConfigureSchema.parse(request.body);
     Object.assign(audit, { pieceIds: [sessakuPieceIdFromItemId(body.itemId)!], expectedVersion: body.expectedPieceSetVersion, itemRevision: body.itemRevision });
     return configureSessakuPieceOps({ ...body, siteKey: audit.siteKey!, audit });

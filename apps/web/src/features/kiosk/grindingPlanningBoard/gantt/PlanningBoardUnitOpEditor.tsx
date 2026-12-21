@@ -4,8 +4,10 @@ import { createContext, useContext, useState } from 'react';
 import { useConfigureKioskSessakuPieceOps } from '../../../../api/hooks/production-schedule/grinding-planning-board-mutations';
 import { DScheduleMinutesContext } from '../../productionSchedule/DScheduleMinutesContext';
 import { usePlanningBoardOffline } from '../offline/planningBoardOfflineContext';
+import { PlanningBoardOutboxPreconditionError } from '../offline/planningBoardOutbox';
 import { PieceOperationBlockedError } from '../planningBoardPieceOps';
 import { isPlanningBoardWriteConflict, planningBoardWriteErrorMessage } from '../planningBoardWriteConflict';
+import { LocalPieceBase } from '../usePlanningBoardPieceActions';
 
 import { PlanningBoardMinutesStepper } from './PlanningBoardResourceMinutesSheet';
 
@@ -52,6 +54,7 @@ export function PlanningBoardUnitOpEditor({ item, canConfigure, disabled, onClos
 }) {
   const context = useContext(PlanningBoardUnitOpContext) ?? { items: [item], loading: false };
   const { dueSource } = useContext(DScheduleMinutesContext);
+  const base = useContext(LocalPieceBase);
   const offline = usePlanningBoardOffline();
   const pageMutation = useContext(PlanningBoardUnitOpMutationContext);
   const mutation = useConfigureKioskSessakuPieceOps(dueSource, Boolean(pageMutation));
@@ -72,18 +75,31 @@ export function PlanningBoardUnitOpEditor({ item, canConfigure, disabled, onClos
     resolved.reduce<number>((sum, value) => sum + (value ?? 0), 0) <= 100000;
   const hasSplits = Boolean(item.opRange) || context.items.some((candidate) => candidate.parentItemId === item.parentItemId && candidate.opRange);
   const run = async (scope?: 'piece' | 'set') => {
-    if (disabled || mutation.isPending || !gate.attempt()) return;
+    if (disabled || mutation.isPending || !gate.attemptLocal()) return;
     if (!scope && (!valid || !item.effectiveResourceCd)) return;
     const generation = gate.generation();
     onPending(true); onFailure(null);
     try {
-      const common = { itemId: item.itemId, itemRevision: item.itemRevision, expectedPieceSetVersion: item.pieceSetVersion! };
+      const latest = offline.localOperationEnabled ? context.items.find(row => row.itemId === item.itemId) : item;
+      if (!latest || (offline.localOperationEnabled && (!latest.parentItemId || latest.pieceSetVersion == null ||
+          latest.effectiveResourceCd !== item.effectiveResourceCd))) throw new PieceOperationBlockedError('保存中…');
+      const common = { itemId: latest.itemId, itemRevision: latest.itemRevision, expectedPieceSetVersion: latest.pieceSetVersion! };
       const payload: SessakuPieceOpsConfigureRequest | SessakuPieceOpsClearRequest = scope ? { ...common, scope } : {
         ...common, resourceCd: item.effectiveResourceCd!, minutes: resolved as number[],
         expectedOpIds: registered.flatMap((op) => op.id ? [op.id] : []),
         expectedMinutes: saved ? { perUnitMinutes: saved.perUnitMinutes, setupMinutes: saved.setupMinutes,
           ops: registered.map((op) => ({ opNo: op.opNo, minutes: op.minutes, setupMinutes: op.setupMinutes ?? null })) } : null
       };
+      if (offline.localOperationEnabled) {
+        if (!base || !offline.outbox) throw new PieceOperationBlockedError('保存中…');
+        const local = { parentItemId: latest.parentItemId!, fhincd: latest.fhincd, dueSource: base.dueSource as 'excel' | 'scaw' };
+        const input = { ...base, targetIds: [item.itemId] };
+        await offline.outbox.enqueue('scope' in payload
+          ? { ...input, operationType: 'piece/ops-clear', payload: { ...local, ...payload } }
+          : { ...input, operationType: 'piece/ops-configure', payload: { ...local, ...payload } });
+        onClose();
+        return;
+      }
       const save = (current: GrindingPlanningBoardItem) => mutation.mutateAsync({
         ...payload, itemRevision: current.itemRevision, expectedPieceSetVersion: current.pieceSetVersion!
       });
@@ -95,8 +111,9 @@ export function PlanningBoardUnitOpEditor({ item, canConfigure, disabled, onClos
         void Promise.allSettled(reads.map((key) => offline.refreshRead(key)));
       }
       if (generation === gate.generation()) onClose();
-    } catch (error) {
+    } catch (cause) {
       if (generation !== gate.generation()) return;
+      const error = cause instanceof PlanningBoardOutboxPreconditionError ? new PieceOperationBlockedError(cause.message) : cause;
       if (error instanceof PieceOperationBlockedError) {
         if (error.failure) onFailure({ message: error.message, isError: true });
         return;
@@ -117,7 +134,7 @@ export function PlanningBoardUnitOpEditor({ item, canConfigure, disabled, onClos
     {canConfigure && <>
       <div role="group" aria-label="工程の数" className="grid grid-cols-6 gap-1">
         {[1, 2, 3, 4, 5, 6].map((count) => <button type="button" key={count} aria-label={`${count}工程`} aria-pressed={values.length === count}
-          disabled={disabled} onClick={() => { if (!gate.attempt()) return; setValues(unitOpDraft(total, count, registered)); setInvalid([]); }}
+          disabled={disabled} onClick={() => { if (!gate.attemptLocal()) return; setValues(unitOpDraft(total, count, registered)); setInvalid([]); }}
           className={`flex min-h-14 min-w-0 flex-col items-center justify-center gap-2 rounded border-2 tabular-nums disabled:opacity-40 ${values.length === count ? 'border-emerald-400 text-emerald-400' : 'border-slate-600'}`}>
           <span aria-hidden="true" className="flex h-2 w-[30px] gap-0.5">{Array.from({ length: count }, (_, index) => <span key={index} className="min-w-0 flex-1 bg-current" />)}</span>{count}
         </button>)}

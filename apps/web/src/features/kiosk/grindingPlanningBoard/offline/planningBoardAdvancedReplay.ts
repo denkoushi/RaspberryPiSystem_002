@@ -3,16 +3,20 @@ import { PLANNING_BOARD_OPERATION_HEADER } from '@raspi-system/shared-types';
 import { api } from '../../../../api/http';
 
 import { PlanningBoardOutboxInvalidResponseError } from './planningBoardOutbox';
+import { sendPiece } from './planningBoardOutboxPieces';
 
 import type { Result } from './planningBoardOutbox';
 import type { GrindingPlanningBoardDueScopeResponse, PlanningBoardAdvancedRequest, GrindingPlanningBoardTestBarMutationResponse, PlanningPairRecord } from '@raspi-system/shared-types';
 
 const path = '/kiosk/production-schedule/grinding-planning-board';
-export async function sendAdvanced(op: PlanningBoardAdvancedRequest & { operationId: string }, sourceRevision: string): Promise<Result> {
+export async function sendAdvanced(op: (PlanningBoardAdvancedRequest | import('@raspi-system/shared-types').PlanningBoardPieceRequest) & { operationId: string }, sourceRevision: string): Promise<Result> {
   const config = { headers: { [PLANNING_BOARD_OPERATION_HEADER]: op.operationId } };
   const invalid = new PlanningBoardOutboxInvalidResponseError('未確認の応答');
   const result = { sourceRevision, items: [] };
   switch (op.operationType) {
+    case 'piece/completion': case 'piece/op-completion': case 'piece/split': case 'piece/merge':
+    case 'piece/ops-split': case 'piece/ops-merge': case 'piece/ops-configure': case 'piece/ops-clear':
+    case 'resource-minutes/value': return sendPiece(op, sourceRevision, invalid);
     case 'due-scope': {
       const { fseiban, scope, dueDate, dueSource, sourceGenerationToken, scopeRevision, laneCategory } = op.payload;
       const body = { scope, dueDate, dueSource, sourceGenerationToken, scopeRevision, laneCategory };

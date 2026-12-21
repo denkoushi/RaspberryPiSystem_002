@@ -1,31 +1,64 @@
 import type {
-  GrindingPlanningBoardDueScopeRequest, GrindingPlanningBoardTestBarCreateRequest, GrindingPlanningBoardTestBarMutationRequest,
-  PlanningPairRecord, PlanningPairMembership, PlanningPairWrite, GrindingPlanningBoardResourceMoveRequest,
+  GrindingPlanningBoardDueScopeRequest,
+  GrindingPlanningBoardTestBarCreateRequest,
+  GrindingPlanningBoardTestBarMutationRequest,
+  PlanningPairRecord,
+  PlanningPairMembership,
+  PlanningPairWrite,
+  GrindingPlanningBoardResourceMoveRequest,
   GrindingPlanningBoardOverridesRequest,
   GrindingPlanningBoardSeibanChecksRequest,
   GrindingPlanningBoardSeibanOrderRequest,
   GrindingPlanningBoardArrivalRequest,
   GrindingPlanningBoardFirstProcessArrivalRequest,
   GrindingPlanningBoardMountTimingRequest,
-  GrindingPlanningBoardPinsRequest, GrindingPlanningBoardRankRequest,
-  GrindingPlanningBoardResourceOrderRequest, GrindingPlanningBoardResourceOrderBulkRequest,
-  GrindingPlanningBoardItemReference
+  GrindingPlanningBoardPinsRequest,
+  GrindingPlanningBoardRankRequest,
+  GrindingPlanningBoardResourceOrderRequest,
+  GrindingPlanningBoardResourceOrderBulkRequest,
+  GrindingPlanningBoardItemReference,
+  SessakuPiecesSplitRequest,
+  SessakuPiecesMergeRequest,
+  SessakuPieceCompletionRequest,
+  SessakuPieceOpCompletionRequest,
+  SessakuPieceOpsConfigureRequest,
+  SessakuPieceOpsClearRequest,
+  SessakuPieceOpSplitRequest,
+  SessakuPieceOpMergeRequest,
+  GrindingPlanningBoardResourcePartMinutesRequest
 } from '../common/production-schedule-grinding-planning-board-write.js';
 import type {
   GrindingPlanningBoardCategory, GrindingPlanningBoardScheduleSource, GrindingPlanningBoardLaneRevisions
 } from '../common/production-schedule-grinding-planning-board.js';
 import type { PlanningBoardConflictDetails } from '../planning-board-conflict.js';
 
+
+export type PlanningBoardPieceRequest =
+  | { operationType: 'piece/split'; payload: SessakuPiecesSplitRequest & { parentItemId: string; fhincd: string; pieceId?: string; opNo?: number } }
+  | { operationType: 'piece/merge'; payload: SessakuPiecesMergeRequest & { parentItemId: string; fhincd: string; pieceId?: string; opNo?: number } }
+  | { operationType: 'piece/completion'; payload: SessakuPieceCompletionRequest & { parentItemId: string; fhincd: string; pieceId: string; opNo?: number } }
+  | { operationType: 'piece/op-completion'; payload: SessakuPieceOpCompletionRequest & { parentItemId: string; fhincd: string; pieceId: string; opNo: number } }
+  | { operationType: 'piece/ops-configure'; payload: SessakuPieceOpsConfigureRequest & { parentItemId: string; fhincd: string; pieceId?: string; opNo?: number } }
+  | { operationType: 'piece/ops-clear'; payload: SessakuPieceOpsClearRequest & { parentItemId: string; fhincd: string; pieceId?: string; opNo?: number } }
+  | { operationType: 'piece/ops-split'; payload: SessakuPieceOpSplitRequest & { parentItemId: string; fhincd: string; pieceId?: string; opNo?: number } }
+  | { operationType: 'piece/ops-merge'; payload: SessakuPieceOpMergeRequest & { parentItemId: string; fhincd: string; pieceId?: string; opNo?: number } }
+  | { operationType: 'resource-minutes/value'; payload: GrindingPlanningBoardResourcePartMinutesRequest & Required<Pick<GrindingPlanningBoardResourcePartMinutesRequest, 'expectedMinutes' | 'expectedOpIds'>> };
+
 export const PLANNING_BOARD_LOCAL_OPERATION_TYPES = ['resource-order/bulk', 'resource-order', 'rank', 'pins',
   'resource-move', 'overrides', 'seiban-checks', 'seiban-order', 'arrival', 'first-process-arrival', 'mount-timing', 'completion',
   'due-scope', 'test-bar/create', 'test-bar/delete', 'test-bar/restore', 'test-bar/completion', 'test-bar/mount',
-  'test-bar/minutes', 'test-bar/name', 'pair/create', 'pair/delete'] as const;
+  'test-bar/minutes', 'test-bar/name', 'pair/create', 'pair/delete',
+  'piece/split', 'piece/merge', 'piece/completion', 'piece/op-completion', 'piece/ops-configure', 'piece/ops-clear', 'piece/ops-split', 'piece/ops-merge', 'resource-minutes/value'] as const;
 // 台帳の保持期間は再送期限以上であること（重複排除が切れた操作の二重適用を防ぐ単一参照源）
 export const PLANNING_BOARD_OPERATION_LEDGER_RETENTION_DAYS = 30;
 export const PLANNING_BOARD_OPERATION_LEDGER_RETENTION_MS = PLANNING_BOARD_OPERATION_LEDGER_RETENTION_DAYS * 86_400_000;
 export type PlanningBoardLocalOperationType = typeof PLANNING_BOARD_LOCAL_OPERATION_TYPES[number];
 export type PlanningBoardOperationState = 'pending' | 'sending' | 'conflict' | 'failed';
 export type PlanningBoardExpectedVersions = {
+  expectedPieceSetVersion?: number;
+  expectedItemRevisions?: Record<string, string>;
+  expectedOpIds?: string[];
+  expectedMinutes?: GrindingPlanningBoardResourcePartMinutesRequest['expectedMinutes'];
   sourceRevision?: string;
   sourceGenerationToken?: string;
   scopeRevision?: string;
@@ -48,7 +81,7 @@ export type PlanningBoardAdvancedRequest =
   | { operationType: 'test-bar/create'; payload: GrindingPlanningBoardTestBarCreateRequest & { tempId: string } }
   | { operationType: 'test-bar/delete' | 'test-bar/restore' | 'test-bar/completion' | 'test-bar/mount' | 'test-bar/minutes' | 'test-bar/name';
       payload: GrindingPlanningBoardTestBarMutationRequest & { id: string; intent?: 'complete' | 'incomplete' | 'mount' | 'unmount' } };
-export type PlanningBoardOperationRequest = PlanningBoardAdvancedRequest
+export type PlanningBoardOperationRequest = PlanningBoardPieceRequest | PlanningBoardAdvancedRequest
   | { operationType: 'resource-move'; payload: GrindingPlanningBoardResourceMoveRequest }
   | { operationType: 'overrides'; payload: GrindingPlanningBoardOverridesRequest }
   | { operationType: 'seiban-checks'; payload: GrindingPlanningBoardSeibanChecksRequest }

@@ -1,6 +1,5 @@
 import { PLANNING_BOARD_MAX_DUE_OFFSET_DAYS } from '@raspi-system/shared-types';
 import { useQueryClient } from '@tanstack/react-query';
-import { isAxiosError } from 'axios';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 
 import {
@@ -11,7 +10,6 @@ import {
   useUpdateKioskGrindingPlanningBoardResourceOrderBulk, useUpdateKioskGrindingPlanningBoardSeibanOrder, useUpdateKioskGrindingPlanningBoardSeibanChecks
 } from '../../api/hooks';
 import { planningBoardDataQueries, productionScheduleQueryKeys } from '../../api/queryKeys/productionSchedule';
-import { reportSessakuPieceError } from '../../features/kiosk/errorTelemetry';
 import { createPlanningBoardSeibanActions, plantDrawerFseibans } from '../../features/kiosk/grindingPlanningBoard/createPlanningBoardSeibanActions';
 import { PlanningBoardUnitOpMutationContext, usePlanningBoardUnitOpMutation } from '../../features/kiosk/grindingPlanningBoard/gantt/usePlanningBoardUnitOpMutation';
 import { usePlanningBoardOffline, useFrozenValue } from '../../features/kiosk/grindingPlanningBoard/offline/planningBoardOfflineContext';
@@ -27,8 +25,7 @@ import { PlanningBoardDuePanels } from '../../features/kiosk/grindingPlanningBoa
 import { PlanningBoardNonconformitiesProvider } from '../../features/kiosk/grindingPlanningBoard/planningBoardNonconformities';
 import { EMPTY_ITEMS, EMPTY_ORDER, planningBoardOverrideResources, refreshedPlanningEditorItems, todayJst, addUtcDays, displayedDue, defaultDueDateFor, applyOptimisticOverride, planningBoardItemCategory, appendResourceOrderHistory, withExpectedMount } from '../../features/kiosk/grindingPlanningBoard/planningBoardPageModel';
 import { PlanningBoardPageView } from '../../features/kiosk/grindingPlanningBoard/PlanningBoardPageView';
-import { runPieceOpMutation } from '../../features/kiosk/grindingPlanningBoard/planningBoardPieceOps';
-import { PieceOperationBlockedError, PlanningBoardPiecesContext, usePlanningBoardPieceActions, usePlanningBoardPieceFocus } from '../../features/kiosk/grindingPlanningBoard/PlanningBoardPiecePopover';
+import { PlanningBoardPiecesContext, usePlanningBoardPieceActions, usePlanningBoardPieceFocus } from '../../features/kiosk/grindingPlanningBoard/PlanningBoardPiecePopover';
 import { buildPlanningBoardPlacementByPart, buildPlanningBoardProcessChipsByPart, collectPlanningBoardProcessChipParts } from '../../features/kiosk/grindingPlanningBoard/planningBoardProcessChipData';
 import { PlanningBoardPlacementContext, PlanningBoardProcessChipsContext } from '../../features/kiosk/grindingPlanningBoard/planningBoardProcessChips';
 import { samePlanningBoardReorderBand } from '../../features/kiosk/grindingPlanningBoard/planningBoardReorderBand';
@@ -46,6 +43,7 @@ import { usePlanningBoardPageData } from '../../features/kiosk/grindingPlanningB
 import { usePlanningBoardPageGantt } from '../../features/kiosk/grindingPlanningBoard/usePlanningBoardPageGantt';
 import { usePlanningBoardPageItems } from '../../features/kiosk/grindingPlanningBoard/usePlanningBoardPageItems';
 import { usePlanningBoardPagePreferences } from '../../features/kiosk/grindingPlanningBoard/usePlanningBoardPagePreferences';
+import { LocalPieceBase, usePieceChanges } from '../../features/kiosk/grindingPlanningBoard/usePlanningBoardPieceActions';
 import { usePlanningBoardQueryData } from '../../features/kiosk/grindingPlanningBoard/usePlanningBoardQueryData';
 import { PlanningBoardShelfCompletionContext, usePlanningBoardShelfCompletion } from '../../features/kiosk/grindingPlanningBoard/usePlanningBoardShelfCompletion';
 import { usePlanningBoardSplitRefresh } from '../../features/kiosk/grindingPlanningBoard/usePlanningBoardSplitRefresh';
@@ -330,53 +328,7 @@ export function PlanningBoardPage() {
   const unitOpMutation = usePlanningBoardUnitOpMutation({
     notify, runItemWrite, blocked: !bulkReady || interactionLocked || writeBlocked, refreshRequired
   });
-  const splitPieces = pieceMutations.split.mutateAsync; const mergePieces = pieceMutations.merge.mutateAsync;
-  const changePieces = useCallback(async (items: GrindingPlanningBoardItem[], quantities?: number[], opMutation?: { fromOpNo?: number }) => {
-    if (!gate.attempt()) return;
-    if (!bulkReady || interactionLocked || writeBlocked) throw new PieceOperationBlockedError(refreshRequired
-      ? '最新状態を取得できませんでした。再試行してください。' : '保存中…', refreshRequired);
-    const item = items[0];
-    if (!item) throw new Error('Missing piece item');
-    const parentItemId = item.parentItemId ?? item.itemId;
-    const generation = gate.generation();
-    try {
-      const { target, affectedItemIds } = await runItemWrite(item, async (context) => {
-        const previousItems = currentItemsRef.current;
-        const current = context.item(item);
-        if (opMutation) return runPieceOpMutation({ item: current, fromOpNo: opMutation.fromOpNo, previousItems,
-          opSplit: pieceMutations.opSplit.mutateAsync, opMerge: pieceMutations.opMerge.mutateAsync });
-        const response = quantities
-          ? await splitPieces({ parentItemId, ...(item.kind === 'piece' ? { targetPieceId: item.pieceId } : {}), quantities,
-            expectedPieceSetVersion: current.pieceSetVersion ?? 0, itemRevision: current.itemRevision })
-          : await mergePieces({ parentItemId, pieceIds: items.map((piece) => {
-            if (!piece.pieceId) throw new Error('Missing piece ID');
-            return piece.pieceId;
-          }), expectedPieceSetVersion: current.pieceSetVersion!,
-            itemRevisions: Object.fromEntries(items.map((piece) => [piece.itemId, context.item(piece).itemRevision])) });
-        const previousIds = new Set(previousItems.map((candidate) => candidate.itemId));
-        return { response: { ...response, parentItemId },
-          affectedItemIds: [...(response.affectedItemIds ?? []), ...previousItems.filter((piece) => piece.parentItemId === parentItemId).map((piece) => piece.itemId)],
-          target: { itemId: response.pieces.find((piece) => !piece.isCompleted && !previousIds.has(piece.itemId))?.itemId ?? parentItemId, parentItemId } };
-      }, { pieceSet: (result) => result.response, refreshLanes: true, refreshOnFailure: () => true, recover: (error) => isPlanningBoardWriteConflict(error) ||
-        (isAxiosError(error) && error.response?.data?.errorCode === 'PIECE_QUANTITY_CONFLICT') });
-      if (generation !== gate.generation()) return;
-      clearPieceCompletion(parentItemId);
-      setCompletionNotice((current) => current && (current.item.parentItemId ?? current.item.itemId) === parentItemId ? null : current);
-      const affectedIds = new Set([...affectedItemIds, parentItemId, ...items.map((piece) => piece.itemId)]);
-      const kept = (key: string, ids: Iterable<string>) => new Set([...[...ids].filter((id) => !affectedIds.has(id)), ...(opMutation && key === category ? [target.itemId] : [])]);
-      setSelectedItemIdsByCategory((current) => ({ ...Object.fromEntries(Object.entries(current).map(([key, ids]) => [key, kept(key, ids)])), ...(opMutation ? { [category]: kept(category, current[category] ?? []) } : {}) }));
-      pieceFocusItemIdRef.current = target;
-      setPieceFocusRevision((revision) => revision + 1);
-    } catch (error) {
-      if (generation !== gate.generation()) return;
-      if (error instanceof PieceOperationBlockedError) throw error;
-      reportSessakuPieceError(quantities || opMutation?.fromOpNo != null ? 'split' : 'merge', item, error);
-      const quantityConflict = isAxiosError(error) && error.response?.data?.errorCode === 'PIECE_QUANTITY_CONFLICT';
-      const message = quantityConflict ? planningBoardStaleWriteMessage : planningBoardWriteErrorMessage(error, '保存できませんでした。時間をおいて再試行してください。');
-      notify(message, 'error');
-      if (!quantityConflict && !isPlanningBoardWriteConflict(error)) throw new Error(message);
-    }
-  }, [interactionLocked, writeBlocked, runItemWrite, notify, splitPieces, mergePieces, pieceMutations.opSplit, pieceMutations.opMerge, category, pieceFocusItemIdRef, bulkReady, refreshRequired, clearPieceCompletion, setCompletionNotice, gate]);
+  const changePieces = usePieceChanges({ interactionLocked, writeBlocked, runItemWrite, notify, pieceMutations, category, pieceFocusItemIdRef, bulkReady, refreshRequired, clearPieceCompletion, setCompletionNotice, currentItemsRef, setSelectedItemIdsByCategory, setPieceFocusRevision, localBase });
   const toggleAll = useCallback((items: readonly GrindingPlanningBoardItem[], selected: boolean) => {
     if (!gate.attempt()) return; if (!bulkReady) return;
     setSelectedItemIdsByCategory((current) => {
@@ -664,7 +616,7 @@ export function PlanningBoardPage() {
     ? selectedVisibleItems.filter((item) => item.fseiban === focusedFseiban)
     : selectedVisibleItems;
   return (
-    <PlanningBoardOfflineMinutesProvider dueSource={dueSource}><PlanningBoardNonconformitiesProvider><PlanningBoardProcessChipsContext.Provider value={chipsByPart}>
+    <LocalPieceBase.Provider value={localBase}><PlanningBoardOfflineMinutesProvider dueSource={dueSource}><PlanningBoardNonconformitiesProvider><PlanningBoardProcessChipsContext.Provider value={chipsByPart}>
     <PlanningBoardPlacementContext.Provider value={placementByPart}>
     <PlanningBoardUnitOpMutationContext.Provider value={unitOpMutation}><PlanningBoardPiecesContext.Provider value={pieceActions}><PlanningBoardShelfCompletionContext.Provider value={shelfCompletion}>
     <main className="group/board relative min-h-0 w-full shrink-0 overflow-hidden bg-slate-950 px-2 py-2 text-white sm:px-3">
@@ -801,6 +753,6 @@ export function PlanningBoardPage() {
         offsetDays={offsetDays} setOffsetDays={(value) => { if (gate.attemptLocal()) setOffsetDays(value); }} applyEditor={applyEditor}
       />
     </main>
-    </PlanningBoardShelfCompletionContext.Provider></PlanningBoardPiecesContext.Provider></PlanningBoardUnitOpMutationContext.Provider></PlanningBoardPlacementContext.Provider></PlanningBoardProcessChipsContext.Provider></PlanningBoardNonconformitiesProvider></PlanningBoardOfflineMinutesProvider>
+    </PlanningBoardShelfCompletionContext.Provider></PlanningBoardPiecesContext.Provider></PlanningBoardUnitOpMutationContext.Provider></PlanningBoardPlacementContext.Provider></PlanningBoardProcessChipsContext.Provider></PlanningBoardNonconformitiesProvider></PlanningBoardOfflineMinutesProvider></LocalPieceBase.Provider>
   );
 }

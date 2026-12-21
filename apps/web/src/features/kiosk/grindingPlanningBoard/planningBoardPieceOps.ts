@@ -8,13 +8,13 @@ export class PieceOperationBlockedError extends Error {
 
 // Show the returned pieces in place of the parent's old bars.
 export function withPieceOpResult<T extends GrindingPlanningBoardItem>(items: T[], result: SessakuPiecesMutationResponse) {
-  const { parentItemId, pieces, pieceSetVersion } = result;
-  // A full merge only returns the new set version. Keep the visible lot until the GET supplies its parent row.
+  const { parentItemId, pieceSetVersion } = result;
+  const pieces = result.pieces.length || !result.parentItem ? result.pieces : [result.parentItem];
   if (!pieces.length) return items;
   const previous = new Map(items.filter((item) => item.itemId === parentItemId || item.parentItemId === parentItemId).map((item) => [item.itemId, item]));
   return [...items.filter((item) => !previous.has(item.itemId)), ...pieces.map((piece) => {
     const sameItem = previous.get(piece.itemId);
-    const readFields = sameItem ?? previous.get(parentItemId);
+    const readFields = sameItem ?? previous.get(parentItemId) ?? (piece.itemId === parentItemId ? previous.values().next().value : undefined);
     return { ...piece, pieceSetVersion,
       arrived: piece.arrived ?? readFields?.arrived,
       waitingForPair: piece.waitingForPair ?? readFields?.waitingForPair,

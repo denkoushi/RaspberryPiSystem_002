@@ -181,7 +181,7 @@ function PiecePopoverControl(props: PiecePopoverControlProps) {
   return <>
     <button type="button" data-planning-board-quantity-item={item.itemId} aria-disabled={frozen || undefined} disabled={!operable} aria-label={`${item.fhinmei ?? item.fhincd}の数量 ${label}`}
       aria-haspopup="dialog" aria-expanded={open} className={`min-h-11 min-w-11 rounded px-1 tabular-nums disabled:border-transparent ${variant === 'gantt' ? 'border-2 border-sky-400 bg-sky-900' : 'border border-slate-600'}`}
-      onClick={() => { if (!gate.attempt()) return; setOpen(true); }}>{label}{variant === 'gantt' && <span aria-hidden="true"> ▾</span>}</button>
+      onClick={() => { if (!gate.attemptLocal()) return; setOpen(true); }}>{label}{variant === 'gantt' && <span aria-hidden="true"> ▾</span>}</button>
     {open && <PiecePopoverDialog {...props} disabled={!operable} />}
   </>;
 }
@@ -200,8 +200,8 @@ function PiecePopoverDialog({ item, actions, canSplit, mergeItems, disabled, ope
     }
   }, [open, quantity]);
   const count = quantities.length;
-  const setCount = (value: number) => { if (gate.attempt()) setQuantities(distributeQuantity(quantity ?? 0, value)); };
-  const adjust = (index: number, delta: number) => { if (!gate.attempt()) return; setQuantities((values) => {
+  const setCount = (value: number) => { if (gate.attemptLocal()) setQuantities(distributeQuantity(quantity ?? 0, value)); };
+  const adjust = (index: number, delta: number) => { if (!gate.attemptLocal()) return; setQuantities((values) => {
     const last = values.length - 1;
     if (index === last || values[index]! + delta < 1 || values[last]! - delta < 1) return values;
     return values.map((value, i) => value + (i === index ? delta : i === last ? -delta : 0));
@@ -225,7 +225,7 @@ function PiecePopoverDialog({ item, actions, canSplit, mergeItems, disabled, ope
   const validSplit = canSplit && quantities.length >= 2 && quantities.length <= 2000 && quantities.every((value) => Number.isSafeInteger(value) && value > 0 && value <= 2_147_483_647) &&
     quantities.reduce((total, value) => total + value, 0) === quantity;
   const run = async (merge: boolean) => {
-    if (!gate.attempt()) return;
+    if (!gate.attemptLocal()) return;
     const generation = gate.generation();
     if (pending || (merge ? !mergeItems : !canSplit || typeof quantity !== 'number')) return;
     if (!operable || actions.getBlocking().blocked) return;
@@ -249,7 +249,7 @@ function PiecePopoverDialog({ item, actions, canSplit, mergeItems, disabled, ope
     }
   };
   const runOps = async (fromOpNo: number) => {
-    if (!gate.attempt()) return;
+    if (!gate.attemptLocal()) return;
     const generation = gate.generation();
     if (pending || !backdropReady || !operable || actions.getBlocking().blocked) return;
     setPending(true); setFailure(null);
@@ -264,7 +264,7 @@ function PiecePopoverDialog({ item, actions, canSplit, mergeItems, disabled, ope
   };
   const ops = [...(item.ops ?? [])].filter((op) => !item.opRange || (op.opNo >= item.opRange.fromOpNo && op.opNo <= item.opRange.toOpNo)).sort((a, b) => a.opNo - b.opNo);
   const toggleOp = async (opNo: number, completed: boolean) => {
-    if (!gate.attempt()) return;
+    if (!gate.attemptLocal()) return;
     const generation = gate.generation();
     if (pending || !backdropReady || !operable || actions.getBlocking().blocked) return;
     setPending(true);

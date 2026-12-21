@@ -4,6 +4,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import { useKioskGrindingPlanningBoardResourceMinutes, useUpdateKioskGrindingPlanningBoardResourceMinutesSource, useKioskGrindingPlanningBoardResourceCapacity, useUpdateKioskGrindingPlanningBoardResourceCapacity } from '../../../../api/hooks';
 import { useFrozenValue, usePlanningBoardOffline, useRestoredOverride } from '../offline/planningBoardOfflineContext';
 import { useOfflineResourceMinutes, useOfflineResourceCapacity } from '../offline/planningBoardOfflineQueries';
+import { projectMinutes } from '../offline/planningBoardOutboxPieces';
 import { PLANNING_BOARD_TWO_MACHINE, planningBoardPair, planningBoardResourceMatches } from '../planningBoardTwoMachine';
 import { resolveGrindingPlanningBoardResource } from '../sortGrindingPlanningBoardItems';
 import { usePlanningBoardQueryData } from '../usePlanningBoardQueryData';
@@ -39,7 +40,21 @@ export function usePlanningBoardGantt(options: Omit<GanttLayoutOptions, 'scale' 
   const offlineMinutes = useOfflineResourceMinutes(enabled);
   const onlineMinutes = useKioskGrindingPlanningBoardResourceMinutes(enabled && !offlineEnabled);
   const minutes = offlineEnabled ? offlineMinutes : onlineMinutes;
-  const resourceMinutes = usePlanningBoardQueryData(minutes.data);
+  const { outbox, localOperationEnabled } = usePlanningBoardOffline();
+  const snapshot = usePlanningBoardQueryData(minutes.data);
+  const saveMinutes = outbox?.saveMinutes;
+  const lastSaved = useRef<typeof snapshot>(undefined);
+  useEffect(() => {
+    if (!localOperationEnabled || restored || !saveMinutes || !snapshot || 'savedMinutes' in snapshot || lastSaved.current === snapshot) return;
+    lastSaved.current = snapshot;
+    void saveMinutes(snapshot).catch(() => { if (lastSaved.current === snapshot) lastSaved.current = undefined; });
+  }, [localOperationEnabled, snapshot, saveMinutes, restored]);
+  const resourceMinutes = useMemo(() => {
+    if (!localOperationEnabled || !outbox) return snapshot;
+    const site = snapshot?.siteKey ?? outbox.site;
+    const base = (site && outbox.resourceMinutes?.[site]) || snapshot;
+    return base && projectMinutes(base, outbox.operations);
+  }, [snapshot, localOperationEnabled, outbox]);
   // The layout reads only own-source setup minutes; editing a part's per-unit minutes must not rebuild every bar.
   const layoutMinutes = usePlanningBoardQueryData(useMemo(() => {
     if (!resourceMinutes) return undefined;
