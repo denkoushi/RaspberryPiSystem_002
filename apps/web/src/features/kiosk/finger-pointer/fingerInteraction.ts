@@ -1,3 +1,5 @@
+import { innerPoint } from './fingerTarget';
+
 export const FINGER_POINTER_ID = 9001;
 export const DRAG_THRESHOLD_LIGHT = 16;
 export const DRAG_THRESHOLD_BUTTON = 28;
@@ -149,6 +151,7 @@ export function createFingerInteraction() {
   let element: Element | null = null;
   let range: HTMLInputElement | null = null;
   let scroll: Element | null = null;
+  let clickable = false;
   let threshold = DRAG_THRESHOLD_LIGHT;
   let dispatchX = 0;
   let dispatchY = 0;
@@ -158,6 +161,7 @@ export function createFingerInteraction() {
   function finish() {
     state = idle;
     element = range = scroll = null;
+    clickable = false;
     releaseVirtualCapture(true);
   }
 
@@ -176,15 +180,15 @@ export function createFingerInteraction() {
   function press(anchorX: number, anchorY: number, target: HTMLElement | null) {
     cancel();
     element = target ?? document.elementFromPoint(anchorX, anchorY);
+    clickable = !!target;
     lastX = dispatchX = anchorX;
     lastY = dispatchY = anchorY;
     const rect = target?.getBoundingClientRect();
     if (rect && rect.width > 0 && rect.height > 0 &&
         (anchorX < rect.left || anchorX > rect.right || anchorY < rect.top || anchorY > rect.bottom)) {
-      const padX = Math.min(8, rect.width / 2);
-      const padY = Math.min(8, rect.height / 2);
-      dispatchX = Math.max(rect.left + padX, Math.min(anchorX, rect.right - padX));
-      dispatchY = Math.max(rect.top + padY, Math.min(anchorY, rect.bottom - padY));
+      const inner = innerPoint(rect, anchorX, anchorY);
+      dispatchX = inner.x;
+      dispatchY = inner.y;
     }
     state = { phase: 'pressed', mode: 'none', anchorX, anchorY };
     range = element instanceof HTMLInputElement && element.type === 'range' ? element : null;
@@ -229,14 +233,15 @@ export function createFingerInteraction() {
     const receiver = getCapturedElement() ?? element;
     try {
       if (state.mode === 'scroll' || !receiver?.isConnected) return { clicked: false, dragged, x, y };
+      const shouldClick = !dragged && clickable;
       if (!dragged) {
         x = dispatchX;
         y = dispatchY;
         if (range) updateRange(range, x);
       }
-      up(receiver, x, y, !dragged);
+      up(receiver, x, y, shouldClick);
       if (range && state.mode !== 'element') range.dispatchEvent(new Event('change', { bubbles: true }));
-      return { clicked: !dragged, dragged, x, y };
+      return { clicked: shouldClick, dragged, x, y };
     } finally {
       finish();
     }

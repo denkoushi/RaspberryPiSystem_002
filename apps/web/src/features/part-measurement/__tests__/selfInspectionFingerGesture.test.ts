@@ -519,6 +519,29 @@ it('unlocks continuously at the edge of the still area and preserves one-way fin
   }
 });
 
+it('enforces the still-lock duration, speed ceiling, and oscillation ratio boundaries', () => {
+  const timed = createSelfInspectionFingerGesture();
+  expect(timed({ ...palm, capturedAt: 0 }, 0, false)?.locked).toBe(false);
+  expect(timed({ ...palm, capturedAt: 119 }, 119, false)?.locked).toBe(false);
+  expect(timed({ ...palm, capturedAt: 120 }, 120, false)?.locked).toBe(true);
+
+  for (const [speed, expected] of [[0.011, true], [0.013, false]] as const) {
+    const gesture = createSelfInspectionFingerGesture();
+    for (const at of [0, 40, 80]) gesture({ ...moved(palm, speed * at / 1000), capturedAt: at }, at, false);
+    expect(gesture({ ...moved(palm, speed * 0.12), capturedAt: 120 }, 120, false)?.locked).toBe(expected);
+  }
+
+  for (const [steps, expected] of [
+    [[[0, 0], [40, 0.004], [80, 0], [120, 0.002]], true],
+    [[[0, 0], [40, 0.0025], [80, 0.0015], [120, 0.002]], false]
+  ] as const) {
+    const gesture = createSelfInspectionFingerGesture();
+    let last;
+    for (const [at, dx] of steps) last = gesture({ ...moved(palm, dx), capturedAt: at }, at, false);
+    expect(last?.locked).toBe(expected);
+  }
+});
+
 it.each([1, 2, 3])('survives %i misses during candidate, press and drag, then ends exactly once', (count) => {
   const gesture = createSelfInspectionFingerGesture();
   const step = (hand: HandLandmarkerResult, capturedAt: number) => gesture({ ...hand, capturedAt }, capturedAt, false)!;

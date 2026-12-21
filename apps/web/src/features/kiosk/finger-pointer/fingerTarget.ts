@@ -50,17 +50,23 @@ export const SNAP_RADIUS = 24;
 export const STICKY_RELEASE_RADIUS = 12;
 const MAX_CENTER_PULL = 20;
 
+export function innerPoint(rect: Bounds, x: number, y: number) {
+  const padX = Math.min(8, rect.width / 2);
+  const padY = Math.min(8, rect.height / 2);
+  return {
+    x: Math.max(rect.left + padX, Math.min(x, rect.right - padX)),
+    y: Math.max(rect.top + padY, Math.min(y, rect.bottom - padY))
+  };
+}
+
 export function magneticPoint(x: number, y: number, rect: Bounds, locked: boolean) {
   if (!Number.isFinite(x) || !Number.isFinite(y)) return { x: 0, y: 0 };
   const gap = distance(rect, x, y);
   if (!(rect.width > 0 && rect.height > 0 && gap <= SNAP_RADIUS)) return { x, y };
   if (gap > 0) {
-    const padX = Math.min(8, rect.width / 2);
-    const padY = Math.min(8, rect.height / 2);
-    const innerX = Math.max(rect.left + padX, Math.min(x, rect.right - padX));
-    const innerY = Math.max(rect.top + padY, Math.min(y, rect.bottom - padY));
+    const inner = innerPoint(rect, x, y);
     const pull = locked ? 0.85 : 0.6;
-    return { x: x + (innerX - x) * pull, y: y + (innerY - y) * pull };
+    return { x: x + (inner.x - x) * pull, y: y + (inner.y - y) * pull };
   }
   if (!locked) return { x, y };
   const dx = rect.left + rect.width / 2 - x;

@@ -138,3 +138,13 @@ it.each(['release', 'cancel'] as const)('resets cleanly when the pressed element
   expect(controller.getState().phase).toBe('idle');
   expect(events).toEqual(['pointerdown', 'mousedown', 'focus']);
 });
+
+it('does not click untargeted elements on release while still supporting blank-space drag', () => {
+  const original = Object.getOwnPropertyDescriptor(document, 'elementFromPoint');
+  const { controller, el, events } = setup();
+  Object.defineProperty(document, 'elementFromPoint', { configurable: true, value: () => el });
+  cleanups.push(() => original ? Object.defineProperty(document, 'elementFromPoint', original) : Reflect.deleteProperty(document, 'elementFromPoint'));
+  controller.press(20, 10, null);
+  expect(controller.release(20, 10)).toEqual({ clicked: false, dragged: false, x: 20, y: 10 });
+  expect(events).toEqual(['pointerdown', 'mousedown', 'focus', 'pointerup', 'mouseup']);
+});
