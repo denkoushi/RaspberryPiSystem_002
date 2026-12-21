@@ -570,12 +570,10 @@ export async function registerProductionScheduleGrindingPlanningBoardRoute(
     try {
       const result = await replayOrWrite(op, write);
       reply.code(op.responseStatus);
-      if (!op.replayed) {
-        try {
-          await afterBoardWrite(siteKey);
-        } catch (err) {
-          request.log.warn({ err, siteKey, operationType }, 'Planning board post-commit alignment failed');
-        }
+      try {
+        await afterBoardWrite(siteKey);
+      } catch (err) {
+        request.log.warn({ err, siteKey, operationType, replayed: op.replayed }, 'Planning board post-commit alignment failed');
       }
       return result;
     } catch (error) {

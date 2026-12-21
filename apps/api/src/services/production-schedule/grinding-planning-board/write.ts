@@ -330,7 +330,7 @@ export async function updateGrindingPlanningBoardResourceOrder(params: {
   siteKey: string;
 } & GrindingPlanningBoardResourceOrderRequest, op?: BoardOperation): Promise<GrindingPlanningBoardResourceOrderResponse> {
   assertWritablePlanningItemIds([params.itemId, params.targetItemId]);
-  if (params.itemId.startsWith('test:') || params.targetItemId.startsWith('test:')) return reorderPlanningTestBarLane(params, op);
+  if (params.itemId.startsWith('test:') || params.targetItemId.startsWith('test:')) return op ? reorderPlanningTestBarLane(params, op) : reorderPlanningTestBarLane(params);
   if (params.itemId === params.targetItemId) {
     throw new ApiError(400, '同じアイテムの前後には移動できません', undefined, 'INVALID_RESOURCE_ORDER_TARGET');
   }
@@ -410,7 +410,7 @@ export async function updateGrindingPlanningBoardResourceOrder(params: {
         items: savedItemsWithLaterBars(projectedItems, ordered.filter((item) => !excluded.has(item.fseiban)).map((item) => item.itemId)) };
     });
     // Release the board locks before entering the mixed-lane transaction.
-    if (result === null) return reorderPlanningTestBarLane(params, op);
+    if (result === null) return op ? reorderPlanningTestBarLane(params, op) : reorderPlanningTestBarLane(params);
     return result;
   } catch (error) {
     rethrowWriteConflict(error, 'STALE_PLANNING_BOARD', undefined, { uniqueViolation: true });
@@ -436,7 +436,7 @@ async function saveGrindingPlanningBoardResourceOrderBulk(params: { siteKey: str
   assertWritablePlanningItemIds(params.items.map((item) => item.itemId));
   const resource = resourceOrderLaneCd(params.resourceCd);
   if (!move && (params.items.some((item) => item.itemId.startsWith('test:')) || await hasPlanningTestBars(params.siteKey, resource))) {
-    return reorderPlanningTestBarLane(params, op);
+    return op ? reorderPlanningTestBarLane(params, op) : reorderPlanningTestBarLane(params);
   }
   const itemIds = params.items.map((item) => item.itemId);
   if (itemIds.length < 1 || itemIds.length > GRINDING_PLANNING_BOARD_RESOURCE_ORDER_ITEM_LIMIT || new Set(itemIds).size !== itemIds.length) {
@@ -519,7 +519,7 @@ async function saveGrindingPlanningBoardResourceOrderBulk(params: { siteKey: str
         laneRevisions: params.laneRevisions && savedPlanningLaneRevisions(current, projected.values(), testBars, resources, params.laneCategory),
         items: savedItemsWithLaterBars(projected, itemIds) };
     });
-    return result ?? reorderPlanningTestBarLane(params, op);
+    return result ?? (op ? reorderPlanningTestBarLane(params, op) : reorderPlanningTestBarLane(params));
   } catch (error) {
     rethrowWriteConflict(error, 'STALE_PLANNING_BOARD', undefined, { uniqueViolation: true });
   }
