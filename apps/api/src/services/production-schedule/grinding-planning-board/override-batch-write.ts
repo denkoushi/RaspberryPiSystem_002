@@ -63,22 +63,22 @@ export function changedOverrideValues(
 
 export function changedRankOverride(
   siteKey: string, overrides: CurrentProjection['overrides'], itemKey: string,
-  parentItemId: string | null | undefined, alternateRank: number
+  parentItemId: string | null | undefined, alternateRank: number, orderPinned?: boolean
 ): OverrideBatchRow | undefined {
-  const values = changedOverrideValues(itemKey, overrides.get(itemKey), rankOverride(overrides, itemKey, parentItemId, alternateRank));
+  const values = changedOverrideValues(itemKey, overrides.get(itemKey), rankOverride(overrides, itemKey, parentItemId, alternateRank, orderPinned));
   return values && { id: randomUUID(), siteKey, itemKey, ...values };
 }
 
-/** The item's placement (its own or the parent piece's) with only the rank replaced. */
+/** The item's placement (its own or the parent piece's) with the requested rank and optional pin. */
 export function rankOverride(
-  overrides: CurrentProjection['overrides'], itemKey: string, parentItemId: string | null | undefined, alternateRank: number
+  overrides: CurrentProjection['overrides'], itemKey: string, parentItemId: string | null | undefined, alternateRank: number, orderPinned?: boolean
 ): NextOverride {
   const placement = resolvePieceOverrideBase(overrides, itemKey, parentItemId);
   return {
     overrideResourceCd: placement?.overrideResourceCd ?? null, overrideDueDate: placement?.overrideDueDate ?? null,
     dueDateCleared: placement?.dueDateCleared ?? null, alternateRank,
     specialDueKind: placement?.specialDueKind ?? null, specialDueExpiresAt: placement?.specialDueExpiresAt ?? null,
-    overrideDueDateSetAt: placement?.overrideDueDateSetAt, orderPinned: placement?.orderPinned
+    overrideDueDateSetAt: placement?.overrideDueDateSetAt, orderPinned: orderPinned ?? placement?.orderPinned
   };
 }
 

@@ -511,8 +511,9 @@ async function saveGrindingPlanningBoardResourceOrderBulk(params: { siteKey: str
           throw new ApiError(409, '同じ資源CDの中でのみ並べ替えできます', undefined, 'RESOURCE_ORDER_PANE_MISMATCH');
         }
       }
+      const pins = new Map(params.items.map(({ itemId, orderPinned }: { itemId: string; orderPinned?: boolean }) => [itemId, orderPinned]));
       const changed = rankedItemIds.flatMap((itemId, index) =>
-        changedRankOverride(params.siteKey, current.overrides, itemId, current.byItemId.get(itemId)?.parentItemId, index + 1) ?? []);
+        changedRankOverride(params.siteKey, current.overrides, itemId, current.byItemId.get(itemId)?.parentItemId, index + 1, pins.get(itemId)) ?? []);
       const overrides = await writeRankOverrides(client, current.overrides, changed);
       const projected = projectCurrentItems(current, overrides);
       return { sourceRevision: boardRevision(state),

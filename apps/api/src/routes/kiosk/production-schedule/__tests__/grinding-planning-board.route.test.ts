@@ -720,6 +720,24 @@ describe('grinding planning board route scope', () => {
 
 
 describe('bulk resource order route', () => {
+  it.each([true, false])('forwards orderPinned=%s with the ranked item on both routes', async orderPinned => {
+    const app = await createApp(async () => ({ id: 'device-1' }));
+    const ref = { itemId: 'a', itemRevision: 'r1', overrideVersion: 2 };
+    const items = [{ ...ref, orderPinned }];
+    try {
+      for (const [path, save, fields] of [
+        ['resource-order/bulk', mocks.updateResourceOrderBulk, { resourceCd: '305' }],
+        ['resource-move', mocks.updateResourceMove, { move: { ...ref, resourceCd: '305' } }]
+      ] as const) {
+        save.mockResolvedValue({ sourceRevision: 'board-1', items: [] });
+        const response = await app.inject({ method: 'PUT', url: '/kiosk/production-schedule/grinding-planning-board/' + path,
+          payload: { ...fields, sourceRevision: 'board-1', items } });
+        expect(response.statusCode).toBe(200);
+        expect(save).toHaveBeenCalledWith(expect.objectContaining({ items }));
+      }
+    } finally { await app.close(); }
+  });
+
   const payload = { sourceRevision: 'board-1', resourceCd: '305', items: [{ itemId: 'a', itemRevision: 'r1', overrideVersion: 2 }] };
   it('uses authenticated scope and returns the ordered revisions', async () => {
     const app = await createApp(async () => ({ id: 'device-1' }));

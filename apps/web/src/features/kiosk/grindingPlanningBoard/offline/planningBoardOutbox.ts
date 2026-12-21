@@ -35,6 +35,9 @@ export function project(confirmed: Confirmed, operations: readonly Operation[]):
       let ids: string[];
       if (op.operationType === 'resource-order/bulk') {
         ids = op.payload.items.map(i => i.itemId);
+        const pins = new Map(op.payload.items.map(({ itemId, orderPinned }: { itemId: string; orderPinned?: boolean }) => [itemId, orderPinned]));
+        board = { ...board, items: board.items.map(item => pins.get(item.itemId) === undefined
+          ? item : { ...item, orderPinned: pins.get(item.itemId) }) };
       } else {
         const { itemId, targetItemId, placement } = op.payload;
         const source = board.items.find(i => i.itemId === itemId);

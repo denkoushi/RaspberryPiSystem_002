@@ -196,7 +196,7 @@ function assertReference(reference: GrindingPlanningBoardItemReference, item: Gr
   return item;
 }
 async function saveLane(tx: Prisma.TransactionClient, siteKey: string, current: CurrentProjection, lane: readonly GrindingPlanningBoardBar[],
-  nameUsedAt: ReadonlyMap<string, Date>) {
+  nameUsedAt: ReadonlyMap<string, Date>, pins?: ReadonlyMap<string, boolean | undefined>) {
   const ranks = new Map<string | null, number>();
   const enteredFirst = laneHasEnteredPiece(lane);
   for (const item of lane) {
@@ -210,7 +210,7 @@ async function saveLane(tx: Prisma.TransactionClient, siteKey: string, current: 
       });
     } else {
       const previous = current.overrides.get(item.itemId);
-      const saved = await writeOverrideIfChanged(tx, siteKey, item.itemId, previous, rankOverride(current.overrides, item.itemId, item.parentItemId, rank));
+      const saved = await writeOverrideIfChanged(tx, siteKey, item.itemId, previous, rankOverride(current.overrides, item.itemId, item.parentItemId, rank, pins?.get(item.itemId)));
       if (saved) current.overrides.set(item.itemId, saved);
     }
   }
@@ -350,7 +350,10 @@ export async function reorderPlanningTestBarLane(params: (GrindingPlanningBoardR
     }
     if (order.some((id, index) => band(byId.get(id)!) !== band(lane[index]!))) throw new ApiError(409, '特別納期の優先帯をまたいで並べ替えできません', undefined, 'SPECIAL_DUE_ORDER_BAND_MISMATCH');
     if (op) op.expected.board = boardRevision(current.state);
-    await saveLane(tx, params.siteKey, current, order.map((id) => byId.get(id)!), tests.nameUsedAt);
+    const pins = 'items' in params
+      ? new Map(params.items.map(({ itemId, orderPinned }: { itemId: string; orderPinned?: boolean }) => [itemId, orderPinned]))
+      : undefined;
+    await saveLane(tx, params.siteKey, current, order.map((id) => byId.get(id)!), tests.nameUsedAt, pins);
     const state = await tx.productionScheduleGrindingPlanningBoardState.update({ where: { id: current.state.id }, data: { version: { increment: 1 } } });
     const items = projectLaneItems(current, resource);
     const { testBars } = await readPlanningTestBars(tx, params.siteKey);

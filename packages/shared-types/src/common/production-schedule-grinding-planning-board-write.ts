@@ -178,7 +178,7 @@ export interface GrindingPlanningBoardResourceOrderBulkRequest {
   laneCategory?: GrindingPlanningBoardCategory;
   laneRevisions?: GrindingPlanningBoardLaneRevisions;
   resourceCd: string;
-  items: { itemId: string; itemRevision: string; overrideVersion?: number }[];
+  items: { itemId: string; itemRevision: string; overrideVersion?: number; orderPinned?: boolean }[];
 }
 
 export interface GrindingPlanningBoardResourceMoveRequest {
@@ -188,7 +188,7 @@ export interface GrindingPlanningBoardResourceMoveRequest {
   laneCategory?: GrindingPlanningBoardCategory;
   laneRevisions?: GrindingPlanningBoardLaneRevisions;
   move: { itemId: string; itemRevision: string; overrideVersion?: number; resourceCd: string; expectedMountedResourceCd?: string | null };
-  items: { itemId: string; itemRevision: string; overrideVersion?: number }[];
+  items: { itemId: string; itemRevision: string; overrideVersion?: number; orderPinned?: boolean }[];
 }
 
 export interface GrindingPlanningBoardResourceMoveResponse {

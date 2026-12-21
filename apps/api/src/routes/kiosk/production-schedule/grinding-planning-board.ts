@@ -186,7 +186,8 @@ const resourceOrderBulkBodySchema = z.object({
   items: z.array(z.object({
     itemId: z.string().min(1).max(2_000),
     itemRevision: z.string().min(1).max(200),
-    overrideVersion: z.number().int().min(0).optional()
+    overrideVersion: z.number().int().min(0).optional(),
+    orderPinned: z.boolean().optional()
   })).min(1).max(GRINDING_PLANNING_BOARD_RESOURCE_ORDER_ITEM_LIMIT)
 }).refine((value) => new Set(value.items.map((item) => item.itemId)).size === value.items.length, { message: 'アイテムIDが重複しています' });
 
@@ -205,7 +206,8 @@ const resourceMoveBodySchema = z.object({
   items: z.array(z.object({
     itemId: z.string().min(1).max(2_000),
     itemRevision: z.string().min(1).max(200),
-    overrideVersion: z.number().int().min(0).optional()
+    overrideVersion: z.number().int().min(0).optional(),
+    orderPinned: z.boolean().optional()
   })).min(1).max(GRINDING_PLANNING_BOARD_RESOURCE_ORDER_ITEM_LIMIT)
 }).refine((value) => new Set(value.items.map((item) => item.itemId)).size === value.items.length &&
   value.items.some((item) => item.itemId === value.move.itemId && item.itemRevision === value.move.itemRevision && item.overrideVersion === value.move.overrideVersion),

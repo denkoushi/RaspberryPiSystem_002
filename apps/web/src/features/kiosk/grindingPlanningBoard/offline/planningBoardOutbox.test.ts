@@ -1,7 +1,7 @@
 import { openDB } from 'idb';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
-import { createPlanningBoardOutbox, PlanningBoardOutboxPreconditionError, scopeKey } from './planningBoardOutbox';
+import { createPlanningBoardOutbox, PlanningBoardOutboxPreconditionError, project, scopeKey } from './planningBoardOutbox';
 
 import type { Confirmed, OutboxData } from './planningBoardOutbox';
 import type { PlanningBoardOperation } from '@raspi-system/shared-types';
@@ -52,6 +52,14 @@ it('publishes only after durable acceptance and leaves earlier operations intact
   expect((await box.read()).operations).toHaveLength(1);
   expect(changed).toHaveBeenCalledTimes(1);
   expect(send).not.toHaveBeenCalled();
+});
+
+it('projects the pin with the pending bulk rank', async () => {
+  const box = create();
+  const items = [{ itemId: 'a', itemRevision: 'r1', orderPinned: true }];
+  await box.enqueue({ ...base, targetIds: ['a'], operationType: 'resource-order/bulk',
+    payload: { sourceRevision: 'v1', resourceCd: 'x', laneRevisions: { x: 'l1' }, items } });
+  expect(project(base, (await box.read()).operations).items[0]).toMatchObject({ alternateRank: 1, orderPinned: true });
 });
 
 it('reopens an ambiguous send with identical id and body and serializes simultaneous replay', async () => {
