@@ -32,6 +32,7 @@ const matches = (row: any, query: any): boolean => Object.entries(query ?? {}).e
 });
 beforeEach(() => {
   vi.clearAllMocks(); resetSiteDirectoryForTest(); values = []; groups = []; sources = [];
+  mocks.tx.productionScheduleGrindingPlanningBoardSettingsVersion = { findUnique: async () => null, upsert: vi.fn(async ({ update }) => ({ version: update.version.increment })) };
   mocks.lock.mockResolvedValue([]);
   mocks.tx.productionScheduleSameModelResourceGroup = {
     findMany: vi.fn(async ({ where }: any) => groups.filter((g) => matches(g, where))),
@@ -69,7 +70,7 @@ beforeEach(() => {
   mocks.tx.productionScheduleGrindingPlanningBoardResourcePartOpMinutes = { findMany: vi.fn(async () => []), deleteMany: vi.fn(), createMany: vi.fn(), update: vi.fn() };
   mocks.tx.productionScheduleGrindingPlanningBoardResourceMinutesSource = {
     findMany: vi.fn(async ({ where }: any) => sources.filter((row) => matches(row, where))),
-    createMany: vi.fn(async ({ data }: any) => { for (const row of data) if (!sources.some((source) => source.siteKey === row.siteKey && source.resourceCd === row.resourceCd)) sources.push(row); }),
+    createMany: vi.fn(async ({ data }: any) => { const before = sources.length; for (const row of data) if (!sources.some((source) => source.siteKey === row.siteKey && source.resourceCd === row.resourceCd)) sources.push(row); return { count: sources.length - before }; }),
     upsert: vi.fn(async ({ create }: any) => { if (!sources.some((row) => matches(row, { siteKey: create.siteKey, resourceCd: create.resourceCd }))) sources.push(create); }),
     deleteMany: vi.fn(async ({ where }: any) => { sources = sources.filter((row) => !matches(row, where)); })
   };
@@ -80,6 +81,14 @@ describe('same-model group migration and shared minutes', () => {
     await expect(replaceSameModelResourceGroups({ location, groups: [] })).rejects.toMatchObject({ statusCode: 400 });
     expect(mocks.critical).not.toHaveBeenCalled();
     expect(mocks.tx.productionScheduleSameModelResourceGroup.findMany).not.toHaveBeenCalled();
+  });
+  it('bumps the source scope on regrouping without own rows and dissolution, but not on no-op empty saves', async () => {
+    await saveGroups(['021', '022']);
+    await saveGroups();
+    await saveGroups();
+    const calls = mocks.tx.productionScheduleGrindingPlanningBoardSettingsVersion.upsert.mock.calls;
+    expect(calls.filter(([args]: any[]) => args.create.settingScope === 'resource_minutes_source' && args.update.version.increment === 1)).toHaveLength(2);
+    expect(sources).toEqual([]);
   });
   it('does not read, lock or mutate values when only group/member ordering changes', async () => {
     groups = [{ siteKey, members: [{ resourceCd: '021' }, { resourceCd: '022' }] },

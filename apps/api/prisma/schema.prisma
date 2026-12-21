@@ -1724,6 +1724,7 @@ model CsvDashboard {
   feedFreshnessState             CsvFeedFreshnessState?
   rows                           CsvDashboardRow[]
   grindingPlanningBoardResourceCapacities ProductionScheduleGrindingPlanningBoardResourceCapacity[]
+  grindingPlanningBoardSettingsVersions ProductionScheduleGrindingPlanningBoardSettingsVersion[]
   grindingPlanningBoardResourceMinutesSources ProductionScheduleGrindingPlanningBoardResourceMinutesSource[]
   grindingPlanningBoardResourcePartMinutes ProductionScheduleGrindingPlanningBoardResourcePartMinutes[]
   grindingPlanningBoardTestBars ProductionScheduleGrindingPlanningBoardTestBar[]
@@ -7828,4 +7829,14 @@ model ProductionScheduleGrindingPlanningBoardOperationLedger {
   @@unique([siteKey, clientDeviceId, operationId], map: "planning_board_operation_identity")
   @@index([siteKey, createdAt], map: "planning_board_operation_history")
   @@index([targetKeys], type: Gin, map: "planning_board_operation_targets")
+}
+
+model ProductionScheduleGrindingPlanningBoardSettingsVersion {
+  csvDashboardId String
+  siteKey        String @db.VarChar(100)
+  settingScope   String @db.VarChar(40)
+  version        Int    @default(0)
+  csvDashboard   CsvDashboard @relation(fields: [csvDashboardId], references: [id], onDelete: Cascade, map: "PSBoardSettingsVersion_dashboard_fkey")
+
+  @@id([csvDashboardId, siteKey, settingScope], map: "PSBoardSettingsVersion_pkey")
 }

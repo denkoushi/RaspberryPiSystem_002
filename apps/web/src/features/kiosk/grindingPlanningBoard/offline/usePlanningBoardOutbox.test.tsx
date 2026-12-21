@@ -152,3 +152,13 @@ it('carries stale-board freshness across periodic reloads only within the same q
   expect(markBoardFresh).not.toHaveBeenCalledWith(key, 'cached-old', 2);
   view.unmount();
 });
+
+it('does not open the device settings outbox on non-local terminals', async () => {
+  const gate = createPlanningBoardWriteGate(() => true, () => 1, vi.fn(), () => false);
+  const view = renderHook(() => usePlanningBoardOutbox(false, gate, true, 60_000));
+  act(() => view.result.current.setSite('s'));
+  expect(createPlanningBoardOutbox).not.toHaveBeenCalled();
+  expect(view.result.current.saveCapacity).toBeUndefined();
+  expect(view.result.current.saveGroups).toBeUndefined();
+  view.unmount();
+});

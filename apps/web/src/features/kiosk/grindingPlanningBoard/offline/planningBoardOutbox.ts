@@ -5,17 +5,21 @@ import { applyOptimisticOverride } from '../planningBoardPageModel';
 import { samePlanningBoardReorderBand } from '../planningBoardReorderBand';
 import { resolveGrindingPlanningBoardResource, sortGrindingPlanningBoardItems, sortMixedPlanningBoardLane } from '../sortGrindingPlanningBoardItems';
 
-import { acceptPiece, advancePiece, pieceOverlap, pieceVersions, projectPiece, structural, type PieceData, type PieceResult } from './planningBoardOutboxPieces';
+import { acceptPiece, advancePiece, minutesResources, pieceVersions, projectPiece, structural, type PieceData, type PieceResult } from './planningBoardOutboxPieces';
+import { acceptSettings, isSettings, overlaps, sameModelDetails, settingsVersions } from './planningBoardOutboxSettings';
 import { acceptAdvanced, pruneTestBars, projectAdvanced, resolveAliases, sameItemExceptRank, type AdvancedData } from './planningBoardOutboxTestBars';
 
 import type {
   PlanningPairRecord, GrindingPlanningBoardTestBar, GrindingPlanningBoardBar as BoardBar, GrindingPlanningBoardResponse as Board, GrindingPlanningBoardOverridesResponse, PlanningBoardExpectedVersions,
   PlanningBoardOperation as Operation, PlanningBoardOperationScope as Scope, PlanningBoardOperationRequest as Request,
-  PlanningBoardConflictDetails
+  GrindingPlanningBoardResourceCapacityResponse as Capacity, ProductionScheduleSameModelResourceGroupsResponse as Groups, PlanningBoardConflictDetails
 } from '@raspi-system/shared-types';
 import type { DBSchema } from 'idb';
 
+export { projectCapacity, projectGroups } from './planningBoardOutboxSettings';
+
 export type Result = GrindingPlanningBoardOverridesResponse & PieceResult & {
+  capacityResult?: Capacity; groupsResult?: Groups;
   scopeRevision?: string; sourceGenerationToken?: string; pair?: PlanningPairRecord;
   testBar?: GrindingPlanningBoardTestBar; nextTestBarSequence?: number;
   seibanOrder?: string[]; uncheckedFseibans?: string[]; alternatePartKeys?: string[]; countingStartedAt?: string;
@@ -31,10 +35,12 @@ const jstArrivalDate = (createdAt: number) => new Date(createdAt + 9 * 3600000).
 export function project(confirmed: Confirmed, operations: readonly Operation[]): Board {
   const seen = new Set<string>();
   let board = confirmed.board;
-  for (const op of operations.filter(o => sameScope(o, confirmed)).sort((a, b) => a.sequence - b.sequence)) {
+  for (const op of operations.filter(o => o.operationType === 'resource-minutes/source'
+    ? o.siteKey === confirmed.siteKey && o.devicePartition === confirmed.devicePartition : sameScope(o, confirmed)).sort((a, b) => a.sequence - b.sequence)) {
     if (seen.has(op.operationId)) continue;
     seen.add(op.operationId);
-    if ('fhincd' in op.payload) board = projectPiece(board, op);
+    if ('fhincd' in op.payload || op.operationType === 'resource-minutes/source') board = projectPiece(board, op);
+    else if ('expectedSettingsVersion' in op.payload) continue;
     else if (op.operationType === 'seiban-order') {
       const { fseibans, addByDueDate } = op.payload;
       const order = addByDueDate ? [...new Set([...board.registeredFseibans, ...fseibans])] : fseibans;
@@ -125,6 +131,7 @@ export function project(confirmed: Confirmed, operations: readonly Operation[]):
 
 function versions({ payload: p }: Request): PlanningBoardExpectedVersions {
   if ('fhincd' in p) return pieceVersions(p);
+  if ('expectedSettingsVersion' in p) return { items: [], expectedSettingsVersion: p.expectedSettingsVersion };
   if ('scopeRevision' in p) return { items: [], scopeRevision: p.scopeRevision, sourceGenerationToken: p.sourceGenerationToken };
   if ('expectedMemberships' in p) return { items: [], expectedMemberships: p.expectedMemberships };
   if ('tempId' in p) return { sourceRevision: p.sourceRevision, laneRevisions: p.laneRevisions, items: p.afterItem ? [p.afterItem] : [] };
@@ -151,24 +158,20 @@ function validProcess(op: Scope & Request) {
   return (op.category === 'grinding' || op.category === 'cutting') && op.payload.process === op.category;
 }
 
-function overlaps(a: Operation, b: Operation) {
-  if (a.siteKey !== b.siteKey) return false;
-  if (pieceOverlap(a, b)) return true;
-  if (a.operationType === 'due-scope' && b.operationType === 'due-scope' && a.payload.fseiban === b.payload.fseiban) return true;
-  if (a.operationType.startsWith('seiban-') && b.operationType.startsWith('seiban-')) return a.category === b.category;
-  const other = a.operationType === 'seiban-order' ? b : b.operationType === 'seiban-order' ? a : undefined;
-  if (other && ['resource-order', 'resource-order/bulk', 'resource-move', 'overrides', 'rank'].includes(other.operationType)) return true;
-  return (a.targetIds.some(id => b.targetIds.includes(id)) ||
-    (a.plant === b.plant && Object.keys(a.expected.laneRevisions ?? {}).some(key => b.expected.laneRevisions?.[key])));
-}
-
-
 function advance(next: Operation, prior: Operation, result: Result, base: Board, timing?: { from: string; to: string }) {
   if (next.state !== 'pending' || next.firstSentAt != null || next.devicePartition !== prior.devicePartition || next.siteKey !== prior.siteKey) return;
   const pieceLane = !!result.pieceResult && next.plant === prior.plant && next.category === prior.category &&
     Object.entries(next.expected.laneRevisions ?? {}).some(([key, rev]) => result.previousLaneRevisions?.[key] === rev);
   if (!pieceLane && prior.operationType !== 'due-scope' && !next.dependencyIds.includes(prior.operationId) && !overlaps(next, prior) && !result.items.some(row => next.targetIds.includes(row.itemId))) return;
   next.dependencyIds = next.dependencyIds.filter(id => id !== prior.operationId);
+  if ('expectedSettingsVersion' in next.payload) {
+    const { before, after } = settingsVersions(next, prior, result);
+    if (before !== undefined && before === next.payload.expectedSettingsVersion && after !== undefined) {
+      next.payload.expectedSettingsVersion = after;
+      next.expected = versions(next);
+    }
+    if (!('fhincd' in next.payload)) return;
+  }
   advancePiece(next, prior, result);
   const p = next.payload;
   if ('fhincd' in p) return;
@@ -281,7 +284,7 @@ function advance(next: Operation, prior: Operation, result: Result, base: Board,
   next.updatedAt = Date.now();
 }
 
-export type OutboxData = PieceData & AdvancedData & { sequence: number; operations: Operation[]; bases: Record<string, Board>; baseQueries?: Record<string, BaseQuery> };
+export type OutboxData = PieceData & AdvancedData & { resourceCapacity?: Record<string, Capacity & { siteKey?: string }>; sameModelResourceGroups?: Record<string, Groups>; sequence: number; operations: Operation[]; bases: Record<string, Board>; baseQueries?: Record<string, BaseQuery> };
 type PairParts = Array<{ partName: string; partCode: string }>;
 interface OutboxDB extends DBSchema {
   devices: { key: string; value: OutboxData | PairParts };
@@ -309,6 +312,7 @@ export function createPlanningBoardOutbox(devicePartition: string, options: {
   async function read() {
     const data = await (await db).get('devices', devicePartition);
     if (!data || Array.isArray(data)) return empty();
+    for (const [siteKey, capacity] of Object.entries(data.resourceCapacity ?? {})) capacity.siteKey = siteKey;
     // Older seiban edits have no explicit process. Discard them before projection or replay.
     return data.operations.every(validProcess) ? data : commit();
   }
@@ -317,6 +321,7 @@ export function createPlanningBoardOutbox(devicePartition: string, options: {
     try {
       const data = (await tx.store.get(devicePartition)) ?? empty();
       if (Array.isArray(data)) throw new Error('Invalid outbox');
+      for (const [siteKey, capacity] of Object.entries(data.resourceCapacity ?? {})) capacity.siteKey = siteKey;
       data.operations = data.operations.filter(validProcess);
       update?.(data);
       pruneTestBars(data);
@@ -357,6 +362,21 @@ export function createPlanningBoardOutbox(devicePartition: string, options: {
       }
       const op: Operation = { ...request, schemaVersion: 1, sequence: ++data.sequence, operationId: crypto.randomUUID(),
         expected, dependencyIds: [], state: 'pending', createdAt: now, updatedAt: now, attempts: 0 };
+      if ((op.operationType === 'resource-minutes/value' || op.operationType === 'piece/ops-configure') &&
+          op.payload.expectedSettingsVersion !== undefined) {
+        const steps = data.selfMinutesVersionSteps?.[op.siteKey];
+        const seen = new Set<number>();
+        let version = op.payload.expectedSettingsVersion;
+        while (steps?.[version] !== undefined && !seen.has(version)) {
+          seen.add(version);
+          version = steps[version];
+        }
+        op.payload.expectedSettingsVersion = version;
+        expected.expectedSettingsVersion = version;
+      }
+      if (op.operationType === 'resource-minutes/source') {
+        op.targetIds = minutesResources(data.resourceMinutes?.[op.siteKey], op.payload.resourceCd);
+      }
       if ('fhincd' in op.payload) {
         const p = op.payload;
         const cds = data.resourceMinutes?.[op.siteKey]?.sameModelResourceGroups?.find(group =>
@@ -376,11 +396,12 @@ export function createPlanningBoardOutbox(devicePartition: string, options: {
         }
       }
       if (data.operations.some(o => {
-        if (o.siteKey !== op.siteKey) return false;
-        if (structural(o)) return overlaps(o, op);
+        if (o.siteKey !== op.siteKey || isSettings(op)) return false;
+        if (o.operationType === 'same-model-resource-groups') return op.operationType === 'resource-minutes/value' || op.operationType === 'piece/ops-configure';
+        if (structural(o)) return overlaps(o, op, false);
         if (o.operationType !== 'resource-minutes/value' || (op.operationType === 'resource-minutes/value' && !structural(op))) return false;
         const part = o.payload.fhincd.trim();
-        return overlaps(o, op) || board.items.some(i => i.fhincd?.trim() === part &&
+        return overlaps(o, op, false) || board.items.some(i => i.fhincd?.trim() === part &&
           (op.targetIds.includes(i.itemId) || op.expected.items.some(ref => ref.itemId === i.itemId)));
       })) throw new PlanningBoardOutboxPreconditionError('保存中…');
       resolveAliases(data, op);
@@ -448,6 +469,10 @@ export function createPlanningBoardOutbox(devicePartition: string, options: {
             }
             current.error = response?.data?.errorCode ?? String(response?.status ?? 'network');
             if (response && response.status >= 400 && response.status < 500 && ![408, 429].includes(response.status)) {
+              if (response.data?.errorCode === 'SAME_MODEL_MINUTES_CONFLICT') {
+                const details = sameModelDetails.safeParse(response.data.details);
+                if (details.success) current.sameModelConflict = details.data;
+              }
               current.conflict = response.data?.details?.conflict ?? { kind: classifyPlanningBoardConflict(response.data?.errorCode), origin: 'unknown' };
               current.state = response.status === 409 && current.conflict.kind === 'version_conflict' ? 'conflict' : 'failed';
             } else {
@@ -463,7 +488,7 @@ export function createPlanningBoardOutbox(devicePartition: string, options: {
             const stale = (d.staleBoardParts ??= {})[op.siteKey] ??= {};
             stale[op.payload.fhincd.trim()] = ++d.sequence;
           }
-          if (result.minutesResult) (d.resourceMinutes ??= {})[op.siteKey] = result.minutesResult;
+          acceptSettings(d, op, result);
           acceptAdvanced(d, op, result, base);
           const rows = new Map(result.items.map(item => [item.itemId, item]));
           const provedItems = new Map(op.expected.items.map(item => [item.itemId, item]));
@@ -536,7 +561,17 @@ export function createPlanningBoardOutbox(devicePartition: string, options: {
     return Array.isArray(parts) ? parts : [];
   }
   const saveMinutes = (value: NonNullable<PieceData['resourceMinutes']>[string]) => commit(d => {
-    if (value.siteKey && !d.operations.some(op => op.siteKey === value.siteKey && op.operationType === 'resource-minutes/value')) (d.resourceMinutes ??= {})[value.siteKey] = value;
+    if (value.siteKey && !d.operations.some(op => op.siteKey === value.siteKey && (op.operationType.startsWith('resource-minutes/') ||
+      op.operationType === 'same-model-resource-groups' || op.operationType === 'piece/ops-configure')) &&
+      (value.settingsVersion ?? 0) >= (d.resourceMinutes?.[value.siteKey]?.settingsVersion ?? 0)) (d.resourceMinutes ??= {})[value.siteKey] = value;
+  });
+  const saveCapacity = (site: string, value: Capacity) => commit(d => {
+    if (!d.operations.some(op => op.siteKey === site && op.operationType === 'resource-capacity') &&
+      (value.settingsVersion ?? 0) >= (d.resourceCapacity?.[site]?.settingsVersion ?? 0)) (d.resourceCapacity ??= {})[site] = { ...value, siteKey: site };
+  });
+  const saveGroups = (value: Groups) => commit(d => {
+    if (!d.operations.some(op => op.siteKey === value.siteKey && op.operationType === 'same-model-resource-groups') &&
+      (value.settingsVersion ?? 0) >= (d.sameModelResourceGroups?.[value.siteKey]?.settingsVersion ?? 0)) (d.sameModelResourceGroups ??= {})[value.siteKey] = value;
   });
   const markBoardFresh = (scope: string, snapshotId: string, staleSeq: number) => commit(d => {
     const staleSites = d.staleBoardParts;
@@ -549,5 +584,5 @@ export function createPlanningBoardOutbox(devicePartition: string, options: {
       for (const old of keys.slice(0, keys.length - 16)) delete scopeSnapshots[old];
     }
   });
-  return { saveMinutes, markBoardFresh, enqueue, read, replay, savePairs, savePairParts, readPairParts, close: async () => (await db).close() };
+  return { saveCapacity, saveGroups, saveMinutes, markBoardFresh, enqueue, read, replay, savePairs, savePairParts, readPairParts, close: async () => (await db).close() };
 }

@@ -32,6 +32,7 @@ function movedLaneRevision(resource: string, saved?: PlanningBoardWriteResult, s
 }
 
 type Options = {
+  localBase?: import('./offline/planningBoardOutbox').Confirmed;
   focusedFseiban: string | null;
   sortedItemsBySeiban: Map<string, GrindingPlanningBoardItem[]>;
   view: GrindingPlanningBoardView;
@@ -87,7 +88,7 @@ type Options = {
   updatePinsAsync: ReturnType<typeof useUpdateKioskGrindingPlanningBoardPins>['mutateAsync'];
 };
 
-export function usePlanningBoardPageGantt({
+export function usePlanningBoardPageGantt({ localBase,
   focusedFseiban, sortedItemsBySeiban, view, visibleItems, ganttItems, arrivalFilterEnabled, nowMs, ganttEnabled, allocation, category,
   data, registeredFseibans, alternatePartKeys, activeFseibans, scheduleSource, bulkReady, rankMutationReady, writeBlocked, writeQueue, orderPreview,
   plant = 'mishima', resourceOrderHistory, historyScope, currentItemsRef, hasPendingSeiban, enqueueWrite, updateResourceOrderBulkAsync, updateResourceMoveAsync, updateOverridesAsync,
@@ -112,7 +113,17 @@ export function usePlanningBoardPageGantt({
     remember: (item, action, restoreAfterItemId) => { const id = ++resourceOrderHistoryId.current;
       setResourceOrderHistory((history) => appendResourceOrderHistory(history, { id, scope: historyScope, orders: [], testBarUndo: { item, action, restoreAfterItemId } })); }
   });
-  const baseGantt = usePlanningBoardGantt({ plant, enabled: ganttEnabled, enteredOrderSupported: data?.enteredOrderSupported, machineSelectionLocked: Boolean(orderPreview), items: ganttItems, testBars: tests.bars, view, ...selection,
+  const baseGantt = usePlanningBoardGantt({ plant,
+    saveSettings: localOperationEnabled ? async requests => {
+      try {
+        if (!localBase || !outbox || !gate.attemptLocal()) throw new Error();
+        for (const request of requests) {
+          if (!Number.isSafeInteger(request.payload.expectedSettingsVersion)) throw new Error();
+          await outbox.enqueue({ ...localBase, ...request, targetIds: [request.payload.resourceCd] });
+        }
+      } catch { notify('端末に保存できません', 'error'); }
+    } : undefined,
+    enabled: ganttEnabled, enteredOrderSupported: data?.enteredOrderSupported, machineSelectionLocked: Boolean(orderPreview), items: ganttItems, testBars: tests.bars, view, ...selection,
     resources: data?.resources ?? EMPTY_ORDER,
     today, now: ganttNow, preferenceScope: `${data?.siteKey ?? ''}:${category}` });
   const readLane = (resource: string) => {

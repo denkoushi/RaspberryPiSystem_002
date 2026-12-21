@@ -1,3 +1,7 @@
+import { bumpSettings, expectedSettingsVersion, lockSettings, readSettingsVersion } from './grinding-planning-board/settings-version.js';
+import { boardTransaction, type BoardOperation } from './grinding-planning-board/board-transaction.js';
+import type { Prisma } from '@prisma/client';
+import { getGrindingPlanningBoardResourceMinutes } from './grinding-planning-board-resource-minutes.service.js';
 import { z } from 'zod';
 import { ApiError } from '../../lib/errors.js';
 import { prisma } from '../../lib/prisma.js';
@@ -11,6 +15,7 @@ import { lockOperationDefinitionPieces, reconcileOperationDefinitionPieces } fro
 import type { ProductionScheduleSameModelResourceGroupsResponse, ProductionScheduleSameModelMinutesConflictDetails } from '@raspi-system/shared-types';
 
 const groupFields = {
+  expectedSettingsVersion,
   resolutions: z.record(z.string().trim().min(1), resourceCdSchema).optional(),
   groups: z.array(z.object({ resourceCds: z.array(resourceCdSchema).min(2, '組には機械を2台以上入れてください').max(300) })).max(300)
 };
@@ -29,15 +34,16 @@ export async function getSameModelResourceGroups(location: string): Promise<Prod
   return getSameModelResourceGroupsForSite(siteKey);
 }
 
-export async function getSameModelResourceGroupsForSite(siteKey: string): Promise<ProductionScheduleSameModelResourceGroupsResponse> {
+export async function getSameModelResourceGroupsForSite(siteKey: string, client: Prisma.TransactionClient = prisma): Promise<ProductionScheduleSameModelResourceGroupsResponse> {
+  const settingsVersion = await readSettingsVersion(client, siteKey, 'same_model_resource_groups');
   const [groups, master, policy] = await Promise.all([
-    readSameModelResourceGroups(siteKey),
-    prisma.productionScheduleResourceMaster.findMany({ select: { resourceCd: true, resourceName: true }, orderBy: [{ resourceCd: 'asc' }, { resourceName: 'asc' }] }),
-    getResourceCategoryPolicy({ siteKey })
+    readSameModelResourceGroups(siteKey, client),
+    client.productionScheduleResourceMaster.findMany({ select: { resourceCd: true, resourceName: true }, orderBy: [{ resourceCd: 'asc' }, { resourceName: 'asc' }] }),
+    getResourceCategoryPolicy({ siteKey }, client)
   ]);
   const resources = [...new Map(master.filter((row) => isProductionScheduleGrindingResourceCd(row.resourceCd, policy)
     || isProductionScheduleCuttingResourceCd(row.resourceCd, policy)).map((row) => [row.resourceCd, row])).values()];
-  return { siteKey, groups, resources };
+  return { settingsVersion, siteKey, groups, resources };
 }
 
 export async function replaceSameModelResourceGroups(input: z.input<typeof sameModelGroupsSchema>) {
@@ -45,20 +51,27 @@ export async function replaceSameModelResourceGroups(input: z.input<typeof sameM
   return replaceSameModelResourceGroupsForSite(resolveSiteKeyForScopeKey(location), body);
 }
 
-export async function replaceSameModelResourceGroupsForSite(siteKey: string, input: z.input<typeof kioskSameModelGroupsSchema>) {
+export async function replaceSameModelResourceGroupsForSite(siteKey: string, input: z.input<typeof kioskSameModelGroupsSchema>, operation?: BoardOperation) {
   const { groups: rawGroups, resolutions = {} } = kioskSameModelGroupsSchema.parse(input);
   const groups = rawGroups.map((group) => ({ resourceCds: [...group.resourceCds].sort() }));
   if (siteKey === 'shared') throw new ApiError(400, '同型機の組には工場を選択してください');
-  await prisma.$transaction(async (tx) => {
+  return boardTransaction(operation, async tx => {
     // The same first lock as definition/piece writers serializes regrouping with edits and moves.
     await acquireFkojunstStatusMailCriticalTransactionLock(tx);
+    const previousSettingsVersion = await lockSettings(tx, siteKey, 'resource_minutes_source');
+    await lockSettings(tx, siteKey, 'same_model_resource_groups', operation, input.expectedSettingsVersion);
+    const response = async () => ({
+      ...await getSameModelResourceGroupsForSite(siteKey, tx),
+      ...(operation && { resourceMinutes: { ...await getGrindingPlanningBoardResourceMinutes({ siteKey }, tx), previousSettingsVersion } })
+    });
     const previousGroups = await readSameModelResourceGroups(siteKey, tx);
     const resources = [...new Set([...previousGroups, ...groups].flatMap((group) => group.resourceCds))]
       .filter((cd) => JSON.stringify([...sameModelResourceCds(previousGroups, cd)].sort())
         !== JSON.stringify(sameModelResourceCds(groups, cd)));
     if (!resources.length) {
+      // 無変更のため設定版を据え置き、resourceMinutes.previousSettingsVersion === settingsVersion のまま返す。
       if (Object.keys(resolutions).length) throw new ApiError(400, '食い違い元の機械を選択してください');
-      return;
+      return response();
     }
     const where = { csvDashboardId: PRODUCTION_SCHEDULE_DASHBOARD_ID, siteKey };
     const values = await tx.productionScheduleGrindingPlanningBoardResourcePartMinutes.findMany({
@@ -164,6 +177,8 @@ export async function replaceSameModelResourceGroupsForSite(siteKey: string, inp
       const changed = members.some((cd) => JSON.stringify(byResource.get(cd)?.find((row) => row.fhincd === fhincd)?.ops.map((op) => op.opNo) ?? []) !== JSON.stringify(nextNos));
       if (changed) await reconcileOperationDefinitionPieces(tx, { siteKey, resourceCd }, keys.get(fhincd) ?? [], nextNos);
     }
-  }, { timeout: 30000, maxWait: 15000 });
-  return getSameModelResourceGroupsForSite(siteKey);
+    await bumpSettings(tx, siteKey, 'resource_minutes_source', operation);
+    await bumpSettings(tx, siteKey, 'same_model_resource_groups', operation);
+    return response();
+  });
 }

@@ -1,7 +1,10 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const capacity = vi.hoisted(() => ({ findMany: vi.fn(), upsert: vi.fn(), deleteMany: vi.fn() }));
-vi.mock('../../../lib/prisma.js', () => ({ prisma: { productionScheduleGrindingPlanningBoardResourceCapacity: capacity } }));
+vi.mock('../../../lib/prisma.js', () => ({ prisma: {
+  $transaction(callback: (tx: unknown) => unknown) { return callback(this); },
+  productionScheduleGrindingPlanningBoardSettingsVersion: { findUnique: async () => null, upsert: async () => ({ version: 0 }), update: async () => ({ version: 1 }) },
+  productionScheduleGrindingPlanningBoardResourceCapacity: capacity } }));
 
 import { PRODUCTION_SCHEDULE_DASHBOARD_ID } from '../constants.js';
 import {

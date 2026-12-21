@@ -6,16 +6,19 @@ import { lockOperationDefinitionPieces, reconcileOperationDefinitionPieces } fro
 
 const mocks = vi.hoisted(() => ({
   groups: { findMany: vi.fn() },
-  sources: { findMany: vi.fn(), upsert: vi.fn(), deleteMany: vi.fn() },
+  version: { findUnique: vi.fn(), upsert: vi.fn(), update: vi.fn() },
+  sources: { createMany: vi.fn(), findMany: vi.fn(), upsert: vi.fn(), deleteMany: vi.fn() },
   values: { findUnique: vi.fn(), findMany: vi.fn(), upsert: vi.fn(), update: vi.fn(), deleteMany: vi.fn() },
   ops: { findMany: vi.fn(), deleteMany: vi.fn(), createMany: vi.fn(), update: vi.fn() }, transaction: vi.fn()
 }));
 vi.mock('../../../lib/prisma.js', () => ({ prisma: {
+  productionScheduleGrindingPlanningBoardSettingsVersion: mocks.version,
   productionScheduleSameModelResourceGroup: mocks.groups,
   productionScheduleGrindingPlanningBoardResourceMinutesSource: mocks.sources,
   productionScheduleGrindingPlanningBoardResourcePartMinutes: mocks.values,
   productionScheduleGrindingPlanningBoardResourcePartOpMinutes: mocks.ops, $transaction: mocks.transaction
 } }));
+import { bumpSettings } from '../grinding-planning-board/settings-version.js';
 import { PRODUCTION_SCHEDULE_DASHBOARD_ID } from '../constants.js';
 import { getGrindingPlanningBoardResourceMinutes, updateGrindingPlanningBoardResourceMinutesSource,
   updateGrindingPlanningBoardResourcePartMinutes } from '../grinding-planning-board-resource-minutes.service.js';
@@ -26,6 +29,8 @@ const value = { resourceCd: '305', fhincd: 'part', perUnitMinutes: 0.5, setupMin
 describe('resource minutes storage', () => {
   beforeEach(() => {
     vi.resetAllMocks();
+    mocks.version.upsert.mockImplementation(async ({ update }) => ({ version: update.version.increment }));
+    mocks.sources.createMany.mockResolvedValue({ count: 0 });
     vi.mocked(lockOperationDefinitionPieces).mockResolvedValue([]);
     mocks.groups.findMany.mockResolvedValue([]);
     mocks.sources.findMany.mockResolvedValue([]);
@@ -33,25 +38,51 @@ describe('resource minutes storage', () => {
     mocks.values.upsert.mockResolvedValue({ id: 'part-id', ops: [] });
     mocks.ops.findMany.mockResolvedValue([]);
     mocks.transaction.mockImplementation((callback) => callback({
+      productionScheduleGrindingPlanningBoardSettingsVersion: mocks.version,
       productionScheduleSameModelResourceGroup: mocks.groups,
-  productionScheduleGrindingPlanningBoardResourceMinutesSource: mocks.sources,
+      productionScheduleGrindingPlanningBoardResourceMinutesSource: mocks.sources,
       productionScheduleGrindingPlanningBoardResourcePartMinutes: mocks.values,
       productionScheduleGrindingPlanningBoardResourcePartOpMinutes: mocks.ops
     }));
   });
   it.each([false, true])('enables own source in the saving transaction without changing an existing row (%s)', async (existing) => {
     const source = { ...key, source: 'own' };
-    mocks.sources.upsert.mockResolvedValue(existing ? source : { ...source });
+    mocks.sources.createMany.mockResolvedValue({ count: existing ? 0 : 1 });
     await updateGrindingPlanningBoardResourcePartMinutes({ siteKey: key.siteKey, ...value });
-    expect(mocks.sources.upsert).toHaveBeenCalledExactlyOnceWith({
-      where: { csvDashboardId_siteKey_resourceCd: key }, create: source, update: {}
-    });
+    expect(mocks.sources.createMany).toHaveBeenCalledExactlyOnceWith({ data: [source], skipDuplicates: true });
+    expect(mocks.version.upsert).toHaveBeenCalledTimes(existing ? 1 : 2);
+  });
+  it('creates version one when bumping an absent scope', async () => {
+    await expect(bumpSettings({ productionScheduleGrindingPlanningBoardSettingsVersion: mocks.version } as never,
+      key.siteKey, 'resource_minutes_source')).resolves.toBe(1);
+    expect(mocks.version.upsert).toHaveBeenCalledWith(expect.objectContaining({
+      create: { csvDashboardId: key.csvDashboardId, siteKey: key.siteKey, settingScope: 'resource_minutes_source', version: 1 },
+      update: { version: { increment: 1 } }
+    }));
+  });
+  it.each([-1, 1.5, Number.MAX_SAFE_INTEGER + 1])('rejects local settings version %s before saving', async expectedSettingsVersion => {
+    await expect(updateGrindingPlanningBoardResourcePartMinutes({ siteKey: key.siteKey, ...value,
+      expectedMinutes: null, expectedOpIds: [], expectedSettingsVersion }, {} as never)).rejects.toMatchObject({ name: 'ZodError' });
+    expect(mocks.transaction).not.toHaveBeenCalled();
+  });
+  it.each([2, null])('rejects stale minutes (%s) after grouping own sources A and B', async perUnitMinutes => {
+    mocks.groups.findMany.mockResolvedValue([{ members: [{ resourceCd: 'A' }, { resourceCd: 'B' }] }]);
+    mocks.sources.findMany.mockResolvedValue(['A', 'B'].map(resourceCd => ({ resourceCd, source: 'own' })));
+    mocks.version.upsert.mockResolvedValueOnce({ version: 3 });
+    const expectedMinutes = { perUnitMinutes: 1, setupMinutes: 0, ops: [] };
+    mocks.values.findUnique.mockResolvedValue(expectedMinutes);
+    await expect(updateGrindingPlanningBoardResourcePartMinutes({ siteKey: key.siteKey, resourceCd: 'A', fhincd: 'part',
+      perUnitMinutes, setupMinutes: 0, expectedSettingsVersion: 2, expectedMinutes, expectedOpIds: [] }))
+      .rejects.toMatchObject({ statusCode: 409, code: 'STALE_PLANNING_BOARD_SETTINGS', target: 'settings:resource_minutes_source', revision: '3' });
+    expect(mocks.groups.findMany).not.toHaveBeenCalled();
+    expect(mocks.values.deleteMany).not.toHaveBeenCalled();
+    expect(mocks.values.upsert).not.toHaveBeenCalled();
   });
   it('waits for the common lock before a legacy write without checking a baseline', async () => {
     let unlock!: () => void;
     vi.mocked(lockOperationDefinitionPieces).mockReturnValueOnce(new Promise((resolve) => { unlock = () => resolve([]); }));
     const saving = updateGrindingPlanningBoardResourcePartMinutes({ siteKey: key.siteKey, ...value });
-    expect(lockOperationDefinitionPieces).toHaveBeenCalledTimes(1);
+    await vi.waitFor(() => expect(lockOperationDefinitionPieces).toHaveBeenCalledTimes(1));
     expect(mocks.values.upsert).not.toHaveBeenCalled();
     expect(mocks.values.findUnique).not.toHaveBeenCalled();
     unlock();
@@ -72,7 +103,7 @@ describe('resource minutes storage', () => {
       ...(!['created', 'deleted'].includes(field) ? { expectedOpIds: ['op-1'] } : {})
     })).rejects.toMatchObject({ statusCode: 409, code: 'RESOURCE_MINUTES_CHANGED' });
     expect(lockOperationDefinitionPieces).toHaveBeenCalledTimes(1);
-    for (const write of [mocks.sources.upsert, mocks.values.upsert, mocks.values.deleteMany, mocks.ops.update, mocks.ops.createMany, mocks.ops.deleteMany, mocks.values.update]) expect(write).not.toHaveBeenCalled();
+    for (const write of [mocks.sources.createMany, mocks.values.upsert, mocks.values.deleteMany, mocks.ops.update, mocks.ops.createMany, mocks.ops.deleteMany, mocks.values.update]) expect(write).not.toHaveBeenCalled();
   });
   it.each(['operations', 'no-operations', 'cleared-operations', 'legacy-operations', 'legacy-allocation', 'deleted'] as const)(
     'accepts only identical retries with a stale baseline: %s', async (kind) => {
@@ -97,8 +128,8 @@ describe('resource minutes storage', () => {
         savedMinutes: current === null ? null : { perUnitMinutes: 5, setupMinutes: 5,
           ops: ops.map(({ opNo, minutes, setupMinutes }) => ({ opNo, minutes, setupMinutes })) }
       });
-      expect(mocks.sources.upsert).toHaveBeenCalledTimes(kind === 'deleted' ? 0 : 1);
-      mocks.sources.upsert.mockClear();
+      expect(mocks.sources.createMany).toHaveBeenCalledTimes(kind === 'deleted' ? 0 : 1);
+      mocks.sources.createMany.mockClear();
       expect(lockOperationDefinitionPieces).toHaveBeenCalledTimes(1);
       for (const write of [mocks.values.upsert, mocks.values.deleteMany, mocks.values.update, mocks.ops.update]) write.mockClear();
       const different = kind === 'deleted' ? { perUnitMinutes: 6 } : { setupMinutes: 6 };
@@ -117,7 +148,7 @@ describe('resource minutes storage', () => {
       expectedMinutes: null, expectedOpIds: kind === 'addition' ? [] : ['old-1']
     })).resolves.toMatchObject({ savedOpIds: ops.map((op) => op.id), savedOpNos: ops.map((op) => op.opNo),
       savedMinutes: current === null ? null : { perUnitMinutes: 5, setupMinutes: 5, ops: [{ opNo: 1, minutes: 5, setupMinutes: 5 }] } });
-    expect(mocks.sources.upsert).toHaveBeenCalledTimes(kind === 'deletion' ? 0 : 1);
+    expect(mocks.sources.createMany).toHaveBeenCalledTimes(kind === 'deletion' ? 0 : 1);
     for (const write of [mocks.values.upsert, mocks.values.deleteMany, mocks.values.update, mocks.ops.update,
       mocks.ops.createMany, mocks.ops.deleteMany, reconcileOperationDefinitionPieces]) expect(write).not.toHaveBeenCalled();
   });
@@ -183,7 +214,7 @@ describe('resource minutes storage', () => {
     mocks.values.upsert.mockResolvedValue({ id: 'part-id', ops });
     mocks.ops.findMany.mockResolvedValue(ops);
     const saving = updateGrindingPlanningBoardResourcePartMinutes({ siteKey: key.siteKey, ...value, perUnitMinutes: 10, expectedOpIds: ['op-1'], expectedMinutes: { perUnitMinutes: 10, setupMinutes: 30, ops } });
-    expect(lockOperationDefinitionPieces).toHaveBeenCalledTimes(1);
+    await vi.waitFor(() => expect(lockOperationDefinitionPieces).toHaveBeenCalledTimes(1));
     expect(mocks.values.findUnique).not.toHaveBeenCalled();
     expect(mocks.values.upsert).not.toHaveBeenCalled();
     unlock();
@@ -206,8 +237,9 @@ describe('resource minutes storage', () => {
     mocks.transaction.mockImplementation(async (callback) => {
       inTransaction = true;
       const result = await callback({
+        productionScheduleGrindingPlanningBoardSettingsVersion: mocks.version,
         productionScheduleSameModelResourceGroup: mocks.groups,
-  productionScheduleGrindingPlanningBoardResourceMinutesSource: mocks.sources,
+        productionScheduleGrindingPlanningBoardResourceMinutesSource: mocks.sources,
         productionScheduleGrindingPlanningBoardResourcePartMinutes: mocks.values,
         productionScheduleGrindingPlanningBoardResourcePartOpMinutes: mocks.ops
       });
@@ -232,7 +264,7 @@ describe('resource minutes storage', () => {
     expect(mocks.ops.findMany).toHaveBeenCalledExactlyOnceWith({
       where: { partMinutesId: 'part-id' }, select: { id: true, opNo: true }, orderBy: { opNo: 'asc' }
     });
-    expect(response).toEqual({ siteKey: key.siteKey, sameModelResourceGroups: [], ownSourceResourceCds: [], values: remote, savedOpIds: ['created-3'], savedOpNos: [3], savedMinutes: { perUnitMinutes: 2, setupMinutes: 0, ops: [{ opNo: 3, minutes: 2, setupMinutes: 0 }] } });
+    expect(response).toEqual({ settingsVersion: 0, siteKey: key.siteKey, sameModelResourceGroups: [], ownSourceResourceCds: [], values: remote, previousSettingsVersion: 0, savedOpIds: ['created-3'], savedOpNos: [3], savedMinutes: { perUnitMinutes: 2, setupMinutes: 0, ops: [{ opNo: 3, minutes: 2, setupMinutes: 0 }] } });
   });
   it.each([false, true])('returns empty saved operation metadata after clearing operations, row deletion: %s', async (deletion) => {
     mocks.values.findMany.mockResolvedValue([{ ...value, ops: [{ id: 'remote-2', opNo: 2, minutes: 9 }] }]);
@@ -312,7 +344,7 @@ describe('resource minutes storage', () => {
     mocks.sources.findMany.mockResolvedValue([{ resourceCd: '305' }]);
     mocks.values.findMany.mockResolvedValue([value]);
     expect(await getGrindingPlanningBoardResourceMinutes({ siteKey: 'site-a' }))
-      .toEqual({ siteKey: key.siteKey, sameModelResourceGroups: [], ownSourceResourceCds: ['305'], values: [value] });
+      .toEqual({ settingsVersion: 0, siteKey: key.siteKey, sameModelResourceGroups: [], ownSourceResourceCds: ['305'], values: [value] });
     expect(mocks.transaction).not.toHaveBeenCalled();
     for (const table of [mocks.sources, mocks.values]) expect(table.findMany).toHaveBeenCalledWith(expect.objectContaining({
       where: { csvDashboardId: key.csvDashboardId, siteKey: 'site-a' }

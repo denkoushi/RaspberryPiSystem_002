@@ -128,6 +128,8 @@ describeDatabase('pieces and minutes ledger (real Postgres)', () => {
       app = undefined;
       deps = undefined;
       const removals = [
+        () => prisma.productionScheduleGrindingPlanningBoardSettingsVersion.deleteMany({ where: { siteKey: site } }),
+        () => prisma.productionScheduleSameModelResourceGroup.deleteMany({ where: { siteKey: site } }),
         () => prisma.productionScheduleGrindingPlanningBoardOperationLedger.deleteMany({ where: { siteKey: site } }),
         () => prisma.productionScheduleSessakuPieceAuditLog.deleteMany({ where: { siteKey: site } }),
         () => prisma.productionScheduleSessakuPieceSet.deleteMany({ where: { csvDashboardId: dashboardId, fseiban: seiban } }),
@@ -169,7 +171,7 @@ describeDatabase('pieces and minutes ledger (real Postgres)', () => {
   });
 
   function write(path: string, payload: object, terminal = 'A', id: string = randomUUID()) {
-    return app!.inject({ method: path.endsWith('/completion') || path === '/resource-minutes/value' || path === '/overrides' ? 'PUT' : 'POST',
+    return app!.inject({ method: path.endsWith('/completion') || path.startsWith('/resource-') || path === '/same-model-resource-groups' || path === '/overrides' ? 'PUT' : 'POST',
       url: base + path, headers: { 'x-client-key': terminal, 'x-planning-board-operation-id': id }, payload });
   }
 
@@ -197,6 +199,94 @@ describeDatabase('pieces and minutes ledger (real Postgres)', () => {
     expect(response.json()).toMatchObject({ errorCode, details: { conflict: { origin: 'other_terminal' } } });
     expect(await count(id)).toBe(0);
   }
+
+  const sourcePath = '/resource-minutes/source';
+  const groupPath = '/same-model-resource-groups';
+  const sourceBody = { resourceCd: '1', source: 'own' };
+  const groupBody = { groups: [{ resourceCds: ['1', '2'] }] };
+  const stale = 'STALE_PLANNING_BOARD_SETTINGS';
+
+  it.each([
+    [sourcePath, sourceBody, '/resource-minutes'],
+    ['/resource-capacity', { resourceCd: '1', dailyHours: 10 }, '/resource-capacity'],
+    [groupPath, groupBody, groupPath]
+  ] as const)('checks, commits and replays settings at %s', async (path, input, readPath) => {
+    const id = randomUUID();
+    const body = { ...input, expectedSettingsVersion: 0 };
+    expect((await write(path, input)).statusCode).toBe(400);
+    expect((await request('GET', readPath)).json().settingsVersion).toBe(0);
+    const first = await write(path, body, 'A', id);
+    expect(first.statusCode, first.body).toBe(200);
+    expect(first.json().settingsVersion).toBe(1);
+    expect((await write(path, body, 'A', id)).json()).toEqual(first.json());
+    expect(await count(id)).toBe(1);
+    expect((await write(path, { ...body, expectedSettingsVersion: 1 }, 'A', id)).json().errorCode).toBe('OPERATION_ID_REUSED');
+    await conflict(path, body, 'B', stale);
+    expect((await request('PUT', path, body)).statusCode).toBe(409);
+    expect((await request('PUT', path, input)).statusCode).toBe(200);
+    expect((await request('GET', readPath)).json().settingsVersion).toBe(path === groupPath ? 1 : 2);
+  });
+
+  it('invalidates stale implicit own writes after grouping and dissolution and rolls back both paths', async () => {
+    const { saved } = await split();
+    await request('PUT', '/resource-capacity', { resourceCd: '1', unitSplitEnabled: true });
+    for (const [version, groups] of [groupBody.groups, []].entries()) {
+      const result = await write(groupPath, { groups, expectedSettingsVersion: version });
+      expect(result.json().resourceMinutes).toMatchObject({ previousSettingsVersion: version, settingsVersion: version + 1 });
+    }
+    const current = (await board('excel', true)).items.find(p => p.itemId === saved.pieces[0]!.itemId)!;
+    const baseline = { resourceCd: '1', expectedSettingsVersion: 0, expectedMinutes: null, expectedOpIds: [] };
+    await conflict('/resource-minutes/value', { ...baseline, fhincd: part, perUnitMinutes: 7, setupMinutes: 0 }, 'B', stale);
+    await conflict('/pieces/ops/configure', { ...baseline, itemId: current.itemId, itemRevision: current.itemRevision,
+      expectedPieceSetVersion: current.pieceSetVersion, minutes: [3, 4] }, 'B', stale);
+    expect((await request('GET', '/resource-minutes')).json()).toMatchObject({ settingsVersion: 2, values: [], ownSourceResourceCds: [] });
+  });
+
+  it('tracks implicit source creation once per write and isolates administrative changes', async () => {
+    const value = { resourceCd: '1', fhincd: part, perUnitMinutes: 5, setupMinutes: 0 };
+    const first = await write('/resource-minutes/value', { ...value, expectedSettingsVersion: 0, expectedMinutes: null, expectedOpIds: [] });
+    expect(first.json().settingsVersion).toBe(1);
+    await conflict(sourcePath, { ...sourceBody, expectedSettingsVersion: 0 }, 'B', stale);
+    expect((await request('PUT', '/resource-minutes/value', value)).json().settingsVersion).toBe(1);
+    const { replaceSameModelResourceGroups } = await import('../../../../services/production-schedule/same-model-resource-groups.service.js');
+    expect((await replaceSameModelResourceGroups({ location: site, ...groupBody })).settingsVersion).toBe(1);
+    expect((await request('GET', '/resource-minutes')).json().settingsVersion).toBe(2);
+    const outdated = await write(groupPath, { groups: [], expectedSettingsVersion: 0 }, 'B');
+    expect(outdated.json()).toMatchObject({ errorCode: stale, details: { conflict: { origin: 'unknown' } } });
+    const id = randomUUID();
+    const unchanged = { ...groupBody, expectedSettingsVersion: 1 };
+    const result = await write(groupPath, unchanged, 'B', id);
+    expect(result.json()).toMatchObject({ settingsVersion: 1, resourceMinutes: { previousSettingsVersion: 2, settingsVersion: 2 } });
+    expect((await write(groupPath, unchanged, 'B', id)).json()).toEqual(result.json());
+    expect(await count(id)).toBe(1);
+    const dissolved = await write(groupPath, { groups: [], expectedSettingsVersion: 1 }, 'B');
+    expect(dissolved.json()).toMatchObject({ settingsVersion: 2, resourceMinutes: { previousSettingsVersion: 2, settingsVersion: 3 } });
+  });
+
+  it('keeps divergent values as a business error without committing the group or ledger', async () => {
+    for (const resourceCd of ['1', '2']) {
+      const response = await request('PUT', '/resource-minutes/value', { resourceCd, fhincd: part, perUnitMinutes: Number(resourceCd), setupMinutes: 0 });
+      expect(response.statusCode, response.body).toBe(200);
+    }
+    const id = randomUUID();
+    const failure = await write(groupPath, { ...groupBody, expectedSettingsVersion: 0 }, 'A', id);
+    expect(failure.json()).toMatchObject({ errorCode: 'SAME_MODEL_MINUTES_CONFLICT', details: { conflict: { kind: 'business_error' } } });
+    expect(await count(id)).toBe(0);
+    expect((await request('GET', groupPath)).json()).toMatchObject({ groups: [], settingsVersion: 0 });
+  });
+
+  it('rolls back the capacity and version if ledger insertion fails', async () => {
+    const { boardOperation } = await import('../../../../services/production-schedule/grinding-planning-board/operation-ledger.js');
+    const { updateGrindingPlanningBoardResourceCapacity } = await import('../../../../services/production-schedule/grinding-planning-board-resource-capacity.service.js');
+    const body = { siteKey: site, resourceCd: '1', dailyHours: 10 as const, expectedSettingsVersion: 0 };
+    const op = boardOperation(randomUUID(), site, 'A', { operationType: 'resource-capacity', method: 'PUT', routePath: '/resource-capacity', body });
+    op.requestHash = 'x'.repeat(65);
+    await expect(updateGrindingPlanningBoardResourceCapacity(body, op)).rejects.toThrow();
+    expect(op.resultRevisions?.['settings:resource_capacity']).toBe('1');
+    expect(await count(op.operationId)).toBe(0);
+    expect((await request('GET', '/resource-capacity')).json()).toMatchObject({ settingsVersion: 0, dailyHoursByResource: {} });
+    expect(await prisma.productionScheduleGrindingPlanningBoardResourceCapacity.count({ where: { siteKey: site } })).toBe(0);
+  });
 
   async function split() {
     const parent = itemFor(await board('excel', true));
@@ -267,13 +357,13 @@ describeDatabase('pieces and minutes ledger (real Postgres)', () => {
     const configure = '/pieces/ops/configure';
     const value = { resourceCd: '1', fhincd: part, perUnitMinutes: 7, setupMinutes: 0,
       ops: [{ opNo: 1, minutes: 3, setupMinutes: 0 }, { opNo: 2, minutes: 4, setupMinutes: 0 }],
-      expectedMinutes: null, expectedOpIds: [] };
+      expectedSettingsVersion: 0, expectedMinutes: null, expectedOpIds: [] };
     const first = await write(path, value, 'B');
     expect(first.statusCode, first.body).toBe(200);
-    const { savedMinutes, savedOpIds } = first.json();
+    const { savedMinutes, savedOpIds, settingsVersion } = first.json();
     const current = (await board('excel', true)).items.find(p => p.itemId === saved.pieces[0]!.itemId)!;
     const body = { itemId: current.itemId, itemRevision: current.itemRevision, expectedPieceSetVersion: current.pieceSetVersion,
-      resourceCd: '1', minutes: [3, 4] };
+      expectedSettingsVersion: settingsVersion, resourceCd: '1', minutes: [3, 4] };
     const missing = await write(configure, body);
     expect(missing.statusCode).toBe(400);
     expect(missing.json()).toMatchObject({ message: '加工時間の期待値が必要です' });
@@ -284,7 +374,7 @@ describeDatabase('pieces and minutes ledger (real Postgres)', () => {
       savedMinutes: { perUnitMinutes: 8, ops: [{ minutes: 4 }, { minutes: 4 }] },
       values: expect.arrayContaining([expect.objectContaining({ resourceCd: '1', fhincd: part, perUnitMinutes: 8 })]) });
     expect(configured.previousItemRevisions?.[current.itemId]).toBe(current.itemRevision);
-    await conflict(path, { ...value, expectedOpIds: savedOpIds, expectedMinutes: savedMinutes }, 'B', 'RESOURCE_MINUTES_CHANGED');
+    await conflict(path, { ...value, expectedSettingsVersion: settingsVersion, expectedOpIds: savedOpIds, expectedMinutes: savedMinutes }, 'B', 'RESOURCE_MINUTES_CHANGED');
   });
 
   it('rolls back an invalid quantity without recording a successful operation', async () => {

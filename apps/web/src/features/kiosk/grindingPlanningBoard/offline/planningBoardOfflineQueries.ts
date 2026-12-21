@@ -291,6 +291,13 @@ export function useOfflineResourceMinutes(enabled: boolean) {
   const request = useRequest();
   return useOfflineRead('resource-minutes', null, (signal) => request<GrindingPlanningBoardResourceMinutesResponse>(`${base}/resource-minutes`, signal, (data) => Array.isArray(data.values) && Array.isArray(data.ownSourceResourceCds)), enabled);
 }
+export function useOfflineSameModelGroups(enabled: boolean) {
+  const request = useRequest();
+  return useOfflineRead('same-model-resource-groups', null, signal =>
+    request<import('@raspi-system/shared-types').ProductionScheduleSameModelResourceGroupsResponse>(
+      `${base}/same-model-resource-groups`, signal, data => Array.isArray(data.groups) && Array.isArray(data.resources)), enabled);
+}
+
 export function useOfflineResourceCapacity(enabled: boolean) {
   const request = useRequest();
   return useOfflineRead('resource-capacity', null, (signal) => request<GrindingPlanningBoardResourceCapacityResponse>(`${base}/resource-capacity`, signal, (data) => !!data.dailyHoursByResource && Array.isArray(data.runsThroughBreaksResources)), enabled);

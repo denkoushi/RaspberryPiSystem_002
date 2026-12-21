@@ -4,6 +4,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
 import { api } from '../../../../api/client';
 import { DEFAULT_PLANNING_BOARD_OFFLINE_CONFIG } from '../offline/planningBoardOfflineConfig';
+import * as offlineContext from '../offline/planningBoardOfflineContext';
 import { usePlanningBoardOffline } from '../offline/planningBoardOfflineContext';
 import { PlanningBoardOfflineProvider } from '../offline/PlanningBoardOfflineProvider';
 
@@ -21,6 +22,7 @@ vi.mock('../../../../api/hooks', async (importOriginal) => ({
 }));
 
 vi.mock('../offline/planningBoardOfflineQueries', () => ({
+  useOfflineSameModelGroups: () => ({ data: undefined }),
   useOfflineResourceMinutes: () => ({ data: undefined }),
   useOfflineResourceCapacity: () => ({ data: { dailyHoursByResource: {}, runsThroughBreaksResources: [] } })
 }));
@@ -124,4 +126,26 @@ it('keeps capacity callbacks stable across mutation objects while reading the la
   hook.rerender();
   act(() => changeCapacity('021', 10));
   expect(mocks.mutate).toHaveBeenCalledExactlyOnceWith({ resourceCd: '021', dailyHours: 10 });
+});
+
+it('keeps capacity handlers stable and uses the latest restored version and callback', () => {
+  const { result } = renderHook(() => usePlanningBoardOffline());
+  const saveCapacity = vi.fn().mockResolvedValue(undefined);
+  const outbox = { site: 's', operations: [], saveCapacity, resourceCapacity: {} as Record<string, unknown> };
+  vi.spyOn(offlineContext, 'usePlanningBoardOffline').mockReturnValue({ ...result.current, localOperationEnabled: true,
+    restored: { display: {} } as never, outbox: outbox as never });
+  const first = vi.fn(), second = vi.fn();
+  const hook = renderHook(saveSettings => usePlanningBoardGantt({ enabled: true, preferenceScope: 'capacity', items: [], resources: ['021'],
+    seibanOrder: [], view: 'resource', allocation: 'alternate', today: '2026-11-13', category: 'cutting', saveSettings }), { initialProps: first });
+  const change = hook.result.current.changeCapacity;
+  expect(saveCapacity).toHaveBeenCalledTimes(1);
+  outbox.resourceCapacity.s = { settingsVersion: 9, dailyHoursByResource: {}, runsThroughBreaksResources: [] };
+  vi.mocked(offlineContext.usePlanningBoardOffline).mockReturnValue({ ...result.current, localOperationEnabled: true,
+    restored: { display: {} } as never, outbox: { ...outbox } as never });
+  hook.rerender(second);
+  expect(hook.result.current.changeCapacity).toBe(change);
+  act(() => change('021', 10));
+  expect(first).not.toHaveBeenCalled();
+  expect(second).toHaveBeenCalledWith([{ operationType: 'resource-capacity', payload: { resourceCd: '021', dailyHours: 10, expectedSettingsVersion: 9 } }]);
+  expect(saveCapacity).toHaveBeenCalledTimes(1);
 });

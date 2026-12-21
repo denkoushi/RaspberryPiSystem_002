@@ -180,6 +180,8 @@ export function usePlanningBoardOutbox(enabled: boolean, gate: PlanningBoardWrit
   }, [operations.length]);
   const blocked = operations.length > 0 && (sendBlocked || (online && !gate.canWrite()));
   return useMemo(() => ({ site, setSite, blocked, operations, issues, pendingCount: operations.length, supportedOperations, enqueue, replay, failed,
+    resourceCapacity: state?.data.resourceCapacity, saveCapacity: state?.store.saveCapacity,
+    sameModelResourceGroups: state?.data.sameModelResourceGroups, saveGroups: state?.store.saveGroups,
     resourceMinutes: state?.data.resourceMinutes, saveMinutes: state?.store.saveMinutes,
     staleBoardParts: state?.data.staleBoardParts, freshBoardSnapshots: state?.data.freshBoardSnapshots, markBoardFresh: state?.store.markBoardFresh,
     readPairParts: state?.store.readPairParts, savePairParts: state?.store.savePairParts,
@@ -216,11 +218,11 @@ export function useProjectedBoard(outbox: ReturnType<typeof usePlanningBoardOutb
     ? `${scopeKey(localBase)}\0${board.view}\0${completionFilter ?? ''}\0${dueSource ?? ''}` : '';
   const boardRef = useRef<{ queryKey: string; snapshotId: string } | undefined>(undefined);
   boardRef.current = board && currentQuery ? { queryKey: currentQuery, snapshotId: board.snapshotId } : undefined;
-  const minutesPending = operations?.some(op => op.operationType === 'resource-minutes/value' || op.operationType === 'piece/ops-configure');
+  const minutesPending = operations?.some(op => 'expectedSettingsVersion' in op.payload || op.operationType === 'resource-minutes/value' || op.operationType === 'piece/ops-configure');
   const hadMinutes = useRef(false);
   useLayoutEffect(() => {
     if (hadMinutes.current && !minutesPending) {
-      void refresh('resource-minutes').catch(() => undefined);
+      for (const key of ['resource-minutes', 'resource-capacity', 'same-model-resource-groups', 'load']) void refresh(key).catch(() => undefined);
       void refresh('board').catch(() => undefined);
     }
     hadMinutes.current = Boolean(minutesPending);
@@ -304,7 +306,8 @@ export function enqueueLocalPlanningBoardWrite(params: {
   const { outbox, base, local, dueSource, laneResources, laneBaseline, laneKey, itemIds, staleError, isCurrent, onSaved, onFailed, onError } = params;
   if (!base || !outbox) return false;
   const request = structuredClone(local);
-  if (request.operationType !== 'seiban-order' && request.operationType !== 'seiban-checks' &&
+  if (request.operationType !== 'resource-capacity' && request.operationType !== 'same-model-resource-groups' &&
+      request.operationType !== 'resource-minutes/source' && request.operationType !== 'seiban-order' && request.operationType !== 'seiban-checks' &&
       request.operationType !== 'mount-timing' && request.operationType !== 'pair/create' && request.operationType !== 'pair/delete' && request.operationType !== 'resource-minutes/value') request.payload.dueSource = dueSource;
   if ('tempId' in request.payload || 'expectedVersion' in request.payload || request.operationType === 'rank' || request.operationType === 'resource-order' || request.operationType === 'resource-order/bulk' ||
       request.operationType === 'overrides' || request.operationType === 'resource-move') {

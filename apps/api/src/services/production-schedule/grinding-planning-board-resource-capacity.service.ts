@@ -1,3 +1,5 @@
+import { bumpSettings, expectedSettingsVersion, lockSettings, readSettingsVersion, type VersionClient } from './grinding-planning-board/settings-version.js';
+import { boardTransaction, type BoardOperation } from './grinding-planning-board/board-transaction.js';
 import {
   GRINDING_PLANNING_BOARD_DEFAULT_RESOURCE_DAILY_HOURS,
   GRINDING_PLANNING_BOARD_RESOURCE_DAILY_HOURS,
@@ -15,6 +17,7 @@ import { isPlanningBoardUnitSplitEnabled } from '@raspi-system/shared-types';
 
 export const resourceCdSchema = z.string().trim().min(1).max(20);
 export const resourceCapacityBodySchema = z.object({
+  expectedSettingsVersion,
   resourceCd: resourceCdSchema,
   dailyHours: z.union([z.literal(8), z.literal(10), z.literal(24)]).optional(),
   runsThroughBreaks: z.boolean().optional(),
@@ -24,12 +27,14 @@ export const resourceCapacityBodySchema = z.object({
 
 export async function getGrindingPlanningBoardResourceCapacity(params: {
   siteKey: string;
-}, client: Pick<Prisma.TransactionClient, 'productionScheduleGrindingPlanningBoardResourceCapacity'> = prisma): Promise<GrindingPlanningBoardResourceCapacityResponse> {
+}, client: VersionClient & Pick<Prisma.TransactionClient, 'productionScheduleGrindingPlanningBoardResourceCapacity'> = prisma): Promise<GrindingPlanningBoardResourceCapacityResponse> {
+  const settingsVersion = await readSettingsVersion(client, params.siteKey, 'resource_capacity');
   const rows = await client.productionScheduleGrindingPlanningBoardResourceCapacity.findMany({
     where: { csvDashboardId: PRODUCTION_SCHEDULE_DASHBOARD_ID, siteKey: params.siteKey },
     select: { resourceCd: true, dailyHours: true, runsThroughBreaks: true, unitSplitEnabled: true }
   });
   return {
+    settingsVersion,
     unitSplitEnabledByResource: { '021': true, '022': true, ...Object.fromEntries(rows.map((row) => [row.resourceCd, row.unitSplitEnabled ?? isPlanningBoardUnitSplitEnabled(row.resourceCd)])) },
     dailyHoursByResource: Object.fromEntries(rows.filter((row) =>
       row.dailyHours !== GRINDING_PLANNING_BOARD_DEFAULT_RESOURCE_DAILY_HOURS
@@ -45,23 +50,28 @@ export async function updateGrindingPlanningBoardResourceCapacity(params: {
   dailyHours?: GrindingPlanningBoardResourceDailyHours;
   runsThroughBreaks?: boolean;
   unitSplitEnabled?: boolean | null;
-}): Promise<GrindingPlanningBoardResourceCapacityResponse> {
+  expectedSettingsVersion?: number;
+}, operation?: BoardOperation): Promise<GrindingPlanningBoardResourceCapacityResponse> {
   const parsed = resourceCapacityBodySchema.safeParse(params);
   if (!parsed.success) throw new ApiError(400, '資源設定が不正です');
   const resourceCd = parsed.data.resourceCd;
   const unitSplitEnabled = params.unitSplitEnabled === isPlanningBoardUnitSplitEnabled(resourceCd) ? null : params.unitSplitEnabled;
   const key = { csvDashboardId: PRODUCTION_SCHEDULE_DASHBOARD_ID, siteKey: params.siteKey, resourceCd };
-  await prisma.productionScheduleGrindingPlanningBoardResourceCapacity.upsert({
-    where: { csvDashboardId_siteKey_resourceCd: key },
-    create: { ...key, dailyHours: params.dailyHours ?? GRINDING_PLANNING_BOARD_DEFAULT_RESOURCE_DAILY_HOURS,
-      runsThroughBreaks: params.runsThroughBreaks ?? false, unitSplitEnabled: unitSplitEnabled ?? null },
-    update: { ...(params.dailyHours !== undefined ? { dailyHours: params.dailyHours } : {}),
-      ...(params.runsThroughBreaks !== undefined ? { runsThroughBreaks: params.runsThroughBreaks } : {}),
-      ...(unitSplitEnabled !== undefined ? { unitSplitEnabled } : {}) }
+  return boardTransaction(operation, async tx => {
+    await lockSettings(tx, params.siteKey, 'resource_capacity', operation, params.expectedSettingsVersion);
+    await tx.productionScheduleGrindingPlanningBoardResourceCapacity.upsert({
+      where: { csvDashboardId_siteKey_resourceCd: key },
+      create: { ...key, dailyHours: params.dailyHours ?? GRINDING_PLANNING_BOARD_DEFAULT_RESOURCE_DAILY_HOURS,
+        runsThroughBreaks: params.runsThroughBreaks ?? false, unitSplitEnabled: unitSplitEnabled ?? null },
+      update: { ...(params.dailyHours !== undefined ? { dailyHours: params.dailyHours } : {}),
+        ...(params.runsThroughBreaks !== undefined ? { runsThroughBreaks: params.runsThroughBreaks } : {}),
+        ...(unitSplitEnabled !== undefined ? { unitSplitEnabled } : {}) }
+    });
+    await tx.productionScheduleGrindingPlanningBoardResourceCapacity.deleteMany({
+      where: { ...key, dailyHours: GRINDING_PLANNING_BOARD_DEFAULT_RESOURCE_DAILY_HOURS, runsThroughBreaks: false,
+        OR: [{ unitSplitEnabled: null }, { unitSplitEnabled: isPlanningBoardUnitSplitEnabled(resourceCd) }] }
+    });
+    await bumpSettings(tx, params.siteKey, 'resource_capacity', operation);
+    return getGrindingPlanningBoardResourceCapacity(params, tx);
   });
-  await prisma.productionScheduleGrindingPlanningBoardResourceCapacity.deleteMany({
-    where: { ...key, dailyHours: GRINDING_PLANNING_BOARD_DEFAULT_RESOURCE_DAILY_HOURS, runsThroughBreaks: false,
-      OR: [{ unitSplitEnabled: null }, { unitSplitEnabled: isPlanningBoardUnitSplitEnabled(resourceCd) }] }
-  });
-  return getGrindingPlanningBoardResourceCapacity({ siteKey: params.siteKey });
 }

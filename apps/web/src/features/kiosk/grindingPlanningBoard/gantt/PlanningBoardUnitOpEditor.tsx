@@ -60,6 +60,7 @@ export function PlanningBoardUnitOpEditor({ item, canConfigure, disabled, onClos
   const mutation = useConfigureKioskSessakuPieceOps(dueSource, Boolean(pageMutation));
   const { gate } = offline;
   // Freeze the definition snapshot until the dialog closes: concurrent edits must conflict.
+  const [expectedSettingsVersion] = useState(() => context.minutes?.settingsVersion);
   const [saved] = useState(() => context.minutes?.values.find((value) => value.resourceCd === item.effectiveResourceCd && value.fhincd === item.fhincd.trim()));
   const [registered] = useState(() => [...(saved?.ops ?? [])].sort((a, b) => a.opNo - b.opNo));
   const siblings = context.items.filter((candidate) => candidate.pieceId === item.pieceId);
@@ -92,11 +93,13 @@ export function PlanningBoardUnitOpEditor({ item, canConfigure, disabled, onClos
       };
       if (offline.localOperationEnabled) {
         if (!base || !offline.outbox) throw new PieceOperationBlockedError('保存中…');
+        if (!scope && (expectedSettingsVersion === undefined || offline.outbox.operations.some(op =>
+          op.siteKey === base.siteKey && op.operationType === 'same-model-resource-groups'))) throw new PieceOperationBlockedError('保存中…');
         const local = { parentItemId: latest.parentItemId!, fhincd: latest.fhincd, dueSource: base.dueSource as 'excel' | 'scaw' };
         const input = { ...base, targetIds: [item.itemId] };
         await offline.outbox.enqueue('scope' in payload
           ? { ...input, operationType: 'piece/ops-clear', payload: { ...local, ...payload } }
-          : { ...input, operationType: 'piece/ops-configure', payload: { ...local, ...payload } });
+          : { ...input, operationType: 'piece/ops-configure', payload: { ...local, ...payload, expectedSettingsVersion } });
         onClose();
         return;
       }
