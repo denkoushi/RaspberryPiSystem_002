@@ -4,6 +4,7 @@ import { readSessakuPieceGeneration, type SessakuPieceGenerationScope } from '..
 import { createHash } from 'node:crypto';
 import { Prisma } from '@prisma/client';
 import { ApiError } from '../../../lib/errors.js';
+import { BoardRevisionError } from './board-revision-error.js';
 import { prisma } from '../../../lib/prisma.js';
 import { getSqlState } from '../../../lib/serialization-failure.js';
 import type { LeaderboardShellSnapshotStore } from '../leaderboard/leaderboard-shell-snapshot.store.js';
@@ -61,7 +62,7 @@ function parseBoardRevision(value: string): { boardVersion: number; orderHash: s
 
 export function assertBoardRevision(expected: string, current: PlanningState): void {
   const parsed = parseBoardRevision(expected);
-  if (parsed.orderHash !== orderHash(stateOrder(current)) || parsed.boardVersion !== current.version) throw new ApiError(409, '製番順が更新されています。再読み込みしてください', undefined, 'STALE_PLANNING_BOARD_ORDER');
+  if (parsed.orderHash !== orderHash(stateOrder(current)) || parsed.boardVersion !== current.version) throw new BoardRevisionError('製番順が更新されています。再読み込みしてください', 'STALE_PLANNING_BOARD_ORDER', 'board', boardRevision(current));
 }
 
 /** A site's first board order: the shared search history (the user's registered list). */

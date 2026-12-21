@@ -7789,3 +7789,22 @@ model NetworkRadio {
 
   @@index([deviceId])
 }
+
+model ProductionScheduleGrindingPlanningBoardOperationLedger {
+  id              String   @id @default(uuid())
+  siteKey         String
+  clientDeviceId  String
+  operationId     String   @db.VarChar(128)
+  operationType   String
+  routePath       String
+  requestHash     String   @db.Char(64)
+  targetKeys      String[]
+  responseStatus  Int
+  responseBody    Json
+  resultRevisions Json
+  createdAt       DateTime @default(dbgenerated("clock_timestamp()")) @db.Timestamptz(6)
+
+  @@unique([siteKey, clientDeviceId, operationId], map: "planning_board_operation_identity")
+  @@index([siteKey, createdAt], map: "planning_board_operation_history")
+  @@index([targetKeys], type: Gin, map: "planning_board_operation_targets")
+}

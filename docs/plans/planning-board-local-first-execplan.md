@@ -15,7 +15,7 @@
 - [x] (2026-12-21 05:26Z) PR 1 の端末照合、入口の転送、登録と画面を含むテストを実装し、3 ファイル 57 件が合格した。
 - [x] (2026-12-21 05:27Z) Web 単体の型検査が成功した。
 - [ ] PR 1 の準備済み端末でブラウザ・端末の圏外再起動を確認する。
-- [ ] PR 2 で同じ操作の再送と競合の判別を保証する。
+- [x] (2026-12-21 07:12Z) PR 2 の順位系4経路に操作台帳と競合分類を追加した。実 PostgreSQL での並行送信・ロールバック・テスト加工レーンを含む関連5ファイル255件が合格した。レビュー修正後、実 PostgreSQL を含む対象3ファイル205件と API 型検査（`tsc --noEmit -p tsconfig.build.json`）が合格した。
 - [ ] PR 3 で順位操作を永続化し、復帰後の同期と保留通知を確認する。
 - [ ] PR 4 で資源移動から通常完了までを追加する。
 - [ ] PR 5 で構造変更と設定変更を追加する。
@@ -24,6 +24,9 @@
 
 ## Surprises & Discoveries
 
+- Observation: 順位更新でテスト加工が見つかった場合は、通常レーンのロックを解放してから別のトランザクションで保存する。
+  Evidence: `write.ts` の判定結果が null の場合は記録せず、`test-bars.ts` の `reorderPlanningTestBarLane` で同じ操作 ID を再度ロックして保存する。
+
 
 - Observation: `apps/web/public/kiosk-offline-sw.js` の `boardAsset()` は要求元の画面 URL も調べるため、入口 `/kiosk` で HTML だけを返すとボード専用の JavaScript や CSS を読めない。また `apps/web/src/features/kiosk/useKioskDeployment.tsx` も、保守状態が不明なときの表示例外をボード直 URL とローカル運用端末に限っている。
   Evidence: `apps/web/public/kiosk-offline-sw.js` の `boardAsset()` は `isPlanningBoardPath(url.pathname)` を要求し、`apps/web/src/features/kiosk/useKioskDeployment.tsx` の `boardShellWithoutStatus` は `isPlanningBoardPath(pathname) && isKioskLocalOperationTerminal()` を要求する。`kioskOfflineServiceWorker.test.ts` の `serves assets only to same-origin board clients` と `KioskLayout.offline-planning-board.test.tsx` の `fails closed on /kiosk/production-schedule` がこの境界を固定している。
@@ -31,6 +34,18 @@
   Evidence: `usePlanningBoardWriteQueue.ts` の `PlanningBoardWrite` 型は `apply`・`save`・`onSaved` などの関数を保持し、アンマウント時に `discard()` される。`planningBoardOfflineContext.tsx` の `frozenDisplay` と `useFrozenValue()` が圏外時の画面表示を固定している。
 
 ## Decision Log
+
+- Decision: 操作台帳は再送窓を十分に超える期間（最低30日）保持し、将来は保持期間を過ぎた行を定期削除する。responseStatus は確定した成功応答の再現に使う。
+  Rationale: 業務更新に失敗した場合は台帳もロールバックされ、失敗応答は保存されない。
+  Date/Author: 2026-12-21 / Codex
+
+- Decision: レーンの版競合は origin を unknown とする。
+  Rationale: 順位などの内容ハッシュには各項目の版やテストバーの版が含まれず、空レーンに戻ると同じ値になる。台帳には LaneVersion の単調増加カウンタを記録していないため、最新記録とハッシュが一致しても他端末による更新と断定できない。
+  Date/Author: 2026-12-21 / Codex
+
+- Decision: PR 2 は認証済みの拠点・端末と `x-planning-board-operation-id` を台帳の一意キーにし、Zod 検証前の request.body・経路・メソッド・操作種別の SHA-256 を比較する。期待版は検証済み本文から取り出す。既定値の省略と明示は別の要求として扱い、本文の複製は残さない。
+  Rationale: 初回の更新と応答を同じトランザクションで確定し、再送では版検査前に応答を復元する。競合元は変更対象の最新記録と実際に不一致だった現在版が一致した場合だけ判定する。
+  Date/Author: 2026-12-21 / Codex
 
 
 - Decision: PR 1 は入口 `/kiosk`・`/kiosk/` の通信失敗時にだけ HTTP 302（一時転送）でボード直 URL（`/kiosk/production-schedule/planning-board`）に移す。
