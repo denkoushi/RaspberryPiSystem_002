@@ -225,19 +225,6 @@ function squarify(items, x, y, w, h) {
   return boxes;
 }
 
-// 列数を増やすと幅の上限は下がり、高さの上限は上がる。交点の前後を比べる。
-function cellSize({item,w,h}) {
-  let low = 1, high = item.total;
-  const height = cols=>h/Math.ceil(item.total/cols);
-  while (low < high) {
-    const mid = Math.floor((low+high)/2);
-    if (w/mid > height(mid)) low = mid+1;
-    else high = mid;
-  }
-  const fit = cols=>Math.min(w/cols,height(cols));
-  return low === 1 ? fit(low) : Math.max(fit(low),fit(low-1));
-}
-
 function areaLabel({item,x,y,w,h}) {
   if (w < 14 || h < 20) return '';
   const name = item.name.normalize('NFKC').replace(/\s+/g,' ').trim();
@@ -246,44 +233,111 @@ function areaLabel({item,x,y,w,h}) {
   if (split > 0) choices.push([name.slice(0,split),name.slice(split).trim()]);
   const chars = [...name], mid = Math.ceil(chars.length/2);
   if (chars.length > 3) choices.push([chars.slice(0,mid).join(''),chars.slice(mid).join('')]);
+  if (item.code) choices.push([item.code.normalize('NFKC').trim()]); // 名前が入らないときは部品番号だけ
   const size = Math.min(26,Math.max(10,Math.sqrt(w*h)/6));
-  return `<g class="area" transform="translate(${x+w/2} ${y+h/2})" data-width="${w-6}" data-height="${h-4}" font-size="${size}">`+
+  return `<g class="area" transform="translate(${x+w/2} ${y+h/2})" data-width="${w-2}" data-height="${h-4}" font-size="${size}">`+
     choices.map(lines=>`<g>${lines.map((line,i)=>`<text y="${i*1.1}em">${esc(line)}</text>`).join('')}
       <text y="${lines.length*1.1*size}" font-size="82%">${item.total}</text></g>`).join('')+'</g>';
 }
 
-function drawMap(groups, key) {
-  const width = 688, height = 430;
-  let svg = `<svg viewBox="0 0 ${width} ${height}">`;
-  const areas = [];
-  for (const {item,x,y,w,h} of squarify(groups,0,0,width,height)) {
-    const pad = Math.min(3,w/8,h/8), header = w>60 && h>40 ? 19 : pad;
-    const inset = Math.min(1,pad/2);
-    svg += `<rect class="frame" x="${x+inset}" y="${y+inset}" width="${w-2*inset}" height="${h-2*inset}" rx="3"/>`;
-    if (header > pad) {
-      svg += `<text class="model" x="${x+6}" y="${y+14}" data-width="${w-12}">${esc(item.name)} ${item.total.toLocaleString('ja-JP')}工程</text>`;
-    }
-    areas.push(...squarify(item[key],x+pad,y+header,w-2*pad,h-header-pad));
-  }
+// マスの刻みは図(機械ごと・部品ごと)で1つ。区画は整数のマス目に置き、区画の間は空きマス1つ、機種の枠の間は空きマス2つにする。
+const MAP_W = 688, MAP_H = 430;
 
-  // 面積どおりの寸法を基準にし、収まらない区画だけ縮める(小さな区画で図全体のマスを潰さない)。
-  const base = Math.sqrt(width*height/areas.reduce((sum,{item})=>sum+item.total,0))*0.9;
-  for (const area of areas) {
-    const {item,x,y,w,h} = area;
-    const pitch = Math.min(base,cellSize(area)), size = pitch*0.86;
-    const cols = Math.min(item.total,Math.floor(w/pitch+1e-9));
-    const left = x+(w-cols*pitch+pitch-size)/2;
-    const top = y+(h-Math.ceil(item.total/cols)*pitch+pitch-size)/2;
-    let i = 0;
-    for (const [state] of mapLegend) {
-      for (let n=0; n<item.counts[state]; n++,i++) {
-        const cx = left+(i%cols)*pitch, cy = top+Math.floor(i/cols)*pitch;
-        svg += `<rect x="${cx.toFixed(1)}" y="${cy.toFixed(1)}" width="${size.toFixed(1)}" height="${size.toFixed(1)}" fill="var(--${state})"/>`;
-      }
-    }
-    svg += areaLabel(area);
+// 枠の中の区画は同じ列数 c の塊にそろえ、左上から段に並べる(区画の左端が縦にそろう)。
+// 各区画は (c+1) 列 × (行数+1) 行の場所を取る(+1 が区画の間の空き)。段の高さはその段で一番高い区画に合わせる。
+// 収まる c のうち、使う範囲が一番小さいものを選ぶ。収まらなければ null。
+function gridFlow(items, W, H) {
+  const sorted = [...items].sort((a,b)=>b.total-a.total);
+  const fits = [];
+  for (let c = 1; c < W; c++) {
+    const perRow = Math.min(sorted.length,Math.floor(W/(c+1)));
+    let height = 0;
+    for (let i = 0; i < sorted.length; i += perRow) height += Math.ceil(sorted[i].total/c)+1;
+    if (height <= H) fits.push({c,perRow,used:perRow*(c+1)*height});
   }
-  return svg+'</svg>';
+  if (!fits.length) return null;
+  // 使う範囲がほぼ同じなら、一番大きい区画が正方形に近い塊を選ぶ(名前が入りやすい)。
+  const least = Math.min(...fits.map(f=>f.used)), top = sorted[0].total;
+  const square = ({c})=>{ const r = Math.ceil(top/c); return Math.max(c/r,r/c); };
+  const best = fits.filter(f=>f.used <= least*1.1).reduce((a,b)=>square(b) < square(a) ? b : a);
+  const {c,perRow} = best, boxes = [];
+  let y = 0;
+  for (let i = 0; i < sorted.length; i += perRow) {
+    sorted.slice(i,i+perRow).forEach((item,k)=>boxes.push({item,gx:k*(c+1),gy:y,cols:c,rows:Math.ceil(item.total/c)}));
+    y += Math.ceil(sorted[i].total/c)+1;
+  }
+  boxes.used = best.used;
+  return boxes;
+}
+
+// 枠の大きさは見積もりから始め、収まらない枠は広げ、余る枠は使った分まで縮めて数回やり直す。
+function layoutMap(groups, key, pitch, GH = Math.floor(MAP_H/pitch)) {
+  const GW = Math.floor(MAP_W/pitch), head = Math.ceil(19/pitch);
+  const weights = groups.map(group=>{
+    const inner = group[key].reduce((sum,{total})=>{
+      const cols = Math.ceil(Math.sqrt(total));
+      return sum+(cols+1)*(Math.ceil(total/cols)+1);
+    },0);
+    return (Math.sqrt(inner)+1)*(Math.sqrt(inner)+head);
+  });
+  for (let round = 0; round < 8; round++) {
+    const frames = [];
+    let ok = true;
+    for (const {item,x,y,w,h} of squarify(groups.map((group,index)=>({group,index,total:weights[index]})),0,0,GW,GH)) {
+      const x0 = Math.round(x), y0 = Math.round(y), x1 = Math.round(x+w), y1 = Math.round(y+h);
+      const showHead = (x1-x0-2)*pitch > 60 && y1-y0-head > 3;
+      const top = showHead ? head : 1, W = x1-x0-1, H = y1-y0-top;
+      const areas = W > 1 && H > 1 ? gridFlow(item.group[key],W,H) : null;
+      if (!areas) { ok = false; weights[item.index] *= 1.25; continue; }
+      weights[item.index] *= Math.max(0.5,(areas.used+(x1-x0)*(y1-y0)-W*H)/((x1-x0)*(y1-y0)));
+      frames.push({group:item.group,x0,y0,x1,y1,showHead,areas:areas.map(a=>({...a,gx:x0+1+a.gx,gy:y0+top+a.gy}))});
+    }
+    if (ok) return {GW,GH,frames};
+  }
+  return null;
+}
+
+// 図ごとに、全部の枠が収まる最大の刻みを探す(マスは最大 MAP_PITCH)。最大の刻みで余るときは、図の高さを収まる所まで詰める。
+const MAP_PITCH = 22;
+function fitMap(groups, key) {
+  const cells = groups.reduce((sum,{total})=>sum+total,0);
+  for (let pitch = Math.min(MAP_PITCH,Math.sqrt(MAP_W*MAP_H/cells)); pitch > 1; pitch *= 0.97) {
+    let layout = layoutMap(groups,key,pitch);
+    if (!layout) continue;
+    const heads = layout.frames.filter(f=>f.showHead).length;
+    for (let rows = layout.GH-1; rows > 2; rows--) {
+      const shorter = layoutMap(groups,key,pitch,rows);
+      if (!shorter || shorter.frames.filter(f=>f.showHead).length < heads) break;
+      layout = shorter;
+    }
+    return {...layout,pitch};
+  }
+  return null;
+}
+
+function drawMap(layout) {
+  if (!layout) return '';
+  const {GW,GH,frames,pitch} = layout;
+  const ox = (MAP_W-GW*pitch)/2, oy = 0, size = pitch*0.82, nudge = (pitch-size)/2;
+  const px = n=>n.toFixed(1);
+  const height = Math.min(MAP_H,Math.ceil(GH*pitch));
+  let svg = `<svg viewBox="0 0 ${MAP_W} ${height}" style="height:${height}px">`, labels = '';
+  for (const {group,x0,y0,x1,y1,showHead,areas} of frames) {
+    svg += `<rect class="frame" x="${px(ox+(x0+.25)*pitch)}" y="${px(oy+(y0+.25)*pitch)}" width="${px((x1-x0-.5)*pitch)}" height="${px((y1-y0-.5)*pitch)}" rx="3"/>`;
+    if (showHead) {
+      svg += `<text class="model" x="${px(ox+(x0+1)*pitch+nudge)}" y="${px(oy+(y0+.25)*pitch+14)}" data-width="${px((x1-x0-2)*pitch)}">${esc(group.name)} ${group.total.toLocaleString('ja-JP')}工程</text>`;
+    }
+    for (const {item,gx,gy,cols,rows} of areas) {
+      let i = 0;
+      for (const [state] of mapLegend) {
+        for (let n=0; n<item.counts[state]; n++,i++) {
+          svg += `<rect x="${px(ox+(gx+i%cols)*pitch+nudge)}" y="${px(oy+(gy+Math.floor(i/cols))*pitch+nudge)}" width="${px(size)}" height="${px(size)}" fill="var(--${state})"/>`;
+        }
+      }
+      labels += areaLabel({item,x:ox+(gx-.4)*pitch,y:oy+gy*pitch,w:(cols+.8)*pitch,h:rows*pitch}); // 名前は塊の左右の空きに少しかかってよい
+    }
+  }
+  return svg+labels+'</svg>';
 }
 
 // 太字の実寸で改行候補を選ぶ。工程数も含めて収め、8px 未満になる名前は省く。
@@ -320,8 +374,8 @@ for (const {category,groups,serials,total,counts} of PD.maps) {
   add(`<section class="page covmap"><h1>${title}</h1>
     <div class="sub">${category} ${groups.length}機種・製番${serials}台 計${total.toLocaleString('ja-JP')}工程/1マス=1工程</div>
     <div class="legend">${legend}</div>
-    <div class="ch">機械ごと</div>${drawMap(groups,'resources')}
-    <div class="ch">部品ごと</div>${drawMap(groups,'parts')}
+    <div class="ch">機械ごと</div>${drawMap(fitMap(groups,'resources'))}
+    <div class="ch">部品ごと</div>${drawMap(fitMap(groups,'parts'))}
     ${foot(period)}</section>`,title,period,{l2:{a:category,b:'',c:''}});
 }
 
