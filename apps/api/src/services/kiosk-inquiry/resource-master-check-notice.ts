@@ -16,13 +16,17 @@ export function latestMonthlyCheckAt(now: Date): Date {
   return new Date(Date.UTC(year, month, 1, CHECK_HOUR_JST) - JST_OFFSET_MS);
 }
 
+/** 前回の書き込みが今月の確認時刻以後なら出さない間隔。deliverSystemNotice は「経過 < repeatMs」で止めるので +1ms。 */
+export function monthlyCheckRepeatMs(now: Date): number {
+  return now.getTime() - latestMonthlyCheckAt(now).getTime() + 1;
+}
+
 export async function evaluateResourceMasterCheckNotice(now: Date): Promise<void> {
   await deliverSystemNotice({
     key: 'resource-master:monthly-check',
     title: '加工機の登録の確認',
     body: '仙台・三島の基幹システムで加工機が増えていないか確認してください。増えていたら、資源マスタの書き出しを渡し、生産日程と納期個数のクエリに資源CDを足してください。',
     state: 'open',
-    // 今月の確認時刻より前の書き込みしか無いときだけ書き足す。
-    repeatMs: now.getTime() - latestMonthlyCheckAt(now).getTime(),
+    repeatMs: monthlyCheckRepeatMs(now),
   }, now);
 }
