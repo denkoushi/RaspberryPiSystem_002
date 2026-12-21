@@ -5,7 +5,7 @@ import { resetSelfInspectionMachineBoardScheduleRowCaches } from '../../self-ins
 import { activeSelfInspectionSessionWhere, assertSelfInspectionSessionActive } from '../../self-inspection-invalidation-errors.js';
 import { loadParticipantSummariesBySessionIds } from '../../self-inspection-participant-names.query.js';
 import { getSelfInspectionRegistrationPolicy } from '../../self-inspection-registration-policy.service.js';
-import { registrationPolicyForDevice } from '../measurement-actor-authentication.js';
+import { registrationPolicyForSession } from '../measurement-actor-authentication.js';
 import {
   entrySlotLabelFromKind,
   isSessionCompletionReady,
@@ -240,10 +240,10 @@ export async function approveSelfInspectionOutOfToleranceReview(
     });
     if (pendingCount === 0) throw new ApiError(409, '承認待ちの公差外測定値がありません');
     assertSessionEntryCountWritable(existing);
-    const registrationPolicy = await registrationPolicyForDevice(
+    const registrationPolicy = await registrationPolicyForSession(
       tx,
       await getSelfInspectionRegistrationPolicy(tx),
-      existing.clientDeviceId
+      sessionId
     );
     const templateConfig = templateConfigFromTemplate(existing.template);
     if (

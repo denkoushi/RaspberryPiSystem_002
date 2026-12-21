@@ -137,6 +137,34 @@ describe('self-inspection name authentication for tablets', () => {
     expect(record.employeeNfcTagUidSnapshot).toBeNull();
   });
 
+  it('completes a session started on a kiosk and continued on a name-auth tablet', async () => {
+    const kiosk = await createTestClientDevice();
+    const tablet = await createTestClientDevice();
+    await prisma.clientDevice.update({ where: { id: tablet.id }, data: { selfInspectionNameAuthEnabled: true } });
+    const employee = await createTestEmployee({ displayName: '引き継ぎ測定者' });
+    const { session, templateItem } = await createSession(kiosk.id);
+
+    const auth = await nameAuthenticate(session.id, tablet.apiKey, employee.id);
+    expect(auth.statusCode).toBe(200);
+    const saved = await app.inject({
+      method: 'POST',
+      url: `/api/part-measurement/self-inspection/sessions/${session.id}/entries`,
+      headers: { 'x-client-key': tablet.apiKey },
+      payload: {
+        entryIndex: 0,
+        measurementActorAuthenticationId: auth.json().authentication.id as string,
+        values: [{ templateItemId: templateItem.id, value: '10.00' }]
+      }
+    });
+    expect(saved.statusCode).toBe(200);
+    const completed = await app.inject({
+      method: 'POST',
+      url: `/api/part-measurement/self-inspection/sessions/${session.id}/complete`,
+      headers: { 'x-client-key': tablet.apiKey }
+    });
+    expect(completed.statusCode).toBe(200);
+  });
+
   it('rejects name authentication from kiosks, disabled devices and unknown keys', async () => {
     const kiosk = await createTestClientDevice();
     const disabledTablet = await createTestClientDevice();

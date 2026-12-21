@@ -4,7 +4,7 @@ import { resetSelfInspectionMachineBoardScheduleRowCaches } from '../../self-ins
 import { assertSelfInspectionSessionActive } from '../../self-inspection-invalidation-errors.js';
 import { loadParticipantSummariesBySessionIds } from '../../self-inspection-participant-names.query.js';
 import { getSelfInspectionRegistrationPolicy } from '../../self-inspection-registration-policy.service.js';
-import { registrationPolicyForDevice } from '../measurement-actor-authentication.js';
+import { registrationPolicyForSession } from '../measurement-actor-authentication.js';
 import { isSessionCompletionReady } from '../../self-inspection-config.js';
 import { partMeasurementTemplateFullInclude } from '../../part-measurement-template-include.js';
 import { confirmedEntriesCountSelect, confirmedWhere } from '../entry-persistence-status.js';
@@ -65,10 +65,10 @@ export async function completeSelfInspectionSession(sessionId: string) {
       throw new ApiError(409, '検査記録承認が未完了のため完了できません');
     }
     assertSessionEntryCountWritable(existing);
-    const registrationPolicy = await registrationPolicyForDevice(
+    const registrationPolicy = await registrationPolicyForSession(
       tx,
       await getSelfInspectionRegistrationPolicy(tx),
-      existing.clientDeviceId
+      sessionId
     );
     const templateConfig = templateConfigFromTemplate(existing.template);
     const entryRows = await tx.selfInspectionLotEntry.findMany({

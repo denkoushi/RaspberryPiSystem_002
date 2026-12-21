@@ -1,5 +1,5 @@
 
-import { normalizeManufacturingOrderScanText } from '@raspi-system/shared-types';
+import { MANUFACTURING_ORDER_DIGIT_LENGTH, normalizeManufacturingOrderScanText } from '@raspi-system/shared-types';
 import { useEffect, useMemo, useState } from 'react';
 
 import { BarcodeScanModal, KIOSK_STANDARD_BARCODE_SCAN_SESSION } from '../../../features/barcode-scan';
@@ -45,12 +45,12 @@ function matches(row: SelfInspectionWorkflowTarget, query: string) {
 }
 
 /**
- * 移動票(製造order 10桁)と、製番・品番のバーコードを読み分ける。
- * 10桁の数字の並びが1つだけあるか、英字を含まずに10桁へ正規化できれば移動票とみなし、それ以外は検索欄へ入れる。
+ * 移動票(製造order)と、製番・品番のバーコードを読み分ける。
+ * 製造orderの桁数の数字の並びが1つだけあるか、英字を含まずに製造orderへ正規化できれば移動票とみなし、それ以外は検索欄へ入れる。
  */
 export function movementSlipOrderNo(text: string) {
   const normalized = text.normalize('NFKC');
-  const runs = (normalized.match(/\d+/g) ?? []).filter(run => run.length === 10);
+  const runs = (normalized.match(/\d+/g) ?? []).filter(run => run.length === MANUFACTURING_ORDER_DIGIT_LENGTH);
   if (runs.length === 1) return runs[0];
   return /[A-Za-z]/.test(normalized) ? null : normalizeManufacturingOrderScanText(normalized);
 }

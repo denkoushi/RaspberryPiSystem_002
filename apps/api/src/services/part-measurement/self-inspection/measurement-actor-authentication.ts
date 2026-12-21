@@ -27,13 +27,17 @@ function serializeActorMode(mode: SelfInspectionMeasurementActorMode): 'operator
   return mode === 'INSPECTOR' ? 'inspector' : 'operator';
 }
 
-export async function requireNameAuthDevice(db: Prisma.TransactionClient, clientDeviceId?: string | null) {
-  if (!clientDeviceId) throw new ApiError(401, '端末の識別が必要です');
+async function isNameAuthDevice(db: Prisma.TransactionClient, clientDeviceId: string) {
   const device = await db.clientDevice.findUnique({
     where: { id: clientDeviceId },
     select: { selfInspectionNameAuthEnabled: true }
   });
-  if (device?.selfInspectionNameAuthEnabled !== true) {
+  return device?.selfInspectionNameAuthEnabled === true;
+}
+
+export async function requireNameAuthDevice(db: Prisma.TransactionClient, clientDeviceId?: string | null) {
+  if (!clientDeviceId) throw new ApiError(401, '端末の識別が必要です');
+  if (!(await isNameAuthDevice(db, clientDeviceId))) {
     throw new ApiError(403, 'この端末では自主検査の名前確認は許可されていません');
   }
 }
@@ -48,11 +52,24 @@ export async function registrationPolicyForDevice(
   clientDeviceId?: string | null
 ): Promise<SelfInspectionRegistrationRequirementPolicy> {
   if (!policy.requireMeasuringInstrumentTag || !clientDeviceId) return policy;
-  const device = await db.clientDevice.findUnique({
-    where: { id: clientDeviceId },
-    select: { selfInspectionNameAuthEnabled: true }
+  return (await isNameAuthDevice(db, clientDeviceId)) ? { ...policy, requireMeasuringInstrumentTag: false } : policy;
+}
+
+/**
+ * 完了・公差外承認では、そのセッションに名前確認(許可した端末でだけ作れる)の記録があるときだけ
+ * 「計測機器の使用前点検」を求めない。入力時の判定(名前確認で入れた記録だけを外す)とそろえる。
+ */
+export async function registrationPolicyForSession(
+  db: Prisma.TransactionClient,
+  policy: SelfInspectionRegistrationRequirementPolicy,
+  sessionId: string
+): Promise<SelfInspectionRegistrationRequirementPolicy> {
+  if (!policy.requireMeasuringInstrumentTag) return policy;
+  const nameAuth = await db.selfInspectionMeasurementActorAuthentication.findFirst({
+    where: { sessionId, employeeNfcTagUidSnapshot: null },
+    select: { id: true }
   });
-  return device?.selfInspectionNameAuthEnabled === true ? { ...policy, requireMeasuringInstrumentTag: false } : policy;
+  return nameAuth ? { ...policy, requireMeasuringInstrumentTag: false } : policy;
 }
 
 /** 確認時点の社員・端末・モードを不変に記録する。 */
