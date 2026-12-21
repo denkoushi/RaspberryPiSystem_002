@@ -22,8 +22,8 @@ REMOTE = r'''
 import json, pathlib, re, sys
 q = json.load(sys.stdin)
 result = {'log': '', 'alerts': []}
-# The weekly scan is rotated within a day, so fall back to the previous log.
-for path in (q['log_path'], q['log_path'] + '.1'):
+# The weekly scan is rotated within a day; join both, latest_run picks the run.
+for path in (q['log_path'] + '.1', q['log_path']):
     try:
         with open(path, 'rb') as f:
             f.seek(0, 2)
@@ -34,12 +34,7 @@ for path in (q['log_path'], q['log_path'] + '.1'):
                 data = data.partition(b'\n')[2]
     except FileNotFoundError:
         continue
-    text = data.decode('utf-8', 'replace')
-    completed = 'Package integrity check completed.' in text
-    if completed or not result['log']:
-        result['log'] = text
-    if completed:
-        break
+    result['log'] += data.decode('utf-8', 'replace')
 pattern = re.compile(r'alert-\d{8}-\d{6}(?:[ -][A-Za-z0-9_-]+)?\.json\Z')
 directory = pathlib.Path(q['alerts_dir'])
 names = sorted(p.name for p in directory.iterdir() if pattern.fullmatch(p.name) and p.is_file()) if directory.is_dir() else []

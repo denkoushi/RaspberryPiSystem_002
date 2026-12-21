@@ -175,27 +175,28 @@ def test_remote_missing_alerts_dir_still_returns_log(config, tmp_path):
     assert value == result(log='only line\n', newest='')
 
 
-def test_remote_reads_rotated_log_until_current_log_has_completed_run(config, tmp_path):
-    done = '[2026-10-25T02:33:00] Package integrity check completed.\n'
+def test_remote_joins_rotated_log_so_the_latest_run_is_found(config, tmp_path):
+    def scan(day):
+        return (f'[2026-10-{day}T02:30:00] Starting package integrity check...\nbody\n'
+                f'[2026-10-{day}T02:33:00] Package integrity check completed.\n')
+
     log = tmp_path / 'log'
     rotated = tmp_path / 'log.1'
     request = dict(config, watermark='', alerts_dir=str(tmp_path / 'missing'), log_path=str(log))
 
-    def remote_log():
-        return json.loads(subprocess.run([sys.executable, '-c', fetcher.REMOTE], input=json.dumps(request),
+    def latest():
+        text = json.loads(subprocess.run([sys.executable, '-c', fetcher.REMOTE], input=json.dumps(request),
                                          capture_output=True, text=True, check=True).stdout)['log']
+        return (fetcher.latest_run(text) or [None, None])[1]
 
-    rotated.write_text('previous\n' + done)
-    assert remote_log() == 'previous\n' + done
+    rotated.write_text(scan(18))
+    assert latest() == '2026-10-18T02:33:00'
     log.write_text('')
-    assert remote_log() == 'previous\n' + done
-    log.write_text('incomplete\n')
-    assert remote_log() == 'previous\n' + done
-    log.write_text('current\n' + done)
-    assert remote_log() == 'current\n' + done
-    log.write_text('incomplete\n')
-    rotated.write_text('also incomplete\n')
-    assert remote_log() == 'incomplete\n'
+    assert latest() == '2026-10-18T02:33:00'
+    log.write_text('[2026-10-25T02:33:00] Package integrity check completed.\n')
+    assert latest() == '2026-10-18T02:33:00'
+    log.write_text(scan(25))
+    assert latest() == '2026-10-25T02:33:00'
 
 
 @pytest.mark.parametrize('days,status', [(7, 'ok'), (9, 'stale_completed_run')])
