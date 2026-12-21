@@ -216,6 +216,16 @@ it('keeps a column whose tiles are all placed but not completed under 残り', (
   expect(screen.getByTestId('planning-shelf-tile-d')).toBeVisible();
 });
 
+it('hides only the completed tile of a partly completed column under 残り', () => {
+  const partly = items.map(item => item.itemId === 'c' ? { ...item, isCompleted: true } : item);
+  render(<PlanningBoardSeibanShelf {...props} columns={buildPlanningBoardSeibanShelf(partly, [], ['021'], colors)} />);
+  fireEvent.click(screen.getByRole('button', { name: '残り', exact: true }));
+  expect(screen.getByRole('button', { name: 'S1', exact: true })).toBeVisible();
+  expect(screen.getByTestId('planning-shelf-tile-a')).toBeVisible();
+  expect(screen.getByTestId('planning-shelf-tile-b')).toBeVisible();
+  expect(screen.queryByTestId('planning-shelf-tile-c')).not.toBeInTheDocument();
+});
+
 it('keeps only one tile selected: a second tile replaces the first and a pressed tile deselects', () => {
   render(<PlanningBoardSeibanShelf {...props} />);
   fireEvent.click(screen.getByTestId('planning-shelf-tile-a'));

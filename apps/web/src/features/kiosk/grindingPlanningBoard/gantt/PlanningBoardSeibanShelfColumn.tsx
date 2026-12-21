@@ -17,6 +17,8 @@ import type { PointerEvent } from 'react';
 type Props = {
   column: SeibanShelfColumn;
   enteredOnly?: boolean;
+  /** 残り keeps only tiles not placed yet, instead of hiding only completed tiles. */
+  remainingUnplacedOnly?: boolean;
   remaining: boolean;
   focused: boolean;
   highlightedItemId: string | null;
@@ -42,7 +44,7 @@ const COMPLETED_AT_FORMAT = new Intl.DateTimeFormat('ja-JP', {
 });
 
 export const PlanningBoardSeibanShelfColumn = memo(function PlanningBoardSeibanShelfColumn({
-  column, enteredOnly, remaining, focused, highlightedItemId, selected, showPlaceButton, placeSelected, onFocus, toggle, clickTile, onToggleCompletion, completionDisabled, onPartPointerDown, startDrag, moveDrag, endDrag, clearDrag, cancelDrag
+  column, enteredOnly, remainingUnplacedOnly = enteredOnly, remaining, focused, highlightedItemId, selected, showPlaceButton, placeSelected, onFocus, toggle, clickTile, onToggleCompletion, completionDisabled, onPartPointerDown, startDrag, moveDrag, endDrag, clearDrag, cancelDrag
 }: Props) {
   const tooltipId = useId();
   const pauseBlink = useSyncExternalStore(subscribeForwardDragActivity, () => Boolean(column.blinking && isForwardDragActive()));
@@ -64,8 +66,7 @@ export const PlanningBoardSeibanShelfColumn = memo(function PlanningBoardSeibanS
     setTip({ itemId, left: Math.max(8, Math.min(rect.left / zoom, width - 140)), bottom: window.innerHeight / zoom - rect.top / zoom + 4 });
   };
   const isUnplaced = (tile: SeibanShelfTile) => !tile.placed && !tile.item.isCompleted;
-  // 残り hides completed items; the entered-only view never lists completed items, so there it keeps the ones not entered yet.
-  const isVisible = (tile: SeibanShelfTile) => !remaining || tile.blinking || (enteredOnly ? isUnplaced(tile) : !tile.item.isCompleted);
+  const isVisible = (tile: SeibanShelfTile) => !remaining || tile.blinking || (remainingUnplacedOnly ? isUnplaced(tile) : !tile.item.isCompleted);
   const frameOf = ({ item: { itemId } }: SeibanShelfTile) => ({
     selected: selected.has(itemId), highlighted: highlightedItemId === itemId
   });

@@ -39,9 +39,9 @@ export const Chevron = ({ direction }: { direction: keyof typeof CHEVRON_PATHS }
 
 export type ShelfSearchMode = (typeof SEARCH_MODES)[number];
 
-export function filterShelfColumns(columns: readonly SeibanShelfColumn[], remaining: boolean, searchMode: ShelfSearchMode, searchValue: string, enteredOnly = false) {
+export function filterShelfColumns(columns: readonly SeibanShelfColumn[], remaining: boolean, searchMode: ShelfSearchMode, searchValue: string, unplacedOnly = false) {
   return columns.filter(column => {
-    if (remaining && !column.blinking && (enteredOnly ? column.placed >= column.total
+    if (remaining && !column.blinking && (unplacedOnly ? column.placed >= column.total
       : column.parts.every(part => part.units.every(unit => unit.every(tile => tile.item.isCompleted))))) return false;
     if (!searchValue) return true;
     const searchText = searchMode === '製番' ? column.seiban : column.modelDigits;

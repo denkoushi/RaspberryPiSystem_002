@@ -48,7 +48,7 @@ export function PalletSeibanShelf({ links, onClose, hitAt, onHover, onDrop, onRe
   const [focus, setFocus] = useState<string | null>(null);
   const { columns, failed } = usePalletShelfColumns(category);
   const visible = useMemo(() => {
-    const results = filterShelfColumns(columns, remaining, mode, search);
+    const results = filterShelfColumns(columns, remaining, mode, search, true);
     const focused = results.find(column => column.seiban === focus);
     return focused ? [focused] : results;
   }, [columns, remaining, mode, search, focus]);
@@ -136,7 +136,7 @@ export function PalletSeibanShelf({ links, onClose, hitAt, onHover, onDrop, onRe
       className="flex h-[min(380px,35dvh)] min-h-0 gap-1 overflow-x-auto overflow-y-hidden p-1">
       {start > 0 && <div aria-hidden="true" className="shrink-0" style={{ width: start * SHELF_COLUMN_STRIDE - 4 }} />}
       {visible.slice(start, range.end).map(column => <PlanningBoardSeibanShelfColumn key={column.seiban}
-        column={column} remaining={remaining} focused={focus === column.seiban} onFocus={toggleFocus}
+        column={column} remaining={remaining} remainingUnplacedOnly focused={focus === column.seiban} onFocus={toggleFocus}
         onPartPointerDown={begin} selected={EMPTY_SELECTED} highlightedItemId={null}
         completionDisabled showPlaceButton={false} placeSelected={noop} toggle={noop} clickTile={noop} onToggleCompletion={noop}
         startDrag={noop} moveDrag={noop} endDrag={noop} clearDrag={noop} cancelDrag={noop} />)}
