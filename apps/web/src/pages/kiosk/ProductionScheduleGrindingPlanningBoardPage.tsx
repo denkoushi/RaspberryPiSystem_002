@@ -618,8 +618,8 @@ export function PlanningBoardPage() {
     }, offline.displayedAt);
   });
   const scheduleSplitRefresh = usePlanningBoardSplitRefresh(`${rankScopeKey}:${dueSource}`, boardRefreshPaused || offline.frozen, boardQuery.refetch, gantt.unitSplitEnabledByResource);
-  const persistChecks = (nextUncheckedFseibans: string[], alternateChange?: PlanningBoardAlternateChange) => { if (!gate.attempt() || !data || interactionLocked || writeBlocked) return;
-    enqueueWrite(planningBoardCheckWrite({ uncheckedFseibans, nextUncheckedFseibans, alternateChange, saveChecks: updateChecks.mutateAsync, onChecked: scheduleSplitRefresh })); };
+  const persistChecks = (nextUncheckedFseibans: string[], alternateChange?: PlanningBoardAlternateChange, alternateOrder?: { keys: string[]; expectedKeys: string[] }) => { if (!gate.attempt() || !data || interactionLocked || writeBlocked) return;
+    enqueueWrite(planningBoardCheckWrite({ uncheckedFseibans, nextUncheckedFseibans, alternateChange, alternateOrder, saveChecks: updateChecks.mutateAsync, onChecked: scheduleSplitRefresh })); };
   const changeSingleResource = (resource: string | null) => { if (resource) setView('resource'); gantt.changeSingleResource(resource); };
 
   const { refreshAfterOrderConflict, addSeibans, addSeiban, moveSeiban } = createPlanningBoardSeibanActions({
@@ -760,7 +760,7 @@ export function PlanningBoardPage() {
         ref={drawerRef}
         plant={plant}
         category={category} cutting={category === 'cutting' ? { items: displayItems, allocation, resources: gantt.singleResourceLanes, resourceCd: gantt.singleResourceCd, resourceNameMap: resourcesQuery.data?.resourceNameMap ?? {},
-          resourceLocked: Boolean(orderPreview) || offline.frozen, onResourceChange: changeSingleResource, alternatePartKeys, onAlternateChange: (keys, checked) => persistChecks(uncheckedFseibans, { keys, checked }) } : undefined}
+          resourceLocked: Boolean(orderPreview) || offline.frozen, onResourceChange: changeSingleResource, alternatePartKeys, onAlternateChange: (keys, checked) => persistChecks(uncheckedFseibans, { keys, checked }), onAlternateOrder: (keys, expectedKeys) => persistChecks(uncheckedFseibans, undefined, { keys, expectedKeys }) } : undefined}
         registeredFseibans={drawerFseibans}
         searchItems={displayItems}
         selectedFseibans={activeFseibans}

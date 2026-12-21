@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { alternateLane } from './planningBoardAlternateOrder';
+import { addAlternatePart, alternateLane, alternatePartRanks, compareAlternateParts, type AlternatePart } from './planningBoardAlternateOrder';
 import { planningBoardLaneOrder, planningBoardOrderMetrics } from './planningBoardAutoOrder';
 import { buildForwardPlanningBoardGanttLayout } from './planningBoardGanttLayout';
 import { mergeUnitOrderLane, planningBoardUnitOrder } from './planningBoardUnitOrder';
@@ -175,6 +175,24 @@ describe('cutting alternate selection', () => {
     });
   const key = (name: string, resource = '021') => JSON.stringify([name, name, name, resource]);
 
+  it('sorts checked parts by saved position then unchecked parts by product', () => {
+    const parts = new Map<string, AlternatePart>();
+    for (const name of ['C', 'A', 'B', 'D']) addAlternatePart(parts, unit(name, 1, '021', { fseiban: 'A' }), '021');
+    const ranks = alternatePartRanks(['D', 'B'].map(name => JSON.stringify(['A', name, name, '021'])));
+    expect([...parts.values()].sort((a, b) => compareAlternateParts(a, b, ranks)).map(part => part.item.fhincd))
+      .toEqual(['D', 'B', 'A', 'C']);
+  });
+
+  it('applies the saved part order within each seiban in every round', () => {
+    const items = [1, 2].flatMap(pos => [unit('A', pos), unit('B', pos, '021', { fseiban: 'A' }), unit('C', pos)]);
+    const ranks = new Map([['A', 0], ['C', 1]]);
+    const b = JSON.stringify(['A', 'B', 'B', '021']);
+    const ids = (keys: string[]) => alternateLane(items, '021', ranks, alternatePartRanks(keys), () => true)
+      .map(item => item.itemId.slice(0, 2));
+    expect(ids([key('C'), key('A'), b])).toEqual(['A1', 'B1', 'C1', 'A2', 'B2', 'C2']);
+    expect(ids([key('C'), b, key('A')])).toEqual(['B1', 'A1', 'C1', 'B2', 'A2', 'C2']);
+  });
+
   it('keeps manually ranked unchecked pieces in front and in the middle of the lane', () => {
     const input = options([unit('A', 1), unit('A', 2), unit('B', 1), unit('B', 2), unit('X', 1), unit('Y', 1)]);
     input.items = input.items.map((item, i) => ({ ...item, alternateRank: [2, 3, 5, 6, 1, 4][i]! }));
@@ -201,7 +219,7 @@ describe('cutting alternate selection', () => {
 
   it('falls back to the current unit order when positions are missing', () => {
     const items = [unit('A', 2), unit('A', 1), unit('B', 2), unit('B', 1)].map(item => ({ ...item, piecePosition: undefined }));
-    const result = alternateLane(items, '021', new Map(), new Set([key('A'), key('B')]), () => true);
+    const result = alternateLane(items, '021', new Map(), alternatePartRanks([key('A'), key('B')]), () => true);
     expect(result).toEqual([items[0], items[2], items[1], items[3]]);
   });
 
@@ -256,10 +274,10 @@ describe('cutting alternate selection', () => {
     const items = [unit('A', 1), unit('A', 2), unit('X', 1), unit('B', 1), unit('B', 2), unit('Y', 1)];
     const ranks = new Map([['A', 0], ['X', 1], ['B', 2], ['Y', 3]]);
     const ids = (lane: readonly GrindingPlanningBoardBar[]) => lane.map(item => item.itemId.slice(0, 2));
-    expect(ids(alternateLane(items, '021', ranks, new Set([key('A'), key('B')]), () => true)))
+    expect(ids(alternateLane(items, '021', ranks, alternatePartRanks([key('A'), key('B')]), () => true)))
       .toEqual(['A1', 'B1', 'A2', 'B2', 'X1', 'Y1']);
     const dragged = [items[5]!, ...items.slice(0, 5)];
-    expect(ids(alternateLane(dragged, '021', ranks, new Set([key('A'), key('B')]), () => true)))
+    expect(ids(alternateLane(dragged, '021', ranks, alternatePartRanks([key('A'), key('B')]), () => true)))
       .toEqual(['Y1', 'A1', 'B1', 'A2', 'B2', 'X1']);
   });
 
@@ -269,7 +287,7 @@ describe('cutting alternate selection', () => {
       unit('B', 1, '021', { fseiban: 'A', fhincd: 'A' }),
       ...[2, 1].map(op => unit('A', 1, '021', { itemId: 'op' + op, pieceId: 'a', opRange: { fromOpNo: op, toOpNo: op } }))
     ];
-    const selected = new Set(items.map(item => JSON.stringify([item.fseiban, item.fhincd, item.productNo, '021'])));
+    const selected = alternatePartRanks(items.map(item => JSON.stringify([item.fseiban, item.fhincd, item.productNo, '021'])));
     const result = alternateLane(items, '021', new Map([['A', 0], ['C', 1]]), selected, () => true);
     expect(result.map(item => item.itemId)).toEqual(['op1', 'op2', 'B1021', 'C1021', 'A2021']);
   });
@@ -282,7 +300,7 @@ describe('cutting alternate selection', () => {
       { itemId: 'test', kind: 'test' } as GrindingPlanningBoardBar, unit('B', 1)
     ];
     const result = alternateLane(items, '021', new Map([['A', 0], ['B', 1]]),
-      new Set([key('A'), key('B')]), item => item.fseiban !== 'H');
+      alternatePartRanks([key('A'), key('B')]), item => item.fseiban !== 'H');
     expect(result).toEqual([items[0], items[1], items[2], items[8], ...items.slice(4, 8), items[3]]);
   });
 });

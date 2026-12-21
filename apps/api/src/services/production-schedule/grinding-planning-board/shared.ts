@@ -27,6 +27,7 @@ export const alternateChangeSchema = z.object({
   })).min(1).max(2000),
   checked: z.boolean()
 });
+export const alternateOrderSchema = z.object({ keys: alternateChangeSchema.shape.keys, expectedKeys: alternateChangeSchema.shape.keys.optional() });
 export type AlternateChange = z.infer<typeof alternateChangeSchema>;
 
 export const DEFAULT_PAGE_SIZE = 160;

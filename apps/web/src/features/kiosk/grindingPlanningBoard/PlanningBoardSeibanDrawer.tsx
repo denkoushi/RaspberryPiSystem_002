@@ -7,7 +7,7 @@ import { useDScheduleMinutesReceivedDates } from '../productionSchedule/DSchedul
 import { normalizeFullMachineName } from '../productionSchedule/machineName';
 import { SeibanSearchRegister } from '../productionSchedule/SeibanSearchRegister';
 
-import { addAlternatePart, compareAlternateParts, movableAlternatePiece, type AlternatePart } from './gantt/planningBoardAlternateOrder';
+import { addAlternatePart, alternatePartRanks, compareAlternateParts, moveAlternatePart, movableAlternatePiece, type AlternatePart } from './gantt/planningBoardAlternateOrder';
 import { usePlanningBoardOffline } from './offline/planningBoardOfflineContext';
 import { formatPlanningBoardDate } from './planningBoardDateLabel';
 import { PLANNING_BOARD_KEY_CLASS } from './planningBoardKeyClass';
@@ -15,6 +15,7 @@ import { PlanningBoardSeibanSearch } from './PlanningBoardSeibanSearch';
 import { PlanningBoardSingleResourcePicker } from './PlanningBoardSingleResourcePicker';
 import { planningBoardPair } from './planningBoardTwoMachine';
 import { resolveGrindingPlanningBoardResource } from './sortGrindingPlanningBoardItems';
+import { usePlanningBoardRowMotion } from './usePlanningBoardRowMotion';
 
 import type { PlanningBoardAllocation } from './types';
 import type { GrindingPlanningBoardItem, GrindingPlanningBoardSeibanCandidate } from '@raspi-system/shared-types';
@@ -40,14 +41,14 @@ type CuttingSelection = {
   resourceNameMap: Record<string, string[]>;
   resourceLocked: boolean;
   onResourceChange: (selection: string | null) => void;
-  alternatePartKeys: readonly string[];
+  alternatePartKeys: readonly string[]; onAlternateOrder: (keys: string[], expectedKeys: string[]) => void;
   onAlternateChange: (keys: string[], checked: boolean) => void;
 };
 
 function AlternateCheck({ label, parts, checked, onChange, disabled }: {
   label: string;
   parts: AlternatePart[];
-  checked: ReadonlySet<string>;
+  checked: ReadonlyMap<string, number>;
   onChange: CuttingSelection['onAlternateChange'];
   disabled: boolean;
 }) {
@@ -327,7 +328,8 @@ export function PlanningBoardSeibanDrawer({
     cutting?.onResourceChange(next.join('+') || null);
   };
   const alternate = isOpen && showAlternate && cutting;
-  const checked = useMemo(() => new Set(cutting?.alternatePartKeys), [cutting?.alternatePartKeys]);
+  const captureRows = usePlanningBoardRowMotion();
+  const checked = useMemo(() => alternatePartRanks(cutting?.alternatePartKeys), [cutting?.alternatePartKeys]);
   const items = cutting?.items;
   const allocation = cutting?.allocation;
   const partsBySeiban = useMemo(() => {
@@ -360,7 +362,8 @@ export function PlanningBoardSeibanDrawer({
         const highlighted = moved === fseiban && index === 0;
         const filteredOut = selection.length > 0 && !visible;
         if (filteredOut && !highlighted) return null;
-        const parts = visible ? [...visible.values()].sort(compareAlternateParts) : [];
+        const parts = visible ? [...visible.values()].sort((a, b) => compareAlternateParts(a, b, checked)) : [];
+        const keys = parts.filter(part => checked.has(part.key)).map(part => part.key);
         const selected = selectedFseibans.has(fseiban);
         return (
           <li
@@ -401,7 +404,7 @@ export function PlanningBoardSeibanDrawer({
               className={LIST_ICON_CLASS}
               aria-label={`製番${fseiban}を上へ`}
               disabled={orderDisabled || filteredOut || fseiban === shown[0]}
-              onClick={() => moveRegisteredSeiban(fseiban, 'up')}
+              onClick={event => { captureRows(event.currentTarget, -1); moveRegisteredSeiban(fseiban, 'up'); }}
             >
               ↑
             </button>
@@ -410,25 +413,29 @@ export function PlanningBoardSeibanDrawer({
               className={LIST_ICON_CLASS}
               aria-label={`製番${fseiban}を下へ`}
               disabled={orderDisabled || filteredOut || fseiban === shown.at(-1)}
-              onClick={() => moveRegisteredSeiban(fseiban, 'down')}
+              onClick={event => { captureRows(event.currentTarget, 1); moveRegisteredSeiban(fseiban, 'down'); }}
             >
               ↓
             </button>
-            {alternate && parts.length >= 2 && parts.map(part => (
-              <div key={part.key} className="col-span-full flex min-w-0 items-center gap-2 border-t border-slate-800 pl-8 pr-3 text-xs">
+            {alternate && parts.length >= 2 && parts.map((part, position) => (
+              <div key={part.key} className="col-span-full flex min-w-0 items-center gap-2 border-t border-slate-800 pl-8 text-xs">
                 <AlternateCheck label={`${fseiban} ${part.item.fhincd} ${part.resource}を交互`} parts={[part]} checked={checked}
                   onChange={alternate.onAlternateChange} disabled={orderDisabled} />
                 <span className="min-w-0 flex-1 truncate text-slate-200">{part.item.fhinmei}</span>
                 <span className="truncate font-mono text-slate-300">{part.item.fhincd}</span>
                 {selection.length !== 1 && <b className="font-mono text-sky-300">{part.resource}</b>}
                 <span className="shrink-0 font-mono text-amber-200">×{part.units.size}</span>
+                {position < keys.length ? ([-1, 1] as const).map(step => <button key={step} type="button" className={`${LIST_ICON_CLASS} shrink-0 ${step === 1 ? '-ml-2' : ''}`}
+                  aria-label={`${fseiban} ${part.item.fhincd} ${part.resource}を${step === -1 ? '上' : '下'}へ`} disabled={orderDisabled || position + step < 0 || position + step >= keys.length}
+                  onClick={event => { captureRows(event.currentTarget, step); alternate.onAlternateOrder(moveAlternatePart(keys, position, step), keys); }}>{step === -1 ? '↑' : '↓'}</button>)
+                  : <span className="w-[5.5rem] shrink-0" />}
               </div>
             ))}
           </li>
         );
       })}
     </ol>
-  ) : null, [isOpen, moved, alternate, partsBySeiban, selection, shown, checked, registeredFseibans, selectedFseibans, machineNameBySeiban, orderDisabled, toggleRegisteredSeiban, moveRegisteredSeiban]);
+  ) : null, [isOpen, moved, alternate, partsBySeiban, selection, shown, checked, registeredFseibans, selectedFseibans, machineNameBySeiban, orderDisabled, toggleRegisteredSeiban, moveRegisteredSeiban, captureRows]);
 
   if (!isOpen) return null;
 
