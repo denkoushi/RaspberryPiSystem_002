@@ -75,8 +75,10 @@ export function registerSelfInspectionLocalData(app: FastifyInstance, service: S
   app.post('/part-measurement/self-inspection/local-data', {
     config: { rateLimit: TERMINAL_ROUTE_RATE_LIMIT }
   }, async (request, reply) => {
-    const input = requestSchema.parse(request.body);
     const key = request.headers['x-client-key'];
+    // 入力の検査より先に端末キーを確かめ、資格の無い呼び出しには 401/403 だけを返す。
+    await assertKioskApiClientKeyValid(key);
+    const input = requestSchema.parse(request.body);
     reply.header('Cache-Control', 'private, no-store');
     const parts = await readParts(service, input, key);
     const known = new Map(input.versions?.map((version, index) => [version, index]));
