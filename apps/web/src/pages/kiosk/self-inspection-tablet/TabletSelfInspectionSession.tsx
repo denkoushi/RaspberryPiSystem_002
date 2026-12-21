@@ -127,7 +127,7 @@ function Session() {
       <div className="tsi-more">
         <button className="tsi-btn w-11 !p-0 !text-xl" aria-label="その他" aria-expanded={menu} onClick={() => setMenu(!menu)}>⋯</button>
         {menu && <div className="absolute right-0 top-12 z-20 rounded-lg border border-slate-700 bg-slate-900 p-1.5">
-          <button className="tsi-btn !border-rose-600/50 !bg-transparent text-red-200" disabled={actions.resetDisabled || !actor}
+          <button className="tsi-btn !border-rose-600/50 !bg-transparent text-red-200" disabled={actions.resetDisabled || ctx.isEntryFreshnessPending || !actor}
             onClick={() => { setMenu(false); ctx.setResetPhase('destructive'); }}>初期化</button>
         </div>}
       </div>

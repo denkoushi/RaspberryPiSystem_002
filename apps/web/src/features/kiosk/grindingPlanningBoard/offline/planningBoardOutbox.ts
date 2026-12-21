@@ -5,14 +5,18 @@ import { applyOptimisticOverride } from '../planningBoardPageModel';
 import { samePlanningBoardReorderBand } from '../planningBoardReorderBand';
 import { resolveGrindingPlanningBoardResource, sortGrindingPlanningBoardItems, sortMixedPlanningBoardLane } from '../sortGrindingPlanningBoardItems';
 
+import { acceptAdvanced, pruneTestBars, projectAdvanced, resolveAliases, sameItemExceptRank, type AdvancedData } from './planningBoardOutboxTestBars';
+
 import type {
-  GrindingPlanningBoardResponse as Board, GrindingPlanningBoardOverridesResponse, PlanningBoardExpectedVersions,
+  PlanningPairRecord, GrindingPlanningBoardTestBar, GrindingPlanningBoardBar as BoardBar, GrindingPlanningBoardResponse as Board, GrindingPlanningBoardOverridesResponse, PlanningBoardExpectedVersions,
   PlanningBoardOperation as Operation, PlanningBoardOperationScope as Scope, PlanningBoardOperationRequest as Request,
   PlanningBoardConflictDetails
 } from '@raspi-system/shared-types';
 import type { DBSchema } from 'idb';
 
 export type Result = GrindingPlanningBoardOverridesResponse & {
+  scopeRevision?: string; sourceGenerationToken?: string; pair?: PlanningPairRecord;
+  testBar?: GrindingPlanningBoardTestBar; nextTestBarSequence?: number;
   seibanOrder?: string[]; uncheckedFseibans?: string[]; alternatePartKeys?: string[]; countingStartedAt?: string;
 };
 export class PlanningBoardOutboxPreconditionError extends Error {}
@@ -81,8 +85,9 @@ export function project(confirmed: Confirmed, operations: readonly Operation[]):
       board = { ...board, items: board.items.map(i => ids.has(i.itemId) ? { ...i, orderPinned: pinned } : i) };
     } else if (op.operationType === 'rank') {
       const { itemId, alternateRank } = op.payload;
-      board = { ...board, items: board.items.map(i => i.itemId === itemId ? { ...i, alternateRank } : i) };
-    } else {
+      board = { ...board, items: board.items.map(i => i.itemId === itemId ? { ...i, alternateRank } : i),
+        testBars: board.testBars?.map(i => i.itemId === itemId && alternateRank != null ? { ...i, alternateRank } : i) };
+    } else if (op.operationType === 'resource-order' || op.operationType === 'resource-order/bulk' || op.operationType === 'resource-move') {
       let ids: string[];
       if (op.operationType === 'resource-move') {
         const { move, items } = op.payload;
@@ -95,13 +100,13 @@ export function project(confirmed: Confirmed, operations: readonly Operation[]):
           ? item : { ...item, orderPinned: pins.get(item.itemId) }) };
       } else {
         const { itemId, targetItemId, placement } = op.payload;
-        const source = board.items.find(i => i.itemId === itemId);
-        if (!source || source.isCompleted || source.standardHoursMissing) continue;
+        const source = board.items.find(i => i.itemId === itemId) ?? board.testBars?.find(i => i.itemId === itemId);
+        if (!source || source.isCompleted || (source.kind !== 'test' && source.standardHoursMissing)) continue;
         const resource = resolveGrindingPlanningBoardResource(source, 'alternate');
         const lane = board.items.filter(i => !i.isCompleted && !i.standardHoursMissing &&
-          resolveGrindingPlanningBoardResource(i, 'alternate') === resource && samePlanningBoardReorderBand(i, source));
+          resolveGrindingPlanningBoardResource(i, 'alternate') === resource && (source.kind === 'test' ? !i.specialDue : samePlanningBoardReorderBand(i, source)));
         const tests = board.testBars?.filter(t => !t.isCompleted && !t.deletedAt && t.resourceCd === resource);
-        const ordered = !source.specialDue && tests?.length
+        const ordered = (source.kind === 'test' || !source.specialDue) && tests?.length
           ? sortMixedPlanningBoardLane([...lane, ...tests])
           : sortGrindingPlanningBoardItems(lane, board.registeredFseibans, 'resource', 'alternate', board);
         ids = ordered.map(i => i.itemId).filter(id => id !== itemId);
@@ -111,12 +116,17 @@ export function project(confirmed: Confirmed, operations: readonly Operation[]):
       const ranks = new Map(ids.map((id, i) => [id, i + 1]));
       const rank = <T extends { itemId: string }>(i: T) => ranks.has(i.itemId) ? { ...i, alternateRank: ranks.get(i.itemId)! } : i;
       board = { ...board, items: board.items.map(rank), testBars: board.testBars?.map(rank) };
-    }
+    } else board = projectAdvanced(board, op);
   }
   return board;
 }
 
 function versions({ payload: p }: Request): PlanningBoardExpectedVersions {
+  if ('scopeRevision' in p) return { items: [], scopeRevision: p.scopeRevision, sourceGenerationToken: p.sourceGenerationToken };
+  if ('expectedMemberships' in p) return { items: [], expectedMemberships: p.expectedMemberships };
+  if ('tempId' in p) return { sourceRevision: p.sourceRevision, laneRevisions: p.laneRevisions, items: p.afterItem ? [p.afterItem] : [] };
+  if ('expectedVersion' in p) return { sourceRevision: p.sourceRevision, laneRevisions: p.laneRevisions,
+    items: [{ itemId: 'test:' + p.id, itemRevision: 'test:' + p.id + ':' + p.expectedVersion, overrideVersion: p.expectedVersion }] };
   if ('expectedCountingStartedAt' in p) return { items: [], expectedCountingStartedAt: p.expectedCountingStartedAt };
   if ('fseibans' in p || 'uncheckedFseibans' in p) return { sourceRevision: p.sourceRevision, items: [],
     expectedSeibanOrder: p.expectedSeibanOrder, expectedUncheckedFseibans: p.expectedUncheckedFseibans,
@@ -140,6 +150,7 @@ function validProcess(op: Scope & Request) {
 
 function overlaps(a: Operation, b: Operation) {
   if (a.siteKey !== b.siteKey) return false;
+  if (a.operationType === 'due-scope' && b.operationType === 'due-scope' && a.payload.fseiban === b.payload.fseiban) return true;
   if (a.operationType.startsWith('seiban-') && b.operationType.startsWith('seiban-')) return a.category === b.category;
   const other = a.operationType === 'seiban-order' ? b : b.operationType === 'seiban-order' ? a : undefined;
   if (other && ['resource-order', 'resource-order/bulk', 'resource-move', 'overrides', 'rank'].includes(other.operationType)) return true;
@@ -147,28 +158,19 @@ function overlaps(a: Operation, b: Operation) {
     (a.plant === b.plant && Object.keys(a.expected.laneRevisions ?? {}).some(key => b.expected.laneRevisions?.[key])));
 }
 
-type BoardBar = Board['items'][number] | NonNullable<Board['testBars']>[number];
-
-function sameItemExceptRank(before: BoardBar, after: BoardBar) {
-  if (before.kind !== after.kind || before.alternateRank === after.alternateRank || after.version !== (before.version ?? 0) + 1) return false;
-  const ignored = new Set(['alternateRank', 'itemRevision', 'version']);
-  const keys = new Set([...Object.keys(before), ...Object.keys(after)]);
-  const lhs = before as unknown as Record<string, unknown>;
-  const rhs = after as unknown as Record<string, unknown>;
-  for (const key of keys) {
-    if (ignored.has(key)) continue;
-    if (JSON.stringify(lhs[key]) !== JSON.stringify(rhs[key])) return false;
-  }
-  return true;
-}
 
 function advance(next: Operation, prior: Operation, result: Result, base: Board, timing?: { from: string; to: string }) {
   if (next.state !== 'pending' || next.firstSentAt != null || next.devicePartition !== prior.devicePartition || next.siteKey !== prior.siteKey) return;
-  if (!overlaps(next, prior) && !result.items.some(row => next.targetIds.includes(row.itemId))) return;
+  if (prior.operationType !== 'due-scope' && !next.dependencyIds.includes(prior.operationId) && !overlaps(next, prior) && !result.items.some(row => next.targetIds.includes(row.itemId))) return;
   next.dependencyIds = next.dependencyIds.filter(id => id !== prior.operationId);
   const p = next.payload;
+  if ('scopeRevision' in p && prior.operationType === 'due-scope' && p.fseiban === prior.payload.fseiban &&
+      p.scopeRevision === prior.payload.scopeRevision && p.sourceGenerationToken === result.sourceGenerationToken && result.scopeRevision) {
+    p.scopeRevision = result.scopeRevision;
+    if ('scopeRevision' in next.expected) next.expected.scopeRevision = result.scopeRevision;
+  }
   const sameLaneScope = next.plant === prior.plant && next.category === prior.category;
-  const sharedLane = sameLaneScope && prior.operationType === 'resource-order' && 'laneRevisions' in p && Boolean(p.laneRevisions) &&
+  const sharedLane = sameLaneScope && (prior.operationType.startsWith('test-bar/') || prior.operationType === 'resource-order' || !!result.testBar) && 'laneRevisions' in p && Boolean(p.laneRevisions) &&
     Object.entries(p.laneRevisions!).some(([key, value]) => value === prior.expected.laneRevisions?.[key]);
   if (next.operationType === 'seiban-order' || next.operationType === 'seiban-checks') {
     const payload = next.payload;
@@ -205,20 +207,22 @@ function advance(next: Operation, prior: Operation, result: Result, base: Board,
   const lanes = next.expected.laneRevisions;
   if (sameLaneScope && lanes) {
     for (const [key, value] of Object.entries(lanes)) {
-      if (value !== prior.expected.laneRevisions?.[key] || !result.laneRevisions?.[key] ||
-          (result.previousLaneRevisions && result.previousLaneRevisions[key] !== value)) continue;
+      if (!result.laneRevisions?.[key] || (prior.operationType !== 'due-scope' && value !== prior.expected.laneRevisions?.[key]) ||
+          ((prior.operationType === 'due-scope' || result.previousLaneRevisions) && result.previousLaneRevisions?.[key] !== value)) continue;
       lanes[key] = result.laneRevisions[key];
       if ('laneRevisions' in p && p.laneRevisions) p.laneRevisions[key] = lanes[key];
     }
   }
   // The mount and completion state normally already reflect the local projection.
   // Only rebase a still-matching precondition for the immediate dependent edit.
-  const rows: BoardBar[] = [...result.items, ...(result.testBars ?? [])];
+  const rows: BoardBar[] = [...result.items, ...(result.testBar ? [result.testBar] : []), ...(result.testBars ?? [])];
   for (const ref of next.expected.items) {
     const row = rows.find(i => i.itemId === ref.itemId);
     if (!row) continue;
     const expected = prior.expected.items.find(i => i.itemId === ref.itemId);
-    const provedByExpected = Boolean(expected && expected.itemRevision === ref.itemRevision && expected.overrideVersion === ref.overrideVersion);
+    const provedByDue = prior.operationType === 'due-scope' && 'previousItemRevision' in row && 'previousOverrideVersion' in row &&
+      row.previousItemRevision === ref.itemRevision && row.previousOverrideVersion === ref.overrideVersion;
+    const provedByExpected = provedByDue || Boolean(expected && expected.itemRevision === ref.itemRevision && expected.overrideVersion === ref.overrideVersion);
     const before = !provedByExpected && sharedLane
       ? (base.items.find(i => i.itemId === ref.itemId) ?? base.testBars?.find(i => i.itemId === ref.itemId))
       : undefined;
@@ -252,7 +256,8 @@ function advance(next: Operation, prior: Operation, result: Result, base: Board,
       p.targetItemRevision = row.itemRevision;
       p.targetOverrideVersion = row.version;
     } else {
-      const item = 'items' in p ? p.items.find(i => i.itemId === ref.itemId) : p;
+      if ('expectedVersion' in p && 'test:' + p.id === row.itemId) p.expectedVersion = row.version;
+      const item = 'items' in p ? p.items.find(i => i.itemId === ref.itemId) : 'tempId' in p ? p.afterItem : p;
       if ('move' in p && p.move.itemId === ref.itemId) {
         p.move.itemRevision = row.itemRevision;
         p.move.overrideVersion = row.version;
@@ -265,9 +270,10 @@ function advance(next: Operation, prior: Operation, result: Result, base: Board,
   next.updatedAt = Date.now();
 }
 
-export type OutboxData = { sequence: number; operations: Operation[]; bases: Record<string, Board>; baseQueries?: Record<string, BaseQuery> };
+export type OutboxData = AdvancedData & { sequence: number; operations: Operation[]; bases: Record<string, Board>; baseQueries?: Record<string, BaseQuery> };
+type PairParts = Array<{ partName: string; partCode: string }>;
 interface OutboxDB extends DBSchema {
-  devices: { key: string; value: OutboxData };
+  devices: { key: string; value: OutboxData | PairParts };
 }
 const empty = (): OutboxData => ({ sequence: 0, operations: [], bases: {} });
 const locks = new Map<string, Promise<void>>();
@@ -285,12 +291,13 @@ export function createPlanningBoardOutbox(devicePartition: string, options: {
   changed(data: OutboxData): void;
 }) {
   const db = openDB<OutboxDB>('kiosk-planning-board-outbox', 1, {
-    upgrade(database) { database.createObjectStore('devices'); }
+    upgrade(database) { if (!database.objectStoreNames.contains('devices')) database.createObjectStore('devices'); }
   });
   // One record per device keeps sequence allocation, accepted operations and
   // recovery boards in a single serializable IndexedDB transaction.
   async function read() {
-    const data = (await (await db).get('devices', devicePartition)) ?? empty();
+    const data = await (await db).get('devices', devicePartition);
+    if (!data || Array.isArray(data)) return empty();
     // Older seiban edits have no explicit process. Discard them before projection or replay.
     return data.operations.every(validProcess) ? data : commit();
   }
@@ -298,8 +305,10 @@ export function createPlanningBoardOutbox(devicePartition: string, options: {
     const tx = (await db).transaction('devices', 'readwrite');
     try {
       const data = (await tx.store.get(devicePartition)) ?? empty();
+      if (Array.isArray(data)) throw new Error('Invalid outbox');
       data.operations = data.operations.filter(validProcess);
       update?.(data);
+      pruneTestBars(data);
       await tx.store.put(data, devicePartition);
       await tx.done;
       options.changed(data);
@@ -320,6 +329,11 @@ export function createPlanningBoardOutbox(devicePartition: string, options: {
         request.payload.expectedAlternatePartKeys ??= board.alternatePartKeys ?? [];
       }
     }
+    if (request.operationType === 'due-scope') {
+      request.payload.laneCategory = request.category;
+      const rows = new Set(request.targetIds);
+      request.targetIds.push(...board.items.filter(i => rows.has(i.sourceRowId)).map(i => i.itemId));
+    }
     const expected = versions(request);
     if (!validProcess(request) || request.devicePartition !== devicePartition || board.siteKey !== request.siteKey || board.nextCursor != null ||
         (['resource-order/bulk', 'resource-order', 'rank', 'overrides', 'resource-move'].includes(request.operationType) && !Object.keys(expected.laneRevisions ?? {}).length)) throw new PlanningBoardOutboxPreconditionError('確定版を取得してください');
@@ -332,6 +346,14 @@ export function createPlanningBoardOutbox(devicePartition: string, options: {
       }
       const op: Operation = { ...request, schemaVersion: 1, sequence: ++data.sequence, operationId: crypto.randomUUID(),
         expected, dependencyIds: [], state: 'pending', createdAt: now, updatedAt: now, attempts: 0 };
+      resolveAliases(data, op);
+      if (op.operationType === 'test-bar/restore') {
+        const deleted = data.deletedBars?.[op.payload.id];
+        if (deleted) for (const target of [board, data.bases[key]]) {
+          if (target && !target.testBars?.some(b => b.itemId === deleted.itemId)) target.testBars = [...target.testBars ?? [], deleted];
+        }
+      }
+      op.expected = { ...expected, items: versions(op).items };
       op.dependencyIds = data.operations.filter(o => overlaps(o, op)).map(o => o.operationId);
       if (!data.operations.some(o => sameScope(o, op))) {
         data.bases[key] = board;
@@ -400,9 +422,11 @@ export function createPlanningBoardOutbox(devicePartition: string, options: {
         }
         await commit(d => {
           const base = d.bases[key];
+          acceptAdvanced(d, op, result, base);
           const rows = new Map(result.items.map(item => [item.itemId, item]));
           const provedItems = new Map(op.expected.items.map(item => [item.itemId, item]));
           const updateBoard = (target: Board, full: boolean): Board => {
+            if (op.operationType === 'due-scope') target = projectAdvanced(target, op);
             const allowedResources = target.resources
               ? new Set([...target.resources, ...(target.testBars ?? []).map(b => b.resourceCd)]) : undefined;
             const nextLanes = target.laneRevisions && result.laneRevisions
@@ -415,7 +439,8 @@ export function createPlanningBoardOutbox(devicePartition: string, options: {
               ...(full && result.seibanOrder ? { registeredFseibans: result.seibanOrder, seibanOrder: result.seibanOrder } : {}),
               ...(full && result.uncheckedFseibans ? { uncheckedFseibans: result.uncheckedFseibans } : {}),
               ...(full && result.alternatePartKeys ? { alternatePartKeys: result.alternatePartKeys } : {}),
-              sourceRevision: full && result.seibanOrder && result.uncheckedFseibans ? result.sourceRevision : target.sourceRevision,
+              nextTestBarSequence: full ? result.nextTestBarSequence ?? target.nextTestBarSequence : target.nextTestBarSequence,
+              sourceRevision: full && (result.testBar || (result.seibanOrder && result.uncheckedFseibans)) ? result.sourceRevision : target.sourceRevision,
               items: target.items.map(i => {
                 const updated = rows.get(i.itemId);
                 if (!updated) return i;
@@ -426,12 +451,17 @@ export function createPlanningBoardOutbox(devicePartition: string, options: {
                   return { ...i, firstProcessState: updated.firstProcessState, arrived: updated.arrived };
                 }
                 if (op.operationType === 'arrival' || op.operationType === 'first-process-arrival') return i;
+                if (op.operationType === 'due-scope') return { ...i, itemRevision: updated.itemRevision, version: updated.version,
+                  effectiveDueDate: updated.effectiveDueDate, alternateRank: updated.alternateRank };
                 if (full) return updated;
                 const proved = provedItems.get(i.itemId);
                 return proved && proved.itemRevision === i.itemRevision && proved.overrideVersion === i.version ? updated : i;
               }),
               laneRevisions: full ? { ...target.laneRevisions, ...result.laneRevisions } : nextLanes,
-              testBars: full
+              testBars: full && result.testBar?.deletedAt
+                ? [...(result.testBars ?? target.testBars ?? []).filter(b => b.itemId !== result.testBar!.itemId &&
+                  (!allowedResources || allowedResources.has(b.resourceCd))), result.testBar]
+                : full
                 ? (result.testBars && allowedResources
                   ? result.testBars.filter(b => allowedResources.has(b.resourceCd)) : result.testBars ?? target.testBars)
                 : target.testBars
@@ -449,5 +479,16 @@ export function createPlanningBoardOutbox(devicePartition: string, options: {
       }
     });
   }
-  return { enqueue, read, replay, close: async () => (await db).close() };
+  const savePairs = (site: string, pairs: PlanningPairRecord[]) => commit(d => {
+    if (!d.operations.some(op => op.siteKey === site && op.operationType.startsWith('pair/'))) (d.pairs ??= {})[site] = pairs;
+  });
+  const partsKey = (site: string, plant: string) => 'pair-parts:' + JSON.stringify([devicePartition, site, plant]);
+  async function savePairParts(site: string, plant: string, parts: PairParts) {
+    await (await db).put('devices', parts, partsKey(site, plant));
+  }
+  async function readPairParts(site: string, plant: string) {
+    const parts = await (await db).get('devices', partsKey(site, plant));
+    return Array.isArray(parts) ? parts : [];
+  }
+  return { enqueue, read, replay, savePairs, savePairParts, readPairParts, close: async () => (await db).close() };
 }

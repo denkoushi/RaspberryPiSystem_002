@@ -1,13 +1,17 @@
+import { webcrypto } from 'node:crypto';
+
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
+import { useKioskPlant } from '../../../features/kiosk/plant/useKioskPlant';
 import { kioskSelfInspectionSessionPath } from '../../../features/part-measurement/selfInspectionRoutes';
 import { tabletInspectionList } from '../../../features/part-measurement/selfInspectionTabletRoutes';
 
 import { TabletMeasurementInput } from './TabletMeasurementInput';
 import TabletSelfInspectionList, { movementSlipOrderNo } from './TabletSelfInspectionList';
+import TabletSelfInspectionRoutes from './TabletSelfInspectionRoutes';
 import TabletSelfInspectionSession from './TabletSelfInspectionSession';
 
 import type { PartMeasurementTemplateItemDto } from '../../../features/part-measurement/types';
@@ -18,6 +22,18 @@ const api = vi.hoisted(() => ({
   post: vi.fn(), update: vi.fn(), complete: vi.fn()
 }));
 
+const db = vi.hoisted(() => new Map<string, unknown>());
+vi.mock('../../../features/mobile-placement/local-data/mobileLocalDataStore', () => ({
+  mobileLocalDataStore: {
+    readFeatureData: async (key: string) => structuredClone(db.get(key)),
+    writeFeatureData: async (key: string, value: unknown) => db.set(key, structuredClone(value)),
+    listFeatureDataKeys: async (prefix: string) => [...db.keys()].filter(k => k.startsWith(prefix))
+  }
+}));
+vi.mock('../../../features/kiosk/offlineImageCache/kioskImageIndexedDb', async importOriginal => ({
+  ...await importOriginal<typeof import('../../../features/kiosk/offlineImageCache/kioskImageIndexedDb')>(),
+  imageIdentity: async () => ({ devicePartition: 'tablet' })
+}));
 vi.mock('../../../api/client', async importOriginal => ({
   ...await importOriginal<typeof import('../../../api/client')>(),
   api: { post: api.post },
@@ -72,11 +88,15 @@ const scheduleRow = {
 };
 const button = (name: string) => screen.getByRole('button', { name });
 const press = (name: string) => fireEvent.click(button(name));
+function List() {
+  const [plant, setPlant] = useKioskPlant();
+  return <TabletSelfInspectionList key={plant} plant={plant} setPlant={setPlant} />;
+}
 function mount(path = tabletInspectionList) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   return render(<QueryClientProvider client={client}><MemoryRouter initialEntries={[path]}>
     <Routes>
-      <Route path={tabletInspectionList} element={<TabletSelfInspectionList />} />
+      <Route path={tabletInspectionList} element={<List />} />
       <Route path={`${tabletInspectionList}/sessions/:sessionId`} element={<TabletSelfInspectionSession />} />
       <Route path={`${tabletInspectionList}/record-approvals`} element={<div>承認画面</div>} />
       <Route path={`${tabletInspectionList}/paper-reports/paper1/print`} element={<div>印刷画面</div>} />
@@ -101,6 +121,7 @@ beforeEach(() => {
 afterEach(() => {
   scan.text = 'MO:２４１２２１０００９';
   cleanup();
+  db.clear();
   localStorage.clear();
   vi.unstubAllGlobals();
   vi.clearAllMocks();
@@ -334,4 +355,77 @@ it('作業者を選ぶまで初期化できない', async () => {
   await screen.findByRole('button', { name: '田中' });
   press('その他');
   expect(button('初期化')).toBeDisabled();
+});
+
+function mountTablet(path = tabletInspectionList) {
+  vi.stubGlobal('crypto', webcrypto);
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  return render(<QueryClientProvider client={client}><MemoryRouter initialEntries={[path]}>
+    <Routes><Route path={`${tabletInspectionList}/*`} element={<TabletSelfInspectionRoutes />} /></Routes>
+  </MemoryRouter></QueryClientProvider>);
+}
+
+function tabletResponses() {
+  const saved = { ...draft, entryIndex: 1, persistenceStatus: 'confirmed' };
+  const response = (...values: unknown[]) => ({ status: 200, data: {
+    parts: values.map((value, i) => ({ value, version: String(i + 1).padStart(24, '0') }))
+  } });
+  const detail = (index: number) => response(
+    { summary: session, itemCount: 1 }, { ...session.template, id: 'drawing' },
+    { focusedEntry: index === 1 ? saved : null }, item, { ...saved, values: [] }
+  );
+  let resolveEntry!: (result: unknown) => void;
+  const next = new Promise(resolve => { resolveEntry = resolve; });
+  api.post.mockImplementation(async (url, { target }) => {
+    if (url.endsWith('measurement-actor-name-authentications')) {
+      return { data: { authentication: { id: 'actor-2', employee: { displayName: '田中' } } } };
+    }
+    if (target.kind === 'resources') return response(0);
+    if (target.kind === 'employees') return response(...await api.employees());
+    if (target.kind === 'list') return response({ listLimit: 200, truncated: false },
+      ...(target.status === 'in_progress' ? [session] : []));
+    return target.entryIndex === 1 ? next : detail(0);
+  });
+  return () => resolveEntry(detail(1));
+}
+
+it('同じタブで仙台へ切り替えると一覧と詳細を仙台の区分に保存する', async () => {
+  tabletResponses();
+  mountTablet();
+  fireEvent.click(await screen.findByRole('button', { name: '仙台' }));
+  fireEvent.click(await screen.findByRole('button', { name: session.productNo }));
+  await screen.findByRole('button', { name: '佐藤' });
+  expect(db.has('self-inspection:tablet:sendai:list:in_progress:')).toBe(true);
+  expect(db.has('self-inspection:tablet:sendai:session:one:false')).toBe(true);
+  expect(db.has('self-inspection:tablet:mishima:session:one:false')).toBe(false);
+});
+
+it('保存済み個体の応答待ちでも画面と作業者、下書き、選択個体を保つ', async () => {
+  const release = tabletResponses();
+  mountTablet(`${tabletInspectionList}/sessions/one`);
+  fireEvent.click(await screen.findByRole('button', { name: '田中' }));
+  await screen.findByText(/ · 田中/);
+  press('候補');
+  press('10.00');
+  expect(button('2件目')).toHaveAttribute('aria-pressed', 'true');
+  expect(button('1件目')).toHaveAttribute('data-done', 'draft');
+  expect(screen.getByText(/ · 田中/)).toBeInTheDocument();
+  expect(button('10.00')).toBeDisabled();
+  await waitFor(() => expect(api.post.mock.calls.some(([, body]) => body.target?.entryIndex === 1)).toBe(true));
+  await act(async () => { release(); });
+  await waitFor(() => expect(button('10.00')).toBeEnabled());
+  expect(button('2件目')).toHaveAttribute('aria-pressed', 'true');
+  expect(screen.getByText(/ · 田中/)).toBeInTheDocument();
+});
+
+it('端末の記録を確認できないときは既存のエラー欄に表示し入力を止める', async () => {
+  tabletResponses();
+  const first = mountTablet(`${tabletInspectionList}/sessions/one`);
+  await screen.findByRole('button', { name: '田中' });
+  first.unmount();
+  api.post.mockRejectedValue(new Error('offline'));
+  mountTablet(`${tabletInspectionList}/sessions/one`);
+  expect(await screen.findByText('最新を確認できません。')).toHaveAttribute('role', 'alert');
+  expect(screen.getByLabelText('測定値選択')).toBeDisabled();
+  expect(button('入力を保存')).toBeDisabled();
 });

@@ -12,6 +12,23 @@ const mocks = vi.hoisted(() => {
     productionScheduleExternalCompletion: table(), productionSchedulePartProcessingType: table()
   } };
 });
+vi.mock('../policies/resource-category-policy.service.js', async original => ({
+  ...await original<typeof import('../policies/resource-category-policy.service.js')>(), getResourceCategoryPolicy: async () => ({})
+}));
+vi.mock('../grinding-planning-board/test-bars.js', () => ({
+  readPlanningLanes: async () => ({
+    byItemId: new Map([[itemKey, { itemId: itemKey, version: 1, itemRevision: 'before', originalResourceCd: '305' }]]),
+    overrides: new Map(), state: { seibanOrder: [] }
+  }),
+  readPlanningTestBars: async () => ({ testBars: [] })
+}));
+vi.mock('../grinding-planning-board/write.js', () => ({
+  projectCurrentItems: () => new Map([[itemKey, { itemId: itemKey, version: 2, itemRevision: 'after', originalResourceCd: '305' }]])
+}));
+vi.mock('../grinding-planning-board/lane-revisions.js', () => ({
+  planningBarResource: () => '305',
+  savedPlanningLaneRevisions: (_: unknown, items: Iterable<{ itemRevision: string }>) => ({ '305': [...items][0].itemRevision })
+}));
 vi.mock('../../../lib/prisma.js', () => ({ prisma: mocks.tx }));
 vi.mock('../grinding-planning-board/state.js', () => ({ ensurePlanningBoardState: vi.fn(), lockState: vi.fn() }));
 vi.mock('../leaderboard/leaderboard-shell-snapshot-generation.js', () => ({ readLeaderboardShellSnapshotGenerationToken: vi.fn().mockResolvedValue('generation') }));
@@ -190,4 +207,38 @@ describe('clearing a processing due resets the rank only when the shown date cha
     await clearProcessingDue();
     expect(upsert.mock.calls[0]?.[0].update).toMatchObject({ alternateRank: null });
   });
+});
+
+it('returns both guards from the due write transaction', async () => {
+  const { sourceGenerationToken, scopeRevision } = await getGrindingPlanningBoardDueScope(params);
+  const saved = await updateGrindingPlanningBoardDueScope({ ...params, request: {
+    sourceGenerationToken, scopeRevision, scope: { kind: 'seiban' }, dueDate: '2099-01-01'
+  } });
+  expect(saved).toMatchObject({ items: [{ itemId: itemKey, previousItemRevision: 'before', previousOverrideVersion: 1,
+    itemRevision: 'after', overrideVersion: 2 }], previousLaneRevisions: { '305': 'before' }, laneRevisions: { '305': 'after' } });
+});
+
+it('ignores rank-only override creation and version bumps in scopeRevision but rejects due-field edits', async () => {
+  mocks.tx.productionScheduleGrindingPlanningBoardOverride.findMany.mockResolvedValue([]);
+  const initial = await getGrindingPlanningBoardDueScope(params);
+  mocks.tx.productionScheduleGrindingPlanningBoardOverride.findMany.mockResolvedValue([
+    { ...override(null), overrideDueDate: null, dueDateCleared: false, overrideResourceCd: null, specialDueKind: null, specialDueExpiresAt: null, entered: false, alternateRank: 2 }
+  ]);
+  await expect(updateGrindingPlanningBoardDueScope({ ...params, request: {
+    sourceGenerationToken: initial.sourceGenerationToken, scopeRevision: initial.scopeRevision, scope: { kind: 'seiban' }, dueDate: '2099-01-01'
+  } })).resolves.toMatchObject({ success: true });
+  mocks.tx.productionScheduleGrindingPlanningBoardOverride.findMany.mockResolvedValue([override(new Date('2026-11-09'))]);
+  const { sourceGenerationToken, scopeRevision } = await getGrindingPlanningBoardDueScope(params);
+  mocks.tx.productionScheduleGrindingPlanningBoardOverride.findMany.mockResolvedValue([
+    { ...override(new Date('2026-11-09')), version: 2, alternateRank: 5 }
+  ]);
+  await expect(updateGrindingPlanningBoardDueScope({ ...params, request: {
+    sourceGenerationToken, scopeRevision, scope: { kind: 'seiban' }, dueDate: '2099-01-01'
+  } })).resolves.toMatchObject({ success: true });
+  mocks.tx.productionScheduleGrindingPlanningBoardOverride.findMany.mockResolvedValue([
+    { ...override(new Date('2026-11-09')), version: 3, overrideDueDate: new Date('2026-11-15') }
+  ]);
+  await expect(updateGrindingPlanningBoardDueScope({ ...params, request: {
+    sourceGenerationToken, scopeRevision, scope: { kind: 'seiban' }, dueDate: '2099-01-01'
+  } })).rejects.toMatchObject({ statusCode: 409, code: 'STALE_PLANNING_DUE_SCOPE' });
 });

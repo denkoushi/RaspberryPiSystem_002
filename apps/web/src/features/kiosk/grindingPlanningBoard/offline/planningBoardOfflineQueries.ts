@@ -8,6 +8,7 @@ import { DEFAULT_PLANNING_BOARD_SCOPE } from '../types';
 
 import { isPlanningBoardFinalPath, PLANNING_BOARD_NO_CACHE_HEADERS } from './planningBoardHttp';
 import { useFrozenValue, usePlanningBoardOffline } from './planningBoardOfflineContext';
+import { projectDueDetail } from './planningBoardOutboxTestBars';
 import { BoardPageMismatch, PlanningBoardPageCache, StaleBoardRead } from './planningBoardPageCache';
 import { normalizeScope, type BoardAuxiliary } from './planningBoardSnapshotStore';
 
@@ -252,7 +253,23 @@ export function useOfflineCandidates(params: { plant?: PlanningBoardPlant; categ
 }
 export function useOfflineDueDetail(fseiban: string | null, dueSource?: import('@raspi-system/shared-types').GrindingPlanningBoardDueScopeRequest['dueSource']) {
   const request = useRequest();
-  return useOfflineRead('due-detail', [fseiban, dueSource ?? null], (signal) => request<GrindingPlanningBoardDueScopeSnapshot>(`${base}/seiban/${encodeURIComponent(fseiban!)}/due-detail`, signal, (data) => data.alternate?.fseiban === fseiban && data.original?.fseiban === fseiban, dueSource ? { dueSource } : undefined), !!fseiban, 300_000, true);
+  const query = useOfflineRead('due-detail', [fseiban, dueSource ?? null], (signal) => request<GrindingPlanningBoardDueScopeSnapshot>(`${base}/seiban/${encodeURIComponent(fseiban!)}/due-detail`, signal, (data) => data.alternate?.fseiban === fseiban && data.original?.fseiban === fseiban, dueSource ? { dueSource } : undefined), !!fseiban, 300_000, true);
+  const { outbox, refreshRead, frozen } = usePlanningBoardOffline();
+  const operations = outbox?.operations;
+  const pending = operations?.some(op => op.operationType === 'due-scope' && op.payload.fseiban === fseiban);
+  const previous = useRef<string | null>(null);
+  useEffect(() => {
+    if (pending) previous.current = fseiban;
+    else if (previous.current && previous.current === fseiban && !frozen) {
+      previous.current = null;
+      void refreshRead('due-detail').catch(() => undefined);
+    }
+  }, [pending, fseiban, frozen, refreshRead]);
+  const data = useMemo(() => {
+    if (!query.data || !pending) return query.data;
+    return projectDueDetail(query.data, operations ?? []);
+  }, [query.data, pending, operations]);
+  return { ...query, data };
 }
 export function useOfflineChips(parts: GrindingPlanningBoardProcessChipsRequest['parts'], scheduleSource?: GrindingPlanningBoardScheduleSource, plant?: PlanningBoardPlant) {
   const request = useRequest(); const { stagedRead, snapshot } = usePlanningBoardOffline();

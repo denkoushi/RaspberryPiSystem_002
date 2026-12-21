@@ -95,7 +95,7 @@ export function usePlanningBoardPageGantt({
   scopeReady, pinMode, canMoveResource, snapshotResourceOrder: normalSnapshotResourceOrder, notify, resourceOrderHistoryId, enqueueOverrides,
   setResourceOrderHistory, rememberResourceOrder, setPinMode, setOrderPreview, sourceRevision, updatePinsAsync
 }: Options) {
-  const { gate, enabled: offlineEnabled, localOperationEnabled } = usePlanningBoardOffline();
+  const { gate, enabled: offlineEnabled, localOperationEnabled, outbox } = usePlanningBoardOffline();
   const today = offlineEnabled ? new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Tokyo' }).format(new Date(nowMs)) : todayJst();
   const focusItems = useMemo(
     () => focusedFseiban ? sortedItemsBySeiban.get(focusedFseiban) ?? [] : [],
@@ -506,7 +506,7 @@ export function usePlanningBoardPageGantt({
   };
   const restoreResourceOrder = (previous: ResourceOrderHistory | undefined, shelf?: { order: ResourceOrderSnapshot; onSaved: () => void }) => {
     if (!gate.attemptLocal() || gantt.mode !== 'forward' || allocation !== 'alternate' || orderActionsDisabled || !previous) return false;
-    if (previous.testBarUndo && !gate.attempt()) return false;
+    if (previous.testBarUndo && !localOperationEnabled && !gate.attempt()) return false;
     const forget = () => setResourceOrderHistory(history => history.filter(entry => entry.id !== previous.id));
     if (previous.enteredUndo) {
       enteredOrder.undo(previous.enteredUndo, forget);
@@ -541,8 +541,9 @@ export function usePlanningBoardPageGantt({
       if (laneTests.length) sortMixedPlanningBoardLane(mixedOrder);
       const ordered = alternate?.(mixedOrder, snapshot.resourceCd) ?? mixedOrder;
       const visibleIds = new Set(ordered.filter((item) => item.kind === 'test' || isVisibleByArrival(item, arrivalFilterEnabled)).map((item) => item.itemId));
+      const ids = snapshot.itemIds.map(id => id.startsWith('test:') ? outbox?.testBarIds?.[id.slice(5)]?.serverItemId ?? id : id);
       const itemIds = !shelf && arrivalFilterEnabled
-        ? mergeVisibleResourceOrder(ordered.map((item) => item.itemId), snapshot.itemIds.filter((itemId) => visibleIds.has(itemId))) : snapshot.itemIds;
+        ? mergeVisibleResourceOrder(ordered.map((item) => item.itemId), ids.filter((itemId) => visibleIds.has(itemId))) : ids;
       if (!enqueueResourceOrder({ ...snapshot, itemIds }, '順番を戻す', saved, undefined, undefined, restoredItems))
         notify('対象の工程が変わったため順番を戻せません。表示を確認してください。', 'error');
     }

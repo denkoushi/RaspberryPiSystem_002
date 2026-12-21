@@ -68,7 +68,12 @@ describe('client planning board offline flag', () => {
       const response = await app.inject({ url: '/api/mobile-placement/client-capabilities', headers: { 'x-client-key': 'private-key' } });
       expect(response.statusCode).toBe(200);
       expect(response.json().planningBoardSiteKey).toBe(value === false ? 'sendai' : undefined);
-      expect(response.json().planningBoardSupportedOperations).toEqual(['resource-order/bulk', 'resource-order', 'rank', 'pins', 'resource-move', 'overrides', 'seiban-checks', 'seiban-order', 'arrival', 'first-process-arrival', 'mount-timing', 'completion']);
+      expect(response.json().planningBoardSupportedOperations).toEqual([
+        'resource-order/bulk', 'resource-order', 'rank', 'pins',
+        'resource-move', 'overrides', 'seiban-checks', 'seiban-order', 'arrival', 'first-process-arrival', 'mount-timing', 'completion',
+        'due-scope', 'test-bar/create', 'test-bar/delete', 'test-bar/restore', 'test-bar/completion', 'test-bar/mount',
+        'test-bar/minutes', 'test-bar/name', 'pair/create', 'pair/delete'
+      ]);
       expect(response.json()).toMatchObject({ planningBoardOfflineEnabled: value === true, localOperationEnabled: value === false });
     } finally { await app.close(); }
     expect(device.findUniqueOrThrow).toHaveBeenCalledWith(expect.objectContaining({ where: { id: 'device-1' }, select: expect.objectContaining({ planningBoardOfflineEnabled: true, localOperationEnabled: true }) }));

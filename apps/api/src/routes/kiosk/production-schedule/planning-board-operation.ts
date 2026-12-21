@@ -7,14 +7,16 @@ import { boardOperation, classifyBoardError, replayOrWrite } from '../../../serv
 
 export function planningBoardWriter(afterBoardWrite: (siteKey: string) => Promise<void>) {
   return async function saveOrder<T>(request: FastifyRequest, reply: FastifyReply | undefined, siteKey: string, device: string | undefined,
-    operationType: string, body: unknown, write: (...args: [] | [BoardOperation]) => Promise<T>) {
+    operationType: string, body: unknown, write: (...args: [] | [BoardOperation]) => Promise<T>,
+    afterCommit?: (result: T, op: BoardOperation) => Promise<void>) {
     const header = request.headers[PLANNING_BOARD_OPERATION_HEADER];
     if (header === undefined) {
       const result = await write();
       if (reply) await afterBoardWrite(siteKey);
       return result;
     }
-    const op = boardOperation(header, siteKey, device, { operationType, method: request.method, routePath: request.routeOptions.url!, body: request.body }, body);
+    const advanced = operationType === 'due-scope' || operationType.startsWith('pair/') || operationType.startsWith('test-bar/');
+    const op = boardOperation(header, siteKey, device, { operationType, method: request.method, routePath: request.routeOptions.url!, body: advanced ? { params: request.params, body } : request.body }, body);
     // Skip source discovery too: the original targets may no longer exist.
     try {
       const result = await replayOrWrite(op, async () => {
@@ -36,7 +38,10 @@ export function planningBoardWriter(afterBoardWrite: (siteKey: string) => Promis
       });
       reply?.code(op.responseStatus);
       try {
-        if (reply && !op.replayed) await afterBoardWrite(siteKey);
+        if (reply && !op.replayed) {
+          await afterBoardWrite(siteKey);
+          await afterCommit?.(result as T, op);
+        }
       } catch (err) {
         request.log.warn({ err, siteKey, operationType, replayed: op.replayed }, 'Planning board post-commit alignment failed');
       }

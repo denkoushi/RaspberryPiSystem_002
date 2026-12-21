@@ -127,6 +127,7 @@ export type PlanningBoardToolbarProps = {
   canUndoOrder?: boolean;
   overlapCount?: number;
   onNextOverlap?: () => void;
+  localBase?: import('./offline/planningBoardOutbox').Confirmed;
   plant?: PlanningBoardPlant;
   onPlantChange?: (plant: PlanningBoardPlant) => void;
   scheduleSource?: GrindingPlanningBoardScheduleSource;
@@ -157,7 +158,7 @@ export type PlanningBoardToolbarProps = {
 
 const formatWait = (minutes: number) => `${Math.floor(minutes / 60)}時間${String(minutes % 60).padStart(2, '0')}分`;
 
-export function PlanningBoardToolbar({
+export function PlanningBoardToolbar({ localBase,
   plant = 'mishima', onPlantChange, scheduleSource = 'both', onScheduleSourceChange,
   onOrderScan, focusedSeiban = null, onClearSeibanFocus,
   largeScreen = false, onToggleLargeScreen,
@@ -216,7 +217,7 @@ export function PlanningBoardToolbar({
   const { frozen, localOperationEnabled, restored } = usePlanningBoardOffline();
   const orderFrozen = frozen && (!localOperationEnabled || restored?.hasUnconfirmedWrites);
   const [pairsOpen, setPairsOpen] = useState(false);
-  const pairsButton = category === 'grinding' && <button type="button" aria-haspopup="dialog" disabled={frozen || Boolean(orderPreview)}
+  const pairsButton = category === 'grinding' && <button type="button" aria-haspopup="dialog" disabled={orderFrozen || Boolean(orderPreview)}
     onClick={() => setPairsOpen(true)}
     className="grid h-[46px] w-[46px] shrink-0 place-items-center rounded-md border border-slate-600 text-[13px] font-bold text-sky-300 disabled:opacity-40">組</button>;
   const { pieceLinks, changePieceLinks } = usePersistedPlanningBoardPieceLinks();
@@ -316,7 +317,7 @@ export function PlanningBoardToolbar({
             {singleResourceCd ? `${singleResourceCd} ✕` : '1台'}
           </button>}
           {!singleResourceCd && view === 'resource' && ganttMode === 'forward' && allocation === 'alternate' && onTestBarAdd && <button type="button" aria-label="棒を差し込む" aria-pressed={onTestBarAdd.pressed ?? false}
-            onClick={onTestBarAdd} disabled={testBarDisabled || Boolean(orderPreview) || frozen}
+            onClick={onTestBarAdd} disabled={testBarDisabled || Boolean(orderPreview) || orderFrozen}
             className="grid h-[46px] w-[46px] shrink-0 place-items-center rounded-md border border-violet-400 bg-violet-400/15 text-2xl font-bold text-violet-300 aria-pressed:bg-violet-300 aria-pressed:text-indigo-950 disabled:opacity-40">＋</button>}
           {pairsButton}
           {!orderPreview && singleResourcePickerAnchor && onSingleResourceChange && onCloseSingleResourcePicker && <PlanningBoardSingleResourcePicker
@@ -334,7 +335,7 @@ export function PlanningBoardToolbar({
       {!orderPreview && <button type="button" aria-pressed={scawEnabled} disabled={scopeDisabled} onClick={onToggleScawMode}
         className={clsx('grid h-[46px] w-[46px] shrink-0 place-items-center rounded-md border text-[11px] font-bold', scawEnabled ? 'border-sky-300 bg-sky-400 text-slate-950' : 'border-slate-600 text-sky-300')}>SCAW</button>}
       {(!onToggleGantt || !ganttEnabled) && pairsButton}
-      {pairsOpen && <PlanningBoardPairsDialog plant={plant} onClose={() => setPairsOpen(false)} />}
+      {pairsOpen && <PlanningBoardPairsDialog localBase={localBase} plant={plant} onClose={() => setPairsOpen(false)} />}
       {onOrderScan && <PlanningBoardOrderScan onScan={onOrderScan} />}
       {!ganttEnabled && focusedSeiban && <div className="flex shrink-0 items-center gap-1 rounded-md border border-slate-600 pl-2 text-sm">
         <span>製番 {focusedSeiban}</span>

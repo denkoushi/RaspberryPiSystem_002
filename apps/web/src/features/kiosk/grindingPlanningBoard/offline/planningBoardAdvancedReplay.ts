@@ -1,0 +1,54 @@
+import { PLANNING_BOARD_OPERATION_HEADER } from '@raspi-system/shared-types';
+
+import { api } from '../../../../api/http';
+
+import { PlanningBoardOutboxInvalidResponseError } from './planningBoardOutbox';
+
+import type { Result } from './planningBoardOutbox';
+import type { GrindingPlanningBoardDueScopeResponse, PlanningBoardAdvancedRequest, GrindingPlanningBoardTestBarMutationResponse, PlanningPairRecord } from '@raspi-system/shared-types';
+
+const path = '/kiosk/production-schedule/grinding-planning-board';
+export async function sendAdvanced(op: PlanningBoardAdvancedRequest & { operationId: string }, sourceRevision: string): Promise<Result> {
+  const config = { headers: { [PLANNING_BOARD_OPERATION_HEADER]: op.operationId } };
+  const invalid = new PlanningBoardOutboxInvalidResponseError('未確認の応答');
+  const result = { sourceRevision, items: [] };
+  switch (op.operationType) {
+    case 'due-scope': {
+      const { fseiban, scope, dueDate, dueSource, sourceGenerationToken, scopeRevision, laneCategory } = op.payload;
+      const body = { scope, dueDate, dueSource, sourceGenerationToken, scopeRevision, laneCategory };
+      const { data } = await api.put<GrindingPlanningBoardDueScopeResponse>(path + '/seiban/' + encodeURIComponent(fseiban) + '/due-scope', body, config);
+      if (!data?.success || !data.scopeRevision || !data.sourceGenerationToken) throw invalid;
+      return { ...result, ...data };
+    }
+    case 'pair/create': {
+      const { firstPartCode, firstPartName, secondPartCode, secondPartName, expectedMemberships } = op.payload;
+      const { data } = await api.post<{ pair: PlanningPairRecord }>(path + '/pairs',
+        { firstPartCode, firstPartName, secondPartCode, secondPartName, expectedMemberships }, config);
+      if (!data?.pair?.id || data.pair.firstPartCode !== firstPartCode || data.pair.secondPartCode !== secondPartCode) throw invalid;
+      return { ...result, pair: data.pair };
+    }
+    case 'pair/delete': {
+      const { id, expectedMemberships } = op.payload;
+      const { data } = await api.delete(path + '/pairs/' + encodeURIComponent(id), { ...config, data: { expectedMemberships } });
+      if (!data?.deleted) throw invalid;
+      return result;
+    }
+    case 'test-bar/create': {
+      const { tempId, ...body } = op.payload;
+      const { data } = await api.post<GrindingPlanningBoardTestBarMutationResponse>(path + '/test-bars', body, config);
+      if (!data?.testBar?.itemId?.startsWith('test:') || data.testBar.itemId === 'test:' + tempId || !data.testBar.version ||
+          !data.testBars?.some(t => t.itemId === data.testBar.itemId)) throw invalid;
+      return data;
+    }
+    default: {
+      const { id, ...body } = op.payload;
+      const url = path + '/test-bars/' + encodeURIComponent(id);
+      const action = op.operationType.slice('test-bar/'.length);
+      const { data } = action === 'delete' ? await api.delete<GrindingPlanningBoardTestBarMutationResponse>(url, { ...config, data: body })
+        : action === 'restore' ? await api.post<GrindingPlanningBoardTestBarMutationResponse>(url + '/restore', body, config)
+        : await api.put<GrindingPlanningBoardTestBarMutationResponse>(url + '/' + action, body, config);
+      if (data?.testBar?.itemId !== 'test:' + id || !data.testBar.version || !Array.isArray(data.testBars)) throw invalid;
+      return data;
+    }
+  }
+}

@@ -11,6 +11,7 @@ import {
 } from '../../../../api/domains/production-schedule/grinding-planning-board';
 import { savePlanningBoardCompletion } from '../../../../api/domains/production-schedule/schedule';
 
+import { sendAdvanced } from './planningBoardAdvancedReplay';
 import { createPlanningBoardOutbox, PlanningBoardOutboxInvalidResponseError, PlanningBoardOutboxPreconditionError, project, scopeKey } from './planningBoardOutbox';
 import { partition } from './planningBoardSnapshotStore';
 
@@ -23,6 +24,7 @@ import type {
 
 async function send(op: PlanningBoardOperation, board: GrindingPlanningBoardResponse) {
   switch (op.operationType) {
+    default: return sendAdvanced(op, board.sourceRevision);
     case 'overrides': return updateKioskGrindingPlanningBoardOverrides(op.payload, op.operationId);
     case 'resource-move': return updateKioskGrindingPlanningBoardResourceMove(op.payload, op.operationId);
     case 'seiban-order':
@@ -71,6 +73,10 @@ async function send(op: PlanningBoardOperation, board: GrindingPlanningBoardResp
       const original = board.items.find(i => i.itemId === op.payload.itemId);
       const result = await updateKioskGrindingPlanningBoardRank(op.payload, op.operationId);
       if (result.itemId !== op.payload.itemId || !result.itemRevision) throw new PlanningBoardOutboxInvalidResponseError('未確認の応答');
+      if (result.itemId.startsWith('test:')) {
+        if (!('testBar' in result) || !('items' in result) || !Array.isArray(result.items)) throw new PlanningBoardOutboxInvalidResponseError('未確認の応答');
+        return result as typeof result & import('./planningBoardOutbox').Result;
+      }
       return { ...result, items: [{ ...original, itemId: result.itemId, alternateRank: result.alternateRank, version: result.overrideVersion,
         itemRevision: result.itemRevision } as GrindingPlanningBoardItem, ...(result.laterItems ?? [])] };
     }
@@ -174,6 +180,8 @@ export function usePlanningBoardOutbox(enabled: boolean, gate: PlanningBoardWrit
   }, [operations.length]);
   const blocked = operations.length > 0 && (sendBlocked || (online && !gate.canWrite()));
   return useMemo(() => ({ setSite, blocked, operations, issues, pendingCount: operations.length, supportedOperations, enqueue, replay, failed,
+    readPairParts: state?.store.readPairParts, savePairParts: state?.store.savePairParts,
+    pairs: state?.data.pairs, savePairs: state?.store.savePairs, testBarIds: state?.data.testBarIds,
     devicePartition: state?.devicePartition, bases: state?.data.bases, baseQueries: state?.data.baseQueries }),
   [blocked, operations, issues, supportedOperations, enqueue, replay, failed, state]);
 }
@@ -236,16 +244,15 @@ export function enqueueLocalPlanningBoardWrite(params: {
   if (!base || !outbox) return false;
   const request = structuredClone(local);
   if (request.operationType !== 'seiban-order' && request.operationType !== 'seiban-checks' &&
-      request.operationType !== 'mount-timing') request.payload.dueSource = dueSource;
-  if (request.operationType === 'rank' || request.operationType === 'resource-order' || request.operationType === 'resource-order/bulk' ||
+      request.operationType !== 'mount-timing' && request.operationType !== 'pair/create' && request.operationType !== 'pair/delete') request.payload.dueSource = dueSource;
+  if ('tempId' in request.payload || 'expectedVersion' in request.payload || request.operationType === 'rank' || request.operationType === 'resource-order' || request.operationType === 'resource-order/bulk' ||
       request.operationType === 'overrides' || request.operationType === 'resource-move') {
     const lanes = (laneResources ?? []).map(laneKey);
     if (!lanes.length || lanes.some(key => !laneBaseline?.[key])) {
       onError(staleError());
       return false;
     }
-    request.payload.laneCategory = base.category;
-    request.payload.laneRevisions = Object.fromEntries(lanes.map(key => [key, laneBaseline![key]]));
+    Object.assign(request.payload, { laneCategory: base.category, laneRevisions: Object.fromEntries(lanes.map(key => [key, laneBaseline![key]])) });
   }
   void outbox.enqueue({ ...base, ...request, targetIds: [...itemIds] }).then(() => {
     if (isCurrent()) onSaved?.();

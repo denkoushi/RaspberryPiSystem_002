@@ -1,7 +1,7 @@
 import { ApiError } from '../../../lib/errors.js';
 import { grindingPlanningBoardDueSourceSchema, planningBoardPlantSchema } from '../../../services/production-schedule/grinding-planning-board/shared.js';
 import { z } from 'zod';
-import { GRINDING_PLANNING_BOARD_PROCESSES, GRINDING_PLANNING_BOARD_RESOURCE_ORDER_ITEM_LIMIT, GRINDING_PLANNING_BOARD_SCHEDULE_SOURCES, TEST_BAR_MINUTES, uniqueNonEmpty } from '@raspi-system/shared-types';
+import { GRINDING_PLANNING_BOARD_PROCESSES, GRINDING_PLANNING_BOARD_RESOURCE_ORDER_ITEM_LIMIT, GRINDING_PLANNING_BOARD_SCHEDULE_SOURCES, uniqueNonEmpty } from '@raspi-system/shared-types';
 import type { GrindingPlanningBoardProcessChipsRequest } from '@raspi-system/shared-types';
 import { grindingPlanningBoardCategorySchema } from './shared.js';
 import { offsetDateTimeSchema } from '../../../lib/offset-datetime-schema.js';
@@ -50,7 +50,6 @@ export const mountTimingBodySchema = z.object({
 }).refine(({ itemId, sourceRowId }) => itemId.startsWith('test:')
   ? sourceRowId === undefined && testBarIdSchema.safeParse(itemId.slice('test:'.length)).success
   : sourceRowId !== undefined, { path: ['itemId'] });
-export const testBarMinutesSchema = z.number().int().min(TEST_BAR_MINUTES.min).max(TEST_BAR_MINUTES.max);
 
 export const processChipsBodySchema: z.ZodType<GrindingPlanningBoardProcessChipsRequest> = z.object({
   parts: z.array(z.object({
@@ -180,6 +179,7 @@ const dueScopeSchema = z.discriminatedUnion('kind', [
 ]);
 
 export const dueScopeRequestSchema = z.object({
+  laneCategory: laneCategorySchema,
   // The shell generation token contains the serialized read context and can
   // exceed the short sourceRevision limit used by the rank endpoints.
   sourceGenerationToken: z.string().min(1).max(16_384),
