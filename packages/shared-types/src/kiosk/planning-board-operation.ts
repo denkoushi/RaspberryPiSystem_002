@@ -1,0 +1,48 @@
+import type {
+  GrindingPlanningBoardPinsRequest, GrindingPlanningBoardRankRequest,
+  GrindingPlanningBoardResourceOrderRequest, GrindingPlanningBoardResourceOrderBulkRequest,
+  GrindingPlanningBoardItemReference
+} from '../common/production-schedule-grinding-planning-board-write.js';
+import type {
+  GrindingPlanningBoardCategory, GrindingPlanningBoardScheduleSource, GrindingPlanningBoardLaneRevisions
+} from '../common/production-schedule-grinding-planning-board.js';
+import type { PlanningBoardConflictDetails } from '../planning-board-conflict.js';
+
+export const PLANNING_BOARD_LOCAL_OPERATION_TYPES = ['resource-order/bulk', 'resource-order', 'rank', 'pins'] as const;
+export type PlanningBoardLocalOperationType = typeof PLANNING_BOARD_LOCAL_OPERATION_TYPES[number];
+export type PlanningBoardOperationState = 'pending' | 'sending' | 'conflict' | 'failed';
+export type PlanningBoardExpectedVersions = {
+  sourceRevision: string;
+  items: GrindingPlanningBoardItemReference[];
+  laneRevisions?: GrindingPlanningBoardLaneRevisions;
+};
+export type PlanningBoardOperationRequest =
+  | { operationType: 'rank'; payload: GrindingPlanningBoardRankRequest }
+  | { operationType: 'pins'; payload: GrindingPlanningBoardPinsRequest }
+  | { operationType: 'resource-order'; payload: GrindingPlanningBoardResourceOrderRequest }
+  | { operationType: 'resource-order/bulk'; payload: GrindingPlanningBoardResourceOrderBulkRequest };
+
+export type PlanningBoardOperationScope = {
+  devicePartition: string;
+  siteKey: string;
+  plant: string;
+  scheduleSource: GrindingPlanningBoardScheduleSource;
+  category: GrindingPlanningBoardCategory;
+};
+
+export type PlanningBoardOperation = PlanningBoardOperationScope & PlanningBoardOperationRequest & {
+  schemaVersion: 1;
+  operationId: string;
+  sequence: number;
+  targetIds: string[];
+  expected: PlanningBoardExpectedVersions;
+  dependencyIds: string[];
+  state: PlanningBoardOperationState;
+  conflict?: PlanningBoardConflictDetails;
+  error?: string;
+  createdAt: number;
+  updatedAt: number;
+  attempts: number;
+  retryAt?: number;
+  firstSentAt?: number;
+};

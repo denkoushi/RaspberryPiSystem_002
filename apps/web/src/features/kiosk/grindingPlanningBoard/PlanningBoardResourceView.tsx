@@ -342,7 +342,7 @@ export function PlanningBoardResourceView({
     event: React.PointerEvent<HTMLButtonElement>,
     item: GrindingPlanningBoardItem, currentResource: string | null
   ) => {
-    if (event.button !== 0 || pendingResourceDragRef.current || !gate.attempt()) return;
+    if (event.button !== 0 || pendingResourceDragRef.current || !gate.attemptLocal()) return;
     suppressedResourceClickPointerIdRef.current = null;
     const buttonElement = event.currentTarget;
     pendingResourceDragRef.current = {
@@ -382,7 +382,7 @@ export function PlanningBoardResourceView({
       Math.hypot(event.clientX - drag.startClientX, event.clientY - drag.startClientY)
     );
     if (!drag.dragging && drag.maxMovementPx < INSPECTION_DRAWING_PLACE_POINTER_MOVE_THRESHOLD_PX) return;
-    if (!gate.attempt()) { clearResourceDrag(drag.pointerId); return; }
+    if (!gate.attemptLocal()) { clearResourceDrag(drag.pointerId); return; }
     drag.dragging = true;
     createResourceDragGhost(drag);
     drag.pendingClientX = event.clientX;
@@ -422,7 +422,7 @@ export function PlanningBoardResourceView({
       event.preventDefault();
       event.stopPropagation();
     }
-    if ((shouldDrop || shouldReorder) && !gate.attempt()) return;
+    if ((shouldDrop && !gate.attempt()) || (shouldReorder && !gate.attemptLocal())) return;
     if (shouldDrop) onResourceDrop?.(item, targetResource);
     else if (shouldReorder && placement != null) onResourceReorder?.(item, targetItem, placement);
   }, [clearResourceDrag, gate, items, onResourceDrop, onResourceReorder, validTargets]);

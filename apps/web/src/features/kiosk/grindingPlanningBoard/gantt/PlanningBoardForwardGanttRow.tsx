@@ -318,7 +318,7 @@ export const PlanningBoardForwardGanttRow = memo(function PlanningBoardForwardGa
       pending.longPressed = false;
       onToggleItem(pending.bar.item, pending.selected, pending.bar.resource);
     }
-    if (distance >= 8 && !dragDisabled && resourceView && !gate.canWrite()) { gate.attempt(); clear(); return; }
+    if (distance >= 8 && !dragDisabled && resourceView && !gate.canAcceptLocal()) { gate.attemptLocal(); clear(); return; }
     if (!pending.moved && distance >= 8) { pending.moved = true; onCloseQueue(); }
     if (pending.moved && !disabled && !dragDisabled && !pinMode && resourceView) {
       const starting = !pending.allowed;
@@ -454,7 +454,7 @@ export const PlanningBoardForwardGanttRow = memo(function PlanningBoardForwardGa
                 const drop = pending.allowed ? findDrop(event.clientX, event.clientY, pending) : null;
                 suppressClick.current = pending.tapCancelled || pending.longPressed;
                 clear();
-                if (pending.moved && !disabled && !dragDisabled && !pinMode && resourceView && gate.attempt()) {
+                if (pending.moved && !disabled && !dragDisabled && !pinMode && resourceView && gate.attemptLocal()) {
                   if (entryDrag?.finish(pending.bar.item.itemId, pending.ids, drop, event.clientX, event.clientY)) return;
                   if (!drop && shelfReturn?.(pending.bar, event.clientX, event.clientY)) return;
                   if (drop) placeForwardBar(pending.bar, drop, onResourceReorder, onResourceMove, pending.grabbed);
@@ -467,7 +467,7 @@ export const PlanningBoardForwardGanttRow = memo(function PlanningBoardForwardGa
                 if (suppressClick.current) { suppressClick.current = false; return; }
                 if (normal?.standardHoursMissing) return;
                 if (onBarTap && !pinMode && event.detail > 0) onBarTap({ bar, x: event.clientX, y: event.clientY, time: event.timeStamp, undo: foldedWindow ? () => onToggleItem(bar.item, selected, bar.resource) : undefined });
-                if (pinMode) { if (normal && gate.attempt()) onTogglePin?.(normal); } else { if (foldedWindow) { onToggleItem(bar.item, !selected, bar.resource); if (!entryDrag?.only) onFocusChain(bar, true); } else onFocusChain(bar); }
+                if (pinMode) { if (normal && gate.attemptLocal()) onTogglePin?.(normal); } else { if (foldedWindow) { onToggleItem(bar.item, !selected, bar.resource); if (!entryDrag?.only) onFocusChain(bar, true); } else onFocusChain(bar); }
               }}>
               {bar.opSegments && <PlanningBoardUnitBarSections bar={bar} start={segment.start} end={segment.end} />}
               {normal?.orderPinned && index === 0 && <PlanningBoardPinIcon className="pointer-events-none absolute bottom-1 right-1 h-4 w-4 text-amber-300" />}

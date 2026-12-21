@@ -15,6 +15,6 @@ export function PlanningBoardOfflineProvider({ children, config = DEFAULT_PLANNI
 }
 
 function ConnectivityBanner() {
-  const { snapshot, displayedAt } = usePlanningBoardOffline();
-  return <PlanningBoardConnectivityBanner phase={snapshot.phase} displayedAt={displayedAt} recoveredUntil={snapshot.recoveredUntil} />;
+  const { snapshot, displayedAt, outbox } = usePlanningBoardOffline();
+  return <PlanningBoardConnectivityBanner outbox={outbox} phase={snapshot.phase} displayedAt={displayedAt} recoveredUntil={snapshot.recoveredUntil} />;
 }

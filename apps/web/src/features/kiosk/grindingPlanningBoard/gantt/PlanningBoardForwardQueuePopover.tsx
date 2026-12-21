@@ -284,7 +284,7 @@ export const PlanningBoardForwardQueuePopover = forwardRef<ForwardQueueHandle, P
           draggedItemId === item.itemId && 'outline outline-2 outline-dashed outline-amber-400 [&>*]:opacity-30')}
         onPointerDown={(event) => {
           if ((item.kind !== 'test' && item.standardHoursMissing) || event.button !== 0 || event.isPrimary === false || drag.current || disabled || dragDisabled || !resourceView || item.isCompleted || bar.arrivalPending || (event.target instanceof Element && event.target.closest('button'))) return;
-          if (!gate.attempt()) return;
+          if (!gate.attemptLocal()) return;
           cancelHide();
           const element = event.currentTarget;
           drag.current = { bar, grabbed: grabbedMountOf(item as GrindingPlanningBoardItem), x: event.clientX, y: event.clientY, pointerId: event.pointerId, element, moved: false, ready: event.pointerType !== 'touch',
@@ -304,7 +304,7 @@ export const PlanningBoardForwardQueuePopover = forwardRef<ForwardQueueHandle, P
           invalidateForwardDropCache();
           const target = move(event, true);
           clearDrag();
-          if (target && !gate.attempt()) return;
+          if (target && !gate.attemptLocal()) return;
           if (target?.queue) onResourceReorder?.(pending.bar.item, target.queue.bar.item, target.queue.placement);
           if (target?.gantt) {
             const destination = target.gantt;

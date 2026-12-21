@@ -61,12 +61,14 @@ describe('client planning board offline flag', () => {
   });
 
   it.each([true, false, undefined])('returns an explicit capability for %s', async (value) => {
-    device.findUniqueOrThrow.mockResolvedValue({ planningBoardOfflineEnabled: value, localOperationEnabled: value === undefined ? undefined : !value });
+    device.findUniqueOrThrow.mockResolvedValue({ siteKey: 'sendai', planningBoardOfflineEnabled: value, localOperationEnabled: value === undefined ? undefined : !value });
     const app = Fastify();
     try {
       await app.register(registerMobilePlacementRoutes, { prefix: '/api' });
       const response = await app.inject({ url: '/api/mobile-placement/client-capabilities', headers: { 'x-client-key': 'private-key' } });
       expect(response.statusCode).toBe(200);
+      expect(response.json().planningBoardSiteKey).toBe(value === false ? 'sendai' : undefined);
+      expect(response.json().planningBoardSupportedOperations).toEqual(['resource-order/bulk', 'resource-order', 'rank', 'pins']);
       expect(response.json()).toMatchObject({ planningBoardOfflineEnabled: value === true, localOperationEnabled: value === false });
     } finally { await app.close(); }
     expect(device.findUniqueOrThrow).toHaveBeenCalledWith(expect.objectContaining({ where: { id: 'device-1' }, select: expect.objectContaining({ planningBoardOfflineEnabled: true, localOperationEnabled: true }) }));

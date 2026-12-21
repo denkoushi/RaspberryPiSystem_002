@@ -9,9 +9,10 @@ import { acceptSavedLaneRevisions, applySavedMountTiming, keepNewerSavedItems, s
 import { guardsLane, laneKey, overlap, readRefreshedBoard, requireViewedLanes, sameBoardView, sharesLane, waitForPlanningBoardRead } from './planningBoardWriteRecovery';
 import { sharePlanningBoardItems } from './usePlanningBoardQueryData';
 
+import type { Confirmed } from './offline/planningBoardOutbox';
 import type { ConfirmedPlanningBoardItem, KeptMountTiming, SavedLaneRevision } from './planningBoardWriteProjection';
 import type { RefreshedPlanningBoard } from './planningBoardWriteRecovery';
-import type { GrindingPlanningBoardTestBar, GrindingPlanningBoardItem, GrindingPlanningBoardLaneRevisions, GrindingPlanningBoardCategory, SessakuPiecesMutationResponse } from '@raspi-system/shared-types';
+import type { PlanningBoardOperationRequest, GrindingPlanningBoardTestBar, GrindingPlanningBoardItem, GrindingPlanningBoardLaneRevisions, GrindingPlanningBoardCategory, SessakuPiecesMutationResponse } from '@raspi-system/shared-types';
 
 export type PlanningBoardDisplayItem = GrindingPlanningBoardItem & { pendingSpecialDue?: 'today' | 'overnight' | null };
 export type PlanningBoardWriteDisplay = { items: PlanningBoardDisplayItem[]; order: string[]; uncheckedFseibans: string[] };
@@ -31,36 +32,29 @@ export type PlanningBoardWriteResult = {
 };
 export type PlanningBoardWriteContext = {
   item: (original: GrindingPlanningBoardItem) => GrindingPlanningBoardItem;
-  sourceRevision: string;
-  expectedUncheckedFseibans?: string[];
-  order: string[];
-  laneRevisions?: (resources: readonly (string | null)[]) => GrindingPlanningBoardLaneRevisions;
+  sourceRevision: string; expectedUncheckedFseibans?: string[];
+  order: string[]; laneRevisions?: (resources: readonly (string | null)[]) => GrindingPlanningBoardLaneRevisions;
   /** Spread into a save request: the lane category and revisions, or nothing when the board has no lane revisions. */
   laneGuard: (category: GrindingPlanningBoardCategory | undefined, resources: readonly (string | null)[]) => { laneCategory?: GrindingPlanningBoardCategory; laneRevisions?: GrindingPlanningBoardLaneRevisions };
 };
 export type PlanningBoardWrite = {
-  label: string;
-  successLabel?: string;
+  localRequest?: PlanningBoardOperationRequest;
+  label: string; successLabel?: string;
   /** Load-neutral writes whose response carries every changed row and lane revision: skip the whole-board read after success. */
-  skipBoardRefresh?: boolean;
-  affectsLoad?: boolean;
+  skipBoardRefresh?: boolean; affectsLoad?: boolean;
   /** Direct manipulation already shows its result: no saving/saved notice. Failures are still reported. */
-  quiet?: boolean;
-  exclusive?: boolean;
+  quiet?: boolean; exclusive?: boolean;
   reportFailure?: (error: unknown) => void;
   recoverAfterFailure?: (error: unknown) => boolean;
   refreshAfterFailure?: (error: unknown) => boolean;
   testBarMountTiming?: MountTiming;
-  itemIds: readonly string[];
-  seibans: readonly string[];
+  itemIds: readonly string[]; seibans: readonly string[];
   wholeSeiban?: boolean;
-  order?: boolean;
-  guardOrder?: boolean;
+  order?: boolean; guardOrder?: boolean;
   laneBaseline?: GrindingPlanningBoardLaneRevisions;
   laneResources?: readonly (string | null)[];
   itemWrite?: { id: string; part: string; wait: boolean; rowCompletion?: boolean };
-  refreshLanes?: boolean;
-  refreshPart?: boolean;
+  refreshLanes?: boolean; refreshPart?: boolean;
   apply: (display: PlanningBoardWriteDisplay) => PlanningBoardWriteDisplay;
   save: (context: PlanningBoardWriteContext) => Promise<PlanningBoardWriteResult>;
   onSaved?: (result: PlanningBoardWriteResult, sentLanes: ReadonlyMap<string, string>) => void | false;
@@ -70,6 +64,7 @@ export type PlanningBoardWrite = {
 const NO_ITEM_IDS: ReadonlySet<string> = new Set();
 type QueuedWrite = PlanningBoardWrite & { viewedRevision: string; viewedChecks: string[]; viewedOrder: string[] };
 type Options = {
+  localBase?: Confirmed; dueSource?: 'excel' | 'scaw';
   scope: string;
   items: GrindingPlanningBoardItem[];
   order: string[];
@@ -80,8 +75,7 @@ type Options = {
   /** savedSourceRevision: the board revision after this batch's own saves; load may be kept only if the refetch returns it. */
   refresh: (affectsLoad?: boolean, savedSourceRevision?: string) => Promise<unknown>;
   invalidateBoard?: () => void;
-  onStart: (label: string) => void;
-  onSuccess: (label: string) => void;
+  onStart: (label: string) => void; onSuccess: (label: string) => void;
   onError: (error: unknown) => void;
 };
 
@@ -104,7 +98,7 @@ const viewedRefresh = (current: ReturnType<typeof createState>, viewed: Options)
 
 /** A single board writer keeps accepted display intents above acknowledged server state. */
 export function usePlanningBoardWriteQueue(options: Options) {
-  const { gate } = usePlanningBoardOffline();
+  const { gate, localOperationEnabled, outbox } = usePlanningBoardOffline();
   const latest = useRef(options);
   latest.current = options;
   const state = useRef(createState(options));
@@ -312,7 +306,8 @@ export function usePlanningBoardWriteQueue(options: Options) {
   }, []);
 
   const enqueue = useCallback((write: PlanningBoardWrite): boolean => {
-    if (!gate.attempt()) return false;
+    const local = localOperationEnabled === true && write.localRequest;
+    if (local ? !gate.attemptLocal() : !gate.attempt()) return false;
     const generation = gate.generation();
     const current = state.current;
     if (current.scope !== latest.current.scope || current.blocked || current.recovery?.blocking ||
@@ -329,6 +324,29 @@ export function usePlanningBoardWriteQueue(options: Options) {
       (write.reportFailure ?? latest.current.onError)(error);
       write.onFailed?.(error);
       return false;
+    }
+    if (local) {
+      const base = latest.current.localBase;
+      if (!base || !outbox) return false;
+      const request = structuredClone(local);
+      request.payload.dueSource = latest.current.dueSource;
+      if (request.operationType !== 'pins') {
+        const lanes = (write.laneResources ?? []).map(laneKey);
+        if (!lanes.length || lanes.some(key => !laneBaseline?.[key])) {
+          latest.current.onError(staleWrite());
+          return false;
+        }
+        request.payload.laneCategory = base.category;
+        request.payload.laneRevisions = Object.fromEntries(lanes.map(key => [key, laneBaseline![key]]));
+      }
+      void outbox.enqueue({ ...base, ...request, targetIds: [...write.itemIds] }).then(() => {
+        if (mounted.current && current === state.current) write.onSaved?.({}, new Map());
+      }, error => {
+        if (!mounted.current || current !== state.current) return;
+        write.onFailed?.(error);
+        (write.reportFailure ?? latest.current.onError)(error);
+      });
+      return true;
     }
     current.writes.push(queued);
     // Read again after the independent save so an older GET cannot clear its acknowledgement.
@@ -544,7 +562,7 @@ export function usePlanningBoardWriteQueue(options: Options) {
     };
     void run();
     return true;
-  }, [changed, gate, recover, viewedLaneRevisions]);
+  }, [changed, gate, recover, viewedLaneRevisions, localOperationEnabled, outbox]);
 
   const runItemWrite = useCallback(<T,>(item: GrindingPlanningBoardItem, save: (context: PlanningBoardWriteContext) => Promise<T>,
     options?: {

@@ -112,7 +112,8 @@ const PlanningBoardItemTableRow = memo(function PlanningBoardItemTableRow({
   specialDueEnabled,
   specialDueExpired
 }: PlanningBoardItemTableRowProps) {
-  const { gate, frozen } = usePlanningBoardOffline();
+  const { gate, frozen: offline, localOperationEnabled, restored } = usePlanningBoardOffline();
+  const frozen = offline && (!localOperationEnabled || restored?.hasUnconfirmedWrites);
   const chipNodes = useMemo(() => processChips ? <KioskResourceProcessChips processes={processChips} className="mt-0.5" /> : null, [processChips]);
   const currentResource = resolveGrindingPlanningBoardResource(item, allocation);
   const currentDue = resolveGrindingPlanningBoardDueDate(item, allocation);
@@ -301,7 +302,7 @@ const PlanningBoardItemTableRow = memo(function PlanningBoardItemTableRow({
                   onClick={(event) => {
                     event.stopPropagation();
                     if (!rankDisabled && allocation !== 'original' && !item.isCompleted && onRankChange) {
-                      if (!gate.attempt()) return;
+                      if (!gate.attemptLocal()) return;
                       setRankPickerOpen((open) => !open);
                     }
                   }}
