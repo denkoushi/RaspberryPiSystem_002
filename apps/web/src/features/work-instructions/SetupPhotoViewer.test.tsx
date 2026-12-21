@@ -9,7 +9,7 @@ import SetupPhotoViewer from './SetupPhotoViewer';
 
 import type { SetupPhotoRow } from '../../api/domains/work-instructions';
 
-vi.mock('../../api/http', () => ({ api: { get: vi.fn() } }));
+vi.mock('../../api/http', () => ({ api: { get: vi.fn() }, getResolvedClientKey: () => 'test-terminal' }));
 vi.mock('../../hooks/useProtectedImageBlobUrl', () => ({
   useProtectedImageBlobUrl: vi.fn((path: string) => ({ blobUrl: path, error: null }))
 }));
@@ -331,6 +331,15 @@ describe('段取写真の端末保存', () => {
     expect(images()[1]).toHaveAttribute('src', url);
     fireEvent.error(images()[0]);
     expect(images()[0]).toHaveAttribute('src', assetPath + 'asset0/thumbnail?width=1080');
+  });
+
+  it('hands the device key to the app so apps without other local screens start syncing', async () => {
+    shell({ version: 'v1', rows: [] });
+    const setClientKey = vi.fn();
+    vi.stubGlobal('HaizenNative', { setClientKey });
+    mount();
+    await screen.findByText('0件');
+    expect(setClientKey).toHaveBeenCalledWith('test-terminal');
   });
 
   it('treats a synced empty list as authoritative', async () => {
