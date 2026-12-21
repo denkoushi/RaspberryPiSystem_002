@@ -15,7 +15,19 @@ import type {
   GrindingPlanningBoardResourcePartOpMinutes,
 } from './production-schedule-grinding-planning-board.js';
 
+export type PlanningPairMembership = { partCode: string; pairId: string | null; partner: string | null };
+export type PlanningPairRecord = { id: string; firstPartCode: string; firstPartName: string; secondPartCode: string; secondPartName: string };
+export type PlanningPairWrite = { expectedMemberships?: PlanningPairMembership[] };
+export interface GrindingPlanningBoardDueScopeResponse {
+  success: true;
+  sourceGenerationToken: string;
+  scopeRevision: string;
+  items: (GrindingPlanningBoardItem & { overrideVersion: number; previousItemRevision: string; previousOverrideVersion: number })[];
+  laneRevisions?: GrindingPlanningBoardLaneRevisions;
+  previousLaneRevisions?: GrindingPlanningBoardLaneRevisions;
+}
 export interface GrindingPlanningBoardDueScopeRequest {
+  laneCategory?: GrindingPlanningBoardCategory;
   sourceGenerationToken: string;
   scopeRevision: string;
   scope: GrindingPlanningBoardDueScope;

@@ -83,7 +83,7 @@ export async function readWinnerRowsByFseibans(client: DbClient, fseibans: reado
     await tx.$executeRaw`SET LOCAL jit = off`;
     return readWinnerRowsByFseibanFilter(tx, filter, false, laneScope.presenceCutoff);
   };
-  return '$transaction' in client ? client.$transaction(read) : read(client);
+  return '$connect' in client && '$transaction' in client ? client.$transaction(read) : read(client);
 }
 
 export async function readLaneCandidateKeys(client: DbClient, siteKey: string, resources: readonly string[], referenceIds: readonly string[]) {

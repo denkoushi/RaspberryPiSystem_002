@@ -332,7 +332,7 @@ export function usePlanningBoardWriteQueue(options: Options) {
     if (local) {
       return enqueueLocalPlanningBoardWrite({
         outbox, base: latest.current.localBase, local, dueSource: latest.current.dueSource,
-        laneResources: write.laneResources, laneBaseline, laneKey, itemIds: write.itemIds, staleError: staleWrite,
+        laneResources: write.laneResources, laneBaseline, laneKey, itemIds: local.operationType === 'due-scope' ? [...write.itemIds, ...latest.current.items.filter(i => write.seibans.includes(i.fseiban)).map(i => i.itemId)] : write.itemIds, staleError: staleWrite,
         isCurrent: () => mounted.current && current === state.current,
         onSaved: () => write.onSaved?.({}, new Map()), onFailed: write.onFailed,
         onError: write.reportFailure ?? latest.current.onError

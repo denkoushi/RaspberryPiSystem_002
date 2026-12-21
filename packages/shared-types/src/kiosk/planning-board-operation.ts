@@ -1,5 +1,6 @@
 import type {
-  GrindingPlanningBoardResourceMoveRequest,
+  GrindingPlanningBoardDueScopeRequest, GrindingPlanningBoardTestBarCreateRequest, GrindingPlanningBoardTestBarMutationRequest,
+  PlanningPairRecord, PlanningPairMembership, PlanningPairWrite, GrindingPlanningBoardResourceMoveRequest,
   GrindingPlanningBoardOverridesRequest,
   GrindingPlanningBoardSeibanChecksRequest,
   GrindingPlanningBoardSeibanOrderRequest,
@@ -16,7 +17,9 @@ import type {
 import type { PlanningBoardConflictDetails } from '../planning-board-conflict.js';
 
 export const PLANNING_BOARD_LOCAL_OPERATION_TYPES = ['resource-order/bulk', 'resource-order', 'rank', 'pins',
-  'resource-move', 'overrides', 'seiban-checks', 'seiban-order', 'arrival', 'first-process-arrival', 'mount-timing', 'completion'] as const;
+  'resource-move', 'overrides', 'seiban-checks', 'seiban-order', 'arrival', 'first-process-arrival', 'mount-timing', 'completion',
+  'due-scope', 'test-bar/create', 'test-bar/delete', 'test-bar/restore', 'test-bar/completion', 'test-bar/mount',
+  'test-bar/minutes', 'test-bar/name', 'pair/create', 'pair/delete'] as const;
 // 台帳の保持期間は再送期限以上であること（重複排除が切れた操作の二重適用を防ぐ単一参照源）
 export const PLANNING_BOARD_OPERATION_LEDGER_RETENTION_DAYS = 30;
 export const PLANNING_BOARD_OPERATION_LEDGER_RETENTION_MS = PLANNING_BOARD_OPERATION_LEDGER_RETENTION_DAYS * 86_400_000;
@@ -24,6 +27,9 @@ export type PlanningBoardLocalOperationType = typeof PLANNING_BOARD_LOCAL_OPERAT
 export type PlanningBoardOperationState = 'pending' | 'sending' | 'conflict' | 'failed';
 export type PlanningBoardExpectedVersions = {
   sourceRevision?: string;
+  sourceGenerationToken?: string;
+  scopeRevision?: string;
+  expectedMemberships?: PlanningPairMembership[];
   expectedManualArrivalDate?: string | null;
   expectedFirstProcessState?: GrindingPlanningBoardFirstProcessArrivalRequest['state'];
   expectedSeibanOrder?: string[];
@@ -35,7 +41,14 @@ export type PlanningBoardExpectedVersions = {
   items: GrindingPlanningBoardItemReference[];
   laneRevisions?: GrindingPlanningBoardLaneRevisions;
 };
-export type PlanningBoardOperationRequest =
+export type PlanningBoardAdvancedRequest =
+  | { operationType: 'due-scope'; payload: GrindingPlanningBoardDueScopeRequest & { fseiban: string; inheritedDueDate?: string | null } }
+  | { operationType: 'pair/create'; payload: PlanningPairRecord & Required<PlanningPairWrite> }
+  | { operationType: 'pair/delete'; payload: { id: string } & Required<PlanningPairWrite> }
+  | { operationType: 'test-bar/create'; payload: GrindingPlanningBoardTestBarCreateRequest & { tempId: string } }
+  | { operationType: 'test-bar/delete' | 'test-bar/restore' | 'test-bar/completion' | 'test-bar/mount' | 'test-bar/minutes' | 'test-bar/name';
+      payload: GrindingPlanningBoardTestBarMutationRequest & { id: string; intent?: 'complete' | 'incomplete' | 'mount' | 'unmount' } };
+export type PlanningBoardOperationRequest = PlanningBoardAdvancedRequest
   | { operationType: 'resource-move'; payload: GrindingPlanningBoardResourceMoveRequest }
   | { operationType: 'overrides'; payload: GrindingPlanningBoardOverridesRequest }
   | { operationType: 'seiban-checks'; payload: GrindingPlanningBoardSeibanChecksRequest }

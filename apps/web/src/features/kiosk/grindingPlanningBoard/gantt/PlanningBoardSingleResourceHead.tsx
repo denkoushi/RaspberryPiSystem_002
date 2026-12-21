@@ -52,7 +52,7 @@ export function PlanningBoardSingleResourceHead({ sendOutButton, enteredOrder, o
     own: testMinutes + items.reduce((sum, item) => sum + (item.ownRequiredMinutes ?? item.originalRequiredMinutes ?? 0), 0)
   }), [items, testMinutes]);
   const valueCount = useMemo(() => planningBoardValueCount(minutes, resourceCds), [minutes, resourceCds]);
-  const { frozen } = usePlanningBoardOffline();
+  const { frozen, gate } = usePlanningBoardOffline();
   // 2台表示の稼働時間と休憩は、押していない側の値も含めて上下段の機械へそろえて書く。
   const pair = machineMode === 2;
   const capacityTargets = pair ? [...new Set([resourceCd, ...resourceCds])] : resourceCd;
@@ -94,7 +94,7 @@ export function PlanningBoardSingleResourceHead({ sendOutButton, enteredOrder, o
         onClick={() => onSourceChange?.(source)}>{source === 'original' ? '元の値' : '独自の値'} <span className="font-mono">{(totals[source] / 60).toFixed(1)}h</span></button>)}
     </div>
     <PlanningBoardValueSheetButton open={sheetOpen} count={valueCount} onToggle={onToggleSheet} className="h-8" />
-    {onTestBarAdd && <PlanningBoardTestBarAddButton selecting={testBarSelecting} disabled={disabled || frozen || testBarDisabled} onClick={onTestBarAdd}
+    {onTestBarAdd && <PlanningBoardTestBarAddButton selecting={testBarSelecting} disabled={disabled || (frozen && !gate.canAcceptLocal()) || testBarDisabled} onClick={onTestBarAdd}
       className={`${testBarSelecting === undefined ? 'h-8' : 'h-11'} rounded-lg text-[22px]`} />}
   </div>;
 }

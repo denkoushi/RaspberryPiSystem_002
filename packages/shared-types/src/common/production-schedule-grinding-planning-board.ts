@@ -68,6 +68,8 @@ export interface GrindingPlanningBoardDueDetail {
 }
 
 export interface GrindingPlanningBoardDueScopeSnapshot {
+  cleared?: Pick<GrindingPlanningBoardDueDetail, 'dueDate' | 'processingTypeDueDates'>;
+  protectedProcessingTypes?: string[];
   original: GrindingPlanningBoardDueDetail;
   alternate: GrindingPlanningBoardDueDetail;
   sourceGenerationToken: string;

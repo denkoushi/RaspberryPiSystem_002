@@ -12,25 +12,44 @@ import { productionScheduleQueryKeys } from '../../../api/queryKeys/productionSc
 import { Dialog } from '../../../components/ui/Dialog';
 
 import { usePlanningBoardOffline } from './offline/planningBoardOfflineContext';
+import { projectPairs } from './offline/planningBoardOutboxTestBars';
 import { PlanningBoardPartSearchKeyboard, usePlanningBoardPartSearch } from './PlanningBoardPartSearchKeyboard';
 
 function partLabel(part: GrindingPlanningBoardPairPart) {
   return `${part.partName} ${part.partCode}`;
 }
 
-export function PlanningBoardPairsDialog({ plant = 'mishima', onClose }: { plant?: PlanningBoardPlant; onClose: () => void }) {
+export function PlanningBoardPairsDialog({ localBase, plant = 'mishima', onClose }: { localBase?: import('./offline/planningBoardOutbox').Confirmed; plant?: PlanningBoardPlant; onClose: () => void }) {
   const [first, setFirst] = useState<GrindingPlanningBoardPairPart | null>(null);
   const [secondChoice, setSecondChoice] = useState<GrindingPlanningBoardPairPart | null>();
   const [pending, setPending] = useState(false);
   const [failed, setFailed] = useState(false);
-  const { frozen, gate, enabled, refreshRead } = usePlanningBoardOffline();
+  const { frozen, gate, enabled, refreshRead, localOperationEnabled, outbox } = usePlanningBoardOffline();
   const client = useQueryClient();
-  const pairsKey = ['kiosk-grinding-planning-board-pairs', plant, useId()] as const;
-  const registered = useQuery({ queryKey: pairsKey, queryFn: getKioskGrindingPlanningBoardPairs, enabled: !frozen });
-  const candidates = useQuery({ queryKey: [...pairsKey, 'candidates'], queryFn: () => getKioskGrindingPlanningBoardPairCandidates(plant), enabled: !frozen });
+  const instance = useId();
+  const site = localBase?.siteKey;
+  const pairsKey = ['kiosk-grinding-planning-board-pairs', plant, localOperationEnabled ? [site, localBase?.devicePartition] : instance] as const;
+  const locked = frozen && !localOperationEnabled;
+  const pendingPairs = outbox?.operations.filter(op => op.siteKey === site && op.operationType.startsWith('pair/')) ?? [];
+  const registered = useQuery({ queryKey: pairsKey, enabled: !frozen && !pendingPairs.length, queryFn: async () => {
+    const data = await getKioskGrindingPlanningBoardPairs();
+    if (localOperationEnabled && site) await outbox?.savePairs?.(site, data.pairs);
+    return data;
+  } });
+  const candidates = useQuery({ queryKey: [...pairsKey, 'candidates'], enabled: !frozen, queryFn: async () => {
+    const data = await getKioskGrindingPlanningBoardPairCandidates(plant);
+    if (localOperationEnabled && site) await outbox?.savePairParts?.(site, plant, data.parts);
+    return data;
+  } });
   const status = useQuery({ queryKey: [...pairsKey, 'status'], queryFn: () => getKioskGrindingPlanningBoardPairStatus(plant), enabled: !frozen });
-  const search = usePlanningBoardPartSearch(candidates.data?.parts);
-  const partnerByCode = new Map(registered.data?.pairs.flatMap((pair) => [
+  const cached = useQuery({ queryKey: [...pairsKey, 'cached-candidates'], networkMode: 'always',
+    enabled: !!(localOperationEnabled && site && outbox?.readPairParts && !candidates.data),
+    queryFn: () => outbox!.readPairParts!(site!, plant) });
+  const parts = candidates.data?.parts ?? cached.data;
+  const search = usePlanningBoardPartSearch(parts);
+  const base = localOperationEnabled && site ? outbox?.pairs?.[site] ?? registered.data?.pairs : registered.data?.pairs;
+  const pairs = projectPairs(base ?? [], pendingPairs);
+  const partnerByCode = new Map(pairs.flatMap((pair) => [
     [pair.firstPartCode, { id: pair.id, partCode: pair.secondPartCode, partName: pair.secondPartName }] as const,
     [pair.secondPartCode, { id: pair.id, partCode: pair.firstPartCode, partName: pair.firstPartName }] as const
   ]));
@@ -44,15 +63,15 @@ export function PlanningBoardPairsDialog({ plant = 'mishima', onClose }: { plant
   const second = registeredPartner ?? (secondChoice === undefined ? availableSuggestions[0] ?? null : secondChoice);
   const options = availableSuggestions.length ? availableSuggestions : search.hits;
   // Pairs are shared by both plants, so list only this plant's parts. An empty Mishima list keeps every pair removable.
-  const candidateCodes = candidates.data && (plant === 'sendai' || candidates.data.parts.length)
-    ? new Set(candidates.data.parts.map(({ partCode }) => partCode)) : null;
+  const candidateCodes = parts && (plant === 'sendai' || parts.length)
+    ? new Set(parts.map(({ partCode }) => partCode)) : null;
   const listedCodes = new Set(status.data?.parts.map(({ partCode }) => partCode));
-  const statusParts = [...(status.data?.parts ?? []), ...(registered.data?.pairs ?? []).flatMap((pair) => [
+  const statusParts = [...(status.data?.parts ?? []), ...pairs.flatMap((pair) => [
     { partCode: pair.firstPartCode, partName: pair.firstPartName, seibanCount: 0 },
     { partCode: pair.secondPartCode, partName: pair.secondPartName, seibanCount: 0 }
   ]).filter(({ partCode }) => (!candidateCodes || candidateCodes.has(partCode)) && !listedCodes.has(partCode))];
   const pairedCount = statusParts.filter(({ partCode }) => partnerByCode.has(partCode)).length;
-  const disabled = pending || frozen || !registered.data;
+  const disabled = pending || locked || !base;
   const canSave = first && second && !disabled && !suggestions.isLoading && !registeredPartner && !partnerByCode.has(second.partCode);
   const pickFirst = (part: GrindingPlanningBoardPairPart | null) => {
     setFirst(part);
@@ -60,10 +79,25 @@ export function PlanningBoardPairsDialog({ plant = 'mishima', onClose }: { plant
   };
   const isSelected = (partCode: string) => partCode === firstCode || partCode === second?.partCode;
 
-  const save = async (operation: () => Promise<unknown>, afterSave: () => void) => {
+  const save = async (operation: () => Promise<unknown>, afterSave: () => void, deleteId?: string) => {
     setPending(true);
     setFailed(false);
     try {
+      if (localOperationEnabled) {
+        if (!outbox || !localBase || !gate.attemptLocal()) throw new Error();
+        const pair = deleteId ? pairs.find(p => p.id === deleteId) : first && second && {
+          id: 'local-' + crypto.randomUUID(), firstPartCode: first.partCode, firstPartName: first.partName,
+          secondPartCode: second.partCode, secondPartName: second.partName };
+        if (!pair) throw new Error();
+        const codes = [pair.firstPartCode, pair.secondPartCode];
+        const expectedMemberships = codes.map(partCode => ({ partCode, pairId: partnerByCode.get(partCode)?.id ?? null,
+          partner: partnerByCode.get(partCode)?.partCode ?? null }));
+        const common = { ...localBase, targetIds: codes.map(code => 'pair:' + code) };
+        await outbox.enqueue(deleteId ? { ...common, operationType: 'pair/delete', payload: { id: deleteId, expectedMemberships } }
+          : { ...common, operationType: 'pair/create', payload: { ...pair, expectedMemberships } });
+        afterSave();
+        return;
+      }
       await gate.run(operation);
       afterSave();
       if (enabled) void refreshRead('board').catch(() => undefined);
@@ -71,7 +105,7 @@ export function PlanningBoardPairsDialog({ plant = 'mishima', onClose }: { plant
     } catch {
       setFailed(true);
     } finally {
-      await client.invalidateQueries({ queryKey: pairsKey, exact: true });
+      if (!localOperationEnabled) await client.invalidateQueries({ queryKey: pairsKey, exact: true });
       setPending(false);
     }
   };
@@ -85,7 +119,7 @@ export function PlanningBoardPairsDialog({ plant = 'mishima', onClose }: { plant
         className="h-11 w-11 rounded-lg border border-slate-600 text-xl">✕</button>
     </div>
     <div className="mt-3.5 grid gap-3.5 min-[1100px]:grid-cols-[min(520px,29.5%)_minmax(0,1fr)_minmax(0,1fr)]">
-      <PlanningBoardPartSearchKeyboard search={search} disabled={pending || frozen || candidates.isLoading} largeButtons />
+      <PlanningBoardPartSearchKeyboard search={search} disabled={pending || locked || candidates.isLoading} largeButtons />
       <div className="flex min-w-0 flex-col overflow-hidden rounded-[10px] border border-slate-600"
         aria-busy={candidates.isLoading || suggestions.isLoading}>
         <div className="bg-slate-800 px-3 py-2 text-right text-sm tabular-nums text-slate-400">
@@ -135,7 +169,7 @@ export function PlanningBoardPairsDialog({ plant = 'mishima', onClose }: { plant
               </button>
               {partner && <button type="button" aria-label={`${partLabel(part)} ⇄ ${partLabel(partner)}を削除`} disabled={disabled}
                 className="h-11 w-11 shrink-0 rounded-lg border border-slate-600"
-                onClick={() => void save(() => deleteKioskGrindingPlanningBoardPair(partner.id), () => pickFirst(null))}>✕</button>}
+                onClick={() => void save(() => deleteKioskGrindingPlanningBoardPair(partner.id), () => pickFirst(null), partner.id)}>✕</button>}
             </div>;
           })}
         </div>

@@ -1,5 +1,7 @@
+import { BoardRevisionError } from './board-revision-error.js';
 import { Prisma } from '@prisma/client';
-import type { GrindingPlanningBoardItem } from '@raspi-system/shared-types';
+import { boardTransaction, type BoardOperation } from './board-transaction.js';
+import type { GrindingPlanningBoardItem, PlanningPairMembership } from '@raspi-system/shared-types';
 import { ApiError } from '../../../lib/errors.js';
 import { retryOnSerializationFailure, rethrowWriteConflict } from '../../../lib/serialization-failure.js';
 import { prisma } from '../../../lib/prisma.js';
@@ -39,12 +41,32 @@ export function readPlanningPairs(siteKey: string) {
   });
 }
 
-export async function createPlanningPair(siteKey: string, pair: Omit<PlanningPair, 'id'>) {
+const membershipRevision = (id: string | null, partner: string | null) => JSON.stringify([id, partner]);
+async function assertMembership(op: BoardOperation, tx: Prisma.TransactionClient, siteKey: string, codes: string[], expected?: PlanningPairMembership[], id?: string) {
+  if (expected?.length !== 2 || new Set(codes).size !== 2 || !codes.every(code => expected.some(e => e.partCode === code))) {
+    throw new ApiError(400, '両品番の所属情報が必要です');
+  }
+  const rows = await tx.productionScheduleGrindingPlanningBoardPair.findMany({
+    where: { ...pairScope(siteKey), OR: [{ firstPartCode: { in: codes } }, { secondPartCode: { in: codes } }] }, select: pairSelect
+  });
+  const partners = planningPairPartners(rows);
+  for (const e of expected) {
+    const row = rows.find(p => p.firstPartCode === e.partCode || p.secondPartCode === e.partCode);
+    const key = 'pair:' + e.partCode;
+    op.expected[key] = membershipRevision(e.pairId, e.partner);
+    if ((row?.id ?? null) !== e.pairId || (partners.get(e.partCode) ?? null) !== e.partner || (id && row?.id !== id)) {
+      throw new BoardRevisionError('組が更新されています', 'STALE_PLANNING_PAIRS', key, membershipRevision(row?.id ?? null, partners.get(e.partCode) ?? null));
+    }
+  }
+}
+
+export async function createPlanningPair(siteKey: string, pair: Omit<PlanningPair, 'id'>, op?: BoardOperation, expected?: PlanningPairMembership[]) {
   const { firstPartCode, firstPartName, secondPartCode, secondPartName } = pair;
   if (firstPartCode === secondPartCode) throw new ApiError(400, '異なる品番を選んでください', undefined, 'SAME_PLANNING_PAIR_PART');
   const scope = pairScope(siteKey);
   const codes = [firstPartCode, secondPartCode];
   const insertPair = async (tx: Prisma.TransactionClient) => {
+    if (op) await assertMembership(op, tx, siteKey, codes, expected);
     const existing = await tx.productionScheduleGrindingPlanningBoardPair.findFirst({
       where: { ...scope, OR: [{ firstPartCode: { in: codes } }, { secondPartCode: { in: codes } }] },
       select: pairSelect
@@ -60,16 +82,18 @@ export async function createPlanningPair(siteKey: string, pair: Omit<PlanningPai
       WHERE (part_code, part_name) IN ((${firstPartCode}, ${firstPartName}), (${secondPartCode}, ${secondPartName}))
     `);
     if (present.length !== 2) throw new ApiError(400, '研削の日程にある品番を選んでください', undefined, 'UNKNOWN_PLANNING_PAIR_PART');
-    return tx.productionScheduleGrindingPlanningBoardPair.create({
+    const created = await tx.productionScheduleGrindingPlanningBoardPair.create({
       data: { ...scope, ...pair }, select: pairSelect
     });
+    if (op) op.resultRevisions = Object.fromEntries(codes.map((code, i) => ['pair:' + code, membershipRevision(created.id, codes[1 - i])]));
+    return created;
   };
   // Serializable protects membership in both columns. A deferred lane bump can conflict at COMMIT.
   const conflict = (error: unknown): never =>
     rethrowWriteConflict(error, 'STALE_PLANNING_PAIRS', '組が更新されています。再読み込みしてください', { uniqueViolation: true });
   try {
     return await retryOnSerializationFailure(
-      () => prisma.$transaction(insertPair, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable }),
+      () => op ? boardTransaction(op, insertPair, Prisma.TransactionIsolationLevel.Serializable) : prisma.$transaction(insertPair, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable }),
       conflict
     );
   } catch (error) {
@@ -78,7 +102,14 @@ export async function createPlanningPair(siteKey: string, pair: Omit<PlanningPai
   }
 }
 
-export async function deletePlanningPair(siteKey: string, id: string) {
+export async function deletePlanningPair(siteKey: string, id: string, op?: BoardOperation, expected?: PlanningPairMembership[]) {
+  if (op) return boardTransaction(op, async tx => {
+    await assertMembership(op, tx, siteKey, expected?.map(e => e.partCode) ?? [], expected, id);
+    const { count } = await tx.productionScheduleGrindingPlanningBoardPair.deleteMany({ where: { ...pairScope(siteKey), id } });
+    if (!count) throw new BoardRevisionError('組が更新されています', 'STALE_PLANNING_PAIRS', 'pair:' + expected![0].partCode, membershipRevision(null, null));
+    op.resultRevisions = Object.fromEntries(Object.keys(op.expected).map(key => [key, membershipRevision(null, null)]));
+    return { deleted: true };
+  });
   const { count } = await prisma.productionScheduleGrindingPlanningBoardPair.deleteMany({ where: { ...pairScope(siteKey), id } });
   return { deleted: count > 0 };
 }
