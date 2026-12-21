@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 
-import { revoked, tabletQuery, useTabletInspection } from '../../features/part-measurement/tabletInspectionData';
+import { tabletQuery, useTabletInspection } from '../../features/part-measurement/tabletInspectionContext';
 import {
   getKioskInquirySummary,
   listKioskInquiries,
@@ -31,7 +31,7 @@ export function useKioskEmployees(clientKey?: string) {
       () => getKioskEmployees(clientKey), scope, { kind: 'employees' }),
     enabled: !!clientKey
   });
-  return scope && revoked(query.error) ? { ...query, data: undefined } : query;
+  return scope?.data.revoked(query.error) ? { ...query, data: undefined } : query;
 }
 
 export function useKioskNavTabOrderSettings() {

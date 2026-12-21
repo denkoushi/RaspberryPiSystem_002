@@ -38,7 +38,7 @@ import { kioskSelfInspectionSessionPath } from '../../features/part-measurement/
 import { resolveSelfInspectionDrawingPanelPhase } from '../../features/part-measurement/selfInspectionSessionDrawingPanelState';
 import { resolveSelfInspectionRequiredEntryCount } from '../../features/part-measurement/selfInspectionSessionEntryCount';
 import { useSelfInspectionPath } from '../../features/part-measurement/selfInspectionTabletRoutes';
-import { isVerifyingTabletSession, useTabletInspection } from '../../features/part-measurement/tabletInspectionData';
+import { useTabletInspection } from '../../features/part-measurement/tabletInspectionContext';
 import { usePartMeasurementDrawingBlobUrl, resolveKioskDrawingDisplayWidth } from '../../features/part-measurement/usePartMeasurementDrawingBlobUrl';
 import { useSelfInspectionEntryDrafts } from '../../features/part-measurement/useSelfInspectionEntryDrafts';
 import { useSelfInspectionGuidedFocus } from '../../features/part-measurement/useSelfInspectionGuidedFocus';
@@ -180,7 +180,7 @@ export function useSelfInspectionSessionContext({ mode = 'operator', sessionPath
     !nameAuthDevice && (registrationPolicyQuery.data?.requireMeasuringInstrumentTag ?? false);
   const session = sessionQuery.data;
   const isSessionPlaceholderData = sessionQuery.isPlaceholderData;
-  const verifyingLocal = Boolean(tablet && isVerifyingTabletSession(sessionQuery));
+  const verifyingLocal = Boolean(tablet?.data.isVerifyingTabletSession(sessionQuery));
   const isEntryFocusFetching = verifyingLocal || (sessionQuery.isFetching && isSessionPlaceholderData);
   // 未保存 slot をキャッシュから仮表示中。入力は許可し、書き込みは最新取得の完了まで待つ。
   const isEntryFreshnessPending = !isInspectorMode && operatorSessionQuery.isSeedPending;
@@ -449,7 +449,8 @@ export function useSelfInspectionSessionContext({ mode = 'operator', sessionPath
     updateEntryMutation, createInspectorEntryMutation, updateInspectorEntryMutation,
     saveInspectorJudgementsMutation, completeSessionMutation, isEntryFreshnessPending: isEntryFreshnessPending || verifyingLocal,
     resetSessionMutation, isSessionReadOnly, isDrawingCanvasReady, guideMode, guideActionsEnabled,
-    registrationDirty, actionError, guideHint, hasUnsavedRegistrationDrafts, isEntryFocusFetching,
+    registrationDirty, actionError: verifyingLocal && sessionQuery.isError ? '最新を確認できません。' : actionError,
+    guideHint, hasUnsavedRegistrationDrafts, isEntryFocusFetching,
     setResetPhase, isSessionPlaceholderData, persistInFlightRef, getDraftForSave, waitForAutosaveIdle,
     activeMeasurementActorAuthentication, setActiveMeasurementActorAuthentication, recordSavedDraft, latestSessionRef,
     enterManualAfterPersist, prepareAutoAdvanceToEntry, setPendingOutOfToleranceCommit,

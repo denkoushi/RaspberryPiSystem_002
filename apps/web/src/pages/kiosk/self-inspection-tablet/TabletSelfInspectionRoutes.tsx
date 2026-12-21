@@ -1,4 +1,4 @@
-import { Suspense, lazy, useEffect, useState, type ReactNode } from 'react';
+import { Suspense, lazy, useEffect, useState } from 'react';
 import { Route, Routes } from 'react-router-dom';
 
 import { getResolvedClientKey } from '../../../api/client';
@@ -6,7 +6,9 @@ import { imageIdentity } from '../../../features/kiosk/offlineImageCache/kioskIm
 import { useKioskPlant } from '../../../features/kiosk/plant/useKioskPlant';
 import { kioskSelfInspectionInspectorSessionPath } from '../../../features/part-measurement/selfInspectionRoutes';
 import { tabletInspectionList, tabletInspectionPath } from '../../../features/part-measurement/selfInspectionTabletRoutes';
-import { TabletInspectionContext, type TabletScope } from '../../../features/part-measurement/tabletInspectionData';
+import { TabletInspectionContext } from '../../../features/part-measurement/tabletInspectionContext';
+
+import type { TabletScope } from '../../../features/part-measurement/tabletInspectionData';
 
 const Approval = lazy(async () => ({ default: (await import('../KioskSelfInspectionRecordApprovalPage')).KioskSelfInspectionRecordApprovalPage }));
 const Reduction = lazy(async () => ({ default: (await import('../KioskSelfInspectionReductionPage')).KioskSelfInspectionReductionPage }));
@@ -19,10 +21,12 @@ const TabletSelfInspectionSession = lazy(() => import('./TabletSelfInspectionSes
 
 const identities = new Map<string, ReturnType<typeof imageIdentity>>();
 
-function TabletBoundary({ children }: { children: ReactNode }) {
-  const [plant] = useKioskPlant();
+export default function TabletSelfInspectionRoutes() {
+  const [plant, setPlant] = useKioskPlant();
   const clientKey = getResolvedClientKey();
-  const [identity, setIdentity] = useState<Pick<TabletScope, 'clientKey' | 'devicePartition'> | null>();
+  const [identity, setIdentity] = useState<(Pick<TabletScope, 'clientKey' | 'devicePartition'> & {
+    data: typeof import('../../../features/part-measurement/tabletInspectionData')
+  }) | null>();
   useEffect(() => {
     let active = true;
     let identityRequest = identities.get(clientKey);
@@ -30,31 +34,27 @@ function TabletBoundary({ children }: { children: ReactNode }) {
       identityRequest = imageIdentity(clientKey, 'self-inspection');
       identities.set(clientKey, identityRequest);
     }
-    void identityRequest.then(id => {
-      if (active) setIdentity(id && { clientKey, devicePartition: id.devicePartition });
+    void Promise.all([identityRequest, import('../../../features/part-measurement/tabletInspectionData')]).then(([id, data]) => {
+      if (active) setIdentity(id && { data, clientKey, devicePartition: id.devicePartition });
     });
     return () => { active = false; };
   }, [clientKey]);
   if (identity === undefined || (identity && identity.clientKey !== clientKey)) return null;
   return <TabletInspectionContext.Provider key={plant} value={identity ? { ...identity, plant } : undefined}>
-    {children}
+    <Suspense fallback={null}>
+      <Routes>
+        <Route index element={<TabletSelfInspectionList plant={plant} setPlant={setPlant} />} />
+        <Route path="start" element={<TabletSelfInspectionSession />} />
+        <Route path="sessions/:sessionId" element={<TabletSelfInspectionSession />} />
+        <Route path="record-approvals" element={<div className="flex h-dvh flex-col overflow-auto"><Approval /></div>} />
+        <Route path="reduction" element={<div className="flex h-dvh flex-col overflow-auto"><Reduction /></div>} />
+        <Route path="sessions/:sessionId/inspector" element={
+          <div className="flex h-dvh flex-col overflow-auto">
+            <Inspector mode="inspector" nameAuthDevice sessionPath={inspectorPath} />
+          </div>
+        } />
+        <Route path="paper-reports/:reportId/print" element={<Print tabletReturnTo={tabletInspectionList} />} />
+      </Routes>
+    </Suspense>
   </TabletInspectionContext.Provider>;
-}
-
-export default function TabletSelfInspectionRoutes() {
-  return <TabletBoundary><Suspense fallback={null}>
-    <Routes>
-      <Route index element={<TabletSelfInspectionList />} />
-      <Route path="start" element={<TabletSelfInspectionSession />} />
-      <Route path="sessions/:sessionId" element={<TabletSelfInspectionSession />} />
-      <Route path="record-approvals" element={<div className="flex h-dvh flex-col overflow-auto"><Approval /></div>} />
-      <Route path="reduction" element={<div className="flex h-dvh flex-col overflow-auto"><Reduction /></div>} />
-      <Route path="sessions/:sessionId/inspector" element={
-        <div className="flex h-dvh flex-col overflow-auto">
-          <Inspector mode="inspector" nameAuthDevice sessionPath={inspectorPath} />
-        </div>
-      } />
-      <Route path="paper-reports/:reportId/print" element={<Print tabletReturnTo={tabletInspectionList} />} />
-    </Routes>
-  </Suspense></TabletBoundary>;
 }

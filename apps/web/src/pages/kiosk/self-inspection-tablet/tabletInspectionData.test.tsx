@@ -1,13 +1,15 @@
 import { webcrypto } from 'node:crypto';
 
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { fireEvent, render, renderHook, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, renderHook, waitFor } from '@testing-library/react';
 import { Link, MemoryRouter, useParams } from 'react-router-dom';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
 import { useKioskEmployees } from '../../../api/hooks/kiosk';
-import { useSelfInspectionSession, useSelfInspectionSessions } from '../../../api/hooks/part-measurement';
-import { TabletInspectionContext, clearTabletSession, isVerifyingTabletSession, saveTabletEntry } from '../../../features/part-measurement/tabletInspectionData';
+import { useSelfInspectionInspectorMeasurementSession, useSelfInspectionSession, useSelfInspectionSessions } from '../../../api/hooks/part-measurement';
+import { useKioskProductionSchedule, useKioskProductionScheduleResources } from '../../../api/hooks/production-schedule/schedule';
+import { TabletInspectionContext } from '../../../features/part-measurement/tabletInspectionContext';
+import * as data from '../../../features/part-measurement/tabletInspectionData';
 import {
   __resetPartMeasurementDrawingBlobUrlCacheForTests, usePartMeasurementDrawingBlobUrl
 } from '../../../features/part-measurement/usePartMeasurementDrawingBlobUrl';
@@ -18,6 +20,7 @@ import type { TabletScope } from '../../../features/part-measurement/tabletInspe
 import type { SelfInspectionLotEntryDto } from '../../../features/part-measurement/types';
 import type { PropsWithChildren } from 'react';
 
+const { clearTabletSession, isVerifyingTabletSession, saveTabletEntry } = data;
 const mocks = vi.hoisted(() => ({
   identity: vi.fn(), post: vi.fn(), get: vi.fn(), clientKey: 'device', list: vi.fn(),
   db: new Map<string, unknown>(), images: new Map<string, { blob: Blob }>()
@@ -30,7 +33,9 @@ vi.mock('../../../features/mobile-placement/local-data/mobileLocalDataStore', ()
   mobileLocalDataStore: {
     readFeatureData: async (key: string) => structuredClone(mocks.db.get(key)),
     writeFeatureData: async (key: string, value: unknown) => mocks.db.set(key, structuredClone(value)),
-    removeFeatureData: async (key: string) => mocks.db.delete(key),
+    removeFeatureData: async (key: string, matches: (value: unknown) => boolean) => {
+      if (mocks.db.has(key) && matches(mocks.db.get(key))) mocks.db.delete(key);
+    },
     listFeatureDataKeys: async (prefix: string) => [...mocks.db.keys()].filter(k => k.startsWith(prefix))
   }
 }));
@@ -53,7 +58,7 @@ function wrapper(tablet?: TabletScope) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   return function Wrapper({ children }: PropsWithChildren) {
     return <QueryClientProvider client={client}>
-      <TabletInspectionContext.Provider value={tablet}>{children}</TabletInspectionContext.Provider>
+      <TabletInspectionContext.Provider value={tablet && { ...tablet, data }}>{children}</TabletInspectionContext.Provider>
     </QueryClientProvider>;
   };
 }
@@ -76,6 +81,7 @@ beforeEach(() => {
 });
 afterEach(() => {
   __resetPartMeasurementDrawingBlobUrlCacheForTests();
+  vi.useRealTimers();
   vi.unstubAllGlobals();
 });
 
@@ -96,27 +102,30 @@ it('keeps the session subtree across navigation and reuses identity per client k
   expect(mocks.identity.mock.calls.map(([key]) => key)).toEqual(['device', 'device2']);
 });
 
-it('locks restored data only while awaiting verification and releases it on failure', async () => {
+it('locks restored data across failures, retries every 10 seconds and stops after verification', async () => {
   mocks.post.mockResolvedValueOnce(detail);
   const first = session();
   await waitFor(() => expect(first.result.current.isSuccess).toBe(true));
   first.unmount();
 
+  vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
   let fail!: (error: Error) => void;
   mocks.post.mockReturnValueOnce(new Promise((_, reject) => { fail = reject; }));
   const view = session();
-  await waitFor(() => expect(isVerifyingTabletSession(view.result.current)).toBe(true));
+  await vi.waitFor(() => expect(isVerifyingTabletSession(view.result.current)).toBe(true));
   fail(new Error('offline'));
-  await waitFor(() => expect(view.result.current.isError).toBe(true));
+  await vi.waitFor(() => expect(view.result.current.isError).toBe(true));
   expect(view.result.current.data?.id).toBe('s');
-  expect(isVerifyingTabletSession(view.result.current)).toBe(false);
+  expect(isVerifyingTabletSession(view.result.current)).toBe(true);
 
   mocks.post.mockResolvedValueOnce({ status: 204 });
-  await view.result.current.refetch();
-  await waitFor(() => expect(view.result.current.dataUpdatedAt).toBeGreaterThan(0));
+  await act(async () => { await vi.advanceTimersByTimeAsync(10_000); });
+  await vi.waitFor(() => expect(view.result.current.dataUpdatedAt).toBeGreaterThan(0));
+  await act(async () => { await vi.advanceTimersByTimeAsync(20_000); });
+  expect(mocks.post).toHaveBeenCalledTimes(3);
   mocks.post.mockReturnValueOnce(new Promise(() => {}));
   void view.result.current.refetch();
-  await waitFor(() => expect(view.result.current.isFetching).toBe(true));
+  await vi.waitFor(() => expect(view.result.current.isFetching).toBe(true));
   expect(isVerifyingTabletSession(view.result.current)).toBe(false);
   view.unmount();
 });
@@ -234,4 +243,115 @@ it('skips persistence for empty or non-image responses', async () => {
     view.unmount();
     __resetPartMeasurementDrawingBlobUrlCacheForTests();
   }
+});
+
+it.each([useSelfInspectionSession, useSelfInspectionInspectorMeasurementSession])(
+  'keeps only the same session and partition as a placeholder in %s',
+  async useSession => {
+    const saved = { id: 'saved', entryIndex: 1, values: [] };
+    mocks.post.mockResolvedValueOnce(full({ summary: { id: 's' }, itemCount: 0 }, { id: 't' }, { focusedEntry: null }, saved));
+    mocks.post.mockImplementation(() => new Promise(() => {}));
+    const view = renderHook(({ id, entryIndex }) => useSession(id, { entryIndex }), {
+      initialProps: { id: 's', entryIndex: 0 }, wrapper: wrapper(scope)
+    });
+    await waitFor(() => expect(view.result.current.data?.id).toBe('s'));
+    view.rerender({ id: 's', entryIndex: 1 });
+    expect(view.result.current.isPlaceholderData).toBe(true);
+    expect(view.result.current.data?.id).toBe('s');
+    view.rerender({ id: 'other', entryIndex: 1 });
+    expect(view.result.current.data).toBeUndefined();
+    view.unmount();
+  }
+);
+
+it('does not reuse the previous entry after switching partitions', async () => {
+  mocks.post.mockResolvedValueOnce(detail);
+  const client = new QueryClient();
+  let plant: TabletScope['plant'] = 'mishima';
+  function Provider({ children }: PropsWithChildren) {
+    return <QueryClientProvider client={client}>
+      <TabletInspectionContext.Provider value={{ ...scope, plant, data }}>{children}</TabletInspectionContext.Provider>
+    </QueryClientProvider>;
+  }
+  const view = renderHook(() => useSelfInspectionSession('s', { entryIndex: 0 }), { wrapper: Provider });
+  await waitFor(() => expect(view.result.current.data?.id).toBe('s'));
+  plant = 'sendai';
+  view.rerender();
+  expect(view.result.current.data).toBeUndefined();
+  view.unmount();
+});
+
+it('restores resources and search pages separately and sends their own versions', async () => {
+  const resource = { resourceCd: '31', excluded: false };
+  const resources = full(1, resource, ['31', ['機械']]);
+  const firstPage = full({ page: 1, pageSize: 50, hasMore: true }, { id: 'row' });
+  const search = (page: number) => renderHook(() => useKioskProductionSchedule({
+    plant: scope.plant, q: 'AB', resourceCds: '31', page, pageSize: 50, allowResourceOnly: true, selfInspectionEligibleOnly: true
+  }, { refetchIntervalMs: 60_000 }), { wrapper: wrapper(scope) });
+  const openResources = () => renderHook(() => useKioskProductionScheduleResources({ plant: scope.plant }), { wrapper: wrapper(scope) });
+  mocks.post.mockResolvedValueOnce(resources).mockResolvedValueOnce(firstPage);
+  const names = openResources();
+  await waitFor(() => expect(names.result.current.data).toEqual({
+    resources: ['31'], resourceItems: [resource], resourceNameMap: { '31': ['機械'] }
+  }));
+  names.unmount();
+  const rows = search(1);
+  await waitFor(() => expect(rows.result.current.data?.rows).toEqual([{ id: 'row' }]));
+  rows.unmount();
+  mocks.post.mockImplementation(() => new Promise(() => {}));
+  const cachedNames = openResources();
+  await waitFor(() => expect(cachedNames.result.current.data?.resources).toEqual(['31']));
+  expect(mocks.post.mock.calls[2][1]).toMatchObject({
+    target: { kind: 'resources' }, versions: resources.data.parts.map(p => p.version)
+  });
+  cachedNames.unmount();
+  const cachedRows = search(1);
+  await waitFor(() => expect(cachedRows.result.current.data?.hasMore).toBe(true));
+  expect(mocks.post.mock.calls[3][1]).toMatchObject({
+    target: { kind: 'schedule', q: 'AB', resourceCds: '31', page: 1, pageSize: 50 },
+    versions: firstPage.data.parts.map(p => p.version)
+  });
+  cachedRows.unmount();
+  const next = search(2);
+  await waitFor(() => expect(mocks.post).toHaveBeenCalledTimes(5));
+  expect(mocks.post.mock.calls[4][1].versions).toBeUndefined();
+  expect(next.result.current.data).toBeUndefined();
+  next.unmount();
+});
+
+it('prunes only unlisted sessions older than seven days in this partition and touches unchanged sessions', async () => {
+  const prefix = data.tabletPartition(scope);
+  const day = 86_400_000;
+  vi.useFakeTimers({ toFake: ['Date'] });
+  const now = Date.now();
+  mocks.post.mockResolvedValueOnce(detail).mockResolvedValueOnce({ status: 204 });
+  const first = session();
+  await waitFor(() => expect(first.result.current.isSuccess).toBe(true));
+  first.unmount();
+  vi.setSystemTime(now + 8 * day);
+  const restored = session();
+  await waitFor(() => expect(restored.result.current.dataUpdatedAt).toBeGreaterThan(0));
+  restored.unmount();
+  expect(mocks.db.get(`${prefix}:session:s:false`)).toMatchObject({ lastUsedAt: now + 8 * day });
+
+  mocks.post.mockResolvedValueOnce(full(page, { id: 'listed' }));
+  const review = renderHook(() => useSelfInspectionSessions({
+    plant: scope.plant, status: 'review_pending', resourceCd: '31'
+  }), { wrapper: wrapper(scope) });
+  await waitFor(() => expect(review.result.current.isSuccess).toBe(true));
+  review.unmount();
+  const old = { lastUsedAt: now };
+  const otherKey = `${data.tabletPartition({ ...scope, plant: 'sendai' })}:session:old:false`;
+  mocks.db.set(otherKey, old);
+  mocks.db.set(`${prefix}:session:old:false`, old);
+  mocks.db.set(`${prefix}:session:listed:true`, old);
+  mocks.db.set(`${prefix}:session:boundary:true`, { lastUsedAt: now + day });
+  mocks.post.mockResolvedValueOnce(full(page));
+  const view = list();
+  await waitFor(() => expect(mocks.db.has(`${prefix}:session:old:false`)).toBe(false));
+  expect(mocks.db.has(otherKey)).toBe(true);
+  expect(mocks.db.has(`${prefix}:session:boundary:true`)).toBe(true);
+  expect(mocks.db.has(`${prefix}:session:listed:true`)).toBe(true);
+  expect(mocks.db.has(`${prefix}:session:s:false`)).toBe(true);
+  view.unmount();
 });

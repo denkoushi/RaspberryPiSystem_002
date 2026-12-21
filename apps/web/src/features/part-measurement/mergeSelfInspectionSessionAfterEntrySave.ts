@@ -130,7 +130,7 @@ export function patchSelfInspectionSessionCachesAfterEntrySave(
   for (const query of queries) {
     if (query.queryKey[3] !== partition) continue;
     // 仮表示中の entry はサーバー取得で置き換えるまで触らない（取得完了を書き込み再開の合図にするため）。
-    if (isSelfInspectionSessionSeedPending(query.state)) continue;
+    if (isSelfInspectionSessionSeedPending(query.state) || (partition && query.state.dataUpdatedAt === 0)) continue;
     const keyEntryIndex = query.queryKey[2];
     const queryEntryIndex =
       typeof keyEntryIndex === 'number' && Number.isFinite(keyEntryIndex) ? keyEntryIndex : null;

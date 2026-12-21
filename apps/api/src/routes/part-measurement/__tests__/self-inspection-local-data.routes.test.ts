@@ -4,6 +4,15 @@ import { ZodError } from 'zod';
 
 import { registerSelfInspectionLocalData } from '../self-inspection-local-data.js';
 
+const { resources, schedule, assignment } = vi.hoisted(() => ({
+  resources: vi.fn(), schedule: vi.fn(), assignment: vi.fn()
+}));
+vi.mock('../../../services/production-schedule/production-schedule-query.service.js', () => ({
+  listProductionScheduleResources: resources, listProductionScheduleRows: schedule
+}));
+vi.mock('../../kiosk/production-schedule/resolve-assignment-location-key.js', () => ({
+  resolveProductionScheduleAssignmentLocationKey: assignment
+}));
 const employees = vi.hoisted(() => vi.fn());
 vi.mock('../../../services/tools/employee.service.js', () => ({
   EmployeeService: class { listActiveForKiosk = employees; }
@@ -11,6 +20,7 @@ vi.mock('../../../services/tools/employee.service.js', () => ({
 vi.mock('../../../services/clients/client-device-auth.service.js', () => {
   const check = async (key: unknown) => {
     if (key !== 'device') throw Object.assign(new Error('denied'), { statusCode: key ? 403 : 401 });
+    return { clientDevice: { siteKey: 'site', location: 'terminal', canProxyOtherDevices: false } };
   };
   return { assertKioskApiClientKeyValid: check, requireKioskClientDevice: check };
 });
@@ -36,12 +46,14 @@ function post(target: object, versions?: string[], key = 'device') {
   });
 }
 
-it.each([list, detail, { kind: 'employees' }])('checks device before reading $kind', async target => {
+it.each([list, detail, { kind: 'employees' }, { kind: 'resources' }, { kind: 'schedule', q: 'AB' }])('checks device before reading $kind', async target => {
   expect((await post(target, [], '')).statusCode).toBe(401);
   expect((await post(target, [], 'wrong')).statusCode).toBe(403);
   expect(service.listSessions).not.toHaveBeenCalled();
   expect(service.getSessionDetail).not.toHaveBeenCalled();
   expect(employees).not.toHaveBeenCalled();
+  expect(resources).not.toHaveBeenCalled();
+  expect(schedule).not.toHaveBeenCalled();
 });
 
 it('rejects invalid versions and entry indices', async () => {
@@ -79,4 +91,39 @@ it('distinguishes first empty roster from an unchanged roster', async () => {
   employees.mockResolvedValue([]);
   expect((await post({ kind: 'employees' })).json()).toEqual({ parts: [] });
   expect((await post({ kind: 'employees' }, [])).statusCode).toBe(204);
+});
+
+it('scopes resources to the kiosk and sends only changed resource names', async () => {
+  const target = { kind: 'resources' };
+  const resourceItems = [{ resourceCd: '31', excluded: false }];
+  resources.mockResolvedValue({ resourceItems, resourceNameMap: { '31': ['A'] } });
+  const first = await post(target);
+  expect(resources).toHaveBeenCalledWith({ plant: 'sendai', siteKey: 'site', deviceScopeKey: 'terminal' });
+  const versions = first.json().parts.map((p: { version: string }) => p.version);
+  expect((await post(target, versions)).statusCode).toBe(204);
+  resources.mockResolvedValue({ resourceItems, resourceNameMap: { '31': ['B'] } });
+  expect((await post(target, versions)).json().parts).toEqual([0, 1, { version: expect.any(String), value: ['31', ['B']] }]);
+});
+
+it('uses the eligible schedule query and kiosk assignment scope for paged search deltas', async () => {
+  const target = { kind: 'schedule', q: 'AB', resourceCds: '31,32', page: 2, pageSize: 50 };
+  const page = { page: 2, pageSize: 50, hasMore: false };
+  assignment.mockResolvedValue('assigned');
+  schedule.mockResolvedValue({ ...page, rows: [{ id: 'a' }, { id: 'b' }] });
+  const first = await post(target);
+  expect(assignment).toHaveBeenCalledWith({
+    actorDeviceScopeKey: 'terminal', actorCanProxyOtherDevices: false, targetDeviceScopeKey: undefined
+  });
+  expect(schedule).toHaveBeenCalledWith(expect.objectContaining({
+    queryText: 'AB', resourceCds: ['31', '32'], page: 2, pageSize: 50, allowResourceOnly: true,
+    selfInspectionEligibleOnly: true, responseProfile: 'full', locationKey: 'assigned', siteKey: 'site', plant: 'sendai'
+  }));
+  const versions = first.json().parts.map((p: { version: string }) => p.version);
+  expect((await post(target, versions)).statusCode).toBe(204);
+  schedule.mockResolvedValue({ ...page, rows: [{ id: 'b' }] });
+  expect((await post(target, versions)).json().parts).toEqual([0, 2]);
+  expect((await post({ ...target, page: 0 })).statusCode).toBe(400);
+  assignment.mockRejectedValueOnce(Object.assign(new Error('denied'), { statusCode: 403 }));
+  expect((await post(target)).statusCode).toBe(403);
+  expect(schedule).toHaveBeenCalledTimes(3);
 });

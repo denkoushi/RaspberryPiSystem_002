@@ -4,7 +4,6 @@ import { useEffect, useMemo, useState } from 'react';
 
 import { BarcodeScanModal, KIOSK_STANDARD_BARCODE_SCAN_SESSION } from '../../../features/barcode-scan';
 import { BARCODE_FORMAT_PRESET_ONE_DIMENSIONAL_CORE } from '../../../features/barcode-scan/formatPresets';
-import { useKioskPlant } from '../../../features/kiosk/plant/useKioskPlant';
 import { HaizenIcon } from '../../../features/mobile-placement/haizen/HaizenIcon';
 import { useTabletDrawingRotation } from '../../../features/part-measurement/inspection-drawing/tabletInspectionDrawingRoutes';
 import { KIOSK_SELF_INSPECTION_RECORD_APPROVALS_PATH, kioskSelfInspectionSessionPath } from '../../../features/part-measurement/selfInspectionRoutes';
@@ -15,6 +14,7 @@ import { WorkInstructionTargetChips } from '../../../features/work-instructions/
 import { WorkInstructionViewerDialog } from '../../../features/work-instructions/WorkInstructionViewerDialog';
 import { useSelfInspectionList } from '../useSelfInspectionList';
 
+import type { useKioskPlant } from '../../../features/kiosk/plant/useKioskPlant';
 import type { SelfInspectionWorkflowTarget } from '../../../features/part-measurement/SelfInspectionWorkflowModal';
 import type { SelfInspectionSessionSummaryDto } from '../../../features/part-measurement/types';
 
@@ -55,16 +55,11 @@ export function movementSlipOrderNo(text: string) {
   return /[A-Za-z]/.test(normalized) ? null : normalizeManufacturingOrderScanText(normalized);
 }
 
-export default function TabletSelfInspectionList() {
-  useTabletDrawingRotation();
-  const [plant, setPlant] = useKioskPlant();
-  return <InspectionList key={plant} plant={plant} setPlant={setPlant} />;
-}
-
-function InspectionList({ plant, setPlant }: {
+export default function TabletSelfInspectionList({ plant, setPlant }: {
   plant: ReturnType<typeof useKioskPlant>[0];
   setPlant: ReturnType<typeof useKioskPlant>[1];
 }) {
+  useTabletDrawingRotation();
   const list = useSelfInspectionList(plant, tabletInspectionPath);
   const [keys, showKeys] = useState(false);
   const [camera, setCamera] = useState(false);

@@ -2,10 +2,14 @@ import { createHash } from 'node:crypto';
 
 import { z } from 'zod';
 
+import { resolveLocationScopeContext } from '../../lib/location-scope-resolver.js';
 import { TERMINAL_ROUTE_RATE_LIMIT } from '../../lib/terminal-route-rate-limit.js';
 import { assertKioskApiClientKeyValid, requireKioskClientDevice } from '../../services/clients/client-device-auth.service.js';
 import { productionSchedulePlantSchema } from '../../services/production-schedule/plant.js';
+import { listProductionScheduleResources } from '../../services/production-schedule/production-schedule-query.service.js';
 import { EmployeeService } from '../../services/tools/employee.service.js';
+import { readKioskProductionSchedule } from '../kiosk/production-schedule/list.js';
+import { productionScheduleQuerySchema } from '../kiosk/production-schedule/shared.js';
 
 import {
   getSelfInspectionSessionQuerySchema, listSelfInspectionSessionsQuerySchema, selfInspectionSessionIdParamsSchema,
@@ -25,14 +29,33 @@ const requestSchema = z.object({
       kind: z.literal('session'), inspector: z.boolean(),
       entryIndex: getSelfInspectionSessionQuerySchema.shape.entryIndex.unwrap()
     }),
-    z.object({ kind: z.literal('employees') })
+    z.object({ kind: z.literal('employees') }),
+    z.object({ kind: z.literal('resources') }),
+    productionScheduleQuerySchema.pick({
+      q: true, productNos: true, resourceCds: true, page: true, pageSize: true
+    }).extend({ kind: z.literal('schedule') })
   ])
 });
 
 type Service = PartMeasurementRouteDeps['selfInspectionService'];
 
-async function readParts(service: Service, { target, plant }: z.infer<typeof requestSchema>) {
-  if (target.kind === 'employees') return new EmployeeService().listActiveForKiosk();
+async function readParts(service: Service, { target, plant }: z.infer<typeof requestSchema>, key: unknown) {
+  if (target.kind === 'employees' || target.kind === 'resources' || target.kind === 'schedule') {
+    const { clientDevice } = await requireKioskClientDevice(key);
+    if (target.kind === 'employees') return new EmployeeService().listActiveForKiosk();
+    const scope = resolveLocationScopeContext(clientDevice);
+    if (target.kind === 'resources') {
+      const { resourceItems, resourceNameMap } = await listProductionScheduleResources({
+        plant, siteKey: scope.siteKey, deviceScopeKey: scope.deviceScopeKey
+      });
+      return [resourceItems.length, ...resourceItems, ...Object.entries(resourceNameMap)];
+    }
+    const { rows, ...page } = await readKioskProductionSchedule(scope, {
+      ...target, plant, allowResourceOnly: 'true', selfInspectionEligibleOnly: 'true'
+    });
+    return [page, ...rows];
+  }
+  await assertKioskApiClientKeyValid(key);
   if (target.kind === 'list') {
     const { sessions, ...page } = await service.listSessions({ plant, status: target.status, resourceCd: target.resourceCd });
     return [page, ...sessions];
@@ -54,10 +77,8 @@ export function registerSelfInspectionLocalData(app: FastifyInstance, service: S
   }, async (request, reply) => {
     const input = requestSchema.parse(request.body);
     const key = request.headers['x-client-key'];
-    if (input.target.kind === 'employees') await requireKioskClientDevice(key);
-    else await assertKioskApiClientKeyValid(key);
     reply.header('Cache-Control', 'private, no-store');
-    const parts = await readParts(service, input);
+    const parts = await readParts(service, input, key);
     const known = new Map(input.versions?.map((version, index) => [version, index]));
     // 順序はサーバーが決定。数値は前回の位置を指す。消えた行・上限外に出た行は含めない。
     const delta = parts.map((value) => {

@@ -7,6 +7,7 @@ import {
 import { useMemo } from 'react';
 
 import { findProcessingOrderForRow, patchOrderUsageForProcessingOrderChange, patchScheduleListProcessingOrder } from '../../../features/kiosk/productionSchedule/cache/kioskProductionScheduleOrderCachePatch';
+import { tabletQuery, useTabletInspection } from '../../../features/part-measurement/tabletInspectionContext';
 import {
   setKioskProductionScheduleRowCompletion,
   getKioskProductionSchedule,
@@ -53,9 +54,12 @@ export function useKioskProductionSchedule(
 ) {
   const interval =
     options?.pauseRefetch ? false : (options?.refetchIntervalMs !== undefined ? options.refetchIntervalMs : 30000);
-  return useQuery({
-    queryKey: productionScheduleQueryKeys.schedule(params),
-    queryFn: () => getKioskProductionSchedule(params),
+  const tablet = useTabletInspection();
+  const scope = params?.selfInspectionEligibleOnly ? tablet : undefined;
+  const query = useQuery({
+    ...tabletQuery(useQueryClient(), productionScheduleQueryKeys.schedule(params), () => getKioskProductionSchedule(params),
+      scope, { kind: 'schedule', q: params?.q, productNos: params?.productNos, resourceCds: params?.resourceCds,
+        page: params?.page, pageSize: params?.pageSize }),
     // 仕掛中が頻繁に変わるため軽く自動更新
     // NOTE: 書き込み操作（完了/未完了戻し/納期/備考/順番/処理など）と同時に走ると体感遅延が出やすいので、
     //       操作中はポーリングを止め、操作完了後に invalidate で再取得させる。
@@ -63,6 +67,7 @@ export function useKioskProductionSchedule(
     placeholderData: (previousData) => previousData,
     enabled: options?.enabled ?? true
   });
+  return scope?.data.revoked(query.error) ? { ...query, data: undefined } : query;
 }
 
 export function useKioskProductionScheduleOrderSearchCandidates(
@@ -90,12 +95,15 @@ export function useKioskProductionScheduleResources(options?: {
 }) {
   const interval =
     options?.pauseRefetch ? false : (options?.refetchIntervalMs !== undefined ? options.refetchIntervalMs : 60000);
-  return useQuery({
-    queryKey: options?.plant ? [...productionScheduleQueryKeys.resourcesAll, options.plant] : productionScheduleQueryKeys.resourcesAll,
-    queryFn: () => getKioskProductionScheduleResources(options?.plant),
+  const tablet = useTabletInspection();
+  const scope = options?.plant ? tablet : undefined;
+  const key = options?.plant ? [...productionScheduleQueryKeys.resourcesAll, options.plant] : productionScheduleQueryKeys.resourcesAll;
+  const query = useQuery({
+    ...tabletQuery(useQueryClient(), key, () => getKioskProductionScheduleResources(options?.plant), scope, { kind: 'resources' }),
     enabled: options?.enabled,
     refetchInterval: interval
   });
+  return scope?.data.revoked(query.error) ? { ...query, data: undefined } : query;
 }
 
 export function useKioskProductionScheduleProcessingTypeOptions(options?: { pauseRefetch?: boolean }) {

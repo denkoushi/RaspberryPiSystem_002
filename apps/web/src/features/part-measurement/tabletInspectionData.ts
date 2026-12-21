@@ -1,5 +1,3 @@
-import { createContext, useContext } from 'react';
-
 import { api, getResolvedClientKey } from '../../api/client';
 import { raceWithTimeout } from '../../lib/raceWithTimeout';
 import { mobileLocalDataStore as store } from '../mobile-placement/local-data/mobileLocalDataStore';
@@ -7,22 +5,23 @@ import { mobileLocalDataStore as store } from '../mobile-placement/local-data/mo
 import { applySelfInspectionEntrySaveToSessionCache } from './mergeSelfInspectionSessionAfterEntrySave';
 
 import type { SelfInspectionSessionDetailDto as Detail, SelfInspectionSessionsListDto as List, SelfInspectionLotEntryDto } from './types';
-import type { getKioskEmployees } from '../../api/client';
+import type { getKioskEmployees, getKioskProductionSchedule, getKioskProductionScheduleResources } from '../../api/client';
 import type { ProductionSchedulePlant } from '@raspi-system/shared-types';
 import type { QueryClient, QueryKey } from '@tanstack/react-query';
 
 export type TabletScope = { devicePartition: string; clientKey: string; plant: ProductionSchedulePlant };
-export const TabletInspectionContext = createContext<TabletScope | undefined>(undefined);
-export const useTabletInspection = () => useContext(TabletInspectionContext);
 
 type Sessions = { kind: 'list'; status: 'in_progress' | 'review_pending'; resourceCd?: string };
 type Session = { kind: 'session'; id: string; inspector: boolean; entryIndex: number };
 type Employees = { kind: 'employees' };
-type Target = Sessions | Session | Employees;
+type Resources = Awaited<ReturnType<typeof getKioskProductionScheduleResources>>;
+type Schedule = Awaited<ReturnType<typeof getKioskProductionSchedule>>;
+type Search = Pick<NonNullable<Parameters<typeof getKioskProductionSchedule>[0]>, 'q' | 'productNos' | 'resourceCds' | 'page' | 'pageSize'>;
+export type Target = Sessions | Session | Employees | { kind: 'resources' } | ({ kind: 'schedule' } & Search);
 type Roster = Awaited<ReturnType<typeof getKioskEmployees>>;
 type Part = { version: string; value: unknown };
 type Snapshot = { parts: Part[]; focus: Record<number, Part> };
-type Stored = { format: 1; snapshot: Snapshot; checksum: string };
+type Stored = { format: 1; snapshot: Snapshot; checksum: string; lastUsedAt?: number };
 const timeout = 2000;
 
 export function tabletPartition(scope: TabletScope) {
@@ -31,7 +30,9 @@ export function tabletPartition(scope: TabletScope) {
 
 function storageKey(scope: TabletScope, target: Target) {
   const suffix = target.kind === 'session' ? `session:${target.id}:${target.inspector}`
-    : target.kind === 'list' ? `list:${target.status}:${target.resourceCd ?? ''}` : 'employees';
+    : target.kind === 'list' ? `list:${target.status}:${target.resourceCd ?? ''}`
+    : target.kind === 'schedule' ? `schedule:${JSON.stringify([target.q, target.productNos, target.resourceCds, target.page, target.pageSize])}`
+    : target.kind;
   return `${tabletPartition(scope)}:${suffix}`;
 }
 
@@ -41,17 +42,23 @@ async function digest(value: unknown) {
   return Array.from(new Uint8Array(hash), byte => byte.toString(16).padStart(2, '0')).join('');
 }
 
-async function load(key: string) {
+async function load(key: string, touch?: () => boolean) {
   const entry = await raceWithTimeout(store.readFeatureData<Stored>(key), timeout, undefined).catch(() => undefined);
   if (!entry) return;
   if (entry.format === 1 && typeof entry.checksum === 'string' && Array.isArray(entry.snapshot?.parts) &&
-      entry.checksum === await digest([key, entry.snapshot]).catch(() => null)) return entry.snapshot;
+      entry.checksum === await digest([key, entry.snapshot]).catch(() => null)) {
+    // 変更なし（204）やオフラインでも、開いた記録の利用時刻を更新する。
+    if (touch?.()) void store.writeFeatureData(key, { ...entry, lastUsedAt: Date.now() }).catch(() => {});
+    return entry.snapshot;
+  }
   void store.removeFeatureData(key, () => true).catch(() => {});
 }
 
 async function persist(key: string, snapshot: Snapshot, current: () => boolean) {
   const checksum = await digest([key, snapshot]);
-  if (current()) await raceWithTimeout(store.writeFeatureData(key, { format: 1, snapshot, checksum }), timeout, undefined);
+  if (!current()) return false;
+  const record: Stored = { format: 1, snapshot, checksum, lastUsedAt: Date.now() };
+  return raceWithTimeout(store.writeFeatureData(key, record).then(() => true), timeout, false);
 }
 
 function readDetail(parts: Part[]): Detail {
@@ -79,6 +86,20 @@ function decode(target: Target, parts: Part[]) {
     const employees = parts.map(part => part.value) as Roster;
     if (employees.some(e => !e?.id || typeof e.displayName !== 'string')) throw new Error('Invalid employees');
     return employees;
+  }
+  if (target.kind === 'resources') {
+    const count = parts[0].value as number;
+    const resourceItems = parts.slice(1, 1 + count).map(p => p.value) as Resources['resourceItems'];
+    const names = parts.slice(1 + count).map(p => p.value) as [string, string[]][];
+    if (!Number.isInteger(count) || resourceItems.length !== count || resourceItems.some(item => !item?.resourceCd) ||
+        names.some(pair => !Array.isArray(pair?.[1]))) throw new Error('Invalid resources');
+    return { resources: resourceItems.map(item => item.resourceCd), resourceItems, resourceNameMap: Object.fromEntries(names) };
+  }
+  if (target.kind === 'schedule') {
+    const page = parts[0].value as Omit<Schedule, 'rows'>;
+    const rows = parts.slice(1).map(p => p.value) as Schedule['rows'];
+    if (!Number.isInteger(page?.page) || rows.some(row => !row?.id)) throw new Error('Invalid schedule');
+    return { ...page, rows };
   }
   const page = parts[0].value as Omit<List, 'sessions'>;
   const sessions = parts.slice(1).map(part => part.value) as List['sessions'];
@@ -121,7 +142,7 @@ async function sync(scope: TabletScope, target: Target, signal?: AbortSignal, sh
   const start = saving;
   await start;
   const current = () => !signal?.aborted && getResolvedClientKey() === scope.clientKey && saving === start;
-  let previous = await load(key);
+  let previous = await load(key, target.kind === 'session' ? current : undefined);
   let parts: Part[] | undefined;
   if (previous && current()) {
     try {
@@ -159,8 +180,9 @@ async function sync(scope: TabletScope, target: Target, signal?: AbortSignal, sh
       update = unpack((await request()).data.parts);
     }
     const snapshot = merge(target, update.next, previous);
-    await persist(key, snapshot, current).catch(() => {});
+    const persisted = await persist(key, snapshot, current).catch(() => false);
     if (!current()) throw new Error('Inspection request superseded');
+    if (persisted && target.kind === 'list') void pruneSessions(scope, current).catch(() => {});
     return update.result;
   } catch (error) {
     if (current() && revoked(error)) void store.removeFeatureData(key, () => true).catch(() => {});
@@ -168,18 +190,18 @@ async function sync(scope: TabletScope, target: Target, signal?: AbortSignal, sh
   }
 }
 
-export function isVerifyingTabletSession(query: { data: unknown; dataUpdatedAt: number; isFetching: boolean }) {
-  return !!query.data && query.dataUpdatedAt === 0 && query.isFetching;
+export function isVerifyingTabletSession(query: { data: unknown; dataUpdatedAt: number }) {
+  return !!query.data && query.dataUpdatedAt === 0;
 }
 
-export function tabletQuery<T>(client: QueryClient, key: QueryKey, fetch: () => Promise<T>,
-  scope?: TabletScope, target?: Target) {
-  if (!scope || !target) return { queryKey: key, queryFn: fetch };
+export function tabletQuery<T>(client: QueryClient, key: QueryKey, scope: TabletScope, target: Target) {
   const queryKey = [...key, tabletPartition(scope)];
   return {
     queryKey,
     networkMode: 'always' as const,
     gcTime: 0,
+    refetchInterval: ({ state }: { state: { data: unknown; dataUpdatedAt: number; error: Error | null } }) =>
+      target.kind === 'session' && state.error && isVerifyingTabletSession(state) && !revoked(state.error) ? 10_000 : false as const,
     retry: (count: number, error: Error) => !revoked(error) && count < 1,
     refetchOnMount: 'always' as const,
     queryFn: async ({ signal }: { signal: AbortSignal }) => {
@@ -203,6 +225,35 @@ export function tabletQuery<T>(client: QueryClient, key: QueryKey, fetch: () => 
 const unversioned = (value: unknown): Part => ({ value, version: '0'.repeat(24) });
 function afterWrite(task: () => Promise<void>) {
   saving = saving.then(task).catch(() => {});
+}
+
+async function pruneSessions(scope: TabletScope, current: () => boolean) {
+  const prefix = tabletPartition(scope);
+  const sessionPrefix = `${prefix}:session:`;
+  const sessions = await store.listFeatureDataKeys(sessionPrefix);
+  if (!sessions.length) return;
+  const lists = await store.listFeatureDataKeys(`${prefix}:list:`);
+  if (!lists.length) return;
+  const retained = new Set<string>();
+  for (const key of lists) {
+    const snapshot = await load(key);
+    if (!snapshot || !current()) return;
+    for (const row of snapshot.parts.slice(1)) retained.add((row.value as List['sessions'][number]).id);
+  }
+  const cutoff = Date.now() - 7 * 24 * 60 * 60 * 1000;
+  for (const key of sessions) {
+    if (!current()) return;
+    const id = key.slice(sessionPrefix.length, key.lastIndexOf(':'));
+    if (retained.has(id)) continue;
+    // 読み直された直後の記録は削除しない。時刻のない旧形式はここから7日間残す。
+    const entry = await store.readFeatureData<Stored>(key);
+    if (!entry || !current()) continue;
+    if (entry.lastUsedAt == null) {
+      await store.writeFeatureData(key, { ...entry, lastUsedAt: Date.now() });
+    } else if (entry.lastUsedAt < cutoff) {
+      await store.removeFeatureData(key, value => current() && (value as Stored).lastUsedAt === entry.lastUsedAt);
+    }
+  }
 }
 
 async function updateLists(scope: TabletScope, id: string, detail?: Detail) {
