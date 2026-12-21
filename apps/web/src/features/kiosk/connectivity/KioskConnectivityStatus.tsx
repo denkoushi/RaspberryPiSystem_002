@@ -16,9 +16,13 @@ import type { BoardOfflineConfig } from '../grindingPlanningBoard/offline/planni
  * Offline band for the kiosk screens. Stays mounted while hidden (the planning board shows its own band),
  * so moving between screens keeps the state and the time the connection was lost.
  */
-export function KioskConnectivityStatus({ hidden, allowInteraction = false }: { hidden: boolean; allowInteraction?: boolean }) {
+export function KioskConnectivityStatus({ hidden, allowInteraction = false, allowInteractionWhenLocalOperation = false }: {
+  hidden: boolean;
+  allowInteraction?: boolean;
+  allowInteractionWhenLocalOperation?: boolean;
+}) {
   const config = usePlanningBoardOfflineConfig();
-  return config.enabled ? <Monitor config={config} hidden={hidden} allowInteraction={allowInteraction} /> : null;
+  return config.enabled ? <Monitor config={config} hidden={hidden} allowInteraction={allowInteraction || (allowInteractionWhenLocalOperation && config.localOperationEnabled === true)} /> : null;
 }
 
 function Monitor({ config, hidden, allowInteraction }: { config: BoardOfflineConfig; hidden: boolean; allowInteraction: boolean }) {

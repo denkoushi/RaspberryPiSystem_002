@@ -58,6 +58,7 @@ export function useClientMutations() {
         shelfLayoutEditEnabled?: boolean;
         procedureBoardEnabled?: boolean;
         planningBoardOfflineEnabled?: boolean;
+        localOperationEnabled?: boolean;
         siteKey?: string | null;
         canProxyOtherDevices?: boolean;
         isSignage?: boolean;

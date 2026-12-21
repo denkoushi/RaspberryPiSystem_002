@@ -108,6 +108,7 @@ function referencedAssets(html, manifest) {
   return urls;
 }
 
+const BOARD_SHELL_ENABLED = new URL(self.location.href).searchParams.get('boardShell') === '1';
 const SHELL = 'kiosk-planning-board-shell-v1';
 const INDEX = '/index.html';
 const DIRECT = 'x-planning-board-assets';
@@ -207,14 +208,17 @@ async function boardAsset(event) {
 }
 
 self.addEventListener('install', (event) => {
-  if (typeof caches !== 'undefined' && typeof event?.waitUntil === 'function') {
+  if (BOARD_SHELL_ENABLED && typeof caches !== 'undefined' && typeof event?.waitUntil === 'function') {
     event.waitUntil(warmPlanningBoardShell().then(() => self.skipWaiting()));
     return;
   }
   self.skipWaiting();
 });
 self.addEventListener('activate', (event) => {
-  event.waitUntil(self.clients.claim());
+  event.waitUntil(Promise.all([
+    self.clients.claim(),
+    !BOARD_SHELL_ENABLED && typeof caches !== 'undefined' ? caches.delete(SHELL).catch(() => {}) : undefined
+  ]));
 });
 self.addEventListener('fetch', (event) => {
   const { request } = event;
@@ -223,10 +227,10 @@ self.addEventListener('fetch', (event) => {
   try { url = new URL(request.url); } catch { return; }
   if (url.origin !== self.location.origin) return;
   if (request.mode !== 'navigate') {
-    if (event.clientId && url.pathname.startsWith('/assets/')) event.respondWith(boardAsset(event));
+    if (BOARD_SHELL_ENABLED && event.clientId && url.pathname.startsWith('/assets/')) event.respondWith(boardAsset(event));
     return;
   }
-  if (isPlanningBoardPath(url.pathname)) {
+  if (BOARD_SHELL_ENABLED && isPlanningBoardPath(url.pathname)) {
     const navigation = boardNavigation(request, url, event.resultingClientId);
     event.respondWith(navigation.then(result => result.response));
     event.waitUntil(navigation.then(result => result.update));

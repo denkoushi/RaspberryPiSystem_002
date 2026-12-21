@@ -3,7 +3,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
 import { toolsQueryKeys } from '../../../../api/queryKeys/tools';
 import { setKioskOffline } from '../../connectivity/kioskConnectivityState';
-import { writeCached } from '../../grindingPlanningBoard/offline/offlineFlagCache';
+import { writeLocalOperationCached } from '../../grindingPlanningBoard/offline/offlineFlagCache';
 import { usePlanningBoardOfflineConfig } from '../../grindingPlanningBoard/offline/usePlanningBoardOfflineConfig';
 
 import { hasStoredPhotoBorrowOutboxRecords, setStoredPhotoBorrowOutboxRecords } from './photoBorrowOutboxPresence';
@@ -32,8 +32,8 @@ afterEach(() => {
 });
 
 it('only replays on enabled terminals and tears down on unmount', async () => {
-  writeCached('terminal', true);
-  capabilities.mockResolvedValue({ planningBoardOfflineEnabled: true });
+  writeLocalOperationCached('terminal', true);
+  capabilities.mockResolvedValue({ planningBoardOfflineEnabled: false, localOperationEnabled: true });
   const off = vi.fn();
   runner.onSent.mockReturnValue(off);
   const { unmount } = renderHook(usePhotoBorrowOutboxReplay);
@@ -53,8 +53,9 @@ it('only replays on enabled terminals and tears down on unmount', async () => {
 });
 
 it('never subscribes or starts replay when disabled', async () => {
+  writeLocalOperationCached('terminal', false);
   const interval = vi.spyOn(window, 'setInterval');
-  capabilities.mockResolvedValue({ planningBoardOfflineEnabled: false });
+  capabilities.mockResolvedValue({ planningBoardOfflineEnabled: true, localOperationEnabled: false });
   renderHook(usePhotoBorrowOutboxReplay);
   await act(async () => {});
   expect(hasStoredPhotoBorrowOutboxRecords()).toBe(false);
@@ -66,8 +67,9 @@ it('never subscribes or starts replay when disabled', async () => {
 });
 
 it('attempts one final flush across config consumers on transition to disabled', async () => {
-  writeCached('terminal', true);
-  capabilities.mockResolvedValue({ planningBoardOfflineEnabled: false });
+  setStoredPhotoBorrowOutboxRecords(true);
+  writeLocalOperationCached('terminal', true);
+  capabilities.mockResolvedValue({ planningBoardOfflineEnabled: true, localOperationEnabled: false });
   renderHook(usePlanningBoardOfflineConfig);
   renderHook(usePlanningBoardOfflineConfig);
   await act(async () => {});
@@ -75,12 +77,12 @@ it('attempts one final flush across config consumers on transition to disabled',
 });
 
 it('flushes immediately on upstream recovery and keeps replay active until disabled records clear', async () => {
-  writeCached('terminal', true);
+  writeLocalOperationCached('terminal', true);
   const interval = vi.spyOn(window, 'setInterval');
   const clear = vi.spyOn(window, 'clearInterval');
   setStoredPhotoBorrowOutboxRecords(true);
   setKioskOffline(true);
-  capabilities.mockResolvedValue({ planningBoardOfflineEnabled: false });
+  capabilities.mockResolvedValue({ planningBoardOfflineEnabled: true, localOperationEnabled: false });
   const off = vi.fn();
   runner.onSent.mockReturnValue(off);
   renderHook(usePhotoBorrowOutboxReplay);

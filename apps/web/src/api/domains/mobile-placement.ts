@@ -70,6 +70,7 @@ export type MobilePlacementClientCapabilities = {
   shelfLayoutEditEnabled: boolean;
   haizenEdgeEnabled: boolean;
   planningBoardOfflineEnabled?: boolean;
+  localOperationEnabled?: boolean;
 };
 
 export async function getMobilePlacementClientCapabilities() {

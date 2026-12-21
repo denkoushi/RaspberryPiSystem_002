@@ -203,7 +203,7 @@ function useRequest() {
 }
 
 export function useOfflineBoard(params: KioskGrindingPlanningBoardQuery, options?: { refetchIntervalMs?: number | false }) {
-  const { persistence } = usePlanningBoardOffline();
+  const { persistence, localOperationEnabled } = usePlanningBoardOffline();
   const request = useRequest();
   const cacheRef = useRef<PlanningBoardPageCache | null>(null);
   const query = useOfflineRead('board', params, async (signal) => {
@@ -230,7 +230,7 @@ export function useOfflineBoard(params: KioskGrindingPlanningBoardQuery, options
         previous = next; cursor = page.nextCursor; pageIndex += 1;
       }
       return { ...first, items, nextCursor: null };
-    });
+    }, { conditional: localOperationEnabled === true });
   }, true, options?.refetchIntervalMs);
   return { ...query, hasStableData: !!query.data && !query.isPlaceholderData, scopeReady: !!query.data && !query.isPlaceholderData, isComplete: !!query.data,
     isAppending: false, appendError: null };

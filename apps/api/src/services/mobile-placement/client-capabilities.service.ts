@@ -6,16 +6,18 @@ export async function getClientCapabilities(clientDeviceId: string): Promise<{
   haizenEdgeEnabled: boolean;
   procedureBoardEnabled: boolean;
   planningBoardOfflineEnabled: boolean;
+  localOperationEnabled: boolean;
 }> {
   const device = await prisma.clientDevice.findUniqueOrThrow({
     where: { id: clientDeviceId },
-    select: { shelfLayoutEditEnabled: true, haizenEdgeEnabled: true, procedureBoardEnabled: true, planningBoardOfflineEnabled: true }
+    select: { shelfLayoutEditEnabled: true, haizenEdgeEnabled: true, procedureBoardEnabled: true, planningBoardOfflineEnabled: true, localOperationEnabled: true }
   });
   return {
     shelfLayoutEditEnabled: device.shelfLayoutEditEnabled,
     haizenEdgeEnabled: device.haizenEdgeEnabled,
     procedureBoardEnabled: device.procedureBoardEnabled === true,
-    planningBoardOfflineEnabled: device.planningBoardOfflineEnabled === true
+    planningBoardOfflineEnabled: device.planningBoardOfflineEnabled === true,
+    localOperationEnabled: device.localOperationEnabled === true
   };
 }
 

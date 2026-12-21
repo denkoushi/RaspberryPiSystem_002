@@ -9,6 +9,7 @@ import * as telemetry from '../../features/kiosk/errorTelemetry';
 import { DEFAULT_PLANNING_BOARD_OFFLINE_CONFIG } from '../../features/kiosk/grindingPlanningBoard/offline/planningBoardOfflineConfig';
 import { usePlanningBoardOffline } from '../../features/kiosk/grindingPlanningBoard/offline/planningBoardOfflineContext';
 import { PlanningBoardOfflineProvider } from '../../features/kiosk/grindingPlanningBoard/offline/PlanningBoardOfflineProvider';
+import { clearPlanningBoardLocalSnapshots } from '../../features/kiosk/grindingPlanningBoard/offline/planningBoardSnapshotStore';
 import { mockSnapshotDb } from '../../features/kiosk/grindingPlanningBoard/offline/planningBoardSnapshotTestDb';
 import { usePlanningBoardNow } from '../../features/kiosk/grindingPlanningBoard/offline/usePlanningBoardNow';
 import * as chipData from '../../features/kiosk/grindingPlanningBoard/planningBoardProcessChipData';
@@ -17,7 +18,7 @@ import { PlanningBoardPage, ProductionScheduleGrindingPlanningBoardPage } from '
 
 import type { AxiosResponse } from 'axios';
 
-vi.mock('idb', () => ({ openDB: vi.fn() }));
+vi.mock('idb', () => ({ openDB: vi.fn(), deleteDB: vi.fn() }));
 vi.mock('../../api/hooks/self-inspection-nonconformities', () => ({ useMachineShopNonconformities: () => ({ data: undefined }) }));
 
 const board = () => ({
@@ -66,10 +67,10 @@ describe('planning board offline page', () => {
     });
     vi.spyOn(api, 'post').mockResolvedValue(response({ chipsByPartKey: {} }));
   });
-  afterEach(() => { cleanup(); vi.unstubAllGlobals(); document.getElementById('planning-board-connectivity-slot')?.remove(); vi.useRealTimers(); vi.restoreAllMocks(); });
+  afterEach(async () => { cleanup(); await clearPlanningBoardLocalSnapshots(); vi.unstubAllGlobals(); document.getElementById('planning-board-connectivity-slot')?.remove(); vi.useRealTimers(); vi.restoreAllMocks(); });
   const mount = async (waitForSecondProbe = true, clock = false) => {
     const client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
-    render(<QueryClientProvider client={client}><PlanningBoardOfflineProvider config={{ ...DEFAULT_PLANNING_BOARD_OFFLINE_CONFIG, enabled: true }}><Inspect />{clock && <ClockHarness />}<PlanningBoardPage /></PlanningBoardOfflineProvider></QueryClientProvider>);
+    render(<QueryClientProvider client={client}><PlanningBoardOfflineProvider config={{ ...DEFAULT_PLANNING_BOARD_OFFLINE_CONFIG, enabled: true, localOperationEnabled: true }}><Inspect />{clock && <ClockHarness />}<PlanningBoardPage /></PlanningBoardOfflineProvider></QueryClientProvider>);
     await advance(); if (waitForSecondProbe) await advance(5000);
   };
   it('restores the frozen projection, auxiliary reads, viewport and server clock into a fresh client and replaces them on recovery', async () => {
@@ -241,10 +242,10 @@ describe('planning board offline page', () => {
     expect(control.restored).toBeUndefined();
     expect(screen.getByText('一覧を読み込めませんでした。')).toBeVisible();
   });
-  it('does not open IndexedDB with the capability disabled', async () => {
+  it.each([true, false])('does not open IndexedDB without local operation (display=%s)', async enabled => {
     mockSnapshotDb();
     vi.mocked(openDB).mockClear();
-    render(<QueryClientProvider client={new QueryClient()}><PlanningBoardOfflineProvider><PlanningBoardPage /></PlanningBoardOfflineProvider></QueryClientProvider>);
+    render(<QueryClientProvider client={new QueryClient()}><PlanningBoardOfflineProvider config={{ ...DEFAULT_PLANNING_BOARD_OFFLINE_CONFIG, enabled, localOperationEnabled: false }}><PlanningBoardPage /></PlanningBoardOfflineProvider></QueryClientProvider>);
     await advance(5000);
     expect(openDB).not.toHaveBeenCalled();
   });

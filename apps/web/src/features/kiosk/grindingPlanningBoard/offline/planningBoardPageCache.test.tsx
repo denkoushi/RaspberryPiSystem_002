@@ -4,12 +4,12 @@ import { beforeEach, expect, it, vi } from 'vitest';
 import { useOfflineBoard } from './planningBoardOfflineQueries';
 import { PlanningBoardPageCache, StaleBoardRead } from './planningBoardPageCache';
 
-const mocks = vi.hoisted(() => ({ get: vi.fn(), register: vi.fn(), reportRead: vi.fn(), identity: 'a', generation: 1 }));
+const mocks = vi.hoisted(() => ({ get: vi.fn(), register: vi.fn(), reportRead: vi.fn(), local: true, identity: 'a', generation: 1 }));
 vi.mock('../../../../api/client', () => ({ api: { get: mocks.get }, getResolvedClientKey: () => mocks.identity }));
 vi.mock('../../../../api/hooks', () => ({}));
 vi.mock('./planningBoardOfflineContext', () => {
   const offline = {
-    enabled: true, frozen: false, gate: { generation: () => mocks.generation, canWrite: () => true },
+    enabled: true, get localOperationEnabled() { return mocks.local; }, frozen: false, gate: { generation: () => mocks.generation, canWrite: () => true },
     reportRead: mocks.reportRead, publishRead: vi.fn(), registerRead: mocks.register, subscribeFreeze: vi.fn()
   };
   return { usePlanningBoardOffline: () => offline, useFrozenValue: (value: unknown) => value };
@@ -36,9 +36,23 @@ async function start(multiple = false) {
   return () => act(async () => result.current.refetch());
 }
 beforeEach(() => {
+  mocks.local = true;
   mocks.identity = 'a';
   mocks.generation = 1;
   mocks.get.mockReset();
+});
+
+it('reads full pages without conditional headers on display-only terminals', async () => {
+  mocks.local = false;
+  mocks.get.mockResolvedValue(page('first'));
+  const { result } = renderHook(() => useOfflineBoard({ category: 'grinding', view: 'resource' }, { refetchIntervalMs: false }));
+  await waitFor(() => expect(result.current.isComplete).toBe(true));
+  await act(async () => { await result.current.refetch(); });
+  expect(mocks.get).toHaveBeenCalledTimes(2);
+  for (const [, options] of mocks.get.mock.calls) {
+    expect(options.headers).not.toHaveProperty('X-Planning-Board-Conditional');
+    expect(options.headers).not.toHaveProperty('If-None-Match');
+  }
 });
 
 it('reuses a validated page and reports the 304 server date', async () => {

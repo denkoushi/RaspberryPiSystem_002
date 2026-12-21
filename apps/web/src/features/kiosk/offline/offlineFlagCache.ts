@@ -1,19 +1,32 @@
-const storageKey = (clientKey: string | null | undefined) => `kiosk.planning-board.offline-enabled:${clientKey ?? ''}`;
+type ClientKey = string | null | undefined;
 
-// The last server answer is kept per terminal so the page starts in the right mode
-// (no remount when the answer arrives) and still freezes when opened while offline.
-export function readCached(clientKey: string | null | undefined) {
-  try {
-    return window.localStorage.getItem(storageKey(clientKey)) === 'true';
-  } catch {
-    return false;
+// Keep the last server answer per terminal across offline starts.
+function flagCache(prefix: string) {
+  const storageKey = (key: ClientKey) => prefix + (key ?? '');
+  function value(key: ClientKey) {
+    try {
+      return window.localStorage.getItem(storageKey(key));
+    } catch {
+      return null;
+    }
   }
+  return {
+    read: (key: ClientKey) => value(key) === 'true',
+    has: (key: ClientKey) => value(key) !== null,
+    write(key: ClientKey, enabled: boolean) {
+      try {
+        window.localStorage.setItem(storageKey(key), String(enabled));
+      } catch {
+        // Storage can be unavailable; the server answer still applies to this page.
+      }
+    }
+  };
 }
 
-export function writeCached(clientKey: string | null | undefined, enabled: boolean) {
-  try {
-    window.localStorage.setItem(storageKey(clientKey), String(enabled));
-  } catch {
-    // Storage can be unavailable; the server answer still applies to this page.
-  }
-}
+export const { read: readCached, write: writeCached } = flagCache('kiosk.planning-board.offline-enabled:');
+export const {
+  read: readLocalOperationCached, write: writeLocalOperationCached, has: hasLocalOperationCached
+} = flagCache('kiosk.local-operation.enabled:');
+export const {
+  read: readLocalOperationCleanupPending, write: writeLocalOperationCleanupPending
+} = flagCache('kiosk.local-operation.cleanup-pending:');
