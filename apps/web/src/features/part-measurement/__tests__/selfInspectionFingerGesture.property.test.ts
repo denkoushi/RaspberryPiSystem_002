@@ -38,3 +38,47 @@ it('bounds agent pinch progress and never fires before the hold threshold', () =
     expect(hit.pinchStart).toBe(elapsed >= 140);
   }));
 });
+
+it('bounds agent coordinates and never shortens a normal stroke as width increases', () => {
+  const width = fc.integer({ min: 320, max: 3840 });
+  const height = fc.integer({ min: 240, max: 2160 });
+  const aspect = fc.double({ min: 0.5, max: 1.5, noNaN: true });
+  const coordinate = fc.integer({ min: 0, max: 100 });
+  const frames = fc.array(fc.record({ x: coordinate, y: coordinate, close: fc.boolean() }), { minLength: 2, maxLength: 30 });
+  const original = { innerWidth: window.innerWidth, innerHeight: window.innerHeight };
+  try {
+    fc.assert(fc.property(width, width, height, aspect, frames, (a, b, innerHeight, heightOverWidth, samples) => {
+      function track(innerWidth: number) {
+        Object.assign(window, { innerWidth, innerHeight });
+        const gesture = createSelfInspectionFingerGesture();
+        return (x: number, y: number, close: boolean, i: number) => {
+          const hand = handLandmarks({ x, y, z: 0, visibility: 1 }, {
+            0: { y: y + 0.2 }, 17: { x: x + 0.2 }, 4: { x: x + (close ? 0 : 0.2) },
+          });
+          const result = { landmarks: [hand], worldLandmarks: [], handedness: [], handednesses: [], heightOverWidth, capturedAt: i * 33 };
+          return gesture(result, i * 33, false)!;
+        };
+      }
+      const frame = track(a);
+      for (const [i, { x, y, close }] of samples.entries()) {
+        const hit = frame(x / 100, y / 100, close, i);
+        expect(hit.x).toBeGreaterThanOrEqual(0);
+        expect(hit.x).toBeLessThanOrEqual(a);
+        expect(hit.y).toBeGreaterThanOrEqual(0);
+        expect(hit.y).toBeLessThanOrEqual(innerHeight);
+      }
+      function shift(w: number) {
+        const step = track(w);
+        const start = step(0.5, 0.5, false, 0);
+        // 極端な縦長(320x2160, aspect=0.5)でも端のクランプに当たらない2コマ(0.25/秒)で比較する。
+        step(0.5 + 0.00825, 0.5, false, 1);
+        const end = step(0.5 + 0.0165, 0.5, false, 2);
+        expect(end.x).toBeGreaterThan(0);
+        return start.x - end.x;
+      }
+      expect(shift(Math.max(a, b)) + 1e-9).toBeGreaterThanOrEqual(shift(Math.min(a, b)));
+    }));
+  } finally {
+    Object.assign(window, original);
+  }
+});
