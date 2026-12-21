@@ -93,6 +93,16 @@ it('keeps the lost time while hidden on a screen with its own band', async () =>
   expect(screen.getByRole('status')).toHaveTextContent('06:03 から');
 });
 
+it.each([true, false])('allows offline photo input only for local operation (%s)', async local => {
+  vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(false);
+  disconnect();
+  configs[0].localOperationEnabled = local;
+  render(<KioskConnectivityStatus hidden={false} allowInteractionWhenLocalOperation />);
+  await advance(0);
+  expect(screen.queryByTestId('kiosk-input-lock') === null).toBe(local);
+  configs[0].localOperationEnabled = false;
+});
+
 it('unlocks only while the reading route allows interaction, even with a hidden band', async () => {
   vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(false);
   disconnect();

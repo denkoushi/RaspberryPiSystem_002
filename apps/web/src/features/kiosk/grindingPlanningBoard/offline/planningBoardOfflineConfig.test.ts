@@ -5,7 +5,7 @@ import { DEFAULT_PLANNING_BOARD_OFFLINE_CONFIG, readPlanningBoardOfflineConfig }
 describe('readPlanningBoardOfflineConfig', () => {
   it('defaults to disabled and returns a frozen config', () => {
     const config = readPlanningBoardOfflineConfig({});
-    expect(config).toEqual({ enabled: false, lossAfterMs: 15000, refreshTimeoutMs: 45000, probeIntervalMs: 5000, probeTimeoutMs: 3000, recoverySuccesses: 2, recoveredBannerMs: 3000 });
+    expect(config).toEqual({ localOperationEnabled: false, enabled: false, lossAfterMs: 15000, refreshTimeoutMs: 45000, probeIntervalMs: 5000, probeTimeoutMs: 3000, recoverySuccesses: 2, recoveredBannerMs: 3000 });
     expect(Object.isFrozen(config)).toBe(true);
   });
 
@@ -19,7 +19,7 @@ describe('readPlanningBoardOfflineConfig', () => {
       VITE_PLANNING_BOARD_OFFLINE_RECOVERY_SUCCESSES: '3',
       VITE_PLANNING_BOARD_OFFLINE_RECOVERED_BANNER_MS: '0'
     });
-    expect(readPlanningBoardOfflineConfig(env)).toEqual({ enabled: true, lossAfterMs: 20000, refreshTimeoutMs: 60000, probeIntervalMs: 6000, probeTimeoutMs: 2000, recoverySuccesses: 3, recoveredBannerMs: 0 });
+    expect(readPlanningBoardOfflineConfig(env)).toEqual({ localOperationEnabled: false, enabled: true, lossAfterMs: 20000, refreshTimeoutMs: 60000, probeIntervalMs: 6000, probeTimeoutMs: 2000, recoverySuccesses: 3, recoveredBannerMs: 0 });
     expect(readPlanningBoardOfflineConfig(env)).toEqual(readPlanningBoardOfflineConfig(env));
   });
 

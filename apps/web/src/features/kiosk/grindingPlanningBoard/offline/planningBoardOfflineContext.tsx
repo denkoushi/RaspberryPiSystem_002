@@ -42,6 +42,7 @@ function createPersistence(onSiteChange: (site: string) => void) {
   let full = false;
   let frozen = false;
   let pendingSave = Promise.resolve();
+  let saving = false;
   const save = () => {
     clearTimeout(timer);
     timer = undefined;
@@ -49,12 +50,15 @@ function createPersistence(onSiteChange: (site: string) => void) {
     dirty = false;
     const display = { ...presentation.preferences, displayedAt, scroll };
     if (!full) {
-      void pendingSave.then(() => store.saveDisplay(display));
+      void (saving ? pendingSave.then(() => store.saveDisplay(display)) : store.saveDisplay(display));
       return;
     }
     full = false;
-    pendingSave = store.save({ ...boardData, complete: true, auxiliary, display,
-      frozenDisplay: frozen ? presentation.projection : undefined, hasUnconfirmedWrites: frozen && presentation.pending });
+    saving = true;
+    const nextSave = store.save({ ...boardData, complete: true, auxiliary, display,
+      frozenDisplay: frozen ? presentation.projection : undefined, hasUnconfirmedWrites: frozen && presentation.pending })
+      .finally(() => { if (pendingSave === nextSave) saving = false; });
+    pendingSave = nextSave;
   };
   const schedule = (dataChanged = false) => {
     dirty = true;
@@ -129,7 +133,7 @@ const disabled = {
   persistence: null as ReturnType<typeof createPersistence> | null,
   restored: undefined as BoardSnapshot | undefined,
   switchScope: (_scope: Parameters<typeof normalizeScope>[0]): boolean => false,
-  enabled: false, frozen: false, snapshot: disabledSnapshot, gate: passThroughPlanningBoardWriteGate,
+  enabled: false, localOperationEnabled: false, frozen: false, snapshot: disabledSnapshot, gate: passThroughPlanningBoardWriteGate,
   displayedAt: null as number | null, now: () => Date.now(), notification: null as string | null,
   registerRead: (_key: string, _participant: BoardReadParticipant): (() => void) => noop,
   stagedRead: (_key: string): unknown => undefined,
@@ -231,7 +235,7 @@ function BoardSession({ children, config, expectedSite, changeSite }: {
   const retryBootstrap = useRef<() => void>(noop);
   const runtime = useMemo(() => {
     if (!config.enabled) return null;
-    const persistence = createPersistence(changeSite);
+    const persistence = config.localOperationEnabled === true ? createPersistence(changeSite) : null;
     const controller = createPlanningBoardConnectivity({ config, onBootstrapProbeSuccess: () => retryBootstrap.current(), probe: async (signal) => {
       if (identity.current !== getResolvedClientKey()) return false;
       const response = await api.get('/kiosk/production-schedule/grinding-planning-board/resource-capacity', {
@@ -259,7 +263,7 @@ function BoardSession({ children, config, expectedSite, changeSite }: {
     controller.subscribe(() => {
       const next = controller.getSnapshot().phase;
       if (next === 'offline' && previous !== 'offline') {
-        persistence.freeze(gate.hasInFlight());
+        persistence?.freeze(gate.hasInFlight());
         freezeListeners.current.forEach((listener) => listener());
         activeReads.current.forEach((abort) => abort.abort());
         gate.close();
@@ -337,13 +341,13 @@ function BoardSession({ children, config, expectedSite, changeSite }: {
     return true;
   }, [controller, persistence, selectSnapshot, expectedSite]);
   const value = useMemo(() => controller ? ({
-    enabled: true, persistence, switchScope, restored, frozen, snapshot, gate, displayedAt, notification,
+    enabled: true, localOperationEnabled: config.localOperationEnabled === true, persistence, switchScope, restored, frozen, snapshot, gate, displayedAt, notification,
     now: () => {
       if (controller.getSnapshot().phase === 'online') return serverNow() ?? initialRenderTime.current;
       return frozenNow.current ?? clock.current?.server ?? initialRenderTime.current;
     },
     registerRead, stagedRead, reportRead, publishRead, refreshRead, subscribeFreeze
-  }) : disabled, [persistence, switchScope, restored, frozen, snapshot, gate, displayedAt, notification, controller, registerRead, stagedRead, reportRead, publishRead, refreshRead, subscribeFreeze]);
+  }) : disabled, [config.localOperationEnabled, persistence, switchScope, restored, frozen, snapshot, gate, displayedAt, notification, controller, registerRead, stagedRead, reportRead, publishRead, refreshRead, subscribeFreeze]);
   useEffect(() => {
     if (!runtime) {
       setRestored(undefined);
@@ -366,7 +370,7 @@ function BoardSession({ children, config, expectedSite, changeSite }: {
     window.addEventListener('offline', probe);
     return () => {
       void Promise.resolve().then(() => { if (runtime.lifecycle === epoch) { controller.stop(); gate.close(); } });
-      runtime.persistence.save();
+      runtime.persistence?.save();
       listeners.delete(freeze);
       active.forEach((abort) => abort.abort());
       clearTimeout(notificationTimer.current);

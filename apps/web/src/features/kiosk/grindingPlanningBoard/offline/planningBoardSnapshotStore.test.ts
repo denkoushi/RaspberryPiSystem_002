@@ -1,15 +1,15 @@
-import { openDB } from 'idb';
+import { deleteDB, openDB } from 'idb';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
 import { getResolvedClientKey } from '../../../../api/client';
 import { reportKioskException } from '../../errorTelemetry';
 
-import { createPlanningBoardSnapshotStore, MAX_SAVED_PLANNING_BOARD_SCOPES, normalizeScope } from './planningBoardSnapshotStore';
+import { clearPlanningBoardLocalSnapshots, createPlanningBoardSnapshotStore, MAX_SAVED_PLANNING_BOARD_SCOPES, normalizeScope } from './planningBoardSnapshotStore';
 import { mockSnapshotDb } from './planningBoardSnapshotTestDb';
 
 import type { BoardSnapshot } from './planningBoardSnapshotStore';
 
-vi.mock('idb', () => ({ openDB: vi.fn() }));
+vi.mock('idb', () => ({ openDB: vi.fn(), deleteDB: vi.fn() }));
 vi.mock('../../../../api/client', () => ({ getResolvedClientKey: vi.fn() }));
 vi.mock('../../errorTelemetry', () => ({ reportKioskException: vi.fn() }));
 const key = 'client-key-private-device';
@@ -29,7 +29,22 @@ beforeEach(() => {
   db = mockSnapshotDb();
   store = createPlanningBoardSnapshotStore();
 });
-afterEach(() => { vi.unstubAllGlobals(); vi.restoreAllMocks(); });
+afterEach(async () => { await clearPlanningBoardLocalSnapshots(); vi.unstubAllGlobals(); vi.restoreAllMocks(); });
+it('closes the database and prevents stale saves after opt-out', async () => {
+  await store.save(snapshot('one'));
+  const connection = await vi.mocked(openDB).mock.results[0].value;
+  await clearPlanningBoardLocalSnapshots();
+  expect(connection.close).toHaveBeenCalledOnce();
+  expect(deleteDB).toHaveBeenCalledWith('kiosk-planning-board-offline');
+  await store.save(snapshot('two'));
+  expect(openDB).toHaveBeenCalledOnce();
+});
+it('reuses one shared database connection across store instances', async () => {
+  await store.save(snapshot('one'));
+  const nextStore = createPlanningBoardSnapshotStore();
+  expect((await nextStore.restore())?.board.snapshotId).toBe('one');
+  expect(openDB).toHaveBeenCalledOnce();
+});
 it('keys the atomic pair by digest and normalized scope, excluding pagination and the client key', async () => {
   const input = snapshot('one');
   expect(normalizeScope({ ...input.scope, pageSize: 2, cursor: 3, fseibans: ['b', 'a', 'b'] }))

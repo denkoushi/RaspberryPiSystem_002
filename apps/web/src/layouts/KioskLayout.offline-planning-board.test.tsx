@@ -11,7 +11,7 @@ import { PlanningBoardOfflineProvider } from '../features/kiosk/grindingPlanning
 import { KioskLayout } from './KioskLayout';
 
 const board = '/kiosk/production-schedule/planning-board';
-const config = { ...DEFAULT_PLANNING_BOARD_OFFLINE_CONFIG, enabled: true };
+const config = { ...DEFAULT_PLANNING_BOARD_OFFLINE_CONFIG, enabled: true, localOperationEnabled: true };
 const status: { data?: { isMaintenance: boolean }; isError: boolean } = { isError: false };
 vi.mock('../api/http', async original => ({ ...await original<typeof import('../api/http')>(), getResolvedClientKey: () => 'ssd' }));
 vi.mock('../api/hooks', () => ({
@@ -36,7 +36,7 @@ function Child() {
 }
 
 function mount(path = board, enabled = true) {
-  localStorage.setItem('kiosk.planning-board.offline-enabled:ssd', String(enabled));
+  localStorage.setItem('kiosk.local-operation.enabled:ssd', String(enabled));
   render(<MemoryRouter initialEntries={[path]}><Routes><Route element={<KioskLayout />}>
     <Route path="*" element={<PlanningBoardOfflineProvider config={config}><Child /></PlanningBoardOfflineProvider>} />
   </Route></Routes></MemoryRouter>);

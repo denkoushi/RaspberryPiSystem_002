@@ -58,6 +58,7 @@ describe('PlanningBoardOfflineProvider', () => {
     view.rerender(<PlanningBoardOfflineProvider config={config}><StatefulChild /></PlanningBoardOfflineProvider>);
     await flush(); await advance(5_000);
     expect(current.enabled).toBe(true);
+    expect(current.persistence).toBeNull();
     expect(screen.getByRole('dialog')).toBe(dialog);
     view.rerender(<PlanningBoardOfflineProvider config={initial}><StatefulChild /></PlanningBoardOfflineProvider>);
     await flush();

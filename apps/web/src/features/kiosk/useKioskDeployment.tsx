@@ -7,7 +7,7 @@ import { isMobileAppShellPath, isOfflineMobileAppShell, isOfflinePlanningBoardAp
 
 import { resolveKioskReadyChallenge } from './kioskReleaseIdentity';
 import { advanceKioskWebActivation, kioskWebNavigation } from './kioskWebActivation';
-import { isKioskOfflineShellTerminal } from './offlineShell/registerKioskOfflineShell';
+import { isKioskLocalOperationTerminal } from './offlineShell/registerKioskOfflineShell';
 import { useKioskSeamlessWebUpdate } from './useKioskSeamlessWebUpdate';
 
 export function useKioskDeployment(
@@ -155,7 +155,7 @@ export function useKioskDeployment(
   // Only mobile routes and the enabled planning board can start without status.
   const mobileShellWithoutStatus = isOfflineMobileAppShell(pathname) ||
     (isMobileAppShellPath(pathname) && deployStatusError);
-  const boardShellWithoutStatus = isPlanningBoardPath(pathname) && isKioskOfflineShellTerminal() &&
+  const boardShellWithoutStatus = isPlanningBoardPath(pathname) && isKioskLocalOperationTerminal() &&
     (isOfflinePlanningBoardAppShell(pathname) || deployStatusError);
   const showMaintenance = deployIsMaintenance || (deployStatus === undefined && !mobileShellWithoutStatus && !boardShellWithoutStatus);
 

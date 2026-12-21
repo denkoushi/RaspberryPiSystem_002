@@ -91,6 +91,7 @@ export async function registerClientCoreRoutes(app: FastifyInstance): Promise<vo
       procedureBoardEnabled: body.procedureBoardEnabled,
       selfInspectionNameAuthEnabled: body.selfInspectionNameAuthEnabled,
       planningBoardOfflineEnabled: body.planningBoardOfflineEnabled,
+      localOperationEnabled: body.localOperationEnabled,
       siteKey: body.siteKey,
       isSignage: body.isSignage,
       signagePreviewTargetDeviceId: body.signagePreviewTargetDeviceId,

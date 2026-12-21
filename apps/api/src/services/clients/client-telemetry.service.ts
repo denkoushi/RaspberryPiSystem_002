@@ -246,6 +246,7 @@ export async function updateClientDevice(params: {
   procedureBoardEnabled?: boolean;
   selfInspectionNameAuthEnabled?: boolean;
   planningBoardOfflineEnabled?: boolean;
+  localOperationEnabled?: boolean;
   siteKey?: string | null;
   canProxyOtherDevices?: boolean;
   isSignage?: boolean;
@@ -270,6 +271,7 @@ export async function updateClientDevice(params: {
         ...(params.procedureBoardEnabled !== undefined ? { procedureBoardEnabled: params.procedureBoardEnabled } : {}),
         ...(params.selfInspectionNameAuthEnabled !== undefined ? { selfInspectionNameAuthEnabled: params.selfInspectionNameAuthEnabled } : {}),
         ...(params.planningBoardOfflineEnabled !== undefined ? { planningBoardOfflineEnabled: params.planningBoardOfflineEnabled } : {}),
+        ...(params.localOperationEnabled !== undefined ? { localOperationEnabled: params.localOperationEnabled } : {}),
         ...(params.shelfLayoutEditEnabled !== undefined
           ? { shelfLayoutEditEnabled: params.shelfLayoutEditEnabled }
           : {}),

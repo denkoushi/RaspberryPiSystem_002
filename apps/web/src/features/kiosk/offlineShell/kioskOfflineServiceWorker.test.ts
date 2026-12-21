@@ -18,7 +18,7 @@ function setup(fetchImpl: (input: unknown) => Promise<Response>) {
   const listeners: Record<string, (event: FetchEvent) => void> = {};
   const fetchMock = vi.fn(fetchImpl);
   const self = {
-    location: { origin },
+    location: { origin, href: origin + '/kiosk-offline-sw.js' },
     addEventListener: (name: string, listener: (event: FetchEvent) => void) => { listeners[name] = listener; },
     skipWaiting: vi.fn(),
     clients: { claim: vi.fn() }
@@ -150,7 +150,8 @@ describe('offline page reload script', () => {
 
 const board = '/kiosk/production-schedule/planning-board';
 const shell = 'kiosk-planning-board-shell-v1';
-function terminal() {
+function terminal(local = true) {
+  const remove = vi.fn(async () => true);
   const entries = new Map<string, Response>();
   const key = (input: string | Request) => new URL(typeof input === 'string' ? input : input.url, origin).href;
   const cache = {
@@ -176,7 +177,7 @@ function terminal() {
   function boot(source = workerSource) {
     const listeners: Record<string, (event: Partial<FetchEvent> & { clientId?: string; resultingClientId?: string }) => void> = {};
     const self = {
-      location: { origin }, skipWaiting: vi.fn(),
+      location: { origin, href: origin + '/kiosk-offline-sw.js' + (local ? '?boardShell=1' : '') }, skipWaiting: vi.fn(),
       registration: {
         get installing() { return state.installing ? {} : null; },
         get waiting() { return state.waiting ? {} : null; }
@@ -188,7 +189,7 @@ function terminal() {
       },
       addEventListener(name: string, listener: typeof listeners[string]) { listeners[name] = listener; }
     };
-    runInNewContext(source, { self, fetch, caches: { open }, URL, Response, AbortSignal, setTimeout, clearTimeout });
+    runInNewContext(source, { self, fetch, caches: { open, delete: remove }, URL, Response, AbortSignal, setTimeout, clearTimeout });
     const pending: Promise<unknown>[] = [];
     const waitUntil = (task: Promise<unknown>) => { pending.push(task); };
     const flush = async () => { await Promise.all(pending.splice(0)); };
@@ -202,8 +203,19 @@ function terminal() {
     };
     return { visit, install, activate, flush, self };
   }
-  return { ...boot(), boot, entries, open, state, fetch, cache };
+  return { ...boot(), remove, boot, entries, open, state, fetch, cache };
 }
+
+it('deletes the old shell and serves only the offline band on display-only terminals', async () => {
+  const t = terminal(false);
+  await t.install();
+  await t.activate();
+  expect(t.remove).toHaveBeenCalledWith('kiosk-planning-board-shell-v1');
+  t.state.online = false;
+  expect((await t.visit(board)).status).toBe(503);
+  expect(() => t.visit('/assets/a.js', 'cors')).toThrow('No response');
+  expect(t.open).not.toHaveBeenCalled();
+});
 
 it('commits only complete manifest trees on install, preserves the last shell on failure and keeps activate fast', async () => {
   const t = terminal();
@@ -324,7 +336,7 @@ it('skips asset collection while another worker is installing/waiting or when ne
 it('keeps manifest asset validation in sync with sw.js and path matching in sync with app code', () => {
   const extract = (source: string) => {
     const sandbox: Record<string, unknown> = {
-      self: { location: { origin }, addEventListener: vi.fn() },
+      self: { location: { origin, href: origin + '/kiosk-offline-sw.js' }, addEventListener: vi.fn() },
       URL, Response, setTimeout, clearTimeout
     };
     runInNewContext(`${source}\n;this.__exports = { directlyReferencedAssets, referencedAssets, isPlanningBoardPath: typeof isPlanningBoardPath === 'function' ? isPlanningBoardPath : null };`, sandbox);

@@ -39,7 +39,8 @@ export class PlanningBoardPageCache {
   async read(
     params: KioskGrindingPlanningBoardQuery,
     fetchPage: FetchBoardPage,
-    assemble: (read: ReadPage) => Promise<Board>
+    assemble: (read: ReadPage) => Promise<Board>,
+    { conditional = true }: { conditional?: boolean } = {}
   ) {
     const seq = ++this.sequence;
     const identity = this.syncIdentity();
@@ -55,11 +56,11 @@ export class PlanningBoardPageCache {
       const board = await assemble(async (cursor, pageSize, snapshotId) => {
         if (!current()) throw new StaleBoardRead();
         const key = scope + cursor + ':' + pageSize;
-        const cached = full ? undefined : this.pages.get(key);
+        const cached = !conditional || full ? undefined : this.pages.get(key);
         return fetchPage(
           { ...params, includeLoad: false, cursor, pageSize, snapshotId: cursor ? snapshotId : undefined },
           {
-            headers: { 'X-Planning-Board-Conditional': '1', ...(cached ? { 'If-None-Match': cached.etag } : {}) },
+            headers: conditional ? { 'X-Planning-Board-Conditional': '1', ...(cached ? { 'If-None-Match': cached.etag } : {}) } : {},
             valid: (data) => Array.isArray(data.items) && (cursor > 0 || (typeof data.sourceRevision === 'string' && typeof data.siteKey === 'string')),
             isCurrent: current,
             staleError: () => new StaleBoardRead(),
@@ -80,6 +81,7 @@ export class PlanningBoardPageCache {
               }
             } : {}),
             onResponse: (headers, data, status) => {
+              if (!conditional) return;
               const etag = status === 304 && cached ? cached.etag : parseEntityTag(headers.etag);
               if (etag) pending.set(key, { etag, data });
               if (pending.size > MAX_PAGES) pending.delete(pending.keys().next().value!);
@@ -88,6 +90,7 @@ export class PlanningBoardPageCache {
         );
       });
       if (!current()) throw new StaleBoardRead();
+      if (!conditional) return board;
       // Replace this scope atomically, dropping obsolete cursors and pages without validators.
       discard();
       for (const [key, page] of pending) this.pages.set(key, page);
@@ -100,7 +103,7 @@ export class PlanningBoardPageCache {
       } catch (error) {
         if (!current()) throw new StaleBoardRead();
         if (full || !(error instanceof BoardPageMismatch || isStalePlanningBoardSnapshotError(error))) throw error;
-        discard();
+        if (conditional) discard();
       }
     }
   }

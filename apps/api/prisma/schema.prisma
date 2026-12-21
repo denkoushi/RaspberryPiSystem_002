@@ -546,6 +546,7 @@ model ClientDevice {
   /// Null/false disable the kiosk procedure board.
   procedureBoardEnabled                         Boolean?
   planningBoardOfflineEnabled                   Boolean                                        @default(false)
+  localOperationEnabled                         Boolean                                        @default(false)
   /// キオスク棚レイアウト編集（区画フロアプラン・マス割当）を許可する端末
   shelfLayoutEditEnabled                        Boolean                                        @default(false)
   selfInspectionNameAuthEnabled                 Boolean                                        @default(false)

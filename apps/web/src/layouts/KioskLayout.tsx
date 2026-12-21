@@ -115,7 +115,7 @@ export function KioskLayout() {
       )}
     >
       {planningBoardRoute && <div id={PLANNING_BOARD_BANNER_SLOT} className="relative z-[100] shrink-0" />}
-      <KioskConnectivityStatus hidden={planningBoardRoute || hasOwnOfflineIndicator(location.pathname)} allowInteraction={planningBoardRoute || photoBorrowRoute} />
+      <KioskConnectivityStatus hidden={planningBoardRoute || hasOwnOfflineIndicator(location.pathname)} allowInteraction={planningBoardRoute} allowInteractionWhenLocalOperation={photoBorrowRoute} />
       {/* 設定変更を監視してリダイレクト */}
       <KioskRedirect />
       <InventoryNfcRouter />

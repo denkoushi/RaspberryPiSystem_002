@@ -1,7 +1,7 @@
 import { afterEach, expect, it, vi } from 'vitest';
 
 import { getResolvedClientKey } from '../../../api/http';
-import { writeCached } from '../grindingPlanningBoard/offline/offlineFlagCache';
+import { writeCached, writeLocalOperationCached } from '../grindingPlanningBoard/offline/offlineFlagCache';
 
 import { isCacheableKioskImagePath, isKioskImageLocalCacheEnabled, normalizeImagePath, parseImageEtag } from './kioskImageCachePolicy';
 
@@ -15,6 +15,10 @@ afterEach(() => {
 it('requires a kiosk route and a positive cached answer for this device', () => {
   vi.mocked(getResolvedClientKey).mockReturnValue('device');
   writeCached('device', true);
+  window.history.replaceState(null, '', '/kiosk');
+  expect(isKioskImageLocalCacheEnabled()).toBe(false);
+  writeCached('device', false);
+  writeLocalOperationCached('device', true);
   window.history.replaceState(null, '', '/admin/kiosk');
   expect(isKioskImageLocalCacheEnabled()).toBe(false);
   window.history.replaceState(null, '', '/kiosk');

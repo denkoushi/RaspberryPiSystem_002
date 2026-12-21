@@ -1,13 +1,13 @@
 import { getResolvedClientKey } from '../../../api/http';
 import { isKioskPath } from '../kioskSeamlessUpdate';
 import { parseEntityTag } from '../offline/httpEtag';
-import { readCached } from '../offline/offlineFlagCache';
+import { readLocalOperationCached } from '../offline/offlineFlagCache';
 
 export function kioskImageScope(): string | null {
   if (typeof window === 'undefined' || !isKioskPath(window.location.pathname)) return null;
   try {
     const key = getResolvedClientKey();
-    return readCached(key) === true ? key : null;
+    return readLocalOperationCached(key) === true ? key : null;
   } catch {
     return null;
   }

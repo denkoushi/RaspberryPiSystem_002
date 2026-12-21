@@ -39,9 +39,9 @@ type ClientForm = {
   haizenEdge: boolean;
   haizenScanMode: 'shelf' | 'grinding_arrival';
   isSignage: boolean;
-  procedureBoard: boolean;
-  selfInspectionNameAuth: boolean;
+  procedureBoard: boolean; selfInspectionNameAuth: boolean;
   planningBoardOffline: boolean;
+  localOperation: boolean;
 };
 
 /** 台帳（ClientDevice）と稼働状況（ClientStatusEntry）を1行にまとめたもの。台帳にない報告は device が null */
@@ -61,7 +61,8 @@ const FORM_FIELD_LABELS: Record<keyof ClientForm, string> = {
   isSignage: 'サイネージ',
   procedureBoard: '手順づくり',
   selfInspectionNameAuth: '自主検査の名前確認',
-  planningBoardOffline: 'ローカル運用'
+  planningBoardOffline: '圏外表示',
+  localOperation: 'ローカル運用'
 };
 const FORM_FIELDS = Object.keys(FORM_FIELD_LABELS) as Array<keyof ClientForm>;
 
@@ -81,7 +82,8 @@ function formFromDevice(device: ClientDevice): ClientForm {
     isSignage: device.isSignage === true,
     procedureBoard: device.procedureBoardEnabled === true,
     selfInspectionNameAuth: device.selfInspectionNameAuthEnabled === true,
-    planningBoardOffline: device.planningBoardOfflineEnabled === true
+    planningBoardOffline: device.planningBoardOfflineEnabled === true,
+    localOperation: device.localOperationEnabled === true
   };
 }
 
@@ -318,9 +320,9 @@ export function ClientsPage() {
           haizenEdgeEnabled: form.haizenEdge,
           haizenScanMode: form.haizenScanMode,
           isSignage: form.isSignage,
-          procedureBoardEnabled: form.procedureBoard,
-          selfInspectionNameAuthEnabled: form.selfInspectionNameAuth,
+          procedureBoardEnabled: form.procedureBoard, selfInspectionNameAuthEnabled: form.selfInspectionNameAuth,
           planningBoardOfflineEnabled: form.planningBoardOffline,
+          localOperationEnabled: form.localOperation,
           siteKey: form.siteKey || null,
           canProxyOtherDevices: form.proxy
         }
@@ -511,13 +513,23 @@ export function ClientsPage() {
               ) : visibleRows.length === 0 ? (
                 <p className="p-4 text-sm text-slate-700">条件に合う端末はありません。</p>
               ) : (
-                <table className="w-full border-collapse text-sm">
+                <table className="w-full min-w-[720px] table-fixed border-collapse text-sm">
+                  <colgroup>
+                    <col />
+                    <col className="w-[10%]" />
+                    <col className="w-[12%]" />
+                    <col className="w-[10%]" />
+                    <col className="w-[9%]" />
+                    <col className="w-14" />
+                    <col className="w-28" />
+                    <col className="w-32" />
+                  </colgroup>
                   <thead>
                     <tr className="text-left text-xs font-bold text-slate-700">
                       {['端末', '拠点', '起動先', '機器', 'CPU', '温度', '最終報告', '権限'].map((heading) => (
                         <th
                           key={heading}
-                          className="sticky top-0 z-10 whitespace-nowrap border-b border-slate-300 bg-white px-3 py-2"
+                          className="sticky top-0 z-10 whitespace-nowrap border-b border-slate-300 bg-white px-2 py-2"
                         >
                           {heading}
                         </th>
@@ -537,11 +549,11 @@ export function ClientsPage() {
                             isSelected ? 'bg-emerald-50' : 'hover:bg-slate-100'
                           )}
                         >
-                          <td className="px-3 py-2">
+                          <td className="px-2 py-2">
                             <button
                               type="button"
                               aria-current={isSelected ? 'true' : undefined}
-                              className="flex items-center gap-2.5 text-left"
+                              className="flex max-w-full items-center gap-2.5 text-left [overflow-wrap:anywhere]"
                             >
                               <StatusDot status={row.status} />
                               <span>
@@ -559,7 +571,7 @@ export function ClientsPage() {
                               </span>
                             </button>
                           </td>
-                          <td className="whitespace-nowrap px-3 py-2 font-semibold">
+                          <td className="[overflow-wrap:anywhere] px-2 py-2 font-semibold">
                             {!row.device ? (
                               <span className="text-slate-600">-</span>
                             ) : row.device.siteKey ? (
@@ -568,7 +580,7 @@ export function ClientsPage() {
                               <span className="rounded bg-red-100 px-2 py-0.5 text-xs font-bold text-red-700">未設定</span>
                             )}
                           </td>
-                          <td className="whitespace-nowrap px-3 py-2">
+                          <td className="[overflow-wrap:anywhere] px-2 py-2">
                             {!row.device ? (
                               <span className="text-xs font-semibold text-slate-600">台帳なし</span>
                             ) : route ? (
@@ -581,13 +593,13 @@ export function ClientsPage() {
                               </span>
                             )}
                           </td>
-                          <td className="whitespace-nowrap px-3 py-2">
+                          <td className="[overflow-wrap:anywhere] px-2 py-2 [&>span]:flex-wrap">
                             <PeripheralChips status={row.status} />
                           </td>
-                          <td className="whitespace-nowrap px-3 py-2 font-mono text-xs tabular-nums">
+                          <td className="[overflow-wrap:anywhere] px-2 py-2 font-mono text-xs tabular-nums">
                             {row.status && !row.status.stale ? (
-                              <span className="flex items-center gap-2">
-                                <span className="w-12">
+                              <span className="flex items-center gap-1">
+                                <span className="min-w-0 flex-1">
                                   <Meter value={row.status.cpuUsage} warnAt={65} dangerAt={85} />
                                 </span>
                                 {row.status.cpuUsage.toFixed(0)}%
@@ -596,23 +608,24 @@ export function ClientsPage() {
                               '-'
                             )}
                           </td>
-                          <td className="whitespace-nowrap px-3 py-2 font-mono text-xs tabular-nums">
+                          <td className="whitespace-nowrap px-2 py-2 font-mono text-xs tabular-nums">
                             {row.status?.temperature != null && !row.status.stale
                               ? `${row.status.temperature.toFixed(0)}°C`
                               : '-'}
                           </td>
-                          <td className="whitespace-nowrap px-3 py-2 font-mono text-xs tabular-nums text-slate-700">
+                          <td className="whitespace-nowrap px-1 py-2 font-mono text-xs tabular-nums text-slate-700">
                             {formatDateTime(row.status?.lastSeen ?? row.device?.lastSeenAt)}
                           </td>
-                          <td className="px-3 py-2">
-                            <span className="flex gap-1">
+                          <td className="px-2 py-2">
+                            <span className="flex flex-wrap gap-1">
                               {(
                                 [
                                   [row.device?.canProxyOtherDevices, '代理', '代理操作'],
                                   [row.device?.haizenEdgeEnabled, '配膳', 'Zero2W配膳'],
                                   [row.device?.procedureBoardEnabled === true, '手順', '手順づくり'],
                                   [row.device?.selfInspectionNameAuthEnabled === true, '名前確認', '自主検査の名前確認'],
-                                  [row.device?.planningBoardOfflineEnabled === true, 'ローカル', 'ローカル運用']
+                                  [row.device?.planningBoardOfflineEnabled === true, '圏外', '圏外表示'],
+                                  [row.device?.localOperationEnabled === true, 'ローカル', 'ローカル運用']
                                 ] as const
                               ).map(([enabled, short, title]) =>
                                 enabled ? (
@@ -889,17 +902,18 @@ export function ClientsPage() {
                         checked={form.procedureBoard}
                         onChange={(procedureBoard) => patchForm({ procedureBoard })}
                       />
+                      <Switch label="自主検査の名前確認" ariaLabel="自主検査の名前確認を許可" checked={form.selfInspectionNameAuth} onChange={(selfInspectionNameAuth) => patchForm({ selfInspectionNameAuth })} />
                       <Switch
-                        label="自主検査の名前確認"
-                        ariaLabel="自主検査の名前確認を許可"
-                        checked={form.selfInspectionNameAuth}
-                        onChange={(selfInspectionNameAuth) => patchForm({ selfInspectionNameAuth })}
+                        label="圏外表示"
+                        ariaLabel="圏外表示を許可"
+                        checked={form.planningBoardOffline}
+                        onChange={(planningBoardOffline) => patchForm({ planningBoardOffline })}
                       />
                       <Switch
                         label="ローカル運用"
                         ariaLabel="ローカル運用を許可"
-                        checked={form.planningBoardOffline}
-                        onChange={(planningBoardOffline) => patchForm({ planningBoardOffline })}
+                        checked={form.localOperation}
+                        onChange={(localOperation) => patchForm({ localOperation })}
                       />
                     </div>
 

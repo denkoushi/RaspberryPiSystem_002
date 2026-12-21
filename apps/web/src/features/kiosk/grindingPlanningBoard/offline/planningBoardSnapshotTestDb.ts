@@ -1,9 +1,12 @@
 import { openDB } from 'idb';
 import { vi } from 'vitest';
 
+import { resetPlanningBoardSnapshotDbForTests } from './planningBoardSnapshotStore';
+
 import type { BoardSnapshot } from './planningBoardSnapshotStore';
 
 export function mockSnapshotDb() {
+  void resetPlanningBoardSnapshotDbForTests();
   const snapshots = new Map<string, BoardSnapshot & { devicePartition: string; origin: string; siteKey: string }>();
   const lastDisplayed = new Map<string, { current: string; previous?: string; siteKey: string }>();
   let serial = 0;
@@ -40,7 +43,7 @@ export function mockSnapshotDb() {
       }
     };
   });
-  vi.mocked(openDB).mockResolvedValue({ transaction } as unknown as Awaited<ReturnType<typeof openDB>>);
+  vi.mocked(openDB).mockResolvedValue({ transaction, close: vi.fn() } as unknown as Awaited<ReturnType<typeof openDB>>);
   const current = () => snapshots.get([...lastDisplayed.values()][0]!.current)!;
   return { snapshots, lastDisplayed, transaction, beforePut, current, digest };
 }

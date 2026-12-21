@@ -10,9 +10,9 @@ import { photoBorrowOutboxRunner } from './photoBorrowOutboxRunner';
 
 export function usePhotoBorrowOutboxReplay() {
   const queryClient = useQueryClient();
-  const { enabled } = usePlanningBoardOfflineConfig();
+  const { localOperationEnabled } = usePlanningBoardOfflineConfig();
   const hasStoredRecords = useSyncExternalStore(subscribePhotoBorrowOutboxPresence, hasStoredPhotoBorrowOutboxRecords);
-  const active = enabled || hasStoredRecords;
+  const active = localOperationEnabled || hasStoredRecords;
   useEffect(() => {
     if (!active) return;
     const off = photoBorrowOutboxRunner.onSent(() => {

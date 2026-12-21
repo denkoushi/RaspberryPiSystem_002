@@ -18,7 +18,7 @@ const rigging = vi.fn();
 let enabled = true;
 let uid = '';
 vi.mock('../../features/kiosk/grindingPlanningBoard/offline/usePlanningBoardOfflineConfig', () => ({
-  usePlanningBoardOfflineConfig: () => ({ enabled })
+  usePlanningBoardOfflineConfig: () => ({ enabled: true, localOperationEnabled: enabled })
 }));
 vi.mock('../../features/kiosk/photoBorrow/offline/photoBorrowOutboxRunner', () => ({ photoBorrowOutboxRunner: runner }));
 vi.mock('../../api/hooks', () => ({
