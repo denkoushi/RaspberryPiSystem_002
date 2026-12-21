@@ -1,0 +1,169 @@
+import { act, renderHook, waitFor } from '@testing-library/react';
+import { openDB } from 'idb';
+import { beforeEach, expect, it, vi } from 'vitest';
+
+import { usePlanningBoardWriteQueue } from '../usePlanningBoardWriteQueue';
+
+import { createPlanningBoardOutbox, project, scopeKey } from './planningBoardOutbox';
+
+import type { Confirmed, OutboxData, Result } from './planningBoardOutbox';
+import type { PlanningBoardOperation, PlanningBoardOperationRequest } from '@raspi-system/shared-types';
+
+vi.mock('idb', () => ({ openDB: vi.fn() }));
+
+const ref = { itemId: 'i', itemRevision: 'v0', overrideVersion: 0 };
+const lanes = { A: 'a', B: 'b' };
+const base = { siteKey: 's', devicePartition: 'd', category: 'cutting', plant: 'sendai', scheduleSource: 'both',
+  board: { siteKey: 's', items: [{ ...ref, version: 0, originalResourceCd: 'A', effectiveResourceCd: 'A', isCompleted: false }],
+    registeredFseibans: ['1'], uncheckedFseibans: [], sourceRevision: 's0', laneRevisions: lanes } } as unknown as Confirmed;
+const move = { operationType: 'resource-move' as const, payload: { sourceRevision: 's0', items: [ref], laneRevisions: lanes,
+  move: { ...ref, expectedMountedResourceCd: null, resourceCd: 'B' } } };
+const mount = { operationType: 'overrides' as const, payload: { sourceRevision: 's0', laneRevisions: { B: 'b' },
+  items: [{ ...ref, expectedMountedResourceCd: null, mountedResourceCd: 'B' }] } };
+const completion = (expectedCompleted: boolean): PlanningBoardOperationRequest => ({ operationType: 'completion',
+  payload: { ...ref, rowId: 'r', intent: expectedCompleted ? 'incomplete' : 'complete', expectedCompleted } });
+let stored: OutboxData | undefined;
+const send = vi.fn<(op: PlanningBoardOperation, board: Confirmed['board']) => Promise<Result>>();
+const canSend = vi.fn<(op: PlanningBoardOperation) => Promise<boolean>>();
+const create = () => createPlanningBoardOutbox('d', { send, canSend, current: () => true, changed: vi.fn() });
+const enqueue = (request: PlanningBoardOperationRequest, targetIds = ['i']) => create().enqueue({ ...base, ...request, targetIds });
+const view = async () => project(base, (await create().read()).operations);
+
+beforeEach(() => {
+  stored = undefined;
+  const get = async () => structuredClone(stored);
+  vi.mocked(openDB).mockResolvedValue({ get, transaction: () => ({
+    store: { get, put: async (data: OutboxData) => { stored = structuredClone(data); } }, done: Promise.resolve()
+  }) } as unknown as Awaited<ReturnType<typeof openDB>>);
+  canSend.mockReset().mockResolvedValue(true);
+  send.mockReset().mockImplementation(async (op, board) => {
+    const projected = project({ ...base, board }, [op]);
+    return { sourceRevision: 's' + op.sequence, laneRevisions: { B: 'b' + op.sequence },
+      items: projected.items.map(item => ({ ...item, version: op.sequence, itemRevision: 'v' + op.sequence })) };
+  });
+});
+
+it('discards stored seiban edits without a process before projecting or replaying them', async () => {
+  await enqueue({ operationType: 'seiban-order', payload: { process: 'cutting', sourceRevision: 's0', fseibans: [] } }, []);
+  await enqueue({ operationType: 'seiban-checks', payload: { process: 'cutting', sourceRevision: 's0', uncheckedFseibans: ['1'] } }, []);
+  await enqueue(move);
+  for (const op of stored!.operations) Reflect.deleteProperty(op.payload, 'process');
+  expect(await view()).toMatchObject({ registeredFseibans: ['1'], uncheckedFseibans: [] });
+  await create().replay();
+  expect(send.mock.calls.map(([op]) => op.operationType)).toEqual(['resource-move']);
+  expect(stored!.operations).toEqual([]);
+});
+
+it('restores move, mount, completion and undo, then advances only committed references once', async () => {
+  await enqueue(move);
+  await enqueue(mount);
+  expect((await view()).items[0]).toMatchObject({ effectiveResourceCd: 'B', mountedResourceCd: 'B' });
+  await enqueue(completion(false));
+  expect((await view()).items[0]).toMatchObject({ isCompleted: true, mountedResourceCd: null });
+  await enqueue(completion(true));
+  expect((await view()).items[0].isCompleted).toBe(false);
+  await create().replay();
+  await create().replay();
+  expect(send).toHaveBeenCalledTimes(4);
+  const sent = send.mock.calls.map(([op]) => op.payload);
+  expect(sent[1]).toMatchObject({ laneRevisions: { B: 'b1' }, items: [{ itemRevision: 'v1', overrideVersion: 1, expectedMountedResourceCd: null }] });
+  expect(sent[2]).toMatchObject({ expectedCompleted: false, itemRevision: 'v2' });
+  expect(sent[3]).toMatchObject({ expectedCompleted: true, itemRevision: 'v3' });
+  expect(stored!.operations).toEqual([]);
+});
+
+it.each(['unsupported', 'conflict'])('holds a %s destination and dependents but sends a separate rank', async reason => {
+  await enqueue(move);
+  await enqueue(mount);
+  await enqueue(completion(false));
+  await enqueue({ operationType: 'rank', payload: { ...ref, itemId: 'z', alternateRank: 3,
+    sourceRevision: 's0', laneRevisions: { Z: 'z' } } }, ['z']);
+  if (reason === 'unsupported') canSend.mockImplementation(async op => op.operationType === 'rank');
+  else send.mockRejectedValueOnce({ response: { status: 409, data: { errorCode: 'STALE_PLANNING_BOARD_LANE' } } });
+  send.mockResolvedValue({ sourceRevision: 's0', items: [] });
+  await create().replay();
+  expect(send.mock.calls.map(([op]) => op.operationType)).toEqual(reason === 'unsupported' ? ['rank'] : ['resource-move', 'rank']);
+  expect(stored!.operations.map(op => op.state)).toEqual([reason === 'unsupported' ? 'pending' : 'conflict', 'pending', 'pending']);
+  expect(stored!.operations[0].payload).toEqual(move.payload);
+  expect(stored!.bases[scopeKey(base)].laneRevisions).toEqual(lanes);
+});
+
+it('projects registration and checks, arrivals and cancellation, and rebases a clamped timing step', async () => {
+  await enqueue({ operationType: 'seiban-order', payload: { process: 'cutting', sourceRevision: 's0', expectedUncheckedFseibans: [], fseibans: ['2'], addByDueDate: true } }, []);
+  await enqueue({ operationType: 'seiban-checks', payload: { process: 'cutting', sourceRevision: 's0', expectedUncheckedFseibans: [], uncheckedFseibans: ['1'] } }, []);
+  await enqueue({ operationType: 'arrival', payload: { ...ref, recorded: true } });
+  expect((await view()).items[0].arrived).toBe(true);
+  await enqueue({ operationType: 'arrival', payload: { ...ref, recorded: false } });
+  await enqueue({ operationType: 'first-process-arrival', payload: { ...ref, state: 'excluded' } });
+  const at = (n: number) => new Date(60000 * n).toISOString();
+  for (const n of [1, 2, 3]) await enqueue({ operationType: 'mount-timing', payload: {
+    itemId: 'i', sourceRowId: 'r', expectedCountingStartedAt: at(n), countingStartedAt: at(n + 1) } });
+  expect(await view()).toMatchObject({ registeredFseibans: ['1', '2'], uncheckedFseibans: ['1'],
+    items: [{ manualArrivalDate: null, firstProcessState: 'excluded', countingStartedAt: at(4) }] });
+  send.mockImplementation(async op => ({ sourceRevision: 's1', items: [], countingStartedAt: op.sequence === 6 ? at(5) : op.operationType === 'mount-timing' ? op.payload.countingStartedAt : undefined,
+    ...(op.operationType === 'seiban-order' ? { seibanOrder: ['2', '1'], uncheckedFseibans: [] } : {}) }));
+  await create().replay();
+  expect(send).toHaveBeenCalledTimes(8);
+  expect(send.mock.calls[1][0].payload).toMatchObject({ process: 'cutting', sourceRevision: 's1', expectedSeibanOrder: ['2', '1'], expectedUncheckedFseibans: [] });
+  expect(send.mock.calls[6][0].payload).toMatchObject({ expectedCountingStartedAt: at(5), countingStartedAt: at(6) });
+  expect(send.mock.calls[7][0].payload).toMatchObject({ expectedCountingStartedAt: at(6), countingStartedAt: at(7) });
+  expect(stored!.operations).toEqual([]);
+});
+
+it('uses the existing direct write queue when local operation is disabled', async () => {
+  const save = vi.fn(async () => ({}));
+  const { result, unmount } = renderHook(() => usePlanningBoardWriteQueue({ scope: 's', items: base.board.items,
+    order: [], sourceRevision: 's0', refresh: vi.fn(async () => undefined), onStart: vi.fn(), onSuccess: vi.fn(), onError: vi.fn() }));
+  act(() => { result.current.enqueue({ localRequest: mount, save, apply: display => display, label: '取付', itemIds: ['i'], seibans: [] }); });
+  await waitFor(() => expect(save).toHaveBeenCalledOnce());
+  expect(stored).toBeUndefined();
+  unmount();
+});
+
+it.each<PlanningBoardOperationRequest>([
+  { operationType: 'seiban-order', payload: { process: 'cutting', sourceRevision: 's0', expectedUncheckedFseibans: [], fseibans: ['1'] } },
+  { operationType: 'seiban-checks', payload: { process: 'cutting', sourceRevision: 's0', expectedUncheckedFseibans: [], uncheckedFseibans: ['1'] } },
+  { operationType: 'arrival', payload: { ...ref, recorded: false } },
+  { operationType: 'first-process-arrival', payload: { ...ref, state: 'arrived' } },
+  { operationType: 'mount-timing', payload: { itemId: 'i', expectedCountingStartedAt: '2026-01-01T00:00:00Z', countingStartedAt: '2026-01-01T00:01:00Z' } }
+])('holds $operationType and its dependent after conflict across restart', async request => {
+  await enqueue(request);
+  await enqueue(completion(false));
+  send.mockRejectedValueOnce({ response: { status: 409, data: { details: { conflict: { kind: 'version_conflict', origin: 'unknown' } } } } });
+  await create().replay();
+  await create().replay();
+  expect(send).toHaveBeenCalledOnce();
+  expect(stored!.operations.map(op => op.state)).toEqual(['conflict', 'pending']);
+});
+
+it('advances unchanged item versions through arrival, cancellation and first-process writes', async () => {
+  for (const recorded of [true, false]) await enqueue({ operationType: 'arrival', payload: { ...ref, recorded, expectedManualArrivalDate: null } });
+  for (const state of ['arrived', null] as const) await enqueue({ operationType: 'first-process-arrival',
+    payload: { ...ref, state, expectedFirstProcessState: null } });
+  send.mockImplementation(async (op, board) => ({ sourceRevision: 's0', items: project({ ...base, board }, [op]).items }));
+  await create().replay();
+  expect(send.mock.calls[1][0].payload).toMatchObject({ ...ref, expectedManualArrivalDate: expect.any(String) });
+  expect(send.mock.calls[3][0].payload).toMatchObject({ ...ref, expectedFirstProcessState: 'arrived' });
+  expect(stored!.bases[scopeKey(base)].items[0]).toMatchObject({ manualArrivalDate: null, firstProcessState: null });
+  expect(stored!.operations).toEqual([]);
+});
+
+it('keeps the viewed order and revision together after an independent lane acknowledgement', async () => {
+  await enqueue(move);
+  await enqueue({ operationType: 'seiban-order', payload: { process: 'cutting', sourceRevision: 's0', expectedUncheckedFseibans: [], fseibans: [] } }, []);
+  send.mockResolvedValueOnce({ sourceRevision: 'remote', items: [] }).mockRejectedValueOnce({
+    response: { status: 409, data: { details: { conflict: { kind: 'version_conflict', origin: 'other_terminal' } } } } });
+  await create().replay();
+  expect(send.mock.calls[1][0].payload).toMatchObject({ sourceRevision: 's0', expectedSeibanOrder: ['1'] });
+  expect(stored!.bases[scopeKey(base)]).toMatchObject({ sourceRevision: 's0', registeredFseibans: ['1'] });
+  expect(stored!.operations[0].conflict?.origin).toBe('other_terminal');
+});
+
+it('advances a different item on the completed lane only when the locked previous revision agrees', async () => {
+  await enqueue(completion(false));
+  await enqueue({ operationType: 'rank', payload: { ...ref, itemId: 'other', sourceRevision: 's0', laneRevisions: { A: 'a' }, alternateRank: 1 } }, ['other']);
+  send.mockResolvedValueOnce({ sourceRevision: 's1', items: [], previousLaneRevisions: { A: 'a' }, laneRevisions: { A: 'done' } });
+  await create().replay();
+  expect(send.mock.calls[1][0].payload).toMatchObject({ laneRevisions: { A: 'done' } });
+  expect(stored!.operations).toEqual([]);
+});

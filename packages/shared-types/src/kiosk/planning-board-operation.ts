@@ -1,4 +1,11 @@
 import type {
+  GrindingPlanningBoardResourceMoveRequest,
+  GrindingPlanningBoardOverridesRequest,
+  GrindingPlanningBoardSeibanChecksRequest,
+  GrindingPlanningBoardSeibanOrderRequest,
+  GrindingPlanningBoardArrivalRequest,
+  GrindingPlanningBoardFirstProcessArrivalRequest,
+  GrindingPlanningBoardMountTimingRequest,
   GrindingPlanningBoardPinsRequest, GrindingPlanningBoardRankRequest,
   GrindingPlanningBoardResourceOrderRequest, GrindingPlanningBoardResourceOrderBulkRequest,
   GrindingPlanningBoardItemReference
@@ -8,18 +15,35 @@ import type {
 } from '../common/production-schedule-grinding-planning-board.js';
 import type { PlanningBoardConflictDetails } from '../planning-board-conflict.js';
 
-export const PLANNING_BOARD_LOCAL_OPERATION_TYPES = ['resource-order/bulk', 'resource-order', 'rank', 'pins'] as const;
+export const PLANNING_BOARD_LOCAL_OPERATION_TYPES = ['resource-order/bulk', 'resource-order', 'rank', 'pins',
+  'resource-move', 'overrides', 'seiban-checks', 'seiban-order', 'arrival', 'first-process-arrival', 'mount-timing', 'completion'] as const;
 // 台帳の保持期間は再送期限以上であること（重複排除が切れた操作の二重適用を防ぐ単一参照源）
 export const PLANNING_BOARD_OPERATION_LEDGER_RETENTION_DAYS = 30;
 export const PLANNING_BOARD_OPERATION_LEDGER_RETENTION_MS = PLANNING_BOARD_OPERATION_LEDGER_RETENTION_DAYS * 86_400_000;
 export type PlanningBoardLocalOperationType = typeof PLANNING_BOARD_LOCAL_OPERATION_TYPES[number];
 export type PlanningBoardOperationState = 'pending' | 'sending' | 'conflict' | 'failed';
 export type PlanningBoardExpectedVersions = {
-  sourceRevision: string;
+  sourceRevision?: string;
+  expectedManualArrivalDate?: string | null;
+  expectedFirstProcessState?: GrindingPlanningBoardFirstProcessArrivalRequest['state'];
+  expectedSeibanOrder?: string[];
+  expectedAlternatePartKeys?: string[];
+  expectedUncheckedFseibans?: string[];
+  expectedCountingStartedAt?: string;
+  expectedCompleted?: boolean;
+  expectedMountedResourceCd?: string | null;
   items: GrindingPlanningBoardItemReference[];
   laneRevisions?: GrindingPlanningBoardLaneRevisions;
 };
 export type PlanningBoardOperationRequest =
+  | { operationType: 'resource-move'; payload: GrindingPlanningBoardResourceMoveRequest }
+  | { operationType: 'overrides'; payload: GrindingPlanningBoardOverridesRequest }
+  | { operationType: 'seiban-checks'; payload: GrindingPlanningBoardSeibanChecksRequest }
+  | { operationType: 'seiban-order'; payload: GrindingPlanningBoardSeibanOrderRequest & { addByDueDate?: boolean } }
+  | { operationType: 'arrival'; payload: GrindingPlanningBoardArrivalRequest & { recorded: boolean } }
+  | { operationType: 'first-process-arrival'; payload: GrindingPlanningBoardFirstProcessArrivalRequest }
+  | { operationType: 'mount-timing'; payload: GrindingPlanningBoardMountTimingRequest }
+  | { operationType: 'completion'; payload: GrindingPlanningBoardArrivalRequest & { laneCategory?: GrindingPlanningBoardCategory; rowId: string; intent: 'complete' | 'incomplete'; expectedCompleted: boolean; overrideVersion: number } }
   | { operationType: 'rank'; payload: GrindingPlanningBoardRankRequest }
   | { operationType: 'pins'; payload: GrindingPlanningBoardPinsRequest }
   | { operationType: 'resource-order'; payload: GrindingPlanningBoardResourceOrderRequest }

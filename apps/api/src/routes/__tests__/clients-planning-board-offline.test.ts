@@ -19,7 +19,7 @@ import { registerClientCoreRoutes } from '../clients/core.js';
 async function server() {
   const app = Fastify();
   app.setErrorHandler((error, _request, reply) => {
-    reply.code(error instanceof ZodError ? 400 : 500).send({ message: error.message });
+    reply.code(error instanceof ZodError ? 400 : 500).send({ message: error instanceof Error ? error.message : String(error) });
   });
   await registerClientCoreRoutes(app);
   return app;
@@ -68,7 +68,7 @@ describe('client planning board offline flag', () => {
       const response = await app.inject({ url: '/api/mobile-placement/client-capabilities', headers: { 'x-client-key': 'private-key' } });
       expect(response.statusCode).toBe(200);
       expect(response.json().planningBoardSiteKey).toBe(value === false ? 'sendai' : undefined);
-      expect(response.json().planningBoardSupportedOperations).toEqual(['resource-order/bulk', 'resource-order', 'rank', 'pins']);
+      expect(response.json().planningBoardSupportedOperations).toEqual(['resource-order/bulk', 'resource-order', 'rank', 'pins', 'resource-move', 'overrides', 'seiban-checks', 'seiban-order', 'arrival', 'first-process-arrival', 'mount-timing', 'completion']);
       expect(response.json()).toMatchObject({ planningBoardOfflineEnabled: value === true, localOperationEnabled: value === false });
     } finally { await app.close(); }
     expect(device.findUniqueOrThrow).toHaveBeenCalledWith(expect.objectContaining({ where: { id: 'device-1' }, select: expect.objectContaining({ planningBoardOfflineEnabled: true, localOperationEnabled: true }) }));

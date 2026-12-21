@@ -18,12 +18,14 @@
 - [x] (2026-12-21 07:12Z) PR 2 の順位系4経路に操作台帳と競合分類を追加した。実 PostgreSQL での並行送信・ロールバック・テスト加工レーンを含む関連5ファイル255件が合格した。レビュー修正後、実 PostgreSQL を含む対象3ファイル205件と API 型検査（`tsc --noEmit -p tsconfig.build.json`）が合格した。
 - [x] (2026-12-21 09:55Z) PR 3 の順位系4操作の端末保存・投影・再送・保留通知と台帳整理を実装した。共有パッケージのビルド、API と Web の型検査、Web 対象14ファイル146件、API 対象4ファイル20件が合格した。専用 PostgreSQL 接続が必要な10件はスキップした。
 - [ ] PR 3 の実機で圏外再起動、複数タブからの復帰、別端末変更時の保留を確認する。
-- [ ] PR 4 で資源移動から通常完了までを追加する。
+- [x] (2026-12-21 13:00Z) PR 4 のローカル実装で、資源移動・取付・投入・製番・到着・計時・通常行完了と戻しを Outbox と操作台帳に接続し、独立二重レビュー（Fable + Codex）の指摘を反映した。Web 対象 4 ファイル 54 件と分離した PostgreSQL での API 対象 3 ファイル 22 件がスキップなしで成功した。
 - [ ] PR 5 で構造変更と設定変更を追加する。
 - [ ] PR 6 で競合解決と全経路の試験を完了する。
 - [ ] integrationPending。各 PR または代替変更、必須 CI（自動検査）、main への取り込みと取り込み後の検証、作業ツリー整理、本番反映の証跡は未取得。
 
 ## Surprises & Discoveries
+
+- PR 4 では取付だけの変更が従来のレーン照合対象から外れ、計時補正の例外も従来は警告で終了することを確認した。操作 ID 付きの変更では取付も照合し、期待状態付き完了の補正失敗は再送できるよう全体を取り消す。
 
 - Observation: ローカル運用の解除時は表示用 IndexedDB がデータベースごと削除される。また、圏外の frozen は再取得の抑制にも使われる。
   Evidence: `usePlanningBoardOfflineConfig.ts` の `clearPlanningBoardLocalSnapshots()` と `planningBoardOfflineQueries.ts` の再取得条件を確認した。操作と復旧基準は別 DB に保存し、対象端末の編集表示だけを固定から外した。
@@ -38,6 +40,9 @@
   Evidence: `usePlanningBoardWriteQueue.ts` の `PlanningBoardWrite` 型は `apply`・`save`・`onSaved` などの関数を保持し、アンマウント時に `discard()` される。`planningBoardOfflineContext.tsx` の `frozenDisplay` と `useFrozenValue()` が圏外時の画面表示を固定している。
 
 ## Decision Log
+
+- Decision: PR 4 の通常行完了は行 ID も要求ハッシュに含め、ロック取得後に完了状態・項目版を照合する。完了・計時補正・台帳を同時に確定し、学習イベントは確定後に記録する。製番の自動分割は初回成功時だけ起動する。
+- Decision: 対応種別が減った場合はその操作と依存操作を保存したままにする。製番変更は拠点内で順序を保ち、ほかは項目とレーンの重なりを使う。未送信の後続だけを確定応答で更新し、計時補正では利用者が動かした時間差を保つ。
 
 - Decision: PR 3 は `kiosk-planning-board-outbox` に端末区画ごとの連番・操作・確定基準をまとめて保存する。送信時は毎回 capabilities の拠点と対応種別を照合し、先行操作の成功応答で該当する未送信操作の期待版を進める。競合・要修正の操作を比較・解決する UI は PR 6 で導入するため、PR 6 完了前に本番端末で `localOperationEnabled` を有効化しない。
   Rationale: 無効化や応答消失で操作を失わず、未確認の再取得結果で他端末の変更を上書きしないため。Web Locks 非対応時の排他は同一 JavaScript 実行環境内に限られる。

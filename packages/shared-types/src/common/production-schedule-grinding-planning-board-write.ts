@@ -207,6 +207,7 @@ export interface GrindingPlanningBoardResourceOrderResponse {
 
 export interface GrindingPlanningBoardSeibanOrderRequest {
   process: GrindingPlanningBoardProcess;
+  expectedSeibanOrder?: string[];
   expectedUncheckedFseibans?: string[];
   sourceRevision: string;
   fseibans: string[];
@@ -214,6 +215,8 @@ export interface GrindingPlanningBoardSeibanOrderRequest {
 
 export interface GrindingPlanningBoardSeibanChecksRequest {
   process: GrindingPlanningBoardProcess;
+  expectedAlternatePartKeys?: string[];
+  expectedSeibanOrder?: string[];
   expectedUncheckedFseibans?: string[];
   sourceRevision: string;
   uncheckedFseibans: string[];
@@ -244,6 +247,7 @@ export function reorderAlternatePartKeys(current: readonly string[], requested: 
 }
 
 export interface GrindingPlanningBoardSeibanChecksResponse {
+  seibanOrder?: string[];
   sourceRevision: string;
   uncheckedFseibans: string[];
   alternatePartKeys?: string[];
@@ -257,6 +261,7 @@ export interface GrindingPlanningBoardResourceCapacityRequest {
 }
 
 export interface GrindingPlanningBoardArrivalRequest {
+  expectedManualArrivalDate?: string | null;
   dueSource?: 'excel' | 'scaw';
   itemId: string;
   itemRevision: string;
@@ -264,6 +269,7 @@ export interface GrindingPlanningBoardArrivalRequest {
 }
 
 export interface GrindingPlanningBoardFirstProcessArrivalRequest extends GrindingPlanningBoardArrivalRequest {
+  expectedFirstProcessState?: GrindingPlanningBoardFirstProcessState;
   state: GrindingPlanningBoardFirstProcessState;
 }
 

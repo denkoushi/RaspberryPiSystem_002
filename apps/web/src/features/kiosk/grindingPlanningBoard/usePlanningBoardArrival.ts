@@ -8,10 +8,11 @@ import { isPlanningBoardWriteConflict, planningBoardStaleWriteMessage } from './
 
 import type { GrindingPlanningBoardFirstProcessState, GrindingPlanningBoardItem, GrindingPlanningBoardResponse } from '@raspi-system/shared-types';
 
+type LocalBase = import('./offline/planningBoardOutbox').Confirmed;
 type CancelEntry = { siteKey: string; arrived: boolean; savedWith?: GrindingPlanningBoardResponse; newerResponse?: boolean };
 
-export function usePlanningBoardArrival(data: GrindingPlanningBoardResponse | undefined, _nowMs: number, dueSource?: 'excel' | 'scaw', onConflict?: (message: string) => Promise<void>) {
-  const { gate, snapshot, enabled, refreshRead, restored } = usePlanningBoardOffline();
+export function usePlanningBoardArrival(data: GrindingPlanningBoardResponse | undefined, _nowMs: number, dueSource?: 'excel' | 'scaw', onConflict?: (message: string) => Promise<void>, base?: LocalBase) {
+  const { gate, localOperationEnabled, outbox, snapshot, enabled, refreshRead, restored } = usePlanningBoardOffline();
   useLayoutEffect(() => { if (enabled && snapshot.phase === 'online') { setOverlay(new Map()); setFirstProcessOverlay(new Map()); setCancelOverlay(new Map()); } }, [enabled, snapshot.phase]);
   const { arrivalFilterEnabled: localFilter, toggleArrivalFilter: toggleLocal } = usePersistedArrivalFilter('kiosk-planning-board-arrival-filter');
   const [arrivalFilterEnabled, changeFilter] = useRestoredOverride(restored?.display.arrivalFilterEnabled, localFilter,
@@ -79,11 +80,17 @@ export function usePlanningBoardArrival(data: GrindingPlanningBoardResponse | un
     return false;
   };
   const changeFirstProcessArrival = async (item: GrindingPlanningBoardItem, state: GrindingPlanningBoardFirstProcessState) => {
-    if (!gate.attempt()) return false;
+    if (!gate.attemptLocal()) return false;
     const generation = gate.generation();
     if (item.standardHoursMissing || pending.current || !siteKey) return false;
     pending.current = true;
     try {
+      if (localOperationEnabled) {
+        if (!base || !outbox) return false;
+        await outbox.enqueue({ ...base, operationType: 'first-process-arrival', targetIds: [item.itemId],
+          payload: { dueSource, itemId: item.itemId, itemRevision: item.itemRevision, overrideVersion: item.version, expectedFirstProcessState: item.firstProcessState ?? null, state } });
+        return true;
+      }
       const result = await gate.run(() => firstProcessMutation.mutateAsync({ itemId: item.itemId, itemRevision: item.itemRevision,
         overrideVersion: item.version, state }));
       if (generation !== gate.generation()) return false;
@@ -99,14 +106,20 @@ export function usePlanningBoardArrival(data: GrindingPlanningBoardResponse | un
     } finally { pending.current = false; }
   };
   const changeArrival = async (item: GrindingPlanningBoardItem, recorded: boolean) => {
-    if (!gate.attempt()) return false;
+    if (!gate.attemptLocal()) return false;
     const generation = gate.generation();
     if (item.standardHoursMissing || pending.current || !siteKey) return false;
     pending.current = true;
-    const cancel = !recorded && item.arrivedWithoutManual !== undefined ? { siteKey, arrived: item.arrivedWithoutManual } : undefined;
+    const cancel = !localOperationEnabled && !recorded && item.arrivedWithoutManual !== undefined ? { siteKey, arrived: item.arrivedWithoutManual } : undefined;
     if (cancel) updateCancel(item.itemId, cancel);
     let saved = false;
     try {
+      if (localOperationEnabled) {
+        if (!base || !outbox) return false;
+        await outbox.enqueue({ ...base, operationType: 'arrival', targetIds: [item.itemId],
+          payload: { dueSource, itemId: item.itemId, itemRevision: item.itemRevision, overrideVersion: item.version, expectedManualArrivalDate: item.manualArrivalDate ?? null, recorded } });
+        return true;
+      }
       const result = await gate.run(() => mutation.mutateAsync({ itemId: item.itemId, itemRevision: item.itemRevision,
         overrideVersion: item.version, recorded }));
       if (generation !== gate.generation()) return false;

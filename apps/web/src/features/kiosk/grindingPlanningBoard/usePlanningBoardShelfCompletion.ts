@@ -157,7 +157,7 @@ export function usePlanningBoardShelfCompletion(params: KioskGrindingPlanningBoa
   const ids = useMemo(() => new Set(visibleBlinks.map(item => item.itemId)), [visibleBlinks]);
   const dismiss = useCallback((id?: string) => {
     const selected = id === undefined ? visibleBlinks : visibleBlinks.filter(item => item.itemId === id);
-    if (!selected.length || !gate.attempt()) return;
+    if (!selected.length || !gate.attemptLocal()) return;
     setDismissed(current => new Set([...current, ...selected.map(blinkEvent)]));
     void (async () => {
       for (let offset = 0; offset < selected.length; offset += GRINDING_PLANNING_BOARD_BLINK_DISMISS_ITEM_LIMIT) {

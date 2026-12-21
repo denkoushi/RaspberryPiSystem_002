@@ -170,7 +170,7 @@ export const processSchema = z.preprocess(value => {
 }, z.enum(GRINDING_PLANNING_BOARD_PROCESSES));
 export const orderBodySchema = z.object({
   process: processSchema,
-  sourceRevision: sourceRevisionSchema, expectedUncheckedFseibans,
+  sourceRevision: sourceRevisionSchema, expectedSeibanOrder: expectedUncheckedFseibans, expectedUncheckedFseibans,
   fseibans: z.array(z.string().min(1).max(100))
 });
 

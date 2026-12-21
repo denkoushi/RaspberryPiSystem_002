@@ -24,12 +24,12 @@ export function boardOperation(header: unknown, siteKey: string, clientDeviceId:
   }
   if (!clientDeviceId) throw new ApiError(403, '端末を確認できません');
   const body = validatedBody as BoardRevisionInput & { targetItemId?: string; targetItemRevision?: string };
-  const expected = revisionMap(body);
+  const expected = revisionMap(body, true);
   // Rank/pin writes can legitimately ignore a stale board version. Only the
   // mixed-lane writer increments it, and supplies its locked pre-write value.
-  delete expected.board;
+  if (!request.operationType.startsWith('seiban-')) delete expected.board;
   if (body.targetItemId && body.targetItemRevision) expected['item:' + body.targetItemId] = body.targetItemRevision;
-  return { expected, siteKey, clientDeviceId, operationId: header, operationType: request.operationType,
+  return { expected, process: body.process, siteKey, clientDeviceId, operationId: header, operationType: request.operationType,
     routePath: request.routePath, requestHash: operationHash(request), replayed: false, responseStatus: 200 };
 }
 
@@ -46,7 +46,7 @@ export async function replayOrWrite<T>(op: BoardOperation, write: (op: BoardOper
 }
 
 export async function classifyBoardError(error: unknown, op: BoardOperation): Promise<never> {
-  if (!(error instanceof ApiError) || error.statusCode !== 409) throw error;
+  if (!(error instanceof ApiError) || (error.statusCode !== 409 && error.statusCode !== 400)) throw error;
   const conflict: PlanningBoardConflictDetails = { kind: classifyPlanningBoardConflict(error.code), origin: 'unknown' };
   if (conflict.kind === 'version_conflict' && error instanceof BoardRevisionError && !error.target.startsWith('lane:')) {
     const latest = await prisma.productionScheduleGrindingPlanningBoardOperationLedger.findFirst({

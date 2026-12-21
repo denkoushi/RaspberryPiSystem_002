@@ -2,7 +2,8 @@ import { readSeibanRegistrationDates } from '../grinding-planning-board-seiban-c
 import { insertSeibansByDate } from './seiban-order.js';
 import { assertSeibanWriteRevision } from './seiban-write-revision.js';
 import { GRINDING_PLANNING_BOARD_PROCESSES, alternateOrderUnchanged, reorderAlternatePartKeys } from '@raspi-system/shared-types';
-import { Prisma } from '@prisma/client';
+import { boardTransaction, type BoardOperation } from './board-transaction.js';
+import type { Prisma } from '@prisma/client';
 import type { GrindingPlanningBoardProcess, GrindingPlanningBoardSeibanOrderRequest, GrindingPlanningBoardSeibanChecksRequest, GrindingPlanningBoardSeibanChecksResponse } from '@raspi-system/shared-types';
 import { ApiError } from '../../../lib/errors.js';
 import { rethrowWriteConflict } from '../../../lib/serialization-failure.js';
@@ -58,44 +59,47 @@ export async function saveSeibanOrderInTransaction(
   return saveProcesses(client, current, changes);
 }
 
-export async function updateGrindingPlanningBoardSeibanChecks(params: GrindingPlanningBoardSeibanChecksRequest & { siteKey: string; alternateChange?: AlternateChange }): Promise<GrindingPlanningBoardSeibanChecksResponse> {
+export async function updateGrindingPlanningBoardSeibanChecks(params: GrindingPlanningBoardSeibanChecksRequest & { siteKey: string; alternateChange?: AlternateChange }, op?: BoardOperation): Promise<GrindingPlanningBoardSeibanChecksResponse> {
   await ensurePlanningBoardState(params.siteKey);
   try {
-    const state = await prisma.$transaction(async (client) => {
-      const locked = await lockState(client, params.siteKey);
-      const current = planningState(locked, locked.processStates, params.process);
-      await assertSeibanWriteRevision(client, current, params);
-      const save = (patch: Partial<PlanningProcessState>) => saveProcesses(client, current, {
-        [params.process]: patch
-      });
-      if (params.alternateOrder) {
-        const previous = stateAlternatePartKeys(current);
-        if (params.alternateOrder.expectedKeys && !alternateOrderUnchanged(previous, params.alternateOrder.expectedKeys)) {
-          throw new ApiError(409, '交互の並びが更新されています。再読み込みしてください', undefined, 'STALE_PLANNING_BOARD_ORDER');
+    return await boardTransaction(op, async (client) => {
+      const apply = async () => {
+        const locked = await lockState(client, params.siteKey);
+        const current = planningState(locked, locked.processStates, params.process);
+        await assertSeibanWriteRevision(client, current, params);
+        const save = (patch: Partial<PlanningProcessState>) => saveProcesses(client, current, {
+          [params.process]: patch
+        });
+        if (params.alternateOrder) {
+          const previous = stateAlternatePartKeys(current);
+          if (params.alternateOrder.expectedKeys && !alternateOrderUnchanged(previous, params.alternateOrder.expectedKeys)) {
+            throw new ApiError(409, '交互の並びが更新されています。再読み込みしてください', undefined, 'STALE_PLANNING_BOARD_ORDER');
+          }
+          const alternatePartKeys = reorderAlternatePartKeys(previous, params.alternateOrder.keys, stateOrder(current));
+          if (alternatePartKeys.every((key, index) => key === previous[index])) return current;
+          return save({ alternatePartKeys });
         }
-        const alternatePartKeys = reorderAlternatePartKeys(previous, params.alternateOrder.keys, stateOrder(current));
-        if (alternatePartKeys.every((key, index) => key === previous[index])) return current;
-        return save({ alternatePartKeys });
-      }
-      if (params.alternateChange) {
-        const registered = new Set(stateOrder(current));
-        const previous = stateAlternatePartKeys(current);
-        const keys = new Set(previous);
-        for (const key of params.alternateChange.keys) {
-          if (!registered.has(JSON.parse(key)[0])) continue;
-          if (params.alternateChange.checked) keys.add(key);
-          else keys.delete(key);
+        if (params.alternateChange) {
+          const registered = new Set(stateOrder(current));
+          const previous = stateAlternatePartKeys(current);
+          const keys = new Set(previous);
+          for (const key of params.alternateChange.keys) {
+            if (!registered.has(JSON.parse(key)[0])) continue;
+            if (params.alternateChange.checked) keys.add(key);
+            else keys.delete(key);
+          }
+          if (keys.size === previous.length) return current;
+          return save({ alternatePartKeys: [...keys] });
         }
-        if (keys.size === previous.length) return current;
-        return save({ alternatePartKeys: [...keys] });
-      }
-      const requested = new Set(normalizeUniqueFseibans(params.uncheckedFseibans));
-      const uncheckedFseibans = stateOrder(current).filter((fseiban) => requested.has(fseiban));
-      if (!current.legacyUnchecked && JSON.stringify(current.uncheckedFseibans) === JSON.stringify(uncheckedFseibans)) return current;
-      return save({ uncheckedFseibans });
-    }, { isolationLevel: Prisma.TransactionIsolationLevel.ReadCommitted });
-    const { uncheckedFseibans, alternatePartKeys } = state.processStates[params.process];
-    return { sourceRevision: boardRevision(state), uncheckedFseibans, alternatePartKeys };
+        const requested = new Set(normalizeUniqueFseibans(params.uncheckedFseibans));
+        const uncheckedFseibans = stateOrder(current).filter((fseiban) => requested.has(fseiban));
+        if (!current.legacyUnchecked && JSON.stringify(current.uncheckedFseibans) === JSON.stringify(uncheckedFseibans)) return current;
+        return save({ uncheckedFseibans });
+      };
+      const state = await apply();
+      const { seibanOrder, uncheckedFseibans, alternatePartKeys } = state.processStates[params.process];
+      return { sourceRevision: boardRevision(state), ...(op ? { seibanOrder } : {}), uncheckedFseibans, alternatePartKeys };
+    });
   } catch (error) {
     rethrowWriteConflict(error, 'STALE_PLANNING_BOARD_ORDER', undefined, { uniqueViolation: true });
   }
@@ -104,7 +108,7 @@ export async function updateGrindingPlanningBoardSeibanChecks(params: GrindingPl
 export async function updateGrindingPlanningBoardSeibanOrder(params: GrindingPlanningBoardSeibanOrderRequest & {
   siteKey: string;
   newUncheckedFseibans?: readonly string[]; recheckedFseibans?: ReadonlySet<string>; addByDueDate?: boolean;
-}, saveImportProgress?: (client: Prisma.TransactionClient) => Promise<void>): Promise<GrindingPlanningBoardSeibanChecksResponse & { seibanOrder: string[] }> {
+}, saveImportProgress?: (client: Prisma.TransactionClient) => Promise<void>, op?: BoardOperation): Promise<GrindingPlanningBoardSeibanChecksResponse & { seibanOrder: string[] }> {
   const requested = normalizeUniqueFseibans(params.fseibans);
   const rows = await readWinnerRowsByFseibans(prisma, requested);
   const known = new Set(rows.map((row) => valueAsString(asRowData(row.rowData), 'FSEIBAN')).filter(Boolean));
@@ -116,7 +120,7 @@ export async function updateGrindingPlanningBoardSeibanOrder(params: GrindingPla
     ? await readSeibanRegistrationDates(prisma, [...new Set([...existingOrder, ...requested])])
     : null;
   try {
-    const state = await prisma.$transaction(async (client) => {
+    return await boardTransaction(op, async (client) => {
       const locked = await lockState(client, params.siteKey);
       const current = planningState(locked, locked.processStates, params.process);
       await assertSeibanWriteRevision(client, current, params);
@@ -128,13 +132,12 @@ export async function updateGrindingPlanningBoardSeibanOrder(params: GrindingPla
         const additions = requested.filter((fseiban) => !present.has(fseiban));
         if (additions.length > 0) insertSeibansByDate(nextOrder, additions, dates);
       }
-      const saved = await saveSeibanOrderInTransaction(client, current, { [params.process]: nextOrder }, params.newUncheckedFseibans, params.recheckedFseibans);
+      const state = await saveSeibanOrderInTransaction(client, current, { [params.process]: nextOrder }, params.newUncheckedFseibans, params.recheckedFseibans);
       // Commit the recheck and its retry checkpoint together.
       await saveImportProgress?.(client);
-      return saved;
-    }, { isolationLevel: Prisma.TransactionIsolationLevel.ReadCommitted });
-    const { seibanOrder, uncheckedFseibans, alternatePartKeys } = state.processStates[params.process];
-    return { sourceRevision: boardRevision(state), seibanOrder, uncheckedFseibans, alternatePartKeys };
+      const { seibanOrder, uncheckedFseibans, alternatePartKeys } = state.processStates[params.process];
+      return { sourceRevision: boardRevision(state), seibanOrder, uncheckedFseibans, alternatePartKeys };
+    });
   } catch (error) {
     rethrowWriteConflict(error, 'STALE_PLANNING_BOARD_ORDER', undefined, { uniqueViolation: true });
   }

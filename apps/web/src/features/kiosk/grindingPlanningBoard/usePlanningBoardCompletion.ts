@@ -22,6 +22,7 @@ import type { GrindingPlanningBoardCategory, GrindingPlanningBoardItem, Grinding
 import type { RefObject } from 'react';
 
 type Options = {
+  localBase?: import('./offline/planningBoardOutbox').Confirmed;
   data: KioskGrindingPlanningBoardProgressiveResult['data'];
   boardQuery: Pick<KioskGrindingPlanningBoardProgressiveResult, 'isPlaceholderData'> & Partial<Pick<KioskGrindingPlanningBoardProgressiveResult, 'scopeReady'>>;
   category: GrindingPlanningBoardCategory;
@@ -46,8 +47,8 @@ type Options = {
 };
 
 export function usePlanningBoardCompletion({ data, boardQuery, category, plant, scheduleSource = 'both', queuedItems, applyArrival, status, interactionLocked, bulkReady, writePending,
-  runItemWrite, hasPendingItem, exclusiveItemIds, currentItemsRef, completePiece, completePieceOp, saveMount, notify, onCompleted, onIncomplete }: Options) {
-  const { gate, snapshot, enabled } = usePlanningBoardOffline();
+  localBase, runItemWrite, hasPendingItem, exclusiveItemIds, currentItemsRef, completePiece, completePieceOp, saveMount, notify, onCompleted, onIncomplete }: Options) {
+  const { gate, localOperationEnabled, outbox, snapshot, enabled } = usePlanningBoardOffline();
   const latestDataRef = useRef(data);
   useLayoutEffect(() => { latestDataRef.current = data; }, [data]);
   useLayoutEffect(() => { if (enabled && snapshot.recoveredUntil !== null) { setCompletionOverlay(new Map()); setCompletionPendingParentIds(new Set()); setCompletionPendingItemIds(new Set()); } }, [enabled, snapshot.recoveredUntil]);
@@ -80,7 +81,7 @@ export function usePlanningBoardCompletion({ data, boardQuery, category, plant, 
     });
   }, [data, boardQuery.isPlaceholderData]);
   const saveMountState = useCallback(async (item: GrindingPlanningBoardItem, resourceCd: string, decide: (mountedResourceCd: string | null | undefined) => { mountedResourceCd: string | null; palletNo?: number } | null) => {
-    if (!gate.attempt()) return;
+    if (!gate.attemptLocal()) return;
     const data = latestDataRef.current;
     const current = currentItemsRef.current.find((candidate) => candidate.itemId === item.itemId);
     if (!saveMount || !data || !current || !planningBoardCanMount(category, data.resourceCategories, current) || current.effectiveResourceCd !== resourceCd ||
@@ -96,6 +97,16 @@ export function usePlanningBoardCompletion({ data, boardQuery, category, plant, 
     setMountPendingIds(new Set(mountPending.current));
     let saved = false;
     try {
+      if (localOperationEnabled) {
+        if (!outbox || !localBase || !data.laneRevisions?.[resourceCd]) return;
+        await outbox.enqueue({ ...localBase, targetIds: [item.itemId], operationType: 'overrides', payload: {
+          sourceRevision: data.sourceRevision, dueSource: localBase.dueSource as 'excel' | 'scaw', laneCategory: category,
+          laneRevisions: { [resourceCd]: data.laneRevisions[resourceCd] },
+          items: [{ itemId: item.itemId, itemRevision: current.itemRevision, overrideVersion: current.version,
+            expectedMountedResourceCd: current.mountedResourceCd ?? null, mountedResourceCd, mountedPalletNo: palletNo ?? null }]
+        } });
+        return;
+      }
       const optimistic = await runItemWrite(current, async ({ sourceRevision, item: latestItem }) => {
         const target = latestItem(current);
         if (target.isCompleted || target.effectiveResourceCd !== resourceCd) throw new Error('Mount target changed');
@@ -125,7 +136,7 @@ export function usePlanningBoardCompletion({ data, boardQuery, category, plant, 
         return next;
       });
     }
-  }, [category, currentItemsRef, gate, interactionLocked, mountOverlay, notify, runItemWrite, saveMount]);
+  }, [localBase, localOperationEnabled, outbox, category, currentItemsRef, gate, interactionLocked, mountOverlay, notify, runItemWrite, saveMount]);
   const toggleMount = useCallback((item: GrindingPlanningBoardItem, resourceCd: string) =>
     saveMountState(item, resourceCd, (mounted) => ({ mountedResourceCd: mounted === resourceCd ? null : resourceCd })), [saveMountState]);
   const setMountPallet = useCallback((item: GrindingPlanningBoardItem, resourceCd: string, palletNo: number) =>
@@ -178,7 +189,7 @@ export function usePlanningBoardCompletion({ data, boardQuery, category, plant, 
     });
   }, [data, boardQuery.isPlaceholderData, completionPendingItemIds]);
   const toggleCompletion = useCallback(async (item: GrindingPlanningBoardItem, intent: 'complete' | 'incomplete', opNo?: number) => {
-    if (!gate.attempt()) return;
+    if (item.kind === 'piece' ? !gate.attempt() : !gate.attemptLocal()) return;
     const data = latestDataRef.current;
     const generation = gate.generation();
     const currentItem = currentItemsRef.current.find((candidate) => candidate.itemId === item.itemId) ?? item;
@@ -211,6 +222,17 @@ export function usePlanningBoardCompletion({ data, boardQuery, category, plant, 
       }));
     };
     try {
+      if (localOperationEnabled && currentItem.kind !== 'piece') {
+        if (!outbox || !localBase) return;
+        await outbox.enqueue({ ...localBase, targetIds: [item.itemId], operationType: 'completion', payload: {
+          rowId: currentItem.sourceRowId, itemId: item.itemId, itemRevision: currentItem.itemRevision,
+          overrideVersion: currentItem.version, expectedCompleted: currentItem.isCompleted, intent,
+          dueSource: localBase.dueSource as 'excel' | 'scaw'
+        } });
+        if (intent === 'complete') onCompleted({ ...currentItem, isCompleted: true, mountedResourceCd: null });
+        else onIncomplete();
+        return;
+      }
       let savedItem = currentItem;
       if (currentItem.kind === 'piece' && currentItem.pieceId && currentItem.pieceSetVersion != null) {
         const response = await runItemWrite(currentItem, ({ item: latestItem }) => {
@@ -283,7 +305,7 @@ export function usePlanningBoardCompletion({ data, boardQuery, category, plant, 
       setCompletionPendingItemIds(new Set(completionPendingRef.current));
       }
     }
-  }, [interactionLocked, category, plant, scheduleSource, setCompletionAsync, completePiece, completePieceOp, queryClient, notify, onCompleted, onIncomplete, runItemWrite, hasPendingItem, currentItemsRef, gate]);
+  }, [localBase, localOperationEnabled, outbox, interactionLocked, category, plant, scheduleSource, setCompletionAsync, completePiece, completePieceOp, queryClient, notify, onCompleted, onIncomplete, runItemWrite, hasPendingItem, currentItemsRef, gate]);
   const clearPieceCompletion = useCallback((parentItemId: string) => {
     setCompletionOverlay((current) => new Map([...current].filter(([, overlay]) =>
       overlay.item.itemId !== parentItemId && (overlay.item.kind !== 'piece' || overlay.item.parentItemId !== parentItemId))));

@@ -138,8 +138,9 @@ function resolveResourceChange<S extends ResourceSeen>(seen: S, request: Pick<Gr
 
 /** A move or removal drops the mount, so it carries the mount the user saw; a screen that missed another screen's mount is refused instead of erasing it. */
 export function withExpectedMount<T extends Pick<GrindingPlanningBoardOverrideItemRequest, 'mountedResourceCd' | 'resourceCd' | 'entered' | 'expectedMountedResourceCd'>>(
-  request: T, seen: ResourceSeen & { mountedResourceCd?: string | null }
+  request: T, seen: ResourceSeen & { mountedResourceCd?: string | null }, requireExpected = false
 ): T & { expectedMountedResourceCd?: string | null } {
+  if (requireExpected && request.expectedMountedResourceCd === undefined) return { ...request, expectedMountedResourceCd: seen.mountedResourceCd ?? null };
   if (request.mountedResourceCd !== undefined || request.expectedMountedResourceCd !== undefined) return request;
   const { resourceChanged } = resolveResourceChange(seen, request);
   if (!resourceChanged && request.entered !== false) return request;

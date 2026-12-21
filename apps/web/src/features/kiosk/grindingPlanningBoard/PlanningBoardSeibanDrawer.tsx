@@ -239,7 +239,7 @@ export function PlanningBoardSeibanDrawer({
     });
   }, []);
 
-  const registerSelectedCandidates = () => gate.attempt() ? runCandidateRegistration(async () => {
+  const registerSelectedCandidates = () => gate.attemptLocal() ? runCandidateRegistration(async () => {
     if (selectedCandidateCount === 0 || orderDisabled) return;
     const fseibans = selectedCandidatesForRegistration.map((candidate) => candidate.fseiban);
     const generation = gate.generation(); const saved = await onRegisterMany(fseibans);
@@ -489,7 +489,7 @@ export function PlanningBoardSeibanDrawer({
                 setRegistrationError(null);
               }}
               onRegister={async (value) => {
-                if (!gate.attempt()) return false;
+                if (!gate.attemptLocal()) return false;
                 const generation = gate.generation(); const saved = await onRegister(value);
                 if (generation !== gate.generation()) return false;
                 if (!saved) setRegistrationError('製番を登録できませんでした。入力値・重複・登録上限を確認してください。');
