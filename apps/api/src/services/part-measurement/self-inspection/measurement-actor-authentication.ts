@@ -7,7 +7,7 @@ import type { SelfInspectionRegistrationRequirementPolicy } from '../self-inspec
 
 export type MeasurementActorAuthenticationInput = (
   | { employeeTagUid: string; measurementMode: 'operator' | 'inspector' }
-  | { employeeId: string; measurementMode: 'operator' }
+  | { employeeId: string; measurementMode: 'operator' | 'inspector' }
 ) & { clientDeviceId?: string | null };
 
 export type MeasurementActorAuthenticationContext = {

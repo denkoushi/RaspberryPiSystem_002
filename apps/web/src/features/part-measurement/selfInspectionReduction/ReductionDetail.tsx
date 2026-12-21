@@ -20,6 +20,7 @@ import {
 } from './selfInspectionReductionViewModel';
 
 export type ReductionApprovalState = {
+  picker?: React.ReactNode;
   armed: boolean;
   pending: boolean;
   message: string | null;
@@ -179,7 +180,7 @@ export function ReductionDetail({
         </div>
       </div>
 
-      {approval.armed ? (
+      {approval.armed ? approval.picker ?? (
         <NfcPrompt
           action={
             <button type="button" className={clsx(kioskButtonClass, 'h-10 px-3 text-[15px]')} onClick={approval.onCancel}>

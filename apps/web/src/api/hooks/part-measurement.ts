@@ -399,15 +399,8 @@ export function useResolveSelfInspectionRecordApprovalApprover() {
 export function useApproveSelfInspectionRecordApproval() {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: ({
-      sessionId,
-      approverEmployeeTagUid,
-      comment
-    }: {
-      sessionId: string;
-      approverEmployeeTagUid: string;
-      comment?: string | null;
-    }) => approveSelfInspectionRecordApproval(sessionId, { approverEmployeeTagUid, comment }),
+    mutationFn: ({ sessionId, ...body }: { sessionId: string } & Parameters<typeof approveSelfInspectionRecordApproval>[1]) =>
+      approveSelfInspectionRecordApproval(sessionId, body),
     onSuccess: (session) => {
       void queryClient.invalidateQueries({ queryKey: selfInspectionQueryKeys.recordApprovalsAll });
       void queryClient.invalidateQueries({ queryKey: selfInspectionQueryKeys.recordApprovalSession(session.id) });

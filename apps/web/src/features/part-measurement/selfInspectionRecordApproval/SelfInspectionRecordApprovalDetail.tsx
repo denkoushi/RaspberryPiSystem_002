@@ -32,10 +32,11 @@ import type {
 
 type ApprovalOperationProps = {
   approver: {
-    employeeCode: string;
+    employeeCode?: string;
     displayName: string;
-    nfcTagUid: string;
   } | null;
+  byName?: boolean;
+  picker?: React.ReactNode;
   operationActive: boolean;
   nfcReading: boolean;
   canStart: boolean;
@@ -402,8 +403,8 @@ function ApprovalPanel({
   return (
     <div className="grid gap-2 rounded border border-white/10 bg-slate-950/40 p-3 md:grid-cols-[1fr_auto]">
       <div>
-        <p className="text-sm font-semibold text-white/80">承認者NFC</p>
-        <p
+        <p className="text-sm font-semibold text-white/80">{operation.byName ? '承認者' : '承認者NFC'}</p>
+        {operation.picker ?? (operation.byName && !operation.approver ? null : <p
           className={clsx(
             'mt-1 rounded border px-3 py-2 text-sm',
             operation.approver
@@ -416,11 +417,11 @@ function ApprovalPanel({
           {operation.nfcReading
             ? '承認者タグを確認中です...'
             : operation.approver
-              ? `${operation.approver.employeeCode} ${operation.approver.displayName}`
+              ? [operation.approver.employeeCode, operation.approver.displayName].filter(Boolean).join(' ')
               : operation.operationActive
                 ? '社員タグをタッチしてください'
                 : '「承認を開始」を押すと社員タグを読み取れます'}
-        </p>
+        </p>)}
         {operation.statusMessage ? (
           <p className="mt-2 rounded border border-amber-400/40 bg-amber-500/15 px-3 py-2 text-sm text-amber-100">
             {operation.statusMessage}
@@ -440,7 +441,7 @@ function ApprovalPanel({
             キャンセル
           </Button>
         ) : null}
-        {!operation.approver ? (
+        {operation.picker ? null : !operation.approver ? (
           <Button
             type="button"
             disabled={!operation.canStart || operation.approvePending}

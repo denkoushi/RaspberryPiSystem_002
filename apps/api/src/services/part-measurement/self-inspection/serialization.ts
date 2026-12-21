@@ -72,6 +72,10 @@ export const listSessionsSummaryInclude = {
 } as const;
 
 export const recordApprovalSessionInclude = {
+  measurementOperations: {
+    where: { authentication: { employeeNfcTagUidSnapshot: null } },
+    select: { mode: true, entryIndex: true }
+  },
   template: { include: partMeasurementTemplateFullInclude },
   entries: {
     orderBy: { entryIndex: 'asc' },
@@ -480,6 +484,18 @@ function isSelfInspectionInspectorEntryRegistrationCompleteForPolicy(
   );
 }
 
+// 名前確認で入力した件・モードだけ、入力時と同じく計測機器を任意とする。
+function approvalEntryPolicy(
+  session: RecordApprovalSessionSource,
+  policy: SelfInspectionRegistrationRequirementPolicy,
+  entryIndex: number,
+  mode: 'OPERATOR' | 'INSPECTOR'
+) {
+  return policy.requireMeasuringInstrumentTag &&
+    session.measurementOperations?.some(op => op.mode === mode && op.entryIndex === entryIndex)
+    ? { requireMeasuringInstrumentTag: false } : policy;
+}
+
 export function buildRecordApprovalReadiness(
   session: RecordApprovalSessionSource,
   registrationPolicy: SelfInspectionRegistrationRequirementPolicy
@@ -530,7 +546,7 @@ export function buildRecordApprovalReadiness(
     if (
       !isSelfInspectionLotEntryRegistrationCompleteForPolicy(
         { ...entry, measuringInstrumentUsageCount: entry.instrumentUsages.length },
-        registrationPolicy
+        approvalEntryPolicy(session, registrationPolicy, slot.entryIndex, 'OPERATOR')
       )
     ) {
       incompleteRegistrationEntryCount += 1;
@@ -568,7 +584,7 @@ export function buildRecordApprovalReadiness(
       if (
         !isSelfInspectionInspectorEntryRegistrationCompleteForPolicy(
           inspectorEntry,
-          registrationPolicy
+          approvalEntryPolicy(session, registrationPolicy, slot.entryIndex, 'INSPECTOR')
         )
       ) {
         inspectorIncompleteRegistrationEntryCount += 1;
@@ -696,7 +712,7 @@ export function serializeRecordApprovalEntryDetail(
   const registrationComplete = entry
     ? isSelfInspectionLotEntryRegistrationCompleteForPolicy(
         { ...entry, measuringInstrumentUsageCount: entry.instrumentUsages.length },
-        registrationPolicy
+        approvalEntryPolicy(session, registrationPolicy, slot.entryIndex, 'OPERATOR')
       )
     : false;
   const state = !entry || !isConfirmed(entry.persistenceStatus) || hasMissingValue

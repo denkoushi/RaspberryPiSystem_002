@@ -233,18 +233,21 @@ export function useSelfInspectionSessionActions(sessionContext: ReturnType<typeo
     },
     [isEntryFreshnessPending, isInspectorMode, isSessionIdentityReady, session, sessionActionContext, sessionEmployeeGateReady]
   );
+  // On name-auth devices the worker picker itself is the gate; an NFC prompt would be wrong.
+  const reasonMessage = (reason: Parameters<typeof selfInspectionActionReasonMessage>[0]) =>
+    sessionContext.nameAuthDevice && reason === 'session_employee_gate' ? null : selfInspectionActionReasonMessage(reason);
   const completeActionHint = isInspectorMode
     ? completeActionState.enabled
       ? null
       : completeActionState.reason === 'session_employee_gate'
-        ? selfInspectionActionReasonMessage(completeActionState.reason)
+        ? reasonMessage(completeActionState.reason)
         : completeActionState.reason === 'pending_review'
           ? '測定者側でNGだった全測定点に最終OK／NGを入力してください。'
           : '検査員の必要件数をすべて保存すると最終判定を確定できます。'
-    : selfInspectionActionReasonMessage(completeActionState.reason);
+    : reasonMessage(completeActionState.reason);
   const saveReasonMessage = saveActionState.enabled
     ? null
-    : selfInspectionActionReasonMessage(saveActionState.reason);
+    : reasonMessage(saveActionState.reason);
   const visibleCompleteHint =
     (completeActionState.reason === 'record_approval_required' || (isInspectorMode && usesInspectorFinalJudgement))
       ? completeActionHint

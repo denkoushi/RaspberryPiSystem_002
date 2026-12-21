@@ -83,7 +83,9 @@ export function useUpdateKioskPortalCards(clientKey: string) {
   });
 }
 
-export function useKioskConfig(options: Pick<UseQueryOptions<KioskConfig>, 'notifyOnChangeProps'> = {}) {
+export function useKioskConfig<TData = KioskConfig>(
+  options: Pick<UseQueryOptions<KioskConfig, Error, TData>, 'notifyOnChangeProps' | 'select'> = {}
+) {
   return useQuery({
     queryKey: kioskQueryKeys.configAll,
     queryFn: getKioskConfig,

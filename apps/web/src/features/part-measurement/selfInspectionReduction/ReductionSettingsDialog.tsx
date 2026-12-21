@@ -55,6 +55,8 @@ export function ReductionSettingsDialog({
   approvers,
   pending,
   message,
+  byName,
+  picker,
   addArmed,
   onClose,
   onSave,
@@ -67,6 +69,8 @@ export function ReductionSettingsDialog({
   approvers: readonly SelfInspectionReductionApprover[];
   pending: boolean;
   message: string | null;
+  byName?: boolean;
+  picker?: React.ReactNode;
   addArmed: boolean;
   onClose: () => void;
   onSave: (policy: SelfInspectionReductionPolicy, password: string) => void;
@@ -189,7 +193,7 @@ export function ReductionSettingsDialog({
             ))}
             {approvers.length === 0 ? <li className="text-[#72849b]">未設定</li> : null}
           </ul>
-          {addArmed ? (
+          {addArmed ? picker ?? (
             <NfcPrompt
               action={
                 <button type="button" className={clsx(kioskButtonClass, 'h-10 px-3 text-[15px]')} onClick={onCancelAddApprover}>
@@ -206,8 +210,7 @@ export function ReductionSettingsDialog({
               className={clsx(kioskButtonClass, 'justify-self-start')}
               onClick={() => withPassword(onArmAddApprover)}
             >
-              <NfcIcon className="h-[22px] w-[22px] text-sky-300" />
-              社員タグで追加
+              {byName ? '追加' : <><NfcIcon className="h-[22px] w-[22px] text-sky-300" />社員タグで追加</>}
             </button>
           )}
         </fieldset>

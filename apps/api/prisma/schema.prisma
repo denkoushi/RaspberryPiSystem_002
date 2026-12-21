@@ -5450,7 +5450,7 @@ model SelfInspectionRecordApproval {
   approverEmployeeId                String?
   approverEmployeeCodeSnapshot      String
   approverEmployeeNameSnapshot      String
-  approverEmployeeNfcTagUidSnapshot String
+  approverEmployeeNfcTagUidSnapshot String?
   comment                           String?
   clientDeviceId                    String?
   clientDeviceNameSnapshot          String?

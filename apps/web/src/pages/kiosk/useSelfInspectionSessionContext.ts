@@ -156,7 +156,7 @@ export function useSelfInspectionSessionContext({ mode = 'operator', sessionPath
       ? pathFor('/kiosk/part-measurement/self-inspection/sessions/:sessionId/inspector')
       : '/kiosk/part-measurement/self-inspection/sessions/:sessionId'
   );
-  const nfcEvent = useNfcStream(Boolean(isActiveRoute));
+  const nfcEvent = useNfcStream(Boolean(isActiveRoute) && !nameAuthDevice);
 
   useEffect(() => {
     if (sessionId) {
@@ -253,7 +253,7 @@ export function useSelfInspectionSessionContext({ mode = 'operator', sessionPath
   }, [isActiveRoute, isInspectorMode, session?.id]);
 
   useEffect(() => {
-    if (!session || !isActiveRoute || isSessionReadOnly || !nfcEvent?.uid) return;
+    if (nameAuthDevice || !session || !isActiveRoute || isSessionReadOnly || !nfcEvent?.uid) return;
     const eventKey = nfcEvent.eventKey ?? `${nfcEvent.eventId ?? ''}:${nfcEvent.uid}:${nfcEvent.timestamp}`;
     if (lastActorNfcEventKeyRef.current === eventKey) return;
     lastActorNfcEventKeyRef.current = eventKey;
@@ -292,6 +292,7 @@ export function useSelfInspectionSessionContext({ mode = 'operator', sessionPath
     isActiveRoute,
     isInspectorMode,
     measurementActorLabel,
+    nameAuthDevice,
     isSessionReadOnly,
     nfcEvent,
     session
@@ -435,7 +436,7 @@ export function useSelfInspectionSessionContext({ mode = 'operator', sessionPath
   }, [isInspectorMode, navigate, resolvedSessionId, startState, startStateKey, resolveMutation, sessionPath]);
 
   return {
-    sessionPath, setSelectedPointId, isDraftReadyForGuidedFocus, startState, isInspectorMode, resolvedSessionId,
+    sessionPath, nameAuthDevice, setSelectedPointId, isDraftReadyForGuidedFocus, startState, isInspectorMode, resolvedSessionId,
     resolveMutation, navigate, session, entryIndexPage, isSessionIdentityReady, inspectorSlotStates,
     selectedEntryIndex, setSelectedEntryIndex, setEntryIndexPage, setActionError,
     draftValuesByEntryIndex, selectedPointId, outOfToleranceAcknowledgedByEntryIndex,

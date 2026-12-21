@@ -23,6 +23,8 @@ import type { NfcEvent } from '../../hooks/useNfcStream';
 
 type Api = typeof import('../../api/client');
 const apiMocks = vi.hoisted(() => ({
+  nameEnabled: vi.fn(),
+  post: vi.fn(),
   getSession: vi.fn<Api['getSelfInspectionSession']>(),
   getInspectorSession: vi.fn<Api['getSelfInspectionInspectorMeasurementSession']>(),
   resolveSession: vi.fn<Api['resolveOrCreateSelfInspectionSession']>(),
@@ -48,6 +50,8 @@ vi.mock('../../api/client', async () => {
   const actual = await vi.importActual<Api>('../../api/client');
   return {
     ...actual,
+    getResolvedClientKey: () => 'tablet',
+    api: { ...actual.api, post: apiMocks.post },
     getSelfInspectionSession: apiMocks.getSession,
     getKioskProductionScheduleResources: async () => ({ resources: [], resourceNameMap: {} }),
     listSelfInspectionSessions: async () => ({ sessions: [], truncated: false, listLimit: 200 }),
@@ -71,6 +75,12 @@ vi.mock('../../api/hooks', async () => {
   const actual = await vi.importActual<typeof import('../../api/hooks')>('../../api/hooks');
   return {
     ...actual,
+    useKioskConfig: () => ({ data: apiMocks.nameEnabled() }),
+    useKioskEmployees: () => ({ data: [
+      { id: 'employee-1', displayName: '検査 太郎', department: '製造部', section: '機械課' },
+      { id: 'employee-2', displayName: '別拠点', department: '仙台 製造部', section: '機械課' },
+      { id: 'employee-3', displayName: '別部署', department: '製造部', section: '組立課' }
+    ] }),
     useSelfInspectionRegistrationPolicy: () =>
       actual.useSelfInspectionRegistrationPolicy({ refetchIntervalMs: false })
   };
@@ -154,7 +164,7 @@ const basePath = '/kiosk/part-measurement/self-inspection';
 let serverSession: SelfInspectionSessionDetailDto;
 let queryClient: QueryClient;
 
-function pageTree(path = `${basePath}/sessions/session-1`, dock = false) {
+function pageTree(path = `${basePath}/sessions/session-1`, dock = false, nameAuthDevice?: boolean) {
   return (
     <QueryClientProvider client={queryClient}>
       <MemoryRouter initialEntries={[path]}>
@@ -173,7 +183,7 @@ function pageTree(path = `${basePath}/sessions/session-1`, dock = false) {
           <Route path={`${basePath}/start`} element={<KioskSelfInspectionSessionPage />} />
           <Route path={`${basePath}/sessions/:sessionId`} element={<KioskSelfInspectionSessionPage />} />
           <Route path={`${basePath}/sessions/:sessionId/inspector`} element={<>
-            <KioskSelfInspectionSessionPage mode="inspector" />
+            <KioskSelfInspectionSessionPage mode="inspector" nameAuthDevice={nameAuthDevice} />
             <Link to={`${basePath}/sessions/session-1/inspector`}>元の検査を開く</Link>
           </>} />
         </Routes>
@@ -880,6 +890,30 @@ describe('KioskSelfInspectionSessionPage characterization', () => {
     fireEvent.click(screen.getByRole('button', { name: '測定を終了' }));
     expect(screen.getByRole('heading', { name: '自主検査', exact: true })).toBeInTheDocument();
     expect(apiMocks.complete).not.toHaveBeenCalled();
+  });
+
+  it('設定取得前でもルートで名前確認を指定した検査員には名簿を表示する', async () => {
+    apiMocks.nameEnabled.mockReturnValue(undefined);
+    render(pageTree(`${basePath}/sessions/session-1/inspector`, false, true));
+    await settle();
+    expect(screen.getByRole('button', { name: '検査 太郎' })).toBeInTheDocument();
+    expect(screen.queryByText('検査員NFCタグをスキャン')).toBeNull();
+    expect(screen.queryByText('氏名NFCタグをスキャンするまで測定できません。')).toBeNull();
+  });
+
+  it('許可端末では拠点と機械課で絞った名簿から検査員を確認する', async () => {
+    apiMocks.nameEnabled.mockReturnValue(true);
+    apiMocks.post.mockResolvedValue({ data: { authentication: { id: 'auth-1', employee: { displayName: '検査 太郎' } } } });
+    renderPage(`${basePath}/sessions/session-1/inspector`);
+    await settle();
+    expect(screen.queryByText('別拠点')).toBeNull();
+    expect(screen.queryByText('別部署')).toBeNull();
+    expect(screen.queryByText('検査員NFCタグをスキャン')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: '検査 太郎' }));
+    await settle();
+    expect(apiMocks.post).toHaveBeenCalledWith('/part-measurement/self-inspection/sessions/session-1/measurement-actor-name-authentications',
+      { employeeId: 'employee-1', measurementMode: 'inspector' });
+    expect(screen.getByText('現在の検査員: 検査 太郎')).toBeInTheDocument();
   });
 
   it('loads inspector mode and updates a remeasurement through the inspector API', async () => {

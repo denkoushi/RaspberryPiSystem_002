@@ -1,11 +1,7 @@
-import { useMutation } from '@tanstack/react-query';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useParams } from 'react-router-dom';
 
-import { api, getResolvedClientKey, type SelfInspectionMeasurementActorAuthenticationDto } from '../../../api/client';
-import { useKioskEmployees } from '../../../api/hooks';
 import { ConfirmDialog } from '../../../components/ui/ConfirmDialog';
-import { useKioskPlant } from '../../../features/kiosk/plant/useKioskPlant';
 import { useTabletDrawingRotation } from '../../../features/part-measurement/inspection-drawing/tabletInspectionDrawingRoutes';
 import { SelfInspectionAutosaveBadge } from '../../../features/part-measurement/SelfInspectionAutosaveBadge';
 import { listSelfInspectionEntrySlots } from '../../../features/part-measurement/selfInspectionEntrySlots';
@@ -16,50 +12,15 @@ import { tabletInspectionList } from '../../../features/part-measurement/selfIns
 import { resolveSelfInspectionTemplateItemInputStatus } from '../../../features/part-measurement/selfInspectionTemplateItemInputStatus';
 import { KIOSK_DRAWING_EDITOR_DISPLAY_WIDTH } from '../../../features/part-measurement/usePartMeasurementDrawingBlobUrl';
 import { useSelfInspectionSessionActions } from '../useSelfInspectionSessionActions';
-import { getSelfInspectionApiErrorMessage, useSelfInspectionSessionContext } from '../useSelfInspectionSessionContext';
+import { useSelfInspectionSessionContext } from '../useSelfInspectionSessionContext';
 
 import { TabletMeasurementInput } from './TabletMeasurementInput';
 import { TabletSessionDrawing } from './TabletSessionDrawing';
+import { WorkerPicker } from './WorkerPicker';
 
 import './tabletInspection.css';
 
 const sessionPath = (id: string) => `${tabletInspectionList}/sessions/${id}`;
-type Authentication = SelfInspectionMeasurementActorAuthenticationDto;
-
-function WorkerPicker({ sessionId, onAuthenticated }: {
-  sessionId: string;
-  onAuthenticated: (authentication: Authentication) => void;
-}) {
-  const [open, setOpen] = useState(true);
-  const clientKey = getResolvedClientKey();
-  const employees = useKioskEmployees(clientKey);
-  const [plant] = useKioskPlant();
-  const workers = useMemo(() => {
-    const department = plant === 'sendai' ? '仙台 製造部' : '製造部';
-    const matches = employees.data?.filter(worker => worker.department === department && worker.section === '機械課');
-    return matches?.length ? matches : employees.data;
-  }, [employees.data, plant]);
-  const confirm = useMutation({
-    mutationFn: async (employeeId: string) => {
-      const { data } = await api.post<{ authentication: Authentication }>(
-        `/part-measurement/self-inspection/sessions/${sessionId}/measurement-actor-name-authentications`,
-        { employeeId }
-      );
-      return data.authentication;
-    }
-  });
-  return <div className="tsi-gate">
-    <div>
-      <button className="text-lg font-bold text-cyan-200" aria-expanded={open} onClick={() => setOpen(!open)}>作業者</button>
-      {confirm.isError && <p role="alert">{getSelfInspectionApiErrorMessage(confirm.error, '作業者の確認に失敗しました。')}</p>}
-      {open && <div className="grid grid-cols-3 gap-2 overflow-y-auto">
-        {workers?.map(worker => <button className="tsi-btn" key={worker.id}
-          disabled={confirm.isPending} onClick={() => confirm.mutate(worker.id, { onSuccess: onAuthenticated })}>{worker.displayName}</button>)}
-      </div>}
-    </div>
-  </div>;
-}
-
 export default function TabletSelfInspectionSession() {
   useTabletDrawingRotation();
   const { sessionId } = useParams();
