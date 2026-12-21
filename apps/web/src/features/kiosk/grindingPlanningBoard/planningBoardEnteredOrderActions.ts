@@ -15,9 +15,10 @@ import type {
   GrindingPlanningBoardOverridesResponse, GrindingPlanningBoardTestBar
 } from '@raspi-system/shared-types';
 
-export function planningBoardEnteredOrderActions({ only, disabled, tests, savedTests, currentItems, enqueue, save, seibanOrder, selection,
+export function planningBoardEnteredOrderActions({ only, sourceRevision, disabled, tests, savedTests, currentItems, enqueue, save, seibanOrder, selection,
   canMoveResource, hasPendingSeiban, remember, notify }: {
   only: boolean;
+  sourceRevision?: string;
   disabled: boolean;
   /** A save is running; only entered-order saves may queue behind another one. */
   tests: PlanningBoardTestBarControls;
@@ -71,6 +72,9 @@ export function planningBoardEnteredOrderActions({ only, disabled, tests, savedT
     };
     let clearPreview: (() => void) | undefined;
     const queued = enqueue({
+      localRequest: { operationType: 'overrides', payload: { entryOrder: true, sourceRevision: sourceRevision ?? '',
+        items: members.map(item => ({ ...byPatch.get(item.itemId)!, itemRevision: item.itemRevision, overrideVersion: item.version,
+          expectedMountedResourceCd: item.kind === 'test' ? null : item.mountedResourceCd ?? null })) } },
       label, itemIds: [...byPatch.keys()], seibans: [...new Set(members.flatMap(item => item.kind === 'test' ? [] : [item.fseiban]))],
       order: true, quiet: true, laneResources: members.flatMap(laneResources), affectsLoad: patches.some(patch => patch.resourceCd !== undefined),
       apply: display => ({ ...display, items: display.items.map(item => {

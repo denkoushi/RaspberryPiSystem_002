@@ -1,3 +1,4 @@
+import { PLANNING_BOARD_LOCAL_OPERATION_TYPES } from '@raspi-system/shared-types';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, cleanup, fireEvent, render, renderHook, screen, within } from '@testing-library/react';
 import { openDB } from 'idb';
@@ -61,7 +62,7 @@ describe('planning board offline page', () => {
           planningBoardOfflineEnabled: true,
           localOperationEnabled: true,
           planningBoardSiteKey: current.siteKey,
-          planningBoardSupportedOperations: ['resource-order/bulk', 'resource-order', 'rank', 'pins']
+          planningBoardSupportedOperations: [...PLANNING_BOARD_LOCAL_OPERATION_TYPES]
         });
       }
       if (url.endsWith('/resource-capacity')) return response({ dailyHoursByResource: {}, runsThroughBreaksResources: [] });
@@ -88,7 +89,8 @@ describe('planning board offline page', () => {
     current.items.push({ ...current.items[0]!, itemId: 'b', itemRevision: 'item-b', fhincd: 'PART-B', fhinmei: '部品B' });
     const chipsByPartKey = { '26-1041\0P-A\0PART-A': [{ rowId: 'chip-a', resourceCd: '305', isCompleted: false }] };
     vi.mocked(api.post).mockResolvedValue(response({ chipsByPartKey }));
-    const put = vi.spyOn(api, 'put').mockImplementation(() => new Promise(() => undefined));
+    let abortPut!: () => void;
+    const put = vi.spyOn(api, 'put').mockImplementation(() => new Promise((_resolve, reject) => { abortPut = () => reject(new Error('Offline')); }));
     await mount(true, true);
     const viewport = document.querySelector<HTMLElement>('[data-gantt-viewport]')!;
     viewport.scrollLeft = 123;
@@ -111,6 +113,8 @@ describe('planning board offline page', () => {
     chipScope.parts.push(JSON.stringify(['26-1041', 'P-C', 'PART-C']));
     auxiliary['chips:' + JSON.stringify(chipScope)] = auxiliary[chipKey]!;
     delete auxiliary[chipKey];
+    abortPut();
+    await advance();
     cleanup();
     put.mockClear();
     vi.mocked(api.post).mockClear();
@@ -127,12 +131,13 @@ describe('planning board offline page', () => {
       expect.stringMatching(/^load:/), expect.stringMatching(/^chips:/), expect.stringMatching(/^resources:/)
     ]));
     expect(control.gate.canWrite()).toBe(false);
-    fireEvent.click(within(screen.getByTestId('planning-board-item-a')).getByRole('button', { name: '完了にする' }));
+    fireEvent.click(within(screen.getByTestId('planning-board-item-a')).getByRole('button', { name: '資源CD 305を変更' }));
     await advance(30000);
     expect(sampledClock()).toBe(renderTime);
     expect(put).not.toHaveBeenCalled();
     expect(api.post).not.toHaveBeenCalled();
-    current = board();
+    put.mockResolvedValue(response({ sourceRevision: 'revision-1', laneRevisions: { '305': 'lane-2' }, itemId: 'b', itemRevision: 'item-b2', overrideVersion: 2, isCompleted: true }));
+    current = { ...board(), snapshotId: 'snapshot-2' };
     current.items[0]!.fhinmei = '更新後';
     reachable = true;
     await advance(10000); await advance(200);
@@ -359,7 +364,7 @@ describe('planning board offline page', () => {
   });
   it('saves completion and undo while the offline-enabled board read is stalled', async () => {
     const put = vi.spyOn(api, 'put').mockResolvedValue(response({ rowData: {} }));
-    await mount();
+    await mount(true, false, false);
     const originalGet = get.getMockImplementation()!;
     get.mockImplementation((url, config) => url.endsWith('/grinding-planning-board') && !config?.kioskTelemetry
       ? new Promise(() => undefined) : originalGet(url, config));
@@ -383,7 +388,7 @@ describe('planning board offline page', () => {
     const put = vi.spyOn(api, 'put').mockImplementation(async (url) => response(url.endsWith('/rank')
       ? { sourceRevision: 'revision-2', laneRevisions: { '305': 'lane-3' }, itemId: 'b', itemRevision: 'ranked-b', overrideVersion: 2, alternateRank: 1 }
       : { rowData: {} }));
-    await mount();
+    await mount(true, false, false);
     fireEvent.click(screen.getByRole('button', { name: 'ガント', exact: true }));
     const complete = () => fireEvent.click(within(screen.getByTestId('planning-board-item-a')).getByRole('button', { name: '完了にする' }));
     if (intent === 'incomplete') { complete(); await advance(); }
@@ -411,8 +416,7 @@ describe('planning board offline page', () => {
     expect(ranks()).toHaveLength(0);
     selectRank();
     await advance();
-    expect(ranks()).toEqual([[expect.stringContaining('/rank'), expect.objectContaining({ laneRevisions: { '305': 'lane-2' } }),
-      expect.objectContaining({ headers: expect.objectContaining({ 'x-planning-board-operation-id': expect.any(String) }) })]]);
+    expect(ranks()).toEqual([[expect.stringContaining('/rank'), expect.objectContaining({ laneRevisions: { '305': 'lane-2' } })]]);
   });
 
   it('hides the previous seiban detail during a switch and shows a failed read for the new seiban', async () => {
@@ -475,7 +479,7 @@ describe('planning board offline page', () => {
   it('starts a new offline board read at ten seconds even while the registration refresh is pending', async () => {
     current = { ...current, uncheckedFseibans: ['26-1041'] };
     vi.spyOn(api, 'put').mockResolvedValue(response({ sourceRevision: 'revision-2', uncheckedFseibans: [] }));
-    await mount();
+    await mount(true, false, false);
     const originalGet = get.getMockImplementation()!;
     const reads = vi.fn();
     get.mockImplementation((url, config) => {

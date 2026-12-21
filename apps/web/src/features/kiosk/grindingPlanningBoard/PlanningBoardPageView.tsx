@@ -100,6 +100,8 @@ export function PlanningBoardPageView({
     if (!optimisticStart) return;
     const { itemId } = item;
     enqueue({
+      localRequest: { operationType: 'mount-timing', payload: { itemId, expectedCountingStartedAt: optimisticStart, countingStartedAt,
+        ...(item.kind === 'test' ? {} : { sourceRowId: item.sourceRowId }) } },
       quiet: true, label: '加工開始時刻', affectsLoad: false, itemIds: [itemId], seibans: item.kind === 'test' ? [] : [item.fseiban],
       testBarMountTiming: item.kind === 'test' ? { itemId, expectedCountingStartedAt: optimisticStart, countingStartedAt } : undefined,
       apply: (display) => item.kind === 'test' ? display : ({ ...display, items: display.items.map((entry) =>

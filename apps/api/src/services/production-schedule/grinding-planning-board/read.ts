@@ -31,7 +31,7 @@ import { resolveLeaderboardMaterializedWinnersWithGenerationCache } from '../lea
 import { buildProductionScheduleDashboardBaseWhereWithMaterializedMaxProductNoWinners } from '../row-resolver/max-product-no-winner-materialization.js';
 import { readGrindingPlanningBoardLoadSummary } from '../grinding-planning-board-load-summary.js';
 import { resolveSeibanMachineDisplayNamesBatched } from '../seiban-machine-display-names.service.js';
-import { planningPlantScope, type PlanningBoardPlant, DEFAULT_PAGE_SIZE, MAX_PAGE_SIZE, asRowData, isCategoryResource, progressMapToRecord, type DbClient, type PlanningSnapshotPayload, type PlanningSource, type PlanningState, type ReusablePlanningPayload, type RowDetail, type WinnerRow, uniqueFseibans, valueAsString } from './shared.js';
+import { planningPlantScope, resolveFirstProcessState, type PlanningBoardPlant, DEFAULT_PAGE_SIZE, MAX_PAGE_SIZE, asRowData, isCategoryResource, progressMapToRecord, type DbClient, type PlanningSnapshotPayload, type PlanningSource, type PlanningState, type ReusablePlanningPayload, type RowDetail, type WinnerRow, uniqueFseibans, valueAsString } from './shared.js';
 import { attachPlanningBoardCompletionBlinks, readUndismissedMountSeibans } from './mount-write.js';
 import { readOverrides, readPlanningResourceCandidates, readRanks } from './source.js';
 import { readPlanningSource } from './planning-source.js';
@@ -470,10 +470,8 @@ export async function readPlanningItemsWithArrival(page: readonly GrindingPlanni
     const parentManual = isFirstProcess && item.parentItemId ? firstProcessByKey.get(item.parentItemId) : undefined;
     const manual = ownManual && parentManual && parentManual.recordedAt > ownManual.recordedAt ? parentManual : ownManual ?? parentManual;
     const verifiedAt = verifyMatchByProductNo.get(item.productNo.trim());
-    const newerPlacement = manual && (placement?.shelves.some((shelf) => new Date(shelf.placedAt).getTime() > manual.recordedAt.getTime())
-      || (verifiedAt != null && verifiedAt.getTime() > manual.recordedAt.getTime()));
-    const firstProcessState = manual?.state === 'arrived' ? 'arrived' as const
-      : manual?.state === 'excluded' && !newerPlacement ? 'excluded' as const : null;
+    const latestPlacedAt = placement?.shelves.reduce<Date | null>((latest, s) => { const d = new Date(s.placedAt); return !latest || d > latest ? d : latest; }, null);
+    const firstProcessState = resolveFirstProcessState(manual, latestPlacedAt, verifiedAt);
     const firstProcessArrived = firstProcessState === 'arrived' ? true : firstProcessState === 'excluded' ? false
       : Boolean(placement) || verifiedAt != null || (arrival?.status !== 'unordered' && arrival?.status !== 'ordered');
     const outsourced = outsourcedByItemId.get(item.itemId) ?? 'none';

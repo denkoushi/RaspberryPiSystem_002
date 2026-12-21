@@ -145,7 +145,7 @@ async function checkRestored(page: Page) {
   await gantt(page).click();
   await expect(row(page)).toContainText('部品1');
   await expect(row(page)).toContainText('26-1041');
-  await row(page).getByRole('button', { name: '完了にする' }).press('Enter');
+  await row(page).getByRole('button', { name: '資源CD 305を変更' }).press('Enter');
   await expect(page.getByText('圏外のため操作できません')).toBeVisible();
   await expect(row(page)).toContainText('部品1');
 }

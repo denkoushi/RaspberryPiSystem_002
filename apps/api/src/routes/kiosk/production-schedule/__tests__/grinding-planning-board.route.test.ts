@@ -153,7 +153,7 @@ describe('planning board write due source', () => {
       expect(explicit.statusCode).toBe(409);
       expect(explicit.json().code).toBe('OPERATION_ID_REUSED');
       expect(mocks[mock]).toHaveBeenCalledTimes(1);
-      expect(mocks.alignMountTiming).toHaveBeenCalledTimes(2);
+      expect(mocks.alignMountTiming).toHaveBeenCalledTimes(1);
     } finally { lookup.mockRestore(); await app.close(); }
   });
   it.each(cases)('validates and forwards dueSource for %s', async (endpoint, mock, payload) => {

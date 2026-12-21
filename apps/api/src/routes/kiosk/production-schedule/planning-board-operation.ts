@@ -1,0 +1,48 @@
+import { PLANNING_BOARD_OPERATION_HEADER } from '@raspi-system/shared-types';
+import type { FastifyRequest, FastifyReply } from 'fastify';
+import { z } from 'zod';
+
+import type { BoardOperation } from '../../../services/production-schedule/grinding-planning-board/board-transaction.js';
+import { boardOperation, classifyBoardError, replayOrWrite } from '../../../services/production-schedule/grinding-planning-board/operation-ledger.js';
+
+export function planningBoardWriter(afterBoardWrite: (siteKey: string) => Promise<void>) {
+  return async function saveOrder<T>(request: FastifyRequest, reply: FastifyReply | undefined, siteKey: string, device: string | undefined,
+    operationType: string, body: unknown, write: (...args: [] | [BoardOperation]) => Promise<T>) {
+    const header = request.headers[PLANNING_BOARD_OPERATION_HEADER];
+    if (header === undefined) {
+      const result = await write();
+      if (reply) await afterBoardWrite(siteKey);
+      return result;
+    }
+    const op = boardOperation(header, siteKey, device, { operationType, method: request.method, routePath: request.routeOptions.url!, body: request.body }, body);
+    // Skip source discovery too: the original targets may no longer exist.
+    try {
+      const result = await replayOrWrite(op, async () => {
+        if (operationType === 'arrival') z.object({ overrideVersion: z.number(), expectedManualArrivalDate: z.string().nullable() }).parse(body);
+        if (operationType === 'first-process-arrival') z.object({ overrideVersion: z.number(), expectedFirstProcessState: z.string().nullable() }).parse(body);
+        if (operationType.startsWith('seiban-')) {
+          const list = z.array(z.string());
+          const expected = z.object({ expectedSeibanOrder: list, expectedUncheckedFseibans: list,
+            alternateChange: z.object({}).optional(), alternateOrder: z.object({}).optional() }).parse(body);
+          if (expected.alternateChange || expected.alternateOrder) z.object({ expectedAlternatePartKeys: list }).parse(body);
+        }
+        if (operationType === 'overrides' || operationType === 'resource-move') {
+          const version = z.object({ overrideVersion: z.number() });
+          const mounted = version.extend({ expectedMountedResourceCd: z.string().nullable() });
+          z.object({ laneRevisions: z.record(z.string(), z.string()), items: z.array(operationType === 'overrides' ? mounted : version),
+            ...(operationType === 'resource-move' ? { move: mounted } : {}) }).parse(body);
+        }
+        return write(op);
+      });
+      reply?.code(op.responseStatus);
+      try {
+        if (reply && !op.replayed) await afterBoardWrite(siteKey);
+      } catch (err) {
+        request.log.warn({ err, siteKey, operationType, replayed: op.replayed }, 'Planning board post-commit alignment failed');
+      }
+      return result;
+    } catch (error) {
+      return classifyBoardError(error, op);
+    }
+  };
+}
