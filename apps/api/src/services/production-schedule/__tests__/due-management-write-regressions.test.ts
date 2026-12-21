@@ -14,7 +14,10 @@ vi.mock('../production-schedule-command.service.js', () => ({
 
 vi.mock('@prisma/client', () => ({ Prisma: {
   TransactionIsolationLevel: { Serializable: 'Serializable' },
-  PrismaClientKnownRequestError: class extends Error {}
+  PrismaClientKnownRequestError: class extends Error {},
+  sql: vi.fn((strings: TemplateStringsArray, ...values: unknown[]) => ({ strings, values })),
+  empty: {},
+  join: vi.fn()
 } }));
 vi.mock('../row-resolver/index.js', () => ({ buildMaxProductNoWinnerCondition: vi.fn() }));
 vi.mock('../grinding-planning-board-projection.js', () => ({}));
