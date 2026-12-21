@@ -1,7 +1,8 @@
 import * as fc from 'fast-check';
 import { expect, it } from 'vitest';
 
-import { createSelfInspectionFingerGesture } from '../selfInspectionFingerGesture';
+import { magneticPoint } from '../../kiosk/finger-pointer/fingerTarget';
+import { AGENT_PINCH_HOLD_MS, createSelfInspectionFingerGesture } from '../selfInspectionFingerGesture';
 
 import { handLandmarks } from './handLandmarksFixture';
 
@@ -34,8 +35,8 @@ it('bounds agent pinch progress and never fires before the hold threshold', () =
     const result = { landmarks: [hand], worldLandmarks: [], handedness: [], handednesses: [] };
     gesture({ ...result, capturedAt: 0 }, 0, false);
     const hit = gesture({ ...result, capturedAt: elapsed }, elapsed, false)!;
-    expect(hit.pinchProgress).toBe(Math.min(1, elapsed / 140));
-    expect(hit.pinchStart).toBe(elapsed >= 140);
+    expect(hit.pinchProgress).toBe(Math.min(1, elapsed / AGENT_PINCH_HOLD_MS));
+    expect(hit.pinchStart).toBe(elapsed >= AGENT_PINCH_HOLD_MS);
   }));
 });
 
@@ -81,4 +82,16 @@ it('bounds agent coordinates and never shortens a normal stroke as width increas
   } finally {
     Object.assign(window, original);
   }
+});
+
+it('keeps magnetic coordinates finite, on screen and no farther from the control', () => {
+  const axis = fc.integer({ min: 0, max: 1000 });
+  fc.assert(fc.property(axis, axis, axis, axis, fc.boolean(), (x, y, width, height, locked) => {
+    const rect = new DOMRect(0, 0, width, height);
+    const p = magneticPoint(x, y, rect, locked);
+    const gap = (a: number, b: number) => Math.hypot(Math.max(0, a - width), Math.max(0, b - height));
+    expect([p.x, p.y].every((v) => Number.isFinite(v) && v >= 0 && v <= 1000)).toBe(true);
+    expect(gap(p.x, p.y)).toBeLessThanOrEqual(gap(x, y));
+    if (!gap(x, y)) expect(Math.hypot(p.x - x, p.y - y)).toBeLessThanOrEqual(20 + 1e-9);
+  }));
 });

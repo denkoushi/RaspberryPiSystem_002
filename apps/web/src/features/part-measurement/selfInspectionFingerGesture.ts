@@ -52,8 +52,12 @@ const MAX_MOVE_PX = 250;
 // 約100msで150pxを越える移動は、狙いを定めず別の的へ移っている途中とみなす。
 const MAX_AIM_SPEED = 1500;
 const HOLD_MS = 190;
-const PINCH_HOLD_MS = 140;
-const RELEASE_HOLD_MS = 80;
+export const AGENT_PINCH_HOLD_MS = 80;
+export const AGENT_RELEASE_HOLD_MS = 70;
+export const AGENT_PINCH_MISS_TOLERANCE_MS = 120;
+const STILL_ENTER_RADIUS = 0.0045;
+const STILL_EXIT_RADIUS = 0.006;
+const STILL_LOCK_MS = 120;
 const RECOVERY_MS = 80;
 const GAP_MS = 250;
 const SPEED_WINDOW_MS = 100;
@@ -148,6 +152,11 @@ export function createSelfInspectionFingerGesture() {
   const motion: { at: number; normal: ReturnType<typeof palmNormal>; base: Point3 }[] = [];
   let lastReceived: number | undefined;
   let missing = false;
+  let misses = 0;
+  let stillAnchor: Point3 | null = null;
+  let stillSince = 0;
+  let locked = false;
+  let draggingPinch = false;
   let waitForOpen = false;
   let pinchLow = 1;
   let previousNormal: [number, number, number] | null = null;
@@ -155,7 +164,7 @@ export function createSelfInspectionFingerGesture() {
 
   const update = (
     result: HandLandmarkerResult & { heightOverWidth?: number; capturedAt?: number }, receivedAt: number, open: boolean,
-    resolveTarget?: (x: number, y: number, current: HTMLElement | null) => HTMLElement | null,
+    resolveTarget?: (x: number, y: number, current: HTMLElement | null, sticky?: boolean) => HTMLElement | null,
     scope = ''
   ) => {
     const agent = result.capturedAt !== undefined;
@@ -166,6 +175,20 @@ export function createSelfInspectionFingerGesture() {
     const recent = agent && lastReceived !== undefined && !gap &&
       now - previousAt <= RECOVERY_MS && receivedAt - lastReceived <= RECOVERY_MS;
     const scopeChanged = previousScope !== scope || previousOpen !== open;
+    const activePinch = pinching || pinch.since !== null;
+    const withinTolerance = agent && lastReceived !== undefined && !gap &&
+      now - previousAt <= AGENT_PINCH_MISS_TOLERANCE_MS && receivedAt - lastReceived <= AGENT_PINCH_MISS_TOLERANCE_MS;
+    const expired = missing && !(activePinch ? withinTolerance : recent);
+    const pinchCanceled = activePinch && (agent || fromAgent) && (scopeChanged || gap || expired || !agent);
+    if (pinchCanceled) {
+      pinch.reset();
+      release.reset();
+      pinching = draggingPinch = false;
+      pinchBase = previousBase = null;
+      approach = undefined;
+      needsRelease = true;
+      waitForOpen = agent;
+    }
     if (scopeChanged) {
       if (pinching || pinch.since !== null) needsRelease = true;
       trail.length = 0;
@@ -177,10 +200,20 @@ export function createSelfInspectionFingerGesture() {
       previousOpen = open;
     }
     const picked = pickHand(result);
-    // 欠落中は描画・クリックの対象を返さず、直前の移動だけを1コマ残す。
+    if (scopeChanged || gap || expired || !agent) {
+      locked = false;
+      stillAnchor = null;
+    }
+    // つまみ中は最後の有効フレームからの経過時間と欠落数の両方を制限する。
+    if (!picked && activePinch && !pinchCanceled && withinTolerance && misses < 3) {
+      misses++;
+      missing = true;
+      return null;
+    }
+    misses = 0;
     const keepMotion = !picked && recent && !missing && previousBase !== null &&
       !scopeChanged && !pinching && pinch.since === null;
-    const expired = missing && !recent;
+
     missing = keepMotion;
     if (!keepMotion) lastReceived = agent ? receivedAt : undefined;
     if (!picked || gap || expired) {
@@ -195,6 +228,8 @@ export function createSelfInspectionFingerGesture() {
       }
       fistAt = null;
       if (!keepMotion) {
+        draggingPinch = locked = false;
+        stillAnchor = null;
         motion.length = 0;
         previousNormal = null;
         previousBase = lastBase = pinchBase = null;
@@ -230,8 +265,8 @@ export function createSelfInspectionFingerGesture() {
 
     const wasPinching = pinching;
     // つまみの入り(Mac での実測 2026-12-17、ひねり10秒とつまみ10秒の記録で決めた):
-    // - 立体の座標の比 0.27 未満(浅いつまみは 0.2〜0.25 どまり)
-    // - 映像の上でも指先が近い(比 0.22 未満)。手首をひねると立体の比だけが下がるため
+    // - 立体の座標の比はエージェントで 0.30、ブラウザで 0.27 未満(浅いつまみは 0.2〜0.25 どまり)
+    // - 映像の上でも指先が近い(エージェントで 0.26、ブラウザで 0.22 未満)。手首をひねると立体の比だけが下がるため
     // - 手のひらの向きが速く回っていない(300度/秒未満)。ひねりの途中を除くため
     // 親指の先と人差し指の第2関節の距離も試したが、つまみでも 0.5 前後まで開くことがあり、本物を落としたので使わない。
     // 握りかけかどうかは見ない(ほかの指を曲げてつまむ人がいる)。
@@ -270,7 +305,7 @@ export function createSelfInspectionFingerGesture() {
     while (trail.length && now - trail[0].at > 500) trail.shift();
     const handLength = distance2d(hand[0], hand[9]);
     const imageRatio = distance2d(hand[4], hand[8]) / handLength;
-    const close = ratio < 0.27 && imageRatio < 0.22;
+    const close = agent ? ratio < 0.30 && imageRatio < 0.26 : ratio < 0.27 && imageRatio < 0.22;
     if (agent && pinch.since === null && !wasPinching) {
       // 指が寄り始めた区間の始点を記憶。短い足踏みで隣の的に乗り換えない(画面幅に合わせて戻し半径も拡張)。
       const aimRadius = Math.max(AIM_RADIUS, screenScale * 0.045);
@@ -286,7 +321,7 @@ export function createSelfInspectionFingerGesture() {
       }
     }
     const entering = pinch.since === null && !wasPinching;
-    const heldPinch = pinch.update(!waitForOpen && close && turn < 300, now, agent, PINCH_HOLD_MS);
+    const heldPinch = pinch.update(!waitForOpen && close && turn < 300, now, agent, AGENT_PINCH_HOLD_MS);
     if (entering && pinch.since !== null) {
       pinchAt = agent ? now - performance.timeOrigin : now;
       pinchFolded = folded;
@@ -308,7 +343,8 @@ export function createSelfInspectionFingerGesture() {
       }
     }
     pinchLow = pinching ? Math.min(pinchLow, ratio) : ratio;
-    const released = release.update(ratio > 0.32 || ratio > pinchLow + 0.1, now, agent, RELEASE_HOLD_MS);
+    const opening = agent ? ratio > 0.36 || ratio > pinchLow + 0.12 : ratio > 0.32 || ratio > pinchLow + 0.1;
+    const released = release.update(opening, now, agent, AGENT_RELEASE_HOLD_MS);
     if (heldPinch) pinching = true;
     else if (released && (!waitForOpen || heldPalm)) {
       pinching = false;
@@ -317,8 +353,36 @@ export function createSelfInspectionFingerGesture() {
     }
 
     let pinchStart = false;
-    const frozen = pinching || pinch.since !== null;
-    if (!frozen) {
+    const pinchEnd = wasPinching && !pinching;
+    const frozen = agent ? !pinching && pinch.since !== null : pinching || pinch.since !== null;
+    const slow = agent && !pinching && !frozen && moveSpeed < 0.12;
+    if (pinching || frozen) {
+      locked = false;
+      stillAnchor = null;
+    } else if (agent) {
+      const drift = stillAnchor ? distance2d(base, stillAnchor) : 0;
+      if (locked && stillAnchor && drift > STILL_EXIT_RADIUS) {
+        // ロック境界から外へ出た分だけフィルタに渡す。
+        const fraction = STILL_EXIT_RADIUS / drift;
+        previousBase = {
+          x: stillAnchor.x + (base.x - stillAnchor.x) * fraction,
+          y: stillAnchor.y + (base.y - stillAnchor.y) * fraction
+        };
+        stillAnchor = null;
+        locked = false;
+      }
+      if (!locked) {
+        if (!stillAnchor || drift > STILL_ENTER_RADIUS) {
+          stillAnchor = base;
+          stillSince = now;
+        } else if (now - stillSince >= STILL_LOCK_MS) {
+          const path = motion.reduce((sum, sample, i) =>
+            sum + (i ? distance2d(sample.base, motion[i - 1].base) : 0), 0);
+          locked = windowSpeed <= 0.012 || distance2d(base, past.base) < path * 0.5;
+        }
+      }
+    }
+    if (!frozen && !pinching) {
       // 単発の誤判定では基準を捨てず、確定したつまみを離したときだけ置き直す。
       if (wasPinching) {
         previousBase = null;
@@ -338,9 +402,9 @@ export function createSelfInspectionFingerGesture() {
       if (agent) {
         // 1コマ欠落後の高速復帰で頭打ちにせず、誤検出ジャンプは画面基準幅の22%(1920pxで約422px)で止める。
         const agentMaxMovePx = Math.max(MAX_MOVE_PX, screenScale * 0.22);
-        const scale = length ? Math.min(agentGain, agentMaxMovePx / length) : 0;
-        position.x = filterX(((previousBase?.x ?? base.x) - base.x) * scale, position.x, rebase ? 0 : dt, window.innerWidth);
-        position.y = filterY((base.y - (previousBase?.y ?? base.y)) * scale, position.y, rebase ? 0 : dt, window.innerHeight);
+        const scale = !locked && length ? Math.min(agentGain, agentMaxMovePx / length) : 0;
+        position.x = filterX(((previousBase?.x ?? base.x) - base.x) * scale, position.x, locked || rebase ? 0 : dt, window.innerWidth);
+        position.y = filterY((base.y - (previousBase?.y ?? base.y)) * scale, position.y, locked || rebase ? 0 : dt, window.innerHeight);
         previousBase = base;
       } else if (previousBase && length > DEAD_ZONE) {
         // rec1 の中央値0.19/秒では加速せず、上位1割の0.65/秒で2.5倍。誤検出も1回250pxまで。
@@ -355,26 +419,39 @@ export function createSelfInspectionFingerGesture() {
       if (!previousBase || length > DEAD_ZONE) previousBase = base;
       position.x = clamp(position.x, 0, window.innerWidth);
       position.y = clamp(position.y, 0, window.innerHeight);
-      target = resolveTarget?.(position.x, position.y, target) ?? null;
+      target = resolveTarget?.(position.x, position.y, target, slow || locked) ?? null;
       if (agent) trail.length = 0;
       trail.push({ at: now, ...position, target, imageRatio, ratio });
     } else {
       // 印を固定している間も付け根を見る。物理的な手のずれ(約1.5cm=LOW_GAIN基準)は解像度によらず同じ幅で無効化。
-      if (pinchBase && distance2d(base, pinchBase) * LOW_GAIN >= AIM_RADIUS) needsRelease = true;
+      if (!agent && pinchBase && distance2d(base, pinchBase) * LOW_GAIN >= AIM_RADIUS) needsRelease = true;
       // 画面上の移動速度が MAX_AIM_SPEED (1500px/s) 以上なら、狙い途中とみなして静止を待つ。
-      const settled = agent ? windowSpeed * agentMovementGain(windowSpeed, screenScale) < MAX_AIM_SPEED
+      const aimSpeed = span >= SPEED_WINDOW_MS ? windowSpeed : moveSpeed;
+      const settled = agent ? aimSpeed * agentMovementGain(aimSpeed, screenScale) < MAX_AIM_SPEED
         : !tooFast || (lastBase && distance2d(base, lastBase) <= DEAD_ZONE);
       if (heldPinch && !needsRelease && settled) {
         pinchStart = true;
         needsRelease = true;
       }
     }
+    if (agent && pinching) {
+      if (pinchStart) draggingPinch = true;
+      const agentMaxMovePx = Math.max(MAX_MOVE_PX, screenScale * 0.22);
+      const length = previousBase ? distance2d(base, previousBase) : 0;
+      const gain = draggingPinch && !pinchStart ? agentMovementGain(moveSpeed, screenScale) : 0;
+      const scale = gain && length ? Math.min(gain, agentMaxMovePx / length) : 0;
+      const elapsed = gain ? dt : 0;
+      position.x = clamp(filterX(((previousBase?.x ?? base.x) - base.x) * scale, position.x, elapsed, window.innerWidth), 0, window.innerWidth);
+      position.y = clamp(filterY((base.y - (previousBase?.y ?? base.y)) * scale, position.y, elapsed, window.innerHeight), 0, window.innerHeight);
+      previousBase = base;
+    }
+    if (pinchEnd) draggingPinch = false;
     lastBase = base;
     return {
-      pinchProgress: pinching ? 1 : agent && pinch.since !== null ? clamp((now - pinch.since) / PINCH_HOLD_MS, 0, 1) : 0,
-      ...position, frozen, intervalMs: intervalMs || (agent ? 33 : 190), target, pinching, pinchStart, pinchAt,
+      pinchProgress: pinching ? 1 : agent && pinch.since !== null ? clamp((now - pinch.since) / AGENT_PINCH_HOLD_MS, 0, 1) : 0,
+      ...position, locked, slow, pinchEnd, pinchCanceled, frozen, intervalMs: intervalMs || (agent ? 33 : 190), target, pinching, pinchStart, pinchAt,
       pinchFolded: pinchFolded || folded, openBoard, closeBoard
     };
   };
-  return Object.assign(update, { keepingMotion: () => missing });
+  return Object.assign(update, { keepingMotion: () => missing, keepingPinch: () => misses > 0 });
 }

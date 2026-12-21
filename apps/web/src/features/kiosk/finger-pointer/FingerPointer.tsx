@@ -2,10 +2,11 @@ import { createContext, useCallback, useContext, useEffect, useLayoutEffect, use
 import { useLocation } from 'react-router-dom';
 
 import { clamp } from '../../../lib/number-utils';
-import { createSelfInspectionFingerGesture } from '../../part-measurement/selfInspectionFingerGesture';
+import { AGENT_PINCH_MISS_TOLERANCE_MS, createSelfInspectionFingerGesture } from '../../part-measurement/selfInspectionFingerGesture';
 import { useSelfInspectionHandCamera } from '../../part-measurement/useSelfInspectionHandCamera';
 
-import { fingerTarget, isDangerous, SNAP_RADIUS, stillVisible } from './fingerTarget';
+import { createFingerInteraction } from './fingerInteraction';
+import { fingerTarget, isDangerous, magneticCursorPosition, SNAP_RADIUS, stillVisible } from './fingerTarget';
 
 import type { ReactNode, RefObject } from 'react';
 
@@ -60,24 +61,6 @@ export function FingerPointerProvider({ children }: { children: ReactNode }) {
   );
 }
 
-function dispatchClick(target: HTMLElement) {
-  const rect = target.getBoundingClientRect();
-  const mouse = {
-    bubbles: true, cancelable: true, button: 0,
-    clientX: rect.left + rect.width / 2, clientY: rect.top + rect.height / 2
-  };
-  const pointer = { ...mouse, pointerId: 1, pointerType: 'mouse', isPrimary: true };
-  const Pointer = window.PointerEvent ?? MouseEvent;
-  const pointerDown = target.dispatchEvent(new Pointer('pointerdown', { ...pointer, buttons: 1 }));
-  const mouseDown = target.dispatchEvent(new MouseEvent('mousedown', { ...mouse, buttons: 1 }));
-  if (pointerDown && mouseDown && (target.tabIndex >= 0 || target.hasAttribute('tabindex') || target.isContentEditable)) {
-    target.focus({ preventScroll: true });
-  }
-  target.dispatchEvent(new Pointer('pointerup', pointer));
-  target.dispatchEvent(new MouseEvent('mouseup', mouse));
-  target.dispatchEvent(new MouseEvent('click', mouse));
-}
-
 function FingerPointer({ deviceId, board, onStop }: {
   deviceId: string;
   board: FingerInput['board'];
@@ -87,6 +70,10 @@ function FingerPointer({ deviceId, board, onStop }: {
   const gesture = useMemo(createSelfInspectionFingerGesture, []);
   const cursor = useRef<HTMLDivElement>(null);
   const outline = useRef<HTMLDivElement>(null);
+  const interaction = useRef<ReturnType<typeof createFingerInteraction> | null>(null);
+  const ripple = useRef<HTMLDivElement>(null);
+  const rippleFrame = useRef(0);
+  const rippleTimer = useRef(0);
   const hideTimer = useRef(0);
   const missTimer = useRef(0);
   const idleTimer = useRef(0);
@@ -94,7 +81,7 @@ function FingerPointer({ deviceId, board, onStop }: {
   const armed = useRef<{ target: HTMLElement; at: number } | null>(null);
   const readyAt = useRef(0);
 
-  const shown = useRef<{ target: HTMLElement; rect: DOMRect; armed: boolean } | null>(null);
+  const shown = useRef<{ target: HTMLElement; rect: DOMRect; armed: boolean; locked: boolean } | null>(null);
 
   function disarm() {
     if (!armed.current) return;
@@ -105,12 +92,16 @@ function FingerPointer({ deviceId, board, onStop }: {
   }
 
   useLayoutEffect(() => {
+    interaction.current?.cancel();
+    cancelAnimationFrame(rippleFrame.current);
+    window.clearTimeout(rippleTimer.current);
+    if (ripple.current) ripple.current.hidden = true;
     readyAt.current = performance.now() + 300;
     disarm();
     if (outline.current) outline.current.hidden = true;
   }, [route]);
 
-  function showTarget(target: HTMLElement | null) {
+  function showTarget(target: HTMLElement | null, locked = false) {
     const box = outline.current!;
     if (box.hidden !== !target) box.hidden = !target;
     if (!target) {
@@ -120,24 +111,45 @@ function FingerPointer({ deviceId, board, onStop }: {
     const rect = target.getBoundingClientRect();
     const highlight = armed.current?.target === target;
     const last = shown.current;
-    if (last?.target === target && last.armed === highlight && last.rect.left === rect.left &&
+    if (last?.target === target && last.armed === highlight && last.locked === locked && last.rect.left === rect.left &&
         last.rect.top === rect.top && last.rect.width === rect.width && last.rect.height === rect.height) return;
-    shown.current = { target, rect, armed: highlight };
+    shown.current = { target, rect, armed: highlight, locked };
+    box.style.boxShadow = locked && !highlight ? '0 0 0 2px rgb(56 189 248 / 35%)' : '';
     box.style.transform = `translate(${rect.left - 4}px, ${rect.top - 4}px)`;
     box.style.width = `${rect.width + 8}px`;
     box.style.height = `${rect.height + 8}px`;
     box.style.borderColor = highlight ? '#ef4444' : '#38bdf8';
   }
 
-  function click(target: HTMLElement, now: number) {
-    if (isDangerous(target) && (armed.current?.target !== target || now - armed.current.at >= 3000)) {
+  function canPress(target: HTMLElement | null, now: number) {
+    if (target && isDangerous(target) && (armed.current?.target !== target || now - armed.current.at >= 3000)) {
       disarm();
       armed.current = { target, at: now };
       armTimer.current = window.setTimeout(disarm, 3000);
-      return;
+      return false;
     }
     disarm();
-    dispatchClick(target);
+    return true;
+  }
+
+  function flash(x: number, y: number) {
+    const ring = ripple.current;
+    if (!ring) return;
+    cancelAnimationFrame(rippleFrame.current);
+    window.clearTimeout(rippleTimer.current);
+    const translate = `translate(${x}px, ${y}px)`;
+    ring.hidden = false;
+    ring.style.transition = 'none';
+    ring.style.transform = `${translate} scale(0.7)`;
+    ring.style.opacity = '0.9';
+    rippleFrame.current = requestAnimationFrame(() => {
+      rippleFrame.current = requestAnimationFrame(() => {
+        ring.style.transition = 'transform 220ms ease-out, opacity 220ms ease-out';
+        ring.style.transform = `${translate} scale(2.1)`;
+        ring.style.opacity = '0';
+        rippleTimer.current = window.setTimeout(() => { ring.hidden = true; }, 220);
+      });
+    });
   }
 
   // 判定座標(px, py)と表示座標(x, y)は分け、予測値を次の速度計算にも使わない。
@@ -159,6 +171,7 @@ function FingerPointer({ deviceId, board, onStop }: {
     window.clearTimeout(missTimer.current);
     missTimer.current = 0;
     stopMotion();
+    interaction.current?.cancel();
     if (hideCursor && cursor.current) cursor.current.hidden = true;
     disarm();
     board.current?.onFrame(null, now);
@@ -187,8 +200,14 @@ function FingerPointer({ deviceId, board, onStop }: {
   }
 
   useLayoutEffect(() => {
+    const controller = createFingerInteraction();
+    interaction.current = controller;
     idleTimer.current = window.setTimeout(onStop, 300_000);
     return () => {
+      controller.dispose();
+      interaction.current = null;
+      cancelAnimationFrame(rippleFrame.current);
+      window.clearTimeout(rippleTimer.current);
       stopMotion();
       window.clearTimeout(hideTimer.current);
       window.clearTimeout(missTimer.current);
@@ -198,11 +217,12 @@ function FingerPointer({ deviceId, board, onStop }: {
   }, [onStop]);
 
   const { videoRef, canvasRef } = useSelfInspectionHandCamera((result) => {
-    if (!cursor.current) return;
+    const controller = interaction.current;
+    if (!cursor.current || !controller) return;
     const now = performance.now();
     const listener = board.current;
     const root = listener?.root ?? null;
-    const hit = gesture(result, now, !!root, (x, y, current) => fingerTarget(x, y, current, root),
+    const hit = gesture(result, now, !!root, (x, y, current, sticky) => fingerTarget(x, y, current, root, { sticky }),
       `${route}:${listener?.scope ?? ''}`);
     const m = motion.current;
     if (!hit) {
@@ -215,8 +235,9 @@ function FingerPointer({ deviceId, board, onStop }: {
         m.predict = false;
         m.vx = m.vy = 0;
         window.clearTimeout(missTimer.current);
-        // カメラフックは2コマ目以降の連続欠落を間引くため、保持期限(80ms)で確実に片付ける。
-        missTimer.current = window.setTimeout(() => clearLost(performance.now(), true), 80);
+        // カメラフックは2コマ目以降の連続欠落を間引くため、保持期限で確実に片付ける。
+        missTimer.current = window.setTimeout(() => clearLost(performance.now(), true),
+          gesture.keepingPinch() ? AGENT_PINCH_MISS_TOLERANCE_MS : 80);
         return;
       }
       clearLost(now, result.capturedAt !== undefined);
@@ -228,6 +249,7 @@ function FingerPointer({ deviceId, board, onStop }: {
     idleTimer.current = window.setTimeout(onStop, 300_000);
     window.clearTimeout(hideTimer.current);
     hideTimer.current = window.setTimeout(() => {
+      controller.cancel();
       stopMotion();
       if (cursor.current) cursor.current.hidden = true;
       showTarget(null);
@@ -235,42 +257,69 @@ function FingerPointer({ deviceId, board, onStop }: {
 
     cursor.current.hidden = false;
     const agent = result.capturedAt !== undefined;
+    if (hit.pinchCanceled) controller.cancel();
+    if (hit.pinchStart && hit.pinchAt < readyAt.current) hit.pinchStart = false;
+    if (hit.pinching && hit.target && !stillVisible(hit.target, root, hit.x, hit.y)) {
+      hit.target = null;
+      hit.pinchStart = false;
+    }
+    if (armed.current && hit.target && armed.current.target !== hit.target) disarm();
+    if (root || (listener && hit.openBoard)) {
+      disarm();
+      controller.cancel();
+      listener?.onFrame(hit, now);
+    } else if (hit.pinchStart && !(listener && hit.pinchFolded)) {
+      if ((agent || hit.target) && canPress(hit.target, now)) {
+        if (agent) controller.press(hit.x, hit.y, hit.target);
+        else if (hit.target) controller.dispatchImmediateClick(hit.target);
+      }
+    } else if (agent && hit.pinching) {
+      controller.move(hit.x, hit.y);
+    } else if (agent && hit.pinchEnd) {
+      const released = controller.release(hit.x, hit.y);
+      if (released.clicked) flash(released.x, released.y);
+    }
+
+    if (!cursor.current) return;
+    const state = controller.getState();
+    const dragging = state.phase === 'dragging';
+    const locked = hit.locked && !!hit.target && !armed.current && !dragging;
+    const point = state.phase === 'pressed'
+      ? magneticCursorPosition(state.anchorX, state.anchorY, hit.target, true)
+      : agent && hit.frozen && hit.target
+        ? magneticCursorPosition(hit.x, hit.y, hit.target, true)
+        : !dragging && (hit.locked || hit.slow)
+          ? magneticCursorPosition(hit.x, hit.y, hit.target, hit.locked)
+          : hit;
     const dt = result.capturedAt !== undefined && m.capturedAt !== undefined ? result.capturedAt - m.capturedAt : 0;
-    const moving = m.active && !hit.frozen;
-    const track = moving && !hit.target && !hit.pinchProgress && dt >= 16 && dt <= 60 && now - m.at <= 60;
-    const vx = track ? (hit.x - m.px) / dt : 0;
-    const vy = track ? (hit.y - m.py) / dt : 0;
+    const moving = m.active && !hit.frozen && !hit.locked && (state.phase === 'idle' || dragging);
+    const track = moving && !dragging && !hit.target && !hit.pinchProgress && dt >= 16 && dt <= 60 && now - m.at <= 60;
+    const vx = track ? (point.x - m.px) / dt : 0;
+    const vy = track ? (point.y - m.py) / dt : 0;
     const speed = Math.hypot(vx, vy);
     const prior = Math.hypot(m.vx, m.vy);
     m.predict = prior > 0 && speed >= prior * 0.85 && vx * m.vx + vy * m.vy > 0.95 * speed * prior;
     m.vx = vx;
     m.vy = vy;
     m.capturedAt = result.capturedAt;
-    if (agent || !moving || m.px !== hit.x || m.py !== hit.y) {
-      m.fromX = !moving ? hit.x : m.x;
-      m.fromY = !moving ? hit.y : m.y;
-      m.px = hit.x;
-      m.py = hit.y;
+    if (agent || !moving || m.px !== point.x || m.py !== point.y) {
+      m.fromX = !moving ? point.x : m.x;
+      m.fromY = !moving ? point.y : m.y;
+      m.px = point.x;
+      m.py = point.y;
       m.at = now;
       m.duration = !moving ? 0 : agent ? Math.min(22, hit.intervalMs * 0.65) : hit.intervalMs;
     }
     m.progress = hit.pinchProgress;
     m.active = true;
     if (!m.request) m.request = requestAnimationFrame(step);
-    if (hit.pinching) cursor.current.dataset.pinching = '';
-    else delete cursor.current.dataset.pinching;
-    cursor.current.style.backgroundColor = `rgb(56 189 248 / ${25 + 75 * hit.pinchProgress}%)`;
-
-    if (hit.pinchStart && hit.pinchAt < readyAt.current) hit.pinchStart = false;
-    if (hit.pinching && hit.target && !stillVisible(hit.target, root, hit.x, hit.y)) hit.target = null;
-    if (armed.current && hit.target && armed.current.target !== hit.target) disarm();
-    if (root || (listener && hit.openBoard)) {
-      disarm();
-      listener?.onFrame(hit, now);
-    } else if (hit.pinchStart && hit.target && !(listener && hit.pinchFolded)) {
-      click(hit.target, now);
-    }
-    showTarget(hit.target);
+    cursor.current.toggleAttribute('data-pinching', hit.pinching);
+    cursor.current.toggleAttribute('data-dragging', dragging);
+    cursor.current.toggleAttribute('data-locked', locked);
+    cursor.current.style.borderColor = dragging ? '#f59e0b' : '#38bdf8';
+    cursor.current.style.boxShadow = dragging ? '0 0 0 3px rgb(245 158 11 / 35%)' : '';
+    cursor.current.style.backgroundColor = dragging ? '#f59e0b' : `rgb(56 189 248 / ${25 + 75 * hit.pinchProgress}%)`;
+    showTarget(dragging ? null : hit.target, locked);
   }, onStop, deviceId);
 
   return (
@@ -283,6 +332,12 @@ function FingerPointer({ deviceId, board, onStop }: {
         ref={outline}
         hidden
         className="pointer-events-none fixed left-0 top-0 z-[9998] rounded-lg border-[3px] border-sky-400"
+      />
+      <div
+        ref={ripple}
+        data-finger-ripple=""
+        hidden
+        className="pointer-events-none fixed left-0 top-0 z-[9999] -ml-3.5 -mt-3.5 size-7 rounded-full border-2 border-sky-400"
       />
       <div
         ref={cursor}

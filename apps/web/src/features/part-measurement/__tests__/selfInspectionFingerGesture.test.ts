@@ -1,6 +1,8 @@
 import { expect, it, vi } from 'vitest';
 
-import { createSelfInspectionFingerGesture } from '../selfInspectionFingerGesture';
+import {
+  AGENT_PINCH_HOLD_MS, AGENT_PINCH_MISS_TOLERANCE_MS, AGENT_RELEASE_HOLD_MS, createSelfInspectionFingerGesture
+} from '../selfInspectionFingerGesture';
 
 import { handLandmarks } from './handLandmarksFixture';
 
@@ -314,7 +316,7 @@ it.each([true, false])('keeps the agent target at the onset of finger approach (
   expect(frame(approachingPalm(0.025, 0.07), 264).target).toBe(b);
   for (let i = 0; i <= 7; i++) {
     const hit = frame(moved(i === 3 ? palm : pinch, 0.025), 297 + i * 33);
-    expect(hit).toMatchObject({ x: aim.x, target: aim.target, pinchStart: i === 5 });
+    expect(hit).toMatchObject({ x: aim.x, target: aim.target, pinchStart: i === 4 });
   }
   for (let i = 0; i <= 6; i++) {
     expect(frame(i === 2 ? pinch : palm, 561 + i * 33).pinching).toBe(i < 3);
@@ -325,8 +327,8 @@ it('selects the destination when the fingers keep approaching while moving betwe
   const { b, frame } = agentButtons(40);
   for (let i = 1; i <= 14; i++) frame(approachingPalm(i * 0.009, 0.15 - i * 0.007), (6 + i) * 33);
   const closed = moved(pinch, 14 * 0.009);
-  for (let i = 21; i < 26; i++) frame(closed, i * 33);
-  expect(frame(closed, 26 * 33)).toMatchObject({ target: b, pinchStart: true });
+  for (let i = 21; i < 24; i++) frame(closed, i * 33);
+  expect(frame(closed, 24 * 33)).toMatchObject({ target: b, pinchStart: true });
 });
 
 it('tolerates an isolated wrong fist or palm frame in a 190 ms agent hold', () => {
@@ -348,18 +350,18 @@ it.each(['capture', 'delivery'])('requires an open hand after an agent %s gap of
   for (let i = 0; i <= 9; i++) expect(frame(pinch, i * 33).pinchStart).toBe(false);
   for (let i = 10; i <= 16; i++) expect(frame(fist, i * 33).closeBoard).toBe(false);
   for (let i = 17; i <= 23; i++) frame(palm, i * 33);
-  for (let i = 24; i <= 30; i++) expect(frame(pinch, i * 33).pinchStart).toBe(i === 29);
+  for (let i = 24; i <= 30; i++) expect(frame(pinch, i * 33).pinchStart).toBe(i === 27);
 });
 
 it('separates agent press and release times', () => {
   const { frame } = agentButtons(20);
   expect(frame(pinch, 230).pinchProgress).toBe(0);
-  expect(frame(pinch, 300).pinchProgress).toBe(0.5);
-  expect(frame(pinch, 369).pinchStart).toBe(false);
-  expect(frame(pinch, 370)).toMatchObject({ pinchProgress: 1, pinchStart: true });
+  expect(frame(pinch, 230 + AGENT_PINCH_HOLD_MS / 2).pinchProgress).toBe(0.5);
+  expect(frame(pinch, 230 + AGENT_PINCH_HOLD_MS - 1).pinchStart).toBe(false);
+  expect(frame(pinch, 230 + AGENT_PINCH_HOLD_MS)).toMatchObject({ pinchProgress: 1, pinchStart: true });
   expect(frame(palm, 400).pinching).toBe(true);
-  expect(frame(palm, 479).pinching).toBe(true);
-  expect(frame(palm, 480)).toMatchObject({ pinching: false, pinchProgress: 0 });
+  expect(frame(palm, 400 + AGENT_RELEASE_HOLD_MS - 1).pinching).toBe(true);
+  expect(frame(palm, 400 + AGENT_RELEASE_HOLD_MS)).toMatchObject({ pinching: false, pinchProgress: 0 });
 });
 
 it.each([[33, 66], [33, 81], [33, 55, 77]])('keeps only movement through one short miss starting at %i', (...times) => {
@@ -386,13 +388,13 @@ it('accelerates the first stroke and damps fine adjustments only over a target',
 });
 
 it.each([[1024, 768], [1920, 1080]] as const)(
-  'keeps alternating one-pixel camera jitter below one screen pixel after settling (%dx%d)',
+  'keeps alternating one-pixel camera jitter at zero pixels after settling (%dx%d)',
   (width, height) => {
     onScreen(width, height, () => {
       const gesture = createSelfInspectionFingerGesture();
       const xs = Array.from({ length: 90 }, (_, i) =>
         gesture({ ...moved(palm, (i % 2) / 320), capturedAt: 33 * i }, 33 * i, false)!.x);
-      expect(Math.max(...xs.slice(30)) - Math.min(...xs.slice(30))).toBeLessThan(1);
+      expect(Math.max(...xs.slice(30)) - Math.min(...xs.slice(30))).toBe(0);
     });
   }
 );
@@ -412,13 +414,16 @@ it('preserves the current target for hysteresis across one missed agent frame', 
 });
 
 it('evaluates settled state independently of target precision damping', () => {
-  const gesture = createSelfInspectionFingerGesture();
-  const tile = document.createElement('div');
-  const step = (hand: HandLandmarkerResult, at: number) => gesture({ ...hand, capturedAt: at }, at, false, () => tile)!;
-  for (let i = 0; i <= 4; i++) step(moved(palm, i * 0.015), i * 33);
-  for (let i = 5; i <= 9; i++) {
-    expect(step(moved(pinch, i * 0.015), i * 33).pinchStart).toBe(false);
-  }
+  // 0.015/33ms は Full HD のゲインで 1500px/s を超える。
+  onScreen(1920, 1080, () => {
+    const gesture = createSelfInspectionFingerGesture();
+    const tile = document.createElement('div');
+    const step = (hand: HandLandmarkerResult, at: number) => gesture({ ...hand, capturedAt: at }, at, false, () => tile)!;
+    for (let i = 0; i <= 4; i++) step(moved(palm, i * 0.015), i * 33);
+    for (let i = 5; i <= 9; i++) {
+      expect(step(moved(pinch, i * 0.015), i * 33).pinchStart).toBe(false);
+    }
+  });
 });
 
 function onScreen<T>(innerWidth: number, innerHeight: number, run: () => T) {
@@ -479,8 +484,8 @@ it('allows a pinch after slowing down on full HD while blocking mid-stroke pinch
     const step = (hand: HandLandmarkerResult, at: number) => gesture({ ...hand, capturedAt: at }, at, false)!;
     // 0.25/秒の通常移動直後に静止してつまめば確定する。
     for (let i = 0; i <= 4; i++) step(moved(palm, i * 0.008), i * 33);
-    for (let i = 5; i < 10; i++) step(moved(pinch, 4 * 0.008), i * 33);
-    expect(step(moved(pinch, 4 * 0.008), 10 * 33).pinchStart).toBe(true);
+    for (let i = 5; i < 8; i++) step(moved(pinch, 4 * 0.008), i * 33);
+    expect(step(moved(pinch, 4 * 0.008), 8 * 33).pinchStart).toBe(true);
     // 0.5/秒以上の速い移動中は静止を待つため、直後のつまみは発火しない。
     const fast = createSelfInspectionFingerGesture();
     const fastStep = (hand: HandLandmarkerResult, at: number) => fast({ ...hand, capturedAt: at }, at, false)!;
@@ -498,4 +503,52 @@ it.each([0, 1])('keeps movement finite on a %d pixel screen and handles non-fini
     const hit = gesture({ ...palm, capturedAt: 0, heightOverWidth: Number.POSITIVE_INFINITY }, 0, false)!;
     expect(Number.isFinite(hit.x) && Number.isFinite(hit.y)).toBe(true);
   });
+});
+
+it('unlocks continuously at the edge of the still area and preserves one-way fine motion', () => {
+  const { frame } = agentButtons(10);
+  const still = frame(moved(palm, 0.0059), 231);
+  expect(still.locked).toBe(true);
+  const resumed = frame(moved(palm, 0.0061), 264);
+  expect(resumed.locked).toBe(false);
+  expect(still.x - resumed.x).toBeGreaterThan(0);
+  expect(still.x - resumed.x).toBeLessThan(0.2);
+  const gesture = createSelfInspectionFingerGesture();
+  for (let i = 0; i <= 10; i++) {
+    expect(gesture({ ...moved(palm, 0.02 * i * 0.033), capturedAt: i * 33 }, i * 33, false)?.locked).toBe(false);
+  }
+});
+
+it.each([1, 2, 3])('survives %i misses during candidate, press and drag, then ends exactly once', (count) => {
+  const gesture = createSelfInspectionFingerGesture();
+  const step = (hand: HandLandmarkerResult, capturedAt: number) => gesture({ ...hand, capturedAt }, capturedAt, false)!;
+  function miss(at: number) {
+    for (let i = 1; i <= count; i++) {
+      expect(step({ ...palm, landmarks: [] }, at + i * 30)).toBeNull();
+      expect(gesture.keepingMotion()).toBe(true);
+    }
+  }
+  const anchor = step(pinch, 0);
+  expect(anchor.frozen).toBe(true);
+  miss(0);
+  const t = AGENT_PINCH_MISS_TOLERANCE_MS;
+  expect(step(pinch, t)).toMatchObject({ pinchStart: true, frozen: false, x: anchor.x });
+  miss(t);
+  const drag = step(moved(pinch, 0.08), 2 * t);
+  expect(drag.x).toBeLessThan(anchor.x);
+  miss(2 * t);
+  expect(step(moved(pinch, 0.15), 3 * t).x).toBeLessThan(drag.x);
+  step(moved(palm, 0.15), 400);
+  expect(step(palm, 400 + AGENT_RELEASE_HOLD_MS).pinchEnd).toBe(true);
+  expect(step(palm, 500).pinchEnd).toBe(false);
+});
+
+it.each(['gap', 'scope', 'expired'])('cancels a held agent pinch on %s without a normal release', (reason) => {
+  const gesture = createSelfInspectionFingerGesture();
+  const step = (at: number, scope = '') => gesture({ ...pinch, capturedAt: at }, at, false, undefined, scope);
+  step(0);
+  expect(step(80)?.pinchStart).toBe(true);
+  if (reason === 'expired') gesture({ ...pinch, landmarks: [], capturedAt: 110 }, 110, false);
+  expect(step(reason === 'gap' ? 330 : reason === 'expired' ? 201 : 110, reason === 'scope' ? 'next' : ''))
+    .toMatchObject({ pinchCanceled: true, pinchEnd: false, pinching: false });
 });

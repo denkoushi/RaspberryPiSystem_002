@@ -4,7 +4,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { Button } from '../../../components/ui/Button';
 import { kioskFlowButtonClass } from '../kioskFlowButtonTheme';
 
-import { fingerTarget, isDangerous } from './fingerTarget';
+import { fingerTarget, isDangerous, magneticCursorPosition, magneticPoint, STICKY_RELEASE_RADIUS } from './fingerTarget';
 
 const original = Object.getOwnPropertyDescriptor(document, 'elementFromPoint');
 const at = vi.fn();
@@ -108,4 +108,38 @@ it('uses board rectangles in gaps without bypassing visibility or direct hits', 
   expect(fingerTarget(53, 30, null, board)).toBe(a);
   at.mockReturnValue(document.body);
   expect(fingerTarget(53, 30, a, board)).toBeNull();
+});
+
+it('targets actionable form controls and skips select or native picker inputs', () => {
+  const { container } = render(<>
+    <input /><input type="range" /><input type="search" /><input type="number" />
+    <input type="checkbox" /><input type="radio" /><textarea />
+    <select /><input type="hidden" /><input type="file" /><input type="date" /><input type="color" />
+    <label><input type="file" /></label>
+  </>);
+  for (const el of container.children) {
+    el.getBoundingClientRect = () => new DOMRect(0, 0, 30, 30);
+    at.mockReturnValue(el);
+    const skipped = el.matches('select,[type=hidden],[type=file],[type=date],[type=color],label');
+    expect(fingerTarget(10, 10, null, null)).toBe(skipped ? null : el);
+  }
+});
+
+it('keeps a slow aim across a shared edge until the sticky radius is exceeded', () => {
+  const { a, b } = buttons();
+  const resolve = (x: number) => fingerTarget(x, 30, a, null, { sticky: true });
+  expect(resolve(55)).toBe(a);
+  expect(resolve(50 + STICKY_RELEASE_RADIUS)).toBe(a);
+  expect(resolve(51 + STICKY_RELEASE_RADIUS)).toBe(b);
+  b.getBoundingClientRect = () => new DOMRect(54, 25, 10, 10);
+  expect(resolve(59)).toBe(b);
+});
+
+it('pulls outside points inward and caps locked center attraction', () => {
+  const { a } = buttons();
+  expect(magneticCursorPosition(60, 30, a, false)).toEqual({ x: 49.2, y: 30 });
+  expect(magneticCursorPosition(60, 30, a, true)).toEqual({ x: 44.7, y: 30 });
+  expect(magneticCursorPosition(20, 30, a, true)).toEqual({ x: 23.5, y: 30 });
+  expect(magneticPoint(0, 50, new DOMRect(0, 0, 500, 100), true)).toEqual({ x: 20, y: 50 });
+  expect(magneticCursorPosition(75, 30, a, true)).toEqual({ x: 75, y: 30 });
 });
