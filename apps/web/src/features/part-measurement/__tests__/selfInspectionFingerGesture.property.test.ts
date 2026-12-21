@@ -70,8 +70,11 @@ it('bounds agent coordinates and never shortens a normal stroke as width increas
       function shift(w: number) {
         const step = track(w);
         const start = step(0.5, 0.5, false, 0);
-        for (let i = 1; i < 10; i++) step(0.5 + i * 0.015, 0.5, false, i);
-        return start.x - step(0.65, 0.5, false, 10).x;
+        // 極端な縦長(320x2160, aspect=0.5)でも端のクランプに当たらない2コマ(0.25/秒)で比較する。
+        step(0.5 + 0.00825, 0.5, false, 1);
+        const end = step(0.5 + 0.0165, 0.5, false, 2);
+        expect(end.x).toBeGreaterThan(0);
+        return start.x - end.x;
       }
       expect(shift(Math.max(a, b)) + 1e-9).toBeGreaterThanOrEqual(shift(Math.min(a, b)));
     }));
