@@ -42,6 +42,7 @@ import {
   KIOSK_SELF_INSPECTION_RECORD_APPROVALS_PATH,
   KIOSK_SELF_INSPECTION_REDUCTION_PATH
 } from '../../features/part-measurement/selfInspectionRoutes';
+import { useSelfInspectionPath } from '../../features/part-measurement/selfInspectionTabletRoutes';
 import { useNfcStream } from '../../hooks/useNfcStream';
 
 import type { SelfInspectionChangePointKind, SelfInspectionReductionPeriodDays } from '../../api/client';
@@ -65,6 +66,7 @@ const PROCESS_OPTIONS: ReadonlyArray<{ value: ReductionProcessFilter; label: str
  */
 export function KioskSelfInspectionReductionPage() {
   const location = useLocation();
+  const pathFor = useSelfInspectionPath();
   const [periodDays, setPeriodDays] = useState<SelfInspectionReductionPeriodDays>(90);
   const [process, setProcess] = useState<ReductionProcessFilter>('all');
   const [query, setQuery] = useState('');
@@ -145,7 +147,7 @@ export function KioskSelfInspectionReductionPage() {
     lastNfcKeyRef.current = null;
   }, []);
 
-  const isActiveRoute = location.pathname.startsWith(KIOSK_SELF_INSPECTION_REDUCTION_PATH);
+  const isActiveRoute = location.pathname.startsWith(pathFor(KIOSK_SELF_INSPECTION_REDUCTION_PATH));
   const nfcEvent = useNfcStream(isActiveRoute && nfcPurpose != null && !nfcBusy);
 
   useEffect(() => {
@@ -257,7 +259,7 @@ export function KioskSelfInspectionReductionPage() {
   return (
     <div className="flex min-h-0 flex-1 flex-col gap-3.5 bg-[#0e1621] p-4 text-[#e8eef6]">
       <div className="flex h-[52px] shrink-0 items-center gap-3">
-        <Link to={KIOSK_SELF_INSPECTION_RECORD_APPROVALS_PATH} className={kioskButtonClass}>
+        <Link to={pathFor(KIOSK_SELF_INSPECTION_RECORD_APPROVALS_PATH)} className={kioskButtonClass}>
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2.2} strokeLinecap="round" strokeLinejoin="round" className="h-5 w-5" aria-hidden="true">
             <path d="M15 5l-7 7 7 7" />
           </svg>

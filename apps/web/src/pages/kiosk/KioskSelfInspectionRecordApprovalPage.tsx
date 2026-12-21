@@ -24,6 +24,7 @@ import {
 } from '../../features/part-measurement/selfInspectionRecordApproval/selfInspectionRecordApprovalViewModel';
 import { SelfInspectionRegistrationPolicyDialog } from '../../features/part-measurement/selfInspectionRecordApproval/SelfInspectionRegistrationPolicyDialog';
 import { KIOSK_SELF_INSPECTION_RECORD_APPROVALS_PATH } from '../../features/part-measurement/selfInspectionRoutes';
+import { useSelfInspectionPath } from '../../features/part-measurement/selfInspectionTabletRoutes';
 import { useNfcStream } from '../../hooks/useNfcStream';
 
 import type {
@@ -40,6 +41,7 @@ const EMPTY_INVALIDATIONS: SelfInspectionItemInvalidationDto[] = [];
  */
 export function KioskSelfInspectionRecordApprovalPage() {
   const location = useLocation();
+  const pathFor = useSelfInspectionPath();
   const clientKey = getResolvedClientKey();
   const [filter, setFilter] = useState<SelfInspectionRecordApprovalFilter>('active');
   const [productNo, setProductNo] = useState('');
@@ -229,7 +231,7 @@ export function KioskSelfInspectionRecordApprovalPage() {
     }
   }, [approveMutation, approver, canApprove, clearApprovalOperation, selectedSession]);
 
-  const isActiveRoute = location.pathname.startsWith(KIOSK_SELF_INSPECTION_RECORD_APPROVALS_PATH);
+  const isActiveRoute = location.pathname.startsWith(pathFor(KIOSK_SELF_INSPECTION_RECORD_APPROVALS_PATH));
   // Arming is explicit. During resolver I/O the stream is disabled so one tag
   // cannot produce concurrent reads or duplicate approver mutations.
   const nfcEvent = useNfcStream(isActiveRoute && approvalOperationActive && !nfcReading);
