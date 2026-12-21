@@ -204,3 +204,13 @@ it('advances same-lane consecutive relative reorders only when neighbours change
     targetItemRevision: 'rw1', targetOverrideVersion: 1
   });
 });
+
+it('marks malformed server responses as failed without infinite retries', async () => {
+  const box = create();
+  await box.enqueue(rank());
+  send.mockResolvedValueOnce({ sourceRevision: 'v2' });
+  await box.replay();
+  expect((await box.read()).operations[0]).toMatchObject({ state: 'failed', error: '未確認の応答' });
+  await box.replay();
+  expect(send).toHaveBeenCalledTimes(1);
+});

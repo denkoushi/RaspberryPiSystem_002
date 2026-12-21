@@ -9,6 +9,9 @@ import type {
 import type { PlanningBoardConflictDetails } from '../planning-board-conflict.js';
 
 export const PLANNING_BOARD_LOCAL_OPERATION_TYPES = ['resource-order/bulk', 'resource-order', 'rank', 'pins'] as const;
+// 台帳の保持期間は再送期限以上であること（重複排除が切れた操作の二重適用を防ぐ単一参照源）
+export const PLANNING_BOARD_OPERATION_LEDGER_RETENTION_DAYS = 30;
+export const PLANNING_BOARD_OPERATION_LEDGER_RETENTION_MS = PLANNING_BOARD_OPERATION_LEDGER_RETENTION_DAYS * 86_400_000;
 export type PlanningBoardLocalOperationType = typeof PLANNING_BOARD_LOCAL_OPERATION_TYPES[number];
 export type PlanningBoardOperationState = 'pending' | 'sending' | 'conflict' | 'failed';
 export type PlanningBoardExpectedVersions = {

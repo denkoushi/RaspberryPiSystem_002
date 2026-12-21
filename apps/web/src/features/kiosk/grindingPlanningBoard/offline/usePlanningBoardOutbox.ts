@@ -7,7 +7,7 @@ import {
   updateKioskGrindingPlanningBoardResourceOrder, updateKioskGrindingPlanningBoardResourceOrderBulk
 } from '../../../../api/domains/production-schedule/grinding-planning-board';
 
-import { createPlanningBoardOutbox, PlanningBoardOutboxPreconditionError, project, scopeKey } from './planningBoardOutbox';
+import { createPlanningBoardOutbox, PlanningBoardOutboxInvalidResponseError, PlanningBoardOutboxPreconditionError, project, scopeKey } from './planningBoardOutbox';
 import { partition } from './planningBoardSnapshotStore';
 
 import type { Confirmed, OutboxData } from './planningBoardOutbox';
@@ -22,7 +22,7 @@ async function send(op: PlanningBoardOperation, board: GrindingPlanningBoardResp
     case 'rank': {
       const original = board.items.find(i => i.itemId === op.payload.itemId);
       const result = await updateKioskGrindingPlanningBoardRank(op.payload, op.operationId);
-      if (result.itemId !== op.payload.itemId || !result.itemRevision) throw new Error('未確認の応答');
+      if (result.itemId !== op.payload.itemId || !result.itemRevision) throw new PlanningBoardOutboxInvalidResponseError('未確認の応答');
       return { ...result, items: [{ ...original, itemId: result.itemId, alternateRank: result.alternateRank, version: result.overrideVersion,
         itemRevision: result.itemRevision } as GrindingPlanningBoardItem, ...(result.laterItems ?? [])] };
     }

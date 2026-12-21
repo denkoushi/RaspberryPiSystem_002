@@ -1,6 +1,7 @@
 import type { Prisma } from '@prisma/client';
 import {
   classifyPlanningBoardConflict, PLANNING_BOARD_OPERATION_ID,
+  PLANNING_BOARD_OPERATION_LEDGER_RETENTION_DAYS, PLANNING_BOARD_OPERATION_LEDGER_RETENTION_MS,
   type PlanningBoardConflictDetails
 } from '@raspi-system/shared-types';
 
@@ -64,10 +65,10 @@ export async function classifyBoardError(error: unknown, op: BoardOperation): Pr
   throw error;
 }
 
-export const PLANNING_BOARD_OPERATION_LEDGER_RETENTION_DAYS = 30;
+export { PLANNING_BOARD_OPERATION_LEDGER_RETENTION_DAYS };
 
 export function pruneExpiredPlanningBoardOperationLedger(now = new Date()) {
-  const cutoff = new Date(now.getTime() - PLANNING_BOARD_OPERATION_LEDGER_RETENTION_DAYS * 86_400_000);
+  const cutoff = new Date(now.getTime() - PLANNING_BOARD_OPERATION_LEDGER_RETENTION_MS);
   return prisma.productionScheduleGrindingPlanningBoardOperationLedger.deleteMany({
     where: { createdAt: { lt: cutoff } }
   });

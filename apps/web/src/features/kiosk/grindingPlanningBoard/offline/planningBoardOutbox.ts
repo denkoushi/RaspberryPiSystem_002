@@ -1,4 +1,4 @@
-import { classifyPlanningBoardConflict } from '@raspi-system/shared-types';
+import { classifyPlanningBoardConflict, PLANNING_BOARD_OPERATION_LEDGER_RETENTION_MS } from '@raspi-system/shared-types';
 import { openDB } from 'idb';
 
 import { samePlanningBoardReorderBand } from '../planningBoardReorderBand';
@@ -12,6 +12,7 @@ import type {
 import type { DBSchema } from 'idb';
 
 export class PlanningBoardOutboxPreconditionError extends Error {}
+export class PlanningBoardOutboxInvalidResponseError extends Error {}
 type BaseQuery = { view: string; completionFilter: string; dueSource: string };
 export type Confirmed = Scope & { board: Board } & Partial<Pick<BaseQuery, 'completionFilter' | 'dueSource'>>;
 export const scopeKey = (s: Scope) => JSON.stringify([s.devicePartition, s.siteKey, s.plant, s.scheduleSource, s.category]);
@@ -190,7 +191,7 @@ export function createPlanningBoardOutbox(devicePartition: string, options: {
             (op.state !== 'pending' && op.state !== 'sending') || (op.retryAt ?? 0) > Date.now() ||
             data.operations.some(o => o.sequence < op.sequence && (op.dependencyIds.includes(o.operationId) || overlaps(o, op)))) continue;
         const key = scopeKey(op);
-        if (op.firstSentAt && Date.now() - op.firstSentAt >= 30 * 86_400_000) {
+        if (op.firstSentAt && Date.now() - op.firstSentAt >= PLANNING_BOARD_OPERATION_LEDGER_RETENTION_MS) {
           await commit(d => Object.assign(d.operations.find(o => o.operationId === operationId)!, {
             state: 'failed', error: '再送期限超過', updatedAt: Date.now()
           }));
@@ -209,7 +210,7 @@ export function createPlanningBoardOutbox(devicePartition: string, options: {
         let result: Result;
         try {
           result = await options.send(op, data.bases[key]);
-          if (typeof result?.sourceRevision !== 'string' || !Array.isArray(result.items)) throw new Error('未確認の応答');
+          if (typeof result?.sourceRevision !== 'string' || !Array.isArray(result.items)) throw new PlanningBoardOutboxInvalidResponseError('未確認の応答');
         } catch (error) {
           const response = (error as { response?: { status: number; data?: {
             errorCode?: string; details?: { conflict?: PlanningBoardConflictDetails }
@@ -217,6 +218,11 @@ export function createPlanningBoardOutbox(devicePartition: string, options: {
           await commit(d => {
             const current = d.operations.find(o => o.operationId === operationId)!;
             current.updatedAt = Date.now();
+            if (error instanceof PlanningBoardOutboxInvalidResponseError) {
+              current.error = error.message;
+              current.state = 'failed';
+              return;
+            }
             current.error = response?.data?.errorCode ?? String(response?.status ?? 'network');
             if (response && response.status >= 400 && response.status < 500 && ![408, 429].includes(response.status)) {
               current.conflict = response.data?.details?.conflict ?? { kind: classifyPlanningBoardConflict(response.data?.errorCode), origin: 'unknown' };
@@ -225,7 +231,7 @@ export function createPlanningBoardOutbox(devicePartition: string, options: {
               current.retryAt = Date.now() + Math.min(300_000, 1000 * 2 ** (current.attempts - 1));
             }
           });
-          if (!response || response.status >= 500) return;
+          if (!(error instanceof PlanningBoardOutboxInvalidResponseError) && (!response || response.status >= 500)) return;
           continue;
         }
         await commit(d => {
