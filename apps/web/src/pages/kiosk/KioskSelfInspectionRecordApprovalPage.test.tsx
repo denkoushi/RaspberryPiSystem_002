@@ -412,6 +412,7 @@ describe('KioskSelfInspectionRecordApprovalPage', () => {
 
     renderPage(path);
     fireEvent.click(screen.getByRole('button', { name: '承認を開始' }));
+    expect(screen.queryByRole('button', { name: '承認を開始' })).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: '承認者A' }));
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: '承認して完了' })); });
     expect(nfcState.enabledCalls).not.toContain(true);

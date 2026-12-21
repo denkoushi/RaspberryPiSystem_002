@@ -898,6 +898,7 @@ describe('KioskSelfInspectionSessionPage characterization', () => {
     await settle();
     expect(screen.getByRole('button', { name: '検査 太郎' })).toBeInTheDocument();
     expect(screen.queryByText('検査員NFCタグをスキャン')).toBeNull();
+    expect(screen.queryByText('氏名NFCタグをスキャンするまで測定できません。')).toBeNull();
   });
 
   it('許可端末では拠点と機械課で絞った名簿から検査員を確認する', async () => {

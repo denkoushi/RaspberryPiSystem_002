@@ -441,7 +441,7 @@ function ApprovalPanel({
             キャンセル
           </Button>
         ) : null}
-        {!operation.approver ? (
+        {operation.picker ? null : !operation.approver ? (
           <Button
             type="button"
             disabled={!operation.canStart || operation.approvePending}

@@ -436,7 +436,7 @@ export function useSelfInspectionSessionContext({ mode = 'operator', sessionPath
   }, [isInspectorMode, navigate, resolvedSessionId, startState, startStateKey, resolveMutation, sessionPath]);
 
   return {
-    sessionPath, setSelectedPointId, isDraftReadyForGuidedFocus, startState, isInspectorMode, resolvedSessionId,
+    sessionPath, nameAuthDevice, setSelectedPointId, isDraftReadyForGuidedFocus, startState, isInspectorMode, resolvedSessionId,
     resolveMutation, navigate, session, entryIndexPage, isSessionIdentityReady, inspectorSlotStates,
     selectedEntryIndex, setSelectedEntryIndex, setEntryIndexPage, setActionError,
     draftValuesByEntryIndex, selectedPointId, outOfToleranceAcknowledgedByEntryIndex,
