@@ -1,4 +1,5 @@
 // @vitest-environment node
+import { createHash, webcrypto } from 'node:crypto';
 import { runInNewContext } from 'node:vm';
 
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -150,7 +151,7 @@ describe('offline page reload script', () => {
 
 const board = '/kiosk/production-schedule/planning-board';
 const shell = 'kiosk-planning-board-shell-v1';
-function terminal(local = true) {
+function terminal(local = true, clientHash = '') {
   const remove = vi.fn(async () => true);
   const entries = new Map<string, Response>();
   const key = (input: string | Request) => new URL(typeof input === 'string' ? input : input.url, origin).href;
@@ -177,7 +178,7 @@ function terminal(local = true) {
   function boot(source = workerSource) {
     const listeners: Record<string, (event: Partial<FetchEvent> & { clientId?: string; resultingClientId?: string }) => void> = {};
     const self = {
-      location: { origin, href: origin + '/kiosk-offline-sw.js' + (local ? '?boardShell=1' : '') }, skipWaiting: vi.fn(),
+      location: { origin, href: origin + '/kiosk-offline-sw.js' + (local ? '?boardShell=1' + clientHash : '') }, skipWaiting: vi.fn(),
       registration: {
         get installing() { return state.installing ? {} : null; },
         get waiting() { return state.waiting ? {} : null; }
@@ -189,7 +190,7 @@ function terminal(local = true) {
       },
       addEventListener(name: string, listener: typeof listeners[string]) { listeners[name] = listener; }
     };
-    runInNewContext(source, { self, fetch, caches: { open, delete: remove }, URL, Response, AbortSignal, setTimeout, clearTimeout });
+    runInNewContext(source, { self, fetch, crypto: webcrypto, TextEncoder, caches: { open, delete: remove }, URL, Response, AbortSignal, setTimeout, clearTimeout });
     const pending: Promise<unknown>[] = [];
     const waitUntil = (task: Promise<unknown>) => { pending.push(task); };
     const flush = async () => { await Promise.all(pending.splice(0)); };
@@ -205,6 +206,57 @@ function terminal(local = true) {
   }
   return { ...boot(), remove, boot, entries, open, state, fetch, cache };
 }
+
+const hashQuery = '&clientHash=' + createHash('sha256').update('client-key-ssd').digest('hex').slice(0, 32);
+
+it.each(['/kiosk', '/kiosk/'])('redirects offline %s to a working board shell', async root => {
+  const t = terminal(true, hashQuery);
+  await t.install();
+  const query = '?clientKey=client-key-ssd&_appRef=1';
+  expect((await t.visit(root + query)).status).toBe(200);
+  t.state.online = false;
+  const response = await t.visit(root + query);
+  expect(response.status).toBe(302);
+  expect(response.headers.get('location')).toBe(origin + board + query);
+  t.state.client = response.headers.get('location')!;
+  expect(await (await t.visit(t.state.client)).text()).toContain('kiosk-planning-board-offline');
+  await t.flush();
+  t.fetch.mockClear();
+  expect((await t.visit('/assets/a.js', 'cors')).status).toBe(200);
+  expect(t.fetch).not.toHaveBeenCalled();
+});
+
+it('requires a complete shell and removes only the idle update flag', async () => {
+  const t = terminal(true, hashQuery);
+  t.state.online = false;
+  expect((await t.visit('/kiosk')).status).toBe(503);
+  t.state.online = true;
+  await t.install();
+  t.state.online = false;
+  const response = await t.visit('/kiosk?__raspi_kiosk_idle_update=1&_appRef=1');
+  expect(response.headers.get('location')).toBe(origin + board + '?_appRef=1');
+  t.entries.delete(origin + '/assets/a.js');
+  expect((await t.visit('/kiosk')).status).toBe(503);
+});
+
+it.each(['/kiosk?clientKey=other', '/kiosk?clientKey=', '/kiosk?clientKey=client-key-ssd&clientKey=other',
+  '/kiosk?__raspi_kiosk_web_release', '/kiosk?__raspi_web_runtime_recovery&__raspi_kiosk_idle_update',
+  '/kiosk/borrow'])('keeps the offline page for %s', async path => {
+  const t = terminal(true, hashQuery);
+  await t.install();
+  t.state.online = false;
+  const response = await t.visit(path);
+  expect(response.status).toBe(503);
+  expect(await response.text()).toContain('圏外');
+});
+
+it.each([false, true])('never redirects without a registered hash (local=%s)', async local => {
+  const t = terminal(local);
+  await t.install();
+  t.state.online = false;
+  expect((await t.visit('/kiosk?clientKey=client-key-ssd')).status).toBe(503);
+  expect((await t.visit('/kiosk')).status).toBe(503);
+});
 
 it('deletes the old shell and serves only the offline band on display-only terminals', async () => {
   const t = terminal(false);

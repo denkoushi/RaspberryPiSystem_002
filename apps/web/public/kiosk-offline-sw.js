@@ -108,12 +108,14 @@ function referencedAssets(html, manifest) {
   return urls;
 }
 
-const BOARD_SHELL_ENABLED = new URL(self.location.href).searchParams.get('boardShell') === '1';
+const scriptParams = new URL(self.location.href).searchParams;
+const BOARD_SHELL_ENABLED = scriptParams.get('boardShell') === '1';
+const BOARD_CLIENT_HASH = scriptParams.get('clientHash');
 const SHELL = 'kiosk-planning-board-shell-v1';
 const INDEX = '/index.html';
 const DIRECT = 'x-planning-board-assets';
-const isPlanningBoardPath = (path) => path === '/kiosk/production-schedule/planning-board' ||
-  path === '/kiosk/production-schedule/planning-board/';
+const BOARD_PATH = '/kiosk/production-schedule/planning-board';
+const isPlanningBoardPath = (path) => path === BOARD_PATH || path === BOARD_PATH + '/';
 const isHtml = (response) => response.status === 200 && response.headers.get('content-type')?.includes('text/html');
 
 async function updateShell(collectForClientId, servedHtml) {
@@ -174,9 +176,31 @@ async function cachedShell() {
   } catch { return null; }
 }
 
+const requiresNetwork = (url) => ['__raspi_kiosk_web_release', '__raspi_web_runtime_recovery']
+  .some(key => url.searchParams.has(key));
+
+function kioskRootNavigation(request, url) {
+  return networkFirst(request, async () => {
+    if (requiresNetwork(url) || !/^[a-f0-9]{32}$/.test(BOARD_CLIENT_HASH)) return offlineResponse();
+    const keys = url.searchParams.getAll('clientKey');
+    if (keys.length) {
+      const key = keys[0].trim();
+      if (!key || keys.length !== 1) return offlineResponse();
+      try {
+        const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(key));
+        const hash = Array.from(new Uint8Array(digest, 0, 16), byte => byte.toString(16).padStart(2, '0')).join('');
+        if (hash !== BOARD_CLIENT_HASH) return offlineResponse();
+      } catch { return offlineResponse(); }
+    }
+    if (!await cachedShell()) return offlineResponse();
+    url.pathname = BOARD_PATH;
+    url.searchParams.delete('__raspi_kiosk_idle_update');
+    return Response.redirect(url.href, 302);
+  });
+}
+
 async function boardNavigation(request, url, resultingClientId) {
-  const forceNetwork = ['__raspi_kiosk_web_release', '__raspi_web_runtime_recovery']
-    .some(key => url.searchParams.has(key));
+  const forceNetwork = requiresNetwork(url);
   const idleUpdate = url.searchParams.has('__raspi_kiosk_idle_update');
   const refresh = forceNetwork || idleUpdate;
   if (!refresh) {
@@ -234,5 +258,7 @@ self.addEventListener('fetch', (event) => {
     const navigation = boardNavigation(request, url, event.resultingClientId);
     event.respondWith(navigation.then(result => result.response));
     event.waitUntil(navigation.then(result => result.update));
+  } else if (BOARD_SHELL_ENABLED && (url.pathname === '/kiosk' || url.pathname === '/kiosk/')) {
+    event.respondWith(kioskRootNavigation(request, url));
   } else if (isKioskPath(url.pathname)) event.respondWith(networkFirst(request));
 });

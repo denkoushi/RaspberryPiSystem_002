@@ -4,6 +4,7 @@ import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { afterEach, expect, it, vi } from 'vitest';
 
 import { api } from '../api/client';
+import { getResolvedClientKey } from '../api/http';
 import { DEFAULT_PLANNING_BOARD_OFFLINE_CONFIG } from '../features/kiosk/grindingPlanningBoard/offline/planningBoardOfflineConfig';
 import { PlanningBoardDeployConfirmed, usePlanningBoardOffline } from '../features/kiosk/grindingPlanningBoard/offline/planningBoardOfflineContext';
 import { PlanningBoardOfflineProvider } from '../features/kiosk/grindingPlanningBoard/offline/PlanningBoardOfflineProvider';
@@ -13,7 +14,7 @@ import { KioskLayout } from './KioskLayout';
 const board = '/kiosk/production-schedule/planning-board';
 const config = { ...DEFAULT_PLANNING_BOARD_OFFLINE_CONFIG, enabled: true, localOperationEnabled: true };
 const status: { data?: { isMaintenance: boolean }; isError: boolean } = { isError: false };
-vi.mock('../api/http', async original => ({ ...await original<typeof import('../api/http')>(), getResolvedClientKey: () => 'ssd' }));
+vi.mock('../api/http', async original => ({ ...await original<typeof import('../api/http')>(), getResolvedClientKey: vi.fn(() => 'ssd') }));
 vi.mock('../api/hooks', () => ({
   useDeployStatus: () => status, useKioskConfig: () => ({}), useKioskCallTargets: () => ({})
 }));
@@ -44,6 +45,7 @@ function mount(path = board, enabled = true) {
 
 afterEach(() => {
   vi.restoreAllMocks();
+  vi.mocked(getResolvedClientKey).mockReturnValue('ssd');
   localStorage.clear();
   document.querySelector('meta[name="kiosk-planning-board-offline"]')?.remove();
   status.data = undefined;
@@ -67,6 +69,14 @@ it.each([[board, false], ['/kiosk/production-schedule', true], [board + '-other'
     mount(path, enabled);
     expect(screen.getByText('maintenance')).toBeInTheDocument();
   });
+
+it.each(['client-key-ssd', 'client-key-other'])('rechecks the resolved terminal after redirect for %s', key => {
+  vi.mocked(getResolvedClientKey).mockReturnValue(key);
+  localStorage.setItem('kiosk.local-operation.enabled:client-key-ssd', 'true');
+  status.isError = true;
+  mount(board + '?clientKey=' + key + '&_appRef=1');
+  expect(screen.getByText(key === 'client-key-ssd' ? 'unconfirmed' : 'maintenance')).toBeInTheDocument();
+});
 
 it('honors explicit maintenance even offline', () => {
   vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(false);
