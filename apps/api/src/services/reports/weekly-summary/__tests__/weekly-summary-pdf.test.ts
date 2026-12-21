@@ -156,6 +156,32 @@ describe.runIf(BROWSER)('weekly summary PDF (real browser)', () => {
     }
   }, 120_000);
 
+  it('1つの図の中では、マスの大きさが同じで、全部のマスが共通のマス目に乗る', async () => {
+    const data = makePageData(NORMAL);
+    data.coverage.machines = Array.from({ length: 5 }, (_, m) => ({
+      m: `M${m}-1`,
+      cols: Array.from({ length: 4 + m * 3 }, (_, c) => ({ nm: `部品${c}`, h: `H${c}`, pg: `R${m}${c % 3}`, dr: true })),
+      rows: Array.from({ length: 6 + m * 4 }, (_, r) => ({ s: String(r), cells: Array.from({ length: 4 + m * 3 }, (_, c) => ['done', 'missm', 'nd', 'todo', 'none'][(r + c * m) % 5]!) })),
+    }));
+    const browser = await browserPool.getSharedChromium();
+    const page = await browser.newPage();
+    try {
+      await page.setContent(buildWeeklySummaryHtml(assembleWeeklySummaryPageData(data as never)));
+      const grids = await page.evaluate(`[...document.querySelectorAll('section.covmap svg')].map(svg => {
+        const cells = [...svg.querySelectorAll('rect:not(.frame)')].map(c => ['x', 'y', 'width'].map(k => +c.getAttribute(k)));
+        const xs = [...new Set(cells.map(c => c[0]))].sort((a, b) => a - b), ys = [...new Set(cells.map(c => c[1]))].sort((a, b) => a - b);
+        const step = Math.min(...xs.slice(1).map((x, i) => x - xs[i])), span = xs.at(-1) - xs[0];
+        const pitch = span / Math.round(span / step); // 座標は 0.1px に丸めてあるので、端から端の幅で刻みを求める
+        const onGrid = v => v.every(x => Math.abs(x - v[0] - Math.round((x - v[0]) / pitch) * pitch) < 0.2);
+        return { cells: cells.length, sizes: new Set(cells.map(c => c[2])).size, grid: onGrid(xs) && onGrid(ys) };
+      })`) as { cells: number; sizes: number; grid: boolean }[];
+      expect(grids.length).toBeGreaterThan(0);
+      for (const grid of grids) expect(grid).toMatchObject({ sizes: 1, grid: true });
+    } finally {
+      await page.close();
+    }
+  }, 120_000);
+
   it('(a) 普通の件数: ページ数が一致し、PDF に動くものが無い', async () => {
     const { pdf, sections } = await renderReal(NORMAL);
     expect(pdf.subarray(0, 5).toString()).toBe('%PDF-');
