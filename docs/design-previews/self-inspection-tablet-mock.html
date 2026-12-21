@@ -208,7 +208,7 @@ const names=['佐藤','鈴木','高橋','田中','伊藤','渡辺'];
 const $=s=>document.querySelector(s);
 const dev=$('#dev');
 const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-function seg(id,key){document.querySelectorAll('#'+id+' button').forEach(b=>{b.onclick=()=>{S[key]=b.dataset.v;if(key==='mode')resetInput();draw()}})}
+function seg(id,key){document.querySelectorAll('#'+id+' button').forEach(b=>{b.onclick=()=>{S[key]=esc(b.dataset.v);if(key==='mode')resetInput();draw()}})}
 seg('cScr','scr');seg('cOri','ori');
 
 function out(p,v){if(p.jd)return v==='NG';const n=+v;return n<p.lo-1e-9||n>p.up+1e-9}
@@ -387,12 +387,12 @@ function draw(){
 dev.addEventListener('click',e=>{
   if(e.target.id==='q'){S.keys=true;return draw()}
   const t=e.target.closest('button,tr,.mk');if(!t)return;
-  if(t.matches('#plant button')){S.plant=t.dataset.v;return draw()}
+  if(t.matches('#plant button')){S.plant=esc(t.dataset.v);return draw()}
   if(t.matches('tr[data-i]')){S.dlg=shown()[+t.dataset.i];return draw()}
   if(t.id==='dClose'){S.dlg=null;return draw()}
-  if(t.dataset.wi){S.wi=t.dataset.wi;return draw()}
+  if(t.dataset.wi){S.wi=esc(t.dataset.wi);return draw()}
   if(t.id==='wiClose'){S.wi=null;return draw()}
-  if(t.dataset.k){S.q+=t.dataset.k;return draw()}
+  if(t.dataset.k){S.q+=esc(t.dataset.k);return draw()}
   if(t.id==='kBs'){S.q=S.q.slice(0,-1);return draw()}
   if(t.id==='kHide'){S.keys=false;return draw()}
   if(t.id==='qScan'){S.cam=true;return draw()}
@@ -400,7 +400,7 @@ dev.addEventListener('click',e=>{
   if(t.id==='camRead'){S.cam=false;S.keys=false;S.q=NEW.order;S.dlg=NEW;return draw()}
   if(t.id==='qClr'){S.q='';return draw()}
   if(t.id==='dDig'){S.dlg=null;S.scr='ses';return draw()}
-  if(t.dataset.n){S.worker=t.dataset.n;return draw()}
+  if(t.dataset.n){S.worker=esc(t.dataset.n);return draw()}
   if(t.matches('.mk')){S.pt=+t.dataset.p;S.zoom='pt';resetInput();return draw()}
   if(t.id==='fit'){S.zoom=S.zoom==='all'?'fill':'all';return stageFit()}
   if(t.dataset.s){S.slot=+t.dataset.s;S.pt=Math.max(0,P.findIndex((q,i)=>curVals()[i]==null));resetInput();return draw()}
@@ -414,17 +414,17 @@ dev.addEventListener('click',e=>{
   const p=P[S.pt];
   if(t.classList.contains('tile')){
     if(t.dataset.r){S.range=t.dataset.r.split(',').map(Number);return draw()}
-    const v=t.dataset.v;
+    const v=esc(t.dataset.v);
     if(out(p,v)&&!p.jd&&S.arm!==v){S.arm=v;draw();setTimeout(()=>{if(S.arm===v){S.arm=null;draw()}},3000);return}
     return commit(v);
   }
   if(t.dataset.h!=null){
-    const d=t.dataset.h;
+    const d=esc(t.dataset.h);
     if(p.dg===2&&S.hund==null){S.hund=d;return draw()}
     const v=S.base+(p.dg===2?S.hund:'')+d;S.base='';S.hund=null;return commit(v);
   }
   if(t.dataset.k){
-    const k=t.dataset.k;
+    const k=esc(t.dataset.k);
     if(k==='次へ'){if(S.buf&&S.buf!=='-')return commit(S.buf);return}
     if(k==='⌫')S.buf=S.buf.slice(0,-1);else if(k==='C')S.buf='';
     else if(k==='−'||k==='±')S.buf=S.buf.startsWith('-')?S.buf.slice(1):'-'+S.buf;
