@@ -1,8 +1,9 @@
-import { useInfiniteQuery } from '@tanstack/react-query';
-import { memo, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useInfiniteQuery, useQuery } from '@tanstack/react-query';
+import { createContext, memo, useContext, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 
 import { getSetupPhotos, type SetupPhotoRow, type SetupPhotoTarget } from '../../api/domains/work-instructions';
+import { HAIZEN_NATIVE_ROOT } from '../../api/haizenNativeLocal';
 import { useNearViewportOnce } from '../../hooks/useNearViewportOnce';
 import { useProtectedImageBlobUrl } from '../../hooks/useProtectedImageBlobUrl';
 import { normalizeWorkInstructionPartNumber } from '../../lib/workInstructionRules';
@@ -12,6 +13,7 @@ import { HaizenIcon } from '../mobile-placement/haizen/HaizenIcon';
 import { haizenSurface } from '../mobile-placement/ui/haizenPhoneTokens';
 import { ImageOverlayFrame } from '../overlays/ImageOverlayFrame';
 
+import { readSetupPhotoManifest, setupPhotoPage, type SetupPhotoManifest } from './setupPhotoManifest';
 import { workInstructionRendererAssets } from './workInstructionRendererAssets';
 import './setupPhotoViewer.css';
 
@@ -26,14 +28,22 @@ function subtitle(row: SetupPhotoRow) {
   return [row.partNumber && row.partsName, normalizeMachineName(row.machine)].filter(Boolean).join('・');
 }
 
+// undefined while checking the shell, null for the existing HTTP path.
+const Manifest = createContext<SetupPhotoManifest | null | undefined>(null);
+
 function usePhotoRows(filters: { q?: string; target?: SetupPhotoTarget; partNumber?: string }, enabled = true) {
+  const manifest = useContext(Manifest);
   return useInfiniteQuery({
-    queryKey: ['work-instructions', 'setup-photos', filters],
+    queryKey: ['work-instructions', 'setup-photos', filters, manifest?.version ?? (manifest === null ? 'http' : 'pending')],
     initialPageParam: 0,
-    queryFn: ({ pageParam, signal }) => getSetupPhotos({ ...filters, limit: filters.partNumber ? 100 : 20, offset: pageParam }, signal),
+    queryFn: async ({ pageParam, signal }) => {
+      const params = { ...filters, limit: filters.partNumber ? 100 : 20, offset: pageParam };
+      return manifest ? setupPhotoPage(manifest.rows, params) : getSetupPhotos(params, signal);
+    },
+    networkMode: manifest ? 'always' : 'online',
     getNextPageParam: page => page.hasMore ? page.offset + page.limit : undefined,
-    staleTime: 60_000,
-    enabled
+    staleTime: manifest ? Infinity : 60_000,
+    enabled: enabled && manifest !== undefined
   });
 }
 
@@ -58,36 +68,64 @@ function MoreRows({ query }: { query: ReturnType<typeof usePhotoRows> }) {
     ? <NextPage key={query.data?.pages.length} load={query.fetchNextPage} /> : null;
 }
 
-function PhotoImage({ photo, width }: { photo: SetupPhotoRow['photos'][number]; width?: 320 | 1080 }) {
+type Photo = SetupPhotoRow['photos'][number];
+type PhotoProps = { photo: Photo; width?: 320 | 1080 };
+
+function nativePhotoUrl(id: string, variant: string) {
+  return `${HAIZEN_NATIVE_ROOT}/setup-photo/${encodeURIComponent(id)}/${variant}`;
+}
+
+function PhotoImage({ photo, width }: PhotoProps) {
+  const manifest = useContext(Manifest);
+  const [missing, setMissing] = useState<string>();
+  const local = manifest && width ? nativePhotoUrl(photo.assetId, String(width)) : null;
+  if (!local || local === missing) return <NetworkPhoto photo={photo} width={width} />;
+  return <PhotoContent photo={photo} width={width} src={local} onError={() => setMissing(local)} />;
+}
+
+function NetworkPhoto({ photo, width }: PhotoProps) {
   const path = '/work-instructions/assets/' + photo.assetId;
   const { blobUrl, error } = useProtectedImageBlobUrl(width ? path + '/thumbnail?width=' + width : path);
   if (error) return <span role="alert">{error}</span>;
   if (!blobUrl) return width ? null : <PhotoImage photo={photo} width={1080} />;
+  return <PhotoContent photo={photo} width={width} src={blobUrl} />;
+}
+
+function PhotoContent({ photo, width, src, onError }: PhotoProps & { src: string; onError?: () => void }) {
+  const manifest = useContext(Manifest);
   if (width !== 320 && photo.overlays.length) {
-    return <ImageOverlayFrame imageUrl={blobUrl} protectedImage={false} overlays={photo.overlays}
-      assets={workInstructionRendererAssets(photo.overlayAssets)} />;
+    return <ImageOverlayFrame imageUrl={src} onImageError={onError} protectedImage={false} overlays={photo.overlays}
+      assets={workInstructionRendererAssets(photo.overlayAssets)}
+      resolveAssetUrl={manifest ? id => {
+        const asset = photo.overlayAssets[id];
+        const protectedUrl = asset?.url ?? '/api/work-instructions/edit-assets/' + encodeURIComponent(id);
+        if (!asset?.mimeType) return protectedUrl;
+        const localUrl = nativePhotoUrl(id, 'overlay-' + asset.mimeType.replace(/^image\//, ''));
+        return { localUrl, protectedUrl };
+      } : undefined} />;
   }
-  return <img src={blobUrl} alt="" decoding="async" />;
+  return <img src={src} alt="" decoding="async" loading={onError && width === 320 ? 'lazy' : undefined} onError={onError} />;
 }
 
 // Release off-screen thumbnails so that the blob cache stays bounded over many pages.
 const Result = memo(function Result({ row, open }: { row: SetupPhotoRow; open: (row: SetupPhotoRow) => void }) {
+  const local = !!useContext(Manifest);
   const ref = useRef<HTMLButtonElement>(null);
   const [near, setNear] = useState(typeof IntersectionObserver === 'undefined');
   useEffect(() => {
     const button = ref.current;
-    if (!button || typeof IntersectionObserver === 'undefined') return;
+    if (local || !button || typeof IntersectionObserver === 'undefined') return;
     const observer = new IntersectionObserver(entries => setNear(entries[0].isIntersecting), {
       root: button.parentElement, rootMargin: '240px 0px'
     });
     observer.observe(button);
     return () => observer.disconnect();
-  }, []);
+  }, [local]);
   const meta = [row.shootingTarget || row.target, row.process, row.date].filter(Boolean).join('・');
   return <button type="button" ref={ref} className="sp-result" disabled={!row.photos.length} onClick={() => open(row)}>
     <span className="sp-thumbs">
       {row.photos.slice(0, 3).map((photo, i) => <span key={i}>
-        {near && <PhotoImage photo={photo} width={320} />}
+        {(local || near) && <PhotoImage photo={photo} width={320} />}
       </span>)}
     </span>
     <span className="sp-description">
@@ -227,13 +265,24 @@ function Original({ tablet, row, index, onBack, move }: Navigation & {
 
 export default function SetupPhotoViewer({ tablet = false, onBack }: Navigation) {
   const [row, setRow] = useState<SetupPhotoRow | null>(null);
+  const native = typeof window !== 'undefined' && !!window.HaizenNative;
+  const manifest = useQuery({
+    queryKey: ['work-instructions', 'setup-photo-manifest'],
+    queryFn: readSetupPhotoManifest,
+    networkMode: 'always',
+    enabled: native,
+    gcTime: 0,
+    refetchInterval: 15 * 60_000
+  });
   const surface = haizenSurface(tablet);
-  return <section style={surface.style} className={surface.className + ' setup-photos'} data-tablet={tablet}>
-    <div className="sp-screen" hidden={!!row}>
-      <Search tablet={tablet} onBack={onBack} open={setRow} />
-    </div>
-    {row && <Album tablet={tablet} row={row} select={setRow} onBack={() => setRow(null)} />}
-  </section>;
+  return <Manifest.Provider value={native ? manifest.data : null}>
+    <section style={surface.style} className={surface.className + ' setup-photos'} data-tablet={tablet}>
+      <div className="sp-screen" hidden={!!row}>
+        <Search tablet={tablet} onBack={onBack} open={setRow} />
+      </div>
+      {row && <Album tablet={tablet} row={row} select={setRow} onBack={() => setRow(null)} />}
+    </section>
+  </Manifest.Provider>;
 }
 
 export function SetupPhotoPhone() {

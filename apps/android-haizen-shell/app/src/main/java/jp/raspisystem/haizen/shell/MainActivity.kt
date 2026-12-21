@@ -244,6 +244,14 @@ class MainActivity : ComponentActivity() {
     private fun localDataResponse(request: WebResourceRequest): WebResourceResponse? {
         if (request.method != "GET" || !trusted(request.url.toString())) return null
         val path = request.url.encodedPath ?: return null
+        val setupPrefix = "/__haizen-native/setup-photo/"
+        if (path == "/__haizen-native/setup-photos/manifest") {
+            return setupPhotoResponse(SetupPhotoRules.MANIFEST, "application/json")
+        }
+        if (path.startsWith(setupPrefix)) {
+            val image = SetupPhotoRules.parsePath(path.removePrefix(setupPrefix))
+            return setupPhotoResponse(image?.fileName, image?.mimeType ?: "image/jpeg")
+        }
         val photoPrefix = "/__haizen-native/shelf-photo/"
         if (path.startsWith(photoPrefix)) return shelfPhotoResponse(Uri.decode(path.removePrefix(photoPrefix)))
         val prefix = "/__haizen-native/local-data/"
@@ -258,6 +266,16 @@ class MainActivity : ComponentActivity() {
             WebResourceResponse("application/json", "utf-8", 404, "Not Found", headers,
                 ByteArrayInputStream(byteArrayOf()))
         }
+    }
+
+    private fun setupPhotoResponse(name: String?, mimeType: String): WebResourceResponse {
+        val headers = mapOf("Cache-Control" to "no-store")
+        val encoding = if (mimeType == "application/json") "utf-8" else null
+        val stream = try {
+            name?.let { FileInputStream(File(filesDir, "${SetupPhotoRules.DIRECTORY}/$it")) }
+        } catch (_: FileNotFoundException) { null }
+        return if (stream != null) WebResourceResponse(mimeType, encoding, 200, "OK", headers, stream)
+            else WebResourceResponse(mimeType, encoding, 404, "Not Found", headers, ByteArrayInputStream(byteArrayOf()))
     }
 
     private fun shelfPhotoResponse(code: String): WebResourceResponse {

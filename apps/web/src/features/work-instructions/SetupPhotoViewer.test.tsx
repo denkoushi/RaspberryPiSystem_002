@@ -207,3 +207,99 @@ describe('段取写真', () => {
     expect(useProtectedImageBlobUrl).not.toHaveBeenCalledWith(assetPath + 'asset1/thumbnail?width=1080');
   });
 });
+
+describe('段取写真の端末保存', () => {
+  const root = '/__haizen-native/setup-photo';
+  function shell(body: unknown, status = 200) {
+    const fetch = vi.fn().mockImplementation(async () => new Response(JSON.stringify(body), { status }));
+    vi.stubGlobal('HaizenNative', {});
+    vi.stubGlobal('fetch', fetch);
+    return fetch;
+  }
+
+  it('waits for the snapshot and appends local pages without detaching offscreen thumbnails', async () => {
+    const approach = observeViewport();
+    const rows = Array.from({ length: 21 }, (_, i) => ({ ...row, id: String(i), partNumber: '部品' + i }));
+    const fetch = shell({ version: 'v1', rows });
+    mount(true);
+    const first = await screen.findByRole('button', { name: /^部品0 / });
+    expect(fetch).toHaveBeenCalledWith(root + 's/manifest', expect.objectContaining({ cache: 'no-store' }));
+    expect(screen.queryByText('部品20')).toBeNull();
+    expect(within(first).getAllByRole('presentation').map(img => img.getAttribute('src'))).toEqual([
+      root + '/asset0/320', root + '/asset1/320', root + '/asset2/320'
+    ]);
+    expect(useProtectedImageBlobUrl).not.toHaveBeenCalled();
+    approach(first.parentElement!.lastElementChild!);
+    await screen.findByText('部品20');
+    expect(within(first).getAllByRole('presentation')).toHaveLength(3);
+    expect(fetch).toHaveBeenCalledOnce();
+    expect(api.get).not.toHaveBeenCalled();
+  });
+
+  it('filters locally and finds siblings by normalized exact part across targets', async () => {
+    shell({ version: 'v1', rows: [row, unnamed, { ...cutting, partNumber: 'ｋｔ7381920' },
+      { ...cutting, id: 'suffix', partNumber: 'KT7381920-1' }] });
+    mount();
+    await screen.findByText('取付ブラケット');
+    click('研削');
+    fireEvent.change(screen.getByRole('textbox'), { target: { value: 'Mh１' } });
+    fireEvent.click(await screen.findByText('KT7381920'));
+    fireEvent.click(await screen.findByRole('button', { name: '切削' }));
+    expect(screen.getByText('荒加工')).toBeVisible();
+    expect(api.get).not.toHaveBeenCalled();
+  });
+
+  it('falls back per missing size and still requests the full original on demand', async () => {
+    shell({ version: 'v1', rows: [row] });
+    mount();
+    const result = await screen.findByRole('button', { name: /KT7381920/ });
+    fireEvent.error(within(result).getAllByRole('presentation')[0]);
+    expect(within(result).getAllByRole('presentation')[0]).toHaveAttribute('src', assetPath + 'asset0/thumbnail?width=320');
+    expect(within(result).getAllByRole('presentation')[1]).toHaveAttribute('src', root + '/asset1/320');
+    fireEvent.click(result);
+    const preview = () => within(button('1枚目を大きく見る')).getByRole('presentation');
+    expect(preview()).toHaveAttribute('src', root + '/asset0/1080');
+    fireEvent.error(preview());
+    expect(preview()).toHaveAttribute('src', assetPath + 'asset0/thumbnail?width=1080');
+    expect(useProtectedImageBlobUrl).not.toHaveBeenCalledWith(assetPath + 'asset0');
+    click('1枚目を大きく見る');
+    expect(within(button('拡大')).getByRole('presentation')).toHaveAttribute('src', assetPath + 'asset0');
+    expect(api.get).not.toHaveBeenCalled();
+  });
+
+  it('loads image overlays locally with independent fallback for both layers', async () => {
+    const url = '/api/work-instructions/edit-assets/stamp';
+    const marked: SetupPhotoRow = { ...row, photos: [{
+      ...row.photos[0],
+      overlays: [{ id: 'a', kind: 'IMAGE', assetId: 'stamp', zIndex: 1, pageIndex: 0,
+        bbox: { xRatio: 0, yRatio: 0, widthRatio: 1, heightRatio: 1 } }],
+      overlayAssets: { stamp: { assetId: 'stamp', mimeType: 'image/png', url } }
+    }] };
+    shell({ version: 'v1', rows: [marked] });
+    mount();
+    fireEvent.click(await screen.findByText('KT7381920'));
+    const images = () => within(button('1枚目を大きく見る')).getAllByRole('presentation');
+    expect(images()[0]).toHaveAttribute('src', root + '/asset0/1080');
+    expect(images()[1]).toHaveAttribute('src', root + '/stamp/overlay-png');
+    expect(useProtectedImageBlobUrl).not.toHaveBeenCalledWith(url);
+    fireEvent.error(images()[1]);
+    expect(images()[1]).toHaveAttribute('src', url);
+    fireEvent.error(images()[0]);
+    expect(images()[0]).toHaveAttribute('src', assetPath + 'asset0/thumbnail?width=1080');
+  });
+
+  it('treats a synced empty list as authoritative', async () => {
+    shell({ version: 'v2', rows: [] });
+    mount();
+    expect(await screen.findByText('0件')).toBeVisible();
+    expect(api.get).not.toHaveBeenCalled();
+  });
+
+  it.each([404, 200])('keeps API paging for unavailable or incompatible shell responses (%i)', async status => {
+    shell('<html></html>', status);
+    mount();
+    await screen.findByText('KT7381920');
+    expectQuery({ limit: 20, offset: 0 });
+    expect(useProtectedImageBlobUrl).toHaveBeenCalledWith(assetPath + 'asset0/thumbnail?width=320');
+  });
+});

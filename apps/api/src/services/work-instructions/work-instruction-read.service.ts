@@ -84,6 +84,10 @@ export class WorkInstructionReadService {
     return this.repository.readRows(input);
   }
 
+  readSetupPhotoManifest(version?: string) {
+    return this.repository.readSetupPhotoManifest(version);
+  }
+
   readSetupPhotos(input: SetupPhotoQuery) {
     return this.repository.readSetupPhotos(input);
   }

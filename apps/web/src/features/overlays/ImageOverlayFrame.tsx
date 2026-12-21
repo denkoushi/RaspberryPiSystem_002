@@ -14,6 +14,7 @@ export type ImageOverlayFrameProps = {
   imageUrl: string | null | undefined;
   alt?: string;
   protectedImage?: boolean;
+  onImageError?: () => void;
   overlays?: OverlayElement[];
   assets?: OverlayAssetMap;
   selectedOverlayId?: string | null;
@@ -66,6 +67,7 @@ export function ImageOverlayFrame({
   imageUrl,
   alt = '',
   protectedImage = true,
+  onImageError,
   overlays = [],
   assets,
   selectedOverlayId,
@@ -115,6 +117,7 @@ export function ImageOverlayFrame({
       >
         <img
           src={resolvedUrl}
+          onError={onImageError}
           alt={alt}
           className="pointer-events-none block h-full w-full select-none object-contain"
           draggable={false}

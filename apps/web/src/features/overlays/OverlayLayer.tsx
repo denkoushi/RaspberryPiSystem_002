@@ -34,6 +34,8 @@ export type OverlayAsset = {
 
 export type OverlayAssetMap = Record<string, OverlayAsset>;
 
+type AssetSource = string | { localUrl: string; protectedUrl: string };
+
 export type OverlayLayerProps = {
   elements?: OverlayElement[];
   crop?: OverlayCropRect | null;
@@ -45,7 +47,7 @@ export type OverlayLayerProps = {
   onInteractionEnd?: () => void;
   onUpdateBBox?: (id: string, bbox: OverlayBBox) => void;
   assets?: OverlayAssetMap;
-  resolveAssetUrl?: (assetId: string, asset?: OverlayAsset) => string;
+  resolveAssetUrl?: (assetId: string, asset?: OverlayAsset) => AssetSource;
   className?: string;
   testId?: string;
   testIdPrefix?: string;
@@ -242,12 +244,16 @@ function ShapeContent({ element }: { element: Extract<OverlayElement, { kind: 'S
 
 function ImageContent({ element, source }: {
   element: Extract<OverlayElement, { kind: 'IMAGE' }>;
-  source: string | null;
+  source: AssetSource | null;
 }) {
-  const { blobUrl, error } = useProtectedImageBlobUrl(source);
+  const [failedUrl, setFailedUrl] = useState<string>();
+  const local = source && typeof source !== 'string' && source.localUrl !== failedUrl ? source.localUrl : null;
+  const fallback = typeof source === 'string' ? source : source?.protectedUrl;
+  const { blobUrl, error } = useProtectedImageBlobUrl(local ? null : fallback);
+  const src = local ?? blobUrl;
   if (!element.assetId) return <span className="flex h-full w-full items-center justify-center bg-slate-200/80 text-center text-[0.65rem] font-semibold text-slate-700">画像assetを指定</span>;
-  if (error || !blobUrl) return <span className="flex h-full w-full items-center justify-center bg-slate-200/80 text-center text-[0.65rem] font-semibold text-slate-700">{error ? '画像の読み込みに失敗しました' : '画像を読み込み中…'}</span>;
-  return <img src={blobUrl} alt="" className="h-full w-full" draggable={false} style={{ objectFit: element.objectFit ?? 'contain' }} />;
+  if (!src || (!local && error)) return <span className="flex h-full w-full items-center justify-center bg-slate-200/80 text-center text-[0.65rem] font-semibold text-slate-700">{error ? '画像の読み込みに失敗しました' : '画像を読み込み中…'}</span>;
+  return <img src={src} onError={local ? () => setFailedUrl(local) : undefined} alt="" className="h-full w-full" draggable={false} style={{ objectFit: element.objectFit ?? 'contain' }} />;
 }
 
 /** Text is sized against the source page width, so a cropped layer scales it up by the crop width. */
@@ -258,7 +264,7 @@ export function overlayTextFontSize(fontSizeRatio: number | undefined, crop?: Ov
 
 function OverlayContent({ element, assetSource, crop }: {
   element: OverlayElement;
-  assetSource: string | null;
+  assetSource: AssetSource | null;
   crop?: OverlayCropRect | null;
 }): ReactNode {
   if (element.kind === 'TEXT') {
@@ -414,7 +420,7 @@ const OverlayItem = memo(function OverlayItem({ source, crop, selected, interact
   crop?: OverlayCropRect | null;
   selected: boolean;
   interactive: boolean;
-  assetSource: string | null;
+  assetSource: AssetSource | null;
   onSelect: (id: string) => void;
   onNudge: (id: string, dx: number, dy: number) => void;
   onUpdateBBox?: (id: string, bbox: OverlayBBox) => void;
