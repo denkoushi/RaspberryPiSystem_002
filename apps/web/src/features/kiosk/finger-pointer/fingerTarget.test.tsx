@@ -133,6 +133,9 @@ it('keeps a slow aim across a shared edge until the sticky radius is exceeded', 
   expect(resolve(51 + STICKY_RELEASE_RADIUS)).toBe(b);
   b.getBoundingClientRect = () => new DOMRect(54, 25, 10, 10);
   expect(resolve(59)).toBe(b);
+  // STICKY_RELEASE_RADIUS(22px) 以下の細い隣接要素も、中心近くへ入ったら丸ごと飛び越えず乗り換える。
+  b.getBoundingClientRect = () => new DOMRect(54, 20, 20, 20);
+  expect(resolve(64)).toBe(b);
 });
 
 it('pulls outside points inward smoothly and caps locked center attraction per axis', () => {

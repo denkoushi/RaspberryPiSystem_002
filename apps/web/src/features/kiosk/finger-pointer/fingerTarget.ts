@@ -48,6 +48,7 @@ export function stillVisible(el: HTMLElement, board: HTMLElement | null, x: numb
 
 export const SNAP_RADIUS = 32;
 export const STICKY_RELEASE_RADIUS = 22;
+const NON_STICKY_HOLD_RADIUS = 16;
 const MAX_SLOW_CENTER_PULL = 36;
 const MAX_LOCKED_CENTER_PULL = 88;
 const MAX_CENTER_SNAP_SPAN = 260;
@@ -124,11 +125,11 @@ export function fingerTarget(x: number, y: number, current: HTMLElement | null, 
       if (gap <= SNAP_RADIUS) nearby.push({ tile, gap });
     }
     nearby.sort((a, b) => a.gap - b.gap);
-    const held = nearby.find(({ tile, gap }) => tile === current && gap <= 16);
+    const held = nearby.find(({ tile, gap }) => tile === current && gap <= NON_STICKY_HOLD_RADIUS);
     if (held && held.gap <= nearby[0].gap + 4 && stillVisible(held.tile, board, x, y)) return held.tile;
     return nearby.find(({ tile }) => stillVisible(tile, board, x, y))?.tile ?? null;
   }
-  if (current && distance(current.getBoundingClientRect(), x, y) <= (options?.sticky ? STICKY_RELEASE_RADIUS : 16) && stillVisible(current, board, x, y)) {
+  if (current && distance(current.getBoundingClientRect(), x, y) <= (options?.sticky ? STICKY_RELEASE_RADIUS : NON_STICKY_HOLD_RADIUS) && stillVisible(current, board, x, y)) {
     return current;
   }
 
