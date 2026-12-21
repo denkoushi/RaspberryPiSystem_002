@@ -55,9 +55,14 @@ const HOLD_MS = 190;
 export const AGENT_PINCH_HOLD_MS = 80;
 export const AGENT_RELEASE_HOLD_MS = 70;
 export const AGENT_PINCH_MISS_TOLERANCE_MS = 120;
-const STILL_ENTER_RADIUS = 0.0045;
-const STILL_EXIT_RADIUS = 0.006;
-const STILL_LOCK_MS = 120;
+const STILL_ENTER_RADIUS = 0.0065;
+const STILL_EXIT_RADIUS = 0.009;
+const STILL_LOCK_MS = 110;
+const STILL_WINDOW_SPEED = 0.015;
+const TARGET_STILL_ENTER_RADIUS = 0.014;
+const TARGET_STILL_EXIT_RADIUS = 0.022;
+const TARGET_STILL_LOCK_MS = 85;
+const TARGET_STILL_WINDOW_SPEED = 0.06;
 const RECOVERY_MS = 80;
 const GAP_MS = 250;
 const SPEED_WINDOW_MS = 100;
@@ -355,15 +360,20 @@ export function createSelfInspectionFingerGesture() {
     let pinchStart = false;
     const pinchEnd = wasPinching && !pinching;
     const frozen = agent ? !pinching && pinch.since !== null : pinching || pinch.since !== null;
-    const slow = agent && !pinching && !frozen && moveSpeed < 0.12;
+    let slow = !pinching && !frozen && (agent ? moveSpeed < 0.18 : !tooFast && !!target);
     if (pinching || frozen) {
       locked = false;
       stillAnchor = null;
     } else if (agent) {
+      // 静止ロックの帯域判定は直前コマで保持中の target を使う。
+      const enterRadius = target ? TARGET_STILL_ENTER_RADIUS : STILL_ENTER_RADIUS;
+      const exitRadius = target ? TARGET_STILL_EXIT_RADIUS : STILL_EXIT_RADIUS;
+      const lockMs = target ? TARGET_STILL_LOCK_MS : STILL_LOCK_MS;
+      const maxSpeed = target ? TARGET_STILL_WINDOW_SPEED : STILL_WINDOW_SPEED;
       const drift = stillAnchor ? distance2d(base, stillAnchor) : 0;
-      if (locked && stillAnchor && drift > STILL_EXIT_RADIUS) {
+      if (locked && stillAnchor && drift > exitRadius) {
         // ロック境界から外へ出た分だけフィルタに渡す。
-        const fraction = STILL_EXIT_RADIUS / drift;
+        const fraction = exitRadius / drift;
         previousBase = {
           x: stillAnchor.x + (base.x - stillAnchor.x) * fraction,
           y: stillAnchor.y + (base.y - stillAnchor.y) * fraction
@@ -372,13 +382,14 @@ export function createSelfInspectionFingerGesture() {
         locked = false;
       }
       if (!locked) {
-        if (!stillAnchor || drift > STILL_ENTER_RADIUS) {
+        if (!stillAnchor || drift > enterRadius) {
           stillAnchor = base;
           stillSince = now;
-        } else if (now - stillSince >= STILL_LOCK_MS) {
+        } else if (now - stillSince >= lockMs) {
           const path = motion.reduce((sum, sample, i) =>
             sum + (i ? distance2d(sample.base, motion[i - 1].base) : 0), 0);
-          locked = windowSpeed <= 0.012 || distance2d(base, past.base) < path * 0.5;
+          const stillSpeed = span >= SPEED_WINDOW_MS ? windowSpeed : moveSpeed;
+          locked = stillSpeed <= maxSpeed || Boolean(past && path > 0 && distance2d(base, past.base) < path * 0.5);
         }
       }
     }
@@ -420,6 +431,7 @@ export function createSelfInspectionFingerGesture() {
       position.x = clamp(position.x, 0, window.innerWidth);
       position.y = clamp(position.y, 0, window.innerHeight);
       target = resolveTarget?.(position.x, position.y, target, slow || locked) ?? null;
+      if (!agent) slow = !tooFast && !!target;
       if (agent) trail.length = 0;
       trail.push({ at: now, ...position, target, imageRatio, ratio });
     } else {

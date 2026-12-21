@@ -311,11 +311,11 @@ function agentButtons(boundary: number) {
 
 it.each([true, false])('keeps the agent target at the onset of finger approach (moved before pinch: %s)', (intentional) => {
   const { a, b, frame } = agentButtons(3);
-  const aim = frame(moved(palm, intentional ? 0.025 : 0), 231);
+  const aim = frame(moved(palm, intentional ? 0.033 : 0), 231);
   expect(aim.target).toBe(intentional ? b : a);
-  expect(frame(approachingPalm(0.025, 0.07), 264).target).toBe(b);
+  expect(frame(approachingPalm(0.033, 0.07), 264).target).toBe(b);
   for (let i = 0; i <= 7; i++) {
-    const hit = frame(moved(i === 3 ? palm : pinch, 0.025), 297 + i * 33);
+    const hit = frame(moved(i === 3 ? palm : pinch, 0.033), 297 + i * 33);
     expect(hit).toMatchObject({ x: aim.x, target: aim.target, pinchStart: i === 4 });
   }
   for (let i = 0; i <= 6; i++) {
@@ -369,7 +369,7 @@ it.each([[33, 66], [33, 81], [33, 55, 77]])('keeps only movement through one sho
   const start = frame(palm, 230);
   const end = times.pop()!;
   for (const t of times) expect(frame({ ...palm, landmarks: [] }, 230 + t)).toBeNull();
-  const next = frame(moved(palm, 0.01), 230 + end);
+  const next = frame(moved(palm, 0.026), 230 + end);
   if (end === 66) expect(next.x).toBeLessThan(start.x);
   else expect(next.x).toBe(start.x);
   for (let i = 1; i <= 7; i++) expect(frame(pinch, 230 + end + 33 * i).pinchStart).toBe(false);
@@ -467,9 +467,12 @@ function agentShift(speed: number, target: HTMLElement | null = null) {
 it('slows only fine adjustments over a full HD button', () => {
   onScreen(1920, 1080, () => {
     const button = document.createElement('button');
-    const ratio = agentShift(0.02, button) / agentShift(0.02);
-    expect(ratio).toBeGreaterThanOrEqual(0.6);
-    expect(ratio).toBeLessThanOrEqual(0.7);
+    const firstStep = (target: HTMLElement | null) => {
+      const gesture = createSelfInspectionFingerGesture();
+      const start = gesture({ ...palm, capturedAt: 0 }, 0, false, () => target)!;
+      return start.x - gesture({ ...moved(palm, 0.0000033), capturedAt: 33 }, 33, false)!.x;
+    };
+    expect(firstStep(button) / firstStep(null)).toBeCloseTo(0.6, 2);
     expect(agentShift(0.25, button)).toBe(agentShift(0.25));
   });
 });
@@ -507,9 +510,9 @@ it.each([0, 1])('keeps movement finite on a %d pixel screen and handles non-fini
 
 it('unlocks continuously at the edge of the still area and preserves one-way fine motion', () => {
   const { frame } = agentButtons(10);
-  const still = frame(moved(palm, 0.0059), 231);
+  const still = frame(moved(palm, 0.0219), 231);
   expect(still.locked).toBe(true);
-  const resumed = frame(moved(palm, 0.0061), 264);
+  const resumed = frame(moved(palm, 0.0221), 264);
   expect(resumed.locked).toBe(false);
   expect(still.x - resumed.x).toBeGreaterThan(0);
   expect(still.x - resumed.x).toBeLessThan(0.2);
@@ -522,10 +525,10 @@ it('unlocks continuously at the edge of the still area and preserves one-way fin
 it('enforces the still-lock duration, speed ceiling, and oscillation ratio boundaries', () => {
   const timed = createSelfInspectionFingerGesture();
   expect(timed({ ...palm, capturedAt: 0 }, 0, false)?.locked).toBe(false);
-  expect(timed({ ...palm, capturedAt: 119 }, 119, false)?.locked).toBe(false);
-  expect(timed({ ...palm, capturedAt: 120 }, 120, false)?.locked).toBe(true);
+  expect(timed({ ...palm, capturedAt: 109 }, 109, false)?.locked).toBe(false);
+  expect(timed({ ...palm, capturedAt: 110 }, 110, false)?.locked).toBe(true);
 
-  for (const [speed, expected] of [[0.011, true], [0.013, false]] as const) {
+  for (const [speed, expected] of [[0.014, true], [0.016, false]] as const) {
     const gesture = createSelfInspectionFingerGesture();
     for (const at of [0, 40, 80]) gesture({ ...moved(palm, speed * at / 1000), capturedAt: at }, at, false);
     expect(gesture({ ...moved(palm, speed * 0.12), capturedAt: 120 }, 120, false)?.locked).toBe(expected);
@@ -574,4 +577,33 @@ it.each(['gap', 'scope', 'expired'])('cancels a held agent pinch on %s without a
   if (reason === 'expired') gesture({ ...pinch, landmarks: [], capturedAt: 110 }, 110, false);
   expect(step(reason === 'gap' ? 330 : reason === 'expired' ? 201 : 110, reason === 'scope' ? 'next' : ''))
     .toMatchObject({ pinchCanceled: true, pinchEnd: false, pinching: false });
+});
+
+it('locks an oscillating button aim at 85ms but rejects a fast one-way approach', () => {
+  const button = document.createElement('button');
+  const gesture = createSelfInspectionFingerGesture();
+  const step = (at: number, dx: number) =>
+    gesture({ ...moved(palm, dx), capturedAt: at }, at, false, () => button)!;
+  step(0, 0);
+  step(30, 0.01);
+  expect(step(60, -0.01).locked).toBe(false);
+  const held = step(85, 0.008);
+  expect(held.locked).toBe(true);
+  expect(step(118, -0.012)).toMatchObject({ locked: true, x: held.x, y: held.y });
+  const fast = createSelfInspectionFingerGesture();
+  fast({ ...palm, capturedAt: 0 }, 0, false, () => button);
+  expect(fast({ ...moved(palm, 0.012), capturedAt: 85 }, 85, false, () => button)?.locked).toBe(false);
+});
+
+it('uses agent speed and the current browser hit for slow attraction', () => {
+  for (const speed of [0.179, 0.181]) {
+    const gesture = createSelfInspectionFingerGesture();
+    gesture({ ...palm, capturedAt: 0 }, 0, false);
+    expect(gesture({ ...moved(palm, speed * 0.033), capturedAt: 33 }, 33, false)?.slow).toBe(speed < 0.18);
+  }
+  const browser = createSelfInspectionFingerGesture();
+  const button = document.createElement('button');
+  expect(browser(palm, 0, false, () => null)?.slow).toBe(false);
+  expect(browser(palm, 190, false, () => button)?.slow).toBe(true);
+  expect(browser(moved(palm, 0.3), 380, false, () => button)?.slow).toBe(false);
 });

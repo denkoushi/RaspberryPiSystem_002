@@ -46,9 +46,19 @@ export function stillVisible(el: HTMLElement, board: HTMLElement | null, x: numb
   return !!hit && el.contains(hit);
 }
 
-export const SNAP_RADIUS = 24;
-export const STICKY_RELEASE_RADIUS = 12;
-const MAX_CENTER_PULL = 20;
+export const SNAP_RADIUS = 32;
+export const STICKY_RELEASE_RADIUS = 22;
+const NON_STICKY_HOLD_RADIUS = 16;
+const MAX_SLOW_CENTER_PULL = 36;
+const MAX_LOCKED_CENTER_PULL = 88;
+const MAX_CENTER_SNAP_SPAN = 260;
+const CENTER_SNAP_INPUT_TYPES = new Set(['button', 'submit', 'reset', 'checkbox', 'radio']);
+
+function canCenterSnap(target: HTMLElement) {
+  if (target instanceof HTMLTextAreaElement) return false;
+  if (target instanceof HTMLInputElement) return CENTER_SNAP_INPUT_TYPES.has(target.type);
+  return true;
+}
 
 export function innerPoint(rect: Bounds, x: number, y: number) {
   const padX = Math.min(8, rect.width / 2);
@@ -59,27 +69,36 @@ export function innerPoint(rect: Bounds, x: number, y: number) {
   };
 }
 
-export function magneticPoint(x: number, y: number, rect: Bounds, locked: boolean) {
+export function magneticPoint(x: number, y: number, rect: Bounds, locked: boolean, centerSnap = true) {
   if (!Number.isFinite(x) || !Number.isFinite(y)) return { x: 0, y: 0 };
   const gap = distance(rect, x, y);
   if (!(rect.width > 0 && rect.height > 0 && gap <= SNAP_RADIUS)) return { x, y };
-  if (gap > 0) {
-    const inner = innerPoint(rect, x, y);
-    const pull = locked ? 0.85 : 0.6;
-    return { x: x + (inner.x - x) * pull, y: y + (inner.y - y) * pull };
+  const snapX = centerSnap && rect.width <= MAX_CENTER_SNAP_SPAN;
+  const snapY = centerSnap && rect.height <= MAX_CENTER_SNAP_SPAN;
+  const inner = gap > 0 ? innerPoint(rect, x, y) : { x, y };
+  // 未ロック時の中心寄せ軸は縁を基準にし、要素境界(gap=0)をまたぐときの跳びを無くす。
+  let aimX = gap > 0 && !locked && snapX ? Math.max(rect.left, Math.min(x, rect.right)) : inner.x;
+  let aimY = gap > 0 && !locked && snapY ? Math.max(rect.top, Math.min(y, rect.bottom)) : inner.y;
+  if (snapX || snapY) {
+    const dx = snapX ? rect.left + rect.width / 2 - aimX : 0;
+    const dy = snapY ? rect.top + rect.height / 2 - aimY : 0;
+    const dist = Math.hypot(dx, dy);
+    if (dist > 0) {
+      const pull = locked ? Math.min(0.85, MAX_LOCKED_CENTER_PULL / dist) : Math.min(0.35, MAX_SLOW_CENTER_PULL / dist);
+      aimX += dx * pull;
+      aimY += dy * pull;
+    }
   }
-  if (!locked) return { x, y };
-  const dx = rect.left + rect.width / 2 - x;
-  const dy = rect.top + rect.height / 2 - y;
-  const pull = Math.min(0.35, MAX_CENTER_PULL / (Math.hypot(dx, dy) || 1));
-  return { x: x + dx * pull, y: y + dy * pull };
+  if (gap === 0 || locked) return { x: aimX, y: aimY };
+  const edgePull = 0.8 + 0.2 * (1 - gap / SNAP_RADIUS);
+  return { x: x + (aimX - x) * edgePull, y: y + (aimY - y) * edgePull };
 }
 
 export function magneticCursorPosition(x: number, y: number, target: HTMLElement | null, locked: boolean) {
-  return target ? magneticPoint(x, y, target.getBoundingClientRect(), locked) : { x, y };
+  return target ? magneticPoint(x, y, target.getBoundingClientRect(), locked, canCenterSnap(target)) : { x, y };
 }
 
-const offsets = [12, SNAP_RADIUS].flatMap((radius) => Array.from({ length: 8 }, (_, i) => {
+const offsets = [16, SNAP_RADIUS].flatMap((radius) => Array.from({ length: 8 }, (_, i) => {
   const angle = i * Math.PI / 4;
   return { x: radius * Math.cos(angle), y: radius * Math.sin(angle) };
 }));
@@ -106,11 +125,11 @@ export function fingerTarget(x: number, y: number, current: HTMLElement | null, 
       if (gap <= SNAP_RADIUS) nearby.push({ tile, gap });
     }
     nearby.sort((a, b) => a.gap - b.gap);
-    const held = nearby.find(({ tile, gap }) => tile === current && gap <= 16);
+    const held = nearby.find(({ tile, gap }) => tile === current && gap <= NON_STICKY_HOLD_RADIUS);
     if (held && held.gap <= nearby[0].gap + 4 && stillVisible(held.tile, board, x, y)) return held.tile;
     return nearby.find(({ tile }) => stillVisible(tile, board, x, y))?.tile ?? null;
   }
-  if (current && distance(current.getBoundingClientRect(), x, y) <= 16 && stillVisible(current, board, x, y)) {
+  if (current && distance(current.getBoundingClientRect(), x, y) <= (options?.sticky ? STICKY_RELEASE_RADIUS : NON_STICKY_HOLD_RADIUS) && stillVisible(current, board, x, y)) {
     return current;
   }
 
