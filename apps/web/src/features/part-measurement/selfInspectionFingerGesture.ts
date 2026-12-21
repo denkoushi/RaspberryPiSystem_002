@@ -43,7 +43,7 @@ const fingertips = [8, 12, 16, 20];
 
 type Sample = { at: number; x: number; y: number; ratio: number; imageRatio: number; target: HTMLElement | null };
 
-// rec1 の手幅 0.33 ≒ 8cm。約1mmの震えを引き、低速は最大34px/cm。
+// rec1 の手幅 0.33 ≒ 8cm。約1mmの震えを引き、ブラウザ経路の低速は最大34px/cm(30fps経路は agentMovementGain)。
 const DEAD_ZONE = 0.005;
 const LOW_GAIN = 820;
 const AIM_RADIUS = 48;
@@ -106,6 +106,18 @@ class Hold {
 
 function movementGain(speed: number) {
   return LOW_GAIN * (1 + 1.5 * clamp((speed - 0.3) / 0.35, 0, 1));
+}
+
+// 30fps エージェント経路の画面サイズ連動ゲイン(rec1 実測の中央値 0.19/秒・上位1割 0.65/秒を基準)。
+// 1920x1080 (4:3) では low=1152(静止・1px揺れ帯 <=0.10/秒)、medium=3264(0.25/秒で視野60%≒1958px)、
+// high=3840(0.65/秒以上)。ボタン上では precision で最大40%減速(約691 ≒ 29px/cm)する。
+function agentMovementGain(speed: number, screenScale: number) {
+  const low = Math.max(LOW_GAIN, screenScale * 0.6);
+  const medium = Math.max(LOW_GAIN * 1.9, screenScale * 1.7);
+  const high = Math.max(LOW_GAIN * 2.5, screenScale * 2);
+  if (speed <= 0.1) return low;
+  if (speed <= 0.25) return low + (medium - low) * (speed - 0.1) / (0.25 - 0.1);
+  return medium + (high - medium) * clamp((speed - 0.25) / (0.65 - 0.25), 0, 1);
 }
 
 export function createSelfInspectionFingerGesture() {
@@ -242,14 +254,17 @@ export function createSelfInspectionFingerGesture() {
       intervalMs = intervalMs ? (3 * intervalMs + sample) / 4 : sample;
     }
     // 映像の幅を単位にする。指の形の判定には元の座標を使う。
-    const base = { x: hand[5].x, y: hand[5].y * (result.heightOverWidth ?? 3 / 4) };
+    const aspect = Number.isFinite(result.heightOverWidth) && result.heightOverWidth! > 0 ? result.heightOverWidth! : 3 / 4;
+    const screenScale = Math.max(window.innerWidth, window.innerHeight / aspect);
+    const base = { x: hand[5].x, y: hand[5].y * aspect };
     const windowSpeed = span >= SPEED_WINDOW_MS ? distance2d(base, past.base) * 1000 / span : 0;
     let index = motion.length - 1;
     while (index >= 0 && now - motion[index].at < 25) index--;
     const recentMove = motion[index];
     const moveSpeed = recentMove ? distance2d(base, recentMove.base) * 1000 / (now - recentMove.at) : windowSpeed;
-    const precision = target ? 1 - 0.22 * Math.max(0, 1 - moveSpeed / 0.25) ** 2 : 1;
-    const agentGain = agent ? movementGain(moveSpeed) * precision : 0;
+    // ボタン上の微調整帯(<0.25/秒)だけ最大40%減速し、通常移動は引っ掛かりなく通過させる。
+    const precision = target ? 1 - 0.4 * Math.max(0, 1 - moveSpeed / 0.25) ** 2 : 1;
+    const agentGain = agent ? agentMovementGain(moveSpeed, screenScale) * precision : 0;
     if (agent && motion.at(-1)?.at !== now) motion.push({ at: now, normal, base });
     position ??= { x: window.innerWidth / 2, y: window.innerHeight / 2 };
     while (trail.length && now - trail[0].at > 500) trail.shift();
@@ -257,10 +272,11 @@ export function createSelfInspectionFingerGesture() {
     const imageRatio = distance2d(hand[4], hand[8]) / handLength;
     const close = ratio < 0.27 && imageRatio < 0.22;
     if (agent && pinch.since === null && !wasPinching) {
-      // 指が寄り始めた区間の始点を記憶。短い足踏みで隣の的に乗り換えない。
+      // 指が寄り始めた区間の始点を記憶。短い足踏みで隣の的に乗り換えない(画面幅に合わせて戻し半径も拡張)。
+      const aimRadius = Math.max(AIM_RADIUS, screenScale * 0.045);
       const last = trail.at(-1);
       if (!last || now - approachingAt >= SPEED_WINDOW_MS ||
-          (approach && (now - approach.at > MAX_APPROACH_MS || distance2d(position, approach) > AIM_RADIUS)) ||
+          (approach && (now - approach.at > MAX_APPROACH_MS || distance2d(position, approach) > aimRadius)) ||
           ratio > last.ratio + APPROACH_DELTA || imageRatio > last.imageRatio + APPROACH_DELTA) {
         approach = undefined;
       }
@@ -320,7 +336,9 @@ export function createSelfInspectionFingerGesture() {
       tooFast = false;
       const length = previousBase ? distance2d(base, previousBase) : 0;
       if (agent) {
-        const scale = length ? Math.min(agentGain, MAX_MOVE_PX / length) : 0;
+        // 1コマ欠落後の高速復帰で頭打ちにせず、誤検出ジャンプは画面基準幅の22%(1920pxで約422px)で止める。
+        const agentMaxMovePx = Math.max(MAX_MOVE_PX, screenScale * 0.22);
+        const scale = length ? Math.min(agentGain, agentMaxMovePx / length) : 0;
         position.x = filterX(((previousBase?.x ?? base.x) - base.x) * scale, position.x, rebase ? 0 : dt, window.innerWidth);
         position.y = filterY((base.y - (previousBase?.y ?? base.y)) * scale, position.y, rebase ? 0 : dt, window.innerHeight);
         previousBase = base;
@@ -341,9 +359,10 @@ export function createSelfInspectionFingerGesture() {
       if (agent) trail.length = 0;
       trail.push({ at: now, ...position, target, imageRatio, ratio });
     } else {
-      // 印を固定している間も付け根を見る。速い移動後は静止を待ち、大きくずれたら離すまで無効。
+      // 印を固定している間も付け根を見る。物理的な手のずれ(約1.5cm=LOW_GAIN基準)は解像度によらず同じ幅で無効化。
       if (pinchBase && distance2d(base, pinchBase) * LOW_GAIN >= AIM_RADIUS) needsRelease = true;
-      const settled = agent ? windowSpeed * movementGain(windowSpeed) < MAX_AIM_SPEED
+      // 画面上の移動速度が MAX_AIM_SPEED (1500px/s) 以上なら、狙い途中とみなして静止を待つ。
+      const settled = agent ? windowSpeed * agentMovementGain(windowSpeed, screenScale) < MAX_AIM_SPEED
         : !tooFast || (lastBase && distance2d(base, lastBase) <= DEAD_ZONE);
       if (heldPinch && !needsRelease && settled) {
         pinchStart = true;
