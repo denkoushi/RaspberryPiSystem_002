@@ -67,27 +67,98 @@ const RECOVERY_MS = 80;
 const GAP_MS = 250;
 const SPEED_WINDOW_MS = 100;
 const APPROACH_DELTA = 0.02;
-const MIN_CUTOFF = 1.7;
-const DERIVATIVE_CUTOFF = 2;
-const BETA = 0.03;
+const STABILIZER_MIN_CUTOFF = 0.5;
+const STABILIZER_BETA = 4;
+const STABILIZER_BETA2 = 1200;
+const STABILIZER_KNEE = 0.08;
+const STABILIZER_DERIVATIVE_CUTOFF = 5;
+const STABILIZER_SPEED_WINDOW_MS = 115;
 
-// One Euro Filter (Casiez et al., 2012)。座標は px、速度は px/s。
-function oneEuroAxis() {
-  let raw = 0;
-  let filtered = 0;
-  let velocity = 0;
-  return (delta: number, origin: number, dt: number, limit: number) => {
-    if (!dt) {
-      raw = filtered = origin;
-      velocity = 0;
-      return origin;
+function alpha(hz: number, dt: number) {
+  return 1 / (1 + 1000 / (2 * Math.PI * hz * dt));
+}
+
+function axisCutoff(axisSpeed: number) {
+  return STABILIZER_MIN_CUTOFF + STABILIZER_BETA * axisSpeed
+    + STABILIZER_BETA2 * Math.max(0, axisSpeed - STABILIZER_KNEE) ** 2;
+}
+
+// 映像幅を単位に座標は各軸の2段速度ローパスで平滑化し、ゲイン・低速判定の速度は
+// 115ms窓の正味速度の2フレーム平均で生理的手振れ帯(6〜12Hz)の脈動と整流ドリフトを抑える。
+// (静止ロック突入とつまみ確定前の静止判定 settled は既存境界を保つため motion[] の100ms窓を使う。)
+function createAgentStabilizer() {
+  let rawX = 0;
+  let rawY = 0;
+  let smoothX = 0;
+  let smoothY = 0;
+  let v1x = 0;
+  let v1y = 0;
+  let v2x = 0;
+  let v2y = 0;
+  let lastWinVx = 0;
+  let lastWinVy = 0;
+  let time = 0;
+  let hasBase = false;
+  let hasVelocity = false;
+  let hasWindowVelocity = false;
+  const samples: { at: number; x: number; y: number }[] = [];
+
+  function clear() {
+    hasBase = hasVelocity = hasWindowVelocity = false;
+    v1x = v1y = v2x = v2y = lastWinVx = lastWinVy = time = 0;
+    samples.length = 0;
+  }
+
+  function reset(point: Point3) {
+    clear();
+    rawX = smoothX = point.x;
+    rawY = smoothY = point.y;
+    hasBase = true;
+    samples.push({ at: 0, x: point.x, y: point.y });
+  }
+
+  function step(point: Point3, dt: number) {
+    if (!hasBase || !Number.isFinite(dt) || dt <= 0) {
+      reset(point);
+      return { dx: 0, dy: 0, speed: 0 };
     }
-    const alpha = (hz: number) => 1 / (1 + 1000 / (2 * Math.PI * hz * dt));
-    raw = clamp(raw + delta, 0, limit);
-    velocity += alpha(DERIVATIVE_CUTOFF) * (delta * 1000 / dt - velocity);
-    filtered += alpha(MIN_CUTOFF + BETA * Math.abs(velocity)) * (raw - filtered);
-    return filtered;
-  };
+    const ivx = (point.x - rawX) * 1000 / dt;
+    const ivy = (point.y - rawY) * 1000 / dt;
+    if (!hasVelocity) {
+      v1x = v2x = ivx;
+      v1y = v2y = ivy;
+      hasVelocity = true;
+    } else {
+      const ad = alpha(STABILIZER_DERIVATIVE_CUTOFF, dt);
+      v1x += ad * (ivx - v1x);
+      v1y += ad * (ivy - v1y);
+      v2x += ad * (v1x - v2x);
+      v2y += ad * (v1y - v2y);
+    }
+    const prevSmoothX = smoothX;
+    const prevSmoothY = smoothY;
+    smoothX += alpha(axisCutoff(Math.abs(v2x)), dt) * (point.x - smoothX);
+    smoothY += alpha(axisCutoff(Math.abs(v2y)), dt) * (point.y - smoothY);
+    rawX = point.x;
+    rawY = point.y;
+    time += dt;
+    samples.push({ at: time, x: point.x, y: point.y });
+    while (samples.length > 2 && time - samples[1].at >= STABILIZER_SPEED_WINDOW_MS) samples.shift();
+    const oldest = samples[0];
+    const span = time - oldest.at;
+    const winVx = span > 0 ? (point.x - oldest.x) * 1000 / span : ivx;
+    const winVy = span > 0 ? (point.y - oldest.y) * 1000 / span : ivy;
+    const speed = Math.hypot(
+      hasWindowVelocity ? (lastWinVx + winVx) / 2 : winVx,
+      hasWindowVelocity ? (lastWinVy + winVy) / 2 : winVy
+    );
+    lastWinVx = winVx;
+    lastWinVy = winVy;
+    hasWindowVelocity = true;
+    return { dx: smoothX - prevSmoothX, dy: smoothY - prevSmoothY, speed };
+  }
+
+  return { clear, reset, step };
 }
 
 // ブラウザは連続2コマ。エージェントは1コマの外れまで保留し、一致したコマでのみ確定。
@@ -129,6 +200,21 @@ function agentMovementGain(speed: number, screenScale: number) {
   return medium + (high - medium) * clamp((speed - 0.25) / (0.65 - 0.25), 0, 1);
 }
 
+function moveAgent(
+  position: { x: number; y: number },
+  { dx, dy, speed }: { dx: number; dy: number; speed: number },
+  screenScale: number,
+  precision = 1
+) {
+  // 1コマ欠落後の高速復帰で頭打ちにせず、誤検出ジャンプは画面基準幅の22%(1920pxで約422px)で止める。
+  const agentMaxMovePx = Math.max(MAX_MOVE_PX, screenScale * 0.22);
+  const length = Math.hypot(dx, dy);
+  const gain = agentMovementGain(speed, screenScale) * precision;
+  const scale = length ? Math.min(gain, agentMaxMovePx / length) : 0;
+  position.x = clamp(position.x - dx * scale, 0, window.innerWidth);
+  position.y = clamp(position.y + dy * scale, 0, window.innerHeight);
+}
+
 export function createSelfInspectionFingerGesture() {
   let previousBase: Point3 | null = null;
   let pinchBase: Point3 | null = null;
@@ -152,8 +238,7 @@ export function createSelfInspectionFingerGesture() {
   const palm = new Hold();
   const pinch = new Hold();
   const release = new Hold();
-  const filterX = oneEuroAxis();
-  const filterY = oneEuroAxis();
+  const stabilizer = createAgentStabilizer();
   const motion: { at: number; normal: ReturnType<typeof palmNormal>; base: Point3 }[] = [];
   let lastReceived: number | undefined;
   let missing = false;
@@ -190,6 +275,7 @@ export function createSelfInspectionFingerGesture() {
       release.reset();
       pinching = draggingPinch = false;
       pinchBase = previousBase = null;
+      stabilizer.clear();
       approach = undefined;
       needsRelease = true;
       waitForOpen = agent;
@@ -238,6 +324,7 @@ export function createSelfInspectionFingerGesture() {
         motion.length = 0;
         previousNormal = null;
         previousBase = lastBase = pinchBase = null;
+        stabilizer.clear();
         intervalMs = 0;
         target = null;
       }
@@ -302,9 +389,6 @@ export function createSelfInspectionFingerGesture() {
     while (index >= 0 && now - motion[index].at < 25) index--;
     const recentMove = motion[index];
     const moveSpeed = recentMove ? distance2d(base, recentMove.base) * 1000 / (now - recentMove.at) : windowSpeed;
-    // ボタン上の微調整帯(<0.25/秒)だけ最大40%減速し、通常移動は引っ掛かりなく通過させる。
-    const precision = target ? 1 - 0.4 * Math.max(0, 1 - moveSpeed / 0.25) ** 2 : 1;
-    const agentGain = agent ? agentMovementGain(moveSpeed, screenScale) * precision : 0;
     if (agent && motion.at(-1)?.at !== now) motion.push({ at: now, normal, base });
     position ??= { x: window.innerWidth / 2, y: window.innerHeight / 2 };
     while (trail.length && now - trail[0].at > 500) trail.shift();
@@ -378,6 +462,7 @@ export function createSelfInspectionFingerGesture() {
           x: stillAnchor.x + (base.x - stillAnchor.x) * fraction,
           y: stillAnchor.y + (base.y - stillAnchor.y) * fraction
         };
+        stabilizer.reset(previousBase);
         stillAnchor = null;
         locked = false;
       }
@@ -397,6 +482,7 @@ export function createSelfInspectionFingerGesture() {
       // 単発の誤判定では基準を捨てず、確定したつまみを離したときだけ置き直す。
       if (wasPinching) {
         previousBase = null;
+        stabilizer.clear();
         trail.length = 0;
       } else if (pinchBase) {
         previousBase = pinchBase;
@@ -411,11 +497,15 @@ export function createSelfInspectionFingerGesture() {
       tooFast = false;
       const length = previousBase ? distance2d(base, previousBase) : 0;
       if (agent) {
-        // 1コマ欠落後の高速復帰で頭打ちにせず、誤検出ジャンプは画面基準幅の22%(1920pxで約422px)で止める。
-        const agentMaxMovePx = Math.max(MAX_MOVE_PX, screenScale * 0.22);
-        const scale = !locked && length ? Math.min(agentGain, agentMaxMovePx / length) : 0;
-        position.x = filterX(((previousBase?.x ?? base.x) - base.x) * scale, position.x, locked || rebase ? 0 : dt, window.innerWidth);
-        position.y = filterY((base.y - (previousBase?.y ?? base.y)) * scale, position.y, locked || rebase ? 0 : dt, window.innerHeight);
+        if (rebase || locked) {
+          stabilizer.reset(base);
+          if (locked) slow = true;
+        } else {
+          const stabilized = stabilizer.step(base, dt);
+          const precision = target ? 1 - 0.4 * Math.max(0, 1 - stabilized.speed / 0.25) ** 2 : 1;
+          moveAgent(position, stabilized, screenScale, precision);
+          slow = stabilized.speed < 0.18;
+        }
         previousBase = base;
       } else if (previousBase && length > DEAD_ZONE) {
         // rec1 の中央値0.19/秒では加速せず、上位1割の0.65/秒で2.5倍。誤検出も1回250pxまで。
@@ -448,13 +538,8 @@ export function createSelfInspectionFingerGesture() {
     }
     if (agent && pinching) {
       if (pinchStart) draggingPinch = true;
-      const agentMaxMovePx = Math.max(MAX_MOVE_PX, screenScale * 0.22);
-      const length = previousBase ? distance2d(base, previousBase) : 0;
-      const gain = draggingPinch && !pinchStart ? agentMovementGain(moveSpeed, screenScale) : 0;
-      const scale = gain && length ? Math.min(gain, agentMaxMovePx / length) : 0;
-      const elapsed = gain ? dt : 0;
-      position.x = clamp(filterX(((previousBase?.x ?? base.x) - base.x) * scale, position.x, elapsed, window.innerWidth), 0, window.innerWidth);
-      position.y = clamp(filterY((base.y - (previousBase?.y ?? base.y)) * scale, position.y, elapsed, window.innerHeight), 0, window.innerHeight);
+      if (pinchStart || !draggingPinch) stabilizer.reset(base);
+      else moveAgent(position, stabilizer.step(base, dt), screenScale);
       previousBase = base;
     }
     if (pinchEnd) draggingPinch = false;
