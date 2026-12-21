@@ -607,3 +607,79 @@ it('uses agent speed and the current browser hit for slow attraction', () => {
   expect(browser(palm, 190, false, () => button)?.slow).toBe(true);
   expect(browser(moved(palm, 0.3), 380, false, () => button)?.slow).toBe(false);
 });
+
+function agentTrace(drag: boolean, count: number, offset: (seconds: number) => [number, number]) {
+  const gesture = createSelfInspectionFingerGesture();
+  if (drag) {
+    for (let i = -4; i < 0; i++) {
+      const at = (i + 4) * 1000 / 30;
+      const hit = gesture({ ...pinch, capturedAt: at }, at, false)!;
+      if (i === -1) expect(hit.pinchStart).toBe(true);
+    }
+  }
+  return Array.from({ length: count }, (_, i) => {
+    const [dx, dy] = offset(i / 30);
+    const at = (i + 4) * 1000 / 30;
+    // 通常時はスコープを切り替え、静止ロックに頼らず補正だけを測る。
+    const frame = moved(drag ? pinch : palm, dx, dy / 0.75);
+    return gesture({ ...frame, capturedAt: at }, at, false, undefined, drag ? '' : String(i))!;
+  });
+}
+
+it.each([
+  [false, 0.005, 8, 3], [false, 0.008, 7, 5],
+  [true, 0.005, 8, 3], [true, 0.008, 7, 5]
+] as const)('damps unlocked tremor (drag=%s, amplitude=%f, Hz=%i)', (drag, amplitude, hz, limit) => {
+  onScreen(1920, 1080, () => {
+    const steady = agentTrace(drag, 151, (t) => [amplitude * Math.sin(2 * Math.PI * hz * t), 0]).slice(60);
+    expect(steady.every((hit) => !hit.locked && hit.pinching === drag)).toBe(true);
+    const xs = steady.map((hit) => hit.x);
+    expect(Math.max(...xs) - Math.min(...xs)).toBeLessThan(limit);
+    const half = Math.floor(xs.length / 2);
+    const mean = (values: number[]) => values.reduce((sum, x) => sum + x, 0) / values.length;
+    expect(Math.abs(mean(xs.slice(half)) - mean(xs.slice(0, half)))).toBeLessThan(0.5);
+  });
+});
+
+it.each([[false, 0.08, 0.004, 8, 3], [true, 0.15, 0.006, 7, 8]] as const)(
+  'suppresses lateral tremor during horizontal movement (drag=%s)', (drag, speed, amplitude, hz, limit) => {
+    onScreen(1920, 1080, () => {
+      const hits = agentTrace(drag, 60, (t) => {
+        const jitter = amplitude * Math.sin(2 * Math.PI * hz * t);
+        return [speed * t + jitter, jitter];
+      }).slice(15);
+      const ys = hits.map((hit) => hit.y);
+      expect(Math.max(...ys) - Math.min(...ys)).toBeLessThan(limit);
+      expect(hits[0].x - hits.at(-1)!.x).toBeGreaterThan(100);
+      if (!drag) expect(hits.every((hit) => hit.slow)).toBe(true);
+    });
+  }
+);
+
+it('keeps steady-state lag bounded during slow aiming and avoids jumping on scope unlock', () => {
+  onScreen(1920, 1080, () => {
+    const hits = agentTrace(false, 61, (t) => [0.08 * t, 0]);
+    const idealX = 960 - 0.08 * (60 / 30) * (1920 * 0.6);
+    expect(Math.abs(hits[60].x - idealX)).toBeLessThan(20);
+
+    const button = document.createElement('button');
+    const gesture = createSelfInspectionFingerGesture();
+    const step = (at: number, dx: number, scope: string) =>
+      gesture({ ...moved(palm, dx), capturedAt: at }, at, false, () => button, scope)!;
+    const start = step(0, 0, 'a');
+    expect(step(85, 0, 'a').locked).toBe(true);
+    expect(step(118, 0.02, 'a')).toMatchObject({ locked: true, x: start.x });
+    const unlocked = step(151, 0.02, 'b');
+    expect(unlocked.locked).toBe(false);
+    expect(Math.abs(unlocked.x - start.x)).toBeLessThan(1);
+  });
+});
+
+it.each([0.25, 0.65])('settles within one pixel 100 ms after stopping at %f/s', (speed) => {
+  onScreen(1920, 1080, () => {
+    const hits = agentTrace(false, 71, (t) => [speed * Math.min(t, 10 / 30), 0]);
+    expect(hits[10].x).toBeGreaterThan(0);
+    expect(hits[10].x).toBeLessThan(900);
+    expect(Math.abs(hits[13].x - hits.at(-1)!.x)).toBeLessThan(1);
+  });
+});

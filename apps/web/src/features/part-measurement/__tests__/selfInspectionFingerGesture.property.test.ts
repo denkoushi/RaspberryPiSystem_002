@@ -120,3 +120,33 @@ it('holds button jitter still and moves only by the excess at release', () => {
     expect(Math.abs(resumed.x - start.x)).toBeLessThan(0.05);
   }));
 });
+
+it('keeps oscillating agent drags bounded with negligible steady drift', () => {
+  const range = (min: number, max: number) => fc.double({ min, max, noNaN: true });
+  const original = { innerWidth: window.innerWidth, innerHeight: window.innerHeight };
+  try {
+    Object.assign(window, { innerWidth: 1920, innerHeight: 1080 });
+    fc.assert(fc.property(range(6, 12), range(0.003, 0.008), range(0, 2 * Math.PI), (hz, amplitude, phase) => {
+      const gesture = createSelfInspectionFingerGesture();
+      const samples = Array.from({ length: 180 }, (_, i) => {
+        const delta = amplitude * Math.sin(2 * Math.PI * hz * i / 30 + phase);
+        const x = 0.5 + delta;
+        const hand = handLandmarks({ x, y: 0.5 }, { 0: { y: 0.7 }, 17: { x: x + 0.2 } });
+        const capturedAt = i * 1000 / 30;
+        return gesture({ landmarks: [hand], worldLandmarks: [], handedness: [], handednesses: [], capturedAt },
+          capturedAt, false)!;
+      });
+      expect(samples.some((hit) => hit.pinchStart)).toBe(true);
+      expect(samples.every(({ x, y }) => x >= 0 && x <= 1920 && y >= 0 && y <= 1080)).toBe(true);
+      const steady = samples.slice(60);
+      expect(steady.every((hit) => hit.pinching && !hit.locked)).toBe(true);
+      const xs = steady.map((hit) => hit.x);
+      expect(Math.max(...xs) - Math.min(...xs)).toBeLessThan(6);
+      // 任意の周波数で端点の位相差をドリフトと誤認しないよう、前後の平均位置を比較する。
+      const mean = (values: number[]) => values.reduce((sum, x) => sum + x, 0) / values.length;
+      expect(Math.abs(mean(xs.slice(60)) - mean(xs.slice(0, 60)))).toBeLessThan(0.5);
+    }));
+  } finally {
+    Object.assign(window, original);
+  }
+});
