@@ -6,7 +6,7 @@ import { ApiError } from '../../../lib/errors.js';
 import { prisma } from '../../../lib/prisma.js';
 import { PRODUCTION_SCHEDULE_DASHBOARD_ID } from '../constants.js';
 import { getGrindingPlanningBoardResourceCapacity } from '../grinding-planning-board-resource-capacity.service.js';
-import { getGrindingPlanningBoardResourceMinutes, saveGrindingPlanningBoardResourcePartMinutes } from '../grinding-planning-board-resource-minutes.service.js';
+import { getGrindingPlanningBoardResourceMinutes, requireMinutesExpectation, saveGrindingPlanningBoardResourcePartMinutes } from '../grinding-planning-board-resource-minutes.service.js';
 import { runSessakuPieceOperation, type PieceAuditContext } from './piece-audit.js';
 import { sessakuPieceIdFromItemId, resolveSessakuPieceItemKeys, sessakuPieceParentItemId, sessakuPieceItemIds } from './piece-key.js';
 import { replaceSiteItems, flushSiteItems, inheritReplacementPlacement } from './piece-lane-writes.js';
@@ -16,11 +16,6 @@ import type { PieceOpSplitDependencies } from './sessaku-pieces.service.js';
 import { isPlanningBoardUnitSplitEnabled } from '@raspi-system/shared-types';
 
 type Request = (SessakuPieceOpsConfigureRequest | SessakuPieceOpsClearRequest) & { siteKey: string; audit?: PieceAuditContext };
-
-export function requireMinutesExpectation(body: unknown) {
-  if (!body || typeof body !== 'object' || !('expectedOpIds' in body) || !body.expectedOpIds ||
-      !('expectedMinutes' in body) || body.expectedMinutes === undefined) throw new ApiError(400, '加工時間の期待値が必要です');
-}
 
 export async function mutateSessakuPieceOperationConfiguration(input: Request, dependencies: PieceOpSplitDependencies): Promise<SessakuPiecesMutationResponse> {
   const configure = 'minutes' in input;

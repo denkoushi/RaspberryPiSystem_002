@@ -1,4 +1,4 @@
-import { requireMinutesExpectation } from '../../../services/production-schedule/sessaku-pieces/piece-op-configuration.js';
+import { requireMinutesExpectation } from '../../../services/production-schedule/grinding-planning-board-resource-minutes.service.js';
 import { withPieceLedger } from '../../../services/production-schedule/sessaku-pieces/piece-operation-ledger.js';
 import { wakeSessakuAutoUnitSplit } from '../../../services/production-schedule/sessaku-pieces/auto-unit-split.scheduler.js';
 import { runSessakuPieceOperation, type PieceAuditContext } from '../../../services/production-schedule/sessaku-pieces/piece-audit.js';

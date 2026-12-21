@@ -114,11 +114,16 @@ function minutesRevision(value: MinutesSnapshot | null) {
     [...value.ops].sort((a,b) => a.opNo - b.opNo).map(o => [o.opNo, o.minutes, o.setupMinutes])]);
 }
 
+export function requireMinutesExpectation(body: unknown) {
+  if (!body || typeof body !== 'object' || !('expectedOpIds' in body) || !body.expectedOpIds ||
+      !('expectedMinutes' in body) || body.expectedMinutes === undefined) throw new ApiError(400, '加工時間の期待値が必要です');
+}
+
 export async function updateGrindingPlanningBoardResourcePartMinutes(
   params: GrindingPlanningBoardResourcePartMinutesRequest & { siteKey: string }, operation?: BoardOperation
 ): Promise<GrindingPlanningBoardResourceMinutesResponse> {
   if (operation) {
-    if (!params.expectedOpIds || params.expectedMinutes === undefined) throw new ApiError(400, '加工時間の期待値が必要です');
+    requireMinutesExpectation(params);
     return boardTransaction(operation, async tx => {
       const keys = await lockOperationDefinitionPieces(tx, params.fhincd);
       const result = await saveGrindingPlanningBoardResourcePartMinutes(tx, params, keys, operation);
