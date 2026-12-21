@@ -4,6 +4,10 @@ import java.net.URI
 
 /** Compare parsed origins, never URL prefixes (including host suffixes/userinfo). */
 object HaizenOrigin {
+    const val SETUP_PHOTOS = "/kiosk/mobile-placement/setup-photos"
+
+    fun isSetupPhotos(url: String?, origin: String) = url == origin + SETUP_PHOTOS
+
     fun matches(url: String?, origin: String): Boolean = try {
         val candidate = URI(url ?: "")
         val trusted = URI(origin)

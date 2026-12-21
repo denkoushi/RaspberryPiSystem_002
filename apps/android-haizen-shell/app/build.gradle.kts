@@ -33,8 +33,8 @@ android {
         create("grinding") {
             dimension = "app"
             applicationId = "jp.raspisystem.haizen.grinding"
-            versionCode = 25
-            versionName = "0.25"
+            versionCode = 26
+            versionName = "0.26"
             resValue("string", "app_name", "研削")
             // Silero silence that ends a voice question: before 1.5 s of speech, and after it.
             // Override at build time, e.g. -PgrindingQuestionEndSilenceMs=800.
