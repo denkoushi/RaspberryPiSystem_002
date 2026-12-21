@@ -83,7 +83,7 @@ it('shows an entered count and dashed remaining tiles, then places the whole par
   expect(place).toHaveBeenCalledExactlyOnceWith(['b', 'c'], { resource: '022', bar: null, placement: 'after', left: 0 });
 });
 
-it('selects only the first unplaced tile from a part header, then deselects it, and filters only unplaced tiles', () => {
+it('selects only the first unplaced tile from a part header, then deselects it, and keeps placed tiles under 残り', () => {
   render(<PlanningBoardSeibanShelf {...props} />);
   fireEvent.click(screen.getByTestId('planning-shelf-tile-a'));
   fireEvent.click(screen.getByRole('button', { name: 'フランジ P1 ×2' }));
@@ -94,13 +94,11 @@ it('selects only the first unplaced tile from a part header, then deselects it, 
   expect(screen.queryByText('1件')).not.toBeInTheDocument();
   fireEvent.click(screen.getByRole('button', { name: 'フランジ P1 ×2' }));
   fireEvent.click(screen.getByRole('button', { name: '残り', exact: true }));
-  expect(screen.queryByTestId('planning-shelf-tile-a')).not.toBeInTheDocument();
+  expect(screen.getByTestId('planning-shelf-tile-a')).toBeVisible();
   expect(screen.getByTestId('planning-shelf-tile-b')).toBeVisible();
   expect(screen.getByText('1件')).toBeInTheDocument();
   fireEvent.click(screen.getByRole('button', { name: '選択を外す' }));
   expect(screen.queryByText('1件')).not.toBeInTheDocument();
-  fireEvent.click(screen.getByRole('button', { name: 'すべて', exact: true }));
-  expect(screen.getByTestId('planning-shelf-tile-a')).toBeVisible();
 });
 
 it('filters by a substring of the seiban and retains a hidden selection', () => {
@@ -200,14 +198,32 @@ it('deletes the last digit and resets the search', () => {
   expect(screen.getByRole('button', { name: 'S30', exact: true })).toBeVisible();
 });
 
-it('shows only columns that match both the search and the remaining filter', () => {
-  render(<PlanningBoardSeibanShelf {...searchProps} />);
+it('shows only columns that match both the search and the remaining filter, hiding only fully completed columns', () => {
+  const completedOthers = searchableItems.map(item => item.fseiban === 'S1' ? item : { ...item, isCompleted: true });
+  render(<PlanningBoardSeibanShelf {...searchProps} columns={buildPlanningBoardSeibanShelf(completedOthers, [], ['021'], searchableColors)} />);
   pressShelfDigits('1');
   expect(screen.getByRole('button', { name: 'S21', exact: true })).toBeVisible();
   fireEvent.click(screen.getByRole('button', { name: '残り', exact: true }));
   expect(screen.getByRole('button', { name: 'S1', exact: true })).toBeVisible();
   expect(screen.queryByRole('button', { name: 'S21', exact: true })).not.toBeInTheDocument();
   expect(screen.queryByRole('button', { name: 'S30', exact: true })).not.toBeInTheDocument();
+});
+
+it('keeps a column whose tiles are all placed but not completed under 残り', () => {
+  render(<PlanningBoardSeibanShelf {...searchProps} />);
+  expect(screen.getByRole('button', { name: 'S21', exact: true })).toHaveTextContent('1/1');
+  fireEvent.click(screen.getByRole('button', { name: '残り', exact: true }));
+  expect(screen.getByTestId('planning-shelf-tile-d')).toBeVisible();
+});
+
+it('hides only the completed tile of a partly completed column under 残り', () => {
+  const partly = items.map(item => item.itemId === 'c' ? { ...item, isCompleted: true } : item);
+  render(<PlanningBoardSeibanShelf {...props} columns={buildPlanningBoardSeibanShelf(partly, [], ['021'], colors)} />);
+  fireEvent.click(screen.getByRole('button', { name: '残り', exact: true }));
+  expect(screen.getByRole('button', { name: 'S1', exact: true })).toBeVisible();
+  expect(screen.getByTestId('planning-shelf-tile-a')).toBeVisible();
+  expect(screen.getByTestId('planning-shelf-tile-b')).toBeVisible();
+  expect(screen.queryByTestId('planning-shelf-tile-c')).not.toBeInTheDocument();
 });
 
 it('keeps only one tile selected: a second tile replaces the first and a pressed tile deselects', () => {
@@ -484,8 +500,8 @@ it('retains offscreen tile selections across window unmounts and reopening', asy
 
 it('reveals a pressed overscan header and adjusts the window on resize and filtering near the end', async () => {
   const width = measureShelf();
-  const partlyPlaced = manyItems.map((item, index) => index < 10 ? { ...item, originalResourceCd: '021' } : item);
-  const columns = buildPlanningBoardSeibanShelf(partlyPlaced, [], ['021'], manyColors);
+  const partlyCompleted = manyItems.map((item, index) => index < 10 ? { ...item, isCompleted: true } : item);
+  const columns = buildPlanningBoardSeibanShelf(partlyCompleted, [], ['021'], manyColors);
   render(<PlanningBoardSeibanShelf {...manyProps} columns={columns} />);
   const strip = screen.getByRole('group', { name: '製番の棚' });
   fireEvent.click(screen.getByRole('button', { name: 'S3', exact: true }));
@@ -688,15 +704,16 @@ it('underlines the seiban in the title only while one of its shown tiles has the
   expectUnderlined('S21');
   fireEvent.click(screen.getByRole('button', { name: '機種名' }));
   expectUnderlined('S21');
-  // 残り hides the placed tile, so nothing in S1 has the frame any more.
-  rerender(<PlanningBoardSeibanShelf {...searchProps} highlightedItemId="a" />);
+  // 残り hides the completed tile, so nothing in S1 has the frame any more.
+  const completedA = { ...searchProps, columns: buildPlanningBoardSeibanShelf(searchableItems.map(item => item.itemId === 'a' ? { ...item, isCompleted: true } : item), [], ['021'], searchableColors) };
+  rerender(<PlanningBoardSeibanShelf {...completedA} highlightedItemId="a" />);
   expect(title('S1')).toHaveClass('z-[2]', 'motion-safe:animate-seiban-float-blink');
   fireEvent.click(screen.getByRole('button', { name: '残り' }));
   expect(screen.queryByTestId('planning-shelf-tile-a')).toBeNull();
   expect(title('S1')).not.toHaveClass('z-[2]');
   fireEvent.click(screen.getByRole('button', { name: 'すべて' }));
   expectUnderlined('S1');
-  rerender(<PlanningBoardSeibanShelf {...searchProps} highlightedItemId={null} />);
+  rerender(<PlanningBoardSeibanShelf {...completedA} highlightedItemId={null} />);
   expectUnderlined();
 });
 
