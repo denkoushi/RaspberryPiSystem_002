@@ -50,7 +50,7 @@ internal data class GrindingResult(val entry: GrindingOperation, val feedback: G
     } else feedback.title
 }
 
-internal class GrindingScreen(context: Context, openPhotos: () -> Unit) : LinearLayout(context) {
+internal class GrindingScreen(context: Context, canOpenPhotos: () -> Boolean, openPhotos: () -> Unit) : LinearLayout(context) {
     val title = text("研削", 16, 700, "#c8cfdb")
     val preview = PreviewView(context).apply {
         implementationMode = PreviewView.ImplementationMode.COMPATIBLE
@@ -87,26 +87,34 @@ internal class GrindingScreen(context: Context, openPhotos: () -> Unit) : Linear
     init {
         orientation = VERTICAL
         setBackgroundColor(color("#0f1115"))
+        clipToPadding = false
         setPadding(dp(16), dp(14), dp(16), dp(16))
 
-        val header = LinearLayout(context).apply { gravity = Gravity.CENTER_VERTICAL }
-        header.addView(title, LayoutParams(0, MATCH_PARENT, 1f))
+        val header = LinearLayout(context).apply { gravity = Gravity.CENTER_VERTICAL; isBaselineAligned = false }
+        header.addView(title, LayoutParams(0, dp(24), 1f))
         title.gravity = Gravity.CENTER_VERTICAL
         connection.gravity = Gravity.CENTER_VERTICAL
-        header.addView(connection, LayoutParams(WRAP_CONTENT, MATCH_PARENT))
+        header.addView(connection, LayoutParams(WRAP_CONTENT, dp(24)))
         header.addView(text("⋮", 22, 700, "#c8cfdb").apply {
             gravity = Gravity.CENTER
+            setPadding(0, 0, dp(4), 0)
             contentDescription = "メニュー"
             setOnClickListener { anchor ->
+                if (!canOpenPhotos()) return@setOnClickListener
                 PopupMenu(context, anchor).apply {
                     menu.add("段取写真")
-                    setOnMenuItemClickListener { openPhotos(); true }
+                    setOnMenuItemClickListener { if (canOpenPhotos()) openPhotos(); true }
                     show()
                 }
             }
-        }, LayoutParams(dp(44), MATCH_PARENT))
+        }, LayoutParams(dp(48), MATCH_PARENT))
         addView(update, LayoutParams(MATCH_PARENT, dp(48)).apply { bottomMargin = dp(12) })
-        addView(header, LayoutParams(MATCH_PARENT, dp(24)))
+        // Use the existing space above and below the 24dp band for the menu target.
+        addView(header, LayoutParams(MATCH_PARENT, dp(48)).apply {
+            topMargin = -dp(12)
+            bottomMargin = -dp(12)
+            rightMargin = -dp(4)
+        })
 
         frame.background = box("#1b1f27", 20)
         frame.clipToOutline = true

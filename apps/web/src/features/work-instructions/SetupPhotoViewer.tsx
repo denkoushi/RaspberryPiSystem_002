@@ -1,5 +1,5 @@
 import { useInfiniteQuery, useQuery } from '@tanstack/react-query';
-import { createContext, memo, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { createContext, memo, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 
 import { getSetupPhotos, type SetupPhotoRow, type SetupPhotoTarget } from '../../api/domains/work-instructions';
@@ -11,7 +11,7 @@ import { BARCODE_FORMAT_PRESET_ONE_DIMENSIONAL_CORE, BarcodeScanModal, KIOSK_STA
 import { normalizeMachineName } from '../kiosk/productionSchedule/machineName';
 import { SearchKeyboardOverlay } from '../kiosk/viewer/ViewerSearchOverlay';
 import { HaizenIcon } from '../mobile-placement/haizen/HaizenIcon';
-import { pushClientKeyToNative } from '../mobile-placement/nativeLocalData';
+import { pushClientKeyToNative, receiveGrindingClientKey } from '../mobile-placement/nativeLocalData';
 import { haizenSurface } from '../mobile-placement/ui/haizenPhoneTokens';
 import { ImageOverlayFrame } from '../overlays/ImageOverlayFrame';
 
@@ -185,21 +185,24 @@ function Search({ tablet, onBack, open }: Navigation & { open: (row: SetupPhotoR
   const candidates = useMemo(() => target ? index.filter(({ row }) => row.target === target) : index, [index, target]);
   const rows = useMemo(() => photoMatches(candidates, words), [candidates, words]);
   const results = usePhotoRows({ q: manifest ? undefined : q || undefined, target }, true, manifest ? { words, rows } : undefined);
+  const keyboardWords = useRef(words);
+  const openHit = useCallback((picked: SetupPhotoRow) => {
+    setWords(keyboardWords.current);
+    setKeyboard(false);
+    open(picked);
+  }, [open]);
   const close = (next: PhotoWords) => {
     setWords(next);
     setKeyboard(false);
   };
   if (manifest && keyboard) return <SearchKeyboardOverlay fields={fields} index={candidates} initialWords={words} alnumFields={['part']}
-    onClose={close} renderHit={({ row }, next) => <Result key={row.id} row={row} open={picked => {
-      close(next);
-      open(picked);
-    }} />} />;
+    wordsRef={keyboardWords} onClose={close} renderHit={({ row }) => <Result key={row.id} row={row} open={openHit} />} />;
   return <>
     <div className="sp-search">
       <div className="sp-search-input">
         {!tablet && <button type="button" className="sp-button" aria-label="メニューに戻る" onClick={onBack}>‹</button>}
         {manifest ? <button type="button" className="sp-words truncate text-left" aria-label="品番・部品名・機械" onClick={() => setKeyboard(true)}>
-          {Object.values(words).filter(Boolean).join('　') || '品番・部品名・機械'}
+          {Object.values(words).filter(Boolean).join('　') || '検索'}
         </button> : <input disabled={manifest === undefined} aria-label="品番・部品名・機械" value={text} maxLength={200} onChange={event => setText(event.target.value)} />}
         <button type="button" className="sp-scan" aria-label="移動票の部品番号を読む" onClick={() => setScanning(true)}>
           <HaizenIcon name="scan" />
@@ -314,12 +317,14 @@ function Original({ tablet, row, index, onBack, move }: Navigation & {
 
 export default function SetupPhotoViewer({ tablet = false, onBack }: Navigation) {
   const [row, setRow] = useState<SetupPhotoRow | null>(null);
-  const native = typeof window !== 'undefined' && !!window.HaizenNative;
-  // Apps that never open another local-data screen (the grinding app) learn the device key here.
-  useEffect(() => { if (native) pushClientKeyToNative(); }, [native]);
+  const native = typeof window !== 'undefined' && !!(window.HaizenNative || window.GrindingPhotos);
   const manifest = useQuery({
     queryKey: ['work-instructions', 'setup-photo-manifest'],
-    queryFn: readSetupPhotoManifest,
+    queryFn: async () => {
+      if (window.GrindingPhotos) await receiveGrindingClientKey();
+      else pushClientKeyToNative();
+      return readSetupPhotoManifest();
+    },
     networkMode: 'always',
     enabled: native,
     gcTime: 0,
@@ -342,7 +347,7 @@ export default function SetupPhotoViewer({ tablet = false, onBack }: Navigation)
 export function SetupPhotoPhone() {
   const navigate = useNavigate();
   return <SetupPhotoViewer onBack={() => {
-    const native = (window as Window & { GrindingPhotos?: { close: () => void } }).GrindingPhotos;
+    const native = window.GrindingPhotos;
     if (native) native.close();
     else navigate('/kiosk/mobile-placement', { replace: true, state: { openHaizenMenu: true } });
   }} />;

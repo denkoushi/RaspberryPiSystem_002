@@ -20,6 +20,11 @@ describe('setup photo manifest filters', () => {
     expect(photoMatches(index, { ...words, name: 'KT' })).toEqual([]);
   });
 
+  it('indexes machine names beyond the 36-character display limit', () => {
+    const long = { ...row, machine: 'A'.repeat(36) + 'ＭＨ２' };
+    expect(photoMatches(photoIndex([row, long]), { part: '', name: '', machine: 'mh2' })).toEqual([long]);
+  });
+
   const page = { limit: 20, offset: 0 };
 
   it.each(['ｋＴ１', 'ベース', 'mh-1', '_1%'])('normalizes each searchable field for %s', q => {

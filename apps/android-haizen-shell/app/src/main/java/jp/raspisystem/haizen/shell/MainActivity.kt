@@ -50,6 +50,7 @@ import java.util.concurrent.FutureTask
 class MainActivity : ComponentActivity() {
     private val photosOnly = BuildConfig.FLAVOR == "grinding"
     private val startPath = if (photosOnly) HaizenOrigin.SETUP_PHOTOS else BuildConfig.HAIZEN_START_PATH
+    private val closePhotos = Runnable { finish() }
     private val nightIdle = ViewerNightIdle()
     private val nightHandler = Handler(Looper.getMainLooper())
     private val nightCheck = Runnable { checkNight() }
@@ -115,7 +116,7 @@ class MainActivity : ComponentActivity() {
             javaScriptEnabled = true
             domStorageEnabled = true
             allowFileAccess = false
-            allowContentAccess = true // File chooser uploads.
+            allowContentAccess = !photosOnly // File chooser uploads.
         }
         webView.webViewClient = object : WebViewClient() {
             override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest) = localDataResponse(request)
@@ -176,7 +177,7 @@ class MainActivity : ComponentActivity() {
             override fun onShowFileChooser(
                 view: WebView, callback: ValueCallback<Array<Uri>>, params: FileChooserParams
             ): Boolean {
-                if (!trustedPage()) return false
+                if (photosOnly || !trustedPage()) return false
                 // Keep one outstanding activity result associated with one callback.
                 if (fileCallback != null) {
                     callback.onReceiveValue(null)
@@ -196,8 +197,16 @@ class MainActivity : ComponentActivity() {
         ServiceWorkerController.getInstance().setServiceWorkerClient(object : ServiceWorkerClient() {
             override fun shouldInterceptRequest(request: WebResourceRequest) = localDataResponse(request)
         })
-        webView.addJavascriptInterface(NativeBridge(), "HaizenNative")
-        if (photosOnly) webView.addJavascriptInterface(object {
+        if (!photosOnly) webView.addJavascriptInterface(NativeBridge(), "HaizenNative")
+        else webView.addJavascriptInterface(object {
+            // Reply only to the trusted top frame. JS interfaces can also be called by iframes.
+            @JavascriptInterface fun requestClientKey() {
+                runOnUiThread {
+                    val key = LocalDataPrefetchWorker.clientKey(this@MainActivity).orEmpty()
+                    deliverResult("__grindingClientKey", JSONObject().put("key", key))
+                }
+            }
+
             @JavascriptInterface fun close() {
                 runOnUiThread { if (trustedPage()) finish() }
             }
@@ -229,6 +238,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
+        resetPhotoTimeout()
         kiosk.resume()
         LocalDataPrefetchWorker.fetchSetupPhotos(this)
         if (::appUpdater.isInitialized) appUpdater.onResume()
@@ -251,7 +261,14 @@ class MainActivity : ComponentActivity() {
         nightHandler.postDelayed(nightCheck, 60_000L)
     }
 
+    private fun resetPhotoTimeout() {
+        if (!photosOnly) return
+        nightHandler.removeCallbacks(closePhotos)
+        nightHandler.postDelayed(closePhotos, 180_000L)
+    }
+
     override fun dispatchTouchEvent(event: MotionEvent): Boolean {
+        resetPhotoTimeout()
         kiosk.touch(event)
         if (!BuildConfig.HAIZEN_VIEWER || !nightShown) return super.dispatchTouchEvent(event)
         if (event.actionMasked == MotionEvent.ACTION_DOWN) {
@@ -554,6 +571,7 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onPause() {
+        nightHandler.removeCallbacks(closePhotos)
         nightHandler.removeCallbacks(nightCheck)
         // A permission dialog may pause us before a recognizer exists. Its launcher
         // owns that request; cancel only a running recognizer here.

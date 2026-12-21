@@ -21,7 +21,9 @@
     </queries>
     <application>
         <activity android:name=".MainActivity" android:exported="false"
-            android:screenOrientation="portrait" tools:node="replace" />
+            android:screenOrientation="portrait" android:launchMode="singleTop"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden"
+            tools:node="replace" />
         <activity android:name=".GrindingActivity" android:exported="true"
             android:screenOrientation="portrait">
             <intent-filter>

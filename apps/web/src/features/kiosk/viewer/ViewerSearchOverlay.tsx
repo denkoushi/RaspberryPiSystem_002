@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useLayoutEffect, useMemo, useState } from 'react';
 
 import { haizenShelfName } from '../haizen/haizenShelfName';
 import { normalizeMachineName } from '../productionSchedule/machineName';
@@ -34,14 +34,16 @@ type SearchKeyboardProps<F extends string, E extends Record<F, string>> = {
   fieldKeys?: (field: F) => string[][] | null;
   /** Fields typed in 英数 (part numbers) start on the 英数 keyboard when chosen. */
   alnumFields?: F[];
+  wordsRef?: { current: Record<F, string> };
   renderHit: (entry: E, words: Record<F, string>) => ReactElement;
   onClose: (words: Record<F, string>) => void;
   /** Mouse screens: fixed 52px keys in a panel the caller sizes, instead of filling the screen. */
   compact?: boolean;
 };
 
-export function SearchKeyboardOverlay<F extends string, E extends Record<F, string>>({ fields, index, initialWords, fieldKeys, alnumFields, renderHit, onClose, compact = false }: SearchKeyboardProps<F, E>) {
+export function SearchKeyboardOverlay<F extends string, E extends Record<F, string>>({ fields, index, initialWords, fieldKeys, alnumFields, wordsRef, renderHit, onClose, compact = false }: SearchKeyboardProps<F, E>) {
   const [words, setWords] = useState(initialWords);
+  useLayoutEffect(() => { if (wordsRef) wordsRef.current = words; }, [wordsRef, words]);
   const [active, setActive] = useState<F>(() => fields.find(([field]) => !initialWords[field])?.[0] ?? fields[0][0]);
   const [kana, setKana] = useState(() => !alnumFields?.includes(active));
   const choose = (field: F) => { setActive(field); if (alnumFields) setKana(!alnumFields.includes(field)); };

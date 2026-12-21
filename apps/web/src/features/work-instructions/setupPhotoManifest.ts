@@ -1,6 +1,6 @@
 import { HAIZEN_NATIVE_ROOT, readNativeJson } from '../../api/haizenNativeLocal';
 import { normalizeWorkInstructionPartNumber } from '../../lib/workInstructionRules';
-import { normalizeMachineName } from '../kiosk/productionSchedule/machineName';
+import { normalizeFullMachineName } from '../kiosk/productionSchedule/machineName';
 import { matchesViewerSearch, normalizeViewerValue, normalizeViewerWords } from '../kiosk/viewer/viewerSearch';
 
 import type { getSetupPhotos, SetupPhotoRow } from '../../api/domains/work-instructions';
@@ -33,7 +33,7 @@ export function photoIndex(rows: SetupPhotoRow[]) {
     row,
     part: normalizeViewerValue(row.partNumber ?? ''),
     name: normalizeViewerValue(row.partsName ?? ''),
-    machine: normalizeViewerValue(normalizeMachineName(row.machine))
+    machine: normalizeViewerValue(normalizeFullMachineName(row.machine))
   }));
 }
 
