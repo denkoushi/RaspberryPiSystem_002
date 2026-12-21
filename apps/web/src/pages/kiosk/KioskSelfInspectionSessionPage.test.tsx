@@ -77,9 +77,9 @@ vi.mock('../../api/hooks', async () => {
     ...actual,
     useKioskConfig: () => ({ data: { selfInspectionNameAuthEnabled: apiMocks.nameEnabled() } }),
     useKioskEmployees: () => ({ data: [
-      { id: 'employee-1', displayName: '検査 太郎', department: '三島工場', section: '機械課' },
-      { id: 'employee-2', displayName: '別拠点', department: '仙台工場', section: '機械課' },
-      { id: 'employee-3', displayName: '別部署', department: '三島工場', section: '組立課' }
+      { id: 'employee-1', displayName: '検査 太郎', department: '製造部', section: '機械課' },
+      { id: 'employee-2', displayName: '別拠点', department: '仙台 製造部', section: '機械課' },
+      { id: 'employee-3', displayName: '別部署', department: '製造部', section: '組立課' }
     ] }),
     useSelfInspectionRegistrationPolicy: () =>
       actual.useSelfInspectionRegistrationPolicy({ refetchIntervalMs: false })
