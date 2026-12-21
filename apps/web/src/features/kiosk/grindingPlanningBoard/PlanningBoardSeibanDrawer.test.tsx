@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 
 import { DScheduleMinutesContext } from '../productionSchedule/DScheduleMinutesContext';
@@ -66,6 +66,71 @@ describe('PlanningBoardSeibanDrawer registered list', () => {
   });
 });
 
+describe('registered seiban search', () => {
+  const button = (name: string | RegExp) => screen.getByRole('button', { name });
+  const values = () => ({
+    ...props(), registeredFseibans: ['A1', 'B2'], selectedFseibans: new Set(['A1']),
+    machineNameBySeiban: new Map([['B2', 'ｄｆｄ１２']]),
+    searchItems: [
+      { fseiban: 'B2', fhincd: 'X1', fhinmei: 'カバー' },
+      { fseiban: 'B2', fhincd: 'X2', fhinmei: 'ベース' }
+    ]
+  });
+
+  it('finds unchecked grinding parts and narrows by name, then closes and highlights the promoted row', () => {
+    vi.useFakeTimers();
+    try {
+      const board = values();
+      const view = render(<PlanningBoardSeibanDrawer {...board} />);
+      fireEvent.click(button('登録製番を探す'));
+      const fields = within(screen.getByRole('group', { name: '探す項目' }));
+      expect(fields.getAllByRole('button').map(el => el.textContent)).toEqual(['製番', '機種名', '品番', '品名']);
+      expect(button(/2 B2 DFD12/)).not.toHaveTextContent('カバー');
+      expect(button('X')).toBeDisabled();
+      fireEvent.click(button('品番'));
+      fireEvent.click(button('X'));
+      expect(button(/B2/)).toHaveTextContent('ほか 1');
+      fireEvent.click(button('品名'));
+      fireEvent.click(button('へ'));
+      const hit = button(/2 B2 DFD12/);
+      expect(hit).toHaveTextContent('ベース');
+      expect(hit).toHaveTextContent('X2');
+      expect(hit).not.toHaveTextContent('ほか');
+      fireEvent.click(hit);
+      expect(board.onMove).toHaveBeenCalledExactlyOnceWith('B2', 'top');
+      expect(board.onToggle).not.toHaveBeenCalled();
+      expect(screen.queryByRole('group', { name: '探す項目' })).toBeNull();
+      view.rerender(<PlanningBoardSeibanDrawer {...board} registeredFseibans={['B2', 'A1']} />);
+      expect(rows()[0]).toHaveClass('bg-violet-950');
+      act(() => vi.advanceTimersByTime(3000));
+      expect(rows()[0]).not.toHaveClass('bg-violet-950');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('groups before the viewer limit so a large first seiban does not hide the next one', () => {
+    const items = Array.from({ length: 105 }, (_, i) => ({ fseiban: 'A1', fhincd: String(i), fhinmei: null }));
+    render(<PlanningBoardSeibanDrawer {...values()} searchItems={items} />);
+    fireEvent.click(button('登録製番を探す'));
+    expect(button(/2 B2 DFD12/)).toBeEnabled();
+    fireEvent.click(button('B'));
+    expect(screen.queryByRole('button', { name: /A1/ })).toBeNull();
+  });
+
+  it.each(['orderReadOnly', 'orderBusy'] as const)('disables hits while %s and allows cancel', flag => {
+    const board = values();
+    const view = render(<PlanningBoardSeibanDrawer {...board} />);
+    fireEvent.click(button('登録製番を探す'));
+    view.rerender(<PlanningBoardSeibanDrawer {...board} {...{ [flag]: true }} />);
+    expect(button(/B2/)).toBeDisabled();
+    fireEvent.click(button(/B2/));
+    fireEvent.click(button('やめる'));
+    expect(board.onMove).not.toHaveBeenCalled();
+    expect(rows()).toHaveLength(2);
+  });
+});
+
 describe('PlanningBoardSeibanDrawer minutes received dates', () => {
   it('shows JST received dates, a dash for none, and nothing without data', () => {
     const view = render(<PlanningBoardSeibanDrawer {...props()} />);
@@ -108,6 +173,20 @@ describe('cutting resource and alternate checks', () => {
     alternatePartKeys: [], onAlternateChange: vi.fn()
   });
   const board = () => ({ ...props(), registeredFseibans: ['A', 'B', 'C'], cutting: cutting() });
+
+  it('searches all cutting parts outside the resource filter and moves without a shown subset', () => {
+    const values = board();
+    render(<PlanningBoardSeibanDrawer {...values} cutting={{ ...values.cutting, resourceCd: '022' }} />);
+    expect(rows()).toHaveLength(1);
+    fireEvent.click(screen.getByRole('button', { name: '登録製番を探す' }));
+    fireEvent.click(screen.getByRole('button', { name: '品番' }));
+    fireEvent.click(screen.getByRole('button', { name: 'B' }));
+    const hit = screen.getByRole('button', { name: /3 C .*部品b/ });
+    expect(hit).not.toHaveTextContent('ほか');
+    fireEvent.click(hit);
+    expect(values.onMove).toHaveBeenCalledExactlyOnceWith('C', 'top');
+    expect(values.cutting.onResourceChange).not.toHaveBeenCalled();
+  });
 
   it('uses the toolbar selection, replaces the oldest with a third resource and retains original row numbers', () => {
     const values = board();
