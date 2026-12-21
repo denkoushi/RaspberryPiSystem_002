@@ -32,6 +32,8 @@ vi.mock('../schedule-row-presence.service.js', async (original) => ({
   ...await original<typeof import('../schedule-row-presence.service.js')>(), readScheduleRowPresence: mocks.presence
 }));
 vi.mock('../grinding-planning-board/state.js', () => ({
+  checkedSeibanOrder: ({ seibanOrder, uncheckedFseibans }: { seibanOrder: string[]; uncheckedFseibans?: string[] }) =>
+    seibanOrder.filter(value => !(uncheckedFseibans ?? []).includes(value)),
   lockState: mocks.lockState, readState: async () => ({ processStates: { cutting: { seibanOrder: ['S'], uncheckedFseibans: [] } } }),
   planningState: (_state: unknown, states: Record<string, unknown>, process: string) => states[process]
 }));

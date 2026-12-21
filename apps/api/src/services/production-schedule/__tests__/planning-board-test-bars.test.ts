@@ -16,6 +16,8 @@ vi.mock('../../../lib/prisma.js', () => ({ prisma: {
   productionScheduleGrindingPlanningBoardTestBar: mocks.table, productionScheduleGrindingPlanningBoardTestBarPartName: mocks.partNames, productionScheduleSessakuPieceSet: { findMany: async () => [] }
 } }));
 vi.mock('../grinding-planning-board/state.js', () => ({
+  checkedSeibanOrder: ({ seibanOrder, uncheckedFseibans }: { seibanOrder: string[]; uncheckedFseibans?: string[] }) =>
+    seibanOrder.filter(value => !(uncheckedFseibans ?? []).includes(value)),
   getOrCreateState: async () => mocks.board, lockState: async () => mocks.board,
   assertBoardRevision: vi.fn(), stateOrder: () => mocks.board.seibanOrder, boardRevision: () => 'r2'
 }));

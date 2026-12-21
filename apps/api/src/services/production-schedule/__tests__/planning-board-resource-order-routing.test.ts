@@ -16,6 +16,8 @@ vi.mock('../grinding-planning-board/test-bars.js', async (original) => ({
   ...await original<typeof import('../grinding-planning-board/test-bars.js')>(), reorderPlanningTestBarLane: mocks.reorder
 }));
 vi.mock('../grinding-planning-board/state.js', () => ({
+  checkedSeibanOrder: ({ seibanOrder, uncheckedFseibans }: { seibanOrder: string[]; uncheckedFseibans?: string[] }) =>
+    seibanOrder.filter(value => !(uncheckedFseibans ?? []).includes(value)),
   getOrCreateState: vi.fn(async () => ({})), lockState: vi.fn(async () => ({})),
   assertBoardRevision: vi.fn(), stateOrder: () => ['lot'], ensurePlanningBoardState: vi.fn()
 }));
