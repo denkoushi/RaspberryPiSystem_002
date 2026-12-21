@@ -105,7 +105,7 @@ describe('cutting resource and alternate checks', () => {
     resourceNameMap: { '099': ['旋盤'] }, resourceLocked: false, onResourceChange: vi.fn(),
     items: [part('A', 'a', '021'), part('C', 'c', '022'), part('C', 'b', '099'),
       part('C', 'b', '099', 'b2'), part('C', 'hidden', '021')],
-    alternatePartKeys: [], onAlternateChange: vi.fn()
+    alternatePartKeys: [], onAlternateOrder: vi.fn(), onAlternateChange: vi.fn()
   });
   const board = () => ({ ...props(), registeredFseibans: ['A', 'B', 'C'], cutting: cutting() });
 
@@ -134,6 +134,30 @@ describe('cutting resource and alternate checks', () => {
     update('101');
     expect(screen.queryAllByRole('listitem')).toHaveLength(0);
     expect(values.onMove).not.toHaveBeenCalled();
+  });
+
+  it('moves only visible checked parts of one seiban and disables the ends', () => {
+    const values = board();
+    const b = JSON.stringify(['C', 'b', 'b', '099']);
+    const c = JSON.stringify(['C', 'c', 'c', '022']);
+    const d = JSON.stringify(['C', 'd', 'd', '022']);
+    const cutting = { ...values.cutting, resourceCd: '022+099',
+      items: [...values.cutting.items, part('C', 'a', '022'), part('C', 'd', '022')],
+      alternatePartKeys: [d, JSON.stringify(['C', 'hidden', 'hidden', '021']), c, JSON.stringify(['A', 'a', 'a', '021']), b] };
+    const view = render(<PlanningBoardSeibanDrawer {...values} cutting={cutting} />);
+    expect(screen.getAllByRole('checkbox', { name: /^C / }).map(row => row.getAttribute('aria-label')))
+      .toEqual(['C d 022を交互', 'C c 022を交互', 'C b 099を交互', 'C a 022を交互']);
+    const button = (name: string) => screen.getByRole('button', { name });
+    expect(button('C d 022を上へ')).toBeDisabled();
+    expect(button('C b 099を下へ')).toBeDisabled();
+    expect(screen.queryByRole('button', { name: /C a 022を[上下]へ/ })).toBeNull();
+    fireEvent.click(button('C c 022を上へ'));
+    expect(cutting.onAlternateOrder).toHaveBeenLastCalledWith([c, d, b]);
+    fireEvent.click(button('C c 022を下へ'));
+    expect(cutting.onAlternateOrder).toHaveBeenLastCalledWith([d, b, c]);
+    view.rerender(<PlanningBoardSeibanDrawer {...values} cutting={cutting} orderBusy />);
+    expect(button('C c 022を下へ')).toBeDisabled();
+    expect(button('C c 022を上へ')).toBeDisabled();
   });
 
   it('shows only available unit pieces and distinguishes their resources under 全部', () => {

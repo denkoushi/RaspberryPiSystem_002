@@ -5,7 +5,7 @@ import { assertLaneRevisions, planningBarResource, savedPlanningLaneRevisions } 
 import { savedItemsWithLaterBars } from './saved-items.js';
 import { readOverrideLanes, type CheckedLanes } from './override-lanes.js';
 import { assertSeibanWriteRevision } from './seiban-write-revision.js';
-import { GRINDING_PLANNING_BOARD_RESOURCE_ORDER_ITEM_LIMIT, planningBoardRankBand, savedPlanningBoardAlternateRank } from '@raspi-system/shared-types';
+import { GRINDING_PLANNING_BOARD_RESOURCE_ORDER_ITEM_LIMIT, planningBoardRankBand, reorderAlternatePartKeys, savedPlanningBoardAlternateRank } from '@raspi-system/shared-types';
 import { discoverSourceRows } from './write-source.js';
 import { assertWritablePlanningItemIds } from '../missing-standard-hours-process.js';
 import { clearedTestBarMount, hasPlanningTestBars, readPlanningLaneResource, readPlanningLanes, readPlanningTestBars, reorderPlanningTestBarLane } from './test-bars.js';
@@ -555,6 +555,14 @@ export async function updateGrindingPlanningBoardSeibanChecks(params: GrindingPl
     const state = await prisma.$transaction(async (client) => {
       const current = await lockState(client, params.siteKey);
       await assertSeibanWriteRevision(client, current, params);
+      if (params.alternateOrder) {
+        const previous = stateAlternatePartKeys(current);
+        const alternatePartKeys = reorderAlternatePartKeys(previous, params.alternateOrder.keys, stateOrder(current));
+        if (alternatePartKeys.every((key, index) => key === previous[index])) return current;
+        return client.productionScheduleGrindingPlanningBoardState.update({
+          where: { id: current.id }, data: { alternatePartKeys, version: { increment: 1 } }
+        });
+      }
       if (params.alternateChange) {
         const registered = new Set(stateOrder(current));
         const previous = stateAlternatePartKeys(current);

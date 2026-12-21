@@ -1,22 +1,28 @@
+import { reorderAlternatePartKeys } from '@raspi-system/shared-types';
+
 import type { PlanningBoardWrite, PlanningBoardWriteResult } from './usePlanningBoardWriteQueue';
 import type { GrindingPlanningBoardSeibanChecksRequest } from '@raspi-system/shared-types';
 
 export type PlanningBoardAlternateChange = NonNullable<GrindingPlanningBoardSeibanChecksRequest['alternateChange']>;
 
-/** The seiban-check write: board visibility, or (with alternateChange) only the alternate-mode part checks. */
+/** Board visibility, alternate checks or visible part order. */
 export function planningBoardCheckWrite(options: {
   uncheckedFseibans: readonly string[];
   nextUncheckedFseibans: string[];
   alternateChange?: PlanningBoardAlternateChange;
+  alternateOrder?: GrindingPlanningBoardSeibanChecksRequest['alternateOrder'];
   saveChecks: (request: GrindingPlanningBoardSeibanChecksRequest) => Promise<PlanningBoardWriteResult>;
   onChecked: (fseibans: string[]) => void;
 }): PlanningBoardWrite {
-  const { nextUncheckedFseibans, alternateChange } = options;
+  const { nextUncheckedFseibans, alternateChange, alternateOrder } = options;
   const checked = options.uncheckedFseibans.filter((value) => !nextUncheckedFseibans.includes(value));
   return {
-    affectsLoad: false, label: alternateChange ? '交互' : '製番チェック',
+    affectsLoad: false, label: alternateOrder ? '交互順' : alternateChange ? '交互' : '製番チェック',
     itemIds: [], seibans: checked, order: true, guardOrder: true,
     apply: (display) => {
+      if (alternateOrder) return {
+        ...display, alternatePartKeys: reorderAlternatePartKeys(display.alternatePartKeys ?? [], alternateOrder.keys, display.order)
+      };
       if (!alternateChange) return { ...display, uncheckedFseibans: nextUncheckedFseibans };
       const keys = new Set(display.alternatePartKeys);
       for (const key of alternateChange.keys) {
@@ -29,6 +35,7 @@ export function planningBoardCheckWrite(options: {
       sourceRevision: context.sourceRevision,
       ...(context.expectedUncheckedFseibans ? { expectedUncheckedFseibans: context.expectedUncheckedFseibans } : {}),
       uncheckedFseibans: nextUncheckedFseibans,
+      ...(alternateOrder ? { alternateOrder } : {}),
       ...(alternateChange ? { alternateChange } : {})
     }),
     onSaved: checked.length ? () => options.onChecked(checked) : undefined

@@ -216,6 +216,18 @@ export interface GrindingPlanningBoardSeibanChecksRequest {
   uncheckedFseibans: string[];
   /** When present only these parts change. Board visibility is preserved. */
   alternateChange?: { keys: string[]; checked: boolean };
+  alternateOrder?: { keys: string[] };
+}
+
+/** Replace only the slots of registered, still-checked parts in the submitted order. */
+export function reorderAlternatePartKeys(current: readonly string[], requested: readonly string[], registered: readonly string[]) {
+  const seibans = new Set(registered);
+  const positions = new Map(current.map((key, index) => [key, index]));
+  const keys = [...new Set(requested)].filter(key => positions.has(key) && seibans.has((JSON.parse(key) as unknown[])[0] as string));
+  const slots = keys.map(key => positions.get(key)!).sort((a, b) => a - b);
+  const next = [...current];
+  slots.forEach((slot, index) => { next[slot] = keys[index]!; });
+  return next;
 }
 
 export interface GrindingPlanningBoardSeibanChecksResponse {
