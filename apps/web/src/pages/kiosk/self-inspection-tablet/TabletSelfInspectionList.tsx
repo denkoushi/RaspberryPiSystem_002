@@ -107,7 +107,7 @@ function InspectionList({ plant, setPlant }: {
         {uniquePart && <WorkInstructionTargetChips targets={list.instructionTargets} counts={list.instructionTargetCounts}
           similarMatch={list.instructionSimilarMatch} onSelect={list.openInstructionTarget} />}
       </div>
-      <button className="tsi-btn ml-auto" onClick={() => list.navigate(KIOSK_SELF_INSPECTION_RECORD_APPROVALS_PATH)}>
+      <button className="tsi-btn ml-auto" onClick={() => list.navigate(tabletInspectionPath(KIOSK_SELF_INSPECTION_RECORD_APPROVALS_PATH))}>
         記録確認・承認
       </button>
     </header>
@@ -122,7 +122,7 @@ function InspectionList({ plant, setPlant }: {
         <thead><tr>{['製番', '製造order', '品名・状態', '機種名', '資源'].map(label => <th key={label}>{label}</th>)}</tr></thead>
         <tbody>{shown.map(row => {
           const wip = row.status === 'in_progress';
-          return <tr key={row.id} onClick={() => list.setInspectionWorkflowTarget(row)}>
+          return <tr key={row.id} onClick={() => list.openInspectionRow(row)}>
             <td>{row.fseiban}</td>
             <td><button>{row.productNo}</button></td>
             <td className="!whitespace-normal leading-tight">{row.fhincd}

@@ -1,9 +1,8 @@
 import { useMutation } from '@tanstack/react-query';
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 
 import { api, getResolvedClientKey, type SelfInspectionMeasurementActorAuthenticationDto } from '../../../api/client';
 import { useKioskEmployees } from '../../../api/hooks';
-import { KIOSK_PLANT_NAMES } from '../../../features/kiosk/plant/plantNames';
 import { useKioskPlant } from '../../../features/kiosk/plant/useKioskPlant';
 import { getApiErrorMessage } from '../../../api/errors';
 
@@ -27,14 +26,11 @@ export function WorkerPicker(props: {
   const [open, setOpen] = useState(true);
   const clientKey = getResolvedClientKey();
   const employees = useKioskEmployees(clientKey);
-  const workers = employees.data?.filter(worker => {
-    if (!inline && !inspector) return true;
-    const department = worker.department ?? '';
-    const section = worker.section?.trim() || department;
-    const affiliation = department + section;
-    return section.includes('機械課') &&
-      (!/三島|仙台/.test(affiliation) || affiliation.includes(KIOSK_PLANT_NAMES[plant]));
-  });
+  const workers = useMemo(() => {
+    const department = plant === 'sendai' ? '仙台 製造部' : '製造部';
+    const matches = employees.data?.filter(worker => worker.department === department && worker.section === '機械課');
+    return matches?.length ? matches : employees.data;
+  }, [employees.data, plant]);
   const confirm = useMutation({
     mutationFn: async (employeeId: string) => {
       if (inline) throw new Error('測定セッションが必要です');

@@ -10,6 +10,7 @@ import { dbAbsoluteBoundsToToleranceRawFields } from '../inspection-drawing/tole
 import {
   kioskSelfInspectionSessionPath
 } from '../selfInspectionRoutes';
+import { useSelfInspectionPath } from '../selfInspectionTabletRoutes';
 
 import {
   formatDateTime,
@@ -474,6 +475,7 @@ export function SelfInspectionRecordApprovalDetail({
   requireMeasuringInstrumentTag,
   approval
 }: SelfInspectionRecordApprovalDetailProps) {
+  const pathFor = useSelfInspectionPath();
   if (filter === 'invalidated') {
     return (
       <section className="flex min-h-0 flex-col gap-3 rounded border border-white/15 bg-slate-900/70 p-3">
@@ -524,7 +526,7 @@ export function SelfInspectionRecordApprovalDetail({
               </div>
               <div className="flex shrink-0 gap-2">
                 <Link
-                  to={kioskSelfInspectionSessionPath(selectedSession.id)}
+                  to={pathFor(kioskSelfInspectionSessionPath(selectedSession.id))}
                   className={buttonClassName(
                     'ghostOnDark',
                     'inline-flex min-w-32 items-center justify-center border-0 bg-violet-500/20 text-violet-100'
@@ -534,7 +536,7 @@ export function SelfInspectionRecordApprovalDetail({
                 </Link>
                 {getInspectorWorkflowAction(selectedSession) ? (
                   <Link
-                    to={getInspectorWorkflowAction(selectedSession)!.href}
+                    to={pathFor(getInspectorWorkflowAction(selectedSession)!.href)}
                     className={buttonClassName(
                       'secondary',
                       'inline-flex min-w-32 items-center justify-center'
