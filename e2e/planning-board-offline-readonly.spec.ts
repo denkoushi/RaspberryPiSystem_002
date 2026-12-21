@@ -1,4 +1,5 @@
 import { execFileSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
@@ -9,6 +10,8 @@ import { chromium, expect, test, type Page } from '@playwright/test';
 const root = resolve('apps/web/dist/e2e-planning-board-offline');
 const board = '/kiosk/production-schedule/planning-board';
 const clientKey = 'client-key-planning-board-offline-e2e';
+const expectedWorkerSuffix = '/kiosk-offline-sw.js?boardShell=1&clientHash=' +
+  createHash('sha256').update(clientKey).digest('hex').slice(0, 32);
 const dbName = 'kiosk-planning-board-offline';
 const shell = 'kiosk-planning-board-shell-v1';
 const date = 'Tue, 10 Nov 2026 03:00:00 GMT';
@@ -158,8 +161,8 @@ test('restores the same board after reload, tab and process restart, then refres
     context = await launch(dir);
     let page = watch(context.pages()[0]);
     await page.goto(origin + board);
-    await page.waitForFunction(key => localStorage.getItem('kiosk.local-operation.enabled:' + key) === 'true' &&
-      navigator.serviceWorker.controller?.scriptURL.endsWith('/kiosk-offline-sw.js?boardShell=1'), clientKey);
+    await page.waitForFunction(({ key, suffix }) => localStorage.getItem('kiosk.local-operation.enabled:' + key) === 'true' &&
+      Boolean(navigator.serviceWorker.controller?.scriptURL.endsWith(suffix)), { key: clientKey, suffix: expectedWorkerSuffix });
     await expect.poll(() => page.evaluate(async name => {
       const cache = await caches.open(name);
       return (await cache.match('/index.html')) ? (await cache.keys()).length : 0;
@@ -183,7 +186,10 @@ test('restores the same board after reload, tab and process restart, then refres
     await context.close();
     context = await launch(dir);
     page = watch(context.pages()[0]);
-    await page.goto(origin + board);
+    expect((await page.goto(origin + '/kiosk?clientKey=client-key-other'))?.status()).toBe(503);
+    await expect(page.getByText('つながっていません')).toBeVisible();
+    await page.goto(origin + '/kiosk?clientKey=' + clientKey + '&_appRef=1');
+    expect(page.url()).toBe(origin + board + '?clientKey=' + clientKey + '&_appRef=1');
     await checkRestored(page);
     console.log('Offline non-GET requests', mutations(start));
     expect(writesSince(start)).toEqual([]);
