@@ -41,7 +41,7 @@ type CuttingSelection = {
   resourceLocked: boolean;
   onResourceChange: (selection: string | null) => void;
   alternatePartKeys: readonly string[];
-  onAlternateOrder: (keys: string[]) => void;
+  onAlternateOrder: (keys: string[], expectedKeys: string[]) => void;
   onAlternateChange: (keys: string[], checked: boolean) => void;
 };
 
@@ -411,7 +411,7 @@ export function PlanningBoardSeibanDrawer({
                     disabled={orderDisabled || position + step < 0 || position + step >= keys.length}
                     onClick={event => {
                       captureRows(event.currentTarget, step);
-                      alternate.onAlternateOrder(moveAlternatePart(keys, position, step));
+                      alternate.onAlternateOrder(moveAlternatePart(keys, position, step), keys);
                     }}>
                     {step === -1 ? '↑' : '↓'}
                   </button>

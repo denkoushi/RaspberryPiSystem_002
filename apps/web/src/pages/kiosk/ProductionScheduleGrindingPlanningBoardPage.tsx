@@ -618,7 +618,7 @@ export function PlanningBoardPage() {
     }, offline.displayedAt);
   });
   const scheduleSplitRefresh = usePlanningBoardSplitRefresh(`${rankScopeKey}:${dueSource}`, boardRefreshPaused || offline.frozen, boardQuery.refetch, gantt.unitSplitEnabledByResource);
-  const persistChecks = (nextUncheckedFseibans: string[], alternateChange?: PlanningBoardAlternateChange, alternateOrder?: { keys: string[] }) => { if (!gate.attempt() || !data || interactionLocked || writeBlocked) return;
+  const persistChecks = (nextUncheckedFseibans: string[], alternateChange?: PlanningBoardAlternateChange, alternateOrder?: { keys: string[]; expectedKeys: string[] }) => { if (!gate.attempt() || !data || interactionLocked || writeBlocked) return;
     enqueueWrite(planningBoardCheckWrite({ uncheckedFseibans, nextUncheckedFseibans, alternateChange, alternateOrder, saveChecks: updateChecks.mutateAsync, onChecked: scheduleSplitRefresh })); };
   const changeSingleResource = (resource: string | null) => { if (resource) setView('resource'); gantt.changeSingleResource(resource); };
 
@@ -761,7 +761,7 @@ export function PlanningBoardPage() {
         plant={plant}
         category={category} cutting={category === 'cutting' ? { items: displayItems, allocation, resources: gantt.singleResourceLanes, resourceCd: gantt.singleResourceCd, resourceNameMap: resourcesQuery.data?.resourceNameMap ?? {},
           resourceLocked: Boolean(orderPreview) || offline.frozen, onResourceChange: changeSingleResource, alternatePartKeys, onAlternateChange: (keys, checked) => persistChecks(uncheckedFseibans, { keys, checked }),
-          onAlternateOrder: keys => persistChecks(uncheckedFseibans, undefined, { keys }) } : undefined}
+          onAlternateOrder: (keys, expectedKeys) => persistChecks(uncheckedFseibans, undefined, { keys, expectedKeys }) } : undefined}
         registeredFseibans={drawerFseibans}
         selectedFseibans={activeFseibans}
         dueDetailTargetFseiban={dueDetailTargetFseiban ?? [...activeFseibans].find((value) => drawerFseibans.includes(value)) ?? null}

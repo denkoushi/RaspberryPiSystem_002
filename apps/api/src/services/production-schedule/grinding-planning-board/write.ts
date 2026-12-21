@@ -5,7 +5,7 @@ import { assertLaneRevisions, planningBarResource, savedPlanningLaneRevisions } 
 import { savedItemsWithLaterBars } from './saved-items.js';
 import { readOverrideLanes, type CheckedLanes } from './override-lanes.js';
 import { assertSeibanWriteRevision } from './seiban-write-revision.js';
-import { GRINDING_PLANNING_BOARD_RESOURCE_ORDER_ITEM_LIMIT, planningBoardRankBand, reorderAlternatePartKeys, savedPlanningBoardAlternateRank } from '@raspi-system/shared-types';
+import { alternateOrderUnchanged, GRINDING_PLANNING_BOARD_RESOURCE_ORDER_ITEM_LIMIT, planningBoardRankBand, reorderAlternatePartKeys, savedPlanningBoardAlternateRank } from '@raspi-system/shared-types';
 import { discoverSourceRows } from './write-source.js';
 import { assertWritablePlanningItemIds } from '../missing-standard-hours-process.js';
 import { clearedTestBarMount, hasPlanningTestBars, readPlanningLaneResource, readPlanningLanes, readPlanningTestBars, reorderPlanningTestBarLane } from './test-bars.js';
@@ -557,6 +557,9 @@ export async function updateGrindingPlanningBoardSeibanChecks(params: GrindingPl
       await assertSeibanWriteRevision(client, current, params);
       if (params.alternateOrder) {
         const previous = stateAlternatePartKeys(current);
+        if (params.alternateOrder.expectedKeys && !alternateOrderUnchanged(previous, params.alternateOrder.expectedKeys)) {
+          throw new ApiError(409, '交互の並びが更新されています。再読み込みしてください', undefined, 'STALE_PLANNING_BOARD_ORDER');
+        }
         const alternatePartKeys = reorderAlternatePartKeys(previous, params.alternateOrder.keys, stateOrder(current));
         if (alternatePartKeys.every((key, index) => key === previous[index])) return current;
         return client.productionScheduleGrindingPlanningBoardState.update({

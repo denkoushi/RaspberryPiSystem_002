@@ -1,4 +1,4 @@
-import { reorderAlternatePartKeys } from '@raspi-system/shared-types';
+import { alternateOrderUnchanged, reorderAlternatePartKeys } from '@raspi-system/shared-types';
 import { Prisma } from '@prisma/client';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -72,7 +72,7 @@ describe('board check persistence', () => {
     expect(apply([...reordered])).toEqual(reordered);
   });
 
-  it('saves alternate order once without changing visibility or unrelated slots', async () => {
+  it('saves alternate order without changing visibility or unrelated slots, and is a no-op when repeated', async () => {
     Object.assign(mocks.state, { alternatePartKeys: original, uncheckedFseibans: ['B'] });
     const save = () => updateGrindingPlanningBoardSeibanChecks({
       siteKey: 'site', sourceRevision: boardRevision(mocks.state), uncheckedFseibans: [],
@@ -83,6 +83,16 @@ describe('board check persistence', () => {
     await save();
     expect(mocks.state.version).toBe(1);
     expect(mocks.update).toHaveBeenCalledTimes(1);
+  });
+
+  it('rejects an order built on a part order another terminal has since changed', async () => {
+    Object.assign(mocks.state, { alternatePartKeys: [second, hidden, first], uncheckedFseibans: [] });
+    await expect(updateGrindingPlanningBoardSeibanChecks({
+      siteKey: 'site', sourceRevision: boardRevision(mocks.state), uncheckedFseibans: [],
+      alternateOrder: { keys: [second, first], expectedKeys: [first, second] }
+    })).rejects.toMatchObject({ statusCode: 409 });
+    expect(mocks.update).not.toHaveBeenCalled();
+    expect(alternateOrderUnchanged([second, hidden, first], [second, missing, first])).toBe(true);
   });
 
   it('merges alternate checks by lane under the board revision without materializing legacy green checks', async () => {
