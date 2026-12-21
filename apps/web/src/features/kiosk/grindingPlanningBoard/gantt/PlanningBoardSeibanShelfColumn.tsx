@@ -64,7 +64,8 @@ export const PlanningBoardSeibanShelfColumn = memo(function PlanningBoardSeibanS
     setTip({ itemId, left: Math.max(8, Math.min(rect.left / zoom, width - 140)), bottom: window.innerHeight / zoom - rect.top / zoom + 4 });
   };
   const isUnplaced = (tile: SeibanShelfTile) => !tile.placed && !tile.item.isCompleted;
-  const isVisible = (tile: SeibanShelfTile) => !remaining || tile.blinking || isUnplaced(tile);
+  // 残り hides completed items; the entered-only view never lists completed items, so there it keeps the ones not entered yet.
+  const isVisible = (tile: SeibanShelfTile) => !remaining || tile.blinking || (enteredOnly ? isUnplaced(tile) : !tile.item.isCompleted);
   const frameOf = ({ item: { itemId } }: SeibanShelfTile) => ({
     selected: selected.has(itemId), highlighted: highlightedItemId === itemId
   });

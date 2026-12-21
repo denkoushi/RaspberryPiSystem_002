@@ -39,9 +39,10 @@ export const Chevron = ({ direction }: { direction: keyof typeof CHEVRON_PATHS }
 
 export type ShelfSearchMode = (typeof SEARCH_MODES)[number];
 
-export function filterShelfColumns(columns: readonly SeibanShelfColumn[], remaining: boolean, searchMode: ShelfSearchMode, searchValue: string) {
+export function filterShelfColumns(columns: readonly SeibanShelfColumn[], remaining: boolean, searchMode: ShelfSearchMode, searchValue: string, enteredOnly = false) {
   return columns.filter(column => {
-    if (remaining && !column.blinking && column.placed >= column.total) return false;
+    if (remaining && !column.blinking && (enteredOnly ? column.placed >= column.total
+      : column.parts.every(part => part.units.every(unit => unit.every(tile => tile.item.isCompleted))))) return false;
     if (!searchValue) return true;
     const searchText = searchMode === '製番' ? column.seiban : column.modelDigits;
     return searchText.includes(searchValue);
@@ -204,7 +205,7 @@ export const PlanningBoardSeibanShelf = memo(forwardRef<HTMLDivElement, Props>(f
   useLayoutEffect(() => { previousSelection.current = selectedBySeiban; }, [selectedBySeiban]);
   const highlightedBar = highlightedItemId ? bars.get(highlightedItemId) : undefined;
   const highlightedSeiban = highlightedBar && highlightedBar.item.kind !== 'test' ? highlightedBar.item.fseiban : null;
-  const visibleColumns = useMemo(() => filterShelfColumns(columns, remaining, searchMode, searchValue), [columns, remaining, searchMode, searchValue]);
+  const visibleColumns = useMemo(() => filterShelfColumns(columns, remaining, searchMode, searchValue, enteredOnly), [columns, remaining, searchMode, searchValue, enteredOnly]);
   const { viewport: shelfViewport, range: shelfWindow, reveal: revealSeiban, scrollPage } = usePlanningBoardShelfWindow(visibleColumns, open, focusedSeiban, highlightedSeiban ?? null, highlightedItemId);
   // Filtering can shorten the strip before the window measures the new content.
   const windowStart = Math.min(shelfWindow.start, visibleColumns.length);
