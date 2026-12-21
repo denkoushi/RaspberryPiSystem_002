@@ -25,6 +25,7 @@ import { registerVisualTemplateRoutes } from './visual-templates.js';
 import { registerSheetRoutes } from './sheets.js';
 import { registerProductionTemplateReadRoutes } from './production-templates-read.js';
 import { registerSelfInspectionRoutes } from './self-inspection.js';
+import { registerSelfInspectionLocalData } from './self-inspection-local-data.js';
 import { registerSelfInspectionReductionRoutes } from './self-inspection-reduction.js';
 import { registerProductionTemplateCreateRoutes } from './production-templates-create.js';
 import { registerInspectionDrawingTemplateRoutes } from './inspection-drawing-templates.js';
@@ -158,6 +159,7 @@ export async function registerPartMeasurementRoutes(app: FastifyInstance): Promi
   registerSheetRoutes(app, deps);
   registerProductionTemplateReadRoutes(app, deps);
   registerSelfInspectionRoutes(app, deps);
+  registerSelfInspectionLocalData(app, deps.selfInspectionService);
   registerSelfInspectionReductionRoutes(app, deps);
   registerProductionTemplateCreateRoutes(app, deps);
   registerInspectionDrawingMeasurementLabelSettingRoutes(app, deps);

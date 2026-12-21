@@ -38,6 +38,7 @@ import { kioskSelfInspectionSessionPath } from '../../features/part-measurement/
 import { resolveSelfInspectionDrawingPanelPhase } from '../../features/part-measurement/selfInspectionSessionDrawingPanelState';
 import { resolveSelfInspectionRequiredEntryCount } from '../../features/part-measurement/selfInspectionSessionEntryCount';
 import { useSelfInspectionPath } from '../../features/part-measurement/selfInspectionTabletRoutes';
+import { isVerifyingTabletSession, useTabletInspection } from '../../features/part-measurement/tabletInspectionData';
 import { usePartMeasurementDrawingBlobUrl, resolveKioskDrawingDisplayWidth } from '../../features/part-measurement/usePartMeasurementDrawingBlobUrl';
 import { useSelfInspectionEntryDrafts } from '../../features/part-measurement/useSelfInspectionEntryDrafts';
 import { useSelfInspectionGuidedFocus } from '../../features/part-measurement/useSelfInspectionGuidedFocus';
@@ -87,6 +88,7 @@ export type SelfInspectionSessionPageProps = {
 };
 
 export function useSelfInspectionSessionContext({ mode = 'operator', sessionPath = kioskSelfInspectionSessionPath, drawingWidth, nameAuthDevice = false }: SelfInspectionSessionPageProps) {
+  const tablet = useTabletInspection();
   const isInspectorMode = mode === 'inspector';
   const pathFor = useSelfInspectionPath();
   const navigate = useNavigate();
@@ -173,12 +175,13 @@ export function useSelfInspectionSessionContext({ mode = 'operator', sessionPath
     entryIndex: selectedEntryIndex
   });
   const sessionQuery = isInspectorMode ? inspectorSessionQuery : operatorSessionQuery;
-  const registrationPolicyQuery = useSelfInspectionRegistrationPolicy();
+  const registrationPolicyQuery = useSelfInspectionRegistrationPolicy(tablet ? { enabled: false } : undefined);
   const requireMeasuringInstrumentTag =
     !nameAuthDevice && (registrationPolicyQuery.data?.requireMeasuringInstrumentTag ?? false);
   const session = sessionQuery.data;
   const isSessionPlaceholderData = sessionQuery.isPlaceholderData;
-  const isEntryFocusFetching = sessionQuery.isFetching && isSessionPlaceholderData;
+  const verifyingLocal = Boolean(tablet && isVerifyingTabletSession(sessionQuery));
+  const isEntryFocusFetching = verifyingLocal || (sessionQuery.isFetching && isSessionPlaceholderData);
   // 未保存 slot をキャッシュから仮表示中。入力は許可し、書き込みは最新取得の完了まで待つ。
   const isEntryFreshnessPending = !isInspectorMode && operatorSessionQuery.isSeedPending;
   const requiredEntryCount = session ? resolveSelfInspectionRequiredEntryCount(session) : 0;
@@ -327,7 +330,7 @@ export function useSelfInspectionSessionContext({ mode = 'operator', sessionPath
     selectedEntryIndex,
     isSessionIdentityReady,
     isInspectorMode,
-    isSessionReadOnly,
+    isSessionReadOnly: isSessionReadOnly || verifyingLocal,
     sessionEmployeeGateReady,
     isSessionPlaceholderData,
     isInspectorSessionFetching: inspectorSessionQuery.isFetching,
@@ -360,6 +363,7 @@ export function useSelfInspectionSessionContext({ mode = 'operator', sessionPath
   const { zoom, zoomIn, zoomOut, fitToView, fitGeneration, setZoomLevel } = useInspectionDrawingZoom();
   const drawingPath = session?.template.visualTemplate?.drawingImageRelativePath ?? null;
   const { blobUrl: drawingBlobUrl, error: drawingLoadError } = usePartMeasurementDrawingBlobUrl(drawingPath, {
+    tablet, drawingVersion: session?.template.visualTemplate?.updatedAt,
     displayWidth: drawingWidth ?? resolveKioskDrawingDisplayWidth()
   });
   const drawingPanelPhase = resolveSelfInspectionDrawingPanelPhase({
@@ -443,7 +447,7 @@ export function useSelfInspectionSessionContext({ mode = 'operator', sessionPath
     sessionEmployeeGateReady, selectedInspectorSlotBlocked, requireMeasuringInstrumentTag,
     registration, inspectorJudgementsByValueId, savedDraftByEntryIndex, createEntryMutation,
     updateEntryMutation, createInspectorEntryMutation, updateInspectorEntryMutation,
-    saveInspectorJudgementsMutation, completeSessionMutation, isEntryFreshnessPending,
+    saveInspectorJudgementsMutation, completeSessionMutation, isEntryFreshnessPending: isEntryFreshnessPending || verifyingLocal,
     resetSessionMutation, isSessionReadOnly, isDrawingCanvasReady, guideMode, guideActionsEnabled,
     registrationDirty, actionError, guideHint, hasUnsavedRegistrationDrafts, isEntryFocusFetching,
     setResetPhase, isSessionPlaceholderData, persistInFlightRef, getDraftForSave, waitForAutosaveIdle,

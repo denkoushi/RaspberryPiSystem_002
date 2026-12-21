@@ -117,7 +117,8 @@ export function patchSelfInspectionSessionCachesAfterEntrySave(
   queryClient: QueryClient,
   sessionId: string,
   savedEntry: SelfInspectionLotEntryDto,
-  mode: 'operator' | 'inspector' = 'operator'
+  mode: 'operator' | 'inspector' = 'operator',
+  partition?: string
 ): boolean {
   const queries = queryClient.getQueryCache().findAll({
     queryKey: mode === 'inspector'
@@ -127,6 +128,7 @@ export function patchSelfInspectionSessionCachesAfterEntrySave(
 
   let needsApprovalStateRefresh = false;
   for (const query of queries) {
+    if (query.queryKey[3] !== partition) continue;
     // 仮表示中の entry はサーバー取得で置き換えるまで触らない（取得完了を書き込み再開の合図にするため）。
     if (isSelfInspectionSessionSeedPending(query.state)) continue;
     const keyEntryIndex = query.queryKey[2];
@@ -141,7 +143,7 @@ export function patchSelfInspectionSessionCachesAfterEntrySave(
     });
   }
 
-  if (queries.length === 0) {
+  if (!partition && queries.length === 0) {
     queryClient.setQueryData<SelfInspectionSessionDetailDto>(
       mode === 'inspector'
         ? selfInspectionQueryKeys.inspectorSession(sessionId, savedEntry.entryIndex)
