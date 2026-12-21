@@ -151,6 +151,23 @@ export function planningBoardResourceState(board: ProcessOrders | undefined, res
   return process && board?.processStates?.[process];
 }
 
+export function activePlanningBoardItem(board: ProcessOrders & {
+  allocation: PlanningBoardAllocation; activeFseibans?: ReadonlySet<string>;
+}) {
+  const fallback = (item: GrindingPlanningBoardItem) => board.activeFseibans?.has(item.fseiban) ?? true;
+  if (board.category !== 'all' || !board.processStates) return fallback;
+  const checked = new Map(Object.values(board.processStates).map(state => {
+    const active = new Set(state.registeredFseibans);
+    for (const value of state.uncheckedFseibans) active.delete(value);
+    return [state, active] as const;
+  }));
+  return (item: GrindingPlanningBoardItem) => {
+    const resource = resolveGrindingPlanningBoardResource(item, board.allocation);
+    const state = resource && planningBoardResourceState(board, resource);
+    return state ? checked.get(state)!.has(item.fseiban) : fallback(item);
+  };
+}
+
 export function sortGrindingPlanningBoardItems(
   items: readonly GrindingPlanningBoardItem[],
   seibanOrder: readonly string[],

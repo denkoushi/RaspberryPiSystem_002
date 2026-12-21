@@ -78,7 +78,10 @@ describe.skipIf(!hasDedicatedDatabase)('planning board resource order performanc
       });
       await db.csvDashboardRow.createMany({ data: rows });
       await db.productionScheduleGrindingPlanningBoardState.create({
-        data: { csvDashboardId, siteKey, seibanOrder: [], processStates: { create: { process: 'grinding', seibanOrder } } }
+        data: { csvDashboardId, siteKey, seibanOrder: [] }
+      });
+      await db.productionScheduleGrindingPlanningBoardProcessState.update({
+        where: { csvDashboardId_siteKey_process: { csvDashboardId, siteKey, process: 'grinding' } }, data: { seibanOrder }
       });
       await overrides.createMany({
         data: rows.map((row, i) => ({

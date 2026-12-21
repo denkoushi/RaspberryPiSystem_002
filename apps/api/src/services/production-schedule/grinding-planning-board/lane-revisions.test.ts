@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { GrindingPlanningBoardItem, GrindingPlanningBoardTestBar } from '@raspi-system/shared-types';
 
-import { assertLaneRevisions, planningLaneRevisions, resourceSeibanOrder } from './lane-revisions.js';
+import { assertLaneRevisions, planningLaneRevisions, resourceSeibanOrder, savedPlanningLaneRevisions } from './lane-revisions.js';
 import type { CurrentProjection } from './shared.js';
 
 const row = (itemId: string, resource: string): GrindingPlanningBoardItem => ({
@@ -18,6 +18,17 @@ const current = (items: GrindingPlanningBoardItem[], seibanOrder = order) =>
     policy: { grindingResourceCds: ['A'], cuttingExcludedResourceCds: [] }, byItemId: new Map(items.map(item => [item.itemId, item])) } as CurrentProjection);
 
 describe('planning lane revisions', () => {
+  it('matches the all read for hidden bars and uses the selected order on an unassigned lane', () => {
+    const board = current(rows);
+    board.state.processStates.grinding = { seibanOrder: ['a'], uncheckedFseibans: ['a'], alternatePartKeys: [] };
+    const visible = planningLaneRevisions([rows[2]!], [], () => order, ['A', 'B']);
+    expect(savedPlanningLaneRevisions(board, rows, [], ['A', 'B'])).toEqual(visible);
+    board.state.processStates.cutting.seibanOrder = [...order].reverse();
+    const readState = { ...board.state, ...board.state.processStates.cutting };
+    expect(resourceSeibanOrder(board.state, board.policy, 'cutting')(null)).toEqual(resourceSeibanOrder(readState, board.policy)(null));
+    expect(resourceSeibanOrder(board.state, board.policy)(null)).toEqual(order);
+  });
+
   it('revises only the machines of the reordered process, including in all', () => {
     const both = rows.slice(0, 2).flatMap(item => [item, { ...item, itemId: item.itemId + '-cut', originalResourceCd: 'B', effectiveResourceCd: 'B' }]);
     const { state, policy } = current(both);

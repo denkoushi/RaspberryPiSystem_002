@@ -148,6 +148,9 @@ export async function autoRegisterDScheduleMinutes(input: { runId: string; block
 
       const existingBoardKeys = new Set(existingBoards.map((board) => board.siteKey));
       for (const siteKey of new Set([...sites.map((site) => site.key), ...existingBoardKeys])) {
+        // Both processes of a new board start with the same shared history.
+        const inherited = existingBoardKeys.has(siteKey) ? [] : previousOwnership.searchHistory;
+        const otherInherited = existingBoardKeys.has(siteKey) ? [] : otherOwnership.searchHistory;
         let checked: { key: string; result: Awaited<ReturnType<typeof readMachiningCompletionBySeiban>> } | undefined;
         for (const process of GRINDING_PLANNING_BOARD_PROCESSES) {
           const field = process === 'grinding' ? 'planningBoards' : 'cuttingPlanningBoards';
@@ -155,8 +158,8 @@ export async function autoRegisterDScheduleMinutes(input: { runId: string; block
           const recheckBoard = needsReconciliation && rechecked.size > 0;
           const repositionBoard = needsReconciliation && firstPartsDates.size > 0;
           const checkpointBoard = recheckBoard || repositionBoard;
-          await reconcile((previousOwnership[field] ?? previousOwnership.planningBoards)[siteKey] ?? [], ownership[field]?.[siteKey] ?? [],
-            (otherOwnership[field] ?? otherOwnership.planningBoards)[siteKey] ?? [], async () => {
+          await reconcile((previousOwnership[field] ?? previousOwnership.planningBoards)[siteKey] ?? inherited, ownership[field]?.[siteKey] ?? [],
+            (otherOwnership[field] ?? otherOwnership.planningBoards)[siteKey] ?? otherInherited, async () => {
             const board = await getOrCreateState(siteKey);
             const state = board.processStates[process];
             const entries = stateOrder(state);

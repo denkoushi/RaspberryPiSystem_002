@@ -3609,9 +3609,6 @@ describeDatabase('sessaku pieces persistence and concurrency', () => {
       const removable = await seed(grinding.key);
       const itemIds = removable.pieces.map(({ id }) => `piece:${id}`);
       const parentId = sessakuPieceParentItemId(grinding.key);
-      await prisma.productionScheduleGrindingPlanningBoardProcessState.create({
-        data: { csvDashboardId: dashboardId, siteKey: site, process: 'grinding', seibanOrder: [] }
-      });
       await prisma.productionScheduleGrindingPlanningBoardProcessState.updateMany({ where: { siteKey: site },
         data: { seibanOrder: [seiban, ...itemIds, `pieceops:${removable.pieces[0].id}:7`] } });
       await prisma.productionScheduleGrindingPlanningBoardState.deleteMany({ where: { siteKey: other } });

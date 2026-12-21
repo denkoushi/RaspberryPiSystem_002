@@ -2291,8 +2291,11 @@ model ProductionScheduleGrindingPlanningBoardState {
   csvDashboardId String
   siteKey        String   @db.VarChar(100)
   version        Int      @default(1)
+  /// 旧 API との移行中の写し元。次のリリースでトリガーと一緒に削除
   seibanOrder    Json
+  /// 旧 API との移行中の写し元。次のリリースでトリガーと一緒に削除
   uncheckedFseibans Json?
+  /// 旧 API との移行中の写し元。次のリリースでトリガーと一緒に削除
   alternatePartKeys Json?
   createdAt      DateTime @default(now())
   updatedAt      DateTime @updatedAt

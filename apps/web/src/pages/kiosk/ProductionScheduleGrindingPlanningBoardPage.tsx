@@ -44,13 +44,12 @@ import { usePlanningBoardDueActions } from '../../features/kiosk/grindingPlannin
 import { usePlanningBoardNotices } from '../../features/kiosk/grindingPlanningBoard/usePlanningBoardNotices';
 import { usePlanningBoardPageData } from '../../features/kiosk/grindingPlanningBoard/usePlanningBoardPageData';
 import { usePlanningBoardPageGantt } from '../../features/kiosk/grindingPlanningBoard/usePlanningBoardPageGantt';
-import { usePlanningBoardPageItems } from '../../features/kiosk/grindingPlanningBoard/usePlanningBoardPageItems';
+import { usePlanningBoardItemFilters, usePlanningBoardPageItems } from '../../features/kiosk/grindingPlanningBoard/usePlanningBoardPageItems';
 import { usePlanningBoardPagePreferences } from '../../features/kiosk/grindingPlanningBoard/usePlanningBoardPagePreferences';
 import { usePlanningBoardQueryData } from '../../features/kiosk/grindingPlanningBoard/usePlanningBoardQueryData';
 import { PlanningBoardShelfCompletionContext, usePlanningBoardShelfCompletion } from '../../features/kiosk/grindingPlanningBoard/usePlanningBoardShelfCompletion';
 import { usePlanningBoardSplitRefresh } from '../../features/kiosk/grindingPlanningBoard/usePlanningBoardSplitRefresh';
 import { usePlanningBoardWriteQueue } from '../../features/kiosk/grindingPlanningBoard/usePlanningBoardWriteQueue';
-import { isVisibleByArrival } from '../../features/kiosk/isVisibleByArrival';
 import { useUnsavedChangesGuard } from '../../features/navigation/useUnsavedChangesGuard';
 import { useSingleFlight } from '../../hooks/useSingleFlight';
 
@@ -237,7 +236,8 @@ export function PlanningBoardPage() {
     completePiece: pieceMutations.completion.mutateAsync, completePieceOp: pieceMutations.opCompletion?.mutateAsync, saveMount: updateOverridesAsync, notify, onCompleted, onIncomplete
   });
   const heldItems = useFrozenValue(liveDisplayItems); const displayItems = restored?.frozenDisplay?.items ?? heldItems; const shelfCompletion = usePlanningBoardShelfCompletion({ plant, scheduleSource, category, view, completionFilter: status, dueSource }, displayItems, hiddenCompletedItems, toggleCompletion, completionPendingItemIds, !bulkReady || interactionLocked || writeQueue.blocked, bulkReady);
-  const arrivalItems = useMemo(() => displayItems.filter((item) => isVisibleByArrival(item, arrivalFilterEnabled)), [displayItems, arrivalFilterEnabled]); const ganttItems = useMemo(() => displayItems.filter((item) => view === 'seiban' && focusedFseiban ? item.fseiban === focusedFseiban : activeFseibans.has(item.fseiban)), [displayItems, view, focusedFseiban, activeFseibans]);
+  const { arrivalItems, ganttItems } = usePlanningBoardItemFilters(displayItems, data, allocation, activeFseibans,
+    arrivalFilterEnabled, view === 'seiban' ? focusedFseiban : null);
 
   const chipParts = useMemo(() => collectPlanningBoardProcessChipParts(displayItems), [displayItems]);
   const chipsQuery = usePlanningBoardPageChips(chipParts, scheduleSource, plant);

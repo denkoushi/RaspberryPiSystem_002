@@ -8,12 +8,29 @@ import type { CurrentProjection } from './shared.js';
 import { sortGrindingPlanningBoardProjectionItems } from '../grinding-planning-board-projection.js';
 import { isCategoryResource } from './shared.js';
 
-export function resourceSeibanOrder(state: CurrentProjection['state'], policy: CurrentProjection['policy']) {
+export function resourceProcess(resourceCd: string | null, policy: CurrentProjection['policy']) {
+  if (isCategoryResource(resourceCd, 'grinding', policy)) return 'grinding';
+  if (isCategoryResource(resourceCd, 'cutting', policy)) return 'cutting';
+  return undefined;
+}
+
+export function resourceSeibanOrder(state: CurrentProjection['state'], policy: CurrentProjection['policy'],
+  category: GrindingPlanningBoardCategory = 'all') {
+  const fallback = category === 'all' ? state : state.processStates[category];
   return (resourceCd: string | null): readonly string[] => {
-    if (!resourceCd) return state.seibanOrder;
-    const process = isCategoryResource(resourceCd, 'grinding', policy) ? 'grinding' : 'cutting';
-    return state.processStates[process].seibanOrder;
+    const process = resourceProcess(resourceCd, policy);
+    return (process ? state.processStates[process] : fallback).seibanOrder;
   };
+}
+
+export function activePlanningItem(state: CurrentProjection['state'], policy: CurrentProjection['policy']) {
+  const checked = ({ seibanOrder, uncheckedFseibans }: CurrentProjection['state']['processStates']['grinding']) => {
+    const unchecked = new Set(uncheckedFseibans);
+    return new Set(seibanOrder.filter(value => !unchecked.has(value)));
+  };
+  const active = { grinding: checked(state.processStates.grinding), cutting: checked(state.processStates.cutting), all: checked(state) };
+  return (item: GrindingPlanningBoardItem) =>
+    active[resourceProcess(planningBarResource(item), policy) ?? 'all'].has(item.fseiban);
 }
 
 export const planningBarResource = (item: GrindingPlanningBoardBar) =>
@@ -44,8 +61,10 @@ export function planningLaneRevisions(items: Iterable<GrindingPlanningBoardItem>
 
 export function savedPlanningLaneRevisions(current: CurrentProjection, items: Iterable<GrindingPlanningBoardItem>,
   tests: readonly GrindingPlanningBoardTestBar[], resources: readonly (string | null)[], category: GrindingPlanningBoardCategory = 'all') {
-  return planningLaneRevisions(category === 'all' ? items : [...items].filter((item) => isCategoryResource(item.originalResourceCd, category, current.policy)),
-    category === 'all' ? tests : tests.filter((test) => isCategoryResource(test.resourceCd, category, current.policy)), resourceSeibanOrder(current.state, current.policy), resources);
+  const visible = category === 'all' ? activePlanningItem(current.state, current.policy)
+    : (item: GrindingPlanningBoardItem) => isCategoryResource(item.originalResourceCd, category, current.policy);
+  return planningLaneRevisions([...items].filter(visible),
+    category === 'all' ? tests : tests.filter((test) => isCategoryResource(test.resourceCd, category, current.policy)), resourceSeibanOrder(current.state, current.policy, category), resources);
 }
 
 export function assertLaneRevisions(expected: GrindingPlanningBoardLaneRevisions | undefined, current: CurrentProjection,

@@ -2,7 +2,7 @@ import { isUnitPiece } from '@raspi-system/shared-types';
 
 import { isVisibleByArrival } from '../../isVisibleByArrival';
 import {
-  comparePlanningBoardItemPosition, comparePlanningBoardPieceSlot, compareProcessOrder, planningBoardPartFields, planningBoardResourceState
+  activePlanningBoardItem, comparePlanningBoardItemPosition, comparePlanningBoardPieceSlot, compareProcessOrder, planningBoardPartFields, planningBoardResourceState
 } from '../sortGrindingPlanningBoardItems';
 
 import type { GanttLayoutOptions } from './planningBoardGanttLayout';
@@ -121,6 +121,7 @@ export function laneAlternation(options: LaneSelection) {
   const prepare = (order: readonly string[], keys?: readonly string[]) => ({
     ranks: new Map(order.map((seiban, index) => [seiban, index])), selected: alternatePartRanks(keys)
   });
+  const active = activePlanningBoardItem(options);
   const fallback = prepare(options.seibanOrder, options.alternatePartKeys);
   const byState = new Map(Object.values(states ?? {}).map(state => [state, prepare(state.registeredFseibans, state.alternatePartKeys)]));
   return <T extends GrindingPlanningBoardBar>(lane: readonly T[], resource: string) => {
@@ -128,6 +129,6 @@ export function laneAlternation(options: LaneSelection) {
     const { ranks, selected } = state ? byState.get(state)! : fallback;
     if (!selected.size) return lane;
     return alternateLane(lane, resource, ranks, selected,
-      item => (!options.activeFseibans || options.activeFseibans.has(item.fseiban)) && isVisibleByArrival(item, Boolean(options.arrivalFilterEnabled)));
+      item => active(item) && isVisibleByArrival(item, Boolean(options.arrivalFilterEnabled)));
   };
 }

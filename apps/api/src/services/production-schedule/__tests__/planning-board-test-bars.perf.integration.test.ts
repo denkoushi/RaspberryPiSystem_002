@@ -135,8 +135,7 @@ describeIntegration('planning board test bar performance (dedicated Postgres onl
         }))
       });
       await db.productionScheduleGrindingPlanningBoardState.create({
-        data: { csvDashboardId: PRODUCTION_SCHEDULE_DASHBOARD_ID, siteKey, seibanOrder: [],
-          processStates: { create: ['grinding', 'cutting'].map(process => ({ process, seibanOrder: seibans })) } }
+        data: { csvDashboardId: PRODUCTION_SCHEDULE_DASHBOARD_ID, siteKey, seibanOrder: seibans }
       });
 
       let board = await readBoard();

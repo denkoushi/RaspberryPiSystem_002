@@ -198,6 +198,7 @@ describeDatabase('planning board lane versions (PostgreSQL)', () => {
     const model = tx.productionScheduleGrindingPlanningBoardProcessState;
     const where = { csvDashboardId_siteKey_process: { ...site, process } };
     await tx.productionScheduleGrindingPlanningBoardState.create({ data: { ...site, seibanOrder: [] } });
+    await model.delete({ where });
     await expectBump(f, laneKeys(lanes), () => model.create({ data: { ...site, process, seibanOrder: ['A', 'B'] } }));
     await expectBump(f, laneKeys(lanes), () => model.update({ where, data: { seibanOrder: ['B', 'A'] } }));
     await expectBump(f, laneKeys(lanes), () => model.update({ where, data: { uncheckedFseibans: ['B'] } }));
@@ -511,8 +512,11 @@ describeDatabase('planning board lane versions (PostgreSQL)', () => {
     try {
       await laneVersions.create({ data: { csvDashboardId, siteKey, resourceCd: 'MAIN' } });
       const process = 'grinding';
-      await states.create({ data: { csvDashboardId, siteKey, seibanOrder: [],
-        processStates: { create: { process, seibanOrder: ['SEIBAN-A'], uncheckedFseibans: [] } } } });
+      await states.create({ data: { csvDashboardId, siteKey, seibanOrder: [] } });
+      await dbClient.productionScheduleGrindingPlanningBoardProcessState.update({
+        where: { csvDashboardId_siteKey_process: { csvDashboardId, siteKey, process } },
+        data: { seibanOrder: ['SEIBAN-A'], uncheckedFseibans: [] }
+      });
       vi.doMock('../../../lib/prisma.js', () => ({ prisma: dbClient }));
       const { boardRevision, getOrCreateState } = await import('../grinding-planning-board/state.js');
       const state = await getOrCreateState(siteKey, dbClient, process);

@@ -550,17 +550,19 @@ describe('D schedule automatic registration', () => {
     expect(mocks.run.autoRegisteredSeibans.searchHistory).toEqual(['KEEP']);
   });
 
-  it('starts a new site with empty process orders', async () => {
+  it('retains ownership of shared auto entries copied into both processes of a newly initialized site', async () => {
     mocks.previous = { autoRegisteredSeibans: { planningBoards: {}, searchHistory: ['STALE'] } };
     mocks.history.push('STALE'); mocks.sites.push('NEW');
     mocks.readBoard.mockImplementation((key: string) => {
-      mocks.boards[key] ??= { id: key, seibanOrder: [], version: 1 };
+      mocks.boards[key] ??= { id: key, seibanOrder: [...mocks.history], version: 1 };
       return mocks.boards[key];
     });
     await register([block('MAIN')]);
-    expect(mocks.boards.NEW.seibanOrder).toEqual(['MAIN']);
-    expect(mocks.cutting.NEW.seibanOrder).toEqual(['MAIN']);
-    expect(mocks.run.autoRegisteredSeibans.planningBoards.NEW).toEqual(['MAIN']);
+    expect(mocks.boards.NEW.seibanOrder).toEqual(['MANUAL-H', 'MAIN']);
+    expect(mocks.cutting.NEW.seibanOrder).toEqual(['MANUAL-H', 'MAIN']);
+    expect(mocks.run.autoRegisteredSeibans).toMatchObject({
+      planningBoards: { NEW: ['MAIN'] }, cuttingPlanningBoards: { NEW: ['MAIN'] }
+    });
   });
 
   it('is a no-op on replay, also across a new message with unchanged entries', async () => {

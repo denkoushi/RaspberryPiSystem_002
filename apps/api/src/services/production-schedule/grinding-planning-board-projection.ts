@@ -582,7 +582,7 @@ export function projectGrindingPlanningBoard(
   const missing = projectMissingStandardHoursItems(params);
   const allItems = [...(params.includePieces ? pieces : parents), ...missing];
   const sortedAllItems = sortGrindingPlanningBoardProjectionItems(
-    allItems,
+    params.isItemActive ? allItems.filter(params.isItemActive) : allItems,
     params.seibanOrder,
     params.view,
     params.allocation,

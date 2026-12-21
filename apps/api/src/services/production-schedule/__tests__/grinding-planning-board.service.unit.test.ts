@@ -1054,6 +1054,28 @@ describe('grinding planning board service orchestration', () => {
     } finally { source.mockRestore(); }
   });
 
+  it('keeps the combined list but filters all bars by registration and checks on each machine', async () => {
+    const actual = await vi.importActual<typeof import('../grinding-planning-board-projection.js')>('../grinding-planning-board-projection.js');
+    mocks.projectGrindingPlanningBoard.mockImplementation(actual.projectGrindingPlanningBoard);
+    mocks.isProductionScheduleGrindingResourceCd.mockImplementation((cd: string) => cd === '305');
+    mocks.isProductionScheduleCuttingResourceCd.mockImplementation((cd: string) => cd === '100');
+    mocks.prisma.productionScheduleGrindingPlanningBoardProcessState.findMany.mockResolvedValue([
+      { process: 'grinding', seibanOrder: ['A', 'C'], uncheckedFseibans: ['A'] },
+      { process: 'cutting', seibanOrder: ['A', 'B'], uncheckedFseibans: [] }
+    ]);
+    const rows = ['305', '100'].flatMap(FSIGENCD => ['A', 'B', 'C'].map(FSEIBAN => ({
+      ...mocks.sourceRow, id: FSIGENCD + FSEIBAN, rowData: { ...mocks.sourceRow.rowData, FSIGENCD, FSEIBAN }
+    })));
+    const [detail] = await mocks.prisma.csvDashboardRow.findMany();
+    vi.spyOn(planningSource, 'readPlanningSource').mockResolvedValueOnce({
+      baseWhere: {} as never, generationToken: 'all', rows, details: new Map(rows.map(row => [row.id, detail])), progressRows: []
+    });
+    const result = await getGrindingPlanningBoard({ siteKey: 'site-a', category: 'all', view: 'resource', includeLoad: false, snapshotStore: createStore() });
+    expect(result.registeredFseibans).toEqual(['A', 'C', 'B']);
+    expect(result.uncheckedFseibans).toEqual([]);
+    expect(result.items.map(item => item.sourceRowId)).toEqual(['100A', '100B', '305C']);
+  });
+
   it('projects both categories, excludes invalid resources, and retains policy maps in snapshots', async () => {
     const actual = await vi.importActual<typeof import('../grinding-planning-board-projection.js')>('../grinding-planning-board-projection.js');
     mocks.projectGrindingPlanningBoard.mockImplementation(actual.projectGrindingPlanningBoard);

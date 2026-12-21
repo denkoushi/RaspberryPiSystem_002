@@ -148,10 +148,8 @@ function rowData(spec: RowSpec, index: number): Record<string, string> {
 async function seedBoard(fixture: Fixture) {
   await db().productionScheduleGrindingPlanningBoardState.create({
     data: {
-      csvDashboardId: PRODUCTION_SCHEDULE_DASHBOARD_ID, siteKey: fixture.siteKey, seibanOrder: [],
-      processStates: { create: ['grinding', 'cutting'].map(process => ({
-        process, seibanOrder: fixture.seibans, uncheckedFseibans: [], alternatePartKeys: []
-      })) }
+      csvDashboardId: PRODUCTION_SCHEDULE_DASHBOARD_ID, siteKey: fixture.siteKey,
+      seibanOrder: fixture.seibans, uncheckedFseibans: [], alternatePartKeys: []
     }
   });
 }

@@ -3,6 +3,7 @@ import type {
   GrindingPlanningBoardResourceMinutesResponse,
   GrindingPlanningBoardResourceCapacityResponse,
   GrindingPlanningBoardCategory,
+  GrindingPlanningBoardItem,
   GrindingPlanningBoardView
 } from '@raspi-system/shared-types';
 
@@ -87,6 +88,7 @@ export type GrindingPlanningBoardProjectionInput = {
   allocation?: 'original' | 'alternate';
   seibanOrder: readonly string[];
   seibanOrderForResource?: (resourceCd: string | null) => readonly string[];
+  isItemActive?: (item: GrindingPlanningBoardItem) => boolean;
   selectedFseibans?: ReadonlySet<string>;
   machineNameBySeiban?: ReadonlyMap<string, string | null>;
   /** Resource-category policy is owned by the caller and remains outside this pure module. */

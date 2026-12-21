@@ -1,6 +1,6 @@
 import { surfaceFields, findLslhSurface, findPlacementByProductNo, findLatestVerifyMatchByProductNo } from './arrival-lookups.js';
 import { getSendaiResourceCds } from '../resource-master.service.js';
-import { boardLaneRevisions, resourceSeibanOrder } from './lane-revisions.js';
+import { activePlanningItem, boardLaneRevisions, resourceProcess, resourceSeibanOrder } from './lane-revisions.js';
 import { readScheduleRowPresence } from '../schedule-row-presence.service.js';
 import { readMissingStandardHoursBoardRows, type MissingStandardHoursBoardRow } from '../missing-standard-hours-process.js';
 import { readPlanningTestBars } from './test-bars.js';
@@ -24,7 +24,7 @@ import { logger } from '../../../lib/logger.js';
 import { createGrindingPlanningBoardPerformance } from '../grinding-planning-board-performance.js';
 import type { LeaderboardShellSnapshotStore } from '../leaderboard/leaderboard-shell-snapshot.store.js';
 import { findMaterialArrivalStatusByPart, materialArrivalLookupKey } from '../../purchase-order-lookup/material-arrival-status.service.js';
-import { getResourceCategoryPolicy, isProductionScheduleGrindingResourceCd } from '../policies/resource-category-policy.service.js';
+import { getResourceCategoryPolicy } from '../policies/resource-category-policy.service.js';
 import { buildGrindingPlanningBoardLogicalKey, projectGrindingPlanningBoard } from '../grinding-planning-board-projection.js';
 import type { GrindingPlanningBoardProjectionInput } from '../grinding-planning-board-projection-input.types.js';
 import { resolveLeaderboardMaterializedWinnersWithGenerationCache } from '../leaderboard/leaderboard-materialized-winner-cache.js';
@@ -60,7 +60,9 @@ async function projectCurrentBoard(params: { missingStandardHoursRows?: readonly
     readRanks(params.client, displayRowIds, params.siteKey),
     params.includePieces ? getGrindingPlanningBoardResourceCapacity({ siteKey: params.siteKey }, params.client) : undefined
   ]);
-  const input: GrindingPlanningBoardProjectionInput = { missingStandardHoursRows: params.missingStandardHoursRows, resourceCapacity, resourceMinutes: params.resourceMinutes, pieceSets: source.pieceSets, includePieces: params.includePieces, dueSource: params.dueSource, rows, details, ranks, overrides, progressRows: source.progressRows, category: params.category, view: params.view, seibanOrder: stateOrder(params.state), seibanOrderForResource: resourceSeibanOrder(params.state, policy), selectedFseibans: params.selectedFseibans, machineNameBySeiban: params.machineNames, isResourceInCategory: (resourceCd, category) => plantScope.includes(resourceCd) && isCategoryResource(resourceCd, category, policy) };
+  const input: GrindingPlanningBoardProjectionInput = {
+    isItemActive: params.category === 'all' ? activePlanningItem(params.state, policy) : undefined,
+    missingStandardHoursRows: params.missingStandardHoursRows, resourceCapacity, resourceMinutes: params.resourceMinutes, pieceSets: source.pieceSets, includePieces: params.includePieces, dueSource: params.dueSource, rows, details, ranks, overrides, progressRows: source.progressRows, category: params.category, view: params.view, seibanOrder: stateOrder(params.state), seibanOrderForResource: resourceSeibanOrder(params.state, policy), selectedFseibans: params.selectedFseibans, machineNameBySeiban: params.machineNames, isResourceInCategory: (resourceCd, category) => plantScope.includes(resourceCd) && isCategoryResource(resourceCd, category, policy) };
   const projection = projectGrindingPlanningBoard({ ...input, includeMovePreviewMinutes: true });
   if (mounts.length) {
     const mountsByItem = new Map(mounts.map((mount) => [`${mount.sourceRowId}:${mount.itemKey}`, mount]));
@@ -216,8 +218,10 @@ async function buildPlanningPayload(context: PlanningPayloadContext): Promise<{ 
     machineNames: names.machineNames,
     resources,
     resourceCategories: Object.fromEntries([...new Set([...resources, ...filtered.flatMap((item) =>
-      [item.originalResourceCd, item.effectiveResourceCd].filter((cd): cd is string => Boolean(cd)))])].map((cd) =>
-      [cd, isProductionScheduleGrindingResourceCd(cd, projection.policy) ? 'grinding' : 'cutting']))
+      [item.originalResourceCd, item.effectiveResourceCd].filter((cd): cd is string => Boolean(cd)))])].flatMap((cd) => {
+      const process = resourceProcess(cd, projection.policy);
+      return process ? [[cd, process]] : [];
+    }))
   };
   return { orderedIds, payload, drifted };
 }
@@ -452,8 +456,10 @@ export async function getGrindingPlanningBoard(params: PlanningPayloadRequest & 
   if (!payload.resourceCategories) {
     const policy = await getResourceCategoryPolicy({ siteKey: params.siteKey });
     payload.resourceCategories = Object.fromEntries([...new Set([...payload.resources, ...payload.items.flatMap((item) =>
-      [item.originalResourceCd, item.effectiveResourceCd].filter((cd): cd is string => Boolean(cd)))])].map((cd) =>
-      [cd, isProductionScheduleGrindingResourceCd(cd, policy) ? 'grinding' : 'cutting']));
+      [item.originalResourceCd, item.effectiveResourceCd].filter((cd): cd is string => Boolean(cd)))])].flatMap((cd) => {
+      const process = resourceProcess(cd, policy);
+      return process ? [[cd, process]] : [];
+    }));
   }
   const byId = new Map(payload.items.map((item) => [item.itemId, item]));
   const orderedItems = orderedIds.map((id) => byId.get(id)).filter((item): item is GrindingPlanningBoardItem => item != null);

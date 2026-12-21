@@ -157,6 +157,7 @@ async function getOrCreateHeader(siteKey: string, client: DbClient): Promise<Boa
     const create = async (tx: Prisma.TransactionClient) => {
       const header = await tx.productionScheduleGrindingPlanningBoardState.create({ data: { ...key, seibanOrder: order }, select: headerSelect });
       await tx.productionScheduleGrindingPlanningBoardProcessState.createMany({
+        skipDuplicates: true,
         data: GRINDING_PLANNING_BOARD_PROCESSES.map((process) => ({ ...key, process, seibanOrder: order }))
       });
       return header;

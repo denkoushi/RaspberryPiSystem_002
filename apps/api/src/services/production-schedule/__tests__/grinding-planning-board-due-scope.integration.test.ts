@@ -159,8 +159,7 @@ async function createFixture(options: { fseiban?: string; originalSeibanDue?: st
   for (const device of fixture.devices) {
     await db().productionScheduleGrindingPlanningBoardState.create({
       data: {
-        csvDashboardId: PRODUCTION_SCHEDULE_DASHBOARD_ID, siteKey: device.siteKey, seibanOrder: [],
-        processStates: { create: ['grinding', 'cutting'].map(process => ({ process, seibanOrder: [fseiban] })) }
+        csvDashboardId: PRODUCTION_SCHEDULE_DASHBOARD_ID, siteKey: device.siteKey, seibanOrder: [fseiban]
       }
     });
   }

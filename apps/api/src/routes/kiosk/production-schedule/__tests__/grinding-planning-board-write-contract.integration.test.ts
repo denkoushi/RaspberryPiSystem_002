@@ -119,8 +119,7 @@ describeDatabase('planning board HTTP write contract (real Postgres)', () => {
       } });
     }
     await prisma.productionScheduleGrindingPlanningBoardState.create({ data: {
-      csvDashboardId: dashboardId, siteKey: site, seibanOrder: [],
-      processStates: { create: ['grinding', 'cutting'].map(process => ({ process, seibanOrder: [seiban] })) }
+      csvDashboardId: dashboardId, siteKey: site, seibanOrder: [seiban]
     } });
     const run = await prisma.productionScheduleDScheduleMinutesImportRun.create({ data: {
       gmailMessageId: site, subject: 'write-contract', filename: 'fixture.xlsx',
@@ -474,9 +473,12 @@ describeDatabase('planning board HTTP write contract (real Postgres)', () => {
       expect(mounted.mountedResourceCd).toBe('1');
       if (action === 'toggle') {
         await prisma.productionScheduleGrindingPlanningBoardState.create({ data: {
-          csvDashboardId: dashboardId, siteKey: `${site}-other`, seibanOrder: [],
-          processStates: { create: { process: 'cutting', seibanOrder: [seiban] } }
+          csvDashboardId: dashboardId, siteKey: `${site}-other`, seibanOrder: []
         } });
+        await prisma.productionScheduleGrindingPlanningBoardProcessState.update({
+          where: { csvDashboardId_siteKey_process: { csvDashboardId: dashboardId, siteKey: `${site}-other`, process: 'cutting' } },
+          data: { seibanOrder: [seiban] }
+        });
         expect(itemFor(await board('excel', false, 'C')).mountedResourceCd).toBe('1');
       }
 
