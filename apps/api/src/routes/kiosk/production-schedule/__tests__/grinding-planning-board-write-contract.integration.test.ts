@@ -1006,7 +1006,7 @@ describeDatabase('planning board HTTP write contract (real Postgres)', () => {
       const changed = await request('PUT', '/seiban-checks', { process: 'cutting', sourceRevision: initial.sourceRevision, uncheckedFseibans: [seiban] }, 'B');
       expect(changed.statusCode, changed.body).toBe(200);
       const added = await request('POST', '/test-bars', { sourceRevision: initial.sourceRevision,
-        laneRevisions: initial.laneRevisions, resourceCd: '1', minutes: 10 });
+        laneCategory: initial.category, laneRevisions: initial.laneRevisions, resourceCd: '1', minutes: 10 });
       expect(added.statusCode, added.body).toBe(200);
       const sourceRevision = added.json<GrindingPlanningBoardTestBarMutationResponse>().sourceRevision;
       expectConflict(await request('PUT', '/seiban-checks', { process: 'cutting', sourceRevision,
