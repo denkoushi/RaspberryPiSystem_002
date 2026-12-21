@@ -8,7 +8,7 @@
   --sp-border: #324059;
   --sp-accent-ink: #032a33;
 }
-.setup-photos .sp-screen { display: flex; flex: 1; min-height: 0; flex-direction: column; overflow: hidden; }
+.setup-photos .sp-screen { position: relative; display: flex; flex: 1; min-height: 0; flex-direction: column; overflow: hidden; }
 .setup-photos .sp-screen[hidden] { display: none; }
 .setup-photos .sp-scroll { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
 .setup-photos img { width: 100%; height: 100%; object-fit: contain; }
@@ -29,7 +29,7 @@
 .sp-sub { font-size: 13px; color: var(--hp-ink2); }
 .sp-search { flex-direction: column; gap: 8px; padding: 8px; border-bottom: 1px solid var(--hp-line); }
 .sp-search-input { display: flex; align-items: center; gap: 6px; min-width: 0; }
-.sp-search-input input {
+.sp-search-input :is(input, .sp-words) {
   flex: 1;
   min-width: 0;
   height: 48px;
@@ -134,7 +134,7 @@
   background: #0b1019;
 }
 .setup-photos[data-tablet="true"] .sp-search-input { flex: 1; gap: 8px; }
-.setup-photos[data-tablet="true"] .sp-search-input input { height: 52px; padding: 0 14px; font-size: 24px; }
+.setup-photos[data-tablet="true"] .sp-search-input :is(input, .sp-words) { height: 52px; padding: 0 14px; font-size: 24px; }
 .setup-photos[data-tablet="true"] .sp-scan svg { width: 30px; height: 30px; }
 .setup-photos[data-tablet="true"] .sp-scan { width: 64px; height: 52px; }
 .setup-photos[data-tablet="true"] .sp-switch button { height: 52px; padding: 0 20px; font-size: 20px; }
@@ -164,3 +164,17 @@
 .setup-photos[data-tablet="true"] .sp-original .sp-button:not(:first-child) { width: 64px; font-size: 24px; }
 .setup-photos .sp-state { padding: 24px 12px; text-align: center; font-size: 18px; color: var(--hp-ink2); }
 .setup-photos[data-tablet="true"] .sp-state { font-size: 22px; }
+
+.setup-photos .viewer-keyboard [role="group"] { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+@media (max-width: 600px) {
+  .setup-photos .viewer-keyboard { gap: 5px; padding: 6px 4px; }
+  .setup-photos .viewer-keyboard > div { gap: 4px; }
+  .setup-photos .viewer-keyboard [role="group"] { gap: 3px; }
+  .setup-photos .viewer-keyboard [role="group"] button { height: 50px; padding: 0 3px; }
+  .setup-photos .viewer-keyboard [role="group"] span { max-width: 100%; font-size: 15px; }
+  .setup-photos .viewer-keyboard > div:first-child > button { height: 48px; width: 48px; font-size: 18px; }
+  .setup-photos .viewer-keyboard .viewer-keys { gap: 3px; }
+  .setup-photos .viewer-keys button { min-width: 0; height: clamp(44px, 6vh, 54px); font-size: 20px; }
+  .setup-photos .viewer-keys button:nth-last-child(2) { font-size: 12px; letter-spacing: -0.05em; white-space: nowrap; }
+}
+body:has(.setup-photos .viewer-keyboard) .hermes-floating-trigger { display: none; }

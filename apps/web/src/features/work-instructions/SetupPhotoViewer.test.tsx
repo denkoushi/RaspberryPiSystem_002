@@ -2,14 +2,14 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { api } from '../../api/http';
+import { api, setClientKeyHeader } from '../../api/http';
 import { useProtectedImageBlobUrl } from '../../hooks/useProtectedImageBlobUrl';
 
 import SetupPhotoViewer from './SetupPhotoViewer';
 
 import type { SetupPhotoRow } from '../../api/domains/work-instructions';
 
-vi.mock('../../api/http', () => ({ api: { get: vi.fn() }, getResolvedClientKey: () => 'test-terminal' }));
+vi.mock('../../api/http', () => ({ api: { get: vi.fn() }, getResolvedClientKey: () => 'test-terminal', setClientKeyHeader: vi.fn() }));
 vi.mock('../../hooks/useProtectedImageBlobUrl', () => ({
   useProtectedImageBlobUrl: vi.fn((path: string) => ({ blobUrl: path, error: null }))
 }));
@@ -240,13 +240,35 @@ describe('段取写真の端末保存', () => {
     expect(api.get).not.toHaveBeenCalled();
   });
 
+  it('keeps the latest words when opening a keyboard hit directly', async () => {
+    shell({ version: 'v1', rows: [row] });
+    mount();
+    await screen.findByText('KT7381920');
+    click('品番・部品名・機械');
+    click('K');
+    click('T');
+    fireEvent.click(screen.getByText('KT7381920'));
+    click('一覧に戻る');
+    expect(button('品番・部品名・機械')).toHaveTextContent('KT');
+  });
+
   it('filters locally and finds siblings by normalized exact part across targets', async () => {
     shell({ version: 'v1', rows: [row, unnamed, { ...cutting, partNumber: 'ｋｔ7381920' },
       { ...cutting, id: 'suffix', partNumber: 'KT7381920-1' }] });
     mount();
     await screen.findByText('取付ブラケット');
     click('研削');
-    fireEvent.change(screen.getByRole('textbox'), { target: { value: 'Mh１' } });
+    expect(button('品番・部品名・機械')).toHaveTextContent('検索');
+    click('品番・部品名・機械');
+    expect(button('K')).toBeEnabled();
+    click('機械');
+    click('英数');
+    click('M');
+    expect(button('C')).toBeDisabled();
+    click('H');
+    click('1');
+    click('やめる');
+    expect(button('品番・部品名・機械')).toHaveTextContent('MH1');
     fireEvent.click(await screen.findByText('KT7381920'));
     fireEvent.click(await screen.findByRole('button', { name: '切削' }));
     expect(screen.getByText('荒加工')).toBeVisible();
@@ -340,6 +362,25 @@ describe('段取写真の端末保存', () => {
     mount();
     await screen.findByText('0件');
     expect(setClientKey).toHaveBeenCalledWith('test-terminal');
+  });
+
+  it('uses the grinding key before the first HTTP request when the manifest is missing', async () => {
+    shell(null, 404);
+    vi.stubGlobal('HaizenNative', undefined);
+    vi.stubGlobal('GrindingPhotos', { requestClientKey: vi.fn(), close: vi.fn() });
+    localStorage.setItem('kiosk-client-key', '"stale"');
+    try {
+      mount();
+      await waitFor(() => expect(window.__grindingClientKey).toBeDefined());
+      expect(api.get).not.toHaveBeenCalled();
+      window.__grindingClientKey!({ key: 'grinding-terminal' });
+      await screen.findByText('KT7381920');
+      expect(localStorage.getItem('kiosk-client-key')).toBe('"grinding-terminal"');
+      expect(setClientKeyHeader).toHaveBeenCalledWith('grinding-terminal');
+      expect(vi.mocked(setClientKeyHeader).mock.invocationCallOrder[0]).toBeLessThan(vi.mocked(api.get).mock.invocationCallOrder[0]);
+    } finally {
+      localStorage.removeItem('kiosk-client-key');
+    }
   });
 
   it('treats a synced empty list as authoritative', async () => {

@@ -48,6 +48,9 @@ import java.io.IOException
 import java.util.concurrent.FutureTask
 
 class MainActivity : ComponentActivity() {
+    private val photosOnly = BuildConfig.FLAVOR == "grinding"
+    private val startPath = if (photosOnly) HaizenOrigin.SETUP_PHOTOS else BuildConfig.HAIZEN_START_PATH
+    private val closePhotos = Runnable { finish() }
     private val nightIdle = ViewerNightIdle()
     private val nightHandler = Handler(Looper.getMainLooper())
     private val nightCheck = Runnable { checkNight() }
@@ -113,15 +116,21 @@ class MainActivity : ComponentActivity() {
             javaScriptEnabled = true
             domStorageEnabled = true
             allowFileAccess = false
-            allowContentAccess = true // File chooser uploads.
+            allowContentAccess = !photosOnly // File chooser uploads.
         }
         webView.webViewClient = object : WebViewClient() {
             override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest) = localDataResponse(request)
 
             override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
+                if (photosOnly) return !HaizenOrigin.isSetupPhotos(request.url.toString(), BuildConfig.HAIZEN_ORIGIN)
                 if (trusted(request.url.toString())) return false
                 if (request.isForMainFrame) openExternal(request.url)
                 return true
+            }
+
+            // React Router can change the top-level path without loading another document.
+            override fun doUpdateVisitedHistory(view: WebView, url: String, isReload: Boolean) {
+                if (photosOnly && !HaizenOrigin.isSetupPhotos(url, BuildConfig.HAIZEN_ORIGIN)) finish()
             }
 
             override fun onPageStarted(view: WebView, url: String, favicon: Bitmap?) {
@@ -134,10 +143,15 @@ class MainActivity : ComponentActivity() {
                 cameraRequest?.deny()
                 cameraRequest = null
                 // Also guard navigations that do not invoke shouldOverrideUrlLoading (e.g. POST).
+                if (photosOnly && !HaizenOrigin.isSetupPhotos(url, BuildConfig.HAIZEN_ORIGIN)) {
+                    view.stopLoading()
+                    finish()
+                    return
+                }
                 if (!trusted(url)) {
                     view.stopLoading()
                     openExternal(Uri.parse(url))
-                    view.loadUrl(BuildConfig.HAIZEN_ORIGIN + BuildConfig.HAIZEN_START_PATH)
+                    view.loadUrl(BuildConfig.HAIZEN_ORIGIN + startPath)
                 }
             }
         }
@@ -163,7 +177,7 @@ class MainActivity : ComponentActivity() {
             override fun onShowFileChooser(
                 view: WebView, callback: ValueCallback<Array<Uri>>, params: FileChooserParams
             ): Boolean {
-                if (!trustedPage()) return false
+                if (photosOnly || !trustedPage()) return false
                 // Keep one outstanding activity result associated with one callback.
                 if (fileCallback != null) {
                     callback.onReceiveValue(null)
@@ -183,7 +197,20 @@ class MainActivity : ComponentActivity() {
         ServiceWorkerController.getInstance().setServiceWorkerClient(object : ServiceWorkerClient() {
             override fun shouldInterceptRequest(request: WebResourceRequest) = localDataResponse(request)
         })
-        webView.addJavascriptInterface(NativeBridge(), "HaizenNative")
+        if (!photosOnly) webView.addJavascriptInterface(NativeBridge(), "HaizenNative")
+        else webView.addJavascriptInterface(object {
+            // Reply only to the trusted top frame. JS interfaces can also be called by iframes.
+            @JavascriptInterface fun requestClientKey() {
+                runOnUiThread {
+                    val key = LocalDataPrefetchWorker.clientKey(this@MainActivity).orEmpty()
+                    deliverResult("__grindingClientKey", JSONObject().put("key", key))
+                }
+            }
+
+            @JavascriptInterface fun close() {
+                runOnUiThread { if (trustedPage()) finish() }
+            }
+        }, "GrindingPhotos")
         val layout = FrameLayout(this)
         layout.addView(webView, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
         val updateBanner = TextView(this)
@@ -196,20 +223,22 @@ class MainActivity : ComponentActivity() {
             }
             layout.addView(nightDark, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
         }
-        appUpdater = AppUpdater(this, updateBanner) { LocalDataPrefetchWorker.clientKey(this) }
+        if (!photosOnly) appUpdater = AppUpdater(this, updateBanner) { LocalDataPrefetchWorker.clientKey(this) }
         setContentView(layout)
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() {
-                if (webView.canGoBack()) webView.goBack()
+                if (photosOnly) finish()
+                else if (webView.canGoBack()) webView.goBack()
             }
         })
-        webView.loadUrl(BuildConfig.HAIZEN_ORIGIN + BuildConfig.HAIZEN_START_PATH)
+        webView.loadUrl(BuildConfig.HAIZEN_ORIGIN + startPath)
         LocalDataPrefetchWorker.schedule(this)
-        appUpdater.check()
+        if (!photosOnly) appUpdater.check()
     }
 
     override fun onResume() {
         super.onResume()
+        resetPhotoTimeout()
         kiosk.resume()
         LocalDataPrefetchWorker.fetchSetupPhotos(this)
         if (::appUpdater.isInitialized) appUpdater.onResume()
@@ -232,7 +261,14 @@ class MainActivity : ComponentActivity() {
         nightHandler.postDelayed(nightCheck, 60_000L)
     }
 
+    private fun resetPhotoTimeout() {
+        if (!photosOnly) return
+        nightHandler.removeCallbacks(closePhotos)
+        nightHandler.postDelayed(closePhotos, 180_000L)
+    }
+
     override fun dispatchTouchEvent(event: MotionEvent): Boolean {
+        resetPhotoTimeout()
         kiosk.touch(event)
         if (!BuildConfig.HAIZEN_VIEWER || !nightShown) return super.dispatchTouchEvent(event)
         if (event.actionMasked == MotionEvent.ACTION_DOWN) {
@@ -259,6 +295,7 @@ class MainActivity : ComponentActivity() {
             if (image?.variant == "original") return originalPhotoResponse(image)
             return setupPhotoResponse(image?.fileName, image?.mimeType ?: "image/jpeg")
         }
+        if (photosOnly) return null
         val photoPrefix = "/__haizen-native/shelf-photo/"
         if (path.startsWith(photoPrefix)) return shelfPhotoResponse(Uri.decode(path.removePrefix(photoPrefix)))
         val prefix = "/__haizen-native/local-data/"
@@ -356,7 +393,9 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun trusted(url: String?) = HaizenOrigin.matches(url, BuildConfig.HAIZEN_ORIGIN)
-    private fun trustedPage() = !isDestroyed && trusted(webView.url)
+    private fun trustedPage() = !isDestroyed && if (photosOnly) {
+        HaizenOrigin.isSetupPhotos(webView.url, BuildConfig.HAIZEN_ORIGIN)
+    } else trusted(webView.url)
 
     private fun openExternal(uri: Uri) {
         if (kiosk.owner) return
@@ -532,6 +571,7 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onPause() {
+        nightHandler.removeCallbacks(closePhotos)
         nightHandler.removeCallbacks(nightCheck)
         // A permission dialog may pause us before a recognizer exists. Its launcher
         // owns that request; cancel only a running recognizer here.
@@ -551,6 +591,10 @@ class MainActivity : ComponentActivity() {
         cameraRequest = null
         fileCallback?.onReceiveValue(null)
         fileCallback = null
+        if (photosOnly) {
+            ServiceWorkerController.getInstance().setServiceWorkerClient(null)
+            webView.removeJavascriptInterface("GrindingPhotos")
+        }
         webView.removeJavascriptInterface("HaizenNative")
         webView.destroy()
         super.onDestroy()

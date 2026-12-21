@@ -7,6 +7,15 @@ import org.junit.Test
 class HaizenOriginTest {
     private val origin = "https://raspberrypi.tail7312a3.ts.net:8443"
 
+    @Test fun grindingOnlyOpensTheSetupPhotoPage() {
+        val path = "/kiosk/mobile-placement/setup-photos"
+        assertTrue(HaizenOrigin.isSetupPhotos(origin + path, origin))
+        for (url in listOf(null, "$origin/kiosk/mobile-placement", "$origin/kiosk/viewer",
+            "https://other.test$path", "$origin$path/other", "$origin$path?next=/kiosk")) {
+            assertFalse(url, HaizenOrigin.isSetupPhotos(url, origin))
+        }
+    }
+
     @Test fun acceptsOnlyTheConfiguredOrigin() {
         assertTrue(HaizenOrigin.matches("$origin/kiosk/mobile-placement?x=1#scan", origin))
         assertTrue(HaizenOrigin.matches("HTTPS://RASPBERRYPI.TAIL7312A3.TS.NET:8443/", origin))
