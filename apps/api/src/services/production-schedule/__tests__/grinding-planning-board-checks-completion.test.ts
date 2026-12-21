@@ -1,3 +1,4 @@
+import { alternateOrderUnchanged, reorderAlternatePartKeys } from '@raspi-system/shared-types';
 import { Prisma } from '@prisma/client';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -55,6 +56,45 @@ beforeEach(() => {
 });
 
 describe('board check persistence', () => {
+  const first = JSON.stringify(['A', 'X', '1', '021']);
+  const second = JSON.stringify(['A', 'Y', '1', '021']);
+  const hidden = JSON.stringify(['A', 'Z', '1', '099']);
+  const other = JSON.stringify(['B', 'X', '1', '021']);
+  const removed = JSON.stringify(['OLD', 'X', '1', '021']);
+  const missing = JSON.stringify(['A', 'N', '1', '021']);
+  const original = [first, hidden, removed, other, second];
+  const requested = [removed, second, missing, second, first];
+  const reordered = [second, hidden, removed, other, first];
+
+  it('replaces only submitted checked slots and tolerates duplicates and replay', () => {
+    const apply = (keys: string[]) => reorderAlternatePartKeys(keys, requested, ['A', 'B']);
+    expect(apply([...original])).toEqual(reordered);
+    expect(apply([...reordered])).toEqual(reordered);
+  });
+
+  it('saves alternate order without changing visibility or unrelated slots, and is a no-op when repeated', async () => {
+    Object.assign(mocks.state, { alternatePartKeys: original, uncheckedFseibans: ['B'] });
+    const save = () => updateGrindingPlanningBoardSeibanChecks({
+      siteKey: 'site', sourceRevision: boardRevision(mocks.state), uncheckedFseibans: [],
+      alternateOrder: { keys: requested }
+    });
+    expect(await save()).toMatchObject({ alternatePartKeys: reordered, uncheckedFseibans: ['B'] });
+    expect(mocks.state).toMatchObject({ version: 1, alternatePartKeys: reordered });
+    await save();
+    expect(mocks.state.version).toBe(1);
+    expect(mocks.update).toHaveBeenCalledTimes(1);
+  });
+
+  it('rejects an order built on a part order another terminal has since changed', async () => {
+    Object.assign(mocks.state, { alternatePartKeys: [second, hidden, first], uncheckedFseibans: [] });
+    await expect(updateGrindingPlanningBoardSeibanChecks({
+      siteKey: 'site', sourceRevision: boardRevision(mocks.state), uncheckedFseibans: [],
+      alternateOrder: { keys: [second, first], expectedKeys: [first, second] }
+    })).rejects.toMatchObject({ statusCode: 409 });
+    expect(mocks.update).not.toHaveBeenCalled();
+    expect(alternateOrderUnchanged([second, hidden, first], [second, missing, first])).toBe(true);
+  });
+
   it('merges alternate checks by lane under the board revision without materializing legacy green checks', async () => {
     const first = JSON.stringify(['A', 'P', '1', '021']);
     const second = JSON.stringify(['A', 'P', '1', '099']);

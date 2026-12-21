@@ -1,7 +1,7 @@
 import * as fc from 'fast-check';
 import { expect, it } from 'vitest';
 
-import { alternateLane } from './planningBoardAlternateOrder';
+import { alternateLane, alternatePartRanks } from './planningBoardAlternateOrder';
 
 import type { GrindingPlanningBoardItem } from '@raspi-system/shared-types';
 
@@ -22,7 +22,7 @@ it('preserves the permutation, unchecked order, fixed slots, input and idempoten
         specialDue: fixed === 'due' ? { kind: 'today', expiresAt: '2026-12-21' } : null
       } as GrindingPlanningBoardItem));
       const ranks = new Map(order.map((name, index) => [name, index]));
-      const keys = new Set(checked.map(name => JSON.stringify([name, 'P', name, '099'])));
+      const keys = alternatePartRanks(checked.map(name => JSON.stringify([name, 'P', name, '099'])));
       const apply = (bars: Parameters<typeof alternateLane>[0]) =>
         alternateLane(bars, '099', ranks, keys, item => item.arrived !== false);
       const result = apply(Object.freeze(items));
@@ -46,7 +46,7 @@ it.each([1, 2])('keeps serial rounds after the first part completes %i units', c
   fc.assert(fc.property(fc.shuffledSubarray(names, { minLength: 2 }), fc.integer({ min: 3, max: 12 }), (order, count) => {
     const positions = Array.from({ length: count }, (_, i) => i + 1);
     const ranks = new Map(order.map((name, i) => [name, i]));
-    const keys = new Set(order.map(name => JSON.stringify([name, 'P', name, '099'])));
+    const keys = alternatePartRanks(order.map(name => JSON.stringify([name, 'P', name, '099'])));
     const remaining = (name: string, position: number) => name !== order[0] || position > completed;
     const items = [...order].reverse().flatMap(name => positions.filter(pos => remaining(name, pos)).map(piecePosition => ({
       itemId: name + piecePosition, fseiban: name, productNo: name, fhincd: 'P', processOrder: '1',
