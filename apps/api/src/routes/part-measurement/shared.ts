@@ -472,6 +472,10 @@ export const selfInspectionMeasurementActorAuthenticationBodySchema = z.object({
   measurementMode: z.enum(['operator', 'inspector'])
 });
 
+export const selfInspectionMeasurementActorNameBodySchema = z.object({
+  employeeId: z.string().guid()
+}).strict();
+
 export const selfInspectionResetSessionBodySchema = z.object({
   confirmDestructiveReset: z.literal(true),
   confirmCompletedSessionReset: z.boolean(),

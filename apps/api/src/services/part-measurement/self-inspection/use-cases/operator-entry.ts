@@ -28,6 +28,7 @@ import {
 } from '../entry-registration.js';
 import {
   appendMeasurementOperation,
+  registrationPolicyForDevice,
   requireMeasurementActorAuthentication
 } from '../measurement-actor-authentication.js';
 import {
@@ -85,7 +86,11 @@ export async function createSelfInspectionEntry(
       clientDeviceId: input.clientDeviceId
     });
     assertSessionEntryCountWritable(session);
-    const registrationPolicy = await getSelfInspectionRegistrationPolicy(tx);
+    const registrationPolicy = await registrationPolicyForDevice(
+      tx,
+      await getSelfInspectionRegistrationPolicy(tx),
+      actor.employeeNfcTagUidSnapshot === null ? input.clientDeviceId : null
+    );
     input.createdByEmployeeId = actor.employeeId;
     input.createdByEmployeeNameSnapshot = actor.employeeNameSnapshot;
     const templateConfig = templateConfigFromTemplate(session.template);
@@ -253,7 +258,11 @@ export async function updateSelfInspectionEntry(
       clientDeviceId: input.clientDeviceId
     });
     assertSessionEntryCountWritable(session);
-    const registrationPolicy = await getSelfInspectionRegistrationPolicy(tx);
+    const registrationPolicy = await registrationPolicyForDevice(
+      tx,
+      await getSelfInspectionRegistrationPolicy(tx),
+      actor.employeeNfcTagUidSnapshot === null ? input.clientDeviceId : null
+    );
     const existingEntry = await tx.selfInspectionLotEntry.findFirst({
       where: { id: entryId, sessionId },
       include: { values: true, instrumentUsages: true }

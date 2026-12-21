@@ -234,11 +234,7 @@ export class SelfInspectionService {
 
   async authenticateMeasurementActor(
     sessionId: string,
-    input: {
-      employeeTagUid: string;
-      measurementMode: 'operator' | 'inspector';
-      clientDeviceId?: string | null;
-    }
+    input: Parameters<typeof authenticateMeasurementActorUseCase>[1]
   ) {
     return authenticateMeasurementActorUseCase(sessionId, input);
   }

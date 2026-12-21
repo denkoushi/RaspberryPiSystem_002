@@ -254,7 +254,7 @@ export async function resolveInspectorRegistrationForSave(
     employeeId: string;
     employeeCodeSnapshot: string;
     employeeNameSnapshot: string;
-    employeeNfcTagUidSnapshot: string;
+    employeeNfcTagUidSnapshot: string | null;
   },
   input: {
     measuringInstrumentTagUid?: string | null;

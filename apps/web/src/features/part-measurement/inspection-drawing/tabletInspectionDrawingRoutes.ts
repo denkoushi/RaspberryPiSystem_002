@@ -2,6 +2,7 @@ import { useEffect } from 'react';
 import { matchPath } from 'react-router-dom';
 
 import { setHaizenRotationAllowed } from '../../mobile-placement/haizenNative';
+import { tabletInspectionList } from '../selfInspectionTabletRoutes';
 
 import {
   KIOSK_INSPECTION_DRAWING_CREATE_PATH,
@@ -12,6 +13,7 @@ import {
 export const TABLET_INSPECTION_DRAWING_LIBRARY_PATH = '/kiosk/viewer/inspection-drawing';
 const editorPath = `${TABLET_INSPECTION_DRAWING_LIBRARY_PATH}/editor`;
 export const TABLET_INSPECTION_DRAWING_EDITOR_ROUTE = `${editorPath}/:templateId?`;
+export const TABLET_SELF_INSPECTION_ROUTE = `${tabletInspectionList}/*`;
 
 export const tabletEditorPaths = {
   edit: (templateId: string) => `${editorPath}/${encodeURIComponent(templateId)}`,
@@ -33,7 +35,8 @@ export function useTabletDrawingRotation() {
       window.removeEventListener('pageshow', unlock);
       window.removeEventListener('pagehide', lock);
       const { pathname } = window.location;
-      if (!matchPath(TABLET_INSPECTION_DRAWING_LIBRARY_PATH, pathname) &&
+      if (!matchPath(TABLET_SELF_INSPECTION_ROUTE, pathname) &&
+          !matchPath(TABLET_INSPECTION_DRAWING_LIBRARY_PATH, pathname) &&
           !matchPath(TABLET_INSPECTION_DRAWING_EDITOR_ROUTE, pathname)) lock();
     };
   }, []);

@@ -7,7 +7,9 @@ import {
   recordInstrumentPreUseInspection as recordInstrumentPreUseInspectionOp
 } from '../instrument-pre-use-inspection.js';
 import {
+  type MeasurementActorAuthenticationInput,
   createMeasurementActorAuthentication,
+  requireNameAuthDevice,
   requireMeasurementActorAuthentication
 } from '../measurement-actor-authentication.js';
 import { lockSessionRow } from '../mutation-guards.js';
@@ -52,7 +54,11 @@ export async function saveInspectorEntryJudgements(
   return saveInspectorJudgements(sessionId, entryId, input);
 }
 
-function assertPreUseEmployeeTagMatches(scannedUid: string | null | undefined, authenticatedUid: string) {
+function assertPreUseEmployeeTagMatches(
+  scannedUid: string | null | undefined,
+  authenticatedUid: string | null
+): asserts authenticatedUid is string {
+  if (!authenticatedUid) throw new ApiError(403, '使用前点検には社員NFCタグが必要です');
   const uid = scannedUid?.trim();
   if (uid && uid !== authenticatedUid) {
     throw new ApiError(409, '認証した人と異なる社員NFCタグです');
@@ -120,13 +126,10 @@ export async function recordInstrumentPreUseInspection(
 
 export async function authenticateMeasurementActor(
   sessionId: string,
-  input: {
-    employeeTagUid: string;
-    measurementMode: 'operator' | 'inspector';
-    clientDeviceId?: string | null;
-  }
+  input: MeasurementActorAuthenticationInput
 ) {
   return prisma.$transaction(async (tx) => {
+    if ('employeeId' in input) await requireNameAuthDevice(tx, input.clientDeviceId);
     await lockSessionRow(tx, sessionId);
     return createMeasurementActorAuthentication(tx, sessionId, input);
   });

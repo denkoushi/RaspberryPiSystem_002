@@ -95,7 +95,7 @@ function nfcResolveErrorMessage(kind: 'duplicate' | 'instrument' | 'instrument_u
   return '未登録の氏名タグです。';
 }
 
-export function useSelfInspectionList(plant: ProductionSchedulePlant) {
+export function useSelfInspectionList(plant: ProductionSchedulePlant, entryPath?: (path: string) => string) {
   useEffect(discardInspectorBorrowDrafts, []);
   const navigate = useNavigate();
   const location = useLocation();
@@ -109,7 +109,7 @@ export function useSelfInspectionList(plant: ProductionSchedulePlant) {
   const [nameScanArmed, setNameScanArmed] = useState(false);
   const [employeeFilter, setEmployeeFilter] = useState<EmployeeFilter | null>(null);
   const [scanStatus, setScanStatus] = useState<ScanStatus | null>(null);
-  const [inspectionWorkflowTarget, setInspectionWorkflowTarget] = useState<SelfInspectionCandidateRow | null>(null);
+  const [inspectionWorkflowTarget, setInspectionWorkflowTarget] = useState<SelfInspectionWorkflowTarget | null>(null);
   const paperIssueInFlight = useRef(false);
   const [isIssuingPaper, setIsIssuingPaper] = useState(false);
   useEffect(() => () => { paperIssueInFlight.current = false; }, []);
@@ -497,14 +497,14 @@ export function useSelfInspectionList(plant: ProductionSchedulePlant) {
   }, [nameScanArmed, nfcEvent]);
 
   useEffect(() => {
-    if (!hasScannedProductFilter || !trimmedResourceCd || scheduleQuery.isFetching || resourceWipPending || paperIssueInFlight.current) return;
-    if (rows.length !== 1 || resourceWipRows.length > 0) return;
+    if (!hasScannedProductFilter || (!trimmedResourceCd && !entryPath) || scheduleQuery.isFetching || resourceWipPending || paperIssueInFlight.current) return;
+    if (rows.length !== 1 || resourceWipRows.length > 0 || (entryPath && (hasMore || page !== 1 || scheduleQuery.isError))) return;
     const row = rows[0];
     const autoOpenKey = `${exactScannedProductNo}\0${trimmedResourceCd}\0${row.id}`;
     if (autoOpenedScanKeyRef.current === autoOpenKey) return;
     autoOpenedScanKeyRef.current = autoOpenKey;
     setInspectionWorkflowTarget(row);
-  }, [exactScannedProductNo, hasScannedProductFilter, resourceWipPending, resourceWipRows.length, rows, scheduleQuery.isFetching, trimmedResourceCd]);
+  }, [entryPath, hasMore, page, scheduleQuery.isError, exactScannedProductNo, hasScannedProductFilter, resourceWipPending, resourceWipRows.length, rows, scheduleQuery.isFetching, trimmedResourceCd]);
 
   const handleOpenInspectionDigitalInput = useCallback(
     (target: SelfInspectionWorkflowTarget, selectedResourceCd: string) => {
@@ -515,12 +515,12 @@ export function useSelfInspectionList(plant: ProductionSchedulePlant) {
         const url = new URL(path, window.location.origin);
         url.searchParams.set('resourceCd', selectedResourceCd);
         if (target.selfInspectionTemplateId) url.searchParams.set('templateId', target.selfInspectionTemplateId);
-        navigate(`${url.pathname}${url.search}`);
+        navigate((entryPath ?? String)(`${url.pathname}${url.search}`));
       } else {
-        navigate(path);
+        navigate((entryPath ?? String)(path));
       }
     },
-    [navigate]
+    [entryPath, navigate]
   );
 
   const inspectionPaperPrintReturnTo = useMemo(
@@ -622,6 +622,7 @@ export function useSelfInspectionList(plant: ProductionSchedulePlant) {
   );
 
   return {
+    handleMovementScan, filteredWipSessions, acceptPartScan, clearWorkInstructions,
     isIssuingPaper, movementScanArmed, setHidScanTarget, setScanStatus, handleStartMovementScan,
     nameScanArmed, setNameScanArmed, handleStartNameScan, navigate, productNo, productOptions,
     handleProductFilterChange, resourceCd, resourceOptions, handleResourceFilterChange, handleClear,

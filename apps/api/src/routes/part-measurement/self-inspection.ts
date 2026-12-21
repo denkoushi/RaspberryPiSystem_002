@@ -36,6 +36,7 @@ import {
   selfInspectionInspectorJudgementsBodySchema,
   selfInspectionInstrumentPreUseInspectionBodySchema,
   selfInspectionMeasurementActorAuthenticationBodySchema,
+  selfInspectionMeasurementActorNameBodySchema,
   selfInspectionResetSessionBodySchema,
   approveSelfInspectionOutOfToleranceReviewBodySchema,
   listSelfInspectionRecordApprovalsQuerySchema,
@@ -166,6 +167,26 @@ export function registerSelfInspectionRoutes(app: FastifyInstance, deps: PartMea
           authentication: await selfInspectionService.authenticateMeasurementActor(params.id, {
             employeeTagUid: body.employeeTagUid,
             measurementMode: body.measurementMode,
+            clientDeviceId
+          })
+        };
+      }
+    );
+
+    app.post(
+      '/part-measurement/self-inspection/sessions/:id/measurement-actor-name-authentications',
+      {
+        preHandler: allowWriteKiosk,
+        config: { rateLimit: selfInspectionMeasurementActorAuthenticationRateLimit }
+      },
+      async (request) => {
+        const params = selfInspectionSessionIdParamsSchema.parse(request.params);
+        const body = selfInspectionMeasurementActorNameBodySchema.parse(request.body);
+        const clientDeviceId = await tryGetClientDeviceId(request.headers);
+        return {
+          authentication: await selfInspectionService.authenticateMeasurementActor(params.id, {
+            employeeId: body.employeeId,
+            measurementMode: 'operator',
             clientDeviceId
           })
         };

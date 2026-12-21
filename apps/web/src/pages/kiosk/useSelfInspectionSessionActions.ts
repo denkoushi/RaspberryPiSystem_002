@@ -6,7 +6,7 @@ import { resolveNextRequiredSelfInspectionEntryIndex } from '../../features/part
 import { listDirtySelfInspectionEntryIndices, selfInspectionEntryPageCountForSession, selfInspectionEntryPageForEntryIndex, selfInspectionEntrySlotsForPage } from '../../features/part-measurement/selfInspectionEntryDraft';
 import { inspectorSlotStateForEntry, resolveFirstInspectorUsableEntryIndex } from '../../features/part-measurement/selfInspectionInspectorSlotState';
 import { buildSelfInspectionMeasurementStatusOverrides, resolveSelfInspectionOutOfToleranceUiState } from '../../features/part-measurement/selfInspectionOutOfToleranceUiState';
-import { kioskSelfInspectionSessionPath } from '../../features/part-measurement/selfInspectionRoutes';
+import { KIOSK_SELF_INSPECTION_LIST_PATH } from '../../features/part-measurement/selfInspectionRoutes';
 import {
   hasDirtySelfInspectionDrafts,
   resolveSelfInspectionCompleteActionState,
@@ -25,7 +25,7 @@ import type { SelfInspectionValueCommitPayload } from '../../features/part-measu
 import type { SelfInspectionLotEntryDto } from '../../features/part-measurement/types';
 
 
-export function useSelfInspectionSessionActions(sessionContext: ReturnType<typeof useSelfInspectionSessionContext>) {
+export function useSelfInspectionSessionActions(sessionContext: ReturnType<typeof useSelfInspectionSessionContext>, listPath = KIOSK_SELF_INSPECTION_LIST_PATH) {
   const {
     isInspectorMode, resolvedSessionId, navigate, session, entryIndexPage, isSessionIdentityReady, inspectorSlotStates,
     selectedEntryIndex, setSelectedEntryIndex, setEntryIndexPage, setActionError,
@@ -299,7 +299,7 @@ export function useSelfInspectionSessionActions(sessionContext: ReturnType<typeo
           requestId: crypto.randomUUID()
         }
       });
-      navigate(kioskSelfInspectionSessionPath(result.newSession.id), { replace: true });
+      navigate(sessionContext.sessionPath(result.newSession.id), { replace: true });
     } catch (error: unknown) {
       setActionError(getSelfInspectionApiErrorMessage(error, '初期化に失敗しました。'));
     }
@@ -434,7 +434,7 @@ export function useSelfInspectionSessionActions(sessionContext: ReturnType<typeo
       setActionError(null);
       try {
         await completeSessionMutation.mutateAsync(session.id);
-        navigate('/kiosk/part-measurement/self-inspection');
+        navigate(listPath);
       } catch (error: unknown) {
         setActionError(getSelfInspectionApiErrorMessage(error, '最終判定の確定に失敗しました。'));
       }
@@ -445,7 +445,7 @@ export function useSelfInspectionSessionActions(sessionContext: ReturnType<typeo
       session.recordApprovalRequiredAt &&
       !session.recordApproval
     ) {
-      navigate('/kiosk/part-measurement/self-inspection');
+      navigate(listPath);
       return;
     }
     setActionError(null);
@@ -604,7 +604,8 @@ export function useSelfInspectionSessionActions(sessionContext: ReturnType<typeo
 
   return {
     sessionHeaderNotice, resumeGuideActionState, resetDisabled, resetDestructiveDescriptionText,
-    runSessionReset, cancelOutOfToleranceCommit, confirmOutOfToleranceCommit, activeDraft,
+    hasUnsavedDraftChanges: hasUnsavedDraftChangesForReset,
+    commitAcknowledgedValue, runSessionReset, cancelOutOfToleranceCommit, confirmOutOfToleranceCommit, activeDraft,
     selectedPoint, selectedSavedEntry, visibleEntrySlots, selectedSlotLabel, entryPageCount,
     selectedItem, isSessionInputLocked, onValuePanelCommit, selectedOutOfToleranceState,
     fingerInputBlocked, onFingerCommit, clearAcknowledgementIfChanged,

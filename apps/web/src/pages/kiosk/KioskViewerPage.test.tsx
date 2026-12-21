@@ -512,7 +512,7 @@ it('opens screens from the menu and keeps setup photos and schedule navigation i
     expect(screen.queryByRole('dialog', { name: 'ほかの画面' })).not.toBeInTheDocument();
   };
   const menu = await openMenu();
-  expect(within(menu).getAllByRole('button')).toHaveLength(9);
+  expect(within(menu).getAllByRole('button')).toHaveLength(10);
   expect(more).toHaveAttribute('aria-pressed', 'true');
   expect(serverGets()).toEqual([]);
   fireEvent.mouseDown(menu);
@@ -566,6 +566,12 @@ it('opens screens from the menu and keeps setup photos and schedule navigation i
   // A shelf being added is still there after checking another screen.
   await select('棚マスタ');
   expect(screen.getByRole('form', { name: '棚' })).toBeInTheDocument();
+  // 閲覧アプリはルーターの外でも動くので、自主検査はページを移って開く。
+  const assign = vi.fn();
+  vi.stubGlobal('location', { ...window.location, assign });
+  fireEvent.click(within(await openMenu()).getByRole('button', { name: '自主検査' }));
+  expect(assign).toHaveBeenCalledWith('/kiosk/viewer/self-inspection');
+  vi.unstubAllGlobals();
 }, 15000);
 
 describe('KioskViewerPage stocktake', () => {

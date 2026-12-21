@@ -244,6 +244,7 @@ export async function updateClientDevice(params: {
   haizenScanMode?: 'shelf' | 'grinding_arrival';
   shelfLayoutEditEnabled?: boolean;
   procedureBoardEnabled?: boolean;
+  selfInspectionNameAuthEnabled?: boolean;
   planningBoardOfflineEnabled?: boolean;
   siteKey?: string | null;
   canProxyOtherDevices?: boolean;
@@ -267,6 +268,7 @@ export async function updateClientDevice(params: {
         ...(params.haizenScanMode !== undefined ? { haizenScanMode: params.haizenScanMode } : {}),
         ...(params.haizenEdgeEnabled !== undefined ? { haizenEdgeEnabled: params.haizenEdgeEnabled } : {}),
         ...(params.procedureBoardEnabled !== undefined ? { procedureBoardEnabled: params.procedureBoardEnabled } : {}),
+        ...(params.selfInspectionNameAuthEnabled !== undefined ? { selfInspectionNameAuthEnabled: params.selfInspectionNameAuthEnabled } : {}),
         ...(params.planningBoardOfflineEnabled !== undefined ? { planningBoardOfflineEnabled: params.planningBoardOfflineEnabled } : {}),
         ...(params.shelfLayoutEditEnabled !== undefined
           ? { shelfLayoutEditEnabled: params.shelfLayoutEditEnabled }

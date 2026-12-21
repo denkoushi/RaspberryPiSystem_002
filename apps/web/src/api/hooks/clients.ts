@@ -57,6 +57,7 @@ export function useClientMutations() {
         haizenScanMode?: 'shelf' | 'grinding_arrival';
         shelfLayoutEditEnabled?: boolean;
         procedureBoardEnabled?: boolean;
+        selfInspectionNameAuthEnabled?: boolean;
         planningBoardOfflineEnabled?: boolean;
         siteKey?: string | null;
         canProxyOtherDevices?: boolean;

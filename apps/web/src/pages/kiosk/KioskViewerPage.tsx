@@ -19,6 +19,7 @@ import { nativeShelfPhotoUrl } from '../../features/mobile-placement/shelfPhoto/
 import { stocktakeCameraConstraints } from '../../features/mobile-placement/shelfPhoto/shelfPhotoCameraConstraints';
 import { useServerUnreachableOnWifi } from '../../features/mobile-placement/sync/networkGate';
 import { TailscaleOffBand } from '../../features/mobile-placement/sync/TailscaleOffBand';
+import { tabletInspectionList } from '../../features/part-measurement/selfInspectionTabletRoutes';
 import { countStocktakeTargetsByShelf, hasStocktakePart } from '../../features/stocktake/stocktakeItemTarget';
 import { emptyStocktakeSearchWords, stocktakeSearchFields } from '../../features/stocktake/stocktakeSearch';
 
@@ -285,6 +286,11 @@ export function KioskViewerPage() {
     setMenuOpen(false);
     if (tab === 'signage') {
       setSignageOpen(true);
+      return;
+    }
+    if (tab === 'selfInspection') {
+      // 閲覧アプリ(ViewerRoot)はルーターの外で動くので、検査図面と同じくページを移る。
+      window.location.assign(tabletInspectionList);
       return;
     }
     setView(tab);

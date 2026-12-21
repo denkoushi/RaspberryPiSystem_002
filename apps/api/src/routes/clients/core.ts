@@ -89,6 +89,7 @@ export async function registerClientCoreRoutes(app: FastifyInstance): Promise<vo
       haizenScanMode: body.haizenScanMode,
       shelfLayoutEditEnabled: body.shelfLayoutEditEnabled,
       procedureBoardEnabled: body.procedureBoardEnabled,
+      selfInspectionNameAuthEnabled: body.selfInspectionNameAuthEnabled,
       planningBoardOfflineEnabled: body.planningBoardOfflineEnabled,
       siteKey: body.siteKey,
       isSignage: body.isSignage,

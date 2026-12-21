@@ -79,9 +79,13 @@ type ActiveMeasurementActorAuthentication = {
 
 export type SelfInspectionSessionPageProps = {
   mode?: 'operator' | 'inspector';
+  sessionPath?: (id: string) => string;
+  drawingWidth?: number;
+  /** 名前確認の端末(aiwa タブレット)。サーバーと同じく測定器の使用前点検を求めない。 */
+  nameAuthDevice?: boolean;
 };
 
-export function useSelfInspectionSessionContext({ mode = 'operator' }: SelfInspectionSessionPageProps) {
+export function useSelfInspectionSessionContext({ mode = 'operator', sessionPath = kioskSelfInspectionSessionPath, drawingWidth, nameAuthDevice = false }: SelfInspectionSessionPageProps) {
   const isInspectorMode = mode === 'inspector';
   const navigate = useNavigate();
   const location = useLocation();
@@ -169,7 +173,7 @@ export function useSelfInspectionSessionContext({ mode = 'operator' }: SelfInspe
   const sessionQuery = isInspectorMode ? inspectorSessionQuery : operatorSessionQuery;
   const registrationPolicyQuery = useSelfInspectionRegistrationPolicy();
   const requireMeasuringInstrumentTag =
-    registrationPolicyQuery.data?.requireMeasuringInstrumentTag ?? false;
+    !nameAuthDevice && (registrationPolicyQuery.data?.requireMeasuringInstrumentTag ?? false);
   const session = sessionQuery.data;
   const isSessionPlaceholderData = sessionQuery.isPlaceholderData;
   const isEntryFocusFetching = sessionQuery.isFetching && isSessionPlaceholderData;
@@ -334,7 +338,7 @@ export function useSelfInspectionSessionContext({ mode = 'operator' }: SelfInspe
   beforeInstrumentNavigation.current = preserveInspectorDraftsForBorrow;
   flushBeforeActorChange.current = flushAutosave;
 
-  const { camera: fingerCamera, enabled: fingerInputEnabled, setEnabled: setFingerInputEnabled } = useFingerInput()!;
+  const { camera: fingerCamera, enabled: fingerInputEnabled, setEnabled: setFingerInputEnabled } = useFingerInput() ?? { camera: undefined, enabled: false, setEnabled: () => undefined };
   const { workbenchCameraEnabled, toggleWorkbenchCamera: toggleCamera } = useSelfInspectionWorkbenchCameraExperiment({
     onLog: (cameraMetrics) => {
       console.debug('[self-inspection workbench camera experiment]', cameraMetrics);
@@ -353,7 +357,7 @@ export function useSelfInspectionSessionContext({ mode = 'operator' }: SelfInspe
   const { zoom, zoomIn, zoomOut, fitToView, fitGeneration, setZoomLevel } = useInspectionDrawingZoom();
   const drawingPath = session?.template.visualTemplate?.drawingImageRelativePath ?? null;
   const { blobUrl: drawingBlobUrl, error: drawingLoadError } = usePartMeasurementDrawingBlobUrl(drawingPath, {
-    displayWidth: resolveKioskDrawingDisplayWidth()
+    displayWidth: drawingWidth ?? resolveKioskDrawingDisplayWidth()
   });
   const drawingPanelPhase = resolveSelfInspectionDrawingPanelPhase({
     drawingPath,
@@ -421,15 +425,15 @@ export function useSelfInspectionSessionContext({ mode = 'operator' }: SelfInspe
       })
       .then((nextSession) => {
         setResolveError(null);
-        navigate(kioskSelfInspectionSessionPath(nextSession.id), { replace: true });
+        navigate(sessionPath(nextSession.id), { replace: true });
       })
       .catch((error: unknown) => {
         setResolveError(getSelfInspectionApiErrorMessage(error, '自主検査セッションの開始に失敗しました。'));
       });
-  }, [isInspectorMode, navigate, resolvedSessionId, startState, startStateKey, resolveMutation]);
+  }, [isInspectorMode, navigate, resolvedSessionId, startState, startStateKey, resolveMutation, sessionPath]);
 
   return {
-    startState, isInspectorMode, resolvedSessionId,
+    sessionPath, setSelectedPointId, isDraftReadyForGuidedFocus, startState, isInspectorMode, resolvedSessionId,
     resolveMutation, navigate, session, entryIndexPage, isSessionIdentityReady, inspectorSlotStates,
     selectedEntryIndex, setSelectedEntryIndex, setEntryIndexPage, setActionError,
     draftValuesByEntryIndex, selectedPointId, outOfToleranceAcknowledgedByEntryIndex,
@@ -440,7 +444,7 @@ export function useSelfInspectionSessionContext({ mode = 'operator' }: SelfInspe
     resetSessionMutation, isSessionReadOnly, isDrawingCanvasReady, guideMode, guideActionsEnabled,
     registrationDirty, actionError, guideHint, hasUnsavedRegistrationDrafts, isEntryFocusFetching,
     setResetPhase, isSessionPlaceholderData, persistInFlightRef, getDraftForSave, waitForAutosaveIdle,
-    activeMeasurementActorAuthentication, recordSavedDraft, latestSessionRef,
+    activeMeasurementActorAuthentication, setActiveMeasurementActorAuthentication, recordSavedDraft, latestSessionRef,
     enterManualAfterPersist, prepareAutoAdvanceToEntry, setPendingOutOfToleranceCommit,
     handleCommitValue, pendingOutOfToleranceCommit, setOutOfToleranceAcknowledgedByEntryIndex,
     resolveError, sessionQuery, requiredEntryCount, measurementActorLabel, drawingBlobUrl,
