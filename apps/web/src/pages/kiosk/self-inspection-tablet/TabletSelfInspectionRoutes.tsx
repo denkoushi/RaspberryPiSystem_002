@@ -27,6 +27,7 @@ export default function TabletSelfInspectionRoutes() {
   const [identity, setIdentity] = useState<(Pick<TabletScope, 'clientKey' | 'devicePartition'> & {
     data: typeof import('../../../features/part-measurement/tabletInspectionData')
   }) | null>();
+  const [loadFailure, setLoadFailure] = useState<{ error: unknown }>();
   useEffect(() => {
     let active = true;
     let identityRequest = identities.get(clientKey);
@@ -36,9 +37,13 @@ export default function TabletSelfInspectionRoutes() {
     }
     void Promise.all([identityRequest, import('../../../features/part-measurement/tabletInspectionData')]).then(([id, data]) => {
       if (active) setIdentity(id && { data, clientKey, devicePartition: id.devicePartition });
+    }).catch((error: unknown) => {
+      if (active) setLoadFailure({ error });
     });
     return () => { active = false; };
   }, [clientKey]);
+  // 描画中に投げ直し、他の画面の lazy と同じ復旧(AppErrorBoundary)に乗せる。
+  if (loadFailure) throw loadFailure.error;
   if (identity === undefined || (identity && identity.clientKey !== clientKey)) return null;
   return <TabletInspectionContext.Provider key={plant} value={identity ? { ...identity, plant } : undefined}>
     <Suspense fallback={null}>
