@@ -2293,6 +2293,7 @@ model ProductionScheduleGrindingPlanningBoardState {
   version        Int      @default(1)
   seibanOrder    Json
   uncheckedFseibans Json?
+  alternatePartKeys Json?
   createdAt      DateTime @default(now())
   updatedAt      DateTime @updatedAt
 
@@ -5450,7 +5451,7 @@ model SelfInspectionRecordApproval {
   approverEmployeeId                String?
   approverEmployeeCodeSnapshot      String
   approverEmployeeNameSnapshot      String
-  approverEmployeeNfcTagUidSnapshot String
+  approverEmployeeNfcTagUidSnapshot String?
   comment                           String?
   clientDeviceId                    String?
   clientDeviceNameSnapshot          String?

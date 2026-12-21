@@ -44,6 +44,7 @@ export async function getKioskPurchaseOrderLookup(purchaseOrderNo: string, clien
 }
 
 export interface KioskConfig {
+  selfInspectionNameAuthEnabled?: boolean;
   theme: string;
   greeting: string;
   idleTimeoutMs: number;

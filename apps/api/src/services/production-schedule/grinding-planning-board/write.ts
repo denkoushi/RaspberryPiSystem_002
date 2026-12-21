@@ -26,13 +26,13 @@ import type { GrindingPlanningBoardProgressRow } from '../grinding-planning-boar
 import { buildWorkCalendarModeMap, listLoadBalancingWorkCalendarsResolved } from '../load-balancing/load-balancing-settings.service.js';
 import { DEFAULT_WORK_CALENDAR_MODE, type WorkCalendarMode } from '../load-balancing/work-calendar-policy.js';
 import { isGrindingPlanningBoardSpecialDueKind, resolveGrindingPlanningBoardSpecialDueExpiresAt } from '../grinding-planning-board-special-due.js';
-import { assertItemRevision, MAX_ALTERNATE_RANK, asRowData, isCategoryResource, normalizeUniqueFseibans, resourceOrderLaneCd, resolvePlanningBoardDueRequest, type AppliedOverrides, type CurrentProjection, type OverrideRequest, type PersistedSpecialDue, type PlanningState, type WinnerRow, valueAsString, ymd } from './shared.js';
+import { assertItemRevision, MAX_ALTERNATE_RANK, asRowData, isCategoryResource, normalizeUniqueFseibans, resourceOrderLaneCd, resolvePlanningBoardDueRequest, type AlternateChange, type AppliedOverrides, type CurrentProjection, type OverrideRequest, type PersistedSpecialDue, type PlanningState, type WinnerRow, valueAsString, ymd } from './shared.js';
 import { lockPlanningSourceRows } from './source-row-lock.js';
 import { assertExpectedMount, writePlanningBoardMounts } from './mount-write.js';
 import { readResourcePlantCodes } from '../resource-master.service.js';
 import { readOverrides, readRanks, readRowCompletionFlags, readRowDetails, readWinnerRowsByFseibans, readWinnerRowsByIds } from './source.js';
 import { keepsRetiredResource, writableResourceCds } from './retired-resources.js';
-import { assertBoardRevision, boardRevision, ensurePlanningBoardState, getOrCreateState, lockState, readState, readStateUncheckedFseibans, stateUncheckedFseibans, stateOrder } from './state.js';
+import { assertBoardRevision, boardRevision, ensurePlanningBoardState, getOrCreateState, lockState, readState, readStateUncheckedFseibans, stateAlternatePartKeys, stateUncheckedFseibans, stateOrder } from './state.js';
 
 export async function readLivePieceKeys(client: Prisma.TransactionClient, rowIds: readonly string[]): Promise<SessakuPieceLogicalKey[]> {
   const rows = await readWinnerRowsByIds(client, rowIds);
@@ -537,27 +537,48 @@ export async function saveSeibanOrderInTransaction(
     if (!candidates.some((fseiban) => recheckedFseibans.has(fseiban))) return current;
   }
   const previousOrder = new Set(currentOrder);
+  const previousKeys = current.alternatePartKeys;
+  const alternatePartKeys = previousKeys == null ? [] : stateAlternatePartKeys(current, new Set(nextOrder));
   const unchecked = new Set([
     ...(await readStateUncheckedFseibans(current, client)).filter((fseiban) => !recheckedFseibans?.has(fseiban)),
     ...newUncheckedFseibans.filter((fseiban) => !previousOrder.has(fseiban))
   ]);
   return client.productionScheduleGrindingPlanningBoardState.update({ where: { id: current.id }, data: {
+    ...(previousKeys != null && (!Array.isArray(previousKeys) || previousKeys.length !== alternatePartKeys.length) ? { alternatePartKeys } : {}),
     seibanOrder: nextOrder, uncheckedFseibans: nextOrder.filter((fseiban) => unchecked.has(fseiban)), version: { increment: 1 }
   } });
 }
 
-export async function updateGrindingPlanningBoardSeibanChecks(params: GrindingPlanningBoardSeibanChecksRequest & { siteKey: string }): Promise<GrindingPlanningBoardSeibanChecksResponse> {
+export async function updateGrindingPlanningBoardSeibanChecks(params: GrindingPlanningBoardSeibanChecksRequest & { siteKey: string; alternateChange?: AlternateChange }): Promise<GrindingPlanningBoardSeibanChecksResponse> {
   await ensurePlanningBoardState(params.siteKey);
   try {
     const state = await prisma.$transaction(async (client) => {
       const current = await lockState(client, params.siteKey);
       await assertSeibanWriteRevision(client, current, params);
+      if (params.alternateChange) {
+        const registered = new Set(stateOrder(current));
+        const previous = stateAlternatePartKeys(current);
+        const keys = new Set(previous);
+        for (const key of params.alternateChange.keys) {
+          if (!registered.has(JSON.parse(key)[0])) continue;
+          if (params.alternateChange.checked) keys.add(key);
+          else keys.delete(key);
+        }
+        if (keys.size === previous.length) return current;
+        return client.productionScheduleGrindingPlanningBoardState.update({
+          where: { id: current.id }, data: { alternatePartKeys: [...keys], version: { increment: 1 } }
+        });
+      }
       const requested = new Set(normalizeUniqueFseibans(params.uncheckedFseibans));
       const uncheckedFseibans = stateOrder(current).filter((fseiban) => requested.has(fseiban));
       if (current.uncheckedFseibans != null && JSON.stringify(stateUncheckedFseibans(current)) === JSON.stringify(uncheckedFseibans)) return current;
       return client.productionScheduleGrindingPlanningBoardState.update({ where: { id: current.id }, data: { uncheckedFseibans, version: { increment: 1 } } });
     }, { isolationLevel: Prisma.TransactionIsolationLevel.ReadCommitted });
-    return { sourceRevision: boardRevision(state), uncheckedFseibans: stateUncheckedFseibans(state) };
+    return {
+      sourceRevision: boardRevision(state),
+      uncheckedFseibans: await readStateUncheckedFseibans(state, prisma),
+      ...(state.alternatePartKeys != null ? { alternatePartKeys: stateAlternatePartKeys(state) } : {})
+    };
   } catch (error) {
     rethrowWriteConflict(error, 'STALE_PLANNING_BOARD_ORDER', undefined, { uniqueViolation: true });
   }
@@ -566,7 +587,7 @@ export async function updateGrindingPlanningBoardSeibanChecks(params: GrindingPl
 export async function updateGrindingPlanningBoardSeibanOrder(params: {
   siteKey: string; sourceRevision: string; fseibans: string[]; expectedUncheckedFseibans?: string[];
   newUncheckedFseibans?: readonly string[]; recheckedFseibans?: ReadonlySet<string>; addByDueDate?: boolean;
-}, saveImportProgress?: (client: Prisma.TransactionClient) => Promise<void>): Promise<{ sourceRevision: string; seibanOrder: string[]; uncheckedFseibans: string[] }> {
+}, saveImportProgress?: (client: Prisma.TransactionClient) => Promise<void>): Promise<GrindingPlanningBoardSeibanChecksResponse & { seibanOrder: string[] }> {
   const requested = normalizeUniqueFseibans(params.fseibans);
   const rows = await readWinnerRowsByFseibans(prisma, requested);
   const known = new Set(rows.map((row) => valueAsString(asRowData(row.rowData), 'FSEIBAN')).filter(Boolean));
@@ -594,7 +615,9 @@ export async function updateGrindingPlanningBoardSeibanOrder(params: {
       await saveImportProgress?.(client);
       return saved;
     }, { isolationLevel: Prisma.TransactionIsolationLevel.ReadCommitted });
-    return { sourceRevision: boardRevision(state), seibanOrder: stateOrder(state), uncheckedFseibans: await readStateUncheckedFseibans(state, prisma) };
+    return { sourceRevision: boardRevision(state), seibanOrder: stateOrder(state),
+      uncheckedFseibans: await readStateUncheckedFseibans(state, prisma),
+      alternatePartKeys: state.alternatePartKeys == null ? [] : stateAlternatePartKeys(state) };
   } catch (error) {
     rethrowWriteConflict(error, 'STALE_PLANNING_BOARD_ORDER', undefined, { uniqueViolation: true });
   }

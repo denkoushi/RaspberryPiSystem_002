@@ -1,8 +1,8 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 
 import { isForwardDragActive, subscribeForwardDragActivity } from '../gantt/planningBoardForwardDrop';
 
-import { useFrozenValue, usePlanningBoardOffline } from './planningBoardOfflineContext';
+import { usePlanningBoardOffline } from './planningBoardOfflineContext';
 
 /** Sample the server clock on the 30-second tick and connectivity changes, not on every UI render. */
 export function usePlanningBoardNow(): number {
@@ -25,5 +25,8 @@ export function usePlanningBoardNow(): number {
     return () => { window.clearInterval(interval); unsubscribe(); };
   }, []);
   // Reading the drag state in render would re-render the page at drag start and end; skipping the tick is enough.
-  return useFrozenValue(sampledNowMs);
+  // Keep displayed time frozen while offline even on local-operation terminals where edit projections remain live.
+  const last = useRef(sampledNowMs);
+  if (!offline.frozen) last.current = sampledNowMs;
+  return offline.frozen ? last.current : sampledNowMs;
 }

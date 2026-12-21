@@ -15,6 +15,7 @@ function formatDate(iso: string) {
 /** 変化点の種類を選び、記録する人の社員タグで確定する。 */
 export function ReductionChangePointDialog({
   part,
+  picker,
   selectedKind,
   pending,
   message,
@@ -22,6 +23,7 @@ export function ReductionChangePointDialog({
   onClose
 }: {
   part: SelfInspectionReductionPart | null;
+  picker?: React.ReactNode;
   selectedKind: SelfInspectionChangePointKind | null;
   pending: boolean;
   message: string | null;
@@ -62,7 +64,7 @@ export function ReductionChangePointDialog({
               </button>
             ))}
           </div>
-          {selectedKind ? <NfcPrompt>{pending ? '記録中…' : '記録する人の社員タグをタッチ'}</NfcPrompt> : null}
+          {selectedKind ? picker ?? <NfcPrompt>{pending ? '記録中…' : '記録する人の社員タグをタッチ'}</NfcPrompt> : null}
           {message ? (
             <p role="alert" className="rounded-lg border border-amber-400/40 bg-amber-500/15 px-3 py-2 text-sm text-amber-100">
               {message}

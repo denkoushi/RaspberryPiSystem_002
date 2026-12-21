@@ -258,7 +258,7 @@ it('shows arrival status on the grinding all-machine shelf and saves arrival bef
   expect(within(shelf).getByTestId('planning-shelf-tile-b')).not.toHaveClass('border-dashed');
   fireEvent.click(screen.getByRole('button', { name: '残り' }));
   expect(pending).toBeVisible();
-  expect(within(shelf).queryByTestId('planning-shelf-tile-b')).not.toBeInTheDocument();
+  expect(within(shelf).getByTestId('planning-shelf-tile-b')).toBeVisible();
   const target = screen.getByTestId('planning-gantt-bar-anchor').closest('[data-gantt-lane]')!;
   hit = [target.querySelector('[data-gantt-track]')!, target];
   fireEvent.pointerDown(pending, { button: 0, clientX: 100, clientY: 400 });

@@ -1,6 +1,8 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const mocks = vi.hoisted(() => ({
+  device: vi.fn(),
+  employee: vi.fn(),
   approverFindMany: vi.fn(),
   decisionCreate: vi.fn(),
   decisionFind: vi.fn(),
@@ -12,6 +14,8 @@ const mocks = vi.hoisted(() => ({
 
 vi.mock('../../../../lib/prisma.js', () => ({
   prisma: {
+    clientDevice: { findUnique: mocks.device },
+    employee: { findUnique: mocks.employee },
     selfInspectionReductionApprover: { findMany: mocks.approverFindMany },
     $transaction: (run: (tx: unknown) => unknown) => run({
       $executeRaw: mocks.lock,
@@ -20,7 +24,8 @@ vi.mock('../../../../lib/prisma.js', () => ({
   }
 }));
 vi.mock('../reduction-insights.service.js', () => ({ getSelfInspectionReductionInsights: mocks.getInsights }));
-vi.mock('../reduction-policy.service.js', () => ({
+vi.mock('../reduction-policy.service.js', async importOriginal => ({
+  ...await importOriginal<typeof import('../reduction-policy.service.js')>(),
   getSelfInspectionReductionPolicy: mocks.getPolicy,
   requireActiveEmployeeByTag: mocks.requireEmployee
 }));
@@ -69,6 +74,18 @@ describe('recordSelfInspectionLevelDecision', () => {
     });
     mocks.decisionFind.mockResolvedValue(null);
     mocks.decisionCreate.mockImplementation(async ({ data }) => ({ id: 'd1', decidedAt: new Date('2026-09-30T00:00:00Z'), ...data }));
+  });
+
+  it('許可端末で登録済みの削減承認者を名前で指定する', async () => {
+    mocks.device.mockResolvedValue({ selfInspectionNameAuthEnabled: true });
+    mocks.employee.mockResolvedValue({ id: 'emp-1', employeeCode: '0412', displayName: '社員A', status: 'ACTIVE' });
+    mocks.approverFindMany.mockResolvedValue([{ employeeId: 'emp-1' }]);
+    const { approverEmployeeTagUid: _tag, ...request } = input(1.33);
+    await expect(recordSelfInspectionLevelDecision({ ...request, employeeId: 'emp-1' }))
+      .resolves.toMatchObject({ approverName: '社員A' });
+    expect(mocks.decisionCreate.mock.calls[0][0].data).toMatchObject({
+      approverEmployeeId: 'emp-1', approverEmployeeCodeSnapshot: '0412', approverEmployeeNameSnapshot: '社員A'
+    });
   });
 
   it('refuses when no approver is configured', async () => {

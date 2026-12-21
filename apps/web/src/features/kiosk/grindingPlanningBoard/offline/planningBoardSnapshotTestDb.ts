@@ -43,7 +43,32 @@ export function mockSnapshotDb() {
       }
     };
   });
-  vi.mocked(openDB).mockResolvedValue({ transaction, close: vi.fn() } as unknown as Awaited<ReturnType<typeof openDB>>);
+  const outboxDevices = new Map<string, unknown>();
+  const outboxDb = {
+    get: async (_store: string, id: string) => structuredClone(outboxDevices.get(id)),
+    transaction: (_store: string, mode?: string) => {
+      const staged = new Map(outboxDevices);
+      let aborted = false;
+      return {
+        store: {
+          get: async (id: string) => structuredClone(staged.get(id)),
+          put: async (value: unknown, id: string) => { staged.set(id, structuredClone(value)); }
+        },
+        abort() { aborted = true; },
+        get done() {
+          if (!aborted && mode === 'readwrite') {
+            outboxDevices.clear();
+            staged.forEach((v, k) => outboxDevices.set(k, v));
+          }
+          return Promise.resolve();
+        }
+      };
+    },
+    close: vi.fn()
+  };
+  const snapshotDb = { transaction, close: vi.fn() };
+  vi.mocked(openDB).mockImplementation(async (name) =>
+    (name === 'kiosk-planning-board-outbox' ? outboxDb : snapshotDb) as unknown as Awaited<ReturnType<typeof openDB>>);
   const current = () => snapshots.get([...lastDisplayed.values()][0]!.current)!;
   return { snapshots, lastDisplayed, transaction, beforePut, current, digest };
 }

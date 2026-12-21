@@ -186,7 +186,7 @@ export function registerSelfInspectionRoutes(app: FastifyInstance, deps: PartMea
         return {
           authentication: await selfInspectionService.authenticateMeasurementActor(params.id, {
             employeeId: body.employeeId,
-            measurementMode: 'operator',
+            measurementMode: body.measurementMode,
             clientDeviceId
           })
         };
@@ -455,8 +455,7 @@ export function registerSelfInspectionRoutes(app: FastifyInstance, deps: PartMea
         const body = approveSelfInspectionRecordApprovalBodySchema.parse(request.body ?? {});
         const clientDeviceId = await tryGetClientDeviceId(request.headers);
         const session = await selfInspectionService.approveRecordApproval(params.id, {
-          approverEmployeeTagUid: body.approverEmployeeTagUid,
-          comment: body.comment,
+          ...body,
           clientDeviceId
         });
         return { session };

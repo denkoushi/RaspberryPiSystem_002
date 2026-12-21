@@ -7,11 +7,16 @@ import { useDScheduleMinutesReceivedDates } from '../productionSchedule/DSchedul
 import { normalizeFullMachineName } from '../productionSchedule/machineName';
 import { SeibanSearchRegister } from '../productionSchedule/SeibanSearchRegister';
 
+import { addAlternatePart, compareAlternateParts, movableAlternatePiece, type AlternatePart } from './gantt/planningBoardAlternateOrder';
 import { usePlanningBoardOffline } from './offline/planningBoardOfflineContext';
 import { formatPlanningBoardDate } from './planningBoardDateLabel';
 import { PLANNING_BOARD_KEY_CLASS } from './planningBoardKeyClass';
+import { PlanningBoardSingleResourcePicker } from './PlanningBoardSingleResourcePicker';
+import { planningBoardPair } from './planningBoardTwoMachine';
+import { resolveGrindingPlanningBoardResource } from './sortGrindingPlanningBoardItems';
 
-import type { GrindingPlanningBoardSeibanCandidate } from '@raspi-system/shared-types';
+import type { PlanningBoardAllocation } from './types';
+import type { GrindingPlanningBoardItem, GrindingPlanningBoardSeibanCandidate } from '@raspi-system/shared-types';
 
 const UNSET_MACHINE_NAME = '未設定';
 const LETTER_KEYS = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ'.split('');
@@ -26,7 +31,40 @@ function normalizeCandidateMachineName(value: string | null | undefined): string
   return normalizeFullMachineName(value);
 }
 
+type CuttingSelection = {
+  items: readonly GrindingPlanningBoardItem[];
+  allocation: PlanningBoardAllocation;
+  resources: readonly string[];
+  resourceCd: string | null;
+  resourceNameMap: Record<string, string[]>;
+  resourceLocked: boolean;
+  onResourceChange: (selection: string | null) => void;
+  alternatePartKeys: readonly string[];
+  onAlternateChange: (keys: string[], checked: boolean) => void;
+};
+
+function AlternateCheck({ label, parts, checked, onChange, disabled }: {
+  label: string;
+  parts: AlternatePart[];
+  checked: ReadonlySet<string>;
+  onChange: CuttingSelection['onAlternateChange'];
+  disabled: boolean;
+}) {
+  const count = parts.filter(part => checked.has(part.key)).length;
+  const all = count > 0 && count === parts.length;
+  return (
+    <button type="button" role="checkbox" aria-label={label} aria-checked={all || (count > 0 ? 'mixed' : false)}
+      disabled={disabled || !parts.length} onClick={() => onChange(parts.map(part => part.key), !all)}
+      className="grid h-11 w-11 shrink-0 place-items-center rounded text-amber-300 hover:bg-amber-400/10 disabled:opacity-40">
+      <span className={`grid h-6 w-6 place-items-center rounded border border-amber-400 text-sm font-bold ${count ? 'bg-amber-400 text-slate-950' : ''}`}>
+        {count && !all ? '−' : '⇄'}
+      </span>
+    </button>
+  );
+}
+
 export type PlanningBoardSeibanDrawerProps = {
+  cutting?: CuttingSelection;
   isOpen: boolean;
   registeredFseibans: readonly string[];
   selectedFseibans: ReadonlySet<string>;
@@ -42,8 +80,8 @@ export type PlanningBoardSeibanDrawerProps = {
   onToggle: (fseiban: string) => void;
   onOpenDueDetail: (fseiban: string) => void;
   dueDetailTargetFseiban?: string | null;
-  onClear: () => void;
-  onMove: (fseiban: string, direction: 'up' | 'down') => void;
+  onClear: (shown: readonly string[]) => void;
+  onMove: (fseiban: string, direction: 'up' | 'down', shown?: readonly string[]) => void;
   candidates?: readonly GrindingPlanningBoardSeibanCandidate[];
   candidatesToday?: string;
   candidatesRangeStart?: string;
@@ -64,6 +102,7 @@ function formatReceivedAt(iso: string | null): string {
 
 export function PlanningBoardSeibanDrawer({
   isOpen,
+  cutting,
   registeredFseibans,
   selectedFseibans,
   machineNameBySeiban,
@@ -91,6 +130,14 @@ export function PlanningBoardSeibanDrawer({
   const { gate } = usePlanningBoardOffline();
   const receivedDates = useDScheduleMinutesReceivedDates();
   const { run: runCandidateRegistration, pending: candidateRegistrationPending } = useSingleFlight();
+  const hasSavedChecks = Boolean(cutting?.alternatePartKeys.length);
+  const [alternateOverride, setAlternateOverride] = useState<boolean>();
+  const showAlternate = cutting?.allocation === 'alternate' && (alternateOverride ?? hasSavedChecks);
+  useEffect(() => {
+    setAlternateOverride(current => isOpen ? current ?? hasSavedChecks : undefined);
+  }, [isOpen, hasSavedChecks]);
+  const [pickerAnchor, setPickerAnchor] = useState<HTMLElement | null>(null);
+  const closePicker = useCallback(() => setPickerAnchor(null), []);
   const [query, setQuery] = useState('');
   const [registrationError, setRegistrationError] = useState<string | null>(null);
   const [selectedCandidates, setSelectedCandidates] = useState<ReadonlySet<string>>(new Set());
@@ -109,11 +156,10 @@ export function PlanningBoardSeibanDrawer({
   const listCallbacks = useRef({ onToggle, onMove });
   useLayoutEffect(() => { listCallbacks.current = { onToggle, onMove }; }, [onToggle, onMove]);
   const toggleRegisteredSeiban = useCallback((fseiban: string) => listCallbacks.current.onToggle(fseiban), []);
-  const moveRegisteredSeiban = useCallback((fseiban: string, direction: 'up' | 'down') =>
-    listCallbacks.current.onMove(fseiban, direction), []);
 
   useEffect(() => {
     if (!isOpen) {
+      setPickerAnchor(null);
       setQuery('');
       setMachineNameDigitQuery('');
       setInputTarget('machine');
@@ -250,18 +296,65 @@ export function PlanningBoardSeibanDrawer({
     </div>
   ), [candidateGroups, candidatesToday, collapsedMachineNames, orderDisabled, registeredFseibans, selectedCandidates, selectedFseibans, toggleCandidate, toggleRegisteredSeiban]);
 
-  const registeredSeibanList = useMemo(() => registeredFseibans.length > 0 ? (
+  const selection = useMemo(() => {
+    const cd = cutting?.resourceCd;
+    return cd ? planningBoardPair(cd, cutting.resources) ?? [cd] : [];
+  }, [cutting?.resourceCd, cutting?.resources]);
+  const selectResource = (resource: string) => {
+    if (resource === '全部') {
+      cutting?.onResourceChange(null);
+      closePicker();
+      return;
+    }
+    const next = selection.includes(resource) ? selection.filter(cd => cd !== resource) : [...selection, resource].slice(-2);
+    cutting?.onResourceChange(next.join('+') || null);
+  };
+  const alternate = isOpen && showAlternate && cutting;
+  const checked = useMemo(() => new Set(cutting?.alternatePartKeys), [cutting?.alternatePartKeys]);
+  const items = cutting?.items;
+  const allocation = cutting?.allocation;
+  const partsBySeiban = useMemo(() => {
+    const bySeiban = new Map<string, Map<string, AlternatePart>>();
+    if (!isOpen || !items || !allocation || (!selection.length && !showAlternate)) return bySeiban;
+    for (const item of items) {
+      const resource = resolveGrindingPlanningBoardResource(item, allocation) ?? '未設定';
+      if (selection.length && !selection.includes(resource)) continue;
+      let parts = bySeiban.get(item.fseiban);
+      if (!parts) {
+        parts = new Map();
+        bySeiban.set(item.fseiban, parts);
+      }
+      if (showAlternate && movableAlternatePiece(item, resource)) addAlternatePart(parts, item, resource);
+    }
+    return bySeiban;
+  }, [items, allocation, selection, isOpen, showAlternate]);
+
+  const shown = useMemo(() => selection.length ? registeredFseibans.filter(value => partsBySeiban.has(value)) : registeredFseibans,
+    [selection, registeredFseibans, partsBySeiban]);
+  const moveRegisteredSeiban = useCallback((fseiban: string, direction: 'up' | 'down') => {
+    if (selection.length) listCallbacks.current.onMove(fseiban, direction, shown);
+    else listCallbacks.current.onMove(fseiban, direction);
+  }, [selection, shown]);
+
+  const registeredSeibanList = useMemo(() => isOpen && registeredFseibans.length > 0 ? (
     <ol className="mt-2 overflow-hidden rounded-md border border-slate-800" aria-label="登録製番">
       {registeredFseibans.map((fseiban, index) => {
+        const visible = partsBySeiban.get(fseiban);
+        if (selection.length && !visible) return null;
+        const parts = visible ? [...visible.values()].sort(compareAlternateParts) : [];
         const selected = selectedFseibans.has(fseiban);
         return (
           <li
             key={fseiban}
-            className={`grid min-h-11 [content-visibility:auto] [contain-intrinsic-size:auto_2.75rem] grid-cols-[2rem_minmax(0,1fr)_2.75rem_2.75rem] items-center border-t border-slate-800 first:border-t-0 ${
+            className={`grid min-h-11 [content-visibility:auto] [contain-intrinsic-size:auto_2.75rem] ${alternate
+              ? 'grid-cols-[2rem_2.75rem_minmax(0,1fr)_2.75rem_2.75rem]'
+              : 'grid-cols-[2rem_minmax(0,1fr)_2.75rem_2.75rem]'} items-center border-t border-slate-800 first:border-t-0 ${
               selected ? 'bg-emerald-950 shadow-[inset_3px_0_0_#34d399]' : 'bg-slate-900'
             }`}
           >
             <span className="text-center font-mono text-xs font-semibold tabular-nums text-slate-500">{index + 1}</span>
+            {alternate && (parts.length ? <AlternateCheck label={`製番${fseiban}を交互`} parts={parts} checked={checked}
+              onChange={alternate.onAlternateChange} disabled={orderDisabled} /> : <span />)}
             <button
               type="button"
               aria-pressed={selected}
@@ -286,7 +379,7 @@ export function PlanningBoardSeibanDrawer({
               type="button"
               className={LIST_ICON_CLASS}
               aria-label={`製番${fseiban}を上へ`}
-              disabled={orderDisabled || index === 0}
+              disabled={orderDisabled || fseiban === shown[0]}
               onClick={() => moveRegisteredSeiban(fseiban, 'up')}
             >
               ↑
@@ -295,16 +388,26 @@ export function PlanningBoardSeibanDrawer({
               type="button"
               className={LIST_ICON_CLASS}
               aria-label={`製番${fseiban}を下へ`}
-              disabled={orderDisabled || index === registeredFseibans.length - 1}
+              disabled={orderDisabled || fseiban === shown.at(-1)}
               onClick={() => moveRegisteredSeiban(fseiban, 'down')}
             >
               ↓
             </button>
+            {alternate && parts.length >= 2 && parts.map(part => (
+              <div key={part.key} className="col-span-full flex min-w-0 items-center gap-2 border-t border-slate-800 pl-8 pr-3 text-xs">
+                <AlternateCheck label={`${fseiban} ${part.item.fhincd} ${part.resource}を交互`} parts={[part]} checked={checked}
+                  onChange={alternate.onAlternateChange} disabled={orderDisabled} />
+                <span className="min-w-0 flex-1 truncate text-slate-200">{part.item.fhinmei}</span>
+                <span className="truncate font-mono text-slate-300">{part.item.fhincd}</span>
+                {selection.length !== 1 && <b className="font-mono text-sky-300">{part.resource}</b>}
+                <span className="shrink-0 font-mono text-amber-200">×{part.units.size}</span>
+              </div>
+            ))}
           </li>
         );
       })}
     </ol>
-  ) : null, [registeredFseibans, selectedFseibans, machineNameBySeiban, orderDisabled, toggleRegisteredSeiban, moveRegisteredSeiban]);
+  ) : null, [isOpen, alternate, partsBySeiban, selection, shown, checked, registeredFseibans, selectedFseibans, machineNameBySeiban, orderDisabled, toggleRegisteredSeiban, moveRegisteredSeiban]);
 
   if (!isOpen) return null;
 
@@ -430,9 +533,24 @@ export function PlanningBoardSeibanDrawer({
             {hasCandidateQuery && search === deferredSearch && !candidatesLoading && !candidatesError && candidateGroups.length === 0 ? <p className="mt-2 text-xs text-slate-500">該当する候補はありません。</p> : null}
             {hasCandidateQuery ? candidateCards : null}
           </section>
-          <div className="mt-4 flex items-center justify-between gap-2">
+          <div className="mt-4 flex flex-wrap items-center justify-between gap-2">
             <span className="text-xs font-semibold text-slate-300">登録製番（OR）<span className="ml-1.5 font-normal text-slate-500">{registeredFseibans.length}</span></span>
-            <div className="flex items-center gap-1">
+            <div className="flex flex-wrap items-center gap-1">
+              {cutting && <>
+                <button type="button" aria-label="資源" aria-expanded={Boolean(pickerAnchor)} disabled={cutting.resourceLocked}
+                  className="min-h-11 rounded-md border border-sky-500 px-3 text-sm font-bold text-sky-300 disabled:opacity-50"
+                  onClick={event => setPickerAnchor(pickerAnchor ? null : event.currentTarget)}>
+                  {cutting.resourceCd ?? '資源'}
+                </button>
+                {pickerAnchor && <PlanningBoardSingleResourcePicker anchor={pickerAnchor} placement="right"
+                  resources={['全部', ...cutting.resources.filter(cd => cd !== '未設定')]} resourceCd={cutting.resourceCd}
+                  selectedResources={selection.length ? selection : ['全部']} resourceNameMap={cutting.resourceNameMap}
+                  onSelect={selectResource} onClose={closePicker} />}
+                {allocation === 'alternate' && <button type="button" aria-pressed={showAlternate} onClick={() => setAlternateOverride(!showAlternate)}
+                  className={`min-h-11 rounded-md border border-amber-400 px-3 text-sm font-bold ${showAlternate ? 'bg-amber-400 text-slate-950' : 'text-amber-300'}`}>
+                  交互
+                </button>}
+              </>}
               <button
                 type="button"
                 className="min-h-11 rounded-md px-2 text-xs font-semibold text-cyan-300 hover:bg-slate-900 hover:text-cyan-100 focus-visible:outline focus-visible:outline-2 focus-visible:outline-cyan-300 disabled:opacity-50"
@@ -447,8 +565,8 @@ export function PlanningBoardSeibanDrawer({
               <button
                 type="button"
                 className="min-h-11 rounded-md px-2 text-xs font-semibold text-slate-400 hover:bg-slate-900 hover:text-white focus-visible:outline focus-visible:outline-2 focus-visible:outline-emerald-300"
-                onClick={onClear}
-                disabled={orderDisabled}
+                onClick={() => onClear(shown)}
+                disabled={orderDisabled || (selection.length > 0 && !shown.length)}
               >
                 全て解除
               </button>

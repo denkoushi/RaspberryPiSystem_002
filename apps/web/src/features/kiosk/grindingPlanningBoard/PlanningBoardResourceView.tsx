@@ -4,6 +4,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import { INSPECTION_DRAWING_PLACE_POINTER_MOVE_THRESHOLD_PX } from '../../part-measurement/inspection-drawing/inspectionDrawingCanvasPointer';
 import { formatResourceCdWithJapaneseNames } from '../leaderOrderBoard/formatResourceCdWithJapaneseNames';
 
+import { laneAlternation } from './gantt/planningBoardAlternateOrder';
 import { usePlanningBoardOffline, useResourceViewport } from './offline/planningBoardOfflineContext';
 import { pageZoom } from './pageZoom';
 import { PlanningBoardItemTable } from './PlanningBoardItemTable';
@@ -22,6 +23,7 @@ export type PlanningBoardResourceViewProps = {
   focusedSeiban?: string | null;
   scanFocusKey?: number;
   seibanOrder: readonly string[];
+  alternatePartKeys?: readonly string[];
   resources: readonly string[];
   category?: GrindingPlanningBoardCategory;
   resourceCategories?: GrindingPlanningBoardResponse['resourceCategories'];
@@ -147,7 +149,7 @@ export function PlanningBoardResourceView({
   items,
   focusedSeiban = null,
   scanFocusKey = 0,
-  seibanOrder,
+  seibanOrder, alternatePartKeys,
   resources,
   category, resourceCategories, canMoveResource,
   resourceNameMap,
@@ -464,12 +466,12 @@ export function PlanningBoardResourceView({
       group.push(item);
       byResource.set(resource, group);
     }
-    return [...byResource.entries()]
-      .map(([resource, resourceItems]) => [
-        resource,
-        sortGrindingPlanningBoardItems(resourceItems, seibanOrder, 'resource', allocation)
-      ] as const);
-  }, [allocation, items, resources, seibanOrder]);
+    const alternate = laneAlternation({ seibanOrder, allocation, category, alternatePartKeys });
+    return [...byResource.entries()].map(([resource, resourceItems]) => {
+      const sorted = sortGrindingPlanningBoardItems(resourceItems, seibanOrder, 'resource', allocation);
+      return [resource, alternate?.(sorted, resource) ?? sorted] as const;
+    });
+  }, [allocation, items, resources, seibanOrder, category, alternatePartKeys]);
 
   const paneResources = useMemo(() => groups.map(([resource]) => resource), [groups]);
   const paneResourceSet = useMemo(() => new Set(paneResources), [paneResources]);

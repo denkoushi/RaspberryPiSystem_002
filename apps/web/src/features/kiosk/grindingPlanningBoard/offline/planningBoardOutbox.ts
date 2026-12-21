@@ -71,8 +71,10 @@ function overlaps(a: Operation, b: Operation) {
     (a.plant === b.plant && Object.keys(a.expected.laneRevisions ?? {}).some(key => b.expected.laneRevisions?.[key])));
 }
 
-function sameItemExceptRank(before: Board['items'][number], after: Board['items'][number]) {
-  if (before.alternateRank === after.alternateRank || after.version !== (before.version ?? 0) + 1) return false;
+type BoardBar = Board['items'][number] | NonNullable<Board['testBars']>[number];
+
+function sameItemExceptRank(before: BoardBar, after: BoardBar) {
+  if (before.kind !== after.kind || before.alternateRank === after.alternateRank || after.version !== (before.version ?? 0) + 1) return false;
   const ignored = new Set(['alternateRank', 'itemRevision', 'version']);
   const keys = new Set([...Object.keys(before), ...Object.keys(after)]);
   const lhs = before as unknown as Record<string, unknown>;
@@ -85,27 +87,30 @@ function sameItemExceptRank(before: Board['items'][number], after: Board['items'
 }
 
 function advance(next: Operation, prior: Operation, result: Result, base: Board) {
-  if (next.state !== 'pending' || !sameScope(next, prior)) return;
+  if (next.state !== 'pending' || next.devicePartition !== prior.devicePartition || next.siteKey !== prior.siteKey) return;
   if (!overlaps(next, prior) && !result.items.some(row => next.targetIds.includes(row.itemId))) return;
   next.dependencyIds = next.dependencyIds.filter(id => id !== prior.operationId);
   const p = next.payload;
-  const sharedLane = prior.operationType === 'resource-order' && 'laneRevisions' in p && Boolean(p.laneRevisions) &&
+  const sameLaneScope = next.plant === prior.plant && next.category === prior.category;
+  const sharedLane = sameLaneScope && prior.operationType === 'resource-order' && 'laneRevisions' in p && Boolean(p.laneRevisions) &&
     Object.entries(p.laneRevisions!).some(([key, value]) => value === prior.expected.laneRevisions?.[key]);
   if (p.sourceRevision === prior.expected.sourceRevision) p.sourceRevision = result.sourceRevision;
-  if ('laneRevisions' in p && p.laneRevisions) {
+  if (sameLaneScope && 'laneRevisions' in p && p.laneRevisions) {
     for (const [key, value] of Object.entries(p.laneRevisions)) {
       if (value === prior.expected.laneRevisions?.[key] && result.laneRevisions?.[key]) p.laneRevisions[key] = result.laneRevisions[key];
     }
   }
-  const rows = [...result.items, ...(result.testBars ?? [])];
+  const rows: BoardBar[] = [...result.items, ...(result.testBars ?? [])];
   for (const ref of next.expected.items) {
     const row = rows.find(i => i.itemId === ref.itemId);
     if (!row) continue;
     const expected = prior.expected.items.find(i => i.itemId === ref.itemId);
     const provedByExpected = Boolean(expected && expected.itemRevision === ref.itemRevision && expected.overrideVersion === ref.overrideVersion);
-    const before = !provedByExpected && sharedLane ? base.items.find(i => i.itemId === ref.itemId) : undefined;
+    const before = !provedByExpected && sharedLane
+      ? (base.items.find(i => i.itemId === ref.itemId) ?? base.testBars?.find(i => i.itemId === ref.itemId))
+      : undefined;
     const provedByLaneRankStep = Boolean(before && before.itemRevision === ref.itemRevision && before.version === ref.overrideVersion &&
-      row.kind !== 'test' && sameItemExceptRank(before, row));
+      sameItemExceptRank(before, row));
     if (!provedByExpected && !provedByLaneRankStep) continue;
     if ('targetItemId' in p && p.targetItemId === ref.itemId) {
       p.targetItemRevision = row.itemRevision;
@@ -237,12 +242,36 @@ export function createPlanningBoardOutbox(devicePartition: string, options: {
         await commit(d => {
           const base = d.bases[key];
           const rows = new Map(result.items.map(item => [item.itemId, item]));
-          const allowedResources = base.resources
-            ? new Set([...base.resources, ...(base.testBars ?? []).map(b => b.resourceCd)]) : undefined;
-          d.bases[key] = { ...base, sourceRevision: result.sourceRevision, items: base.items.map(i => rows.get(i.itemId) ?? i),
-            laneRevisions: { ...base.laneRevisions, ...result.laneRevisions },
-            testBars: result.testBars && allowedResources
-              ? result.testBars.filter(b => allowedResources.has(b.resourceCd)) : result.testBars ?? base.testBars };
+          const provedItems = new Map(op.expected.items.map(item => [item.itemId, item]));
+          const updateBoard = (target: Board, full: boolean): Board => {
+            const allowedResources = target.resources
+              ? new Set([...target.resources, ...(target.testBars ?? []).map(b => b.resourceCd)]) : undefined;
+            const nextLanes = target.laneRevisions && result.laneRevisions
+              ? Object.fromEntries(Object.entries(target.laneRevisions).map(([lane, rev]) => [
+                lane, full || rev === op.expected.laneRevisions?.[lane] ? (result.laneRevisions![lane] ?? rev) : rev
+              ]))
+              : target.laneRevisions;
+            return {
+              ...target,
+              sourceRevision: full || target.sourceRevision === op.expected.sourceRevision ? result.sourceRevision : target.sourceRevision,
+              items: target.items.map(i => {
+                const updated = rows.get(i.itemId);
+                if (!updated) return i;
+                if (full) return updated;
+                const proved = provedItems.get(i.itemId);
+                return proved && proved.itemRevision === i.itemRevision && proved.overrideVersion === i.version ? updated : i;
+              }),
+              laneRevisions: full ? { ...target.laneRevisions, ...result.laneRevisions } : nextLanes,
+              testBars: full
+                ? (result.testBars && allowedResources
+                  ? result.testBars.filter(b => allowedResources.has(b.resourceCd)) : result.testBars ?? target.testBars)
+                : target.testBars
+            };
+          };
+          for (const [otherKey, otherBoard] of Object.entries(d.bases)) {
+            if (otherKey === key) d.bases[otherKey] = updateBoard(otherBoard, true);
+            else if (otherBoard.siteKey === op.siteKey) d.bases[otherKey] = updateBoard(otherBoard, false);
+          }
           d.operations = d.operations.filter(o => o.operationId !== operationId);
           for (const next of d.operations) if (next.sequence > op.sequence) advance(next, op, result, base);
         });

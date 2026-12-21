@@ -82,6 +82,11 @@ ALLOW_SETTING_HISTORY_DROP_NOT_NULL = re.compile(
     r'(?i:ALTER)\s+(?i:COLUMN)\s+"settingHistoryId"\s+'
     r'(?i:DROP)\s+(?i:NOT)\s+(?i:NULL)$'
 )
+ALLOW_RECORD_APPROVAL_TAG_DROP_NOT_NULL = re.compile(
+    r'^(?i:ALTER)\s+(?i:TABLE)\s+"SelfInspectionRecordApproval"\s+'
+    r'(?i:ALTER)\s+(?i:COLUMN)\s+"approverEmployeeNfcTagUidSnapshot"\s+'
+    r'(?i:DROP)\s+(?i:NOT)\s+(?i:NULL)$'
+)
 ALLOW_PROCEDURE_MATERIAL_PDF_ADD_VALUE = re.compile(
     r'^(?i:ALTER)\s+(?i:TYPE)\s+"ProcedureMaterialKind"\s+'
     r"(?i:ADD)\s+(?i:VALUE)\s+'PDF'$"
@@ -115,6 +120,7 @@ ALLOW_PROCEDURE_VIDEO_LINK_SCENE_FOREIGN_KEY = re.compile(
 )
 _ALLOWED_EXACT_STATEMENTS = (
     ALLOW_SETTING_HISTORY_DROP_NOT_NULL,
+    ALLOW_RECORD_APPROVAL_TAG_DROP_NOT_NULL,
     ALLOW_PROCEDURE_MATERIAL_PDF_ADD_VALUE,
     ALLOW_PROCEDURE_MANUAL_COMMON_ADD_VALUE,
     ALLOW_KNOWLEDGE_RANK_CHECK_EXPANSION,

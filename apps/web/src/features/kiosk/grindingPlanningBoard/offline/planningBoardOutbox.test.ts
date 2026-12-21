@@ -214,3 +214,66 @@ it('marks malformed server responses as failed without infinite retries', async 
   await box.replay();
   expect(send).toHaveBeenCalledTimes(1);
 });
+
+it('advances proven item expectations and recovery bases across overlapping scheduleSource scopes', async () => {
+  const box = create();
+  const bothBoard = { ...base.board, sourceRevision: 'v1', laneRevisions: { x: 'l1' },
+    items: [{ itemId: 'a', itemRevision: 'r1', version: 1, alternateRank: 1 }] } as unknown as Confirmed['board'];
+  const generalScope = { ...base, scheduleSource: 'general' as const, board: bothBoard };
+  await box.enqueue({ ...base, board: bothBoard, targetIds: ['a'], operationType: 'rank',
+    payload: { sourceRevision: 'v1', itemId: 'a', itemRevision: 'r1', overrideVersion: 1, laneRevisions: { x: 'l1' }, alternateRank: 2 } });
+  await box.enqueue({ ...generalScope, targetIds: ['a'], operationType: 'pins',
+    payload: { sourceRevision: 'v1', items: [{ itemId: 'a', itemRevision: 'r1', overrideVersion: 1 }], pinned: true } });
+  send.mockResolvedValueOnce({
+    sourceRevision: 'v2', laneRevisions: { x: 'l2' },
+    items: [{ itemId: 'a', itemRevision: 'r2', version: 2, alternateRank: 2 }]
+  });
+  await box.replay();
+  expect(send).toHaveBeenCalledTimes(2);
+  expect(send.mock.calls[1][0].payload).toMatchObject({
+    sourceRevision: 'v2',
+    items: [{ itemId: 'a', itemRevision: 'r2', overrideVersion: 2 }]
+  });
+  expect((await box.read()).bases[scopeKey(generalScope)].items[0]).toMatchObject({ itemRevision: 'r2', version: 2 });
+});
+
+it('advances test-bar revisions shifted solely by a preceding relative reorder in a mixed lane', async () => {
+  const box = create();
+  const board = {
+    ...base.board,
+    resources: ['x'],
+    items: [
+      { itemId: 'a', itemRevision: 'ra1', version: 1, alternateRank: 1 },
+      { itemId: 'b', itemRevision: 'rb1', version: 1, alternateRank: 3 }
+    ],
+    testBars: [
+      { kind: 'test', itemId: 'test:1', itemRevision: 'rt1', version: 1, resourceCd: 'x', alternateRank: 2, minutes: 30 }
+    ]
+  } as unknown as Confirmed['board'];
+  await box.enqueue({ ...base, board, targetIds: ['a', 'b', 'test:1'], operationType: 'resource-order',
+    payload: { sourceRevision: 'v1', laneRevisions: { x: 'l1' }, itemId: 'b', itemRevision: 'rb1', overrideVersion: 1,
+      targetItemId: 'a', targetItemRevision: 'ra1', targetOverrideVersion: 1, placement: 'before' } });
+  await box.enqueue({ ...base, board, targetIds: ['b', 'a', 'test:1'], operationType: 'resource-order/bulk',
+    payload: { sourceRevision: 'v1', resourceCd: 'x', laneRevisions: { x: 'l1' }, items: [
+      { itemId: 'b', itemRevision: 'rb1', overrideVersion: 1 },
+      { itemId: 'test:1', itemRevision: 'rt1', overrideVersion: 1 },
+      { itemId: 'a', itemRevision: 'ra1', overrideVersion: 1 }
+    ] } });
+  send.mockResolvedValueOnce({
+    sourceRevision: 'v2', laneRevisions: { x: 'l2' },
+    items: [
+      { itemId: 'b', itemRevision: 'rb2', version: 2, alternateRank: 1 },
+      { itemId: 'a', itemRevision: 'ra2', version: 2, alternateRank: 2 }
+    ],
+    testBars: [
+      { kind: 'test', itemId: 'test:1', itemRevision: 'rt2', version: 2, resourceCd: 'x', alternateRank: 3, minutes: 30 }
+    ]
+  });
+  await box.replay();
+  expect(send).toHaveBeenCalledTimes(2);
+  expect(send.mock.calls[1][0].payload.items).toEqual([
+    { itemId: 'b', itemRevision: 'rb2', overrideVersion: 2 },
+    { itemId: 'test:1', itemRevision: 'rt2', overrideVersion: 2 },
+    { itemId: 'a', itemRevision: 'ra2', overrideVersion: 2 }
+  ]);
+});

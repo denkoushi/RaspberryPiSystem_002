@@ -39,9 +39,10 @@ export const Chevron = ({ direction }: { direction: keyof typeof CHEVRON_PATHS }
 
 export type ShelfSearchMode = (typeof SEARCH_MODES)[number];
 
-export function filterShelfColumns(columns: readonly SeibanShelfColumn[], remaining: boolean, searchMode: ShelfSearchMode, searchValue: string) {
+export function filterShelfColumns(columns: readonly SeibanShelfColumn[], remaining: boolean, searchMode: ShelfSearchMode, searchValue: string, unplacedOnly = false) {
   return columns.filter(column => {
-    if (remaining && !column.blinking && column.placed >= column.total) return false;
+    if (remaining && !column.blinking && (unplacedOnly ? column.placed >= column.total
+      : column.parts.every(part => part.units.every(unit => unit.every(tile => tile.item.isCompleted))))) return false;
     if (!searchValue) return true;
     const searchText = searchMode === '製番' ? column.seiban : column.modelDigits;
     return searchText.includes(searchValue);
@@ -167,7 +168,7 @@ export const PlanningBoardSeibanShelf = memo(forwardRef<HTMLDivElement, Props>(f
     const arrivalPending = !canRecord && (tile.arrivalPending || (category === 'grinding' && !tile.placed));
     const bar: GanttBar = { item: tile.item, resource: tile.resource ?? '未設定', partKey: part.key,
       arrivalPending, due: column.due, start: null, end: null, unknown: true, tone: tile.late ? 'late' : 'planned', overlaps: [], flagged: false };
-    return [tile.item.itemId, bar] as const;
+    return [tile.item.itemId, { ...bar, laneIndex: tile.laneIndex }] as const;
   })))), [columns, category, canRecordArrival, canRecordFirstProcessArrival]);
   const placedIds = useMemo(() => new Set(columns.flatMap(column => column.parts.flatMap(part => part.units.flat()
     .filter(tile => tile.placed).map(tile => tile.item.itemId)))), [columns]);
@@ -204,7 +205,7 @@ export const PlanningBoardSeibanShelf = memo(forwardRef<HTMLDivElement, Props>(f
   useLayoutEffect(() => { previousSelection.current = selectedBySeiban; }, [selectedBySeiban]);
   const highlightedBar = highlightedItemId ? bars.get(highlightedItemId) : undefined;
   const highlightedSeiban = highlightedBar && highlightedBar.item.kind !== 'test' ? highlightedBar.item.fseiban : null;
-  const visibleColumns = useMemo(() => filterShelfColumns(columns, remaining, searchMode, searchValue), [columns, remaining, searchMode, searchValue]);
+  const visibleColumns = useMemo(() => filterShelfColumns(columns, remaining, searchMode, searchValue, enteredOnly), [columns, remaining, searchMode, searchValue, enteredOnly]);
   const { viewport: shelfViewport, range: shelfWindow, reveal: revealSeiban, scrollPage } = usePlanningBoardShelfWindow(visibleColumns, open, focusedSeiban, highlightedSeiban ?? null, highlightedItemId);
   // Filtering can shorten the strip before the window measures the new content.
   const windowStart = Math.min(shelfWindow.start, visibleColumns.length);
@@ -224,7 +225,8 @@ export const PlanningBoardSeibanShelf = memo(forwardRef<HTMLDivElement, Props>(f
   // after the write controls unlock; this preserves the write queue's acknowledgement and failure paths.
   const atDestination = (bar: GanttBar, batch: Placement) => {
     if (bar.resource !== batch.resource) return false;
-    const order = [...bars.values()].filter(value => value.resource === batch.resource && !value.item.isCompleted).sort((a, b) => comparePlanningBoardBarOrder(a.item, b.item) ||
+    const order = [...bars.values()].filter(value => value.resource === batch.resource && !value.item.isCompleted).sort((a, b) =>
+      (a.laneIndex ?? Infinity) - (b.laneIndex ?? Infinity) || comparePlanningBoardBarOrder(a.item, b.item) ||
       (a.item.kind !== 'test' && b.item.kind !== 'test' ? comparePlanningBoardItemPosition(a.item, b.item) : 0));
     const index = order.findIndex(value => value.item.itemId === bar.item.itemId);
     const targetIndex = batch.targetId ? order.findIndex(value => value.item.itemId === batch.targetId) : -1;

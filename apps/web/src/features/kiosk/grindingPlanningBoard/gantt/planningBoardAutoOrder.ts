@@ -2,6 +2,7 @@ import { GRINDING_PLANNING_BOARD_DEFAULT_RESOURCE_DAILY_HOURS } from '@raspi-sys
 
 import { sortMixedPlanningBoardLane, resolveGrindingPlanningBoardSortDueDate, resolveGrindingPlanningBoardResource, sortGrindingPlanningBoardItems } from '../sortGrindingPlanningBoardItems';
 
+import { laneAlternation, type LaneSelection } from './planningBoardAlternateOrder';
 import { NO_PREDECESSORS, forwardPlanningBoardPredecessors, jstDay, nextWorkingStart, placeForward } from './planningBoardGanttLayout';
 
 import type { GanttLayout, GanttLayoutOptions } from './planningBoardGanttLayout';
@@ -16,7 +17,7 @@ export function planningBoardOrderMetrics(layout: GanttLayout, includeSetup = fa
     waitMinutes: Math.round(bars.reduce((sum, bar) => sum + (bar.start != null && bar.waitFrom != null ? Math.max(0, bar.start - bar.waitFrom) * 1440 : 0), 0)) };
 }
 
-export function planningBoardLaneOrder(options: Pick<GanttLayoutOptions, 'items' | 'testBars' | 'seibanOrder' | 'allocation' | 'laneOrder'>): Record<string, string[]> {
+export function planningBoardLaneOrder(options: LaneSelection & Pick<GanttLayoutOptions, 'items' | 'testBars' | 'laneOrder'>): Record<string, string[]> {
   const lanes: Record<string, string[]> = {};
   for (const item of sortGrindingPlanningBoardItems(options.items.filter((item) => !item.isCompleted), options.seibanOrder, 'resource', options.allocation)) {
     const resource = resolveGrindingPlanningBoardResource(item, options.allocation) ?? '未設定';
@@ -26,13 +27,16 @@ export function planningBoardLaneOrder(options: Pick<GanttLayoutOptions, 'items'
     if (!item.isCompleted && !item.deletedAt) (lanes[item.resourceCd] ??= []).push(item.itemId);
   }
   const byId = new Map<string, GrindingPlanningBoardBar>([...options.items, ...options.testBars ?? []].map((item) => [item.itemId, item]));
+  const alternate = laneAlternation(options);
   for (const [resource, lane] of Object.entries(lanes)) {
-    if (lane.some((id) => byId.get(id)?.kind === 'test')) lanes[resource] = sortMixedPlanningBoardLane(lane.map(id => byId.get(id)!)).map(item => item.itemId);
+    const members = lane.map(id => byId.get(id)!);
+    if (members.some(item => item.kind === 'test')) sortMixedPlanningBoardLane(members);
     const explicit = options.laneOrder?.[resource];
     if (explicit) {
       const ranks = new Map(explicit.map((id, index) => [id, index]));
-      lanes[resource]!.sort((a, b) => (ranks.get(a) ?? Infinity) - (ranks.get(b) ?? Infinity));
+      members.sort((a, b) => (ranks.get(a.itemId) ?? Infinity) - (ranks.get(b.itemId) ?? Infinity));
     }
+    lanes[resource] = (alternate?.(members, resource) ?? members).map(item => item.itemId);
   }
   return lanes;
 }

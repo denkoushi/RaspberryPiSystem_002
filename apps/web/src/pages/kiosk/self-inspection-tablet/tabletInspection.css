@@ -8,8 +8,8 @@
   overflow: hidden;
 }
 .tsi button { touch-action: manipulation; }
-.tsi button:disabled { opacity: .4; cursor: default; }
-.tsi [role=alert] { padding: 6px; background: #881337; color: white; }
+.tsi button:disabled, .tsi-btn:disabled { opacity: .4; cursor: default; }
+.tsi [role=alert], .tsi-gate [role=alert] { padding: 6px; background: #881337; color: white; }
 .tsi-btn {
   min-height: 44px;
   padding: 0 14px;
@@ -105,7 +105,7 @@
 .tsi-marker[data-status=ok] { background: #059669; }
 .tsi-marker[data-status=ng] { background: #b45309; }
 .tsi-marker[aria-pressed=true] { background: #0891b2; outline: 3px solid #67e8f9; }
-.tsi-gate { position: absolute; inset: 0; background: #020617d0; display: grid; place-items: center; grid-template-rows: 100%; }
+.tsi-gate { position: absolute; z-index: 30; inset: 0; background: #020617d0; display: grid; place-items: center; grid-template-rows: 100%; }
 .tsi-gate > div {
   display: grid;
   grid-template-rows: auto minmax(0, 1fr);

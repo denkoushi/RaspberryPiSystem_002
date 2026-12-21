@@ -140,11 +140,7 @@ export class SelfInspectionService {
 
   async approveRecordApproval(
     sessionId: string,
-    input: {
-      approverEmployeeTagUid: string;
-      comment?: string | null;
-      clientDeviceId?: string | null;
-    }
+    input: Parameters<typeof approveSelfInspectionRecordApproval>[1]
   ) {
     return approveSelfInspectionRecordApproval(sessionId, input);
   }

@@ -12,7 +12,10 @@ import { partition } from './planningBoardSnapshotStore';
 
 import type { Confirmed, OutboxData } from './planningBoardOutbox';
 import type { PlanningBoardWriteGate } from './planningBoardWriteGate';
-import type { PlanningBoardLocalOperationType, PlanningBoardOperation, GrindingPlanningBoardItem, GrindingPlanningBoardResponse } from '@raspi-system/shared-types';
+import type {
+  GrindingPlanningBoardItem, GrindingPlanningBoardLaneRevisions, GrindingPlanningBoardResponse,
+  PlanningBoardLocalOperationType, PlanningBoardOperation, PlanningBoardOperationRequest
+} from '@raspi-system/shared-types';
 
 async function send(op: PlanningBoardOperation, board: GrindingPlanningBoardResponse) {
   switch (op.operationType) {
@@ -167,4 +170,42 @@ export function useProjectedBoard(outbox: ReturnType<typeof usePlanningBoardOutb
   }, [localBase, board, operations, refresh]);
   const projected = useMemo(() => localBase && operations ? project(localBase, operations) : board, [board, localBase, operations]);
   return { localBase, projected };
+}
+
+export function enqueueLocalPlanningBoardWrite(params: {
+  outbox: ReturnType<typeof usePlanningBoardOutbox> | null;
+  base: Confirmed | undefined;
+  local: PlanningBoardOperationRequest;
+  dueSource: 'excel' | 'scaw' | undefined;
+  laneResources: readonly (string | null)[] | undefined;
+  laneBaseline: GrindingPlanningBoardLaneRevisions | undefined;
+  laneKey: (resource: string | null) => string;
+  itemIds: readonly string[];
+  staleError: () => unknown;
+  isCurrent: () => boolean;
+  onSaved?: () => void;
+  onFailed?: (error: unknown) => void;
+  onError: (error: unknown) => void;
+}): boolean {
+  const { outbox, base, local, dueSource, laneResources, laneBaseline, laneKey, itemIds, staleError, isCurrent, onSaved, onFailed, onError } = params;
+  if (!base || !outbox) return false;
+  const request = structuredClone(local);
+  request.payload.dueSource = dueSource;
+  if (request.operationType !== 'pins') {
+    const lanes = (laneResources ?? []).map(laneKey);
+    if (!lanes.length || lanes.some(key => !laneBaseline?.[key])) {
+      onError(staleError());
+      return false;
+    }
+    request.payload.laneCategory = base.category;
+    request.payload.laneRevisions = Object.fromEntries(lanes.map(key => [key, laneBaseline![key]]));
+  }
+  void outbox.enqueue({ ...base, ...request, targetIds: [...itemIds] }).then(() => {
+    if (isCurrent()) onSaved?.();
+  }, error => {
+    if (!isCurrent()) return;
+    onFailed?.(error);
+    onError(error);
+  });
+  return true;
 }

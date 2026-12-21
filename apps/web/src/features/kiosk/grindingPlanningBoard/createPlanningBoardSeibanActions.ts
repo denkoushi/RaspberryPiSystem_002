@@ -65,7 +65,7 @@ export function createPlanningBoardSeibanActions({
         save: async (context) => {
           const save = () => updateOrder.mutateAsync({ sourceRevision: context.sourceRevision, ...(context.expectedUncheckedFseibans ? { expectedUncheckedFseibans: context.expectedUncheckedFseibans } : {}), ...(additions ? { fseibans: additions, addByDueDate: true } : { fseibans: projectOrder(context.order) }) });
           const result = await (gate ? gate.run(save) : save());
-          return { sourceRevision: result.sourceRevision, order: result.seibanOrder, uncheckedFseibans: result.uncheckedFseibans };
+          return { sourceRevision: result.sourceRevision, order: result.seibanOrder, uncheckedFseibans: result.uncheckedFseibans, alternatePartKeys: result.alternatePartKeys };
         },
         onSaved: () => resolve(true), onDiscarded: () => resolve(false),
         onFailed: (error) => {
@@ -100,11 +100,11 @@ export function createPlanningBoardSeibanActions({
     if (!fseiban.trim()) return false;
     return addSeibans([fseiban]);
   };
-  const moveSeiban = (fseiban: string, direction: 'up' | 'down') => {
-    const visible = new Set(drawerFseibans);
+  const moveSeiban = (fseiban: string, direction: 'up' | 'down', shown: readonly string[] = drawerFseibans) => {
+    const visible = new Set(shown);
     const step = direction === 'up' ? -1 : 1;
-    const index = drawerFseibans.indexOf(fseiban);
-    if (index < 0 || !drawerFseibans[index + step]) return;
+    const index = shown.indexOf(fseiban);
+    if (index < 0 || !shown[index + step]) return;
     // Recompute the neighbour against the saved order after any pending date-based insertion.
     void persistOrder((order) => {
       const next = order.filter((value) => visible.has(value));

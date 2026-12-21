@@ -253,6 +253,8 @@ export interface GrindingPlanningBoardResponse {
   plantRegisteredFseibans?: string[];
   excelNonMachineFseibans?: string[];
   uncheckedFseibans: string[];
+  /** JSON-encoded [fseiban, fhincd, productNo, resourceCd] tuples. */
+  alternatePartKeys?: string[];
   seibanOrder: string[];
   resources: string[];
   resourceCategories?: Record<string, 'grinding' | 'cutting'>;

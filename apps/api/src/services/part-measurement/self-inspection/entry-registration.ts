@@ -278,8 +278,8 @@ export async function resolveInspectorRegistrationForSave(
   });
 
   if (!inspectorEmployeeId) {
-    if (!actor.employeeCodeSnapshot || !actor.employeeNameSnapshot || !actor.employeeNfcTagUidSnapshot) {
-      throw new ApiError(403, '有効な検査員NFC認証が必要です');
+    if (!actor.employeeCodeSnapshot || !actor.employeeNameSnapshot) {
+      throw new ApiError(403, '有効な検査員の確認が必要です');
     }
     inspectorEmployeeId = actor.employeeId;
     inspectorEmployeeCodeSnapshot = actor.employeeCodeSnapshot;

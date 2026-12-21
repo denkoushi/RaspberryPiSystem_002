@@ -69,6 +69,7 @@ export async function registerKioskConfigRoute(
       clientStatus,
       navTabOrder,
       portalHiddenTabIds,
+      selfInspectionNameAuthEnabled: client?.selfInspectionNameAuthEnabled === true,
       assemblyProcedureMail: {
         enabled: Boolean(client && env.ASSEMBLY_PROCEDURE_MAIL_DOMAIN),
         domain: client ? env.ASSEMBLY_PROCEDURE_MAIL_DOMAIN ?? null : null

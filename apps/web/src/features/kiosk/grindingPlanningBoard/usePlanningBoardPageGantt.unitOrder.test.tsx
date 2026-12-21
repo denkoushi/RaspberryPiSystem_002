@@ -28,7 +28,7 @@ vi.mock('./gantt/usePlanningBoardGantt', async () => {
   return { usePlanningBoardGantt: (options: Parameters<typeof usePlanningBoardGantt>[0]) => ({
   mode: 'forward', scale: selection.scale, capacityPending: false, dailyHoursByResource: {}, runsThroughBreaks: new Set(),
   singleResourceCd: selection.resource, singleResourceLanes: ['021', '022', '023'], resourceMinutes: undefined,
-  layout: actual.buildForwardPlanningBoardGanttLayout({ items: options.items, testBars: options.testBars, seibanOrder: options.seibanOrder,
+  layout: actual.buildForwardPlanningBoardGanttLayout({ alternatePartKeys: options.alternatePartKeys, items: options.items, testBars: options.testBars, seibanOrder: options.seibanOrder,
     resources: ['021', '022', '023'], allocation: 'alternate', view: 'resource', dailyHoursByResource: {}, today: '2026-11-11', scale: selection.scale })
 }) }; });
 const noop = () => {};
@@ -54,7 +54,7 @@ function bandFixture() {
   return { ...input, testBars: [testBar()] };
 }
 function setup(input: ReturnType<typeof fixture> & { testBars?: GrindingPlanningBoardTestBar[]; laneRevisions?: GrindingPlanningBoardLaneRevisions;
-  scheduleSource?: Options['scheduleSource'] } = fixture(), pending = new Set<string>()) {
+  alternatePartKeys?: string[]; scheduleSource?: Options['scheduleSource'] } = fixture(), pending = new Set<string>()) {
   const calls: { kind: 'order' | 'override' | 'move'; move?: GrindingPlanningBoardResourceMoveRequest['move']; sourceRevision: string; resourceCd?: string; laneRevisions?: GrindingPlanningBoardLaneRevisions;
     items: (GrindingPlanningBoardOverrideItemRequest | GrindingPlanningBoardResourceOrderBulkRequest['items'][number])[];
     resolve: (value: PlanningBoardWriteResult) => void; reject: (error: Error) => void }[] = [];
@@ -97,7 +97,7 @@ function setup(input: ReturnType<typeof fixture> & { testBars?: GrindingPlanning
       focusedFseiban: null, sortedItemsBySeiban: new Map(), view: 'resource', visibleItems: queue.items, ganttItems: queue.items,
       arrivalFilterEnabled: true, nowMs: new Date('2026-11-11T08:00:00+09:00').getTime(), ganttEnabled: true, allocation: 'alternate', category: 'cutting',
       data: { resources: input.resources, siteKey: 'test', sourceRevision: 'source-0', testBars: input.testBars, laneRevisions: input.laneRevisions } as Options['data'], registeredFseibans: input.seibans,
-      bulkReady: true, rankMutationReady: true, writeBlocked: false, writeQueue: queue, orderPreview: preview,
+      alternatePartKeys: input.alternatePartKeys, bulkReady: true, rankMutationReady: true, writeBlocked: false, writeQueue: queue, orderPreview: preview,
       resourceOrderHistory: history, historyScope: 'unit', currentItemsRef,
       hasPendingSeiban: (seiban, wholeOnly) => pending.has(seiban) || queue.hasPendingSeiban(seiban, wholeOnly), enqueueWrite: queue.enqueue,
       updateResourceMoveAsync: saveMove as Options['updateResourceMoveAsync'],
@@ -133,6 +133,63 @@ function setup(input: ReturnType<typeof fixture> & { testBars?: GrindingPlanning
 beforeEach(() => { selection.resource = '021'; selection.scale = 14; vi.clearAllMocks(); });
 
 describe('unit order preview and writes', () => {
+  function alternatingFixture() {
+    const input = fixture(5);
+    input.seibans = ['A', 'B', 'X'];
+    input.items = input.items.map((item, index) => {
+      const part = ['A', 'A', 'B', 'B', 'X'][index]!;
+      return { ...item, fseiban: part, fhincd: part, productNo: part, parentItemId: part,
+        piecePosition: index % 2 + 1, itemId: part + (index % 2 + 1) };
+    });
+    return { ...input, alternatePartKeys: ['B', 'A'].map(id => JSON.stringify([id, id, id, '021'])) };
+  }
+
+  it('maps the displayed test insertion after B1 to the same stored slot after A2', async () => {
+    const input = alternatingFixture();
+    const h = setup(input);
+    const made = { ...testBar(), alternateRank: 3 };
+    api.create.mockResolvedValueOnce({ sourceRevision: 'created', testBar: made, testBars: [made], items: [] });
+    const controls = h.result.current.page.gantt.testBarControls;
+    expect(controls.insertionLane!('021').map(item => item.itemId)).toEqual(['A1', 'B1', 'A2', 'B2', 'X1']);
+    await act(async () => { await controls.create('021', 30, input.items[2]!); });
+    expect(api.create.mock.calls[0]![0].afterItem.itemId).toBe('A2');
+    h.unmount();
+  });
+
+  it('uses the displayed alternating lane for the toolbar comparison, drop, save and undo', async () => {
+    const input = alternatingFixture();
+    const h = setup(input);
+    const shown = () => h.result.current.page.ganttLayout.groups[0]!.rows[0]!.bars.map(bar => bar.item.itemId);
+    const initial = ['A1', 'B1', 'A2', 'B2', 'X1'];
+    expect(shown()).toEqual(initial);
+    act(() => h.result.current.page.proposeResourceOrder());
+    const preview = h.result.current.preview!;
+    expect(preview.current['021']).toEqual(initial);
+    expect(preview.proposal['021']).toEqual(shown());
+    expect(preview.before).toEqual(preview.after);
+    act(() => h.result.current.setPreview(null));
+    act(() => { h.result.current.page.reorderAlternate!(input.items[4]!, input.items[2]!, 'before'); });
+    expect(shown()).toEqual(initial);
+    expect(h.calls).toHaveLength(0);
+    expect(h.notify).toHaveBeenCalledWith('交互の順を変えるには対象部品のチェックを外してください。', 'error');
+    act(() => { h.result.current.page.reorderAlternate!(input.items[4]!, input.items[0]!, 'before'); });
+    const dropped = ['X1', 'A1', 'B1', 'A2', 'B2'];
+    expect(shown()).toEqual(dropped);
+    expect(h.calls[0]!.items.map(item => item.itemId)).toEqual(dropped);
+    await h.acknowledge(0);
+    expect(shown()).toEqual(dropped);
+    // Stored ranks now match the displayed order, but the checked block must still stay intact.
+    h.notify.mockClear();
+    act(() => { h.result.current.page.reorderAlternate!(input.items[4]!, input.items[2]!, 'before'); });
+    expect(h.notify).toHaveBeenCalledWith('交互の順を変えるには対象部品のチェックを外してください。', 'error');
+    expect(h.calls).toHaveLength(1);
+    act(() => h.result.current.page.undoResourceOrder());
+    expect(h.calls[1]!.items.map(item => item.itemId)).toEqual(initial);
+    await h.acknowledge(1);
+    expect(shown()).toEqual(initial);
+    h.unmount();
+  });
+
   it.each(['round', 'balance'] as const)('shares the initial layout and metrics without a third build (%s)', method => {
     selection.resource = '021+022';
     const h = setup(bandFixture());

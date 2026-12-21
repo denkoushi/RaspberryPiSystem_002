@@ -120,8 +120,9 @@ export async function updateSelfInspectionReductionPolicy(
   return data;
 }
 
-export async function addSelfInspectionReductionApprover(payload: {
-  employeeTagUid: string;
+type ReductionEmployee = { employeeTagUid: string } | { employeeId: string };
+
+export async function addSelfInspectionReductionApprover(payload: ReductionEmployee & {
   accessPassword: string;
 }): Promise<SelfInspectionReductionApprover[]> {
   const { data } = await api.post<{ approvers: SelfInspectionReductionApprover[] }>(`${BASE}/approvers`, payload);
@@ -140,7 +141,7 @@ export async function removeSelfInspectionReductionApprover(payload: {
 }
 
 export async function recordSelfInspectionChangePoint(
-  payload: SelfInspectionReductionPartKey & { kind: SelfInspectionChangePointKind; employeeTagUid: string }
+  payload: SelfInspectionReductionPartKey & { kind: SelfInspectionChangePointKind } & ReductionEmployee
 ) {
   const { data } = await api.post<{ changePoint: { id: string } }>(`${BASE}/change-points`, payload);
   return data.changePoint;
@@ -152,8 +153,7 @@ export async function recordSelfInspectionLevelDecision(
     expectedTarget: SelfInspectionReductionLevel;
     periodDays: SelfInspectionReductionPeriodDays;
     cpkThreshold: number;
-    approverEmployeeTagUid: string;
-  }
+  } & ({ approverEmployeeTagUid: string } | { employeeId: string })
 ): Promise<SelfInspectionLevelDecisionResult> {
   const { data } = await api.post<{ decision: SelfInspectionLevelDecisionResult }>(`${BASE}/decisions`, payload);
   return data.decision;

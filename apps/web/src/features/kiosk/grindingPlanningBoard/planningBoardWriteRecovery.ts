@@ -5,7 +5,7 @@ import type { GrindingPlanningBoardLaneRevisions, GrindingPlanningBoardResponse 
 
 export const PLANNING_BOARD_REFRESH_TIMEOUT_MS = 30_000;
 
-export type RefreshedPlanningBoard = Pick<GrindingPlanningBoardResponse, 'items' | 'sourceRevision'> &
+export type RefreshedPlanningBoard = Pick<GrindingPlanningBoardResponse, 'items' | 'sourceRevision'> & { alternatePartKeys?: string[] } &
   Partial<Pick<GrindingPlanningBoardResponse, 'laneRevisions' | 'testBars' | 'nextTestBarSequence' |
     'registeredFseibans' | 'uncheckedFseibans' | 'excelNonMachineFseibans'>>;
 

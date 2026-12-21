@@ -473,7 +473,8 @@ export const selfInspectionMeasurementActorAuthenticationBodySchema = z.object({
 });
 
 export const selfInspectionMeasurementActorNameBodySchema = z.object({
-  employeeId: z.string().guid()
+  employeeId: z.string().guid(),
+  measurementMode: z.enum(['operator', 'inspector']).default('operator')
 }).strict();
 
 export const selfInspectionResetSessionBodySchema = z.object({
@@ -556,9 +557,11 @@ export const resolveSelfInspectionRecordApprovalApproverBodySchema = z.object({
 });
 
 export const approveSelfInspectionRecordApprovalBodySchema = z.object({
-  approverEmployeeTagUid: z.string().min(1).max(200),
   comment: z.string().max(500).optional().nullable()
-});
+}).and(z.xor([
+  z.object({ approverEmployeeTagUid: z.string().min(1).max(200) }),
+  z.object({ employeeId: z.string().guid() })
+]));
 
 export const selfInspectionRegistrationPolicyBodySchema = z.object({
   requireMeasuringInstrumentTag: z.boolean(),

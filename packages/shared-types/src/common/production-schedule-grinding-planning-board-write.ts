@@ -214,11 +214,14 @@ export interface GrindingPlanningBoardSeibanChecksRequest {
   expectedUncheckedFseibans?: string[];
   sourceRevision: string;
   uncheckedFseibans: string[];
+  /** When present only these parts change. Board visibility is preserved. */
+  alternateChange?: { keys: string[]; checked: boolean };
 }
 
 export interface GrindingPlanningBoardSeibanChecksResponse {
   sourceRevision: string;
   uncheckedFseibans: string[];
+  alternatePartKeys?: string[];
 }
 
 export interface GrindingPlanningBoardResourceCapacityRequest {

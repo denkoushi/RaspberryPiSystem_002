@@ -848,6 +848,31 @@ describe('grinding planning board arrival', () => {
 describe('planning board seiban checks', () => {
   afterEach(() => mocks.updateChecks.mockReset());
   const url = '/kiosk/production-schedule/grinding-planning-board/seiban-checks';
+  const key = JSON.stringify(['A', 'P', '', '099']);
+  it('passes the validated alternate change to the authenticated board', async () => {
+    const app = await createApp(async () => ({ id: 'device-1' }));
+    const payload = { sourceRevision: 'current', uncheckedFseibans: [], alternateChange: { keys: [key], checked: true } };
+    const result = { sourceRevision: 'next', uncheckedFseibans: [], alternatePartKeys: [key] };
+    mocks.updateChecks.mockResolvedValue(result);
+    try {
+      const response = await app.inject({ method: 'PUT', url, payload });
+      expect(response.statusCode).toBe(200);
+      expect(response.json()).toEqual(result);
+      expect(mocks.updateChecks).toHaveBeenCalledWith({ ...payload, siteKey: 'site-a' });
+    } finally { await app.close(); }
+  });
+  it.each([
+    { keys: [], checked: true }, { keys: [key], checked: 'false' }, { keys: ['invalid'], checked: true },
+    { keys: ['["A","P",""]'], checked: false }, { keys: ['["A","P","",""]'], checked: true },
+    { keys: ['[" A","P","","021"]'], checked: true }
+  ])('rejects invalid alternate changes %j', async alternateChange => {
+    const app = await createApp(async () => ({ id: 'device-1' }));
+    try {
+      const payload = { sourceRevision: 'current', uncheckedFseibans: [], alternateChange };
+      expect((await app.inject({ method: 'PUT', url, payload })).statusCode).toBe(400);
+      expect(mocks.updateChecks).not.toHaveBeenCalled();
+    } finally { await app.close(); }
+  });
   it('writes checks using the authenticated board scope', async () => {
     const auth = vi.fn(async () => ({ id: 'device-1' }));
     const app = await createApp(auth);

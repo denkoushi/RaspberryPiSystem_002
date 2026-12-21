@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 
 import { usePlanningBoardOffline } from './offline/planningBoardOfflineContext';
+import { enqueueLocalPlanningBoardWrite } from './offline/usePlanningBoardOutbox';
 import { planningBoardItemResource } from './planningBoardItemResource';
 import { isOlderPlanningBoardRevision, parsePlanningBoardRevision } from './planningBoardPageModel';
 import { PieceOperationBlockedError, withPieceOpResult } from './planningBoardPieceOps';
@@ -15,7 +16,7 @@ import type { RefreshedPlanningBoard } from './planningBoardWriteRecovery';
 import type { PlanningBoardOperationRequest, GrindingPlanningBoardTestBar, GrindingPlanningBoardItem, GrindingPlanningBoardLaneRevisions, GrindingPlanningBoardCategory, SessakuPiecesMutationResponse } from '@raspi-system/shared-types';
 
 export type PlanningBoardDisplayItem = GrindingPlanningBoardItem & { pendingSpecialDue?: 'today' | 'overnight' | null };
-export type PlanningBoardWriteDisplay = { items: PlanningBoardDisplayItem[]; order: string[]; uncheckedFseibans: string[] };
+export type PlanningBoardWriteDisplay = { items: PlanningBoardDisplayItem[]; order: string[]; alternatePartKeys?: string[]; uncheckedFseibans: string[] };
 type MountTiming = { itemId: string; expectedCountingStartedAt: string; countingStartedAt: string };
 export type PlanningBoardWriteResult = {
   mountTiming?: MountTiming;
@@ -27,6 +28,7 @@ export type PlanningBoardWriteResult = {
   awaitItemRefresh?: boolean;
   order?: string[];
   uncheckedFseibans?: string[];
+  alternatePartKeys?: string[];
   sourceRevision?: string;
   laneRevisions?: GrindingPlanningBoardLaneRevisions;
 };
@@ -69,6 +71,7 @@ type Options = {
   items: GrindingPlanningBoardItem[];
   order: string[];
   uncheckedFseibans?: string[];
+  alternatePartKeys?: string[];
   sourceRevision: string;
   snapshotId?: string;
   laneRevisions?: GrindingPlanningBoardLaneRevisions;
@@ -88,7 +91,7 @@ const createState = (options: Options) => ({ scope: options.scope, writes: [] as
   refreshDependencies: [] as Array<(write: PlanningBoardWrite) => boolean>,
   refreshed: undefined as { board: RefreshedPlanningBoard; viewed: Options } | undefined,
   saving: false, unreadSaves: new Set<string>(),
-  confirmedOrder: null as null | { order: string[]; uncheckedFseibans: string[]; sourceRevision: string; stale: Set<string> },
+  confirmedOrder: null as null | { order: string[]; alternatePartKeys?: string[]; uncheckedFseibans: string[]; sourceRevision: string; stale: Set<string> },
   sourceRevision: options.sourceRevision, savedRevision: undefined as string | undefined, staleRevisions: new Set<string>(),
   awaitingItems: new Map<string, { items: GrindingPlanningBoardItem[]; sourceRevision: string; stale: Map<string, Set<string>> }>(),
   blockedAt: null as null | { items: GrindingPlanningBoardItem[]; sourceRevision: string }, running: false, blocked: false });
@@ -230,7 +233,7 @@ export function usePlanningBoardWriteQueue(options: Options) {
   const previousDisplay = useRef<{ scope: string; items: PlanningBoardDisplayItem[] } | undefined>(undefined);
   const display = useMemo(() => {
     const current = state.current;
-    if (current.scope !== options.scope) return { items: options.items, order: options.order, uncheckedFseibans: options.uncheckedFseibans ?? [] };
+    if (current.scope !== options.scope) return { items: options.items, order: options.order, alternatePartKeys: options.alternatePartKeys, uncheckedFseibans: options.uncheckedFseibans ?? [] };
     const sourceItems = read?.items ?? options.items;
     // With nothing saved locally, the source list is already the projection;
     // keeping its identity also lets sharePlanningBoardItems return at once.
@@ -242,6 +245,7 @@ export function usePlanningBoardWriteQueue(options: Options) {
         return applySavedMountTiming(base, current.mountTimings.get(item.itemId));
       }),
       order: current.confirmedOrder?.order ?? read?.registeredFseibans ?? options.order,
+      alternatePartKeys: current.confirmedOrder?.alternatePartKeys ?? (read ? read.alternatePartKeys : options.alternatePartKeys),
       uncheckedFseibans: current.confirmedOrder?.uncheckedFseibans ?? read?.uncheckedFseibans ?? read?.excelNonMachineFseibans ?? options.uncheckedFseibans ?? []
     };
     for (const write of current.writes) result = write.apply(result);
@@ -251,7 +255,7 @@ export function usePlanningBoardWriteQueue(options: Options) {
     }
     return result;
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [options.scope, options.items, options.order, options.uncheckedFseibans, read, revision]);
+  }, [options.scope, options.items, options.order, options.uncheckedFseibans, options.alternatePartKeys, read, revision]);
   useLayoutEffect(() => { previousDisplay.current = { scope: options.scope, items: display.items }; }, [options.scope, display.items]);
 
   const testBarTiming = useMemo(() => ({
@@ -326,27 +330,13 @@ export function usePlanningBoardWriteQueue(options: Options) {
       return false;
     }
     if (local) {
-      const base = latest.current.localBase;
-      if (!base || !outbox) return false;
-      const request = structuredClone(local);
-      request.payload.dueSource = latest.current.dueSource;
-      if (request.operationType !== 'pins') {
-        const lanes = (write.laneResources ?? []).map(laneKey);
-        if (!lanes.length || lanes.some(key => !laneBaseline?.[key])) {
-          latest.current.onError(staleWrite());
-          return false;
-        }
-        request.payload.laneCategory = base.category;
-        request.payload.laneRevisions = Object.fromEntries(lanes.map(key => [key, laneBaseline![key]]));
-      }
-      void outbox.enqueue({ ...base, ...request, targetIds: [...write.itemIds] }).then(() => {
-        if (mounted.current && current === state.current) write.onSaved?.({}, new Map());
-      }, error => {
-        if (!mounted.current || current !== state.current) return;
-        write.onFailed?.(error);
-        (write.reportFailure ?? latest.current.onError)(error);
+      return enqueueLocalPlanningBoardWrite({
+        outbox, base: latest.current.localBase, local, dueSource: latest.current.dueSource,
+        laneResources: write.laneResources, laneBaseline, laneKey, itemIds: write.itemIds, staleError: staleWrite,
+        isCurrent: () => mounted.current && current === state.current,
+        onSaved: () => write.onSaved?.({}, new Map()), onFailed: write.onFailed,
+        onError: write.reportFailure ?? latest.current.onError
       });
-      return true;
     }
     current.writes.push(queued);
     // Read again after the independent save so an older GET cannot clear its acknowledgement.
@@ -512,7 +502,10 @@ export function usePlanningBoardWriteQueue(options: Options) {
               const stale = new Set([...current.staleRevisions, ...(current.confirmedOrder?.stale ?? [])]);
               stale.add(requestRevision);
               if (current.confirmedOrder) stale.add(current.confirmedOrder.sourceRevision);
-              current.confirmedOrder = { order: result.order ?? current.confirmedOrder?.order ?? next.viewedOrder,
+              current.confirmedOrder = {
+                alternatePartKeys: result.alternatePartKeys ?? current.confirmedOrder?.alternatePartKeys ??
+                  (current.refreshed ? current.refreshed.board.alternatePartKeys : latest.current.alternatePartKeys),
+                order: result.order ?? current.confirmedOrder?.order ?? next.viewedOrder,
                 uncheckedFseibans: result.uncheckedFseibans ?? current.confirmedOrder?.uncheckedFseibans ?? latest.current.uncheckedFseibans ?? [],
                 sourceRevision: current.sourceRevision, stale };
             }
@@ -618,7 +611,7 @@ export function usePlanningBoardWriteQueue(options: Options) {
     if (read) return recover(current, undefined, read);
     if (current.blocked || current.recovery) return false;
     const viewed = latest.current;
-    acceptBoard(current, { items: viewed.items, registeredFseibans: viewed.order, uncheckedFseibans: viewed.uncheckedFseibans,
+    acceptBoard(current, { items: viewed.items, registeredFseibans: viewed.order, alternatePartKeys: viewed.alternatePartKeys, uncheckedFseibans: viewed.uncheckedFseibans,
       sourceRevision: viewed.sourceRevision, laneRevisions: viewed.laneRevisions });
     return true;
   }, [acceptBoard, recover]);
