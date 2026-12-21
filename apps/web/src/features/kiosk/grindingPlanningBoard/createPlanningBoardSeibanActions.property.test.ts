@@ -51,3 +51,32 @@ it('shows the plant seibans and a pending registration the server has not classi
   expect(plantDrawerFseibans([...order, 'NEW'], drawer, order)).toEqual([...drawer, 'NEW']);
   expect(plantDrawerFseibans(order, undefined, order)).toEqual(order);
 });
+
+it('moves to the global top in a single guarded write, projecting again on the confirmed order', async () => {
+  const writes: PlanningBoardWrite[] = [];
+  const mutateAsync = vi.fn().mockResolvedValue({ sourceRevision: 'new' });
+  const actions = createPlanningBoardSeibanActions({
+    data: {}, scopeReady: true, allocation: 'alternate', writeBlocked: false,
+    registeredFseibans: order, drawerFseibans: drawer, setOrderRegistrationError: vi.fn(),
+    enqueueWrite: (write: PlanningBoardWrite) => { writes.push(write); return true; },
+    updateOrder: { mutateAsync }
+  } as unknown as Parameters<typeof createPlanningBoardSeibanActions>[0]);
+  actions.moveSeiban('S1', 'top');
+  actions.moveSeiban('missing', 'top');
+  actions.moveSeiban('S3', 'top', ['S3']);
+  expect(writes).toHaveLength(1);
+  const [write] = writes;
+  expect(write).toMatchObject({ order: true, guardOrder: true });
+  const apply = (order: string[]) => write.apply({ order, items: [], uncheckedFseibans: [] }).order;
+  expect(apply(order)).toEqual(['S3', 'S1', 'M1', 'M2', 'S2', 'M3']);
+  await write.save({ order: ['NEW', ...order], sourceRevision: 'old', expectedUncheckedFseibans: ['S3'],
+    item: item => item, laneGuard: () => ({}) });
+  expect(mutateAsync).toHaveBeenCalledTimes(1);
+  expect(mutateAsync).toHaveBeenCalledWith({ sourceRevision: 'old', expectedUncheckedFseibans: ['S3'],
+    fseibans: ['S3', 'NEW', 'S1', 'M1', 'M2', 'S2', 'M3'] });
+  fc.assert(fc.property(fc.shuffledSubarray(order), current => {
+    const moved = apply(current);
+    expect(moved).toEqual(current.includes('S3') ? ['S3', ...current.filter(value => value !== 'S3')] : current);
+    expect(apply(moved)).toEqual(moved);
+  }));
+});

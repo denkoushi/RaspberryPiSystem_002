@@ -102,7 +102,14 @@ export function createPlanningBoardSeibanActions({
     if (!fseiban.trim()) return false;
     return addSeibans([fseiban]);
   };
-  const moveSeiban = (fseiban: string, direction: 'up' | 'down', shown: readonly string[] = drawerFseibans) => {
+  const moveSeiban = (fseiban: string, direction: 'up' | 'down' | 'top', shown: readonly string[] = drawerFseibans) => {
+    if (direction === 'top') {
+      if (registeredFseibans.indexOf(fseiban) <= 0) return;
+      void persistOrder((order) => order.indexOf(fseiban) <= 0
+        ? order
+        : [fseiban, ...order.filter(value => value !== fseiban)]);
+      return;
+    }
     const visible = new Set(shown);
     const step = direction === 'up' ? -1 : 1;
     const index = shown.indexOf(fseiban);
