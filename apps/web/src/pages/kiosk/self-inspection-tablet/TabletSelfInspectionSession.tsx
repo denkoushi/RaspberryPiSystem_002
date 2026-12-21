@@ -1,4 +1,3 @@
-import { WorkerPicker } from './WorkerPicker';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useParams } from 'react-router-dom';
 
@@ -17,6 +16,7 @@ import { useSelfInspectionSessionContext } from '../useSelfInspectionSessionCont
 
 import { TabletMeasurementInput } from './TabletMeasurementInput';
 import { TabletSessionDrawing } from './TabletSessionDrawing';
+import { WorkerPicker } from './WorkerPicker';
 
 import './tabletInspection.css';
 

@@ -75,7 +75,7 @@ vi.mock('../../api/hooks', async () => {
   const actual = await vi.importActual<typeof import('../../api/hooks')>('../../api/hooks');
   return {
     ...actual,
-    useKioskConfig: () => ({ data: { selfInspectionNameAuthEnabled: apiMocks.nameEnabled() } }),
+    useKioskConfig: () => ({ data: apiMocks.nameEnabled() }),
     useKioskEmployees: () => ({ data: [
       { id: 'employee-1', displayName: '検査 太郎', department: '製造部', section: '機械課' },
       { id: 'employee-2', displayName: '別拠点', department: '仙台 製造部', section: '機械課' },
@@ -164,7 +164,7 @@ const basePath = '/kiosk/part-measurement/self-inspection';
 let serverSession: SelfInspectionSessionDetailDto;
 let queryClient: QueryClient;
 
-function pageTree(path = `${basePath}/sessions/session-1`, dock = false) {
+function pageTree(path = `${basePath}/sessions/session-1`, dock = false, nameAuthDevice?: boolean) {
   return (
     <QueryClientProvider client={queryClient}>
       <MemoryRouter initialEntries={[path]}>
@@ -183,7 +183,7 @@ function pageTree(path = `${basePath}/sessions/session-1`, dock = false) {
           <Route path={`${basePath}/start`} element={<KioskSelfInspectionSessionPage />} />
           <Route path={`${basePath}/sessions/:sessionId`} element={<KioskSelfInspectionSessionPage />} />
           <Route path={`${basePath}/sessions/:sessionId/inspector`} element={<>
-            <KioskSelfInspectionSessionPage mode="inspector" />
+            <KioskSelfInspectionSessionPage mode="inspector" nameAuthDevice={nameAuthDevice} />
             <Link to={`${basePath}/sessions/session-1/inspector`}>元の検査を開く</Link>
           </>} />
         </Routes>
@@ -890,6 +890,14 @@ describe('KioskSelfInspectionSessionPage characterization', () => {
     fireEvent.click(screen.getByRole('button', { name: '測定を終了' }));
     expect(screen.getByRole('heading', { name: '自主検査', exact: true })).toBeInTheDocument();
     expect(apiMocks.complete).not.toHaveBeenCalled();
+  });
+
+  it('設定取得前でもルートで名前確認を指定した検査員には名簿を表示する', async () => {
+    apiMocks.nameEnabled.mockReturnValue(undefined);
+    render(pageTree(`${basePath}/sessions/session-1/inspector`, false, true));
+    await settle();
+    expect(screen.getByRole('button', { name: '検査 太郎' })).toBeInTheDocument();
+    expect(screen.queryByText('検査員NFCタグをスキャン')).toBeNull();
   });
 
   it('許可端末では拠点と機械課で絞った名簿から検査員を確認する', async () => {

@@ -1,8 +1,6 @@
 import clsx from 'clsx';
 
 import { useKioskConfig } from '../../api/hooks';
-import { WorkerPicker } from './self-inspection-tablet/WorkerPicker';
-
 import { ConfirmDialog } from '../../components/ui/ConfirmDialog';
 import { InspectionDrawingCanvas, InspectionDrawingPointSummaryList, InspectionDrawingValuePanel, inspectionDrawingCanvasColumnClassName } from '../../features/part-measurement/inspection-drawing';
 import { SelfInspectionAutosaveBadge } from '../../features/part-measurement/SelfInspectionAutosaveBadge';
@@ -19,14 +17,15 @@ import { selfInspectionDrawingZoomEnabled } from '../../features/part-measuremen
 import { SelfInspectionSessionHeader } from '../../features/part-measurement/SelfInspectionSessionHeader';
 import { useSelfInspectionPath } from '../../features/part-measurement/selfInspectionTabletRoutes';
 
+import { WorkerPicker } from './self-inspection-tablet/WorkerPicker';
 import { useSelfInspectionSessionActions } from './useSelfInspectionSessionActions';
 import { useSelfInspectionSessionContext } from './useSelfInspectionSessionContext';
 
 import type { SelfInspectionSessionPageProps } from './useSelfInspectionSessionContext';
 
 export function KioskSelfInspectionSessionPage(props: SelfInspectionSessionPageProps) {
-  const config = useKioskConfig();
-  const byName = props.mode === 'inspector' && config.data?.selfInspectionNameAuthEnabled === true;
+  const nameEnabled = useKioskConfig({ select: config => config.selfInspectionNameAuthEnabled === true }).data;
+  const byName = props.nameAuthDevice ?? (props.mode === 'inspector' && nameEnabled === true);
   const sessionContext = useSelfInspectionSessionContext({ ...props, nameAuthDevice: byName });
   const pathFor = useSelfInspectionPath();
   const {

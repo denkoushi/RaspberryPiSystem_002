@@ -2,9 +2,9 @@ import { useMutation } from '@tanstack/react-query';
 import { useMemo, useState } from 'react';
 
 import { api, getResolvedClientKey, type SelfInspectionMeasurementActorAuthenticationDto } from '../../../api/client';
+import { getApiErrorMessage } from '../../../api/errors';
 import { useKioskEmployees } from '../../../api/hooks';
 import { useKioskPlant } from '../../../features/kiosk/plant/useKioskPlant';
-import { getApiErrorMessage } from '../../../api/errors';
 
 import './tabletInspection.css';
 
@@ -32,8 +32,7 @@ export function WorkerPicker(props: {
     return matches?.length ? matches : employees.data;
   }, [employees.data, plant]);
   const confirm = useMutation({
-    mutationFn: async (employeeId: string) => {
-      if (inline) throw new Error('測定セッションが必要です');
+    mutationFn: inline ? undefined : async (employeeId: string) => {
       const { data } = await api.post<{ authentication: Authentication }>(
         `/part-measurement/self-inspection/sessions/${props.sessionId}/measurement-actor-name-authentications`,
         inspector ? { employeeId, measurementMode: 'inspector' } : { employeeId }
@@ -50,7 +49,7 @@ export function WorkerPicker(props: {
   </div>;
   if (inline) return <div className="grid gap-2">
     {choices}
-    {props.onCancel && <button type="button" className="tsi-btn" disabled={props.pending} onClick={props.onCancel}>やめる</button>}
+    {props.onCancel && <button type="button" className="tsi-btn text-white" disabled={props.pending} onClick={props.onCancel}>やめる</button>}
   </div>;
   return <div className="tsi-gate">
     <div>

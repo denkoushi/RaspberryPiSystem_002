@@ -43,9 +43,10 @@ import {
   KIOSK_SELF_INSPECTION_RECORD_APPROVALS_PATH,
   KIOSK_SELF_INSPECTION_REDUCTION_PATH
 } from '../../features/part-measurement/selfInspectionRoutes';
-import { WorkerPicker } from './self-inspection-tablet/WorkerPicker';
-import { useSelfInspectionPath } from '../../features/part-measurement/selfInspectionTabletRoutes';
+import { tabletInspectionPath, useSelfInspectionPath } from '../../features/part-measurement/selfInspectionTabletRoutes';
 import { useNfcStream } from '../../hooks/useNfcStream';
+
+import { WorkerPicker } from './self-inspection-tablet/WorkerPicker';
 
 import type { SelfInspectionChangePointKind, SelfInspectionReductionPeriodDays } from '../../api/client';
 
@@ -68,8 +69,9 @@ const PROCESS_OPTIONS: ReadonlyArray<{ value: ReductionProcessFilter; label: str
  */
 export function KioskSelfInspectionReductionPage() {
   const location = useLocation();
-  const byName = useKioskConfig().data?.selfInspectionNameAuthEnabled === true;
   const pathFor = useSelfInspectionPath();
+  const nameEnabled = useKioskConfig({ select: config => config.selfInspectionNameAuthEnabled === true }).data;
+  const byName = pathFor === tabletInspectionPath || nameEnabled === true;
   const [periodDays, setPeriodDays] = useState<SelfInspectionReductionPeriodDays>(90);
   const [process, setProcess] = useState<ReductionProcessFilter>('all');
   const [query, setQuery] = useState('');
