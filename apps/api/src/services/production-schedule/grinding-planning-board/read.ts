@@ -1,16 +1,16 @@
+import { surfaceFields, findLslhSurface, findPlacementByProductNo, findLatestVerifyMatchByProductNo } from './arrival-lookups.js';
 import { getSendaiResourceCds } from '../resource-master.service.js';
-import { boardLaneRevisions } from './lane-revisions.js';
+import { boardLaneRevisions, resourceSeibanOrder } from './lane-revisions.js';
 import { readScheduleRowPresence } from '../schedule-row-presence.service.js';
 import { readMissingStandardHoursBoardRows, type MissingStandardHoursBoardRow } from '../missing-standard-hours-process.js';
 import { readPlanningTestBars } from './test-bars.js';
-import { isLaterProcessOrder } from '../process-order.js';
 import { findDepartmentMasterEntries } from '../../department-master/department-master-lookup.js';
 import { findWaitingPlanningPairItemIds, planningPairPartners, readPlanningPairs } from './pairs.js';
 import { getGrindingPlanningBoardResourceCapacity } from '../grinding-planning-board-resource-capacity.service.js';
 import { readScheduleSourceExcludedFseibans, withScheduleSourceWhere } from './schedule-source.js';
 import { getGrindingPlanningBoardResourceMinutes } from '../grinding-planning-board-resource-minutes.service.js';
 import { Prisma } from '@prisma/client';
-import { LSLH_SURFACE_PROCESS_CODES, PRODUCTION_SCHEDULE_DASHBOARD_ID, PRODUCTION_SCHEDULE_FKOJUNST_STATUS_MAIL_DASHBOARD_ID } from '../constants.js';
+import { PRODUCTION_SCHEDULE_DASHBOARD_ID } from '../constants.js';
 import { findOutsourcedRoutingArrivalByItemId } from '../outsourced-routing-arrival.service.js';
 import { enrichRowsWithProcessArrival } from '../process-arrival.service.js';
 import { isMachineSectionAssigned } from '../d-schedule-minutes/machine-section-assignee.js';
@@ -35,7 +35,7 @@ import { planningPlantScope, type PlanningBoardPlant, DEFAULT_PAGE_SIZE, MAX_PAG
 import { attachPlanningBoardCompletionBlinks, readUndismissedMountSeibans } from './mount-write.js';
 import { readOverrides, readPlanningResourceCandidates, readRanks } from './source.js';
 import { readPlanningSource } from './planning-source.js';
-import { MAX_REUSABLE_PLANNING_PAYLOADS, REUSABLE_PLANNING_PAYLOAD_TTL_MS, boardRevision, fallbackPlanningSnapshotStore, getOrCreateState, isPlanningSnapshotPayload, isPlanningStateAlignedWithGeneration, isSamePlanningGenerationIgnoringScheduleImport, readPlanningSnapshotGenerationDetails, readPlanningLoadGenerationToken, readPlanningSnapshotGenerationToken, reusablePlanningPayloads, stateAlternatePartKeys, stateUncheckedFseibans, stateOrder } from './state.js';
+import { MAX_REUSABLE_PLANNING_PAYLOADS, REUSABLE_PLANNING_PAYLOAD_TTL_MS, boardRevision, fallbackPlanningSnapshotStore, getOrCreateState, isPlanningSnapshotPayload, isPlanningStateAlignedWithGeneration, isSamePlanningGenerationIgnoringScheduleImport, readPlanningSnapshotGenerationDetails, readPlanningLoadGenerationToken, readPlanningSnapshotGenerationToken, reusablePlanningPayloads, stateOrder } from './state.js';
 
 
 function includesCutting(category: GrindingPlanningBoardCategory): boolean {
@@ -60,7 +60,7 @@ async function projectCurrentBoard(params: { missingStandardHoursRows?: readonly
     readRanks(params.client, displayRowIds, params.siteKey),
     params.includePieces ? getGrindingPlanningBoardResourceCapacity({ siteKey: params.siteKey }, params.client) : undefined
   ]);
-  const input: GrindingPlanningBoardProjectionInput = { missingStandardHoursRows: params.missingStandardHoursRows, resourceCapacity, resourceMinutes: params.resourceMinutes, pieceSets: source.pieceSets, includePieces: params.includePieces, dueSource: params.dueSource, rows, details, ranks, overrides, progressRows: source.progressRows, category: params.category, view: params.view, seibanOrder: stateOrder(params.state), selectedFseibans: params.selectedFseibans, machineNameBySeiban: params.machineNames, isResourceInCategory: (resourceCd, category) => plantScope.includes(resourceCd) && isCategoryResource(resourceCd, category, policy) };
+  const input: GrindingPlanningBoardProjectionInput = { missingStandardHoursRows: params.missingStandardHoursRows, resourceCapacity, resourceMinutes: params.resourceMinutes, pieceSets: source.pieceSets, includePieces: params.includePieces, dueSource: params.dueSource, rows, details, ranks, overrides, progressRows: source.progressRows, category: params.category, view: params.view, seibanOrder: stateOrder(params.state), seibanOrderForResource: resourceSeibanOrder(params.state, policy), selectedFseibans: params.selectedFseibans, machineNameBySeiban: params.machineNames, isResourceInCategory: (resourceCd, category) => plantScope.includes(resourceCd) && isCategoryResource(resourceCd, category, policy) };
   const projection = projectGrindingPlanningBoard({ ...input, includeMovePreviewMinutes: true });
   if (mounts.length) {
     const mountsByItem = new Map(mounts.map((mount) => [`${mount.sourceRowId}:${mount.itemKey}`, mount]));
@@ -123,7 +123,7 @@ async function preparePlanningPayload(params: PlanningPayloadRequest, perf: Retu
   // Capture the state returned by the ensure/read and then compare it with the
   // state fields in the generation token. A final token after the source/load
   // work still rejects state or override updates (not schedule-import drift).
-  const stateForRead = await perf.measure('state', () => getOrCreateState(params.siteKey, prisma));
+  const stateForRead = await perf.measure('state', () => getOrCreateState(params.siteKey, prisma, params.category));
   const order = stateOrder(stateForRead);
   const requestedFseibans = params.fseibans && params.fseibans.length > 0 ? uniqueFseibans(params.fseibans) : undefined;
   const completionFilter = params.completionFilter ?? 'all';
@@ -206,7 +206,7 @@ async function buildPlanningPayload(context: PlanningPayloadContext): Promise<{ 
   const orderedIds = filtered.map((item) => item.itemId);
   const testBars = tests.testBars.filter((item) => plantScope.includes(item.resourceCd) && isCategoryResource(item.resourceCd, params.category, projection.policy));
   const payload: PlanningSnapshotPayload = {
-    plantRegisteredFseibans: source.plantRegisteredFseibans, testBars, laneRevisions: includeLaneRevisions ? boardLaneRevisions(resources, projection.allItems, testBars, order) : undefined,
+    plantRegisteredFseibans: source.plantRegisteredFseibans, testBars, laneRevisions: includeLaneRevisions ? boardLaneRevisions(resources, projection.allItems, testBars, resourceSeibanOrder(stateForRead, projection.policy)) : undefined,
     nextTestBarSequence: tests.nextTestBarSequence,
     items: projection.items,
     pairPieces: projection.pairPieces,
@@ -330,102 +330,6 @@ export function scheduleGrindingPlanningBoardRewarm(params: { siteKey: string; s
   pending.timer = setTimeout(() => { void run(); }, params.delayMs ?? 200);
   sites.set(params.siteKey, pending);
   return pending.promise;
-}
-
-// Literal values so the planner can use csv_dashboard_row_fkojunst_lslh_surface_idx (partial index).
-const LSLH_SURFACE_INDEX_PREDICATE = Prisma.raw(
-  `r."csvDashboardId" = '${PRODUCTION_SCHEDULE_FKOJUNST_STATUS_MAIL_DASHBOARD_ID}'`
-  + ` AND r."rowData"->>'FKOTEICD' IN (${LSLH_SURFACE_PROCESS_CODES.map((code) => `'${code}'`).join(', ')})`
-);
-
-/** True when every LSLH step of the order comes before this process, e.g. the regrind after the part comes back. */
-function isAfterEverySurfaceProcess(processOrder: string, surfaceOrders: readonly string[] | undefined): boolean {
-  return Boolean(surfaceOrders?.length) && surfaceOrders!.every((surface) => isLaterProcessOrder(processOrder, surface));
-}
-
-type SurfaceStep = { processOrder: string; code: string | null };
-
-/** The first LSLH step after this process: where the part is sent out to. */
-function nextSurfaceStep(processOrder: string, steps: readonly SurfaceStep[] | undefined): SurfaceStep | undefined {
-  return steps?.filter((step) => isLaterProcessOrder(step.processOrder, processOrder))
-    .reduce<SurfaceStep | undefined>((first, step) => !first || isLaterProcessOrder(first.processOrder, step.processOrder) ? step : first, undefined);
-}
-
-function surfaceFields(
-  processOrder: string,
-  steps: readonly SurfaceStep[] | undefined,
-  destinations: ReadonlyMap<string, { name: string }>
-): Pick<GrindingPlanningBoardItem, 'afterLslhSurface' | 'sendOutDestinationName'> {
-  if (isAfterEverySurfaceProcess(processOrder, steps?.map((step) => step.processOrder))) return { afterLslhSurface: true };
-  const code = nextSurfaceStep(processOrder, steps)?.code;
-  const name = code ? destinations.get(code)?.name : undefined;
-  return name ? { sendOutDestinationName: name } : {};
-}
-
-async function findLslhSurface(items: readonly GrindingPlanningBoardItem[]) {
-  if (!items.length) return { productNos: new Set<string>(), fhincds: new Set<string>(), stepsByProductNo: new Map<string, SurfaceStep[]>() };
-  const productNos = [...new Set(items.map((item) => item.productNo.trim()).filter(Boolean))];
-  const fhincds = [...new Set(items.map((item) => item.fhincd))];
-  const matches = await prisma.$queryRaw<Array<{ productNo: string | null; fhincd: string | null; processOrder: string | null; code?: string | null }>>(Prisma.sql`
-    SELECT DISTINCT BTRIM(r."rowData"->>'FSEZONO') AS "productNo", NULL::text AS "fhincd", BTRIM(r."rowData"->>'FKOJUN') AS "processOrder",
-      BTRIM(r."rowData"->>'FKOTEICD') AS "code"
-    FROM "CsvDashboardRow" r
-    WHERE ${LSLH_SURFACE_INDEX_PREDICATE}
-      AND BTRIM(r."rowData"->>'FSEZONO') IN (${Prisma.join(productNos.length ? productNos : [''])})
-    UNION ALL
-    SELECT NULL::text AS "productNo", p."fhincd", NULL::text AS "processOrder", NULL::text AS "code"
-    FROM "ProductionSchedulePartProcessingType" p
-    WHERE p."csvDashboardId" = ${PRODUCTION_SCHEDULE_DASHBOARD_ID}
-      AND p."processingType" = 'LSLH'
-      AND p."fhincd" IN (${Prisma.join(fhincds)})
-  `);
-  return {
-    productNos: new Set(matches.flatMap((row) => row.productNo == null ? [] : [row.productNo])),
-    fhincds: new Set(matches.flatMap((row) => row.fhincd == null ? [] : [row.fhincd])),
-    stepsByProductNo: matches.reduce((steps, row) => {
-      if (row.productNo != null && row.processOrder) {
-        steps.set(row.productNo, [...steps.get(row.productNo) ?? [], { processOrder: row.processOrder, code: row.code ?? null }]);
-      }
-      return steps;
-    }, new Map<string, SurfaceStep[]>())
-  };
-}
-
-async function findPlacementByProductNo(items: readonly GrindingPlanningBoardItem[]) {
-  const productNos = [...new Set(items.map((item) => item.productNo.trim()).filter(Boolean))];
-  const placements = new Map<string, NonNullable<GrindingPlanningBoardItem['placement']>>();
-  if (!productNos.length) return placements;
-  const states = await prisma.orderPlacementBranchState.findMany({
-    where: { slipKind: 'manufacturing_order', manufacturingOrderBarcodeRaw: { in: productNos } },
-    select: { manufacturingOrderBarcodeRaw: true, shelfCodeRaw: true, updatedAt: true },
-    orderBy: { updatedAt: 'desc' }
-  });
-  if (!states.length) return placements;
-  const shelves = await prisma.mobilePlacementShelf.findMany({
-    where: { shelfCodeRaw: { in: [...new Set(states.map((state) => state.shelfCodeRaw))] } },
-    select: { shelfCodeRaw: true, displayLabel: true }
-  });
-  const labels = new Map(shelves.map((shelf) => [shelf.shelfCodeRaw, shelf.displayLabel]));
-  for (const state of states) {
-    const placement = placements.get(state.manufacturingOrderBarcodeRaw) ?? { shelves: [] };
-    if (!placement.shelves.some((shelf) => shelf.shelfCodeRaw === state.shelfCodeRaw)) {
-      placement.shelves.push({ shelfCodeRaw: state.shelfCodeRaw, label: labels.get(state.shelfCodeRaw) || state.shelfCodeRaw,
-        placedAt: state.updatedAt.toISOString() });
-    }
-    placements.set(state.manufacturingOrderBarcodeRaw, placement);
-  }
-  return placements;
-}
-
-// スマートフォンの照合で一致した製造オーダは社内で加工する品なので、最初の工程は来ているとみなす。
-async function findLatestVerifyMatchByProductNo(productNos: readonly string[]) {
-  if (!productNos.length) return new Map<string, Date>();
-  const rows = await prisma.mobileSlipVerifyRecord.groupBy({
-    by: ['transferOrderBarcodeRaw'],
-    where: { outcome: 'match', transferOrderBarcodeRaw: { in: [...productNos] } },
-    _max: { verifiedAt: true }
-  });
-  return new Map(rows.flatMap((row) => row._max.verifiedAt ? [[row.transferOrderBarcodeRaw, row._max.verifiedAt] as const] : []));
 }
 
 export async function readPlanningItemsWithArrival(page: readonly GrindingPlanningBoardItem[], siteKey: string, perf: ReturnType<typeof createGrindingPlanningBoardPerformance>) {
@@ -584,6 +488,8 @@ export async function getGrindingPlanningBoard(params: PlanningPayloadRequest & 
   });
   const nonMachine = new Set(minutes.filter((row) => row.assigneesKnown && !isMachineSectionAssigned(row.assignees)).map((row) => row.fseiban));
   const excelNonMachineFseibans = order.filter((fseiban) => nonMachine.has(fseiban));
+  const processView = ({ seibanOrder, uncheckedFseibans, alternatePartKeys }: PlanningState['processStates']['grinding']) =>
+    ({ registeredFseibans: seibanOrder, uncheckedFseibans, alternatePartKeys });
   perf.flush({ snapshotReused: Boolean(params.snapshotId), itemCount: orderedItems.length, fseibanCount: selected.length });
   return {
     ...(params.includePieces ? { pieceCapabilities: { createEnabled: process.env.SESSAKU_PIECES_CREATE_ENABLED === 'true', includePieces: true } } : {}),
@@ -594,8 +500,12 @@ export async function getGrindingPlanningBoard(params: PlanningPayloadRequest & 
     boardVersion: stateForRead.version,
     registeredFseibans: order,
     plantRegisteredFseibans: payload.plantRegisteredFseibans, excelNonMachineFseibans,
-    uncheckedFseibans: stateUncheckedFseibans(stateForRead, excelNonMachineFseibans),
-    ...(stateForRead.alternatePartKeys != null ? { alternatePartKeys: stateAlternatePartKeys(stateForRead) } : {}),
+    uncheckedFseibans: stateForRead.uncheckedFseibans,
+    alternatePartKeys: stateForRead.alternatePartKeys,
+    processStates: {
+      grinding: processView(stateForRead.processStates.grinding),
+      cutting: processView(stateForRead.processStates.cutting)
+    },
     seibanOrder: selected,
     resources: payload.resources,
     resourceCategories: payload.resourceCategories,

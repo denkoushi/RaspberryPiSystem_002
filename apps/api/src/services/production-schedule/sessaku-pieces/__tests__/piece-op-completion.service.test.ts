@@ -10,7 +10,8 @@ const mocks = vi.hoisted(() => ({
   tx: {
     $queryRaw: vi.fn(), $executeRaw: vi.fn(),
     productionScheduleSameModelResourceGroup: { findMany: vi.fn() },
-    productionScheduleGrindingPlanningBoardState: { findMany: vi.fn(), findUniqueOrThrow: vi.fn(), update: vi.fn() },
+    productionScheduleGrindingPlanningBoardState: { findMany: vi.fn(), update: vi.fn() },
+    productionScheduleGrindingPlanningBoardProcessState: { findUnique: vi.fn() },
     productionScheduleGrindingPlanningBoardTestBar: { findMany: vi.fn(), updateMany: vi.fn() },
     productionScheduleGrindingPlanningBoardOverride: { findMany: vi.fn() },
     productionScheduleOrderAssignment: { findMany: vi.fn() },
@@ -88,8 +89,8 @@ describe('piece operation completion transaction', () => {
     for (const table of [mocks.tx.productionScheduleOrderAssignment, mocks.tx.productionScheduleGrindingPlanningBoardOverride, mocks.tx.productionScheduleSessakuPieceSet,
       mocks.tx.productionScheduleGrindingPlanningBoardResourceCapacity, mocks.tx.productionScheduleGrindingPlanningBoardResourceMinutesSource,
       mocks.tx.productionScheduleGrindingPlanningBoardResourcePartMinutes]) table.findMany.mockResolvedValue([]);
-    mocks.tx.productionScheduleGrindingPlanningBoardState.findMany.mockResolvedValue([{ siteKey: 'site', seibanOrder: ['S'] }]);
-    mocks.tx.productionScheduleGrindingPlanningBoardState.findUniqueOrThrow.mockResolvedValue({ seibanOrder: ['S'] });
+    mocks.tx.productionScheduleGrindingPlanningBoardState.findMany.mockResolvedValue([{ siteKey: 'site', processStates: [{ seibanOrder: ['S'] }] }]);
+    mocks.tx.productionScheduleGrindingPlanningBoardProcessState.findUnique.mockResolvedValue({ seibanOrder: ['S'] });
     mocks.tx.productionScheduleGrindingPlanningBoardResourcePartOpMinutes.findMany.mockImplementation(async () => definitions);
     mocks.tx.productionScheduleSessakuPieceOpCompletion.findMany.mockImplementation(async () => [...completed].map((opNo) => ({ opNo })));
     mocks.tx.productionScheduleSessakuPieceOpCompletion.upsert.mockImplementation(async ({ create }) => { completed.add(create.opNo); });

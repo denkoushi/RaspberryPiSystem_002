@@ -77,7 +77,9 @@ describe.skipIf(!hasDedicatedDatabase)('planning board resource order performanc
         data: { resourceCd, resourceName: siteKey, resourceClassCd: 'M02', resourceGroupCd: 'IT' }
       });
       await db.csvDashboardRow.createMany({ data: rows });
-      await db.productionScheduleGrindingPlanningBoardState.create({ data: { csvDashboardId, siteKey, seibanOrder } });
+      await db.productionScheduleGrindingPlanningBoardState.create({
+        data: { csvDashboardId, siteKey, seibanOrder: [], processStates: { create: { process: 'grinding', seibanOrder } } }
+      });
       await overrides.createMany({
         data: rows.map((row, i) => ({
           csvDashboardId, siteKey, itemKey: buildGrindingPlanningBoardRowItemId(row.rowData), alternateRank: i + 1,

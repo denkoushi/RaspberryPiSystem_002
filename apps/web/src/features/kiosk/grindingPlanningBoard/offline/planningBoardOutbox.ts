@@ -48,7 +48,7 @@ export function project(confirmed: Confirmed, operations: readonly Operation[]):
         const tests = board.testBars?.filter(t => !t.isCompleted && !t.deletedAt && t.resourceCd === resource);
         const ordered = !source.specialDue && tests?.length
           ? sortMixedPlanningBoardLane([...lane, ...tests])
-          : sortGrindingPlanningBoardItems(lane, board.registeredFseibans, 'resource', 'alternate');
+          : sortGrindingPlanningBoardItems(lane, board.registeredFseibans, 'resource', 'alternate', board);
         ids = ordered.map(i => i.itemId).filter(id => id !== itemId);
         if (!ids.includes(targetItemId)) continue;
         ids.splice(ids.indexOf(targetItemId) + Number(placement === 'after'), 0, itemId);

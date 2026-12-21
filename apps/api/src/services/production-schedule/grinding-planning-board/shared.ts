@@ -2,7 +2,7 @@ import { PLANNING_BOARD_MAX_DUE_OFFSET_DAYS, uniqueNonEmpty } from '@raspi-syste
 import { z } from 'zod';
 import type { SessakuPieceSet } from '../sessaku-pieces/piece-key.js';
 import { Prisma, type ProductionScheduleGrindingPlanningBoardOverride } from '@prisma/client';
-import type { GrindingPlanningBoardScheduleSource, GrindingPlanningBoardResourceMinutesResponse, GrindingPlanningBoardCategory, GrindingPlanningBoardDueRequest, GrindingPlanningBoardItem, GrindingPlanningBoardLoad, GrindingPlanningBoardResponse, GrindingPlanningBoardSpecialDueKind, GrindingPlanningBoardView } from '@raspi-system/shared-types';
+import type { GrindingPlanningBoardProcess, GrindingPlanningBoardScheduleSource, GrindingPlanningBoardResourceMinutesResponse, GrindingPlanningBoardCategory, GrindingPlanningBoardDueRequest, GrindingPlanningBoardItem, GrindingPlanningBoardLoad, GrindingPlanningBoardResponse, GrindingPlanningBoardSpecialDueKind, GrindingPlanningBoardView } from '@raspi-system/shared-types';
 import { ApiError } from '../../../lib/errors.js';
 import { BoardRevisionError } from './board-revision-error.js';
 import { prisma } from '../../../lib/prisma.js';
@@ -79,13 +79,18 @@ export type RankRow = {
   siteKey: string;
   location: string;
 };
-export type PlanningState = {
+export type PlanningProcessState = {
+  legacyUnchecked?: boolean;
+  seibanOrder: string[];
+  uncheckedFseibans: string[];
+  alternatePartKeys: string[];
+};
+export type PlanningState = PlanningProcessState & {
+  siteKey: string;
+  processStates: Record<GrindingPlanningBoardProcess, PlanningProcessState>;
   id: string;
   version: number;
   updatedAt?: Date | null;
-  seibanOrder: Prisma.JsonValue;
-  uncheckedFseibans?: Prisma.JsonValue;
-  alternatePartKeys?: Prisma.JsonValue;
 };
 export type PlanningSnapshotGenerationDetails = {
   generationToken: string;

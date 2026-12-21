@@ -140,6 +140,7 @@ export type GanttLayoutOptions = {
   resources: readonly string[];
   category?: GrindingPlanningBoardCategory;
   resourceMinutes?: GrindingPlanningBoardResourceMinutesResponse;
+  processStates?: GrindingPlanningBoardResponse['processStates'];
   resourceCategories?: GrindingPlanningBoardResponse['resourceCategories'];
   runsThroughBreaks?: ReadonlySet<string>;
   dailyHoursByResource: Readonly<Record<string, GrindingPlanningBoardResourceDailyHours>>;
@@ -169,7 +170,7 @@ export function buildPlanningBoardGanttLayout(options: GanttLayoutOptions): Gant
   if (options.mode === 'forward') return buildForwardPlanningBoardGanttLayout(options);
   const { items, allocation, view, seibanOrder, resources, dailyHoursByResource, scale } = options;
   const today = dateToDay(options.today);
-  const sorted = sortGrindingPlanningBoardItems(items.filter((item) => isVisibleByArrival(item, Boolean(options.arrivalFilterEnabled))), seibanOrder, view, allocation);
+  const sorted = sortGrindingPlanningBoardItems(items.filter((item) => isVisibleByArrival(item, Boolean(options.arrivalFilterEnabled))), seibanOrder, view, allocation, options);
   const parts = new Map<string, NormalGanttBar[]>();
   let processCounts: Map<string, number> | undefined;
   const setupByResource = unitSetupMinutesByResource(options.resourceMinutes);
@@ -361,7 +362,7 @@ export function buildForwardPlanningBoardGanttLayout(options: GanttLayoutOptions
   const { allocation, view, seibanOrder, resources, dailyHoursByResource, scale } = options;
   const now = jstDay(options.now ?? new Date());
   const today = Math.floor(now);
-  const sorted = sortGrindingPlanningBoardItems(options.items.filter((item) => !item.isCompleted), seibanOrder, 'resource', allocation);
+  const sorted = sortGrindingPlanningBoardItems(options.items.filter((item) => !item.isCompleted), seibanOrder, 'resource', allocation, options);
   const mixed: GrindingPlanningBoardBar[] = [...sorted, ...(view === 'resource' ? (options.testBars ?? []).filter((item) => !item.isCompleted && !item.deletedAt) : [])];
   const visible = (item: GrindingPlanningBoardBar) => item.kind === 'test' || isVisibleByArrival(item, Boolean(options.arrivalFilterEnabled));
   const schedulingItems = mixed.filter(visible);

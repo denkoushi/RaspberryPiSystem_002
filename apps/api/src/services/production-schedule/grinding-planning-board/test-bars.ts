@@ -16,8 +16,8 @@ import { mergeScheduleSourceOrder, readScheduleSourceExcludedFseibans } from './
 import { STRING_TRIM_CHARACTERS, assertItemRevision, isCategoryResource, resourceOrderLaneCd, type CurrentProjection, type DbClient } from './shared.js';
 import { lockPlanningSourceRows } from './source-row-lock.js';
 import { readLaneCandidateKeys, readMasterResourceCds, readOverrides, readWinnerProgressRows, readWinnerRowsByFseibans } from './source.js';
-import { assertLaneRevisions, planningBarResource, savedPlanningLaneRevisions } from './lane-revisions.js';
-import { assertBoardRevision, boardRevision, ensurePlanningBoardState, lockState, stateOrder } from './state.js';
+import { assertLaneRevisions, planningBarResource, resourceSeibanOrder, savedPlanningLaneRevisions } from './lane-revisions.js';
+import { assertBoardRevision, boardRevision, getOrCreateState, lockState, stateOrder } from './state.js';
 import { resolvePieceOverrideBase } from './piece-override-base.js';
 import { rankOverride } from './override-batch-write.js';
 import { projectCurrentItems, resolveCurrentProjectionInTransaction, writeOverrideIfChanged } from './write.js';
@@ -118,7 +118,7 @@ export async function readPlanningLanes(tx: Prisma.TransactionClient, siteKey: s
   policy: CurrentProjection['policy'], dueSource: CurrentProjection['dueSource'], resources: string[], referenceIds: readonly string[] = [], options: {
     category?: GrindingPlanningBoardCategory; includeProgress?: boolean; extraRowIds?: readonly string[]; placementOnly?: boolean; lockRows?: boolean;
   } = {}) {
-  const order = stateOrder(state);
+  const order = options.category && options.category !== 'all' ? state.processStates[options.category].seibanOrder : state.seibanOrder;
   const inboundKeys = await readLaneCandidateKeys(tx, siteKey, resources, referenceIds);
   // Compute the cutoff in PostgreSQL so the state lock does not cover transferring and grouping ingest history.
   const [{ cutoff } = { cutoff: null }] = resources.length || inboundKeys.length ? await tx.$queryRaw<Array<{ cutoff: Date | null }>>`
@@ -164,9 +164,8 @@ type ReadLane = (resourceCd: string | null | undefined, referenceIds?: readonly 
 
 async function withBoard<T extends GrindingPlanningBoardTestBarMutationResponse | GrindingPlanningBoardResourceOrderResponse>(siteKey: string, revision: { sourceRevision: string; laneCategory?: GrindingPlanningBoardCategory; laneRevisions?: GrindingPlanningBoardLaneRevisions }, dueSource: 'excel' | 'scaw' | undefined,
   action: (tx: Prisma.TransactionClient, tests: Awaited<ReturnType<typeof readPlanningTestBars>>, readLane: ReadLane) => Promise<T>, op?: BoardOperation) {
-  await ensurePlanningBoardState(siteKey);
+  const planned = await getOrCreateState(siteKey, prisma);
   const policy = await getResourceCategoryPolicy({ siteKey });
-  const planned = await prisma.productionScheduleGrindingPlanningBoardState.findUniqueOrThrow({ where: { csvDashboardId_siteKey: { csvDashboardId: PRODUCTION_SCHEDULE_DASHBOARD_ID, siteKey } } });
   const pieceKeys = await prisma.productionScheduleSessakuPieceSet.findMany({ where: { csvDashboardId: PRODUCTION_SCHEDULE_DASHBOARD_ID, fseiban: { in: stateOrder(planned) }, pieces: { some: {} } } });
   try {
     return await boardTransaction(op, async (tx) => {
@@ -223,11 +222,11 @@ function projectLaneItems(current: CurrentProjection, resourceCd: string | null)
   });
 }
 async function mutationResponse(tx: Prisma.TransactionClient, siteKey: string, current: CurrentProjection, id: string, category?: GrindingPlanningBoardCategory): Promise<GrindingPlanningBoardTestBarMutationResponse> {
-  const state = await tx.productionScheduleGrindingPlanningBoardState.update({ where: { id: current.state.id }, data: { version: { increment: 1 } } });
+  const { version } = await tx.productionScheduleGrindingPlanningBoardState.update({ where: { id: current.state.id }, data: { version: { increment: 1 } }, select: { version: true } });
   const row = await tx.productionScheduleGrindingPlanningBoardTestBar.findUniqueOrThrow({ where: { id } });
   const { testBars, nextTestBarSequence } = await readPlanningTestBars(tx, siteKey);
   const items = projectLaneItems(current, row.resourceCd);
-  return { sourceRevision: boardRevision(state), laneRevisions: savedPlanningLaneRevisions(current, items, testBars, [row.resourceCd], category),
+  return { sourceRevision: boardRevision({ ...current.state, version }), laneRevisions: savedPlanningLaneRevisions(current, items, testBars, [row.resourceCd], category),
     testBar: projectPlanningTestBar(row), testBars, nextTestBarSequence, items };
 }
 function assertTestBarMinutes(minutes: unknown): void {
@@ -243,7 +242,7 @@ export async function createPlanningTestBar(params: GrindingPlanningBoardTestBar
     const current = await readLane(resourceCd, params.afterItem ? [params.afterItem.itemId] : []);
     if (!resourceCd || !current.masterResourceCds.has(resourceCd) || !isCategoryResource(resourceCd, 'all', current.policy)) throw new ApiError(400, '資源CDが不正です', undefined, 'INVALID_RESOURCE_CD');
     assertLaneRevisions(params.laneRevisions, current, tests.testBars, [resourceCd], params.laneCategory);
-    const lane = mixedPlanningLane([...current.byItemId.values()], tests.testBars, stateOrder(current.state), resourceCd);
+    const lane = mixedPlanningLane([...current.byItemId.values()], tests.testBars, resourceSeibanOrder(current.state, current.policy)(resourceCd), resourceCd);
     const { enteredFirst, testBand, unbandedStart } = planningBoardTestBarBand(lane);
     let at = unbandedStart;
     if (params.afterItem) {
@@ -302,7 +301,7 @@ export async function mutatePlanningTestBar(params: GrindingPlanningBoardTestBar
     if (params.action === 'rename' && partName) await recordPlanningTestBarPartName(tx, params.siteKey, partName);
     // Use the current predecessor position for restore, otherwise keep the tombstone rank.
     if (changesOrder) {
-      const lane = mixedPlanningLane([...current.byItemId.values()], tests.testBars.filter((item) => item.itemId !== `test:${row.id}`), stateOrder(current.state), row.resourceCd);
+      const lane = mixedPlanningLane([...current.byItemId.values()], tests.testBars.filter((item) => item.itemId !== `test:${row.id}`), resourceSeibanOrder(current.state, current.policy)(row.resourceCd), row.resourceCd);
       const { enteredFirst, testBand, unbandedStart } = planningBoardTestBarBand(lane);
       // Split pieces share their lot's rank, so place by rank rather than by bar count.
       let at = unbandedStart + lane.filter(item => planningBoardRankBand(item, enteredFirst) === testBand
@@ -333,7 +332,7 @@ export async function reorderPlanningTestBarLane(params: (GrindingPlanningBoardR
     const resource = requestedResource === undefined ? planningBarResource(members[0]!) : requestedResource;
     if (members.some((item) => planningBarResource(item) !== resource || (item.kind !== 'test' && excluded.has(item.fseiban)))) throw new ApiError(409, '同じ資源CDの中でのみ並べ替えできます', undefined, 'RESOURCE_ORDER_PANE_MISMATCH');
     assertLaneRevisions(params.laneRevisions, current, tests.testBars, [resource], params.laneCategory);
-    const lane = mixedPlanningLane([...current.byItemId.values()], tests.testBars, stateOrder(current.state), resource);
+    const lane = mixedPlanningLane([...current.byItemId.values()], tests.testBars, resourceSeibanOrder(current.state, current.policy)(resource), resource);
     const visible = lane.filter((item) => item.kind === 'test' || !excluded.has(item.fseiban));
     const enteredFirst = laneHasEnteredPiece(lane);
     const band = (item: GrindingPlanningBoardBar) => planningBoardRankBand(item, enteredFirst);
@@ -354,9 +353,9 @@ export async function reorderPlanningTestBarLane(params: (GrindingPlanningBoardR
       ? new Map(params.items.map(({ itemId, orderPinned }: { itemId: string; orderPinned?: boolean }) => [itemId, orderPinned]))
       : undefined;
     await saveLane(tx, params.siteKey, current, order.map((id) => byId.get(id)!), tests.nameUsedAt, pins);
-    const state = await tx.productionScheduleGrindingPlanningBoardState.update({ where: { id: current.state.id }, data: { version: { increment: 1 } } });
+    const { version } = await tx.productionScheduleGrindingPlanningBoardState.update({ where: { id: current.state.id }, data: { version: { increment: 1 } }, select: { version: true } });
     const items = projectLaneItems(current, resource);
     const { testBars } = await readPlanningTestBars(tx, params.siteKey);
-    return { sourceRevision: boardRevision(state), laneRevisions: savedPlanningLaneRevisions(current, items, testBars, [resource], params.laneCategory), items, testBars };
+    return { sourceRevision: boardRevision({ ...current.state, version }), laneRevisions: savedPlanningLaneRevisions(current, items, testBars, [resource], params.laneCategory), items, testBars };
   }, op);
 }

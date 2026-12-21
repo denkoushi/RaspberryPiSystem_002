@@ -1,6 +1,5 @@
 import Fastify from 'fastify';
 import compress from '@fastify/compress';
-import { boardRevision } from '../../../../services/production-schedule/grinding-planning-board/state.js';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { ApiError } from '../../../../lib/errors.js';
@@ -403,7 +402,7 @@ describe('grinding planning board route scope', () => {
     { path: 'resource-order', write: mocks.updateResourceOrder, payload: { sourceRevision: 'revision', ...item, targetItemId: 'item-2', targetItemRevision: 'revision-2', placement: 'before' } },
     { path: 'resource-move', write: mocks.updateResourceMove, payload: { sourceRevision: 'revision', move: { ...item, resourceCd: '305' }, items: [item] } },
     { path: 'resource-order/bulk', write: mocks.updateResourceOrderBulk, payload: { sourceRevision: 'revision', resourceCd: '305', items: [item] } },
-    { path: 'seiban-order', write: mocks.updateOrder, payload: { sourceRevision: 'revision', fseibans: ['ORDER-A'] } },
+    { path: 'seiban-order', write: mocks.updateOrder, payload: { process: 'grinding', sourceRevision: 'revision', fseibans: ['ORDER-A'] } },
     { path: 'seiban/ORDER-A/due-scope', write: mocks.updateDueScope, payload: { sourceGenerationToken: 'generation', scopeRevision: 'a'.repeat(64), scope: { kind: 'seiban' }, dueDate: '2026-10-20' } }
   ];
 
@@ -577,11 +576,11 @@ describe('grinding planning board route scope', () => {
         method,
         url: '/kiosk/production-schedule/grinding-planning-board/seiban-order',
         headers: { 'x-client-key': 'key-1' },
-        payload: { sourceRevision: 'client-revision', fseibans: ['ORDER-1'], siteKey: 'foreign-site' }
+        payload: { process: 'grinding', sourceRevision: 'client-revision', fseibans: ['ORDER-1'], siteKey: 'foreign-site' }
       });
       expect(response.statusCode).toBe(200);
       expect(mocks.updateOrder).toHaveBeenCalledWith({
-        siteKey: 'site-a', sourceRevision: 'client-revision', fseibans: ['ORDER-1'],
+        siteKey: 'site-a', process: 'grinding', sourceRevision: 'client-revision', fseibans: ['ORDER-1'],
         ...(method === 'POST' ? { addByDueDate: true } : {})
       });
       expect(response.json()).toEqual({ sourceRevision: 'next', seibanOrder: ['ORDER-1'] });
@@ -869,7 +868,7 @@ describe('planning board seiban checks', () => {
   const key = JSON.stringify(['A', 'P', '', '099']);
   it('passes the validated alternate change to the authenticated board', async () => {
     const app = await createApp(async () => ({ id: 'device-1' }));
-    const payload = { sourceRevision: 'current', uncheckedFseibans: [], alternateChange: { keys: [key], checked: true } };
+    const payload = { process: 'cutting', sourceRevision: 'current', uncheckedFseibans: [], alternateChange: { keys: [key], checked: true } };
     const result = { sourceRevision: 'next', uncheckedFseibans: [], alternatePartKeys: [key] };
     mocks.updateChecks.mockResolvedValue(result);
     try {
@@ -886,7 +885,7 @@ describe('planning board seiban checks', () => {
   ])('rejects invalid alternate changes %j', async alternateChange => {
     const app = await createApp(async () => ({ id: 'device-1' }));
     try {
-      const payload = { sourceRevision: 'current', uncheckedFseibans: [], alternateChange };
+      const payload = { process: 'cutting', sourceRevision: 'current', uncheckedFseibans: [], alternateChange };
       expect((await app.inject({ method: 'PUT', url, payload })).statusCode).toBe(400);
       expect(mocks.updateChecks).not.toHaveBeenCalled();
     } finally { await app.close(); }
@@ -898,22 +897,22 @@ describe('planning board seiban checks', () => {
     mocks.updateChecks.mockResolvedValue(result);
     try {
       const response = await app.inject({ method: 'PUT', url, headers: { 'x-client-key': 'key-1' },
-        payload: { siteKey: 'foreign', sourceRevision: 'current', uncheckedFseibans: [' A '] } });
+        payload: { siteKey: 'foreign', process: 'cutting', sourceRevision: 'current', uncheckedFseibans: [' A '] } });
       expect(response.statusCode).toBe(200);
       expect(response.json()).toEqual(result);
       expect(auth).toHaveBeenCalledWith('key-1');
-      expect(mocks.updateChecks).toHaveBeenCalledWith({ siteKey: 'site-a', sourceRevision: 'current', uncheckedFseibans: ['A'] });
+      expect(mocks.updateChecks).toHaveBeenCalledWith({ siteKey: 'site-a', process: 'cutting', sourceRevision: 'current', uncheckedFseibans: ['A'] });
     } finally { await app.close(); }
   });
   it('returns 409 on a concurrent update', async () => {
     const app = await createApp(async () => ({ id: 'device-1' }));
     mocks.updateChecks.mockRejectedValue(Object.assign(new Error('stale'), { statusCode: 409 }));
     try {
-      const response = await app.inject({ method: 'PUT', url, payload: { sourceRevision: 'stale', uncheckedFseibans: [] } });
+      const response = await app.inject({ method: 'PUT', url, payload: { process: 'cutting', sourceRevision: 'stale', uncheckedFseibans: [] } });
       expect(response.statusCode).toBe(409);
     } finally { await app.close(); }
   });
-  it.each([{ sourceRevision: '', uncheckedFseibans: [] }, { sourceRevision: 'r', uncheckedFseibans: [''] }])('rejects invalid checks: %j', async (payload) => {
+  it.each([{ process: 'cutting', sourceRevision: '', uncheckedFseibans: [] }, { process: 'cutting', sourceRevision: 'r', uncheckedFseibans: [''] }])('rejects invalid checks: %j', async (payload) => {
     const app = await createApp(async () => ({ id: 'device-1' }));
     try {
       expect((await app.inject({ method: 'PUT', url, payload })).statusCode).toBe(400);
@@ -923,7 +922,7 @@ describe('planning board seiban checks', () => {
   it('requires client authentication', async () => {
     const app = await createApp(async () => { throw Object.assign(new Error('unauthorized'), { statusCode: 401 }); });
     try {
-      expect((await app.inject({ method: 'PUT', url, payload: { sourceRevision: 'r', uncheckedFseibans: [] } })).statusCode).toBe(401);
+      expect((await app.inject({ method: 'PUT', url, payload: { process: 'cutting', sourceRevision: 'r', uncheckedFseibans: [] } })).statusCode).toBe(401);
       expect(mocks.updateChecks).not.toHaveBeenCalled();
     } finally { await app.close(); }
   });
@@ -932,10 +931,34 @@ describe('planning board seiban checks', () => {
 describe('automatic split after a seiban save', () => {
   const base = '/kiosk/production-schedule/grinding-planning-board';
 
+  it.each(['seiban-order', 'seiban-checks'])('requires a writable process for %s', async path => {
+    const app = await createApp(async () => ({ id: 'device-1' }));
+    const payload = { sourceRevision: 'current', fseibans: ['A'], uncheckedFseibans: [] };
+    try {
+      const url = `${base}/${path}`;
+      expect((await app.inject({ method: 'PUT', url, payload })).statusCode).toBe(409);
+      expect((await app.inject({ method: 'PUT', url, payload: { ...payload, process: 'all' } })).statusCode).toBe(400);
+      expect(mocks.getBoardState).not.toHaveBeenCalled();
+    } finally { await app.close(); }
+  });
+
+  it('never starts cutting splits after a grinding registration or recheck', async () => {
+    const app = await createApp(async () => ({ id: 'device-1' }));
+    const payload = { process: 'grinding', sourceRevision: 'current', fseibans: ['A'], uncheckedFseibans: [] };
+    mocks.updateOrder.mockResolvedValueOnce({ seibanOrder: ['A'] });
+    mocks.updateChecks.mockResolvedValueOnce({ uncheckedFseibans: [] });
+    try {
+      for (const path of ['seiban-order', 'seiban-checks']) {
+        expect((await app.inject({ method: 'PUT', url: `${base}/${path}`, payload })).statusCode).toBe(200);
+      }
+      expect(mocks.splitForSeibans).not.toHaveBeenCalled();
+    } finally { await app.close(); }
+  });
+
   it.each(['split', 'reorder', 'split error'])('responds to a seiban order save with %s', async (mode) => {
     const app = await createApp(async () => ({ id: 'device-1' }));
     const own = { id: 'board', version: 41, seibanOrder: ['B', 'A'], uncheckedFseibans: ['A'] };
-    const saved = { sourceRevision: boardRevision(own), seibanOrder: own.seibanOrder, uncheckedFseibans: own.uncheckedFseibans };
+    const saved = { sourceRevision: 'saved-revision', seibanOrder: own.seibanOrder, uncheckedFseibans: own.uncheckedFseibans };
     mocks.rewarm.mockClear();
     mocks.getBoardState.mockResolvedValue({ seibanOrder: mode === 'reorder' ? ['A', 'B'] : ['A'] });
     mocks.updateOrder.mockResolvedValueOnce(saved);
@@ -945,7 +968,7 @@ describe('automatic split after a seiban save', () => {
     });
     try {
       const response = await app.inject({ method: 'PUT', url: `${base}/seiban-order`,
-        payload: { sourceRevision: 'current', fseibans: saved.seibanOrder } });
+        payload: { process: 'cutting', sourceRevision: 'current', fseibans: saved.seibanOrder } });
       expect(response.statusCode).toBe(200);
       if (mode === 'reorder') expect(mocks.splitForSeibans).not.toHaveBeenCalled();
       else expect(mocks.splitForSeibans).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ siteKey: 'site-a', fseibans: ['B'] }));
@@ -960,11 +983,11 @@ describe('automatic split after a seiban save', () => {
     const app = await createApp(async () => ({ id: 'device-1' }));
     const uncheckedFseibans = mode === 'check and uncheck' ? ['B', 'C'] : mode === 'uncheck only' ? ['A', 'B', 'C'] : ['A', 'B'];
     const own = { id: 'board', version: 42, seibanOrder: ['A', 'B', 'C'], uncheckedFseibans };
-    const saved = { sourceRevision: boardRevision(own), uncheckedFseibans };
+    const saved = { sourceRevision: 'saved-revision', uncheckedFseibans };
     mocks.getBoardState.mockResolvedValue({ seibanOrder: ['A', 'B', 'C'], uncheckedFseibans: ['A', 'B'] });
     mocks.updateChecks.mockResolvedValueOnce(saved);
     try {
-      const response = await app.inject({ method: 'PUT', url: `${base}/seiban-checks`, payload: { sourceRevision: 'current', uncheckedFseibans } });
+      const response = await app.inject({ method: 'PUT', url: `${base}/seiban-checks`, payload: { process: 'cutting', sourceRevision: 'current', uncheckedFseibans } });
       expect(response.statusCode).toBe(200);
       if (mode === 'check and uncheck') {
         expect(mocks.splitForSeibans).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ siteKey: 'site-a', fseibans: ['A'] }));

@@ -7,7 +7,14 @@ import { BoardRevisionError } from './board-revision-error.js';
 import type { CurrentProjection } from './shared.js';
 import { sortGrindingPlanningBoardProjectionItems } from '../grinding-planning-board-projection.js';
 import { isCategoryResource } from './shared.js';
-import { stateOrder } from './state.js';
+
+export function resourceSeibanOrder(state: CurrentProjection['state'], policy: CurrentProjection['policy']) {
+  return (resourceCd: string | null): readonly string[] => {
+    if (!resourceCd) return state.seibanOrder;
+    const process = isCategoryResource(resourceCd, 'grinding', policy) ? 'grinding' : 'cutting';
+    return state.processStates[process].seibanOrder;
+  };
+}
 
 export const planningBarResource = (item: GrindingPlanningBoardBar) =>
   item.kind === 'test' ? item.resourceCd : item.effectiveResourceCd ?? item.originalResourceCd;
@@ -16,7 +23,7 @@ const hashLane = (value: unknown) => createHash('sha256').update(JSON.stringify(
 export const emptyPlanningLaneRevision = hashLane([]);
 
 export function planningLaneRevisions(items: Iterable<GrindingPlanningBoardItem>, tests: readonly GrindingPlanningBoardTestBar[],
-  order: readonly string[], resources?: readonly (string | null)[]): GrindingPlanningBoardLaneRevisions {
+  orderForResource: ReturnType<typeof resourceSeibanOrder>, resources?: readonly (string | null)[]): GrindingPlanningBoardLaneRevisions {
   const lanes = new Map(resources?.map((resource) => [laneKey(resource), [] as GrindingPlanningBoardBar[]]));
   const add = (item: GrindingPlanningBoardBar) => {
     const key = laneKey(planningBarResource(item));
@@ -27,6 +34,7 @@ export function planningLaneRevisions(items: Iterable<GrindingPlanningBoardItem>
   for (const item of items) if (!item.standardHoursMissing) add(item);
   for (const test of tests) if (!test.deletedAt) add(test);
   return Object.fromEntries([...lanes].map(([key, lane]) => {
+    const order = lane.length ? orderForResource(planningBarResource(lane[0]!)) : [];
     const items = sortGrindingPlanningBoardProjectionItems(lane.filter((bar) => bar.kind !== 'test'), order, 'resource', 'alternate');
     const tests = lane.filter((bar) => bar.kind === 'test').sort((a, b) => a.sequence - b.sequence);
     return [key, hashLane([...items, ...tests].map((item) =>
@@ -37,7 +45,7 @@ export function planningLaneRevisions(items: Iterable<GrindingPlanningBoardItem>
 export function savedPlanningLaneRevisions(current: CurrentProjection, items: Iterable<GrindingPlanningBoardItem>,
   tests: readonly GrindingPlanningBoardTestBar[], resources: readonly (string | null)[], category: GrindingPlanningBoardCategory = 'all') {
   return planningLaneRevisions(category === 'all' ? items : [...items].filter((item) => isCategoryResource(item.originalResourceCd, category, current.policy)),
-    category === 'all' ? tests : tests.filter((test) => isCategoryResource(test.resourceCd, category, current.policy)), stateOrder(current.state), resources);
+    category === 'all' ? tests : tests.filter((test) => isCategoryResource(test.resourceCd, category, current.policy)), resourceSeibanOrder(current.state, current.policy), resources);
 }
 
 export function assertLaneRevisions(expected: GrindingPlanningBoardLaneRevisions | undefined, current: CurrentProjection,
@@ -52,6 +60,6 @@ export function assertLaneRevisions(expected: GrindingPlanningBoardLaneRevisions
 
 /** Every resource gets a revision, so an empty lane is still checked. */
 export function boardLaneRevisions(resources: readonly string[], items: Iterable<GrindingPlanningBoardItem>,
-  tests: readonly GrindingPlanningBoardTestBar[], order: readonly string[]): GrindingPlanningBoardLaneRevisions {
-  return { ...Object.fromEntries(resources.map((resource) => [laneKey(resource), emptyPlanningLaneRevision])), ...planningLaneRevisions(items, tests, order) };
+  tests: readonly GrindingPlanningBoardTestBar[], orderForResource: ReturnType<typeof resourceSeibanOrder>): GrindingPlanningBoardLaneRevisions {
+  return { ...Object.fromEntries(resources.map((resource) => [laneKey(resource), emptyPlanningLaneRevision])), ...planningLaneRevisions(items, tests, orderForResource) };
 }

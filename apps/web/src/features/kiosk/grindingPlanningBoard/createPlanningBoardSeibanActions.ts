@@ -56,14 +56,15 @@ export function createPlanningBoardSeibanActions({
     onAccepted?: () => void, onRejected?: () => void
   ): Promise<boolean> => {
     if (gate && !gate.attempt()) return Promise.resolve(false);
-    if (!data || !scopeReady || writeBlocked || allocation === 'original') return Promise.resolve(false);
+    const process = data?.category;
+    if (!process || process === 'all' || !scopeReady || writeBlocked || allocation === 'original') return Promise.resolve(false);
     setOrderRegistrationError(null);
     return new Promise((resolve) => {
       const nextOrder = projectOrder(registeredFseibans);
       const accepted = enqueueWrite({ label: '製番順', itemIds: [], seibans: [...new Set([...registeredFseibans, ...nextOrder])], order: true, guardOrder: true,
         apply: (display) => ({ ...display, order: projectOrder(display.order) }),
         save: async (context) => {
-          const save = () => updateOrder.mutateAsync({ sourceRevision: context.sourceRevision, ...(context.expectedUncheckedFseibans ? { expectedUncheckedFseibans: context.expectedUncheckedFseibans } : {}), ...(additions ? { fseibans: additions, addByDueDate: true } : { fseibans: projectOrder(context.order) }) });
+          const save = () => updateOrder.mutateAsync({ process, sourceRevision: context.sourceRevision, ...(context.expectedUncheckedFseibans ? { expectedUncheckedFseibans: context.expectedUncheckedFseibans } : {}), ...(additions ? { fseibans: additions, addByDueDate: true } : { fseibans: projectOrder(context.order) }) });
           const result = await (gate ? gate.run(save) : save());
           return { sourceRevision: result.sourceRevision, order: result.seibanOrder, uncheckedFseibans: result.uncheckedFseibans, alternatePartKeys: result.alternatePartKeys };
         },
@@ -93,7 +94,7 @@ export function createPlanningBoardSeibanActions({
     }, () => {
       setOpenFseibans((current) => new Set([...current].filter((value) => !additions.includes(value))));
     });
-    if (saved) scheduleSplitRefresh(additions);
+    if (saved && data?.category === 'cutting') scheduleSplitRefresh(additions);
     return saved;
   };
   const addSeiban = async (fseiban: string): Promise<boolean> => {

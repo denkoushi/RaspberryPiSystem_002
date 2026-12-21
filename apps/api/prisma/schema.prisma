@@ -2299,8 +2299,25 @@ model ProductionScheduleGrindingPlanningBoardState {
 
   csvDashboard CsvDashboard @relation(fields: [csvDashboardId], references: [id], onDelete: Cascade)
 
+  processStates ProductionScheduleGrindingPlanningBoardProcessState[]
+
   @@unique([csvDashboardId, siteKey], map: "PSGrindingPlanningState_dashboard_site_key")
   @@index([csvDashboardId, updatedAt], map: "PSGrindingPlanningState_dashboard_updated_idx")
+}
+
+model ProductionScheduleGrindingPlanningBoardProcessState {
+  csvDashboardId    String
+  siteKey           String   @db.VarChar(100)
+  process           String
+  seibanOrder       Json
+  uncheckedFseibans Json?
+  alternatePartKeys Json?
+  createdAt         DateTime @default(now())
+  updatedAt         DateTime @updatedAt
+
+  board ProductionScheduleGrindingPlanningBoardState @relation(fields: [csvDashboardId, siteKey], references: [csvDashboardId, siteKey], onDelete: Cascade, map: "PSGrindingPlanningProcessState_board_fk")
+
+  @@id([csvDashboardId, siteKey, process], map: "PSGrindingPlanningProcessState_pkey")
 }
 
 model ProductionScheduleGrindingPlanningBoardLaneVersion {

@@ -5,7 +5,7 @@ import { buildGrindingPlanningBoardRowItemId, projectGrindingPlanningBoard } fro
 import { updateGrindingPlanningBoardSeibanOrder, updateGrindingPlanningBoardResourceMove, updateGrindingPlanningBoardResourceOrderBulk, updateGrindingPlanningBoardOverrides, updateGrindingPlanningBoardRank, writeOverrideIfChanged } from '../grinding-planning-board/write.js';
 
 const mocks = vi.hoisted(() => ({
-  tx: { productionScheduleResourceMaster: { findMany: vi.fn().mockResolvedValue([]) }, productionScheduleGrindingPlanningBoardState: { update: vi.fn() }, $queryRaw: vi.fn(), $executeRaw: vi.fn(), $transaction: vi.fn(), productionScheduleGrindingPlanningBoardOverride: { upsert: vi.fn(), findMany: vi.fn() }, productionScheduleGrindingPlanningBoardTestBar: { count: vi.fn().mockResolvedValue(0) }, productionScheduleSessakuPieceSet: { findMany: vi.fn().mockResolvedValue([]) },
+  tx: { productionScheduleGrindingPlanningBoardProcessState: { upsert: vi.fn() }, productionScheduleResourceMaster: { findMany: vi.fn().mockResolvedValue([]) }, productionScheduleGrindingPlanningBoardState: { update: vi.fn() }, $queryRaw: vi.fn(), $executeRaw: vi.fn(), $transaction: vi.fn(), productionScheduleGrindingPlanningBoardOverride: { upsert: vi.fn(), findMany: vi.fn() }, productionScheduleGrindingPlanningBoardTestBar: { count: vi.fn().mockResolvedValue(0) }, productionScheduleSessakuPieceSet: { findMany: vi.fn().mockResolvedValue([]) },
     productionScheduleGrindingPlanningBoardMount: { findUnique: vi.fn().mockResolvedValue(null), upsert: vi.fn(), updateMany: vi.fn().mockResolvedValue({ count: 1 }), deleteMany: vi.fn() } },
   cutting: vi.fn().mockReturnValue(false),
   reorder: vi.fn().mockResolvedValue({ reordered: true }),
@@ -16,11 +16,18 @@ vi.mock('../../../lib/prisma.js', () => ({ prisma: mocks.tx }));
 vi.mock('../grinding-planning-board/source.js', () => mocks.source);
 vi.mock('../grinding-planning-board/schedule-source.js', async (original) => ({ ...await original<typeof import('../grinding-planning-board/schedule-source.js')>(), readScheduleSourceExcludedFseibans: mocks.excluded }));
 vi.mock('../grinding-planning-board/test-bars.js', async (original) => ({ ...await original<typeof import('../grinding-planning-board/test-bars.js')>(), reorderPlanningTestBarLane: mocks.reorder }));
-vi.mock('../grinding-planning-board/state.js', () => ({
-  ensurePlanningBoardState: vi.fn(), getOrCreateState: vi.fn().mockResolvedValue({ id: 'board', seibanOrder: ['S', 'H'] }), lockState: vi.fn().mockResolvedValue({ id: 'board', seibanOrder: ['S', 'H'] }), readState: vi.fn().mockResolvedValue({ seibanOrder: ['S'] }),
-  readStateUncheckedFseibans: vi.fn().mockResolvedValue([]), stateUncheckedFseibans: (state: { uncheckedFseibans?: string[] }) => state.uncheckedFseibans ?? [],
-  stateOrder: (state?: { seibanOrder: string[] }) => state?.seibanOrder ?? ['S'], boardRevision: () => 'board', assertBoardRevision: vi.fn()
-}));
+vi.mock('../grinding-planning-board/state.js', async original => {
+  const actual = await original<typeof import('../grinding-planning-board/state.js')>();
+  const state = (seibanOrder: string[]) => {
+    const row = { seibanOrder, uncheckedFseibans: [], alternatePartKeys: [] };
+    return actual.planningState({ id: 'board', siteKey: 'site', version: 0 }, { grinding: row, cutting: row });
+  };
+  return {
+    ...actual, ensurePlanningBoardState: vi.fn(), getOrCreateState: vi.fn().mockResolvedValue(state(['S', 'H'])),
+    lockState: vi.fn().mockResolvedValue(state(['S', 'H'])), readState: vi.fn().mockResolvedValue(state(['S'])),
+    boardRevision: () => 'board', assertBoardRevision: vi.fn()
+  };
+});
 vi.mock('../sessaku-pieces/piece-key.js', async (original) => ({
   ...await original<typeof import('../sessaku-pieces/piece-key.js')>(),
   readSessakuPieceSets: vi.fn().mockResolvedValue(new Map()), acquireSessakuPieceLogicalLocks: vi.fn()
@@ -489,10 +496,15 @@ describe('planning board registered seiban order', () => {
     mocks.source.readWinnerRowsByFseibans.mockResolvedValue(fseibans.map((FSEIBAN) => ({ rowData: { FSEIBAN } })));
     mocks.tx.$transaction.mockImplementation(async (callback) => callback(mocks.tx));
     mocks.tx.productionScheduleGrindingPlanningBoardState.update.mockImplementation(async ({ data }) => ({ id: 'board', ...data }));
-    const result = await updateGrindingPlanningBoardSeibanOrder({ siteKey: 'site', sourceRevision: 'board', fseibans });
+    const result = await updateGrindingPlanningBoardSeibanOrder({ process: 'grinding', siteKey: 'site', sourceRevision: 'board', fseibans });
     expect(result.seibanOrder).toEqual(fseibans);
     expect(mocks.tx.productionScheduleGrindingPlanningBoardState.update).toHaveBeenCalledExactlyOnceWith({
-      where: { id: 'board' }, data: { seibanOrder: fseibans, uncheckedFseibans: [], version: { increment: 1 } }
+      where: { id: 'board' }, data: { version: { increment: 1 } }, select: { version: true, updatedAt: true }
+    });
+    expect(mocks.tx.productionScheduleGrindingPlanningBoardProcessState.upsert).toHaveBeenCalledExactlyOnceWith({
+      where: { csvDashboardId_siteKey_process: expect.objectContaining({ process: 'grinding', siteKey: 'site' }) },
+      create: expect.objectContaining({ seibanOrder: fseibans }),
+      update: { seibanOrder: fseibans, uncheckedFseibans: [], alternatePartKeys: [] }
     });
     expect(mocks.source.readWinnerRowsByFseibans).toHaveBeenCalledExactlyOnceWith(mocks.tx, fseibans);
   });

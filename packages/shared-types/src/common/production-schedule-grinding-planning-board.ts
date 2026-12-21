@@ -5,7 +5,9 @@ export const GRINDING_PLANNING_BOARD_BLINK_DISMISS_ITEM_LIMIT = 1000;
 
 /** キオスク研削順位ボードのページ専用API契約。既存順位ボードの順位・割当とは別管理。 */
 export type GrindingPlanningBoardView = 'seiban' | 'resource';
-export type GrindingPlanningBoardCategory = 'grinding' | 'cutting' | 'all';
+export const GRINDING_PLANNING_BOARD_PROCESSES = ['grinding', 'cutting'] as const;
+export type GrindingPlanningBoardProcess = (typeof GRINDING_PLANNING_BOARD_PROCESSES)[number];
+export type GrindingPlanningBoardCategory = GrindingPlanningBoardProcess | 'all';
 export const GRINDING_PLANNING_BOARD_SCHEDULE_SOURCES = ['general', 'dCompany', 'both'] as const;
 export type GrindingPlanningBoardScheduleSource = (typeof GRINDING_PLANNING_BOARD_SCHEDULE_SOURCES)[number];
 
@@ -252,6 +254,11 @@ export interface GrindingPlanningBoardResponse {
   /** Registered order restricted to the selected plant for the seiban drawer. */
   plantRegisteredFseibans?: string[];
   excelNonMachineFseibans?: string[];
+  processStates?: Record<GrindingPlanningBoardProcess, {
+    registeredFseibans: string[];
+    uncheckedFseibans: string[];
+    alternatePartKeys: string[];
+  }>;
   uncheckedFseibans: string[];
   /** JSON-encoded [fseiban, fhincd, productNo, resourceCd] tuples. */
   alternatePartKeys?: string[];

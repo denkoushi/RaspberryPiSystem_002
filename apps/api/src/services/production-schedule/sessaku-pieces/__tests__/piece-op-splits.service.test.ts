@@ -9,7 +9,8 @@ const mocks = vi.hoisted(() => ({
   tx: {
     $queryRaw: vi.fn(), $executeRaw: vi.fn(),
     productionScheduleSameModelResourceGroup: { findMany: vi.fn() },
-    productionScheduleGrindingPlanningBoardState: { findMany: vi.fn(), findUniqueOrThrow: vi.fn(), update: vi.fn() },
+    productionScheduleGrindingPlanningBoardState: { findMany: vi.fn(), update: vi.fn() },
+    productionScheduleGrindingPlanningBoardProcessState: { findUnique: vi.fn(), findMany: vi.fn() },
     productionScheduleGrindingPlanningBoardTestBar: { findMany: vi.fn(), updateMany: vi.fn() },
     productionScheduleGrindingPlanningBoardOverride: { findMany: vi.fn(), groupBy: vi.fn(), deleteMany: vi.fn() },
     productionScheduleGrindingPlanningBoardArrival: { deleteMany: vi.fn() },
@@ -136,8 +137,9 @@ describe('piece operation boundary mutations', () => {
     mocks.tx.productionScheduleGrindingPlanningBoardResourceMinutesSource.findMany.mockImplementation(async () => settings.ownSourceResourceCds.map((resourceCd) => ({ resourceCd })));
     mocks.tx.productionScheduleGrindingPlanningBoardResourcePartMinutes.findMany.mockImplementation(async () => settings.values);
     mocks.tx.productionScheduleGrindingPlanningBoardResourcePartOpMinutes.findMany.mockImplementation(async () => settings.values[0].ops);
-    mocks.tx.productionScheduleGrindingPlanningBoardState.findMany.mockResolvedValue([{ siteKey: 'site', seibanOrder: ['S'] }]);
-    mocks.tx.productionScheduleGrindingPlanningBoardState.findUniqueOrThrow.mockResolvedValue({ seibanOrder: ['S'] });
+    mocks.tx.productionScheduleGrindingPlanningBoardState.findMany.mockResolvedValue([{ siteKey: 'site', processStates: [{ seibanOrder: ['S'] }] }]);
+    mocks.tx.productionScheduleGrindingPlanningBoardProcessState.findMany.mockResolvedValue([{ siteKey: 'site', seibanOrder: ['S'] }]);
+    mocks.tx.productionScheduleGrindingPlanningBoardProcessState.findUnique.mockResolvedValue({ seibanOrder: ['S'] });
     mocks.tx.productionScheduleSessakuPieceSet.update.mockImplementation(async () => { set.version += 1; });
     mocks.tx.productionScheduleSessakuPiece.findMany.mockImplementation(async ({ where }) =>
       set.pieces.filter((piece) => where.id.in.includes(piece.id)).map((piece) => ({ ...piece, pieceSet: key })));

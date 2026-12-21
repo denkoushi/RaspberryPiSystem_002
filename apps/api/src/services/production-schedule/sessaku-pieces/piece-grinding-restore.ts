@@ -1,3 +1,4 @@
+import { GRINDING_PLANNING_BOARD_PROCESSES } from '@raspi-system/shared-types';
 import { prisma } from '../../../lib/prisma.js';
 import { logger } from '../../../lib/logger.js';
 import { PRODUCTION_SCHEDULE_DASHBOARD_ID } from '../constants.js';
@@ -41,11 +42,14 @@ async function restoreGrindingLaterPieceSet(candidate: SessakuPieceLogicalKey & 
 
     const parentId = sessakuPieceParentItemId(set);
     const [states, overrides] = await Promise.all([
-      tx.productionScheduleGrindingPlanningBoardState.findMany({ where: { csvDashboardId: set.csvDashboardId } }),
+      tx.productionScheduleGrindingPlanningBoardProcessState.findMany({
+        where: { csvDashboardId: set.csvDashboardId, process: { in: [...GRINDING_PLANNING_BOARD_PROCESSES] } }
+      }),
       tx.productionScheduleGrindingPlanningBoardOverride.findMany({ where: pieceRecords })
     ]);
     const overrideSites = new Set(overrides.map(({ siteKey }) => siteKey));
-    const sites = states.filter((state) => overrideSites.has(state.siteKey) || stateOrder(state).includes(set.fseiban.trim())).map(({ siteKey }) => siteKey);
+    const sites = [...new Set([...overrideSites, ...states.filter((state) =>
+      state.process === 'cutting' && stateOrder(state).includes(set.fseiban.trim())).map(({ siteKey }) => siteKey)])];
     const before = itemIds.length && sites.length ? await beforeProjections(tx, sites, set, itemIds, []) : new Map() as Awaited<ReturnType<typeof beforeProjections>>;
     for (const [siteKey, placement] of before) {
       await replaceSiteItems(tx, set, placement, siteKey, itemIds, [parentId]);
@@ -65,14 +69,21 @@ async function restoreGrindingLaterPieceSet(candidate: SessakuPieceLogicalKey & 
     await flushSiteItems(tx, before);
     if (overrides.length) await tx.productionScheduleGrindingPlanningBoardOverride.deleteMany({ where: pieceRecords });
     await tx.productionScheduleSessakuPieceSet.delete({ where: { id: set.id } });
-    await saveSiteVersions(tx, before);
+    const changedSites = new Set<string>();
     for (const state of states) {
       if (!Array.isArray(state.seibanOrder)) continue;
       const order = state.seibanOrder.filter((item) => typeof item !== 'string' || !pieceIds.has(sessakuPieceIdFromItemId(item.trim()) ?? ''));
-      if (order.length !== state.seibanOrder.length) await tx.productionScheduleGrindingPlanningBoardState.update({
-        where: { id: state.id }, data: { seibanOrder: order, ...(!before.get(state.siteKey)?.stateVersionIncrements && { version: { increment: 1 } }) }
+      if (order.length === state.seibanOrder.length) continue;
+      await tx.productionScheduleGrindingPlanningBoardProcessState.update({
+        where: { csvDashboardId_siteKey_process: { csvDashboardId: set.csvDashboardId, siteKey: state.siteKey, process: state.process } },
+        data: { seibanOrder: order }
       });
+      if (!before.get(state.siteKey)?.stateVersionIncrements) changedSites.add(state.siteKey);
     }
+    await saveSiteVersions(tx, before);
+    if (changedSites.size) await tx.productionScheduleGrindingPlanningBoardState.updateMany({
+      where: { csvDashboardId: set.csvDashboardId, siteKey: { in: [...changedSites] } }, data: { version: { increment: 1 } }
+    });
     return 'restored';
   }, { maxWait: 1000, timeout: 5000 });
 }

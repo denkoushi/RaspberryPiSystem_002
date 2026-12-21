@@ -103,16 +103,17 @@ export function usePlanningBoardPageGantt({
   );
   const orderItems = useMemo(() => ganttItems.filter((item) => !item.standardHoursMissing && isVisibleByArrival(item, arrivalFilterEnabled)), [ganttItems, arrivalFilterEnabled]);
   const ganttNow = useMemo(() => new Date(nowMs), [nowMs]);
-  const selection = useMemo(() => ({ seibanOrder: registeredFseibans, allocation, category, alternatePartKeys, activeFseibans, arrivalFilterEnabled }),
-    [registeredFseibans, allocation, category, alternatePartKeys, activeFseibans, arrivalFilterEnabled]);
+  const selection = useMemo(() => ({ seibanOrder: registeredFseibans, allocation, category, alternatePartKeys, activeFseibans, arrivalFilterEnabled,
+    resourceCategories: data?.resourceCategories, processStates: data?.processStates }),
+    [registeredFseibans, allocation, category, alternatePartKeys, activeFseibans, arrivalFilterEnabled, data?.resourceCategories, data?.processStates]);
   const alternate = useMemo(() => laneAlternation(selection), [selection]);
   const tests = usePlanningBoardTestBars({ data, alternate, scope: plant, items: writeQueue.items, enqueue: enqueueWrite, testBarTiming: writeQueue.testBarTiming,
     disabled: !scopeReady || !rankMutationReady || writeBlocked || Boolean(orderPreview) || pinMode || allocation !== 'alternate',
     remember: (item, action, restoreAfterItemId) => { const id = ++resourceOrderHistoryId.current;
       setResourceOrderHistory((history) => appendResourceOrderHistory(history, { id, scope: historyScope, orders: [], testBarUndo: { item, action, restoreAfterItemId } })); }
   });
-  const baseGantt = usePlanningBoardGantt({ plant, enabled: ganttEnabled, enteredOrderSupported: data?.enteredOrderSupported, machineSelectionLocked: Boolean(orderPreview), items: ganttItems, testBars: tests.bars, arrivalFilterEnabled, allocation, view, category, resourceCategories: data?.resourceCategories,
-    seibanOrder: registeredFseibans, alternatePartKeys, resources: data?.resources ?? EMPTY_ORDER,
+  const baseGantt = usePlanningBoardGantt({ plant, enabled: ganttEnabled, enteredOrderSupported: data?.enteredOrderSupported, machineSelectionLocked: Boolean(orderPreview), items: ganttItems, testBars: tests.bars, view, ...selection,
+    resources: data?.resources ?? EMPTY_ORDER,
     today, now: ganttNow, preferenceScope: `${data?.siteKey ?? ''}:${category}` });
   const readLane = (resource: string) => {
     const original = normalSnapshotResourceOrder(resource);
@@ -333,7 +334,7 @@ export function usePlanningBoardPageGantt({
       else itemsByResource.set(resource, [item]);
     }
     for (const [resourceCd, members] of itemsByResource) {
-      const ranked = sortGrindingPlanningBoardItems(members, registeredFseibans, 'resource', allocation);
+      const ranked = sortGrindingPlanningBoardItems(members, registeredFseibans, 'resource', allocation, data);
       const visible = alternate?.(ranked, resourceCd) ?? ranked;
       const sorted = [...visible].sort((a, b) => {
         const leftEntered = a.entered, rightEntered = b.entered;
@@ -354,8 +355,8 @@ export function usePlanningBoardPageGantt({
   const proposeResourceOrder = (method: UnitOrderMethod = 'group', previous?: OrderPreview | null) => {
     if (!gate.attemptLocal()) return;
     if (gantt.mode !== 'forward' || view !== 'resource' || allocation !== 'alternate' || orderActionsDisabled) return;
-    const options: GanttLayoutOptions = { items: ganttItems.filter((item) => !item.standardHoursMissing), testBars: tests.bars, arrivalFilterEnabled, allocation, view, category, resourceCategories: data?.resourceCategories,
-      seibanOrder: registeredFseibans, alternatePartKeys, resources: data?.resources ?? EMPTY_ORDER, resourceMinutes: gantt.resourceMinutes, dailyHoursByResource: gantt.dailyHoursByResource, runsThroughBreaks: gantt.runsThroughBreaks,
+    const options: GanttLayoutOptions = { items: ganttItems.filter((item) => !item.standardHoursMissing), testBars: tests.bars, view, ...selection,
+      resources: data?.resources ?? EMPTY_ORDER, resourceMinutes: gantt.resourceMinutes, dailyHoursByResource: gantt.dailyHoursByResource, runsThroughBreaks: gantt.runsThroughBreaks,
       today, scale: gantt.scale, now: ganttNow };
     const resources: string[] = gantt.singleResourceCd ? planningBoardPair(gantt.singleResourceCd, gantt.singleResourceLanes) ?? [gantt.singleResourceCd] : [];
     const unitMethod = resources.length && orderItems.some(item => !item.isCompleted && isUnitPiece(item) &&
@@ -525,7 +526,7 @@ export function usePlanningBoardPageGantt({
       })));
       if (!snapshot.itemIds.length) { saved(); continue; }
       const currentOrder = sortGrindingPlanningBoardItems(restoredItems.filter((item) => !item.standardHoursMissing && !item.isCompleted &&
-        (resolveGrindingPlanningBoardResource(item, allocation) ?? '未設定') === snapshot.resourceCd), registeredFseibans, 'resource', allocation);
+        (resolveGrindingPlanningBoardResource(item, allocation) ?? '未設定') === snapshot.resourceCd), registeredFseibans, 'resource', allocation, data);
       const laneTests = tests.bars.filter((item) => item.resourceCd === snapshot.resourceCd && !item.isCompleted && !item.deletedAt);
       const mixedOrder: GrindingPlanningBoardBar[] = [...currentOrder, ...laneTests];
       if (laneTests.length) sortMixedPlanningBoardLane(mixedOrder);

@@ -19,7 +19,7 @@ export function planningBoardOrderMetrics(layout: GanttLayout, includeSetup = fa
 
 export function planningBoardLaneOrder(options: LaneSelection & Pick<GanttLayoutOptions, 'items' | 'testBars' | 'laneOrder'>): Record<string, string[]> {
   const lanes: Record<string, string[]> = {};
-  for (const item of sortGrindingPlanningBoardItems(options.items.filter((item) => !item.isCompleted), options.seibanOrder, 'resource', options.allocation)) {
+  for (const item of sortGrindingPlanningBoardItems(options.items.filter((item) => !item.isCompleted), options.seibanOrder, 'resource', options.allocation, options)) {
     const resource = resolveGrindingPlanningBoardResource(item, options.allocation) ?? '未設定';
     (lanes[resource] ??= []).push(item.itemId);
   }
@@ -43,7 +43,7 @@ export function planningBoardLaneOrder(options: LaneSelection & Pick<GanttLayout
 
 /** Schedule ready work across every lane, leaving pinned slots at their current indices. */
 export function planningBoardAutoOrder(options: GanttLayoutOptions, pinnedItemIds: ReadonlySet<string>): Record<string, string[]> {
-  const normal = sortGrindingPlanningBoardItems(options.items.filter((item) => !item.isCompleted), options.seibanOrder, 'resource', options.allocation);
+  const normal = sortGrindingPlanningBoardItems(options.items.filter((item) => !item.isCompleted), options.seibanOrder, 'resource', options.allocation, options);
   const tests = (options.testBars ?? []).filter((item) => !item.isCompleted && !item.deletedAt);
   const sorted: GrindingPlanningBoardBar[] = [...normal, ...tests];
   pinnedItemIds = new Set([...pinnedItemIds, ...normal.filter(item => item.entered).map(item => item.itemId), ...tests.map((item) => item.itemId)]);

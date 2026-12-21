@@ -84,10 +84,6 @@ describeIntegration('planning board test bar performance (dedicated Postgres onl
       }
     })));
     const rowWhere = { csvDashboardRowId: { in: rows.map((row) => row.id) } };
-    const sharedWhere = {
-      csvDashboardId_location: { csvDashboardId: PRODUCTION_SCHEDULE_DASHBOARD_ID, location: 'shared' }
-    };
-    const sharedStateBefore = await db.kioskProductionScheduleSearchState.findUnique({ where: sharedWhere });
     const readBoard = () => boardService!.getGrindingPlanningBoard({
       siteKey, category: 'all', view: 'resource', includePieces: true, pageSize: 640
     });
@@ -138,10 +134,9 @@ describeIntegration('planning board test bar performance (dedicated Postgres onl
           note: 'performance fixture', dueDate: new Date('2026-09-20T00:00:00.000Z')
         }))
       });
-      await db.kioskProductionScheduleSearchState.upsert({
-        where: sharedWhere,
-        create: { csvDashboardId: PRODUCTION_SCHEDULE_DASHBOARD_ID, location: 'shared', state: { history: seibans } },
-        update: { state: { history: seibans } }
+      await db.productionScheduleGrindingPlanningBoardState.create({
+        data: { csvDashboardId: PRODUCTION_SCHEDULE_DASHBOARD_ID, siteKey, seibanOrder: [],
+          processStates: { create: ['grinding', 'cutting'].map(process => ({ process, seibanOrder: seibans })) } }
       });
 
       let board = await readBoard();
@@ -197,15 +192,6 @@ describeIntegration('planning board test bar performance (dedicated Postgres onl
         where: { csvDashboardId: PRODUCTION_SCHEDULE_DASHBOARD_ID, location: siteKey }
       });
       await db.productionScheduleResourceMaster.deleteMany({ where: { resourceName: { in: resourceNames } } });
-      if (sharedStateBefore) {
-        const { Prisma } = await import('@prisma/client');
-        const state = sharedStateBefore.state ?? Prisma.JsonNull;
-        await db.kioskProductionScheduleSearchState.upsert({
-          where: { id: sharedStateBefore.id }, create: { ...sharedStateBefore, state }, update: { state }
-        });
-      } else {
-        await db.kioskProductionScheduleSearchState.deleteMany({ where: sharedWhere.csvDashboardId_location });
-      }
     }
     // Twelve writes can each consume the service's existing 30s transaction
     // budget. Do not change that production timeout for this measurement.

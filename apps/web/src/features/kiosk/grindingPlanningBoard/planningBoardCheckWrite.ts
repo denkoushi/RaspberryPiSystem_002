@@ -7,6 +7,7 @@ export type PlanningBoardAlternateChange = NonNullable<GrindingPlanningBoardSeib
 
 /** Board visibility, alternate checks or visible part order. */
 export function planningBoardCheckWrite(options: {
+  process: GrindingPlanningBoardSeibanChecksRequest['process'];
   uncheckedFseibans: readonly string[];
   nextUncheckedFseibans: string[];
   alternateChange?: PlanningBoardAlternateChange;
@@ -32,12 +33,13 @@ export function planningBoardCheckWrite(options: {
       return { ...display, alternatePartKeys: [...keys] };
     },
     save: (context) => options.saveChecks({
+      process: options.process,
       sourceRevision: context.sourceRevision,
       ...(context.expectedUncheckedFseibans ? { expectedUncheckedFseibans: context.expectedUncheckedFseibans } : {}),
       uncheckedFseibans: nextUncheckedFseibans,
       ...(alternateOrder ? { alternateOrder } : {}),
       ...(alternateChange ? { alternateChange } : {})
     }),
-    onSaved: checked.length ? () => options.onChecked(checked) : undefined
+    onSaved: options.process === 'cutting' && checked.length ? () => options.onChecked(checked) : undefined
   };
 }

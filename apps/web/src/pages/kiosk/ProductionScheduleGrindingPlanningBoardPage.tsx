@@ -528,8 +528,8 @@ export function PlanningBoardPage() {
   }, [historyScope]);
   const snapshotResourceOrder = useCallback((resource: string): ResourceOrderSnapshot => ({ resourceCd: resource,
     itemIds: sortGrindingPlanningBoardItems(currentItemsRef.current.filter((candidate) => !candidate.standardHoursMissing && !candidate.isCompleted &&
-      (resolveGrindingPlanningBoardResource(candidate, 'alternate') ?? '未設定') === resource), registeredFseibans, 'resource', 'alternate').map((candidate) => candidate.itemId)
-  }), [registeredFseibans]);
+      (resolveGrindingPlanningBoardResource(candidate, 'alternate') ?? '未設定') === resource), registeredFseibans, 'resource', 'alternate', data).map((candidate) => candidate.itemId)
+  }), [registeredFseibans, data]);
 
   const {
     focusItems, gantt, orderActionsDisabled, ganttLayout, lastResourceOrder, handleOrderScan,
@@ -568,7 +568,7 @@ export function PlanningBoardPage() {
         if (!source || !target) return display;
         const ordered = sortGrindingPlanningBoardItems(display.items.filter((candidate) =>
           resolveGrindingPlanningBoardResource(candidate, allocation) === resolveGrindingPlanningBoardResource(source, allocation) &&
-          samePlanningBoardReorderBand(candidate, source)), display.order, 'resource', 'alternate');
+          samePlanningBoardReorderBand(candidate, source)), display.order, 'resource', 'alternate', data);
         const from = ordered.findIndex((candidate) => candidate.itemId === source.itemId);
         if (from < 0 || !ordered.some((candidate) => candidate.itemId === target.itemId)) return display;
         const [moved] = ordered.splice(from, 1);
@@ -618,12 +618,13 @@ export function PlanningBoardPage() {
     }, offline.displayedAt);
   });
   const scheduleSplitRefresh = usePlanningBoardSplitRefresh(`${rankScopeKey}:${dueSource}`, boardRefreshPaused || offline.frozen, boardQuery.refetch, gantt.unitSplitEnabledByResource);
-  const persistChecks = (nextUncheckedFseibans: string[], alternateChange?: PlanningBoardAlternateChange, alternateOrder?: { keys: string[]; expectedKeys: string[] }) => { if (!gate.attempt() || !data || interactionLocked || writeBlocked) return;
-    enqueueWrite(planningBoardCheckWrite({ uncheckedFseibans, nextUncheckedFseibans, alternateChange, alternateOrder, saveChecks: updateChecks.mutateAsync, onChecked: scheduleSplitRefresh })); };
+  const orderReadOnly = category === 'all' || data?.category !== category || allocation === 'original' || interactionLocked;
+  const persistChecks = (nextUncheckedFseibans: string[], alternateChange?: PlanningBoardAlternateChange, alternateOrder?: { keys: string[]; expectedKeys: string[] }) => { if (orderReadOnly || !gate.attempt() || writeBlocked) return;
+    enqueueWrite(planningBoardCheckWrite({ process: category, uncheckedFseibans, nextUncheckedFseibans, alternateChange, alternateOrder, saveChecks: updateChecks.mutateAsync, onChecked: scheduleSplitRefresh })); };
   const changeSingleResource = (resource: string | null) => { if (resource) setView('resource'); gantt.changeSingleResource(resource); };
 
   const { refreshAfterOrderConflict, addSeibans, addSeiban, moveSeiban } = createPlanningBoardSeibanActions({
-    gate, data, scopeReady, writeBlocked, allocation, setOrderRegistrationError: (error) => drawerRef.current?.setRegistrationError(error),
+    gate, data, scopeReady: scopeReady && !orderReadOnly, writeBlocked, allocation, setOrderRegistrationError: (error) => drawerRef.current?.setRegistrationError(error),
     enqueueWrite: (write) => enqueueWrite({ ...write, affectsLoad: false }),
     registeredFseibans, drawerFseibans, updateOrder, notify, boardQuery,
     acceptRefreshedState, setOpenFseibans, scheduleSplitRefresh
@@ -768,23 +769,22 @@ export function PlanningBoardPage() {
         machineNameBySeiban={machineNames}
         onOpenDueDetail={openDueDetail}
         onRefreshOrder={refreshRequired ? () => void refreshAfterOrderConflict() : undefined}
-        onRegister={allocation === 'original' || !scopeReady ? async () => false : addSeiban}
-        onRegisterMany={allocation === 'original' || !scopeReady ? async () => false : addSeibans}
+        onRegister={orderReadOnly || !scopeReady ? async () => false : addSeiban} onRegisterMany={orderReadOnly || !scopeReady ? async () => false : addSeibans}
         onToggle={(fseiban) => {
-          if (!gate.attempt() || interactionLocked) return;
+          if (orderReadOnly || !gate.attempt()) return;
           setDueDetailTargetFseiban(fseiban);
           persistChecks(activeFseibans.has(fseiban)
             ? [...uncheckedFseibans, fseiban]
             : uncheckedFseibans.filter((value) => value !== fseiban));
         }}
         onClear={(shown) => {
-          if (gate.attempt() && !interactionLocked) {
+          if (!orderReadOnly && gate.attempt()) {
             persistChecks(registeredFseibans.filter((value) => uncheckedFseibans.includes(value) || shown.includes(value)));
             setDueDetailTargetFseiban(null);
           }
         }}
-        onMove={allocation === 'original' || writeBlocked || interactionLocked ? () => undefined : moveSeiban}
-        orderReadOnly={allocation === 'original' || interactionLocked}
+        onMove={orderReadOnly || writeBlocked ? () => undefined : moveSeiban}
+        orderReadOnly={orderReadOnly}
         orderBusy={writeBlocked || interactionLocked}
         orderStatus={interactionLocked ? (boardQuery.isError ? '一覧を読み込めませんでした。' : '一覧を読み込み中…') : null}
       />

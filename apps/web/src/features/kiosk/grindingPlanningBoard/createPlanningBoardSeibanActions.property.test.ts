@@ -15,7 +15,7 @@ it.each([
   const writes: PlanningBoardWrite[] = [];
   const mutateAsync = vi.fn().mockResolvedValue({ sourceRevision: 'new', alternatePartKeys: [] });
   const actions = createPlanningBoardSeibanActions({
-    data: {}, scopeReady: true, allocation: 'alternate', writeBlocked: false,
+    data: { category: 'grinding' }, scopeReady: true, allocation: 'alternate', writeBlocked: false,
     registeredFseibans: order, drawerFseibans: drawer, setOrderRegistrationError: vi.fn(),
     enqueueWrite: (write: PlanningBoardWrite) => { writes.push(write); return true; },
     updateOrder: { mutateAsync }
@@ -25,7 +25,7 @@ it.each([
   expect(writes[0].apply({ order, items: [], uncheckedFseibans: [] }).order).toEqual(expected);
   const result = await writes[0].save({ order, sourceRevision: 'old', item: (item) => item, laneGuard: () => ({}) });
   expect(result).toMatchObject({ alternatePartKeys: [] });
-  expect(mutateAsync).toHaveBeenCalledWith({ sourceRevision: 'old', fseibans: expected });
+  expect(mutateAsync).toHaveBeenCalledWith({ process: 'grinding', sourceRevision: 'old', fseibans: expected });
 });
 
 it('removes only the deleted seiban without moving the remaining entries across plants', () => {
@@ -56,7 +56,7 @@ it('moves to the global top in a single guarded write, projecting again on the c
   const writes: PlanningBoardWrite[] = [];
   const mutateAsync = vi.fn().mockResolvedValue({ sourceRevision: 'new' });
   const actions = createPlanningBoardSeibanActions({
-    data: {}, scopeReady: true, allocation: 'alternate', writeBlocked: false,
+    data: { category: 'grinding' }, scopeReady: true, allocation: 'alternate', writeBlocked: false,
     registeredFseibans: order, drawerFseibans: drawer, setOrderRegistrationError: vi.fn(),
     enqueueWrite: (write: PlanningBoardWrite) => { writes.push(write); return true; },
     updateOrder: { mutateAsync }
@@ -72,7 +72,7 @@ it('moves to the global top in a single guarded write, projecting again on the c
   await write.save({ order: ['NEW', ...order], sourceRevision: 'old', expectedUncheckedFseibans: ['S3'],
     item: item => item, laneGuard: () => ({}) });
   expect(mutateAsync).toHaveBeenCalledTimes(1);
-  expect(mutateAsync).toHaveBeenCalledWith({ sourceRevision: 'old', expectedUncheckedFseibans: ['S3'],
+  expect(mutateAsync).toHaveBeenCalledWith({ process: 'grinding', sourceRevision: 'old', expectedUncheckedFseibans: ['S3'],
     fseibans: ['S3', 'NEW', 'S1', 'M1', 'M2', 'S2', 'M3'] });
   fc.assert(fc.property(fc.shuffledSubarray(order), current => {
     const moved = apply(current);

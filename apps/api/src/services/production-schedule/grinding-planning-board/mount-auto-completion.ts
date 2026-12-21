@@ -16,7 +16,7 @@ import { setSessakuPieceCompletion, setSessakuPieceOpCompletion } from '../sessa
 import { isCategoryResource, type MountCompletionGuard, type PlanningState } from './shared.js';
 import { readLaneCandidateKeys, readOverrides, readWinnerRowsByFseibans } from './source.js';
 import { lockPlanningSourceRows } from './source-row-lock.js';
-import { lockState, readState, readStateUncheckedFseibans, stateOrder } from './state.js';
+import { lockState, readState, planningState } from './state.js';
 import { clearedTestBarMount, mixedPlanningLane, readPlanningTestBars } from './test-bars.js';
 import { resolveCurrentProjectionInTransaction } from './write.js';
 
@@ -50,8 +50,9 @@ async function readHeads(tx: Prisma.TransactionClient, siteKey: string, state: P
   // One read for every machine: the keys only feed an IN list, so the union matches reading machine by machine.
   const inboundKeys = await readLaneCandidateKeys(tx, siteKey, resourceCds, []);
   // Hidden seibans are not on the gantt, so they never hold a mounted bar back.
-  const hidden = new Set(await readStateUncheckedFseibans(state, tx));
-  const order = stateOrder(state).filter((fseiban) => !hidden.has(fseiban));
+  const cutting = planningState(state, state.processStates, 'cutting');
+  const hidden = new Set(cutting.uncheckedFseibans);
+  const order = cutting.seibanOrder.filter((fseiban) => !hidden.has(fseiban));
   const [rows, { testBars }, policy, resourceCapacity] = await Promise.all([
     readWinnerRowsByFseibans(tx, order, { resourceCds, inboundKeys, presenceCutoff }),
     readPlanningTestBars(tx, siteKey),
@@ -60,7 +61,7 @@ async function readHeads(tx: Prisma.TransactionClient, siteKey: string, state: P
   ]);
   const { byItemId, resourceMinutes } = await resolveCurrentProjectionInTransaction({
     client: tx, siteKey, sourceRowIds: [], itemIds: [], policy, resourceCapacity,
-    preloaded: { rows, state, overrides }
+    preloaded: { rows, state: cutting, overrides }
   });
   const items = [...byItemId.values()].filter((item) => isCategoryResource(item.originalResourceCd, 'cutting', policy));
   const setup = unitSetupMinutesByResource(resourceMinutes);
