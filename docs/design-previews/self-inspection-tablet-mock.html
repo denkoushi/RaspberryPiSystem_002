@@ -207,7 +207,7 @@ const P=[
 const names=['佐藤','鈴木','高橋','田中','伊藤','渡辺'];
 const $=s=>document.querySelector(s);
 const dev=$('#dev');
-const esc=s=>String(s);
+const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 function seg(id,key){document.querySelectorAll('#'+id+' button').forEach(b=>{b.onclick=()=>{S[key]=b.dataset.v;if(key==='mode')resetInput();draw()}})}
 seg('cScr','scr');seg('cOri','ori');
 
@@ -273,7 +273,7 @@ function svgDrawing(){
 
 function drawList(){
   const L=S.ori==='land';
-  const filt=`<input class="fld" id="q" inputmode="none" readonly value="${S.q}" style="width:${L?280:300}px" placeholder="製造order・製番・品番" aria-label="製造order / 製番 / 品番"><button class="scn" id="qScan" aria-label="製造order・製番・品番をスキャン"><svg viewBox="0 0 24 24"><path d="M4 8V5a1 1 0 0 1 1-1h3M16 4h3a1 1 0 0 1 1 1v3M20 16v3a1 1 0 0 1-1 1h-3M8 20H5a1 1 0 0 1-1-1v-3M7 9v6M10 9v6M13 9v6M17 9v6"/></svg></button><input class="fld" style="width:96px" placeholder="581" aria-label="資源CD"><button class="btn" id="qClr" style="background:transparent">クリア</button>${rows.some(r=>r.hin===S.q)?['組立','外観'].map(t=>`<button class="chip" data-wi="${t}">${t}</button>`).join(''):''}`;
+  const filt=`<input class="fld" id="q" inputmode="none" readonly value="${esc(S.q)}" style="width:${L?280:300}px" placeholder="製造order・製番・品番" aria-label="製造order / 製番 / 品番"><button class="scn" id="qScan" aria-label="製造order・製番・品番をスキャン"><svg viewBox="0 0 24 24"><path d="M4 8V5a1 1 0 0 1 1-1h3M16 4h3a1 1 0 0 1 1 1v3M20 16v3a1 1 0 0 1-1 1h-3M8 20H5a1 1 0 0 1-1-1v-3M7 9v6M10 9v6M13 9v6M17 9v6"/></svg></button><input class="fld" style="width:96px" placeholder="581" aria-label="資源CD"><button class="btn" id="qClr" style="background:transparent">クリア</button>${rows.some(r=>r.hin===S.q)?['組立','外観'].map(t=>`<button class="chip" data-wi="${t}">${t}</button>`).join(''):''}`;
   return `<div id="list">
   <div class="hd"><button class="btn">戻る</button><h1>自主検査</h1>
    <div class="seg" id="plant"><button data-v="三島" aria-pressed="${S.plant==='三島'}">三島</button><button data-v="仙台" aria-pressed="${S.plant==='仙台'}">仙台</button></div>
@@ -284,7 +284,7 @@ function drawList(){
   ${shown().map((r,i)=>`<tr data-i="${i}"><td>${r.seiban}</td><td>${r.order}</td><td class="nm">${r.hin}<small>${r.name} <span class="st ${r.w?'w':'n'}">${r.st}</span></small></td><td>${r.kisyu}</td><td>${r.res}</td></tr>`).join('')}
   </tbody></table></div></div>
   ${S.cam?`<div class="ov"><div class="cam"><div class="win"></div><div style="display:flex;gap:8px;justify-content:flex-end"><button class="btn" id="camRead">(移動票を読めたことにする)</button><button class="btn" id="camClose">中止</button></div></div></div>`:''}
-  ${S.wi?`<div class="ov"><div class="wiv"><div class="row" style="display:flex;gap:8px;align-items:center"><b>${S.q}　${S.wi}</b><span class="sp" style="flex:1"></span><button class="btn" id="wiClose">閉じる</button></div><div class="pg">作業要領書(写真・手順)と不適合の情報</div></div></div>`:''}
+  ${S.wi?`<div class="ov"><div class="wiv"><div class="row" style="display:flex;gap:8px;align-items:center"><b>${esc(S.q)}　${esc(S.wi)}</b><span class="sp" style="flex:1"></span><button class="btn" id="wiClose">閉じる</button></div><div class="pg">作業要領書(写真・手順)と不適合の情報</div></div></div>`:''}
   ${S.dlg!=null?(()=>{const r=S.dlg;return `<div class="ov"><div class="dlg"><h2>検査方法を選択</h2>
    <div class="kv"><span>製造order</span><b>${r.order}</b><span>資源</span><b>${r.res}</b>
    <span>検査図面</span><select class="fld"><option>${r.hin} 自主検査（${r.res}）</option></select>
@@ -330,7 +330,7 @@ function drawSes(){
   const done=i=>P.every((q,j)=>S.vals[i][j]!=null);
   const allDone=[0,1,2,3,4].every(done);
   const back='<button class="btn">一覧へ</button>';
-  const meta=`<div class="meta"><b>SH-2201-03</b><span>シャフト 前 · 2412180031 · 581 · 全数 5${S.worker?' · '+S.worker:''}</span></div>`;
+  const meta=`<div class="meta"><b>SH-2201-03</b><span>シャフト 前 · 2412180031 · 581 · 全数 5${S.worker?' · '+esc(S.worker):''}</span></div>`;
   const more=`<div class="mw"><button class="btn ic" id="more" aria-label="その他">⋯</button>${S.menu?'<div class="mn"><button class="btn dg" id="reset">初期化</button></div>':''}</div>`;
   const guide='<button class="btn">ガイド</button>';
   const badge=S.saved?`<span class="badge">自動保存 ${S.saved}</span>`:'';
