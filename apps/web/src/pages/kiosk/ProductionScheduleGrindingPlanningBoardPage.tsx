@@ -762,6 +762,7 @@ export function PlanningBoardPage() {
         category={category} cutting={category === 'cutting' ? { items: displayItems, allocation, resources: gantt.singleResourceLanes, resourceCd: gantt.singleResourceCd, resourceNameMap: resourcesQuery.data?.resourceNameMap ?? {},
           resourceLocked: Boolean(orderPreview) || offline.frozen, onResourceChange: changeSingleResource, alternatePartKeys, onAlternateChange: (keys, checked) => persistChecks(uncheckedFseibans, { keys, checked }) } : undefined}
         registeredFseibans={drawerFseibans}
+        searchItems={displayItems}
         selectedFseibans={activeFseibans}
         dueDetailTargetFseiban={dueDetailTargetFseiban ?? [...activeFseibans].find((value) => drawerFseibans.includes(value)) ?? null}
         machineNameBySeiban={machineNames}
