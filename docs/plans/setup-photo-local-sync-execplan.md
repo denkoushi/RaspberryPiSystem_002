@@ -11,7 +11,9 @@ Search and scroll through 段取写真 without waiting for Pi5 on every page. Ke
 - [x] (2026-12-21) Implemented the API, Android sync and web reader. Initial web checks passed. The parent verified API and Android unit tests on Mac.
 - [x] (2026-12-21) Applied review fixes for sync retries and continuation, on-demand originals, resume and viewer paging.
 - [x] (2026-12-21) Web TypeScript and 39 focused tests passed after review.
-- [ ] Run the updated Android rules tests on Mac. This environment could not locate Java.
+- [x] (2026-12-21) The parent ran the Android rules tests on Mac: 8 tests each in the phone and viewer builds passed.
+- [x] (2026-12-21) Merged #3880 (4012c62c) and deployed it to Pi5 (run 20261221-041532-dccf40, failed=0). Published viewer 0.13 and grinding 0.24.
+- [x] (2026-12-21) The viewer tablet (aiwa) finished storing 7,045 files by 14:08 JST. The user checked the screen and reported it is faster.
 
 ## Surprises & Discoveries
 
@@ -23,7 +25,7 @@ On 2026-12-21 Codex chose a full versioned list because deletes have no incremen
 
 ## Outcomes & Retrospective
 
-Local changes are implemented. Integration and deployment are outside this plan.
+Done. Before this change, the viewer tablet took 5 to 6 seconds to show 18 photos without a cache, and scrolling stuttered while photos arrived. The main cause was the network (about 100 KB/s). After the first full sync (about 40 minutes on aiwa), the list and photos come from the tablet, and the user confirmed it is faster. Phones and the grinding app use the same sync once they are updated; they were not checked on devices.
 
 ## Context and Orientation
 
