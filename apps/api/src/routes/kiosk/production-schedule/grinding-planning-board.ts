@@ -177,18 +177,19 @@ const resourceOrderBodySchema = z.object({
   placement: z.enum(['before', 'after'])
 });
 
+const rankedItemsSchema = z.array(z.object({
+  itemId: z.string().min(1).max(2_000),
+  itemRevision: z.string().min(1).max(200),
+  overrideVersion: z.number().int().min(0).optional(),
+  orderPinned: z.boolean().optional()
+})).min(1).max(GRINDING_PLANNING_BOARD_RESOURCE_ORDER_ITEM_LIMIT);
 const resourceOrderBulkBodySchema = z.object({
   dueSource: grindingPlanningBoardDueSourceSchema,
   scheduleSource: scheduleSourceSchema,
   sourceRevision: sourceRevisionSchema,
   ...laneGuardShape,
   resourceCd: z.string().trim().min(1).max(20),
-  items: z.array(z.object({
-    itemId: z.string().min(1).max(2_000),
-    itemRevision: z.string().min(1).max(200),
-    overrideVersion: z.number().int().min(0).optional(),
-    orderPinned: z.boolean().optional()
-  })).min(1).max(GRINDING_PLANNING_BOARD_RESOURCE_ORDER_ITEM_LIMIT)
+  items: rankedItemsSchema
 }).refine((value) => new Set(value.items.map((item) => item.itemId)).size === value.items.length, { message: 'アイテムIDが重複しています' });
 
 const resourceMoveBodySchema = z.object({
@@ -203,12 +204,7 @@ const resourceMoveBodySchema = z.object({
     resourceCd: z.string().trim().min(1).max(20),
     expectedMountedResourceCd: z.string().trim().min(1).max(20).nullable().optional()
   }),
-  items: z.array(z.object({
-    itemId: z.string().min(1).max(2_000),
-    itemRevision: z.string().min(1).max(200),
-    overrideVersion: z.number().int().min(0).optional(),
-    orderPinned: z.boolean().optional()
-  })).min(1).max(GRINDING_PLANNING_BOARD_RESOURCE_ORDER_ITEM_LIMIT)
+  items: rankedItemsSchema
 }).refine((value) => new Set(value.items.map((item) => item.itemId)).size === value.items.length &&
   value.items.some((item) => item.itemId === value.move.itemId && item.itemRevision === value.move.itemRevision && item.overrideVersion === value.move.overrideVersion),
 { message: '移動するアイテムを含む重複しない並び順を指定してください' });
