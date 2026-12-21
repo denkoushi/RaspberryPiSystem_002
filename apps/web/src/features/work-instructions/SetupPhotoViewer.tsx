@@ -189,7 +189,7 @@ function Search({ tablet, onBack, open }: Navigation & { open: (row: SetupPhotoR
     setWords(next);
     setKeyboard(false);
   };
-  if (manifest && keyboard) return <SearchKeyboardOverlay fields={fields} index={candidates} initialWords={words}
+  if (manifest && keyboard) return <SearchKeyboardOverlay fields={fields} index={candidates} initialWords={words} alnumFields={['part']}
     onClose={close} renderHit={({ row }, next) => <Result key={row.id} row={row} open={picked => {
       close(next);
       open(picked);

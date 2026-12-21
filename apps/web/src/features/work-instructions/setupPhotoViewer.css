@@ -177,3 +177,4 @@
   .setup-photos .viewer-keys button { min-width: 0; height: clamp(44px, 6vh, 54px); font-size: 20px; }
   .setup-photos .viewer-keys button:nth-last-child(2) { font-size: 12px; letter-spacing: -0.05em; white-space: nowrap; }
 }
+body:has(.setup-photos .viewer-keyboard) .hermes-floating-trigger { display: none; }

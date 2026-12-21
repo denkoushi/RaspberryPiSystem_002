@@ -32,16 +32,19 @@ type SearchKeyboardProps<F extends string, E extends Record<F, string>> = {
   initialWords: Record<F, string>;
   /** Own key rows of a field (the 棚 keyboard); null uses the かな / 英数 keyboard. */
   fieldKeys?: (field: F) => string[][] | null;
+  /** Fields typed in 英数 (part numbers) start on the 英数 keyboard when chosen. */
+  alnumFields?: F[];
   renderHit: (entry: E, words: Record<F, string>) => ReactElement;
   onClose: (words: Record<F, string>) => void;
   /** Mouse screens: fixed 52px keys in a panel the caller sizes, instead of filling the screen. */
   compact?: boolean;
 };
 
-export function SearchKeyboardOverlay<F extends string, E extends Record<F, string>>({ fields, index, initialWords, fieldKeys, renderHit, onClose, compact = false }: SearchKeyboardProps<F, E>) {
+export function SearchKeyboardOverlay<F extends string, E extends Record<F, string>>({ fields, index, initialWords, fieldKeys, alnumFields, renderHit, onClose, compact = false }: SearchKeyboardProps<F, E>) {
   const [words, setWords] = useState(initialWords);
   const [active, setActive] = useState<F>(() => fields.find(([field]) => !initialWords[field])?.[0] ?? fields[0][0]);
-  const [kana, setKana] = useState(true);
+  const [kana, setKana] = useState(() => !alnumFields?.includes(active));
+  const choose = (field: F) => { setActive(field); if (alnumFields) setKana(!alnumFields.includes(field)); };
   const hits = useMemo(() => { const needles = normalizeViewerWords(words); return index.filter(entry => matchesViewerSearch(entry, needles)); }, [index, words]);
   const nextChars = useMemo(() => viewerNextChars(index, words, active), [index, words, active]);
   const word = words[active];
@@ -57,7 +60,7 @@ export function SearchKeyboardOverlay<F extends string, E extends Record<F, stri
     return Boolean(first) && nextChars.has(first);
   };
   const press = (key: string) => {
-    if (key === 'クリア') { setWords(Object.fromEntries(fields.map(([field]) => [field, ''])) as Record<F, string>); setActive(fields[0][0]); return; }
+    if (key === 'クリア') { setWords(Object.fromEntries(fields.map(([field]) => [field, ''])) as Record<F, string>); choose(fields[0][0]); return; }
     setWords(current => ({ ...current, [active]: key === '⌫' ? current[active].slice(0, -1) : pressViewerKey(current[active], key) }));
   };
   const keys = (ownKeys ?? (kana ? kanaRows : alnumRows)).flat();
@@ -71,7 +74,7 @@ export function SearchKeyboardOverlay<F extends string, E extends Record<F, stri
           {fields.map(([field, label]) => {
             const on = active === field;
             const labelColor = on ? 'text-[#c4baff]' : 'text-inv-muted';
-            return <button key={field} type="button" aria-pressed={on} onClick={() => setActive(field)}
+            return <button key={field} type="button" aria-pressed={on} onClick={() => choose(field)}
               className={`flex ${compact ? 'h-[52px]' : 'h-[60px]'} min-w-0 flex-col justify-center rounded-xl border-2 px-2.5 py-0.5 text-left ${on ? 'border-inv-violet bg-inv-violet/[.12]' : 'border-inv-line2 bg-[#090d14]'}`}>
               {words[field]
                 ? <><span className={`${compact ? 'text-[13px]' : 'text-[15px]'} font-bold ${labelColor}`}>{label}</span><span className={`truncate ${compact ? 'text-[17px]' : 'text-[22px]'} font-extrabold leading-tight text-inv-text`}>{words[field]}</span></>

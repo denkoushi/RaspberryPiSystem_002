@@ -247,6 +247,7 @@ describe('段取写真の端末保存', () => {
     await screen.findByText('取付ブラケット');
     click('研削');
     click('品番・部品名・機械');
+    expect(button('K')).toBeEnabled();
     click('機械');
     click('英数');
     click('M');
