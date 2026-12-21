@@ -23,6 +23,7 @@ export type WorkInstructionOverlayElement = OverlayElement & {
 };
 
 export type WorkInstructionOverlayAsset = {
+  mimeType?: string;
   assetId: string;
   storageKey?: string;
   contentType?: string;

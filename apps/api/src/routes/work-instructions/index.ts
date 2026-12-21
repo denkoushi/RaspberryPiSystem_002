@@ -255,6 +255,14 @@ export function registerWorkInstructionRoutes(
     return { ...page, limit: query.limit, offset: query.offset };
   });
 
+  app.get('/work-instructions/setup-photos/manifest', { preHandler: [canRead] }, async (request, reply) => {
+    const { version } = z.object({ version: z.string().max(128).optional() }).parse(request.query);
+    const manifest = await services.read.readSetupPhotoManifest(version);
+    reply.header('Cache-Control', 'private, no-store');
+    if (!manifest) return reply.code(304).send();
+    return manifest;
+  });
+
   app.get('/work-instructions/assets/:id/thumbnail', { config: { rateLimit: TERMINAL_ROUTE_RATE_LIMIT }, preHandler: [canRead] }, async (request, reply) => {
     const { id } = z.object({ id: z.string().guid() }).parse(request.params);
     const { width } = z.object({ width: z.enum(['320', '1080']) }).parse(request.query);

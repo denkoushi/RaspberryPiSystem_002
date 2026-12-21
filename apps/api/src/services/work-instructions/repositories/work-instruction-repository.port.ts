@@ -168,6 +168,7 @@ export interface WorkInstructionRepository {
   readPublishedPartAlias(scannedPartNumber: string): Promise<WorkInstructionPartAliasView | null>;
   upsertPartAlias(input: UpsertWorkInstructionPartAliasInput): Promise<WorkInstructionPartAliasView>;
   readRows(input: WorkInstructionRowsQuery): Promise<ReadonlyArray<WorkInstructionRowView>>;
+  readSetupPhotoManifest(version?: string): Promise<{ version: string; rows: SetupPhotoRow[] } | null>;
   readSetupPhotos(input: SetupPhotoQuery): Promise<{ rows: SetupPhotoRow[]; hasMore: boolean }>;
   readAsset(assetId: string): Promise<WorkInstructionAssetView | null>;
 

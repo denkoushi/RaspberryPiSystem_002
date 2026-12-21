@@ -43,7 +43,7 @@ import {
   readPublishedWorkInstructionPartAlias,
   hasPublishedWorkInstructionPart
 } from './prisma-work-instruction-read-queries.js';
-import { readSetupPhotos } from './prisma-work-instruction-setup-photo-queries.js';
+import { readSetupPhotoManifest, readSetupPhotos } from './prisma-work-instruction-setup-photo-queries.js';
 import { readPublishedWorkInstructionGroupsByKeys } from './prisma-work-instruction-published-batch-read.js';
 import {
   readWorkInstructionImportMessage,
@@ -429,6 +429,10 @@ export class PrismaWorkInstructionRepository implements WorkInstructionRepositor
 
   async readRows(input: WorkInstructionRowsQuery) {
     return readWorkInstructionRows(this.db, input);
+  }
+
+  readSetupPhotoManifest(version?: string) {
+    return readSetupPhotoManifest(this.db, version);
   }
 
   readSetupPhotos(input: SetupPhotoQuery) {
