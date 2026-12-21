@@ -52,9 +52,18 @@ describe('planning board offline page', () => {
   beforeEach(() => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'Date', 'performance'] });
     localStorage.clear(); reachable = true; current = board();
+    mockSnapshotDb();
     const slot = document.createElement('div'); slot.id = 'planning-board-connectivity-slot'; document.body.append(slot);
     get = vi.spyOn(api, 'get').mockImplementation(async (url, config) => {
       if (!reachable) throw new Error('Offline');
+      if (url === '/mobile-placement/client-capabilities') {
+        return response({
+          planningBoardOfflineEnabled: true,
+          localOperationEnabled: true,
+          planningBoardSiteKey: current.siteKey,
+          planningBoardSupportedOperations: ['resource-order/bulk', 'resource-order', 'rank', 'pins']
+        });
+      }
       if (url.endsWith('/resource-capacity')) return response({ dailyHoursByResource: {}, runsThroughBreaksResources: [] });
       if (url.endsWith('/resource-minutes')) return response({ values: [], ownSourceResourceCds: [] });
       if (url.endsWith('/d-schedule-minutes')) return response({ rows: [] });
@@ -68,9 +77,9 @@ describe('planning board offline page', () => {
     vi.spyOn(api, 'post').mockResolvedValue(response({ chipsByPartKey: {} }));
   });
   afterEach(async () => { cleanup(); await clearPlanningBoardLocalSnapshots(); vi.unstubAllGlobals(); document.getElementById('planning-board-connectivity-slot')?.remove(); vi.useRealTimers(); vi.restoreAllMocks(); });
-  const mount = async (waitForSecondProbe = true, clock = false) => {
+  const mount = async (waitForSecondProbe = true, clock = false, localOperationEnabled = true) => {
     const client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
-    render(<QueryClientProvider client={client}><PlanningBoardOfflineProvider config={{ ...DEFAULT_PLANNING_BOARD_OFFLINE_CONFIG, enabled: true, localOperationEnabled: true }}><Inspect />{clock && <ClockHarness />}<PlanningBoardPage /></PlanningBoardOfflineProvider></QueryClientProvider>);
+    render(<QueryClientProvider client={client}><PlanningBoardOfflineProvider config={{ ...DEFAULT_PLANNING_BOARD_OFFLINE_CONFIG, enabled: true, localOperationEnabled }}><Inspect />{clock && <ClockHarness />}<PlanningBoardPage /></PlanningBoardOfflineProvider></QueryClientProvider>);
     await advance(); if (waitForSecondProbe) await advance(5000);
   };
   it('restores the frozen projection, auxiliary reads, viewport and server clock into a fresh client and replaces them on recovery', async () => {
@@ -372,7 +381,7 @@ describe('planning board offline page', () => {
     const chipsByPartKey = { '26-1041\0P-A\0PART-A': [{ rowId: 'chip-a', resourceCd: '305', isCompleted: false }] };
     vi.mocked(api.post).mockResolvedValue(response({ chipsByPartKey }));
     const put = vi.spyOn(api, 'put').mockImplementation(async (url) => response(url.endsWith('/rank')
-      ? { sourceRevision: 'revision-2', laneRevisions: { '305': 'lane-3' }, itemRevision: 'ranked-b', overrideVersion: 2, alternateRank: 1 }
+      ? { sourceRevision: 'revision-2', laneRevisions: { '305': 'lane-3' }, itemId: 'b', itemRevision: 'ranked-b', overrideVersion: 2, alternateRank: 1 }
       : { rowData: {} }));
     await mount();
     fireEvent.click(screen.getByRole('button', { name: 'ガント', exact: true }));
@@ -402,7 +411,8 @@ describe('planning board offline page', () => {
     expect(ranks()).toHaveLength(0);
     selectRank();
     await advance();
-    expect(ranks()).toEqual([[expect.stringContaining('/rank'), expect.objectContaining({ laneRevisions: { '305': 'lane-2' } })]]);
+    expect(ranks()).toEqual([[expect.stringContaining('/rank'), expect.objectContaining({ laneRevisions: { '305': 'lane-2' } }),
+      expect.objectContaining({ headers: expect.objectContaining({ 'x-planning-board-operation-id': expect.any(String) }) })]]);
   });
 
   it('hides the previous seiban detail during a switch and shows a failed read for the new seiban', async () => {
@@ -483,7 +493,7 @@ describe('planning board offline page', () => {
   });
   it('keeps a short interruption invisible, blocks writes at 15s, and keeps local browsing available', async () => {
     const put = vi.spyOn(api, 'put');
-    await mount(); reachable = false;
+    await mount(true, false, false); reachable = false;
     await advance(14900); expect(screen.queryByText('圏外')).not.toBeInTheDocument();
     expect(screen.getByRole('button', { name: '固定', exact: true })).toHaveAttribute('aria-pressed', 'false');
     await advance(100); expect(screen.getByText('圏外')).toBeVisible(); expect(screen.getByText('12:00 の表示')).toBeVisible();

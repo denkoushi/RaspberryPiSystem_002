@@ -3,6 +3,8 @@ export class PlanningBoardWriteBlockedError extends Error {
 }
 export interface PlanningBoardWriteGate {
   canWrite(): boolean;
+  canAcceptLocal(): boolean;
+  attemptLocal(): boolean;
   hasInFlight(): boolean;
   assertCanWrite(): void;
   attempt(): boolean;
@@ -13,11 +15,13 @@ export interface PlanningBoardWriteGate {
   close(): void;
 }
 export function createPlanningBoardWriteGate(
-  canWrite: () => boolean, generation: () => number, rejected: () => void
+  canWrite: () => boolean, generation: () => number, rejected: () => void, local?: () => boolean
 ): PlanningBoardWriteGate {
   const pending = new Set<Promise<unknown>>();
   const listeners = new Set<() => void>();
   const gate: PlanningBoardWriteGate = {
+    canAcceptLocal: local ?? canWrite,
+    attemptLocal() { if (gate.canAcceptLocal()) return true; rejected(); return false; },
     canWrite, generation, hasInFlight: () => pending.size > 0,
     assertCanWrite() { if (!canWrite()) { rejected(); throw new PlanningBoardWriteBlockedError(); } },
     attempt() { if (canWrite()) return true; rejected(); return false; },

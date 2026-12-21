@@ -113,3 +113,14 @@ describe('offline write entrypoints', () => {
   });
 
 });
+
+it('saves the local terminal pane order without opening the server write gate', () => {
+  Object.assign(state.offline, { localOperationEnabled: true,
+    gate: createPlanningBoardWriteGate(() => online, () => generation, rejected, () => true) });
+  goOffline();
+  const { result } = renderHook(() => usePlanningBoardPaneOrder(['305', '306'], 'local-test', () => null, false));
+  act(() => result.current.onKeyDown({ key: 'ArrowDown', altKey: true, preventDefault: vi.fn() } as unknown as React.KeyboardEvent<HTMLButtonElement>, '305'));
+  expect(result.current.order).toEqual(['306', '305']);
+  expect(localStorage.getItem('kiosk.planning-board.resource-panes:local-test')).toBe('["306","305"]');
+  expect(state.offline.gate.canWrite()).toBe(false);
+});

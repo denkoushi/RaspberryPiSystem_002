@@ -16,13 +16,17 @@
 - [x] (2026-12-21 05:27Z) Web 単体の型検査が成功した。
 - [ ] PR 1 の準備済み端末でブラウザ・端末の圏外再起動を確認する。
 - [x] (2026-12-21 07:12Z) PR 2 の順位系4経路に操作台帳と競合分類を追加した。実 PostgreSQL での並行送信・ロールバック・テスト加工レーンを含む関連5ファイル255件が合格した。レビュー修正後、実 PostgreSQL を含む対象3ファイル205件と API 型検査（`tsc --noEmit -p tsconfig.build.json`）が合格した。
-- [ ] PR 3 で順位操作を永続化し、復帰後の同期と保留通知を確認する。
+- [x] (2026-12-21 09:55Z) PR 3 の順位系4操作の端末保存・投影・再送・保留通知と台帳整理を実装した。共有パッケージのビルド、API と Web の型検査、Web 対象14ファイル146件、API 対象4ファイル20件が合格した。専用 PostgreSQL 接続が必要な10件はスキップした。
+- [ ] PR 3 の実機で圏外再起動、複数タブからの復帰、別端末変更時の保留を確認する。
 - [ ] PR 4 で資源移動から通常完了までを追加する。
 - [ ] PR 5 で構造変更と設定変更を追加する。
 - [ ] PR 6 で競合解決と全経路の試験を完了する。
 - [ ] integrationPending。各 PR または代替変更、必須 CI（自動検査）、main への取り込みと取り込み後の検証、作業ツリー整理、本番反映の証跡は未取得。
 
 ## Surprises & Discoveries
+
+- Observation: ローカル運用の解除時は表示用 IndexedDB がデータベースごと削除される。また、圏外の frozen は再取得の抑制にも使われる。
+  Evidence: `usePlanningBoardOfflineConfig.ts` の `clearPlanningBoardLocalSnapshots()` と `planningBoardOfflineQueries.ts` の再取得条件を確認した。操作と復旧基準は別 DB に保存し、対象端末の編集表示だけを固定から外した。
 
 - Observation: 順位更新でテスト加工が見つかった場合は、通常レーンのロックを解放してから別のトランザクションで保存する。
   Evidence: `write.ts` の判定結果が null の場合は記録せず、`test-bars.ts` の `reorderPlanningTestBarLane` で同じ操作 ID を再度ロックして保存する。
@@ -34,6 +38,14 @@
   Evidence: `usePlanningBoardWriteQueue.ts` の `PlanningBoardWrite` 型は `apply`・`save`・`onSaved` などの関数を保持し、アンマウント時に `discard()` される。`planningBoardOfflineContext.tsx` の `frozenDisplay` と `useFrozenValue()` が圏外時の画面表示を固定している。
 
 ## Decision Log
+
+- Decision: PR 3 は `kiosk-planning-board-outbox` に端末区画ごとの連番・操作・確定基準をまとめて保存する。送信時は毎回 capabilities の拠点と対応種別を照合し、先行操作の成功応答で該当する未送信操作の期待版を進める。競合・要修正の操作を比較・解決する UI は PR 6 で導入するため、PR 6 完了前に本番端末で `localOperationEnabled` を有効化しない。
+  Rationale: 無効化や応答消失で操作を失わず、未確認の再取得結果で他端末の変更を上書きしないため。Web Locks 非対応時の排他は同一 JavaScript 実行環境内に限られる。
+  Date/Author: 2026-12-21 / Codex
+
+- Decision: 毎日日本時間 03:35 に createdAt が30日前より古い台帳行だけを削除する。初回送信から30日以上未確認の操作は端末に要修正として残し、自動再送を止める。
+  Rationale: 台帳の保持期間を過ぎると、応答を失った操作の二重実行を排除できないため。未送信のままの操作には期限を設けない。
+  Date/Author: 2026-12-21 / Codex
 
 - Decision: 操作台帳は再送窓を十分に超える期間（最低30日）保持し、将来は保持期間を過ぎた行を定期削除する。responseStatus は確定した成功応答の再現に使う。
   Rationale: 業務更新に失敗した場合は台帳もロールバックされ、失敗応答は保存されない。

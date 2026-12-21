@@ -11,6 +11,7 @@ import { DEFAULT_PLANNING_BOARD_OFFLINE_CONFIG } from './planningBoardOfflineCon
 import { StaleBoardRead } from './planningBoardPageCache';
 import { createPlanningBoardSnapshotStore, normalizeScope } from './planningBoardSnapshotStore';
 import { createPlanningBoardWriteGate, passThroughPlanningBoardWriteGate } from './planningBoardWriteGate';
+import { usePlanningBoardOutbox } from './usePlanningBoardOutbox';
 
 import type { BoardConnectivitySnapshot } from './planningBoardConnectivity';
 import type { BoardOfflineConfig } from './planningBoardOfflineConfig';
@@ -130,6 +131,7 @@ function createPersistence(onSiteChange: (site: string) => void) {
 }
 
 const disabled = {
+  outbox: null as ReturnType<typeof usePlanningBoardOutbox> | null,
   persistence: null as ReturnType<typeof createPersistence> | null,
   restored: undefined as BoardSnapshot | undefined,
   switchScope: (_scope: Parameters<typeof normalizeScope>[0]): boolean => false,
@@ -187,7 +189,8 @@ export function useResourceViewport() {
 
 /** Hold the last rendered projection, including optimistic overlays, across read-only generations. */
 export function useFrozenValue<T>(value: T): T {
-  const { frozen } = usePlanningBoardOffline();
+  const offline = usePlanningBoardOffline();
+  const frozen = offline.frozen && (!offline.localOperationEnabled || offline.restored?.hasUnconfirmedWrites);
   const last = useRef(value);
   if (!frozen) last.current = value;
   return frozen ? last.current : value;
@@ -221,6 +224,8 @@ function BoardSession({ children, config, expectedSite, changeSite }: {
   const notificationTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const [displayedAt, setDisplayedAt] = useState<number | null>(null);
   const [restored, setRestored] = useState<BoardSnapshot>();
+  const legacy = useRef(false);
+  legacy.current = restored?.hasUnconfirmedWrites === true;
   const [mountId, setMountId] = useState(0);
   const initialRenderTime = useRef(Date.now());
   const missingDateReported = useRef(false);
@@ -257,7 +262,9 @@ function BoardSession({ children, config, expectedSite, changeSite }: {
         clearTimeout(notificationTimer.current);
         setNotification('圏外のため操作できません');
         notificationTimer.current = setTimeout(() => setNotification(null), 2000);
-      }
+      },
+      config.localOperationEnabled === true ? () => controller.isRunning() && !legacy.current &&
+        identity.current === getResolvedClientKey() : undefined
     );
     let previous = controller.getSnapshot().phase;
     controller.subscribe(() => {
@@ -327,7 +334,7 @@ function BoardSession({ children, config, expectedSite, changeSite }: {
     persistence?.select(saved);
     frozenNow.current = saved.display.renderNowMs;
     setDisplayedAt(saved.display.displayedAt);
-    setRestored(saved);
+    setRestored(saved.hasUnconfirmedWrites ? saved : { ...saved, frozenDisplay: undefined });
     setMountId(id => id + 1);
   }, [persistence]);
   const switchScope = useCallback((query: Parameters<typeof normalizeScope>[0]) => {
@@ -340,14 +347,17 @@ function BoardSession({ children, config, expectedSite, changeSite }: {
     void persistence?.store.selectScope(scopeKey);
     return true;
   }, [controller, persistence, selectSnapshot, expectedSite]);
+  const local = !!controller && config.localOperationEnabled === true;
+  const outbox = usePlanningBoardOutbox(local && !restored?.hasUnconfirmedWrites, gate,
+    snapshot.phase === 'online' && deployStatusConfirmed, config.probeIntervalMs);
   const value = useMemo(() => controller ? ({
-    enabled: true, localOperationEnabled: config.localOperationEnabled === true, persistence, switchScope, restored, frozen, snapshot, gate, displayedAt, notification,
+    outbox: local ? outbox : null, enabled: true, localOperationEnabled: config.localOperationEnabled === true, persistence, switchScope, restored, frozen, snapshot, gate, displayedAt, notification,
     now: () => {
       if (controller.getSnapshot().phase === 'online') return serverNow() ?? initialRenderTime.current;
       return frozenNow.current ?? clock.current?.server ?? initialRenderTime.current;
     },
     registerRead, stagedRead, reportRead, publishRead, refreshRead, subscribeFreeze
-  }) : disabled, [config.localOperationEnabled, persistence, switchScope, restored, frozen, snapshot, gate, displayedAt, notification, controller, registerRead, stagedRead, reportRead, publishRead, refreshRead, subscribeFreeze]);
+  }) : disabled, [local, outbox, config.localOperationEnabled, persistence, switchScope, restored, frozen, snapshot, gate, displayedAt, notification, controller, registerRead, stagedRead, reportRead, publishRead, refreshRead, subscribeFreeze]);
   useEffect(() => {
     if (!runtime) {
       setRestored(undefined);

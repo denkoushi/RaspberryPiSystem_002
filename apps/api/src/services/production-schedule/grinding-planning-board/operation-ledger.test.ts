@@ -9,7 +9,7 @@ import { ciWorkerDatabaseUrl } from '../../../test/ci-worker-database.js';
 import { BoardRevisionError } from './board-revision-error.js';
 import { boardTransaction } from './board-transaction.js';
 import { emptyPlanningLaneRevision, planningLaneRevisions } from './lane-revisions.js';
-import { boardOperation, classifyBoardError, operationHash, replayOrWrite } from './operation-ledger.js';
+import { boardOperation, classifyBoardError, operationHash, pruneExpiredPlanningBoardOperationLedger, replayOrWrite } from './operation-ledger.js';
 
 vi.mock('../../../lib/prisma.js', async () => {
   const { createPrismaClient } = await import('../../../lib/prisma-client.js');
@@ -178,4 +178,15 @@ describe.skipIf(!dedicated)('PostgreSQL operation ledger', () => {
     await boardTransaction(undefined, legacy);
     expect(legacy).toHaveBeenCalledTimes(2);
   });
+});
+
+it('retains the entire 30-day window including the boundary', async () => {
+  const remove = vi.spyOn(prisma.productionScheduleGrindingPlanningBoardOperationLedger, 'deleteMany')
+    .mockResolvedValue({ count: 1 });
+  try {
+    await pruneExpiredPlanningBoardOperationLedger(new Date('2026-12-21T12:00:00Z'));
+    expect(remove).toHaveBeenCalledWith({ where: { createdAt: { lt: new Date('2026-11-21T12:00:00Z') } } });
+  } finally {
+    remove.mockRestore();
+  }
 });

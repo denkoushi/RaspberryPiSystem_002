@@ -174,7 +174,7 @@ export function PlanningBoardSendOutPopup({ label, resource, rows, today, chipsB
               if (starting) {
                 if (Math.hypot(event.clientX - current.x, event.clientY - current.y) < 6) return;
                 suppressClick.current = true;
-                if (!gate.canWrite()) { gate.attempt(); cancel(); return; }
+                if (!gate.canAcceptLocal()) { gate.attemptLocal(); cancel(); return; }
                 drag.onStart();
                 current.allowed = allowedForwardDropResources(bar, drag.lanes.current, drag.canMoveResource);
               }
@@ -189,7 +189,7 @@ export function PlanningBoardSendOutPopup({ label, resource, rows, today, chipsB
               if (current.allowed) invalidateForwardDropCache();
               const drop = current.allowed && current.id === item.itemId ? dropAt(event.clientX, event.clientY, bar, current.allowed) : null;
               cancel();
-              if (drop && drag && gate.attempt()) placeForwardBar(bar, drop, drag.onResourceReorder, drag.onResourceMove, current.grabbed);
+              if (drop && drag && gate.attemptLocal()) placeForwardBar(bar, drop, drag.onResourceReorder, drag.onResourceMove, current.grabbed);
             }}
             onPointerCancel={cancel} onLostPointerCapture={cancel}>
             <td aria-hidden="true" className={clsx('text-base tracking-[-3px] text-slate-400', draggable && 'touch-none')}>{draggable && '⋮⋮'}</td>

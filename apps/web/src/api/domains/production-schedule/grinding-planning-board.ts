@@ -1,3 +1,5 @@
+import { PLANNING_BOARD_OPERATION_HEADER } from '@raspi-system/shared-types';
+
 import { api } from '../../http';
 
 import type { ProductionSchedulePlant, GrindingPlanningBoardTestBarAction, GrindingPlanningBoardTestBarPartCandidatesResponse, GrindingPlanningBoardTestBarCreateRequest, GrindingPlanningBoardTestBarMutationRequest, GrindingPlanningBoardTestBarMutationResponse ,
@@ -156,25 +158,28 @@ export async function dismissKioskGrindingPlanningBoardMountBlinks(items: readon
   await api.post('/kiosk/production-schedule/grinding-planning-board/completion-blinks/dismiss', { items });
 }
 
-export async function updateKioskGrindingPlanningBoardPins(payload: GrindingPlanningBoardPinsRequest): Promise<GrindingPlanningBoardOverridesResponse> {
+export async function updateKioskGrindingPlanningBoardPins(payload: GrindingPlanningBoardPinsRequest, operationId?: string): Promise<GrindingPlanningBoardOverridesResponse> {
   const { data } = await api.put<GrindingPlanningBoardOverridesResponse>(
-    '/kiosk/production-schedule/grinding-planning-board/pins', payload
+    '/kiosk/production-schedule/grinding-planning-board/pins', payload,
+    ...(operationId === undefined ? [] : [{ headers: { [PLANNING_BOARD_OPERATION_HEADER]: operationId } }])
   );
   return data;
 }
 
-export async function updateKioskGrindingPlanningBoardRank(payload: GrindingPlanningBoardRankRequest) {
+export async function updateKioskGrindingPlanningBoardRank(payload: GrindingPlanningBoardRankRequest, operationId?: string) {
   const { data } = await api.put<GrindingPlanningBoardRankResponse>(
     '/kiosk/production-schedule/grinding-planning-board/rank',
-    payload
+    payload,
+    ...(operationId === undefined ? [] : [{ headers: { [PLANNING_BOARD_OPERATION_HEADER]: operationId } }])
   );
   return data;
 }
 
-export async function updateKioskGrindingPlanningBoardResourceOrder(payload: GrindingPlanningBoardResourceOrderRequest) {
+export async function updateKioskGrindingPlanningBoardResourceOrder(payload: GrindingPlanningBoardResourceOrderRequest, operationId?: string) {
   const { data } = await api.put<GrindingPlanningBoardResourceOrderResponse>(
     '/kiosk/production-schedule/grinding-planning-board/resource-order',
-    payload
+    payload,
+    ...(operationId === undefined ? [] : [{ headers: { [PLANNING_BOARD_OPERATION_HEADER]: operationId } }])
   );
   return data;
 }
@@ -186,10 +191,11 @@ export async function updateKioskGrindingPlanningBoardResourceMove(payload: Grin
   return data;
 }
 
-export async function updateKioskGrindingPlanningBoardResourceOrderBulk(payload: GrindingPlanningBoardResourceOrderBulkRequest) {
+export async function updateKioskGrindingPlanningBoardResourceOrderBulk(payload: GrindingPlanningBoardResourceOrderBulkRequest, operationId?: string) {
   const { data } = await api.put<GrindingPlanningBoardResourceOrderResponse>(
     '/kiosk/production-schedule/grinding-planning-board/resource-order/bulk',
-    payload
+    payload,
+    ...(operationId === undefined ? [] : [{ headers: { [PLANNING_BOARD_OPERATION_HEADER]: operationId } }])
   );
   return data;
 }

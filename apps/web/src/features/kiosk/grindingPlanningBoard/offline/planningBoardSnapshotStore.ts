@@ -107,7 +107,7 @@ function valid(snapshot: Stored | undefined, identity: Identity): snapshot is Id
       (frozenDisplay.alternatePartKeys === undefined || strings(frozenDisplay.alternatePartKeys))));
 }
 
-async function partition(key: ReturnType<typeof getResolvedClientKey>): Promise<Partition | undefined> {
+export async function partition(key: ReturnType<typeof getResolvedClientKey>): Promise<Partition | undefined> {
   if (!key?.trim() || !globalThis.crypto?.subtle) return;
   const hash = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(key));
   const devicePartition = Array.from(new Uint8Array(hash), byte => byte.toString(16).padStart(2, '0')).join('');
