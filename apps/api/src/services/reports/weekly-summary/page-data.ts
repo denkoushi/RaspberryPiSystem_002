@@ -193,12 +193,12 @@ const mapState = new Map<string, keyof ReturnType<typeof emptyCounts>>([
   ['nd', 'nd'], ['nt', 'nd'], ['before', 'nd'], ['todo', 'todo'],
 ]);
 const emptyCounts = () => ({ done: 0, miss: 0, nd: 0, todo: 0 });
-type MapArea = { name: string; total: number; counts: ReturnType<typeof emptyCounts> };
+type MapArea = { name: string; code?: string; total: number; counts: ReturnType<typeof emptyCounts> };
 
-function areaFor(areas: Map<string, MapArea>, key: string, name: string) {
+function areaFor(areas: Map<string, MapArea>, key: string, name: string, code?: string) {
   let area = areas.get(key);
   if (!area) {
-    area = { name, total: 0, counts: emptyCounts() };
+    area = code ? { name, code, total: 0, counts: emptyCounts() } : { name, total: 0, counts: emptyCounts() };
     areas.set(key, area);
   }
   return area;
@@ -225,7 +225,7 @@ export function coverageMaps(machines: CoverageMachine[], resourceNames: Record<
           counts[state]++;
           size++;
           const resource = areaFor(resources, pg, resourceNames[pg] || pg);
-          const part = areaFor(parts, partKey, h ? `${nm} ${h}` : nm);
+          const part = areaFor(parts, partKey, h ? `${nm} ${h}` : nm, h || undefined);
           resource.counts[state]++;
           resource.total++;
           part.counts[state]++;

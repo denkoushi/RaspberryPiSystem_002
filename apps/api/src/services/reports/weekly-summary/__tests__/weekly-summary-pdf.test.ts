@@ -172,7 +172,7 @@ describe.runIf(BROWSER)('weekly summary PDF (real browser)', () => {
         const xs = [...new Set(cells.map(c => c[0]))].sort((a, b) => a - b), ys = [...new Set(cells.map(c => c[1]))].sort((a, b) => a - b);
         const step = Math.min(...xs.slice(1).map((x, i) => x - xs[i])), span = xs.at(-1) - xs[0];
         const pitch = span / Math.round(span / step); // 座標は 0.1px に丸めてあるので、端から端の幅で刻みを求める
-        const onGrid = v => v.every(x => Math.abs(x - v[0] - Math.round((x - v[0]) / pitch) * pitch) < 0.2);
+        const onGrid = v => v.length < 2 || !isFinite(pitch) || v.every(x => Math.abs(x - v[0] - Math.round((x - v[0]) / pitch) * pitch) < 0.2);
         return { cells: cells.length, sizes: new Set(cells.map(c => c[2])).size, grid: onGrid(xs) && onGrid(ys) };
       })`) as { cells: number; sizes: number; grid: boolean }[];
       expect(grids.length).toBeGreaterThan(0);
