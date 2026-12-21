@@ -218,6 +218,8 @@ class LocalDataPrefetchWorker(context: Context, parameters: WorkerParameters) : 
             manager.enqueueUniquePeriodicWork("setup-photos-periodic", ExistingPeriodicWorkPolicy.KEEP,
                 PeriodicWorkRequestBuilder<SetupPhotoSyncWorker>(15L, TimeUnit.MINUTES).setConstraints(constraints).build())
             fetchSetupPhotos(context)
+            // The grinding app reads no placement datasets; it only keeps 段取写真.
+            if (BuildConfig.FLAVOR == "grinding") return
             manager.enqueueUniquePeriodicWork("local-data-periodic", ExistingPeriodicWorkPolicy.KEEP,
                 PeriodicWorkRequestBuilder<LocalDataPrefetchWorker>(if (BuildConfig.HAIZEN_VIEWER) 15L else 30L, TimeUnit.MINUTES).setConstraints(constraints).build())
             manager.enqueueUniqueWork("local-data-immediate", ExistingWorkPolicy.KEEP,

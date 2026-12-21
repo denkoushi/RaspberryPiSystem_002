@@ -10,6 +10,7 @@ import { normalizeWorkInstructionPartNumber } from '../../lib/workInstructionRul
 import { BARCODE_FORMAT_PRESET_ONE_DIMENSIONAL_CORE, BarcodeScanModal, KIOSK_STANDARD_BARCODE_SCAN_SESSION } from '../barcode-scan';
 import { normalizeMachineName } from '../kiosk/productionSchedule/machineName';
 import { HaizenIcon } from '../mobile-placement/haizen/HaizenIcon';
+import { pushClientKeyToNative } from '../mobile-placement/nativeLocalData';
 import { haizenSurface } from '../mobile-placement/ui/haizenPhoneTokens';
 import { ImageOverlayFrame } from '../overlays/ImageOverlayFrame';
 
@@ -292,6 +293,8 @@ function Original({ tablet, row, index, onBack, move }: Navigation & {
 export default function SetupPhotoViewer({ tablet = false, onBack }: Navigation) {
   const [row, setRow] = useState<SetupPhotoRow | null>(null);
   const native = typeof window !== 'undefined' && !!window.HaizenNative;
+  // Apps that never open another local-data screen (the grinding app) learn the device key here.
+  useEffect(() => { if (native) pushClientKeyToNative(); }, [native]);
   const manifest = useQuery({
     queryKey: ['work-instructions', 'setup-photo-manifest'],
     queryFn: readSetupPhotoManifest,
