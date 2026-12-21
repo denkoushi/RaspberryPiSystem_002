@@ -68,7 +68,7 @@ describe('commit review queue', () => {
     await expect(stat(filename('progress', older))).rejects.toMatchObject({ code: 'ENOENT' });
     expect(await json('done', newer)).toMatchObject({ sha: newer });
     expect(complete).toHaveBeenCalledTimes(2);
-    expect(complete.mock.calls[0]![0]).toMatchObject({ useCase: 'security_review', maxTokens: 2000, timeoutMs: 120_000, background: true });
+    expect(complete.mock.calls[0]![0]).toMatchObject({ useCase: 'security_review', maxTokens: 4000, timeoutMs: 120_000, background: true });
     expect(await queueCounts(root)).toEqual({ pending: 0, claimed: 0, failed: 0, invalid: 0, oldestPendingCommittedAt: null });
   });
 
