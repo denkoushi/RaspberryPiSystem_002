@@ -90,16 +90,18 @@ export async function upsertProcessState(client: Prisma.TransactionClient, key: 
   });
 }
 
+export function checkedSeibanOrder({ seibanOrder, uncheckedFseibans }: PlanningProcessState): string[] {
+  const unchecked = new Set(uncheckedFseibans);
+  return seibanOrder.filter(value => !unchecked.has(value));
+}
+
 export function planningState(header: BoardHeader, processStates: PlanningState['processStates'],
   category: GrindingPlanningBoardCategory = 'all'): PlanningState {
   if (category !== 'all') return { ...header, processStates, ...processStates[category] };
   const { grinding, cutting } = processStates;
   const seibanOrder = [...new Set([...grinding.seibanOrder, ...cutting.seibanOrder])];
   // A seiban is checked in "all" when it is checked in any process that registers it.
-  const checked = new Set([grinding, cutting].flatMap(({ seibanOrder: order, uncheckedFseibans }) => {
-    const unchecked = new Set(uncheckedFseibans);
-    return order.filter(value => !unchecked.has(value));
-  }));
+  const checked = new Set([grinding, cutting].flatMap(checkedSeibanOrder));
   return {
     ...header, processStates,
     seibanOrder,

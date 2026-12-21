@@ -3504,6 +3504,9 @@ describeDatabase('sessaku pieces persistence and concurrency', () => {
   });
 
   describe('linked later process pieces', () => {
+    const registerGrinding = (...sites: string[]) => prisma.productionScheduleGrindingPlanningBoardProcessState.updateMany({
+      where: { csvDashboardId: dashboardId, siteKey: { in: sites }, process: 'grinding' }, data: { seibanOrder: [seiban] }
+    });
     const laterKey = (productNo = key().productNo) => ({ ...key(), productNo, fsigencd: '2', fkojun: '2' });
     // The old order number has process state X: it is marked superseded and its data is carried over in the caller's transaction.
     const supersedeOrder = (tx: Prisma.TransactionClient, fkojun: string, fsigencd: string, productNo = '123') =>
@@ -3537,6 +3540,7 @@ describeDatabase('sessaku pieces persistence and concurrency', () => {
       expect(later?.pieces.map((piece) => piece.sourcePieceId)).toEqual(source.pieces.map((piece) => piece.id));
     };
     it('auto-splits cutting across an intervening grinding process without mirroring it', async () => {
+      await registerGrinding(site);
       rowData = { ...rowData, FSIGENCD: '021' };
       await prisma.csvDashboardRow.update({ where: { id: rowId }, data: { rowData } });
       const grinding = await addGrinding();
@@ -3840,6 +3844,7 @@ describeDatabase('sessaku pieces persistence and concurrency', () => {
       }
     });
     it.each([false, true])('replaces every detached later piece and clears overrides on full merge (cancelled completion=%s)', async (cancelled) => {
+      await registerGrinding(site, other);
       let r = await splitThree();
       if (cancelled) {
         await complete((await laterItems())[2]);
@@ -4051,6 +4056,7 @@ describeDatabase('sessaku pieces persistence and concurrency', () => {
       await quantity(2); // A repeated import must not be stuck on the FK again.
     });
     it.each(['split', 'merge'])('retains detached identity, quantity and placement after cancellation when the later winner returns (%s)', async (operation) => {
+      await registerGrinding(site);
       const r = await splitThree();
       await complete((await laterItems())[2]);
       const done = (await readSessakuPieceSet(prisma, laterKey()))!.pieces[2];

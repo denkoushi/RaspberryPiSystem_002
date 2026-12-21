@@ -7,6 +7,7 @@ import { BoardRevisionError } from './board-revision-error.js';
 import type { CurrentProjection } from './shared.js';
 import { sortGrindingPlanningBoardProjectionItems } from '../grinding-planning-board-projection.js';
 import { isCategoryResource } from './shared.js';
+import { checkedSeibanOrder } from './state.js';
 
 export function resourceProcess(resourceCd: string | null, policy: CurrentProjection['policy']) {
   if (isCategoryResource(resourceCd, 'grinding', policy)) return 'grinding';
@@ -24,11 +25,11 @@ export function resourceSeibanOrder(state: CurrentProjection['state'], policy: C
 }
 
 export function activePlanningItem(state: CurrentProjection['state'], policy: CurrentProjection['policy']) {
-  const checked = ({ seibanOrder, uncheckedFseibans }: CurrentProjection['state']['processStates']['grinding']) => {
-    const unchecked = new Set(uncheckedFseibans);
-    return new Set(seibanOrder.filter(value => !unchecked.has(value)));
+  const active = {
+    grinding: new Set(checkedSeibanOrder(state.processStates.grinding)),
+    cutting: new Set(checkedSeibanOrder(state.processStates.cutting)),
+    all: new Set(checkedSeibanOrder(state))
   };
-  const active = { grinding: checked(state.processStates.grinding), cutting: checked(state.processStates.cutting), all: checked(state) };
   return (item: GrindingPlanningBoardItem) =>
     active[resourceProcess(planningBarResource(item), policy) ?? 'all'].has(item.fseiban);
 }
