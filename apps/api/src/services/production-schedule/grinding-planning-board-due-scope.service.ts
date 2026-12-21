@@ -1,10 +1,16 @@
 import { acquireSessakuPieceLogicalLocks, encodeSessakuPieceKey, readSessakuPieceSets, sessakuPieceItemIds, sessakuPieceKeyFromRow, type SessakuPieceSet } from './sessaku-pieces/piece-key.js';
 import { createHash, randomUUID } from 'node:crypto';
 
-import { Prisma, type ProductionScheduleGrindingPlanningBoardDueScope, type ProductionScheduleGrindingPlanningBoardOverride } from '@prisma/client';
+import { BoardRevisionError } from './grinding-planning-board/board-revision-error.js';
+import { readPlanningLanes, readPlanningTestBars } from './grinding-planning-board/test-bars.js';
+import { projectCurrentItems } from './grinding-planning-board/write.js';
+import { savedPlanningLaneRevisions, planningBarResource } from './grinding-planning-board/lane-revisions.js';
+import { getResourceCategoryPolicy } from './policies/resource-category-policy.service.js';
+import { boardTransaction, type BoardOperation } from './grinding-planning-board/board-transaction.js';
+import { type Prisma, type ProductionScheduleGrindingPlanningBoardDueScope, type ProductionScheduleGrindingPlanningBoardOverride } from '@prisma/client';
 import type {
   GrindingPlanningBoardDueScope,
-  GrindingPlanningBoardDueScopeRequest,
+  GrindingPlanningBoardDueScopeRequest, GrindingPlanningBoardDueScopeResponse,
   GrindingPlanningBoardDueScopeSnapshot
 } from '@raspi-system/shared-types';
 
@@ -19,7 +25,7 @@ import { presentDueManagementSeibanDetail, type PartEffectiveDueDate, type Prese
 import { isValidDueDateText, listSeibanRowIdsForWriteback } from './due-date-writeback.service.js';
 import { readLeaderboardShellSnapshotGenerationToken } from './leaderboard/leaderboard-shell-snapshot-generation.js';
 import { resolveBoardDueDate, type BoardDueSource } from './d-schedule-minutes/resolve-board-due-date.js';
-import { buildGrindingPlanningBoardRowItemId, isGrindingPlanningBoardDueOverrideActive, resolveGrindingPlanningBoardParentDueDate } from './grinding-planning-board-projection.js';
+import { normalizeGrindingPlanningBoardResourceCd, buildGrindingPlanningBoardRowItemId, isGrindingPlanningBoardDueOverrideActive, resolveGrindingPlanningBoardParentDueDate } from './grinding-planning-board-projection.js';
 import { ensurePlanningBoardState, lockState } from './grinding-planning-board/state.js';
 import { resolvePieceOverrideBase } from './grinding-planning-board/piece-override-base.js';
 import { resolvePlanningBoardDueRequest } from './grinding-planning-board/shared.js';
@@ -105,7 +111,6 @@ function buildScopeRevision(params: {
   sourceGenerationToken: string;
   excelDue: ExcelDue | null;
   pieceSets: ReadonlyMap<string, SessakuPieceSet>;
-  state: { version: number; updatedAt: Date | null } | null;
   scopes: readonly ScopeRow[];
   overrides: readonly ProductionScheduleGrindingPlanningBoardOverride[];
   rows: readonly TargetRow[];
@@ -118,10 +123,19 @@ function buildScopeRevision(params: {
     excelDue: params.excelDue,
     pieceSets: [...params.pieceSets.values()].map((set) => ({ id: set.id, version: set.version })),
     sourceGenerationToken: params.sourceGenerationToken,
-    boardVersion: params.state?.version ?? 0,
-    boardUpdatedAt: params.state?.updatedAt?.toISOString() ?? '',
     scopes: params.scopes.map((row) => ({ scopeKey: row.scopeKey, version: row.version, dueDate: dateText(row.dueDate) })),
-    overrides: params.overrides.map((row) => ({ itemKey: row.itemKey, version: row.version })),
+    overrides: params.overrides
+      .filter((row) => row.overrideDueDate != null || row.overrideDueDateSetAt != null || row.dueDateCleared || Boolean(row.overrideResourceCd) || Boolean(row.specialDueKind) || row.specialDueExpiresAt != null || row.entered)
+      .map((row) => ({
+        itemKey: row.itemKey,
+        overrideDueDate: dateText(row.overrideDueDate),
+        overrideDueDateSetAt: row.overrideDueDateSetAt?.toISOString() ?? '',
+        dueDateCleared: row.dueDateCleared,
+        overrideResourceCd: row.overrideResourceCd ?? '',
+        specialDueKind: row.specialDueKind ?? '',
+        specialDueExpiresAt: row.specialDueExpiresAt?.toISOString() ?? '',
+        entered: row.entered
+      })),
     rows: params.rows.map((row) => ({ id: row.id, updatedAt: row.updatedAt?.toISOString() ?? '', data: row.rowData })),
     metadata: params.metadata.map((row) => ({ ...row, noteUpdatedAt: row.noteUpdatedAt?.toISOString() ?? '', supplementUpdatedAt: row.supplementUpdatedAt?.toISOString() ?? '', progressUpdatedAt: row.progressUpdatedAt?.toISOString() ?? '', externalUpdatedAt: row.externalUpdatedAt?.toISOString() ?? '', dueDate: dateText(row.dueDate), plannedEndDate: dateText(row.plannedEndDate) })),
     originalProcessing: [...params.originalProcessing].sort((a, b) => a.processingType.localeCompare(b.processingType)).map((row) => ({ processingType: row.processingType, dueDate: dateText(row.dueDate), updatedAt: row.updatedAt.toISOString() })),
@@ -132,13 +146,9 @@ function buildScopeRevision(params: {
 }
 
 async function readSnapshotParts(params: { client: DbClient; siteKey: string; fseiban: string; sourceGenerationToken?: string }) {
-  const sourceGenerationToken = params.sourceGenerationToken ?? await readLeaderboardShellSnapshotGenerationToken();
-  const [excelDue, state, scopes, rows, originalProcessing, originalSeiban] = await Promise.all([
+  const sourceGenerationToken = params.sourceGenerationToken ?? await readLeaderboardShellSnapshotGenerationToken({ client: params.client });
+  const [excelDue, scopes, rows, originalProcessing, originalSeiban] = await Promise.all([
     readExcelDue(params.client, params.fseiban),
-    params.client.productionScheduleGrindingPlanningBoardState.findUnique({
-      where: { csvDashboardId_siteKey: { csvDashboardId: PRODUCTION_SCHEDULE_DASHBOARD_ID, siteKey: params.siteKey } },
-      select: { version: true, updatedAt: true }
-    }),
     readScopeRows(params.client, params.siteKey, params.fseiban),
     readTargetRows(params.client, params.fseiban),
     params.client.productionScheduleSeibanProcessingDueDate.findMany({ where: { csvDashboardId: PRODUCTION_SCHEDULE_DASHBOARD_ID, fseiban: params.fseiban }, select: { processingType: true, dueDate: true, updatedAt: true } }),
@@ -172,7 +182,7 @@ async function readSnapshotParts(params: { client: DbClient; siteKey: string; fs
   return {
     excelDue,
     sourceGenerationToken,
-    scopeRevision: buildScopeRevision({ excelDue, pieceSets, sourceGenerationToken, state, scopes, overrides, rows, originalProcessing, originalSeiban, processingMappings, metadata }),
+    scopeRevision: buildScopeRevision({ excelDue, pieceSets, sourceGenerationToken, scopes, overrides, rows, originalProcessing, originalSeiban, processingMappings, metadata }),
     scopes,
     overrides,
     rows,
@@ -345,7 +355,15 @@ export async function getGrindingPlanningBoardDueScope(params: { siteKey: string
     }
     const originalPresented = presentDueManagementSeibanDetail({ detail: original, processingDueDateMap: after.originalProcessing });
     const alternate = buildAlternateDetail({ dueSource: params.dueSource ?? 'excel', excelDue: after.excelDue, pieceSets: after.pieceSets, original, scopes: after.scopes, originalSeiban: after.originalSeiban, originalProcessingRows: after.originalProcessingRows, rows: after.rows, baseDueByRowId: after.baseDueByRowId, overrides: after.overrides });
+    const base = resolveScopeDues({ ...after, dueSource: params.dueSource ?? 'excel', scopes: [] });
+    const protectedProcessingTypes = alternate.processingTypeDueDates.filter(({ processingType }) => {
+      const planning = after.scopes.find(row => row.scopeKind === 'processing' && row.processingType === processingType);
+      return planning ? planning.dueDate != null && scopeRowInEffect(planning, after.excelDue) : after.originalProcessing.has(processingType);
+    }).map(row => row.processingType);
     return {
+      protectedProcessingTypes,
+      cleared: { dueDate: dateText(base.seibanDue), processingTypeDueDates: alternate.processingTypeDueDates.map(({ processingType }) =>
+        ({ processingType, dueDate: dateText(base.processingDue(processingType)) })) },
       original: toDateTextDetail(originalPresented),
       alternate: toDateTextDetail(alternate),
       sourceGenerationToken: after.sourceGenerationToken,
@@ -468,7 +486,7 @@ async function writeTargetOverride(client: Prisma.TransactionClient, siteKey: st
   });
 }
 
-export async function updateGrindingPlanningBoardDueScope(params: { siteKey: string; fseiban: string; request: GrindingPlanningBoardDueScopeRequest }): Promise<{ success: true; sourceGenerationToken: string; scopeRevision: string }> {
+export async function updateGrindingPlanningBoardDueScope(params: { siteKey: string; fseiban: string; request: GrindingPlanningBoardDueScopeRequest }, op?: BoardOperation): Promise<GrindingPlanningBoardDueScopeResponse> {
   const fseiban = params.fseiban.trim();
   if (!fseiban) throw new ApiError(400, '製番は必須です', undefined, 'INVALID_SEIBAN');
   if (isUnassignedProductionSeiban(fseiban)) throw new ApiError(400, '仮製番の納期一括編集は製造 order を区別できません', undefined, 'UNASSIGNED_SEIBAN_DUE_SCOPE_UNSUPPORTED');
@@ -476,20 +494,23 @@ export async function updateGrindingPlanningBoardDueScope(params: { siteKey: str
   if (!isValidDueDateText(params.request.dueDate)) throw new ApiError(400, '納期日はYYYY-MM-DD形式で入力してください', undefined, 'INVALID_DUE_DATE');
   const dueDate = dateValue(params.request.dueDate.trim());
   await ensurePlanningBoardState(params.siteKey);
+  const policy = await getResourceCategoryPolicy({ siteKey: params.siteKey });
   try {
-    await prisma.$transaction(async (client) => {
+    return await boardTransaction(op, async (client) => {
       const rowsToLock = await readTargetRows(client, fseiban);
       const lockedKeys = new Map(rowsToLock.map((row) => [row.id, sessakuPieceKeyFromRow(row.rowData)]));
       await acquireSessakuPieceLogicalLocks(client, [...lockedKeys.values()], { onlyPartsWithSets: true });
-      await lockState(client, params.siteKey);
+      const state = await lockState(client, params.siteKey);
+      const targetKey = 'due-scope:' + fseiban;
+      if (op) op.expected[targetKey] = params.request.scopeRevision;
       for (const row of rowsToLock) await acquireProductionScheduleParentRowLockInTransaction(client, row.id);
-      const before = await readSnapshotParts({ client, siteKey: params.siteKey, fseiban, sourceGenerationToken: await readLeaderboardShellSnapshotGenerationToken() });
+      const before = await readSnapshotParts({ client, siteKey: params.siteKey, fseiban, sourceGenerationToken: await readLeaderboardShellSnapshotGenerationToken({ client }) });
       // Use the same revision-checked inputs for every override under READ COMMITTED.
       if (before.sourceGenerationToken !== params.request.sourceGenerationToken || before.scopeRevision !== params.request.scopeRevision
         || before.rows.some((row) => {
           const locked = lockedKeys.get(row.id);
           return !locked || encodeSessakuPieceKey(locked) !== encodeSessakuPieceKey(sessakuPieceKeyFromRow(row.rowData));
-        })) throw new ApiError(409, '表示時点の納期設定が更新されています。再読み込みしてください', undefined, 'STALE_PLANNING_DUE_SCOPE');
+        })) throw new BoardRevisionError('表示時点の納期設定が更新されています。再読み込みしてください', 'STALE_PLANNING_DUE_SCOPE', targetKey, before.scopeRevision);
       const key = scopeKey(scope);
       const scopesAfter = before.scopes
         .filter((row) => !(scope.kind === 'seiban' && dueDate == null && row.scopeKind === 'processing'))
@@ -502,6 +523,12 @@ export async function updateGrindingPlanningBoardDueScope(params: { siteKey: str
       if (existing) existing.dueDate = dueDate;
       else scopesAfter.push({ id: '', csvDashboardId: PRODUCTION_SCHEDULE_DASHBOARD_ID, siteKey: params.siteKey, fseiban, scopeKey: key, scopeKind: scope.kind, processingType: scope.kind === 'processing' ? scope.processingType : null, dueDate, version: 1, createdAt: new Date(0), updatedAt: new Date(0) });
       const targets = buildWriteTargets({ dueSource: params.request.dueSource ?? 'excel', before, scope, dueDate, scopesAfter });
+      const ids = new Set(targets.map(t => t.itemKey));
+      const resources = [...new Set([...before.rows.map(row => sessakuPieceKeyFromRow(row.rowData).fsigencd),
+        ...before.overrides.map(row => row.overrideResourceCd)].map(cd => normalizeGrindingPlanningBoardResourceCd(cd)).filter((cd): cd is string => !!cd))];
+      const current = ids.size ? await readPlanningLanes(client, params.siteKey, state,
+        policy, params.request.dueSource, resources, [...ids],
+        { includeProgress: true, lockRows: false }) : undefined;
       const currentMap = new Map(before.overrides.map((row) => [row.itemKey, row]));
       await client.productionScheduleGrindingPlanningBoardDueScope.upsert({
         where: { csvDashboardId_siteKey_fseiban_scopeKey: { csvDashboardId: PRODUCTION_SCHEDULE_DASHBOARD_ID, siteKey: params.siteKey, fseiban, scopeKey: key } },
@@ -512,10 +539,31 @@ export async function updateGrindingPlanningBoardDueScope(params: { siteKey: str
         await client.productionScheduleGrindingPlanningBoardDueScope.deleteMany({ where: { csvDashboardId: PRODUCTION_SCHEDULE_DASHBOARD_ID, siteKey: params.siteKey, fseiban, scopeKind: 'processing' } });
       }
       for (const target of targets) await writeTargetOverride(client, params.siteKey, target, currentMap);
-    }, { isolationLevel: Prisma.TransactionIsolationLevel.ReadCommitted, timeout: 30000, maxWait: 15000 });
+      const after = await readSnapshotParts({ client, siteKey: params.siteKey, fseiban });
+      if (after.sourceGenerationToken !== before.sourceGenerationToken) throw new BoardRevisionError('日程が更新されています', 'STALE_PLANNING_DUE_SCOPE', targetKey, after.scopeRevision);
+      if (op) op.resultRevisions = { [targetKey]: after.scopeRevision };
+      const response: GrindingPlanningBoardDueScopeResponse = { success: true, sourceGenerationToken: after.sourceGenerationToken,
+        scopeRevision: after.scopeRevision, items: [] };
+      if (current) {
+        const overrides = new Map(current.overrides);
+        for (const row of after.overrides) overrides.set(row.itemKey, row);
+        const projected = projectCurrentItems(current, overrides);
+        for (const id of ids) {
+          const item = projected.get(id);
+          const old = current.byItemId.get(id);
+          if (!item || !old) continue;
+          response.items.push({ ...item, overrideVersion: item.version, previousItemRevision: old.itemRevision, previousOverrideVersion: old.version });
+          if (op) op.expected['item:' + id] = old.itemRevision;
+        }
+        const lanes = [...new Set(response.items.map(planningBarResource))];
+        const { testBars } = await readPlanningTestBars(client, params.siteKey, resources);
+        const revisions = (items: typeof projected) => savedPlanningLaneRevisions(current, items.values(), testBars, lanes, params.request.laneCategory);
+        response.previousLaneRevisions = revisions(current.byItemId);
+        response.laneRevisions = revisions(projected);
+      }
+      return response;
+    });
   } catch (error) {
-    rethrowWriteConflict(error, 'STALE_PLANNING_DUE_SCOPE', undefined, { uniqueViolation: true });
+    return rethrowWriteConflict(error, 'STALE_PLANNING_DUE_SCOPE', undefined, { uniqueViolation: true });
   }
-  const after = await readSnapshotParts({ client: prisma, siteKey: params.siteKey, fseiban });
-  return { success: true, sourceGenerationToken: after.sourceGenerationToken, scopeRevision: after.scopeRevision };
 }

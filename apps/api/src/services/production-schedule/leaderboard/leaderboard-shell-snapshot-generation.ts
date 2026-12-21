@@ -31,6 +31,7 @@ function normalizeDate(value: Date | null | undefined): string {
 }
 
 export type ReadLeaderboardShellSnapshotGenerationTokenOptions = {
+  client?: Prisma.TransactionClient;
   /** materialize が直前に読んだ raw mail revision。指定時は同じ revision を token に使う。 */
   fkojunstStatusMailRowsRevision?: string;
 };
@@ -40,8 +41,8 @@ export type LeaderboardShellSnapshotGenerationTokenDetails = {
   fkojunstStatusMailRowsRevision: string;
 };
 
-async function readMainAndAuxGenerationRow(): Promise<SnapshotMainAndAuxGenerationRow[]> {
-  return prisma.$queryRaw<SnapshotMainAndAuxGenerationRow[]>(Prisma.sql`
+async function readMainAndAuxGenerationRow(client: Prisma.TransactionClient = prisma): Promise<SnapshotMainAndAuxGenerationRow[]> {
+  return client.$queryRaw<SnapshotMainAndAuxGenerationRow[]>(Prisma.sql`
     SELECT
       (SELECT MAX("updatedAt") FROM "ProductionScheduleDScheduleMinutes"
        WHERE "csvDashboardId" = ${PRODUCTION_SCHEDULE_DASHBOARD_ID}) AS "excelDueUpdatedAt",
@@ -166,10 +167,10 @@ export async function readLeaderboardShellSnapshotGenerationTokenDetails(
 ): Promise<LeaderboardShellSnapshotGenerationTokenDetails> {
   const explicitMailRevision = options?.fkojunstStatusMailRowsRevision?.trim();
   const [mainRows, fkojunstStatusMailRowsRevision] = await Promise.all([
-    readMainAndAuxGenerationRow(),
+    readMainAndAuxGenerationRow(options?.client),
     explicitMailRevision != null && explicitMailRevision.length > 0
       ? Promise.resolve(explicitMailRevision)
-      : fetchFkojunstStatusMailGenerationRevision(prisma)
+      : fetchFkojunstStatusMailGenerationRevision(options?.client ?? prisma)
   ]);
   const row = mainRows[0];
 

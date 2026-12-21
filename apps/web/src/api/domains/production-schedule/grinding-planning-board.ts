@@ -37,7 +37,7 @@ import type { ProductionSchedulePlant, GrindingPlanningBoardTestBarAction, Grind
   GrindingPlanningBoardSeibanChecksRequest,
   GrindingPlanningBoardSeibanChecksResponse,
   GrindingPlanningBoardDueScopeRequest,
-  GrindingPlanningBoardDueScopeSnapshot,
+  GrindingPlanningBoardDueScopeSnapshot, GrindingPlanningBoardDueScopeResponse,
   GrindingPlanningBoardSeibanCandidatesResponse
 } from '@raspi-system/shared-types';
 
@@ -234,7 +234,7 @@ export async function updateKioskGrindingPlanningBoardDueScope(
   fseiban: string,
   payload: GrindingPlanningBoardDueScopeRequest
 ) {
-  const { data } = await api.put<{ success: true; sourceGenerationToken: string; scopeRevision: string }>(
+  const { data } = await api.put<GrindingPlanningBoardDueScopeResponse>(
     `/kiosk/production-schedule/grinding-planning-board/seiban/${encodeURIComponent(fseiban)}/due-scope`,
     payload
   );

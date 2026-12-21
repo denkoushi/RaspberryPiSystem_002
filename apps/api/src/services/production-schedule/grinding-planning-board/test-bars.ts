@@ -2,7 +2,7 @@ import { assertWritablePlanningItemIds } from '../missing-standard-hours-process
 import { PRODUCTION_SCHEDULE_COMPLETE_DAY_MESSAGE_COUNT } from '../schedule-row-presence.service.js';
 import { Prisma, type ProductionScheduleGrindingPlanningBoardTestBar } from '@prisma/client';
 import { GRINDING_PLANNING_BOARD_RESOURCE_ORDER_ITEM_LIMIT, compareNullableIsoDate, laneHasEnteredPiece, planningBoardRankBand, planningBoardTestBarBand, isValidTestBarMinutes, isValidTestBarPartName, TEST_BAR_MINUTES } from '@raspi-system/shared-types';
-import type { GrindingPlanningBoardLaneRevisions, GrindingPlanningBoardCategory, GrindingPlanningBoardBar, GrindingPlanningBoardItem, GrindingPlanningBoardItemReference, GrindingPlanningBoardResourceOrderBulkRequest, GrindingPlanningBoardResourceOrderRequest, GrindingPlanningBoardResourceOrderResponse, GrindingPlanningBoardTestBar, GrindingPlanningBoardTestBarCreateRequest, GrindingPlanningBoardTestBarPartCandidatesResponse, GrindingPlanningBoardTestBarAction, GrindingPlanningBoardTestBarMutationRequest, GrindingPlanningBoardTestBarMutationResponse } from '@raspi-system/shared-types';
+import type { GrindingPlanningBoardLaneRevisions, GrindingPlanningBoardCategory, GrindingPlanningBoardBar, GrindingPlanningBoardItem, GrindingPlanningBoardItemReference, GrindingPlanningBoardRankRequest, GrindingPlanningBoardResourceOrderBulkRequest, GrindingPlanningBoardResourceOrderRequest, GrindingPlanningBoardResourceOrderResponse, GrindingPlanningBoardTestBar, GrindingPlanningBoardTestBarCreateRequest, GrindingPlanningBoardTestBarPartCandidatesResponse, GrindingPlanningBoardTestBarAction, GrindingPlanningBoardTestBarMutationRequest, GrindingPlanningBoardTestBarMutationResponse } from '@raspi-system/shared-types';
 import { ApiError } from '../../../lib/errors.js';
 import { BoardRevisionError } from './board-revision-error.js';
 import { boardTransaction, type BoardOperation } from './board-transaction.js';
@@ -233,7 +233,26 @@ async function mutationResponse(tx: Prisma.TransactionClient, siteKey: string, c
 function assertTestBarMinutes(minutes: unknown): void {
   if (!isValidTestBarMinutes(minutes)) throw new ApiError(400, `時間は${TEST_BAR_MINUTES.min}〜${TEST_BAR_MINUTES.max}分の整数で指定してください`, undefined, 'INVALID_TEST_BAR_MINUTES');
 }
-export async function createPlanningTestBar(params: GrindingPlanningBoardTestBarCreateRequest & { siteKey: string }): Promise<GrindingPlanningBoardTestBarMutationResponse> {
+export function rankPlanningTestBar(params: GrindingPlanningBoardRankRequest & { siteKey: string }, op: BoardOperation) {
+  return withBoard(params.siteKey, params, params.dueSource, async (tx, tests, readLane) => {
+    const bar = tests.testBars.find(item => item.itemId === params.itemId);
+    assertReference(params, bar);
+    if (!bar || params.alternateRank == null) throw new ApiError(400, '順位を指定してください', undefined, 'INVALID_ALTERNATE_RANK');
+    const current = await readLane(bar.resourceCd, [bar.itemId]);
+    assertLaneRevisions(params.laneRevisions, current, tests.testBars, [bar.resourceCd], params.laneCategory);
+    const lane = mixedPlanningLane([...current.byItemId.values()], tests.testBars, stateOrder(current.state), bar.resourceCd);
+    const { enteredFirst, testBand } = planningBoardTestBarBand(lane);
+    const band = lane.filter(item => planningBoardRankBand(item, enteredFirst) === testBand);
+    const start = lane.indexOf(band[0]!);
+    lane.splice(lane.indexOf(bar), 1);
+    lane.splice(start + Math.min(params.alternateRank, band.length) - 1, 0, bar);
+    await saveLane(tx, params.siteKey, current, lane, tests.nameUsedAt);
+    const result = await mutationResponse(tx, params.siteKey, current, bar.itemId.slice(5), params.laneCategory);
+    return { ...result, itemId: bar.itemId, itemRevision: result.testBar.itemRevision,
+      overrideVersion: result.testBar.version, alternateRank: result.testBar.alternateRank };
+  }, op);
+}
+export async function createPlanningTestBar(params: GrindingPlanningBoardTestBarCreateRequest & { siteKey: string }, op?: BoardOperation): Promise<GrindingPlanningBoardTestBarMutationResponse> {
   const partName = params.partName?.trim() || null;
   if (partName && !isValidTestBarPartName(partName)) throw new ApiError(400, '部品名は200文字以内で指定してください', undefined, 'INVALID_TEST_BAR_PART_NAME');
   assertWritablePlanningItemIds([params.afterItem?.itemId]);
@@ -258,9 +277,9 @@ export async function createPlanningTestBar(params: GrindingPlanningBoardTestBar
     lane.splice(at, 0, projectPlanningTestBar(row));
     await saveLane(tx, params.siteKey, current, lane, tests.nameUsedAt);
     return mutationResponse(tx, params.siteKey, current, row.id, params.laneCategory);
-  });
+  }, op);
 }
-export async function mutatePlanningTestBar(params: GrindingPlanningBoardTestBarMutationRequest & { siteKey: string; id: string; action: GrindingPlanningBoardTestBarAction }): Promise<GrindingPlanningBoardTestBarMutationResponse> {
+export async function mutatePlanningTestBar(params: GrindingPlanningBoardTestBarMutationRequest & { siteKey: string; id: string; action: GrindingPlanningBoardTestBarAction }, op?: BoardOperation): Promise<GrindingPlanningBoardTestBarMutationResponse> {
   assertWritablePlanningItemIds([params.id, params.restoreAfterItemId]);
   const { action, mountedPalletNo } = params;
   if (mountedPalletNo != null && action !== 'mount') {
@@ -274,7 +293,7 @@ export async function mutatePlanningTestBar(params: GrindingPlanningBoardTestBar
   return withBoard(params.siteKey, params, params.dueSource, async (tx, tests, readLane) => {
     const row = await tx.productionScheduleGrindingPlanningBoardTestBar.findFirst({ where: { id: params.id, csvDashboardId: PRODUCTION_SCHEDULE_DASHBOARD_ID, siteKey: params.siteKey } });
     if (!row) throw new ApiError(404, 'テスト加工がありません', undefined, 'TEST_BAR_NOT_FOUND');
-    if (row.version !== params.expectedVersion || (params.action === 'restore') !== Boolean(row.deletedAt)) throw new ApiError(409, 'テスト加工が更新されています。再読み込みしてください', undefined, 'STALE_TEST_BAR');
+    if (row.version !== params.expectedVersion || (params.action === 'restore') !== Boolean(row.deletedAt)) throw new BoardRevisionError('テスト加工が更新されています。再読み込みしてください', 'STALE_TEST_BAR', 'item:test:' + row.id, projectPlanningTestBar(row).itemRevision);
     if (row.completedAt && (action === 'mount' || action === 'unmount')) throw new ApiError(409, '完了済みの工程は変更できません', undefined, 'COMPLETED_ITEM');
     const changesOrder = (params.action === 'restore' && !row.completedAt) || params.action === 'incomplete';
     const current = await readLane(row.resourceCd, [], changesOrder || Boolean(params.laneRevisions));
@@ -318,7 +337,7 @@ export async function mutatePlanningTestBar(params: GrindingPlanningBoardTestBar
       await saveLane(tx, params.siteKey, current, lane, tests.nameUsedAt);
     }
     return mutationResponse(tx, params.siteKey, current, row.id, params.laneCategory);
-  });
+  }, op);
 }
 export async function reorderPlanningTestBarLane(params: (GrindingPlanningBoardResourceOrderRequest | GrindingPlanningBoardResourceOrderBulkRequest) & { siteKey: string }, op?: BoardOperation): Promise<GrindingPlanningBoardResourceOrderResponse> {
   assertWritablePlanningItemIds('items' in params ? params.items.map((item) => item.itemId) : [params.itemId, params.targetItemId]);
