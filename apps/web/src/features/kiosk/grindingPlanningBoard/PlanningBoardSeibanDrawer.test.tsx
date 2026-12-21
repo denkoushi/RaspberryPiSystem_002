@@ -98,7 +98,7 @@ describe('PlanningBoardSeibanDrawer registered candidates', () => {
 
 describe('cutting resource and alternate checks', () => {
   const part = (fseiban: string, fhincd: string, originalResourceCd: string, itemId = fhincd) => ({
-    fseiban, fhincd, originalResourceCd, itemId, productNo: fhincd, fhinmei: '部品' + fhincd, kind: 'piece'
+    fseiban, fhincd, originalResourceCd, itemId, productNo: fhincd, fhinmei: '部品' + fhincd, kind: 'piece', unitRequiredMinutes: 10
   } as GrindingPlanningBoardItem);
   const cutting = (): NonNullable<PlanningBoardSeibanDrawerProps['cutting']> => ({
     allocation: 'alternate', resources: ['021', '022', '099', '101'], resourceCd: null,
@@ -134,6 +134,49 @@ describe('cutting resource and alternate checks', () => {
     update('101');
     expect(screen.queryAllByRole('listitem')).toHaveLength(0);
     expect(values.onMove).not.toHaveBeenCalled();
+  });
+
+  it('shows only available unit pieces and distinguishes their resources under 全部', () => {
+    const values = board();
+    const first = JSON.stringify(['A', 'a', 'a', '021']);
+    const second = JSON.stringify(['A', 'a', 'a', '099']);
+    const cutting = { ...values.cutting, alternatePartKeys: [first], items: [
+      part('A', 'a', '021'), part('A', 'a', '099', 'other'),
+      { ...part('A', 'done', '021'), isCompleted: true },
+      { ...part('A', 'setup', '021'), mountedResourceCd: '021' },
+      { ...part('A', 'entered', '021'), entered: true },
+      { ...part('B', 'split', '021'), unitRequiredMinutes: undefined },
+      { ...part('B', 'row', '021'), kind: 'row' as const },
+      { ...part('C', 'fixed', '021'), orderPinned: true }
+    ] };
+    const view = render(<PlanningBoardSeibanDrawer {...values} cutting={cutting} />);
+    expect(screen.getByRole('button', { name: '交互' })).toHaveAttribute('aria-pressed', 'true');
+    expect(screen.getAllByRole('checkbox', { name: /を交互$/ })).toHaveLength(3);
+    expect(rows()[0]).toHaveTextContent('部品aa021×1');
+    expect(rows()[0]).toHaveTextContent('部品aa099×1');
+    const parent = screen.getByRole('checkbox', { name: '製番Aを交互' });
+    expect(parent).toHaveAttribute('aria-checked', 'mixed');
+    fireEvent.click(parent);
+    expect(cutting.onAlternateChange).toHaveBeenCalledWith([first, second], true);
+    view.rerender(<PlanningBoardSeibanDrawer {...values} cutting={{ ...cutting, allocation: 'original' }} />);
+    expect(screen.getByRole('button', { name: '資源' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: '交互' })).toBeNull();
+    expect(screen.queryByRole('checkbox', { name: /を交互$/ })).toBeNull();
+  });
+
+  it('initializes the column from saved checks on each open', () => {
+    const values = board();
+    const view = render(<PlanningBoardSeibanDrawer {...values} />);
+    const button = () => screen.getByRole('button', { name: '交互' });
+    expect(button()).toHaveAttribute('aria-pressed', 'false');
+    view.rerender(<PlanningBoardSeibanDrawer {...values} isOpen={false} />);
+    const saved = { ...values.cutting, alternatePartKeys: [JSON.stringify(['A', 'a', 'a', '021'])] };
+    view.rerender(<PlanningBoardSeibanDrawer {...values} cutting={saved} />);
+    expect(button()).toHaveAttribute('aria-pressed', 'true');
+    fireEvent.click(button());
+    view.rerender(<PlanningBoardSeibanDrawer {...values} cutting={saved} isOpen={false} />);
+    view.rerender(<PlanningBoardSeibanDrawer {...values} cutting={saved} />);
+    expect(button()).toHaveAttribute('aria-pressed', 'true');
   });
 
   it('marks mixed checks, toggles only visible parts and keeps the green check independent when hidden', () => {

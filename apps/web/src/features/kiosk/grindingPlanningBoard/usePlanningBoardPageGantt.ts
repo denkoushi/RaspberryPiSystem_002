@@ -139,17 +139,17 @@ export function usePlanningBoardPageGantt({
     const resource = resolveGrindingPlanningBoardResource(item, 'alternate');
     if (!resource || resource !== resolveGrindingPlanningBoardResource(target, 'alternate')) return false;
     const { lane, alternating } = readLane(resource);
-    if (alternatingOnly && !alternating) return false;
     if (tests.disabled || (alternating && !bulkReady) || isPendingPlanningTestBar(item) || isPendingPlanningTestBar(target) || item.isCompleted || target.isCompleted) return true;
     const proposed = lane.filter(member => member.itemId !== item.itemId);
     const at = proposed.findIndex(member => member.itemId === target.itemId);
     if (at < 0 || proposed.length === lane.length) return true;
     proposed.splice(at + Number(placement === 'after'), 0, item);
     if (alternatingOnly && proposed.every((member, index) => member.itemId === lane[index]!.itemId)) return true;
-    if (alternating && alternate?.(proposed, resource).some((member, index) => member.itemId !== proposed[index]!.itemId)) {
+    if (alternate && alternate(proposed, resource) !== proposed) {
       notify('交互の順を変えるには対象部品のチェックを外してください。', 'error');
       return true;
     }
+    if (alternatingOnly && !alternating) return false;
     const before = { resourceCd: resource, itemIds: lane.map(member => member.itemId) };
     const id = ++resourceOrderHistoryId.current;
     if (!enqueueResourceOrder({ resourceCd: resource, itemIds: proposed.map(member => member.itemId) }, '順番',

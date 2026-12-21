@@ -398,8 +398,8 @@ export function buildForwardPlanningBoardGanttLayout(options: GanttLayoutOptions
     }
     // Automatic completion on the server uses stored ranks for mounted work.
     const countingHead = () => firstCountingPlanningBoardBar(queue, bar => bar.mountedResourceCd === resource);
-    if (alternate) countingHeads.set(resource, countingHead());
     const order = options.laneOrder?.[resource];
+    const storedHead = alternate && order ? countingHead() : undefined;
     if (order) {
       const ranks = new Map(order.map((id, index) => [id, index]));
       queue.sort((a, b) => (ranks.get(a.itemId) ?? Infinity) - (ranks.get(b.itemId) ?? Infinity));
@@ -408,7 +408,8 @@ export function buildForwardPlanningBoardGanttLayout(options: GanttLayoutOptions
     if (reordered && reordered !== queue) {
       allLanes.set(resource, [...reordered]);
       alternated.add(resource);
-    } else countingHeads.set(resource, countingHead());
+    }
+    countingHeads.set(resource, order && alternated.has(resource) ? storedHead : countingHead());
   }
   const lanes = new Map([...allLanes].map(([resource, queue]) => [resource,
     queue.filter(visible)]));
@@ -526,7 +527,16 @@ export function buildForwardPlanningBoardGanttLayout(options: GanttLayoutOptions
       place(candidate.item, candidate.resource);
     }
   }
-  const bars = options.laneOrder || alternated.size ? [...scheduled.values()] : schedulingItems.map((item) => scheduled.get(item.itemId)!);
+  const bars = options.laneOrder ? [...scheduled.values()] : schedulingItems.map((item) => scheduled.get(item.itemId)!);
+  if (!options.laneOrder && alternated.size) {
+    const placed = new Map<string, GanttBar[]>();
+    for (const resource of alternated) placed.set(resource, []);
+    for (const bar of scheduled.values()) placed.get(bar.resource)?.push(bar);
+    for (let i = bars.length - 1; i >= 0; i--) {
+      const lane = placed.get(bars[i]!.resource);
+      if (lane) bars[i] = lane.pop()!;
+    }
+  }
   // Keep pending items in their ranked slots while arrived items follow actual scheduling (including fillers).
   const forwardQueue = options.arrivalFilterEnabled ? [...allLanes].flatMap(([resource, queue]) => {
     const byId = new Map(queue.map((item): [string, GanttBar] => [item.itemId, scheduled.get(item.itemId) ?? {

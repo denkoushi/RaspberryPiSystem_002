@@ -2090,9 +2090,36 @@ describe('ProductionScheduleGrindingPlanningBoardPage', () => {
     }
   });
 
+  it.each(['up', 'down', 'clear'])('limits the drawer action %s to visible seibans on the selected resource', async action => {
+    const base = fixture();
+    const order = ['26-1041', '26-1042', '26-1043'];
+    const data = { ...base, category: 'cutting', resources: ['021', '099'], registeredFseibans: order, seibanOrder: order,
+      items: order.map((fseiban, index) => ({ ...base.items[index]!, fseiban, originalResourceCd: index === 1 ? '021' : '099' })) };
+    localStorage.setItem(CATEGORY_STORAGE_KEY, JSON.stringify({ schemaVersion: 1, category: 'cutting' }));
+    mocks.snapshot.mockReturnValue({ data, isLoading: false, isError: false, refetch: mocks.refetch });
+    const swapped = ['26-1043', '26-1042', '26-1041'];
+    mocks.order.mockResolvedValueOnce({ sourceRevision: 'next', seibanOrder: swapped, uncheckedFseibans: [] });
+    render(<ProductionScheduleGrindingPlanningBoardPage />);
+    fireEvent.click(screen.getAllByRole('button', { name: '製番登録ペインを開く' })[0]);
+    const drawer = within(screen.getByRole('dialog', { name: '製番登録' }));
+    fireEvent.click(drawer.getByRole('button', { name: '資源' }));
+    fireEvent.click(within(screen.getByRole('group', { name: '資源CD' })).getByRole('button', { name: '099' }));
+    expect(drawer.queryByRole('button', { name: '製番26-1042を上へ' })).toBeNull();
+    expect(drawer.getByRole('button', { name: '製番26-1041を上へ' })).toBeDisabled();
+    expect(drawer.getByRole('button', { name: '製番26-1043を下へ' })).toBeDisabled();
+    const name = action === 'clear' ? '全て解除' : action === 'up' ? '製番26-1043を上へ' : '製番26-1041を下へ';
+    fireEvent.click(drawer.getByRole('button', { name }));
+    if (action === 'clear') {
+      await waitFor(() => expect(mocks.checks).toHaveBeenCalledWith(expect.objectContaining({ uncheckedFseibans: ['26-1041', '26-1043'] })));
+    } else {
+      await waitFor(() => expect(mocks.order).toHaveBeenCalledWith(expect.objectContaining({ fseibans: swapped })));
+    }
+  });
+
   it('shares cutting resource selection with the drawer and persists an alternate delta independently', async () => {
-    const data = { ...fixture(), category: 'cutting', resources: ['021', '099'], uncheckedFseibans: ['26-1042'] };
-    data.items = data.items.map(item => ({ ...item, originalResourceCd: item.itemId === 'a' ? '099' : '021' }));
+    const base = fixture();
+    const data = { ...base, category: 'cutting', resources: ['021', '099'], uncheckedFseibans: ['26-1042'],
+      items: base.items.map(item => ({ ...item, kind: 'piece', unitRequiredMinutes: 10, originalResourceCd: item.itemId === 'a' ? '099' : '021' })) };
     localStorage.setItem(CATEGORY_STORAGE_KEY, JSON.stringify({ schemaVersion: 1, category: 'cutting' }));
     mocks.snapshot.mockReturnValue({ data, isLoading: false, isError: false, refetch: mocks.refetch });
     const key = JSON.stringify(['26-1041', 'PART-a', 'PRODUCT-a', '099']);

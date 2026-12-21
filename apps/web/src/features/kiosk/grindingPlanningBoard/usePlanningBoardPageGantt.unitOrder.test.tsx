@@ -178,6 +178,11 @@ describe('unit order preview and writes', () => {
     expect(h.calls[0]!.items.map(item => item.itemId)).toEqual(dropped);
     await h.acknowledge(0);
     expect(shown()).toEqual(dropped);
+    // Stored ranks now match the displayed order, but the checked block must still stay intact.
+    h.notify.mockClear();
+    act(() => { h.result.current.page.reorderAlternate!(input.items[4]!, input.items[2]!, 'before'); });
+    expect(h.notify).toHaveBeenCalledWith('交互の順を変えるには対象部品のチェックを外してください。', 'error');
+    expect(h.calls).toHaveLength(1);
     act(() => h.result.current.page.undoResourceOrder());
     expect(h.calls[1]!.items.map(item => item.itemId)).toEqual(initial);
     await h.acknowledge(1);

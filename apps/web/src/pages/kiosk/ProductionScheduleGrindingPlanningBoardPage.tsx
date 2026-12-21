@@ -776,9 +776,9 @@ export function PlanningBoardPage() {
             ? [...uncheckedFseibans, fseiban]
             : uncheckedFseibans.filter((value) => value !== fseiban));
         }}
-        onClear={() => {
+        onClear={(shown) => {
           if (gate.attempt() && !interactionLocked) {
-            persistChecks(registeredFseibans.filter((value) => uncheckedFseibans.includes(value) || drawerFseibans.includes(value)));
+            persistChecks(registeredFseibans.filter((value) => uncheckedFseibans.includes(value) || shown.includes(value)));
             setDueDetailTargetFseiban(null);
           }
         }}

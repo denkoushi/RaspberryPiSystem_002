@@ -29,9 +29,16 @@ export function stateOrder(state: { seibanOrder: Prisma.JsonValue }): string[] {
   return Array.isArray(state.seibanOrder) ? uniqueFseibans(state.seibanOrder.filter((value): value is string => typeof value === 'string')) : [];
 }
 
-export function stateAlternatePartKeys(state: PlanningState): string[] {
-  return Array.isArray(state.alternatePartKeys)
-    ? state.alternatePartKeys.filter((key): key is string => typeof key === 'string') : [];
+export function stateAlternatePartKeys(state: PlanningState, registered?: ReadonlySet<string>): string[] {
+  if (!Array.isArray(state.alternatePartKeys)) return [];
+  return state.alternatePartKeys.filter((key): key is string => {
+    if (typeof key !== 'string') return false;
+    try {
+      const fields: unknown = JSON.parse(key);
+      return Array.isArray(fields) && fields.length === 4 && fields.every(field => typeof field === 'string') &&
+        (!registered || registered.has(fields[0]));
+    } catch { return false; }
+  });
 }
 
 export function stateUncheckedFseibans(state: PlanningState, legacyUnchecked: readonly string[] = []): string[] {

@@ -76,8 +76,19 @@ describe('board check persistence', () => {
       siteKey: 'site', sourceRevision: boardRevision(mocks.state), uncheckedFseibans: ['B']
     });
     expect(green).toMatchObject({ alternatePartKeys: [second], uncheckedFseibans: ['B'] });
-    await updateGrindingPlanningBoardSeibanOrder({ siteKey: 'site', sourceRevision: green.sourceRevision, fseibans: ['B'] });
+    const removed = await updateGrindingPlanningBoardSeibanOrder({ siteKey: 'site', sourceRevision: green.sourceRevision, fseibans: ['B'] });
+    expect(removed.alternatePartKeys).toEqual([]);
     expect(mocks.state).toMatchObject({ alternatePartKeys: [], uncheckedFseibans: ['B'] });
+  });
+
+  it('drops malformed stored alternate keys when retaining registered parts', async () => {
+    const valid = JSON.stringify(['A', 'P', '', '021']);
+    Object.assign(mocks.state, { alternatePartKeys: [null, 3, '{', 'null', '{}', '["A"]', '["A","P",1,"021"]', valid] });
+    const saved = await updateGrindingPlanningBoardSeibanOrder({
+      siteKey: 'site', sourceRevision: boardRevision(mocks.state), fseibans: ['A']
+    });
+    expect(saved.alternatePartKeys).toEqual([valid]);
+    expect(mocks.state).toMatchObject({ alternatePartKeys: [valid] });
   });
 
   it('saves a normalized board-scoped set, prunes absent seibans and keeps order unchanged', async () => {

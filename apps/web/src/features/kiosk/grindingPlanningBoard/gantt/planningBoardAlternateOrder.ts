@@ -12,6 +12,10 @@ export function movableUnitPiece(item: GrindingPlanningBoardBar): item is Grindi
   return isUnitPiece(item) && !item.orderPinned && !item.entered && !item.specialDue;
 }
 
+export function movableAlternatePiece(item: GrindingPlanningBoardBar, resource: string): item is GrindingPlanningBoardItem {
+  return movableUnitPiece(item) && !item.isCompleted && item.mountedResourceCd !== resource;
+}
+
 export function roundParts<T>(parts: readonly T[][]): T[] {
   const rounds: T[][] = [];
   for (const part of parts) part.forEach((unit, index) => (rounds[index] ??= []).push(unit));
@@ -48,7 +52,7 @@ export function compareAlternateParts(a: AlternatePart, b: AlternatePart) {
     a.key.localeCompare(b.key);
 }
 
-/** Only checked slots participate. A manual gap stays at its exact lane index. */
+/** Fixed slots keep their lane indices while selected units form a single block. */
 export function alternateLane<T extends GrindingPlanningBoardBar>(
   lane: readonly T[], resource: string, seibanRanks: ReadonlyMap<string, number>,
   selected: ReadonlySet<string>, visible: (item: GrindingPlanningBoardItem) => boolean
@@ -57,7 +61,7 @@ export function alternateLane<T extends GrindingPlanningBoardBar>(
   const slots: number[] = [];
   const movable: { item: T; checked: boolean }[] = [];
   lane.forEach((item, index) => {
-    if (!movableUnitPiece(item) || item.isCompleted || !visible(item)) return;
+    if (!movableAlternatePiece(item, resource) || !visible(item)) return;
     slots.push(index);
     const key = alternatePartKey(item, resource);
     const checked = selected.has(key);
@@ -72,16 +76,17 @@ export function alternateLane<T extends GrindingPlanningBoardBar>(
   const compareUnits = (a: GrindingPlanningBoardItem, b: GrindingPlanningBoardItem) =>
     compareProcessOrder(a.processOrder, b.processOrder) || comparePlanningBoardPieceSlot(a, b) ||
     comparePlanningBoardItemPosition(a, b);
-  const units = (part: AlternatePart) => [...part.units.values()].map(bars => bars.sort(compareUnits))
-    .sort((a, b) => compareUnits(a[0]!, b[0]!));
-  // Checked units form one block at the first checked unit; unchecked units keep their relative order.
-  const block = roundParts(checked.map(units)).flat() as T[];
+  // A completed unit leaves a gap in its part's rounds. Stable sorting keeps part order within a round.
+  const block = checked.flatMap(part => [...part.units.values()].map((bars, index) => ({
+    position: bars[0]!.piecePosition ?? index + 1, bars: bars.sort(compareUnits)
+  }))).sort((a, b) => a.position - b.position).flatMap(unit => unit.bars) as T[];
   const firstChecked = movable.findIndex(entry => entry.checked);
   const replacements = [
     ...movable.slice(0, firstChecked).map(entry => entry.item),
     ...block,
     ...movable.slice(firstChecked).filter(entry => !entry.checked).map(entry => entry.item)
   ];
+  if (slots.every((slot, index) => lane[slot] === replacements[index])) return lane;
   const result = [...lane];
   slots.forEach((slot, index) => { result[slot] = replacements[index]! as T; });
   return result;

@@ -186,14 +186,55 @@ describe('cutting alternate selection', () => {
     expect(buildForwardPlanningBoardGanttLayout(input).groups[0]!.rows[0]!.bars.map(bar => bar.item.itemId)).toEqual(current);
   });
 
-  it('keeps the server counting head when a mounted unit moves in the planned sequence', () => {
-    const mounted = { mountedResourceCd: '021' };
-    const input = options([unit('B', 1, '021', mounted), unit('A', 1, '021', mounted)]);
+  it.each([
+    [['A1'], ['B1', 'C1', 'A2', 'B2', 'C2', 'A3', 'B3', 'C3']],
+    [['A1', 'A2'], ['B1', 'C1', 'B2', 'C2', 'A3', 'B3', 'C3']],
+    [['A1', 'B1', 'C1', 'A2'], ['B2', 'C2', 'A3', 'B3', 'C3']]
+  ])('uses the remaining serial numbers after completing %j', (done, expected) => {
+    const seibanOrder = ['A', 'B', 'C'];
+    const input = options(seibanOrder.flatMap(name => [1, 2, 3].map(position =>
+      unit(name, position, '021', { isCompleted: done.includes(name + position) }))));
     const layout = buildForwardPlanningBoardGanttLayout({ ...input, category: 'cutting',
-      seibanOrder: ['A', 'B'], alternatePartKeys: [key('A'), key('B')] });
+      seibanOrder, alternatePartKeys: seibanOrder.map(name => key(name)) });
+    expect(layout.groups[0]!.rows[0]!.bars.map(bar => bar.item.itemId.slice(0, 2))).toEqual(expected);
+  });
+
+  it('falls back to the current unit order when positions are missing', () => {
+    const items = [unit('A', 2), unit('A', 1), unit('B', 2), unit('B', 1)].map(item => ({ ...item, piecePosition: undefined }));
+    const result = alternateLane(items, '021', new Map(), new Set([key('A'), key('B')]), () => true);
+    expect(result).toEqual([items[0], items[2], items[1], items[3]]);
+  });
+
+  it('keeps a setup mark in its slot while the other pieces alternate', () => {
+    const input = options([unit('B', 1, '021', { mountedResourceCd: '021' }), unit('A', 1), unit('A', 2),
+      unit('B', 2), unit('C', 1, '021', { mountedResourceCd: '022' })]);
+    const layout = buildForwardPlanningBoardGanttLayout({ ...input, category: 'cutting',
+      seibanOrder: ['A', 'B', 'C'], alternatePartKeys: [key('A'), key('B'), key('C')] });
     const bars = layout.groups[0]!.rows[0]!.bars;
-    expect(bars.map(bar => bar.item.itemId)).toEqual(['A1021', 'B1021']);
+    expect(bars.map(bar => bar.item.itemId.slice(0, 2))).toEqual(['B1', 'A1', 'C1', 'A2', 'B2']);
     expect(bars.find(bar => bar.mountedHead)?.item.itemId).toBe('B1021');
+  });
+
+  it('keeps ranked rows on an unchanged lane even when process precedence changes placement', () => {
+    const input = options([unit('B', 1), unit('A', 1), unit('X', 2, '022', { processOrder: '20', parentItemId: 'later' }),
+      unit('X', 1, '022'), unit('Y', 1, '022')]);
+    const layout = buildForwardPlanningBoardGanttLayout({ ...input, category: 'cutting',
+      seibanOrder: ['A', 'B', 'X', 'Y'], alternatePartKeys: [key('A'), key('B')] });
+    const [changed, unchanged] = layout.groups.map(group => group.rows[0]!.bars);
+    expect(changed!.map(bar => bar.item.fseiban)).toEqual(['A', 'B']);
+    expect(unchanged!.map(bar => bar.item.itemId)).toEqual(['X2022', 'X1022', 'Y1022']);
+    expect(unchanged![0]!.start!).toBeGreaterThan(unchanged![1]!.start!);
+    expect(unchanged!.every(bar => bar.alternateIndex == null)).toBe(true);
+  });
+
+  it('uses the preview setup head when checked units are already in order', () => {
+    const mounted = { mountedResourceCd: '021' };
+    const input = options([unit('X', 1, '021', mounted), unit('Y', 1, '021', mounted), unit('A', 1), unit('B', 1)]);
+    const layout = buildForwardPlanningBoardGanttLayout({ ...input, category: 'cutting',
+      laneOrder: { '021': ['Y1021', 'X1021', 'A1021', 'B1021'] }, alternatePartKeys: [key('A'), key('B')] });
+    const bars = layout.groups[0]!.rows[0]!.bars;
+    expect(bars.find(bar => bar.mountedHead)?.item.itemId).toBe('Y1021');
+    expect(bars.every(bar => bar.alternateIndex == null)).toBe(true);
   });
 
   it('cycles unequal units in drawer order across selected slots on each lane', () => {

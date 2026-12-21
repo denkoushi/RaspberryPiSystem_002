@@ -7,7 +7,7 @@ import { useDScheduleMinutesReceivedDates } from '../productionSchedule/DSchedul
 import { normalizeFullMachineName } from '../productionSchedule/machineName';
 import { SeibanSearchRegister } from '../productionSchedule/SeibanSearchRegister';
 
-import { addAlternatePart, compareAlternateParts, type AlternatePart } from './gantt/planningBoardAlternateOrder';
+import { addAlternatePart, compareAlternateParts, movableAlternatePiece, type AlternatePart } from './gantt/planningBoardAlternateOrder';
 import { usePlanningBoardOffline } from './offline/planningBoardOfflineContext';
 import { formatPlanningBoardDate } from './planningBoardDateLabel';
 import { PLANNING_BOARD_KEY_CLASS } from './planningBoardKeyClass';
@@ -80,8 +80,8 @@ export type PlanningBoardSeibanDrawerProps = {
   onToggle: (fseiban: string) => void;
   onOpenDueDetail: (fseiban: string) => void;
   dueDetailTargetFseiban?: string | null;
-  onClear: () => void;
-  onMove: (fseiban: string, direction: 'up' | 'down') => void;
+  onClear: (shown: readonly string[]) => void;
+  onMove: (fseiban: string, direction: 'up' | 'down', shown?: readonly string[]) => void;
   candidates?: readonly GrindingPlanningBoardSeibanCandidate[];
   candidatesToday?: string;
   candidatesRangeStart?: string;
@@ -130,7 +130,12 @@ export function PlanningBoardSeibanDrawer({
   const { gate } = usePlanningBoardOffline();
   const receivedDates = useDScheduleMinutesReceivedDates();
   const { run: runCandidateRegistration, pending: candidateRegistrationPending } = useSingleFlight();
-  const [showAlternate, setShowAlternate] = useState(false);
+  const hasSavedChecks = Boolean(cutting?.alternatePartKeys.length);
+  const [alternateOverride, setAlternateOverride] = useState<boolean>();
+  const showAlternate = cutting?.allocation === 'alternate' && (alternateOverride ?? hasSavedChecks);
+  useEffect(() => {
+    setAlternateOverride(current => isOpen ? current ?? hasSavedChecks : undefined);
+  }, [isOpen, hasSavedChecks]);
   const [pickerAnchor, setPickerAnchor] = useState<HTMLElement | null>(null);
   const closePicker = useCallback(() => setPickerAnchor(null), []);
   const [query, setQuery] = useState('');
@@ -151,8 +156,6 @@ export function PlanningBoardSeibanDrawer({
   const listCallbacks = useRef({ onToggle, onMove });
   useLayoutEffect(() => { listCallbacks.current = { onToggle, onMove }; }, [onToggle, onMove]);
   const toggleRegisteredSeiban = useCallback((fseiban: string) => listCallbacks.current.onToggle(fseiban), []);
-  const moveRegisteredSeiban = useCallback((fseiban: string, direction: 'up' | 'down') =>
-    listCallbacks.current.onMove(fseiban, direction), []);
 
   useEffect(() => {
     if (!isOpen) {
@@ -321,10 +324,17 @@ export function PlanningBoardSeibanDrawer({
         parts = new Map();
         bySeiban.set(item.fseiban, parts);
       }
-      if (showAlternate) addAlternatePart(parts, item, resource);
+      if (showAlternate && movableAlternatePiece(item, resource)) addAlternatePart(parts, item, resource);
     }
     return bySeiban;
   }, [items, allocation, selection, isOpen, showAlternate]);
+
+  const shown = useMemo(() => selection.length ? registeredFseibans.filter(value => partsBySeiban.has(value)) : registeredFseibans,
+    [selection, registeredFseibans, partsBySeiban]);
+  const moveRegisteredSeiban = useCallback((fseiban: string, direction: 'up' | 'down') => {
+    if (selection.length) listCallbacks.current.onMove(fseiban, direction, shown);
+    else listCallbacks.current.onMove(fseiban, direction);
+  }, [selection, shown]);
 
   const registeredSeibanList = useMemo(() => isOpen && registeredFseibans.length > 0 ? (
     <ol className="mt-2 overflow-hidden rounded-md border border-slate-800" aria-label="登録製番">
@@ -343,8 +353,8 @@ export function PlanningBoardSeibanDrawer({
             }`}
           >
             <span className="text-center font-mono text-xs font-semibold tabular-nums text-slate-500">{index + 1}</span>
-            {alternate && <AlternateCheck label={`製番${fseiban}を交互`} parts={parts} checked={checked}
-              onChange={alternate.onAlternateChange} disabled={orderDisabled} />}
+            {alternate && (parts.length ? <AlternateCheck label={`製番${fseiban}を交互`} parts={parts} checked={checked}
+              onChange={alternate.onAlternateChange} disabled={orderDisabled} /> : <span />)}
             <button
               type="button"
               aria-pressed={selected}
@@ -369,7 +379,7 @@ export function PlanningBoardSeibanDrawer({
               type="button"
               className={LIST_ICON_CLASS}
               aria-label={`製番${fseiban}を上へ`}
-              disabled={orderDisabled || index === 0}
+              disabled={orderDisabled || fseiban === shown[0]}
               onClick={() => moveRegisteredSeiban(fseiban, 'up')}
             >
               ↑
@@ -378,7 +388,7 @@ export function PlanningBoardSeibanDrawer({
               type="button"
               className={LIST_ICON_CLASS}
               aria-label={`製番${fseiban}を下へ`}
-              disabled={orderDisabled || index === registeredFseibans.length - 1}
+              disabled={orderDisabled || fseiban === shown.at(-1)}
               onClick={() => moveRegisteredSeiban(fseiban, 'down')}
             >
               ↓
@@ -389,15 +399,15 @@ export function PlanningBoardSeibanDrawer({
                   onChange={alternate.onAlternateChange} disabled={orderDisabled} />
                 <span className="min-w-0 flex-1 truncate text-slate-200">{part.item.fhinmei}</span>
                 <span className="truncate font-mono text-slate-300">{part.item.fhincd}</span>
-                {selection.length === 2 && <b className="font-mono text-sky-300">{part.resource}</b>}
-                <span className="shrink-0 font-mono text-amber-200">×{part.item.kind === 'piece' ? part.units.size : part.item.plannedQuantity ?? part.units.size}</span>
+                {selection.length !== 1 && <b className="font-mono text-sky-300">{part.resource}</b>}
+                <span className="shrink-0 font-mono text-amber-200">×{part.units.size}</span>
               </div>
             ))}
           </li>
         );
       })}
     </ol>
-  ) : null, [isOpen, alternate, partsBySeiban, selection, checked, registeredFseibans, selectedFseibans, machineNameBySeiban, orderDisabled, toggleRegisteredSeiban, moveRegisteredSeiban]);
+  ) : null, [isOpen, alternate, partsBySeiban, selection, shown, checked, registeredFseibans, selectedFseibans, machineNameBySeiban, orderDisabled, toggleRegisteredSeiban, moveRegisteredSeiban]);
 
   if (!isOpen) return null;
 
@@ -536,10 +546,10 @@ export function PlanningBoardSeibanDrawer({
                   resources={['全部', ...cutting.resources.filter(cd => cd !== '未設定')]} resourceCd={cutting.resourceCd}
                   selectedResources={selection.length ? selection : ['全部']} resourceNameMap={cutting.resourceNameMap}
                   onSelect={selectResource} onClose={closePicker} />}
-                <button type="button" aria-pressed={showAlternate} onClick={() => setShowAlternate(value => !value)}
+                {allocation === 'alternate' && <button type="button" aria-pressed={showAlternate} onClick={() => setAlternateOverride(!showAlternate)}
                   className={`min-h-11 rounded-md border border-amber-400 px-3 text-sm font-bold ${showAlternate ? 'bg-amber-400 text-slate-950' : 'text-amber-300'}`}>
                   交互
-                </button>
+                </button>}
               </>}
               <button
                 type="button"
@@ -555,8 +565,8 @@ export function PlanningBoardSeibanDrawer({
               <button
                 type="button"
                 className="min-h-11 rounded-md px-2 text-xs font-semibold text-slate-400 hover:bg-slate-900 hover:text-white focus-visible:outline focus-visible:outline-2 focus-visible:outline-emerald-300"
-                onClick={onClear}
-                disabled={orderDisabled}
+                onClick={() => onClear(shown)}
+                disabled={orderDisabled || (selection.length > 0 && !shown.length)}
               >
                 全て解除
               </button>
