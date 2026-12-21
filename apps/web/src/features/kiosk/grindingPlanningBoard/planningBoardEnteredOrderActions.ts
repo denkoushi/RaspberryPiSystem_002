@@ -6,6 +6,7 @@ import { applyOptimisticOverride, withExpectedMount } from './planningBoardPageM
 import { resolveGrindingPlanningBoardResource } from './sortGrindingPlanningBoardItems';
 import { isPendingPlanningTestBar } from './usePlanningBoardTestBars';
 
+import type { LaneSelection } from './gantt/planningBoardAlternateOrder';
 import type { EnteredOrderAction, EnteredOrderPatch } from './gantt/planningBoardEnteredOrder';
 import type { PlanningBoardTestBarControls } from './usePlanningBoardTestBars';
 import type { usePlanningBoardWriteQueue } from './usePlanningBoardWriteQueue';
@@ -14,7 +15,7 @@ import type {
   GrindingPlanningBoardOverridesResponse, GrindingPlanningBoardTestBar
 } from '@raspi-system/shared-types';
 
-export function planningBoardEnteredOrderActions({ only, disabled, tests, savedTests, currentItems, enqueue, save, seibanOrder,
+export function planningBoardEnteredOrderActions({ only, disabled, tests, savedTests, currentItems, enqueue, save, seibanOrder, selection,
   canMoveResource, hasPendingSeiban, remember, notify }: {
   only: boolean;
   disabled: boolean;
@@ -26,6 +27,7 @@ export function planningBoardEnteredOrderActions({ only, disabled, tests, savedT
   enqueue: ReturnType<typeof usePlanningBoardWriteQueue>['enqueue'];
   save: (request: GrindingPlanningBoardOverridesRequest) => Promise<GrindingPlanningBoardOverridesResponse>;
   seibanOrder: readonly string[];
+  selection?: LaneSelection;
   canMoveResource: (item: GrindingPlanningBoardItem, resource: string) => boolean;
   hasPendingSeiban: ReturnType<typeof usePlanningBoardWriteQueue>['hasPendingSeiban'];
   remember: (previous: EnteredOrderPatch[]) => void;
@@ -95,7 +97,7 @@ export function planningBoardEnteredOrderActions({ only, disabled, tests, savedT
       if (disabled && only) return true;
       const items = currentItems().filter(item => !item.standardHoursMissing && !item.isCompleted);
       const testBars = tests.bars.filter(bar => !bar.isCompleted && !bar.deletedAt);
-      const order = planningBoardLaneOrder({ items, testBars, seibanOrder, allocation: 'alternate' });
+      const order = planningBoardLaneOrder({ ...selection, items, testBars, seibanOrder, allocation: 'alternate' });
       const patches = planEnteredOrder([...items, ...testBars], order, action, only);
       if (patches === null) return false;
       const selected = new Set(action.ids);

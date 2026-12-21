@@ -16,6 +16,19 @@ import type { GrindingPlanningBoardProjectionRanks, GrindingPlanningBoardProgres
 // SQL BTRIM characters matching ECMAScript String.trim(), used by board keys/definitions.
 export const STRING_TRIM_CHARACTERS = '\u0009\u000a\u000b\u000c\u000d\u0020\u00a0\u1680\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007\u2008\u2009\u200a\u2028\u2029\u202f\u205f\u3000\ufeff';
 
+const partField = z.string().trim().max(100).refine(value => !value.includes('\0'));
+const alternatePart = z.tuple([partField.min(1), partField.min(1), partField, partField.min(1).max(20)]);
+export const alternateChangeSchema = z.object({
+  keys: z.array(z.string().max(2000).refine(key => {
+    try {
+      const parsed = alternatePart.safeParse(JSON.parse(key));
+      return parsed.success && JSON.stringify(parsed.data) === key;
+    } catch { return false; }
+  })).min(1).max(2000),
+  checked: z.boolean()
+});
+export type AlternateChange = z.infer<typeof alternateChangeSchema>;
+
 export const DEFAULT_PAGE_SIZE = 160;
 export const MAX_PAGE_SIZE = 640;
 export const MAX_ALTERNATE_RANK = 2_147_483_647;
@@ -71,6 +84,7 @@ export type PlanningState = {
   updatedAt?: Date | null;
   seibanOrder: Prisma.JsonValue;
   uncheckedFseibans?: Prisma.JsonValue;
+  alternatePartKeys?: Prisma.JsonValue;
 };
 export type PlanningSnapshotGenerationDetails = {
   generationToken: string;

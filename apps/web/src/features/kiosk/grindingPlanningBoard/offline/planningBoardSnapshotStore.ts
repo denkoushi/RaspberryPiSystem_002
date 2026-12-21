@@ -35,7 +35,7 @@ export type BoardPreferences = {
   colorBySeiban: boolean; largeScreen: boolean; singleResourceCd: string | null; focusedFseiban: string | null;
   renderNowMs: number;
 };
-export type BoardProjection = { items: GrindingPlanningBoardResponse['items']; order: string[]; uncheckedFseibans: string[] };
+export type BoardProjection = { items: GrindingPlanningBoardResponse['items']; order: string[]; uncheckedFseibans: string[]; alternatePartKeys?: string[] };
 export type BoardAuxiliary = Record<string, { data: unknown; fetchedAt: number | null }>;
 type Display = BoardPreferences & { displayedAt: number | null; scroll: Record<string, [number, number]> };
 type BoardData = {
@@ -103,7 +103,8 @@ function valid(snapshot: Stored | undefined, identity: Identity): snapshot is Id
     (board.resourceCategories === undefined || record(board.resourceCategories)) && (board.machineNames === undefined || record(board.machineNames)) &&
     (board.testBars === undefined || (Array.isArray(board.testBars) && board.testBars.every(record))) &&
     record(auxiliary) && Object.entries(auxiliary).every(([key, value]) => validAuxiliary(key, value)) &&
-    (frozenDisplay === undefined || (!!frozenDisplay && items(frozenDisplay.items) && strings(frozenDisplay.order) && strings(frozenDisplay.uncheckedFseibans)));
+    (frozenDisplay === undefined || (!!frozenDisplay && items(frozenDisplay.items) && strings(frozenDisplay.order) && strings(frozenDisplay.uncheckedFseibans) &&
+      (frozenDisplay.alternatePartKeys === undefined || strings(frozenDisplay.alternatePartKeys))));
 }
 
 async function partition(key: ReturnType<typeof getResolvedClientKey>): Promise<Partition | undefined> {

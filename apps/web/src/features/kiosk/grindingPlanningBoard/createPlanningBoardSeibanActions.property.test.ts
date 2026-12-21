@@ -13,7 +13,7 @@ it.each([
   ['S2', 'up']
 ] as const)('moves %s %s past hidden entries in both preview and save', async (value, direction) => {
   const writes: PlanningBoardWrite[] = [];
-  const mutateAsync = vi.fn().mockResolvedValue({ sourceRevision: 'new' });
+  const mutateAsync = vi.fn().mockResolvedValue({ sourceRevision: 'new', alternatePartKeys: [] });
   const actions = createPlanningBoardSeibanActions({
     data: {}, scopeReady: true, allocation: 'alternate', writeBlocked: false,
     registeredFseibans: order, drawerFseibans: drawer, setOrderRegistrationError: vi.fn(),
@@ -23,7 +23,8 @@ it.each([
   actions.moveSeiban(value, direction);
   const expected = ['S2', 'M1', 'M2', 'S1', 'M3', 'S3'];
   expect(writes[0].apply({ order, items: [], uncheckedFseibans: [] }).order).toEqual(expected);
-  await writes[0].save({ order, sourceRevision: 'old', item: (item) => item, laneGuard: () => ({}) });
+  const result = await writes[0].save({ order, sourceRevision: 'old', item: (item) => item, laneGuard: () => ({}) });
+  expect(result).toMatchObject({ alternatePartKeys: [] });
   expect(mutateAsync).toHaveBeenCalledWith({ sourceRevision: 'old', fseibans: expected });
 });
 

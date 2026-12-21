@@ -15,6 +15,8 @@ import { usePlanningBoardPageData } from '../kiosk/grindingPlanningBoard/usePlan
 import { usePlanningBoardScheduleSource } from '../kiosk/grindingPlanningBoard/usePlanningBoardScheduleSource';
 import { usePersistedArrivalFilter } from '../kiosk/usePersistedArrivalFilter';
 
+import type { LaneSelection } from '../kiosk/grindingPlanningBoard/gantt/planningBoardAlternateOrder';
+
 export type ShelfCategory = 'grinding' | 'cutting';
 
 export function usePalletShelfColumns(category: ShelfCategory) {
@@ -30,6 +32,7 @@ export function usePalletShelfColumns(category: ShelfCategory) {
   const { mode } = usePersistedPlanningBoardGanttMode();
   const { arrivalFilterEnabled } = usePersistedArrivalFilter('kiosk-planning-board-arrival-filter');
   const nowMs = usePlanningBoardNow();
+  const selection: Pick<LaneSelection, 'alternatePartKeys' | 'category'> | undefined = data;
   const order = data?.registeredFseibans ?? EMPTY_ORDER;
   const items = useMemo(() => {
     const unchecked = new Set(data?.uncheckedFseibans ?? data?.excelNonMachineFseibans);
@@ -39,12 +42,12 @@ export function usePalletShelfColumns(category: ShelfCategory) {
 
   // ガントを描画せず、製番ボードの配置・遅れと並び順だけを棚に渡す。
   const layout = useMemo(() => buildPlanningBoardGanttLayout({
-    items, testBars: data?.testBars, allocation: 'alternate', view: 'resource', seibanOrder: order,
+    items, alternatePartKeys: selection?.alternatePartKeys, testBars: data?.testBars, allocation: 'alternate', view: 'resource', seibanOrder: order,
     resources: data?.resources ?? EMPTY_ORDER, resourceCategories: data?.resourceCategories, category,
     resourceMinutes: minutes.data, dailyHoursByResource: capacity.data?.dailyHoursByResource ?? {},
     runsThroughBreaks: new Set(capacity.data?.runsThroughBreaksResources),
     mode, scale: 1, today: todayJst(), now: new Date(nowMs), arrivalFilterEnabled
-  }), [items, data, order, category, minutes.data, capacity.data, mode, nowMs, arrivalFilterEnabled]);
+  }), [items, data, selection, order, category, minutes.data, capacity.data, mode, nowMs, arrivalFilterEnabled]);
   const resources = useMemo(() => layout.groups.flatMap(({ resource }) => resource && resource !== '未設定' ? [resource] : []), [layout]);
   const starts = useMemo(() => planningBoardSeibanStarts(planningBoardVisibleBars(layout)), [layout]);
   const columns = usePlanningBoardSeibanShelf(layout, items, resources, order, starts, true, category, true);

@@ -35,7 +35,7 @@ import { planningPlantScope, type PlanningBoardPlant, DEFAULT_PAGE_SIZE, MAX_PAG
 import { attachPlanningBoardCompletionBlinks, readUndismissedMountSeibans } from './mount-write.js';
 import { readOverrides, readPlanningResourceCandidates, readRanks } from './source.js';
 import { readPlanningSource } from './planning-source.js';
-import { MAX_REUSABLE_PLANNING_PAYLOADS, REUSABLE_PLANNING_PAYLOAD_TTL_MS, boardRevision, fallbackPlanningSnapshotStore, getOrCreateState, isPlanningSnapshotPayload, isPlanningStateAlignedWithGeneration, isSamePlanningGenerationIgnoringScheduleImport, readPlanningSnapshotGenerationDetails, readPlanningLoadGenerationToken, readPlanningSnapshotGenerationToken, reusablePlanningPayloads, stateUncheckedFseibans, stateOrder } from './state.js';
+import { MAX_REUSABLE_PLANNING_PAYLOADS, REUSABLE_PLANNING_PAYLOAD_TTL_MS, boardRevision, fallbackPlanningSnapshotStore, getOrCreateState, isPlanningSnapshotPayload, isPlanningStateAlignedWithGeneration, isSamePlanningGenerationIgnoringScheduleImport, readPlanningSnapshotGenerationDetails, readPlanningLoadGenerationToken, readPlanningSnapshotGenerationToken, reusablePlanningPayloads, stateAlternatePartKeys, stateUncheckedFseibans, stateOrder } from './state.js';
 
 
 function includesCutting(category: GrindingPlanningBoardCategory): boolean {
@@ -595,6 +595,7 @@ export async function getGrindingPlanningBoard(params: PlanningPayloadRequest & 
     registeredFseibans: order,
     plantRegisteredFseibans: payload.plantRegisteredFseibans, excelNonMachineFseibans,
     uncheckedFseibans: stateUncheckedFseibans(stateForRead, excelNonMachineFseibans),
+    ...(stateForRead.alternatePartKeys != null ? { alternatePartKeys: stateAlternatePartKeys(stateForRead) } : {}),
     seibanOrder: selected,
     resources: payload.resources,
     resourceCategories: payload.resourceCategories,

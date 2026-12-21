@@ -10,6 +10,7 @@ import { isOlderPlanningBoardRevision } from './planningBoardPageModel';
 import { sortMixedPlanningBoardLane, resolveGrindingPlanningBoardResource, sortGrindingPlanningBoardItems } from './sortGrindingPlanningBoardItems';
 
 
+import type { laneAlternation } from './gantt/planningBoardAlternateOrder';
 import type { ResourceOrderHistory } from './planningBoardPageModel';
 import type { PlanningBoardWriteContext, PlanningBoardWriteResult, usePlanningBoardWriteQueue } from './usePlanningBoardWriteQueue';
 import type { GrindingPlanningBoardBar, GrindingPlanningBoardItem, GrindingPlanningBoardResponse, GrindingPlanningBoardTestBar, GrindingPlanningBoardTestBarAction, GrindingPlanningBoardTestBarMutationRequest, GrindingPlanningBoardTestBarMutationResponse } from '@raspi-system/shared-types';
@@ -38,8 +39,9 @@ export type PlanningBoardTestBarControls = {
   reorder?: (item: GrindingPlanningBoardBar, target: GrindingPlanningBoardBar, placement: 'before' | 'after', fromShelf?: true) => void;
   disabled: boolean;
 };
-export function usePlanningBoardTestBars({ data, scope, items = data?.items ?? [], enqueue, remember, disabled, testBarTiming }: {
+export function usePlanningBoardTestBars({ data, alternate, scope, items = data?.items ?? [], enqueue, remember, disabled, testBarTiming }: {
   data: Omit<GrindingPlanningBoardResponse, 'snapshotId' | 'nextCursor'> | undefined;
+  alternate?: ReturnType<typeof laneAlternation>;
   scope?: string;
   items?: GrindingPlanningBoardItem[];
   enqueue: ReturnType<typeof usePlanningBoardWriteQueue>['enqueue'];
@@ -113,12 +115,16 @@ export function usePlanningBoardTestBars({ data, scope, items = data?.items ?? [
     if (!queued) clearPending(id);
     return queued;
   };
-  const insertionLane = (resource: string) => {
+  const rankedLane = (resource: string) => {
     const normal = sortGrindingPlanningBoardItems(items.filter((item) => !item.standardHoursMissing && !item.isCompleted &&
       resolveGrindingPlanningBoardResource(item, 'alternate') === resource), data?.seibanOrder ?? [], 'resource', 'alternate');
     const lane: GrindingPlanningBoardBar[] = [...normal, ...bars.filter((bar) => !bar.isCompleted && !bar.deletedAt && bar.resourceCd === resource)];
     sortMixedPlanningBoardLane(lane);
     return lane;
+  };
+  const insertionLane = (resource: string) => {
+    const ranked = rankedLane(resource);
+    return alternate?.(ranked, resource) ?? ranked;
   };
   const currentTestBar = (context: PlanningBoardWriteContext, bar: GrindingPlanningBoardTestBar) => {
     const saved = acknowledged.current;
@@ -154,7 +160,12 @@ export function usePlanningBoardTestBars({ data, scope, items = data?.items ?? [
     create: async (resourceCd, minutes, after, partName = null) => {
       if (disabled || after?.kind !== 'test' && after?.standardHoursMissing || (after && isPendingPlanningTestBar(after))) return false;
       const id = ++pendingId.current;
-      const lane = insertionLane(resourceCd);
+      const lane = rankedLane(resourceCd);
+      // The API inserts after a stored rank. Translate the displayed slot back to its owner.
+      if (after && alternate) {
+        const index = alternate(lane, resourceCd).findIndex(bar => bar.itemId === after?.itemId);
+        after = lane[index] ?? after;
+      }
       const { enteredFirst, testBand } = planningBoardTestBarBand(lane);
       const unbanded = lane.filter(bar => planningBoardRankBand(bar, enteredFirst) === testBand);
       const at = !after ? 0 : planningBoardRankBand(after, enteredFirst) === testBand
@@ -204,7 +215,7 @@ export function usePlanningBoardTestBars({ data, scope, items = data?.items ?? [
       }
     },
     remove: (item) => {
-      const lane = insertionLane(item.resourceCd);
+      const lane = rankedLane(item.resourceCd);
       const { enteredFirst, testBand } = planningBoardTestBarBand(lane);
       const unbanded = lane.filter(bar => planningBoardRankBand(bar, enteredFirst) === testBand);
       const at = unbanded.findIndex((bar) => bar.itemId === item.itemId);

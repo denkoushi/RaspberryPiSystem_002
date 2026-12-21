@@ -73,6 +73,10 @@ export function planningBoardMachineIndex(item: GrindingPlanningBoardBar, resour
   return resource === null ? -1 : resources.indexOf(resource);
 }
 
+export function planningBoardPartFields(item: GrindingPlanningBoardItem) {
+  return [item.fseiban.trim(), item.fhincd.trim(), item.productNo.trim()];
+}
+
 export function comparePlanningBoardDueThenProduct(left: GrindingPlanningBoardItem, right: GrindingPlanningBoardItem): number {
   return resolveGrindingPlanningBoardSortDueDate(left, 'alternate').localeCompare(resolveGrindingPlanningBoardSortDueDate(right, 'alternate')) ||
     (left.productNo ?? '').localeCompare(right.productNo ?? '');
