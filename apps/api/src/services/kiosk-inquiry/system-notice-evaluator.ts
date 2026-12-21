@@ -9,6 +9,7 @@ import { evaluateClientClockSkewNotices } from './client-clock-skew-notice.js';
 import { evaluatePi5BackupNotices } from './pi5-backup-notice.js';
 import { evaluatePi5ExpiryNotices } from './pi5-expiry-notice.js';
 import { evaluatePowerDispatcherNotices } from './power-dispatcher-notice.js';
+import { evaluateResourceMasterCheckNotice } from './resource-master-check-notice.js';
 import { resolveQuietStorageGroupNotices } from './storage-group-notice.js';
 import { terminalNoticeLabel } from './system-notice-sources.js';
 import { deliverSystemNotice, resolveInactiveFileNotices, resolveQuietKioskUiErrorNotices, resolveQuietStorageNotices, resolveUnmonitoredTerminalNotices, retireNoticeKeys, TERMINAL_STALE_MS } from './system-notice.service.js';
@@ -46,6 +47,11 @@ export async function evaluateSystemNotices(now = new Date()): Promise<void> {
     await evaluatePowerDispatcherNotices(now);
   } catch (err) {
     logger.warn({ err }, '[SystemNotice] Pi5 power dispatcher evaluation failed');
+  }
+  try {
+    await evaluateResourceMasterCheckNotice(now);
+  } catch (err) {
+    logger.warn({ err }, '[SystemNotice] Resource master check evaluation failed');
   }
   await evaluateAlertsInboxNotice(now);
   await evaluatePi5ExpiryNotices(now);
