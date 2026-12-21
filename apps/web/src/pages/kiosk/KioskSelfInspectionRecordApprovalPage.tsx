@@ -5,6 +5,7 @@ import { getResolvedClientKey } from '../../api/client';
 import {
   useApproveSelfInspectionRecordApproval,
   useResolveSelfInspectionRecordApprovalApprover,
+  useKioskConfig,
   useSelfInspectionInvalidation,
   useSelfInspectionInvalidations,
   useSelfInspectionRecordApprovalSession,
@@ -24,6 +25,7 @@ import {
 } from '../../features/part-measurement/selfInspectionRecordApproval/selfInspectionRecordApprovalViewModel';
 import { SelfInspectionRegistrationPolicyDialog } from '../../features/part-measurement/selfInspectionRecordApproval/SelfInspectionRegistrationPolicyDialog';
 import { KIOSK_SELF_INSPECTION_RECORD_APPROVALS_PATH } from '../../features/part-measurement/selfInspectionRoutes';
+import { WorkerPicker } from './self-inspection-tablet/WorkerPicker';
 import { useNfcStream } from '../../hooks/useNfcStream';
 
 import type {
@@ -40,6 +42,7 @@ const EMPTY_INVALIDATIONS: SelfInspectionItemInvalidationDto[] = [];
  */
 export function KioskSelfInspectionRecordApprovalPage() {
   const location = useLocation();
+  const byName = useKioskConfig().data?.selfInspectionNameAuthEnabled === true;
   const clientKey = getResolvedClientKey();
   const [filter, setFilter] = useState<SelfInspectionRecordApprovalFilter>('active');
   const [productNo, setProductNo] = useState('');
@@ -57,7 +60,7 @@ export function KioskSelfInspectionRecordApprovalPage() {
     employeeCode: string;
     displayName: string;
     nfcTagUid: string;
-  } | null>(null);
+  } | { id: string; displayName: string } | null>(null);
   const [approvalOperationActive, setApprovalOperationActive] = useState(false);
   const [nfcReading, setNfcReading] = useState(false);
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
@@ -197,17 +200,18 @@ export function KioskSelfInspectionRecordApprovalPage() {
     if (selectedSession.recordApprovalState !== 'approvable') {
       return '入力と使用前点検がそろうと承認できます。';
     }
+    if (byName) return null;
     if (!approvalOperationActive) return '「承認を開始」を押して社員タグを読み取ります。';
     if (!approver) return '承認者の社員NFCタグをタッチしてください。';
     return null;
-  }, [approvalOperationActive, approver, selectedSession]);
+  }, [approvalOperationActive, approver, byName, selectedSession]);
 
   const handleStartApproval = useCallback(() => {
     if (!canStartApproval) return;
     clearApprovalOperation(false);
     setApprovalOperationActive(true);
-    setStatusMessage('承認者の社員NFCタグをタッチしてください。');
-  }, [canStartApproval, clearApprovalOperation]);
+    setStatusMessage(byName ? null : '承認者の社員NFCタグをタッチしてください。');
+  }, [byName, canStartApproval, clearApprovalOperation]);
 
   const handleCancelApproval = useCallback(() => {
     clearApprovalOperation();
@@ -219,7 +223,7 @@ export function KioskSelfInspectionRecordApprovalPage() {
     try {
       await approveMutation.mutateAsync({
         sessionId: selectedSession.id,
-        approverEmployeeTagUid: approver.nfcTagUid,
+        ...('nfcTagUid' in approver ? { approverEmployeeTagUid: approver.nfcTagUid } : { employeeId: approver.id }),
         comment: null
       });
       clearApprovalOperation(false);
@@ -232,10 +236,10 @@ export function KioskSelfInspectionRecordApprovalPage() {
   const isActiveRoute = location.pathname.startsWith(KIOSK_SELF_INSPECTION_RECORD_APPROVALS_PATH);
   // Arming is explicit. During resolver I/O the stream is disabled so one tag
   // cannot produce concurrent reads or duplicate approver mutations.
-  const nfcEvent = useNfcStream(isActiveRoute && approvalOperationActive && !nfcReading);
+  const nfcEvent = useNfcStream(!byName && isActiveRoute && approvalOperationActive && !nfcReading);
 
   useEffect(() => {
-    if (!isActiveRoute || !approvalOperationActive || nfcReading) return;
+    if (byName || !isActiveRoute || !approvalOperationActive || nfcReading) return;
     if (filter === 'invalidated' || isInspectorFinalJudgement || !nfcEvent?.uid) return;
     const key = `${nfcEvent.uid}:${nfcEvent.timestamp ?? ''}`;
     if (lastProcessedNfcKeyRef.current === key) return;
@@ -273,6 +277,7 @@ export function KioskSelfInspectionRecordApprovalPage() {
       });
   }, [
     approvalOperationActive,
+    byName,
     filter,
     isActiveRoute,
     isInspectorFinalJudgement,
@@ -373,6 +378,8 @@ export function KioskSelfInspectionRecordApprovalPage() {
           requireMeasuringInstrumentTag={requireMeasuringInstrumentTag}
           approval={{
             approver,
+            byName,
+            picker: byName && approvalOperationActive && !approver ? <WorkerPicker onSelect={setApprover} /> : null,
             operationActive: approvalOperationActive,
             nfcReading,
             canStart: canStartApproval,

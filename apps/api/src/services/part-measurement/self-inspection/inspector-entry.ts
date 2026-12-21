@@ -22,6 +22,7 @@ import { appendMeasurementValueRevisions } from './measurement-value-revisions.j
 import { assertOperatorEntryConfirmedForInspector } from './inspector-entry-eligibility.js';
 import {
   appendMeasurementOperation,
+  registrationPolicyForDevice,
   requireMeasurementActorAuthentication
 } from './measurement-actor-authentication.js';
 import { assertInspectorIsNotOperator } from './operator-side-employee.js';
@@ -66,7 +67,9 @@ export async function saveInspectorEntry(
       throw new ApiError(409, '承認済みの検査記録は検査員再測定を変更できません');
     }
 
-    const registrationPolicy = await getSelfInspectionRegistrationPolicy(tx);
+    const registrationPolicy = await registrationPolicyForDevice(
+      tx, await getSelfInspectionRegistrationPolicy(tx), actor.employeeNfcTagUidSnapshot === null ? input.clientDeviceId : null
+    );
     const templateConfig = templateConfigFromTemplate(session.template);
     assertEntryIndexAllowed(templateConfig, session.plannedQuantity, entryIndex);
     const slotKind = inferEntrySlotKindForIndex(

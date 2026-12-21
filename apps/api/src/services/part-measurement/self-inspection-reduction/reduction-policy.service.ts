@@ -6,6 +6,8 @@ import {
 
 import { ApiError } from '../../../lib/errors.js';
 import { prisma } from '../../../lib/prisma.js';
+import { assertActiveEmployee } from '../active-employee.js';
+import { requireNameAuthDevice } from '../self-inspection/measurement-actor-authentication.js';
 import { resolveSelfInspectionRecordApprovalApprover } from '../self-inspection/use-cases/record-approval.js';
 
 export const SELF_INSPECTION_REDUCTION_POLICY_KEY = 'shared';
@@ -93,11 +95,26 @@ export async function requireActiveEmployeeByTag(rawUid: string) {
   }
 }
 
+type NamedEmployee = { employeeId: string; clientDeviceId?: string | null };
+
+export async function requireActiveEmployeeByName(input: NamedEmployee) {
+  await requireNameAuthDevice(prisma, input.clientDeviceId);
+  const employee = await prisma.employee.findUnique({
+    where: { id: input.employeeId },
+    select: { id: true, employeeCode: true, displayName: true, status: true }
+  });
+  if (!employee) throw new ApiError(404, '従業員が登録されていません');
+  assertActiveEmployee(employee, '有効な社員のみ操作できます');
+  return employee;
+}
+
 export async function addSelfInspectionReductionApprover(
-  employeeTagUid: string,
+  identity: string | NamedEmployee,
   addedBy: string | null
 ): Promise<SelfInspectionReductionApproverDto[]> {
-  const employee = await requireActiveEmployeeByTag(employeeTagUid);
+  const employee = typeof identity === 'string'
+    ? await requireActiveEmployeeByTag(identity)
+    : await requireActiveEmployeeByName(identity);
   await prisma.selfInspectionReductionApprover.upsert({
     where: { employeeId: employee.id },
     create: {

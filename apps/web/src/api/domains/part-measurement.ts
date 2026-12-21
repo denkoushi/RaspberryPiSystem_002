@@ -792,7 +792,7 @@ export async function approveSelfInspectionOutOfToleranceReview(
 
 export async function approveSelfInspectionRecordApproval(
   sessionId: string,
-  body: { approverEmployeeTagUid: string; comment?: string | null }
+  body: ({ approverEmployeeTagUid: string } | { employeeId: string }) & { comment?: string | null }
 ): Promise<SelfInspectionSessionSummaryDto> {
   const { data } = await api.post<{ session: SelfInspectionSessionSummaryDto }>(
     `/part-measurement/self-inspection/sessions/${sessionId}/record-approval/approve`,

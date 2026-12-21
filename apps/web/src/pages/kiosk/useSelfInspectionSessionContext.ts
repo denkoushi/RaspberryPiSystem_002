@@ -154,7 +154,7 @@ export function useSelfInspectionSessionContext({ mode = 'operator', sessionPath
       ? '/kiosk/part-measurement/self-inspection/sessions/:sessionId/inspector'
       : '/kiosk/part-measurement/self-inspection/sessions/:sessionId'
   );
-  const nfcEvent = useNfcStream(Boolean(isActiveRoute));
+  const nfcEvent = useNfcStream(Boolean(isActiveRoute) && !nameAuthDevice);
 
   useEffect(() => {
     if (sessionId) {
@@ -251,7 +251,7 @@ export function useSelfInspectionSessionContext({ mode = 'operator', sessionPath
   }, [isActiveRoute, isInspectorMode, session?.id]);
 
   useEffect(() => {
-    if (!session || !isActiveRoute || isSessionReadOnly || !nfcEvent?.uid) return;
+    if (nameAuthDevice || !session || !isActiveRoute || isSessionReadOnly || !nfcEvent?.uid) return;
     const eventKey = nfcEvent.eventKey ?? `${nfcEvent.eventId ?? ''}:${nfcEvent.uid}:${nfcEvent.timestamp}`;
     if (lastActorNfcEventKeyRef.current === eventKey) return;
     lastActorNfcEventKeyRef.current = eventKey;
@@ -290,6 +290,7 @@ export function useSelfInspectionSessionContext({ mode = 'operator', sessionPath
     isActiveRoute,
     isInspectorMode,
     measurementActorLabel,
+    nameAuthDevice,
     isSessionReadOnly,
     nfcEvent,
     session

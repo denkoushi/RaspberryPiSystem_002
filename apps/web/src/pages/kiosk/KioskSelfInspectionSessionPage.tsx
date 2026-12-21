@@ -1,5 +1,8 @@
 import clsx from 'clsx';
 
+import { useKioskConfig } from '../../api/hooks';
+import { WorkerPicker } from './self-inspection-tablet/WorkerPicker';
+
 import { ConfirmDialog } from '../../components/ui/ConfirmDialog';
 import { InspectionDrawingCanvas, InspectionDrawingPointSummaryList, InspectionDrawingValuePanel, inspectionDrawingCanvasColumnClassName } from '../../features/part-measurement/inspection-drawing';
 import { SelfInspectionAutosaveBadge } from '../../features/part-measurement/SelfInspectionAutosaveBadge';
@@ -21,7 +24,9 @@ import { useSelfInspectionSessionContext } from './useSelfInspectionSessionConte
 import type { SelfInspectionSessionPageProps } from './useSelfInspectionSessionContext';
 
 export function KioskSelfInspectionSessionPage(props: SelfInspectionSessionPageProps) {
-  const sessionContext = useSelfInspectionSessionContext(props);
+  const config = useKioskConfig();
+  const byName = props.mode === 'inspector' && config.data?.selfInspectionNameAuthEnabled === true;
+  const sessionContext = useSelfInspectionSessionContext({ ...props, nameAuthDevice: byName });
   const {
     resolvedSessionId, resolveMutation, startState, resolveError, sessionQuery, session,
     isSessionIdentityReady, isInspectorMode, requiredEntryCount, measurementActorLabel,
@@ -207,7 +212,12 @@ export function KioskSelfInspectionSessionPage(props: SelfInspectionSessionPageP
               onCommit={onFingerCommit}
             />
           )}
-          {!sessionEmployeeGateReady ? (
+          {!sessionEmployeeGateReady && byName ? (
+            <WorkerPicker key={session.id} inspector sessionId={session.id} onAuthenticated={({ id, employee }) => {
+              sessionContext.setActiveMeasurementActorAuthentication({ id, employeeDisplayName: employee.displayName });
+              setActionError(null);
+            }} />
+          ) : !sessionEmployeeGateReady ? (
             <div
               className="absolute inset-0 z-20 flex items-center justify-center bg-slate-950/75 p-4"
               data-self-inspection-employee-gate
@@ -229,13 +239,13 @@ export function KioskSelfInspectionSessionPage(props: SelfInspectionSessionPageP
           className="flex min-h-0 min-w-0 shrink-0 flex-col gap-1.5 xl:w-[360px]"
           data-testid="self-inspection-session-right-pane"
         >
-          <SelfInspectionNfcRegistrationPanel
+          {!byName && <SelfInspectionNfcRegistrationPanel
             registration={registration}
             requireMeasuringInstrumentTag={requireMeasuringInstrumentTag}
             instrumentUsages={selectedSavedEntry?.instrumentUsages ?? []}
             messagePlacement="external"
             compact
-          />
+          />}
 
           <SelfInspectionEntrySlotSelector
             slots={visibleEntrySlots}

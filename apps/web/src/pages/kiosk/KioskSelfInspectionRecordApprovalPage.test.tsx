@@ -31,6 +31,7 @@ vi.mock('../../api/client', () => ({
 }));
 
 vi.mock('../../api/hooks', () => ({
+  useKioskConfig: () => ({ data: {} }),
   useSelfInspectionRegistrationPolicy: (...args: unknown[]) =>
     mockUseSelfInspectionRegistrationPolicy(...args),
   useUpdateSelfInspectionRegistrationPolicy: () => ({

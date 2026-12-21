@@ -23,6 +23,8 @@ import type { NfcEvent } from '../../hooks/useNfcStream';
 
 type Api = typeof import('../../api/client');
 const apiMocks = vi.hoisted(() => ({
+  nameEnabled: vi.fn(),
+  post: vi.fn(),
   getSession: vi.fn<Api['getSelfInspectionSession']>(),
   getInspectorSession: vi.fn<Api['getSelfInspectionInspectorMeasurementSession']>(),
   resolveSession: vi.fn<Api['resolveOrCreateSelfInspectionSession']>(),
@@ -48,6 +50,8 @@ vi.mock('../../api/client', async () => {
   const actual = await vi.importActual<Api>('../../api/client');
   return {
     ...actual,
+    getResolvedClientKey: () => 'tablet',
+    api: { ...actual.api, post: apiMocks.post },
     getSelfInspectionSession: apiMocks.getSession,
     getKioskProductionScheduleResources: async () => ({ resources: [], resourceNameMap: {} }),
     listSelfInspectionSessions: async () => ({ sessions: [], truncated: false, listLimit: 200 }),
@@ -71,6 +75,12 @@ vi.mock('../../api/hooks', async () => {
   const actual = await vi.importActual<typeof import('../../api/hooks')>('../../api/hooks');
   return {
     ...actual,
+    useKioskConfig: () => ({ data: { selfInspectionNameAuthEnabled: apiMocks.nameEnabled() } }),
+    useKioskEmployees: () => ({ data: [
+      { id: 'employee-1', displayName: '検査 太郎', department: '三島工場', section: '機械課' },
+      { id: 'employee-2', displayName: '別拠点', department: '仙台工場', section: '機械課' },
+      { id: 'employee-3', displayName: '別部署', department: '三島工場', section: '組立課' }
+    ] }),
     useSelfInspectionRegistrationPolicy: () =>
       actual.useSelfInspectionRegistrationPolicy({ refetchIntervalMs: false })
   };
@@ -880,6 +890,21 @@ describe('KioskSelfInspectionSessionPage characterization', () => {
     fireEvent.click(screen.getByRole('button', { name: '測定を終了' }));
     expect(screen.getByRole('heading', { name: '自主検査', exact: true })).toBeInTheDocument();
     expect(apiMocks.complete).not.toHaveBeenCalled();
+  });
+
+  it('許可端末では拠点と機械課で絞った名簿から検査員を確認する', async () => {
+    apiMocks.nameEnabled.mockReturnValue(true);
+    apiMocks.post.mockResolvedValue({ data: { authentication: { id: 'auth-1', employee: { displayName: '検査 太郎' } } } });
+    renderPage(`${basePath}/sessions/session-1/inspector`);
+    await settle();
+    expect(screen.queryByText('別拠点')).toBeNull();
+    expect(screen.queryByText('別部署')).toBeNull();
+    expect(screen.queryByText('検査員NFCタグをスキャン')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: '検査 太郎' }));
+    await settle();
+    expect(apiMocks.post).toHaveBeenCalledWith('/part-measurement/self-inspection/sessions/session-1/measurement-actor-name-authentications',
+      { employeeId: 'employee-1', measurementMode: 'inspector' });
+    expect(screen.getByText('現在の検査員: 検査 太郎')).toBeInTheDocument();
   });
 
   it('loads inspector mode and updates a remeasurement through the inspector API', async () => {
