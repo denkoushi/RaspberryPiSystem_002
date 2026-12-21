@@ -6,7 +6,7 @@ export const KIOSK_OFFLINE_SHELL_SCOPE = '/kiosk';
 export const KIOSK_OFFLINE_SHELL_SCRIPT = '/kiosk-offline-sw.js';
 
 // Keep in sync with SHELL in public/kiosk-offline-sw.js.
-const KIOSK_OFFLINE_SHELL_CACHE = 'kiosk-planning-board-shell-v1';
+export const KIOSK_OFFLINE_SHELL_CACHE = 'kiosk-planning-board-shell-v1';
 
 let syncRequested = false;
 
