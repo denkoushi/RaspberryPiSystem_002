@@ -1,3 +1,4 @@
+import { withBoardActor } from '../../../services/production-schedule/grinding-planning-board/target-changes.js';
 import { prisma } from '../../../lib/prisma.js';
 import { createPlanningTestBar, mutatePlanningTestBar, projectPlanningTestBar } from '../../../services/production-schedule/grinding-planning-board/test-bars.js';
 import { PRODUCTION_SCHEDULE_DASHBOARD_ID } from '../../../services/production-schedule/constants.js';
@@ -81,8 +82,8 @@ export function registerTestBarWrites(app: FastifyInstance, deps: KioskRouteDeps
               Object.assign(result, saved);
             });
         }
-        const result = await mutatePlanningTestBar({ siteKey: scope.siteKey, id, ...mutation, action,
-          ...(typeof partName === 'string' ? { partName: partName.trim() } : {}) });
+        const result = await withBoardActor(request, clientDevice.id, 'test-bar/' + action, () => mutatePlanningTestBar({ siteKey: scope.siteKey, id, ...mutation, action,
+          ...(typeof partName === 'string' ? { partName: partName.trim() } : {}) }));
         await afterBoardWrite(scope.siteKey);
         if (action === 'mount') {
           return (await reloadMountedBar(scope.siteKey, id, result).catch(() => null)) ?? result;

@@ -34,16 +34,16 @@ const mocks = vi.hoisted(() => {
     csvDashboardRow: { findMany: vi.fn() },
     csvDashboardIngestRun: { findMany: vi.fn() },
     productionScheduleDScheduleMinutes: { findMany: vi.fn() },
-    orderPlacementBranchState: { findMany: vi.fn() },
+    orderPlacementBranchState: { findFirst: vi.fn().mockResolvedValue(null), findMany: vi.fn() },
     mobilePlacementShelf: { findMany: vi.fn() },
-    mobileSlipVerifyRecord: { groupBy: vi.fn().mockResolvedValue([]) },
+    mobileSlipVerifyRecord: { findFirst: vi.fn().mockResolvedValue(null), groupBy: vi.fn().mockResolvedValue([]) },
     productionScheduleGrindingPlanningBoardProcessState: { findMany: vi.fn(), upsert: vi.fn() },
     productionScheduleGrindingPlanningBoardState: {
       findUnique: vi.fn(),
       create: vi.fn(),
       update: vi.fn()
     },
-    productionScheduleGrindingPlanningBoardFirstProcessArrival: { findMany: vi.fn(), findUnique: vi.fn(), createMany: vi.fn(), updateMany: vi.fn(), upsert: vi.fn(), deleteMany: vi.fn() },
+    productionScheduleGrindingPlanningBoardFirstProcessArrival: { findFirst: vi.fn().mockResolvedValue(null), findMany: vi.fn(), findUnique: vi.fn(), createMany: vi.fn(), updateMany: vi.fn(), upsert: vi.fn(), deleteMany: vi.fn() },
     productionScheduleGrindingPlanningBoardArrival: { findMany: vi.fn(), findFirst: vi.fn(), createMany: vi.fn(), upsert: vi.fn(), deleteMany: vi.fn() },
     productionScheduleGrindingPlanningBoardTestBar: { findMany: vi.fn().mockResolvedValue([]), count: vi.fn().mockResolvedValue(0) },
     productionScheduleGrindingPlanningBoardPair: { findMany: vi.fn().mockResolvedValue([]) },
@@ -2117,6 +2117,7 @@ describe('grinding planning board service orchestration', () => {
       return [mocks.sourceRow, secondSourceRow];
     });
     const transactionClient = {
+      $executeRaw: mocks.prisma.$executeRaw,
       $queryRaw: mocks.prisma.$queryRaw,
       productionScheduleDScheduleMinutes: mocks.prisma.productionScheduleDScheduleMinutes,
       productionScheduleGrindingPlanningBoardProcessState: mocks.prisma.productionScheduleGrindingPlanningBoardProcessState,
@@ -2142,6 +2143,7 @@ describe('grinding planning board service orchestration', () => {
 
   it('rejects an outdated board revision before writing the seiban order', async () => {
     const transactionClient = {
+      $executeRaw: mocks.prisma.$executeRaw,
       $queryRaw: mocks.prisma.$queryRaw,
       productionScheduleDScheduleMinutes: mocks.prisma.productionScheduleDScheduleMinutes,
       productionScheduleGrindingPlanningBoardProcessState: mocks.prisma.productionScheduleGrindingPlanningBoardProcessState,
@@ -2183,7 +2185,8 @@ describe('bulk grinding resource order service', () => {
     const second = { ...mocks.sourceRow, id: 'source-row-2', rowData: { ...mocks.sourceRow.rowData, FHINCD: 'PART-B' } };
     const rows = [mocks.sourceRow, second];
     items = rows.map((row) => ({ itemId: mocks.buildGrindingPlanningBoardRowItemId(row.rowData), itemRevision: `revision-${row.id}`,
-      version: 0, sourceRowId: row.id, fseiban: 'ORDER-A', originalResourceCd: '305', effectiveResourceCd: '305', isCompleted: false }));
+      version: 0, sourceRowId: row.id, productNo: row.rowData.ProductNo,
+      processOrder: row.rowData.FKOJUN, fhincd: row.rowData.FHINCD, fseiban: 'ORDER-A', originalResourceCd: '305', effectiveResourceCd: '305', isCompleted: false }));
     mocks.prisma.$executeRaw.mockImplementation(async (sql: Prisma.Sql | TemplateStringsArray) =>
       'sql' in sql && sql.sql.includes('INSERT INTO "ProductionScheduleGrindingPlanningBoardOverride"') ? writeRanks(sql) : 0);
     mocks.prisma.$queryRaw.mockImplementation(async (strings: unknown) => {
@@ -2202,6 +2205,11 @@ describe('bulk grinding resource order service', () => {
       })
     }));
   });
+  const orderCalls = () => {
+    const { calls, invocationCallOrder } = mocks.prisma.$executeRaw.mock;
+    return calls.flatMap((args, index) =>
+      String(args[0]).trimStart().startsWith('INSERT INTO "PlanningBoardTargetChange"') ? [] : [{ args, order: invocationCallOrder[index] }]);
+  };
   const request = () => ({ siteKey: 'site-a', sourceRevision: revision, resourceCd: '305',
     items: [...items].reverse().map((item) => ({ itemId: item.itemId, itemRevision: item.itemRevision, overrideVersion: item.version })) });
   it('records and cancels a site-shared arrival without modifying ranks or overrides', async () => {
@@ -2234,7 +2242,8 @@ describe('bulk grinding resource order service', () => {
       const key = { csvDashboardId: PRODUCTION_SCHEDULE_DASHBOARD_ID, siteKey: 'site-a', itemKey: target.itemId };
       let records = ['2026-11-05', '2026-11-06'].map((date) => ({ ...key, arrivalDate: new Date(`${date}T00:00:00Z`) }));
       mocks.prisma.productionScheduleGrindingPlanningBoardArrival.findFirst.mockImplementation(async ({ where, orderBy }) => {
-        expect(where).toEqual(key);
+        if (typeof where.itemKey === 'object') expect(where).toEqual({ ...key, itemKey: { in: [key.itemKey] } });
+        else expect(where).toEqual(key);
         expect(orderBy).toEqual({ arrivalDate: 'desc' });
         return [...records].sort((a, b) => b.arrivalDate.getTime() - a.arrivalDate.getTime())[0] ?? null;
       });
@@ -2290,7 +2299,7 @@ describe('bulk grinding resource order service', () => {
     const { parent, target, payload, scope } = splitItems();
     const arrivalDate = new Date('2026-11-06');
     const arrivals = mocks.prisma.productionScheduleGrindingPlanningBoardArrival;
-    arrivals.findFirst.mockResolvedValueOnce({ arrivalDate });
+    arrivals.findFirst.mockResolvedValueOnce({ arrivalDate }).mockResolvedValueOnce({ arrivalDate });
     expect(await updateGrindingPlanningBoardArrival({ ...payload, recorded: false }))
       .toEqual({ itemId: target.itemId, manualArrivalDate: null });
     expect(arrivals.findFirst).toHaveBeenCalledWith({
@@ -2306,6 +2315,7 @@ describe('bulk grinding resource order service', () => {
     const { parent, target, payload, scope } = splitItems();
     const state = { state: 'excluded', recordedAt: new Date('2026-11-06') };
     const arrivals = mocks.prisma.productionScheduleGrindingPlanningBoardFirstProcessArrival;
+    arrivals.findFirst.mockResolvedValueOnce(state);
     arrivals.findUnique.mockResolvedValueOnce(state);
     vi.mocked(enrichRowsWithProcessArrival).mockImplementationOnce(async (rows) => rows.map((row) => ({ ...row, arrived: false, isFirstProcess: true })));
     expect(await updateGrindingPlanningBoardFirstProcessArrival({ ...payload, state: null }))
@@ -2381,8 +2391,8 @@ describe('bulk grinding resource order service', () => {
     expect(result.items.map((item) => item.alternateRank)).toEqual([1, 2, 3]);
     expect(new Set(result.items.map((item) => item.alternateRank)).size).toBe(3);
     // The rank upsert now joins SET LOCAL and the advisory lock on $executeRaw.
-    expect(mocks.prisma.$executeRaw).toHaveBeenCalledTimes(3);
-    const [[jitSql], [advisorySql, lockIds]] = mocks.prisma.$executeRaw.mock.calls;
+    expect(orderCalls()).toHaveLength(3);
+    const [[jitSql], [advisorySql, lockIds]] = orderCalls().map(({ args }) => args);
     expect(jitSql.join(' ')).toBe('SET LOCAL jit = off');
     expect(advisorySql.join(' ')).toContain('pg_advisory_xact_lock');
     expect(lockIds).toEqual(['source-row-1', 'source-row-2'].map((id) => createHash('sha256').update(id).digest().readBigInt64BE(0)));
@@ -2507,9 +2517,9 @@ describe('bulk grinding resource order service', () => {
   it('locks multiple parents with exactly two SQL calls in sorted row order', async () => {
     await updateGrindingPlanningBoardResourceOrderBulk(request());
     // $executeRaw handles the advisory lock and rank upsert; the second parent lock remains a FOR UPDATE query.
-    expect(mocks.prisma.$executeRaw).toHaveBeenCalledTimes(2);
+    expect(orderCalls()).toHaveLength(2);
     expect(writeRanks).toHaveBeenCalledOnce();
-    const [advisorySql, lockIds] = mocks.prisma.$executeRaw.mock.calls[0]!;
+    const [advisorySql, lockIds] = orderCalls()[0]!.args;
     expect(advisorySql.join(' ')).toContain('pg_advisory_xact_lock');
     expect(lockIds).toEqual(['source-row-1', 'source-row-2'].map((id) => createHash('sha256').update(id).digest().readBigInt64BE(0)));
     const parentLocks = mocks.prisma.$queryRaw.mock.calls.filter(([sql]) => Array.isArray(sql) && sql.join(' ').includes('FOR UPDATE') && sql.join(' ').includes('CsvDashboardRow'));
@@ -2520,8 +2530,8 @@ describe('bulk grinding resource order service', () => {
     expect(rowIds).toEqual(['source-row-1', 'source-row-2']);
     const stateLockIndex = mocks.prisma.$queryRaw.mock.calls.findIndex(([query]) => Array.isArray(query) && query.join(' ').includes('FOR UPDATE') && query.join(' ').includes('ProductionScheduleGrindingPlanningBoardState'));
     const stateLockOrder = mocks.prisma.$queryRaw.mock.invocationCallOrder[stateLockIndex]!;
-    expect(stateLockOrder).toBeLessThan(mocks.prisma.$executeRaw.mock.invocationCallOrder[0]!);
-    expect(mocks.prisma.$executeRaw.mock.invocationCallOrder[0]!).toBeLessThan(mocks.prisma.$queryRaw.mock.invocationCallOrder[mocks.prisma.$queryRaw.mock.calls.indexOf(parentLocks[0]!)]!);
+    expect(stateLockOrder).toBeLessThan(orderCalls()[0]!.order!);
+    expect(orderCalls()[0]!.order!).toBeLessThan(mocks.prisma.$queryRaw.mock.invocationCallOrder[mocks.prisma.$queryRaw.mock.calls.indexOf(parentLocks[0]!)]!);
   });
   it.each(['source-row-1', 'source-row-2'])('returns the existing 409 when parent %s disappears before locking', async (missingId) => {
     const read = mocks.prisma.$queryRaw.getMockImplementation()!;

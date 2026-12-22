@@ -586,6 +586,11 @@ describeIntegration('grinding planning board due scope API and writeback integra
 
     await putDueScope(device, fixture.fseiban, processingSet, { kind: 'processing', processingType: 'P2' }, '2099-10-02');
     const processingBoth = await getDueDetail(device, fixture.fseiban);
+    const { boardTarget } = await import('@raspi-system/shared-types');
+    const keys = ['processing:P1', 'processing:P2', 'seiban'].map(k => boardTarget('due-scope', k, fixture.fseiban));
+    const times = await db().$queryRaw<{ targetKey: string }[]>`SELECT "targetKey" FROM "PlanningBoardTargetChange"
+      WHERE "siteKey" = ${device.siteKey} AND "targetKey" = ANY(${keys}::text[])`;
+    expect(times.map(t => t.targetKey).sort()).toEqual(keys.sort());
     expect(partFor(processingBoth.alternate, `${fixture.prefix}-P2`).effectiveDueDate).toBe('2099-10-02');
 
     await putDueScope(device, fixture.fseiban, processingBoth, { kind: 'seiban' }, '2099-10-06');

@@ -7829,3 +7829,14 @@ model ProductionScheduleGrindingPlanningBoardOperationLedger {
   @@index([siteKey, createdAt], map: "planning_board_operation_history")
   @@index([targetKeys], type: Gin, map: "planning_board_operation_targets")
 }
+
+model PlanningBoardTargetChange {
+  siteKey        String
+  targetKey      String
+  operatedAt     DateTime
+  clientDeviceId String?
+  operationType  String
+
+  @@id([siteKey, targetKey])
+  @@index([operatedAt])
+}

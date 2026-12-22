@@ -1,3 +1,4 @@
+import { withBoardActor } from '../../../services/production-schedule/grinding-planning-board/target-changes.js';
 import { PLANNING_BOARD_OPERATION_HEADER } from '@raspi-system/shared-types';
 import type { FastifyRequest, FastifyReply } from 'fastify';
 import { z } from 'zod';
@@ -11,7 +12,7 @@ export function planningBoardWriter(afterBoardWrite: (siteKey: string, result: u
     afterCommit?: (result: T, op: BoardOperation) => Promise<void>) {
     const header = request.headers[PLANNING_BOARD_OPERATION_HEADER];
     if (header === undefined) {
-      const result = await write();
+      const result = await withBoardActor(request, device, operationType, () => write());
       if (reply) await afterBoardWrite(siteKey, result);
       return result;
     }
@@ -34,7 +35,7 @@ export function planningBoardWriter(afterBoardWrite: (siteKey: string, result: u
           z.object({ laneRevisions: z.record(z.string(), z.string()), items: z.array(operationType === 'overrides' ? mounted : version),
             ...(operationType === 'resource-move' ? { move: mounted } : {}) }).parse(body);
         }
-        return write(op);
+        return withBoardActor(request, device, operationType, () => write(op));
       });
       reply?.code(op.responseStatus);
       try {

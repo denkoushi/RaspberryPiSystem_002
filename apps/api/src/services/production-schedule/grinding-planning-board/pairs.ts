@@ -1,3 +1,5 @@
+import { boardTarget } from '@raspi-system/shared-types';
+import { recordChanges } from './target-changes.js';
 import { BoardRevisionError } from './board-revision-error.js';
 import { Prisma } from '@prisma/client';
 import { boardTransaction, type BoardOperation } from './board-transaction.js';
@@ -85,6 +87,7 @@ export async function createPlanningPair(siteKey: string, pair: Omit<PlanningPai
     const created = await tx.productionScheduleGrindingPlanningBoardPair.create({
       data: { ...scope, ...pair }, select: pairSelect
     });
+    await recordChanges(tx, siteKey, 'pair/create', codes.map(code => boardTarget('pair', code)));
     if (op) op.resultRevisions = Object.fromEntries(codes.map((code, i) => ['pair:' + code, membershipRevision(created.id, codes[1 - i])]));
     return created;
   };
@@ -103,15 +106,20 @@ export async function createPlanningPair(siteKey: string, pair: Omit<PlanningPai
 }
 
 export async function deletePlanningPair(siteKey: string, id: string, op?: BoardOperation, expected?: PlanningPairMembership[]) {
-  if (op) return boardTransaction(op, async tx => {
+  return boardTransaction(op, async tx => {
+    if (!op) {
+      const pair = await tx.productionScheduleGrindingPlanningBoardPair.findFirst({ where: { ...pairScope(siteKey), id } });
+      const { count } = await tx.productionScheduleGrindingPlanningBoardPair.deleteMany({ where: { ...pairScope(siteKey), id } });
+      if (count && pair) await recordChanges(tx, siteKey, 'pair/delete', [pair.firstPartCode, pair.secondPartCode].map(code => boardTarget('pair', code)));
+      return { deleted: count > 0 };
+    }
     await assertMembership(op, tx, siteKey, expected?.map(e => e.partCode) ?? [], expected, id);
     const { count } = await tx.productionScheduleGrindingPlanningBoardPair.deleteMany({ where: { ...pairScope(siteKey), id } });
     if (!count) throw new BoardRevisionError('組が更新されています', 'STALE_PLANNING_PAIRS', 'pair:' + expected![0].partCode, membershipRevision(null, null));
+    await recordChanges(tx, siteKey, 'pair/delete', expected!.map(e => boardTarget('pair', e.partCode)));
     op.resultRevisions = Object.fromEntries(Object.keys(op.expected).map(key => [key, membershipRevision(null, null)]));
     return { deleted: true };
   });
-  const { count } = await prisma.productionScheduleGrindingPlanningBoardPair.deleteMany({ where: { ...pairScope(siteKey), id } });
-  return { deleted: count > 0 };
 }
 
 export async function getPlanningPairCandidates(plant: PlanningBoardPlant = 'mishima') {

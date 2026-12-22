@@ -1,3 +1,5 @@
+import { boardTarget } from '@raspi-system/shared-types';
+import { recordChanges } from '../grinding-planning-board/target-changes.js';
 import { assertRevision, capturePieceRevisions, pieceTransaction, stalePiece } from './piece-operation-ledger.js';
 import { timed, readProjectionSource, readCuttingBoards, projection, readLaneScope } from './piece-projection.js';
 import { deletePieceArrivalsOf, deletePiecesWithRecords } from './piece-board-records.js';
@@ -342,6 +344,14 @@ async function operate(params: { laneCategory?: SessakuPieceCompletionRequest['l
         }
       }
       const pieces = after.pieces.filter(item => item.parentItemId === params.parentItemId);
+      if ((saved?.version ?? 0) !== (set?.version ?? 0)) {
+        const action = params.audit?.action ?? 'piece';
+        const keys = action.endsWith('complete') ? pieces.filter(item => {
+          const previous = current.pieces.find(i => i.itemId === item.itemId);
+          return previous?.isCompleted !== item.isCompleted || JSON.stringify(previous.completedOpNos) !== JSON.stringify(item.completedOpNos);
+        }).map(item => boardTarget('completion', item.itemId)) : [boardTarget('piece', params.parentItemId)];
+        for (const site of sites) await recordChanges(tx, site, action, keys);
+      }
       return { affectedItemIds: [params.parentItemId, ...(set?.pieces ?? []).flatMap(sessakuPieceItemIds), ...relatedItemIds], parentItemId: params.parentItemId, pieceSetVersion: saved?.version ?? 0,
         quantityWarning: saved?.quantityWarning as SessakuPiecesMutationResponse['quantityWarning'], ...(afterLanes && { previousLaneRevisions, laneRevisions: await afterLanes(after) }), ...(resourceMinutes && { resourceMinutes }),
         pieces, previousItemRevisions, parentItem: pieces.length ? undefined : after.parents.find(p => p.itemId === params.parentItemId),

@@ -4511,7 +4511,7 @@ describe('ProductionScheduleGrindingPlanningBoardPage', () => {
     expect(mocks.order).toHaveBeenCalledTimes(1);
     resolveOrder?.({ sourceRevision: 'board-2', seibanOrder: ['26-1042', '26-1041'] });
     await waitFor(() => expect(mocks.order).toHaveBeenCalledTimes(2));
-    expect(mocks.order.mock.calls[1]?.[0]).toEqual({ process: 'grinding', sourceRevision: 'board-2', fseibans: ['26-1041', '26-1042'] });
+    expect(mocks.order.mock.calls[1]?.[0]).toEqual({ process: 'grinding', sourceRevision: 'board-2', fseibans: ['26-1041', '26-1042'], movedIds: ['26-1041'] });
   });
 
   it('製番登録成功後に古いsnapshotで追加製番を消さない', async () => {
@@ -4556,7 +4556,7 @@ describe('ProductionScheduleGrindingPlanningBoardPage', () => {
 
     await act(async () => finish({ sourceRevision: 'board-2', seibanOrder: ['26-1043', '26-1041', '26-1042'] }));
     expect(mocks.order).toHaveBeenLastCalledWith({
-      process: 'grinding', sourceRevision: 'board-2', fseibans: ['26-1043', '26-1042', '26-1041']
+      process: 'grinding', sourceRevision: 'board-2', fseibans: ['26-1043', '26-1042', '26-1041'], movedIds: ['26-1042']
     });
   });
 

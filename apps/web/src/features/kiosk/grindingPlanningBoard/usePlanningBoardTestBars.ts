@@ -7,7 +7,7 @@ import { productionScheduleQueryKeys } from '../../../api/queryKeys/productionSc
 
 import { usePlanningBoardOffline } from './offline/planningBoardOfflineContext';
 import { isOlderPlanningBoardRevision } from './planningBoardPageModel';
-import { sortMixedPlanningBoardLane, resolveGrindingPlanningBoardResource, sortGrindingPlanningBoardItems } from './sortGrindingPlanningBoardItems';
+import { planningBoardLaneBars } from './sortGrindingPlanningBoardItems';
 
 
 import type { laneAlternation } from './gantt/planningBoardAlternateOrder';
@@ -129,13 +129,7 @@ export function usePlanningBoardTestBars({ data, alternate, scope, items = data?
     if (!queued) clearPending(id);
     return queued;
   };
-  const rankedLane = (resource: string) => {
-    const normal = sortGrindingPlanningBoardItems(items.filter((item) => !item.standardHoursMissing && !item.isCompleted &&
-      resolveGrindingPlanningBoardResource(item, 'alternate') === resource), data?.seibanOrder ?? [], 'resource', 'alternate', data);
-    const lane: GrindingPlanningBoardBar[] = [...normal, ...bars.filter((bar) => !bar.isCompleted && !bar.deletedAt && bar.resourceCd === resource)];
-    sortMixedPlanningBoardLane(lane);
-    return lane;
-  };
+  const rankedLane = (resource: string) => planningBoardLaneBars(resource, items, bars, data?.seibanOrder ?? [], data);
   const insertionLane = (resource: string) => {
     const ranked = rankedLane(resource);
     return alternate?.(ranked, resource) ?? ranked;

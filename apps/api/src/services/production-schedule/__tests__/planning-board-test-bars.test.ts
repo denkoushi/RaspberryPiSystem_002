@@ -4,7 +4,8 @@ import type { ProductionScheduleGrindingPlanningBoardTestBar } from '@prisma/cli
 import { buildGrindingPlanningBoardRowItemId } from '../grinding-planning-board-projection.js';
 import { sessakuPieceKeyFromRow } from '../sessaku-pieces/piece-key.js';
 
-const mocks = vi.hoisted(() => ({ categoryResource: vi.fn(() => true), master: vi.fn(), transaction: vi.fn(), winnerRows: vi.fn(), executeRaw: vi.fn(), queryRaw: vi.fn(), current: vi.fn(), save: vi.fn(), project: vi.fn(),
+import { boardTarget } from '@raspi-system/shared-types';
+const mocks = vi.hoisted(() => ({ categoryResource: vi.fn(() => true), master: vi.fn(), transaction: vi.fn(), winnerRows: vi.fn(), changes: vi.fn(), executeRaw: vi.fn(), queryRaw: vi.fn(), current: vi.fn(), save: vi.fn(), project: vi.fn(),
   details: vi.fn(), completionFlags: vi.fn(), overrides: vi.fn(), overrideRecords: vi.fn(), pieceSets: vi.fn(), pieces: vi.fn(),
   progressRows: vi.fn(),
   partNames: { findMany: vi.fn(), upsert: vi.fn() },
@@ -84,7 +85,8 @@ beforeEach(() => {
   mocks.table.create.mockImplementation(async ({ data }) => { const row = { ...data, id: 'uuid', version: 1, completedAt: null, deletedAt: null }; rows.push(row); return row; });
   mocks.table.update.mockImplementation(async ({ where, data }) => { const row = rows.find((row) => row.id === where.id)!; Object.assign(row, { ...data, version: row.version + 1 }); return row; });
   mocks.table.findUniqueOrThrow.mockImplementation(async () => rows[0]);
-  mocks.transaction.mockImplementation(async (run) => run({ $executeRaw: mocks.executeRaw, $queryRaw: mocks.queryRaw,
+  mocks.transaction.mockImplementation(async (run) => run({ $executeRaw: (sql: unknown, ...args: unknown[]) =>
+    String(sql).trimStart().startsWith('INSERT INTO "PlanningBoardTargetChange"') ? mocks.changes(args.at(-1)) : mocks.executeRaw(sql, ...args), $queryRaw: mocks.queryRaw,
     csvDashboardIngestRun: { findMany: async () => [] },
     productionScheduleGrindingPlanningBoardTestBar: mocks.table, productionScheduleGrindingPlanningBoardTestBarPartName: mocks.partNames, productionScheduleGrindingPlanningBoardState: mocks.state,
     productionScheduleGrindingPlanningBoardOverride: { findMany: mocks.overrideRecords },
@@ -242,6 +244,7 @@ describe('test bar minutes', () => {
     await createPlanningTestBar({ ...request, resourceCd: '761', minutes: 30 });
     const target = rows[0]!;
     await mutatePlanningTestBar({ ...request, id: target.id, expectedVersion: target.version, action: 'minutes', minutes: 45 });
+    expect(mocks.changes).toHaveBeenLastCalledWith([boardTarget('test-bar', 'test:' + target.id, 'minutes')]);
     expect(rows[0]).toMatchObject({ minutes: 45, version: 2 });
     await expect(mutatePlanningTestBar({ ...request, id: target.id, expectedVersion: 1, action: 'minutes', minutes: 50 })).rejects.toMatchObject({ statusCode: 409 });
     rows[0]!.deletedAt = new Date();
@@ -312,6 +315,7 @@ describe('test bar part names', () => {
     const mutation = { ...request, action: 'rename' as const, id: rows[0]!.id, expectedVersion: testBar.version };
     const result = await mutatePlanningTestBar({ ...mutation, partName: ' 試作名 ' });
     expect(rows[0]).toMatchObject({ partName: '試作名', version: 2, minutes: 30, alternateRank: testBar.alternateRank });
+    expect(mocks.changes).toHaveBeenLastCalledWith([boardTarget('test-bar', testBar.itemId, 'name')]);
     expect(result.testBar).toMatchObject({ name: '試作名', partName: '試作名', version: 2 });
     expect(result.testBar.itemRevision).not.toBe(testBar.itemRevision);
     await expect(mutatePlanningTestBar({ ...mutation, partName: '上書き' })).rejects.toMatchObject({ statusCode: 409, code: 'STALE_TEST_BAR' });

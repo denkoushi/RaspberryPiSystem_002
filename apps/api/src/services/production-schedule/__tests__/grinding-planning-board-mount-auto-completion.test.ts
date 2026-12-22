@@ -13,7 +13,7 @@ const mocks = vi.hoisted(() => ({
   row: vi.fn(), piece: vi.fn(), op: vi.fn(), warn: vi.fn(), presence: vi.fn(), gone: new Map<string, Date>(), laneKeys: vi.fn(), winners: vi.fn()
 }));
 vi.mock('../../../lib/prisma.js', () => {
-  const tables = { productionScheduleGrindingPlanningBoardMount: mocks,
+  const tables = { $executeRaw: vi.fn(), productionScheduleGrindingPlanningBoardMount: mocks,
     productionScheduleGrindingPlanningBoardTestBar: mocks.testTable, productionScheduleGrindingPlanningBoardState: mocks.boardTable };
   return { prisma: { ...tables, $transaction: (work: (tx: unknown) => unknown) => work(tables) } };
 });

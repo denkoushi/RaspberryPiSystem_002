@@ -1,3 +1,5 @@
+import { boardTarget } from '@raspi-system/shared-types';
+import { recordChanges } from './grinding-planning-board/target-changes.js';
 import { acquireSessakuPieceLogicalLocks, encodeSessakuPieceKey, readSessakuPieceSets, sessakuPieceItemIds, sessakuPieceKeyFromRow, type SessakuPieceSet } from './sessaku-pieces/piece-key.js';
 import { createHash, randomUUID } from 'node:crypto';
 
@@ -561,6 +563,14 @@ export async function updateGrindingPlanningBoardDueScope(params: { siteKey: str
         response.previousLaneRevisions = revisions(current.byItemId);
         response.laneRevisions = revisions(projected);
       }
+      const changed = response.items.filter(i => current?.byItemId.get(i.itemId)?.effectiveDueDate !== i.effectiveDueDate)
+        .map(i => boardTarget('due', i.itemId));
+      const dates = (rows: typeof before.scopes) => new Map(rows.map(row => [row.scopeKey, dateText(row.dueDate)]));
+      const prior = dates(before.scopes), saved = dates(after.scopes);
+      for (const key of new Set([...prior.keys(), ...saved.keys()])) {
+        if (prior.get(key) !== saved.get(key)) changed.push(boardTarget('due-scope', key, fseiban));
+      }
+      await recordChanges(client, params.siteKey, 'due-scope', changed);
       return response;
     });
   } catch (error) {

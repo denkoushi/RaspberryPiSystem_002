@@ -67,7 +67,8 @@ export async function classifyBoardError(error: unknown, op: BoardOperation): Pr
 
 export { PLANNING_BOARD_OPERATION_LEDGER_RETENTION_DAYS };
 
-export function pruneExpiredPlanningBoardOperationLedger(now = new Date()) {
+export async function pruneExpiredPlanningBoardOperationLedger(now = new Date()) {
+  await prisma.$executeRaw`DELETE FROM "PlanningBoardTargetChange" WHERE "operatedAt" < ${new Date(now.getTime() - 90 * 86_400_000)}`;
   const cutoff = new Date(now.getTime() - PLANNING_BOARD_OPERATION_LEDGER_RETENTION_MS);
   return prisma.productionScheduleGrindingPlanningBoardOperationLedger.deleteMany({
     where: { createdAt: { lt: cutoff } }

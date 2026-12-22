@@ -132,6 +132,7 @@ export function resolveAliases(data: AdvancedData, op: Operation) {
   const lookup = (id: string) => id.startsWith('test:') ? data.testBarIds?.[id.slice(5)] : undefined;
   const resolve = (id: string) => lookup(id)?.serverItemId ?? id;
   op.targetIds = op.targetIds.map(resolve);
+  if ('movedIds' in p && p.movedIds) p.movedIds = p.movedIds.map(resolve);
   if ('expectedVersion' in p) {
     const mapped = data.testBarIds?.[p.id];
     if (mapped) { p.id = mapped.serverId; p.expectedVersion = mapped.serverVersion; }

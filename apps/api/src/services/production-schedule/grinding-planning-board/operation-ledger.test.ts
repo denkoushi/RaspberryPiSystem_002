@@ -1,6 +1,7 @@
+import { readBoardTimes, recordChanges, withBoardActor } from './target-changes.js';
 import { randomUUID } from 'node:crypto';
 
-import { classifyPlanningBoardConflict } from '@raspi-system/shared-types';
+import { BOARD_OPERATED_AT, boardTarget, classifyPlanningBoardConflict } from '@raspi-system/shared-types';
 import { afterAll, describe, expect, it, vi } from 'vitest';
 
 import { ApiError } from '../../../lib/errors.js';
@@ -53,9 +54,26 @@ const dedicated = url && !['/borrow_return', '/postgres', '/template1', '/'].inc
 describe.skipIf(!dedicated)('PostgreSQL operation ledger', () => {
   const ledger = prisma.productionScheduleGrindingPlanningBoardOperationLedger;
   afterAll(async () => {
+    await prisma.$executeRaw`DELETE FROM "PlanningBoardTargetChange" WHERE "siteKey" = ${site}`;
     await ledger.deleteMany({ where: { siteKey: site } });
     await prisma.clientDevice.deleteMany({ where: { apiKey: site } });
     await prisma.$disconnect();
+  });
+
+  it('records legacy and ID writes atomically and never moves a timestamp backwards', async () => {
+    const keys = ['legacy', 'new', 'rolled-back'];
+    const write = (time: number, index: number, id?: string) => withBoardActor({ headers: { [BOARD_OPERATED_AT]: String(time) } },
+      id ?? 'legacy', 'rank', () => boardTransaction(id ? operation(id) : undefined, async tx => {
+        await recordChanges(tx, site, 'rank', [keys[index]]);
+        if (index === 2) throw new Error('write failed');
+        return result;
+      }));
+    const time = Date.now() - 10_000;
+    await write(time, 0);
+    await write(time, 1, 'new-id');
+    await write(time - 1, 1, 'older-id');
+    await expect(write(time, 2, 'bad-id')).rejects.toThrow('write failed');
+    expect((await readBoardTimes(site, keys)).times).toEqual({ legacy: time, new: time });
   });
 
   it('serializes simultaneous writes and replays after a lost response before checking stale versions', async () => {
@@ -152,7 +170,7 @@ describe.skipIf(!dedicated)('PostgreSQL operation ledger', () => {
       const common = { siteKey: site, sourceRevision: boardRevision(await getOrCreateState(site, prisma)) };
       const single = { ...common, itemId: b.itemId, itemRevision: b.itemRevision,
         targetItemId: a.itemId, targetItemRevision: a.itemRevision, placement: 'before' as const };
-      const bulk = { ...common, resourceCd: '1', items: [b, a] };
+      const bulk = { ...common, resourceCd: '1', movedIds: [a.itemId], items: [b, a] };
       const send = () => {
         const op = boardOperation(operationType.replace('/', '-'), site, 'one', { operationType, method: 'PUT', routePath: '/' + operationType,
           body: operationType === 'resource-order' ? single : bulk });
@@ -160,6 +178,9 @@ describe.skipIf(!dedicated)('PostgreSQL operation ledger', () => {
           : updateGrindingPlanningBoardResourceOrderBulk(bulk, op);
       };
       const first = await send();
+      const target = boardTarget('order', operationType === 'resource-order' ? b.itemId : a.itemId);
+      const times = await readBoardTimes(site, [boardTarget('order', b.itemId), boardTarget('order', a.itemId)]);
+      expect(Object.keys(times.times)).toEqual([target]);
       expect(await send()).toEqual(first);
       expect((await prisma.productionScheduleGrindingPlanningBoardState.findUniqueOrThrow({ where: { id: state.id } })).version)
         .toBe(state.version + 1);
@@ -181,12 +202,15 @@ describe.skipIf(!dedicated)('PostgreSQL operation ledger', () => {
 });
 
 it('retains the entire 30-day window including the boundary', async () => {
+  const prune = vi.spyOn(prisma, '$executeRaw').mockResolvedValue(1);
   const remove = vi.spyOn(prisma.productionScheduleGrindingPlanningBoardOperationLedger, 'deleteMany')
     .mockResolvedValue({ count: 1 });
   try {
     await pruneExpiredPlanningBoardOperationLedger(new Date('2026-12-21T12:00:00Z'));
+    expect(prune.mock.calls[0][1]).toEqual(new Date('2026-09-22T12:00:00Z'));
     expect(remove).toHaveBeenCalledWith({ where: { createdAt: { lt: new Date('2026-11-21T12:00:00Z') } } });
   } finally {
+    prune.mockRestore();
     remove.mockRestore();
   }
 });

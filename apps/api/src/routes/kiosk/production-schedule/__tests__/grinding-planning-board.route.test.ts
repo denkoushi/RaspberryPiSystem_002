@@ -1414,3 +1414,20 @@ describe('planning board conditional GET', () => {
     }
   });
 });
+
+it('authenticates target time lookups and ignores a supplied site', async () => {
+  const app = await createApp(async key => {
+    if (key !== 'key-1') throw new ApiError(401, 'Unauthorized');
+    return { id: 'device-1' };
+  }, 'site-a');
+  const query = vi.spyOn(prisma, '$queryRaw').mockResolvedValue([{ targetKey: 'k', operatedAt: new Date(1234) }]);
+  const req = { method: 'POST' as const, url: '/kiosk/production-schedule/grinding-planning-board/target-times',
+    payload: { siteKey: 'site-b', keys: ['k'] } };
+  try {
+    expect((await app.inject(req)).statusCode).toBe(401);
+    expect(query).not.toHaveBeenCalled();
+    expect((await app.inject({ ...req, headers: { 'x-client-key': 'key-1' } })).json())
+      .toEqual({ siteKey: 'site-a', serverTime: expect.any(Number), times: { k: 1234 } });
+    expect(query.mock.calls[0].slice(1)).toEqual(['site-a', ['k']]);
+  } finally { query.mockRestore(); await app.close(); }
+});
