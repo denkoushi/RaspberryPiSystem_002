@@ -330,8 +330,10 @@ it('interpolates agent motion, contracts while closing and stops scheduling when
   wait(16);
   expect(cursorX()).toBeGreaterThan(start);
   expect(cursorX()).toBeLessThan(measured);
+  const intermediate = cursorX();
   wait(16);
-  expect(cursorX()).toBeCloseTo(measured);
+  expect(cursorX()).toBeGreaterThan(intermediate);
+  expect(cursorX()).toBeLessThan(measured);
   frame(0.15, 0.47, false, 64);
   frame(0.15, 0.47, false, 104);
   wait(16);
@@ -339,7 +341,7 @@ it('interpolates agent motion, contracts while closing and stops scheduling when
   expect(click).not.toHaveBeenCalled();
   act(() => camera.mock.lastCall![0]({ landmarks: [], capturedAt: 136 }));
   expect(document.querySelector('.will-change-transform')).toBeVisible();
-  wait(120);
+  wait(150);
   expect(document.querySelector('.will-change-transform')).not.toBeVisible();
   raf.mockClear();
   wait(80);
@@ -350,20 +352,21 @@ it('predicts only the display for a steady stroke away from controls and holds t
   const raf = vi.spyOn(window, 'requestAnimationFrame');
   at.mockImplementation(() => null);
   try {
+    const positions = [];
     for (let i = 0; i <= 2; i++) {
-      frame(1, 0.5 - i * 0.02, false, i * 32);
-      wait(32);
+      const first = at.mock.calls.length;
+      frame(1, 0.5 - i * 0.012, false, i * 80);
+      positions.push(at.mock.calls[first][0]);
+      wait(80);
     }
-    const measured = at.mock.calls.at(-17)![0];
-    const previous = at.mock.calls.at(-34)![0];
-    const cap = measured + (measured - previous) * 12 / 32;
+    const measured = positions[2];
+    const cap = measured + Math.min(32, (measured - positions[1]) * 40 / 80);
     const predicted = cursorX();
     expect(predicted).toBeGreaterThan(measured);
-    expect(predicted).toBeLessThanOrEqual(cap);
-    wait(64);
+    expect(predicted).toBeLessThan(cap);
+    wait(256);
     const settled = cursorX();
-    expect(settled).toBeGreaterThanOrEqual(predicted);
-    expect(settled).toBeLessThanOrEqual(cap + 1e-6);
+    expect(settled).toBeCloseTo(cap);
     raf.mockClear();
     wait(48);
     expect(cursorX()).toBeCloseTo(settled);
@@ -387,8 +390,10 @@ it('keeps the cursor visible and smoothly interpolates across one missed agent f
   wait(16);
   expect(cursorX()).toBeGreaterThan(beforeMiss);
   expect(cursorX()).toBeLessThan(recovered);
+  const intermediate = cursorX();
   wait(16);
-  expect(cursorX()).toBeCloseTo(recovered);
+  expect(cursorX()).toBeGreaterThan(intermediate);
+  expect(cursorX()).toBeLessThan(recovered);
   act(() => camera.mock.lastCall![0]({ landmarks: [], capturedAt: 96 }));
   expect(document.querySelector('.will-change-transform')).toBeVisible();
   act(() => camera.mock.lastCall![0]({ landmarks: [], capturedAt: 128 }));
@@ -398,21 +403,22 @@ it('keeps the cursor visible and smoothly interpolates across one missed agent f
   expect(raf).not.toHaveBeenCalled();
 });
 
-it('expires a tolerated single miss after 80 ms when the camera hook suppresses further empty frames', () => {
+it('expires a tolerated single miss after 150 ms when the camera hook suppresses further empty frames', () => {
   const raf = vi.spyOn(window, 'requestAnimationFrame');
   const outline = document.querySelector<HTMLElement>('.rounded-lg.border-\\[3px\\]')!;
   frame(1, 0.5, false, 0);
   wait(32);
   frame(1, 0.47, false, 32);
   const targetX = lastHitX();
-  // 補間途中で1コマ欠落しても実測目標までは進み、その後 80ms 経過で片付く。
+  const start = cursorX();
   act(() => camera.mock.lastCall![0]({ landmarks: [], capturedAt: 40 }));
   expect(document.querySelector('.will-change-transform')).toBeVisible();
   expect(outline).toBeVisible();
-  wait(32);
-  expect(cursorX()).toBeCloseTo(targetX);
+  wait(149);
+  expect(cursorX()).toBeGreaterThan(start);
+  expect(cursorX()).toBeLessThan(targetX);
   expect(document.querySelector('.will-change-transform')).toBeVisible();
-  wait(48);
+  wait(1);
   expect(document.querySelector('.will-change-transform')).not.toBeVisible();
   expect(outline).not.toBeVisible();
   raf.mockClear();
@@ -443,6 +449,7 @@ it('locks to a nearby control and flashes only on agent release', () => {
   expect(cursorX()).toBeGreaterThan(window.innerWidth / 2);
   grip();
   expect(commit).toHaveBeenCalledOnce();
+  wait(112);
   const x = cursorX();
   const y = window.innerHeight / 2;
   expect(x).toBeCloseTo(window.innerWidth / 2 + 23.2);
@@ -538,14 +545,14 @@ it.each(['route', 'lost'])('cancels a pressed agent pointer on %s without clicki
   else {
     wait(30);
     act(() => camera.mock.lastCall![0]({ landmarks: [], capturedAt: performance.timeOrigin + performance.now() }));
-    wait(120);
+    wait(150);
   }
   expect(cancel).toHaveBeenCalledOnce();
   openHand();
   expect(click).not.toHaveBeenCalled();
 });
 
-it('tightens the cyan lock and finishes one 65ms ease-out across repeated frames', () => {
+it('tightens the cyan lock and preserves spring velocity across repeated frames', () => {
   const center = window.innerWidth / 2;
   target.getBoundingClientRect = () => new DOMRect(center + 5, 300, 40, 168);
   wait(304);
@@ -555,6 +562,7 @@ it('tightens the cyan lock and finishes one 65ms ease-out across repeated frames
   expect(start).toBeCloseTo(center + 11.625);
   const cursor = document.querySelector<HTMLElement>('[data-locked]')!;
   const outline = document.querySelector<HTMLElement>('[data-finger-ripple]')!.previousElementSibling as HTMLElement;
+  wait(16);
   expect(outline.style.transform).toBe(`translate(${center + 3}px, 298px)`);
   expect(outline.style.width).toBe('44px');
   expect(outline.style.height).toBe('172px');
@@ -563,13 +571,66 @@ it('tightens the cyan lock and finishes one 65ms ease-out across repeated frames
   expect(cursor.style.borderColor).toBe('rgb(34, 211, 238)');
   expect(cursor.style.boxShadow).toBe('0 0 0 5px rgb(34 211 238 / 35%)');
   expect(cursor.style.backgroundColor).toBe('rgba(34, 211, 238, 0.45)');
-  agentFrame(1);
-  expect(cursorX()).toBeCloseTo(end - (end - start) * (1 - 32 / 65) ** 2);
-  agentFrame(1);
-  expect(cursorX()).toBeLessThan(end);
-  wait(16);
+  for (const ms of [48, 80, 112]) {
+    agentFrame(1);
+    expect(cursorX()).toBeCloseTo(end + (start - end) * (1 + 0.04 * ms) * Math.exp(-0.04 * ms));
+  }
+  wait(160);
   expect(cursorX()).toBe(end);
+});
+
+it('advances every render between 50ms samples and settles without a two-pixel overshoot', () => {
+  at.mockImplementation(() => null);
+  try {
+    const positions: number[] = [];
+    let goal = 0;
+    for (let i = 0; i <= 22; i++) {
+      const first = at.mock.calls.length;
+      frame(1, 0.5 - Math.min(i, 8) * 0.01, false, i * 50);
+      goal = at.mock.calls[first][0];
+      for (let ms = 1; ms <= 50; ms++) {
+        wait(1);
+        if ((50 * i + ms) % 16 === 0) positions.push(cursorX());
+      }
+    }
+    for (let i = 4; i < 25; i++) expect(positions[i]).toBeGreaterThan(positions[i - 1]);
+    expect(Math.max(...positions)).toBeLessThan(goal + 2);
+    expect(positions.at(-1)).toBeCloseTo(goal, 0);
+  } finally {
+    at.mockImplementation(() => target);
+  }
+});
+
+it('discards a queued agent outline on navigation', () => {
+  const outline = document.querySelector('[data-finger-ripple]')!.previousElementSibling!;
   agentFrame(1);
-  wait(80);
-  expect(cursorX()).toBe(end);
+  expect(outline).not.toBeVisible();
+  fireEvent.click(screen.getByText('次'));
+  wait(32);
+  expect(outline).not.toBeVisible();
+});
+
+it('reuses an empty search near the same place, then searches again after it expires', () => {
+  target = document.body;
+  wait(301);
+  frame(1, 0.5, false, 0);
+  expect(at.mock.calls.length).toBeGreaterThan(16);
+  at.mockClear();
+  wait(33);
+  frame(1, 0.5, false, 33);
+  expect(at.mock.calls.length).toBeLessThan(5);
+  at.mockClear();
+  wait(250);
+  frame(1, 0.5, false, 66);
+  expect(at.mock.calls.length).toBeGreaterThan(16);
+});
+
+it('searches again right after the page changes', () => {
+  target = document.body;
+  wait(301);
+  frame(1, 0.5, false, 0);
+  fireEvent.click(screen.getByText('次'));
+  at.mockClear();
+  frame(1, 0.5, false, 33);
+  expect(at.mock.calls.length).toBeGreaterThan(16);
 });
