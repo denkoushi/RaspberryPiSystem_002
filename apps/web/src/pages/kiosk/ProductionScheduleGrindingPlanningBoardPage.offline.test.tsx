@@ -68,6 +68,7 @@ describe('planning board offline page', () => {
       }
       if (url.endsWith('/resource-capacity')) return response({ dailyHoursByResource: {}, runsThroughBreaksResources: [] });
       if (url.endsWith('/resource-minutes')) return response({ values: [], ownSourceResourceCds: [] });
+      if (url.endsWith('/same-model-resource-groups')) return response({ siteKey: current.siteKey, groups: [], resources: [], settingsVersion: 0 });
       if (url.endsWith('/d-schedule-minutes')) return response({ rows: [] });
       if (url.endsWith('/resource-uptime')) return response({ endDate: null, days: 30, resources: [] });
       if (url.endsWith('/resources')) return response({ resources: ['305'], resourceNameMap: {} });

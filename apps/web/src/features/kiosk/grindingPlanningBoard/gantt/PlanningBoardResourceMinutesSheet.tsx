@@ -8,6 +8,7 @@ import { normalizeMachineName } from '../../productionSchedule/machineName';
 import { usePlanningBoardOffline } from '../offline/planningBoardOfflineContext';
 import { projectGroups } from '../offline/planningBoardOutbox';
 import { structural } from '../offline/planningBoardOutboxPieces';
+import { isPlanningBoardWriteBlocked } from '../offline/planningBoardWriteGate';
 import { isPlanningBoardItemOn, planningBoardItemResource } from '../planningBoardItemResource';
 import { LocalPieceBase } from '../usePlanningBoardPieceActions';
 
@@ -454,7 +455,7 @@ export function PlanningBoardResourceMinutesSheet({ picker, resourceCds, resourc
     const representative = group ? [...group.resourceCds].sort()[0] : cd;
     tables.set(representative, [...(tables.get(representative) ?? []), cd]);
   }
-  const blocked = props.disabled || (offline.frozen && !offline.gate.canAcceptLocal()) || isSaving || mutation.isPending;
+  const blocked = props.disabled || isPlanningBoardWriteBlocked(offline.frozen, offline.gate) || isSaving || mutation.isPending;
   const name = (cd: string) => {
     const resourceName = query.data?.resources.find((row) => row.resourceCd === cd)?.resourceName ?? formatResourceJapaneseNames(resourceNameMap?.[cd]);
     return `${cd}${resourceName ? ` ${resourceName}` : ''}`;

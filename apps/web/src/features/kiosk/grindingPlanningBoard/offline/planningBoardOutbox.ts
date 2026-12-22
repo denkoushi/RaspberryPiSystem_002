@@ -6,7 +6,7 @@ import { samePlanningBoardReorderBand } from '../planningBoardReorderBand';
 import { resolveGrindingPlanningBoardResource, sortGrindingPlanningBoardItems, sortMixedPlanningBoardLane } from '../sortGrindingPlanningBoardItems';
 
 import { acceptPiece, advancePiece, minutesResources, pieceVersions, projectPiece, structural, type PieceData, type PieceResult } from './planningBoardOutboxPieces';
-import { acceptSettings, isSettings, overlaps, sameModelDetails, settingsVersions } from './planningBoardOutboxSettings';
+import { acceptSettings, isMinutesWrite, isSettings, overlaps, sameModelDetails, settingsVersions } from './planningBoardOutboxSettings';
 import { acceptAdvanced, pruneTestBars, projectAdvanced, resolveAliases, sameItemExceptRank, type AdvancedData } from './planningBoardOutboxTestBars';
 
 import type {
@@ -362,8 +362,7 @@ export function createPlanningBoardOutbox(devicePartition: string, options: {
       }
       const op: Operation = { ...request, schemaVersion: 1, sequence: ++data.sequence, operationId: crypto.randomUUID(),
         expected, dependencyIds: [], state: 'pending', createdAt: now, updatedAt: now, attempts: 0 };
-      if ((op.operationType === 'resource-minutes/value' || op.operationType === 'piece/ops-configure') &&
-          op.payload.expectedSettingsVersion !== undefined) {
+      if (isMinutesWrite(op) && op.payload.expectedSettingsVersion !== undefined) {
         const steps = data.selfMinutesVersionSteps?.[op.siteKey];
         const seen = new Set<number>();
         let version = op.payload.expectedSettingsVersion;
@@ -397,7 +396,7 @@ export function createPlanningBoardOutbox(devicePartition: string, options: {
       }
       if (data.operations.some(o => {
         if (o.siteKey !== op.siteKey || isSettings(op)) return false;
-        if (o.operationType === 'same-model-resource-groups') return op.operationType === 'resource-minutes/value' || op.operationType === 'piece/ops-configure';
+        if (o.operationType === 'same-model-resource-groups') return isMinutesWrite(op);
         if (structural(o)) return overlaps(o, op, false);
         if (o.operationType !== 'resource-minutes/value' || (op.operationType === 'resource-minutes/value' && !structural(op))) return false;
         const part = o.payload.fhincd.trim();

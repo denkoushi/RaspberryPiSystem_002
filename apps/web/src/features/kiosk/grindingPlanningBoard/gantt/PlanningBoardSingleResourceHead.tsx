@@ -4,6 +4,7 @@ import { useMemo } from 'react';
 
 import { formatResourceJapaneseNames } from '../../leaderOrderBoard/formatResourceCdWithJapaneseNames';
 import { usePlanningBoardOffline } from '../offline/planningBoardOfflineContext';
+import { isPlanningBoardWriteBlocked } from '../offline/planningBoardWriteGate';
 
 import { PlanningBoardTestBarAddButton, PlanningBoardValueSheetButton, planningBoardValueCount } from './PlanningBoardShelfResourceActions';
 import { PlanningBoardUnitSplitButton } from './PlanningBoardUnitSplitButton';
@@ -77,24 +78,24 @@ export function PlanningBoardSingleResourceHead({ sendOutButton, enteredOrder, o
     </div>}
     <div className="flex gap-1" role="group" aria-label={`${resourceCd}の1日の稼働時間`}>
       {GRINDING_PLANNING_BOARD_RESOURCE_DAILY_HOURS.map((value) => <button key={value} type="button" className={buttonClass(hours === value)}
-        aria-disabled={(frozen && !gate.canAcceptLocal()) || undefined} aria-pressed={hours === value} disabled={disabled} onClick={() => pair ? onCapacityChange(capacityTargets, value, !pausesForBreaks) : onCapacityChange(resourceCd, value)}>{value}H</button>)}
-      <button type="button" className={clsx(buttonClass(pausesForBreaks), 'w-[60px]')} aria-disabled={(frozen && !gate.canAcceptLocal()) || undefined} aria-pressed={pausesForBreaks} disabled={disabled || hours === 24}
+        aria-disabled={isPlanningBoardWriteBlocked(frozen, gate) || undefined} aria-pressed={hours === value} disabled={disabled} onClick={() => pair ? onCapacityChange(capacityTargets, value, !pausesForBreaks) : onCapacityChange(resourceCd, value)}>{value}H</button>)}
+      <button type="button" className={clsx(buttonClass(pausesForBreaks), 'w-[60px]')} aria-disabled={isPlanningBoardWriteBlocked(frozen, gate) || undefined} aria-pressed={pausesForBreaks} disabled={disabled || hours === 24}
         onClick={() => pair ? onBreaksChange?.(capacityTargets, pausesForBreaks, hours) : onBreaksChange?.(resourceCd, pausesForBreaks)}>休憩</button>
     </div>
     {unitSplitAvailable && resourceCd !== '未設定' && <PlanningBoardUnitSplitButton resourceCd={resourceCd}
       flags={machineMode === 2 ? { [resourceCd]: true } : unitSplitEnabledByResource}
-      disabled={disabled || (frozen && !gate.canAcceptLocal()) || machineMode === 2} onChange={onUnitSplitChange} />}
+      disabled={disabled || isPlanningBoardWriteBlocked(frozen, gate) || machineMode === 2} onChange={onUnitSplitChange} />}
     {averageSeconds !== undefined && <div className="flex shrink-0 items-baseline gap-1.5 whitespace-nowrap" title="稼働した日の1日あたり稼働時間の中央値">
       <span className="text-[13px] font-bold text-slate-300">月平均</span><span className="font-mono text-base font-bold text-emerald-300">{(averageSeconds / 3600).toFixed(1)}h</span>
     </div>}
     <div className="flex-1" />
     <div className="flex shrink-0 rounded-md border border-slate-600" role="group" aria-label="所要時間の値">
-      {(['original', 'own'] as const).map((source) => <button key={source} type="button" disabled={disabled || minutesPending} aria-disabled={(frozen && !gate.canAcceptLocal()) || undefined} aria-pressed={resourceCds.every((resource) => (minutes?.ownSourceResourceCds.includes(resource) ?? false) === (source === 'own'))}
+      {(['original', 'own'] as const).map((source) => <button key={source} type="button" disabled={disabled || minutesPending} aria-disabled={isPlanningBoardWriteBlocked(frozen, gate) || undefined} aria-pressed={resourceCds.every((resource) => (minutes?.ownSourceResourceCds.includes(resource) ?? false) === (source === 'own'))}
         className={clsx('h-8 whitespace-nowrap px-3 text-sm font-bold disabled:opacity-40', resourceCds.every((resource) => (minutes?.ownSourceResourceCds.includes(resource) ?? false) === (source === 'own')) ? 'bg-amber-400 text-slate-950' : 'text-slate-300')}
         onClick={() => onSourceChange?.(source)}>{source === 'original' ? '元の値' : '独自の値'} <span className="font-mono">{(totals[source] / 60).toFixed(1)}h</span></button>)}
     </div>
     <PlanningBoardValueSheetButton open={sheetOpen} count={valueCount} onToggle={onToggleSheet} className="h-8" />
-    {onTestBarAdd && <PlanningBoardTestBarAddButton selecting={testBarSelecting} disabled={disabled || (frozen && !gate.canAcceptLocal()) || testBarDisabled} onClick={onTestBarAdd}
+    {onTestBarAdd && <PlanningBoardTestBarAddButton selecting={testBarSelecting} disabled={disabled || isPlanningBoardWriteBlocked(frozen, gate) || testBarDisabled} onClick={onTestBarAdd}
       className={`${testBarSelecting === undefined ? 'h-8' : 'h-11'} rounded-lg text-[22px]`} />}
   </div>;
 }

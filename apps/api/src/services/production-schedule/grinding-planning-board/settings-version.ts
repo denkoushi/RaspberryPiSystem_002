@@ -18,6 +18,12 @@ export async function readSettingsVersion(tx: VersionClient, siteKey: string, sc
   return row?.version ?? 0;
 }
 
+export function assertSettingsVersion(scope: Scope, version: number, expected?: number) {
+  if (expected !== undefined && expected !== version) {
+    throw new BoardRevisionError('設定が変更されました', 'STALE_PLANNING_BOARD_SETTINGS', 'settings:' + scope, String(version));
+  }
+}
+
 // This relies on Prisma issuing a native INSERT ... ON CONFLICT DO UPDATE.
 // The upsert's UPDATE takes a row lock even on the first concurrent save.
 export async function lockSettings(tx: VersionClient, siteKey: string, scope: Scope, operation?: BoardOperation, expected?: number) {
@@ -26,9 +32,7 @@ export async function lockSettings(tx: VersionClient, siteKey: string, scope: Sc
   const { version } = await tx.productionScheduleGrindingPlanningBoardSettingsVersion.upsert({
     where: { csvDashboardId_siteKey_settingScope: create }, create, update: { version: { increment: 0 } }
   });
-  if (expected !== undefined && expected !== version) {
-    throw new BoardRevisionError('設定が変更されました', 'STALE_PLANNING_BOARD_SETTINGS', 'settings:' + scope, String(version));
-  }
+  assertSettingsVersion(scope, version, expected);
   return version;
 }
 

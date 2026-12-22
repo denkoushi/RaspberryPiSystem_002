@@ -13,6 +13,7 @@ import { savePlanningBoardCompletion } from '../../../../api/domains/production-
 
 import { sendAdvanced } from './planningBoardAdvancedReplay';
 import { createPlanningBoardOutbox, PlanningBoardOutboxInvalidResponseError, PlanningBoardOutboxPreconditionError, project, scopeKey } from './planningBoardOutbox';
+import { isMinutesWrite, isSettings } from './planningBoardOutboxSettings';
 import { partition } from './planningBoardSnapshotStore';
 
 import type { Confirmed, OutboxData } from './planningBoardOutbox';
@@ -218,7 +219,7 @@ export function useProjectedBoard(outbox: ReturnType<typeof usePlanningBoardOutb
     ? `${scopeKey(localBase)}\0${board.view}\0${completionFilter ?? ''}\0${dueSource ?? ''}` : '';
   const boardRef = useRef<{ queryKey: string; snapshotId: string } | undefined>(undefined);
   boardRef.current = board && currentQuery ? { queryKey: currentQuery, snapshotId: board.snapshotId } : undefined;
-  const minutesPending = operations?.some(op => 'expectedSettingsVersion' in op.payload || op.operationType === 'resource-minutes/value' || op.operationType === 'piece/ops-configure');
+  const minutesPending = operations?.some(op => 'expectedSettingsVersion' in op.payload || isMinutesWrite(op));
   const hadMinutes = useRef(false);
   useLayoutEffect(() => {
     if (hadMinutes.current && !minutesPending) {
@@ -306,8 +307,7 @@ export function enqueueLocalPlanningBoardWrite(params: {
   const { outbox, base, local, dueSource, laneResources, laneBaseline, laneKey, itemIds, staleError, isCurrent, onSaved, onFailed, onError } = params;
   if (!base || !outbox) return false;
   const request = structuredClone(local);
-  if (request.operationType !== 'resource-capacity' && request.operationType !== 'same-model-resource-groups' &&
-      request.operationType !== 'resource-minutes/source' && request.operationType !== 'seiban-order' && request.operationType !== 'seiban-checks' &&
+  if (!isSettings(request) && request.operationType !== 'seiban-order' && request.operationType !== 'seiban-checks' &&
       request.operationType !== 'mount-timing' && request.operationType !== 'pair/create' && request.operationType !== 'pair/delete' && request.operationType !== 'resource-minutes/value') request.payload.dueSource = dueSource;
   if ('tempId' in request.payload || 'expectedVersion' in request.payload || request.operationType === 'rank' || request.operationType === 'resource-order' || request.operationType === 'resource-order/bulk' ||
       request.operationType === 'overrides' || request.operationType === 'resource-move') {

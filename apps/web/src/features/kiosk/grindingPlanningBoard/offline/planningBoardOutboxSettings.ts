@@ -38,14 +38,19 @@ export const sameModelDetails = z.object({
   })))
 }).refine(({ fhincds, values }) => fhincds.every(part => Object.keys(values[part] ?? {}).length > 0));
 
-export function isSettings(op: Operation) {
+export function isSettings<T extends { operationType: Operation['operationType'] }>(
+  op: T
+): op is Extract<T, { operationType: 'resource-capacity' | 'same-model-resource-groups' | 'resource-minutes/source' }> {
   return op.operationType === 'resource-capacity' || op.operationType === 'same-model-resource-groups' || op.operationType === 'resource-minutes/source';
 }
 
+export function isMinutesWrite(op: Operation): op is Extract<Operation, { operationType: 'resource-minutes/value' | 'piece/ops-configure' }> {
+  return op.operationType === 'resource-minutes/value' || op.operationType === 'piece/ops-configure';
+}
+
 function settingsOverlap(a: Operation, b: Operation) {
-  const minutesWrite = (op: Operation) => op.operationType === 'resource-minutes/value' || op.operationType === 'piece/ops-configure';
-  if (b.operationType === 'mount-timing' && (minutesWrite(a) || a.operationType === 'same-model-resource-groups' || a.operationType === 'resource-minutes/source')) return true;
-  if (minutesWrite(a) && minutesWrite(b)) return true;
+  if (b.operationType === 'mount-timing' && (isMinutesWrite(a) || a.operationType === 'same-model-resource-groups' || a.operationType === 'resource-minutes/source')) return true;
+  if (isMinutesWrite(a) && isMinutesWrite(b)) return true;
   if (a.operationType === 'resource-capacity') return b.operationType === a.operationType;
   if (a.operationType === 'same-model-resource-groups') return b.operationType === a.operationType ||
     b.operationType.startsWith('piece/') || b.operationType.startsWith('resource-minutes/');
@@ -100,7 +105,7 @@ export function acceptSettings(d: OutboxData, op: Operation, result: Result) {
   }
   if (op.operationType === 'same-model-resource-groups' || op.operationType === 'resource-minutes/source') {
     delete d.selfMinutesVersionSteps?.[op.siteKey];
-  } else if (op.operationType === 'resource-minutes/value' || op.operationType === 'piece/ops-configure') {
+  } else if (isMinutesWrite(op)) {
     const { previousSettingsVersion: from, settingsVersion: to } = result.minutesResult ?? {};
     if (from !== undefined && to !== undefined && from !== to) {
       const steps = (d.selfMinutesVersionSteps ??= {})[op.siteKey] ??= {};

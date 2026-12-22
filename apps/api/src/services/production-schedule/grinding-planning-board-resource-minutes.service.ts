@@ -1,4 +1,4 @@
-import { bumpSettings, expectedSettingsVersion, lockSettings, readSettingsVersion, type VersionClient } from './grinding-planning-board/settings-version.js';
+import { assertSettingsVersion, bumpSettings, expectedSettingsVersion, lockSettings, readSettingsVersion, type VersionClient } from './grinding-planning-board/settings-version.js';
 import { BoardRevisionError } from './grinding-planning-board/board-revision-error.js';
 import { boardTransaction, setRevision, type BoardOperation } from './grinding-planning-board/board-transaction.js';
 import { readSameModelResourceGroups, sameModelResourceCds, representativeResourceCd } from './same-model-resource-resolver.js';
@@ -147,9 +147,7 @@ export async function saveGrindingPlanningBoardResourcePartMinutes(
   keys: Awaited<ReturnType<typeof lockOperationDefinitionPieces>>, currentSettingsVersion: number, operation?: BoardOperation
 ) {
   const { resourceCd: requestedResourceCd, fhincd, perUnitMinutes, setupMinutes, ops, expectedOpIds, expectedMinutes } = resourcePartMinutesSchema.parse(params);
-  if (params.expectedSettingsVersion !== undefined && currentSettingsVersion !== params.expectedSettingsVersion) {
-    throw new BoardRevisionError('設定が変更されました', 'STALE_PLANNING_BOARD_SETTINGS', 'settings:resource_minutes_source', String(currentSettingsVersion));
-  }
+  assertSettingsVersion('resource_minutes_source', currentSettingsVersion, params.expectedSettingsVersion);
   const groups = await readSameModelResourceGroups(params.siteKey, tx);
   const resourceCd = representativeResourceCd(groups, requestedResourceCd);
   const key = { csvDashboardId: PRODUCTION_SCHEDULE_DASHBOARD_ID, siteKey: params.siteKey, resourceCd, fhincd };
