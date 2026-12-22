@@ -84,7 +84,7 @@
 /* 横は8列。縦は品名と製番の下に、品番・機種名と製造orderを2段で置く */
 .tsi-row {
   display: grid;
-  grid-template-columns: 52px 230px 130px minmax(0, 1fr) 100px 110px 64px 58px;
+  grid-template-columns: 52px minmax(230px, 1fr) 130px minmax(0, 1fr) 100px 110px 64px 72px;
   column-gap: 16px;
   align-items: center;
   width: 100%;
@@ -111,7 +111,7 @@
   .tsi-filters input:first-child { width: 300px; }
   .tsi-keys { grid-template-columns: repeat(13, minmax(0, 1fr)); }
   .tsi-resources button { padding: 0 6px; }
-  .tsi-row { grid-template-columns: 48px minmax(0, 1fr) 104px 62px 58px; column-gap: 14px; height: 54px; }
+  .tsi-row { grid-template-columns: 48px minmax(0, 1fr) 104px 62px 72px; column-gap: 14px; height: 54px; }
   .tsi-row > span, .tsi-row > span > span:last-child, .tsi-row strong { display: block; line-height: 1.35; }
   .tsi-row > span > span:last-child > span + span { margin-left: 14px; }
 }

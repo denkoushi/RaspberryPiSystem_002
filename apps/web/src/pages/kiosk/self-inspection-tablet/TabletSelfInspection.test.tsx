@@ -183,6 +183,12 @@ it('資源ボタンで仕掛中の一覧を絞り、機種名は半角で出す'
   expect(screen.queryByText('AX-02')).toBeNull();
   press('クリア');
   expect(screen.getByText('AX-02')).toBeInTheDocument();
+  press('033 2');
+  fireEvent.click(screen.getByRole('textbox', { name: '製造order / 製番 / 品番' }));
+  press('2');
+  press('1字消す');
+  expect(await screen.findByText('SH-01')).toBeInTheDocument();
+  press('クリア');
   expect(api.schedule).not.toHaveBeenCalled();
 });
 

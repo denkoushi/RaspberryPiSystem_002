@@ -89,7 +89,10 @@ export default function TabletSelfInspectionList({ plant, setPlant }: {
     else clearWorkInstructions();
   }, [acceptPartScan, clearWorkInstructions, uniquePart]);
 
-  const edit = (value: string) => list.handleProductFilterChange(value);
+  const edit = (value: string) => {
+    setResource('');
+    list.handleProductFilterChange(value);
+  };
 
   return <section className="tsi tsi-list" inert={list.isIssuingPaper}>
     <header>
