@@ -213,6 +213,20 @@ it('一覧の行に資源の名称、状態、測定者、進みを出し、検�
   await waitFor(() => expect(api.schedule).toHaveBeenCalled());
   await waitFor(() => expect(screen.getAllByRole('button', { name: /2412210009/ })).toHaveLength(1));
   for (const text of ['測定中', '佐藤 他1', '2/5']) expect(button(/2412210009/)).toHaveTextContent(text);
+  api.sessions.mockImplementation(async ({ status }) => ({ sessions: status === 'in_progress'
+    ? [{ ...session, completedEntryCount: 4, participantEmployeeNames: ['佐藤'] }] : [] }));
+  fireEvent.click(button('仙台'));
+  await waitFor(() => expect(button(/2412210009/)).toHaveTextContent('4/5'));
+});
+
+it('仕掛中の一覧に無い検査は、検索結果で段階を決めつけない', async () => {
+  api.sessions.mockResolvedValue({ sessions: [] });
+  api.schedule.mockResolvedValue({ rows: [{ ...scheduleRow, selfInspectionStatus: 'in_progress' }], hasMore: false });
+  mount();
+  fireEvent.click(screen.getByRole('textbox', { name: '製造order / 製番 / 品番' }));
+  press('S');
+  press('H');
+  expect(await screen.findByRole('button', { name: /2412210009/ })).toHaveTextContent('仕掛中');
 });
 
 it('選択した工場の機械課が0人なら全社員を表示する', async () => {

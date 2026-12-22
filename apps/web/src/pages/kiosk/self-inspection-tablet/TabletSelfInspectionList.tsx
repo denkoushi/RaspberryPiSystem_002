@@ -78,7 +78,7 @@ export default function TabletSelfInspectionList({ plant, setPlant }: {
     const extra = new Set(searchTableRows.filter(row => row.kind === 'session').map(row => row.id));
     return [...rows, ...sessions.filter(row => extra.has(row.id))];
   }, [filteredWipSessions, hasSearchInput, query, rows, searchTableRows]);
-  // 検索結果の行には測定の進みが無いので、同じ検査の仕掛中の記録から出す
+  // 検索結果の行には測定の進みが無いので、同じ検査の仕掛中の記録から出す。記録が一覧の上限から漏れた行は段階が分からない
   const sessionByPath = useMemo(
     () => new Map(filteredWipSessions.map(session => [kioskSelfInspectionSessionPath(session.id), session])),
     [filteredWipSessions]
@@ -145,7 +145,7 @@ export default function TabletSelfInspectionList({ plant, setPlant }: {
       {visible.map(row => {
         const session = sessionByPath.get(row.selfInspectionEntryPath ?? '');
         const stage = session ? selfInspectionStageLabel(session)
-          : row.status === 'in_progress' ? '測定中'
+          : row.status === 'in_progress' ? '仕掛中'
             : row.status === 'review_pending' || row.status === 'completed' ? selfInspectionStatusLabel(row.status) : '未測定';
         const resourceName = formatSelfInspectionResourceName(row.resourceCd, resourceNameMap);
         return <button key={row.id} className="tsi-row" onClick={() => list.openInspectionRow(row)}>

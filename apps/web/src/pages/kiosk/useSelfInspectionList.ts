@@ -210,7 +210,8 @@ export function useSelfInspectionList(plant: ProductionSchedulePlant, entryPath?
 
   const resourceWipSearch = hasResourceFilter && hasSearchInput;
   const wipResourceCd = resourceWipSearch ? trimmedResourceCd : undefined;
-  const wipSessionOptions = { enabled: !hasSearchInput || resourceWipSearch, refetchIntervalMs: WIP_REFETCH_INTERVAL_MS };
+  // タブレットは検索結果の行にも測定の進みを出すので、検索中も更新を続ける
+  const wipSessionOptions = { enabled: Boolean(entryPath) || !hasSearchInput || resourceWipSearch, refetchIntervalMs: WIP_REFETCH_INTERVAL_MS };
   const wipSessionsQuery = useSelfInspectionSessions({ plant, status: 'in_progress', resourceCd: wipResourceCd }, wipSessionOptions);
   const reviewPendingSessionsQuery = useSelfInspectionSessions({ plant, status: 'review_pending', resourceCd: wipResourceCd }, wipSessionOptions);
 
