@@ -123,6 +123,7 @@ function FingerPointer({ deviceId, board, onStop }: {
     if (ripple.current) ripple.current.hidden = true;
     readyAt.current = performance.now() + 300;
     armed.current = null;
+    emptyNear.current = null;
     window.clearTimeout(armTimer.current);
     if (outline.current) showTarget(null);
   }, [route]);
@@ -283,7 +284,7 @@ function FingerPointer({ deviceId, board, onStop }: {
         !(miss && now - miss.at < EMPTY_REUSE_MS && Math.hypot(x - miss.x, y - miss.y) < EMPTY_REUSE_RADIUS));
       const target = fingerTarget(x, y, current, root, { sticky, nearby });
       if (target) emptyNear.current = null;
-      else if (nearby) emptyNear.current = { x, y, at: now };
+      else if (nearby && !root) emptyNear.current = { x, y, at: now };
       return target;
     },
       `${route}:${listener?.scope ?? ''}`);

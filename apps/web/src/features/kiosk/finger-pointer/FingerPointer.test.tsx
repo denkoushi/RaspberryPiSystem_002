@@ -624,3 +624,13 @@ it('reuses an empty search near the same place, then searches again after it exp
   frame(1, 0.5, false, 66);
   expect(at.mock.calls.length).toBeGreaterThan(16);
 });
+
+it('searches again right after the page changes', () => {
+  target = document.body;
+  wait(301);
+  frame(1, 0.5, false, 0);
+  fireEvent.click(screen.getByText('次'));
+  at.mockClear();
+  frame(1, 0.5, false, 33);
+  expect(at.mock.calls.length).toBeGreaterThan(16);
+});
