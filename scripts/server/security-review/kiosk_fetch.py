@@ -16,6 +16,7 @@ START = 'Starting kiosk package integrity summary'
 END = 'Kiosk package integrity summary completed.'
 # Weekly scan plus one day; a rotated log must not hide a scan that stopped.
 MAX_RUN_AGE = timedelta(days=8)
+MAX_CLOCK_LEAD = timedelta(days=1)
 ALERT_NAME = re.compile(r'alert-\d{8}-\d{6}(?:[ -][A-Za-z0-9_-]+)?\.json\Z')
 # All remote inputs are JSON on stdin, never shell syntax. Only read operations.
 REMOTE = r'''
@@ -96,7 +97,7 @@ def atomic_write(path, text, mode=0o640):
             os.unlink(temporary)
 
 
-def latest_run(text):
+def latest_run(text, now=None):
     current = None
     latest = None
     for line in text.splitlines():
@@ -107,7 +108,9 @@ def latest_run(text):
             if match:
                 try:
                     at = datetime.fromisoformat(match[1]).replace(tzinfo=timezone.utc)
-                    if latest is None or at > latest[0]:
+                    # A run logged while the clock was ahead must not hide the real latest run.
+                    ahead = now is not None and at.replace(tzinfo=None) - now.replace(tzinfo=None) > MAX_CLOCK_LEAD
+                    if not ahead and (latest is None or at > latest[0]):
                         latest = (at, match[1], current)
                 except ValueError:
                     pass
@@ -155,7 +158,7 @@ def fetch(config, runner=ssh_runner, now=None):
                        'alert_byte_cap', 'alerts_per_host')}
             request['watermark'] = watermark
             result = runner(host, request, config['host_timeout_seconds'], config['host_byte_cap'])
-            latest = latest_run(result['log'])
+            latest = latest_run(result['log'], now)
             status = 'ok' if latest else 'no_completed_run'
             if latest:
                 at, completed, body = latest
