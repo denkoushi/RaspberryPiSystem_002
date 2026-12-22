@@ -189,15 +189,11 @@
   width: 24px;
   height: 24px;
   border-radius: 50%;
-  background: #e11d48;
-  color: white;
   font: 800 13px system-ui;
 }
 .tsi-points b { flex: 1; overflow: hidden; color: #64748b; font: 800 15px ui-monospace, monospace; text-align: right; white-space: nowrap; }
-.tsi-points [data-status=ok] i { background: #059669; }
 .tsi-points [data-status=ok] b { color: #fde68a; }
 .tsi-points [data-status=ng] { border-color: #7f1d1d; background: #3b1219; }
-.tsi-points [data-status=ng] i { background: #b45309; }
 .tsi-points [data-status=ng] b { color: #fca5a5; }
 .tsi-points [aria-pressed=true] { outline: 3px solid #67e8f9; outline-offset: -1px; }
 .tsi-drawing [role=alert] { position: absolute; top: 0; }
@@ -206,15 +202,14 @@
   width: 30px;
   height: 30px;
   border-radius: 50%;
-  color: white;
-  background: #e11d48;
   font-size: 15px;
   font-weight: 800;
   border: 2px solid white;
   box-shadow: 0 1px 3px #0006;
 }
-.tsi-marker[data-status=ok] { background: #059669; }
-.tsi-marker[data-status=ng] { background: #b45309; }
+.tsi-marker, .tsi-points i { color: white; background: #e11d48; }
+.tsi-marker[data-status=ok], .tsi-points [data-status=ok] i { background: #059669; }
+.tsi-marker[data-status=ng], .tsi-points [data-status=ng] i { background: #b45309; }
 .tsi-marker[aria-pressed=true] { background: #0891b2; outline: 3px solid #67e8f9; }
 .tsi-gate { position: absolute; z-index: 30; inset: 0; background: #020617d0; display: grid; place-items: center; grid-template-rows: 100%; }
 .tsi-gate > div {
