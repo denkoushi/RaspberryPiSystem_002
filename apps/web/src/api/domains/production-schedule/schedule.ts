@@ -1,10 +1,9 @@
-import { PLANNING_BOARD_OPERATION_HEADER } from '@raspi-system/shared-types';
+import { boardHeaders, type BoardRequestId , PlanningBoardOperationRequest, ProductionSchedulePlant, ProductionScheduleAutoRankRequest, ProductionScheduleAutoRankResponse, GrindingPlanningBoardSpecialDue, MaterialArrivalBasis, MaterialArrivalStatus } from '@raspi-system/shared-types';
 
 import { api } from '../../http';
 
 import type { PlanningBoardPlant } from './grinding-planning-board';
 import type { SelfInspectionStatus } from '../../../features/part-measurement/types';
-import type { PlanningBoardOperationRequest, ProductionSchedulePlant, ProductionScheduleAutoRankRequest, ProductionScheduleAutoRankResponse, GrindingPlanningBoardSpecialDue, MaterialArrivalBasis, MaterialArrivalStatus } from '@raspi-system/shared-types';
 
 export interface ProductionScheduleRow {
   id: string;
@@ -131,12 +130,12 @@ export type KioskProductionScheduleCompletionIntent = 'complete' | 'incomplete';
  * 順位ボード・一覧の主経路。
  */
 export async function savePlanningBoardCompletion(
-  { rowId, ...body }: Extract<PlanningBoardOperationRequest, { operationType: 'completion' }>['payload'], operationId: string
+  { rowId, ...body }: Extract<PlanningBoardOperationRequest, { operationType: 'completion' }>['payload'], operationId: BoardRequestId
 ) {
   const { data } = await api.put<{ itemId: string; itemRevision: string; overrideVersion: number; isCompleted: boolean;
     sourceRevision: string; laneRevisions: Record<string, string>; previousLaneRevisions: Record<string, string> }>(
     `/kiosk/production-schedule/${encodeURIComponent(rowId)}/completion`, body,
-    { headers: { [PLANNING_BOARD_OPERATION_HEADER]: operationId } });
+    boardHeaders(operationId));
   return data;
 }
 

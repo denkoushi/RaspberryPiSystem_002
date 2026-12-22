@@ -14,6 +14,7 @@ import { savePlanningBoardCompletion } from '../../../../api/domains/production-
 import { sendAdvanced } from './planningBoardAdvancedReplay';
 import { createPlanningBoardOutbox, PlanningBoardOutboxInvalidResponseError, PlanningBoardOutboxPreconditionError, project, scopeKey } from './planningBoardOutbox';
 import { isMinutesWrite, isSettings } from './planningBoardOutboxSettings';
+import { readTimes } from './planningBoardResolution';
 import { partition } from './planningBoardSnapshotStore';
 
 import type { Confirmed, OutboxData } from './planningBoardOutbox';
@@ -26,13 +27,13 @@ import type {
 async function send(op: PlanningBoardOperation, board: GrindingPlanningBoardResponse) {
   switch (op.operationType) {
     default: return sendAdvanced(op, board.sourceRevision);
-    case 'overrides': return updateKioskGrindingPlanningBoardOverrides(op.payload, op.operationId);
-    case 'resource-move': return updateKioskGrindingPlanningBoardResourceMove(op.payload, op.operationId);
+    case 'overrides': return updateKioskGrindingPlanningBoardOverrides(op.payload, op);
+    case 'resource-move': return updateKioskGrindingPlanningBoardResourceMove(op.payload, op);
     case 'seiban-order':
     case 'seiban-checks': {
-      const result = op.operationType === 'seiban-order' ? await updateKioskGrindingPlanningBoardSeibanOrder(op.payload, op.operationId)
-        : await updateKioskGrindingPlanningBoardSeibanChecks(op.payload, op.operationId);
-      if (!Array.isArray(result.uncheckedFseibans) || (op.operationType === 'seiban-order' &&
+      const result = op.operationType === 'seiban-order' ? await updateKioskGrindingPlanningBoardSeibanOrder(op.payload, op)
+        : await updateKioskGrindingPlanningBoardSeibanChecks(op.payload, op);
+      if (!Array.isArray(result?.uncheckedFseibans) || (op.operationType === 'seiban-order' &&
           !('seibanOrder' in result && Array.isArray(result.seibanOrder)))) throw new PlanningBoardOutboxInvalidResponseError('未確認の応答');
       return { ...result, items: [] };
     }
@@ -46,34 +47,34 @@ async function send(op: PlanningBoardOperation, board: GrindingPlanningBoardResp
       const result = { sourceRevision: board.sourceRevision, items };
       const invalid = new PlanningBoardOutboxInvalidResponseError('未確認の応答');
       if (op.operationType === 'mount-timing') {
-        const { countingStartedAt } = await updateKioskGrindingPlanningBoardMountTiming(op.payload, op.operationId);
+        const countingStartedAt = (await updateKioskGrindingPlanningBoardMountTiming(op.payload, op))?.countingStartedAt;
         if (!Number.isFinite(Date.parse(countingStartedAt))) throw invalid;
         return { ...result, countingStartedAt, items: items.map(i => ({ ...i, countingStartedAt })),
           testBars: board.testBars?.map(i => i.itemId === itemId ? { ...i, countingStartedAt } : i) };
       }
       if (op.operationType === 'completion') {
-        const saved = await savePlanningBoardCompletion({ ...op.payload, laneCategory: op.category }, op.operationId);
-        if (saved.itemId !== itemId || !saved.itemRevision || !Number.isInteger(saved.overrideVersion) ||
+        const saved = await savePlanningBoardCompletion({ ...op.payload, laneCategory: op.category }, op);
+        if (saved?.itemId !== itemId || !saved.itemRevision || !Number.isInteger(saved.overrideVersion) ||
             saved.isCompleted !== (op.payload.intent === 'complete')) throw invalid;
         return { ...result, sourceRevision: saved.sourceRevision, laneRevisions: saved.laneRevisions, previousLaneRevisions: saved.previousLaneRevisions,
           items: items.map(i => ({ ...i, itemRevision: saved.itemRevision, version: saved.overrideVersion })) };
       }
       if (op.operationType === 'arrival') {
-        const saved = await updateKioskGrindingPlanningBoardArrival(op.payload, op.operationId);
-        if (saved.itemId !== itemId || saved.manualArrivalDate === undefined) throw invalid;
+        const saved = await updateKioskGrindingPlanningBoardArrival(op.payload, op);
+        if (saved?.itemId !== itemId || saved.manualArrivalDate === undefined) throw invalid;
         return { ...result, items: items.map(i => ({ ...i, manualArrivalDate: saved.manualArrivalDate })) };
       }
-      const saved = await updateKioskGrindingPlanningBoardFirstProcessArrival(op.payload, op.operationId);
-      if (saved.itemId !== itemId || saved.firstProcessState !== op.payload.state) throw invalid;
+      const saved = await updateKioskGrindingPlanningBoardFirstProcessArrival(op.payload, op);
+      if (saved?.itemId !== itemId || saved.firstProcessState !== op.payload.state) throw invalid;
       return result;
     }
-    case 'pins': return updateKioskGrindingPlanningBoardPins(op.payload, op.operationId);
-    case 'resource-order': return updateKioskGrindingPlanningBoardResourceOrder(op.payload, op.operationId);
-    case 'resource-order/bulk': return updateKioskGrindingPlanningBoardResourceOrderBulk(op.payload, op.operationId);
+    case 'pins': return updateKioskGrindingPlanningBoardPins(op.payload, op);
+    case 'resource-order': return updateKioskGrindingPlanningBoardResourceOrder(op.payload, op);
+    case 'resource-order/bulk': return updateKioskGrindingPlanningBoardResourceOrderBulk(op.payload, op);
     case 'rank': {
       const original = board.items.find(i => i.itemId === op.payload.itemId);
-      const result = await updateKioskGrindingPlanningBoardRank(op.payload, op.operationId);
-      if (result.itemId !== op.payload.itemId || !result.itemRevision) throw new PlanningBoardOutboxInvalidResponseError('未確認の応答');
+      const result = await updateKioskGrindingPlanningBoardRank(op.payload, op);
+      if (result?.itemId !== op.payload.itemId || !result.itemRevision) throw new PlanningBoardOutboxInvalidResponseError('未確認の応答');
       if (result.itemId.startsWith('test:')) {
         if (!('testBar' in result) || !('items' in result) || !Array.isArray(result.items)) throw new PlanningBoardOutboxInvalidResponseError('未確認の応答');
         return result as typeof result & import('./planningBoardOutbox').Result;
@@ -111,7 +112,7 @@ export function usePlanningBoardOutbox(enabled: boolean, gate: PlanningBoardWrit
       if (disposed || !device) return;
       const { devicePartition } = device;
       store = createPlanningBoardOutbox(devicePartition, {
-        current, send,
+        current, send, syncClock: true,
         async canSend(op) {
           const decision = (allowed: boolean) => {
             if (!disposed) setBlocked(!allowed);
@@ -147,7 +148,10 @@ export function usePlanningBoardOutbox(enabled: boolean, gate: PlanningBoardWrit
 
   useLayoutEffect(() => {
     if (!enabled || !site) return;
-    if (online) void replay();
+    if (online) {
+      void readTimes(site, []).catch(() => undefined);
+      void replay();
+    }
     let disposed = false;
     const timer = setInterval(() => {
       if (gate.canWrite()) void replay();

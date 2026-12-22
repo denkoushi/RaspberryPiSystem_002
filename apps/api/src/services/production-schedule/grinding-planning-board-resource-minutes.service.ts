@@ -1,4 +1,7 @@
+import { boardTarget } from '@raspi-system/shared-types';
+
 import { assertSettingsVersion, bumpSettings, expectedSettingsVersion, lockSettings, readSettingsVersion, type VersionClient } from './grinding-planning-board/settings-version.js';
+import { laterChanges, recordChanges } from './grinding-planning-board/target-changes.js';
 import { BoardRevisionError } from './grinding-planning-board/board-revision-error.js';
 import { boardTransaction, setRevision, type BoardOperation } from './grinding-planning-board/board-transaction.js';
 import { readSameModelResourceGroups, sameModelResourceCds, representativeResourceCd } from './same-model-resource-resolver.js';
@@ -103,6 +106,9 @@ export async function updateGrindingPlanningBoardResourceMinutesSource(
     const groups = await readSameModelResourceGroups(params.siteKey, tx);
     const resourceCds = sameModelResourceCds(groups, resourceCd);
     const key = { csvDashboardId: PRODUCTION_SCHEDULE_DASHBOARD_ID, siteKey: params.siteKey };
+    const own = await tx.productionScheduleGrindingPlanningBoardResourceMinutesSource.findMany({ where: { ...key, resourceCd: { in: resourceCds } } });
+    await recordChanges(tx, params.siteKey, 'resource-minutes/source', resourceCds
+      .filter(cd => own.some(row => row.resourceCd === cd) !== (source === 'own')).map(cd => boardTarget('minutes-source', cd)));
     if (source === 'original') {
       await tx.productionScheduleGrindingPlanningBoardResourceMinutesSource.deleteMany({ where: { ...key, resourceCd: { in: resourceCds } } });
     } else for (const resourceCd of resourceCds) {
@@ -153,27 +159,34 @@ export async function saveGrindingPlanningBoardResourcePartMinutes(
   const key = { csvDashboardId: PRODUCTION_SCHEDULE_DASHBOARD_ID, siteKey: params.siteKey, resourceCd, fhincd };
   let previousSettingsVersion: number | undefined;
   const enableOwnSource = async () => {
+    const targets = sameModelResourceCds(groups, resourceCd).map(cd => boardTarget('minutes-source', cd));
+    // An older edit saves its minutes but leaves a source chosen after it alone.
+    if ((await laterChanges(tx, params.siteKey, targets)).length) return;
     const { count } = await tx.productionScheduleGrindingPlanningBoardResourceMinutesSource.createMany({
       data: sameModelResourceCds(groups, resourceCd).map(resourceCd => ({
         csvDashboardId: key.csvDashboardId, siteKey: key.siteKey, resourceCd, source: 'own'
       })), skipDuplicates: true
     });
     if (!count) return;
+    await recordChanges(tx, params.siteKey, 'resource-minutes/source', targets);
     previousSettingsVersion = (await bumpSettings(tx, params.siteKey, 'resource_minutes_source', operation)) - 1;
   };
-  const record = (ops: { id: string; opNo: number }[], minutes: MinutesSnapshot | null) => {
+  const current = await tx.productionScheduleGrindingPlanningBoardResourcePartMinutes.findUnique({
+    where: { csvDashboardId_siteKey_resourceCd_fhincd: key }, include: { ops: true }
+  });
+  const record = async (ops: { id: string; opNo: number }[], minutes: MinutesSnapshot | null) => {
     if (operation) {
       const target = resourceCd + ':' + fhincd;
       operation.resultRevisions = { ...operation.resultRevisions,
         ['resource-minutes-ops:' + target]: setRevision(ops.map(o => o.id)),
         ['resource-minutes:' + target]: minutesRevision(minutes) };
     }
+    if (minutesRevision(current) !== minutesRevision(minutes) || setRevision(current?.ops.map(o => o.id) ?? []) !== setRevision(ops.map(o => o.id))) {
+      await recordChanges(tx, params.siteKey, 'resource-minutes/value', sameModelResourceCds(groups, resourceCd).map(cd => boardTarget('minutes', fhincd, cd)));
+    }
     return { ops, minutes, previousSettingsVersion };
   };
   if (expectedOpIds !== undefined || expectedMinutes !== undefined) {
-    const current = await tx.productionScheduleGrindingPlanningBoardResourcePartMinutes.findUnique({
-      where: { csvDashboardId_siteKey_resourceCd_fhincd: key }, include: { ops: true }
-    });
     const ids = (values: string[]) => JSON.stringify([...new Set(values)].sort());
     const idsChanged = expectedOpIds !== undefined && ids(expectedOpIds) !== ids(current?.ops.map((op) => op.id) ?? []);
     const close = (left: number, right: number) => Math.abs(left - right) <= 1e-6;

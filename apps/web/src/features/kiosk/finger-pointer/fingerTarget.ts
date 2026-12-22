@@ -103,7 +103,7 @@ const offsets = [16, SNAP_RADIUS].flatMap((radius) => Array.from({ length: 8 }, 
   return { x: radius * Math.cos(angle), y: radius * Math.sin(angle) };
 }));
 
-export function fingerTarget(x: number, y: number, current: HTMLElement | null, board: HTMLElement | null, options?: { sticky?: boolean }) {
+export function fingerTarget(x: number, y: number, current: HTMLElement | null, board: HTMLElement | null, options?: { sticky?: boolean; nearby?: boolean }) {
   const targets = board ? '[data-finger-value]' : selector;
   const at = (px: number, py: number) => document.elementFromPoint(px, py)?.closest<HTMLElement>(targets);
   const direct = at(x, y);
@@ -132,6 +132,9 @@ export function fingerTarget(x: number, y: number, current: HTMLElement | null, 
   if (current && distance(current.getBoundingClientRect(), x, y) <= (options?.sticky ? STICKY_RELEASE_RADIUS : NON_STICKY_HOLD_RADIUS) && stillVisible(current, board, x, y)) {
     return current;
   }
+
+  // 周囲16点の探索はキオスクで1回10ms以上かかる。
+  if (options?.nearby === false) return null;
 
   let nearest: HTMLElement | null = null;
   let best = SNAP_RADIUS;

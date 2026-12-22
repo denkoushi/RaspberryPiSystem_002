@@ -286,7 +286,7 @@ const TabletInspectionDrawingCreatePage = lazy(() => import('./pages/kiosk/Table
 const TabletInspectionDrawingLibraryRoute = lazy(() => import('./features/part-measurement/inspection-drawing/TabletInspectionDrawingLibrary').then((module) => ({ default: module.TabletInspectionDrawingLibraryRoute })));
 
 export function AppRoot() {
-  return <AuthProvider><BrowserRouter><App /></BrowserRouter></AuthProvider>;
+  return <AuthProvider><BrowserRouter useTransitions={false}><App /></BrowserRouter></AuthProvider>;
 }
 
 function App() {

@@ -1,5 +1,5 @@
 """Fixture-only kiosk fetch checks: never connect to SSH."""
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 import importlib.util
 import json
 from pathlib import Path
@@ -173,6 +173,37 @@ def test_remote_missing_alerts_dir_still_returns_log(config, tmp_path):
     value = json.loads(subprocess.run([sys.executable, '-c', fetcher.REMOTE], input=json.dumps(request),
                                       capture_output=True, text=True, check=True).stdout)
     assert value == result(log='only line\n', newest='')
+
+
+def test_remote_joins_rotated_log_so_the_latest_run_is_found(config, tmp_path):
+    def scan(day):
+        return (f'[2026-10-{day}T02:30:00] Starting package integrity check...\nbody\n'
+                f'[2026-10-{day}T02:33:00] Package integrity check completed.\n')
+
+    log = tmp_path / 'log'
+    rotated = tmp_path / 'log.1'
+    request = dict(config, watermark='', alerts_dir=str(tmp_path / 'missing'), log_path=str(log))
+
+    def latest():
+        text = json.loads(subprocess.run([sys.executable, '-c', fetcher.REMOTE], input=json.dumps(request),
+                                         capture_output=True, text=True, check=True).stdout)['log']
+        return (fetcher.latest_run(text) or [None, None])[1]
+
+    rotated.write_text(scan(18))
+    assert latest() == '2026-10-18T02:33:00'
+    log.write_text('')
+    assert latest() == '2026-10-18T02:33:00'
+    log.write_text('[2026-10-25T02:33:00] Package integrity check completed.\n')
+    assert latest() == '2026-10-18T02:33:00'
+    log.write_text(scan(25))
+    assert latest() == '2026-10-25T02:33:00'
+
+
+@pytest.mark.parametrize('days,status', [(7, 'ok'), (9, 'stale_completed_run')])
+def test_old_completed_run_is_reported_as_stale(config, days, status):
+    at = (NOW - timedelta(days=days)).strftime('%Y-%m-%dT%H:%M:%S')
+    run(config, result(log=f'[{at}] Starting package integrity check...\n[{at}] Package integrity check completed.\n'))
+    assert f'Status: {status}\nLatest completed run: {at}' in Path(config['summary_path']).read_text()
 
 
 @pytest.mark.parametrize('source,cap,error', [("print('x' * 10000)", 100, ValueError),

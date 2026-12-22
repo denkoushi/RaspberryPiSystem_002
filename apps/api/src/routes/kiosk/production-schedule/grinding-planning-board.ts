@@ -1,3 +1,4 @@
+import { withBoardActor, readBoardTimes } from '../../../services/production-schedule/grinding-planning-board/target-changes.js';
 import {
   scheduleSourceSchema,
   pairPartNameSchema,
@@ -97,6 +98,12 @@ export async function registerProductionScheduleGrindingPlanningBoardRoute(
     void scheduleGrindingPlanningBoardRewarm({ siteKey, snapshotStore: deps.leaderboardShellSnapshotStore });
   };
   const saveOrder = planningBoardWriter(afterBoardWrite);
+  app.post('/kiosk/production-schedule/grinding-planning-board/target-times', { config: { rateLimit: TERMINAL_ROUTE_RATE_LIMIT } }, async request => {
+    const { clientDevice } = await deps.requireClientDevice(request.headers['x-client-key']);
+    const { siteKey } = deps.resolveLocationScopeContext(clientDevice);
+    const { keys } = z.object({ keys: z.array(z.string().min(1).max(5000)).max(10000) }).parse(request.body);
+    return readBoardTimes(siteKey, keys);
+  });
   app.post('/kiosk/production-schedule/grinding-planning-board/process-chips', { config: { rateLimit: TERMINAL_ROUTE_RATE_LIMIT } }, async (request): Promise<GrindingPlanningBoardProcessChipsResponse> => {
     const { clientDevice } = await deps.requireClientDevice(request.headers['x-client-key']);
     const scope = deps.resolveLocationScopeContext(clientDevice);
@@ -288,7 +295,7 @@ export async function registerProductionScheduleGrindingPlanningBoardRoute(
       firstPartCode: pairPartCodeSchema, firstPartName: pairPartNameSchema,
       secondPartCode: pairPartCodeSchema, secondPartName: pairPartNameSchema
     }).parse(request.body);
-    if (request.headers[PLANNING_BOARD_OPERATION_HEADER] === undefined) return { pair: await createPlanningPair(siteKey, pair) };
+    if (request.headers[PLANNING_BOARD_OPERATION_HEADER] === undefined) return { pair: await withBoardActor(request, clientDevice.id, 'pair/create', () => createPlanningPair(siteKey, pair)) };
     const body = { ...pair, ...membership.parse(request.body) };
     return { pair: await saveOrder(request, undefined, siteKey, clientDevice.id, 'pair/create', body,
       (...args) => createPlanningPair(siteKey, pair, args[0], body.expectedMemberships)) };
@@ -297,7 +304,7 @@ export async function registerProductionScheduleGrindingPlanningBoardRoute(
     const { clientDevice } = await deps.requireClientDevice(request.headers['x-client-key']);
     const { siteKey } = deps.resolveLocationScopeContext(clientDevice);
     const { id } = z.object({ id: z.string().uuid() }).parse(request.params);
-    if (request.headers[PLANNING_BOARD_OPERATION_HEADER] === undefined) return deletePlanningPair(siteKey, id);
+    if (request.headers[PLANNING_BOARD_OPERATION_HEADER] === undefined) return withBoardActor(request, clientDevice.id, 'pair/delete', () => deletePlanningPair(siteKey, id));
     const body = membership.parse(request.body ?? {});
     return saveOrder(request, undefined, siteKey, clientDevice.id, 'pair/delete', body,
       (...args) => deletePlanningPair(siteKey, id, args[0], body.expectedMemberships));

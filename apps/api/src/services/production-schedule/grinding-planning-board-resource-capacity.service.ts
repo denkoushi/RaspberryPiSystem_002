@@ -1,5 +1,6 @@
 import { bumpSettings, expectedSettingsVersion, lockSettings, readSettingsVersion, type VersionClient } from './grinding-planning-board/settings-version.js';
 import { boardTransaction, type BoardOperation } from './grinding-planning-board/board-transaction.js';
+import { recordChanges } from './grinding-planning-board/target-changes.js';
 import {
   GRINDING_PLANNING_BOARD_DEFAULT_RESOURCE_DAILY_HOURS,
   GRINDING_PLANNING_BOARD_RESOURCE_DAILY_HOURS,
@@ -13,7 +14,7 @@ import { z } from 'zod';
 import { ApiError } from '../../lib/errors.js';
 import { prisma } from '../../lib/prisma.js';
 import { PRODUCTION_SCHEDULE_DASHBOARD_ID } from './constants.js';
-import { isPlanningBoardUnitSplitEnabled } from '@raspi-system/shared-types';
+import { boardTarget, isPlanningBoardUnitSplitEnabled } from '@raspi-system/shared-types';
 
 export const resourceCdSchema = z.string().trim().min(1).max(20);
 export const resourceCapacityBodySchema = z.object({
@@ -59,6 +60,15 @@ export async function updateGrindingPlanningBoardResourceCapacity(params: {
   const key = { csvDashboardId: PRODUCTION_SCHEDULE_DASHBOARD_ID, siteKey: params.siteKey, resourceCd };
   return boardTransaction(operation, async tx => {
     await lockSettings(tx, params.siteKey, 'resource_capacity', operation, params.expectedSettingsVersion);
+    const row = await tx.productionScheduleGrindingPlanningBoardResourceCapacity.findUnique({ where: { csvDashboardId_siteKey_resourceCd: key } });
+    const split = (value?: boolean | null) => value ?? isPlanningBoardUnitSplitEnabled(resourceCd);
+    const changes = {
+      dailyHours: params.dailyHours !== undefined && params.dailyHours !== (row?.dailyHours ?? GRINDING_PLANNING_BOARD_DEFAULT_RESOURCE_DAILY_HOURS),
+      runsThroughBreaks: params.runsThroughBreaks !== undefined && params.runsThroughBreaks !== (row?.runsThroughBreaks ?? false),
+      unitSplitEnabled: unitSplitEnabled !== undefined && split(unitSplitEnabled) !== split(row?.unitSplitEnabled)
+    };
+    await recordChanges(tx, params.siteKey, 'resource-capacity', Object.entries(changes)
+      .filter(([, changed]) => changed).map(([field]) => boardTarget('capacity', resourceCd, field)));
     await tx.productionScheduleGrindingPlanningBoardResourceCapacity.upsert({
       where: { csvDashboardId_siteKey_resourceCd: key },
       create: { ...key, dailyHours: params.dailyHours ?? GRINDING_PLANNING_BOARD_DEFAULT_RESOURCE_DAILY_HOURS,

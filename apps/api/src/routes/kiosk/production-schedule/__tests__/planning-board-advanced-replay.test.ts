@@ -13,7 +13,7 @@ const db = vi.hoisted(() => {
   const audit = vi.fn(), align = vi.fn(), piece = vi.fn(), write = vi.fn();
   const rows: object[] = [];
   const tx = {
-    $executeRaw: vi.fn(),
+    $executeRaw: vi.fn(), $queryRaw: async () => [],
     productionScheduleSessakuPieceAuditLog: { create: audit },
     productionScheduleGrindingPlanningBoardOperationLedger: {
       findUnique: async ({ where }: { where: { siteKey_clientDeviceId_operationId: { operationId: string } } }) =>

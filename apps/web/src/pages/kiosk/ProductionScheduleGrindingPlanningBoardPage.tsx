@@ -572,7 +572,7 @@ export function PlanningBoardPage() {
   });
   const scheduleSplitRefresh = usePlanningBoardSplitRefresh(`${rankScopeKey}:${dueSource}`, boardRefreshPaused || offline.frozen, boardQuery.refetch, gantt.unitSplitEnabledByResource);
   const orderReadOnly = category === 'all' || data?.category !== category || allocation === 'original' || interactionLocked;
-  const persistChecks = (nextUncheckedFseibans: string[], alternateChange?: PlanningBoardAlternateChange, alternateOrder?: { keys: string[]; expectedKeys: string[] }) => { if (orderReadOnly || !gate.attemptLocal() || writeBlocked) return;
+  const persistChecks = (nextUncheckedFseibans: string[], alternateChange?: PlanningBoardAlternateChange, alternateOrder?: { keys: string[]; expectedKeys: string[]; movedIds: string[] }) => { if (orderReadOnly || !gate.attemptLocal() || writeBlocked) return;
     enqueueWrite(planningBoardCheckWrite({ process: category, sourceRevision, uncheckedFseibans, nextUncheckedFseibans, alternateChange, alternateOrder, saveChecks: updateChecks.mutateAsync, onChecked: scheduleSplitRefresh })); };
   const changeSingleResource = (resource: string | null) => { if (resource) setView('resource'); gantt.changeSingleResource(resource); };
 
@@ -710,7 +710,7 @@ export function PlanningBoardPage() {
         ref={drawerRef}
         plant={plant}
         category={category} cutting={category === 'cutting' ? { items: displayItems, allocation, resources: gantt.singleResourceLanes, resourceCd: gantt.singleResourceCd, resourceNameMap: resourcesQuery.data?.resourceNameMap ?? {},
-          resourceLocked: Boolean(orderPreview) || offline.frozen, onResourceChange: changeSingleResource, alternatePartKeys, onAlternateChange: (keys, checked) => persistChecks(uncheckedFseibans, { keys, checked }), onAlternateOrder: (keys, expectedKeys) => persistChecks(uncheckedFseibans, undefined, { keys, expectedKeys }) } : undefined}
+          resourceLocked: Boolean(orderPreview) || offline.frozen, onResourceChange: changeSingleResource, alternatePartKeys, onAlternateChange: (keys, checked) => persistChecks(uncheckedFseibans, { keys, checked }), onAlternateOrder: (keys, expectedKeys, movedIds) => persistChecks(uncheckedFseibans, undefined, { keys, expectedKeys, movedIds }) } : undefined}
         registeredFseibans={drawerFseibans}
         searchItems={displayItems}
         selectedFseibans={activeFseibans}

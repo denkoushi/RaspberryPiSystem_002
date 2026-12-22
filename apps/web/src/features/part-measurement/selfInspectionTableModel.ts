@@ -191,10 +191,7 @@ function formatSelfInspectionMetadata(input: {
   };
 }
 
-export function presentSelfInspectionSessionRow(
-  session: SelfInspectionSessionSummaryDto,
-  resourceNameMap: Record<string, readonly string[] | undefined> = {}
-): SelfInspectionTableRow {
+function inspectorProgress(session: SelfInspectionSessionSummaryDto) {
   const inspectorState = session.inspectorMeasurementState;
   const inspectorActive =
     Boolean(session.inspectorRemeasurementRequiredAt) &&
@@ -205,6 +202,39 @@ export function presentSelfInspectionSessionRow(
     !session.completedAt;
   const inspectorComplete =
     Boolean(session.inspectorRemeasurementRequiredAt) && inspectorState === 'complete';
+  return { inspectorActive, inspectorComplete };
+}
+
+function sessionStatusLabel(session: SelfInspectionSessionSummaryDto): string {
+  const { inspectorActive, inspectorComplete } = inspectorProgress(session);
+  if (inspectorActive) return inspectorComplete ? '最終判定待ち' : '検査員待ち';
+  return inspectorComplete && session.recordApprovalRequiredAt
+    ? '最終判定待ち'
+    : selfInspectionStatusLabel(session.status);
+}
+
+/**
+ * タブレットの一覧の状態。作業者の測定が残っている間は、検査員の待ちより測定の進みを優先する。
+ * 測定の記録(session)が手元に無い入力中の検査は、段階が分からないので「仕掛中」とする
+ */
+export function selfInspectionStageLabel(
+  status: SelfInspectionStatus | null | undefined,
+  session?: SelfInspectionSessionSummaryDto
+): string {
+  if (!status || status === 'not_started') return '未測定';
+  if (!session) return status === 'in_progress' ? '仕掛中' : selfInspectionStatusLabel(status);
+  if (status === 'in_progress' && session.completedEntryCount < session.requiredEntryCount) {
+    return session.completedEntryCount > 0 ? '測定中' : '未測定';
+  }
+  const label = sessionStatusLabel(session);
+  return label === selfInspectionStatusLabel('in_progress') ? '測定中' : label;
+}
+
+export function presentSelfInspectionSessionRow(
+  session: SelfInspectionSessionSummaryDto,
+  resourceNameMap: Record<string, readonly string[] | undefined> = {}
+): SelfInspectionTableRow {
+  const { inspectorActive, inspectorComplete } = inspectorProgress(session);
   const operatorIncomplete = session.completedEntryCount < session.requiredEntryCount;
   const actions: Extract<SelfInspectionTableRow, { kind: 'session' }>['actions'] = [];
   if (operatorIncomplete) {
@@ -300,11 +330,7 @@ export function presentSelfInspectionSessionRow(
     resourceCd: session.resourceCd,
     resourceLabel,
     updatedAt: session.updatedAt,
-    statusLabel: inspectorActive
-      ? inspectorComplete ? '最終判定待ち' : '検査員待ち'
-      : inspectorComplete && session.recordApprovalRequiredAt
-        ? '最終判定待ち'
-        : selfInspectionStatusLabel(session.status),
+    statusLabel: sessionStatusLabel(session),
     statusTone:
       session.status === 'review_pending' || inspectorComplete
         ? 'danger'

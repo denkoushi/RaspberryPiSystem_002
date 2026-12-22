@@ -32,7 +32,8 @@ import type {
   GrindingPlanningBoardResourcePartMinutesRequest
 } from '../common/production-schedule-grinding-planning-board-write.js';
 import type {
-  GrindingPlanningBoardCategory, GrindingPlanningBoardScheduleSource, GrindingPlanningBoardLaneRevisions
+  GrindingPlanningBoardCategory, GrindingPlanningBoardScheduleSource, GrindingPlanningBoardLaneRevisions,
+  ProductionScheduleSameModelResourceGroup
 } from '../common/production-schedule-grinding-planning-board.js';
 import type { PlanningBoardConflictDetails } from '../planning-board-conflict.js';
 
@@ -80,7 +81,7 @@ export type PlanningBoardExpectedVersions = {
   laneRevisions?: GrindingPlanningBoardLaneRevisions;
 };
 export type PlanningBoardAdvancedRequest =
-  | { operationType: 'due-scope'; payload: GrindingPlanningBoardDueScopeRequest & { fseiban: string; inheritedDueDate?: string | null } }
+  | { operationType: 'due-scope'; payload: GrindingPlanningBoardDueScopeRequest & { fseiban: string; inheritedDueDate?: string | null; scopeDates?: Record<string, string | null> } }
   | { operationType: 'pair/create'; payload: PlanningPairRecord & Required<PlanningPairWrite> }
   | { operationType: 'pair/delete'; payload: { id: string } & Required<PlanningPairWrite> }
   | { operationType: 'test-bar/create'; payload: GrindingPlanningBoardTestBarCreateRequest & { tempId: string } }
@@ -121,6 +122,7 @@ export type PlanningBoardOperation = PlanningBoardOperationScope & PlanningBoard
   dependencyIds: string[];
   state: PlanningBoardOperationState;
   sameModelConflict?: ProductionScheduleSameModelMinutesConflictDetails;
+  previousGroups?: ProductionScheduleSameModelResourceGroup[];
   conflict?: PlanningBoardConflictDetails;
   error?: string;
   createdAt: number;
@@ -128,4 +130,11 @@ export type PlanningBoardOperation = PlanningBoardOperationScope & PlanningBoard
   attempts: number;
   retryAt?: number;
   firstSentAt?: number;
+  resolutionReason?: string;
+  originalOperationId?: string;
+  comparisons?: { key: string; accepted: boolean; operatedAt: number | null; serverTime: number | null }[];
+  unreadableCount?: number;
+  rebuildCount?: number;
+  operatedAt?: number;
+  stamp?: { page: string; tick: number };
 };

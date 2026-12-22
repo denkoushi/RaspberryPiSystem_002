@@ -7840,3 +7840,14 @@ model ProductionScheduleGrindingPlanningBoardSettingsVersion {
 
   @@id([csvDashboardId, siteKey, settingScope], map: "PSBoardSettingsVersion_pkey")
 }
+
+model PlanningBoardTargetChange {
+  siteKey        String
+  targetKey      String
+  operatedAt     DateTime
+  clientDeviceId String?
+  operationType  String
+
+  @@id([siteKey, targetKey])
+  @@index([operatedAt])
+}

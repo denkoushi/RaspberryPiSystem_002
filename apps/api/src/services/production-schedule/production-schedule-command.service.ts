@@ -1,3 +1,5 @@
+import { boardTarget } from '@raspi-system/shared-types';
+import { recordChanges } from './grinding-planning-board/target-changes.js';
 import type { Prisma } from '@prisma/client';
 import { resolvePieceOverrideBase } from './grinding-planning-board/piece-override-base.js';
 import { deleteEmptyRowNote } from './empty-row-note.js';
@@ -10,7 +12,7 @@ import { lockState } from './grinding-planning-board/state.js';
 import { lockPlanningSourceRows } from './grinding-planning-board/source-row-lock.js';
 import type { MountCompletionGuard } from './grinding-planning-board/shared.js';
 import { acquireProductionScheduleSeibanDueDateLock, runDueDateTransaction } from './due-date-transaction.js';
-import { acquireSessakuPieceBoardStateLocks, acquireSessakuPieceLogicalLocks, findSessakuPieceWinner, sessakuPieceParentItemId, readSessakuPieceSet, sessakuPieceKeyFromRow, supportsSessakuPieceRelations } from './sessaku-pieces/piece-key.js';
+import { acquireSessakuPieceBoardStateLocks, acquireSessakuPieceLogicalLocks, findSessakuPieceWinner, sessakuPieceItemIds, sessakuPieceParentItemId, readSessakuPieceSet, sessakuPieceKeyFromRow, supportsSessakuPieceRelations } from './sessaku-pieces/piece-key.js';
 import { reconcileSessakuPieceQuantities } from './sessaku-pieces/piece-quantity.js';
 import { reconcileSessakuPieceProgress } from './sessaku-pieces/piece-completion.js';
 import { readLaterProcesses } from './sessaku-pieces/piece-later-processes.js';
@@ -217,7 +219,8 @@ export async function driveProductionScheduleRowCompletion(params: {
           const override = resolvePieceOverrideBase(overrides, `piece:${piece.id}`, parentId);
           return { id: piece.id, isCompleted: piece.isCompleted, opSplits: piece.opSplits, effectiveResourceCd: (override?.overrideResourceCd ?? key.fsigencd).trim(), fhincd: key.fhincd };
         }), nextIsCompleted);
-        const changed = set.pieces.some((piece) => piece.isCompleted !== nextIsCompleted);
+        const changedPieces = set.pieces.filter(piece => piece.isCompleted !== nextIsCompleted);
+        const changed = changedPieces.length > 0;
         if (operationChanged && !changed) await tx.productionScheduleSessakuPieceSet.update({ where: { id: set.id }, data: { version: { increment: 1 } } });
         if (changed) {
           await tx.productionScheduleSessakuPiece.updateMany({ where: { pieceSetId: set.id }, data: { isCompleted: nextIsCompleted, completedAt: nextIsCompleted ? new Date() : null } });
@@ -227,6 +230,7 @@ export async function driveProductionScheduleRowCompletion(params: {
         await reconcileSessakuPieceQuantities(tx, key, supplement?.plannedQuantity ?? null);
         const result = await reconcileSessakuPieceProgress(tx, key, { emptyIsIncomplete: true });
         nextIsCompleted = result?.parentIsCompleted ?? false;
+        await recordChanges(tx, siteKey, 'completion', changedPieces.flatMap(sessakuPieceItemIds).map(id => boardTarget('completion', id)));
         unchanged = !changed && !operationChanged && nextIsCompleted === isCompleted;
         const saved = await readSessakuPieceSet(tx, key);
         if (saved) Object.assign(pieceAudit, { resultPieceIds: saved.pieces.map((piece) => piece.id), resultVersion: saved.version,
@@ -255,6 +259,8 @@ export async function driveProductionScheduleRowCompletion(params: {
         },
         update: { isCompleted: nextIsCompleted }
       });
+      await recordChanges(tx, params.boardWrite?.siteKey ?? resolveSiteKeyForScopeKey(locationKey), 'completion',
+        [boardTarget('completion', sessakuPieceParentItemId(key))]);
       txUpdateRowMs = performance.now() - tUpdateRowStart;
     };
   if (params.boardWrite) await write(params.boardWrite.tx);

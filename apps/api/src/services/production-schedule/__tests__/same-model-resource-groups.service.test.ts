@@ -33,6 +33,7 @@ const matches = (row: any, query: any): boolean => Object.entries(query ?? {}).e
 beforeEach(() => {
   vi.clearAllMocks(); resetSiteDirectoryForTest(); values = []; groups = []; sources = [];
   mocks.tx.productionScheduleGrindingPlanningBoardSettingsVersion = { findUnique: async () => null, upsert: vi.fn(async ({ update }) => ({ version: update.version.increment })) };
+  mocks.tx.$executeRaw = vi.fn(async () => 1);
   mocks.lock.mockResolvedValue([]);
   mocks.tx.productionScheduleSameModelResourceGroup = {
     findMany: vi.fn(async ({ where }: any) => groups.filter((g) => matches(g, where))),

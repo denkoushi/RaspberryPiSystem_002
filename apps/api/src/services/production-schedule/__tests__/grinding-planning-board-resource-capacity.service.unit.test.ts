@@ -1,8 +1,9 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-const capacity = vi.hoisted(() => ({ findMany: vi.fn(), upsert: vi.fn(), deleteMany: vi.fn() }));
+const capacity = vi.hoisted(() => ({ findMany: vi.fn(), findUnique: vi.fn(), upsert: vi.fn(), deleteMany: vi.fn() }));
 vi.mock('../../../lib/prisma.js', () => ({ prisma: {
   $transaction(callback: (tx: unknown) => unknown) { return callback(this); },
+  $executeRaw: async () => 1,
   productionScheduleGrindingPlanningBoardSettingsVersion: { findUnique: async () => null, upsert: async () => ({ version: 0 }), update: async () => ({ version: 1 }) },
   productionScheduleGrindingPlanningBoardResourceCapacity: capacity } }));
 

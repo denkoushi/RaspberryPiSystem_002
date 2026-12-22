@@ -2,12 +2,16 @@ import { act, renderHook, waitFor } from '@testing-library/react';
 import { openDB } from 'idb';
 import { beforeEach, expect, it, vi } from 'vitest';
 
+import { api } from '../../../../api/http';
 import { usePlanningBoardWriteQueue } from '../usePlanningBoardWriteQueue';
 
 import { createPlanningBoardOutbox, project, scopeKey } from './planningBoardOutbox';
 
 import type { Confirmed, OutboxData, Result } from './planningBoardOutbox';
 import type { PlanningBoardOperation, PlanningBoardOperationRequest } from '@raspi-system/shared-types';
+
+vi.mock('../../../../api/domains/clients', () => ({ postClientLogs: vi.fn(async () => undefined) }));
+vi.mock('../../../../api/http', () => ({ api: { get: vi.fn(), post: vi.fn() } }));
 
 vi.mock('idb', () => ({ openDB: vi.fn() }));
 
@@ -31,6 +35,8 @@ const view = async () => project(base, (await create().read()).operations);
 
 beforeEach(() => {
   stored = undefined;
+  vi.mocked(api.get).mockResolvedValue({ data: { registeredFseibans: [], laneRevisions: { x: 'l2' }, ...base.board, category: base.category } });
+  vi.mocked(api.post).mockImplementation(async () => ({ data: { siteKey: 's', serverTime: Date.now(), times: {} } }));
   const get = async () => structuredClone(stored);
   vi.mocked(openDB).mockResolvedValue({ get, transaction: () => ({
     store: { get, put: async (data: OutboxData) => { stored = structuredClone(data); } }, done: Promise.resolve()
@@ -126,14 +132,14 @@ it.each<PlanningBoardOperationRequest>([
   { operationType: 'arrival', payload: { ...ref, recorded: false } },
   { operationType: 'first-process-arrival', payload: { ...ref, state: 'arrived' } },
   { operationType: 'mount-timing', payload: { itemId: 'i', expectedCountingStartedAt: '2026-01-01T00:00:00Z', countingStartedAt: '2026-01-01T00:01:00Z' } }
-])('holds $operationType and its dependent after conflict across restart', async request => {
+])('finishes $operationType and its dependent after conflict across restart', async request => {
   await enqueue(request);
   await enqueue(completion(false));
   send.mockRejectedValueOnce({ response: { status: 409, data: { details: { conflict: { kind: 'version_conflict', origin: 'unknown' } } } } });
   await create().replay();
   await create().replay();
-  expect(send).toHaveBeenCalledOnce();
-  expect(stored!.operations.map(op => op.state)).toEqual(['conflict', 'pending']);
+  expect(stored!.operations).toEqual([]);
+  expect(send.mock.calls.at(-1)![0].operationType).toBe('completion');
 });
 
 it('advances unchanged item versions through arrival, cancellation and first-process writes', async () => {

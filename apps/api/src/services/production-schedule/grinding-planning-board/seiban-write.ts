@@ -1,7 +1,8 @@
+import { recordChanges } from './target-changes.js';
 import { readSeibanRegistrationDates } from '../grinding-planning-board-seiban-candidates.service.js';
 import { insertSeibansByDate } from './seiban-order.js';
 import { assertSeibanWriteRevision } from './seiban-write-revision.js';
-import { GRINDING_PLANNING_BOARD_PROCESSES, alternateOrderUnchanged, reorderAlternatePartKeys } from '@raspi-system/shared-types';
+import { boardTarget, movedBoardIds, GRINDING_PLANNING_BOARD_PROCESSES, alternateOrderUnchanged, reorderAlternatePartKeys } from '@raspi-system/shared-types';
 import { boardTransaction, type BoardOperation } from './board-transaction.js';
 import type { Prisma } from '@prisma/client';
 import type { GrindingPlanningBoardProcess, GrindingPlanningBoardSeibanOrderRequest, GrindingPlanningBoardSeibanChecksRequest, GrindingPlanningBoardSeibanChecksResponse } from '@raspi-system/shared-types';
@@ -21,13 +22,25 @@ export async function advanceVersion(client: Prisma.TransactionClient, state: Pl
 }
 
 async function saveProcesses(client: Prisma.TransactionClient, current: PlanningState,
-  changes: Partial<Record<GrindingPlanningBoardProcess, Partial<PlanningProcessState>>>): Promise<PlanningState> {
+  changes: Partial<Record<GrindingPlanningBoardProcess, Partial<PlanningProcessState>>>, movedIds?: string[]): Promise<PlanningState> {
   if (!Object.keys(changes).length) return current;
   const key = { csvDashboardId: PRODUCTION_SCHEDULE_DASHBOARD_ID, siteKey: current.siteKey };
   const states = { ...current.processStates };
   for (const process of GRINDING_PLANNING_BOARD_PROCESSES) {
     const patch = changes[process];
     if (!patch) continue;
+    const old = states[process], keys: string[] = [];
+    for (const [field, before, after] of [
+      ['order', old.seibanOrder, patch.seibanOrder],
+      ['checks', old.legacyUnchecked ? old.seibanOrder : old.uncheckedFseibans, patch.uncheckedFseibans],
+      ['alternate', old.alternatePartKeys, patch.alternatePartKeys]
+    ] as const) {
+      if (!after) continue;
+      const saved = new Set(after), previous = new Set(before);
+      const moved = field === 'checks' ? after.filter(id => !previous.has(id)) : movedBoardIds(before, after, movedIds);
+      for (const id of [...moved, ...before.filter(id => !saved.has(id))]) keys.push(boardTarget(field, id, process));
+    }
+    await recordChanges(client, current.siteKey, 'seiban', keys);
     await upsertProcessState(client, key, process, patch);
     states[process] = { ...states[process], ...patch, ...(patch.uncheckedFseibans ? { legacyUnchecked: false } : {}) };
   }
@@ -36,7 +49,7 @@ async function saveProcesses(client: Prisma.TransactionClient, current: Planning
 
 export async function saveSeibanOrderInTransaction(
   client: Prisma.TransactionClient, current: PlanningState, orders: Partial<Record<GrindingPlanningBoardProcess, string[]>>,
-  newUncheckedFseibans: readonly string[] = [], recheckedFseibans?: ReadonlySet<string>
+  newUncheckedFseibans: readonly string[] = [], recheckedFseibans?: ReadonlySet<string>, movedIds?: string[]
 ): Promise<PlanningState> {
   const changes: Partial<PlanningState['processStates']> = {};
   for (const process of GRINDING_PLANNING_BOARD_PROCESSES) {
@@ -56,7 +69,7 @@ export async function saveSeibanOrderInTransaction(
       alternatePartKeys: stateAlternatePartKeys(previous, new Set(nextOrder))
     };
   }
-  return saveProcesses(client, current, changes);
+  return saveProcesses(client, current, changes, movedIds);
 }
 
 export async function updateGrindingPlanningBoardSeibanChecks(params: GrindingPlanningBoardSeibanChecksRequest & { siteKey: string; alternateChange?: AlternateChange }, op?: BoardOperation): Promise<GrindingPlanningBoardSeibanChecksResponse> {
@@ -69,7 +82,7 @@ export async function updateGrindingPlanningBoardSeibanChecks(params: GrindingPl
         await assertSeibanWriteRevision(client, current, params);
         const save = (patch: Partial<PlanningProcessState>) => saveProcesses(client, current, {
           [params.process]: patch
-        });
+        }, params.alternateOrder?.movedIds);
         if (params.alternateOrder) {
           const previous = stateAlternatePartKeys(current);
           if (params.alternateOrder.expectedKeys && !alternateOrderUnchanged(previous, params.alternateOrder.expectedKeys)) {
@@ -132,7 +145,7 @@ export async function updateGrindingPlanningBoardSeibanOrder(params: GrindingPla
         const additions = requested.filter((fseiban) => !present.has(fseiban));
         if (additions.length > 0) insertSeibansByDate(nextOrder, additions, dates);
       }
-      const state = await saveSeibanOrderInTransaction(client, current, { [params.process]: nextOrder }, params.newUncheckedFseibans, params.recheckedFseibans);
+      const state = await saveSeibanOrderInTransaction(client, current, { [params.process]: nextOrder }, params.newUncheckedFseibans, params.recheckedFseibans, params.movedIds);
       // Commit the recheck and its retry checkpoint together.
       await saveImportProgress?.(client);
       const { seibanOrder, uncheckedFseibans, alternatePartKeys } = state.processStates[params.process];

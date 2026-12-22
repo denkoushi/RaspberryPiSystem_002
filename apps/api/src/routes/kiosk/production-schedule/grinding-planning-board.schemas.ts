@@ -68,6 +68,7 @@ const dueSchema = z.discriminatedUnion('kind', [
 const specialDueSchema = z.enum(['today', 'overnight']);
 
 export const overridesBodySchema = z.object({
+  movedIds: z.array(z.string().min(1).max(2_000)).max(2_000).optional(),
   entryOrder: z.literal(true).optional(),
   dueSource: grindingPlanningBoardDueSourceSchema,
   sourceRevision: sourceRevisionSchema,
@@ -136,6 +137,7 @@ const rankedItemsSchema = z.array(z.object({
   orderPinned: z.boolean().optional()
 })).min(1).max(GRINDING_PLANNING_BOARD_RESOURCE_ORDER_ITEM_LIMIT);
 export const resourceOrderBulkBodySchema = z.object({
+  movedIds: z.array(z.string().min(1).max(2_000)).max(GRINDING_PLANNING_BOARD_RESOURCE_ORDER_ITEM_LIMIT).optional(),
   dueSource: grindingPlanningBoardDueSourceSchema,
   scheduleSource: scheduleSourceSchema,
   sourceRevision: sourceRevisionSchema,
@@ -168,6 +170,7 @@ export const processSchema = z.preprocess(value => {
   return value;
 }, z.enum(GRINDING_PLANNING_BOARD_PROCESSES));
 export const orderBodySchema = z.object({
+  movedIds: expectedUncheckedFseibans,
   process: processSchema,
   sourceRevision: sourceRevisionSchema, expectedSeibanOrder: expectedUncheckedFseibans, expectedUncheckedFseibans,
   fseibans: z.array(z.string().min(1).max(100))

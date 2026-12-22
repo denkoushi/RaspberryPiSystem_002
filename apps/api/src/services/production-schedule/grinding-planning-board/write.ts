@@ -1,9 +1,10 @@
+import { orderChanges, recordChanges } from './target-changes.js';
 import { advanceVersion } from './seiban-write.js';
 import { changedOverrideValues, changedRankOverride, writeRankOverrides, type NextOverride } from './override-batch-write.js';
 import { resourceSeibanOrder, assertLaneRevisions, planningBarResource, savedPlanningLaneRevisions } from './lane-revisions.js';
 import { savedItemsWithLaterBars } from './saved-items.js';
 import { readOverrideLanes, type CheckedLanes } from './override-lanes.js';
-import { GRINDING_PLANNING_BOARD_RESOURCE_ORDER_ITEM_LIMIT, planningBoardRankBand, savedPlanningBoardAlternateRank } from '@raspi-system/shared-types';
+import { boardTarget, GRINDING_PLANNING_BOARD_RESOURCE_ORDER_ITEM_LIMIT, planningBoardRankBand, savedPlanningBoardAlternateRank } from '@raspi-system/shared-types';
 import { discoverSourceRows } from './write-source.js';
 import { assertWritablePlanningItemIds } from '../missing-standard-hours-process.js';
 import { clearedTestBarMount, hasPlanningTestBars, readPlanningLaneResource, readPlanningLanes, readPlanningTestBars, reorderPlanningTestBarLane } from './test-bars.js';
@@ -210,6 +211,19 @@ async function applyOverridesInTransaction(params: { strictLanes?: boolean; entr
   }
   if (!params.laneRevisions && legacyOrderCheck) assertBoardRevision(params.sourceRevision, current.state);
   if (lanes && (params.strictLanes || legacyOrderCheck)) assertLaneRevisions(params.laneRevisions, lanes.current, lanes.testBars, lanes.resources, lanes.category);
+  const changes: string[] = [];
+  for (const { request, next } of desired) {
+    const id = request.itemId, old = current.byItemId.get(id)!;
+    if (request.resourceCd !== undefined && (next.overrideResourceCd ?? old.originalResourceCd) !== old.effectiveResourceCd) changes.push(boardTarget('resourceCd', id));
+    if (request.due && (next.overrideDueDate ? ymd(next.overrideDueDate) : old.originalDueDate) !== old.effectiveDueDate) {
+      changes.push(boardTarget('due', id));
+    }
+    if (request.specialDue !== undefined && (old.specialDue?.kind ?? null) !== request.specialDue) changes.push(boardTarget('specialDue', id));
+    if (request.orderPinned !== undefined && !!old.orderPinned !== request.orderPinned) changes.push(boardTarget('pin', id));
+    if (request.entered !== undefined && !!old.entered !== request.entered) changes.push(boardTarget('entered', id));
+    if (!params.entryOrder && request.alternateRank !== undefined && old.alternateRank !== next.alternateRank) changes.push(boardTarget('order', id));
+  }
+  await recordChanges(params.client, params.siteKey, 'overrides', changes);
   const overrides = new Map(current.overrides);
   for (const update of desired) {
     const saved = await writeOverrideIfChanged(params.client, params.siteKey, update.request.itemId, update.currentOverride, update.next, update.inherited);
@@ -265,8 +279,10 @@ export async function updateGrindingPlanningBoardOverrides(params: GrindingPlann
     // snapshot before lockState waits, so a lane check could pass on stale overrides.
     const result = await boardTransaction(op, async (client) => {
       const applied = await applyOverridesInTransaction({ strictLanes: op?.operationType === 'overrides', dueSource: params.dueSource, pieceKeys, client, siteKey: params.siteKey, sourceRevision: params.sourceRevision, laneRevisions: params.laneRevisions, laneCategory: params.laneCategory, testRanks, entryOrder: params.entryOrder, requests, sourceRowIds, policy, workCalendarModeByResource });
+      let previousTests = applied.lanes?.testBars;
       if (testRanks.length) {
         const { testBars, nameUsedAt } = await readPlanningTestBars(client, params.siteKey), tests = new Map(testBars.map((item) => [item.itemId, item]));
+        previousTests = testBars;
         for (const request of testRanks) {
           const bar = tests.get(request.itemId);
           if (!bar || bar.isCompleted || bar.itemRevision !== request.itemRevision || bar.version !== request.overrideVersion) {
@@ -279,9 +295,19 @@ export async function updateGrindingPlanningBoardOverrides(params: GrindingPlann
             throw new ApiError(400, 'テスト加工の順番を指定してください', undefined, 'INVALID_TEST_BAR_RANK');
           }
           assertSamePlant(applied.current, normalizeProductionScheduleResourceCd(bar.resourceCd), resourceCd);
+          if (resourceCd !== bar.resourceCd) await recordChanges(client, params.siteKey, 'overrides', [boardTarget('resourceCd', bar.itemId)]);
           if (request.alternateRank !== bar.alternateRank || resourceCd !== bar.resourceCd) await client.productionScheduleGrindingPlanningBoardTestBar.update({
             where: { id: bar.itemId.slice(5) }, data: { alternateRank: request.alternateRank, resourceCd, version: { increment: 1 }, updatedAt: nameUsedAt.get(bar.itemId.slice(5)), ...(resourceCd !== bar.resourceCd ? clearedTestBarMount : {}) }
           });
+        }
+      }
+      if (params.entryOrder) {
+        const rows = [...applied.current.byItemId.values(), ...previousTests ?? []];
+        const ranks = params.items.filter(i => i.alternateRank != null);
+        for (const cd of new Set(ranks.map(i => i.resourceCd ?? planningBarResource(rows.find(r => r.itemId === i.itemId)!)))) {
+          const lane = ranks.filter(i => (i.resourceCd ?? planningBarResource(rows.find(r => r.itemId === i.itemId)!)) === cd);
+          const old = rows.filter(i => planningBarResource(i) === cd && lane.some(r => r.itemId === i.itemId)).sort((x,y) => (x.alternateRank ?? Infinity) - (y.alternateRank ?? Infinity));
+          await recordChanges(client, params.siteKey, 'entryOrder', orderChanges(old, lane.sort((x,y) => x.alternateRank! - y.alternateRank!).map(i => i.itemId), params.movedIds));
         }
       }
       const projectedItems = projectCurrentItems(applied.current, applied.overrides);
@@ -399,6 +425,7 @@ export async function updateGrindingPlanningBoardResourceOrder(params: {
         return { sourceRevision: boardRevision(lockedState), laneRevisions: params.laneRevisions && savedPlanningLaneRevisions(current, current.byItemId.values(), testBars, [resource], params.laneCategory), items: ordered.filter((item) => !excluded.has(item.fseiban)) };
       }
 
+      await recordChanges(client, params.siteKey, 'resource-order', [boardTarget('order', source.itemId)]);
       const bandItems = ordered.filter((item) => planningBoardRankBand(item, true) === sourceSpecialDueBand);
       if (bandItems.length > MAX_ALTERNATE_RANK) throw new ApiError(400, '資源CD内のアイテム数が上限を超えています', undefined, 'RESOURCE_ORDER_LIMIT_EXCEEDED');
       const changed = bandItems.flatMap((item, index) => changedRankOverride(params.siteKey, current.overrides, item.itemId, item.parentItemId, index + 1) ?? []);
@@ -492,6 +519,7 @@ async function saveGrindingPlanningBoardResourceOrderBulk(params: { siteKey: str
       }) : sourceRows.values())].sort();
       if (!fullPane) await lockPlanningSourceRows(client, rowsToLock);
       let current = fullPane ?? await resolveCurrentProjectionInTransaction({ dueSource: params.dueSource, client, siteKey: params.siteKey, sourceRowIds: rowsToLock, itemIds, policy });
+      const priorItems = current.byItemId;
       if (move) {
         const applied = await applyOverridesInTransaction({ lockedCurrent: current, dueSource: params.dueSource, pieceKeys, client,
           siteKey: params.siteKey, sourceRevision: params.sourceRevision, requests: [move], sourceRowIds: sourceRows, policy, workCalendarModeByResource: new Map() });
@@ -510,7 +538,10 @@ async function saveGrindingPlanningBoardResourceOrderBulk(params: { siteKey: str
           throw new ApiError(409, '同じ資源CDの中でのみ並べ替えできます', undefined, 'RESOURCE_ORDER_PANE_MISMATCH');
         }
       }
+      const before = sortGrindingPlanningBoardProjectionItems(itemIds.map(id => priorItems.get(id)!).filter(i => planningBarResource(i) === resource),
+        resourceSeibanOrder(state, policy)(resource), 'resource', 'alternate');
       const pins = new Map(params.items.map(({ itemId, orderPinned }: { itemId: string; orderPinned?: boolean }) => [itemId, orderPinned]));
+      await recordChanges(client, params.siteKey, 'resource-order/bulk', orderChanges(before, itemIds, move ? [move.itemId] : params.movedIds, pins));
       const changed = rankedItemIds.flatMap((itemId, index) =>
         changedRankOverride(params.siteKey, current.overrides, itemId, current.byItemId.get(itemId)?.parentItemId, index + 1, pins.get(itemId)) ?? []);
       const overrides = await writeRankOverrides(client, current.overrides, changed);

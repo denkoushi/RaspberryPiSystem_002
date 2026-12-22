@@ -231,9 +231,9 @@ describe('cutting resource and alternate checks', () => {
     expect(button('C b 099を下へ')).toBeDisabled();
     expect(screen.queryByRole('button', { name: /C a 022を[上下]へ/ })).toBeNull();
     fireEvent.click(button('C c 022を上へ'));
-    expect(cutting.onAlternateOrder).toHaveBeenLastCalledWith([c, d, b], [d, c, b]);
+    expect(cutting.onAlternateOrder).toHaveBeenLastCalledWith([c, d, b], [d, c, b], [c]);
     fireEvent.click(button('C c 022を下へ'));
-    expect(cutting.onAlternateOrder).toHaveBeenLastCalledWith([d, b, c], [d, c, b]);
+    expect(cutting.onAlternateOrder).toHaveBeenLastCalledWith([d, b, c], [d, c, b], [c]);
     view.rerender(<PlanningBoardSeibanDrawer {...values} cutting={cutting} orderBusy />);
     expect(button('C c 022を下へ')).toBeDisabled();
     expect(button('C c 022を上へ')).toBeDisabled();

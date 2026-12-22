@@ -18,7 +18,7 @@ import type { PartMeasurementTemplateItemDto } from '../../../features/part-meas
 
 const scan = vi.hoisted(() => ({ text: 'MO:２４１２２１０００９' }));
 const api = vi.hoisted(() => ({
-  employees: vi.fn(), schedule: vi.fn(), sessions: vi.fn(), detail: vi.fn(), authenticate: vi.fn(), autosave: vi.fn(),
+  employees: vi.fn(), resources: vi.fn(), schedule: vi.fn(), sessions: vi.fn(), detail: vi.fn(), authenticate: vi.fn(), autosave: vi.fn(),
   post: vi.fn(), update: vi.fn(), complete: vi.fn()
 }));
 
@@ -46,7 +46,7 @@ vi.mock('../../../api/client', async importOriginal => ({
   getSelfInspectionSession: api.detail,
   getSelfInspectionRegistrationPolicy: async () => ({ requireMeasuringInstrumentTag: false }),
   getKioskProductionSchedule: api.schedule,
-  getKioskProductionScheduleResources: async () => ({ resourceItems: [], resourceNameMap: {} }),
+  getKioskProductionScheduleResources: api.resources,
   authenticateSelfInspectionMeasurementActor: api.authenticate,
   upsertSelfInspectionDraftEntry: api.autosave
 }));
@@ -86,7 +86,7 @@ const scheduleRow = {
   id: 'row', rowData: { ProductNo: session.productNo, FSIGENCD: '581', FHINCD: 'SH-01', FSEIBAN: session.fseiban },
   selfInspectionTemplateId: 'drawing', selfInspectionEntryPath: kioskSelfInspectionSessionPath('one')
 };
-const button = (name: string) => screen.getByRole('button', { name });
+const button = (name: string | RegExp) => screen.getByRole('button', { name });
 const press = (name: string) => fireEvent.click(button(name));
 function List() {
   const [plant, setPlant] = useKioskPlant();
@@ -112,6 +112,7 @@ beforeEach(() => {
   ]);
   api.sessions.mockImplementation(async ({ status }) => ({ sessions: status === 'in_progress'
     ? [session, { ...session, id: 'two', productNo: '2412180031', fhincd: 'AX-02' }] : [] }));
+  api.resources.mockResolvedValue({ resourceItems: [], resourceNameMap: {} });
   api.schedule.mockResolvedValue({ rows: [scheduleRow], hasMore: false });
   api.detail.mockResolvedValue(session);
   api.autosave.mockResolvedValue(draft);
@@ -156,12 +157,76 @@ it.each([
 ])('%sの仕掛中の行から直接入力に進み、その工場の製造部機械課だけを表示する', async (plant, worker, other) => {
   mount();
   press(plant);
-  fireEvent.click(await screen.findByRole('button', { name: '2412210009' }));
+  fireEvent.click(await screen.findByRole('button', { name: /2412210009/ }));
   expect(screen.queryByRole('dialog', { name: '検査方法を選択' })).toBeNull();
   expect(await screen.findByRole('button', { name: worker })).toBeInTheDocument();
   expect(api.detail).toHaveBeenCalledWith('one', expect.anything());
   expect(screen.queryByRole('button', { name: other })).toBeNull();
   expect(screen.queryByRole('button', { name: '鈴木' })).toBeNull();
+});
+
+it('資源ボタンで仕掛中の一覧を絞り、機種名は半角で出す', async () => {
+  api.sessions.mockImplementation(async ({ status }) => ({ sessions: status === 'in_progress' ? [
+    { ...session, machineName: 'ＤＦＬ７１６１（高精度２）' },
+    { ...session, id: 'two', productNo: '2412180031', fhincd: 'AX-02', resourceCd: '033' },
+    { ...session, id: 'three', productNo: '2412180032', fhincd: 'AX-03', resourceCd: '033' }
+  ] : [] }));
+  mount();
+  expect(await screen.findByText('DFL7161(高精度2)')).toBeInTheDocument();
+  expect(button('すべて 3')).toHaveAttribute('aria-pressed', 'true');
+  press('033 2');
+  expect(screen.queryByText('SH-01')).toBeNull();
+  expect(screen.getByText('AX-03')).toBeInTheDocument();
+  expect(button('581 1')).toBeInTheDocument();
+  press('033 2');
+  expect(screen.getByText('SH-01')).toBeInTheDocument();
+  press('581 1');
+  expect(screen.queryByText('AX-02')).toBeNull();
+  press('クリア');
+  expect(screen.getByText('AX-02')).toBeInTheDocument();
+  press('033 2');
+  fireEvent.click(screen.getByRole('textbox', { name: '製造order / 製番 / 品番' }));
+  press('2');
+  press('1字消す');
+  expect(await screen.findByText('SH-01')).toBeInTheDocument();
+  press('クリア');
+  expect(api.schedule).not.toHaveBeenCalled();
+});
+
+it('一覧の行に資源の名称、状態、測定者、進みを出し、検索しても変わらない', async () => {
+  api.resources.mockResolvedValue({ resourceItems: [], resourceNameMap: { 581: ['横型加工機'] } });
+  api.sessions.mockImplementation(async ({ status }) => ({ sessions: status === 'in_progress' ? [
+    { ...session, completedEntryCount: 2, participantEmployeeNames: ['佐藤', '田中'] },
+    { ...session, id: 'two', productNo: '2412180031', resourceCd: '033' }
+  ] : [] }));
+  mount();
+  const measured = await screen.findByRole('button', { name: /2412210009/ });
+  await waitFor(() => expect(measured).toHaveTextContent('横型加工機'));
+  for (const text of ['測定中', '佐藤 他1', '2/5']) expect(measured).toHaveTextContent(text);
+  const untouched = button(/2412180031/);
+  expect(untouched).toHaveTextContent('未測定');
+  expect(within(untouched).getAllByText('033')).toHaveLength(1);
+  api.schedule.mockResolvedValue({ rows: [{ ...scheduleRow, selfInspectionStatus: 'in_progress' }], hasMore: false });
+  fireEvent.click(screen.getByRole('textbox', { name: '製造order / 製番 / 品番' }));
+  press('S');
+  press('H');
+  await waitFor(() => expect(api.schedule).toHaveBeenCalled());
+  await waitFor(() => expect(screen.getAllByRole('button', { name: /2412210009/ })).toHaveLength(1));
+  for (const text of ['測定中', '佐藤 他1', '2/5']) expect(button(/2412210009/)).toHaveTextContent(text);
+  api.sessions.mockImplementation(async ({ status }) => ({ sessions: status === 'in_progress'
+    ? [{ ...session, completedEntryCount: 4, participantEmployeeNames: ['佐藤'] }] : [] }));
+  fireEvent.click(button('仙台'));
+  await waitFor(() => expect(button(/2412210009/)).toHaveTextContent('4/5'));
+});
+
+it('仕掛中の一覧に無い検査は、検索結果で段階を決めつけない', async () => {
+  api.sessions.mockResolvedValue({ sessions: [] });
+  api.schedule.mockResolvedValue({ rows: [{ ...scheduleRow, selfInspectionStatus: 'in_progress' }], hasMore: false });
+  mount();
+  fireEvent.click(screen.getByRole('textbox', { name: '製造order / 製番 / 品番' }));
+  press('S');
+  press('H');
+  expect(await screen.findByRole('button', { name: /2412210009/ })).toHaveTextContent('仕掛中');
 });
 
 it('選択した工場の機械課が0人なら全社員を表示する', async () => {
@@ -217,7 +282,7 @@ it('スキャンで複数の資源が該当するときは自動で選ばない'
   mount();
   press('製造order・製番・品番をスキャン');
   press('scan');
-  await screen.findByText('582');
+  await screen.findByRole('button', { name: '582 1' });
   expect(screen.queryByRole('dialog')).toBeNull();
 });
 
@@ -393,7 +458,7 @@ it('同じタブで仙台へ切り替えると一覧と詳細を仙台の区分�
   tabletResponses();
   mountTablet();
   fireEvent.click(await screen.findByRole('button', { name: '仙台' }));
-  fireEvent.click(await screen.findByRole('button', { name: session.productNo }));
+  fireEvent.click(await screen.findByRole('button', { name: /2412210009/ }));
   await screen.findByRole('button', { name: '佐藤' });
   expect(db.has('self-inspection:tablet:sendai:list:in_progress:')).toBe(true);
   expect(db.has('self-inspection:tablet:sendai:session:one:false')).toBe(true);

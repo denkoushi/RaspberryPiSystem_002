@@ -211,11 +211,10 @@ describe('KioskAssemblyPage thumbnail references', () => {
     const apiGet = vi.spyOn(api, 'get').mockImplementation(async () => ({ data: new Blob(['image']) }) as never);
     let sequence = 0;
     const revokeObjectURL = vi.fn();
-    vi.stubGlobal('URL', {
-      ...globalThis.URL,
+    vi.stubGlobal('URL', Object.assign(class extends URL {}, {
       createObjectURL: vi.fn(() => `blob:thumbnail-${sequence++}`),
       revokeObjectURL
-    });
+    }));
     const view = renderPage();
     await screen.findByText('手順書0');
     // findBy は一覧が DOM に出た時点で解決するが、各サムネイルの IntersectionObserver は

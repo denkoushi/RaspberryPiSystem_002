@@ -1,10 +1,12 @@
+vi.mock('../../../../api/domains/clients', () => ({ postClientLogs: vi.fn(async () => undefined) }));
+import { boardTarget } from '@raspi-system/shared-types';
 import { openDB } from 'idb';
 import { beforeEach, expect, it, vi } from 'vitest';
 
 import { api } from '../../../../api/http';
 
 import { sendAdvanced } from './planningBoardAdvancedReplay';
-import { createPlanningBoardOutbox, PlanningBoardOutboxPreconditionError, project, projectCapacity, projectGroups, scopeKey } from './planningBoardOutbox';
+import { createPlanningBoardOutbox, PlanningBoardOutboxPreconditionError, project, scopeKey } from './planningBoardOutbox';
 import { projectMinutes } from './planningBoardOutboxPieces';
 import { projectDueDetail, projectPairs, pruneTestBars, resolveAliases } from './planningBoardOutboxTestBars';
 
@@ -12,7 +14,7 @@ import type { Confirmed, OutboxData, Result } from './planningBoardOutbox';
 import type { PlanningBoardOperation, PlanningBoardOperationRequest, GrindingPlanningBoardTestBar } from '@raspi-system/shared-types';
 
 vi.mock('idb', () => ({ openDB: vi.fn() }));
-vi.mock('../../../../api/http', () => ({ api: { put: vi.fn(), post: vi.fn(), delete: vi.fn() } }));
+vi.mock('../../../../api/http', () => ({ api: { get: vi.fn(), put: vi.fn(), post: vi.fn(), delete: vi.fn() } }));
 const base = { devicePartition: 'd', siteKey: 's', plant: 'sendai', category: 'cutting', scheduleSource: 'both',
   board: { siteKey: 's', sourceRevision: 's0', registeredFseibans: ['S'], resources: ['A'], testBars: [],
     laneRevisions: { A: '0' }, items: [{ itemId: 'i', sourceRowId: 'r', fseiban: 'S', itemRevision: 'v1', version: 1, originalDueDate: '2099-01-01' }] } } as unknown as Confirmed;
@@ -28,6 +30,12 @@ const view = async () => {
 };
 beforeEach(() => {
   stored = undefined;
+  vi.mocked(api.get).mockImplementation(async path => ({ data: path.endsWith('/resource-minutes')
+    ? { siteKey: 's', values: [{ resourceCd: 'A', fhincd: 'F', perUnitMinutes: 99, setupMinutes: 1 }] }
+    : path.endsWith('/pairs') ? { pairs: [{ id: 'other', firstPartCode: 'a', secondPartCode: 'c' }] }
+    : path.endsWith('/due-detail') ? { scopeRevision: 'new', sourceGenerationToken: 'g' }
+    : { ...base.board, category: 'cutting', items: [] } }));
+  vi.mocked(api.post).mockResolvedValue({ data: { siteKey: 's', serverTime: Date.now(), times: {} } });
   const get = async () => structuredClone(stored);
   vi.mocked(openDB).mockResolvedValue({ get, close: vi.fn(), transaction: () => ({
     store: { get, put: async (data: OutboxData) => { stored = structuredClone(data); } }, done: Promise.resolve()
@@ -62,18 +70,19 @@ it('saves the selected due scope and sends its original snapshot with the operat
   });
   await open().replay();
   expect(api.put).toHaveBeenCalledWith(expect.stringContaining('/S/due-scope'), expect.objectContaining({ scopeRevision: 'v' }),
-    { headers: { 'x-planning-board-operation-id': send.mock.calls[0][0].operationId } });
+    { headers: expect.objectContaining({ 'x-planning-board-operation-id': send.mock.calls[0][0].operationId }) });
   expect((await view()).items[0].effectiveDueDate).toBe(due.payload.dueDate);
   expect(stored?.operations).toHaveLength(0);
 });
 
-it.each([due, pair, remove])('holds a stale $operationType for comparison', async request => {
+it.each([due, pair, remove])('automatically cancels stale $operationType with no trusted times', async request => {
   await enqueue(request);
   send.mockRejectedValueOnce({ response: { status: 409, data: { details: { conflict: { kind: 'version_conflict', origin: 'other_terminal' } } } } });
   await open().replay();
   await open().replay();
   expect(send).toHaveBeenCalledTimes(1);
-  expect(stored?.operations[0]).toMatchObject({ state: 'conflict', conflict: { origin: 'other_terminal' } });
+  expect(stored?.operations).toEqual([]);
+  expect(stored?.decisions?.[0].action).toBe('cancel');
 });
 
 it('projects membership and rewrites both expected IDs before a queued removal', async () => {
@@ -126,7 +135,7 @@ it('recovers a lost create, then advances aliases, lane guards, versions and und
   await enqueue({ operationType: 'test-bar/completion', payload: { ...edit, intent: 'incomplete' } });
   await enqueue({ operationType: 'test-bar/create', payload: { ...create, tempId: 'local-b', afterItem: ref } });
   const second = { ...ref, itemId: 'test:local-b', itemRevision: 'test:local-b:1' };
-  await enqueue({ operationType: 'resource-order/bulk', payload: { ...guard, resourceCd: 'A', items: [second, ref] } });
+  await enqueue({ operationType: 'resource-order/bulk', payload: { ...guard, resourceCd: 'A', movedIds: [ref.itemId], items: [second, ref] } });
   await enqueue({ operationType: 'resource-order', payload: { ...guard, ...ref, targetItemId: second.itemId,
     targetItemRevision: second.itemRevision, targetOverrideVersion: 1, placement: 'before' } });
   await enqueue({ operationType: 'rank', payload: { ...guard, ...ref, alternateRank: 1 } });
@@ -166,7 +175,7 @@ it('recovers a lost create, then advances aliases, lane guards, versions and und
   const sent = send.mock.calls.slice(1).map(([op]) => op.payload);
   expect(sent[2]).toMatchObject({ id: 'server-1', expectedVersion: 2, partName: 'local-a' });
   expect(sent[6]).toMatchObject({ afterItem: { itemId: 'test:server-1', overrideVersion: 6 } });
-  expect(sent[7]).toMatchObject({ items: [{ itemId: 'test:server-7' }, { itemId: 'test:server-1' }] });
+  expect(sent[7]).toMatchObject({ movedIds: ['test:server-1'], items: [{ itemId: 'test:server-7' }, { itemId: 'test:server-1' }] });
   expect(sent[8]).toMatchObject({ itemId: 'test:server-1', targetItemId: 'test:server-7' });
   expect(sent[9]).toMatchObject({ itemId: 'test:server-1' });
   expect(sent[11]).toMatchObject({ restoreAfterItemId: 'test:server-7', expectedVersion: 7 });
@@ -253,6 +262,8 @@ it('holds create undo against another terminal edit rather than adopting the ref
   send.mockRejectedValueOnce({ response: { status: 409, data: { details: { conflict: { kind: 'version_conflict', origin: 'other_terminal' } } } } });
   await open().replay();
   expect(stored?.operations[0]).toMatchObject({ state: 'conflict', payload: { id: 'server', expectedVersion: 1 } });
+  await open().replay();
+  expect(stored?.operations).toEqual([]);
 });
 
 it('filters unrelated bars on delete and restores a tombstone after reload and another queued write', async () => {
@@ -302,7 +313,7 @@ it.each(changes)('restores $operationType and blocks dependent writes through co
       saved.operationType === 'piece/ops-clear' || saved.operationType === 'piece/ops-configure') {
     await sendAdvanced(saved, 's0');
     expect(method).toHaveBeenLastCalledWith(expect.stringContaining(saved.operationType.replace('piece/', 'pieces/').replace('ops-', 'ops/')),
-      expect.any(Object), { headers: { 'x-planning-board-operation-id': saved.operationId } });
+      expect.any(Object), { headers: expect.objectContaining({ 'x-planning-board-operation-id': saved.operationId }) });
   }
   await expect(enqueue({ operationType: 'piece/completion', payload: done }, ['i'])).rejects.toThrow();
   send.mockRejectedValueOnce({ response: { status: 409, data: { errorCode: 'STALE_SESSAKU_PIECES' } } });
@@ -311,6 +322,7 @@ it.each(changes)('restores $operationType and blocks dependent writes through co
   await expect(enqueue({ operationType: 'piece/op-completion', payload: { ...done, opNo: 1 } }, ['i'])).rejects.toThrow();
   await open().replay();
   expect(send).toHaveBeenCalledTimes(1);
+  expect(stored?.operations).toEqual([]);
 });
 it('projects piece completion and undo after reopening and advances by exact item ID', async () => {
   await enqueue({ operationType: 'piece/completion', payload: done }, ['i']);
@@ -456,121 +468,68 @@ it('commits configured minutes and operation IDs together with the piece respons
   expect((await open().read()).resourceMinutes?.s).toEqual(resourceMinutes);
 });
 
-const capacity = { settingsVersion: 0, dailyHoursByResource: {}, runsThroughBreaksResources: [] };
-const source = { operationType: 'resource-minutes/source' as const, payload: { resourceCd: 'A', source: 'own' as const, expectedSettingsVersion: 0 } };
-const group = { operationType: 'same-model-resource-groups' as const, payload: { groups: [{ resourceCds: ['A', 'B'] }], expectedSettingsVersion: 0 } };
-const savedGroups = { siteKey: 's', settingsVersion: 0, resources: [], groups: [] };
-const savedMinutes = { siteKey: 's', settingsVersion: 0, values: [], ownSourceResourceCds: [] };
-
-it('restores site settings after reopening and advances only unsent matching versions', async () => {
-  await open().saveCapacity('s', capacity);
-  await open().saveMinutes(savedMinutes);
-  await open().saveGroups(savedGroups);
-  for (const resourceCd of ['A', 'B']) await enqueue({ operationType: 'resource-capacity',
-    payload: { resourceCd, dailyHours: 10, runsThroughBreaks: true, unitSplitEnabled: true, expectedSettingsVersion: 0 } }, [resourceCd]);
-  await enqueue(group, ['A']);
-  await enqueue(source, ['A']);
-  await enqueue(source, ['A']);
-  await open().saveCapacity('s', { ...capacity, settingsVersion: 10 });
-  await open().saveGroups({ ...savedGroups, settingsVersion: 10 });
-  const data = await open().read();
-  expect(projectCapacity(data.resourceCapacity!.s, data.operations)).toMatchObject({ settingsVersion: 0,
-    dailyHoursByResource: { A: 10, B: 10 }, runsThroughBreaksResources: ['A', 'B'], unitSplitEnabledByResource: { A: true, B: true } });
-  expect(projectGroups(data.sameModelResourceGroups!.s, data.operations)).toMatchObject({ groups: group.payload.groups, settingsVersion: 0 });
-  expect(projectMinutes(data.resourceMinutes!.s, data.operations).ownSourceResourceCds).toEqual(['A', 'B']);
-  expect(await view()).toEqual(base.board);
-  const put = vi.mocked(api.put);
-  for (const response of [{ ...capacity, settingsVersion: 1 }, { ...capacity, settingsVersion: 2 },
-    { ...savedGroups, settingsVersion: 1, groups: group.payload.groups, resourceMinutes: { ...savedMinutes, settingsVersion: 1, previousSettingsVersion: 0 } },
-    { ...savedMinutes, settingsVersion: 2 }, { ...savedMinutes, settingsVersion: 3 }]) put.mockResolvedValueOnce({ data: response });
-  send.mockImplementation(op => sendAdvanced(op as Parameters<typeof sendAdvanced>[0], 's0'));
+async function resolveWith(board: Confirmed['board'], times: Record<string, number>, detail?: unknown) {
+  Object.assign(stored!.operations[0], { state: 'conflict', operatedAt: 20 });
+  vi.mocked(api.get).mockResolvedValueOnce({ data: { ...board, category: 'cutting' } });
+  if (detail) vi.mocked(api.get).mockResolvedValueOnce({ data: detail });
+  vi.mocked(api.post).mockImplementationOnce(async (_, body) => ({ data: { siteKey: 's', serverTime: Date.now(),
+    times: Object.fromEntries(Object.entries(times).filter(([key]) => (body as { keys: string[] }).keys.includes(key))) } }));
+  send.mockResolvedValue({ ...guard, items: [] });
   await open().replay();
-  expect(send.mock.calls.map(([op]) => op.expected.expectedSettingsVersion)).toEqual([0, 1, 0, 1, 2]);
-  expect((await open().read()).operations).toEqual([]);
-  expect(stored?.resourceMinutes?.s.settingsVersion).toBe(3);
+  expect(stored!.operations).toEqual([]);
+}
+
+it.each(['name','delete'] as const)('compares test bar %s against independent minutes and order', async action => {
+  const bar = { ...ref, kind: 'test', minutes: 10, version: 1, resourceCd: 'A', partName: 'old' } as GrindingPlanningBoardTestBar;
+  const board = { ...base.board, testBars: [bar] };
+  await open().enqueue({ ...base, board, targetIds: [ref.itemId], operationType: action === 'name' ? 'test-bar/name' : 'test-bar/delete',
+    payload: { ...guard, id: 'local-a', expectedVersion: 1, partName: 'new' } });
+  await resolveWith({ ...board, testBars: [{ ...bar, minutes: 40, version: 2 }] }, {
+    [boardTarget('test-bar', bar.itemId, 'minutes')]: 30, [boardTarget('test-bar', bar.itemId, 'name')]: 10 });
+  if (action === 'name') {
+    expect(send.mock.calls[0][0].payload).toMatchObject({ partName: 'new', expectedVersion: 2 });
+    expect(send.mock.calls[0][1].testBars![0].minutes).toBe(40);
+  } else {
+    expect(send).not.toHaveBeenCalled();
+    expect(stored!.decisions![0].comparisons[0].serverTime).toBe(30);
+  }
 });
 
-it.each(['STALE_PLANNING_BOARD_SETTINGS', 'SAME_MODEL_MINUTES_CONFLICT'])('holds regrouping dependants after %s', async errorCode => {
-  await enqueue(group, ['A']);
-  await enqueue(source, ['B']);
-  await expect(enqueue({ operationType: 'resource-minutes/value', payload: minutes }, ['F'])).rejects.toThrow('保存中…');
-  await expect(enqueue(configure, ['i'])).rejects.toThrow('保存中…');
-  await enqueue({ operationType: 'piece/completion', payload: { ...done, fhincd: 'other' } }, ['j']);
-  await enqueue(group, ['B']);
-  const details = { fhincds: ['F'], values: { F: { A: { perUnitMinutes: 3, setupMinutes: 0,
-    ops: [{ opNo: 1, minutes: 3, setupMinutes: null }] } } } };
-  send.mockRejectedValue({ response: { status: 409, data: { errorCode, details } } });
-  await open().replay();
-  await open().replay();
-  expect(send).toHaveBeenCalledTimes(1);
-  expect(stored?.operations.map(op => op.state)).toEqual([errorCode.startsWith('STALE') ? 'conflict' : 'failed', 'pending', 'pending', 'pending']);
-  expect((await open().read()).operations[0].sameModelConflict).toEqual(errorCode.startsWith('STALE') ? undefined : details);
+it.each(['completion','split'] as const)('keeps piece A %s after piece B completes', async action => {
+  const items = ['a','b'].map(id => ({ ...changed, itemId: 'piece:' + id, pieceId: id, isCompleted: false, pieceSetVersion: 1, quantity: 2 }));
+  const board = { ...base.board, items };
+  const request: PlanningBoardOperationRequest = action === 'completion'
+    ? { operationType: 'piece/completion', payload: { ...done, itemId: 'piece:a', pieceId: 'a' } }
+    : { operationType: 'piece/split', payload: { ...piece, targetPieceId: 'a', quantities: [1,1] } };
+  await open().enqueue({ ...base, board, ...request, targetIds: ['piece:a'] });
+  await resolveWith({ ...board, items: items.map(i => ({ ...i, isCompleted: i.pieceId === 'b', pieceSetVersion: 2 })) },
+    { [boardTarget('completion','piece:b')]: 30 });
+  expect(send.mock.calls[0][0].payload).toMatchObject({ expectedPieceSetVersion: 2, itemRevision: 'v2' });
+  expect(send.mock.calls[0][1].items[1].isCompleted).toBe(true);
 });
 
-it.each([0, 4])('advances source only from the proven implicit own baseline %i', async previousSettingsVersion => {
-  await enqueue({ operationType: 'resource-minutes/value', payload: minutes }, ['F']);
-  await enqueue(source, ['A']);
-  send.mockResolvedValueOnce({ sourceRevision: 's0', items: [], minutesResult: { ...savedMinutes, previousSettingsVersion, settingsVersion: previousSettingsVersion + 1 } })
-    .mockRejectedValueOnce({ response: { status: 409, data: { errorCode: 'STALE_PLANNING_BOARD_SETTINGS' } } });
-  await open().replay();
-  expect(stored?.operations[0].expected.expectedSettingsVersion).toBe(previousSettingsVersion === 0 ? 1 : 0);
+it.each(['other scope','item gone','piece split','individual','clear all','same scope','unrecorded change'])('checks due dates for %s', async scenario => {
+  const clear = scenario === 'clear all', individual = scenario === 'individual';
+  const scope = clear ? { kind: 'seiban' as const } : { kind: 'processing' as const, processingType: 'X' };
+  await enqueue({ ...due, payload: { ...due.payload, scope, dueDate: clear ? '' : due.payload.dueDate,
+    scopeDates: { seiban: null, 'processing:X': null, 'processing:Y': null } } }, ['r']);
+  const applies = ['other scope','item gone','piece split'].includes(scenario);
+  const board = scenario === 'unrecorded change' ? { ...base.board, items: [{ ...changed, effectiveDueDate: '2099-03-04' }] }
+    : scenario === 'item gone' ? { ...base.board, items: [] }
+    : scenario === 'piece split' ? { ...base.board, items: base.board.items.map(i => ({ ...i, itemId: 'piece:new' })) } : base.board;
+  await resolveWith(board, {
+    [boardTarget('due-scope', 'processing:Y', 'S')]: 30,
+    ...(scenario === 'same scope' ? { [boardTarget('due-scope', 'processing:X', 'S')]: 25 } : {}),
+    ...(individual ? { [boardTarget('due', 'i')]: 31 } : {})
+  }, { scopeRevision: applies ? 'next' : 'v', sourceGenerationToken: 'g', alternate: {
+    dueDate: null, processingTypeDueDates: [{ processingType: 'X', dueDate: null }, { processingType: 'Y', dueDate: '2099-12-31' }] } });
+  expect(send).toHaveBeenCalledTimes(applies ? 1 : 0);
+  if (clear) expect(stored!.decisions![0].comparisons).toContainEqual(expect.objectContaining({ serverTime: 30, accepted: false }));
 });
 
-const configure = { operationType: 'piece/ops-configure' as const, payload: { ...item, resourceCd: 'A', minutes: [4],
-  expectedSettingsVersion: 0, expectedMinutes: null, expectedOpIds: [] } };
-const valueWrite = { operationType: 'resource-minutes/value' as const, payload: minutes };
-
-it.each([source, group, valueWrite, configure])('holds mount timing behind $operationType', async request => {
-  await enqueue(request, ['A']);
-  await enqueue({ operationType: 'mount-timing', payload: { itemId: 'j', expectedCountingStartedAt: '2026-01-01T00:00:00Z',
-    countingStartedAt: '2026-01-01T00:01:00Z' } }, ['j']);
-  send.mockRejectedValueOnce({ response: { status: 409, data: { errorCode: 'STALE_PLANNING_BOARD_SETTINGS' } } });
-  await open().replay();
-  expect(send).toHaveBeenCalledTimes(1);
-  expect(stored?.operations[1].state).toBe('pending');
-});
-
-it.each([valueWrite, configure])('advances only source scope for $operationType and retains piece baselines', async next => {
-  await enqueue(source, ['A']);
-  await enqueue(next, ['F']);
-  await enqueue(group, ['B']);
-  send.mockResolvedValueOnce({ sourceRevision: 's0', items: [], minutesResult: { ...savedMinutes, settingsVersion: 1 } })
-    .mockRejectedValueOnce({ response: { status: 409, data: { errorCode: 'STALE_PLANNING_BOARD_SETTINGS' } } });
-  await open().replay();
-  expect(send.mock.calls[1][0].expected).toMatchObject({ expectedSettingsVersion: 1, expectedMinutes: null, expectedOpIds: [] });
-  expect(send.mock.calls[1][0].payload).toMatchObject({ expectedSettingsVersion: 1 });
-  expect(stored?.operations[1].expected.expectedSettingsVersion).toBe(0);
-});
-
-it('advances an independent part after implicit own creation', async () => {
-  await enqueue(valueWrite, ['F']);
-  await enqueue({ ...configure, payload: { ...configure.payload, fhincd: 'G' } }, ['i']);
-  send.mockResolvedValueOnce({ sourceRevision: 's0', items: [], minutesResult: { ...savedMinutes, previousSettingsVersion: 0, settingsVersion: 1 } })
-    .mockRejectedValueOnce({ response: { status: 409, data: { errorCode: 'STALE_PLANNING_BOARD_SETTINGS' } } });
-  await open().replay();
-  expect(send.mock.calls[1][0].expected).toMatchObject({ expectedSettingsVersion: 1, expectedPieceSetVersion: 1 });
-});
-
-it.each([valueWrite, group])('replays a late draft after accepted $operationType', async prior => {
-  await enqueue(prior, ['A']);
-  const minutesResult = { ...savedMinutes, previousSettingsVersion: 0, settingsVersion: 1 };
-  send.mockResolvedValueOnce({ sourceRevision: 's0', items: [], minutesResult,
-    groupsResult: prior === group ? { ...savedGroups, groups: group.payload.groups, settingsVersion: 1 } : undefined });
-  await open().replay();
-  expect(stored?.operations).toEqual([]);
-
-  await enqueue({ ...valueWrite, payload: { ...minutes, fhincd: 'G' } }, ['G']);
-  if (prior === group) send.mockRejectedValueOnce({ response: { status: 409, data: { errorCode: 'STALE_PLANNING_BOARD_SETTINGS' } } });
-  else send.mockResolvedValueOnce({ sourceRevision: 's0', items: [], minutesResult: { ...minutesResult, previousSettingsVersion: 1 } });
-  await open().replay();
-  const expectedSettingsVersion = prior === group ? 0 : 1;
-  expect(send.mock.calls[1][0]).toMatchObject({ payload: { expectedSettingsVersion }, expected: { expectedSettingsVersion } });
-  expect(stored?.operations.map(op => op.state)).toEqual(prior === group ? ['conflict'] : []);
-});
-
-it('ignores capacity edits from another site', async () => {
-  await enqueue({ operationType: 'resource-capacity', payload: { resourceCd: 'A', dailyHours: 10,
-    runsThroughBreaks: true, unitSplitEnabled: true, expectedSettingsVersion: 0 } }, ['A']);
-  expect(projectCapacity({ ...capacity, siteKey: 'other' }, (await open().read()).operations))
-    .toMatchObject({ ...capacity, unitSplitEnabledByResource: {} });
+it('checks a later minutes edit even after the original values return', async () => {
+  await enqueue({ operationType: 'resource-minutes/value', payload: minutes }, ['i']);
+  await resolveWith(base.board, { [boardTarget('minutes','F','A')]: 30 }, { siteKey: 's', values: [] });
+  expect(send).not.toHaveBeenCalled();
+  expect(stored!.decisions![0].comparisons).toMatchObject([{ serverTime: 30, accepted: false }]);
 });

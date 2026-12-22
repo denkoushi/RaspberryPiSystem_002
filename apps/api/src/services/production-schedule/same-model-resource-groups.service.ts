@@ -1,5 +1,7 @@
 import { bumpSettings, expectedSettingsVersion, lockSettings, readSettingsVersion } from './grinding-planning-board/settings-version.js';
 import { boardTransaction, type BoardOperation } from './grinding-planning-board/board-transaction.js';
+import { recordChanges } from './grinding-planning-board/target-changes.js';
+import { boardTarget } from '@raspi-system/shared-types';
 import type { Prisma } from '@prisma/client';
 import { getGrindingPlanningBoardResourceMinutes } from './grinding-planning-board-resource-minutes.service.js';
 import { z } from 'zod';
@@ -159,6 +161,7 @@ export async function replaceSameModelResourceGroupsForSite(siteKey: string, inp
       ...where, resourceCd: { in: resources }, id: { notIn: retainedIds }
     } });
     const sources = await tx.productionScheduleGrindingPlanningBoardResourceMinutesSource.findMany({ where: { ...where, resourceCd: { in: resources } } });
+    const changes = resources.map(cd => boardTarget('same-model', cd));
     await tx.productionScheduleSameModelResourceGroup.deleteMany({ where: { siteKey } });
     for (const group of groups) {
       const created = await tx.productionScheduleSameModelResourceGroup.create({ data: { siteKey } });
@@ -169,6 +172,8 @@ export async function replaceSameModelResourceGroupsForSite(siteKey: string, inp
         await tx.productionScheduleGrindingPlanningBoardResourceMinutesSource.createMany({
           data: group.resourceCds.map((resourceCd) => ({ ...where, resourceCd, source: 'own' })), skipDuplicates: true
         });
+        changes.push(...group.resourceCds.filter(cd => resources.includes(cd) && !sources.some(source => source.resourceCd === cd))
+          .map(cd => boardTarget('minutes-source', cd)));
       }
     }
     for (const [resourceCd, parts] of desired) for (const [fhincd, value] of parts) {
@@ -177,6 +182,15 @@ export async function replaceSameModelResourceGroupsForSite(siteKey: string, inp
       const changed = members.some((cd) => JSON.stringify(byResource.get(cd)?.find((row) => row.fhincd === fhincd)?.ops.map((op) => op.opNo) ?? []) !== JSON.stringify(nextNos));
       if (changed) await reconcileOperationDefinitionPieces(tx, { siteKey, resourceCd }, keys.get(fhincd) ?? [], nextNos);
     }
+    for (const cd of resources) {
+      const before = new Map(byResource.get(cd)?.map(row => [row.fhincd, content(row)]));
+      const after = desired.get(representativeResourceCd(groups, cd));
+      for (const fhincd of new Set([...before.keys(), ...after?.keys() ?? []])) {
+        const value = after?.get(fhincd);
+        if (before.get(fhincd) !== (value && content(value))) changes.push(boardTarget('minutes', fhincd, cd));
+      }
+    }
+    await recordChanges(tx, siteKey, 'same-model-resource-groups', changes);
     await bumpSettings(tx, siteKey, 'resource_minutes_source', operation);
     await bumpSettings(tx, siteKey, 'same_model_resource_groups', operation);
     return response();

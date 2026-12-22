@@ -9,6 +9,7 @@ import type {
   GrindingPlanningBoardResponse,
   SessakuPiecesMutationResponse
 } from '@raspi-system/shared-types';
+import { BOARD_OPERATED_AT, boardTarget } from '@raspi-system/shared-types';
 import type { KioskRouteDeps } from '../shared.js';
 
 import { resolveLocationScopeContext } from '../../../../lib/location-scope-resolver.js';
@@ -128,6 +129,7 @@ describeDatabase('pieces and minutes ledger (real Postgres)', () => {
       app = undefined;
       deps = undefined;
       const removals = [
+        () => prisma.planningBoardTargetChange.deleteMany({ where: { siteKey: site } }),
         () => prisma.productionScheduleGrindingPlanningBoardSettingsVersion.deleteMany({ where: { siteKey: site } }),
         () => prisma.productionScheduleSameModelResourceGroup.deleteMany({ where: { siteKey: site } }),
         () => prisma.productionScheduleGrindingPlanningBoardOperationLedger.deleteMany({ where: { siteKey: site } }),
@@ -170,9 +172,10 @@ describeDatabase('pieces and minutes ledger (real Postgres)', () => {
     else process.env.DATABASE_URL = originalDatabaseUrl;
   });
 
-  function write(path: string, payload: object, terminal = 'A', id: string = randomUUID()) {
+  function write(path: string, payload: object, terminal = 'A', id: string = randomUUID(), operatedAt?: number) {
     return app!.inject({ method: path.endsWith('/completion') || path.startsWith('/resource-') || path === '/same-model-resource-groups' || path === '/overrides' ? 'PUT' : 'POST',
-      url: base + path, headers: { 'x-client-key': terminal, 'x-planning-board-operation-id': id }, payload });
+      url: base + path, headers: { 'x-client-key': terminal, 'x-planning-board-operation-id': id,
+        ...(operatedAt && { [BOARD_OPERATED_AT]: String(operatedAt) }) }, payload });
   }
 
   const count = (operationId: string) => prisma.productionScheduleGrindingPlanningBoardOperationLedger.count({ where: { siteKey: site, operationId } });
@@ -261,6 +264,43 @@ describeDatabase('pieces and minutes ledger (real Postgres)', () => {
     expect(await count(id)).toBe(1);
     const dissolved = await write(groupPath, { groups: [], expectedSettingsVersion: 1 }, 'B');
     expect(dissolved.json()).toMatchObject({ settingsVersion: 2, resourceMinutes: { previousSettingsVersion: 2, settingsVersion: 3 } });
+  });
+
+  const times = async () => Object.fromEntries((await prisma.planningBoardTargetChange.findMany({ where: { siteKey: site } }))
+    .map(row => [row.targetKey, row.operatedAt.getTime()]));
+
+  it('records when each setting really changed', async () => {
+    const at = Date.now() - 60_000;
+    const save = async (path: string, payload: object, operatedAt: number) => {
+      const response = await write(path, payload, 'A', randomUUID(), operatedAt);
+      expect(response.statusCode, response.body).toBe(200);
+    };
+    await save('/resource-capacity', { resourceCd: '1', dailyHours: 10, runsThroughBreaks: false, expectedSettingsVersion: 0 }, at);
+    expect(await times()).toEqual({ [boardTarget('capacity', '1', 'dailyHours')]: at });
+    await save(groupPath, { ...groupBody, expectedSettingsVersion: 0 }, at + 1);
+    const grouped = { [boardTarget('same-model', '1')]: at + 1, [boardTarget('same-model', '2')]: at + 1 };
+    expect(await times()).toMatchObject(grouped);
+    const { settingsVersion } = (await request('GET', '/resource-minutes')).json();
+    await save(sourcePath, { ...sourceBody, expectedSettingsVersion: settingsVersion }, at + 2);
+    await save(sourcePath, { ...sourceBody, expectedSettingsVersion: settingsVersion + 1 }, at + 3);
+    expect(await times()).toEqual({ [boardTarget('capacity', '1', 'dailyHours')]: at, ...grouped,
+      [boardTarget('minutes-source', '1')]: at + 2, [boardTarget('minutes-source', '2')]: at + 2 });
+  });
+
+  it('saves older minutes without undoing a source chosen after them', async () => {
+    const at = Date.now() - 60_000;
+    await write(sourcePath, { ...sourceBody, expectedSettingsVersion: 0 }, 'B', randomUUID(), at + 1);
+    await write(sourcePath, { resourceCd: '1', source: 'original', expectedSettingsVersion: 1 }, 'B', randomUUID(), at + 2);
+    const value = { resourceCd: '1', fhincd: part, setupMinutes: 0, expectedSettingsVersion: 2, expectedOpIds: [] };
+    const older = await write('/resource-minutes/value', { ...value, perUnitMinutes: 5, expectedMinutes: null }, 'A', randomUUID(), at);
+    expect(older.statusCode, older.body).toBe(200);
+    expect((await request('GET', '/resource-minutes')).json()).toMatchObject({
+      settingsVersion: 2, ownSourceResourceCds: [], values: [{ fhincd: part, perUnitMinutes: 5 }] });
+    const newer = await write('/resource-minutes/value', { ...value, perUnitMinutes: 6,
+      expectedMinutes: { perUnitMinutes: 5, setupMinutes: 0, ops: [] } }, 'A', randomUUID(), at + 3);
+    expect(newer.statusCode, newer.body).toBe(200);
+    expect((await request('GET', '/resource-minutes')).json()).toMatchObject({ settingsVersion: 3, ownSourceResourceCds: ['1'] });
+    expect(await times()).toMatchObject({ [boardTarget('minutes-source', '1')]: at + 3, [boardTarget('minutes', part, '1')]: at + 3 });
   });
 
   it('keeps divergent values as a business error without committing the group or ledger', async () => {

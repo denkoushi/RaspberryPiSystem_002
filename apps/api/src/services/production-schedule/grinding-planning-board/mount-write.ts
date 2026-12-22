@@ -1,3 +1,5 @@
+import { boardTarget } from '@raspi-system/shared-types';
+import { recordChanges } from './target-changes.js';
 import { Prisma } from '@prisma/client';
 import type { GrindingPlanningBoardItem } from '@raspi-system/shared-types';
 import { prisma } from '../../../lib/prisma.js';
@@ -55,6 +57,11 @@ export async function dismissPlanningBoardMountBlinks(items: readonly (Pick<Grin
 /** Clears mounts on the machine this site moved away from (other sites may mount the same item elsewhere), then saves the requested mounts (one row per board item). */
 export async function writePlanningBoardMounts(client: Prisma.TransactionClient, current: CurrentProjection,
   siteKey: string, requests: readonly OverrideRequest[], cleared: ReadonlyArray<{ sourceRowId: string; itemKey: string; resourceCd: string }>): Promise<void> {
+  const mounted = requests.filter(r => r.mountedResourceCd != null);
+  const previous = mounted.length || cleared.length ? await client.productionScheduleGrindingPlanningBoardMount.findMany({
+    where: { OR: [...cleared, ...mounted.map(r => ({ itemKey: r.itemId, sourceRowId: current.byItemId.get(r.itemId)!.sourceRowId }))] }
+  }) : [];
+  const changes = previous.filter(m => cleared.some(c => c.itemKey === m.itemKey)).map(m => boardTarget('mountedResourceCd', m.itemKey));
   if (cleared.length) await client.productionScheduleGrindingPlanningBoardMount.deleteMany({ where: { OR: [...cleared] } });
   for (const request of requests) {
     const resourceCd = request.mountedResourceCd;
@@ -62,6 +69,8 @@ export async function writePlanningBoardMounts(client: Prisma.TransactionClient,
     const item = current.byItemId.get(request.itemId)!;
     const key = { sourceRowId: item.sourceRowId, itemKey: item.itemId };
     const values = { pieceId: item.pieceId ?? null, resourceCd, palletNo: request.mountedPalletNo ?? null, opNos: item.opRange ? (item.ops ?? []).map((op) => op.opNo) : [] };
+    const old = previous.find(m => m.itemKey === item.itemId);
+    if (old?.resourceCd !== resourceCd || old.palletNo !== values.palletNo) changes.push(boardTarget('mountedResourceCd', item.itemId));
     // A repeated mount on the same machine keeps its timing; only a new mount restarts it.
     const saved = await client.productionScheduleGrindingPlanningBoardMount.updateMany({ where: { ...key, resourceCd },
       data: request.mountedPalletNo !== undefined ? values : { ...values, palletNo: null } });
@@ -71,6 +80,7 @@ export async function writePlanningBoardMounts(client: Prisma.TransactionClient,
       where: { sourceRowId_itemKey: key }, create: { ...key, ...values, ...timing }, update: { ...values, ...timing }
     });
   }
+  await recordChanges(client, siteKey, 'mount', changes);
 }
 
 export async function assertExpectedMount(client: Prisma.TransactionClient, item: Pick<GrindingPlanningBoardItem, 'sourceRowId' | 'itemId' | 'effectiveResourceCd'>, expected: string | null | undefined): Promise<void> {

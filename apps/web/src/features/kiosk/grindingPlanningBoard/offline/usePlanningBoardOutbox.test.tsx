@@ -10,6 +10,9 @@ import { usePlanningBoardOutbox, useProjectedBoard } from './usePlanningBoardOut
 
 import type { PlanningBoardOperation } from '@raspi-system/shared-types';
 
+vi.mock('./planningBoardResolution', async importOriginal => ({
+  ...await importOriginal<typeof import('./planningBoardResolution')>(), readTimes: vi.fn(async () => ({}))
+}));
 vi.mock('../../../../api/client', async importOriginal => ({
   ...await importOriginal<typeof import('../../../../api/client')>(),
   getResolvedClientKey: vi.fn(() => 'device')

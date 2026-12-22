@@ -90,7 +90,8 @@ describe('planning board offline page', () => {
     localStorage.setItem('kiosk-client-key', JSON.stringify('client-key-board-a'));
     current.items.push({ ...current.items[0]!, itemId: 'b', itemRevision: 'item-b', fhincd: 'PART-B', fhinmei: '部品B' });
     const chipsByPartKey = { '26-1041\0P-A\0PART-A': [{ rowId: 'chip-a', resourceCd: '305', isCompleted: false }] };
-    vi.mocked(api.post).mockResolvedValue(response({ chipsByPartKey }));
+    vi.mocked(api.post).mockImplementation(async url => response(url.endsWith('/target-times')
+      ? { siteKey: current.siteKey, serverTime: Date.now(), times: {} } : { chipsByPartKey }));
     let abortPut!: () => void;
     const put = vi.spyOn(api, 'put').mockImplementation(() => new Promise((_resolve, reject) => { abortPut = () => reject(new Error('Offline')); }));
     await mount(true, true);

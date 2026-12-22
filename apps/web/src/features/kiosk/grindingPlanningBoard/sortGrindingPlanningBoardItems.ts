@@ -3,7 +3,7 @@ import { compareNullableIsoDate, laneHasEnteredPiece, planningBoardRankBand } fr
 import { planningBoardItemResource } from './planningBoardItemResource';
 
 import type { PlanningBoardAllocation } from './types';
-import type { GrindingPlanningBoardCategory, GrindingPlanningBoardBar, GrindingPlanningBoardItem, GrindingPlanningBoardResponse, GrindingPlanningBoardView } from '@raspi-system/shared-types';
+import type { GrindingPlanningBoardCategory, GrindingPlanningBoardBar, GrindingPlanningBoardItem, GrindingPlanningBoardResponse, GrindingPlanningBoardTestBar, GrindingPlanningBoardView } from '@raspi-system/shared-types';
 
 
 export function sortPlanningBoardResources(
@@ -190,4 +190,19 @@ export function sortGrindingPlanningBoardItems(
   };
   return items.slice().sort((left, right) =>
     compareGrindingPlanningBoardItems(left, right, itemRanks(left), allocation, view, itemRanks(right)));
+}
+
+/** The unfinished bars of one machine in the order its lane shows them. */
+export function planningBoardLaneBars(
+  resourceCd: string,
+  items: readonly GrindingPlanningBoardItem[],
+  testBars: readonly GrindingPlanningBoardTestBar[] | undefined,
+  seibanOrder: readonly string[],
+  board?: ProcessOrders,
+  allocation: PlanningBoardAllocation = 'alternate'
+): GrindingPlanningBoardBar[] {
+  const normal = sortGrindingPlanningBoardItems(items.filter(item => !item.isCompleted && !item.standardHoursMissing &&
+    (resolveGrindingPlanningBoardResource(item, allocation) ?? '未設定') === resourceCd), seibanOrder, 'resource', allocation, board);
+  const tests = testBars?.filter(bar => !bar.isCompleted && !bar.deletedAt && bar.resourceCd === resourceCd);
+  return tests?.length ? sortMixedPlanningBoardLane([...normal, ...tests]) : normal;
 }

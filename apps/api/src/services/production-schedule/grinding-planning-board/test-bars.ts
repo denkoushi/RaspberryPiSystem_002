@@ -1,7 +1,8 @@
+import { orderChanges, recordChanges } from './target-changes.js';
 import { assertWritablePlanningItemIds } from '../missing-standard-hours-process.js';
 import { PRODUCTION_SCHEDULE_COMPLETE_DAY_MESSAGE_COUNT } from '../schedule-row-presence.service.js';
 import { Prisma, type ProductionScheduleGrindingPlanningBoardTestBar } from '@prisma/client';
-import { GRINDING_PLANNING_BOARD_RESOURCE_ORDER_ITEM_LIMIT, compareNullableIsoDate, laneHasEnteredPiece, planningBoardRankBand, planningBoardTestBarBand, isValidTestBarMinutes, isValidTestBarPartName, TEST_BAR_MINUTES } from '@raspi-system/shared-types';
+import { boardTarget, testBarFields, GRINDING_PLANNING_BOARD_RESOURCE_ORDER_ITEM_LIMIT, compareNullableIsoDate, laneHasEnteredPiece, planningBoardRankBand, planningBoardTestBarBand, isValidTestBarMinutes, isValidTestBarPartName, TEST_BAR_MINUTES } from '@raspi-system/shared-types';
 import type { GrindingPlanningBoardLaneRevisions, GrindingPlanningBoardCategory, GrindingPlanningBoardBar, GrindingPlanningBoardItem, GrindingPlanningBoardItemReference, GrindingPlanningBoardRankRequest, GrindingPlanningBoardResourceOrderBulkRequest, GrindingPlanningBoardResourceOrderRequest, GrindingPlanningBoardResourceOrderResponse, GrindingPlanningBoardTestBar, GrindingPlanningBoardTestBarCreateRequest, GrindingPlanningBoardTestBarPartCandidatesResponse, GrindingPlanningBoardTestBarAction, GrindingPlanningBoardTestBarMutationRequest, GrindingPlanningBoardTestBarMutationResponse } from '@raspi-system/shared-types';
 import { ApiError } from '../../../lib/errors.js';
 import { BoardRevisionError } from './board-revision-error.js';
@@ -243,9 +244,11 @@ export function rankPlanningTestBar(params: GrindingPlanningBoardRankRequest & {
     const { enteredFirst, testBand } = planningBoardTestBarBand(lane);
     const band = lane.filter(item => planningBoardRankBand(item, enteredFirst) === testBand);
     const start = lane.indexOf(band[0]!);
-    lane.splice(lane.indexOf(bar), 1);
+    const oldIndex = lane.indexOf(bar);
+    lane.splice(oldIndex, 1);
     lane.splice(start + Math.min(params.alternateRank, band.length) - 1, 0, bar);
     await saveLane(tx, params.siteKey, current, lane, tests.nameUsedAt);
+    if (oldIndex !== lane.indexOf(bar)) await recordChanges(tx, params.siteKey, 'rank', [boardTarget('order', bar.itemId)]);
     const result = await mutationResponse(tx, params.siteKey, current, bar.itemId.slice(5), params.laneCategory);
     return { ...result, itemId: bar.itemId, itemRevision: result.testBar.itemRevision,
       overrideVersion: result.testBar.version, alternateRank: result.testBar.alternateRank };
@@ -275,6 +278,7 @@ export async function createPlanningTestBar(params: GrindingPlanningBoardTestBar
     if (partName) await recordPlanningTestBarPartName(tx, params.siteKey, partName);
     lane.splice(at, 0, projectPlanningTestBar(row));
     await saveLane(tx, params.siteKey, current, lane, tests.nameUsedAt);
+    await recordChanges(tx, params.siteKey, 'test-bar/create', Object.keys(testBarFields(projectPlanningTestBar(row))).map(field => boardTarget('test-bar', 'test:' + row.id, field)));
     return mutationResponse(tx, params.siteKey, current, row.id, params.laneCategory);
   }, op);
 }
@@ -335,7 +339,13 @@ export async function mutatePlanningTestBar(params: GrindingPlanningBoardTestBar
       lane.splice(at, 0, { ...projectPlanningTestBar(row), deletedAt: null, isCompleted: false, completedAt: null });
       await saveLane(tx, params.siteKey, current, lane, tests.nameUsedAt);
     }
-    return mutationResponse(tx, params.siteKey, current, row.id, params.laneCategory);
+    const result = await mutationResponse(tx, params.siteKey, current, row.id, params.laneCategory);
+    const old = projectPlanningTestBar(row);
+    const fields = testBarFields(old);
+    const changed = Object.entries(testBarFields(result.testBar)).filter(([key, value]) =>
+      JSON.stringify(fields[key as keyof typeof fields]) !== JSON.stringify(value));
+    await recordChanges(tx, params.siteKey, action, changed.map(([key]) => boardTarget('test-bar', old.itemId, key)));
+    return result;
   }, op);
 }
 export async function reorderPlanningTestBarLane(params: (GrindingPlanningBoardResourceOrderRequest | GrindingPlanningBoardResourceOrderBulkRequest) & { siteKey: string }, op?: BoardOperation): Promise<GrindingPlanningBoardResourceOrderResponse> {
@@ -371,6 +381,7 @@ export async function reorderPlanningTestBarLane(params: (GrindingPlanningBoardR
     const pins = 'items' in params
       ? new Map(params.items.map(({ itemId, orderPinned }: { itemId: string; orderPinned?: boolean }) => [itemId, orderPinned]))
       : undefined;
+    await recordChanges(tx, params.siteKey, 'resource-order', orderChanges(lane, order, 'itemId' in params ? [params.itemId] : params.movedIds, pins));
     await saveLane(tx, params.siteKey, current, order.map((id) => byId.get(id)!), tests.nameUsedAt, pins);
     const { version } = await tx.productionScheduleGrindingPlanningBoardState.update({ where: { id: current.state.id }, data: { version: { increment: 1 } }, select: { version: true } });
     const items = projectLaneItems(current, resource);

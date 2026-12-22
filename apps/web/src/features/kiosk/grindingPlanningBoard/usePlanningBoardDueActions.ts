@@ -122,7 +122,8 @@ export function usePlanningBoardDueActions({
       : !nextDueDate || !protectedTypes.has(part.processingType ?? ''))
       .flatMap(part => part.processes.map(process => process.rowId));
     const accepted = enqueueWrite({ localRequest: { operationType: 'due-scope',
-      payload: { ...current.snapshot, fseiban: current.fseiban, scope, dueDate: nextDueDate, inheritedDueDate: detail.dueDate } }, label: `${current.fseiban}の納期`, itemIds: localOperationEnabled ? ['seiban:' + current.fseiban, ...rows] : [], seibans: [current.fseiban], wholeSeiban: true,
+      payload: { ...current.snapshot, fseiban: current.fseiban, scope, dueDate: nextDueDate, inheritedDueDate: detail.dueDate,
+        scopeDates: { seiban: detail.dueDate, ...Object.fromEntries((detail.processingTypeDueDates ?? []).map(d => ['processing:' + d.processingType, d.dueDate])) } } }, label: `${current.fseiban}の納期`, itemIds: localOperationEnabled ? ['seiban:' + current.fseiban, ...rows] : [], seibans: [current.fseiban], wholeSeiban: true,
       apply: (display) => display,
       save: async () => {
         const generation = gate.generation();
