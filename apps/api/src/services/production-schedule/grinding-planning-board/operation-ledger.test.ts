@@ -1,4 +1,4 @@
-import { readBoardTimes, recordChanges, withBoardActor } from './target-changes.js';
+import { laterChanges, readBoardTimes, recordChanges, withBoardActor } from './target-changes.js';
 import { randomUUID } from 'node:crypto';
 
 import { BOARD_OPERATED_AT, boardTarget, classifyPlanningBoardConflict } from '@raspi-system/shared-types';
@@ -74,6 +74,20 @@ describe.skipIf(!dedicated)('PostgreSQL operation ledger', () => {
     await write(time - 1, 1, 'older-id');
     await expect(write(time, 2, 'bad-id')).rejects.toThrow('write failed');
     expect((await readBoardTimes(site, keys)).times).toEqual({ legacy: time, new: time });
+  });
+
+  it('does not hold a device back by its own later change', async () => {
+    const time = Date.now() - 10_000;
+    const as = <T>(device: string | undefined, at: number, run: () => Promise<T>) =>
+      withBoardActor({ headers: { [BOARD_OPERATED_AT]: String(at) } }, device, 'rank', run);
+    await as('one', time, () => prisma.$transaction(tx => recordChanges(tx, site, 'rank', ['mine'])));
+    await as(undefined, time, () => prisma.$transaction(tx => recordChanges(tx, site, 'rank', ['unknown'])));
+    const later = (device?: string) => as(device, time - 1, () => prisma.$transaction(tx => laterChanges(tx, site, ['mine', 'unknown'])));
+    expect(await later('one')).toEqual(['unknown']);
+    expect((await later('two')).sort()).toEqual(['mine', 'unknown']);
+    expect((await later()).sort()).toEqual(['mine', 'unknown']);
+    expect((await readBoardTimes(site, ['mine', 'unknown'], 'one')).own).toEqual(['mine']);
+    expect((await readBoardTimes(site, ['mine', 'unknown'])).own).toEqual([]);
   });
 
   it('serializes simultaneous writes and replays after a lost response before checking stale versions', async () => {

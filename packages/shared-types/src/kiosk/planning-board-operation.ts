@@ -135,6 +135,8 @@ export type PlanningBoardOperation = PlanningBoardOperationScope & PlanningBoard
   comparisons?: { key: string; accepted: boolean; operatedAt: number | null; serverTime: number | null }[];
   unreadableCount?: number;
   rebuildCount?: number;
+  /** What a seiban-checks edit changed. Kept because its full lists are rewritten as earlier edits are saved. */
+  checkChanges?: { unchecked: string[]; checked: string[] };
   operatedAt?: number;
   stamp?: { page: string; tick: number };
 };

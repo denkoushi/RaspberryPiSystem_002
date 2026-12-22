@@ -106,7 +106,7 @@ export async function registerProductionScheduleGrindingPlanningBoardRoute(
     const { clientDevice } = await deps.requireClientDevice(request.headers['x-client-key']);
     const { siteKey } = deps.resolveLocationScopeContext(clientDevice);
     const { keys } = z.object({ keys: z.array(z.string().min(1).max(5000)).max(10000) }).parse(request.body);
-    return readBoardTimes(siteKey, keys);
+    return readBoardTimes(siteKey, keys, clientDevice.id);
   });
   app.post('/kiosk/production-schedule/grinding-planning-board/process-chips', { config: { rateLimit: TERMINAL_ROUTE_RATE_LIMIT } }, async (request): Promise<GrindingPlanningBoardProcessChipsResponse> => {
     const { clientDevice } = await deps.requireClientDevice(request.headers['x-client-key']);

@@ -1427,7 +1427,7 @@ it('authenticates target time lookups and ignores a supplied site', async () => 
     expect((await app.inject(req)).statusCode).toBe(401);
     expect(query).not.toHaveBeenCalled();
     expect((await app.inject({ ...req, headers: { 'x-client-key': 'key-1' } })).json())
-      .toEqual({ siteKey: 'site-a', serverTime: expect.any(Number), times: { k: 1234 } });
+      .toEqual({ siteKey: 'site-a', serverTime: expect.any(Number), times: { k: 1234 }, own: [] });
     expect(query.mock.calls[0].slice(1)).toEqual(['site-a', ['k']]);
   } finally { query.mockRestore(); await app.close(); }
 });

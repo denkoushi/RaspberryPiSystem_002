@@ -6,6 +6,7 @@ import { planningBoardLaneBars, resolveGrindingPlanningBoardResource } from '../
 
 import { projectPiece } from './planningBoardOutboxPieces';
 import { projectAdvanced } from './planningBoardOutboxTestBars';
+import { applyAlternateOrder, applyChecks, applySeibanOrder, checkChanges } from './planningBoardSeibanEdits';
 
 import type {
   GrindingPlanningBoardBar as BoardBar, GrindingPlanningBoardResponse as Board, PlanningBoardAdvancedRequest,
@@ -28,21 +29,24 @@ export function project(confirmed: Confirmed, operations: readonly Operation[]):
     if ('fhincd' in op.payload || op.operationType === 'resource-minutes/source') board = projectPiece(board, op);
     else if ('expectedSettingsVersion' in op.payload) continue;
     else if (op.operationType === 'seiban-order') {
-      const { fseibans, addByDueDate } = op.payload;
-      const order = addByDueDate ? [...new Set([...board.registeredFseibans, ...fseibans])] : fseibans;
+      const order = applySeibanOrder(board.registeredFseibans, op.payload);
       board = { ...board, registeredFseibans: order, seibanOrder: order,
-        uncheckedFseibans: (op.payload.expectedUncheckedFseibans ?? board.uncheckedFseibans).filter(id => order.includes(id)) };
+        uncheckedFseibans: (board.uncheckedFseibans ?? op.payload.expectedUncheckedFseibans ?? []).filter(id => order.includes(id)) };
     } else if (op.operationType === 'seiban-checks') {
-      const { uncheckedFseibans, alternateChange, alternateOrder } = op.payload;
+      const { alternateChange, alternateOrder } = op.payload;
       if (alternateOrder) {
-        board = { ...board, alternatePartKeys: reorderAlternatePartKeys(board.alternatePartKeys ?? [], alternateOrder.keys, board.registeredFseibans) };
+        const current = board.alternatePartKeys ?? [];
+        board = { ...board, alternatePartKeys: reorderAlternatePartKeys(current, applyAlternateOrder(current, alternateOrder), board.registeredFseibans) };
       } else if (alternateChange) {
         const keys = new Set(board.alternatePartKeys);
         for (const key of alternateChange.keys) {
           if (alternateChange.checked) keys.add(key); else keys.delete(key);
         }
         board = { ...board, alternatePartKeys: [...keys] };
-      } else board = { ...board, uncheckedFseibans };
+      } else {
+        const current = board.uncheckedFseibans ?? op.payload.expectedUncheckedFseibans ?? [];
+        board = { ...board, uncheckedFseibans: applyChecks(current, checkChanges(op, current)) };
+      }
     } else if (op.operationType === 'mount-timing') {
       const { itemId, countingStartedAt } = op.payload;
       const shift = <T extends BoardBar>(i: T) => i.itemId === itemId ? { ...i, countingStartedAt } : i;

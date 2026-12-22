@@ -1,0 +1,63 @@
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+
+import { usePlanningBoardOffline } from './offline/planningBoardOfflineContext';
+import { planningBoardCheckWrite } from './planningBoardCheckWrite';
+
+import type { PlanningBoardWrite } from './usePlanningBoardWriteQueue';
+import type { GrindingPlanningBoardCategory } from '@raspi-system/shared-types';
+
+type CheckWrite = Parameters<typeof planningBoardCheckWrite>[0];
+
+/** Makes each check edit from the last accepted one, so a second press does not start from checks drawn before the first. */
+export function usePlanningBoardChecks(options: Pick<CheckWrite, 'sourceRevision' | 'saveChecks' | 'onChecked'> & {
+  process: GrindingPlanningBoardCategory;
+  scope: string;
+  registeredFseibans: readonly string[];
+  uncheckedFseibans: string[];
+  enqueue: (write: PlanningBoardWrite) => boolean;
+}) {
+  const { scope, registeredFseibans, uncheckedFseibans } = options;
+  const { gate, localOperationEnabled } = usePlanningBoardOffline();
+  const [, redraw] = useState(0);
+  // waiting: edits this device is still saving; the board draws each one only after that.
+  const accepted = useRef({ scope, unchecked: uncheckedFseibans, waiting: 0 });
+  useEffect(() => gate.subscribeReadOnly(() => {
+    // The write queue drops its callbacks here, so nothing would end the wait.
+    accepted.current = { ...accepted.current, waiting: 0 };
+    redraw(value => value + 1);
+  }), [gate]);
+  useLayoutEffect(() => {
+    if (accepted.current.scope !== scope) accepted.current = { scope, unchecked: uncheckedFseibans, waiting: 0 };
+    else if (!accepted.current.waiting) accepted.current.unchecked = uncheckedFseibans;
+  });
+
+  const persist = (nextUncheckedFseibans: string[], change?: Pick<CheckWrite, 'alternateChange' | 'alternateOrder'>) => {
+    if (options.process === 'all') return;
+    const current = accepted.current;
+    const write = planningBoardCheckWrite({ process: options.process, sourceRevision: options.sourceRevision,
+      saveChecks: options.saveChecks, onChecked: options.onChecked,
+      uncheckedFseibans: current.unchecked, nextUncheckedFseibans, ...change });
+    const settle = () => { current.waiting--; redraw(value => value + 1); };
+    if (!options.enqueue(localOperationEnabled ? { ...write,
+      onSaved: (result, sentLanes) => { settle(); return write.onSaved?.(result, sentLanes); },
+      onFailed: settle
+    } : write)) return;
+    current.unchecked = nextUncheckedFseibans;
+    if (localOperationEnabled) current.waiting++;
+  };
+
+  return {
+    toggle: (fseiban: string) => {
+      const { unchecked } = accepted.current;
+      persist(registeredFseibans.includes(fseiban) && !unchecked.includes(fseiban)
+        ? [...unchecked, fseiban] : unchecked.filter(value => value !== fseiban));
+    },
+    clear: (shown: readonly string[]) => {
+      const { unchecked } = accepted.current;
+      persist(registeredFseibans.filter(value => unchecked.includes(value) || shown.includes(value)));
+    },
+    changeAlternate: (keys: string[], checked: boolean) => persist(accepted.current.unchecked, { alternateChange: { keys, checked } }),
+    moveAlternate: (keys: string[], expectedKeys: string[], movedIds: string[]) =>
+      persist(accepted.current.unchecked, { alternateOrder: { keys, expectedKeys, movedIds } })
+  };
+}

@@ -34,7 +34,9 @@ export function classifyPlanningBoardConflict(code?: string): PlanningBoardConfl
 }
 
 export const BOARD_OPERATED_AT = 'x-planning-board-operated-at';
-export type BoardTargetTimes = { siteKey: string; serverTime: number; times: Record<string, number> };
+export type BoardTargetTimes = { siteKey: string; serverTime: number; times: Record<string, number>;
+  /** Targets whose last change came from the asking device. */
+  own?: string[] };
 export type BoardField = 'order' | 'resourceCd' | 'mountedResourceCd' | 'due' | 'specialDue' | 'entered' | 'pin'
   | 'completion' | 'arrival' | 'first-process-arrival' | 'mount-timing' | 'checks' | 'alternate'
   | 'pair' | 'test-bar' | 'piece' | 'minutes' | 'due-scope' | 'capacity' | 'minutes-source' | 'same-model';

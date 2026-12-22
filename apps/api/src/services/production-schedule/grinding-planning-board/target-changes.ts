@@ -25,13 +25,14 @@ export async function recordChanges(tx: Prisma.TransactionClient, site: string, 
     WHERE "PlanningBoardTargetChange"."operatedAt" < EXCLUDED."operatedAt"`;
 }
 
-/** Which of these targets already carry a change made after the edit being saved. */
+/** Which of these targets another device changed after the edit being saved. A device sends its own edits in order. */
 export async function laterChanges(tx: Prisma.TransactionClient, site: string, keys: string[]) {
-  const operatedAt = actor.getStore()?.operatedAt;
+  const { operatedAt, device } = actor.getStore() ?? {};
   if (!operatedAt || !keys.length) return [];
   const rows = await tx.$queryRaw<{ targetKey: string }[]>`
     SELECT "targetKey" FROM "PlanningBoardTargetChange"
-    WHERE "siteKey" = ${site} AND "targetKey" = ANY(${keys}::text[]) AND "operatedAt" > ${operatedAt}`;
+    WHERE "siteKey" = ${site} AND "targetKey" = ANY(${keys}::text[]) AND "operatedAt" > ${operatedAt}
+      AND ("clientDeviceId" IS NULL OR "clientDeviceId" IS DISTINCT FROM ${device ?? null})`;
   return rows.map(row => row.targetKey);
 }
 
@@ -46,9 +47,10 @@ export function orderChanges(before: GrindingPlanningBoardBar[], after: string[]
   return keys;
 }
 
-export async function readBoardTimes(siteKey: string, keys: string[]): Promise<BoardTargetTimes> {
-  const rows = keys.length ? await prisma.$queryRaw<{targetKey: string; operatedAt: Date}[]>`
-    SELECT "targetKey","operatedAt" FROM "PlanningBoardTargetChange"
+export async function readBoardTimes(siteKey: string, keys: string[], device?: string): Promise<BoardTargetTimes> {
+  const rows = keys.length ? await prisma.$queryRaw<{targetKey: string; operatedAt: Date; clientDeviceId: string | null}[]>`
+    SELECT "targetKey","operatedAt","clientDeviceId" FROM "PlanningBoardTargetChange"
     WHERE "siteKey" = ${siteKey} AND "targetKey" = ANY(${keys}::text[])` : [];
-  return { siteKey, serverTime: Date.now(), times: Object.fromEntries(rows.map(row => [row.targetKey, row.operatedAt.getTime()])) };
+  return { siteKey, serverTime: Date.now(), times: Object.fromEntries(rows.map(row => [row.targetKey, row.operatedAt.getTime()])),
+    own: rows.filter(row => device && row.clientDeviceId === device).map(row => row.targetKey) };
 }

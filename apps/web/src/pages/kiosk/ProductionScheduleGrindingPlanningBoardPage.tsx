@@ -20,7 +20,6 @@ import { usePlanningBoardNow } from '../../features/kiosk/grindingPlanningBoard/
 import { usePlanningBoardOfflineConfig } from '../../features/kiosk/grindingPlanningBoard/offline/usePlanningBoardOfflineConfig';
 import { useProjectedBoard } from '../../features/kiosk/grindingPlanningBoard/offline/usePlanningBoardOutbox';
 import { PlanningBoardBulkEditDialog } from '../../features/kiosk/grindingPlanningBoard/PlanningBoardBulkEditDialog';
-import { planningBoardCheckWrite, type PlanningBoardAlternateChange } from '../../features/kiosk/grindingPlanningBoard/planningBoardCheckWrite';
 import { PlanningBoardDuePanels } from '../../features/kiosk/grindingPlanningBoard/PlanningBoardDuePanels';
 import { PlanningBoardNonconformitiesProvider } from '../../features/kiosk/grindingPlanningBoard/planningBoardNonconformities';
 import { EMPTY_ITEMS, EMPTY_ORDER, planningBoardOverrideResources, refreshedPlanningEditorItems, todayJst, addUtcDays, displayedDue, defaultDueDateFor, applyOptimisticOverride, planningBoardItemCategory, appendResourceOrderHistory, withExpectedMount } from '../../features/kiosk/grindingPlanningBoard/planningBoardPageModel';
@@ -36,6 +35,7 @@ import { isPlanningBoardWriteConflict, planningBoardStaleWriteMessage, planningB
 import { resolveGrindingPlanningBoardResource, sortGrindingPlanningBoardItems } from '../../features/kiosk/grindingPlanningBoard/sortGrindingPlanningBoardItems';
 import { usePlanningBoardArrival } from '../../features/kiosk/grindingPlanningBoard/usePlanningBoardArrival';
 import { usePlanningBoardPageChainItems } from '../../features/kiosk/grindingPlanningBoard/usePlanningBoardChainItems';
+import { usePlanningBoardChecks } from '../../features/kiosk/grindingPlanningBoard/usePlanningBoardChecks';
 import { usePlanningBoardCompletion } from '../../features/kiosk/grindingPlanningBoard/usePlanningBoardCompletion';
 import { usePlanningBoardDueActions } from '../../features/kiosk/grindingPlanningBoard/usePlanningBoardDueActions';
 import { usePlanningBoardNotices } from '../../features/kiosk/grindingPlanningBoard/usePlanningBoardNotices';
@@ -572,8 +572,9 @@ export function PlanningBoardPage() {
   });
   const scheduleSplitRefresh = usePlanningBoardSplitRefresh(`${rankScopeKey}:${dueSource}`, boardRefreshPaused || offline.frozen, boardQuery.refetch, gantt.unitSplitEnabledByResource);
   const orderReadOnly = category === 'all' || data?.category !== category || allocation === 'original' || interactionLocked;
-  const persistChecks = (nextUncheckedFseibans: string[], alternateChange?: PlanningBoardAlternateChange, alternateOrder?: { keys: string[]; expectedKeys: string[]; movedIds: string[] }) => { if (orderReadOnly || !gate.attemptLocal() || writeBlocked) return;
-    enqueueWrite(planningBoardCheckWrite({ process: category, sourceRevision, uncheckedFseibans, nextUncheckedFseibans, alternateChange, alternateOrder, saveChecks: updateChecks.mutateAsync, onChecked: scheduleSplitRefresh })); };
+  const checks = usePlanningBoardChecks({ scope: `${rankScopeKey}:${dueSource}`, process: category, sourceRevision, registeredFseibans, uncheckedFseibans,
+    saveChecks: updateChecks.mutateAsync, onChecked: scheduleSplitRefresh,
+    enqueue: (write) => !orderReadOnly && gate.attemptLocal() && !writeBlocked && enqueueWrite(write) });
   const changeSingleResource = (resource: string | null) => { if (resource) setView('resource'); gantt.changeSingleResource(resource); };
 
   const { refreshAfterOrderConflict, addSeibans, addSeiban, moveSeiban } = createPlanningBoardSeibanActions({
@@ -710,7 +711,7 @@ export function PlanningBoardPage() {
         ref={drawerRef}
         plant={plant}
         category={category} cutting={category === 'cutting' ? { items: displayItems, allocation, resources: gantt.singleResourceLanes, resourceCd: gantt.singleResourceCd, resourceNameMap: resourcesQuery.data?.resourceNameMap ?? {},
-          resourceLocked: Boolean(orderPreview) || offline.frozen, onResourceChange: changeSingleResource, alternatePartKeys, onAlternateChange: (keys, checked) => persistChecks(uncheckedFseibans, { keys, checked }), onAlternateOrder: (keys, expectedKeys, movedIds) => persistChecks(uncheckedFseibans, undefined, { keys, expectedKeys, movedIds }) } : undefined}
+          resourceLocked: Boolean(orderPreview) || offline.frozen, onResourceChange: changeSingleResource, alternatePartKeys, onAlternateChange: checks.changeAlternate, onAlternateOrder: checks.moveAlternate } : undefined}
         registeredFseibans={drawerFseibans}
         searchItems={displayItems}
         selectedFseibans={activeFseibans}
@@ -722,13 +723,11 @@ export function PlanningBoardPage() {
         onToggle={(fseiban) => {
           if (orderReadOnly || !gate.attemptLocal()) return;
           setDueDetailTargetFseiban(fseiban);
-          persistChecks(activeFseibans.has(fseiban)
-            ? [...uncheckedFseibans, fseiban]
-            : uncheckedFseibans.filter((value) => value !== fseiban));
+          checks.toggle(fseiban);
         }}
         onClear={(shown) => {
           if (!orderReadOnly && gate.attemptLocal()) {
-            persistChecks(registeredFseibans.filter((value) => uncheckedFseibans.includes(value) || shown.includes(value)));
+            checks.clear(shown);
             setDueDetailTargetFseiban(null);
           }
         }}
