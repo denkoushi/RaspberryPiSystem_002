@@ -213,10 +213,17 @@ function sessionStatusLabel(session: SelfInspectionSessionSummaryDto): string {
     : selfInspectionStatusLabel(session.status);
 }
 
-/** タブレットの一覧の状態。作業者の測定が残っている間は、検査員の待ちより測定の進みを優先する */
-export function selfInspectionStageLabel(session: SelfInspectionSessionSummaryDto): string {
-  if (session.status === 'not_started') return '未測定';
-  if (session.status === 'in_progress' && session.completedEntryCount < session.requiredEntryCount) {
+/**
+ * タブレットの一覧の状態。作業者の測定が残っている間は、検査員の待ちより測定の進みを優先する。
+ * 測定の記録(session)が手元に無い入力中の検査は、段階が分からないので「仕掛中」とする
+ */
+export function selfInspectionStageLabel(
+  status: SelfInspectionStatus | null | undefined,
+  session?: SelfInspectionSessionSummaryDto
+): string {
+  if (!status || status === 'not_started') return '未測定';
+  if (!session) return status === 'in_progress' ? '仕掛中' : selfInspectionStatusLabel(status);
+  if (status === 'in_progress' && session.completedEntryCount < session.requiredEntryCount) {
     return session.completedEntryCount > 0 ? '測定中' : '未測定';
   }
   const label = sessionStatusLabel(session);

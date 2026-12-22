@@ -9,7 +9,7 @@ import { HaizenIcon } from '../../../features/mobile-placement/haizen/HaizenIcon
 import { useTabletDrawingRotation } from '../../../features/part-measurement/inspection-drawing/tabletInspectionDrawingRoutes';
 import { formatSelfInspectionResourceName } from '../../../features/part-measurement/selfInspectionListFormatters';
 import { KIOSK_SELF_INSPECTION_RECORD_APPROVALS_PATH, kioskSelfInspectionSessionPath } from '../../../features/part-measurement/selfInspectionRoutes';
-import { selfInspectionStageLabel, selfInspectionStatusLabel } from '../../../features/part-measurement/selfInspectionTableModel';
+import { selfInspectionStageLabel } from '../../../features/part-measurement/selfInspectionTableModel';
 import { tabletInspectionPath } from '../../../features/part-measurement/selfInspectionTabletRoutes';
 import { SelfInspectionWorkflowModal } from '../../../features/part-measurement/SelfInspectionWorkflowModal';
 import { WorkInstructionTargetChips } from '../../../features/work-instructions/WorkInstructionTargetChips';
@@ -144,9 +144,7 @@ export default function TabletSelfInspectionList({ plant, setPlant }: {
     <div className="min-h-0 flex-1 overflow-auto">
       {visible.map(row => {
         const session = sessionByPath.get(row.selfInspectionEntryPath ?? '');
-        const stage = session ? selfInspectionStageLabel(session)
-          : row.status === 'in_progress' ? '仕掛中'
-            : row.status === 'review_pending' || row.status === 'completed' ? selfInspectionStatusLabel(row.status) : '未測定';
+        const stage = selfInspectionStageLabel(session?.status ?? row.status, session);
         const resourceName = formatSelfInspectionResourceName(row.resourceCd, resourceNameMap);
         return <button key={row.id} className="tsi-row" onClick={() => list.openInspectionRow(row)}>
           <span className="tsi-row-resource"><b>{row.resourceCd}</b>

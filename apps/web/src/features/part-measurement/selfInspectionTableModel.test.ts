@@ -191,6 +191,13 @@ describe('selfInspectionStageLabel', () => {
       session.inspectorMeasurementState = input.inspector;
       session.decisionWorkflow = 'INSPECTOR_FINAL_JUDGEMENT';
     }
-    expect(selfInspectionStageLabel(session)).toBe(expected);
+    expect(selfInspectionStageLabel(session.status, session)).toBe(expected);
+  });
+
+  it.each([
+    [null, '未測定'], ['not_started', '未測定'], ['in_progress', '仕掛中'],
+    ['review_pending', '承認待ち'], ['completed', '完了']
+  ] as const)('測定の記録が無い %s', (status, expected) => {
+    expect(selfInspectionStageLabel(status)).toBe(expected);
   });
 });
