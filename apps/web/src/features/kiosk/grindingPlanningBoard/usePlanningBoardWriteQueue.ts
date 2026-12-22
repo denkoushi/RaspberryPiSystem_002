@@ -19,6 +19,7 @@ export type PlanningBoardDisplayItem = GrindingPlanningBoardItem & { pendingSpec
 export type PlanningBoardWriteDisplay = { items: PlanningBoardDisplayItem[]; order: string[]; alternatePartKeys?: string[]; uncheckedFseibans: string[] };
 type MountTiming = { itemId: string; expectedCountingStartedAt: string; countingStartedAt: string };
 export type PlanningBoardWriteResult = {
+  completeLaneItems?: true;
   mountTiming?: MountTiming;
   previousLaneRevisions?: GrindingPlanningBoardLaneRevisions;
   testBars?: GrindingPlanningBoardTestBar[];
@@ -42,7 +43,7 @@ export type PlanningBoardWriteContext = {
 export type PlanningBoardWrite = {
   localRequest?: PlanningBoardOperationRequest;
   label: string; successLabel?: string;
-  /** Load-neutral writes whose response carries every changed row and lane revision: skip the whole-board read after success. */
+  /** Skip the board read for load-neutral orders or fully projected moves. */
   skipBoardRefresh?: boolean; affectsLoad?: boolean;
   /** Direct manipulation already shows its result: no saving/saved notice. Failures are still reported. */
   quiet?: boolean; exclusive?: boolean;
@@ -78,6 +79,7 @@ type Options = {
   /** savedSourceRevision: the board revision after this batch's own saves; load may be kept only if the refetch returns it. */
   refresh: (affectsLoad?: boolean, savedSourceRevision?: string) => Promise<unknown>;
   invalidateBoard?: () => void;
+  refreshLoad?: () => Promise<unknown>;
   onStart: (label: string) => void; onSuccess: (label: string) => void;
   onError: (error: unknown) => void;
 };
@@ -205,8 +207,8 @@ export function usePlanningBoardWriteQueue(options: Options) {
     }
     for (const item of options.items) {
       const saved = current.confirmed.get(item.itemId);
-      if (saved && (item.itemRevision === saved.item.itemRevision || !saved.stale.has(item.itemRevision))) {
-        current.confirmed.delete(item.itemId); dirty = true;
+      if (saved && saved.fullFor !== item && (item.itemRevision === saved.item.itemRevision || !saved.stale.has(item.itemRevision))) {
+        current.confirmed.delete(item.itemId); current.unreadSaves.delete(item.itemId); dirty = true;
       }
     }
     for (const [id, timing] of current.mountTimings) {
@@ -240,8 +242,8 @@ export function usePlanningBoardWriteQueue(options: Options) {
     const nothingSaved = current.pieceSets.size === 0 && current.confirmed.size === 0 && current.mountTimings.size === 0;
     let result: PlanningBoardWriteDisplay = {
       items: nothingSaved ? sourceItems : [...current.pieceSets.values()].reduce<PlanningBoardDisplayItem[]>((items, saved) => withPieceOpResult(items, saved), sourceItems).map((item) => {
-        const saved = current.confirmed.get(item.itemId)?.item;
-        const base = saved ? savedFields(item, saved) : item;
+        const saved = current.confirmed.get(item.itemId);
+        const base = !saved ? item : saved.fullFor ? saved.item : savedFields(item, saved.item);
         return applySavedMountTiming(base, current.mountTimings.get(item.itemId));
       }),
       order: current.confirmedOrder?.order ?? read?.registeredFseibans ?? options.order,
@@ -348,6 +350,7 @@ export function usePlanningBoardWriteQueue(options: Options) {
     const run = async () => {
       let failed = false;
       let needsRefresh = false;
+      let needsLoadRefresh = false;
       let affectsLoad = false;
       let lastLabel = write.quiet ? null : write.label;
       const rowProofs = new Map(current.confirmed);
@@ -368,13 +371,13 @@ export function usePlanningBoardWriteQueue(options: Options) {
         while (isCurrent()) {
           if (current.recovery) {
             await current.recovery.done;
-            needsRefresh = false;
+            needsRefresh = needsLoadRefresh = false;
             continue;
           }
           if (!current.writes.length) {
             if (current.blocked || !current.refreshDependencies.length) break;
             await recover(current, affectsLoad, undefined, false);
-            needsRefresh = false;
+            needsRefresh = needsLoadRefresh = false;
             continue;
           }
           const index = current.writes.findIndex((pending, index) =>
@@ -383,7 +386,7 @@ export function usePlanningBoardWriteQueue(options: Options) {
           if (index < 0) {
             const success = await recover(current, affectsLoad);
             if (!isCurrent()) return;
-            needsRefresh = false;
+            needsRefresh = needsLoadRefresh = false;
             if (!success) {
               failed = true;
               const error = staleWrite();
@@ -482,6 +485,9 @@ export function usePlanningBoardWriteQueue(options: Options) {
               current.sourceRevision = savedRevision;
               current.savedRevision = result.sourceRevision !== requestRevision ? savedRevision : undefined;
             }
+            const moveIds = result.completeLaneItems && new Set(result.items?.map(item => item.itemId));
+            const fullMove = moveIds && next.skipBoardRefresh && !result.testBars && result.sourceRevision === requestRevision &&
+              sentLanes.size === 2 && !unproven.size && latest.current.refreshLoad && next.itemIds.every(id => moveIds.has(id));
             const latestById = new Map(latest.current.items.map((item) => [item.itemId, item]));
             const requestById = requestItems === latest.current.items ? latestById : new Map(requestItems.map((item) => [item.itemId, item]));
             for (const item of result.items ?? []) {
@@ -494,7 +500,9 @@ export function usePlanningBoardWriteQueue(options: Options) {
               const sent = sentItems.get(item.itemId);
               const proven = new Set(previous?.item.itemRevision === sent?.itemRevision ? previous?.proven : []);
               if (sent && item.version > sent.version) proven.add(sent.itemRevision);
-              const acknowledged = { item: base ? savedFields(base, item) : item, stale, proven };
+              // A later rank-only response must keep the move's minutes and arrival until a new board arrives.
+              const fullFor = fullMove ? requestItem : previous?.fullFor, prior = previous?.fullFor ? previous.item : base;
+              const acknowledged = { item: fullMove || !prior ? item : savedFields(prior, item), fullFor, stale, proven };
               current.confirmed.set(item.itemId, acknowledged);
               if (sent) rowProofs.set(item.itemId, acknowledged);
             }
@@ -509,8 +517,9 @@ export function usePlanningBoardWriteQueue(options: Options) {
                 uncheckedFseibans: result.uncheckedFseibans ?? current.confirmedOrder?.uncheckedFseibans ?? latest.current.uncheckedFseibans ?? [],
                 sourceRevision: current.sourceRevision, stale };
             }
-            // Test bars come back only for lanes that mix them; the test-bar overlay is kept by the read, so those still read.
-            if (next.skipBoardRefresh && next.affectsLoad === false && !result.testBars) {
+            // Orders with a test-bar overlay and moves without both complete lanes still need a read.
+            if (fullMove || (next.skipBoardRefresh && next.affectsLoad === false && !result.testBars)) {
+              if (fullMove) needsLoadRefresh = true;
               for (const item of result.items ?? []) current.unreadSaves.add(item.itemId);
               latest.current.invalidateBoard?.();
             } else needsRefresh = true;
@@ -535,7 +544,7 @@ export function usePlanningBoardWriteQueue(options: Options) {
               continue;
             }
             requireLanes([...sentLanes.keys(), ...(next.laneResources ?? []).map(laneKey)]);
-            needsRefresh = false;
+            needsRefresh = needsLoadRefresh = false;
             if (!await recover(current, affectsLoad)) {
               if (!isCurrent()) return;
               // Only lane-guarded, unrelated operations can still be checked safely.
@@ -544,9 +553,8 @@ export function usePlanningBoardWriteQueue(options: Options) {
           }
         }
         if (!isCurrent()) return;
-        if (needsRefresh && !current.blocked) {
-          void latest.current.refresh(affectsLoad, current.sourceRevision).catch(() => undefined);
-        }
+        if (needsRefresh && !current.blocked) void latest.current.refresh(affectsLoad, current.sourceRevision).catch(() => undefined);
+        else if (needsLoadRefresh && !current.blocked) void latest.current.refreshLoad?.().catch(() => undefined);
         if (isCurrent() && !failed && !current.blocked && lastLabel !== null) latest.current.onSuccess(lastLabel);
       } finally {
         current.running = false;

@@ -30,7 +30,7 @@ import { getSameModelResourceGroupsForSite, replaceSameModelResourceGroupsForSit
 import { ApiError } from '../../../lib/errors.js';
 import { alignPlanningBoardMountTiming, updatePlanningBoardMountTiming } from '../../../services/production-schedule/grinding-planning-board/mount-auto-completion.js';
 import { dismissPlanningBoardMountBlinks } from '../../../services/production-schedule/grinding-planning-board/mount-write.js';
-import { updateGrindingPlanningBoardResourceMove } from '../../../services/production-schedule/grinding-planning-board/write.js';
+import { updateGrindingPlanningBoardResourceMove } from '../../../services/production-schedule/grinding-planning-board/resource-move.js';
 import { getOrCreateState, readStateUncheckedFseibans, stateOrder } from '../../../services/production-schedule/grinding-planning-board/state.js';
 import { splitSessakuUnitsForSeibans } from '../../../services/production-schedule/sessaku-pieces/auto-unit-split.scheduler.js';
 import { prisma } from '../../../lib/prisma.js';
@@ -92,8 +92,12 @@ export async function registerProductionScheduleGrindingPlanningBoardRoute(
 ): Promise<void> {
   // Any board write can change which mounted bar heads its machine; start or stop its counting now
   // so the head can be shifted right away instead of after the next scheduler minute.
-  const afterBoardWrite = async (siteKey: string) => {
-    await alignPlanningBoardMountTiming(siteKey);
+  const afterBoardWrite = async (siteKey: string, result?: unknown) => {
+    const timingChanged = await alignPlanningBoardMountTiming(siteKey);
+    // The move's display rows predate alignment. A change or an uncertain result requires a fresh board.
+    if (timingChanged !== false && result && typeof result === 'object' && 'completeLaneItems' in result) {
+      delete result.completeLaneItems;
+    }
     void scheduleGrindingPlanningBoardRewarm({ siteKey, snapshotStore: deps.leaderboardShellSnapshotStore });
   };
   const saveOrder = planningBoardWriter(afterBoardWrite);

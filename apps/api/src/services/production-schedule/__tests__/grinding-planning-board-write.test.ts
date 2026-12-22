@@ -2,15 +2,24 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { Prisma, type ProductionScheduleGrindingPlanningBoardOverride as Override } from '@prisma/client';
 import { MAX_ALTERNATE_RANK } from '../grinding-planning-board/shared.js';
 import { buildGrindingPlanningBoardRowItemId, projectGrindingPlanningBoard } from '../grinding-planning-board-projection.js';
-import { updateGrindingPlanningBoardSeibanOrder, updateGrindingPlanningBoardResourceMove, updateGrindingPlanningBoardResourceOrderBulk, updateGrindingPlanningBoardOverrides, updateGrindingPlanningBoardRank, writeOverrideIfChanged } from '../grinding-planning-board/write.js';
+import { updateGrindingPlanningBoardResourceMove } from '../grinding-planning-board/resource-move.js';
+import { updateGrindingPlanningBoardSeibanOrder, updateGrindingPlanningBoardResourceOrderBulk, updateGrindingPlanningBoardOverrides, updateGrindingPlanningBoardRank, writeOverrideIfChanged } from '../grinding-planning-board/write.js';
 
 const mocks = vi.hoisted(() => ({
-  tx: { productionScheduleGrindingPlanningBoardProcessState: { upsert: vi.fn() }, productionScheduleResourceMaster: { findMany: vi.fn().mockResolvedValue([]) }, productionScheduleGrindingPlanningBoardState: { update: vi.fn() }, $queryRaw: vi.fn(), $executeRaw: vi.fn(), $transaction: vi.fn(), productionScheduleGrindingPlanningBoardOverride: { upsert: vi.fn(), findMany: vi.fn() }, productionScheduleGrindingPlanningBoardTestBar: { count: vi.fn().mockResolvedValue(0) }, productionScheduleSessakuPieceSet: { findMany: vi.fn().mockResolvedValue([]) },
-    productionScheduleGrindingPlanningBoardMount: { findUnique: vi.fn().mockResolvedValue(null), upsert: vi.fn(), updateMany: vi.fn().mockResolvedValue({ count: 1 }), deleteMany: vi.fn() } },
+  tx: { productionScheduleGrindingPlanningBoardProcessState: { upsert: vi.fn() }, productionScheduleResourceMaster: { findMany: vi.fn().mockResolvedValue([]) }, productionScheduleGrindingPlanningBoardState: { update: vi.fn() }, $queryRaw: vi.fn(), $executeRaw: vi.fn(), $transaction: vi.fn(), productionScheduleGrindingPlanningBoardOverride: { upsert: vi.fn(), findMany: vi.fn() }, productionScheduleGrindingPlanningBoardTestBar: { findMany: vi.fn().mockResolvedValue([]), count: vi.fn().mockResolvedValue(0) }, productionScheduleSessakuPieceSet: { findMany: vi.fn().mockResolvedValue([]) },
+    csvDashboardIngestRun: { findMany: vi.fn().mockResolvedValue([]) },
+    productionScheduleGrindingPlanningBoardResourceCapacity: { findMany: vi.fn().mockResolvedValue([]) },
+    productionScheduleGrindingPlanningBoardOperationLedger: { findUnique: vi.fn().mockResolvedValue(null), create: vi.fn() },
+    productionScheduleGrindingPlanningBoardMount: { findMany: vi.fn().mockResolvedValue([]), findUnique: vi.fn().mockResolvedValue(null), upsert: vi.fn(), updateMany: vi.fn().mockResolvedValue({ count: 1 }), deleteMany: vi.fn() } },
   cutting: vi.fn().mockReturnValue(false),
   reorder: vi.fn().mockResolvedValue({ reordered: true }),
   excluded: vi.fn().mockResolvedValue([]),
   source: { readLaneCandidateKeys: vi.fn().mockResolvedValue([]), readWinnerProgressRows: vi.fn().mockResolvedValue([]), readWinnerRowsByIds: vi.fn(), readWinnerRowsByFseibans: vi.fn(), readWinnerRowsByLogicalKeyFseibans: vi.fn(), readRowDetails: vi.fn(), readRanks: vi.fn(), readOverrides: vi.fn() }
+}));
+vi.mock('../grinding-planning-board/read.js', () => ({ readMovedLaneItems: vi.fn() }));
+vi.mock('../production-schedule-command.service.js', () => ({ setProductionScheduleRowCompletionIntent: vi.fn() }));
+vi.mock('../sessaku-pieces/sessaku-pieces.service.js', () => ({
+  setSessakuPieceCompletion: vi.fn(), setSessakuPieceOpCompletion: vi.fn()
 }));
 vi.mock('../../../lib/prisma.js', () => ({ prisma: mocks.tx }));
 vi.mock('../grinding-planning-board/source.js', () => mocks.source);
@@ -242,6 +251,113 @@ describe('atomic resource move with real item projection', () => {
       ranks: { rows: new Map() }, overrides, seibanOrder: ['S'], category: 'grinding', isResourceInCategory: () => true }).items;
     const saved = await updateGrindingPlanningBoardOverrides({ siteKey: 'site', sourceRevision: 'board', items: [{ ...ref(item!), resourceCd: '582' }] });
     expect(saved.items[0]?.effectiveResourceCd).toBe('582');
+  });
+
+  async function guardedMove(tests: import('@raspi-system/shared-types').GrindingPlanningBoardTestBar[] = []) {
+    const { planningLaneRevisions } = await import('../grinding-planning-board/lane-revisions.js');
+    const { sessakuPieceKeyFromRow } = await import('../sessaku-pieces/piece-key.js');
+    const left = { ...row, id: 'left', rowData: { ...row.rowData, FHINCD: 'LEFT' } };
+    const rows = [row, other, left];
+    const details = new Map(rows.map(r => [r.id, detail]));
+    mocks.source.readLaneCandidateKeys.mockResolvedValueOnce([sessakuPieceKeyFromRow(row.rowData)]);
+    mocks.source.readWinnerRowsByFseibans.mockResolvedValue(rows);
+    mocks.source.readRowDetails.mockResolvedValue(details);
+    mockLockedRows('row', 'other', 'left');
+    const before = projectGrindingPlanningBoard({ rows, details, overrides, ranks: { rows: new Map() },
+      seibanOrder: ['S'], category: 'grinding', isResourceInCategory: () => true }).items;
+    const lanes = (items: typeof before) => planningLaneRevisions(items, tests, () => ['S'], ['305', '581']);
+    const moved = ref(before.find(item => item.itemId === itemKey)!);
+    const request = { siteKey: 'site', sourceRevision: 'board', laneCategory: 'grinding' as const,
+      laneRevisions: lanes(before), move: { ...moved, resourceCd: '581' },
+      items: [ref(before.find(item => item.itemId === otherKey)!), moved] };
+    return { request, lanes, leftKey: buildGrindingPlanningBoardRowItemId(left.rowData) };
+  }
+
+  it('returns both guarded lanes including untouched origin rows with the saved versions and display fields', async () => {
+    const { readMovedLaneItems } = await import('../grinding-planning-board/read.js');
+    const { request, lanes } = await guardedMove();
+    vi.mocked(readMovedLaneItems).mockImplementationOnce(async (_client, _site, _category, _saved, _resource, items) =>
+      items.map(item => ({ ...item, arrived: true })));
+    const result = await updateGrindingPlanningBoardResourceMove(request);
+    expect(result.completeLaneItems).toBe(true);
+    expect(result.items.map(i => i.sourceRowId)).toEqual(['other', 'row', 'left']);
+    expect(result.items[1]).toMatchObject({ effectiveResourceCd: '581', arrived: true, version: overrides.get(itemKey)!.version });
+    expect(result.laneRevisions).toEqual(lanes(result.items));
+  });
+
+  it.each([false, true])('commits the basic operation reply before reading display rows (failure=%s)', async failure => {
+    const { readMovedLaneItems } = await import('../grinding-planning-board/read.js');
+    const { logger } = await import('../../../lib/logger.js');
+    const { request } = await guardedMove();
+    const op = { siteKey: 'site', clientDeviceId: 'device', operationId: 'move-1', operationType: 'resource-move',
+      requestHash: 'hash', routePath: '/resource-move', expected: {}, responseStatus: 200, replayed: false };
+    const ledger = mocks.tx.productionScheduleGrindingPlanningBoardOperationLedger;
+    mocks.tx.$executeRaw.mockResolvedValueOnce(1); // Operation lock before the rank update.
+    let committed = false;
+    mocks.tx.$transaction.mockImplementationOnce(async callback => {
+      const reply = await callback(mocks.tx);
+      committed = true;
+      return reply;
+    });
+    let readAfterCommit = false;
+    const error = new Error('display unavailable');
+    vi.mocked(readMovedLaneItems).mockImplementationOnce(async (_client, _site, _category, _saved, _resource, items) => {
+      readAfterCommit = committed;
+      if (failure) throw error;
+      return items;
+    });
+    const warn = vi.spyOn(logger, 'warn').mockImplementation(() => {});
+    try {
+      const result = await updateGrindingPlanningBoardResourceMove(request, op);
+      expect(readAfterCommit).toBe(true);
+      expect(overrides.get(itemKey)?.overrideResourceCd).toBe('581');
+      expect(ledger.create).toHaveBeenCalledOnce();
+      const saved = ledger.create.mock.calls[0]![0].data;
+      expect(saved.responseBody).not.toHaveProperty('completeLaneItems');
+      expect(saved.responseBody.items).toHaveLength(2);
+      if (failure) {
+        expect(result).toEqual(saved.responseBody);
+        expect(warn).toHaveBeenCalledExactlyOnceWith({ err: error, siteKey: 'site' }, expect.any(String));
+      } else {
+        expect(result.completeLaneItems).toBe(true);
+        expect(result.items).toHaveLength(3);
+      }
+      ledger.findUnique.mockResolvedValueOnce(saved);
+      mocks.tx.$executeRaw.mockResolvedValueOnce(1);
+      expect(await updateGrindingPlanningBoardResourceMove(request, { ...op })).toEqual(saved.responseBody);
+      expect(readMovedLaneItems).toHaveBeenCalledOnce();
+      expect(ledger.create).toHaveBeenCalledOnce();
+    } finally { warn.mockRestore(); }
+  });
+
+  it('omits the display marker and partial test bars when the origin has a test', async () => {
+    const { projectPlanningTestBar } = await import('../grinding-planning-board/test-bars.js');
+    const { readMovedLaneItems } = await import('../grinding-planning-board/read.js');
+    const test = { id: 'a', version: 1, sequence: 1, resourceCd: '305', minutes: 30, alternateRank: 2 };
+    mocks.tx.productionScheduleGrindingPlanningBoardTestBar.findMany.mockResolvedValueOnce([test]);
+    const { request } = await guardedMove([projectPlanningTestBar(test as Parameters<typeof projectPlanningTestBar>[0])]);
+    const result = await updateGrindingPlanningBoardResourceMove(request);
+    expect(result).not.toHaveProperty('testBars');
+    expect(result).not.toHaveProperty('completeLaneItems');
+    expect(readMovedLaneItems).not.toHaveBeenCalled();
+  });
+
+  it('reports a new counting start for a mounted cutting row left at the head after a move', async () => {
+    const { alignPlanningBoardMountTiming } = await import('../grinding-planning-board/mount-auto-completion.js');
+    const { request, leftKey } = await guardedMove();
+    const mounts = mocks.tx.productionScheduleGrindingPlanningBoardMount;
+    const mount = { sourceRowId: 'left', itemKey: leftKey, resourceCd: '305', siteKey: 'site',
+      mountedAt: new Date(0), countingStartedAt: null, opNos: [] };
+    mocks.cutting.mockReturnValue(true);
+    try {
+      await updateGrindingPlanningBoardResourceMove({ ...request, laneCategory: 'cutting' });
+      mounts.findMany.mockResolvedValueOnce([mount]).mockResolvedValueOnce([mount]);
+      expect(await alignPlanningBoardMountTiming('site')).toBe(true);
+      expect(mounts.updateMany).toHaveBeenCalledWith(expect.objectContaining({
+        where: expect.objectContaining({ itemKey: leftKey }), data: expect.objectContaining({ countingStartedAt: expect.any(Date) })
+      }));
+      expect(await alignPlanningBoardMountTiming('site')).toBe(false);
+    } finally { mocks.cutting.mockReturnValue(false); }
   });
 
   it('matches overrides then bulk, checks the moving revision only before the override, and takes union locks once', async () => {

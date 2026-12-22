@@ -5,14 +5,14 @@ import { z } from 'zod';
 import type { BoardOperation } from '../../../services/production-schedule/grinding-planning-board/board-transaction.js';
 import { boardOperation, classifyBoardError, replayOrWrite } from '../../../services/production-schedule/grinding-planning-board/operation-ledger.js';
 
-export function planningBoardWriter(afterBoardWrite: (siteKey: string) => Promise<void>) {
+export function planningBoardWriter(afterBoardWrite: (siteKey: string, result: unknown) => Promise<void>) {
   return async function saveOrder<T>(request: FastifyRequest, reply: FastifyReply | undefined, siteKey: string, device: string | undefined,
     operationType: string, body: unknown, write: (...args: [] | [BoardOperation]) => Promise<T>,
     afterCommit?: (result: T, op: BoardOperation) => Promise<void>) {
     const header = request.headers[PLANNING_BOARD_OPERATION_HEADER];
     if (header === undefined) {
       const result = await write();
-      if (reply) await afterBoardWrite(siteKey);
+      if (reply) await afterBoardWrite(siteKey, result);
       return result;
     }
     const advanced = operationType === 'due-scope' || operationType.startsWith('pair/') || operationType.startsWith('test-bar/');
@@ -39,7 +39,7 @@ export function planningBoardWriter(afterBoardWrite: (siteKey: string) => Promis
       reply?.code(op.responseStatus);
       try {
         if (reply && !op.replayed) {
-          await afterBoardWrite(siteKey);
+          await afterBoardWrite(siteKey, result);
           await afterCommit?.(result as T, op);
         }
       } catch (err) {
