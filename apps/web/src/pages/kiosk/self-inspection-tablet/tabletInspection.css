@@ -155,7 +155,50 @@
 .tsi-meta span, .tsi-point span, .tsi-point b { overflow: hidden; text-overflow: ellipsis; }
 .tsi-meta span { font-size: 14px; color: #94a3b8; }
 .tsi-more { position: relative; }
-.tsi-drawing { position: relative; min-height: 0; overflow: hidden; }
+.tsi-session .tsi-save:enabled { background: #451a03; border-color: #f59e0b; color: #fde68a; }
+.tsi-work { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
+.tsi-drawing { position: relative; flex: 1; min-height: 0; overflow: hidden; }
+.tsi-points {
+  position: relative;
+  display: flex;
+  flex: none;
+  gap: 4px;
+  padding: 6px;
+  overflow: auto hidden;
+  scrollbar-width: none;
+  touch-action: pan-x;
+  background: #0f172a;
+  border-top: 1px solid #1e293b;
+}
+.tsi-points button {
+  display: flex;
+  flex: 0 0 110px;
+  align-items: center;
+  gap: 2px;
+  height: 40px;
+  padding: 0 3px;
+  border: 1px solid #334155;
+  border-radius: 8px;
+  background: #111a2e;
+}
+.tsi-points i {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  background: #e11d48;
+  color: white;
+  font: 800 13px system-ui;
+}
+.tsi-points b { flex: 1; overflow: hidden; color: #64748b; font: 800 15px ui-monospace, monospace; text-align: right; white-space: nowrap; }
+.tsi-points [data-status=ok] i { background: #059669; }
+.tsi-points [data-status=ok] b { color: #fde68a; }
+.tsi-points [data-status=ng] { border-color: #7f1d1d; background: #3b1219; }
+.tsi-points [data-status=ng] i { background: #b45309; }
+.tsi-points [data-status=ng] b { color: #fca5a5; }
+.tsi-points [aria-pressed=true] { outline: 3px solid #67e8f9; outline-offset: -1px; }
 .tsi-drawing [role=alert] { position: absolute; top: 0; }
 .tsi-marker {
   position: absolute;
@@ -249,12 +292,22 @@
     grid-template-rows: 96px 110px minmax(0, 1fr);
     background: #0f172a;
   }
-  .tsi-drawing { grid-column: 1; grid-row: 1 / -1; }
+  .tsi-work { grid-column: 1; grid-row: 1 / -1; }
   .tsi-session header { flex-wrap: wrap; padding-top: 6px; }
   .tsi-meta { flex-basis: calc(100% - 150px); }
   .tsi-more { order: 0; }
   .tsi-guide, .tsi-session header > :nth-child(n+5) { order: 1; }
   .tsi-save { margin-left: auto; }
+  .tsi-session header .tsi-btn:not(.w-11) { padding: 0 8px; }
+  .tsi-session header > .truncate {
+    width: 108px;
+    padding: 2px 3px;
+    border-radius: 8px;
+    font-size: 11.5px;
+    line-height: 15px;
+    white-space: normal;
+    word-break: keep-all;
+  }
   .tsi-controls { border: none; flex-wrap: wrap; padding-top: 6px; }
   .tsi-point { order: 1; flex-basis: 100%; padding: 0 2px; }
   .tsi-point output { font-size: 36px; line-height: 56px; }
