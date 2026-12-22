@@ -3,7 +3,11 @@ type PopStateGuard = (event: PopStateEvent) => void;
 const guards = new Set<PopStateGuard>();
 
 function runGuards(event: PopStateEvent) {
-  for (const guard of [...guards]) guard(event);
+  for (const guard of [...guards]) {
+    guard(event);
+    // stopImmediatePropagation された後は、window の受け手と同じく残りを呼ばない。
+    if (event.cancelBubble) return;
+  }
 }
 
 /**
