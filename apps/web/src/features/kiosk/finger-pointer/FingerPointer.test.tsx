@@ -446,14 +446,15 @@ it('locks to a nearby control and flashes only on agent release', () => {
   wait(301);
   for (let i = 0; i < 6; i++) agentFrame(1);
   expect(document.querySelector('[data-locked]')).toBeVisible();
-  expect(cursorX()).toBeGreaterThan(window.innerWidth / 2);
+  expect(cursorX()).toBe(window.innerWidth / 2);
   grip();
   expect(commit).toHaveBeenCalledOnce();
-  wait(112);
-  const x = cursorX();
+  const x = commit.mock.calls[0][0].clientX;
   const y = window.innerHeight / 2;
   expect(x).toBeCloseTo(window.innerWidth / 2 + 23.2);
-  expect(commit.mock.calls[0][0]).toMatchObject({ clientX: x, clientY: y });
+  expect(commit.mock.calls[0][0]).toMatchObject({ clientY: y });
+  wait(112);
+  expect(cursorX()).toBeGreaterThan(window.innerWidth / 2 + 5);
   expect(click).not.toHaveBeenCalled();
   openHand();
   expect(click).toHaveBeenCalledOnce();
@@ -552,14 +553,12 @@ it.each(['route', 'lost'])('cancels a pressed agent pointer on %s without clicki
   expect(click).not.toHaveBeenCalled();
 });
 
-it('tightens the cyan lock and preserves spring velocity across repeated frames', () => {
+it('shows the cyan lock at once but eases to the control center only after the hand rests', () => {
   const center = window.innerWidth / 2;
   target.getBoundingClientRect = () => new DOMRect(center + 5, 300, 40, 168);
   wait(304);
   for (let i = 0; i < 4; i++) agentFrame(1);
-  const start = cursorX();
-  const end = center + 23.2;
-  expect(start).toBeCloseTo(center + 11.625);
+  expect(cursorX()).toBe(center);
   const cursor = document.querySelector<HTMLElement>('[data-locked]')!;
   const outline = document.querySelector<HTMLElement>('[data-finger-ripple]')!.previousElementSibling as HTMLElement;
   wait(16);
@@ -571,12 +570,17 @@ it('tightens the cyan lock and preserves spring velocity across repeated frames'
   expect(cursor.style.borderColor).toBe('rgb(34, 211, 238)');
   expect(cursor.style.boxShadow).toBe('0 0 0 5px rgb(34 211 238 / 35%)');
   expect(cursor.style.backgroundColor).toBe('rgba(34, 211, 238, 0.45)');
-  for (const ms of [48, 80, 112]) {
+  let last = center;
+  for (let i = 0; i < 40; i++) {
     agentFrame(1);
-    expect(cursorX()).toBeCloseTo(end + (start - end) * (1 + 0.04 * ms) * Math.exp(-0.04 * ms));
+    const x = cursorX();
+    if (i < 4) expect(x).toBe(center);
+    // 寄せは1コマ(32ms)に数pxずつ、行き過ぎも逆戻りもしない。
+    expect(x).toBeGreaterThanOrEqual(last);
+    expect(x - last).toBeLessThan(4);
+    last = x;
   }
-  wait(160);
-  expect(cursorX()).toBe(end);
+  expect(last).toBeCloseTo(center + 23.2, 0);
 });
 
 it('advances every render between 50ms samples and settles without a two-pixel overshoot', () => {
@@ -610,27 +614,21 @@ it('discards a queued agent outline on navigation', () => {
   expect(outline).not.toBeVisible();
 });
 
-it('reuses an empty search near the same place, then searches again after it expires', () => {
+it('scans control positions again only after they expire, the page changes or something scrolls', () => {
   target = document.body;
   wait(301);
-  frame(1, 0.5, false, 0);
-  expect(at.mock.calls.length).toBeGreaterThan(16);
-  at.mockClear();
-  wait(33);
-  frame(1, 0.5, false, 33);
-  expect(at.mock.calls.length).toBeLessThan(5);
-  at.mockClear();
-  wait(250);
-  frame(1, 0.5, false, 66);
-  expect(at.mock.calls.length).toBeGreaterThan(16);
-});
-
-it('searches again right after the page changes', () => {
-  target = document.body;
-  wait(301);
-  frame(1, 0.5, false, 0);
+  const scan = vi.spyOn(document, 'querySelectorAll');
+  const scans = () => scan.mock.calls.filter(([query]) => query.includes('[data-finger-value]')).length;
+  // つまみ以外の毎コマの探索では、控えた位置を使い回す。
+  for (let i = 0; i < 4; i++) agentFrame(1);
+  scan.mockClear();
+  for (let i = 0; i < 4; i++) agentFrame(1);
+  expect(scans()).toBeLessThan(2);
+  scan.mockClear();
+  fireEvent.scroll(document.body);
+  agentFrame(1);
+  expect(scans()).toBe(1);
   fireEvent.click(screen.getByText('次'));
-  at.mockClear();
-  frame(1, 0.5, false, 33);
-  expect(at.mock.calls.length).toBeGreaterThan(16);
+  agentFrame(1);
+  expect(scans()).toBe(2);
 });

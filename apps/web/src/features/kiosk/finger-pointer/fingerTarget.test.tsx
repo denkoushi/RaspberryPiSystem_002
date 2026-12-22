@@ -4,12 +4,13 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { Button } from '../../../components/ui/Button';
 import { kioskFlowButtonClass } from '../kioskFlowButtonTheme';
 
-import { fingerTarget, isDangerous, magneticCursorPosition, magneticPoint, SNAP_RADIUS, STICKY_RELEASE_RADIUS } from './fingerTarget';
+import { fingerTarget, forgetPlaces, isDangerous, magneticCursorPosition, magneticPoint, SNAP_RADIUS, STICKY_RELEASE_RADIUS } from './fingerTarget';
 
 const original = Object.getOwnPropertyDescriptor(document, 'elementFromPoint');
 const at = vi.fn();
 
 beforeEach(() => {
+  forgetPlaces();
   Object.defineProperty(document, 'elementFromPoint', { configurable: true, value: at });
 });
 
@@ -46,19 +47,35 @@ it('keeps the previous button through 16px of empty space only', () => {
   expect(fingerTarget(67, 30, a, null)).toBe(b);
 });
 
-it('probes eight directions at 16 and 32px in a gap without scanning the document', () => {
+it('scans control positions once, then checks only nearby candidates on screen until they expire or are forgotten', () => {
   const { a } = buttons();
+  const now = vi.spyOn(performance, 'now').mockReturnValue(1000);
   const scan = vi.spyOn(document, 'querySelectorAll');
-  at.mockClear().mockImplementation((x: number, y: number) => x < 50 && y < 50 ? a.firstChild : null);
-  expect(fingerTarget(66, 66, null, null)).toBe(a);
-  expect(at).toHaveBeenCalledTimes(17);
-  for (const radius of [16, 32]) {
-    for (let i = 0; i < 8; i++) {
-      const angle = Math.PI * i / 4;
-      expect(at).toHaveBeenCalledWith(expect.closeTo(66 + radius * Math.cos(angle)), expect.closeTo(66 + radius * Math.sin(angle)));
-    }
-  }
-  expect(scan).not.toHaveBeenCalled();
+  at.mockClear();
+  expect(fingerTarget(51, 60, null, null)).toBe(a);
+  expect(at).toHaveBeenCalledTimes(2);
+  expect(fingerTarget(400, 400, null, null)).toBeNull();
+  expect(at).toHaveBeenCalledTimes(3);
+  expect(scan).toHaveBeenCalledTimes(1);
+  // 控えた後に動いたボタンは、古い位置では選ばない。
+  a.getBoundingClientRect = () => new DOMRect(300, 300, 40, 40);
+  expect(fingerTarget(9, 60, null, null)).toBeNull();
+  forgetPlaces();
+  at.mockImplementation((x: number) => x >= 300 ? a : null);
+  expect(fingerTarget(299, 350, null, null)).toBe(a);
+  expect(scan).toHaveBeenCalledTimes(2);
+  now.mockReturnValue(1500);
+  fingerTarget(200, 200, null, null);
+  expect(scan).toHaveBeenCalledTimes(3);
+});
+
+it('picks the inner control when controls are nested', () => {
+  const { container } = render(<div role="button"><button>内</button></div>);
+  const outer = container.firstElementChild as HTMLElement;
+  const inner = outer.firstElementChild as HTMLElement;
+  outer.getBoundingClientRect = inner.getBoundingClientRect = () => new DOMRect(10, 10, 40, 40);
+  at.mockImplementation((x: number) => x < 50 ? inner : null);
+  expect(fingerTarget(60, 30, null, null)).toBe(inner);
 });
 
 it('snaps to the nearest edge up to 32px and ignores covered controls', () => {

@@ -277,7 +277,7 @@ update-frequency: high
 | [KB-466](./KB-466-grinding-voice-kensaku-homophone-rescoring.md) | 研削の声の質問で「研削」が「検索」になる同音語を業務 LLM の採点で選ぶ | ⏳ 本番反映待ち |
 | [KB-467](./KB-467-mishima-grinding-import-lane-trigger-slow.md) | 三島研削の生産日程の取込が 8分から 15〜19分に延びた(列の版のトリガーが中身の同じ更新でも重い処理をしていた) | ✅ 本番反映済み(書き込みは元の水準) |
 | [KB-469](./infrastructure/usb-camera-c270-continuous-capture.md) | Logitech C270 を Pi4 キオスクで常時撮影するときの落ちない制御(USB 省電力を切る・止まったら開き直す) | ⏳ 本番反映待ち |
-| [KB-470](./KB-470-finger-pointer-smooth-motion.md) | キオスクの指ポインタがぎこちなく、細かく動かせない | ⏳ 本番反映待ち |
+| [KB-470](./KB-470-finger-pointer-smooth-motion.md) | キオスクの指ポインタがぎこちなく、細かく動かせない | ⏳ 2回目の直しが本番反映待ち |
 | [KB-388](../archive/knowledge-base/KB-388-cursor-state-db-corruption-external-ssd-recovery.md) | Cursor `state.vscdb` 破損・肥大化と外部SSD運用下での復旧（2026-06-06） | ✅ 復旧済み（監視継続） |
 
 ### フロントエンド関連

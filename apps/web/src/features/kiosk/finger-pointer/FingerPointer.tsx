@@ -6,7 +6,7 @@ import { AGENT_PINCH_MISS_TOLERANCE_MS, RECOVERY_MS, createSelfInspectionFingerG
 import { useSelfInspectionHandCamera } from '../../part-measurement/useSelfInspectionHandCamera';
 
 import { createFingerInteraction } from './fingerInteraction';
-import { fingerTarget, isDangerous, magneticCursorPosition, SNAP_RADIUS, stillVisible } from './fingerTarget';
+import { fingerTarget, forgetPlaces, isDangerous, magneticCursorPosition, SNAP_RADIUS, stillVisible } from './fingerTarget';
 
 import type { ReactNode, RefObject } from 'react';
 
@@ -24,8 +24,9 @@ type FingerInput = {
   board: RefObject<Board | null>;
 };
 
-const EMPTY_REUSE_RADIUS = 8;
-const EMPTY_REUSE_MS = 250;
+// 動いている間は手の動きだけを映し、止まってからゆっくりボタンの中心へ寄せる。
+const REST_MS = 250;
+const PULL_RATE = 10;
 const FingerContext = createContext<FingerInput | null>(null);
 
 export function useFingerInput() {
@@ -71,8 +72,7 @@ const SNAP_EASE_MS = 65;
 const SNAP_RETARGET_EPSILON = 0.5;
 const SNAP_EASE_MIN_DISTANCE = 2;
 
-export function springStep(x: number, v: number, goal: number, dt: number) {
-  const w = 40;
+export function springStep(x: number, v: number, goal: number, dt: number, w = 40) {
   const e = Math.exp(-w * dt);
   const offset = x - goal;
   const s = (v + w * offset) * dt;
@@ -98,7 +98,7 @@ function FingerPointer({ deviceId, board, onStop }: {
   const armTimer = useRef(0);
   const armed = useRef<{ target: HTMLElement; at: number } | null>(null);
   const readyAt = useRef(0);
-  const emptyNear = useRef<{ x: number; y: number; at: number } | null>(null);
+  const restingSince = useRef<number | undefined>(undefined);
 
   const pending = useRef<{ target: HTMLElement | null; locked: boolean } | null>(null);
   const shown = useRef<{ target: HTMLElement; rect: DOMRect; pad: number; armed: boolean; locked: boolean } | null>(null);
@@ -123,7 +123,8 @@ function FingerPointer({ deviceId, board, onStop }: {
     if (ripple.current) ripple.current.hidden = true;
     readyAt.current = performance.now() + 300;
     armed.current = null;
-    emptyNear.current = null;
+    restingSince.current = undefined;
+    forgetPlaces();
     window.clearTimeout(armTimer.current);
     if (outline.current) showTarget(null);
   }, [route]);
@@ -189,6 +190,8 @@ function FingerPointer({ deviceId, board, onStop }: {
   const motion = useRef({
     active: false, easeOut: false, request: 0, at: 0, duration: 0, px: 0, py: 0, fromX: 0, fromY: 0, x: 0, y: 0,
     drawnAt: 0, springVx: 0, springVy: 0,
+    // ボタンへ寄せるずれ。手の動きのばねとは分けて足す。
+    pullToX: 0, pullToY: 0, pullX: 0, pullY: 0, pullVx: 0, pullVy: 0,
     capturedAt: undefined as number | undefined, vx: 0, vy: 0, predict: false, progress: 0, shownProgress: -1
   });
 
@@ -219,6 +222,7 @@ function FingerPointer({ deviceId, board, onStop }: {
     const now = performance.now();
     const elapsed = now - m.at;
     let x: number, y: number, more: boolean;
+    let { pullX, pullY } = m;
     if (m.capturedAt !== undefined) {
       const dt = clamp(now - m.drawnAt, 0, 50) / 1000;
       m.drawnAt = now;
@@ -230,12 +234,21 @@ function FingerPointer({ deviceId, board, onStop }: {
       [y, m.springVy] = springStep(m.y, m.springVy, goalY, dt);
       x = clamp(x, 0, window.innerWidth);
       y = clamp(y, 0, window.innerHeight);
+      [pullX, m.pullVx] = springStep(pullX, m.pullVx, m.pullToX, dt, PULL_RATE);
+      [pullY, m.pullVy] = springStep(pullY, m.pullVy, m.pullToY, dt, PULL_RATE);
+      const pulling = Math.hypot(pullX - m.pullToX, pullY - m.pullToY) >= 0.1 || Math.hypot(m.pullVx, m.pullVy) >= 1;
+      if (!pulling) {
+        pullX = m.pullToX;
+        pullY = m.pullToY;
+        m.pullVx = m.pullVy = 0;
+      }
       more = lead < maxLead || Math.hypot(x - goalX, y - goalY) >= 0.1 || Math.hypot(m.springVx, m.springVy) >= 1;
       if (!more) {
         x = goalX;
         y = goalY;
         m.springVx = m.springVy = 0;
       }
+      more ||= pulling;
     } else {
       const t = m.duration ? clamp(elapsed / m.duration, 0, 1) : 1;
       const a = m.easeOut ? 1 - (1 - t) ** 2 : t;
@@ -244,14 +257,26 @@ function FingerPointer({ deviceId, board, onStop }: {
       more = t < 1;
     }
     if (pending.current) showTarget(pending.current.target, pending.current.locked);
-    if (x !== m.x || y !== m.y || m.shownProgress !== m.progress) {
+    if (x !== m.x || y !== m.y || pullX !== m.pullX || pullY !== m.pullY || m.shownProgress !== m.progress) {
       m.shownProgress = m.progress;
       m.x = x;
       m.y = y;
-      cursor.current.style.transform = `translate(${x}px, ${y}px) scale(${1 - 0.3 * m.progress})`;
+      m.pullX = pullX;
+      m.pullY = pullY;
+      cursor.current.style.transform = `translate(${x + pullX}px, ${y + pullY}px) scale(${1 - 0.3 * m.progress})`;
     }
     if (more) m.request = requestAnimationFrame(step);
   }
+
+  useEffect(() => {
+    window.addEventListener('scroll', forgetPlaces, { capture: true, passive: true });
+    window.addEventListener('resize', forgetPlaces);
+    return () => {
+      window.removeEventListener('scroll', forgetPlaces, { capture: true });
+      window.removeEventListener('resize', forgetPlaces);
+      forgetPlaces();
+    };
+  }, []);
 
   useLayoutEffect(() => {
     const controller = createFingerInteraction();
@@ -277,15 +302,9 @@ function FingerPointer({ deviceId, board, onStop }: {
     const listener = board.current;
     const root = listener?.root ?? null;
     const hit = gesture(result, now, !!root, (x, y, current, sticky) => {
-      // 近くの的の探索は重いので、速く動く間と、直前に何も無かった場所のそばでは省く。
-      // つまみ始め(sticky なし)は押す的を決めるので、必ず探す。
-      const miss = emptyNear.current;
-      const nearby = result.capturedAt === undefined || sticky === undefined || (sticky &&
-        !(miss && now - miss.at < EMPTY_REUSE_MS && Math.hypot(x - miss.x, y - miss.y) < EMPTY_REUSE_RADIUS));
-      const target = fingerTarget(x, y, current, root, { sticky, nearby });
-      if (target) emptyNear.current = null;
-      else if (nearby && !root) emptyNear.current = { x, y, at: now };
-      return target;
+      // 速く動く間は近くの的を探さない。つまみ始め(sticky なし)は押す的を決めるので、位置を取り直して必ず探す。
+      if (sticky === undefined) forgetPlaces();
+      return fingerTarget(x, y, current, root, { sticky, nearby: result.capturedAt === undefined || sticky !== false });
     },
       `${route}:${listener?.scope ?? ''}`);
     const m = motion.current;
@@ -351,13 +370,19 @@ function FingerPointer({ deviceId, board, onStop }: {
     const state = controller.getState();
     const dragging = state.phase === 'dragging';
     const locked = hit.locked && !!hit.target && !armed.current && !dragging;
-    const point = state.phase === 'pressed'
+    if (hit.locked && hit.target) restingSince.current ??= now;
+    else restingSince.current = undefined;
+    const resting = restingSince.current !== undefined && now - restingSince.current >= REST_MS;
+    const snapped = state.phase === 'pressed'
       ? pressedPoint ?? magneticCursorPosition(state.anchorX, state.anchorY, hit.target, true)
       : hit.frozen && hit.target
         ? magneticCursorPosition(hit.x, hit.y, hit.target, true)
-        : !dragging && (hit.locked || hit.slow)
+        : !dragging && (agent ? resting : hit.locked || hit.slow)
           ? magneticCursorPosition(hit.x, hit.y, hit.target, hit.locked)
           : hit;
+    const point = !agent ? snapped : state.phase === 'pressed' ? { x: state.anchorX, y: state.anchorY } : hit;
+    m.pullToX = snapped.x - point.x;
+    m.pullToY = snapped.y - point.y;
     const dt = result.capturedAt !== undefined && m.capturedAt !== undefined ? result.capturedAt - m.capturedAt : 0;
     const moving = m.active && !hit.frozen && !hit.locked && (state.phase === 'idle' || dragging);
     const track = moving && !dragging && !hit.target && !hit.pinchProgress && dt >= 16 && dt <= 120 && now - m.at <= 120;
@@ -373,6 +398,7 @@ function FingerPointer({ deviceId, board, onStop }: {
       m.y = point.y;
       m.shownProgress = -1;
       m.springVx = m.springVy = 0;
+      m.pullX = m.pullY = m.pullVx = m.pullVy = 0;
     }
     if (agent && !m.request) m.drawnAt = now;
     m.capturedAt = result.capturedAt;
