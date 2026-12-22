@@ -69,7 +69,7 @@ export function compareAlternateParts(a: AlternatePart, b: AlternatePart, ranks:
     a.key.localeCompare(b.key);
 }
 
-/** Fixed slots keep their lane indices while selected units form a single block. */
+/** Fixed slots keep their lane indices while selected units form a single block in the first movable slots. */
 export function alternateLane<T extends GrindingPlanningBoardBar>(
   lane: readonly T[], resource: string, seibanRanks: ReadonlyMap<string, number>,
   selected: ReadonlyMap<string, number>, visible: (item: GrindingPlanningBoardItem) => boolean
@@ -85,7 +85,7 @@ export function alternateLane<T extends GrindingPlanningBoardBar>(
     movable.push({ item, checked });
     if (checked) addAlternatePart(parts, item, resource, key);
   });
-  if (parts.size < 2) return lane;
+  if (!parts.size) return lane;
   const checked = [...parts.values()].sort((a, b) =>
     (seibanRanks.get(a.item.fseiban) ?? Infinity) - (seibanRanks.get(b.item.fseiban) ?? Infinity) ||
     a.item.fseiban.localeCompare(b.item.fseiban, 'ja') || compareAlternateParts(a, b, selected));
@@ -97,12 +97,7 @@ export function alternateLane<T extends GrindingPlanningBoardBar>(
   const block = checked.flatMap(part => [...part.units.values()].map((bars, index) => ({
     position: bars[0]!.piecePosition ?? index + 1, bars: bars.sort(compareUnits)
   }))).sort((a, b) => a.position - b.position).flatMap(unit => unit.bars) as T[];
-  const firstChecked = movable.findIndex(entry => entry.checked);
-  const replacements = [
-    ...movable.slice(0, firstChecked).map(entry => entry.item),
-    ...block,
-    ...movable.slice(firstChecked).filter(entry => !entry.checked).map(entry => entry.item)
-  ];
+  const replacements = [...block, ...movable.filter(entry => !entry.checked).map(entry => entry.item)];
   if (slots.every((slot, index) => lane[slot] === replacements[index])) return lane;
   const result = [...lane];
   slots.forEach((slot, index) => { result[slot] = replacements[index]! as T; });

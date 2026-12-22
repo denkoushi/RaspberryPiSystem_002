@@ -297,8 +297,9 @@ it('名前確認で返された作業者を表示して入力を許可し、件�
   expect(screen.getByLabelText('測定値選択')).toBeEnabled();
   press('候補');
   press('10.00');
-  expect(button('2件目')).toHaveAttribute('aria-pressed', 'true');
+  expect(button('1件目')).toHaveAttribute('aria-pressed', 'true');
   expect(button('1件目')).toHaveAttribute('data-done', 'draft');
+  press('2件目');
   expect(button('入力を保存')).toBeDisabled();
   expect(button('自主検査を完了')).toBeDisabled();
   expect(api.authenticate).not.toHaveBeenCalled();
@@ -330,6 +331,47 @@ it('自動保存した下書きを同じ認証IDで確定し、全件保存後�
   press('自主検査を完了');
   await waitFor(() => expect(api.complete).toHaveBeenCalledWith('one'));
   await waitFor(() => expect(button('自主検査を完了')).toBeDisabled());
+});
+
+it('測定点の一覧で状況を見て点を選べ、飛ばした点に戻り、全点を入れてもその件に留まる', async () => {
+  const items = [2, 3, 1].map(no => ({ ...item, id: `p${no}`, displayMarker: `${no}`, sortOrder: no }));
+  api.detail.mockResolvedValue({ ...session, template: { ...session.template, items } });
+  mount(`${tabletInspectionList}/sessions/one`);
+  fireEvent.click(await screen.findByRole('button', { name: '田中' }));
+  await screen.findByText(/ · 田中/);
+  const list = within(screen.getByRole('group', { name: '測定点の一覧' }));
+  const names = () => list.getAllByRole('button').map(point => point.getAttribute('aria-label'));
+  const selected = () => list.getByRole('button', { pressed: true }).getAttribute('aria-label');
+  expect(names()).toEqual(['No.1 —', 'No.2 —', 'No.3 —']);
+  press('候補');
+  fireEvent.click(list.getByRole('button', { name: 'No.2 —' }));
+  expect(selected()).toBe('No.2 —');
+  press('10.00');
+  await waitFor(() => expect(selected()).toBe('No.3 —'));
+  press('10.00');
+  await waitFor(() => expect(names().filter(name => name?.endsWith('—'))).toHaveLength(1));
+  await waitFor(() => expect(selected()).toMatch(/—$/));
+  press('10.00');
+  expect(names()).toEqual(['No.1 10.00', 'No.2 10.00', 'No.3 10.00']);
+  expect(list.getByRole('button', { name: 'No.1 10.00' })).toHaveAttribute('data-status', 'ok');
+  expect(button('1件目')).toHaveAttribute('aria-pressed', 'true');
+  expect(button('2件目')).toHaveAttribute('aria-pressed', 'false');
+});
+
+it('「入力を保存」が失敗したらその件に留まり、成功したら次の件へ進む', async () => {
+  api.update.mockRejectedValueOnce(new Error('offline'));
+  api.update.mockResolvedValue({ ...draft, persistenceStatus: 'confirmed' });
+  mount(`${tabletInspectionList}/sessions/one`);
+  fireEvent.click(await screen.findByRole('button', { name: '田中' }));
+  await screen.findByText(/ · 田中/);
+  press('候補');
+  press('10.00');
+  await screen.findByText(/^下書き 自動保存済/);
+  press('入力を保存');
+  await screen.findByRole('alert');
+  expect(button('1件目')).toHaveAttribute('aria-pressed', 'true');
+  press('入力を保存');
+  await waitFor(() => expect(button('2件目')).toHaveAttribute('aria-pressed', 'true'));
 });
 
 it('名前確認が拒否されたら作業者の選択を残し、入力・保存・完了を許可しない', async () => {
@@ -472,6 +514,7 @@ it('保存済み個体の応答待ちでも画面と作業者、下書き、選�
   await screen.findByText(/ · 田中/);
   press('候補');
   press('10.00');
+  press('2件目');
   expect(button('2件目')).toHaveAttribute('aria-pressed', 'true');
   expect(button('1件目')).toHaveAttribute('data-done', 'draft');
   expect(screen.getByText(/ · 田中/)).toBeInTheDocument();

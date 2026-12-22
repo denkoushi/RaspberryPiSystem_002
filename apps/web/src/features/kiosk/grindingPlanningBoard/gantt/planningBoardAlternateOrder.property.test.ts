@@ -35,10 +35,9 @@ it('preserves the permutation, unchecked order, fixed slots, input and idempoten
       });
       const movable = result.filter((item, index) => input[index]!.fixed === 'none');
       const block = movable.flatMap((item, index) => checked.includes(item.fseiban) ? [index] : []);
-      if (checked.length >= 2 && new Set(block.map(index => movable[index]!.fseiban)).size >= 2)
-        expect(block.at(-1)! - block[0]! + 1).toBe(block.length);
+      expect(block).toEqual(block.map((_, index) => index));
       expect(apply(result)).toBe(result);
-      if (checked.length < 2) expect(result).toEqual(items);
+      if (!checked.length) expect(result).toEqual(items);
     }), { numRuns: 250 });
 });
 

@@ -296,7 +296,7 @@ export function usePlanningBoardPageGantt({ localBase,
         !tests.bars.some(bar => !bar.deletedAt && (bar.resourceCd === previousResource || bar.resourceCd === targetResource)),
         localRequest: { operationType: 'resource-move', payload: { scheduleSource, sourceRevision,
         move: { ...request, expectedMountedResourceCd: seen.mountedResourceCd ?? null },
-        items: members.map(member => ({ itemId: member!.itemId, itemRevision: member!.itemRevision, overrideVersion: member!.version }))
+        items: members.map(member => ({ itemId: member!.itemId, itemRevision: member!.itemRevision, overrideVersion: member!.version, ...pinChange(order, member!.itemId) }))
       } }, label: '資源CD', laneResources: [resolveGrindingPlanningBoardResource(item, 'alternate'), targetResource], successLabel: '資源CDと順番', itemIds: proposed,
         seibans: [...new Set(members.map((member) => member!.fseiban))], order: true,
         apply: (display) => ({ ...display, items: display.items.map((candidate) => {
