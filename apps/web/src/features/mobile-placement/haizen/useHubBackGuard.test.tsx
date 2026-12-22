@@ -3,7 +3,12 @@ import { StrictMode, useState } from 'react';
 import { BrowserRouter, Link, Route, Routes, useLocation, useNavigate } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { installPopStateGuards } from '../../navigation/popStateGuards';
+
 import { haizenTabNavigationOptions, useHubBackGuard } from './useHubBackGuard';
+
+// 本番(main.tsx)と同じく、BrowserRouter より先に登録する。
+installPopStateGuards();
 
 const hub = '/kiosk/mobile-placement';
 type Entry = { state: unknown; url: string };

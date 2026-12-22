@@ -10,9 +10,11 @@ import { initializeKioskErrorTelemetry } from './features/kiosk/errorTelemetry';
 import { isKioskPath } from './features/kiosk/kioskSeamlessUpdate';
 import { syncKioskOfflineShell } from './features/kiosk/offlineShell/registerKioskOfflineShell';
 import { isKioskViewerPath } from './features/mobile-app-shell/registerMobileAppShell';
+import { installPopStateGuards } from './features/navigation/popStateGuards';
 import './index.css';
 
 initializeKioskErrorTelemetry(postClientLogs);
+installPopStateGuards();
 
 if (isKioskPath(window.location.pathname)) syncKioskOfflineShell();
 
