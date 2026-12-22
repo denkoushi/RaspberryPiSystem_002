@@ -1,3 +1,5 @@
+import { alternateOrderUnchanged, reorderAlternatePartKeys } from './common/production-schedule-grinding-planning-board-write.js';
+
 /** 製番ごとの、左ペインに並べる部品の行の順。別の製番の部品も入る。載っていない部品は自分の製番に既定の順で並ぶ。 */
 export type AlternateRows = Record<string, string[]>;
 
@@ -32,7 +34,7 @@ export function checkAlternateRows(rows: AlternateRows, checkedKeys: readonly st
   let next = { ...rows };
   const placed = new Set(Object.values(rows).flat());
   for (const [host, keys] of Object.entries(change.rows ?? {})) {
-    next[host] ??= keys.filter(key => !placed.has(key) && alternatePartSeiban(key) === host);
+    next[host] = [...next[host] ?? [], ...keys.filter(key => !placed.has(key) && alternatePartSeiban(key) === host)];
   }
   const checked = new Set(checkedKeys);
   for (const key of change.keys) {
@@ -50,14 +52,10 @@ export function checkAlternateRows(rows: AlternateRows, checkedKeys: readonly st
   return next;
 }
 
-/** 行の順を知らない画面からの並べ替え。同じ製番の下にある部品どうしだけを入れ替える。 */
-export function reorderAlternateRows(rows: AlternateRows, requested: readonly string[]): AlternateRows {
-  return Object.fromEntries(Object.entries(rows).map(([host, keys]) => {
-    const present = new Set(keys);
-    const wanted = [...new Set(requested)].filter(key => present.has(key));
-    const moving = new Set(wanted);
-    return [host, keys.map(key => moving.has(key) ? wanted.shift()! : key)];
-  }));
+/** 行の順を知らない画面からの並べ替え。同じ製番の下にある部品どうしだけを入れ替え、見ていた並び(expected)と違う製番は変えない。 */
+export function reorderAlternateRows(rows: AlternateRows, requested: readonly string[], expected: readonly string[] = []): AlternateRows {
+  return Object.fromEntries(Object.entries(rows).map(([host, keys]) => [host, alternateOrderUnchanged(keys, expected)
+    ? reorderAlternatePartKeys(keys, requested, keys.map(alternatePartSeiban)) : keys]));
 }
 
 /** 登録を外した製番の行と、その製番の部品を落とす。下にあった別の製番の部品は自分の製番へ戻る。 */

@@ -117,7 +117,7 @@ export async function updateGrindingPlanningBoardSeibanChecks(params: GrindingPl
             throw new ApiError(409, '交互の並びが更新されています。再読み込みしてください', undefined, 'STALE_PLANNING_BOARD_ORDER');
           }
           const alternatePartKeys = reorderAlternatePartKeys(previous, params.alternateOrder.keys, stateOrder(current));
-          const alternateRows = reorderAlternateRows(previousRows, params.alternateOrder.keys);
+          const alternateRows = reorderAlternateRows(previousRows, params.alternateOrder.keys, params.alternateOrder.expectedKeys);
           const sameRows = sameAlternateRows(previousRows, alternateRows);
           if (sameRows && alternatePartKeys.every((key, index) => key === previous[index])) return current;
           return save({ alternatePartKeys, ...(sameRows ? {} : { alternateRows }) });

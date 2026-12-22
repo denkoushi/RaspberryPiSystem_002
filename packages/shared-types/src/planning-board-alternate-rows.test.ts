@@ -26,10 +26,12 @@ describe('左ペインの部品の行の順', () => {
     expect(checkAlternateRows(rows, [a1, b1], { keys: [a3], checked: true })).toEqual({ A: [a1, b1, a3, a2], B: [b2] });
     expect(checkAlternateRows({}, [a1, a2], { keys: [a1], checked: false, rows: { A: [a1, a2, a3] } })).toEqual({ A: [a2, a3, a1] });
     expect(checkAlternateRows({ B: [b2, a1] }, [a1], { keys: [a2], checked: true, rows: { A: [a2, a3] } })).toEqual({ B: [b2, a1], A: [a2, a3] });
+    expect(checkAlternateRows({ A: [a1, a2] }, [a1, a2], { keys: [a1], checked: false, rows: { A: [a1, a2, a3] } })).toEqual({ A: [a2, a3, a1] });
   });
 
   it('古い画面の並べ替えは同じ製番の下だけに効く', () => {
     expect(reorderAlternateRows({ A: [a1, a3, a2], B: [b1] }, [b1, a2, a1])).toEqual({ A: [a2, a3, a1], B: [b1] });
+    expect(reorderAlternateRows({ A: [a2, a1, a3], B: [b1, b2] }, [a1, a3, a2, b2, b1], [a1, a2, a3, b1, b2])).toEqual({ A: [a2, a1, a3], B: [b2, b1] });
   });
 
   it('登録を外した製番の下にいた部品は自分の製番へ戻る', () => {

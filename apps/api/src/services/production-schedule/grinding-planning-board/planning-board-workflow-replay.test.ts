@@ -172,6 +172,14 @@ describe.skipIf(!dedicated)('PostgreSQL planning workflow', () => {
     expect(stale.statusCode, stale.body).toBe(409);
     expect(stale.json().details.conflict.origin).toBe('other_terminal');
     expect((await readState(prisma, siteKey)).processStates.cutting.seibanOrder).toEqual([secondSeiban, fseiban]);
+
+    const [key] = alternateChange.keys;
+    const move = (host: string, device: string, operatedAt?: number) => request('seiban-checks', { ...guard, uncheckedFseibans: [],
+      expectedSeibanOrder: [secondSeiban, fseiban], expectedAlternatePartKeys: [key], alternateMove: { key, host, keys: [key] } }, randomUUID(), 'PUT', device, operatedAt);
+    const moved = await move(secondSeiban, remote);
+    expect(moved.statusCode, moved.body).toBe(200);
+    expect((await move(fseiban, siteKey, Date.now() - 60_000)).json().details.conflict.kind).toBe('version_conflict');
+    expect((await readState(prisma, siteKey)).processStates.cutting.alternateRows).toEqual({ [secondSeiban]: [key] });
   });
 
   it('requires lane, override and mount guards only for local overrides', async () => {
