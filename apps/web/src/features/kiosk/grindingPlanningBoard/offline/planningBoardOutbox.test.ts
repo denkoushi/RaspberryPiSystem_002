@@ -71,6 +71,16 @@ it('projects the pin with the pending bulk rank', async () => {
   expect(project(base, (await box.read()).operations).items[0]).toMatchObject({ alternateRank: 1, orderPinned: true });
 });
 
+it('projects the pin with a pending move to another resource', async () => {
+  const box = create();
+  const ref = { itemId: 'a', itemRevision: 'r1' };
+  await box.enqueue({ ...base, targetIds: ['a'], operationType: 'resource-move',
+    payload: { sourceRevision: 'v1', laneRevisions: { x: 'l1' }, items: [{ ...ref, orderPinned: true }],
+      move: { ...ref, resourceCd: 'y', expectedMountedResourceCd: null } } });
+  expect(project(base, (await box.read()).operations).items[0])
+    .toMatchObject({ effectiveResourceCd: 'y', alternateRank: 1, orderPinned: true });
+});
+
 it('reopens an ambiguous send with identical id and body and serializes simultaneous replay', async () => {
   const box = create();
   await box.enqueue(rank());

@@ -81,11 +81,11 @@ export function project(confirmed: Confirmed, operations: readonly Operation[]):
         testBars: board.testBars?.map(i => i.itemId === itemId && alternateRank != null ? { ...i, alternateRank } : i) };
     } else if (op.operationType === 'resource-order' || op.operationType === 'resource-order/bulk' || op.operationType === 'resource-move') {
       let ids: string[];
-      if (op.operationType === 'resource-move') {
-        const { move, items } = op.payload;
-        board = { ...board, items: board.items.map(i => i.itemId === move.itemId ? applyOptimisticOverride(i, move) : i) };
-        ids = items.map(i => i.itemId);
-      } else if (op.operationType === 'resource-order/bulk') {
+      if (op.operationType !== 'resource-order') {
+        if (op.operationType === 'resource-move') {
+          const { move } = op.payload;
+          board = { ...board, items: board.items.map(i => i.itemId === move.itemId ? applyOptimisticOverride(i, move) : i) };
+        }
         ids = op.payload.items.map(i => i.itemId);
         const pins = new Map(op.payload.items.map(({ itemId, orderPinned }: { itemId: string; orderPinned?: boolean }) => [itemId, orderPinned]));
         board = { ...board, items: board.items.map(item => pins.get(item.itemId) === undefined

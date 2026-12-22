@@ -72,6 +72,7 @@ function setup(input: ReturnType<typeof fixture> & { testBars?: GrindingPlanning
   const overrideRef: { current?: Options['enqueueOverrides'] } = {};
   const enqueueOverrides = vi.fn<Options['enqueueOverrides']>((...args) => overrideRef.current!(...args));
   const notify = vi.fn(), onSuccess = vi.fn();
+  const localRequests: Parameters<Options['enqueueWrite']>[0]['localRequest'][] = [];
   const refreshLoad = vi.fn().mockResolvedValue(undefined);
   const refresh = vi.fn().mockResolvedValue({ isError: false });
   const hook = renderHook((props?: { scope: string }) => {
@@ -103,7 +104,8 @@ function setup(input: ReturnType<typeof fixture> & { testBars?: GrindingPlanning
       data: { resources: input.resources, siteKey: 'test', sourceRevision: 'source-0', testBars: input.testBars, laneRevisions: input.laneRevisions } as Options['data'], registeredFseibans: input.seibans,
       alternatePartKeys: input.alternatePartKeys, bulkReady: true, rankMutationReady: true, writeBlocked: false, writeQueue: queue, orderPreview: preview,
       resourceOrderHistory: history, historyScope: 'unit', currentItemsRef,
-      hasPendingSeiban: (seiban, wholeOnly) => pending.has(seiban) || queue.hasPendingSeiban(seiban, wholeOnly), enqueueWrite: queue.enqueue,
+      hasPendingSeiban: (seiban, wholeOnly) => pending.has(seiban) || queue.hasPendingSeiban(seiban, wholeOnly),
+      enqueueWrite: write => { localRequests.push(write.localRequest); return queue.enqueue(write); },
       updateResourceMoveAsync: saveMove as Options['updateResourceMoveAsync'],
       updateResourceOrderBulkAsync: saveOrder as Options['updateResourceOrderBulkAsync'], setColorBySeiban: noop,
       setFocusedFseiban: noop, setOpenFseibans: noop, setFocusedSeiban: noop, setScanFocusKey: noop, setScanNotice: noop,
@@ -133,7 +135,7 @@ function setup(input: ReturnType<typeof fixture> & { testBars?: GrindingPlanning
         itemRevision: `saved-${index}-${item.itemId}`, version: (request.overrideVersion ?? 0) + 1 }];
     }) }));
   };
-  return { ...hook, calls, saveOrder, saveMove, saveOverrides, enqueueOverrides, acknowledge, notify, refreshLoad, refresh, onSuccess };
+  return { ...hook, calls, localRequests, saveOrder, saveMove, saveOverrides, enqueueOverrides, acknowledge, notify, refreshLoad, refresh, onSuccess };
 }
 beforeEach(() => { selection.resource = '021'; selection.scale = 14; vi.clearAllMocks(); });
 
@@ -245,6 +247,18 @@ describe('unit order preview and writes', () => {
     expect(h.result.current.queue.items.find(item => item.itemId === 'X1')).toMatchObject({
       effectiveResourceCd: '022', orderPinned: false
     });
+    h.unmount();
+  });
+
+  it('keeps the pin in the locally stored request for a drop from another resource to the front of the block', () => {
+    const input = alternatingFixture();
+    const moved = input.items[4]!;
+    moved.effectiveResourceCd = '022';
+    const h = setup(input);
+    act(() => h.result.current.page.moveResourceInGantt(moved, '021', input.items[0]!, 'before'));
+    expect(h.calls[0]!.items[0]).toMatchObject({ itemId: 'X1', orderPinned: true });
+    expect(h.localRequests).toMatchObject([{ operationType: 'resource-move', payload: {
+      items: [{ itemId: 'X1', orderPinned: true }, { itemId: 'A1' }, { itemId: 'B1' }, { itemId: 'A2' }, { itemId: 'B2' }] } }]);
     h.unmount();
   });
 
