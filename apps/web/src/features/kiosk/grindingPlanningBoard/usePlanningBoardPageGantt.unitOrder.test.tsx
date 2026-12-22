@@ -188,6 +188,26 @@ describe('unit order preview and writes', () => {
     h.unmount();
   });
 
+  it('saves the displayed lane and pin when only one part is checked', async () => {
+    const base = alternatingFixture();
+    const input = { ...base, alternatePartKeys: [JSON.stringify(['B', 'B', 'B', '021'])] };
+    const h = setup(input);
+    const shown = () => h.result.current.page.ganttLayout.groups[0]!.rows[0]!.bars.map(bar => bar.item.itemId);
+    const initial = ['B1', 'B2', 'A1', 'A2', 'X1'];
+    expect(shown()).toEqual(initial);
+    act(() => { h.result.current.page.reorderAlternate!(input.items[4]!, input.items[2]!, 'before'); });
+    const dropped = ['X1', 'B1', 'B2', 'A1', 'A2'];
+    expect(shown()).toEqual(dropped);
+    expect(h.calls[0]!.items.map(item => item.itemId)).toEqual(dropped);
+    expect(h.calls[0]!.items[0]).toMatchObject({ itemId: 'X1', orderPinned: true });
+    await h.acknowledge(0);
+    act(() => h.result.current.page.undoResourceOrder());
+    expect(h.calls[1]!.items.map(item => item.itemId)).toEqual(initial);
+    await h.acknowledge(1);
+    expect(shown()).toEqual(initial);
+    h.unmount();
+  });
+
   it('pins a checked piece at its new index and restores both rank and pin on undo', async () => {
     const input = alternatingFixture();
     const h = setup(input);
