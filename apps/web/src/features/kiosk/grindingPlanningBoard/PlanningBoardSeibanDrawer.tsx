@@ -443,7 +443,7 @@ export function PlanningBoardSeibanDrawer({
     <>
       <div className="fixed inset-0 z-40 bg-black/65" role="presentation" onClick={onClose} />
       <aside
-        className="fixed inset-y-0 left-0 z-50 flex w-[min(40rem,92vw)] flex-col border-r border-slate-700 bg-slate-950 shadow-2xl"
+        className="fixed bottom-0 left-0 top-[var(--planning-board-top-band,0px)] z-50 flex w-[min(40rem,92vw)] flex-col border-r border-slate-700 bg-slate-950 shadow-2xl"
         role="dialog"
         aria-modal="true"
         aria-labelledby="planning-board-seiban-drawer-title"

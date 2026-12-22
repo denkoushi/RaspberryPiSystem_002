@@ -5,6 +5,7 @@ import { Dialog } from '../../../components/ui/Dialog';
 
 import { PlanningBoardUnitOpContext, PlanningBoardUnitOpEditor } from './gantt/PlanningBoardUnitOpEditor';
 import { usePlanningBoardOffline } from './offline/planningBoardOfflineContext';
+import { isPlanningBoardWriteBlocked } from './offline/planningBoardWriteGate';
 import { planningBoardItemCategory } from './planningBoardPageModel';
 import { PieceOperationBlockedError } from './planningBoardPieceOps';
 
@@ -169,7 +170,8 @@ type PiecePopoverControlProps = {
 
 function PiecePopoverControl(props: PiecePopoverControlProps) {
   const { item, actions, label, disabled, open, setOpen, variant } = props;
-  const { gate, frozen } = usePlanningBoardOffline();
+  const { gate, frozen: offline } = usePlanningBoardOffline();
+  const frozen = isPlanningBoardWriteBlocked(offline, gate);
   const ready = useSyncExternalStore(actions.subscribeBlocking, () => actions.getBlocking().ready !== false);
   const operable = !disabled && ready;
   const removalRef = useRef({ item, onRemoved: actions.onRemoved, open });

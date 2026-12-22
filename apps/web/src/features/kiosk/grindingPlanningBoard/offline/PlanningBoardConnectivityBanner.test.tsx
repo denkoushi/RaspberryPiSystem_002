@@ -51,6 +51,19 @@ it('hides transient sends, shows offline and retry counts and omits zero on stor
   expect(screen.getByRole('status')).toHaveTextContent(/^端末保存不可$/);
 });
 
+it('tells the side panes how much the band covers only while it is shown', () => {
+  slot();
+  const band = () => document.documentElement.style.getPropertyValue('--planning-board-top-band');
+  const props = { displayedAt: null, recoveredUntil: null };
+  const view = render(<PlanningBoardConnectivityBanner {...props} phase="offline" />);
+  expect(band()).toBe('52px');
+  view.rerender(<PlanningBoardConnectivityBanner {...props} phase="online" />);
+  expect(band()).toBe('');
+  view.rerender(<PlanningBoardConnectivityBanner {...props} phase="offline" />);
+  view.unmount();
+  expect(band()).toBe('');
+});
+
 it('removes the band when automatic recovery finishes', () => {
   slot();
   const issue = { state: 'failed', targetIds: ['id'] } as import('@raspi-system/shared-types').PlanningBoardOperation;

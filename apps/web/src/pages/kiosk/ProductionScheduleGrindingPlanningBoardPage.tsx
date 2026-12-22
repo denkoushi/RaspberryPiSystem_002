@@ -16,6 +16,7 @@ import { usePlanningBoardOffline, useFrozenValue } from '../../features/kiosk/gr
 import { PlanningBoardOfflineMinutesProvider } from '../../features/kiosk/grindingPlanningBoard/offline/PlanningBoardOfflineMinutesProvider';
 import { PlanningBoardOfflineProvider } from '../../features/kiosk/grindingPlanningBoard/offline/PlanningBoardOfflineProvider';
 import { usePlanningBoardPageQueries, usePlanningBoardPageChips } from '../../features/kiosk/grindingPlanningBoard/offline/planningBoardOfflineQueries';
+import { isPlanningBoardWriteBlocked } from '../../features/kiosk/grindingPlanningBoard/offline/planningBoardWriteGate';
 import { usePlanningBoardNow } from '../../features/kiosk/grindingPlanningBoard/offline/usePlanningBoardNow';
 import { usePlanningBoardOfflineConfig } from '../../features/kiosk/grindingPlanningBoard/offline/usePlanningBoardOfflineConfig';
 import { useProjectedBoard } from '../../features/kiosk/grindingPlanningBoard/offline/usePlanningBoardOutbox';
@@ -319,7 +320,7 @@ export function PlanningBoardPage() {
 
   const clearSelection = useCallback(() => setSelectedItemIdsByCategory((current) => current[category]?.size ? { ...current, [category]: new Set<string>() } : current), [category]);
   const toggleItem = useCallback((item: GrindingPlanningBoardItem, selected: boolean) => {
-    if (!gate.attempt()) return; if (!scopeReady || item.standardHoursMissing || item.isCompleted) return;
+    if (!gate.attemptLocal()) return; if (!scopeReady || item.standardHoursMissing || item.isCompleted) return;
     setSelectedItemIdsByCategory((current) => {
       const next = new Set(current[category] ?? []);
       if (selected) next.add(item.itemId); else next.delete(item.itemId);
@@ -331,7 +332,7 @@ export function PlanningBoardPage() {
   });
   const changePieces = usePieceChanges({ interactionLocked, writeBlocked, runItemWrite, notify, pieceMutations, category, pieceFocusItemIdRef, bulkReady, refreshRequired, clearPieceCompletion, setCompletionNotice, currentItemsRef, setSelectedItemIdsByCategory, setPieceFocusRevision, localBase });
   const toggleAll = useCallback((items: readonly GrindingPlanningBoardItem[], selected: boolean) => {
-    if (!gate.attempt()) return; if (!bulkReady) return;
+    if (!gate.attemptLocal()) return; if (!bulkReady) return;
     setSelectedItemIdsByCategory((current) => {
       const next = new Set(current[category] ?? []);
       for (const item of items) {
@@ -658,9 +659,9 @@ export function PlanningBoardPage() {
         registeredCount={drawerFseibans.length}
         onOpenDrawer={openDrawer}
         onCategoryChange={(value) => requestScopeChange('category', () => changeCategory(value), { category: value })}
-        onViewChange={(next) => { if (offline.frozen && !gate.attempt()) return; setPinMode(false); if (next !== 'resource') gantt.changeSingleResource(null); setView(next); }}
+        onViewChange={(next) => { if (offline.frozen && !gate.attemptLocal()) return; setPinMode(false); if (next !== 'resource') gantt.changeSingleResource(null); setView(next); }}
         onStatusChange={(value) => requestScopeChange('status', () => setStatus(value), { completionFilter: value })}
-        onAllocationChange={(value) => requestScopeChange('allocation', () => setAllocation(value))}
+        onAllocationChange={(value) => { if (!offline.frozen) requestScopeChange('allocation', () => setAllocation(value)); else if (gate.attemptLocal()) setAllocation(value); }}
         onOpenDueEditor={() => openEditor(toolbarSelectedItems)}
         specialDueMode={view === 'resource' ? specialDueMode : null}
         onSpecialDueModeChange={view === 'resource' ? (mode) => { if (gate.attemptLocal()) setSpecialDueMode(mode); } : undefined}
@@ -712,7 +713,7 @@ export function PlanningBoardPage() {
         ref={drawerRef}
         plant={plant}
         category={category} cutting={category === 'cutting' ? { items: displayItems, allocation, resources: gantt.singleResourceLanes, resourceCd: gantt.singleResourceCd, resourceNameMap: resourcesQuery.data?.resourceNameMap ?? {},
-          resourceLocked: Boolean(orderPreview) || offline.frozen, onResourceChange: changeSingleResource, alternatePartKeys, onAlternateChange: checks.changeAlternate, onAlternateOrder: checks.moveAlternate } : undefined}
+          resourceLocked: Boolean(orderPreview) || isPlanningBoardWriteBlocked(offline.frozen, gate), onResourceChange: changeSingleResource, alternatePartKeys, onAlternateChange: checks.changeAlternate, onAlternateOrder: checks.moveAlternate } : undefined}
         registeredFseibans={drawerFseibans}
         searchItems={displayItems}
         selectedFseibans={activeFseibans}

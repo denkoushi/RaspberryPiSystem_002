@@ -107,6 +107,21 @@ describe('PlanningBoardResourceView resource chip drag', () => {
     expect(document.body.querySelector(':scope > div[aria-hidden="true"]')).toBeNull();
     expect(onClick).not.toHaveBeenCalled(); expect(onDrop).not.toHaveBeenCalled(); expect(rejected).toHaveBeenCalled();
   });
+  it('ローカル運用の端末では圏外でも行ドラッグと資源CD編集を受け付ける', () => {
+    gateOverride.current = createPlanningBoardWriteGate(() => false, () => 1, vi.fn(), () => true);
+    const { onClick, onDrop, sourceItem } = renderView();
+    const source = screen.getByRole('button', { name: '資源CD 305を変更' });
+    fireEvent.click(source);
+    expect(onClick).toHaveBeenCalledTimes(1);
+    const pane = source.closest('[data-planning-board-resource-pane]')!;
+    const targetPane = screen.getByTestId('planning-board-resource-view').querySelector('[data-resource-code="584"]')!;
+    Object.defineProperty(document, 'elementsFromPoint', { configurable: true, value: vi.fn(() => [targetPane]) });
+    fireEvent.pointerDown(source, { pointerId: 42, button: 0, clientX: 10, clientY: 10 });
+    fireEvent.pointerMove(pane, { pointerId: 42, clientX: 40, clientY: 10 });
+    expect(source.closest('tr')).toHaveAttribute('data-planning-board-drag-source');
+    fireEvent.pointerUp(pane, { pointerId: 42, clientX: 40, clientY: 10 });
+    expect(onDrop).toHaveBeenCalledWith(sourceItem, '584');
+  });
   it('圏外突入で進行中の行ドラッグを同期取消しghostと装飾を戻す', () => {
     let online = true;
     const gate = createPlanningBoardWriteGate(() => online, () => online ? 0 : 1, vi.fn()); gateOverride.current = gate;

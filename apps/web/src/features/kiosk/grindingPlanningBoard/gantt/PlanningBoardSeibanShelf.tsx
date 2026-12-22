@@ -3,6 +3,7 @@ import { forwardRef, memo, useCallback, useContext, useEffect, useImperativeHand
 
 import { ASCENDING_DIGIT_KEYS, KioskDigitTenkey } from '../../KioskDigitTenkey';
 import { usePlanningBoardOffline } from '../offline/planningBoardOfflineContext';
+import { isPlanningBoardWriteBlocked } from '../offline/planningBoardWriteGate';
 import { pageZoom } from '../pageZoom';
 import { PLANNING_BOARD_KEY_CLASS } from '../planningBoardKeyClass';
 import { comparePlanningBoardBarOrder, comparePlanningBoardItemPosition } from '../sortGrindingPlanningBoardItems';
@@ -161,7 +162,8 @@ export const PlanningBoardSeibanShelf = memo(forwardRef<HTMLDivElement, Props>(f
   const [savingArrival, setSavingArrival] = useState(false);
   const canRecordArrival = category === 'grinding' && Boolean(onArrivalChange);
   const canRecordFirstProcessArrival = category === 'grinding' && Boolean(onFirstProcessArrivalChange);
-  const { gate, frozen } = usePlanningBoardOffline();
+  const { gate, frozen: offline } = usePlanningBoardOffline();
+  const frozen = isPlanningBoardWriteBlocked(offline, gate);
   const bars = useMemo(() => new Map(columns.flatMap(column => column.parts.flatMap(part => part.units.flat().map(tile => {
     const canRecord = !tile.item.standardHoursMissing && (tile.item.isFirstProcess ? canRecordFirstProcessArrival : canRecordArrival);
     // Shelf drops use the arrived bar's placement rules when the shelf can record arrival first.

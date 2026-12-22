@@ -8,6 +8,7 @@ import { PlanningBoardPinIcon } from './gantt/PlanningBoardPinIcon';
 import { PlanningBoardSeibanDrawerButton } from './gantt/planningBoardSeibanDrawer';
 import { GANTT_SCALES, ganttScaleLabel } from './gantt/usePersistedPlanningBoardGanttScale';
 import { usePlanningBoardOffline } from './offline/planningBoardOfflineContext';
+import { isPlanningBoardWriteBlocked } from './offline/planningBoardWriteGate';
 import { pageZoom } from './pageZoom';
 import { PlanningBoardDropdown } from './PlanningBoardDropdown';
 import { PlanningBoardOrderScan } from './PlanningBoardOrderScan';
@@ -214,10 +215,10 @@ export function PlanningBoardToolbar({ localBase,
     setRequestedMode(next);
     startModeTransition(() => onGanttModeChange?.(next));
   };
-  const { frozen, localOperationEnabled, restored } = usePlanningBoardOffline();
-  const orderFrozen = frozen && (!localOperationEnabled || restored?.hasUnconfirmedWrites);
+  const { gate, frozen: offline } = usePlanningBoardOffline();
+  const frozen = isPlanningBoardWriteBlocked(offline, gate);
   const [pairsOpen, setPairsOpen] = useState(false);
-  const pairsButton = category === 'grinding' && <button type="button" aria-haspopup="dialog" disabled={orderFrozen || Boolean(orderPreview)}
+  const pairsButton = category === 'grinding' && <button type="button" aria-haspopup="dialog" disabled={frozen || Boolean(orderPreview)}
     onClick={() => setPairsOpen(true)}
     className="grid h-[46px] w-[46px] shrink-0 place-items-center rounded-md border border-slate-600 text-[13px] font-bold text-sky-300 disabled:opacity-40">組</button>;
   const { pieceLinks, changePieceLinks } = usePersistedPlanningBoardPieceLinks();
@@ -317,7 +318,7 @@ export function PlanningBoardToolbar({ localBase,
             {singleResourceCd ? `${singleResourceCd} ✕` : '1台'}
           </button>}
           {!singleResourceCd && view === 'resource' && ganttMode === 'forward' && allocation === 'alternate' && onTestBarAdd && <button type="button" aria-label="棒を差し込む" aria-pressed={onTestBarAdd.pressed ?? false}
-            onClick={onTestBarAdd} disabled={testBarDisabled || Boolean(orderPreview) || orderFrozen}
+            onClick={onTestBarAdd} disabled={testBarDisabled || Boolean(orderPreview) || frozen}
             className="grid h-[46px] w-[46px] shrink-0 place-items-center rounded-md border border-violet-400 bg-violet-400/15 text-2xl font-bold text-violet-300 aria-pressed:bg-violet-300 aria-pressed:text-indigo-950 disabled:opacity-40">＋</button>}
           {pairsButton}
           {!orderPreview && singleResourcePickerAnchor && onSingleResourceChange && onCloseSingleResourcePicker && <PlanningBoardSingleResourcePicker
@@ -358,24 +359,24 @@ export function PlanningBoardToolbar({ localBase,
               <span>待ち {formatWait(orderPreview.before.waitMinutes)} → <b className={clsx(orderPreview.after.waitMinutes < orderPreview.before.waitMinutes && 'text-emerald-300')}>{formatWait(orderPreview.after.waitMinutes)}</b></span>
               {orderPreview.method && <span>段取り {orderPreview.before.setupCount ?? 0} → <b className={clsx((orderPreview.after.setupCount ?? 0) < (orderPreview.before.setupCount ?? 0) && 'text-emerald-300')}>{orderPreview.after.setupCount ?? 0}</b> 回</span>}
             </div>
-            <button type="button" aria-disabled={orderFrozen || undefined} onClick={onApplyOrder} disabled={previewPending}
+            <button type="button" aria-disabled={frozen || undefined} onClick={onApplyOrder} disabled={previewPending}
               className="min-h-11 shrink-0 rounded-md bg-emerald-400 px-3 text-[13px] font-bold text-slate-950 disabled:opacity-40">適用</button>
             <button type="button" onClick={onCancelOrder} disabled={previewPending}
               className="min-h-11 shrink-0 rounded-md border border-slate-600 px-3 text-[13px] font-bold text-slate-200 disabled:opacity-40">やめる</button>
           </> : <>
-            <button type="button" aria-label="固定" aria-disabled={orderFrozen || undefined} aria-pressed={pinMode} onClick={onTogglePinMode} disabled={orderDisabled}
+            <button type="button" aria-label="固定" aria-disabled={frozen || undefined} aria-pressed={pinMode} onClick={onTogglePinMode} disabled={orderDisabled}
               className={clsx('grid h-[46px] w-[46px] shrink-0 place-items-center rounded-md border disabled:opacity-40', pinMode ? 'border-sky-300 bg-sky-400 text-slate-950' : 'border-slate-600 text-sky-300')}>
               <PlanningBoardPinIcon />
             </button>
-            <button type="button" aria-disabled={orderFrozen || undefined} onClick={onProposeOrder} disabled={allocation !== 'alternate' || orderDisabled}
+            <button type="button" aria-disabled={frozen || undefined} onClick={onProposeOrder} disabled={allocation !== 'alternate' || orderDisabled}
               className="inline-flex min-h-11 shrink-0 items-center gap-1.5 rounded-md border border-slate-600 px-2 text-[13px] font-bold text-sky-300 disabled:opacity-40">
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" className="h-5 w-5" aria-hidden="true"><path d="M7 20V4m-4 4 4-4 4 4M17 4v16m-4-4 4 4 4-4" /></svg>並べ替え
             </button>
           </>)}
-          {!orderPreview && <button type="button" aria-label="納期順に並べる" aria-disabled={orderFrozen || undefined} onClick={onSortDue}
+          {!orderPreview && <button type="button" aria-label="納期順に並べる" aria-disabled={frozen || undefined} onClick={onSortDue}
             disabled={ganttMode !== 'forward' || allocation !== 'alternate' || orderDisabled}
             className="min-h-11 shrink-0 rounded-md bg-emerald-900 px-2 text-[13px] font-bold text-emerald-100 disabled:opacity-40">納期順</button>}
-          <button type="button" aria-disabled={orderFrozen || undefined} onClick={onUndoOrder}
+          <button type="button" aria-disabled={frozen || undefined} onClick={onUndoOrder}
             disabled={ganttMode !== 'forward' || allocation !== 'alternate' || orderDisabled || !canUndoOrder}
             className="min-h-11 shrink-0 rounded-md border border-slate-600 px-2 text-[13px] font-bold text-slate-200 disabled:opacity-40">↶ 戻す</button>
       </div>}

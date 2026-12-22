@@ -1,6 +1,7 @@
 import clsx from 'clsx';
 
 import { usePlanningBoardOffline } from './offline/planningBoardOfflineContext';
+import { isPlanningBoardWriteBlocked } from './offline/planningBoardWriteGate';
 
 import type { GrindingPlanningBoardBar } from '@raspi-system/shared-types';
 import type { CSSProperties } from 'react';
@@ -16,7 +17,8 @@ type Props<T extends GrindingPlanningBoardBar> = {
 };
 
 export function PlanningBoardCompletionButton<T extends GrindingPlanningBoardBar>({ item, onToggle, disabled, className, style, tone = 'dark' }: Props<T>) {
-  const { frozen } = usePlanningBoardOffline();
+  const { gate, frozen: offline } = usePlanningBoardOffline();
+  const frozen = isPlanningBoardWriteBlocked(offline, gate);
   const imported = item.kind !== 'test' && item.completionSource === 'import';
   return <button type="button" data-planning-board-piece-write="completion"
     className={clsx('flex h-7 w-7 shrink-0 items-center justify-center rounded-full border-2 hover:bg-white/5 disabled:opacity-60 aria-disabled:opacity-55',

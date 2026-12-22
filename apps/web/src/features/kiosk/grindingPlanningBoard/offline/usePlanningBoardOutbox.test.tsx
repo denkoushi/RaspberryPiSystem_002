@@ -87,6 +87,24 @@ it('allows retry after a precondition error and stops accepting writes on quota 
   view.unmount();
 });
 
+it('reports a write as saving until the terminal has stored it', async () => {
+  const gate = createPlanningBoardWriteGate(() => false, () => 1, vi.fn(), () => true);
+  let stored!: () => void;
+  const enqueue = vi.fn(() => new Promise<void>(resolve => { stored = resolve; }));
+  vi.mocked(createPlanningBoardOutbox).mockReturnValue({
+    read: async () => ({ bases: {}, sequence: 0, operations: [] }), close: async () => undefined, enqueue, replay: vi.fn()
+  });
+  const view = renderHook(() => usePlanningBoardOutbox(true, gate, false, 60_000));
+  act(() => view.result.current.setSite('s'));
+  await waitFor(() => expect(view.result.current.devicePartition).toBe('d'));
+  expect(view.result.current.saving).toBe(false);
+  act(() => { void view.result.current.enqueue({ siteKey: 's' } as Parameters<typeof view.result.current.enqueue>[0]); });
+  expect(view.result.current.saving).toBe(true);
+  await act(async () => stored());
+  expect(view.result.current.saving).toBe(false);
+  view.unmount();
+});
+
 it.each([['readable offline', false], ['replayed online', true]])('accepts writes again by itself once the stored record is %s', async (_, online) => {
   const gate = createPlanningBoardWriteGate(() => online, () => 1, vi.fn(), () => true);
   const enqueue = vi.fn().mockRejectedValueOnce(new DOMException('damaged', 'UnknownError')).mockResolvedValue(undefined);

@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 
-import { createPlanningBoardWriteGate, PlanningBoardWriteBlockedError } from './planningBoardWriteGate';
+import { createPlanningBoardWriteGate, isPlanningBoardWriteBlocked, PlanningBoardWriteBlockedError } from './planningBoardWriteGate';
 
 describe('planning board write gate', () => {
   it('checks its synchronous source before enqueue and send and emits the rejection notification', async () => {
@@ -32,5 +32,12 @@ describe('planning board write gate', () => {
     const gate = createPlanningBoardWriteGate(() => false, () => 1, vi.fn());
     const cancel = vi.fn(); const unsubscribe = gate.subscribeReadOnly(cancel);
     gate.close(); expect(cancel).toHaveBeenCalledOnce(); unsubscribe(); gate.close(); expect(cancel).toHaveBeenCalledOnce();
+  });
+  it('blocks offline controls only on a terminal without local operation', () => {
+    const ordinary = createPlanningBoardWriteGate(() => false, () => 1, vi.fn());
+    const local = createPlanningBoardWriteGate(() => false, () => 1, vi.fn(), () => true);
+    expect(isPlanningBoardWriteBlocked(true, ordinary)).toBe(true);
+    expect(isPlanningBoardWriteBlocked(true, local)).toBe(false);
+    expect(isPlanningBoardWriteBlocked(false, ordinary)).toBe(false);
   });
 });

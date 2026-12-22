@@ -424,7 +424,7 @@ export function PlanningBoardResourceView({
       event.preventDefault();
       event.stopPropagation();
     }
-    if ((shouldDrop && !gate.attempt()) || (shouldReorder && !gate.attemptLocal())) return;
+    if ((shouldDrop || shouldReorder) && !gate.attemptLocal()) return;
     if (shouldDrop) onResourceDrop?.(item, targetResource);
     else if (shouldReorder && placement != null) onResourceReorder?.(item, targetItem, placement);
   }, [clearResourceDrag, gate, items, onResourceDrop, onResourceReorder, validTargets]);
@@ -450,7 +450,7 @@ export function PlanningBoardResourceView({
       suppressedResourceClickPointerIdRef.current = null;
       return;
     }
-    if (gate.attempt()) onResourceClick(item);
+    if (gate.attemptLocal()) onResourceClick(item);
   }, [gate, onResourceClick]);
 
   const seibanRanks = useMemo(() => {
