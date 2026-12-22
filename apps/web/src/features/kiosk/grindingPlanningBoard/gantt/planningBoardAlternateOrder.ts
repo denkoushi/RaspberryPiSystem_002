@@ -119,11 +119,26 @@ export function laneAlternation(options: LaneSelection) {
   const active = activePlanningBoardItem(options);
   const fallback = prepare(options.seibanOrder, options.alternatePartKeys);
   const byState = new Map(Object.values(states ?? {}).map(state => [state, prepare(state.registeredFseibans, state.alternatePartKeys)]));
-  return <T extends GrindingPlanningBoardBar>(lane: readonly T[], resource: string) => {
+  const prepared = (resource: string) => {
     const state = planningBoardResourceState(options, resource);
-    const { ranks, selected } = state ? byState.get(state)! : fallback;
-    if (!selected.size) return lane;
-    return alternateLane(lane, resource, ranks, selected,
-      item => active(item) && isVisibleByArrival(item, Boolean(options.arrivalFilterEnabled)));
+    return state ? byState.get(state)! : fallback;
   };
+  const visible = (item: GrindingPlanningBoardItem) => active(item) && isVisibleByArrival(item, Boolean(options.arrivalFilterEnabled));
+  const order = <T extends GrindingPlanningBoardBar>(lane: readonly T[], resource: string) => {
+    const { ranks, selected } = prepared(resource);
+    return selected.size ? alternateLane(lane, resource, ranks, selected, visible) : lane;
+  };
+  /** The lane without this piece's pin, when alternation alone keeps the piece at the same index. */
+  const unpinned = (lane: readonly GrindingPlanningBoardBar[], index: number, resource: string) => {
+    const item = lane[index];
+    if (!item || item.kind === 'test' || !item.orderPinned) return;
+    const released = { ...item, orderPinned: false };
+    if (!movableAlternatePiece(released, resource) || !visible(released)) return;
+    const { selected } = prepared(resource);
+    const candidate = lane.map(bar => bar === item ? released : bar);
+    if (!candidate.some(bar => movableAlternatePiece(bar, resource) && visible(bar) && selected.has(alternatePartKey(bar, resource)))) return;
+    const result = order(candidate, resource);
+    return result[index] === released ? result : undefined;
+  };
+  return Object.assign(order, { unpinned });
 }
