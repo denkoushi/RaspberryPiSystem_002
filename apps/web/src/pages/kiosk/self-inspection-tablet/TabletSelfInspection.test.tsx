@@ -156,12 +156,34 @@ it.each([
 ])('%sの仕掛中の行から直接入力に進み、その工場の製造部機械課だけを表示する', async (plant, worker, other) => {
   mount();
   press(plant);
-  fireEvent.click(await screen.findByRole('button', { name: '2412210009' }));
+  fireEvent.click(await screen.findByRole('button', { name: /2412210009/ }));
   expect(screen.queryByRole('dialog', { name: '検査方法を選択' })).toBeNull();
   expect(await screen.findByRole('button', { name: worker })).toBeInTheDocument();
   expect(api.detail).toHaveBeenCalledWith('one', expect.anything());
   expect(screen.queryByRole('button', { name: other })).toBeNull();
   expect(screen.queryByRole('button', { name: '鈴木' })).toBeNull();
+});
+
+it('資源ボタンで仕掛中の一覧を絞り、機種名は半角で出す', async () => {
+  api.sessions.mockImplementation(async ({ status }) => ({ sessions: status === 'in_progress' ? [
+    { ...session, machineName: 'ＤＦＬ７１６１（高精度２）' },
+    { ...session, id: 'two', productNo: '2412180031', fhincd: 'AX-02', resourceCd: '033' },
+    { ...session, id: 'three', productNo: '2412180032', fhincd: 'AX-03', resourceCd: '033' }
+  ] : [] }));
+  mount();
+  expect(await screen.findByText('DFL7161(高精度2)')).toBeInTheDocument();
+  expect(button('すべて 3')).toHaveAttribute('aria-pressed', 'true');
+  press('033 2');
+  expect(screen.queryByText('SH-01')).toBeNull();
+  expect(screen.getByText('AX-03')).toBeInTheDocument();
+  expect(button('581 1')).toBeInTheDocument();
+  press('033 2');
+  expect(screen.getByText('SH-01')).toBeInTheDocument();
+  press('581 1');
+  expect(screen.queryByText('AX-02')).toBeNull();
+  press('クリア');
+  expect(screen.getByText('AX-02')).toBeInTheDocument();
+  expect(api.schedule).not.toHaveBeenCalled();
 });
 
 it('選択した工場の機械課が0人なら全社員を表示する', async () => {
@@ -217,7 +239,7 @@ it('スキャンで複数の資源が該当するときは自動で選ばない'
   mount();
   press('製造order・製番・品番をスキャン');
   press('scan');
-  await screen.findByText('582');
+  await screen.findByRole('button', { name: '582 1' });
   expect(screen.queryByRole('dialog')).toBeNull();
 });
 
@@ -393,7 +415,7 @@ it('同じタブで仙台へ切り替えると一覧と詳細を仙台の区分�
   tabletResponses();
   mountTablet();
   fireEvent.click(await screen.findByRole('button', { name: '仙台' }));
-  fireEvent.click(await screen.findByRole('button', { name: session.productNo }));
+  fireEvent.click(await screen.findByRole('button', { name: /2412210009/ }));
   await screen.findByRole('button', { name: '佐藤' });
   expect(db.has('self-inspection:tablet:sendai:list:in_progress:')).toBe(true);
   expect(db.has('self-inspection:tablet:sendai:session:one:false')).toBe(true);
