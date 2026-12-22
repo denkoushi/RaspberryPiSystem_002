@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 
 import { createPrismaClient } from '../../apps/api/src/lib/prisma-client.js';
 
+// PRODUCTION_SCHEDULE_DASHBOARD_ID; its module re-exports ESM-only shared-types, which Playwright cannot load.
 const dashboardId = '3f2f6b0e-6a1e-4c0b-9d0b-1a4f3f0d2a01';
 const databaseUrl = process.env.DATABASE_URL || 'postgresql://postgres:postgres@localhost:5432/borrow_return';
 
@@ -15,8 +16,8 @@ export async function seedPlanningBoardSite() {
   const seibans = ['A', 'B', 'C'].map(letter => 'E' + id.slice(0, 5) + letter);
   const parts: SeededPart[] = [];
   const terminals = {
-    sendai: { name: 'e2e-sendai-' + id, apiKey: 'client-key-pb-e2e-sendai-' + id },
-    mishima: { name: 'e2e-mishima-' + id, apiKey: 'client-key-pb-e2e-mishima-' + id }
+    sendai: { name: 'e2e-sendai-' + id, clientKey: 'client-key-pb-e2e-sendai-' + id },
+    mishima: { name: 'e2e-mishima-' + id, clientKey: 'client-key-pb-e2e-mishima-' + id }
   };
   async function cleanup() {
     try {
@@ -43,7 +44,7 @@ export async function seedPlanningBoardSite() {
       name: 'planning-board-e2e', columnDefinitions: [], templateType: 'TABLE', templateConfig: {}, ingestMode: 'DEDUP', dedupKeyColumns: ['FSEIBAN'] } });
     for (const [key, terminal] of Object.entries(terminals)) {
       const local = key === 'sendai';
-      await prisma.clientDevice.create({ data: { name: terminal.name, location: terminal.name, apiKey: terminal.apiKey, siteKey,
+      await prisma.clientDevice.create({ data: { name: terminal.name, location: terminal.name, apiKey: terminal.clientKey, siteKey,
         planningBoardOfflineEnabled: local, localOperationEnabled: local } });
     }
     const plan = [[seibans[0], '305', 4], [seibans[1], '581', 3], [seibans[2], '305', 2]] as const;
@@ -73,7 +74,7 @@ export async function seedPlanningBoardSite() {
     }
 
     const response = await fetch('http://127.0.0.1:8080/api/kiosk/production-schedule/grinding-planning-board?category=grinding&view=resource',
-      { headers: { 'x-client-key': terminals.mishima.apiKey } });
+      { headers: { 'x-client-key': terminals.mishima.clientKey } });
     if (!response.ok) throw new Error('Seeded board is not readable: ' + response.status);
     for (const item of (await response.json() as { items: { fhincd: string; itemId: string }[] }).items) {
       parts.find(part => part.fhincd === item.fhincd)!.itemId = item.itemId;
@@ -100,6 +101,7 @@ export async function seedPlanningBoardSite() {
       resources: Object.fromEntries(parts.map(part => [part.fhincd, overrides.find(row => row.itemKey === part.itemId)?.overrideResourceCd ?? part.resourceCd])),
       versions: Object.fromEntries(overrides.map(row => [row.itemKey, row.version])),
       completed: parts.filter(part => progress.some(row => row.csvDashboardRowId === part.rowId && row.isCompleted)).map(part => part.fhincd),
+      seibanOrder: (process?.seibanOrder ?? []) as string[],
       unchecked: (process?.uncheckedFseibans ?? []) as string[],
       ledger: ledger.map(row => ({ operationId: row.operationId, count: Number(row.count) }))
     };

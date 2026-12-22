@@ -32,8 +32,8 @@ export function PlanningBoardConnectivityBanner({ phase, displayedAt, recoveredU
   }, [shown, zoom]);
   if (!slot || !shown) return null;
   if (held) {
-    return createPortal(<div role="status" className="flex h-[52px] items-center gap-6 bg-amber-400 px-6 text-[26px] font-bold text-amber-950"
-      style={{ zoom: 1 / zoom }}>
+    return createPortal(<div role="status" className="flex items-center gap-6 bg-amber-400 px-6 text-[26px] font-bold text-amber-950"
+      style={{ zoom: 1 / zoom, height: KIOSK_CONNECTIVITY_BAND_HEIGHT }}>
       {offline && <span>圏外</span>}
       {outbox.failed && <span>端末保存不可</span>}
       {outbox.pendingCount > 0 && <span>保留 {outbox.pendingCount}件</span>}

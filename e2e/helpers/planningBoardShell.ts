@@ -1,4 +1,5 @@
 import { execFileSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { existsSync, readFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import type { IncomingMessage, ServerResponse } from 'node:http';
@@ -7,6 +8,13 @@ import { extname, join } from 'node:path';
 import { expect } from '@playwright/test';
 
 export const board = '/kiosk/production-schedule/planning-board';
+export const shellCache = 'kiosk-planning-board-shell-v1';
+export const snapshotDb = 'kiosk-planning-board-offline';
+export const outboxDb = 'kiosk-planning-board-outbox';
+
+/** The board separates terminals in one browser profile by this hash of their (fixture) key. */
+export const clientPartition = (clientKey: string) => createHash('sha256').update(clientKey).digest('hex');
+export const workerSuffix = (clientKey: string) => '/kiosk-offline-sw.js?boardShell=1&clientHash=' + clientPartition(clientKey).slice(0, 32);
 
 /** Builds the production-like web bundle once per output folder and returns every asset the board needs offline. */
 export function prepareBoardShell(root: string, outDir: string, clientKey: string) {

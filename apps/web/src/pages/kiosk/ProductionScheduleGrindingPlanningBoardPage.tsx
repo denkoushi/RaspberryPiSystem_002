@@ -661,7 +661,7 @@ export function PlanningBoardPage() {
         onCategoryChange={(value) => requestScopeChange('category', () => changeCategory(value), { category: value })}
         onViewChange={(next) => { if (offline.frozen && !gate.attemptLocal()) return; setPinMode(false); if (next !== 'resource') gantt.changeSingleResource(null); setView(next); }}
         onStatusChange={(value) => requestScopeChange('status', () => setStatus(value), { completionFilter: value })}
-        onAllocationChange={(value) => requestScopeChange('allocation', () => setAllocation(value))}
+        onAllocationChange={(value) => { if (!offline.frozen) requestScopeChange('allocation', () => setAllocation(value)); else if (gate.attemptLocal()) setAllocation(value); }}
         onOpenDueEditor={() => openEditor(toolbarSelectedItems)}
         specialDueMode={view === 'resource' ? specialDueMode : null}
         onSpecialDueModeChange={view === 'resource' ? (mode) => { if (gate.attemptLocal()) setSpecialDueMode(mode); } : undefined}

@@ -1,18 +1,14 @@
-import { createHash } from 'node:crypto';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 
 import { chromium, expect, test, type Page } from '@playwright/test';
 
-import { board, prepareBoardShell, startShellServer } from './helpers/planningBoardShell';
+import { board, prepareBoardShell, shellCache as shell, snapshotDb as dbName, startShellServer, workerSuffix } from './helpers/planningBoardShell';
 
 const root = resolve('apps/web/dist/e2e-planning-board-offline');
 const clientKey = 'client-key-planning-board-offline-e2e';
-const expectedWorkerSuffix = '/kiosk-offline-sw.js?boardShell=1&clientHash=' +
-  createHash('sha256').update(clientKey).digest('hex').slice(0, 32);
-const dbName = 'kiosk-planning-board-offline';
-const shell = 'kiosk-planning-board-shell-v1';
+const expectedWorkerSuffix = workerSuffix(clientKey);
 const date = 'Tue, 10 Nov 2026 03:00:00 GMT';
 const files = new Set<string>();
 test.describe.configure({ mode: 'serial', timeout: 180_000 });
@@ -103,8 +99,12 @@ async function checkRestored(page: Page) {
   await gantt(page).click();
   await expect(row(page)).toContainText('部品1');
   await expect(row(page)).toContainText('26-1041');
+  // A local-operation terminal accepts edits offline, so the editor opens; closing it sends nothing.
   await row(page).getByRole('button', { name: '資源CD 305を変更' }).press('Enter');
-  await expect(page.getByText('圏外のため操作できません')).toBeVisible();
+  const editor = page.getByRole('dialog', { name: '一括変更' });
+  await editor.getByRole('button', { name: 'キャンセル' }).click();
+  await expect(editor).toHaveCount(0);
+  await expect(page.getByText('圏外のため操作できません')).toHaveCount(0);
   await expect(row(page)).toContainText('部品1');
 }
 
