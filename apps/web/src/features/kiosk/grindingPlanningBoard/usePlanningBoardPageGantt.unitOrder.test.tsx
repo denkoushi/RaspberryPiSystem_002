@@ -298,6 +298,27 @@ describe('unit order preview and writes', () => {
     h.unmount();
   });
 
+  it('releases the pin on a drop from another resource to its alternating place, and restores it on undo', async () => {
+    const input = alternatingFixture();
+    const moved = input.items[4]!;
+    Object.assign(moved, { effectiveResourceCd: '022', orderPinned: true });
+    const h = setup(input);
+    act(() => h.result.current.page.moveResourceInGantt(moved, '021', input.items[3]!, 'after'));
+    expect(h.calls[0]!.kind).toBe('move');
+    expect(h.calls[0]!.items.map(item => item.itemId)).toEqual(['A1', 'B1', 'A2', 'B2', 'X1']);
+    expect(h.calls[0]!.items[4]).toMatchObject({ itemId: 'X1', orderPinned: false });
+    await h.acknowledge(0);
+    act(() => h.result.current.page.undoResourceOrder());
+    await h.acknowledge(1);
+    expect(h.calls[2]!.items[0]).toMatchObject({ itemId: 'X1', orderPinned: true });
+    await h.acknowledge(2);
+    await h.acknowledge(3);
+    expect(h.result.current.queue.items.find(item => item.itemId === 'X1')).toMatchObject({
+      effectiveResourceCd: '022', orderPinned: true
+    });
+    h.unmount();
+  });
+
   it('keeps the pin in the locally stored request for a drop from another resource to the front of the block', () => {
     const input = alternatingFixture();
     const moved = input.items[4]!;

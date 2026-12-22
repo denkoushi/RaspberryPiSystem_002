@@ -69,6 +69,16 @@ export function compareAlternateParts(a: AlternatePart, b: AlternatePart, ranks:
     a.key.localeCompare(b.key);
 }
 
+/** Undefined for bars alternation leaves in place. `checked` pieces form the alternating block. */
+function alternateSlot(
+  item: GrindingPlanningBoardBar, resource: string,
+  selected: ReadonlyMap<string, number>, visible: (item: GrindingPlanningBoardItem) => boolean
+) {
+  if (!movableAlternatePiece(item, resource) || !visible(item)) return;
+  const key = alternatePartKey(item, resource);
+  return { piece: item, key, checked: selected.has(key) };
+}
+
 /** Fixed slots keep their lane indices while selected units form a single block in the first movable slots. */
 export function alternateLane<T extends GrindingPlanningBoardBar>(
   lane: readonly T[], resource: string, seibanRanks: ReadonlyMap<string, number>,
@@ -78,12 +88,11 @@ export function alternateLane<T extends GrindingPlanningBoardBar>(
   const slots: number[] = [];
   const movable: { item: T; checked: boolean }[] = [];
   lane.forEach((item, index) => {
-    if (!movableAlternatePiece(item, resource) || !visible(item)) return;
+    const slot = alternateSlot(item, resource, selected, visible);
+    if (!slot) return;
     slots.push(index);
-    const key = alternatePartKey(item, resource);
-    const checked = selected.has(key);
-    movable.push({ item, checked });
-    if (checked) addAlternatePart(parts, item, resource, key);
+    movable.push({ item, checked: slot.checked });
+    if (slot.checked) addAlternatePart(parts, slot.piece, resource, slot.key);
   });
   if (!parts.size) return lane;
   const checked = [...parts.values()].sort((a, b) =>
@@ -133,10 +142,10 @@ export function laneAlternation(options: LaneSelection) {
     const item = lane[index];
     if (!item || item.kind === 'test' || !item.orderPinned) return;
     const released = { ...item, orderPinned: false };
-    if (!movableAlternatePiece(released, resource) || !visible(released)) return;
     const { selected } = prepared(resource);
+    if (!alternateSlot(released, resource, selected, visible)) return;
     const candidate = lane.map(bar => bar === item ? released : bar);
-    if (!candidate.some(bar => movableAlternatePiece(bar, resource) && visible(bar) && selected.has(alternatePartKey(bar, resource)))) return;
+    if (!candidate.some(bar => alternateSlot(bar, resource, selected, visible)?.checked)) return;
     const result = order(candidate, resource);
     return result[index] === released ? result : undefined;
   };
