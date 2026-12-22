@@ -177,11 +177,12 @@ describe('unit order preview and writes', () => {
     const dropped = ['X1', 'A1', 'B1', 'A2', 'B2'];
     expect(shown()).toEqual(dropped);
     expect(h.calls[0]!.items.map(item => item.itemId)).toEqual(dropped);
-    expect(h.calls[0]!.items.every(item => !('orderPinned' in item))).toBe(true);
+    expect(h.calls[0]!.items[0]).toMatchObject({ itemId: 'X1', orderPinned: true });
     await h.acknowledge(0);
     expect(shown()).toEqual(dropped);
     act(() => h.result.current.page.undoResourceOrder());
     expect(h.calls[1]!.items.map(item => item.itemId)).toEqual(initial);
+    expect(h.calls[1]!.items[4]).toMatchObject({ itemId: 'X1', orderPinned: false });
     await h.acknowledge(1);
     expect(shown()).toEqual(initial);
     h.unmount();

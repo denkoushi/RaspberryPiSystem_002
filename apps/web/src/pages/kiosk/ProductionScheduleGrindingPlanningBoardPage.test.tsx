@@ -3238,8 +3238,9 @@ describe('ProductionScheduleGrindingPlanningBoardPage', () => {
     localStorage.setItem(CATEGORY_STORAGE_KEY, JSON.stringify({ schemaVersion: 1, category: 'cutting' }));
     mocks.snapshot.mockReturnValue({ data, isLoading: false, isError: false, refetch: mocks.refetch });
     mocks.resourceOrderBulk.mockImplementation(async payload => ({ sourceRevision: data.sourceRevision,
-      items: payload.items.map((request: { itemId: string }, index: number) => ({
-        ...items.find(item => item.itemId === request.itemId), alternateRank: index + 1, version: 3, itemRevision: `saved-${request.itemId}`
+      items: payload.items.map((request: { itemId: string; orderPinned?: boolean }, index: number) => ({
+        ...items.find(item => item.itemId === request.itemId), alternateRank: index + 1, version: 3, itemRevision: `saved-${request.itemId}`,
+        ...('orderPinned' in request ? { orderPinned: request.orderPinned } : {})
       })) }));
     render(<ProductionScheduleGrindingPlanningBoardPage />);
     openListView();
@@ -3257,6 +3258,7 @@ describe('ProductionScheduleGrindingPlanningBoardPage', () => {
     expect(order()).toEqual(['d', 'a', 'c', 'b']);
     await waitFor(() => expect(mocks.resourceOrderBulk).toHaveBeenCalledTimes(1));
     expect(mocks.resourceOrderBulk.mock.calls[0]![0].items.map((item: { itemId: string }) => item.itemId)).toEqual(order());
+    expect(mocks.resourceOrderBulk.mock.calls[0]![0].items[0]).toMatchObject({ itemId: 'd', orderPinned: true });
     expect(mocks.resourceOrder).not.toHaveBeenCalled();
   });
 
