@@ -33,7 +33,7 @@ function ViewerMobileScreens({ workTab, moreTab, prewarmWork = false }: { workTa
   const partsStarted = kept.includes('parts');
   const Screen = moreTab && !isKept(moreTab) ? moreScreens[moreTab] : null;
   const loading = <p className="flex-1 p-3 text-inv-muted">読込中…</p>;
-  const screens = <MemoryRouter>
+  const screens = <MemoryRouter useTransitions={false}>
     {partsStarted && <Suspense fallback={null}><PlacementDeleteSyncJob /></Suspense>}
     {workStarted && <Suspense fallback={workTab && loading}><ViewerWorkScreens activeTab={workTab} /></Suspense>}
     {kept.map(tab => {
