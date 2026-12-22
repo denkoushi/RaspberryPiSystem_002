@@ -1,4 +1,4 @@
-import { alternateOrderUnchanged, reorderAlternatePartKeys } from '@raspi-system/shared-types';
+import { alternateOrderUnchanged, boardTarget, reorderAlternatePartKeys } from '@raspi-system/shared-types';
 import { Prisma } from '@prisma/client';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -287,5 +287,54 @@ describe('post-ingest completion pruning', () => {
     mocks.readWinners.mockRejectedValueOnce(new Error('boom'));
     await pruneCompletedGrindingPlanningBoardSeibans();
     expect(mocks.state.seibanOrder).toEqual(['B', 'C', 'D', 'E', 'F']);
+  });
+});
+
+describe('alternate part rows', () => {
+  const a = JSON.stringify(['A', 'X', '1', '021']);
+  const a2 = JSON.stringify(['A', 'Y', '1', '021']);
+  const b = JSON.stringify(['B', 'X', '1', '021']);
+  const base = () => ({ siteKey: 'site', process: 'grinding' as const, sourceRevision: revisionOfBoard(), uncheckedFseibans: [] });
+  const move = (key: string, host: string, keys: string[]) =>
+    updateGrindingPlanningBoardSeibanChecks({ ...base(), alternateMove: { key, host, keys } });
+  beforeEach(() => { Object.assign(mocks.state, { alternatePartKeys: [a, b], uncheckedFseibans: [] }); });
+
+  it('moves a checked part under another seiban, naming it in the changed targets', async () => {
+    const saved = await move(a, 'B', [b, a]);
+    expect(saved).toMatchObject({ alternatePartKeys: [a, b], alternateRows: { B: [b, a] } });
+    expect(mocks.state).toMatchObject({ version: 1, alternateRows: { B: [b, a] } });
+    expect(vi.mocked(prisma.$executeRaw).mock.calls.flat()).toContainEqual([boardTarget('alternate', a, 'grinding')]);
+    await move(a, 'B', [b, a]);
+    expect(mocks.update).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([{ key: a, host: 'absent' }, { key: a2, host: 'B' }])('rejects moving $key under $host', async ({ key, host }) => {
+    await expect(move(key, host, [key])).rejects.toMatchObject({ statusCode: 409 });
+    expect(mocks.update).not.toHaveBeenCalled();
+  });
+
+  it('returns an unchecked part to the end of its own seiban', async () => {
+    Object.assign(mocks.state, { alternateRows: { A: [a2], B: [a, b] } });
+    const saved = await updateGrindingPlanningBoardSeibanChecks({ ...base(), alternateChange: { keys: [a], checked: false } });
+    expect(saved).toMatchObject({ alternatePartKeys: [b], alternateRows: { A: [a2, a], B: [b] } });
+  });
+
+  it('drops the rows of an unregistered seiban and returns its guests home', async () => {
+    Object.assign(mocks.state, { alternateRows: { A: [b], B: [a] } });
+    const saved = await updateGrindingPlanningBoardSeibanOrder({ ...base(), fseibans: ['B'] });
+    expect(saved.alternateRows).toEqual({ B: [] });
+    expect(mocks.state).toMatchObject({ alternateRows: { B: [] } });
+  });
+
+  it('does not write rows for a check change without any row order', async () => {
+    await updateGrindingPlanningBoardSeibanChecks({ ...base(), alternateChange: { keys: [a2], checked: true } });
+    expect(mocks.upsert.mock.calls[0][0].update).not.toHaveProperty('alternateRows');
+  });
+
+  it('keeps the rows of each process apart', async () => {
+    mocks.cutting = { seibanOrder: ['A', 'B'], uncheckedFseibans: [], alternatePartKeys: [a] };
+    await updateGrindingPlanningBoardSeibanChecks({ ...base(), process: 'cutting', alternateMove: { key: a, host: 'B', keys: [a] } });
+    expect(mocks.cutting).toMatchObject({ alternateRows: { B: [a] } });
+    expect(mocks.state).not.toHaveProperty('alternateRows');
   });
 });

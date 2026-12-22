@@ -1,4 +1,4 @@
-import { GRINDING_PLANNING_BOARD_PROCESSES, type GrindingPlanningBoardCategory, type GrindingPlanningBoardProcess } from '@raspi-system/shared-types';
+import { GRINDING_PLANNING_BOARD_PROCESSES, pruneAlternateRows, type AlternateRows, type GrindingPlanningBoardCategory, type GrindingPlanningBoardProcess } from '@raspi-system/shared-types';
 import { readScheduleRowPresence } from '../schedule-row-presence.service.js';
 import { isMachineSectionAssigned } from '../d-schedule-minutes/machine-section-assignee.js';
 import { readSessakuPieceGeneration, type SessakuPieceGenerationScope } from '../sessaku-pieces/piece-key.js';
@@ -26,7 +26,7 @@ export const REUSABLE_PLANNING_PAYLOAD_TTL_MS = 12 * 60 * 60 * 1000;
 export const MAX_REUSABLE_PLANNING_PAYLOADS = 32;
 export const reusablePlanningPayloads = new WeakMap<LeaderboardShellSnapshotStore, Map<string, ReusablePlanningPayload>>();
 
-type ProcessRow = { seibanOrder: Prisma.JsonValue; uncheckedFseibans?: Prisma.JsonValue; alternatePartKeys?: Prisma.JsonValue };
+type ProcessRow = { seibanOrder: Prisma.JsonValue; uncheckedFseibans?: Prisma.JsonValue; alternatePartKeys?: Prisma.JsonValue; alternateRows?: Prisma.JsonValue };
 type BoardKey = { csvDashboardId: string; siteKey: string };
 type BoardHeader = Pick<PlanningState, 'id' | 'version' | 'updatedAt' | 'siteKey'>;
 const headerSelect = { id: true, version: true, updatedAt: true, siteKey: true } as const;
@@ -37,14 +37,24 @@ export function stateOrder(state: ProcessRow): string[] {
 
 export function stateAlternatePartKeys(state: ProcessRow, registered?: ReadonlySet<string>): string[] {
   if (!Array.isArray(state.alternatePartKeys)) return [];
-  return state.alternatePartKeys.filter((key): key is string => {
-    if (typeof key !== 'string') return false;
-    try {
-      const fields: unknown = JSON.parse(key);
-      return Array.isArray(fields) && fields.length === 4 && fields.every(field => typeof field === 'string') &&
-        (!registered || registered.has(fields[0]));
-    } catch { return false; }
-  });
+  return state.alternatePartKeys.filter((key): key is string => isPartKey(key, registered));
+}
+
+function isPartKey(key: unknown, registered?: ReadonlySet<string>): key is string {
+  if (typeof key !== 'string') return false;
+  try {
+    const fields: unknown = JSON.parse(key);
+    return Array.isArray(fields) && fields.length === 4 && fields.every(field => typeof field === 'string') &&
+      (!registered || registered.has(fields[0]));
+  } catch { return false; }
+}
+
+export function stateAlternateRows(state: ProcessRow, registered?: ReadonlySet<string>): AlternateRows {
+  const value = state.alternateRows;
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return {};
+  const rows: AlternateRows = Object.fromEntries(Object.entries(value).flatMap(([host, keys]) =>
+    Array.isArray(keys) ? [[host, keys.filter((key): key is string => isPartKey(key))]] : []));
+  return registered ? pruneAlternateRows(rows, registered) : rows;
 }
 
 export function stateUncheckedFseibans(state: ProcessRow, legacyUnchecked: readonly string[] = []): string[] {
@@ -64,7 +74,7 @@ export async function readStateUncheckedFseibans(state: ProcessRow, client: DbCl
 export async function readProcessStates(client: DbClient, key: BoardKey): Promise<PlanningState['processStates']> {
   const rows = await client.productionScheduleGrindingPlanningBoardProcessState.findMany({
     where: key,
-    select: { process: true, seibanOrder: true, uncheckedFseibans: true, alternatePartKeys: true }
+    select: { process: true, seibanOrder: true, uncheckedFseibans: true, alternatePartKeys: true, alternateRows: true }
   });
   async function read(process: GrindingPlanningBoardProcess): Promise<PlanningProcessState> {
     const row = rows.find((entry) => entry.process === process);
@@ -73,7 +83,8 @@ export async function readProcessStates(client: DbClient, key: BoardKey): Promis
       seibanOrder: stateOrder(row),
       uncheckedFseibans: await readStateUncheckedFseibans(row, client),
       legacyUnchecked: row.uncheckedFseibans == null,
-      alternatePartKeys: stateAlternatePartKeys(row)
+      alternatePartKeys: stateAlternatePartKeys(row),
+      ...(row.alternateRows ? { alternateRows: stateAlternateRows(row) } : {})
     };
   }
   const [grinding, cutting] = await Promise.all([read('grinding'), read('cutting')]);
@@ -106,7 +117,9 @@ export function planningState(header: BoardHeader, processStates: PlanningState[
     ...header, processStates,
     seibanOrder,
     uncheckedFseibans: seibanOrder.filter(value => !checked.has(value)),
-    alternatePartKeys: [...new Set([...grinding.alternatePartKeys, ...cutting.alternatePartKeys])]
+    alternatePartKeys: [...new Set([...grinding.alternatePartKeys, ...cutting.alternatePartKeys])],
+    // Row orders of the two processes cannot be merged into one.
+    alternateRows: undefined
   };
 }
 

@@ -26,8 +26,9 @@ export function planningBoardWriter(afterBoardWrite: (siteKey: string, result: u
         if (operationType.startsWith('seiban-')) {
           const list = z.array(z.string());
           const expected = z.object({ expectedSeibanOrder: list, expectedUncheckedFseibans: list,
-            alternateChange: z.object({}).optional(), alternateOrder: z.object({}).optional() }).parse(body);
-          if (expected.alternateChange || expected.alternateOrder) z.object({ expectedAlternatePartKeys: list }).parse(body);
+            alternateChange: z.object({}).optional(), alternateOrder: z.object({}).optional(),
+            alternateMove: z.object({}).optional() }).parse(body);
+          if (expected.alternateChange || expected.alternateOrder || expected.alternateMove) z.object({ expectedAlternatePartKeys: list }).parse(body);
         }
         if (operationType === 'overrides' || operationType === 'resource-move') {
           const version = z.object({ overrideVersion: z.number() });

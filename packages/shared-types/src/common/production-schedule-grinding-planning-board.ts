@@ -1,3 +1,5 @@
+import type { AlternateRows } from '../planning-board-alternate-rows.js';
+
 export const PLANNING_BOARD_MAX_DUE_OFFSET_DAYS = 3650;
 /** Items one resource-order or resource-move request may carry for a single resource (a busy cutting machine can hold several hundred). */
 export const GRINDING_PLANNING_BOARD_RESOURCE_ORDER_ITEM_LIMIT = 2000;
@@ -260,10 +262,12 @@ export interface GrindingPlanningBoardResponse {
     registeredFseibans: string[];
     uncheckedFseibans: string[];
     alternatePartKeys: string[];
+    alternateRows?: AlternateRows;
   }>;
   uncheckedFseibans: string[];
   /** JSON-encoded [fseiban, fhincd, productNo, resourceCd] tuples. */
   alternatePartKeys?: string[];
+  alternateRows?: AlternateRows;
   seibanOrder: string[];
   resources: string[];
   resourceCategories?: Record<string, 'grinding' | 'cutting'>;
