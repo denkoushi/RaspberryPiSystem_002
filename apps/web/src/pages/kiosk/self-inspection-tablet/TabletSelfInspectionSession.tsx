@@ -5,7 +5,7 @@ import { ConfirmDialog } from '../../../components/ui/ConfirmDialog';
 import { useTabletDrawingRotation } from '../../../features/part-measurement/inspection-drawing/tabletInspectionDrawingRoutes';
 import { SelfInspectionAutosaveBadge } from '../../../features/part-measurement/SelfInspectionAutosaveBadge';
 import { listSelfInspectionEntrySlots } from '../../../features/part-measurement/selfInspectionEntrySlots';
-import { findFirstPendingPointId } from '../../../features/part-measurement/selfInspectionGuidedFocus';
+import { findFirstPendingPointId, sortPointsByMarkerNoStable } from '../../../features/part-measurement/selfInspectionGuidedFocus';
 import { selfInspectionModeDisplayLabel } from '../../../features/part-measurement/selfInspectionModeDisplayLabel';
 import { resolveCurrentEntryDraftSaveBlockReason } from '../../../features/part-measurement/selfInspectionSessionActionState';
 import { tabletInspectionList } from '../../../features/part-measurement/selfInspectionTabletRoutes';
@@ -15,6 +15,7 @@ import { useSelfInspectionSessionActions } from '../useSelfInspectionSessionActi
 import { useSelfInspectionSessionContext } from '../useSelfInspectionSessionContext';
 
 import { TabletMeasurementInput } from './TabletMeasurementInput';
+import { TabletPointList } from './TabletPointList';
 import { TabletSessionDrawing } from './TabletSessionDrawing';
 import { WorkerPicker } from './WorkerPicker';
 
@@ -37,6 +38,8 @@ function Session() {
   const [leaving, setLeaving] = useState(false);
   const [inputRevision, resetInput] = useState(0);
   const slots = useMemo(() => session ? listSelfInspectionEntrySlots(session) : [], [session]);
+  const points = useMemo(() => session && activeDraft ? sortPointsByMarkerNoStable(activeDraft.points, session.template.items) : [],
+    [session, activeDraft]);
   const slotIndex = slots.findIndex(slot => slot.entryIndex === index);
   const [first, setFirst] = useState(0);
   const committed = useRef<string | null>(null);
@@ -53,7 +56,7 @@ function Session() {
     if (slotIndex >= 0) setFirst(current => slotIndex < current || slotIndex >= current + 5 ? Math.floor(slotIndex / 5) * 5 : current);
   }, [slotIndex]);
 
-  // ガイドが末尾まで進んだら、手動で飛ばした点を先に埋めてから次の個体へ移る。
+  // ガイドが末尾まで進んだら、手動で飛ばした点へ戻る。次の個体へは「入力を保存」で移る。
   useEffect(() => {
     if (!session || !activeDraft || !committed.current || ctx.pendingOutOfToleranceCommit) return;
     const previous = committed.current;
@@ -62,7 +65,6 @@ function Session() {
     const remaining = findFirstPendingPointId(activeDraft.points, session.template.items,
       ctx.outOfToleranceAcknowledgedByEntryIndex[index]);
     if (remaining) ctx.resumeGuided();
-    else if (slots[slotIndex + 1]) selectSlot(slots[slotIndex + 1].entryIndex);
     // 確定した値が下書きに入った時だけ動かす(個体の切り替えそのものでは動かさない)。
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [activeDraft, ctx.pendingOutOfToleranceCommit, point?.id]);
@@ -138,15 +140,19 @@ function Session() {
       <button className="tsi-btn !border-emerald-500 !bg-emerald-600 text-white"
         disabled={!actor || !actions.completeActionState.enabled} onClick={() => void actions.completeSession()}>自主検査を完了</button>
     </header>
-    <div className="tsi-drawing">
-      {ctx.drawingBlobUrl && <TabletSessionDrawing key={ctx.drawingBlobUrl} imageUrl={ctx.drawingBlobUrl}
-        selected={point} points={activeDraft.points} statuses={activeDraft.inputStatusByPointId}
-        onSelect={ctx.setSelectedPointId} />}
-      {!ctx.isSessionReadOnly && !actor && <WorkerPicker sessionId={session.id} onAuthenticated={({ id, employee }) => {
-        ctx.setActiveMeasurementActorAuthentication({ id, employeeDisplayName: employee.displayName });
-        ctx.setActionError(null);
-      }} />}
-      {(ctx.actionError || ctx.drawingLoadError) && <p role="alert">{ctx.actionError || ctx.drawingLoadError}</p>}
+    <div className="tsi-work">
+      <div className="tsi-drawing">
+        {ctx.drawingBlobUrl && <TabletSessionDrawing key={ctx.drawingBlobUrl} imageUrl={ctx.drawingBlobUrl}
+          selected={point} points={activeDraft.points} statuses={activeDraft.inputStatusByPointId}
+          onSelect={ctx.setSelectedPointId} />}
+        {!ctx.isSessionReadOnly && !actor && <WorkerPicker sessionId={session.id} onAuthenticated={({ id, employee }) => {
+          ctx.setActiveMeasurementActorAuthentication({ id, employeeDisplayName: employee.displayName });
+          ctx.setActionError(null);
+        }} />}
+        {(ctx.actionError || ctx.drawingLoadError) && <p role="alert">{ctx.actionError || ctx.drawingLoadError}</p>}
+      </div>
+      <TabletPointList entryIndex={index} points={points} statuses={activeDraft.inputStatusByPointId}
+        selectedId={point.id} onSelect={ctx.setSelectedPointId} />
     </div>
     <TabletMeasurementInput key={`${index}:${point.id}:${inputRevision}`} item={item} value={point.testValue}
       disabled={disabled} onCommit={commit} slots={slotButtons} />
