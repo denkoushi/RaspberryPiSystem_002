@@ -10,6 +10,7 @@ import { applyOptimisticOverride } from '../planningBoardPageModel';
 import { planningBoardLaneBars, resolveGrindingPlanningBoardResource } from '../sortGrindingPlanningBoardItems';
 
 import { isSettings } from './planningBoardOutboxSettings';
+import { checkChanges, neighbour, reinsert } from './planningBoardSeibanEdits';
 import { readSettings, regroupable, resolveSettings, settingsTargets } from './planningBoardSettingsResolution';
 
 import type { OutboxData } from './planningBoardOutbox';
@@ -31,7 +32,7 @@ export async function readTimes(site: string, keys: string[]) {
   const { data } = await api.post<BoardTargetTimes>('/kiosk/production-schedule/grinding-planning-board/target-times', { keys });
   if (data.siteKey !== site || !Number.isFinite(data.serverTime) || !data.times) throw new Error('Invalid target times');
   offset = data.serverTime - (start + performance.now()) / 2;
-  return data.times;
+  return data;
 }
 
 export type Decision = Pick<Operation, 'operationId' | 'operationType' | 'operatedAt' | 'targetIds' | 'createdAt'> & {
@@ -49,28 +50,6 @@ const ref = (i: Bar): Ref => ({ itemId: i.itemId, itemRevision: i.itemRevision, 
 const lane = (board: Board, cd: string) =>
   planningBoardLaneBars(cd, board.items, board.testBars, board.registeredFseibans, board).map(i => i.itemId);
 
-function neighbour(ids: string[], wanted: string[], id: string, preferAfter = false) {
-  const at = wanted.indexOf(id);
-  for (let step = 1; step < wanted.length; step++) {
-    for (const delta of preferAfter ? [-step, step] : [step, -step]) {
-      const target = wanted[at + delta];
-      if (ids.includes(target)) return { target, after: delta < 0 };
-    }
-  }
-}
-
-export function reinsert(ids: string[], wanted: string[], moved: string[], before?: string[]) {
-  const displaced = new Set(before ? movedBoardIds(before, ids) : []);
-  const moving = new Set(moved);
-  const result = ids.filter(id => !moving.has(id));
-  for (const id of wanted) {
-    if (!moving.has(id)) continue;
-    const near = neighbour(result.filter(key => !displaced.has(key)), wanted, id, true) ?? neighbour(result, wanted, id, true);
-    result.splice(near ? result.indexOf(near.target) + Number(near.after) : result.length, 0, id);
-  }
-  return result;
-}
-
 function targets(op: Operation, latest: LatestSettings) {
   if (isSettings(op)) return settingsTargets(op, latest);
   const p = op.payload as BoardPayload;
@@ -82,7 +61,7 @@ function targets(op: Operation, latest: LatestSettings) {
   if ('fhincd' in p) return [...'parentItemId' in p ? [boardTarget('piece', p.parentItemId)] : [],
     ...'expectedOpIds' in p ? [boardTarget('minutes', p.fhincd, p.resourceCd)] : []];
   if ('fseibans' in p) return [...new Set([...p.fseibans, ...p.expectedSeibanOrder ?? []])].map(id => boardTarget('order', id, p.process));
-  if ('uncheckedFseibans' in p) return [...new Set([...p.uncheckedFseibans, ...p.expectedUncheckedFseibans ?? []])].map(id => boardTarget('checks', id, p.process))
+  if ('uncheckedFseibans' in p) return [...new Set([...p.uncheckedFseibans, ...p.expectedUncheckedFseibans ?? [], ...Object.values((op.operationType === 'seiban-checks' && op.checkChanges) || {}).flat()])].map(id => boardTarget('checks', id, p.process))
     .concat((p.alternateChange?.keys ?? p.alternateOrder?.keys ?? []).map(id => boardTarget('alternate', id, p.process)));
   const fields: BoardField[] = op.operationType === 'overrides' ? ['resourceCd','mountedResourceCd','entered','due','specialDue','order']
     : ['pin','order','resourceCd','arrival','first-process-arrival','completion','mount-timing'];
@@ -99,7 +78,7 @@ export async function resolveBoardOperation(op: Operation, base: Board, query: N
       !Array.isArray(board.items) || !Array.isArray(board.registeredFseibans)) throw new Error('Invalid recovery board');
   const p = op.payload as BoardPayload;
   const latest = await readSettings(op);
-  const keys = targets(op, latest), times: Record<string, number> = {};
+  const keys = targets(op, latest), times: Record<string, number> = {}, own = new Set<string>();
   const due = 'scopeRevision' in p ? await getKioskGrindingPlanningBoardDueDetail(p.fseiban, p.dueSource) : undefined;
   const dates = new Map<string, string | null>([['seiban', due?.alternate?.dueDate ?? null]]);
   for (const d of due?.alternate?.processingTypeDueDates ?? []) dates.set('processing:' + d.processingType, d.dueDate);
@@ -120,7 +99,11 @@ export async function resolveBoardOperation(op: Operation, base: Board, query: N
       p.scopeDates ? (p.scopeDates[key] ?? null) === (dates.get(key) ?? null) : matches);
     keys.push(...dueTargets.keys());
   }
-  for (let i = 0; i < Math.max(keys.length, 1); i += 500) Object.assign(times, await readTimes(op.siteKey, keys.slice(i, i + 500)));
+  for (let i = 0; i < Math.max(keys.length, 1); i += 500) {
+    const page = await readTimes(op.siteKey, keys.slice(i, i + 500));
+    Object.assign(times, page.times);
+    page.own?.forEach(key => own.add(key));
+  }
   op.operatedAt ??= operationTime(op.stamp);
   const old = rows(base), now = rows(board);
   const result: LatestSettings & { board: Board; retry: boolean; reason: string; pairs?: NonNullable<OutboxData['pairs']>[string] } = { ...latest, board, retry: false, reason: op.error ?? 'version' };
@@ -128,7 +111,8 @@ export async function resolveBoardOperation(op: Operation, base: Board, query: N
   op.comparisons = comparisons;
   const compare = (key: string, matches: boolean, needed = true) => {
     const serverTime = times[key] ?? null, operatedAt = op.operatedAt ?? null;
-    const accepted = needed && (serverTime == null ? matches : Number.isFinite(serverTime) && operatedAt != null && operatedAt > serverTime);
+    // Edits leave this device in the order they were made, so its own change is always the earlier one.
+    const accepted = needed && (serverTime == null ? matches : own.has(key) || (Number.isFinite(serverTime) && operatedAt != null && operatedAt > serverTime));
     if (comparisons.length < 50) comparisons.push({ key, accepted, operatedAt, serverTime });
     return accepted;
   };
@@ -173,7 +157,7 @@ export async function resolveBoardOperation(op: Operation, base: Board, query: N
     if ('process' in p) {
       const registered = board.registeredFseibans, alternate = board.alternatePartKeys ?? [];
       const before = p.expectedSeibanOrder ?? base.registeredFseibans;
-      const checks = p.expectedUncheckedFseibans ?? base.uncheckedFseibans;
+      const changes = op.operationType === 'seiban-checks' ? checkChanges(op, base.uncheckedFseibans) : undefined;
       p.expectedSeibanOrder = registered;
       p.expectedUncheckedFseibans = board.uncheckedFseibans;
       if ('fseibans' in p) {
@@ -199,8 +183,8 @@ export async function resolveBoardOperation(op: Operation, base: Board, query: N
       }
       const next = new Set(board.uncheckedFseibans);
       for (const id of registered) {
-        const wanted = p.uncheckedFseibans.includes(id);
-        if (wanted === checks.includes(id) || !keep(boardTarget('checks', id, p.process), checks.includes(id), next.has(id), wanted)) continue;
+        const wanted = changes!.unchecked.includes(id);
+        if ((!wanted && !changes!.checked.includes(id)) || !keep(boardTarget('checks', id, p.process), !wanted, next.has(id), wanted)) continue;
         if (wanted) next.add(id); else next.delete(id);
       }
       p.uncheckedFseibans = [...next];

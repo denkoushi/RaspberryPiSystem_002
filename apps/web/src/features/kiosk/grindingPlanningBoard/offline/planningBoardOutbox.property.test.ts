@@ -3,7 +3,7 @@ import fc from 'fast-check';
 import { expect, it } from 'vitest';
 
 import { project } from './planningBoardOutbox';
-import { reinsert } from './planningBoardResolution';
+import { reinsert } from './planningBoardSeibanEdits';
 
 import type { Confirmed } from './planningBoardOutbox';
 import type { PlanningBoardOperation, PlanningBoardOperationRequest } from '@raspi-system/shared-types';

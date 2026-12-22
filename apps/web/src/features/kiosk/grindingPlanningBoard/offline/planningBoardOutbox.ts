@@ -8,6 +8,7 @@ import { acceptSettings, isMinutesWrite, isSettings, overlaps, projectGroups, sa
 import { acceptAdvanced, pruneTestBars, projectAdvanced, resolveAliases, sameItemExceptRank, type AdvancedData } from './planningBoardOutboxTestBars';
 import { jstArrivalDate, project, sameScope, scopeKey, type BaseQuery, type Confirmed } from './planningBoardProjection';
 import { MAX_REBUILDS, stamp, operationTime, readTimes, reportDecision, type Decision, resolveBoardOperation } from './planningBoardResolution';
+import { applyAlternateOrder, applyChecks, applySeibanOrder, checkChanges } from './planningBoardSeibanEdits';
 import { readOrStartOver } from './planningBoardStoredRead';
 
 import type {
@@ -91,10 +92,15 @@ function advance(next: Operation, prior: Operation, result: Result, base: Board,
       payload.sourceRevision = result.sourceRevision;
       if (result.seibanOrder && before.expectedSeibanOrder &&
           JSON.stringify(payload.expectedSeibanOrder) === JSON.stringify(before.expectedSeibanOrder)) {
+        if ('fseibans' in payload && !payload.addByDueDate) payload.fseibans = applySeibanOrder(result.seibanOrder, payload);
         payload.expectedSeibanOrder = result.seibanOrder;
       }
       if (result.uncheckedFseibans && before.expectedUncheckedFseibans &&
           JSON.stringify(payload.expectedUncheckedFseibans) === JSON.stringify(before.expectedUncheckedFseibans)) {
+        if (next.operationType === 'seiban-checks' && !next.payload.alternateChange && !next.payload.alternateOrder) {
+          next.checkChanges = checkChanges(next);
+          next.payload.uncheckedFseibans = applyChecks(result.uncheckedFseibans, next.checkChanges);
+        }
         payload.expectedUncheckedFseibans = result.uncheckedFseibans;
       }
       if (('alternateChange' in payload || 'alternateOrder' in payload) && result.alternatePartKeys && before.expectedAlternatePartKeys &&
@@ -102,6 +108,7 @@ function advance(next: Operation, prior: Operation, result: Result, base: Board,
         payload.expectedAlternatePartKeys = result.alternatePartKeys;
         if ('alternateOrder' in payload && payload.alternateOrder?.expectedKeys) {
           const wanted = new Set(payload.alternateOrder.expectedKeys);
+          payload.alternateOrder.keys = applyAlternateOrder(result.alternatePartKeys, payload.alternateOrder);
           payload.alternateOrder.expectedKeys = result.alternatePartKeys.filter(key => wanted.has(key));
         }
       }
@@ -406,7 +413,7 @@ export function createPlanningBoardOutbox(devicePartition: string, options: {
             if (retry) {
               Object.assign(current, { payload: prior.payload, expected: versions(prior), operatedAt: prior.operatedAt,
                 operationId: replacement, targetIds: prior.targetIds, state: 'pending', error: undefined, conflict: undefined, sameModelConflict: undefined,
-                originalOperationId: log.originalOperationId, comparisons: log.comparisons,
+                checkChanges: undefined, originalOperationId: log.originalOperationId, comparisons: log.comparisons,
                 rebuildCount: (current.rebuildCount ?? 0) + 1, unreadableCount: undefined,
                 firstSentAt: undefined, retryAt: undefined, resolutionReason: reason });
             } else {

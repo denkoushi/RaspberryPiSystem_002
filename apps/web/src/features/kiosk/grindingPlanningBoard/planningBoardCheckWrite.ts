@@ -3,7 +3,7 @@ import { reorderAlternatePartKeys } from '@raspi-system/shared-types';
 import type { PlanningBoardWrite, PlanningBoardWriteResult } from './usePlanningBoardWriteQueue';
 import type { GrindingPlanningBoardSeibanChecksRequest } from '@raspi-system/shared-types';
 
-export type PlanningBoardAlternateChange = NonNullable<GrindingPlanningBoardSeibanChecksRequest['alternateChange']>;
+type PlanningBoardAlternateChange = NonNullable<GrindingPlanningBoardSeibanChecksRequest['alternateChange']>;
 
 /** Board visibility, alternate checks or visible part order. */
 export function planningBoardCheckWrite(options: {

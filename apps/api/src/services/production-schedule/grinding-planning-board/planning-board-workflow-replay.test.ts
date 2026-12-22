@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 
-import { PLANNING_BOARD_OPERATION_HEADER, classifyPlanningBoardConflict } from '@raspi-system/shared-types';
+import { BOARD_OPERATED_AT, PLANNING_BOARD_OPERATION_HEADER, classifyPlanningBoardConflict } from '@raspi-system/shared-types';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 
 import { prisma } from '../../../lib/prisma.js';
@@ -56,9 +56,9 @@ describe.skipIf(!dedicated)('PostgreSQL planning workflow', () => {
     return { neighbour: { itemId: neighbourKey, itemRevision: other.itemRevision, overrideVersion: other.version }, ref: { itemId, itemRevision: item.itemRevision, overrideVersion: item.version },
       laneRevisions: boardLaneRevisions(['700', '701'], [item, other], [], resourceSeibanOrder(projection.state, projection.policy)), sourceRevision: boardRevision(projection.state) };
   };
-  const request = (path: string, payload: object, id?: string, method: 'POST' | 'DELETE' | 'PUT' = 'PUT', device = siteKey) =>
+  const request = (path: string, payload: object, id?: string, method: 'POST' | 'DELETE' | 'PUT' = 'PUT', device = siteKey, operatedAt?: number) =>
     app.inject({ method, url: '/kiosk/production-schedule/' + (path === 'completion' ? rowId : 'grinding-planning-board') + '/' + path,
-      headers: id ? { [PLANNING_BOARD_OPERATION_HEADER]: id, 'x-client-key': device } : {}, payload });
+      headers: id ? { [PLANNING_BOARD_OPERATION_HEADER]: id, 'x-client-key': device, ...(operatedAt ? { [BOARD_OPERATED_AT]: String(operatedAt) } : {}) } : {}, payload });
   async function twice(path: string, payload: object, method: 'POST' | 'DELETE' | 'PUT' = 'PUT') {
     const id = randomUUID();
     const send = () => request(path, payload, id, method);
@@ -107,6 +107,26 @@ describe.skipIf(!dedicated)('PostgreSQL planning workflow', () => {
     expect(stale.json().details.conflict.kind).toBe('version_conflict');
     await twice('seiban-checks', { process: 'cutting', sourceRevision: hidden.sourceRevision, expectedSeibanOrder: [fseiban], expectedUncheckedFseibans: [fseiban], uncheckedFseibans: [] });
     expect(splitSessakuUnitsForSeibans).toHaveBeenCalledTimes(2);
+  });
+
+  it('refuses an older edit after another terminal changed the same seiban and put it back', async () => {
+    const guard = { process: 'cutting', sourceRevision: boardRevision(await readState(prisma, siteKey)) };
+    const remote = randomUUID(), older = Date.now() - 60_000;
+    const edit = (expected: string[], unchecked: string[], device: string, at?: number) => request('seiban-checks', { ...guard,
+      expectedSeibanOrder: [fseiban], expectedUncheckedFseibans: expected, uncheckedFseibans: unchecked }, randomUUID(), 'PUT', device, at);
+    const order = (expected: string[], unchecked: string[], fseibans: string[], at?: number) => request('seiban-order', { ...guard,
+      expectedSeibanOrder: expected, expectedUncheckedFseibans: unchecked, fseibans }, randomUUID(), 'PUT', siteKey, at);
+    expect((await edit([], [fseiban], remote)).statusCode).toBe(200);
+    expect((await edit([fseiban], [], remote)).statusCode).toBe(200);
+    const stale = await edit([], [fseiban], siteKey, older);
+    expect(stale.statusCode, stale.body).toBe(409);
+    expect(stale.json().details.conflict.kind).toBe('version_conflict');
+    expect((await readState(prisma, siteKey)).processStates.cutting.uncheckedFseibans).toEqual([]);
+    expect((await edit([], [fseiban], remote)).statusCode).toBe(200);
+    // Removing the seiban edits the order, so the later check does not hold it back.
+    const removed = await order([fseiban], [fseiban], [], older);
+    expect(removed.statusCode, removed.body).toBe(200);
+    expect((await order([], [], [fseiban])).statusCode).toBe(200);
   });
 
   it('checks arrivals and preserves legacy writes', async () => {
