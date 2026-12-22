@@ -347,7 +347,7 @@ it('測定点の一覧で状況を見て点を選べ、飛ばした点に戻り�
   fireEvent.click(list.getByRole('button', { name: 'No.2 —' }));
   expect(selected()).toBe('No.2 —');
   press('10.00');
-  await waitFor(() => expect(selected()).not.toBe('No.2 10.00'));
+  await waitFor(() => expect(selected()).toBe('No.3 —'));
   press('10.00');
   await waitFor(() => expect(names().filter(name => name?.endsWith('—'))).toHaveLength(1));
   await waitFor(() => expect(selected()).toMatch(/—$/));

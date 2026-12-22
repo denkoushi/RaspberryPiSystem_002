@@ -16,11 +16,16 @@ type Props = {
 export const TabletPointList = memo(function TabletPointList({ entryIndex, points, statuses, selectedId, onSelect }: Props) {
   const list = useRef<HTMLDivElement>(null);
 
-  // 指で送った位置は、選択か件が変わるまで動かさない。
+  // 指で送った位置は、選択か件か画面の大きさが変わるまで動かさない。
   useLayoutEffect(() => {
     const element = list.current!;
-    const button = element.querySelector<HTMLElement>('[aria-pressed=true]');
-    if (button) element.scrollLeft = button.offsetLeft + button.offsetWidth / 2 - element.clientWidth / 2;
+    const center = () => {
+      const button = element.querySelector<HTMLElement>('[aria-pressed=true]');
+      if (button) element.scrollLeft = button.offsetLeft + button.offsetWidth / 2 - element.clientWidth / 2;
+    };
+    center();
+    window.addEventListener('resize', center);
+    return () => window.removeEventListener('resize', center);
   }, [entryIndex, selectedId]);
 
   return <div ref={list} role="group" aria-label="測定点の一覧" className="tsi-points">

@@ -172,7 +172,8 @@
 }
 .tsi-points button {
   display: flex;
-  flex: 0 0 110px;
+  flex: none;
+  min-width: 110px;
   align-items: center;
   gap: 2px;
   height: 40px;
@@ -298,7 +299,7 @@
   .tsi-more { order: 0; }
   .tsi-guide, .tsi-session header > :nth-child(n+5) { order: 1; }
   .tsi-save { margin-left: auto; }
-  .tsi-session header .tsi-btn:not(.w-11) { padding: 0 8px; }
+  .tsi-session header > .tsi-btn { padding: 0 8px; }
   .tsi-session header > .truncate {
     width: 108px;
     padding: 2px 3px;
