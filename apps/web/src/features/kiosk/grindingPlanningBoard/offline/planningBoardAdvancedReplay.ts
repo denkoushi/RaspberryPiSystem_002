@@ -1,4 +1,4 @@
-import { PLANNING_BOARD_OPERATION_HEADER } from '@raspi-system/shared-types';
+import { boardHeaders } from '@raspi-system/shared-types';
 
 import { api } from '../../../../api/http';
 
@@ -10,7 +10,7 @@ import type { GrindingPlanningBoardDueScopeResponse, PlanningBoardAdvancedReques
 
 const path = '/kiosk/production-schedule/grinding-planning-board';
 export async function sendAdvanced(op: (PlanningBoardAdvancedRequest | import('@raspi-system/shared-types').PlanningBoardPieceRequest) & { operationId: string }, sourceRevision: string): Promise<Result> {
-  const config = { headers: { [PLANNING_BOARD_OPERATION_HEADER]: op.operationId } };
+  const config = boardHeaders(op);
   const invalid = new PlanningBoardOutboxInvalidResponseError('未確認の応答');
   const result = { sourceRevision, items: [] };
   switch (op.operationType) {

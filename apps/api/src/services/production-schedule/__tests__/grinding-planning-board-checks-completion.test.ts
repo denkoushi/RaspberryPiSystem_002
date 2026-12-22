@@ -16,6 +16,7 @@ vi.mock('../missing-standard-hours-process.js', async (original) => ({
 }));
 vi.mock('../../../lib/prisma.js', () => {
   const client = {
+    $executeRaw: vi.fn(),
     $queryRaw: vi.fn(async () => [{ siteKey: 'site', ...structuredClone(mocks.state) }]),
     productionScheduleGrindingPlanningBoardState: {
       findUnique: vi.fn(async () => structuredClone(mocks.state)),

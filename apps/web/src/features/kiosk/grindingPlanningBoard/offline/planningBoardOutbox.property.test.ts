@@ -1,7 +1,9 @@
+import { movedBoardIds } from '@raspi-system/shared-types';
 import fc from 'fast-check';
 import { expect, it } from 'vitest';
 
 import { project } from './planningBoardOutbox';
+import { reinsert } from './planningBoardResolution';
 
 import type { Confirmed } from './planningBoardOutbox';
 import type { PlanningBoardOperation, PlanningBoardOperationRequest } from '@raspi-system/shared-types';
@@ -61,4 +63,15 @@ it.each(['before', 'after'] as const)('ranks a move %s a neighbour in a mixed la
   const board = project({ ...confirmed, board: { ...confirmed.board, items, testBars } }, [drag]);
   expect(board.testBars?.[0].alternateRank).toBe(1);
   expect(board.items.map(i => i.alternateRank)).toEqual(placement === 'before' ? [2, 3, 4] : [3, 2, 4]);
+});
+
+it('preserves the order of every item outside the move on a concurrent permutation', () => {
+  const ids = ['a','b','c','d','e','f'];
+  const order = fc.shuffledSubarray(ids, { minLength: ids.length });
+  fc.assert(fc.property(order, order, (wanted, current) => {
+    const moved = movedBoardIds(ids, wanted);
+    expect(reinsert(ids, wanted, moved)).toEqual(wanted);
+    const other = (id: string) => !moved.includes(id);
+    expect(reinsert(current, wanted, moved).filter(other)).toEqual(current.filter(other));
+  }));
 });

@@ -1,3 +1,5 @@
+import { boardTarget } from '@raspi-system/shared-types';
+import { recordChanges } from './grinding-planning-board/target-changes.js';
 import { BoardRevisionError } from './grinding-planning-board/board-revision-error.js';
 import { boardTransaction, setRevision, type BoardOperation } from './grinding-planning-board/board-transaction.js';
 import { readSameModelResourceGroups, sameModelResourceCds, representativeResourceCd } from './same-model-resource-resolver.js';
@@ -155,19 +157,22 @@ export async function saveGrindingPlanningBoardResourcePartMinutes(
     where: { csvDashboardId_siteKey_resourceCd: { csvDashboardId: key.csvDashboardId, siteKey: key.siteKey, resourceCd } },
     create: { csvDashboardId: key.csvDashboardId, siteKey: key.siteKey, resourceCd, source: 'own' }, update: {}
   })));
-  const record = (ops: { id: string; opNo: number }[], minutes: MinutesSnapshot | null) => {
+  const current = await tx.productionScheduleGrindingPlanningBoardResourcePartMinutes.findUnique({
+    where: { csvDashboardId_siteKey_resourceCd_fhincd: key }, include: { ops: true }
+  });
+  const record = async (ops: { id: string; opNo: number }[], minutes: MinutesSnapshot | null) => {
     if (operation) {
       const target = resourceCd + ':' + fhincd;
       operation.resultRevisions = { ...operation.resultRevisions,
         ['resource-minutes-ops:' + target]: setRevision(ops.map(o => o.id)),
         ['resource-minutes:' + target]: minutesRevision(minutes) };
     }
+    if (minutesRevision(current) !== minutesRevision(minutes) || setRevision(current?.ops.map(o => o.id) ?? []) !== setRevision(ops.map(o => o.id))) {
+      await recordChanges(tx, params.siteKey, 'resource-minutes/value', sameModelResourceCds(groups, resourceCd).map(cd => boardTarget('minutes', fhincd, cd)));
+    }
     return { ops, minutes };
   };
   if (expectedOpIds !== undefined || expectedMinutes !== undefined) {
-    const current = await tx.productionScheduleGrindingPlanningBoardResourcePartMinutes.findUnique({
-      where: { csvDashboardId_siteKey_resourceCd_fhincd: key }, include: { ops: true }
-    });
     const ids = (values: string[]) => JSON.stringify([...new Set(values)].sort());
     const idsChanged = expectedOpIds !== undefined && ids(expectedOpIds) !== ids(current?.ops.map((op) => op.id) ?? []);
     const close = (left: number, right: number) => Math.abs(left - right) <= 1e-6;

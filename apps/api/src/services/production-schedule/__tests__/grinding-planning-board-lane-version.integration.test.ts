@@ -1321,6 +1321,7 @@ const dependencies: Record<string, { handler: string; unversioned?: string } | {
   ProductionScheduleGrindingPlanningBoardProcessState: a1Handler,
   ProductionScheduleGrindingPlanningBoardTestBar: a1Handler,
   ProductionScheduleGrindingPlanningBoardLaneVersion: { excluded: 'Output of the flush and lane registration.' },
+  PlanningBoardTargetChange: { excluded: 'Change timestamps only, with no effect on board projection or lane versions.' },
   PlanningBoardLaneChange: { excluded: 'Transaction-local flush signal with a separately checked deferred trigger.' },
   ProductionScheduleDScheduleMinutes: a2Handler,
   ProductionScheduleDScheduleMinutesKindMembership: a2Handler,

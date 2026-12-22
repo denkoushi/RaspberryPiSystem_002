@@ -1,4 +1,4 @@
-import { PLANNING_BOARD_OPERATION_HEADER } from '@raspi-system/shared-types';
+import { boardHeaders } from '@raspi-system/shared-types';
 
 import { api } from '../../../../api/http';
 import { withPieceOpResult } from '../planningBoardPieceOps';
@@ -145,7 +145,7 @@ export function advancePiece(next: Operation, prior: Operation, result: Result) 
 
 export async function sendPiece(op: Request & { operationId: string; category?: Operation['category'] }, sourceRevision: string, invalid: Error): Promise<Result> {
   const path = '/kiosk/production-schedule/grinding-planning-board/';
-  const config = { headers: { [PLANNING_BOARD_OPERATION_HEADER]: op.operationId } };
+  const config = boardHeaders(op);
   if (op.operationType === 'resource-minutes/value') {
     const { data } = await api.put<Minutes>(path + op.operationType, op.payload, config);
     if (!Array.isArray(data?.values) || !Array.isArray(data.savedOpIds) || data.savedMinutes === undefined) throw invalid;
