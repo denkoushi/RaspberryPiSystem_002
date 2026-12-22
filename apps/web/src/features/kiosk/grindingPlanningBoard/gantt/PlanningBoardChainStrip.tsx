@@ -4,6 +4,7 @@ import { Fragment, useContext, useEffect, useState } from 'react';
 import { SelfInspectionNonconformityPanel } from '../../../work-instructions/SelfInspectionNonconformityPanel';
 import { normalizeMachineName } from '../../productionSchedule/machineName';
 import { usePlanningBoardOffline } from '../offline/planningBoardOfflineContext';
+import { isPlanningBoardWriteBlocked } from '../offline/planningBoardWriteGate';
 import { pageZoom } from '../pageZoom';
 import { PlanningBoardCompletionButton } from '../PlanningBoardCompletionButton';
 import { PlanningBoardNonconformitiesContext, planningBoardNonconformities } from '../planningBoardNonconformities';
@@ -61,7 +62,8 @@ export function PlanningBoardChainStrip({ ref, bottom, selectedItemIds, seibanCo
   const palletPending = palletFor !== null && Boolean(completionPendingItemIds?.has(palletFor));
   // A failed or refused mount leaves no mounted bar; forget it so a later mount from another kiosk does not open the pad.
   useEffect(() => { if (palletFor && !palletBar && !palletPending) setPalletFor(null); }, [palletFor, palletBar, palletPending]);
-  const { frozen } = usePlanningBoardOffline();
+  const { gate, frozen: offline } = usePlanningBoardOffline();
+  const frozen = isPlanningBoardWriteBlocked(offline, gate);
   const nonconformities = useContext(PlanningBoardNonconformitiesContext);
   const processes = new Map<string, ChainStripBar[]>();
   for (const bar of bars) {

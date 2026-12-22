@@ -1,7 +1,7 @@
-import { useSyncExternalStore } from 'react';
+import { useLayoutEffect, useSyncExternalStore } from 'react';
 import { createPortal } from 'react-dom';
 
-import { KioskConnectivityBand } from '../../connectivity/KioskConnectivityBand';
+import { KIOSK_CONNECTIVITY_BAND_HEIGHT, KioskConnectivityBand } from '../../connectivity/KioskConnectivityBand';
 
 import type { BoardConnectivityPhase } from './planningBoardConnectivity';
 import type { usePlanningBoardOutbox } from './usePlanningBoardOutbox';
@@ -20,8 +20,18 @@ export function PlanningBoardConnectivityBanner({ phase, displayedAt, recoveredU
   const zoom = useSyncExternalStore(subscribeZoom, readZoom);
   const slot = document.getElementById(PLANNING_BOARD_BANNER_SLOT);
   const offline = phase === 'offline' || phase === 'refreshing';
-  if (slot && outbox && (outbox.failed || outbox.issues.length > 0 ||
-    ((offline || outbox.blocked) && outbox.pendingCount > 0) || outbox.operations.some(op => op.retryAt != null))) {
+  const held = outbox && (outbox.failed || outbox.issues.length > 0 ||
+    ((offline || outbox.blocked) && outbox.pendingCount > 0) || outbox.operations.some(op => op.retryAt != null));
+  const shown = Boolean(slot && (held || offline || recoveredUntil !== null));
+  // The side panes start below this height, so the band never covers their close buttons.
+  useLayoutEffect(() => {
+    if (!shown) return undefined;
+    const root = document.documentElement;
+    root.style.setProperty('--planning-board-top-band', `${parseFloat(KIOSK_CONNECTIVITY_BAND_HEIGHT) / zoom}px`);
+    return () => { root.style.removeProperty('--planning-board-top-band'); };
+  }, [shown, zoom]);
+  if (!slot || !shown) return null;
+  if (held) {
     return createPortal(<div role="status" className="flex h-[52px] items-center gap-6 bg-amber-400 px-6 text-[26px] font-bold text-amber-950"
       style={{ zoom: 1 / zoom }}>
       {offline && <span>圏外</span>}
@@ -29,6 +39,5 @@ export function PlanningBoardConnectivityBanner({ phase, displayedAt, recoveredU
       {outbox.pendingCount > 0 && <span>保留 {outbox.pendingCount}件</span>}
     </div>, slot);
   }
-  if (!slot || (!offline && recoveredUntil === null)) return null;
   return createPortal(<KioskConnectivityBand offline={offline} since={displayedAt} sinceLabel="の表示" zoom={zoom} />, slot);
 }

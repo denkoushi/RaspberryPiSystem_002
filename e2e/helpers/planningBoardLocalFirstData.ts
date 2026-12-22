@@ -1,0 +1,109 @@
+import { randomUUID } from 'node:crypto';
+
+import { createPrismaClient } from '../../apps/api/src/lib/prisma-client.js';
+
+const dashboardId = '3f2f6b0e-6a1e-4c0b-9d0b-1a4f3f0d2a01';
+const databaseUrl = process.env.DATABASE_URL || 'postgresql://postgres:postgres@localhost:5432/borrow_return';
+
+export type SeededPart = { fhincd: string; fhinmei: string; fseiban: string; resourceCd: string; rowId: string; itemId: string };
+
+/** One isolated site with two registered terminals (Sendai: local operation on, Mishima: ordinary) and a few parts. */
+export async function seedPlanningBoardSite() {
+  const prisma = createPrismaClient(databaseUrl);
+  const id = randomUUID().slice(0, 8);
+  const siteKey = 'e2e-pb-' + id;
+  const seibans = ['A', 'B', 'C'].map(letter => 'E' + id.slice(0, 5) + letter);
+  const parts: SeededPart[] = [];
+  const terminals = {
+    sendai: { name: 'e2e-sendai-' + id, apiKey: 'client-key-pb-e2e-sendai-' + id },
+    mishima: { name: 'e2e-mishima-' + id, apiKey: 'client-key-pb-e2e-mishima-' + id }
+  };
+  async function cleanup() {
+    try {
+      await prisma.clientDevice.deleteMany({ where: { siteKey } });
+      const tables = await prisma.$queryRaw<{ table_name: string }[]>`
+        SELECT table_name FROM information_schema.columns
+        WHERE table_schema = 'public' AND column_name = 'siteKey' AND table_name NOT IN ('ClientDevice', 'Site')`;
+      for (let pass = 0; pass < 3; pass++) {
+        for (const { table_name } of tables) {
+          await prisma.$executeRawUnsafe(`DELETE FROM "${table_name}" WHERE "siteKey" = $1`, siteKey).catch(() => undefined);
+        }
+      }
+      await prisma.csvDashboardRow.deleteMany({ where: { id: { in: parts.map(part => part.rowId) } } });
+      await prisma.productionScheduleResourceMaster.deleteMany({ where: { resourceName: siteKey } });
+      await prisma.site.deleteMany({ where: { key: siteKey } });
+    } finally {
+      await prisma.$disconnect();
+    }
+  }
+
+  try {
+    await prisma.site.create({ data: { key: siteKey, displayName: siteKey } });
+    await prisma.csvDashboard.upsert({ where: { id: dashboardId }, update: {}, create: { id: dashboardId,
+      name: 'planning-board-e2e', columnDefinitions: [], templateType: 'TABLE', templateConfig: {}, ingestMode: 'DEDUP', dedupKeyColumns: ['FSEIBAN'] } });
+    for (const [key, terminal] of Object.entries(terminals)) {
+      const local = key === 'sendai';
+      await prisma.clientDevice.create({ data: { name: terminal.name, location: terminal.name, apiKey: terminal.apiKey, siteKey,
+        planningBoardOfflineEnabled: local, localOperationEnabled: local } });
+    }
+    const plan = [[seibans[0], '305', 4], [seibans[1], '581', 3], [seibans[2], '305', 2]] as const;
+    // The board only offers registered machines as places to move a piece to.
+    await prisma.productionScheduleResourceMaster.createMany({ data: ['305', '581'].map(resourceCd =>
+      ({ resourceCd, resourceName: siteKey, resourceClassCd: '1', resourceGroupCd: resourceCd })) });
+    let productNo = 0;
+    for (const [fseiban, resourceCd, count] of plan) {
+      for (let n = 1; n <= count; n++) {
+        productNo++;
+        const rowId = randomUUID();
+        const fhincd = `${fseiban}-P${n}`;
+        const fhinmei = `${fseiban.slice(-1)}部品${n}`;
+        const rowData = { FSEIBAN: fseiban, FHINCD: fhincd, FKOJUN: '1', FSIGENCD: resourceCd, ProductNo: String(productNo), FHINMEI: fhinmei, FSIGENSHOYORYO: '30' };
+        await prisma.csvDashboardRow.create({ data: { id: rowId, csvDashboardId: dashboardId, occurredAt: new Date(), rowData, dataHash: rowId } });
+        await prisma.productionScheduleOrderSupplement.create({ data: { csvDashboardId: dashboardId, csvDashboardRowId: rowId, sourceCsvDashboardId: siteKey,
+          productNo: String(productNo), resourceCd, processOrder: '1', plannedQuantity: 5, plannedEndDate: new Date(Date.now() + 5 * 86_400_000) } });
+        parts.push({ fhincd, fhinmei, fseiban, resourceCd, rowId, itemId: '' });
+      }
+    }
+    await prisma.productionScheduleGrindingPlanningBoardState.create({ data: { csvDashboardId: dashboardId, siteKey, seibanOrder: seibans, uncheckedFseibans: [] } });
+    for (const process of ['grinding', 'cutting'] as const) {
+      const data = { seibanOrder: process === 'grinding' ? seibans : [], uncheckedFseibans: [], alternatePartKeys: [] };
+      await prisma.productionScheduleGrindingPlanningBoardProcessState.upsert({
+        where: { csvDashboardId_siteKey_process: { csvDashboardId: dashboardId, siteKey, process } },
+        create: { csvDashboardId: dashboardId, siteKey, process, ...data }, update: data });
+    }
+
+    const response = await fetch('http://127.0.0.1:8080/api/kiosk/production-schedule/grinding-planning-board?category=grinding&view=resource',
+      { headers: { 'x-client-key': terminals.mishima.apiKey } });
+    if (!response.ok) throw new Error('Seeded board is not readable: ' + response.status);
+    for (const item of (await response.json() as { items: { fhincd: string; itemId: string }[] }).items) {
+      parts.find(part => part.fhincd === item.fhincd)!.itemId = item.itemId;
+    }
+
+  } catch (error) {
+    await cleanup();
+    throw error;
+  }
+
+  /** What the server holds for the seeded parts, read straight from PostgreSQL. */
+  async function readTruth() {
+    const [overrides, progress, process, ledger] = await Promise.all([
+      prisma.productionScheduleGrindingPlanningBoardOverride.findMany({ where: { siteKey } }),
+      prisma.productionScheduleProgress.findMany({ where: { csvDashboardRowId: { in: parts.map(part => part.rowId) } } }),
+      prisma.productionScheduleGrindingPlanningBoardProcessState.findUnique({
+        where: { csvDashboardId_siteKey_process: { csvDashboardId: dashboardId, siteKey, process: 'grinding' } } }),
+      prisma.$queryRaw<{ operationId: string; count: bigint }[]>`
+        SELECT "operationId", count(*) AS count FROM "ProductionScheduleGrindingPlanningBoardOperationLedger"
+        WHERE "siteKey" = ${siteKey} GROUP BY "operationId"`
+    ]);
+    return {
+      ranks: Object.fromEntries(parts.map(part => [part.fhincd, overrides.find(row => row.itemKey === part.itemId)?.alternateRank ?? null])),
+      resources: Object.fromEntries(parts.map(part => [part.fhincd, overrides.find(row => row.itemKey === part.itemId)?.overrideResourceCd ?? part.resourceCd])),
+      versions: Object.fromEntries(overrides.map(row => [row.itemKey, row.version])),
+      completed: parts.filter(part => progress.some(row => row.csvDashboardRowId === part.rowId && row.isCompleted)).map(part => part.fhincd),
+      unchecked: (process?.uncheckedFseibans ?? []) as string[],
+      ledger: ledger.map(row => ({ operationId: row.operationId, count: Number(row.count) }))
+    };
+  }
+
+  return { prisma, siteKey, seibans, parts, terminals, readTruth, cleanup };
+}

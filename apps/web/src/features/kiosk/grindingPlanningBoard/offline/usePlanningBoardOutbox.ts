@@ -91,6 +91,7 @@ export function usePlanningBoardOutbox(enabled: boolean, gate: PlanningBoardWrit
   const [state, setState] = useState<{ devicePartition: string; data: OutboxData; store: Store }>();
   const [supportedOperations, setSupported] = useState<readonly PlanningBoardLocalOperationType[]>([]);
   const [failed, setFailed] = useState(false);
+  const [saving, setSaving] = useState(0);
   const [sendBlocked, setBlocked] = useState(false);
   const optedOut = useRef(false);
   const active = useRef<Store | undefined>(undefined);
@@ -172,11 +173,12 @@ export function usePlanningBoardOutbox(enabled: boolean, gate: PlanningBoardWrit
   const enqueue = useCallback(async (input: Parameters<Store['enqueue']>[0]) => {
     if (!active.current || optedOut.current || !gate.canAcceptLocal() || failed || input.siteKey !== site) throw new Error('端末に保存できません');
     const store = active.current;
+    setSaving(count => count + 1);
     try { await store.enqueue(input); }
     catch (error) {
       if (store === active.current && !(error instanceof PlanningBoardOutboxPreconditionError)) setFailed(true);
       throw error;
-    }
+    } finally { setSaving(count => count - 1); }
     void replay();
   }, [gate, site, failed, replay]);
   const operations = useMemo(() => state?.data.operations.filter(o => o.siteKey === site) ?? [], [site, state]);
@@ -185,7 +187,7 @@ export function usePlanningBoardOutbox(enabled: boolean, gate: PlanningBoardWrit
     if (!operations.length) setBlocked(false);
   }, [operations.length]);
   const blocked = operations.length > 0 && (sendBlocked || (online && !gate.canWrite()));
-  return useMemo(() => ({ site, setSite, blocked, operations, issues, pendingCount: operations.length, supportedOperations, enqueue, replay, failed,
+  return useMemo(() => ({ site, setSite, blocked, operations, issues, pendingCount: operations.length, supportedOperations, enqueue, replay, failed, saving: saving > 0,
     resourceCapacity: state?.data.resourceCapacity, saveCapacity: state?.store.saveCapacity,
     sameModelResourceGroups: state?.data.sameModelResourceGroups, saveGroups: state?.store.saveGroups,
     resourceMinutes: state?.data.resourceMinutes, saveMinutes: state?.store.saveMinutes,
@@ -193,7 +195,7 @@ export function usePlanningBoardOutbox(enabled: boolean, gate: PlanningBoardWrit
     readPairParts: state?.store.readPairParts, savePairParts: state?.store.savePairParts,
     pairs: state?.data.pairs, savePairs: state?.store.savePairs, testBarIds: state?.data.testBarIds,
     devicePartition: state?.devicePartition, bases: state?.data.bases, baseQueries: state?.data.baseQueries }),
-  [site, blocked, operations, issues, supportedOperations, enqueue, replay, failed, state]);
+  [site, blocked, operations, issues, supportedOperations, enqueue, replay, failed, saving, state]);
 }
 
 

@@ -1,14 +1,13 @@
-import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
-import { createServer } from 'node:http';
+import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { extname, join, resolve } from 'node:path';
+import { join, resolve } from 'node:path';
 
 import { chromium, expect, test, type Page } from '@playwright/test';
 
+import { board, prepareBoardShell, startShellServer } from './helpers/planningBoardShell';
+
 const root = resolve('apps/web/dist/e2e-planning-board-offline');
-const board = '/kiosk/production-schedule/planning-board';
 const clientKey = 'client-key-planning-board-offline-e2e';
 const expectedWorkerSuffix = '/kiosk-offline-sw.js?boardShell=1&clientHash=' +
   createHash('sha256').update(clientKey).digest('hex').slice(0, 32);
@@ -19,28 +18,7 @@ const files = new Set<string>();
 test.describe.configure({ mode: 'serial', timeout: 180_000 });
 
 test.beforeAll(() => {
-  const manifest = join(root, 'app-shell-manifest.json');
-  if (!existsSync(manifest)) {
-    execFileSync('pnpm', ['--filter', '@raspi-system/web', 'exec', 'vite', 'build', '--outDir', 'dist/e2e-planning-board-offline'], {
-      env: { ...process.env, NODE_ENV: 'production', VITE_API_BASE_URL: '/api',
-        VITE_WS_BASE_URL: 'ws://127.0.0.1/ws', VITE_DEFAULT_CLIENT_KEY: clientKey }
-    });
-  }
-  const chunks = JSON.parse(readFileSync(manifest, 'utf8'));
-  const seen = new Set<string>();
-  function visit(key: string) {
-    if (seen.has(key)) return;
-    seen.add(key);
-    const chunk = chunks[key];
-    for (const file of [chunk.file, ...chunk.css ?? [], ...chunk.assets ?? []]) {
-      expect(file).toMatch(/^assets\//);
-      expect(existsSync(join(root, file))).toBe(true);
-      files.add('/' + file);
-    }
-    for (const dep of [...chunk.imports ?? [], ...chunk.dynamicImports ?? []]) visit(dep);
-  }
-  visit('index.html');
-  expect([...files].some(file => file.endsWith('.js') && readFileSync(join(root, file), 'utf8').includes(board))).toBe(true);
+  for (const file of prepareBoardShell(root, 'dist/e2e-planning-board-offline', clientKey)) files.add(file);
 });
 
 const fixture = (revision: number) => ({
@@ -76,40 +54,19 @@ function apiData(path: string, revision: number) {
   }
 }
 
-const types: Record<string, string> = {
-  '.js': 'application/javascript', '.css': 'text/css', '.html': 'text/html; charset=utf-8',
-  '.json': 'application/json', '.woff2': 'font/woff2', '.svg': 'image/svg+xml', '.png': 'image/png'
-};
-
 async function startServer() {
   const requests: string[] = [];
   const state = { disconnected: false, unavailable: false, revision: 1 };
-  const server = createServer((req, res) => {
-    const { pathname } = new URL(req.url!, 'http://127.0.0.1');
-    const api = pathname.startsWith('/api/');
-    if (api) requests.push(req.method + ' ' + pathname);
-    if (state.disconnected) return req.socket.destroy();
-    res.setHeader('Cache-Control', 'no-store');
-    if (state.unavailable && (api || pathname === '/index.html')) return res.writeHead(503).end();
-    if (api) {
+  const server = await startShellServer({
+    root, state,
+    onApiRequest: (req, pathname) => requests.push(req.method + ' ' + pathname),
+    api: (_req, res, pathname) => {
       res.writeHead(200, { 'Content-Type': 'application/json', Date: date });
-      return res.end(JSON.stringify(apiData(pathname, state.revision)));
-    }
-    if (pathname === '/blank') return res.writeHead(200, { 'Content-Type': 'text/html' }).end('<title>fixture</title>');
-    const file = pathname.startsWith('/kiosk/') ? '/index.html' : pathname;
-    try {
-      const data = readFileSync(join(root, file));
-      res.setHeader('Content-Type', types[extname(file)] ?? 'application/octet-stream');
-      res.end(file === '/index.html' ? data.toString().replace('<head>', '<head><meta name="server-revision" content="' + state.revision + '">') : data);
-    } catch { res.writeHead(404).end(); }
+      res.end(JSON.stringify(apiData(pathname, state.revision)));
+    },
+    indexHead: current => '<meta name="server-revision" content="' + current.revision + '">'
   });
-  await new Promise<void>((done, reject) => server.once('error', reject).listen(0, '127.0.0.1', done));
-  const address = server.address();
-  if (!address || typeof address === 'string') throw new Error('Missing fixture port');
-  return {
-    state, requests, origin: 'http://127.0.0.1:' + address.port,
-    close: () => new Promise<void>(done => { server.close(() => done()); server.closeAllConnections(); })
-  };
+  return { ...server, requests };
 }
 
 function savedRevision(page: Page, revision: number) {

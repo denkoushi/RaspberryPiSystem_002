@@ -4,6 +4,7 @@ import { INSPECTION_DRAWING_PLACE_POINTER_MOVE_THRESHOLD_PX } from '../../part-m
 
 import { ghostOffset } from './gantt/usePlanningBoardSharedDrag';
 import { usePlanningBoardOffline } from './offline/planningBoardOfflineContext';
+import { isPlanningBoardWriteBlocked } from './offline/planningBoardWriteGate';
 import { pageZoom } from './pageZoom';
 
 const HOLD_MS = 450;
@@ -61,8 +62,8 @@ export function usePlanningBoardPaneOrder(
   disabled: boolean,
   { startOnMove = false }: { startOnMove?: boolean } = {}
 ) {
-  const { gate, frozen: offline, localOperationEnabled, restored } = usePlanningBoardOffline();
-  const frozen = offline && (!localOperationEnabled || restored?.hasUnconfirmedWrites);
+  const { gate, frozen: offline } = usePlanningBoardOffline();
+  const frozen = isPlanningBoardWriteBlocked(offline, gate);
   // Browser-local storage deliberately keeps each kiosk's layout independent.
   const key = `kiosk.planning-board.resource-panes:${scope}`;
   const [saved, setSaved] = useState(() => ({ key, order: readOrder(key) }));
