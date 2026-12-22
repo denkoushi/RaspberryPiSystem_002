@@ -45,7 +45,7 @@ const items: ProcedureManualOverviewItemDto[] = [
 ];
 const overview: ProcedureManualModelOverviewDto = { modelCode: 'DFD1', modelCodeKey: 'DFD1', processes: [{ processId: 'assembly', count: items.length, items }, { processId: 'inspection', count: 0, items: [] }] };
 function Location() { const location = useLocation(); return <output data-testid="location">{JSON.stringify({ pathname: location.pathname, search: location.search, state: location.state })}</output>; }
-function show(query = '?model=DFD1&process=assembly') { return render(<MemoryRouter initialEntries={[`/kiosk/assembly/manuals/workshop${query}`]}><ProcedureManualWorkshop /><Location /></MemoryRouter>); }
+function show(query = '?model=DFD1&process=assembly') { return render(<MemoryRouter useTransitions={false} initialEntries={[`/kiosk/assembly/manuals/workshop${query}`]}><ProcedureManualWorkshop /><Location /></MemoryRouter>); }
 beforeEach(() => {
   clearManualLists();
   vi.resetAllMocks();
