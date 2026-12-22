@@ -14,7 +14,7 @@ import { planningBoardEnteredOrderActions } from './planningBoardEnteredOrderAct
 import { appendResourceOrderHistory, applyOptimisticOverride, EMPTY_ORDER, todayJst, withExpectedMount } from './planningBoardPageModel';
 import { samePlanningBoardReorderBand } from './planningBoardReorderBand';
 import { planningBoardPair, planningBoardResourceMatches } from './planningBoardTwoMachine';
-import { sortMixedPlanningBoardLane, compareProcessOrder, resolveGrindingPlanningBoardSortDueDate, resolveGrindingPlanningBoardResource, sortGrindingPlanningBoardItems } from './sortGrindingPlanningBoardItems';
+import { planningBoardLaneBars, sortMixedPlanningBoardLane, compareProcessOrder, resolveGrindingPlanningBoardSortDueDate, resolveGrindingPlanningBoardResource, sortGrindingPlanningBoardItems } from './sortGrindingPlanningBoardItems';
 import { isPendingPlanningTestBar, usePlanningBoardTestBars } from './usePlanningBoardTestBars';
 
 import type { GanttLayoutOptions } from './gantt/planningBoardGanttLayout';
@@ -534,11 +534,7 @@ export function usePlanningBoardPageGantt({
         return orders.length || entry.restoreResources?.length ? [{ ...entry, orders }] : [];
       })));
       if (!snapshot.itemIds.length) { saved(); continue; }
-      const currentOrder = sortGrindingPlanningBoardItems(restoredItems.filter((item) => !item.standardHoursMissing && !item.isCompleted &&
-        (resolveGrindingPlanningBoardResource(item, allocation) ?? '未設定') === snapshot.resourceCd), registeredFseibans, 'resource', allocation, data);
-      const laneTests = tests.bars.filter((item) => item.resourceCd === snapshot.resourceCd && !item.isCompleted && !item.deletedAt);
-      const mixedOrder: GrindingPlanningBoardBar[] = [...currentOrder, ...laneTests];
-      if (laneTests.length) sortMixedPlanningBoardLane(mixedOrder);
+      const mixedOrder = planningBoardLaneBars(snapshot.resourceCd, restoredItems, tests.bars, registeredFseibans, data, allocation);
       const ordered = alternate?.(mixedOrder, snapshot.resourceCd) ?? mixedOrder;
       const visibleIds = new Set(ordered.filter((item) => item.kind === 'test' || isVisibleByArrival(item, arrivalFilterEnabled)).map((item) => item.itemId));
       const ids = snapshot.itemIds.map(id => id.startsWith('test:') ? outbox?.testBarIds?.[id.slice(5)]?.serverItemId ?? id : id);

@@ -7,12 +7,13 @@ import {
 } from '../../../../api/domains/production-schedule/grinding-planning-board';
 import { api } from '../../../../api/http';
 import { applyOptimisticOverride } from '../planningBoardPageModel';
-import { sortGrindingPlanningBoardItems, sortMixedPlanningBoardLane } from '../sortGrindingPlanningBoardItems';
+import { planningBoardLaneBars, resolveGrindingPlanningBoardResource } from '../sortGrindingPlanningBoardItems';
 
 import type { OutboxData } from './planningBoardOutbox';
 import type { BoardField, BoardTargetTimes, GrindingPlanningBoardBar as Bar, GrindingPlanningBoardResponse as Board,
   PlanningBoardOperation as Operation, GrindingPlanningBoardItemReference as Ref } from '@raspi-system/shared-types';
 
+export const MAX_REBUILDS = 10;
 const page = crypto.randomUUID();
 let offset: number | undefined;
 export const stamp = () => ({ page, tick: performance.now() });
@@ -38,14 +39,10 @@ export function reportDecision(context: Decision) {
 
 const equal = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
 const rows = (board: Board) => new Map([...board.items, ...board.testBars ?? []].map(row => [row.itemId, row]));
-const resource = (i: Bar) => i.kind === 'test' ? i.resourceCd : i.effectiveResourceCd ?? '未設定';
+const resource = (i: Bar) => resolveGrindingPlanningBoardResource(i, 'alternate') ?? '未設定';
 const ref = (i: Bar): Ref => ({ itemId: i.itemId, itemRevision: i.itemRevision, overrideVersion: i.version });
-function lane(board: Board, cd: string) {
-  const items = sortGrindingPlanningBoardItems(board.items.filter(i => !i.isCompleted && !i.standardHoursMissing && resource(i) === cd),
-    board.registeredFseibans, 'resource', 'alternate', board);
-  const tests = board.testBars?.filter(i => !i.isCompleted && !i.deletedAt && i.resourceCd === cd);
-  return (tests?.length ? sortMixedPlanningBoardLane([...items, ...tests]) : items).map(i => i.itemId);
-}
+const lane = (board: Board, cd: string) =>
+  planningBoardLaneBars(cd, board.items, board.testBars, board.registeredFseibans, board).map(i => i.itemId);
 
 function neighbour(ids: string[], wanted: string[], id: string, preferAfter = false) {
   const at = wanted.indexOf(id);
@@ -140,7 +137,7 @@ export async function resolveBoardOperation(op: Operation, base: Board, query: N
   if ('expectedOpIds' in p) result.minutes = await getKioskGrindingPlanningBoardResourceMinutes();
   if ('expectedMemberships' in p && !Array.isArray(result.pairs)) throw new Error('Invalid pairs');
   if ('expectedOpIds' in p && (!Array.isArray(result.minutes?.values) || result.minutes?.siteKey !== op.siteKey)) throw new Error('Invalid minutes site');
-  if (stopped || (op.rebuildCount ?? 0) >= 10) {
+  if (stopped || (op.rebuildCount ?? 0) >= MAX_REBUILDS) {
     for (const key of keys.slice(0, 50)) compare(key, false, false);
     if (stopped) return result;
     return { ...result, reason: 'rebuild limit' };
@@ -296,16 +293,26 @@ export async function resolveBoardOperation(op: Operation, base: Board, query: N
         p.items = order.map(id => ({ ...ref(now.get(id)!), orderPinned: pins.get(id) }));
         return order.length > 0 && (pins.size > 0 || !equal(order, current));
       }
+      // Settle the machines first. A rank means nothing once the item stays on another machine.
+      const settled = new Map<string, { destination: string; stays: boolean }>();
+      for (const patch of p.items) {
+        const id = patch.itemId, a = old.get(id), b = now.get(id);
+        if (!a || !b || b.isCompleted) continue;
+        const destination = patch.resourceCd === undefined ? resource(a)
+          : patch.resourceCd ?? (a.kind === 'test' ? a.resourceCd : a.originalResourceCd) ?? '未設定';
+        if (patch.resourceCd !== undefined && !keep(boardTarget('resourceCd', id), resource(a), resource(b), destination)) delete patch.resourceCd;
+        settled.set(id, { destination, stays: patch.resourceCd === undefined && resource(b) !== destination });
+      }
       const ranks = new Map<string, number>();
       const retained: string[] = [];
       if (p.entryOrder) {
-        const ranked = p.items.filter(i => i.alternateRank != null && old.has(i.itemId)).sort((a,b) => a.alternateRank! - b.alternateRank!);
-        const destination = (i: typeof ranked[number]) => i.resourceCd ?? resource(old.get(i.itemId)!);
+        const ranked = p.items.filter(i => i.alternateRank != null && settled.has(i.itemId)).sort((a,b) => a.alternateRank! - b.alternateRank!);
+        const destination = (i: typeof ranked[number]) => settled.get(i.itemId)!.destination;
         for (const cd of new Set(ranked.map(destination))) {
-          const wanted = ranked.filter(i => destination(i) === cd).map(i => i.itemId);
+          const wanted = ranked.filter(i => destination(i) === cd && !settled.get(i.itemId)!.stays).map(i => i.itemId);
           const before = lane(base, cd).filter(id => wanted.includes(id)), full = lane(board, cd);
           const current = full.filter(id => wanted.includes(id));
-          const moved = movedBoardIds(before, wanted, p.movedIds).filter(id => canMove(id, before, current) && now.has(id));
+          const moved = movedBoardIds(before, wanted, p.movedIds).filter(id => canMove(id, before, current));
           if (moved.length) {
             const first = Math.min(...ranked.filter(i => destination(i) === cd).map(i => i.alternateRank!));
             retained.push(...moved);
@@ -315,11 +322,9 @@ export async function resolveBoardOperation(op: Operation, base: Board, query: N
       }
       p.items = p.items.filter(patch => {
         const id = patch.itemId, a = old.get(id), b = now.get(id);
-        if (!a || !b || b.isCompleted) return false;
+        if (!settled.has(id) || !a || !b) return false;
         Object.assign(patch, ref(b), { expectedMountedResourceCd: b.mountedResourceCd ?? null });
         if (patch.alternateRank != null) patch.alternateRank = ranks.get(id);
-        if (patch.resourceCd !== undefined && !keep(boardTarget('resourceCd', id), resource(a), resource(b),
-          patch.resourceCd ?? (a.kind !== 'test' && a.originalResourceCd))) delete patch.resourceCd;
         if (b.kind === 'test' || a.kind === 'test') return patch.alternateRank != null;
         if (patch.due) {
           const date = applyOptimisticOverride(a, patch).effectiveDueDate;

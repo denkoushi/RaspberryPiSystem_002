@@ -392,6 +392,32 @@ it('keeps the changed remote resource and applies only the due date', async () =
     comparisons: [{ accepted: false, key: boardTarget('resourceCd', 'a') }, { accepted: true, key: boardTarget('due', 'a') }] });
 });
 
+it.each([['another machine', 'z', undefined], ['the wanted machine', 'y', 1]])(
+  'keeps the rank of a moved item only in the lane it was made for: %s', async (_, resourceCd, alternateRank) => {
+    const box = create();
+    const at = (cd: string, revision?: string) => {
+      const board = remote(['a', 'b']);
+      board.items[0].effectiveResourceCd = cd;
+      board.items[1].effectiveResourceCd = 'y';
+      if (revision) for (const item of board.items) item.itemRevision = revision;
+      return board;
+    };
+    await box.enqueue({ ...base, board: at('x', 'old'), operationType: 'overrides', targetIds: ['a', 'b'],
+      payload: { entryOrder: true, movedIds: ['a'], sourceRevision: 'v1', laneRevisions: { x: 'old', y: 'old' }, items: [
+        { itemId: 'a', itemRevision: 'old', resourceCd: 'y', alternateRank: 1, due: { kind: 'date', date: '2027-01-01' } },
+        { itemId: 'b', itemRevision: 'old', alternateRank: 2 }] } });
+    Object.assign(stored!.operations[0], { state: 'conflict', operatedAt: deviceTime('10:05') });
+    vi.mocked(api.get).mockResolvedValueOnce({ data: at(resourceCd) });
+    vi.mocked(api.post).mockResolvedValueOnce({ data: { siteKey: 's', serverTime: Date.now(),
+      times: { [boardTarget('order', 'a')]: deviceTime('09:20') } } });
+    await box.replay();
+    const items = send.mock.calls[0][0].payload.items;
+    expect(items[0]).toMatchObject({ itemId: 'a', due: { kind: 'date', date: '2027-01-01' } });
+    expect(items[0].resourceCd).toBeUndefined();
+    expect(items[0].alternateRank).toBe(alternateRank);
+    expect(items.map((i: { itemId: string }) => i.itemId)).toEqual(alternateRank ? ['a', 'b'] : ['a']);
+  });
+
 it('retains a legacy failure on read failure, then drains dependent operations', async () => {
   const box = create();
   await box.enqueue(rank());

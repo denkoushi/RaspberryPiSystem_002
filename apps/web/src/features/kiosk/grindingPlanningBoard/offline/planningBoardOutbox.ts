@@ -4,7 +4,7 @@ import { openDB } from 'idb';
 import { acceptPiece, advancePiece, pieceOverlap, pieceVersions, structural, type PieceData, type PieceResult } from './planningBoardOutboxPieces';
 import { acceptAdvanced, pruneTestBars, projectAdvanced, resolveAliases, sameItemExceptRank, type AdvancedData } from './planningBoardOutboxTestBars';
 import { jstArrivalDate, project, sameScope, scopeKey, type BaseQuery, type Confirmed } from './planningBoardProjection';
-import { stamp, operationTime, readTimes, reportDecision, type Decision, resolveBoardOperation } from './planningBoardResolution';
+import { MAX_REBUILDS, stamp, operationTime, readTimes, reportDecision, type Decision, resolveBoardOperation } from './planningBoardResolution';
 
 import type {
   PlanningPairRecord, GrindingPlanningBoardTestBar, GrindingPlanningBoardBar as BoardBar, GrindingPlanningBoardResponse as Board, GrindingPlanningBoardOverridesResponse, PlanningBoardExpectedVersions,
@@ -187,7 +187,9 @@ type PairParts = Array<{ partName: string; partCode: string }>;
 interface OutboxDB extends DBSchema {
   devices: { key: string; value: OutboxData | PairParts };
 }
-const retryAt = (attempts: number) => Date.now() + Math.min(300_000, 1000 * 2 ** (attempts - 1));
+const MAX_RETRY_DELAY_MS = 300_000;
+const MAX_UNREADABLE = 10;
+const retryAt = (attempts: number) => Date.now() + Math.min(MAX_RETRY_DELAY_MS, 1000 * 2 ** (attempts - 1));
 function decision({ operationId, operatedAt, createdAt, operationType, targetIds, originalOperationId = operationId, comparisons = [] }: Operation, reason: string, action: Decision['action']): Decision {
   return { operationId, operatedAt, createdAt, operationType, targetIds, originalOperationId, comparisons, reason, action };
 }
@@ -323,7 +325,7 @@ export function createPlanningBoardOutbox(devicePartition: string, options: {
         if (!found) continue;
         let op: Operation = found;
         if (op.schemaVersion !== 1 || op.devicePartition !== devicePartition ||
-            ((op.retryAt ?? 0) > Date.now() && op.retryAt! - Date.now() <= 300_000)) continue;
+            ((op.retryAt ?? 0) > Date.now() && op.retryAt! - Date.now() <= MAX_RETRY_DELAY_MS)) continue;
         const prior = op;
         if (data.operations.some(o => o.sequence < sequence && (prior.dependencyIds.includes(o.operationId) || overlaps(o, prior)))) continue;
         const key = scopeKey(op);
@@ -337,7 +339,7 @@ export function createPlanningBoardOutbox(devicePartition: string, options: {
         const now = operationTime(stamp()) ?? Date.now();
         const expired = op.firstSentAt != null && now - op.firstSentAt >= PLANNING_BOARD_OPERATION_LEDGER_RETENTION_MS;
         const unreadable = op.error === '未確認の応答';
-        const resend = unreadable && (op.unreadableCount ?? 1) < 10;
+        const resend = unreadable && (op.unreadableCount ?? 1) < MAX_UNREADABLE;
         if (expired && !unreadable && op.state !== 'failed') op.error = '再送期限超過';
         if (expired || (!resend && (op.state === 'failed' || op.state === 'conflict' || (data.originals?.[sequence] && !op.unreadableCount)))) {
           let resolved;
@@ -414,7 +416,7 @@ export function createPlanningBoardOutbox(devicePartition: string, options: {
               current.error = '未確認の応答';
               current.unreadableCount = (current.unreadableCount ?? 0) + 1;
               current.state = 'failed';
-              if (current.unreadableCount < 10) current.retryAt = retryAt(current.unreadableCount);
+              if (current.unreadableCount < MAX_UNREADABLE) current.retryAt = retryAt(current.unreadableCount);
               else index--;
               return;
             }
@@ -426,7 +428,7 @@ export function createPlanningBoardOutbox(devicePartition: string, options: {
               // A 404 without a code is a vanished row or a server being replaced. The fresh board tells which.
               const missing = current.error === '404';
               current.state = missing || (!forbidden && current.conflict.kind === 'version_conflict') ? 'conflict' : 'failed';
-              if (current.state === 'conflict' && (current.rebuildCount ?? 0) >= 10) index--;
+              if (current.state === 'conflict' && (current.rebuildCount ?? 0) >= MAX_REBUILDS) index--;
               else if (missing || (current.resolutionReason && current.state === 'conflict')) current.retryAt = retryAt(current.attempts);
             } else {
               current.retryAt = retryAt(current.attempts);
