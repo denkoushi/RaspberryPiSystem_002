@@ -298,8 +298,7 @@ export async function resolveBoardOperation(op: Operation, base: Board, query: N
       for (const patch of p.items) {
         const id = patch.itemId, a = old.get(id), b = now.get(id);
         if (!a || !b || b.isCompleted) continue;
-        const destination = patch.resourceCd === undefined ? resource(a)
-          : patch.resourceCd ?? (a.kind === 'test' ? a.resourceCd : a.originalResourceCd) ?? '未設定';
+        const destination = a.kind === 'test' ? patch.resourceCd ?? resource(a) : resource(applyOptimisticOverride(a, patch));
         if (patch.resourceCd !== undefined && !keep(boardTarget('resourceCd', id), resource(a), resource(b), destination)) delete patch.resourceCd;
         settled.set(id, { destination, stays: patch.resourceCd === undefined && resource(b) !== destination });
       }

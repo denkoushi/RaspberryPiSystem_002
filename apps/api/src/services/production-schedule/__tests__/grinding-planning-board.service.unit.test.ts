@@ -873,6 +873,46 @@ describe('grinding planning board service orchestration', () => {
     expect(saved.itemRevision).toBe(projected.items[0]!.itemRevision);
   });
 
+  it('matches the board read for a moved unit piece with setup, arrival and mount details', async () => {
+    const actual = await vi.importActual<typeof import('../grinding-planning-board-projection.js')>('../grinding-planning-board-projection.js');
+    const { readMovedLaneItems } = await import('../grinding-planning-board/read.js');
+    const { getOrCreateState } = await import('../grinding-planning-board/state.js');
+    const { getGrindingPlanningBoardResourceMinutes } = await import('../grinding-planning-board-resource-minutes.service.js');
+    const { prisma } = await import('../../../lib/prisma.js');
+    const { sessakuPieceKeyFromRow, encodeSessakuPieceKey } = await import('../sessaku-pieces/piece-key.js');
+    mocks.projectGrindingPlanningBoard.mockImplementation(actual.projectGrindingPlanningBoard);
+    mocks.isProductionScheduleGrindingResourceCd.mockReturnValue(false);
+    mocks.isProductionScheduleCuttingResourceCd.mockReturnValue(true);
+    const row = mocks.sourceRow;
+    const key = sessakuPieceKeyFromRow(row.rowData);
+    const [detail] = await mocks.prisma.csvDashboardRow.findMany();
+    const pieceSets = new Map([[encodeSessakuPieceKey(key), { ...key, version: 1, quantityWarning: null,
+      pieces: [{ id: 'p', position: 1, quantity: 1, isCompleted: false }] }]]) as Awaited<ReturnType<typeof planningSource.readPlanningSource>>['pieceSets'];
+    const source = vi.spyOn(planningSource, 'readPlanningSource').mockResolvedValue({ baseWhere: {} as never,
+      generationToken: 'test', rows: [row], details: new Map([[row.id, detail]]), pieceSets, progressRows: [] });
+    const override = { itemKey: 'piece:p', overrideResourceCd: '581', version: 3, alternateRank: 1 };
+    mocks.prisma.productionScheduleGrindingPlanningBoardOverride.findMany.mockResolvedValue([override]);
+    mocks.prisma.productionScheduleGrindingPlanningBoardResourceCapacity.findMany.mockResolvedValue([{ resourceCd: '581', unitSplitEnabled: true }]);
+    mocks.prisma.productionScheduleGrindingPlanningBoardResourceMinutesSource.findMany.mockResolvedValue([{ resourceCd: '581' }]);
+    mocks.prisma.productionScheduleGrindingPlanningBoardResourcePartMinutes.findMany.mockResolvedValue([
+      { resourceCd: '581', fhincd: 'PART-A', perUnitMinutes: 37, setupMinutes: 7, ops: [] }]);
+    mocks.prisma.productionScheduleGrindingPlanningBoardMount.findMany.mockResolvedValue([
+      { sourceRowId: row.id, itemKey: 'piece:p', resourceCd: '581', siteKey: 'site-a', palletNo: 4 }]);
+    try {
+      const board = await getGrindingPlanningBoard({ siteKey: 'site-a', category: 'cutting', view: 'resource',
+        includeLoad: false, includePieces: true, snapshotStore: createStore() });
+      expect(board.items[0]).toMatchObject({ unitRequiredMinutes: 37, setupMinutes: 7, mountedPalletNo: 4, arrived: true, version: 3 });
+      const saved = { state: await getOrCreateState('site-a', prisma), policy: await mocks.getResourceCategoryPolicy(),
+        sendaiResourceCds: new Set<string>(), resourceMinutes: await getGrindingPlanningBoardResourceMinutes({ siteKey: 'site-a' }),
+        overrides: new Map([[override.itemKey, override]]), ranks: { rows: new Map() } };
+      const items = await readMovedLaneItems(prisma, 'site-a', 'cutting', saved as Parameters<typeof readMovedLaneItems>[3], '581', board.items);
+      expect(items).toEqual(board.items);
+    } finally {
+      source.mockRestore();
+      mocks.prisma.productionScheduleGrindingPlanningBoardMount.findMany.mockResolvedValue([]);
+    }
+  });
+
   it('returns the pallet and counting start with the mount on a cutting board', async () => {
     const projected = mocks.projectGrindingPlanningBoard();
     const countingStartedAt = new Date('2026-10-14T01:00:00Z');
