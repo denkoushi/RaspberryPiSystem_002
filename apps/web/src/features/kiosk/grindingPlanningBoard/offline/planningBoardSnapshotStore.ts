@@ -9,6 +9,8 @@ import { DEFAULT_PLANNING_BOARD_SCOPE, PLANNING_BOARD_ALLOCATIONS, PLANNING_BOAR
 import { isCategory } from '../usePlanningBoardCategory';
 import { isScheduleSource } from '../usePlanningBoardScheduleSource';
 
+import { readStored } from './planningBoardStoredRead';
+
 import type { KioskGrindingPlanningBoardQuery } from '../../../../api/client';
 import type { PlanningBoardGanttMode } from '../gantt/usePersistedPlanningBoardGanttMode';
 import type { PlanningBoardGanttScale } from '../gantt/usePersistedPlanningBoardGanttScale';
@@ -125,6 +127,8 @@ function begin(id: string, generation: number) {
   started.set(id, generation);
   return true;
 }
+// A save reads stored snapshots before its transaction, so hold later starts until it ends.
+const writes = new Map<string, Promise<void>>();
 
 const DB_NAME = 'kiosk-planning-board-offline';
 let snapshotGeneration = 0;
@@ -182,12 +186,21 @@ export function createPlanningBoardSnapshotStore() {
     } catch { /* Best-effort IndexedDB remains available. */ }
     reportKioskException('window_error', new Error('Planning board persistent storage denied'));
   }
+  type Connection = NonNullable<Awaited<ReturnType<typeof connect>>>;
   async function connect() {
     const device = await (partitionPromise ??= partition(key));
     if (generation !== snapshotGeneration || !device || key !== getResolvedClientKey()) return;
     const db = await openSnapshotDb();
     if (generation !== snapshotGeneration || key !== getResolvedClientKey()) return;
     return { db, device, id: JSON.stringify([device.origin, device.devicePartition]) };
+  }
+  async function inOrder(id: string, order: number, write: () => Promise<void>) {
+    if (!begin(id, order)) return;
+    const run = (writes.get(id) ?? Promise.resolve()).then(async () => {
+      if (generation === snapshotGeneration && key === getResolvedClientKey()) await write();
+    });
+    writes.set(id, run.catch(() => undefined));
+    await run;
   }
   async function restore(): Promise<BoardSnapshot | undefined> {
     try {
@@ -198,10 +211,9 @@ export function createPlanningBoardSnapshotStore() {
       const tx = db.transaction(['snapshots', 'lastDisplayed'], 'readonly');
       const pointer = await tx.objectStore('lastDisplayed').get(id);
       if (!pointer || !matches(pointer, device) || typeof pointer.siteKey !== 'string' || !pointer.siteKey) return;
-      const snapshots = tx.objectStore('snapshots');
       const prefix = id + ':' + JSON.stringify([1, pointer.siteKey]) + ':';
-      const keys = (await snapshots.getAllKeys()).filter(ref => ref.startsWith(prefix));
-      const entries = await Promise.all(keys.map(async ref => [ref, await snapshots.get(ref)] as const));
+      const keys = (await tx.objectStore('snapshots').getAllKeys()).filter(ref => ref.startsWith(prefix));
+      const entries = await Promise.all(keys.map(async ref => [ref, (await readStored(db.transaction('snapshots'), ref)).value] as const));
       if (key !== getResolvedClientKey()) return;
       scopes.clear();
       scopeRefs.clear();
@@ -238,82 +250,86 @@ export function createPlanningBoardSnapshotStore() {
   }
   // A server-confirmed change invalidates the old pointer even when a later page fails.
   async function confirmSite(siteKey: string) {
-    const generation = ++sequence;
+    const order = ++sequence;
     try {
       const connection = await connect();
-      if (!connection || !siteKey || !begin(connection.id, generation)) return;
+      if (!connection || !siteKey) return;
       const { db, device, id } = connection;
-      const tx = db.transaction(['snapshots', 'lastDisplayed'], 'readwrite');
-      const pointers = tx.objectStore('lastDisplayed');
-      const old = await pointers.get(id);
-      if (old && matches(old, device) && old.siteKey !== siteKey) await pointers.put({ ...device, siteKey }, id);
-      await tx.done;
+      await inOrder(id, order, async () => {
+        const tx = db.transaction(['snapshots', 'lastDisplayed'], 'readwrite');
+        const pointers = tx.objectStore('lastDisplayed');
+        const old = await pointers.get(id);
+        if (old && matches(old, device) && old.siteKey !== siteKey) await pointers.put({ ...device, siteKey }, id);
+        await tx.done;
+      });
     } catch { failed(); }
   }
   async function save(input: BoardSnapshot | PartialBoard) {
-    const generation = ++sequence;
+    const order = ++sequence;
     try {
       const connection = await connect();
       if (!connection) return;
       await (persistence ??= requestPersistence());
-      if (key !== getResolvedClientKey() || !begin(connection.id, generation)) return;
-      const { db, device, id } = connection;
-      if (input.complete) currentRef = undefined;
-      const identity = { ...device, siteKey: input.board.siteKey };
-      const snapshot = { ...input, ...identity };
-      if (!identity.siteKey || !optionalTime(input.fetchedAt) || (input.complete && !valid(snapshot, identity))) { failed(); return; }
-      const tx = db.transaction(['snapshots', 'lastDisplayed'], 'readwrite');
-      let nextRef: string | undefined;
-      try {
-        const pointers = tx.objectStore('lastDisplayed');
-        const snapshots = tx.objectStore('snapshots');
-        const old = await pointers.get(id);
-        const sameSite = old && matches(old, device) && old.siteKey === identity.siteKey;
-        const pointer: Pointer = sameSite ? old : identity;
-        const prefix = id + ':';
-        const sitePrefix = prefix + JSON.stringify([1, identity.siteKey]) + ':';
-        const scope = sitePrefix + JSON.stringify(input.scope) + ':';
-        const partial = scope + 'partial';
-        if (input.complete) {
-          const current = typeof pointer.current === 'string' && await snapshots.get(pointer.current);
-          const previous = current && valid(current, identity) ? pointer.current :
-            typeof pointer.previous === 'string' && pointer.previous.startsWith(sitePrefix) ? pointer.previous : undefined;
-          const ref = scope + crypto.randomUUID();
-          nextRef = ref;
-          await snapshots.put(snapshot, ref);
-          await pointers.put({ ...identity, current: ref, previous, display: input.display }, id);
-          const keptOthers: string[] = [];
-          for (const other of await snapshots.getAllKeys()) {
-            if (other === ref || other === previous || !other.startsWith(prefix)) continue;
-            if (!other.startsWith(sitePrefix) || other.startsWith(scope) || (previous && other.startsWith(previous.slice(0, previous.lastIndexOf(':') + 1)) && !other.endsWith(':partial'))) {
-              await snapshots.delete(other);
-            } else if (!other.endsWith(':partial')) {
-              keptOthers.push(other);
-            }
-          }
-          const maxOthers = Math.max(0, MAX_SAVED_PLANNING_BOARD_SCOPES - (previous && previous !== ref ? 2 : 1));
-          if (keptOthers.length > maxOthers) {
-            const ranked = await Promise.all(keptOthers.map(async other => ({
-              other,
-              fetchedAt: (await snapshots.get(other))?.fetchedAt ?? -Infinity
-            })));
-            ranked.sort((a, b) => a.fetchedAt - b.fetchedAt);
-            for (const item of ranked.slice(0, ranked.length - maxOthers)) {
-              await snapshots.delete(item.other);
-            }
-          }
-        } else {
-          await snapshots.put(snapshot, partial);
-          await pointers.put(pointer, id);
-        }
-        await tx.done;
-        if (nextRef) currentRef = nextRef;
-      } catch (error) {
-        try { tx.abort(); } catch { /* Already aborted. */ }
-        await tx.done.catch(() => undefined);
-        throw error;
-      }
+      await inOrder(connection.id, order, () => write(connection, input));
     } catch { failed(); }
+  }
+  async function write({ db, device, id }: Connection, input: BoardSnapshot | PartialBoard) {
+    const identity = { ...device, siteKey: input.board.siteKey };
+    const checkedRef = input.complete ? (await db.get('lastDisplayed', id))?.current : undefined;
+    const usable = typeof checkedRef === 'string' && valid((await readStored(db.transaction('snapshots'), checkedRef)).value, identity);
+    if (key !== getResolvedClientKey()) return;
+    if (input.complete) currentRef = undefined;
+    const snapshot = { ...input, ...identity };
+    if (!identity.siteKey || !optionalTime(input.fetchedAt) || (input.complete && !valid(snapshot, identity))) { failed(); return; }
+    const tx = db.transaction(['snapshots', 'lastDisplayed'], 'readwrite');
+    let nextRef: string | undefined;
+    try {
+      const pointers = tx.objectStore('lastDisplayed');
+      const snapshots = tx.objectStore('snapshots');
+      const old = await pointers.get(id);
+      const sameSite = old && matches(old, device) && old.siteKey === identity.siteKey;
+      const pointer: Pointer = sameSite ? old : identity;
+      const prefix = id + ':';
+      const sitePrefix = prefix + JSON.stringify([1, identity.siteKey]) + ':';
+      const scope = sitePrefix + JSON.stringify(input.scope) + ':';
+      const partial = scope + 'partial';
+      if (input.complete) {
+        // A pointer moved since the check refers to a snapshot stored just now.
+        const previous = typeof pointer.current === 'string' && (usable || pointer.current !== checkedRef) ? pointer.current :
+          typeof pointer.previous === 'string' && pointer.previous.startsWith(sitePrefix) ? pointer.previous : undefined;
+        const ref = scope + crypto.randomUUID();
+        nextRef = ref;
+        await snapshots.put(snapshot, ref);
+        await pointers.put({ ...identity, current: ref, previous, display: input.display }, id);
+        for (const other of await snapshots.getAllKeys()) {
+          if (other === ref || other === previous || !other.startsWith(prefix)) continue;
+          if (!other.startsWith(sitePrefix) || other.startsWith(scope) || (other === checkedRef && !usable) || (previous && other.startsWith(previous.slice(0, previous.lastIndexOf(':') + 1)) && !other.endsWith(':partial'))) {
+            await snapshots.delete(other);
+          }
+        }
+      } else {
+        await snapshots.put(snapshot, partial);
+        await pointers.put(pointer, id);
+      }
+      await tx.done;
+      if (nextRef) currentRef = nextRef;
+    } catch (error) {
+      try { tx.abort(); } catch { /* Already aborted. */ }
+      await tx.done.catch(() => undefined);
+      throw error;
+    }
+    if (input.complete) await trimScopes(db, id);
+  }
+  async function trimScopes(db: IDBPDatabase<SnapshotDB>, id: string) {
+    const complete = (await db.getAllKeys('snapshots')).filter(ref => ref.startsWith(id + ':') && !ref.endsWith(':partial'));
+    if (complete.length <= MAX_SAVED_PLANNING_BOARD_SCOPES) return;
+    const ranked = await Promise.all(complete.map(async ref => ({ ref, fetchedAt: (await readStored(db.transaction('snapshots'), ref)).value?.fetchedAt ?? -Infinity })));
+    ranked.sort((a, b) => a.fetchedAt - b.fetchedAt);
+    const tx = db.transaction(['snapshots', 'lastDisplayed'], 'readwrite');
+    const pointer = await tx.objectStore('lastDisplayed').get(id);
+    const others = ranked.filter(({ ref }) => ref !== pointer?.current && ref !== pointer?.previous);
+    for (const { ref } of others.slice(0, complete.length - MAX_SAVED_PLANNING_BOARD_SCOPES)) await tx.objectStore('snapshots').delete(ref);
+    await tx.done;
   }
   function saveDisplay(display: Display) {
     const task = (async () => {
@@ -338,22 +354,25 @@ export function createPlanningBoardSnapshotStore() {
     const ref = scopeRefs.get(scopeKey);
     const selected = scopes.get(scopeKey);
     if (!ref || !selected) return;
-    const generation = ++sequence;
+    const order = ++sequence;
     try {
       const connection = await connect();
-      if (!connection || key !== getResolvedClientKey() || !begin(connection.id, generation)) return;
+      if (!connection) return;
       const { db, device, id } = connection;
-      const tx = db.transaction(['snapshots', 'lastDisplayed'], 'readwrite');
-      const pointers = tx.objectStore('lastDisplayed');
-      const snapshots = tx.objectStore('snapshots');
-      const pointer = await pointers.get(id);
-      const target = await snapshots.get(ref);
-      if (pointer && matches(pointer, device) && pointer.siteKey === selected.board.siteKey && valid(target, pointer) && pointer.current !== ref) {
-        const previous = typeof pointer.current === 'string' ? pointer.current : pointer.previous;
-        await pointers.put({ ...pointer, current: ref, previous, display: selected.display }, id);
-        currentRef = ref;
-      }
-      await tx.done;
+      await inOrder(id, order, async () => {
+        const { value: target } = await readStored(db.transaction('snapshots'), ref);
+        if (key !== getResolvedClientKey()) return;
+        const tx = db.transaction(['snapshots', 'lastDisplayed'], 'readwrite');
+        const pointers = tx.objectStore('lastDisplayed');
+        const pointer = await pointers.get(id);
+        const stored = await tx.objectStore('snapshots').getKey(ref);
+        if (stored && pointer && matches(pointer, device) && pointer.siteKey === selected.board.siteKey && valid(target, pointer) && pointer.current !== ref) {
+          const previous = typeof pointer.current === 'string' ? pointer.current : pointer.previous;
+          await pointers.put({ ...pointer, current: ref, previous, display: selected.display }, id);
+          currentRef = ref;
+        }
+        await tx.done;
+      });
     } catch { failed(); }
   }
   return { restore, save, saveDisplay, selectScope, confirmSite, scopes };
