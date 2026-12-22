@@ -7,8 +7,9 @@ import { BARCODE_FORMAT_PRESET_ONE_DIMENSIONAL_CORE } from '../../../features/ba
 import { normalizeMachineName } from '../../../features/kiosk/productionSchedule/machineName';
 import { HaizenIcon } from '../../../features/mobile-placement/haizen/HaizenIcon';
 import { useTabletDrawingRotation } from '../../../features/part-measurement/inspection-drawing/tabletInspectionDrawingRoutes';
+import { formatSelfInspectionResourceName } from '../../../features/part-measurement/selfInspectionListFormatters';
 import { KIOSK_SELF_INSPECTION_RECORD_APPROVALS_PATH, kioskSelfInspectionSessionPath } from '../../../features/part-measurement/selfInspectionRoutes';
-import { selfInspectionStatusLabel } from '../../../features/part-measurement/selfInspectionTableModel';
+import { selfInspectionStageLabel } from '../../../features/part-measurement/selfInspectionTableModel';
 import { tabletInspectionPath } from '../../../features/part-measurement/selfInspectionTabletRoutes';
 import { SelfInspectionWorkflowModal } from '../../../features/part-measurement/SelfInspectionWorkflowModal';
 import { WorkInstructionTargetChips } from '../../../features/work-instructions/WorkInstructionTargetChips';
@@ -36,9 +37,13 @@ function sessionTarget(session: SelfInspectionSessionSummaryDto) {
     selfInspectionResourceCd: session.resourceCd,
     selfInspectionTemplateId: session.scheduleRowId ? session.templateId : null,
     selfInspectionEntryPath: kioskSelfInspectionSessionPath(session.id),
-    status: session.status,
-    progress: `${session.completedEntryCount}/${session.requiredEntryCount}`
+    status: session.status
   };
+}
+
+function participantLabel(names: readonly string[] | undefined) {
+  const [first, ...others] = names ?? [];
+  return others.length ? `${first} 他${others.length}` : first;
 }
 
 function matches(row: SelfInspectionWorkflowTarget, query: string) {
@@ -66,13 +71,18 @@ export default function TabletSelfInspectionList({ plant, setPlant }: {
   const [camera, setCamera] = useState(false);
   const [resource, setResource] = useState('');
   const query = list.productNo.toUpperCase();
-  const { filteredWipSessions, searchTableRows, rows, hasSearchInput, acceptPartScan, clearWorkInstructions } = list;
+  const { filteredWipSessions, resourceNameMap, searchTableRows, rows, hasSearchInput, acceptPartScan, clearWorkInstructions } = list;
   const shown = useMemo(() => {
     const sessions = filteredWipSessions.map(sessionTarget);
     if (!hasSearchInput) return sessions.filter(row => matches(row, query));
     const extra = new Set(searchTableRows.filter(row => row.kind === 'session').map(row => row.id));
     return [...rows, ...sessions.filter(row => extra.has(row.id))];
   }, [filteredWipSessions, hasSearchInput, query, rows, searchTableRows]);
+  // 検索結果の行には測定の進みが無いので、同じ検査の仕掛中の記録から出す。記録が一覧の上限から漏れた行は段階が分からない
+  const sessionByPath = useMemo(
+    () => new Map(filteredWipSessions.map(session => [kioskSelfInspectionSessionPath(session.id), session])),
+    [filteredWipSessions]
+  );
   const resources = useMemo(() => {
     const counts = new Map<string, number>();
     for (const row of shown) if (row.resourceCd) counts.set(row.resourceCd, (counts.get(row.resourceCd) ?? 0) + 1);
@@ -132,14 +142,22 @@ export default function TabletSelfInspectionList({ plant, setPlant }: {
           onClick={() => setResource(code === activeResource ? '' : code)}>{code} <small>{count}</small></button>)}
     </div>}
     <div className="min-h-0 flex-1 overflow-auto">
-      {visible.map(row => <button key={row.id} className="tsi-row" onClick={() => list.openInspectionRow(row)}>
-        <b>{row.resourceCd}</b>
-        <span><strong>{row.fhinmei}</strong>
-          <span><span>{row.fhincd}</span><span>{normalizeMachineName(row.machineName)}</span></span></span>
-        <span><span>{row.fseiban}</span><span><span>{row.productNo}</span></span></span>
-        <em data-status={row.status}>{row.status === 'in_progress' ? '仕掛中' : selfInspectionStatusLabel(row.status)}</em>
-        <b>{'progress' in row && row.progress}</b>
-      </button>)}
+      {visible.map(row => {
+        const session = sessionByPath.get(row.selfInspectionEntryPath ?? '');
+        const stage = selfInspectionStageLabel(session?.status ?? row.status, session);
+        const resourceName = formatSelfInspectionResourceName(row.resourceCd, resourceNameMap);
+        return <button key={row.id} className="tsi-row" onClick={() => list.openInspectionRow(row)}>
+          <span className="tsi-row-resource"><b>{row.resourceCd}</b>
+            <small>{resourceName !== row.resourceCd && resourceName}</small></span>
+          <span className="tsi-row-part"><strong>{row.fhinmei}</strong>
+            <small>{row.fhincd}</small><small>{normalizeMachineName(row.machineName)}</small></span>
+          <span className="tsi-row-order"><span>{row.fseiban}</span><small>{row.productNo}</small></span>
+          <span className="tsi-row-stage"><em data-stage={stage}>{stage}</em>
+            <span>{participantLabel(session?.participantEmployeeNames)}</span></span>
+          <b data-long={session && session.requiredEntryCount > 99 ? true : undefined}>
+            {session && `${session.completedEntryCount}/${session.requiredEntryCount}`}</b>
+        </button>;
+      })}
       {paged && <div className="mt-2 flex justify-center gap-2">
         <button className="tsi-btn" aria-label="前のページ" disabled={list.page <= 1} onClick={() => list.setPage(list.page - 1)}>‹</button>
         <button className="tsi-btn" aria-label="次のページ" disabled={!list.hasMore} onClick={() => list.setPage(list.page + 1)}>›</button>
