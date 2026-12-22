@@ -49,8 +49,15 @@ elif command == "check":
     sys.exit(1 if os.environ.get("FAIL_CHECK") else 0)
 elif command == "copy":
     sys.exit(1 if os.environ.get("FAIL_COPY") else 0)
+elif command == "sync":
+    sys.exit(1 if os.environ.get("FAIL_SYNC") else 0)
 elif command == "size":
-    print(json.dumps({"bytes": int(os.environ.get("BUCKET_BYTES", "100"))}))
+    copied = '["copy", ' in Path(os.environ["CALLS"]).read_text()
+    side = "SOURCE" if args[-1].startswith("google-drive:") else "AFTER" if copied else "BEFORE"
+    if os.environ.get("FAIL_SIZE") == side:
+        sys.exit(1)
+    count, size = os.environ.get(f"{side}_TOTALS", "10 100").split()
+    print(json.dumps({"count": int(count), "bytes": int(size)}))
 else:
     sys.exit("unexpected fake rclone command")
 '''
@@ -109,7 +116,7 @@ class OracleDrCopyTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertEqual(result.stdout.splitlines()[-1], "RESULT=OK")
         self.assertEqual([record[0] for record in records], [
-            "test-systemctl", "lsf", "timeout", "restic", "copy", "check", "size",
+            "test-systemctl", "lsf", "timeout", "restic", "size", "size", "copy", "check", "size",
         ])
 
         conf = env["ORACLE_DR_RCLONE_CONFIG"]
@@ -121,17 +128,19 @@ class OracleDrCopyTests(unittest.TestCase):
         self.assertEqual(records[1][1], ["--config", conf, "lsf", SRC])
         self.assertEqual(records[2][1], ["300", "restic", *restic_args])
         self.assertEqual(records[3][1:], [restic_args, {"RCLONE_CONFIG": conf}])
-        self.assertEqual(records[4][1], [
+        for index, target in ((4, SRC), (5, DEST), (8, DEST)):
+            self.assertEqual(records[index][1], [
+                "--config", conf, "size", "--json", "--exclude", "locks/**", "--fast-list",
+                "--oos-no-check-bucket", target,
+            ])
+        self.assertEqual(records[6][1], [
             "--config", conf, "copy", SRC, DEST, "--exclude", "locks/**", "--immutable", "--size-only",
             "--fast-list", "--oos-no-check-bucket", "--transfers", "4", "--checkers", "4",
             "--retries", "3", "--stats-one-line", "-v",
         ])
-        self.assertEqual(records[5][1], [
+        self.assertEqual(records[7][1], [
             "--config", conf, "check", SRC, DEST, "--one-way", "--size-only", "--exclude", "locks/**",
             "--fast-list", "--oos-no-check-bucket",
-        ])
-        self.assertEqual(records[6][1], [
-            "--config", conf, "size", "--json", "--fast-list", "--oos-no-check-bucket", DEST,
         ])
         for _, _, environment in records[4:]:
             self.assertEqual(environment, {
@@ -143,6 +152,19 @@ class OracleDrCopyTests(unittest.TestCase):
                 "RCLONE_CONFIG_ORACLE_CONFIG_FILE": env["ORACLE_DR_OCI_CONFIG"],
                 "RCLONE_CONFIG_ORACLE_CONFIG_PROFILE": "DEFAULT",
             })
+
+    def test_deletes_files_that_were_pruned_from_the_source(self) -> None:
+        # 4 of 10 files and 40 of 100 bytes are exactly at the 40% limit.
+        result, records = self.run_copy(SOURCE_TOTALS="6 60", AFTER_TOTALS="10 100")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual([record[0] for record in records][-4:], ["copy", "check", "size", "sync"])
+        self.assertEqual(records[-1][1], [
+            "--config", self.env["ORACLE_DR_RCLONE_CONFIG"], "sync", SRC, DEST, "--exclude", "locks/**",
+            "--immutable", "--size-only", "--delete-after", "--max-delete", "4", "--fast-list",
+            "--oos-no-check-bucket", "--transfers", "4", "--checkers", "4", "--retries", "3",
+            "--stats-one-line", "-v",
+        ])
+        self.assertIn("4 pruned files deleted", result.stdout)
 
     def test_records_the_success_time(self) -> None:
         result, _ = self.run_copy()
@@ -165,26 +187,27 @@ class OracleDrCopyTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
     def test_stops_at_the_failed_step(self) -> None:
+        opened = ["lsf", "timeout", "restic"]
+        measured = [*opened, "size", "size"]
+        copied = [*measured, "copy", "check", "size"]
         cases = [
             ({"FAIL_RESTIC": "1"}, "password does not open the source", ["lsf", "timeout", "restic"]),
             ({"NO_SOURCE_CONFIG": "1"}, "source has no restic config file", ["lsf"]),
-            ({"FAIL_COPY": "1"}, "Oracle copy failed", ["lsf", "timeout", "restic", "copy"]),
-            ({"FAIL_CHECK": "1"}, "Oracle copy verification failed",
-             ["lsf", "timeout", "restic", "copy", "check"]),
+            ({"FAIL_SIZE": "SOURCE"}, "could not measure the source size", [*opened, "size"]),
+            ({"FAIL_SIZE": "BEFORE"}, "could not measure Oracle bucket size", measured),
+            ({"FAIL_COPY": "1"}, "Oracle copy failed", [*measured, "copy"]),
+            ({"FAIL_CHECK": "1"}, "Oracle copy verification failed", [*measured, "copy", "check"]),
+            ({"FAIL_SIZE": "AFTER"}, "could not measure Oracle bucket size", copied),
+            ({"AFTER_TOTALS": "9 90"}, "source changed during the copy; nothing was deleted", copied),
+            ({"SOURCE_TOTALS": "5 90"}, "over 40%; nothing was deleted", copied),
+            ({"SOURCE_TOTALS": "9 59"}, "over 40%; nothing was deleted", copied),
+            ({"SOURCE_TOTALS": "9 90", "FAIL_SYNC": "1"}, "Oracle cleanup failed", [*copied, "sync"]),
             ({"BACKUP_STATE": "active"}, "Google Drive DR backup is running", []),
             ({"BACKUP_STATE": "activating"}, "Google Drive DR backup is running", []),
             ({"BACKUP_STATE": "deactivating"}, "Google Drive DR backup is running", []),
             ({"FAIL_SYSTEMCTL": "1"}, "could not read Google Drive DR backup state", []),
-            (
-                {"BUCKET_BYTES": "101", "ORACLE_DR_MAX_BYTES": "100"},
-                "check whether the monthly bucket cleanup was missed",
-                ["lsf", "timeout", "restic", "copy", "check", "size"],
-            ),
-            (
-                {"BUCKET_BYTES": str(17 * 1024**3 + 1)},
-                "check whether the monthly bucket cleanup was missed",
-                ["lsf", "timeout", "restic", "copy", "check", "size"],
-            ),
+            ({"SOURCE_TOTALS": f"10 {14 * 1024**3 + 1}"}, "nothing was copied", [*opened, "size"]),
+            ({"BEFORE_TOTALS": f"10 {14 * 1024**3 + 1}"}, "nothing was copied", measured),
         ]
         for overrides, message, commands in cases:
             with self.subTest(overrides=overrides):

@@ -1,5 +1,7 @@
 #!/bin/bash
-# Copy and verify the encrypted Google Drive DR repository in Oracle Object Storage.
+# Mirror the encrypted Google Drive DR repository to Oracle Object Storage.
+# Files that restic pruned from Google Drive are deleted from the bucket too. The bucket must keep
+# deleted files as previous versions (versioning plus a 7-day lifecycle rule); see KB-416.
 set -euo pipefail
 export LC_ALL=C
 
@@ -11,7 +13,10 @@ ORACLE_ENV=${ORACLE_DR_ENV_FILE:-/etc/raspi-google-drive-dr/oci/oracle.env}
 OCI_CONFIG=${ORACLE_DR_OCI_CONFIG:-/etc/raspi-google-drive-dr/oci/config}
 RCLONE=${ORACLE_DR_RCLONE:-/opt/raspi-google-drive-dr/bin/rclone-v1.76.0/rclone}
 SYSTEMCTL=${ORACLE_DR_SYSTEMCTL:-systemctl}
-MAX_BYTES=${ORACLE_DR_MAX_BYTES:-$((17 * 1024 * 1024 * 1024))}
+# Current files only. The rest of the 20 GB free tier is for the previous versions kept for 7 days.
+MAX_BYTES=${ORACLE_DR_MAX_BYTES:-$((14 * 1024 * 1024 * 1024))}
+# Weekly pruning removes about a quarter of the bucket. A larger share means the source looks wrong.
+MAX_DELETE_PERCENT=40
 SRC=google-drive:RaspberryPiSystem_002/business-pi5
 DEST=oracle:raspi-dr-business-pi5
 
@@ -48,17 +53,44 @@ export RCLONE_CONFIG_ORACLE_REGION="$ORACLE_DR_REGION"
 export RCLONE_CONFIG_ORACLE_CONFIG_FILE="$OCI_CONFIG"
 export RCLONE_CONFIG_ORACLE_CONFIG_PROFILE=DEFAULT
 
+# Prints "<file count> <bytes>" of the current files.
+measure() {
+  "$RCLONE" --config "$CONF" size --json --exclude "locks/**" --fast-list --oos-no-check-bucket "$1" |
+    python3 -c 'import json, sys; d = json.load(sys.stdin); print(int(d["count"]), int(d["bytes"]))'
+}
+
+# Stop before uploading, so that a bucket that is too large does not keep growing every night.
+totals=$(measure "$SRC") || fail "could not measure the source size"
+read -r source_count source_bytes <<<"$totals"
+[[ "$source_bytes" -le "$MAX_BYTES" ]] || fail "source uses $source_bytes bytes (limit $MAX_BYTES); nothing was copied"
+totals=$(measure "$DEST") || fail "could not measure Oracle bucket size"
+read -r bucket_count bucket_bytes <<<"$totals"
+[[ "$bucket_bytes" -le "$MAX_BYTES" ]] ||
+  fail "Oracle bucket uses $bucket_bytes bytes (limit $MAX_BYTES); nothing was copied"
+
 "$RCLONE" --config "$CONF" copy "$SRC" "$DEST" --exclude "locks/**" --immutable --size-only \
   --fast-list --oos-no-check-bucket --transfers 4 --checkers 4 --retries 3 --stats-one-line -v \
   || fail "Oracle copy failed"
 "$RCLONE" --config "$CONF" check "$SRC" "$DEST" --one-way --size-only --exclude "locks/**" \
   --fast-list --oos-no-check-bucket || fail "Oracle copy verification failed"
 
-bytes=$("$RCLONE" --config "$CONF" size --json --fast-list --oos-no-check-bucket "$DEST" |
-  python3 -c 'import json, sys; print(json.load(sys.stdin)["bytes"])') || fail "could not measure Oracle bucket size"
-[[ "$bytes" =~ ^(0|[1-9][0-9]*)$ ]] || fail "invalid Oracle bucket size"
-[[ "$bytes" -le "$MAX_BYTES" ]] ||
-  fail "Oracle bucket uses $bytes bytes (limit $MAX_BYTES); check whether the monthly bucket cleanup was missed"
+# The bucket now holds every source file, so whatever it has beyond the source was pruned there.
+# Count first: --max-delete alone would delete up to the limit before it stops.
+totals=$(measure "$DEST") || fail "could not measure Oracle bucket size"
+read -r bucket_count bucket_bytes <<<"$totals"
+extra_count=$((bucket_count - source_count))
+extra_bytes=$((bucket_bytes - source_bytes))
+[[ "$extra_count" -ge 0 && "$extra_bytes" -ge 0 ]] || fail "source changed during the copy; nothing was deleted"
+if [[ $((extra_count * 100)) -gt $((bucket_count * MAX_DELETE_PERCENT)) ||
+  $((extra_bytes * 100)) -gt $((bucket_bytes * MAX_DELETE_PERCENT)) ]]; then
+  fail "$extra_count of $bucket_count files ($extra_bytes of $bucket_bytes bytes) are gone from the source, over $MAX_DELETE_PERCENT%; nothing was deleted"
+fi
+if [[ "$extra_count" -gt 0 ]]; then
+  "$RCLONE" --config "$CONF" sync "$SRC" "$DEST" --exclude "locks/**" --immutable --size-only \
+    --delete-after --max-delete "$extra_count" --fast-list --oos-no-check-bucket --transfers 4 --checkers 4 \
+    --retries 3 --stats-one-line -v || fail "Oracle cleanup failed"
+fi
+echo "Oracle bucket: $source_count files, $source_bytes bytes; $extra_count pruned files deleted"
 
 record_success() {
   local dir="${ORACLE_DR_STATUS_DIR:-/opt/RaspberryPiSystem_002/alerts}"
