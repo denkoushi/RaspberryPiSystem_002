@@ -146,8 +146,14 @@ export function usePlanningBoardPageGantt({ localBase,
   });
   const droppedOrder = (resourceCd: string, proposed: GrindingPlanningBoardBar[], item: GrindingPlanningBoardBar,
     before: ResourceOrderSnapshot): ResourceOrderSnapshot => {
-    const recalculated = alternate?.(proposed, resourceCd) ?? proposed;
     const index = proposed.indexOf(item);
+    const unpinned = alternate?.unpinned(proposed, index, resourceCd);
+    if (unpinned) {
+      before.pin = { itemId: item.itemId, pinned: true };
+      return { resourceCd, movedIds: [item.itemId], itemIds: unpinned.map(bar => bar.itemId),
+        pin: { itemId: item.itemId, pinned: false } };
+    }
+    const recalculated = alternate?.(proposed, resourceCd) ?? proposed;
     if (alternate && recalculated[index]?.itemId !== item.itemId && movableAlternatePiece(item, resourceCd)) {
       before.pin = { itemId: item.itemId, pinned: false };
       proposed[index] = { ...item, orderPinned: true };

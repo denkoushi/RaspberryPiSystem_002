@@ -227,6 +227,54 @@ describe('unit order preview and writes', () => {
     h.unmount();
   });
 
+  it.each([
+    { name: 'checked', id: 'B2', away: ['A1', 'after'], pinnedLane: ['A1', 'B2', 'B1', 'A2', 'X1'], back: ['A2', 'after'] },
+    { name: 'unchecked', id: 'X1', away: ['A1', 'before'], pinnedLane: ['X1', 'A1', 'B1', 'A2', 'B2'], back: ['B2', 'after'] }
+  ] as const)('releases the pin when a $name piece is dragged back to its alternating place', async ({ id, away, pinnedLane, back }) => {
+    const h = setup(alternatingFixture());
+    const shown = () => h.result.current.page.ganttLayout.groups[0]!.rows[0]!.bars.map(bar => bar.item.itemId);
+    const item = (itemId: string) => h.result.current.queue.items.find(entry => entry.itemId === itemId)!;
+    const drop = ([target, placement]: typeof away | typeof back) =>
+      act(() => { h.result.current.page.reorderAlternate!(item(id), item(target), placement); });
+    const initial = ['A1', 'B1', 'A2', 'B2', 'X1'];
+    drop(away);
+    await h.acknowledge(0);
+    expect(shown()).toEqual(pinnedLane);
+    expect(item(id).orderPinned).toBe(true);
+    drop(back);
+    expect(shown()).toEqual(initial);
+    expect(h.calls[1]!.items.map(entry => entry.itemId)).toEqual(initial);
+    expect(h.calls[1]!.items.find(entry => entry.itemId === id)).toMatchObject({ orderPinned: false });
+    expect(item(id).orderPinned).toBe(false);
+    await h.acknowledge(1);
+    act(() => h.result.current.page.undoResourceOrder());
+    expect(shown()).toEqual(pinnedLane);
+    expect(item(id).orderPinned).toBe(true);
+    h.unmount();
+  });
+
+  it('keeps the pin when a pinned piece moves to another place alternation would not give it', () => {
+    // Stored ranks differ from the displayed lane, so the drop is saved in bulk.
+    const input = alternatingFixture();
+    input.items = input.items.map(entry => entry.itemId === 'X1' ? { ...entry, orderPinned: true } : entry);
+    const h = setup(input);
+    const item = (itemId: string) => h.result.current.queue.items.find(entry => entry.itemId === itemId)!;
+    act(() => { h.result.current.page.reorderAlternate!(item('X1'), item('B1'), 'after'); });
+    expect(h.calls[0]!.items.map(entry => entry.itemId)).toEqual(['A1', 'B1', 'X1', 'A2', 'B2']);
+    expect(item('X1').orderPinned).toBe(true);
+    h.unmount();
+  });
+
+  it('keeps a manual pin on a lane without checked parts', () => {
+    const input = { ...alternatingFixture(), alternatePartKeys: [JSON.stringify(['Z', 'Z', 'Z', '021'])] };
+    input.items = input.items.map(entry => entry.itemId === 'X1' ? { ...entry, orderPinned: true } : entry);
+    const h = setup(input);
+    act(() => h.result.current.page.moveResourceInGantt(input.items[4]!, '022', null, 'after'));
+    expect(h.calls[0]!.kind).toBe('move');
+    expect(h.result.current.queue.items.find(entry => entry.itemId === 'X1')?.orderPinned).toBe(true);
+    h.unmount();
+  });
+
   it.each([true, false])('pins a drop from another resource (fromShelf=%s)', async fromShelf => {
     const input = alternatingFixture();
     const moved = input.items[4]!;
@@ -246,6 +294,27 @@ describe('unit order preview and writes', () => {
     await h.acknowledge(3);
     expect(h.result.current.queue.items.find(item => item.itemId === 'X1')).toMatchObject({
       effectiveResourceCd: '022', orderPinned: false
+    });
+    h.unmount();
+  });
+
+  it('releases the pin on a drop from another resource to its alternating place, and restores it on undo', async () => {
+    const input = alternatingFixture();
+    const moved = input.items[4]!;
+    Object.assign(moved, { effectiveResourceCd: '022', orderPinned: true });
+    const h = setup(input);
+    act(() => h.result.current.page.moveResourceInGantt(moved, '021', input.items[3]!, 'after'));
+    expect(h.calls[0]!.kind).toBe('move');
+    expect(h.calls[0]!.items.map(item => item.itemId)).toEqual(['A1', 'B1', 'A2', 'B2', 'X1']);
+    expect(h.calls[0]!.items[4]).toMatchObject({ itemId: 'X1', orderPinned: false });
+    await h.acknowledge(0);
+    act(() => h.result.current.page.undoResourceOrder());
+    await h.acknowledge(1);
+    expect(h.calls[2]!.items[0]).toMatchObject({ itemId: 'X1', orderPinned: true });
+    await h.acknowledge(2);
+    await h.acknowledge(3);
+    expect(h.result.current.queue.items.find(item => item.itemId === 'X1')).toMatchObject({
+      effectiveResourceCd: '022', orderPinned: true
     });
     h.unmount();
   });
