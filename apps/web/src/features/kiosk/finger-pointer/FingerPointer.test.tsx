@@ -583,6 +583,28 @@ it('shows the cyan lock at once but eases to the control center only after the h
   expect(last).toBeCloseTo(center + 23.2, 0);
 });
 
+it('does not keep the control offset after falling back to browser detection', () => {
+  const center = window.innerWidth / 2;
+  target.getBoundingClientRect = () => new DOMRect(center + 5, 300, 40, 168);
+  wait(304);
+  for (let i = 0; i < 44; i++) agentFrame(1);
+  expect(cursorX()).toBeGreaterThan(center + 20);
+  target.getBoundingClientRect = () => new DOMRect(0, 0, 10, 10);
+  at.mockImplementation(() => null);
+  try {
+    let goal = 0;
+    for (let i = 0; i < 20; i++) {
+      const first = at.mock.calls.length;
+      frame(1);
+      goal = at.mock.calls[first][0];
+      wait(50);
+    }
+    expect(cursorX()).toBeCloseTo(goal, 0);
+  } finally {
+    at.mockImplementation(() => target);
+  }
+});
+
 it('advances every render between 50ms samples and settles without a two-pixel overshoot', () => {
   at.mockImplementation(() => null);
   try {

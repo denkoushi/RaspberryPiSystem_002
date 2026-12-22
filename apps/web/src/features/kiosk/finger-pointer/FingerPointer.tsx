@@ -98,7 +98,7 @@ function FingerPointer({ deviceId, board, onStop }: {
   const armTimer = useRef(0);
   const armed = useRef<{ target: HTMLElement; at: number } | null>(null);
   const readyAt = useRef(0);
-  const restingSince = useRef<number | undefined>(undefined);
+  const rest = useRef<{ target: HTMLElement; since: number } | null>(null);
 
   const pending = useRef<{ target: HTMLElement | null; locked: boolean } | null>(null);
   const shown = useRef<{ target: HTMLElement; rect: DOMRect; pad: number; armed: boolean; locked: boolean } | null>(null);
@@ -123,7 +123,7 @@ function FingerPointer({ deviceId, board, onStop }: {
     if (ripple.current) ripple.current.hidden = true;
     readyAt.current = performance.now() + 300;
     armed.current = null;
-    restingSince.current = undefined;
+    rest.current = null;
     forgetPlaces();
     window.clearTimeout(armTimer.current);
     if (outline.current) showTarget(null);
@@ -370,9 +370,9 @@ function FingerPointer({ deviceId, board, onStop }: {
     const state = controller.getState();
     const dragging = state.phase === 'dragging';
     const locked = hit.locked && !!hit.target && !armed.current && !dragging;
-    if (hit.locked && hit.target) restingSince.current ??= now;
-    else restingSince.current = undefined;
-    const resting = restingSince.current !== undefined && now - restingSince.current >= REST_MS;
+    if (!hit.locked || !hit.target) rest.current = null;
+    else if (rest.current?.target !== hit.target) rest.current = { target: hit.target, since: now };
+    const resting = !!rest.current && now - rest.current.since >= REST_MS;
     const snapped = state.phase === 'pressed'
       ? pressedPoint ?? magneticCursorPosition(state.anchorX, state.anchorY, hit.target, true)
       : hit.frozen && hit.target
@@ -398,6 +398,12 @@ function FingerPointer({ deviceId, board, onStop }: {
       m.y = point.y;
       m.shownProgress = -1;
       m.springVx = m.springVy = 0;
+      m.pullX = m.pullY = m.pullVx = m.pullVy = 0;
+    }
+    if (!agent && (m.pullX || m.pullY)) {
+      // ブラウザ検出へ切り替わった後に、寄せたずれを残さない。
+      m.x += m.pullX;
+      m.y += m.pullY;
       m.pullX = m.pullY = m.pullVx = m.pullVy = 0;
     }
     if (agent && !m.request) m.drawnAt = now;
