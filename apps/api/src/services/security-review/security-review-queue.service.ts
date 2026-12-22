@@ -130,7 +130,7 @@ export class SecurityReviewQueueService {
           if (unit.result) continue;
           if (blocked()) return;
           // Count the pieces now, not in jobUnits: halving after a timeout or a length stop adds more.
-          const pieces = progress.units.filter(other => (other.paths ?? [other.path]).join('\n') === (unit.paths ?? [unit.path]).join('\n'));
+          const pieces = progress.units.filter(other => JSON.stringify(other.paths ?? [other.path]) === JSON.stringify(unit.paths ?? [unit.path]));
           try {
             const call = completeReview(this.deps.completion, { id: `${(unit.paths ?? [unit.path]).join(', ')}#${unit.id}`, kind: 'changes', text: unit.text,
               reviewedElsewhere: [...new Set(progress.units.filter(other => other !== unit).flatMap(other => other.paths ?? [other.path]))].slice(0, 50),

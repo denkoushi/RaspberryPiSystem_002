@@ -316,6 +316,7 @@ describe('commit review queue', () => {
     expect(data[2]!.filesReviewedSeparately).toEqual(['small.ts', 'large.ts']);
     // The model refused the first piece of a split file until it was told that it is a piece.
     expect(data.map(item => item.materialPart)).toEqual([undefined, 'part 1 of 2', 'part 2 of 2']);
+    expect(complete.mock.calls.map(([request]) => request.messages[0]!.content.includes('never set refusedOrVague because the rest is not shown'))).toEqual([false, true, true]);
     await enqueue('d'.repeat(40));
     complete.mockClear();
     await tick();
