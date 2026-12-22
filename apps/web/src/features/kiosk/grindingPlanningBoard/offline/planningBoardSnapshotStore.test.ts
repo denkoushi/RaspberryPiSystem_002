@@ -171,3 +171,25 @@ it('caps retained distinct scopes per site while protecting current and previous
   expect(kept).toContain(`scope-${total - 2}`);
   expect(kept).not.toContain('scope-0');
 });
+it('restores the previous generation and keeps saving after a power cut damaged the current one', async () => {
+  await store.save(snapshot('one'));
+  await store.save(snapshot('two'));
+  db.lost.add([...db.lastDisplayed.values()][0]!.current);
+  store = createPlanningBoardSnapshotStore();
+  expect((await store.restore())?.board.snapshotId).toBe('one');
+  await store.save(snapshot('three'));
+  expect([...db.snapshots.values()].map(v => v.board.snapshotId)).toEqual(['one', 'three']);
+  expect((await createPlanningBoardSnapshotStore().restore())?.board.snapshotId).toBe('three');
+  expect(reportKioskException).not.toHaveBeenCalledWith('window_error', new Error('Planning board snapshot save failed'));
+});
+it('drops a damaged scope first when the retained scopes exceed the cap', async () => {
+  const scoped = (i: number): BoardSnapshot => ({ ...snapshot(`scope-${i}`), fetchedAt: 1000 + i,
+    scope: normalizeScope({ category: 'grinding', view: 'resource', includePieces: true, fseibans: [`S-${i}`] }) });
+  for (let i = 0; i < MAX_SAVED_PLANNING_BOARD_SCOPES; i += 1) await store.save(scoped(i));
+  db.lost.add([...db.snapshots].find(([, v]) => v.board.snapshotId === 'scope-3')![0]);
+  await store.save(scoped(MAX_SAVED_PLANNING_BOARD_SCOPES));
+  const kept = [...db.snapshots.values()].map(v => v.board.snapshotId);
+  expect(kept).toHaveLength(MAX_SAVED_PLANNING_BOARD_SCOPES);
+  expect(kept).toContain('scope-0');
+  expect(kept).not.toContain('scope-3');
+});

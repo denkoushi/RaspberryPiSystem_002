@@ -9,6 +9,8 @@ import { DEFAULT_PLANNING_BOARD_SCOPE, PLANNING_BOARD_ALLOCATIONS, PLANNING_BOAR
 import { isCategory } from '../usePlanningBoardCategory';
 import { isScheduleSource } from '../usePlanningBoardScheduleSource';
 
+import { readUnlessLost } from './planningBoardStoredRead';
+
 import type { KioskGrindingPlanningBoardQuery } from '../../../../api/client';
 import type { PlanningBoardGanttMode } from '../gantt/usePersistedPlanningBoardGanttMode';
 import type { PlanningBoardGanttScale } from '../gantt/usePersistedPlanningBoardGanttScale';
@@ -196,10 +198,9 @@ export function createPlanningBoardSnapshotStore() {
       const tx = db.transaction(['snapshots', 'lastDisplayed'], 'readonly');
       const pointer = await tx.objectStore('lastDisplayed').get(id);
       if (!pointer || !matches(pointer, device) || typeof pointer.siteKey !== 'string' || !pointer.siteKey) return;
-      const snapshots = tx.objectStore('snapshots');
       const prefix = id + ':' + JSON.stringify([1, pointer.siteKey]) + ':';
-      const keys = (await snapshots.getAllKeys()).filter(ref => ref.startsWith(prefix));
-      const entries = await Promise.all(keys.map(async ref => [ref, await snapshots.get(ref)] as const));
+      const keys = (await tx.objectStore('snapshots').getAllKeys()).filter(ref => ref.startsWith(prefix));
+      const entries = await Promise.all(keys.map(async ref => [ref, await readUnlessLost(db.get('snapshots', ref))] as const));
       if (key !== getResolvedClientKey()) return;
       scopes.clear();
       scopeRefs.clear();
@@ -254,10 +255,12 @@ export function createPlanningBoardSnapshotStore() {
       const connection = await connect();
       if (!connection) return;
       await (persistence ??= requestPersistence());
-      if (key !== getResolvedClientKey() || !begin(connection.id, generation)) return;
       const { db, device, id } = connection;
-      if (input.complete) currentRef = undefined;
       const identity = { ...device, siteKey: input.board.siteKey };
+      const checkedRef = input.complete ? (await db.get('lastDisplayed', id))?.current : undefined;
+      const usable = typeof checkedRef === 'string' && valid(await readUnlessLost(db.get('snapshots', checkedRef)), identity);
+      if (key !== getResolvedClientKey() || !begin(connection.id, generation)) return;
+      if (input.complete) currentRef = undefined;
       const snapshot = { ...input, ...identity };
       if (!identity.siteKey || !optionalTime(input.fetchedAt) || (input.complete && !valid(snapshot, identity))) { failed(); return; }
       const tx = db.transaction(['snapshots', 'lastDisplayed'], 'readwrite');
@@ -273,31 +276,17 @@ export function createPlanningBoardSnapshotStore() {
         const scope = sitePrefix + JSON.stringify(input.scope) + ':';
         const partial = scope + 'partial';
         if (input.complete) {
-          const current = typeof pointer.current === 'string' && await snapshots.get(pointer.current);
-          const previous = current && valid(current, identity) ? pointer.current :
+          // A pointer moved since the check refers to a snapshot stored just now.
+          const previous = typeof pointer.current === 'string' && (usable || pointer.current !== checkedRef) ? pointer.current :
             typeof pointer.previous === 'string' && pointer.previous.startsWith(sitePrefix) ? pointer.previous : undefined;
           const ref = scope + crypto.randomUUID();
           nextRef = ref;
           await snapshots.put(snapshot, ref);
           await pointers.put({ ...identity, current: ref, previous, display: input.display }, id);
-          const keptOthers: string[] = [];
           for (const other of await snapshots.getAllKeys()) {
             if (other === ref || other === previous || !other.startsWith(prefix)) continue;
             if (!other.startsWith(sitePrefix) || other.startsWith(scope) || (previous && other.startsWith(previous.slice(0, previous.lastIndexOf(':') + 1)) && !other.endsWith(':partial'))) {
               await snapshots.delete(other);
-            } else if (!other.endsWith(':partial')) {
-              keptOthers.push(other);
-            }
-          }
-          const maxOthers = Math.max(0, MAX_SAVED_PLANNING_BOARD_SCOPES - (previous && previous !== ref ? 2 : 1));
-          if (keptOthers.length > maxOthers) {
-            const ranked = await Promise.all(keptOthers.map(async other => ({
-              other,
-              fetchedAt: (await snapshots.get(other))?.fetchedAt ?? -Infinity
-            })));
-            ranked.sort((a, b) => a.fetchedAt - b.fetchedAt);
-            for (const item of ranked.slice(0, ranked.length - maxOthers)) {
-              await snapshots.delete(item.other);
             }
           }
         } else {
@@ -311,7 +300,19 @@ export function createPlanningBoardSnapshotStore() {
         await tx.done.catch(() => undefined);
         throw error;
       }
+      if (input.complete) await trimScopes(db, id);
     } catch { failed(); }
+  }
+  async function trimScopes(db: IDBPDatabase<SnapshotDB>, id: string) {
+    const complete = (await db.getAllKeys('snapshots')).filter(ref => ref.startsWith(id + ':') && !ref.endsWith(':partial'));
+    if (complete.length <= MAX_SAVED_PLANNING_BOARD_SCOPES) return;
+    const ranked = await Promise.all(complete.map(async ref => ({ ref, fetchedAt: (await readUnlessLost(db.get('snapshots', ref)))?.fetchedAt ?? -Infinity })));
+    ranked.sort((a, b) => a.fetchedAt - b.fetchedAt);
+    const tx = db.transaction(['snapshots', 'lastDisplayed'], 'readwrite');
+    const pointer = await tx.objectStore('lastDisplayed').get(id);
+    const others = ranked.filter(({ ref }) => ref !== pointer?.current && ref !== pointer?.previous);
+    for (const { ref } of others.slice(0, complete.length - MAX_SAVED_PLANNING_BOARD_SCOPES)) await tx.objectStore('snapshots').delete(ref);
+    await tx.done;
   }
   function saveDisplay(display: Display) {
     const task = (async () => {
@@ -339,14 +340,15 @@ export function createPlanningBoardSnapshotStore() {
     const generation = ++sequence;
     try {
       const connection = await connect();
-      if (!connection || key !== getResolvedClientKey() || !begin(connection.id, generation)) return;
+      if (!connection) return;
       const { db, device, id } = connection;
+      const target = await readUnlessLost(db.get('snapshots', ref));
+      if (key !== getResolvedClientKey() || !begin(connection.id, generation)) return;
       const tx = db.transaction(['snapshots', 'lastDisplayed'], 'readwrite');
       const pointers = tx.objectStore('lastDisplayed');
-      const snapshots = tx.objectStore('snapshots');
       const pointer = await pointers.get(id);
-      const target = await snapshots.get(ref);
-      if (pointer && matches(pointer, device) && pointer.siteKey === selected.board.siteKey && valid(target, pointer) && pointer.current !== ref) {
+      const stored = await tx.objectStore('snapshots').getKey(ref);
+      if (stored && pointer && matches(pointer, device) && pointer.siteKey === selected.board.siteKey && valid(target, pointer) && pointer.current !== ref) {
         const previous = typeof pointer.current === 'string' ? pointer.current : pointer.previous;
         await pointers.put({ ...pointer, current: ref, previous, display: selected.display }, id);
         currentRef = ref;

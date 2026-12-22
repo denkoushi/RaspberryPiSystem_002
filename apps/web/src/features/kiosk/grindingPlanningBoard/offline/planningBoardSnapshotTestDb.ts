@@ -26,8 +26,12 @@ export function mockSnapshotDb() {
       objectStore(name: keyof typeof staged) {
         const map: Map<string, unknown> = staged[name];
         return {
-          get: async (id: string) => structuredClone(map.get(id)),
+          get: async (id: string) => {
+            if (lost.has(id)) { aborted = true; throw new DOMException('Failed to read large IndexedDB value', 'UnknownError'); }
+            return structuredClone(map.get(id));
+          },
           getAllKeys: async () => Array.from(map.keys()),
+          getKey: async (id: string) => map.has(id) ? id : undefined,
           put: async (value: unknown, id: string) => { beforePut(name); map.set(id, structuredClone(value)); },
           delete: async (id: string) => map.delete(id)
         };
@@ -66,9 +70,19 @@ export function mockSnapshotDb() {
     },
     close: vi.fn()
   };
-  const snapshotDb = { transaction, close: vi.fn() };
+  // Chromium fails the whole transaction which reads a damaged value.
+  const lost = new Set<string>();
+  const stores: Record<string, Map<string, unknown>> = { snapshots, lastDisplayed };
+  const snapshotDb = {
+    transaction, close: vi.fn(),
+    get: async (name: string, id: string) => {
+      if (lost.has(id)) throw new DOMException('Failed to read large IndexedDB value', 'UnknownError');
+      return structuredClone(stores[name].get(id));
+    },
+    getAllKeys: async (name: string) => Array.from(stores[name].keys())
+  };
   vi.mocked(openDB).mockImplementation(async (name) =>
     (name === 'kiosk-planning-board-outbox' ? outboxDb : snapshotDb) as unknown as Awaited<ReturnType<typeof openDB>>);
   const current = () => snapshots.get([...lastDisplayed.values()][0]!.current)!;
-  return { snapshots, lastDisplayed, transaction, beforePut, current, digest };
+  return { snapshots, lastDisplayed, lost, transaction, beforePut, current, digest };
 }

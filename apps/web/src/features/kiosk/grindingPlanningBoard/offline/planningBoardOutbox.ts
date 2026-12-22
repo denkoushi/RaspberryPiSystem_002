@@ -1,10 +1,13 @@
 import { grindingPlanningBoardLaneKey, classifyPlanningBoardConflict, PLANNING_BOARD_OPERATION_LEDGER_RETENTION_MS } from '@raspi-system/shared-types';
 import { openDB } from 'idb';
 
+import { reportKioskException } from '../../errorTelemetry';
+
 import { acceptPiece, advancePiece, pieceOverlap, pieceVersions, structural, type PieceData, type PieceResult } from './planningBoardOutboxPieces';
 import { acceptAdvanced, pruneTestBars, projectAdvanced, resolveAliases, sameItemExceptRank, type AdvancedData } from './planningBoardOutboxTestBars';
 import { jstArrivalDate, project, sameScope, scopeKey, type BaseQuery, type Confirmed } from './planningBoardProjection';
 import { MAX_REBUILDS, stamp, operationTime, readTimes, reportDecision, type Decision, resolveBoardOperation } from './planningBoardResolution';
+import { isLostValue } from './planningBoardStoredRead';
 
 import type {
   PlanningPairRecord, GrindingPlanningBoardTestBar, GrindingPlanningBoardBar as BoardBar, GrindingPlanningBoardResponse as Board, GrindingPlanningBoardOverridesResponse, PlanningBoardExpectedVersions,
@@ -217,14 +220,27 @@ export function createPlanningBoardOutbox(devicePartition: string, options: {
   });
   // One record per device keeps sequence allocation, accepted operations and
   // recovery boards in a single serializable IndexedDB transaction.
+  async function load(retry = true): Promise<OutboxDB['devices']['value'] | undefined> {
+    try { return await (await db).get('devices', devicePartition); }
+    catch (error) {
+      if (!isLostValue(error)) throw error;
+      if (retry) {
+        await new Promise(resolve => setTimeout(resolve, 1000));
+        return load(false);
+      }
+      // A record damaged by a power cut never becomes readable. Start over instead of blocking every later operation.
+      reportKioskException('window_error', new Error('Planning board outbox lost'));
+      await (await db).put('devices', empty(), devicePartition);
+    }
+  }
   async function read() {
-    const data = await (await db).get('devices', devicePartition);
+    const data = await load();
     if (!data || Array.isArray(data)) return empty();
     // Older seiban edits have no explicit process. Discard them before projection or replay.
     return data.operations.every(validProcess) ? data : commit();
   }
   async function commit(update?: (data: OutboxData) => void) {
-    const tx = (await db).transaction('devices', 'readwrite');
+    const tx = (await db).transaction('devices', 'readwrite', { durability: 'strict' });
     try {
       const data = (await tx.store.get(devicePartition)) ?? empty();
       if (Array.isArray(data)) throw new Error('Invalid outbox');
