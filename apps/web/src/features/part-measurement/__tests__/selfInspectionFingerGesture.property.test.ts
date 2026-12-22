@@ -157,6 +157,21 @@ it('keeps oscillating agent drags bounded with negligible steady drift', () => {
   }
 });
 
+it.each([15, 20, 30])('does not creep towards a drag while a trembling pinch is held at %i fps', (fps) => {
+  for (const hz of [8, 10, 12]) for (const phase of [0, 1, 2, 3, 4, 5]) {
+    const gesture = createSelfInspectionFingerGesture();
+    const xs = Array.from({ length: fps * 10 }, (_, i) => {
+      const capturedAt = i * 1000 / fps;
+      const x = 0.5 + 0.008 * Math.sin(2 * Math.PI * hz * i / fps + phase);
+      const hand = handLandmarks({ x, y: 0.5 }, { 0: { x, y: 0.7 }, 17: { x: x + 0.2 } });
+      return gesture({ landmarks: [hand], worldLandmarks: [], handedness: [], handednesses: [], capturedAt },
+        capturedAt, false)!;
+    }).filter((hit) => hit.pinching).map((hit) => hit.x);
+    expect(xs.length).toBeGreaterThan(fps * 8);
+    expect(Math.max(...xs) - Math.min(...xs)).toBeLessThan(8);
+  }
+});
+
 it('reaches the same spring position and velocity at 16 and 33 ms render intervals', () => {
   const coord = fc.integer({ min: 0, max: 3840 });
   fc.assert(fc.property(coord, coord, coord, (start, first, second) => {

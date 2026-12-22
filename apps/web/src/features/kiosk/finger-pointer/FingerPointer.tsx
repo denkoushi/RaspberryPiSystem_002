@@ -24,6 +24,8 @@ type FingerInput = {
   board: RefObject<Board | null>;
 };
 
+const EMPTY_REUSE_RADIUS = 8;
+const EMPTY_REUSE_MS = 250;
 const FingerContext = createContext<FingerInput | null>(null);
 
 export function useFingerInput() {
@@ -96,6 +98,7 @@ function FingerPointer({ deviceId, board, onStop }: {
   const armTimer = useRef(0);
   const armed = useRef<{ target: HTMLElement; at: number } | null>(null);
   const readyAt = useRef(0);
+  const emptyNear = useRef<{ x: number; y: number; at: number } | null>(null);
 
   const pending = useRef<{ target: HTMLElement | null; locked: boolean } | null>(null);
   const shown = useRef<{ target: HTMLElement; rect: DOMRect; armed: boolean; locked: boolean } | null>(null);
@@ -129,6 +132,7 @@ function FingerPointer({ deviceId, board, onStop }: {
     pending.current = null;
     if (!target) {
       if (!box.hidden) box.hidden = true;
+      shown.current = null;
       return;
     }
     const rect = target.getBoundingClientRect();
@@ -272,13 +276,25 @@ function FingerPointer({ deviceId, board, onStop }: {
     const now = performance.now();
     const listener = board.current;
     const root = listener?.root ?? null;
-    const hit = gesture(result, now, !!root, (x, y, current, sticky) => fingerTarget(x, y, current, root, { sticky }),
+    const hit = gesture(result, now, !!root, (x, y, current, sticky) => {
+      // 近くの的の探索は重いので、速く動く間と、直前に何も無かった場所のそばでは省く。
+      const miss = emptyNear.current;
+      const nearby = result.capturedAt === undefined || (sticky !== false &&
+        !(miss && now - miss.at < EMPTY_REUSE_MS && Math.hypot(x - miss.x, y - miss.y) < EMPTY_REUSE_RADIUS));
+      const target = fingerTarget(x, y, current, root, { sticky, nearby });
+      if (target) emptyNear.current = null;
+      else if (nearby) emptyNear.current = { x, y, at: now };
+      return target;
+    },
       `${route}:${listener?.scope ?? ''}`);
     const m = motion.current;
     if (!hit) {
       if (gesture.keepingMotion() && m.active) {
         // 欠落時もばねは実測目標まで進める。
-        if (m.predict && !m.request) m.request = requestAnimationFrame(step);
+        if (m.predict && !m.request) {
+          m.drawnAt = now;
+          m.request = requestAnimationFrame(step);
+        }
         m.predict = false;
         m.vx = m.vy = 0;
         window.clearTimeout(missTimer.current);

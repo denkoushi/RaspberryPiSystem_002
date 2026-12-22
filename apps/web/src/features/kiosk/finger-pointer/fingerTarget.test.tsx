@@ -67,6 +67,7 @@ it('snaps to the nearest edge up to 32px and ignores covered controls', () => {
   expect(fingerTarget(53, 30, null, null)).toBe(b);
   expect(fingerTarget(126, 30, null, null)).toBe(b);
   expect(fingerTarget(127, 30, null, null)).toBeNull();
+  expect(fingerTarget(53, 30, null, null, { nearby: false })).toBeNull();
   at.mockReturnValue(document.body);
   expect(fingerTarget(30, 30, a, null)).toBeNull();
 });

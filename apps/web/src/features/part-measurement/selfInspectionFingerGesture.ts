@@ -61,6 +61,8 @@ const STILL_LOCK_MS = 110;
 const STILL_WINDOW_SPEED = 0.015;
 const TARGET_STILL_ENTER_RADIUS = 0.008;
 const TARGET_STILL_EXIT_RADIUS = 0.012;
+// つまんだ位置からここまでは倍率を一定にする。震えで倍率が変わると、止めていてもずれてドラッグに化けるため。
+const PRESS_STEADY_RADIUS = 0.02;
 const TARGET_STILL_LOCK_MS = 85;
 const TARGET_STILL_WINDOW_SPEED = 0.06;
 export const RECOVERY_MS = 150;
@@ -73,6 +75,7 @@ function alpha(hz: number, dt: number) {
   return 1 / (1 + 1000 / (2 * Math.PI * hz * dt));
 }
 
+// 実機の手の記録(320px幅・約19コマ/秒)で決めた値。下限1Hzは静止時の震え、速さの項は動かし始めの遅れを抑える。
 function axisCutoff(axisSpeed: number) {
   return 1 + 6 * axisSpeed + 150 * Math.max(0, axisSpeed - 0.05) ** 2;
 }
@@ -216,6 +219,7 @@ export function createSelfInspectionFingerGesture() {
   let stillSince = 0;
   let locked = false;
   let draggingPinch = false;
+  let pressBase: Point3 | null = null;
   let waitForOpen = false;
   let pinchLow = 1;
   let previousNormal: [number, number, number] | null = null;
@@ -402,7 +406,8 @@ export function createSelfInspectionFingerGesture() {
       approach = undefined;
       if (aim) {
         position = { x: aim.x, y: aim.y };
-        target = aim.target;
+        // 速く動く間は近くの的を探していないので、戻した位置で探し直す。
+        target = aim.target ?? (agent ? resolveTarget?.(position.x, position.y, null) ?? null : null);
       }
     }
     pinchLow = pinching ? Math.min(pinchLow, ratio) : ratio;
@@ -468,7 +473,7 @@ export function createSelfInspectionFingerGesture() {
           stabilizer.reset(base);
         } else {
           const stabilized = stabilizer.step(base, dt);
-          moveAgent(position, stabilized, screenScale);
+          moveAgent(position, locked ? { ...stabilized, speed: 0 } : stabilized, screenScale);
           slow = stabilized.speed < 0.18;
         }
         previousBase = base;
@@ -502,9 +507,16 @@ export function createSelfInspectionFingerGesture() {
       }
     }
     if (agent && pinching) {
-      if (pinchStart) draggingPinch = true;
+      if (pinchStart) {
+        draggingPinch = true;
+        pressBase = base;
+      }
       if (pinchStart || !draggingPinch) stabilizer.reset(base);
-      else moveAgent(position, stabilizer.step(base, dt), screenScale);
+      else {
+        const stabilized = stabilizer.step(base, dt);
+        if (pressBase && distance2d(base, pressBase) > PRESS_STEADY_RADIUS) pressBase = null;
+        moveAgent(position, pressBase ? { ...stabilized, speed: 0 } : stabilized, screenScale);
+      }
       previousBase = base;
     }
     if (pinchEnd) draggingPinch = false;

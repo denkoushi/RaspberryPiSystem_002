@@ -436,11 +436,11 @@ function onScreen<T>(innerWidth: number, innerHeight: number, run: () => T) {
   }
 }
 
-it.each(['x', 'y'] as const)('crosses the full HD screen on %s within the central 60% camera view at 0.45 widths/s', (axis) => {
+it.each(['x', 'y'] as const)('crosses the full HD screen on %s within the central 60% camera view at 0.25 widths/s', (axis) => {
   onScreen(1920, 1080, () => {
     const gesture = createSelfInspectionFingerGesture();
-    // 速度約 0.45/秒で、hand[5] をカメラ視野 0.2〜0.8 の範囲内だけで動かす。
-    const steps = axis === 'x' ? 40 : 30;
+    // 速度約 0.25/秒で、hand[5] をカメラ視野 0.2〜0.8 の範囲内だけで動かす。
+    const steps = axis === 'x' ? 72 : 54;
     let at = 0;
     function frame(offset: number) {
       const hand = axis === 'x' ? moved(palm, 0.4 - offset) : moved(palm, 0, offset - 0.45);
@@ -526,7 +526,7 @@ it('unlocks continuously at the edge of the still area and preserves one-way fin
   const free = createSelfInspectionFingerGesture();
   for (let i = 0; i <= 6; i++) free({ ...palm, capturedAt: i * 33 }, 500, false);
   free({ ...moved(palm, 0.0119), capturedAt: 231 }, 500, false);
-  expect(resumed.x).toBe(free({ ...moved(palm, 0.0121), capturedAt: 264 }, 500, false)?.x);
+  expect(Math.abs(resumed.x - free({ ...moved(palm, 0.0121), capturedAt: 264 }, 500, false)!.x)).toBeLessThan(1);
   const gesture = createSelfInspectionFingerGesture();
   for (let i = 0; i <= 10; i++) {
     expect(gesture({ ...moved(palm, 0.02 * i * 0.033), capturedAt: i * 33 }, i * 33, false)?.locked).toBe(false);

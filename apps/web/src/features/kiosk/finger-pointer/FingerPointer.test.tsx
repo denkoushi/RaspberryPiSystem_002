@@ -609,3 +609,18 @@ it('discards a queued agent outline on navigation', () => {
   wait(32);
   expect(outline).not.toBeVisible();
 });
+
+it('reuses an empty search near the same place, then searches again after it expires', () => {
+  target = document.body;
+  wait(301);
+  frame(1, 0.5, false, 0);
+  expect(at.mock.calls.length).toBeGreaterThan(16);
+  at.mockClear();
+  wait(33);
+  frame(1, 0.5, false, 33);
+  expect(at.mock.calls.length).toBeLessThan(5);
+  at.mockClear();
+  wait(250);
+  frame(1, 0.5, false, 66);
+  expect(at.mock.calls.length).toBeGreaterThan(16);
+});
