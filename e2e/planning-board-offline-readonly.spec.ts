@@ -64,6 +64,7 @@ function apiData(path: string, revision: number) {
     case 'targets': return { selfClientId: null, targets: [] };
     case 'resource-capacity': return { dailyHoursByResource: {}, runsThroughBreaksResources: [] };
     case 'resource-minutes': return { values: [], ownSourceResourceCds: [] };
+    case 'same-model-resource-groups': return { siteKey: 'site-1', groups: [], resources: [], settingsVersion: 0 };
     case 'd-schedule-minutes': return { rows: [] };
     case 'resource-uptime': return { endDate: null, days: 30, resources: [] };
     case 'resources': return { resources: ['305'], resourceNameMap: {} };

@@ -53,3 +53,7 @@ export function createPlanningBoardWriteGate(
   return gate;
 }
 export const passThroughPlanningBoardWriteGate = createPlanningBoardWriteGate(() => true, () => 0, () => undefined);
+
+export function isPlanningBoardWriteBlocked(frozen: boolean, gate: Pick<PlanningBoardWriteGate, 'canAcceptLocal'>) {
+  return frozen && !gate.canAcceptLocal();
+}

@@ -8,7 +8,7 @@ import { PlanningBoardUnitSplitButton } from './PlanningBoardUnitSplitButton';
 import { usePlanningBoardGantt } from './usePlanningBoardGantt';
 
 const mocks = vi.hoisted(() => ({
-  mutate: vi.fn(), mutateAsync: vi.fn().mockResolvedValue(undefined), pending: false, frozen: false, offline: false,
+  mutate: vi.fn(), mutateAsync: vi.fn().mockResolvedValue(undefined), local: false, pending: false, frozen: false, offline: false,
   attempt: vi.fn().mockReturnValue(true), run: vi.fn((save: () => Promise<unknown>) => save()), refresh: vi.fn().mockResolvedValue(undefined)
 }));
 vi.mock('../../../../api/hooks', () => ({
@@ -18,15 +18,17 @@ vi.mock('../../../../api/hooks', () => ({
   useUpdateKioskGrindingPlanningBoardResourceCapacity: () => ({ mutate: mocks.mutate, mutateAsync: mocks.mutateAsync, isPending: mocks.pending, isError: false })
 }));
 vi.mock('../offline/planningBoardOfflineQueries', () => ({
-  useOfflineResourceMinutes: () => ({ data: undefined }), useOfflineResourceCapacity: () => ({ data: undefined })
+  useOfflineSameModelGroups: () => ({ data: undefined }),
+  useOfflineResourceMinutes: () => ({ data: { settingsVersion: 3, siteKey: 's', ownSourceResourceCds: [], values: [] } }),
+  useOfflineResourceCapacity: () => ({ data: { settingsVersion: 7, dailyHoursByResource: {}, runsThroughBreaksResources: [] } })
 }));
 vi.mock('../offline/planningBoardOfflineContext', async original => ({
   ...await original<typeof import('../offline/planningBoardOfflineContext')>(),
-  usePlanningBoardOffline: () => ({ frozen: mocks.frozen, enabled: mocks.offline,
-    gate: { attempt: mocks.attempt, run: mocks.run }, refreshRead: mocks.refresh })
+  usePlanningBoardOffline: () => ({ localOperationEnabled: mocks.local, frozen: mocks.frozen, enabled: mocks.offline,
+    gate: { canAcceptLocal: () => mocks.local, attempt: mocks.attempt, run: mocks.run }, refreshRead: mocks.refresh })
 }));
 afterEach(() => {
-  vi.clearAllMocks(); mocks.pending = false; mocks.frozen = false; mocks.offline = false; mocks.attempt.mockReturnValue(true); localStorage.clear();
+  vi.clearAllMocks(); mocks.local = false; mocks.pending = false; mocks.frozen = false; mocks.offline = false; mocks.attempt.mockReturnValue(true); localStorage.clear();
 });
 
 it.each([
@@ -88,4 +90,25 @@ it('uses the offline gate and refreshes board, load and capacity after saving', 
   expect(mocks.run).toHaveBeenCalledOnce();
   expect(mocks.mutateAsync).toHaveBeenCalledWith({ resourceCd: '305', unitSplitEnabled: true });
   expect(mocks.mutate).not.toHaveBeenCalled();
+});
+
+it('routes all local capacity controls and source changes through durable writes while frozen', () => {
+  mocks.local = mocks.frozen = mocks.offline = true;
+  const saveSettings = vi.fn().mockResolvedValue(undefined);
+  const { result } = renderHook(() => usePlanningBoardGantt({ ...productionFixture(1, 1).options,
+    enabled: true, preferenceScope: 'settings', saveSettings }));
+  act(() => {
+    result.current.changeCapacity('305', 10);
+    result.current.changeBreaks('305', true);
+    result.current.changeUnitSplit('305', true);
+    result.current.changeMinutesSource([{ resourceCd: '305', source: 'own' }]);
+  });
+  expect(saveSettings.mock.calls.flatMap(([requests]) => requests.map((r: { payload: object }) => r.payload))).toEqual([
+    { resourceCd: '305', dailyHours: 10, expectedSettingsVersion: 7 },
+    { resourceCd: '305', runsThroughBreaks: true, expectedSettingsVersion: 7 },
+    { resourceCd: '305', unitSplitEnabled: true, expectedSettingsVersion: 7 },
+    { resourceCd: '305', source: 'own', expectedSettingsVersion: 3 }
+  ]);
+  expect(mocks.mutate).not.toHaveBeenCalled();
+  expect(mocks.mutateAsync).not.toHaveBeenCalled();
 });

@@ -17,6 +17,7 @@ const mocks = vi.hoisted(() => ({
     productionScheduleOrderAssignment: { findMany: vi.fn() },
     productionScheduleGrindingPlanningBoardResourceCapacity: { findMany: vi.fn() },
     productionScheduleGrindingPlanningBoardResourceMinutesSource: { findMany: vi.fn() },
+    productionScheduleGrindingPlanningBoardSettingsVersion: { findUnique: vi.fn() },
     productionScheduleGrindingPlanningBoardResourcePartMinutes: { findMany: vi.fn() },
     productionScheduleGrindingPlanningBoardResourcePartOpMinutes: { findMany: vi.fn() },
     productionScheduleSessakuPieceHistory: { findUnique: vi.fn(), upsert: vi.fn() },

@@ -1,5 +1,7 @@
 import { boardTarget } from '@raspi-system/shared-types';
-import { recordChanges } from './grinding-planning-board/target-changes.js';
+
+import { assertSettingsVersion, bumpSettings, expectedSettingsVersion, lockSettings, readSettingsVersion, type VersionClient } from './grinding-planning-board/settings-version.js';
+import { laterChanges, recordChanges } from './grinding-planning-board/target-changes.js';
 import { BoardRevisionError } from './grinding-planning-board/board-revision-error.js';
 import { boardTransaction, setRevision, type BoardOperation } from './grinding-planning-board/board-transaction.js';
 import { readSameModelResourceGroups, sameModelResourceCds, representativeResourceCd } from './same-model-resource-resolver.js';
@@ -26,6 +28,7 @@ export const resourcePartOpMinutesSchema = z.object({
 });
 export const resourceMinutesSourceSchema = z.object({
   resourceCd: resourceCdSchema,
+  expectedSettingsVersion,
   source: z.enum(['original', 'own'])
 });
 export const resourcePartMinutesExpectedSchema = z.object({
@@ -40,6 +43,7 @@ export const resourcePartMinutesSchema = z.object({
   perUnitMinutes: z.number().finite().min(0).max(100000).nullable(),
   setupMinutes: z.number().int().min(0).max(100000),
   expectedOpIds: z.array(z.string()).max(20).optional(),
+  expectedSettingsVersion,
   expectedMinutes: resourcePartMinutesExpectedSchema.optional(),
   ops: z.array(resourcePartOpMinutesSchema).max(20).optional()
 }).refine((value) => !value.ops || new Set(value.ops.map((op) => op.opNo)).size === value.ops.length,
@@ -68,13 +72,14 @@ function resolveOperations(
   return nextOps;
 }
 
-type MinutesClient = Pick<Prisma.TransactionClient,
+type MinutesClient = VersionClient & Pick<Prisma.TransactionClient,
   'productionScheduleGrindingPlanningBoardResourceMinutesSource' | 'productionScheduleGrindingPlanningBoardResourcePartMinutes' | 'productionScheduleSameModelResourceGroup'>;
 
 export async function getGrindingPlanningBoardResourceMinutes(
   params: { siteKey: string }, client: MinutesClient = prisma
 ): Promise<GrindingPlanningBoardResourceMinutesResponse> {
   const where = { csvDashboardId: PRODUCTION_SCHEDULE_DASHBOARD_ID, siteKey: params.siteKey };
+  const settingsVersion = await readSettingsVersion(client, params.siteKey, 'resource_minutes_source');
   const [sources, values, groups] = await Promise.all([
     client.productionScheduleGrindingPlanningBoardResourceMinutesSource.findMany({
       where, select: { resourceCd: true }, orderBy: { resourceCd: 'asc' }
@@ -85,21 +90,25 @@ export async function getGrindingPlanningBoardResourceMinutes(
     }),
     readSameModelResourceGroups(params.siteKey, client)
   ]);
-  return { siteKey: params.siteKey, sameModelResourceGroups: groups,
+  return { settingsVersion, siteKey: params.siteKey, sameModelResourceGroups: groups,
     ownSourceResourceCds: [...new Set(sources.flatMap((row) => sameModelResourceCds(groups, row.resourceCd)))],
     values: values.flatMap((value) => representativeResourceCd(groups, value.resourceCd) === value.resourceCd
       ? sameModelResourceCds(groups, value.resourceCd).map((resourceCd) => ({ ...value, resourceCd })) : []) };
 }
 
 export async function updateGrindingPlanningBoardResourceMinutesSource(
-  params: GrindingPlanningBoardResourceMinutesSourceRequest & { siteKey: string }
+  params: GrindingPlanningBoardResourceMinutesSourceRequest & { siteKey: string }, operation?: BoardOperation
 ): Promise<GrindingPlanningBoardResourceMinutesResponse> {
   const { resourceCd, source } = resourceMinutesSourceSchema.parse(params);
-  await prisma.$transaction(async (tx) => {
+  return boardTransaction(operation, async tx => {
     await acquireFkojunstStatusMailCriticalTransactionLock(tx);
+    await lockSettings(tx, params.siteKey, 'resource_minutes_source', operation, params.expectedSettingsVersion);
     const groups = await readSameModelResourceGroups(params.siteKey, tx);
     const resourceCds = sameModelResourceCds(groups, resourceCd);
     const key = { csvDashboardId: PRODUCTION_SCHEDULE_DASHBOARD_ID, siteKey: params.siteKey };
+    const own = await tx.productionScheduleGrindingPlanningBoardResourceMinutesSource.findMany({ where: { ...key, resourceCd: { in: resourceCds } } });
+    await recordChanges(tx, params.siteKey, 'resource-minutes/source', resourceCds
+      .filter(cd => own.some(row => row.resourceCd === cd) !== (source === 'own')).map(cd => boardTarget('minutes-source', cd)));
     if (source === 'original') {
       await tx.productionScheduleGrindingPlanningBoardResourceMinutesSource.deleteMany({ where: { ...key, resourceCd: { in: resourceCds } } });
     } else for (const resourceCd of resourceCds) {
@@ -107,8 +116,9 @@ export async function updateGrindingPlanningBoardResourceMinutesSource(
         where: { csvDashboardId_siteKey_resourceCd: { ...key, resourceCd } }, create: { ...key, resourceCd, source }, update: { source }
       });
     }
+    await bumpSettings(tx, params.siteKey, 'resource_minutes_source', operation);
+    return getGrindingPlanningBoardResourceMinutes(params, tx);
   });
-  return getGrindingPlanningBoardResourceMinutes(params);
 }
 
 function minutesRevision(value: MinutesSnapshot | null) {
@@ -124,39 +134,43 @@ export function requireMinutesExpectation(body: unknown) {
 export async function updateGrindingPlanningBoardResourcePartMinutes(
   params: GrindingPlanningBoardResourcePartMinutesRequest & { siteKey: string }, operation?: BoardOperation
 ): Promise<GrindingPlanningBoardResourceMinutesResponse> {
-  if (operation) {
-    requireMinutesExpectation(params);
-    return boardTransaction(operation, async tx => {
-      const keys = await lockOperationDefinitionPieces(tx, params.fhincd);
-      const result = await saveGrindingPlanningBoardResourcePartMinutes(tx, params, keys, operation);
-      const snapshot = await getGrindingPlanningBoardResourceMinutes(params, tx);
-      const savedOpIds = result.ops.map(o => o.id);
-      return { ...snapshot, savedOpIds, savedOpNos: result.ops.map(o => o.opNo), savedMinutes: result.minutes };
-    });
-  }
+  if (operation) requireMinutesExpectation(params);
   const { fhincd } = resourcePartMinutesSchema.parse(params);
-  const result = await prisma.$transaction(async (tx) => {
+  return boardTransaction(operation, async tx => {
+    await acquireFkojunstStatusMailCriticalTransactionLock(tx);
+    const previousSettingsVersion = await lockSettings(tx, params.siteKey, 'resource_minutes_source');
     const keys = await lockOperationDefinitionPieces(tx, fhincd);
-    return saveGrindingPlanningBoardResourcePartMinutes(tx, params, keys);
-  }, { timeout: 30000, maxWait: 15000 });
-  return { ...await getGrindingPlanningBoardResourceMinutes(params),
-    savedOpIds: result.ops.map((op) => op.id), savedOpNos: result.ops.map((op) => op.opNo), savedMinutes: result.minutes };
+    const result = await saveGrindingPlanningBoardResourcePartMinutes(tx, params, keys, previousSettingsVersion, operation);
+    return { ...await getGrindingPlanningBoardResourceMinutes(params, tx), previousSettingsVersion,
+      savedOpIds: result.ops.map(op => op.id), savedOpNos: result.ops.map(op => op.opNo), savedMinutes: result.minutes };
+  });
 }
 
-/** Caller holds the definition's critical/logical/board/row locks before entering. */
+/** Caller holds lockSettings(resource_minutes_source) and passes its version, plus the definition's critical/logical/board/row locks before entering. */
 export async function saveGrindingPlanningBoardResourcePartMinutes(
   tx: Prisma.TransactionClient,
   params: GrindingPlanningBoardResourcePartMinutesRequest & { siteKey: string },
-  keys: Awaited<ReturnType<typeof lockOperationDefinitionPieces>>, operation?: BoardOperation
+  keys: Awaited<ReturnType<typeof lockOperationDefinitionPieces>>, currentSettingsVersion: number, operation?: BoardOperation
 ) {
   const { resourceCd: requestedResourceCd, fhincd, perUnitMinutes, setupMinutes, ops, expectedOpIds, expectedMinutes } = resourcePartMinutesSchema.parse(params);
+  assertSettingsVersion('resource_minutes_source', currentSettingsVersion, params.expectedSettingsVersion);
   const groups = await readSameModelResourceGroups(params.siteKey, tx);
   const resourceCd = representativeResourceCd(groups, requestedResourceCd);
   const key = { csvDashboardId: PRODUCTION_SCHEDULE_DASHBOARD_ID, siteKey: params.siteKey, resourceCd, fhincd };
-  const enableOwnSource = () => Promise.all(sameModelResourceCds(groups, resourceCd).map((resourceCd) => tx.productionScheduleGrindingPlanningBoardResourceMinutesSource.upsert({
-    where: { csvDashboardId_siteKey_resourceCd: { csvDashboardId: key.csvDashboardId, siteKey: key.siteKey, resourceCd } },
-    create: { csvDashboardId: key.csvDashboardId, siteKey: key.siteKey, resourceCd, source: 'own' }, update: {}
-  })));
+  let previousSettingsVersion: number | undefined;
+  const enableOwnSource = async () => {
+    const targets = sameModelResourceCds(groups, resourceCd).map(cd => boardTarget('minutes-source', cd));
+    // An older edit saves its minutes but leaves a source chosen after it alone.
+    if ((await laterChanges(tx, params.siteKey, targets)).length) return;
+    const { count } = await tx.productionScheduleGrindingPlanningBoardResourceMinutesSource.createMany({
+      data: sameModelResourceCds(groups, resourceCd).map(resourceCd => ({
+        csvDashboardId: key.csvDashboardId, siteKey: key.siteKey, resourceCd, source: 'own'
+      })), skipDuplicates: true
+    });
+    if (!count) return;
+    await recordChanges(tx, params.siteKey, 'resource-minutes/source', targets);
+    previousSettingsVersion = (await bumpSettings(tx, params.siteKey, 'resource_minutes_source', operation)) - 1;
+  };
   const current = await tx.productionScheduleGrindingPlanningBoardResourcePartMinutes.findUnique({
     where: { csvDashboardId_siteKey_resourceCd_fhincd: key }, include: { ops: true }
   });
@@ -170,7 +184,7 @@ export async function saveGrindingPlanningBoardResourcePartMinutes(
     if (minutesRevision(current) !== minutesRevision(minutes) || setRevision(current?.ops.map(o => o.id) ?? []) !== setRevision(ops.map(o => o.id))) {
       await recordChanges(tx, params.siteKey, 'resource-minutes/value', sameModelResourceCds(groups, resourceCd).map(cd => boardTarget('minutes', fhincd, cd)));
     }
-    return { ops, minutes };
+    return { ops, minutes, previousSettingsVersion };
   };
   if (expectedOpIds !== undefined || expectedMinutes !== undefined) {
     const ids = (values: string[]) => JSON.stringify([...new Set(values)].sort());
@@ -207,7 +221,7 @@ export async function saveGrindingPlanningBoardResourcePartMinutes(
       const identicalRetry = legacyMatches && matchesCurrent(intended);
       if (identicalRetry && ops !== undefined) {
         if (perUnitMinutes !== null) await enableOwnSource();
-        return { ops: [...(current?.ops ?? [])].sort((a, b) => a.opNo - b.opNo), minutes: current ? {
+        return { previousSettingsVersion, ops: [...(current?.ops ?? [])].sort((a, b) => a.opNo - b.opNo), minutes: current ? {
           perUnitMinutes: current.perUnitMinutes, setupMinutes: current.setupMinutes,
           ops: current.ops.map(({ opNo, minutes, setupMinutes }) => ({ opNo, minutes, setupMinutes }))
         } : null };

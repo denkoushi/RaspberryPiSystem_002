@@ -110,7 +110,7 @@ export async function mutateSessakuPieceOperationConfiguration(input: Request, d
       definition = { siteKey: params.siteKey, resourceCd: params.resourceCd,
         fhincd: item.fhincd, perUnitMinutes: params.minutes.reduce((sum, value) => sum + value, 0),
         setupMinutes: ops.reduce((sum, op) => sum + (op.setupMinutes ?? 0), 0), ops,
-        expectedOpIds: params.expectedOpIds, expectedMinutes: params.expectedMinutes };
+        expectedSettingsVersion: params.expectedSettingsVersion, expectedOpIds: params.expectedOpIds, expectedMinutes: params.expectedMinutes };
     }
     for (const target of targets) {
       const headId = `piece:${target.id}`;
@@ -147,9 +147,11 @@ export async function mutateSessakuPieceOperationConfiguration(input: Request, d
     }
     // Reconcile against the new intervals: old source ranges may retain obsolete evidence or close a unit too early.
     if (definition) {
-      const saved = await saveGrindingPlanningBoardResourcePartMinutes(tx, definition, c.definitionKeys, params.audit?.boardOperation);
+      if (c.currentSettingsVersion === undefined) throw new Error('Missing minutes source lock');
+      const saved = await saveGrindingPlanningBoardResourcePartMinutes(tx, definition, c.definitionKeys, c.currentSettingsVersion, params.audit?.boardOperation);
       if (params.audit?.boardOperation) {
-        c.resourceMinutes = { ...await getGrindingPlanningBoardResourceMinutes({ siteKey: params.siteKey }, tx),
+        const snapshot = await getGrindingPlanningBoardResourceMinutes({ siteKey: params.siteKey }, tx);
+        c.resourceMinutes = { ...snapshot, previousSettingsVersion: saved.previousSettingsVersion,
           savedOpIds: saved.ops.map(op => op.id), savedOpNos: saved.ops.map(op => op.opNo), savedMinutes: saved.minutes };
       }
     }

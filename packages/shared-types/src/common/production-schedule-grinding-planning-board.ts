@@ -306,6 +306,7 @@ export const GRINDING_PLANNING_BOARD_DEFAULT_RESOURCE_DAILY_HOURS: GrindingPlann
 
 /** 既定値(8時間)以外が保存された資源CDだけを返す。 */
 export interface GrindingPlanningBoardResourceCapacityResponse {
+  settingsVersion?: number;
   dailyHoursByResource: Record<string, GrindingPlanningBoardResourceDailyHours>;
   runsThroughBreaksResources: string[];
   /** 021/022 and stored resources; absent 021/022 default to true, other absent resources to false. */
@@ -321,11 +322,15 @@ export interface ProductionScheduleSameModelResourceGroup {
   resourceCds: string[];
 }
 export interface ProductionScheduleSameModelResourceGroupsResponse {
+  settingsVersion?: number;
+  resourceMinutes?: GrindingPlanningBoardResourceMinutesResponse;
   siteKey: string;
   groups: ProductionScheduleSameModelResourceGroup[];
   resources: Array<{ resourceCd: string; resourceName: string }>;
 }
 export interface GrindingPlanningBoardResourceMinutesResponse {
+  settingsVersion?: number;
+  previousSettingsVersion?: number;
   siteKey?: string;
   sameModelResourceGroups?: ProductionScheduleSameModelResourceGroup[];
   ownSourceResourceCds: string[];

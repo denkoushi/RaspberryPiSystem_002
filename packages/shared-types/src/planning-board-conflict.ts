@@ -11,12 +11,12 @@ export type PlanningBoardConflictDetails = {
 };
 
 const stale = new Set([
-  'STALE_SESSAKU_PIECES', 'OPERATION_SET_CHANGED', 'RESOURCE_MINUTES_CHANGED',
+  'STALE_PLANNING_BOARD_SETTINGS', 'STALE_SESSAKU_PIECES', 'OPERATION_SET_CHANGED', 'RESOURCE_MINUTES_CHANGED',
   'STALE_PLANNING_BOARD', 'STALE_PLANNING_BOARD_ITEM', 'STALE_PLANNING_BOARD_LANE',
   'STALE_PLANNING_BOARD_ORDER', 'STALE_TEST_BAR', 'STALE_PLANNING_DUE_SCOPE', 'STALE_PLANNING_PAIRS', 'STALE_PLANNING_BOARD_MOUNT', 'STALE_PLANNING_BOARD_COMPLETION', 'SOURCE_ITEM_MISSING'
 ]);
 const business = new Set([
-  'COMPLETED_PIECE', 'INVALID_ITEM_ID', 'INVALID_PIECE_OP_BOUNDARY', 'LATER_PROCESS_PIECE_COMPLETED',
+  'SAME_MODEL_MINUTES_CONFLICT', 'COMPLETED_PIECE', 'INVALID_ITEM_ID', 'INVALID_PIECE_OP_BOUNDARY', 'LATER_PROCESS_PIECE_COMPLETED',
   'LATER_PROCESS_PIECE_LOCKED', 'OPERATION_MINUTES_MISMATCH', 'OPERATION_NUMBER_LIMIT', 'OPERATION_SETUP_MISMATCH',
   'OPERATION_SPLIT_IN_USE', 'PIECE_NOT_UNIT', 'PIECE_OPERATION_COMPLETED', 'PIECE_OPERATION_NOT_CONFIGURED',
   'PIECE_OP_SPLITS_EXIST', 'PIECE_QUANTITY_CONFLICT', 'PIECE_REFERENCED', 'SESSAKU_PIECES_CREATE_DISABLED', 'UNSUPPORTED_PIECE_PARENT',
@@ -37,7 +37,7 @@ export const BOARD_OPERATED_AT = 'x-planning-board-operated-at';
 export type BoardTargetTimes = { siteKey: string; serverTime: number; times: Record<string, number> };
 export type BoardField = 'order' | 'resourceCd' | 'mountedResourceCd' | 'due' | 'specialDue' | 'entered' | 'pin'
   | 'completion' | 'arrival' | 'first-process-arrival' | 'mount-timing' | 'checks' | 'alternate'
-  | 'pair' | 'test-bar' | 'piece' | 'minutes' | 'due-scope';
+  | 'pair' | 'test-bar' | 'piece' | 'minutes' | 'due-scope' | 'capacity' | 'minutes-source' | 'same-model';
 export const boardTarget = (field: BoardField, id: string, group?: string) => JSON.stringify([field, group, id]);
 
 export function testBarFields(bar: import('./common/production-schedule-grinding-planning-board.js').GrindingPlanningBoardTestBar) {
