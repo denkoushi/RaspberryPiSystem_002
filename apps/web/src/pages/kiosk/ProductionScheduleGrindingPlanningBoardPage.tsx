@@ -179,7 +179,7 @@ export function PlanningBoardPage() {
   const invalidateBoard = () => { void queryClient.invalidateQueries({ ...planningBoardDataQueries, refetchType: 'none' }); };
   const refreshLoad = () => offline.enabled ? loadQuery.refetch() : queryClient.invalidateQueries({ queryKey: productionScheduleQueryKeys.grindingPlanningBoardLoadAll });
   const writeQueue = usePlanningBoardWriteQueue({
-    localBase, dueSource, invalidateBoard, scope: `${rankScopeKey}:${dueSource}`,
+    localBase, dueSource, invalidateBoard, refreshLoad, scope: `${rankScopeKey}:${dueSource}`,
     items: data?.items ?? EMPTY_ITEMS, order: data?.registeredFseibans ?? EMPTY_ORDER,
     alternatePartKeys: data?.alternatePartKeys, uncheckedFseibans: data?.uncheckedFseibans ?? data?.excelNonMachineFseibans ?? EMPTY_ORDER,
     sourceRevision, snapshotId: response?.snapshotId, laneRevisions: data?.laneRevisions,

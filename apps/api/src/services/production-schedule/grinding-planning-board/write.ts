@@ -1,6 +1,6 @@
 import { advanceVersion } from './seiban-write.js';
 import { changedOverrideValues, changedRankOverride, writeRankOverrides, type NextOverride } from './override-batch-write.js';
-import { resourceSeibanOrder, assertLaneRevisions, planningBarResource, savedPlanningLaneRevisions } from './lane-revisions.js';
+import { activePlanningItem, resourceSeibanOrder, assertLaneRevisions, planningBarResource, savedPlanningLaneRevisions } from './lane-revisions.js';
 import { savedItemsWithLaterBars } from './saved-items.js';
 import { readOverrideLanes, type CheckedLanes } from './override-lanes.js';
 import { GRINDING_PLANNING_BOARD_RESOURCE_ORDER_ITEM_LIMIT, planningBoardRankBand, savedPlanningBoardAlternateRank } from '@raspi-system/shared-types';
@@ -419,10 +419,15 @@ export async function updateGrindingPlanningBoardResourceOrder(params: {
 export async function updateGrindingPlanningBoardResourceOrderBulk(params: {
   siteKey: string;
 } & GrindingPlanningBoardResourceOrderBulkRequest, op?: BoardOperation): Promise<GrindingPlanningBoardResourceOrderResponse> {
-  return saveGrindingPlanningBoardResourceOrderBulk(params, undefined, op);
+  return (await saveGrindingPlanningBoardResourceOrderBulk(params, undefined, op)).result;
 }
 
-export async function updateGrindingPlanningBoardResourceMove(params: { siteKey: string } & GrindingPlanningBoardResourceMoveRequest, op?: BoardOperation): Promise<GrindingPlanningBoardResourceOrderResponse> {
+type ResourceOrderSave = {
+  result: GrindingPlanningBoardResourceOrderResponse;
+  prepareLane?: () => { saved: CurrentProjection; resource: string; rows: GrindingPlanningBoardItem[] };
+};
+
+export async function saveGrindingPlanningBoardResourceMove(params: { siteKey: string } & GrindingPlanningBoardResourceMoveRequest, op?: BoardOperation): Promise<ResourceOrderSave> {
   const member = params.items.find((item) => item.itemId === params.move.itemId);
   if (!member || member.itemRevision !== params.move.itemRevision || member.overrideVersion !== params.move.overrideVersion) {
     throw new ApiError(400, '移動するアイテムを同じリビジョンで並び順に含めてください', undefined, 'INVALID_RESOURCE_ORDER_ITEMS');
@@ -431,11 +436,11 @@ export async function updateGrindingPlanningBoardResourceMove(params: { siteKey:
 }
 
 async function saveGrindingPlanningBoardResourceOrderBulk(params: { siteKey: string } & GrindingPlanningBoardResourceOrderBulkRequest,
-  move?: GrindingPlanningBoardResourceMoveRequest['move'], op?: BoardOperation): Promise<GrindingPlanningBoardResourceOrderResponse> {
+  move?: GrindingPlanningBoardResourceMoveRequest['move'], op?: BoardOperation): Promise<ResourceOrderSave> {
   assertWritablePlanningItemIds(params.items.map((item) => item.itemId));
   const resource = resourceOrderLaneCd(params.resourceCd);
   if (!move && (params.items.some((item) => item.itemId.startsWith('test:')) || await hasPlanningTestBars(params.siteKey, resource))) {
-    return op ? reorderPlanningTestBarLane(params, op) : reorderPlanningTestBarLane(params);
+    return { result: await (op ? reorderPlanningTestBarLane(params, op) : reorderPlanningTestBarLane(params)) };
   }
   const itemIds = params.items.map((item) => item.itemId);
   if (itemIds.length < 1 || itemIds.length > GRINDING_PLANNING_BOARD_RESOURCE_ORDER_ITEM_LIMIT || new Set(itemIds).size !== itemIds.length) {
@@ -450,6 +455,7 @@ async function saveGrindingPlanningBoardResourceOrderBulk(params: { siteKey: str
     ? [...movePieceKeys, ...await prisma.productionScheduleSessakuPieceSet.findMany({ where: { csvDashboardId: PRODUCTION_SCHEDULE_DASHBOARD_ID, fseiban: { in: stateOrder(await getOrCreateState(params.siteKey, prisma)) }, pieces: { some: {} } } })]
     : await readLivePieceKeys(prisma, [...sourceRows.values()]);
   const excluded = new Set(await readScheduleSourceExcludedFseibans(params.scheduleSource));
+  let prepareLane: ResourceOrderSave['prepareLane'];
   try {
     const result = await boardTransaction(op, async (client) => {
       await acquireSessakuPieceLogicalLocks(client, pieceKeys);
@@ -515,14 +521,26 @@ async function saveGrindingPlanningBoardResourceOrderBulk(params: { siteKey: str
         changedRankOverride(params.siteKey, current.overrides, itemId, current.byItemId.get(itemId)?.parentItemId, index + 1, pins.get(itemId)) ?? []);
       const overrides = await writeRankOverrides(client, current.overrides, changed);
       const projected = projectCurrentItems(current, overrides);
-      return { sourceRevision: boardRevision(state),
+      const result = { sourceRevision: boardRevision(state),
         laneRevisions: params.laneRevisions && savedPlanningLaneRevisions(current, projected.values(), testBars, resources, params.laneCategory),
         items: savedItemsWithLaterBars(projected, itemIds) };
+      if (!move || !params.laneRevisions || resource == null || testBars.length) return result;
+      prepareLane = () => {
+        const ids = new Set(itemIds);
+        const active = !params.laneCategory || params.laneCategory === 'all' ? activePlanningItem(state, policy) : undefined;
+        for (const item of projected.values()) {
+          if (resources.includes(planningBarResource(item)) && !excluded.has(item.fseiban) && (!active || active(item))) ids.add(item.itemId);
+        }
+        const rows = savedItemsWithLaterBars(projected, [...ids]);
+        return { saved: { ...current, overrides }, resource, rows };
+      };
+      return result;
     });
-    return result ?? (op ? reorderPlanningTestBarLane(params, op) : reorderPlanningTestBarLane(params));
+    if (result) return { result, prepareLane };
   } catch (error) {
     rethrowWriteConflict(error, 'STALE_PLANNING_BOARD', undefined, { uniqueViolation: true });
   }
+  return { result: await (op ? reorderPlanningTestBarLane(params, op) : reorderPlanningTestBarLane(params)) };
 }
 
 export { saveSeibanOrderInTransaction, updateGrindingPlanningBoardSeibanChecks, updateGrindingPlanningBoardSeibanOrder } from './seiban-write.js';

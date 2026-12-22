@@ -835,7 +835,7 @@ describeIntegration('grinding planning board service real Postgres integration',
     // Restore exactly the same fixture and versions, then exercise the atomic path.
     await db().productionScheduleGrindingPlanningBoardOverride.deleteMany({ where: { siteKey: fixture.siteKey } });
     await db().productionScheduleGrindingPlanningBoardOverride.createMany({ data: before });
-    const { updateGrindingPlanningBoardResourceMove } = await import('../grinding-planning-board/write.js');
+    const { updateGrindingPlanningBoardResourceMove } = await import('../grinding-planning-board/resource-move.js');
     const atomic = await updateGrindingPlanningBoardResourceMove({ siteKey: fixture.siteKey, scheduleSource,
       sourceRevision: board.sourceRevision, move: { ...ref(moved), resourceCd: '581' }, items: [ref(neighbour), ref(moved)] });
     expect(atomic.items).toEqual(legacy.items);
@@ -858,7 +858,7 @@ describeIntegration('grinding planning board service real Postgres integration',
     const ref = (item: GrindingPlanningBoardItem) => ({ itemId: item.itemId, itemRevision: item.itemRevision, overrideVersion: item.version });
     const move = { ...ref(moved), resourceCd: '581', ...(failure === 'moveRevision' ? { itemRevision: 'stale' } : {}),
       ...(failure === 'version' ? { overrideVersion: moved.version + 1 } : {}) };
-    const { updateGrindingPlanningBoardResourceMove } = await import('../grinding-planning-board/write.js');
+    const { updateGrindingPlanningBoardResourceMove } = await import('../grinding-planning-board/resource-move.js');
     const before = await db().productionScheduleGrindingPlanningBoardOverride.findMany({ where: { siteKey: fixture.siteKey } });
     await expect(updateGrindingPlanningBoardResourceMove({ siteKey: fixture.siteKey,
       sourceRevision: failure === 'board' ? 'stale' : board.sourceRevision, move,

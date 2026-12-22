@@ -75,7 +75,7 @@ vi.mock('../../../../services/production-schedule/leaderboard/leaderboard-part-f
   buildLeaderboardFooterChipsByPartKeyForScheduleRows: mocks.processChips
 }));
 
-vi.mock('../../../../services/production-schedule/grinding-planning-board/write.js', () => ({ updateGrindingPlanningBoardResourceMove: mocks.updateResourceMove }));
+vi.mock('../../../../services/production-schedule/grinding-planning-board/resource-move.js', () => ({ updateGrindingPlanningBoardResourceMove: mocks.updateResourceMove }));
 vi.mock('../../../../services/production-schedule/grinding-planning-board/mount-auto-completion.js', () => ({ updatePlanningBoardMountTiming: mocks.updateMountTiming, alignPlanningBoardMountTiming: mocks.alignMountTiming }));
 
 vi.mock('../../../../services/production-schedule/grinding-planning-board.service.js', () => ({
@@ -1128,6 +1128,19 @@ describe('resource move route', () => {
       expect(response.json()).toEqual(result);
       expect(mocks.updateResourceMove).toHaveBeenCalledExactlyOnceWith({ ...payload, siteKey: 'site-a' });
       expect(mocks.rewarm).toHaveBeenCalledOnce();
+    } finally { await app.close(); }
+  });
+  it.each([true, false, undefined])('allows skipping a cut board read only with unchanged counting starts (%s)', async changed => {
+    const app = await createApp(async () => ({ id: 'device-1' }));
+    const items = [{ ...item, effectiveResourceCd: '581' },
+      { itemId: 'left', mountedResourceCd: '305', countingStartedAt: null }];
+    mocks.updateResourceMove.mockResolvedValueOnce({ sourceRevision: 'board', completeLaneItems: true, items });
+    mocks.alignMountTiming.mockResolvedValueOnce(changed);
+    try {
+      const response = await app.inject({ method: 'PUT', url: '/kiosk/production-schedule/grinding-planning-board/resource-move',
+        payload: { ...payload, laneCategory: 'cutting', laneRevisions: { '305': 'a'.repeat(64), '581': 'b'.repeat(64) } } });
+      expect(response.statusCode).toBe(200);
+      expect(response.json()).toEqual({ sourceRevision: 'board', items, ...(changed === false ? { completeLaneItems: true } : {}) });
     } finally { await app.close(); }
   });
   it.each([null, '305'])('keeps the mount the screen saw (%s) on the move', async (expectedMountedResourceCd) => {

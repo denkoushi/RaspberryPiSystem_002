@@ -54,6 +54,16 @@ it('discards stored seiban edits without a process before projecting or replayin
   expect(stored!.operations).toEqual([]);
 });
 
+it('accepts moved display rows without replacing tests on unrelated lanes during replay', async () => {
+  const unrelated = { itemId: 'test:other', resourceCd: 'Z' };
+  const board = { ...base.board, testBars: [unrelated] as Confirmed['board']['testBars'] };
+  await create().enqueue({ ...base, board, ...move, targetIds: ['i'] });
+  const moved = { ...board.items[0]!, effectiveResourceCd: 'B', itemRevision: 'v1', version: 1, unitRequiredMinutes: 12, arrived: true };
+  send.mockResolvedValueOnce({ sourceRevision: 's0', laneRevisions: { A: 'a1', B: 'b1' }, items: [moved] });
+  await create().replay();
+  expect(stored!.bases[scopeKey(base)]).toMatchObject({ items: [moved], testBars: [unrelated], laneRevisions: { A: 'a1', B: 'b1' } });
+});
+
 it('restores move, mount, completion and undo, then advances only committed references once', async () => {
   await enqueue(move);
   await enqueue(mount);
