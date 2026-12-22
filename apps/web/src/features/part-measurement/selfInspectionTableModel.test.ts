@@ -13,6 +13,7 @@ import {
   buildResourceFilterOptions,
   presentSelfInspectionCandidateRow,
   presentSelfInspectionSessionRow,
+  selfInspectionStageLabel,
   splitIntoBalancedPanes
 } from './selfInspectionTableModel';
 
@@ -165,5 +166,31 @@ describe('self-inspection workflow actions', () => {
     const row = presentSelfInspectionSessionRow(session);
     expect(row.progressLine).toContain('作業者 2/5件 / 検査員 1/5件');
     expect(row.actions.map((action) => action.label)).toEqual(['再開', '検査員測定', '記録確認']);
+  });
+});
+
+describe('selfInspectionStageLabel', () => {
+  it.each([
+    ['0件', { completedEntryCount: 0 }, '未測定'],
+    ['途中', { completedEntryCount: 2 }, '測定中'],
+    ['途中で検査員の測定も始まっている', { completedEntryCount: 2, inspector: 'in_progress' }, '測定中'],
+    ['作業者の測定が済み、検査員が要らない', { completedEntryCount: 5 }, '測定中'],
+    ['検査員がまだ', { completedEntryCount: 5, inspector: 'pending' }, '検査員待ち'],
+    ['検査員も済み', { completedEntryCount: 5, inspector: 'complete' }, '最終判定待ち'],
+    ['公差外の承認待ち', { completedEntryCount: 5, status: 'review_pending' }, '承認待ち']
+  ] as const)('%s', (_name, input, expected) => {
+    const session = makeSelfInspectionSessionDetailForTest({
+      expectedEntryCount: 5,
+      items: [makeSelfInspectionTemplateItemForTest({ id: 'p1', sortOrder: 0 })]
+    });
+    session.status = 'status' in input ? input.status : 'in_progress';
+    session.completedEntryCount = input.completedEntryCount;
+    if ('inspector' in input) {
+      session.recordApprovalRequiredAt = session.startedAt;
+      session.inspectorRemeasurementRequiredAt = session.startedAt;
+      session.inspectorMeasurementState = input.inspector;
+      session.decisionWorkflow = 'INSPECTOR_FINAL_JUDGEMENT';
+    }
+    expect(selfInspectionStageLabel(session)).toBe(expected);
   });
 });

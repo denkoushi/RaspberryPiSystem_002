@@ -18,7 +18,7 @@ import type { PartMeasurementTemplateItemDto } from '../../../features/part-meas
 
 const scan = vi.hoisted(() => ({ text: 'MO:２４１２２１０００９' }));
 const api = vi.hoisted(() => ({
-  employees: vi.fn(), schedule: vi.fn(), sessions: vi.fn(), detail: vi.fn(), authenticate: vi.fn(), autosave: vi.fn(),
+  employees: vi.fn(), resources: vi.fn(), schedule: vi.fn(), sessions: vi.fn(), detail: vi.fn(), authenticate: vi.fn(), autosave: vi.fn(),
   post: vi.fn(), update: vi.fn(), complete: vi.fn()
 }));
 
@@ -46,7 +46,7 @@ vi.mock('../../../api/client', async importOriginal => ({
   getSelfInspectionSession: api.detail,
   getSelfInspectionRegistrationPolicy: async () => ({ requireMeasuringInstrumentTag: false }),
   getKioskProductionSchedule: api.schedule,
-  getKioskProductionScheduleResources: async () => ({ resourceItems: [], resourceNameMap: {} }),
+  getKioskProductionScheduleResources: api.resources,
   authenticateSelfInspectionMeasurementActor: api.authenticate,
   upsertSelfInspectionDraftEntry: api.autosave
 }));
@@ -86,7 +86,7 @@ const scheduleRow = {
   id: 'row', rowData: { ProductNo: session.productNo, FSIGENCD: '581', FHINCD: 'SH-01', FSEIBAN: session.fseiban },
   selfInspectionTemplateId: 'drawing', selfInspectionEntryPath: kioskSelfInspectionSessionPath('one')
 };
-const button = (name: string) => screen.getByRole('button', { name });
+const button = (name: string | RegExp) => screen.getByRole('button', { name });
 const press = (name: string) => fireEvent.click(button(name));
 function List() {
   const [plant, setPlant] = useKioskPlant();
@@ -112,6 +112,7 @@ beforeEach(() => {
   ]);
   api.sessions.mockImplementation(async ({ status }) => ({ sessions: status === 'in_progress'
     ? [session, { ...session, id: 'two', productNo: '2412180031', fhincd: 'AX-02' }] : [] }));
+  api.resources.mockResolvedValue({ resourceItems: [], resourceNameMap: {} });
   api.schedule.mockResolvedValue({ rows: [scheduleRow], hasMore: false });
   api.detail.mockResolvedValue(session);
   api.autosave.mockResolvedValue(draft);
@@ -190,6 +191,28 @@ it('資源ボタンで仕掛中の一覧を絞り、機種名は半角で出す'
   expect(await screen.findByText('SH-01')).toBeInTheDocument();
   press('クリア');
   expect(api.schedule).not.toHaveBeenCalled();
+});
+
+it('一覧の行に資源の名称、状態、測定者、進みを出し、検索しても変わらない', async () => {
+  api.resources.mockResolvedValue({ resourceItems: [], resourceNameMap: { 581: ['横型加工機'] } });
+  api.sessions.mockImplementation(async ({ status }) => ({ sessions: status === 'in_progress' ? [
+    { ...session, completedEntryCount: 2, participantEmployeeNames: ['佐藤', '田中'] },
+    { ...session, id: 'two', productNo: '2412180031', resourceCd: '033' }
+  ] : [] }));
+  mount();
+  const measured = await screen.findByRole('button', { name: /2412210009/ });
+  await waitFor(() => expect(measured).toHaveTextContent('横型加工機'));
+  for (const text of ['測定中', '佐藤 他1', '2/5']) expect(measured).toHaveTextContent(text);
+  const untouched = button(/2412180031/);
+  expect(untouched).toHaveTextContent('未測定');
+  expect(within(untouched).getAllByText('033')).toHaveLength(1);
+  api.schedule.mockResolvedValue({ rows: [{ ...scheduleRow, selfInspectionStatus: 'in_progress' }], hasMore: false });
+  fireEvent.click(screen.getByRole('textbox', { name: '製造order / 製番 / 品番' }));
+  press('S');
+  press('H');
+  await waitFor(() => expect(api.schedule).toHaveBeenCalled());
+  await waitFor(() => expect(screen.getAllByRole('button', { name: /2412210009/ })).toHaveLength(1));
+  for (const text of ['測定中', '佐藤 他1', '2/5']) expect(button(/2412210009/)).toHaveTextContent(text);
 });
 
 it('選択した工場の機械課が0人なら全社員を表示する', async () => {

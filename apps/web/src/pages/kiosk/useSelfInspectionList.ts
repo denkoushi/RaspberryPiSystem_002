@@ -619,7 +619,7 @@ export function useSelfInspectionList(plant: ProductionSchedulePlant, entryPath?
   );
 
   return {
-    handleMovementScan, filteredWipSessions, acceptPartScan, clearWorkInstructions,
+    handleMovementScan, filteredWipSessions, resourceNameMap, acceptPartScan, clearWorkInstructions,
     isIssuingPaper, movementScanArmed, setHidScanTarget, setScanStatus, handleStartMovementScan,
     nameScanArmed, setNameScanArmed, handleStartNameScan, navigate, productNo, productOptions,
     handleProductFilterChange, resourceCd, resourceOptions, handleResourceFilterChange, handleClear,
