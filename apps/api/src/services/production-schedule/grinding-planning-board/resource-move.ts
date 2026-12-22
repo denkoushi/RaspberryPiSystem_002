@@ -7,8 +7,8 @@ import { saveGrindingPlanningBoardResourceMove } from './write.js';
 
 export async function updateGrindingPlanningBoardResourceMove(params: { siteKey: string } & GrindingPlanningBoardResourceMoveRequest, op?: BoardOperation): Promise<GrindingPlanningBoardResourceMoveResponse> {
   const { result, prepareLane } = await saveGrindingPlanningBoardResourceMove(params, op);
-  // The ledger stores only the basic acknowledgement. Never re-project a replay against a later board.
-  if (!prepareLane || op?.replayed) return result;
+  // An operation ID must always get the ledger's response, so only direct saves carry display rows.
+  if (!prepareLane || op) return result;
   try {
     const { saved, resource, rows } = prepareLane();
     const items = await readMovedLaneItems(prisma, params.siteKey, params.laneCategory ?? 'all', saved, resource, rows);

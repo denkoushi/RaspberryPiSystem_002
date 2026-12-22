@@ -285,49 +285,24 @@ describe('atomic resource move with real item projection', () => {
     expect(result.laneRevisions).toEqual(lanes(result.items));
   });
 
-  it.each([false, true])('commits the basic operation reply before reading display rows (failure=%s)', async failure => {
+  it('returns the ledger reply for an operation ID without reading display rows', async () => {
     const { readMovedLaneItems } = await import('../grinding-planning-board/read.js');
-    const { logger } = await import('../../../lib/logger.js');
     const { request } = await guardedMove();
     const op = { siteKey: 'site', clientDeviceId: 'device', operationId: 'move-1', operationType: 'resource-move',
       requestHash: 'hash', routePath: '/resource-move', expected: {}, responseStatus: 200, replayed: false };
     const ledger = mocks.tx.productionScheduleGrindingPlanningBoardOperationLedger;
     mocks.tx.$executeRaw.mockResolvedValueOnce(1); // Operation lock before the rank update.
-    let committed = false;
-    mocks.tx.$transaction.mockImplementationOnce(async callback => {
-      const reply = await callback(mocks.tx);
-      committed = true;
-      return reply;
-    });
-    let readAfterCommit = false;
-    const error = new Error('display unavailable');
-    vi.mocked(readMovedLaneItems).mockImplementationOnce(async (_client, _site, _category, _saved, _resource, items) => {
-      readAfterCommit = committed;
-      if (failure) throw error;
-      return items;
-    });
-    const warn = vi.spyOn(logger, 'warn').mockImplementation(() => {});
-    try {
-      const result = await updateGrindingPlanningBoardResourceMove(request, op);
-      expect(readAfterCommit).toBe(true);
-      expect(overrides.get(itemKey)?.overrideResourceCd).toBe('581');
-      expect(ledger.create).toHaveBeenCalledOnce();
-      const saved = ledger.create.mock.calls[0]![0].data;
-      expect(saved.responseBody).not.toHaveProperty('completeLaneItems');
-      expect(saved.responseBody.items).toHaveLength(2);
-      if (failure) {
-        expect(result).toEqual(saved.responseBody);
-        expect(warn).toHaveBeenCalledExactlyOnceWith({ err: error, siteKey: 'site' }, expect.any(String));
-      } else {
-        expect(result.completeLaneItems).toBe(true);
-        expect(result.items).toHaveLength(3);
-      }
-      ledger.findUnique.mockResolvedValueOnce(saved);
-      mocks.tx.$executeRaw.mockResolvedValueOnce(1);
-      expect(await updateGrindingPlanningBoardResourceMove(request, { ...op })).toEqual(saved.responseBody);
-      expect(readMovedLaneItems).toHaveBeenCalledOnce();
-      expect(ledger.create).toHaveBeenCalledOnce();
-    } finally { warn.mockRestore(); }
+    const result = await updateGrindingPlanningBoardResourceMove(request, op);
+    expect(overrides.get(itemKey)?.overrideResourceCd).toBe('581');
+    expect(ledger.create).toHaveBeenCalledOnce();
+    const saved = ledger.create.mock.calls[0]![0].data;
+    expect(saved.responseBody).not.toHaveProperty('completeLaneItems');
+    expect(result).toEqual(saved.responseBody);
+    ledger.findUnique.mockResolvedValueOnce(saved);
+    mocks.tx.$executeRaw.mockResolvedValueOnce(1);
+    expect(await updateGrindingPlanningBoardResourceMove(request, { ...op })).toEqual(saved.responseBody);
+    expect(readMovedLaneItems).not.toHaveBeenCalled();
+    expect(ledger.create).toHaveBeenCalledOnce();
   });
 
   it('omits the display marker and partial test bars when the origin has a test', async () => {
