@@ -34,7 +34,7 @@ function distance(rect: Bounds, x: number, y: number) {
 }
 
 // ダイアログやスクロール領域の裏側にある要素には吸い付かない。
-export function stillVisible(el: HTMLElement, board: HTMLElement | null, x: number, y: number) {
+export function stillVisible(el: HTMLElement, board: HTMLElement | null, x: number, y: number, topmost = false) {
   const rect = el.getBoundingClientRect();
   if (!available(el, board)) return false;
   const dx = Math.min(5, rect.width / 2);
@@ -43,7 +43,8 @@ export function stillVisible(el: HTMLElement, board: HTMLElement | null, x: numb
     Math.max(rect.left + dx, Math.min(x, rect.right - dx)),
     Math.max(rect.top + dy, Math.min(y, rect.bottom - dy))
   );
-  return !!hit && el.contains(hit);
+  // topmost は、入れ子になった押せる要素の外側を選ばないため。
+  return !!hit && (topmost ? hit.closest(selector) === el : el.contains(hit));
 }
 
 export const SNAP_RADIUS = 32;
@@ -98,10 +99,35 @@ export function magneticCursorPosition(x: number, y: number, target: HTMLElement
   return target ? magneticPoint(x, y, target.getBoundingClientRect(), locked, canCenterSnap(target)) : { x, y };
 }
 
-const offsets = [16, SNAP_RADIUS].flatMap((radius) => Array.from({ length: 8 }, (_, i) => {
-  const angle = i * Math.PI / 4;
-  return { x: radius * Math.cos(angle), y: radius * Math.sin(angle) };
-}));
+// 1点ずつの elementFromPoint は手の検出と同時だと1回2〜3msかかり、周囲を何点も調べると描画が止まる。
+// 押せる要素の位置を短い間だけ控えて計算で絞り、残った候補だけを画面で確かめる。
+const PLACES_MS = 500;
+let places: { at: number; list: { el: HTMLElement; rect: DOMRect }[] } | null = null;
+
+export function forgetPlaces() {
+  places = null;
+}
+
+function nearestTarget(x: number, y: number) {
+  const now = performance.now();
+  if (!places || now - places.at >= PLACES_MS || now < places.at) {
+    const list = [];
+    for (const el of document.querySelectorAll<HTMLElement>(selector)) {
+      const rect = el.getBoundingClientRect();
+      if (rect.width && rect.height) list.push({ el, rect });
+    }
+    places = { at: now, list };
+  }
+  const near = [];
+  for (const { el, rect } of places.list) {
+    const gap = distance(rect, x, y);
+    if (gap <= SNAP_RADIUS) near.push({ el, gap });
+  }
+  near.sort((a, b) => a.gap - b.gap);
+  // 控えた後に動いた・隠れた要素は、今の位置と表示で落とす。
+  return near.find(({ el }) => distance(el.getBoundingClientRect(), x, y) <= SNAP_RADIUS &&
+    stillVisible(el, null, x, y, true))?.el ?? null;
+}
 
 export function fingerTarget(x: number, y: number, current: HTMLElement | null, board: HTMLElement | null, options?: { sticky?: boolean; nearby?: boolean }) {
   const targets = board ? '[data-finger-value]' : selector;
@@ -133,23 +159,7 @@ export function fingerTarget(x: number, y: number, current: HTMLElement | null, 
     return current;
   }
 
-  // 周囲16点の探索はキオスクで1回10ms以上かかる。
-  if (options?.nearby === false) return null;
-
-  let nearest: HTMLElement | null = null;
-  let best = SNAP_RADIUS;
-  const seen = new Set<HTMLElement>();
-  for (const offset of offsets) {
-    const candidate = at(x + offset.x, y + offset.y);
-    if (!candidate || seen.has(candidate)) continue;
-    seen.add(candidate);
-    const gap = distance(candidate.getBoundingClientRect(), x, y);
-    if (gap <= best && available(candidate, board)) {
-      nearest = candidate;
-      best = gap;
-    }
-  }
-  return nearest;
+  return options?.nearby === false ? null : nearestTarget(x, y);
 }
 
 export function isDangerous(target: HTMLElement) {

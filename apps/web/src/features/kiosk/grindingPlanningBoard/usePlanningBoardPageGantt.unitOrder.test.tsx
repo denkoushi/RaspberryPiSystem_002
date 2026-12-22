@@ -6,6 +6,8 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { productionFixture } from './__perf__/fixture';
 import { planningBoardLaneOrder, planningBoardOrderMetrics } from './gantt/planningBoardAutoOrder';
 import { buildForwardPlanningBoardGanttLayout } from './gantt/planningBoardGanttLayout';
+import * as offline from './offline/planningBoardOfflineContext';
+import { createPlanningBoardWriteGate } from './offline/planningBoardWriteGate';
 import { applyOptimisticOverride, planningBoardOverrideResources } from './planningBoardPageModel';
 import { resolveGrindingPlanningBoardResource, sortGrindingPlanningBoardItems } from './sortGrindingPlanningBoardItems';
 import { usePlanningBoardPageGantt } from './usePlanningBoardPageGantt';
@@ -54,7 +56,7 @@ function bandFixture() {
   return { ...input, testBars: [testBar()] };
 }
 function setup(input: ReturnType<typeof fixture> & { testBars?: GrindingPlanningBoardTestBar[]; laneRevisions?: GrindingPlanningBoardLaneRevisions;
-  alternatePartKeys?: string[]; scheduleSource?: Options['scheduleSource'] } = fixture(), pending = new Set<string>()) {
+  category?: Options['category']; alternatePartKeys?: string[]; scheduleSource?: Options['scheduleSource'] } = fixture(), pending = new Set<string>()) {
   const calls: { kind: 'order' | 'override' | 'move'; move?: GrindingPlanningBoardResourceMoveRequest['move']; sourceRevision: string; resourceCd?: string; laneRevisions?: GrindingPlanningBoardLaneRevisions;
     items: (GrindingPlanningBoardOverrideItemRequest | GrindingPlanningBoardResourceOrderBulkRequest['items'][number])[];
     resolve: (value: PlanningBoardWriteResult) => void; reject: (error: Error) => void }[] = [];
@@ -70,10 +72,11 @@ function setup(input: ReturnType<typeof fixture> & { testBars?: GrindingPlanning
   const overrideRef: { current?: Options['enqueueOverrides'] } = {};
   const enqueueOverrides = vi.fn<Options['enqueueOverrides']>((...args) => overrideRef.current!(...args));
   const notify = vi.fn(), onSuccess = vi.fn();
+  const refreshLoad = vi.fn().mockResolvedValue(undefined);
   const refresh = vi.fn().mockResolvedValue({ isError: false });
   const hook = renderHook((props?: { scope: string }) => {
     const queue = usePlanningBoardWriteQueue({ scope: props?.scope ?? 'unit', items: input.items, order: input.seibans,
-      sourceRevision: 'source-0', laneRevisions: input.laneRevisions, refresh, onStart: noop, onSuccess, onError: noop });
+      sourceRevision: 'source-0', laneRevisions: input.laneRevisions, refreshLoad, refresh, onStart: noop, onSuccess, onError: noop });
     const currentItemsRef = useRef(queue.items);
     currentItemsRef.current = queue.items;
     const [preview, setPreview] = useState<OrderPreview | null>(null);
@@ -96,7 +99,7 @@ function setup(input: ReturnType<typeof fixture> & { testBars?: GrindingPlanning
     const [pinMode, setPinMode] = useState(false);
     const page = usePlanningBoardPageGantt({
       focusedFseiban: null, sortedItemsBySeiban: new Map(), view: 'resource', visibleItems: queue.items, ganttItems: queue.items,
-      arrivalFilterEnabled: true, nowMs: new Date('2026-11-11T08:00:00+09:00').getTime(), ganttEnabled: true, allocation: 'alternate', category: 'cutting',
+      arrivalFilterEnabled: true, nowMs: new Date('2026-11-11T08:00:00+09:00').getTime(), ganttEnabled: true, allocation: 'alternate', category: input.category ?? 'cutting',
       data: { resources: input.resources, siteKey: 'test', sourceRevision: 'source-0', testBars: input.testBars, laneRevisions: input.laneRevisions } as Options['data'], registeredFseibans: input.seibans,
       alternatePartKeys: input.alternatePartKeys, bulkReady: true, rankMutationReady: true, writeBlocked: false, writeQueue: queue, orderPreview: preview,
       resourceOrderHistory: history, historyScope: 'unit', currentItemsRef,
@@ -130,7 +133,7 @@ function setup(input: ReturnType<typeof fixture> & { testBars?: GrindingPlanning
         itemRevision: `saved-${index}-${item.itemId}`, version: (request.overrideVersion ?? 0) + 1 }];
     }) }));
   };
-  return { ...hook, calls, saveOrder, saveMove, saveOverrides, enqueueOverrides, acknowledge, notify, refresh, onSuccess };
+  return { ...hook, calls, saveOrder, saveMove, saveOverrides, enqueueOverrides, acknowledge, notify, refreshLoad, refresh, onSuccess };
 }
 beforeEach(() => { selection.resource = '021'; selection.scale = 14; vi.clearAllMocks(); });
 
@@ -674,6 +677,75 @@ describe('unit order preview and writes', () => {
     expect(h.saveOrder).not.toHaveBeenCalled();
     expect(h.notify).toHaveBeenCalledExactlyOnceWith('資源CDは変更済み、順番は未保存', 'error');
     expect(h.onSuccess).not.toHaveBeenCalled();
+  });
+
+  it('refreshes only load on an online offline-enabled grinding terminal and blocks read-only moves', async () => {
+    let online = true;
+    const gate = createPlanningBoardWriteGate(() => online, () => 0, noop);
+    const useOffline = offline.usePlanningBoardOffline;
+    const spy = vi.spyOn(offline, 'usePlanningBoardOffline').mockImplementation(() => ({
+      ...useOffline(), enabled: true, localOperationEnabled: false, gate
+    }));
+    try {
+      const input = { ...fixture(2), category: 'grinding' as const, laneRevisions: { '021': 'a', '022': 'b' } };
+      const h = setup(input);
+      const [first, second] = input.items;
+      act(() => h.result.current.page.moveResourceInGantt(first!, '022', null, 'after'));
+      const moved = { ...first!, effectiveResourceCd: '022', version: first!.version + 1, itemRevision: 'moved' };
+      await act(async () => h.calls[0]!.resolve({ sourceRevision: 'source-0', completeLaneItems: true,
+        laneRevisions: { '021': 'a1', '022': 'b1' }, items: [moved, second!] }));
+      expect(h.refresh).not.toHaveBeenCalled();
+      expect(h.refreshLoad).toHaveBeenCalledOnce();
+      online = false;
+      act(() => gate.close());
+      expect(h.result.current.queue.items[0]).toEqual(moved);
+      act(() => h.result.current.page.moveResourceInGantt(second!, '022', null, 'after'));
+      expect(h.saveMove).toHaveBeenCalledOnce();
+    } finally { spy.mockRestore(); }
+  });
+
+  it('uses both full lanes, drops obsolete unit and mount fields and reads load once after two moves', async () => {
+    const input = { ...fixture(3), laneRevisions: { '021': 'a', '022': 'b' } };
+    input.items[0] = { ...input.items[0]!, mountedResourceCd: '021', mountedPalletNo: 4 };
+    const [first, second, third] = input.items;
+    const h = setup(input);
+    act(() => h.result.current.page.moveResourceInGantt(first!, '022', null, 'after'));
+    act(() => h.result.current.page.moveResourceInGantt(second!, '022', null, 'after'));
+    const moved = { ...first!, version: first!.version + 1, itemRevision: 'first', effectiveResourceCd: '022', requiredMinutes: 75 };
+    delete moved.unitRequiredMinutes;
+    delete moved.mountedResourceCd;
+    delete moved.mountedPalletNo;
+    const origin = { ...third!, arrived: false, mountedResourceCd: '021', mountedPalletNo: 3 };
+    const revisions = { '021': 'a1', '022': 'b1' };
+    await act(async () => h.calls[0]!.resolve({ sourceRevision: 'source-0', completeLaneItems: true,
+      laneRevisions: revisions, items: [moved, second!, origin] }));
+    expect(h.refreshLoad).not.toHaveBeenCalled();
+    expect(h.calls[1]!.laneRevisions).toEqual(revisions);
+    expect(h.calls[1]!.items).toContainEqual(expect.objectContaining({ itemRevision: 'first', overrideVersion: moved.version }));
+    const latest = { '021': 'a2', '022': 'b2' };
+    const next = { ...second!, effectiveResourceCd: '022', itemRevision: 'second', version: second!.version + 1,
+      unitRequiredMinutes: 60, requiredMinutes: 65, setupMinutes: 5 };
+    await act(async () => h.calls[1]!.resolve({ sourceRevision: 'source-0', completeLaneItems: true,
+      laneRevisions: latest, items: [moved, next, origin] }));
+    expect(h.refresh).not.toHaveBeenCalled();
+    expect(h.refreshLoad).toHaveBeenCalledOnce();
+    expect(h.result.current.queue.viewedLaneRevisions()).toEqual(latest);
+    expect(h.result.current.queue.items).toEqual([moved, next, origin]);
+  });
+
+  it.each(['legacy', 'test bars', 'conflict'] as const)('reads the board and load after a move with %s', async reason => {
+    const input = { ...fixture(2), laneRevisions: { '021': 'a', '022': 'b' } };
+    const h = setup({ ...input, testBars: reason === 'test bars' ? [testBar()] : [] });
+    h.refresh.mockResolvedValue({ isError: false, data: { ...input, sourceRevision: 'source-0' } });
+    act(() => h.result.current.page.moveResourceInGantt(input.items[0]!, '022', null, 'after'));
+    await act(async () => {
+      if (reason === 'conflict') h.calls[0]!.reject(Object.assign(new Error(), { isAxiosError: true, response: { status: 409, data: { errorCode: 'STALE_PLANNING_BOARD_LANE' } } }));
+      else h.calls[0]!.resolve({ sourceRevision: 'source-0', laneRevisions: { '021': 'a1', '022': 'b1' },
+        items: [{ ...input.items[0]!, effectiveResourceCd: '022' }] });
+    });
+    expect(h.refresh).toHaveBeenCalledOnce();
+    expect(h.refresh.mock.calls[0]![0]).toBe(true);
+    expect(h.refreshLoad).not.toHaveBeenCalled();
   });
 
   it('saves two queued moves into the same lane with the previous save’s hashes', async () => {

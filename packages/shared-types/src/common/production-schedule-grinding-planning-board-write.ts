@@ -208,6 +208,8 @@ export interface GrindingPlanningBoardResourceMoveRequest {
 }
 
 export interface GrindingPlanningBoardResourceMoveResponse {
+  /** Both guarded lanes were projected with the same display fields as the board read. */
+  completeLaneItems?: true;
   sourceRevision: string;
   laneRevisions?: GrindingPlanningBoardLaneRevisions;
   items: GrindingPlanningBoardItem[];

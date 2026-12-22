@@ -2,7 +2,7 @@ import { reorderAlternatePartKeys } from '@raspi-system/shared-types';
 
 import { applyOptimisticOverride } from '../planningBoardPageModel';
 import { samePlanningBoardReorderBand } from '../planningBoardReorderBand';
-import { resolveGrindingPlanningBoardResource, sortGrindingPlanningBoardItems, sortMixedPlanningBoardLane } from '../sortGrindingPlanningBoardItems';
+import { planningBoardLaneBars, resolveGrindingPlanningBoardResource } from '../sortGrindingPlanningBoardItems';
 
 import { projectPiece } from './planningBoardOutboxPieces';
 import { projectAdvanced } from './planningBoardOutboxTestBars';
@@ -96,14 +96,9 @@ export function project(confirmed: Confirmed, operations: readonly Operation[]):
         const { itemId, targetItemId, placement } = op.payload;
         const source = board.items.find(i => i.itemId === itemId) ?? board.testBars?.find(i => i.itemId === itemId);
         if (!source || source.isCompleted || (source.kind !== 'test' && source.standardHoursMissing)) continue;
-        const resource = resolveGrindingPlanningBoardResource(source, 'alternate');
-        const lane = board.items.filter(i => !i.isCompleted && !i.standardHoursMissing &&
-          resolveGrindingPlanningBoardResource(i, 'alternate') === resource && (source.kind === 'test' ? !i.specialDue : samePlanningBoardReorderBand(i, source)));
-        const tests = board.testBars?.filter(t => !t.isCompleted && !t.deletedAt && t.resourceCd === resource);
-        const ordered = (source.kind === 'test' || !source.specialDue) && tests?.length
-          ? sortMixedPlanningBoardLane([...lane, ...tests])
-          : sortGrindingPlanningBoardItems(lane, board.registeredFseibans, 'resource', 'alternate', board);
-        ids = ordered.map(i => i.itemId).filter(id => id !== itemId);
+        const band = board.items.filter(i => source.kind === 'test' ? !i.specialDue : samePlanningBoardReorderBand(i, source));
+        ids = planningBoardLaneBars(resolveGrindingPlanningBoardResource(source, 'alternate') ?? '未設定', band,
+          source.kind === 'test' || !source.specialDue ? board.testBars : undefined, board.registeredFseibans, board).map(i => i.itemId).filter(id => id !== itemId);
         if (!ids.includes(targetItemId)) continue;
         ids.splice(ids.indexOf(targetItemId) + Number(placement === 'after'), 0, itemId);
       }

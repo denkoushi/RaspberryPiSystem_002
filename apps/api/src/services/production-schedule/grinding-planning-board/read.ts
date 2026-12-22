@@ -31,7 +31,7 @@ import { resolveLeaderboardMaterializedWinnersWithGenerationCache } from '../lea
 import { buildProductionScheduleDashboardBaseWhereWithMaterializedMaxProductNoWinners } from '../row-resolver/max-product-no-winner-materialization.js';
 import { readGrindingPlanningBoardLoadSummary } from '../grinding-planning-board-load-summary.js';
 import { resolveSeibanMachineDisplayNamesBatched } from '../seiban-machine-display-names.service.js';
-import { planningPlantScope, resolveFirstProcessState, type PlanningBoardPlant, DEFAULT_PAGE_SIZE, MAX_PAGE_SIZE, asRowData, isCategoryResource, progressMapToRecord, type DbClient, type PlanningSnapshotPayload, type PlanningSource, type PlanningState, type ReusablePlanningPayload, type RowDetail, type WinnerRow, uniqueFseibans, valueAsString } from './shared.js';
+import { planningPlantScope, resolveFirstProcessState, type PlanningBoardPlant, DEFAULT_PAGE_SIZE, MAX_PAGE_SIZE, asRowData, isCategoryResource, progressMapToRecord, type CurrentProjection, type DbClient, type PlanningSnapshotPayload, type PlanningSource, type PlanningState, type ReusablePlanningPayload, type RowDetail, type WinnerRow, uniqueFseibans, valueAsString } from './shared.js';
 import { attachPlanningBoardCompletionBlinks, readUndismissedMountSeibans } from './mount-write.js';
 import { readOverrides, readPlanningResourceCandidates, readRanks } from './source.js';
 import { readPlanningSource } from './planning-source.js';
@@ -42,11 +42,13 @@ function includesCutting(category: GrindingPlanningBoardCategory): boolean {
   return category === 'cutting' || category === 'all';
 }
 
-async function projectCurrentBoard(params: { missingStandardHoursRows?: readonly MissingStandardHoursBoardRow[]; resourceMinutes: GrindingPlanningBoardResourceMinutesResponse; includePieces?: boolean; dueSource?: BoardDueSource; client: DbClient; siteKey: string; category: GrindingPlanningBoardCategory; view: GrindingPlanningBoardView; state: PlanningState; selectedFseibans?: ReadonlySet<string>; machineNames?: ReadonlyMap<string, string | null>; source: PlanningSource; plantScope: ReturnType<typeof planningPlantScope> }): Promise<{ allItems: GrindingPlanningBoardItem[]; items: GrindingPlanningBoardItem[]; pairPieces?: GrindingPlanningBoardItem[]; load: GrindingPlanningBoardLoad[]; unknownRequiredMinutesCount: number; progress: ReturnType<typeof projectGrindingPlanningBoard>['progress']; policy: Awaited<ReturnType<typeof getResourceCategoryPolicy>>; overrides: Map<string, ProductionScheduleGrindingPlanningBoardOverride>; sourceRows: WinnerRow[]; details: Map<string, RowDetail> }> {
+type SavedLaneProjection = Pick<CurrentProjection, 'state' | 'policy' | 'overrides' | 'ranks' | 'sendaiResourceCds' | 'resourceMinutes' | 'dueSource'>;
+
+async function projectCurrentBoard(params: { saved?: SavedLaneProjection; missingStandardHoursRows?: readonly MissingStandardHoursBoardRow[]; resourceMinutes: GrindingPlanningBoardResourceMinutesResponse; includePieces?: boolean; dueSource?: BoardDueSource; client: DbClient; siteKey: string; category: GrindingPlanningBoardCategory; view: GrindingPlanningBoardView; state: PlanningState; selectedFseibans?: ReadonlySet<string>; machineNames?: ReadonlyMap<string, string | null>; source: PlanningSource; plantScope: ReturnType<typeof planningPlantScope> }): Promise<{ allItems: GrindingPlanningBoardItem[]; items: GrindingPlanningBoardItem[]; pairPieces?: GrindingPlanningBoardItem[]; load: GrindingPlanningBoardLoad[]; unknownRequiredMinutesCount: number; progress: ReturnType<typeof projectGrindingPlanningBoard>['progress']; policy: Awaited<ReturnType<typeof getResourceCategoryPolicy>>; overrides: Map<string, ProductionScheduleGrindingPlanningBoardOverride>; sourceRows: WinnerRow[]; details: Map<string, RowDetail> }> {
   const { source, plantScope } = params;
   const rows = source.rows;
   const [policy, overrides, mounts] = await Promise.all([
-    getResourceCategoryPolicy({ siteKey: params.siteKey }), readOverrides(params.client, params.siteKey),
+    params.saved?.policy ?? getResourceCategoryPolicy({ siteKey: params.siteKey }), params.saved?.overrides ?? readOverrides(params.client, params.siteKey),
     includesCutting(params.category) && rows.length ? params.client.productionScheduleGrindingPlanningBoardMount.findMany({
       select: { itemKey: true, sourceRowId: true, resourceCd: true, palletNo: true, siteKey: true, countingStartedAt: true }
     }) : []
@@ -57,7 +59,7 @@ async function projectCurrentBoard(params: { missingStandardHoursRows?: readonly
     return params.selectedFseibans.has(valueAsString(asRowData(row.rowData), 'FSEIBAN'));
   }).map((row) => row.id);
   const [ranks, resourceCapacity] = await Promise.all([
-    readRanks(params.client, displayRowIds, params.siteKey),
+    params.saved?.ranks ?? readRanks(params.client, displayRowIds, params.siteKey),
     params.includePieces ? getGrindingPlanningBoardResourceCapacity({ siteKey: params.siteKey }, params.client) : undefined
   ]);
   const input: GrindingPlanningBoardProjectionInput = {
@@ -408,6 +410,59 @@ export async function readPlanningItemsWithArrival(page: readonly GrindingPlanni
   });
 }
 
+async function boardPageItems(siteKey: string, page: GrindingPlanningBoardItem[], items: GrindingPlanningBoardItem[],
+  pairPieces: GrindingPlanningBoardItem[] | undefined, partners: ReadonlyMap<string, string>, isGrinding: (cd: string) => boolean,
+  perf: ReturnType<typeof createGrindingPlanningBoardPerformance>) {
+  const isPairMember = (item: GrindingPlanningBoardItem) =>
+    !item.standardHoursMissing && item.processOrder.trim() !== '' && partners.has(item.fhincd.trim())
+    && Boolean(item.originalResourceCd && isGrinding(item.originalResourceCd));
+  const pairItems = partners.size ? items.filter(isPairMember) : [];
+  const splitCounterparts = pairPieces?.filter(isPairMember) ?? [];
+  const splitRowIds = new Set(splitCounterparts.map((item) => item.sourceRowId));
+  const counterpartItems = [...pairItems.filter((item) => !splitRowIds.has(item.sourceRowId)), ...splitCounterparts];
+  const toEnrich = [...pairItems, ...splitCounterparts];
+  const enriched = new Map<string, Awaited<ReturnType<typeof readPlanningItemsWithArrival>>[number]>();
+  // Arrival inputs change independently of the projection snapshot.
+  for (let offset = 0; offset < toEnrich.length; offset += MAX_PAGE_SIZE) {
+    const batch = await readPlanningItemsWithArrival(toEnrich.slice(offset, offset + MAX_PAGE_SIZE), siteKey, perf);
+    for (const item of batch) enriched.set(item.itemId, item);
+  }
+  const waiting = findWaitingPlanningPairItemIds(pairItems.map((item) => enriched.get(item.itemId)!),
+    counterpartItems.map((item) => enriched.get(item.itemId)!), partners);
+  const remaining = await readPlanningItemsWithArrival(page.filter((item) => !enriched.has(item.itemId)), siteKey, perf);
+  for (const item of remaining) enriched.set(item.itemId, item);
+  return page.map((item) => ({ ...enriched.get(item.itemId)!, waitingForPair: waiting.has(item.itemId) }));
+}
+
+/** Keep the saved overrides and ranks even if another write starts while we resolve display-only fields. */
+export async function readMovedLaneItems(client: DbClient, siteKey: string, category: GrindingPlanningBoardCategory,
+  saved: SavedLaneProjection, resource: string, rows: GrindingPlanningBoardItem[]): Promise<GrindingPlanningBoardItem[] | undefined> {
+  const perf = createGrindingPlanningBoardPerformance('grinding-planning-board/resource-move');
+  const plantScope = planningPlantScope(saved.sendaiResourceCds, saved.sendaiResourceCds.has(resource) ? 'sendai' : 'mishima');
+  const fseibans = [...new Set(rows.map(item => item.fseiban))];
+  const [source, names, pairs] = await Promise.all([
+    readPlanningSource({ siteKey, category, fseibans, plantScope }),
+    resolveSeibanMachineDisplayNamesBatched(fseibans),
+    category === 'cutting' ? [] : readPlanningPairs(siteKey)
+  ]);
+  // Progress uses all processes of these parts. A grinding partner can be on a third machine.
+  const partners = planningPairPartners(pairs);
+  const ids = new Set(rows.map(item => item.sourceRowId));
+  const counterparts = new Set(rows.map(item => partners.get(item.fhincd.trim())).filter(Boolean));
+  const projection = await projectCurrentBoard({ client, siteKey, category, view: 'resource', plantScope, saved,
+    state: saved.state, resourceMinutes: saved.resourceMinutes, dueSource: saved.dueSource, includePieces: true,
+    machineNames: new Map(Object.entries(names.machineNames)),
+    source: { ...source, rows: source.rows.filter(row => ids.has(row.id) ||
+      counterparts.has(valueAsString(asRowData(row.rowData), 'FHINCD').trim())) } });
+  const byId = new Map(projection.items.map(item => [item.itemId, item]));
+  // A source or piece change during the read requires the normal board refresh.
+  if (rows.some(row => byId.get(row.itemId)?.itemRevision !== row.itemRevision)) return;
+  const page = rows.map(row => byId.get(row.itemId)!);
+  if (includesCutting(category)) await attachPlanningBoardCompletionBlinks(client, page);
+  return boardPageItems(siteKey, page, projection.items, undefined, partners,
+    cd => resourceProcess(cd, saved.policy) === 'grinding', perf);
+}
+
 export async function getGrindingPlanningBoard(params: PlanningPayloadRequest & { cursor?: number; pageSize?: number; snapshotId?: string }): Promise<GrindingPlanningBoardResponse> {
   if ((params.cursor ?? 0) > 0 && !params.snapshotId) throw new ApiError(400, '続きの cursor には snapshotId が必要です', undefined, 'INVALID_PLANNING_BOARD_CURSOR');
   const perf = createGrindingPlanningBoardPerformance('grinding-planning-board');
@@ -466,26 +521,9 @@ export async function getGrindingPlanningBoard(params: PlanningPayloadRequest & 
   const partners = params.category !== 'cutting' && orderedItems.length
     ? planningPairPartners(await perf.measure('pairs', () => readPlanningPairs(params.siteKey)))
     : new Map<string, string>();
-  const isPairMember = (item: GrindingPlanningBoardItem) =>
-    !item.standardHoursMissing && item.processOrder.trim() !== '' && partners.has(item.fhincd.trim())
-    && Boolean(item.originalResourceCd && payload.resourceCategories?.[item.originalResourceCd] === 'grinding');
-  const pairItems = partners.size ? payload.items.filter(isPairMember) : [];
-  const splitCounterparts = payload.pairPieces?.filter(isPairMember) ?? [];
-  const splitRowIds = new Set(splitCounterparts.map((item) => item.sourceRowId));
-  const counterpartItems = [...pairItems.filter((item) => !splitRowIds.has(item.sourceRowId)), ...splitCounterparts];
-  const toEnrich = [...pairItems, ...splitCounterparts];
-  const enriched = new Map<string, Awaited<ReturnType<typeof readPlanningItemsWithArrival>>[number]>();
-  // Arrival inputs change independently of the projection snapshot.
-  for (let offset = 0; offset < toEnrich.length; offset += MAX_PAGE_SIZE) {
-    const items = await readPlanningItemsWithArrival(toEnrich.slice(offset, offset + MAX_PAGE_SIZE), params.siteKey, perf);
-    for (const item of items) enriched.set(item.itemId, item);
-  }
-  const waiting = findWaitingPlanningPairItemIds(pairItems.map((item) => enriched.get(item.itemId)!),
-    counterpartItems.map((item) => enriched.get(item.itemId)!), partners);
   const page = orderedItems.slice(cursor, cursor + pageSize);
-  const remaining = await readPlanningItemsWithArrival(page.filter((item) => !enriched.has(item.itemId)), params.siteKey, perf);
-  for (const item of remaining) enriched.set(item.itemId, item);
-  const pageWithMaterialArrival = page.map((item) => ({ ...enriched.get(item.itemId)!, waitingForPair: waiting.has(item.itemId) }));
+  const pageWithMaterialArrival = await boardPageItems(params.siteKey, page, payload.items, payload.pairPieces, partners,
+    cd => payload.resourceCategories?.[cd] === 'grinding', perf);
   const minutes = await prisma.productionScheduleDScheduleMinutes.findMany({
     where: { csvDashboardId: PRODUCTION_SCHEDULE_DASHBOARD_ID, fseiban: { in: order } },
     select: { fseiban: true, assignees: true, assigneesKnown: true }
