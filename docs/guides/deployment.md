@@ -296,6 +296,10 @@ PR がこの種類の変更を含むときは、デプロイ影響の表の `Req
    - kiosk ロールで届くのは、`release_kiosk` が `tasks_from` で呼ぶ task(`clamav`、`package-integrity`、`display-self-heal`、`wifi-self-heal`、`usb-audio-input`、`rpi-swap-upgrade`、`resolve-browser`。`ibus` は `--first-install` のときだけ)。`roles/kiosk/tasks/main.yml` が直接持つ物(`firefox-chrome.yml`、`diagnose-ime.yml` など)は今の入口から動かない。
    - 届け方: 手で当てず、`release_kiosk` から呼ぶように直す(#2386、#2408 の方式)。
 7. Pi5 の API・Web に渡す inventory の値: `release_pi5` の環境の束ね(`business-hermes-chat-prepare.yml` など)に足した値だけが届く。新しい値はそこへ足す(#2963 の方式)。`business-hermes-chat-prepare.yml` は、新しい版を入れる反映(`release_pi5_route == 'fresh'`)で、`business_hermes_chat_enabled` が有効なときだけ流れる。
+   - vault(`host_vars/raspberrypi5/vault.yml`)の値だけを変えるときは、暗号化した vault を PR で main に入れ、その commit を標準の反映で流す。image を変えるためだけの変更は要らない。vault だけの commit でも main の CI が API・Web の image を作り直し、image ID が変わるので、反映は `settled` ではなく `fresh` になり、API は新しい側で作り直されて束ねた値を読む。
+   - 実例: 2026-12-14 09:02 JST の反映(#3690)。直前に反映した commit との差は vault と文書だけで、`fresh` の切り替えが行われた。
+   - 手元で vault を書き換えただけで同じ commit を流し直しても届かない。vault は git で配るので Pi5 には古い値のままあり、反映も `settled` になって API を作り直さない。
+   - 反映の後は、API コンテナの env でその値を確かめる(秘密の値は表示しない)。値が無いときは、環境の束ねにその値があるかを先に見る。
 
 ### 今の本番の状態(2026-12-12 確認、読み取りだけ)
 
