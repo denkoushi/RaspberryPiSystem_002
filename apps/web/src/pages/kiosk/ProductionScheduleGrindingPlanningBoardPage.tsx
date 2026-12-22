@@ -174,12 +174,13 @@ export function PlanningBoardPage() {
   const interactionLocked = !scopeReady || Boolean(orderPreview);
   const sourceRevision = data?.sourceRevision ?? '';
   const rankScopeKey = `${data?.siteKey ?? ''}\0${plant}\0${category}\0${scheduleSource}\0${status}`;
+  const writeScope = `${rankScopeKey}:${dueSource}`;
   const rankMutationReady = Boolean(data && data.category === category && data.view === view &&
     boardQuery.hasStableData && !boardQuery.isLoading && !boardQuery.isError && !boardQuery.isPlaceholderData);
   const invalidateBoard = () => { void queryClient.invalidateQueries({ ...planningBoardDataQueries, refetchType: 'none' }); };
   const refreshLoad = () => offline.enabled ? loadQuery.refetch() : queryClient.invalidateQueries({ queryKey: productionScheduleQueryKeys.grindingPlanningBoardLoadAll });
   const writeQueue = usePlanningBoardWriteQueue({
-    localBase, dueSource, invalidateBoard, refreshLoad, scope: `${rankScopeKey}:${dueSource}`,
+    localBase, dueSource, invalidateBoard, refreshLoad, scope: writeScope,
     items: data?.items ?? EMPTY_ITEMS, order: data?.registeredFseibans ?? EMPTY_ORDER,
     alternatePartKeys: data?.alternatePartKeys, uncheckedFseibans: data?.uncheckedFseibans ?? data?.excelNonMachineFseibans ?? EMPTY_ORDER,
     sourceRevision, snapshotId: response?.snapshotId, laneRevisions: data?.laneRevisions,
@@ -570,9 +571,9 @@ export function PlanningBoardPage() {
       pending: writeQueue.pending || arrivalPending || completionPendingItemIds.size > 0 || (offline.outbox?.pendingCount ?? 0) > 0
     }, offline.displayedAt);
   });
-  const scheduleSplitRefresh = usePlanningBoardSplitRefresh(`${rankScopeKey}:${dueSource}`, boardRefreshPaused || offline.frozen, boardQuery.refetch, gantt.unitSplitEnabledByResource);
+  const scheduleSplitRefresh = usePlanningBoardSplitRefresh(writeScope, boardRefreshPaused || offline.frozen, boardQuery.refetch, gantt.unitSplitEnabledByResource);
   const orderReadOnly = category === 'all' || data?.category !== category || allocation === 'original' || interactionLocked;
-  const checks = usePlanningBoardChecks({ scope: `${rankScopeKey}:${dueSource}`, process: category, sourceRevision, registeredFseibans, uncheckedFseibans,
+  const checks = usePlanningBoardChecks({ scope: writeScope, process: category, sourceRevision, registeredFseibans, uncheckedFseibans,
     saveChecks: updateChecks.mutateAsync, onChecked: scheduleSplitRefresh,
     enqueue: (write) => !orderReadOnly && gate.attemptLocal() && !writeBlocked && enqueueWrite(write) });
   const changeSingleResource = (resource: string | null) => { if (resource) setView('resource'); gantt.changeSingleResource(resource); };

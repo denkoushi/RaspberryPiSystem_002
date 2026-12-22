@@ -37,13 +37,18 @@ export function usePlanningBoardChecks(options: Pick<CheckWrite, 'sourceRevision
     const write = planningBoardCheckWrite({ process: options.process, sourceRevision: options.sourceRevision,
       saveChecks: options.saveChecks, onChecked: options.onChecked,
       uncheckedFseibans: current.unchecked, nextUncheckedFseibans, ...change });
-    const settle = () => { current.waiting--; redraw(value => value + 1); };
+    // The queue may report the failure before it returns the refusal, so an edit ends its wait only once.
+    let waiting = localOperationEnabled;
+    const settle = () => {
+      if (!waiting) return;
+      waiting = false; current.waiting--; redraw(value => value + 1);
+    };
+    if (waiting) current.waiting++;
     if (!options.enqueue(localOperationEnabled ? { ...write,
       onSaved: (result, sentLanes) => { settle(); return write.onSaved?.(result, sentLanes); },
       onFailed: settle
-    } : write)) return;
+    } : write)) { settle(); return; }
     current.unchecked = nextUncheckedFseibans;
-    if (localOperationEnabled) current.waiting++;
   };
 
   return {

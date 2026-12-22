@@ -61,6 +61,15 @@ it('keeps unsaved presses while the board draws only the first of them', () => {
   expect(edits()[2]).toEqual([['A', 'B'], ['A']]);
 });
 
+it('follows the board after the queue reports a failure and refuses the edit', () => {
+  const { result, rerender } = board(true);
+  enqueue.mockImplementationOnce(write => { write.onFailed?.(new Error()); return false; });
+  act(() => result.current.toggle('A'));
+  rerender({ unchecked: ['A'] });
+  act(() => result.current.toggle('A'));
+  expect(edits()).toEqual([[['A'], []]]);
+});
+
 it('follows the board again once every press is saved', () => {
   const { result, rerender } = board(true);
   act(() => result.current.toggle('A'));
