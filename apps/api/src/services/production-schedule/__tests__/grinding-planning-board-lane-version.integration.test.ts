@@ -24,6 +24,8 @@ import {
 import { saveGrindingPlanningBoardResourcePartMinutes } from '../grinding-planning-board-resource-minutes.service.js';
 import { replaceMissingStandardHoursProcesses } from '../missing-standard-hours-process.js';
 import { mapToCreateInputs, runSeibanMachineNameSupplementReplacementTransaction } from '../seiban-machine-name-supplement-sync.pipeline.js';
+import { lockSettings } from '../grinding-planning-board/settings-version.js';
+import { acquireFkojunstStatusMailCriticalTransactionLock } from '../fkojunst-status-mail-critical-lock.js';
 import { lockOperationDefinitionPieces } from '../sessaku-pieces/piece-operation-definitions.js';
 import { sessakuPieceKeyFromRow } from '../sessaku-pieces/piece-key.js';
 import { lockSessakuPieceSourceRows, synchronizeSessakuPieceSources } from '../sessaku-pieces/piece-sync.js';
@@ -1374,6 +1376,9 @@ const dependencies: Record<string, { handler: string; unversioned?: string } | {
   ProductionScheduleGrindingPlanningBoardOperationLedger: {
     excluded: 'Idempotency replay ledger and conflict-origin bookkeeping per client operationId; not read by the projection.'
   },
+  ProductionScheduleGrindingPlanningBoardSettingsVersion: {
+    excluded: 'Optimistic-concurrency settings version counter per site and setting scope; projection reads the underlying settings tables.'
+  },
   ProductionScheduleGrindingPlanningBoardTestBarPartName: { excluded: 'Name suggestions; the saved bar name is on TestBar.' },
   ProductionScheduleLoadBalanceClass: { excluded: 'Separate load-balancing settings.' },
   ProductionScheduleLoadBalanceTransferRule: { excluded: 'Separate load-balancing settings.' },
@@ -1706,11 +1711,13 @@ describeDatabase('A3 planning board lane sources (PostgreSQL)', () => {
         ops: { create: { opNo: 2, minutes: 4 } } }
     });
     await expectBumpAndRollback(f, laneKeys(['MAIN', 'NEXT', 'LATER']), async () => {
+      await acquireFkojunstStatusMailCriticalTransactionLock(tx);
+      const currentSettingsVersion = await lockSettings(tx, site.siteKey, 'resource_minutes_source');
       const keys = await lockOperationDefinitionPieces(tx, sourceData.FHINCD);
       const result = await saveGrindingPlanningBoardResourcePartMinutes(tx, {
         siteKey: site.siteKey, resourceCd: '021', fhincd: sourceData.FHINCD,
         perUnitMinutes: 5, setupMinutes: 0, ops: [{ opNo: 2, minutes: 5 }]
-      }, keys);
+      }, keys, currentSettingsVersion);
       expect(result.minutes?.ops).toEqual([{ opNo: 2, minutes: 5, setupMinutes: null }]);
     });
   }));

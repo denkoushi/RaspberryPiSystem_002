@@ -1,7 +1,9 @@
-import { act, fireEvent, render, screen, within, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, renderHook, screen, within, waitFor } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
 
 import { productionFixture } from '../__perf__/fixture';
+import * as offlineContext from '../offline/planningBoardOfflineContext';
+import { LocalPieceBase } from '../usePlanningBoardPieceActions';
 
 import { PlanningBoardResourceMinutesSheet } from './PlanningBoardResourceMinutesSheet';
 
@@ -153,4 +155,62 @@ it('keeps space for the selected part and remove buttons before selection and li
   fireEvent.click(screen.getByText('NO-MODEL').closest('tr')!);
   expect(band).toHaveTextContent('NO-MODEL別の部品');
   expect(band.querySelectorAll('span')).toHaveLength(0);
+});
+
+it('disables minutes edits during regrouping at the same site', () => {
+  const item = { ...productionFixture(1, 1).items[0]!, fhincd: 'F', originalResourceCd: '021', effectiveResourceCd: '021' };
+  const { result } = renderHook(() => offlineContext.usePlanningBoardOffline());
+  const operations = [{ siteKey: 's', operationType: 'same-model-resource-groups' }];
+  const spy = vi.spyOn(offlineContext, 'usePlanningBoardOffline').mockReturnValue({ ...result.current,
+    localOperationEnabled: true, outbox: { operations } as never });
+  try {
+    const sheet = (siteKey: string) => <PlanningBoardResourceMinutesSheet siteKey={siteKey} resourceCd="021" items={[item]} values={[]} disabled={false} />;
+    const view = render(sheet('s'));
+    expect(screen.getByLabelText('F 1台')).toBeDisabled();
+    view.rerender(sheet('other'));
+    expect(screen.getByLabelText('F 1台')).toBeEnabled();
+  } finally { spy.mockRestore(); }
+});
+
+it('enqueues the settings version from the start of a minutes edit', async () => {
+  vi.useFakeTimers();
+  const item = { ...productionFixture(1, 1).items[0]!, fhincd: 'VERSION', originalResourceCd: '021', effectiveResourceCd: '021' };
+  const { result } = renderHook(() => offlineContext.usePlanningBoardOffline());
+  const enqueue = vi.fn();
+  const outbox = { operations: [], enqueue, resourceMinutes: { s: { settingsVersion: 2 } } };
+  const spy = vi.spyOn(offlineContext, 'usePlanningBoardOffline').mockReturnValue({ ...result.current,
+    localOperationEnabled: true, outbox: outbox as never });
+  try {
+    const sheet = () => <LocalPieceBase.Provider value={{ siteKey: 's' } as never}>
+      <PlanningBoardResourceMinutesSheet siteKey="s" resourceCd="021" items={[item]} values={[]} disabled={false} />
+    </LocalPieceBase.Provider>;
+    const view = render(sheet());
+    const input = screen.getByLabelText('VERSION 1台');
+    fireEvent.change(input, { target: { value: '5' } });
+    outbox.resourceMinutes.s.settingsVersion = 3;
+    view.rerender(sheet());
+    fireEvent.change(input, { target: { value: '6' } });
+    await act(async () => vi.advanceTimersByTime(400));
+    expect(enqueue).toHaveBeenCalledWith(expect.objectContaining({ operationType: 'resource-minutes/value',
+      payload: expect.objectContaining({ expectedSettingsVersion: 2, perUnitMinutes: 6 }) }));
+  } finally { spy.mockRestore(); }
+});
+
+it.each([false, true])('uses the minutes snapshot and blocks mismatched group edits (minutes grouped: %s)', grouped => {
+  const item = { ...productionFixture(1, 1).items[0]!, fhincd: 'MISMATCH', originalResourceCd: '022', effectiveResourceCd: '022' };
+  const { result } = renderHook(() => offlineContext.usePlanningBoardOffline());
+  const pair = [{ resourceCds: ['021', '022'] }];
+  const outbox = { operations: [], resourceMinutes: { s: { sameModelResourceGroups: grouped ? pair : [] } },
+    sameModelResourceGroups: { s: { siteKey: 's', resources: [], groups: grouped ? [] : pair } } };
+  const spy = vi.spyOn(offlineContext, 'usePlanningBoardOffline').mockReturnValue({ ...result.current,
+    localOperationEnabled: true, outbox: outbox as never });
+  try {
+    render(<LocalPieceBase.Provider value={{ siteKey: 's' } as never}>
+      <PlanningBoardResourceMinutesSheet siteKey="s" resourceCd="022" items={[item]} disabled={false}
+        values={['021', '022'].map((resourceCd, index) => ({ resourceCd, fhincd: 'MISMATCH', perUnitMinutes: index + 1, setupMinutes: 0 }))} />
+    </LocalPieceBase.Provider>);
+    const input = screen.getByLabelText('MISMATCH 1台');
+    expect(input).toHaveValue(grouped ? 1 : 2);
+    expect(input).toBeDisabled();
+  } finally { spy.mockRestore(); }
 });

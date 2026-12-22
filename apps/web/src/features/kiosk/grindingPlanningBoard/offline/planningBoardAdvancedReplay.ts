@@ -9,11 +9,24 @@ import type { Result } from './planningBoardOutbox';
 import type { GrindingPlanningBoardDueScopeResponse, PlanningBoardAdvancedRequest, GrindingPlanningBoardTestBarMutationResponse, PlanningPairRecord } from '@raspi-system/shared-types';
 
 const path = '/kiosk/production-schedule/grinding-planning-board';
-export async function sendAdvanced(op: (PlanningBoardAdvancedRequest | import('@raspi-system/shared-types').PlanningBoardPieceRequest) & { operationId: string }, sourceRevision: string): Promise<Result> {
+export async function sendAdvanced(op: (import('@raspi-system/shared-types').PlanningBoardSettingsRequest | PlanningBoardAdvancedRequest | import('@raspi-system/shared-types').PlanningBoardPieceRequest) & { operationId: string }, sourceRevision: string): Promise<Result> {
   const config = boardHeaders(op);
   const invalid = new PlanningBoardOutboxInvalidResponseError('未確認の応答');
   const result = { sourceRevision, items: [] };
   switch (op.operationType) {
+    case 'resource-capacity': case 'resource-minutes/source': case 'same-model-resource-groups': {
+      const { data } = await api.put(path + '/' + op.operationType, op.payload, config);
+      if (!Number.isSafeInteger(data?.settingsVersion) || data.settingsVersion < 0) throw invalid;
+      if (op.operationType === 'resource-capacity') {
+        if (!data.dailyHoursByResource || !Array.isArray(data.runsThroughBreaksResources)) throw invalid;
+        return { ...result, capacityResult: data };
+      }
+      const minutesResult = op.operationType === 'resource-minutes/source' ? data : data.resourceMinutes;
+      if (!Array.isArray(minutesResult?.values) || !Array.isArray(minutesResult.ownSourceResourceCds)) throw invalid;
+      if (op.operationType === 'resource-minutes/source') return { ...result, minutesResult };
+      if (!Array.isArray(data.groups) || !Array.isArray(data.resources)) throw invalid;
+      return { ...result, groupsResult: data, minutesResult };
+    }
     case 'piece/completion': case 'piece/op-completion': case 'piece/split': case 'piece/merge':
     case 'piece/ops-split': case 'piece/ops-merge': case 'piece/ops-configure': case 'piece/ops-clear':
     case 'resource-minutes/value': return sendPiece(op, sourceRevision, invalid);

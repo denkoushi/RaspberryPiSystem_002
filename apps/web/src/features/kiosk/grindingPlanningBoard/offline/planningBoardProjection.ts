@@ -21,10 +21,12 @@ export const jstArrivalDate = (createdAt: number) => new Date(createdAt + 9 * 36
 export function project(confirmed: Confirmed, operations: readonly Operation[]): Board {
   const seen = new Set<string>();
   let board = confirmed.board;
-  for (const op of operations.filter(o => sameScope(o, confirmed)).sort((a, b) => a.sequence - b.sequence)) {
+  for (const op of operations.filter(o => o.operationType === 'resource-minutes/source'
+    ? o.siteKey === confirmed.siteKey && o.devicePartition === confirmed.devicePartition : sameScope(o, confirmed)).sort((a, b) => a.sequence - b.sequence)) {
     if (seen.has(op.operationId)) continue;
     seen.add(op.operationId);
-    if ('fhincd' in op.payload) board = projectPiece(board, op);
+    if ('fhincd' in op.payload || op.operationType === 'resource-minutes/source') board = projectPiece(board, op);
+    else if ('expectedSettingsVersion' in op.payload) continue;
     else if (op.operationType === 'seiban-order') {
       const { fseibans, addByDueDate } = op.payload;
       const order = addByDueDate ? [...new Set([...board.registeredFseibans, ...fseibans])] : fseibans;

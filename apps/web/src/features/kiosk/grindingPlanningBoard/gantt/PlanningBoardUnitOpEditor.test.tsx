@@ -4,9 +4,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { api } from '../../../../api/client';
 import { DEFAULT_PLANNING_BOARD_OFFLINE_CONFIG } from '../offline/planningBoardOfflineConfig';
+import * as offlineContext from '../offline/planningBoardOfflineContext';
 import { usePlanningBoardOffline } from '../offline/planningBoardOfflineContext';
 import { PlanningBoardOfflineProvider } from '../offline/PlanningBoardOfflineProvider';
 import { PlanningBoardPiecePopover, PlanningBoardPiecesContext, usePlanningBoardPieceActions } from '../PlanningBoardPiecePopover';
+import { LocalPieceBase } from '../usePlanningBoardPieceActions';
 
 import { planningBoardChainPairs } from './PlanningBoardChainLinks';
 import { ganttBarGeometry } from './planningBoardGanttGeometry';
@@ -282,4 +284,27 @@ it('closes offline configure after the page save while resource minutes are stil
   expect(reads[2]).toHaveBeenCalledTimes(1);
   expect(onPending).toHaveBeenLastCalledWith(false);
   await act(async () => { finish[0]!(); });
+});
+
+it('blocks pending regrouping and freezes the source version when opening the editor', async () => {
+  const { result } = renderHook(() => usePlanningBoardOffline());
+  const enqueue = vi.fn();
+  const operations = [{ siteKey: 's', operationType: 'same-model-resource-groups' }];
+  vi.spyOn(offlineContext, 'usePlanningBoardOffline').mockReturnValue({ ...result.current, localOperationEnabled: true,
+    outbox: { enqueue, operations } as never });
+  const draw = (settingsVersion: number) => <LocalPieceBase.Provider value={{ siteKey: 's' } as never}>
+    <PlanningBoardUnitOpContext.Provider value={{ loading: false, items: [item],
+      minutes: { siteKey: 's', settingsVersion, values: [], ownSourceResourceCds: [] } }}>
+      <PlanningBoardUnitOpEditor item={item} canConfigure disabled={false} onClose={vi.fn()} onFailure={vi.fn()} onPending={vi.fn()} />
+    </PlanningBoardUnitOpContext.Provider>
+  </LocalPieceBase.Provider>;
+  const view = render(draw(3));
+  fireEvent.click(screen.getByText(/工程にする/));
+  expect(enqueue).not.toHaveBeenCalled();
+  operations.length = 0;
+  view.rerender(draw(4));
+  fireEvent.click(screen.getByText(/工程にする/));
+  await waitFor(() => expect(enqueue).toHaveBeenCalledWith(expect.objectContaining({
+    operationType: 'piece/ops-configure', payload: expect.objectContaining({ expectedSettingsVersion: 3 })
+  })));
 });

@@ -9,10 +9,15 @@ import { api } from '../../../../api/http';
 import { applyOptimisticOverride } from '../planningBoardPageModel';
 import { planningBoardLaneBars, resolveGrindingPlanningBoardResource } from '../sortGrindingPlanningBoardItems';
 
+import { isSettings } from './planningBoardOutboxSettings';
+import { readSettings, regroupable, resolveSettings, settingsTargets } from './planningBoardSettingsResolution';
+
 import type { OutboxData } from './planningBoardOutbox';
+import type { LatestSettings, SavedSettings } from './planningBoardSettingsResolution';
 import type { BoardField, BoardTargetTimes, GrindingPlanningBoardBar as Bar, GrindingPlanningBoardResponse as Board,
   PlanningBoardOperation as Operation, GrindingPlanningBoardItemReference as Ref } from '@raspi-system/shared-types';
 
+type BoardPayload = Exclude<Operation, { operationType: 'resource-capacity' | 'resource-minutes/source' | 'same-model-resource-groups' }>['payload'];
 export const MAX_REBUILDS = 10;
 const page = crypto.randomUUID();
 let offset: number | undefined;
@@ -66,8 +71,9 @@ export function reinsert(ids: string[], wanted: string[], moved: string[], befor
   return result;
 }
 
-function targets(op: Operation) {
-  const p = op.payload;
+function targets(op: Operation, latest: LatestSettings) {
+  if (isSettings(op)) return settingsTargets(op, latest);
+  const p = op.payload as BoardPayload;
   if ('expectedMemberships' in p) return p.expectedMemberships.map(e => boardTarget('pair', e.partCode));
   if ('scopeRevision' in p) return [];
   if ('expectedVersion' in p) return ['name','minutes','mount','completion','deleted']
@@ -83,7 +89,7 @@ function targets(op: Operation) {
   return ('itemId' in p ? [p] : op.expected.items).flatMap(row => fields.map(field => boardTarget(field, row.itemId)));
 }
 
-export async function resolveBoardOperation(op: Operation, base: Board, query: NonNullable<OutboxData['baseQueries']>[string] | undefined) {
+export async function resolveBoardOperation(op: Operation, base: Board, query: NonNullable<OutboxData['baseQueries']>[string] | undefined, saved: SavedSettings) {
   const board: Board = await getKioskGrindingPlanningBoardSnapshot({
     category: op.category, scheduleSource: op.scheduleSource, view: base.view, includePieces: base.pieceCapabilities?.includePieces,
     plant: op.plant as import('../../../../api/domains/production-schedule/grinding-planning-board').PlanningBoardPlant, completionFilter: query?.completionFilter as 'all' | 'incomplete',
@@ -91,8 +97,9 @@ export async function resolveBoardOperation(op: Operation, base: Board, query: N
   });
   if (board.siteKey !== op.siteKey || board.category !== op.category || board.view !== base.view || !board.sourceRevision ||
       !Array.isArray(board.items) || !Array.isArray(board.registeredFseibans)) throw new Error('Invalid recovery board');
-  const p = op.payload;
-  const keys = targets(op), times: Record<string, number> = {};
+  const p = op.payload as BoardPayload;
+  const latest = await readSettings(op);
+  const keys = targets(op, latest), times: Record<string, number> = {};
   const due = 'scopeRevision' in p ? await getKioskGrindingPlanningBoardDueDetail(p.fseiban, p.dueSource) : undefined;
   const dates = new Map<string, string | null>([['seiban', due?.alternate?.dueDate ?? null]]);
   for (const d of due?.alternate?.processingTypeDueDates ?? []) dates.set('processing:' + d.processingType, d.dueDate);
@@ -116,8 +123,7 @@ export async function resolveBoardOperation(op: Operation, base: Board, query: N
   for (let i = 0; i < Math.max(keys.length, 1); i += 500) Object.assign(times, await readTimes(op.siteKey, keys.slice(i, i + 500)));
   op.operatedAt ??= operationTime(op.stamp);
   const old = rows(base), now = rows(board);
-  const result: { board: Board; retry: boolean; reason: string; pairs?: NonNullable<OutboxData['pairs']>[string];
-    minutes?: NonNullable<OutboxData['resourceMinutes']>[string] } = { board, retry: false, reason: op.error ?? 'version' };
+  const result: LatestSettings & { board: Board; retry: boolean; reason: string; pairs?: NonNullable<OutboxData['pairs']>[string] } = { ...latest, board, retry: false, reason: op.error ?? 'version' };
   const comparisons: NonNullable<Operation['comparisons']> = [];
   op.comparisons = comparisons;
   const compare = (key: string, matches: boolean, needed = true) => {
@@ -132,7 +138,7 @@ export async function resolveBoardOperation(op: Operation, base: Board, query: N
     compare(key, times[key] == null && !movedBoardIds(before, current).includes(id));
   const expired = op.error === '再送期限超過';
   const invalid = op.error === '未確認の応答';
-  const stopped = invalid || (op.state === 'failed' && !expired && !['401','403','404','408','429'].includes(op.error ?? ''));
+  const stopped = invalid || (op.state === 'failed' && !expired && !regroupable(op) && !['401','403','404','408','429'].includes(op.error ?? ''));
   if ('expectedMemberships' in p) result.pairs = (await getKioskGrindingPlanningBoardPairs()).pairs;
   if ('expectedOpIds' in p) result.minutes = await getKioskGrindingPlanningBoardResourceMinutes();
   if ('expectedMemberships' in p && !Array.isArray(result.pairs)) throw new Error('Invalid pairs');
@@ -163,6 +169,7 @@ export async function resolveBoardOperation(op: Operation, base: Board, query: N
     return result;
   }
   const decide = (): boolean => {
+    if (isSettings(op)) return resolveSettings(op, saved, latest, times, comparisons, compare);
     if ('process' in p) {
       const registered = board.registeredFseibans, alternate = board.alternatePartKeys ?? [];
       const before = p.expectedSeibanOrder ?? base.registeredFseibans;
@@ -240,9 +247,10 @@ export async function resolveBoardOperation(op: Operation, base: Board, query: N
         const minutes = v ? { perUnitMinutes: v.perUnitMinutes, setupMinutes: v.setupMinutes,
           ops: ops.map(i => ({ opNo: i.opNo, minutes: i.minutes, setupMinutes: i.setupMinutes ?? null })) } : null;
         const ids = ops.map(i => i.id!);
-        if (!compare(boardTarget('minutes', p.fhincd, p.resourceCd), equal(minutes, p.expectedMinutes) && equal(ids, p.expectedOpIds))) return false;
+        if (!compare(boardTarget('minutes', p.fhincd, p.resourceCd), equal(minutes, p.expectedMinutes))) return false;
         p.expectedMinutes = minutes;
         p.expectedOpIds = ids;
+        if (p.expectedSettingsVersion !== undefined) p.expectedSettingsVersion = result.minutes!.settingsVersion;
       }
       if ('parentItemId' in p) {
         if ('intent' in p) {
