@@ -9,6 +9,7 @@ import type { GrindingPlanningBoardResponse as Board, GrindingPlanningBoardResou
 
 type Value = Extract<Request, { operationType: 'resource-minutes/value' }>['payload'];
 export type PieceData = {
+  selfMinutesVersionSteps?: Record<string, Record<string, number>>;
   staleBoardParts?: Record<string, Record<string, number>>;
   freshBoardSnapshots?: Record<string, Record<string, number>>;
   resourceMinutes?: Record<string, Minutes>;
@@ -16,7 +17,7 @@ export type PieceData = {
 export type PieceResult = { previousItemRevisions?: Record<string, string>; pieceResult?: SessakuPiecesMutationResponse; minutesResult?: Minutes };
 
 export function pieceVersions(p: Request['payload']) {
-  const minutes = 'expectedOpIds' in p ? { expectedOpIds: p.expectedOpIds, expectedMinutes: p.expectedMinutes } : {};
+  const minutes = 'expectedOpIds' in p ? { expectedSettingsVersion: p.expectedSettingsVersion, expectedOpIds: p.expectedOpIds, expectedMinutes: p.expectedMinutes } : {};
   if (!('parentItemId' in p)) return { items: [], ...minutes };
   const id = 'itemId' in p && p.itemId || ('targetPieceId' in p && p.targetPieceId ? 'piece:' + p.targetPieceId : p.parentItemId);
   return { items: [], ...minutes, expectedPieceSetVersion: p.expectedPieceSetVersion,
@@ -24,6 +25,7 @@ export function pieceVersions(p: Request['payload']) {
 }
 
 export function structural(op: Operation) {
+  if (op.operationType === 'same-model-resource-groups') return true;
   if (op.operationType !== 'resource-minutes/value') return op.operationType.startsWith('piece/') && !op.operationType.endsWith('completion');
   return structuralMinutes(op.payload);
 }
@@ -42,7 +44,7 @@ export function pieceOverlap(a: Operation, b: Operation) {
     ('resourceCd' in x && 'resourceCd' in y && x.resourceCd === y.resourceCd));
 }
 
-function resources(data: Minutes | undefined, cd: string) {
+export function minutesResources(data: Minutes | undefined, cd: string) {
   return data?.sameModelResourceGroups?.find(group => group.resourceCds.includes(cd))?.resourceCds ?? [cd];
 }
 
@@ -57,9 +59,20 @@ export function intended(p: Value) {
 export function projectMinutes(base: Minutes, operations: readonly Operation[]) {
   let data = base;
   for (const op of operations) {
-    if (op.operationType !== 'resource-minutes/value' || op.siteKey !== base.siteKey) continue;
+    if (op.siteKey !== base.siteKey) continue;
+    if (op.operationType === 'same-model-resource-groups') {
+      data = { ...data, sameModelResourceGroups: op.payload.groups };
+      continue;
+    }
+    if (op.operationType === 'resource-minutes/source') {
+      const cds = minutesResources(data, op.payload.resourceCd);
+      data = { ...data, ownSourceResourceCds: op.payload.source === 'own'
+        ? [...new Set([...data.ownSourceResourceCds, ...cds])] : data.ownSourceResourceCds.filter(cd => !cds.includes(cd)) };
+      continue;
+    }
+    if (op.operationType !== 'resource-minutes/value') continue;
     const p = op.payload;
-    const cds = resources(base, p.resourceCd);
+    const cds = minutesResources(data, p.resourceCd);
     const value = intended(p);
     const values = data.values.filter(v => v.fhincd !== p.fhincd || !cds.includes(v.resourceCd));
     if (value) for (const resourceCd of cds) {
@@ -73,6 +86,14 @@ export function projectMinutes(base: Minutes, operations: readonly Operation[]) 
 }
 
 export function projectPiece(board: Board, op: Operation): Board {
+  if (op.operationType === 'resource-minutes/source') {
+    return { ...board, items: board.items.map(item => {
+      if (!op.targetIds.includes(item.effectiveResourceCd ?? item.originalResourceCd ?? '')) return item;
+      const own = op.payload.source === 'own' && item.ownRequiredMinutes != null;
+      const requiredMinutes = own ? item.ownRequiredMinutes : item.originalRequiredMinutes;
+      return { ...item, requiredMinutes, requiredMinutesKnown: requiredMinutes != null, requiredMinutesSource: own ? 'own' : 'original' };
+    }) };
+  }
   if (op.operationType === 'resource-minutes/value') {
     const p = op.payload;
     const value = intended(p);
@@ -130,7 +151,7 @@ export function advancePiece(next: Operation, prior: Operation, result: Result) 
   }
   const data = result.minutesResult;
   if (prior.operationType === 'resource-minutes/value' && 'expectedOpIds' in p && data?.savedOpIds && data.savedMinutes !== undefined &&
-      p.fhincd === prior.payload.fhincd && resources(data, prior.payload.resourceCd).includes(p.resourceCd) && !structural(prior)) {
+      p.fhincd === prior.payload.fhincd && minutesResources(data, prior.payload.resourceCd).includes(p.resourceCd) && !structural(prior)) {
     const before = prior.payload;
     const ids = (values: string[]) => JSON.stringify([...values].sort());
     if (ids(p.expectedOpIds) !== ids(before.expectedOpIds)) return;

@@ -16,7 +16,9 @@ export function usePlanningBoardResourceMinutesWrite(resourceCd: string, fhincd:
     if (!localOperationEnabled) return mutation.mutateAsync(request);
     const { expectedMinutes, expectedOpIds } = request;
     if (!base || !outbox || !expectedOpIds || expectedMinutes === undefined || (siteKey && base.siteKey !== siteKey)) throw new Error('保存できません');
-    const payload = { ...request, expectedMinutes, expectedOpIds };
+    const expectedSettingsVersion = request.expectedSettingsVersion;
+    if (expectedSettingsVersion === undefined) throw new Error('保存中…');
+    const payload = { ...request, expectedMinutes, expectedOpIds, expectedSettingsVersion };
     const structure = structuralMinutes(payload);
     if (structure) setSavingStructure(true);
     try {

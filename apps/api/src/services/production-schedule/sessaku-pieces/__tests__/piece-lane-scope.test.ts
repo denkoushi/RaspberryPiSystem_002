@@ -71,6 +71,7 @@ describe('sessaku affected lane discovery', () => {
         return overrides.filter((o) => o.overrideResourceCd != null);
       }) },
       productionScheduleGrindingPlanningBoardResourceMinutesSource: { findMany: vi.fn().mockResolvedValue([]) },
+      productionScheduleGrindingPlanningBoardSettingsVersion: { findUnique: vi.fn().mockResolvedValue(null) },
       productionScheduleGrindingPlanningBoardResourcePartMinutes: { findMany: vi.fn().mockResolvedValue([]) },
       productionScheduleGrindingPlanningBoardResourceCapacity: { findMany: vi.fn().mockResolvedValue([]) },
       productionScheduleSessakuPieceSet: { findMany: vi.fn().mockResolvedValue([]) },

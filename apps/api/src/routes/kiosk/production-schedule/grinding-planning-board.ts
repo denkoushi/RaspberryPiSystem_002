@@ -193,7 +193,9 @@ export async function registerProductionScheduleGrindingPlanningBoardRoute(
     const { clientDevice } = await deps.requireClientDevice(request.headers['x-client-key']);
     const { siteKey } = deps.resolveLocationScopeContext(clientDevice);
     if (siteKey === 'shared') throw new ApiError(400, '同型機の組には工場を選択してください');
-    return replaceSameModelResourceGroupsForSite(siteKey, kioskSameModelGroupsSchema.parse(request.body));
+    const body = kioskSameModelGroupsSchema.parse(request.body);
+    return saveOrder(request, undefined, siteKey, clientDevice.id, 'same-model-resource-groups', body,
+      (...args) => replaceSameModelResourceGroupsForSite(siteKey, body, ...args));
   });
 
   app.get('/kiosk/production-schedule/grinding-planning-board/resource-minutes', { config: { rateLimit: TERMINAL_ROUTE_RATE_LIMIT } }, async (request) => {
@@ -206,7 +208,8 @@ export async function registerProductionScheduleGrindingPlanningBoardRoute(
     const { clientDevice } = await deps.requireClientDevice(request.headers['x-client-key']);
     const scope = deps.resolveLocationScopeContext(clientDevice);
     const body = resourceMinutesSourceSchema.parse(request.body);
-    return updateGrindingPlanningBoardResourceMinutesSource({ siteKey: scope.siteKey, ...body });
+    return saveOrder(request, undefined, scope.siteKey, clientDevice.id, 'resource-minutes/source', body,
+      (...args) => updateGrindingPlanningBoardResourceMinutesSource({ siteKey: scope.siteKey, ...body }, ...args));
   });
 
   app.put('/kiosk/production-schedule/grinding-planning-board/resource-minutes/value', { config: { rateLimit: TERMINAL_ROUTE_RATE_LIMIT } }, async (request) => {
@@ -227,7 +230,8 @@ export async function registerProductionScheduleGrindingPlanningBoardRoute(
     const { clientDevice } = await deps.requireClientDevice(request.headers['x-client-key']);
     const scope = deps.resolveLocationScopeContext(clientDevice);
     const body = resourceCapacityBodySchema.parse(request.body);
-    return updateGrindingPlanningBoardResourceCapacity({ siteKey: scope.siteKey, ...body });
+    return saveOrder(request, undefined, scope.siteKey, clientDevice.id, 'resource-capacity', body,
+      (...args) => updateGrindingPlanningBoardResourceCapacity({ siteKey: scope.siteKey, ...body }, ...args));
   });
 
   app.get('/kiosk/production-schedule/grinding-planning-board/load', { config: { rateLimit: TERMINAL_ROUTE_RATE_LIMIT } }, async (request) => {

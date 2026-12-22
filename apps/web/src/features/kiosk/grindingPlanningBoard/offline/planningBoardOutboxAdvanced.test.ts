@@ -288,7 +288,7 @@ it('filters unrelated bars on delete and restores a tombstone after reload and a
 const piece = { parentItemId: 'parent', fhincd: 'F', itemRevision: 'v1', expectedPieceSetVersion: 1 };
 const item = { ...piece, itemId: 'i' };
 const done = { ...item, pieceId: 'p', intent: 'complete' as const };
-const minutes = { resourceCd: 'A', fhincd: 'F', perUnitMinutes: 4, setupMinutes: 2, expectedMinutes: null, expectedOpIds: [] };
+const minutes = { expectedSettingsVersion: 0, resourceCd: 'A', fhincd: 'F', perUnitMinutes: 4, setupMinutes: 2, expectedMinutes: null, expectedOpIds: [] };
 const changes: PlanningBoardOperationRequest[] = [
   { operationType: 'piece/split', payload: { ...piece, quantities: [1, 1] } },
   { operationType: 'piece/merge', payload: { ...piece, pieceIds: ['p', 'q'], itemRevisions: { i: 'v1' } } },

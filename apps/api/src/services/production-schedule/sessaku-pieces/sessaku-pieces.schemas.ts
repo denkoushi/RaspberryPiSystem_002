@@ -38,6 +38,7 @@ export const sessakuPieceOpsConfigureSchema = sessakuPieceOpsMergeSchema.extend(
   minutes: z.array(z.number().finite().positive().max(100000)).min(1).max(6)
     .refine((values) => values.reduce((sum, value) => sum + value, 0) <= 100000),
   expectedOpIds: z.array(z.string()).max(20),
-  expectedMinutes: resourcePartMinutesExpectedSchema
+  expectedMinutes: resourcePartMinutesExpectedSchema,
+  expectedSettingsVersion: version.optional()
 });
 export const sessakuPieceOpsClearSchema = sessakuPieceOpsMergeSchema.extend({ scope: z.enum(['piece', 'set']) });

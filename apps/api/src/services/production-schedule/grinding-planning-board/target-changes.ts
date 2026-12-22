@@ -25,6 +25,16 @@ export async function recordChanges(tx: Prisma.TransactionClient, site: string, 
     WHERE "PlanningBoardTargetChange"."operatedAt" < EXCLUDED."operatedAt"`;
 }
 
+/** Which of these targets already carry a change made after the edit being saved. */
+export async function laterChanges(tx: Prisma.TransactionClient, site: string, keys: string[]) {
+  const operatedAt = actor.getStore()?.operatedAt;
+  if (!operatedAt || !keys.length) return [];
+  const rows = await tx.$queryRaw<{ targetKey: string }[]>`
+    SELECT "targetKey" FROM "PlanningBoardTargetChange"
+    WHERE "siteKey" = ${site} AND "targetKey" = ANY(${keys}::text[]) AND "operatedAt" > ${operatedAt}`;
+  return rows.map(row => row.targetKey);
+}
+
 export function orderChanges(before: GrindingPlanningBoardBar[], after: string[], hint?: string[], pins?: Map<string, boolean | undefined>) {
   const ids = before.map(i => i.itemId);
   const moved = movedBoardIds(ids, after, hint);

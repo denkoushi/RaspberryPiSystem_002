@@ -1,4 +1,6 @@
 import { boardTarget } from '@raspi-system/shared-types';
+
+import { lockSettings } from '../grinding-planning-board/settings-version.js';
 import { recordChanges } from '../grinding-planning-board/target-changes.js';
 import { assertRevision, capturePieceRevisions, pieceTransaction, stalePiece } from './piece-operation-ledger.js';
 import { timed, readProjectionSource, readCuttingBoards, projection, readLaneScope } from './piece-projection.js';
@@ -218,7 +220,7 @@ export async function runAutoUnitSplitLot<T>(work: () => Promise<T>): Promise<T>
 async function operate(params: { laneCategory?: SessakuPieceCompletionRequest['laneCategory']; verifyMount?: MountCompletionGuard; lockOperationDefinition?: boolean; dueSource?: 'excel' | 'scaw'; siteKey: string; parentItemId: string; expectedPieceSetVersion: number; audit?: PieceAuditContext; autoUnitSplit?: boolean; deadline?: number; discoverUnsplitLater?: boolean | ((set: Awaited<ReturnType<typeof readSessakuPieceSet>>) => boolean) }, action: (tx: Prisma.TransactionClient, context: {
   resourceMinutes?: SessakuPiecesMutationResponse['resourceMinutes']; key: SessakuPieceLogicalKey; winner: NonNullable<Awaited<ReturnType<typeof findSessakuPieceWinner>>>;
   set: Awaited<ReturnType<typeof readSessakuPieceSet>>; current: Awaited<ReturnType<typeof projection>>;
-  definitionKeys: SessakuPieceLogicalKey[]; external: boolean; plannedQuantity: number | null; sites: string[]; later: LaterProcess[];
+  currentSettingsVersion?: number; definitionKeys: SessakuPieceLogicalKey[]; external: boolean; plannedQuantity: number | null; sites: string[]; later: LaterProcess[];
 }) => Promise<void>): Promise<SessakuPiecesMutationResponse> {
   const batch = params.autoUnitSplit ? autoUnitSplitBatch.getStore() : undefined;
   const key = decodeSessakuPieceParentItemId(params.parentItemId); // 古い4要素の ID は 409(画面が読み直す)
@@ -268,11 +270,13 @@ async function operate(params: { laneCategory?: SessakuPieceCompletionRequest['l
         await tx.$queryRaw`SELECT set_config('lock_timeout', ${`${Math.min(250, remainingMs)}ms`}, true),
           set_config('statement_timeout', ${`${remainingMs}ms`}, true)`;
       }
+      let currentSettingsVersion: number | undefined;
       let definitionKeys: SessakuPieceLogicalKey[] = [];
       let lockedKeys: ReadonlySet<string> = new Set();
       const lockedRowIds = new Set<string>();
       if (!batch) await timed(params.audit, 'lockWaitMs', async () => {
         await acquireFkojunstStatusMailCriticalTransactionLock(tx);
+        if (params.lockOperationDefinition) currentSettingsVersion = await lockSettings(tx, params.siteKey, 'resource_minutes_source');
         if (params.lockOperationDefinition) definitionKeys = await readOperationDefinitionPieceKeys(tx, key.fhincd);
         const candidateRows = (await readWinnerRowsByLogicalKeyFseibans(tx, [...new Set([key.fseiban, ...definitionKeys.map((candidate) => candidate.fseiban)])])).filter((row) => sessakuPieceKeyFromRow(row.rowData).fhincd === key.fhincd);
         const candidates = candidateRows.map((row) => sessakuPieceKeyFromRow(row.rowData));
@@ -319,7 +323,7 @@ async function operate(params: { laneCategory?: SessakuPieceCompletionRequest['l
       const batchProjectionMs = batch?.audit?.timing?.beforeProjectionMs ?? 0;
       const { saved, result, resourceMinutes } = await (async () => {
         try {
-          const context: Parameters<typeof action>[1] = { key, winner, set, current, definitionKeys, external: detail?.productionScheduleExternalCompletion?.isExternallyCompleted === true, plannedQuantity: detail?.orderSupplements[0]?.plannedQuantity ?? null, sites, later };
+          const context: Parameters<typeof action>[1] = { key, winner, set, current, currentSettingsVersion, definitionKeys, external: detail?.productionScheduleExternalCompletion?.isExternallyCompleted === true, plannedQuantity: detail?.orderSupplements[0]?.plannedQuantity ?? null, sites, later };
           await action(tx, context);
           const saved = await timed(params.audit, 'pieceSetReadMs', () => readSessakuPieceSet(tx, key));
           const result = await timed(params.audit, 'progressMs', () => reconcileSessakuPieceProgress(tx, key, { emptyIsIncomplete: true, source: params.autoUnitSplit ? {

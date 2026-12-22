@@ -1,4 +1,8 @@
 import type {
+  ProductionScheduleSameModelMinutesConflictDetails,
+  GrindingPlanningBoardResourceMinutesSourceRequest,
+  GrindingPlanningBoardResourceCapacityRequest,
+  KioskSameModelResourceGroupsRequest,
   GrindingPlanningBoardDueScopeRequest,
   GrindingPlanningBoardTestBarCreateRequest,
   GrindingPlanningBoardTestBarMutationRequest,
@@ -28,7 +32,8 @@ import type {
   GrindingPlanningBoardResourcePartMinutesRequest
 } from '../common/production-schedule-grinding-planning-board-write.js';
 import type {
-  GrindingPlanningBoardCategory, GrindingPlanningBoardScheduleSource, GrindingPlanningBoardLaneRevisions
+  GrindingPlanningBoardCategory, GrindingPlanningBoardScheduleSource, GrindingPlanningBoardLaneRevisions,
+  ProductionScheduleSameModelResourceGroup
 } from '../common/production-schedule-grinding-planning-board.js';
 import type { PlanningBoardConflictDetails } from '../planning-board-conflict.js';
 
@@ -48,13 +53,14 @@ export const PLANNING_BOARD_LOCAL_OPERATION_TYPES = ['resource-order/bulk', 'res
   'resource-move', 'overrides', 'seiban-checks', 'seiban-order', 'arrival', 'first-process-arrival', 'mount-timing', 'completion',
   'due-scope', 'test-bar/create', 'test-bar/delete', 'test-bar/restore', 'test-bar/completion', 'test-bar/mount',
   'test-bar/minutes', 'test-bar/name', 'pair/create', 'pair/delete',
-  'piece/split', 'piece/merge', 'piece/completion', 'piece/op-completion', 'piece/ops-configure', 'piece/ops-clear', 'piece/ops-split', 'piece/ops-merge', 'resource-minutes/value'] as const;
+  'piece/split', 'piece/merge', 'piece/completion', 'piece/op-completion', 'piece/ops-configure', 'piece/ops-clear', 'piece/ops-split', 'piece/ops-merge', 'resource-minutes/value', 'resource-minutes/source', 'resource-capacity', 'same-model-resource-groups'] as const;
 // 台帳の保持期間は再送期限以上であること（重複排除が切れた操作の二重適用を防ぐ単一参照源）
 export const PLANNING_BOARD_OPERATION_LEDGER_RETENTION_DAYS = 30;
 export const PLANNING_BOARD_OPERATION_LEDGER_RETENTION_MS = PLANNING_BOARD_OPERATION_LEDGER_RETENTION_DAYS * 86_400_000;
 export type PlanningBoardLocalOperationType = typeof PLANNING_BOARD_LOCAL_OPERATION_TYPES[number];
 export type PlanningBoardOperationState = 'pending' | 'sending' | 'conflict' | 'failed';
 export type PlanningBoardExpectedVersions = {
+  expectedSettingsVersion?: number;
   expectedPieceSetVersion?: number;
   expectedItemRevisions?: Record<string, string>;
   expectedOpIds?: string[];
@@ -81,7 +87,11 @@ export type PlanningBoardAdvancedRequest =
   | { operationType: 'test-bar/create'; payload: GrindingPlanningBoardTestBarCreateRequest & { tempId: string } }
   | { operationType: 'test-bar/delete' | 'test-bar/restore' | 'test-bar/completion' | 'test-bar/mount' | 'test-bar/minutes' | 'test-bar/name';
       payload: GrindingPlanningBoardTestBarMutationRequest & { id: string; intent?: 'complete' | 'incomplete' | 'mount' | 'unmount' } };
-export type PlanningBoardOperationRequest = PlanningBoardPieceRequest | PlanningBoardAdvancedRequest
+export type PlanningBoardSettingsRequest =
+  | { operationType: 'resource-minutes/source'; payload: GrindingPlanningBoardResourceMinutesSourceRequest & { expectedSettingsVersion: number } }
+  | { operationType: 'resource-capacity'; payload: GrindingPlanningBoardResourceCapacityRequest & { expectedSettingsVersion: number } }
+  | { operationType: 'same-model-resource-groups'; payload: KioskSameModelResourceGroupsRequest & { expectedSettingsVersion: number } };
+export type PlanningBoardOperationRequest = PlanningBoardSettingsRequest | PlanningBoardPieceRequest | PlanningBoardAdvancedRequest
   | { operationType: 'resource-move'; payload: GrindingPlanningBoardResourceMoveRequest }
   | { operationType: 'overrides'; payload: GrindingPlanningBoardOverridesRequest }
   | { operationType: 'seiban-checks'; payload: GrindingPlanningBoardSeibanChecksRequest }
@@ -111,6 +121,8 @@ export type PlanningBoardOperation = PlanningBoardOperationScope & PlanningBoard
   expected: PlanningBoardExpectedVersions;
   dependencyIds: string[];
   state: PlanningBoardOperationState;
+  sameModelConflict?: ProductionScheduleSameModelMinutesConflictDetails;
+  previousGroups?: ProductionScheduleSameModelResourceGroup[];
   conflict?: PlanningBoardConflictDetails;
   error?: string;
   createdAt: number;

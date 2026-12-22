@@ -79,6 +79,8 @@ function validAuxiliary(key: string, value: BoardAuxiliary[string]) {
     case 'load': return Array.isArray(data.load);
     case 'resources': return strings(data.resources) && Array.isArray(data.resourceItems) && record(data.resourceNameMap);
     case 'resource-minutes': return Array.isArray(data.values) && data.values.every(record) && strings(data.ownSourceResourceCds);
+    case 'same-model-resource-groups': return typeof data.siteKey === 'string' && Array.isArray(data.groups) &&
+      data.groups.every(group => record(group) && strings(group.resourceCds)) && Array.isArray(data.resources) && data.resources.every(record);
     case 'resource-capacity': return record(data.dailyHoursByResource) && strings(data.runsThroughBreaksResources);
     case 'd-schedule-minutes': return Array.isArray(data.rows) && data.rows.every(record);
     case 'uptime': return Array.isArray(data.resources);

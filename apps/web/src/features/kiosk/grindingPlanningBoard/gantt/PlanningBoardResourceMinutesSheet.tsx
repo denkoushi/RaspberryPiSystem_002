@@ -1,13 +1,16 @@
 import { isPlanningBoardUnitSplitEnabled } from '@raspi-system/shared-types';
 import { isAxiosError } from 'axios';
-import { Fragment, memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Fragment, memo, useContext, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import { useKioskSameModelResourceGroups, useReplaceKioskSameModelResourceGroups } from '../../../../api/hooks/production-schedule';
 import { formatResourceJapaneseNames } from '../../leaderOrderBoard/formatResourceCdWithJapaneseNames';
 import { normalizeMachineName } from '../../productionSchedule/machineName';
 import { usePlanningBoardOffline } from '../offline/planningBoardOfflineContext';
+import { projectGroups } from '../offline/planningBoardOutbox';
 import { structural } from '../offline/planningBoardOutboxPieces';
+import { isPlanningBoardWriteBlocked } from '../offline/planningBoardWriteGate';
 import { isPlanningBoardItemOn, planningBoardItemResource } from '../planningBoardItemResource';
+import { LocalPieceBase } from '../usePlanningBoardPieceActions';
 
 import { setPlanningBoardMinutesFailure } from './planningBoardMinutesFailures';
 import { usePlanningBoardResourceMinutesWrite } from './usePlanningBoardResourceMinutesWrite';
@@ -17,7 +20,7 @@ import type { KioskSameModelResourceGroupsRequest, ProductionScheduleSameModelMi
 type Op = { opNo: number; minutes: number | null; setupMinutes: number | null };
 type Snapshot = NonNullable<GrindingPlanningBoardResourcePartMinutesRequest['expectedMinutes']>;
 type Read = { baseMinutes: Snapshot | null; baseOpIds: string[] };
-type Value = { baseMinutes: Snapshot | null; perUnitMinutes: number | null; setupMinutes: number | null; ops: Op[]; baseOpIds: string[]; baseOpNos: number[]; usedOpNos: number[]; invalidFields?: string[]; saveBlocked?: boolean; awaitingRead?: { ignoredReads: Read[]; pending: boolean }; clearOps?: boolean; resetRow?: boolean };
+type Value = { baseSettingsVersion?: number; baseMinutes: Snapshot | null; perUnitMinutes: number | null; setupMinutes: number | null; ops: Op[]; baseOpIds: string[]; baseOpNos: number[]; usedOpNos: number[]; invalidFields?: string[]; saveBlocked?: boolean; awaitingRead?: { ignoredReads: Read[]; pending: boolean }; clearOps?: boolean; resetRow?: boolean };
 type Saved = GrindingPlanningBoardResourceMinutesResponse['values'][number];
 // Keep unfinished edits and offline saves awaiting their read snapshot across sheet closes.
 const drafts = new Map<string, Value>();
@@ -44,12 +47,13 @@ function releaseQueue(key: string, queue: SaveQueue) {
 const half = (value: number) => Math.round(value * 2) / 2;
 const empty = (): Value => ({ baseMinutes: null, perUnitMinutes: null, setupMinutes: null, ops: [], baseOpIds: [], baseOpNos: [], usedOpNos: [] });
 const opIds = (saved?: Saved) => (saved?.ops ?? []).flatMap((op) => op.id ? [op.id] : []);
-const fromSaved = (saved?: Saved): Value => {
+const fromSaved = (saved?: Saved, baseSettingsVersion?: number): Value => {
   const baseOpNos = (saved?.ops ?? []).map((op) => op.opNo);
-  if (!saved) return empty();
+  if (!saved) return { ...empty(), baseSettingsVersion };
   const ops = (saved.ops ?? []).map((op) => ({ ...op, setupMinutes: op.setupMinutes ?? null }));
   return {
     ...saved,
+    baseSettingsVersion,
     baseMinutes: {
       perUnitMinutes: saved.perUnitMinutes,
       setupMinutes: saved.setupMinutes,
@@ -118,7 +122,11 @@ const PartRow = memo(function PartRow({ resourceCd, siteKey, shared = false, fhi
   const [draft, setDraft] = useState<Value | null>(() => drafts.get(key) ?? null);
   const [error, setError] = useState(() => queueFor(key).failed);
   const [inputVersion, setInputVersion] = useState(0);
-  const value = draft ?? fromSaved(saved);
+  const localBase = useContext(LocalPieceBase);
+  const baseSettingsVersion = offline.localOperationEnabled
+    ? offline.outbox?.resourceMinutes?.[siteKey ?? localBase?.siteKey ?? '']?.settingsVersion
+    : undefined;
+  const value = draft ?? fromSaved(saved, baseSettingsVersion);
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const pending = useRef<Value | null>(null);
   const queue = useMemo(() => queueFor(key), [key]);
@@ -150,6 +158,7 @@ const PartRow = memo(function PartRow({ resourceCd, siteKey, shared = false, fhi
     syncFailure.current();
     const payload: GrindingPlanningBoardResourcePartMinutesRequest = {
       resourceCd, fhincd, perUnitMinutes: unitOf(next), setupMinutes: setupOf(next), expectedOpIds: next.baseOpIds, expectedMinutes: next.baseMinutes,
+      ...(next.baseSettingsVersion !== undefined ? { expectedSettingsVersion: next.baseSettingsVersion } : {}),
       ...(next.ops.length || next.clearOps || unitOf(next) === null ? { ops: next.ops.map((op) => ({ opNo: op.opNo, setupMinutes: op.setupMinutes, minutes: op.minutes! })) } : {})
     };
     const rememberRead = (response: GrindingPlanningBoardResourceMinutesResponse, pending: boolean) => {
@@ -310,6 +319,7 @@ const PartRow = memo(function PartRow({ resourceCd, siteKey, shared = false, fhi
   const change = (next: Value, reset = false, clearOps = false, cancelSave = false) => {
     if (!gate.attemptLocal()) return;
     next.awaitingRead = value.awaitingRead ? { ...value.awaitingRead, pending: false } : undefined;
+    next.baseSettingsVersion = value.baseSettingsVersion;
     next.baseMinutes = value.baseMinutes;
     next.baseOpIds = value.baseOpIds;
     next.baseOpNos = value.baseOpNos;
@@ -413,11 +423,27 @@ type SheetProps = {
   shared?: boolean; siteKey?: string; sameModelResourceGroups?: GrindingPlanningBoardResourceMinutesResponse['sameModelResourceGroups'];
   resourceCds?: readonly string[]; resourceNameMap?: Record<string, string[]>; onClose?: () => void;
 };
-export function PlanningBoardResourceMinutesSheet({ picker, resourceCds, resourceNameMap, sameModelResourceGroups = [], onClose, ...props }: SheetProps) {
+function sameGroupSets(a: NonNullable<SheetProps['sameModelResourceGroups']>, b: NonNullable<SheetProps['sameModelResourceGroups']>) {
+  const normalize = (groups: typeof a) => groups.map(group => [...group.resourceCds].sort())
+    .sort(([left], [right]) => left.localeCompare(right));
+  return JSON.stringify(normalize(a)) === JSON.stringify(normalize(b));
+}
+
+export function PlanningBoardResourceMinutesSheet({ picker, resourceCds, resourceNameMap, sameModelResourceGroups, onClose, ...props }: SheetProps) {
   const offline = usePlanningBoardOffline();
-  const query = useKioskSameModelResourceGroups(!offline.frozen);
+  const base = useContext(LocalPieceBase);
+  const online = useKioskSameModelResourceGroups(!offline.localOperationEnabled && !offline.frozen);
+  const saved = base && offline.outbox?.sameModelResourceGroups?.[base.siteKey];
+  const query = offline.localOperationEnabled ? { data: saved && projectGroups(saved, offline.outbox?.operations ?? []) } : online;
   const mutation = useReplaceKioskSameModelResourceGroups();
-  const groups = query.data?.groups ?? sameModelResourceGroups;
+  const siteKey = props.siteKey ?? base?.siteKey;
+  const hasPendingGroupOp = offline.localOperationEnabled && Boolean(offline.outbox?.operations.some(op =>
+    (!siteKey || op.siteKey === siteKey) && op.operationType === 'same-model-resource-groups'));
+  const minutesGroups = sameModelResourceGroups ?? (offline.localOperationEnabled && siteKey
+    ? offline.outbox?.resourceMinutes?.[siteKey]?.sameModelResourceGroups : undefined);
+  const groupsCacheMismatch = Boolean(!hasPendingGroupOp && query.data && minutesGroups !== undefined &&
+    !sameGroupSets(query.data.groups, minutesGroups));
+  const groups = hasPendingGroupOp ? query.data?.groups ?? minutesGroups ?? [] : minutesGroups ?? query.data?.groups ?? [];
   const [pending, setPending] = useState<{ heading: string; body: KioskSameModelResourceGroupsRequest; details: ProductionScheduleSameModelMinutesConflictDetails; choices: Record<string, string> } | null>(null);
   const [error, setError] = useState<string | null>(null);
   const saving = useRef(false);
@@ -429,18 +455,25 @@ export function PlanningBoardResourceMinutesSheet({ picker, resourceCds, resourc
     const representative = group ? [...group.resourceCds].sort()[0] : cd;
     tables.set(representative, [...(tables.get(representative) ?? []), cd]);
   }
-  const blocked = props.disabled || offline.frozen || isSaving || mutation.isPending;
+  const blocked = props.disabled || isPlanningBoardWriteBlocked(offline.frozen, offline.gate) || isSaving || mutation.isPending;
   const name = (cd: string) => {
     const resourceName = query.data?.resources.find((row) => row.resourceCd === cd)?.resourceName ?? formatResourceJapaneseNames(resourceNameMap?.[cd]);
     return `${cd}${resourceName ? ` ${resourceName}` : ''}`;
   };
   const saveGroups = async (heading: string, body: KioskSameModelResourceGroupsRequest) => {
-    if (saving.current || !offline.gate.attempt()) return;
+    if (saving.current || !(offline.localOperationEnabled ? offline.gate.attemptLocal() : offline.gate.attempt())) return;
     saving.current = true;
     setIsSaving(true);
     setError(null);
     const generation = offline.gate.generation();
     try {
+      if (offline.localOperationEnabled) {
+        if (!base || !offline.outbox || saved?.settingsVersion === undefined) throw new Error();
+        await offline.outbox.enqueue({ ...base, operationType: 'same-model-resource-groups',
+          payload: { ...body, expectedSettingsVersion: saved.settingsVersion }, targetIds: [...tables.keys()] });
+        setPending(null);
+        return;
+      }
       await offline.gate.run(() => mutation.mutateAsync(body));
       if (generation !== offline.gate.generation()) return;
       setPending(null);
@@ -502,7 +535,7 @@ export function PlanningBoardResourceMinutesSheet({ picker, resourceCds, resourc
           <div className="flex flex-wrap gap-2"><button type="button" className={`${button} border-amber-400 bg-amber-400 font-bold text-slate-900`} disabled={blocked || conflict.details.fhincds.some((fhincd) => !conflict.choices[fhincd])} onClick={() => void saveGroups(representative, { ...conflict.body, resolutions: conflict.choices })}>組にする</button>
             <button type="button" className={button} disabled={blocked} onClick={() => setPending(null)}>やめる</button></div>
         </div>}
-        <ResourceMinutesTable {...props} disabled={props.disabled || isSaving || mutation.isPending || !!pending} shared={!!group} resourceCd={representative} sameModelResourceGroups={groups} resourceCds={members} items={visible.length === 1 ? props.items : props.items.filter(item => isPlanningBoardItemOn(item, members))} />
+        <ResourceMinutesTable {...props} disabled={props.disabled || groupsCacheMismatch || isSaving || mutation.isPending || !!pending} shared={!!group} resourceCd={representative} sameModelResourceGroups={groups} resourceCds={members} items={visible.length === 1 ? props.items : props.items.filter(item => isPlanningBoardItemOn(item, members))} />
       </div>;
     })}</div>
     </div>
@@ -513,8 +546,8 @@ function ResourceMinutesTable({ resourceCd, siteKey, shared, sameModelResourceGr
   const { localOperationEnabled, outbox } = usePlanningBoardOffline();
   const machines = sameModelResourceGroups?.find(group => group.resourceCds.includes(resourceCd))?.resourceCds ?? [resourceCd];
   const pending = (part: string) => localOperationEnabled && outbox?.operations.some(op =>
-    (!siteKey || op.siteKey === siteKey) && structural(op) && 'fhincd' in op.payload && op.payload.fhincd.trim() === part &&
-    (!('resourceCd' in op.payload) || machines.includes(op.payload.resourceCd)));
+    (!siteKey || op.siteKey === siteKey) && (op.operationType === 'same-model-resource-groups' || structural(op) && 'fhincd' in op.payload && op.payload.fhincd.trim() === part &&
+    (!('resourceCd' in op.payload) || machines.includes(op.payload.resourceCd))));
   const [selected, setSelected] = useState<string | null>(null);
   const [opOverrides, setOpOverrides] = useState<Record<string, number[] | undefined>>({});
   const select = useCallback((fhincd: string) => setSelected(fhincd), []);

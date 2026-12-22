@@ -305,7 +305,7 @@ describeDatabase('planning board HTTP write contract (real Postgres)', () => {
     // Simulate losing the acknowledgement: resend the original, unmodified preconditions.
     const retry = await saveMinutes(payload);
     expect(retry.statusCode, retry.body).toBe(200);
-    expect(retry.json()).toEqual(saved);
+    expect(retry.json()).toEqual({ ...saved, previousSettingsVersion: saved.settingsVersion });
     expect((await minutes('B')).values).toEqual(saved.values);
   });
 

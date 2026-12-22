@@ -18,7 +18,8 @@ const mocks = vi.hoisted(() => ({
     site: { findMany: vi.fn() },
     productionScheduleOrderAssignment: { findMany: vi.fn() },
     productionScheduleGrindingPlanningBoardResourceCapacity: { findMany: vi.fn() },
-    productionScheduleGrindingPlanningBoardResourceMinutesSource: { findMany: vi.fn(), upsert: vi.fn() },
+    productionScheduleGrindingPlanningBoardResourceMinutesSource: { findMany: vi.fn(), createMany: vi.fn() },
+    productionScheduleGrindingPlanningBoardSettingsVersion: { findUnique: vi.fn(), upsert: vi.fn() },
     productionScheduleGrindingPlanningBoardResourcePartMinutes: { findMany: vi.fn(), findUnique: vi.fn(), upsert: vi.fn(), update: vi.fn() },
     productionScheduleGrindingPlanningBoardResourcePartOpMinutes: { findMany: vi.fn(), createMany: vi.fn(), update: vi.fn(), deleteMany: vi.fn() },
     productionScheduleSessakuPieceHistory: { findUnique: vi.fn(), upsert: vi.fn() },
@@ -134,7 +135,11 @@ describe('piece operation boundary mutations', () => {
     });
     for (const table of [mocks.tx.productionScheduleOrderAssignment, mocks.tx.productionScheduleSessakuPieceSet,
       mocks.tx.productionScheduleGrindingPlanningBoardResourceCapacity, mocks.tx.productionScheduleGrindingPlanningBoardTestBar]) table.findMany.mockResolvedValue([]);
+    let settingsVersion = 0;
+    mocks.tx.productionScheduleGrindingPlanningBoardSettingsVersion.findUnique.mockImplementation(async () => ({ version: settingsVersion }));
+    mocks.tx.productionScheduleGrindingPlanningBoardSettingsVersion.upsert.mockImplementation(async ({ update }) => ({ version: settingsVersion += update.version.increment }));
     mocks.tx.productionScheduleGrindingPlanningBoardResourceMinutesSource.findMany.mockImplementation(async () => settings.ownSourceResourceCds.map((resourceCd) => ({ resourceCd })));
+    mocks.tx.productionScheduleGrindingPlanningBoardResourceMinutesSource.createMany.mockResolvedValue({ count: 0 });
     mocks.tx.productionScheduleGrindingPlanningBoardResourcePartMinutes.findMany.mockImplementation(async () => settings.values);
     mocks.tx.productionScheduleGrindingPlanningBoardResourcePartOpMinutes.findMany.mockImplementation(async () => settings.values[0].ops);
     mocks.tx.productionScheduleGrindingPlanningBoardState.findMany.mockResolvedValue([{ siteKey: 'site', processStates: [{ seibanOrder: ['S'] }] }]);
@@ -205,6 +210,19 @@ describe('piece operation boundary mutations', () => {
     });
   }
 
+  function expectNoWrites() {
+    const { productionScheduleGrindingPlanningBoardSettingsVersion: versions, ...tables } = mocks.tx;
+    // 増分0の upsert は行ロックだけで、版は進まない。
+    for (const [{ update }] of versions.upsert.mock.calls) expect(update.version.increment).toBe(0);
+    for (const table of Object.values(tables)) {
+      if (typeof table === 'function') continue;
+      for (const [name, write] of Object.entries(table)) {
+        if (/^(create|update|upsert|delete)/.test(name)) expect(write).not.toHaveBeenCalled();
+      }
+    }
+    expect(mocks.tx.$executeRaw).not.toHaveBeenCalled();
+  }
+
   it.each(['completed', 'unit split disabled'] as const)('rejects configure for %s before any writes', async (reason) => {
     installDefinitionWrites();
     if (reason === 'completed') {
@@ -219,13 +237,7 @@ describe('piece operation boundary mutations', () => {
     await expect(configureSessakuPieceOps(configuration([10, 20])))
       .rejects.toMatchObject({ statusCode: 409, code: reason === 'completed' ? 'COMPLETED_PIECE' : 'PIECE_NOT_UNIT' });
     expect({ set, settings, overrides }).toEqual(before);
-    for (const table of Object.values(mocks.tx)) {
-      if (typeof table === 'function') continue;
-      for (const [name, write] of Object.entries(table)) {
-        if (/^(create|update|upsert|delete)/.test(name)) expect(write).not.toHaveBeenCalled();
-      }
-    }
-    expect(mocks.tx.$executeRaw).not.toHaveBeenCalled();
+    expectNoWrites();
   });
 
   it.each([false, true])('rejects a moved leading bar before any writes (all intervals moved=%s)', async (moveAll) => {
@@ -241,13 +253,7 @@ describe('piece operation boundary mutations', () => {
     const before = structuredClone({ set, settings, overrides });
     await expect(configureSessakuPieceOps(payload)).rejects.toMatchObject({ statusCode: 409 });
     expect({ set, settings, overrides }).toEqual(before);
-    for (const table of Object.values(mocks.tx)) {
-      if (typeof table === 'function') continue;
-      for (const [name, write] of Object.entries(table)) {
-        if (/^(create|update|upsert|delete)/.test(name)) expect(write).not.toHaveBeenCalled();
-      }
-    }
-    expect(mocks.tx.$executeRaw).not.toHaveBeenCalled();
+    expectNoWrites();
   });
 
   it('rejects configuring a later bar on a different machine before any board or definition writes', async () => {
@@ -259,7 +265,7 @@ describe('piece operation boundary mutations', () => {
     await expect(configureSessakuPieceOps({ ...configuration([10, 20], barId(2)), resourceCd: '022' }))
       .rejects.toMatchObject({ statusCode: 409 });
     expect({ set, settings, overrides }).toEqual(before);
-    for (const write of [mocks.tx.productionScheduleGrindingPlanningBoardResourceMinutesSource.upsert,
+    for (const write of [mocks.tx.productionScheduleGrindingPlanningBoardResourceMinutesSource.createMany,
       mocks.tx.productionScheduleGrindingPlanningBoardResourcePartMinutes.upsert,
       mocks.tx.productionScheduleSessakuPieceOpSplit.deleteMany,
       mocks.tx.productionScheduleSessakuPieceOpSplit.createMany, mocks.tx.$executeRaw]) expect(write).not.toHaveBeenCalled();

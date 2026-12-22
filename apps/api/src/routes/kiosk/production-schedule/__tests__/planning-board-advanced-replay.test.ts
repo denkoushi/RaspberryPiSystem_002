@@ -13,7 +13,7 @@ const db = vi.hoisted(() => {
   const audit = vi.fn(), align = vi.fn(), piece = vi.fn(), write = vi.fn();
   const rows: object[] = [];
   const tx = {
-    $executeRaw: vi.fn(),
+    $executeRaw: vi.fn(), $queryRaw: async () => [],
     productionScheduleSessakuPieceAuditLog: { create: audit },
     productionScheduleGrindingPlanningBoardOperationLedger: {
       findUnique: async ({ where }: { where: { siteKey_clientDeviceId_operationId: { operationId: string } } }) =>
@@ -24,7 +24,10 @@ const db = vi.hoisted(() => {
         ledger.set(data.operationId, { ...data, ...{ createdAt: new Date() } })
     },
     productionScheduleSameModelResourceGroup: { findMany: async () => [{ members: [{ resourceCd: 'A' }, { resourceCd: 'B' }] }] },
-    productionScheduleGrindingPlanningBoardResourceMinutesSource: { findMany: async () => [], upsert: vi.fn() },
+    productionScheduleGrindingPlanningBoardSettingsVersion: {
+      upsert: async () => ({ version: 0 }), update: async () => ({ version: 1 }), findUnique: async () => ({ version: 1 })
+    },
+    productionScheduleGrindingPlanningBoardResourceMinutesSource: { findMany: async () => [], createMany: async () => ({ count: 1 }) },
     productionScheduleGrindingPlanningBoardResourcePartMinutes: {
       findUnique: async () => rows[0] ?? null, findMany: async () => rows,
       upsert: async ({ create }: { create: object }) => {
@@ -66,7 +69,7 @@ const common = { expectedPieceSetVersion: 1, itemRevision: 'a'.repeat(64) };
 const ref = { ...common, itemId };
 const completion = { ...ref, intent: 'complete' };
 const request = (path: string, payload: object, key?: string, device = 'one') => app.inject({
-  method: path.endsWith('completion') || path.endsWith('value') ? 'PUT' : 'POST',
+  method: !path.startsWith('pieces/') || path.endsWith('completion') ? 'PUT' : 'POST',
   url: '/kiosk/production-schedule/grinding-planning-board/' + path,
   headers: { 'x-client-key': device, ...(key ? { 'x-planning-board-operation-id': key } : {}) }, payload
 });
@@ -74,7 +77,7 @@ it.each([
   ['split', { ...common, parentItemId: 'row:parent', quantities: [1, 2] }],
   ['merge', { parentItemId: 'row:parent', expectedPieceSetVersion: 1, pieceIds: [id, second], itemRevisions: { [itemId]: common.itemRevision } }],
   [id + '/completion', completion], [id + '/ops/1/completion', completion],
-  ['ops/configure', { ...ref, resourceCd: 'A', minutes: [2], expectedOpIds: [], expectedMinutes: null }],
+  ['ops/configure', { ...ref, resourceCd: 'A', minutes: [2], expectedSettingsVersion: 0, expectedOpIds: [], expectedMinutes: null }],
   ['ops/clear', { ...ref, scope: 'piece' }], ['ops/split', { ...ref, fromOpNo: 2 }], ['ops/merge', ref]
 ] as [string, object][])('replays pieces/%s without a second write, audit or timing adjustment', async (suffix, payload) => {
   const path = 'pieces/' + suffix;
@@ -91,15 +94,21 @@ it.each([
 });
 const path = 'resource-minutes/value';
 const value = { resourceCd: 'A', fhincd: 'F', perUnitMinutes: 4, setupMinutes: 0, ops: [{ opNo: 1, minutes: 4, setupMinutes: 0 }] };
-it('requires both preconditions only for operation IDs', async () => {
+it('requires minutes and operation IDs as preconditions only for operation IDs', async () => {
   for (const extra of [{ expectedOpIds: [] }, { expectedMinutes: null }]) {
     expect((await request(path, { ...value, ...extra }, randomUUID())).statusCode).toBe(400);
   }
   expect((await request(path, value)).statusCode).toBe(200);
   expect(db.ledger.size).toBe(0);
 });
+it('accepts a PR 5B minutes operation without a settings version', async () => {
+  const response = await request(path, { ...value, expectedOpIds: [], expectedMinutes: null }, randomUUID());
+  expect(response.statusCode, response.body).toBe(200);
+  expect(db.write).toHaveBeenCalledTimes(1);
+  expect(db.ledger.size).toBe(1);
+});
 it('replays saved minutes and attributes same-model stale writes even with identical intended values', async () => {
-  const body = { ...value, expectedOpIds: [], expectedMinutes: null };
+  const body = { ...value, expectedSettingsVersion: 0, expectedOpIds: [], expectedMinutes: null };
   const first = await request(path, body, 'one');
   expect(first.statusCode, first.body).toBe(200);
   expect((await request(path, body, 'one')).json()).toEqual(first.json());
@@ -109,4 +118,16 @@ it('replays saved minutes and attributes same-model stale writes even with ident
     expect(response.json()).toMatchObject({ code: expectedOpIds.length ? 'RESOURCE_MINUTES_CHANGED' : 'OPERATION_SET_CHANGED',
       details: { conflict: { origin: 'other_terminal' } } });
   }
+});
+
+it.each([
+  ['resource-minutes/source', { resourceCd: 'A', source: 'own' }],
+  ['resource-capacity', { resourceCd: 'A', dailyHours: 10 }],
+  ['same-model-resource-groups', { groups: [] }]
+] as [string, object][])('checks the expected version before writing %s', async (path, body) => {
+  expect((await request(path, body, randomUUID())).statusCode).toBe(400);
+  const stale = await request(path, { ...body, expectedSettingsVersion: 2 }, randomUUID());
+  expect(stale.statusCode, stale.body).toBe(409);
+  expect(stale.json()).toMatchObject({ code: 'STALE_PLANNING_BOARD_SETTINGS', details: { conflict: { kind: 'version_conflict' } } });
+  expect(db.ledger.size).toBe(0);
 });

@@ -272,6 +272,7 @@ export interface GrindingPlanningBoardSeibanChecksResponse {
 }
 
 export interface GrindingPlanningBoardResourceCapacityRequest {
+  expectedSettingsVersion?: number;
   resourceCd: string;
   dailyHours?: GrindingPlanningBoardResourceDailyHours;
   runsThroughBreaks?: boolean;
@@ -330,6 +331,7 @@ export interface SessakuPieceOpsConfigureRequest extends SessakuPieceOpMergeRequ
   resourceCd: string;
   minutes: number[];
   expectedOpIds: string[];
+  expectedSettingsVersion?: number;
   expectedMinutes: Exclude<GrindingPlanningBoardResourcePartMinutesRequest['expectedMinutes'], undefined>;
 }
 export interface SessakuPieceOpsClearRequest extends SessakuPieceOpMergeRequest {
@@ -364,6 +366,7 @@ export interface SessakuPiecesMutationResponse {
   sourceRowId: string;
 }
 export interface KioskSameModelResourceGroupsRequest {
+  expectedSettingsVersion?: number;
   groups: ProductionScheduleSameModelResourceGroup[];
   resolutions?: Record<string, string>;
 }
@@ -376,6 +379,7 @@ export interface ProductionScheduleSameModelMinutesConflictDetails {
   }>>;
 }
 export interface GrindingPlanningBoardResourceMinutesSourceRequest {
+  expectedSettingsVersion?: number;
   resourceCd: string;
   source: GrindingPlanningBoardRequiredMinutesSource;
 }
@@ -387,6 +391,7 @@ export interface GrindingPlanningBoardResourcePartMinutesRequest {
   ops?: GrindingPlanningBoardResourcePartOpMinutes[];
   expectedOpIds?: string[];
   /** Saved values when editing began; null means unregistered, omission keeps legacy behavior. */
+  expectedSettingsVersion?: number;
   expectedMinutes?: GrindingPlanningBoardResourcePartMinutesSnapshot | null;
 }
 export interface SessakuPiecesAutoUnitSplitResponse {
