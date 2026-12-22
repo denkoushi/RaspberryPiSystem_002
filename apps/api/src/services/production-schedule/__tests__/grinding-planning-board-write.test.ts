@@ -194,7 +194,8 @@ describe('atomic resource move with real item projection', () => {
     mocks.tx.productionScheduleGrindingPlanningBoardTestBar.count.mockResolvedValue(0);
     mocks.tx.productionScheduleGrindingPlanningBoardState.update.mockResolvedValue({ id: 'board', version: 1, seibanOrder: ['S', 'H'] });
     mockLockedRows('row', 'other');
-    mocks.tx.$executeRaw.mockImplementation(writeRanks);
+    mocks.tx.$executeRaw.mockImplementation((sql) =>
+      String(sql).trimStart().startsWith('INSERT INTO "PlanningBoardTargetChange"') ? 1 : writeRanks(sql));
     mocks.tx.productionScheduleGrindingPlanningBoardOverride.findMany.mockImplementation(async ({ where }) =>
       [...overrides.values()].filter((row) => row.csvDashboardId === where.csvDashboardId &&
         row.siteKey === where.siteKey && where.itemKey.in.includes(row.itemKey)).reverse());
@@ -360,7 +361,8 @@ describe('atomic resource move with real item projection', () => {
     expect(mocks.tx.$queryRaw).toHaveBeenCalledOnce();
     expect(writeRanks).toHaveBeenCalledOnce();
     const [upsert] = writeRanks.mock.calls[0]!;
-    expect(mocks.tx.$executeRaw).toHaveBeenCalledExactlyOnceWith(upsert);
+    expect(mocks.tx.$executeRaw.mock.calls.filter(([sql]) =>
+      !String(sql).trimStart().startsWith('INSERT INTO "PlanningBoardTargetChange"'))).toEqual([[upsert]]);
     expect(mocks.tx.productionScheduleGrindingPlanningBoardOverride.findMany).toHaveBeenCalledExactlyOnceWith({
       where: { csvDashboardId: upsert.values[0], siteKey: 'site', itemKey: { in: [otherKey, itemKey] } }
     });
@@ -599,4 +601,12 @@ describe('planning board registered seiban order', () => {
     });
     expect(mocks.source.readWinnerRowsByFseibans).toHaveBeenCalledExactlyOnceWith(mocks.tx, fseibans);
   });
+});
+
+it('records only A for a hinted adjacent move in a four-item lane', async () => {
+  const { boardTarget } = await import('@raspi-system/shared-types');
+  const { orderChanges } = await import('../grinding-planning-board/target-changes.js');
+  const before = ['A','B','C','D'].map(itemId => ({ itemId })) as Parameters<typeof orderChanges>[0];
+  expect(orderChanges(before, ['B','A','C','D'], ['A'])).toEqual([boardTarget('order', 'A')]);
+  expect(orderChanges(before, ['B','A','C','D'], ['C'])).toEqual([boardTarget('order', 'B')]);
 });

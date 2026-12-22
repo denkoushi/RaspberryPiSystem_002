@@ -38,7 +38,7 @@ export function planningBoardEnteredOrderActions({ only, sourceRevision, disable
     const saved = savedTests.get(bar.itemId);
     return saved && saved.version > bar.version ? saved : bar;
   };
-  const enqueuePatches = (patches: readonly EnteredOrderPatch[], onSaved: (previous: EnteredOrderPatch[]) => void, label: string) => {
+  const enqueuePatches = (patches: readonly EnteredOrderPatch[], onSaved: (previous: EnteredOrderPatch[]) => void, label: string, movedIds?: string[]) => {
     if (!patches.length || disabled) return false;
     const byId = new Map([...currentItems(), ...tests.bars].map(item => [item.itemId, item]));
     const byPatch = new Map(patches.map(patch => [patch.itemId, patch]));
@@ -72,7 +72,7 @@ export function planningBoardEnteredOrderActions({ only, sourceRevision, disable
     };
     let clearPreview: (() => void) | undefined;
     const queued = enqueue({
-      localRequest: { operationType: 'overrides', payload: { entryOrder: true, sourceRevision: sourceRevision ?? '',
+      localRequest: { operationType: 'overrides', payload: { entryOrder: true, movedIds, sourceRevision: sourceRevision ?? '',
         items: members.map(item => ({ ...byPatch.get(item.itemId)!, itemRevision: item.itemRevision, overrideVersion: item.version,
           expectedMountedResourceCd: item.kind === 'test' ? null : item.mountedResourceCd ?? null })) } },
       label, itemIds: [...byPatch.keys()], seibans: [...new Set(members.flatMap(item => item.kind === 'test' ? [] : [item.fseiban]))],
@@ -82,7 +82,7 @@ export function planningBoardEnteredOrderActions({ only, sourceRevision, disable
         return patch ? applyOptimisticOverride(item, { ...patch, itemRevision: item.itemRevision }) : item;
       }) }),
       save: ({ item, sourceRevision, laneGuard }) => save({
-        entryOrder: true, sourceRevision,
+        entryOrder: true, movedIds, sourceRevision,
         ...laneGuard('cutting', members.flatMap(original => laneResources(original.kind === 'test' ? newerTest(original) : item(original)))),
         items: members.map(original => {
           const current = original.kind === 'test' ? newerTest(original) : item(original);
@@ -123,7 +123,8 @@ export function planningBoardEnteredOrderActions({ only, sourceRevision, disable
         if (!reveal) return;
         if (action.kind === 'drop' && action.drop.targetId === null) reveal(action.ids.slice(-1));
         if (action.kind === 'again') reveal([...addedTails().values()].map(item => item.itemId));
-      }, '入れた分');
+      }, '入れた分', action.kind === 'again' ? patches.filter(p => p.entered).map(p => p.itemId)
+        : action.kind === 'drop' ? [...action.ids] : undefined);
       if (copies.length && (!patches.length || queued)) {
         const byId = new Map<string, GrindingPlanningBoardBar>([...items, ...testBars].map(item => [item.itemId, item]));
         const tails = new Map<string | null, GrindingPlanningBoardBar>();

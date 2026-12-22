@@ -25,7 +25,7 @@ it.each([
   expect(writes[0].apply({ order, items: [], uncheckedFseibans: [] }).order).toEqual(expected);
   const result = await writes[0].save({ order, sourceRevision: 'old', item: (item) => item, laneGuard: () => ({}) });
   expect(result).toMatchObject({ alternatePartKeys: [] });
-  expect(mutateAsync).toHaveBeenCalledWith({ process: 'grinding', sourceRevision: 'old', fseibans: expected });
+  expect(mutateAsync).toHaveBeenCalledWith({ process: 'grinding', sourceRevision: 'old', movedIds: [value], fseibans: expected });
 });
 
 it('removes only the deleted seiban without moving the remaining entries across plants', () => {
@@ -66,14 +66,14 @@ it('moves to the global top in a single guarded write, projecting again on the c
   actions.moveSeiban('S3', 'top', ['S3']);
   expect(writes).toHaveLength(1);
   const [write] = writes;
-  expect(write).toMatchObject({ order: true, guardOrder: true });
+  expect(write).toMatchObject({ order: true, guardOrder: true, localRequest: { payload: { movedIds: ['S3'] } } });
   const apply = (order: string[]) => write.apply({ order, items: [], uncheckedFseibans: [] }).order;
   expect(apply(order)).toEqual(['S3', 'S1', 'M1', 'M2', 'S2', 'M3']);
   await write.save({ order: ['NEW', ...order], sourceRevision: 'old', expectedUncheckedFseibans: ['S3'],
     item: item => item, laneGuard: () => ({}) });
   expect(mutateAsync).toHaveBeenCalledTimes(1);
   expect(mutateAsync).toHaveBeenCalledWith({ process: 'grinding', sourceRevision: 'old', expectedUncheckedFseibans: ['S3'],
-    fseibans: ['S3', 'NEW', 'S1', 'M1', 'M2', 'S2', 'M3'] });
+    movedIds: ['S3'], fseibans: ['S3', 'NEW', 'S1', 'M1', 'M2', 'S2', 'M3'] });
   fc.assert(fc.property(fc.shuffledSubarray(order), current => {
     const moved = apply(current);
     expect(moved).toEqual(current.includes('S3') ? ['S3', ...current.filter(value => value !== 'S3')] : current);

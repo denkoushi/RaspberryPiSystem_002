@@ -52,7 +52,7 @@ export function createPlanningBoardSeibanActions({
   acceptRefreshedState, setOpenFseibans, gate, scheduleSplitRefresh
 }: Options) {
   const persistOrder = (
-    projectOrder: (order: string[]) => string[], additions?: string[],
+    projectOrder: (order: string[]) => string[], { additions, movedIds }: { additions?: string[]; movedIds?: string[] },
     onAccepted?: () => void, onRejected?: () => void
   ): Promise<boolean> => {
     if (gate && !gate.attemptLocal()) return Promise.resolve(false);
@@ -61,12 +61,12 @@ export function createPlanningBoardSeibanActions({
     setOrderRegistrationError(null);
     return new Promise((resolve) => {
       const nextOrder = projectOrder(registeredFseibans);
-      const accepted = enqueueWrite({ localRequest: { operationType: 'seiban-order', payload: { process, sourceRevision: data.sourceRevision,
+      const accepted = enqueueWrite({ localRequest: { operationType: 'seiban-order', payload: { process, movedIds, sourceRevision: data.sourceRevision,
         expectedUncheckedFseibans: data.uncheckedFseibans ?? data.excelNonMachineFseibans ?? [],
         fseibans: additions ?? nextOrder, addByDueDate: Boolean(additions) } }, label: '製番順', itemIds: [], seibans: [...new Set([...registeredFseibans, ...nextOrder])], order: true, guardOrder: true,
         apply: (display) => ({ ...display, order: projectOrder(display.order) }),
         save: async (context) => {
-          const save = () => updateOrder.mutateAsync({ process, sourceRevision: context.sourceRevision, ...(context.expectedUncheckedFseibans ? { expectedUncheckedFseibans: context.expectedUncheckedFseibans } : {}), ...(additions ? { fseibans: additions, addByDueDate: true } : { fseibans: projectOrder(context.order) }) });
+          const save = () => updateOrder.mutateAsync({ process, sourceRevision: context.sourceRevision, ...(context.expectedUncheckedFseibans ? { expectedUncheckedFseibans: context.expectedUncheckedFseibans } : {}), ...(additions ? { fseibans: additions, addByDueDate: true } : { movedIds, fseibans: projectOrder(context.order) }) });
           const result = await (gate ? gate.run(save) : save());
           return { sourceRevision: result.sourceRevision, order: result.seibanOrder, uncheckedFseibans: result.uncheckedFseibans, alternatePartKeys: result.alternatePartKeys };
         },
@@ -91,7 +91,7 @@ export function createPlanningBoardSeibanActions({
   const addSeibans = async (fseibans: readonly string[]): Promise<boolean> => {
     const additions = uniqueNonEmpty(fseibans).filter((value) => !registeredFseibans.includes(value));
     if (!additions.length) return true;
-    const saved = await persistOrder((order) => [...new Set([...order, ...additions])], additions, () => {
+    const saved = await persistOrder((order) => [...new Set([...order, ...additions])], { additions }, () => {
       setOpenFseibans((current) => new Set([...additions, ...current]));
     }, () => {
       setOpenFseibans((current) => new Set([...current].filter((value) => !additions.includes(value))));
@@ -108,7 +108,7 @@ export function createPlanningBoardSeibanActions({
       if (registeredFseibans.indexOf(fseiban) <= 0) return;
       void persistOrder((order) => order.indexOf(fseiban) <= 0
         ? order
-        : [fseiban, ...order.filter(value => value !== fseiban)]);
+        : [fseiban, ...order.filter(value => value !== fseiban)], { movedIds: [fseiban] });
       return;
     }
     const visible = new Set(shown);
@@ -123,7 +123,7 @@ export function createPlanningBoardSeibanActions({
       if (from < 0 || !next[to]) return order;
       [next[from], next[to]] = [next[to], next[from]];
       return mergeDrawerSeibanOrder(order, visible, next);
-    });
+    }, { movedIds: [fseiban] });
   };
 
   return { refreshAfterOrderConflict, addSeibans, addSeiban, moveSeiban };

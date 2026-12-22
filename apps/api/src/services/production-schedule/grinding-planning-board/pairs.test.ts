@@ -97,7 +97,7 @@ beforeEach(() => {
   mocks.findPair.mockReset().mockResolvedValue(null);
   mocks.createPair.mockReset();
   mocks.transaction.mockReset().mockImplementation((run: (tx: unknown) => unknown) => run({
-    $queryRaw: mocks.raw,
+    $executeRaw: vi.fn(), $queryRaw: mocks.raw,
     productionScheduleGrindingPlanningBoardPair: { findFirst: mocks.findPair, create: mocks.createPair }
   }));
   mocks.unarrived.clear();

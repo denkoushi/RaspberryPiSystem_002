@@ -29,7 +29,7 @@ export type CompletionOverlay = {
   staleSnapshotId?: string;
 };
 
-export type ResourceOrderSnapshot = { resourceCd: string; itemIds: string[]; pin?: { itemId: string; pinned: boolean } };
+export type ResourceOrderSnapshot = { movedIds?: string[]; resourceCd: string; itemIds: string[]; pin?: { itemId: string; pinned: boolean } };
 export function planningBoardOverrideResources(items: readonly GrindingPlanningBoardItem[], patches: ReadonlyMap<string, GrindingPlanningBoardOverrideItemRequest>) {
   return items.flatMap(item => {
     const target = patches.get(item.itemId)?.resourceCd;

@@ -60,6 +60,7 @@ describe('planning board mixed test-bar order', () => {
     const { fixture, data, test, order } = mixedLane();
     const h = setup(fixture, { data });
     act(() => h.result.current.page.gantt.testBarControls.reorder!(test, fixture.items[3]!, 'before'));
+    expect(h.requests[0].request).toMatchObject({ movedIds: [test.itemId] });
     expect(h.requests[0].request.items.map((item) => item.itemId)).toEqual(order);
     h.unmount();
   });

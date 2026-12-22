@@ -132,6 +132,7 @@ export interface GrindingPlanningBoardOverrideItemRequest {
 
 export interface GrindingPlanningBoardOverridesRequest {
   entryOrder?: true;
+  movedIds?: string[];
   dueSource?: 'excel' | 'scaw';
   sourceRevision: string;
   laneCategory?: GrindingPlanningBoardCategory;
@@ -186,6 +187,7 @@ export interface GrindingPlanningBoardResourceOrderRequest {
 }
 
 export interface GrindingPlanningBoardResourceOrderBulkRequest {
+  movedIds?: string[];
   dueSource?: 'excel' | 'scaw';
   scheduleSource?: GrindingPlanningBoardScheduleSource;
   sourceRevision: string;
@@ -221,6 +223,7 @@ export interface GrindingPlanningBoardResourceOrderResponse {
 }
 
 export interface GrindingPlanningBoardSeibanOrderRequest {
+  movedIds?: string[];
   process: GrindingPlanningBoardProcess;
   expectedSeibanOrder?: string[];
   expectedUncheckedFseibans?: string[];
@@ -238,7 +241,7 @@ export interface GrindingPlanningBoardSeibanChecksRequest {
   /** When present only these parts change. Board visibility is preserved. */
   alternateChange?: { keys: string[]; checked: boolean };
   /** expectedKeys: the same parts' order the terminal saw, so a newer order from another terminal is not overwritten. */
-  alternateOrder?: { keys: string[]; expectedKeys?: string[] };
+  alternateOrder?: { movedIds?: string[]; keys: string[]; expectedKeys?: string[] };
 }
 
 /** Whether the saved relative order of the viewed parts is still what the terminal saw. */

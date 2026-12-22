@@ -1,3 +1,4 @@
+import { withBoardActor } from '../../../services/production-schedule/grinding-planning-board/target-changes.js';
 import { PLANNING_BOARD_OPERATION_HEADER } from '@raspi-system/shared-types';
 import { z } from 'zod';
 import { boardTransaction, type BoardOperation } from '../../../services/production-schedule/grinding-planning-board/board-transaction.js';
@@ -36,11 +37,11 @@ export async function registerProductionScheduleCompleteRoute(
     const debugSessionId = typeof debugSessionHeader === 'string' ? debugSessionHeader : undefined;
     const assignmentLocationKey = resolveProductionScheduleCompletionLocationKey(locationScopeContext);
 
-    const result = await completeProductionScheduleRow({
+    const result = await withBoardActor(request, clientDevice.id, 'completion', () => completeProductionScheduleRow({
       rowId: params.rowId,
       locationKey: assignmentLocationKey,
       debugSessionId
-    });
+    }));
     await alignPlanningBoardMountTiming(locationScopeContext.siteKey);
     return result;
   });
@@ -86,7 +87,7 @@ export async function registerProductionScheduleCompleteRoute(
             return { item, laneRevisions, state: current.state };
           };
           let previousLaneRevisions: Record<string, string> | undefined;
-          const result = await setProductionScheduleRowCompletionIntent({
+          const result = await withBoardActor(request, clientDevice.id, 'completion', () => setProductionScheduleRowCompletionIntent({
             rowId, locationKey: assignmentLocationKey, intent: body.intent, debugSessionId, expectedUnsplit: true,
             boardWrite: { tx, siteKey, afterCommit, verify: async () => {
               const { item, laneRevisions } = await read();
@@ -96,7 +97,7 @@ export async function registerProductionScheduleCompleteRoute(
                 throw new ApiError(409, '完了状態が更新されています', undefined, 'STALE_PLANNING_BOARD_COMPLETION');
               }
             } }
-          });
+          }));
           await alignPlanningBoardMountTiming(siteKey, tx);
           const current = await read();
           const { item, laneRevisions } = current;
@@ -111,12 +112,12 @@ export async function registerProductionScheduleCompleteRoute(
         routePath: request.routeOptions.url!, body: { rowId, body: raw } }, expected);
       return replayOrWrite(op, write).catch(error => classifyBoardError(error, op));
     }
-    const result = await setProductionScheduleRowCompletionIntent({
+    const result = await withBoardActor(request, clientDevice.id, 'completion', () => setProductionScheduleRowCompletionIntent({
       rowId: params.rowId,
       locationKey: assignmentLocationKey,
       intent: body.intent,
       debugSessionId
-    });
+    }));
     // A completed head lets the next mounted bar start counting without waiting for the scheduler.
     await alignPlanningBoardMountTiming(locationScopeContext.siteKey);
     return result;

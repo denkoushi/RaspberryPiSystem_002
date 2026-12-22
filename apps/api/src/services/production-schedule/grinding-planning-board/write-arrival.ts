@@ -1,3 +1,5 @@
+import { boardTarget } from '@raspi-system/shared-types';
+import { recordChanges } from './target-changes.js';
 import { BoardRevisionError } from './board-revision-error.js';
 import { boardTransaction, type BoardOperation } from './board-transaction.js';
 import type { GrindingPlanningBoardArrivalRequest, GrindingPlanningBoardArrivalResponse, GrindingPlanningBoardFirstProcessArrivalRequest, GrindingPlanningBoardFirstProcessArrivalResponse, GrindingPlanningBoardItem } from '@raspi-system/shared-types';
@@ -39,16 +41,17 @@ export async function updateGrindingPlanningBoardArrival(params: GrindingPlannin
     let arrivalDate: string | null = null;
     const key = { csvDashboardId: PRODUCTION_SCHEDULE_DASHBOARD_ID, siteKey: params.siteKey,
       itemKey: item.itemId };
-    if (params.expectedManualArrivalDate !== undefined) {
+    {
       const current = await client.productionScheduleGrindingPlanningBoardArrival.findFirst({
         where: { ...key, itemKey: { in: item.parentItemId ? [item.itemId, item.parentItemId] : [item.itemId] } },
         orderBy: { arrivalDate: 'desc' }, select: { arrivalDate: true }
       });
       const date = current?.arrivalDate.toISOString().slice(0, 10) ?? null;
-      if (date !== params.expectedManualArrivalDate) {
+      if (params.expectedManualArrivalDate !== undefined && date !== params.expectedManualArrivalDate) {
         throw new BoardRevisionError('到着状態が更新されています', 'STALE_PLANNING_BOARD', 'arrival:' + item.itemId, JSON.stringify(date));
       }
-      if (params.recorded && date) return { itemId: item.itemId, manualArrivalDate: date };
+      if (Boolean(date) !== params.recorded) await recordChanges(client, params.siteKey, 'arrival', [boardTarget('arrival', item.itemId)]);
+      if (params.expectedManualArrivalDate !== undefined && params.recorded && date) return { itemId: item.itemId, manualArrivalDate: date };
     }
     if (params.recorded) {
       const existing = await client.productionScheduleGrindingPlanningBoardArrival.findFirst({
@@ -104,7 +107,7 @@ export async function updateGrindingPlanningBoardFirstProcessArrival(params: Gri
     if (!arrival?.isFirstProcess) throw new ApiError(409, '最初の工程ではありません', undefined, 'NOT_FIRST_PROCESS');
     const key = { csvDashboardId: PRODUCTION_SCHEDULE_DASHBOARD_ID, siteKey: params.siteKey,
       itemKey: item.itemId };
-    if (params.expectedFirstProcessState !== undefined) {
+    {
       const manual = await client.productionScheduleGrindingPlanningBoardFirstProcessArrival.findFirst({
         where: { ...key, itemKey: { in: item.parentItemId ? [item.itemId, item.parentItemId] : [item.itemId] } },
         orderBy: { recordedAt: 'desc' }, select: { state: true, recordedAt: true }
@@ -117,7 +120,8 @@ export async function updateGrindingPlanningBoardFirstProcessArrival(params: Gri
           orderBy: { verifiedAt: 'desc' }, select: { verifiedAt: true } })
       ]) : [null, null];
       const state = resolveFirstProcessState(manual, latestPlaced?.updatedAt, latestVerified?.verifiedAt);
-      if (state !== params.expectedFirstProcessState) {
+      if (state !== params.state) await recordChanges(client, params.siteKey, 'first-process-arrival', [boardTarget('first-process-arrival', item.itemId)]);
+      if (params.expectedFirstProcessState !== undefined && state !== params.expectedFirstProcessState) {
         throw new BoardRevisionError('初工程到着状態が更新されています', 'STALE_PLANNING_BOARD', 'first-process-arrival:' + item.itemId, JSON.stringify(state));
       }
     }

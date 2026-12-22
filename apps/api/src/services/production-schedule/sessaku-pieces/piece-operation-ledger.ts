@@ -1,3 +1,4 @@
+import { withBoardActor } from '../grinding-planning-board/target-changes.js';
 import { PLANNING_BOARD_OPERATION_HEADER } from '@raspi-system/shared-types';
 import type { FastifyRequest } from 'fastify';
 
@@ -16,13 +17,14 @@ import type { GrindingPlanningBoardCategory, SessakuPiecesMutationResponse } fro
 export async function withPieceLedger(request: FastifyRequest, site: () => string, device: string | undefined,
   write: (op?: BoardOperation) => Promise<unknown>) {
   const header = request.headers[PLANNING_BOARD_OPERATION_HEADER];
-  if (header === undefined) return write();
   const routePath = request.routeOptions.url!;
   const suffix = routePath.split('/pieces/')[1];
   const action = suffix.startsWith(':') ? (suffix.includes('/ops/') ? 'op-completion' : 'completion') : suffix.replace('/', '-');
+  const apply = (op?: BoardOperation) => withBoardActor(request, device, 'piece/' + action, () => write(op));
+  if (header === undefined) return apply();
   const op = boardOperation(header, site(), device, { operationType: 'piece/' + action, method: request.method,
     routePath, body: { params: request.params, body: request.body } });
-  try { return await replayOrWrite(op, write); }
+  try { return await replayOrWrite(op, apply); }
   catch (error) { return classifyBoardError(error, op); }
 }
 

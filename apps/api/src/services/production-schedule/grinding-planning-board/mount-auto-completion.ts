@@ -1,3 +1,5 @@
+import { boardTarget } from '@raspi-system/shared-types';
+import { recordChanges } from './target-changes.js';
 import { boardTransaction, type BoardOperation } from './board-transaction.js';
 import type { Prisma, ProductionScheduleGrindingPlanningBoardMount, ProductionScheduleGrindingPlanningBoardTestBar } from '@prisma/client';
 import {
@@ -122,6 +124,7 @@ export async function updatePlanningBoardMountTiming({ siteKey, itemId, sourceRo
         where: testMountWhere(mount), data: { countingStartedAt: next, updatedAt: mount.updatedAt }
       });
     if (!saved.count) throw stale();
+    if (next.getTime() !== started) await recordChanges(tx, siteKey, 'mount-timing', [boardTarget('mount-timing', itemId)]);
     return { countingStartedAt: next.toISOString() };
   });
 }
@@ -196,6 +199,7 @@ async function completeTestMount(mount: TestMount, now: Date, presenceCutoff: Pr
       data: { ...clearedTestBarMount, completedAt: now, version: { increment: 1 }, updatedAt: mount.updatedAt }
     });
     if (!saved.count) return false;
+    await recordChanges(tx, mount.siteKey, 'auto-completion', ['completion', 'mount'].map(field => boardTarget('test-bar', 'test:' + mount.id, field)));
     await tx.productionScheduleGrindingPlanningBoardState.update({ where: { id: state.id }, data: { version: { increment: 1 } } });
     return true;
   }, { timeout: 30_000 });
@@ -218,6 +222,7 @@ async function alignMountTiming(siteKey: string, presenceCutoff: PresenceCutoff,
     // Read without the board lock. Completion rechecks under the locks.
     const state = await readState(tx, siteKey);
     const heads = await readHeads(tx, siteKey, state, new Set([...siteMounts, ...testMounts].map(({ resourceCd }) => resourceCd)), presenceCutoff);
+    const changed: string[] = [];
     const observedAt = now ?? new Date();
     for (const mount of siteMounts) {
       const head = heads.get(mount.resourceCd);
@@ -233,9 +238,10 @@ async function alignMountTiming(siteKey: string, presenceCutoff: PresenceCutoff,
       if (atHead === Boolean(started) && !opsChanged) continue;
       if (atHead !== Boolean(started)) timingChanged = true;
       const countingStartedAt = atHead ? nextCountingStart(mount, observedAt) : null;
-      await tx.productionScheduleGrindingPlanningBoardMount.updateMany({
+      const saved = await tx.productionScheduleGrindingPlanningBoardMount.updateMany({
         where: mountWhere(siteKey, mount), data: { countingStartedAt, opNos }
       });
+      if (saved.count && atHead !== Boolean(started)) changed.push(boardTarget('mount-timing', mount.itemKey));
     }
     for (const mount of testMounts) {
       const head = heads.get(mount.resourceCd);
@@ -245,10 +251,12 @@ async function alignMountTiming(siteKey: string, presenceCutoff: PresenceCutoff,
       if (atHead && started && elapsed(observedAt, started, head.minutes)) readyTests.push(mount);
       if (atHead === Boolean(started)) continue;
       timingChanged = true;
-      await tx.productionScheduleGrindingPlanningBoardTestBar.updateMany({
+      const saved = await tx.productionScheduleGrindingPlanningBoardTestBar.updateMany({
         where: testMountWhere(mount), data: { countingStartedAt: atHead ? nextCountingStart(mount, observedAt) : null, updatedAt: mount.updatedAt }
       });
+      if (saved.count) changed.push(boardTarget('mount-timing', 'test:' + mount.id));
     }
+    await recordChanges(tx, siteKey, 'mount-timing', changed);
     return { ready, readyTests, timingChanged };
   };
   return client ? align(client) : prisma.$transaction(align, { timeout: 30_000 });

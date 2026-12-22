@@ -41,7 +41,7 @@ type CuttingSelection = {
   resourceNameMap: Record<string, string[]>;
   resourceLocked: boolean;
   onResourceChange: (selection: string | null) => void;
-  alternatePartKeys: readonly string[]; onAlternateOrder: (keys: string[], expectedKeys: string[]) => void;
+  alternatePartKeys: readonly string[]; onAlternateOrder: (keys: string[], expectedKeys: string[], movedIds: string[]) => void;
   onAlternateChange: (keys: string[], checked: boolean) => void;
 };
 
@@ -427,7 +427,7 @@ export function PlanningBoardSeibanDrawer({
                 <span className="shrink-0 font-mono text-amber-200">×{part.units.size}</span>
                 {position < keys.length ? ([-1, 1] as const).map(step => <button key={step} type="button" className={`${LIST_ICON_CLASS} shrink-0 ${step === 1 ? '-ml-2' : ''}`}
                   aria-label={`${fseiban} ${part.item.fhincd} ${part.resource}を${step === -1 ? '上' : '下'}へ`} disabled={orderDisabled || position + step < 0 || position + step >= keys.length}
-                  onClick={event => { captureRows(event.currentTarget, step); alternate.onAlternateOrder(moveAlternatePart(keys, position, step), keys); }}>{step === -1 ? '↑' : '↓'}</button>)
+                  onClick={event => { captureRows(event.currentTarget, step); alternate.onAlternateOrder(moveAlternatePart(keys, position, step), keys, [keys[position]!]); }}>{step === -1 ? '↑' : '↓'}</button>)
                   : <span className="w-[5.5rem] shrink-0" />}
               </div>
             ))}

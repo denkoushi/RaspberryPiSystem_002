@@ -32,3 +32,51 @@ export function classifyPlanningBoardConflict(code?: string): PlanningBoardConfl
   if (code && business.has(code)) return 'business_error';
   return 'unknown';
 }
+
+export const BOARD_OPERATED_AT = 'x-planning-board-operated-at';
+export type BoardTargetTimes = { siteKey: string; serverTime: number; times: Record<string, number> };
+export type BoardField = 'order' | 'resourceCd' | 'mountedResourceCd' | 'due' | 'specialDue' | 'entered' | 'pin'
+  | 'completion' | 'arrival' | 'first-process-arrival' | 'mount-timing' | 'checks' | 'alternate'
+  | 'pair' | 'test-bar' | 'piece' | 'minutes' | 'due-scope';
+export const boardTarget = (field: BoardField, id: string, group?: string) => JSON.stringify([field, group, id]);
+
+export function testBarFields(bar: import('./common/production-schedule-grinding-planning-board.js').GrindingPlanningBoardTestBar) {
+  return { name: bar.partName ?? null, minutes: bar.minutes, completion: bar.isCompleted,
+    mount: [bar.mountedResourceCd ?? null, bar.mountedPalletNo ?? null], deleted: !!bar.deletedAt };
+}
+
+// IDs are unique. The longest increasing subsequence of old positions is an LCS.
+// New members count as insertions. The caller handles deletions separately.
+export function movedBoardIds(before: string[], after: string[], hint?: string[]) {
+  const positions = new Map(before.map((id, i) => [id, i]));
+  if (hint?.length) {
+    const selected = new Set(hint);
+    const others = (id: string) => !selected.has(id);
+    if (JSON.stringify(before.filter(others)) === JSON.stringify(after.filter(others))) {
+      return after.filter((id, i) => selected.has(id) && positions.get(id) !== i);
+    }
+  }
+  const tails: number[] = [], ends: number[] = [], previous: number[] = [];
+  after.forEach((id, i) => {
+    const pos = positions.get(id);
+    if (pos == null) return;
+    let lo = 0, hi = tails.length;
+    while (lo < hi) {
+      const mid = (lo + hi) >> 1;
+      if (tails[mid] < pos) lo = mid + 1;
+      else hi = mid;
+    }
+    previous[i] = ends[lo - 1];
+    tails[lo] = pos;
+    ends[lo] = i;
+  });
+  const moved = new Set(after);
+  for (let i = ends[ends.length - 1]; i != null; i = previous[i]) moved.delete(after[i]);
+  return [...moved];
+}
+
+export type BoardRequestId = string | { operationId: string; operatedAt?: number };
+export function boardHeaders(id: BoardRequestId) {
+  const { operationId, operatedAt } = typeof id === 'string' ? { operationId: id, operatedAt: undefined } : id;
+  return { headers: { [PLANNING_BOARD_OPERATION_HEADER]: operationId, ...(operatedAt ? { [BOARD_OPERATED_AT]: String(operatedAt) } : {}) } };
+}

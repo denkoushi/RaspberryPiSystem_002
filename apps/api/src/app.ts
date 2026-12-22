@@ -50,7 +50,7 @@ export async function buildServer(): Promise<FastifyInstance> {
       credentials: true,
       methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
       // Web側はapi clientで x-client-key をデフォルト付与するため、preflightで許可が必要
-      allowedHeaders: ['Authorization', 'Content-Type', 'x-client-key', 'Idempotency-Key', 'x-due-management-token', 'x-signage-switch-token', 'If-None-Match', 'Cache-Control', 'Pragma', 'X-Planning-Board-Conditional', 'x-planning-board-operation-id'],
+      allowedHeaders: ['Authorization', 'Content-Type', 'x-client-key', 'Idempotency-Key', 'x-due-management-token', 'x-signage-switch-token', 'If-None-Match', 'Cache-Control', 'Pragma', 'X-Planning-Board-Conditional', 'x-planning-board-operation-id', 'x-planning-board-operated-at'],
       exposedHeaders: ['ETag', 'X-Planning-Board-Snapshot-Id', 'Date']
     });
   }

@@ -33,6 +33,7 @@ describe('resource minutes storage', () => {
     mocks.values.upsert.mockResolvedValue({ id: 'part-id', ops: [] });
     mocks.ops.findMany.mockResolvedValue([]);
     mocks.transaction.mockImplementation((callback) => callback({
+      $executeRaw: vi.fn(),
       productionScheduleSameModelResourceGroup: mocks.groups,
   productionScheduleGrindingPlanningBoardResourceMinutesSource: mocks.sources,
       productionScheduleGrindingPlanningBoardResourcePartMinutes: mocks.values,
@@ -57,7 +58,7 @@ describe('resource minutes storage', () => {
     unlock();
     await expect(saving).resolves.toMatchObject({ savedOpIds: [], savedOpNos: [], savedMinutes: { perUnitMinutes: value.perUnitMinutes, setupMinutes: value.setupMinutes, ops: [] } });
     expect(mocks.values.upsert).toHaveBeenCalledTimes(1);
-    expect(mocks.values.findUnique).not.toHaveBeenCalled();
+    expect(mocks.values.findUnique).toHaveBeenCalledTimes(1);
   });
   it.each(['unit', 'setup', 'op-unit', 'op-setup', 'created', 'deleted'])('rejects stale saved values: %s', async (field) => {
     const baseline = { perUnitMinutes: 3, setupMinutes: 10, ops: [{ opNo: 1, minutes: 3, setupMinutes: 10 }] };
@@ -196,8 +197,8 @@ describe('resource minutes storage', () => {
     }
   });
   it.each([false, true])('does not check IDs for legacy requests without expectedOpIds, ops omitted: %s', async (omitted) => {
+    mocks.values.findUnique.mockResolvedValue({ perUnitMinutes: 99, setupMinutes: 99, ops: [{ id: 'other', opNo: 1, minutes: 99, setupMinutes: 99 }] });
     await updateGrindingPlanningBoardResourcePartMinutes({ siteKey: key.siteKey, ...value, ...(omitted ? {} : { ops: [] }) });
-    expect(mocks.values.findUnique).not.toHaveBeenCalled();
     expect(mocks.values.upsert).toHaveBeenCalledTimes(1);
     expect(lockOperationDefinitionPieces).toHaveBeenCalledTimes(1);
   });
@@ -206,6 +207,7 @@ describe('resource minutes storage', () => {
     mocks.transaction.mockImplementation(async (callback) => {
       inTransaction = true;
       const result = await callback({
+        $executeRaw: vi.fn(),
         productionScheduleSameModelResourceGroup: mocks.groups,
   productionScheduleGrindingPlanningBoardResourceMinutesSource: mocks.sources,
         productionScheduleGrindingPlanningBoardResourcePartMinutes: mocks.values,

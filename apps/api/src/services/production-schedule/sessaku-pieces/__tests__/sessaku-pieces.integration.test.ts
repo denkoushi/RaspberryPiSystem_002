@@ -3429,8 +3429,9 @@ describeDatabase('sessaku pieces persistence and concurrency', () => {
       const query = vi.spyOn(tx, '$queryRaw');
       try {
         const result = await callback(tx);
-        expect(execute.mock.calls.length).toBeGreaterThan(0); // legacy parent locks still execute
-        expect(execute.mock.calls.some((args) => args.some((value) => typeof value === 'string' && value.startsWith('sessaku')))).toBe(false);
+        const locks = execute.mock.calls.filter(([sql]) => !String(sql).trimStart().startsWith('INSERT INTO "PlanningBoardTargetChange"'));
+        expect(locks.length).toBeGreaterThan(0); // legacy parent locks still execute
+        expect(locks.some((args) => args.some((value) => typeof value === 'string' && value.startsWith('sessaku')))).toBe(false);
         expect(query.mock.calls.some((args) => { const sql = JSON.stringify(args[0]); return sql.includes('ProductionScheduleGrindingPlanningBoardState') && sql.includes('FOR UPDATE'); })).toBe(true); // lane rewrites also rewrite piece-free rows
         checked = true;
         return result;
@@ -4277,7 +4278,13 @@ describeDatabase('sessaku pieces persistence and concurrency', () => {
       let r = await splitThree(); await assertAudit('split');
       r = await resplit(r); await assertAudit('split');
       await prisma.productionScheduleOrderSupplement.update({ where: { csvDashboardRowId: nextRowId }, data: { plannedQuantity: 7 } });
+      const { boardTarget } = await import('@raspi-system/shared-types');
+      const { readBoardTimes } = await import('../../grinding-planning-board/target-changes.js');
+      const parent = boardTarget('piece', r.parentItemId);
+      const targets = r.pieces.map(i => boardTarget('completion', i.itemId));
+      const before = await readBoardTimes(site, [parent]);
       r = await complete(r.pieces[0]); await assertAudit('complete');
+      expect((await readBoardTimes(site, [parent, ...targets])).times).toEqual({ ...before.times, [targets[0]]: expect.any(Number) });
       await prisma.productionScheduleOrderSupplement.update({ where: { csvDashboardRowId: nextRowId }, data: { plannedQuantity: 5 } });
       r = await complete(r.pieces[0], 'incomplete'); await assertAudit('uncomplete');
       const laterIds = (await readSessakuPieceSet(prisma, laterKey()))!.pieces.map((piece) => piece.id);
