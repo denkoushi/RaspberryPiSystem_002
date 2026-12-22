@@ -1,6 +1,7 @@
 import { useLayoutEffect } from 'react';
 import { useLocation } from 'react-router-dom';
 
+import { addPopStateGuard } from '../../navigation/popStateGuards';
 import {
   DEFAULT_UNSAVED_NAVIGATION_MESSAGE,
   useUnsavedChangesGuard
@@ -15,7 +16,7 @@ export function useInspectionDrawingUnsavedChangesGuard(shouldBlock: boolean): v
     const index = window.history.state?.idx as number | undefined;
     if (index == null) return;
 
-    // BrowserRouter stores an index on each entry. Capture POP before it renders
+    // BrowserRouter stores an index on each entry. Handle POP before it renders
     // the destination, and restore the original entry if the user cancels.
     const onPopState = (event: PopStateEvent) => {
       const nextIndex = event.state?.idx as number | undefined;
@@ -25,7 +26,6 @@ export function useInspectionDrawingUnsavedChangesGuard(shouldBlock: boolean): v
       event.stopImmediatePropagation();
       window.history.go(index - nextIndex);
     };
-    window.addEventListener('popstate', onPopState, true);
-    return () => window.removeEventListener('popstate', onPopState, true);
+    return addPopStateGuard(onPopState);
   }, [location, shouldBlock]);
 }
