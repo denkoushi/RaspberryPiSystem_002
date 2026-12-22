@@ -96,8 +96,8 @@ export function usePlanningBoardOutbox(enabled: boolean, gate: PlanningBoardWrit
   const active = useRef<Store | undefined>(undefined);
   const replay = useCallback(async () => {
     const store = active.current;
-    if (store && gate.canWrite()) await store.replay().catch(() => {
-      if (store === active.current) setFailed(true);
+    if (store && gate.canWrite()) await store.replay().then(() => false, () => true).then(result => {
+      if (store === active.current) setFailed(result);
     });
   }, [gate]);
 
@@ -159,6 +159,7 @@ export function usePlanningBoardOutbox(enabled: boolean, gate: PlanningBoardWrit
         const store = active.current;
         void store.read().then(data => {
           if (disposed || store !== active.current) return;
+          setFailed(false);
           setBlocked(online && data.operations.some(op => op.siteKey === site));
           setState(old =>
             old?.store === store && JSON.stringify(old.data) !== JSON.stringify(data) ? { ...old, data } : old);
