@@ -396,10 +396,15 @@ export function useSelfInspectionSessionActions(sessionContext: ReturnType<typeo
     }
   };
 
-  const persistCurrentEntry = async () => {
+  /** onSaved を渡すと、保存に成功したとき次の件へ自動で進まず、それを呼ぶ。 */
+  const persistCurrentEntry = async (onSaved?: () => void) => {
     if (!saveActionState.enabled || !activeDraft) return;
     const savedEntry = await persistEntry(activeDraft.entryIndex);
     if (!savedEntry) return;
+    if (onSaved) {
+      onSaved();
+      return;
+    }
 
     const baseSession = latestSessionRef.current ?? session;
     const sessionSnapshot = baseSession
