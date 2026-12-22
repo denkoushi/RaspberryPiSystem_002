@@ -28,6 +28,8 @@ export async function readOrStartOver<T>(open: (mode?: 'readwrite') => ResetTx<T
   }
   // Overlapping readwrite transactions run in creation order, so no other write can fall between these two.
   const check = open('readwrite'), reset = open('readwrite');
+  // A failed reset is thrown below; its `done` must not be reported as an unhandled rejection as well.
+  void reset.done.catch(() => undefined);
   const [{ value, lost }] = await Promise.all([readStored(check, key), reset.store.getKey(key)]);
   if (lost) await reset.store.put!(initial, key);
   await reset.done;

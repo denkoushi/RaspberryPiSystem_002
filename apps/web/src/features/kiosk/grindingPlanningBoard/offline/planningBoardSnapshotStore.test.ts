@@ -182,6 +182,21 @@ it('restores the previous generation and keeps saving after a power cut damaged 
   expect((await createPlanningBoardSnapshotStore().restore())?.board.snapshotId).toBe('three');
   expect(reportKioskException).not.toHaveBeenCalledWith('window_error', new Error('Planning board snapshot save failed'));
 });
+it('stores a completed board while a later page or scope change starts during its check', async () => {
+  const cutting = snapshot('cut-1', 'site-a', 'cutting');
+  await store.save(cutting);
+  await store.save(snapshot('one'));
+  const { board, scope, fetchedAt } = snapshot('three');
+  const partial = { board: { ...board, nextCursor: '160' }, scope, fetchedAt, complete: false as const, cursor: 0, pageSize: 160, count: 160 };
+  await Promise.all([store.save(snapshot('two')), store.save(partial)]);
+  expect((await createPlanningBoardSnapshotStore().restore())?.board.snapshotId).toBe('two');
+  expect([...db.snapshots.values()]).toContainEqual(expect.objectContaining({ complete: false, count: 160 }));
+  await store.restore();
+  await Promise.all([store.save(snapshot('three')), store.selectScope(JSON.stringify(cutting.scope))]);
+  expect([...db.snapshots.values()].map(v => v.board.snapshotId)).toContain('three');
+  expect((await createPlanningBoardSnapshotStore().restore())?.board.snapshotId).toBe('cut-1');
+  expect(reportKioskException).not.toHaveBeenCalledWith('window_error', new Error('Planning board snapshot save failed'));
+});
 it('removes a damaged snapshot when the next save is for another scope', async () => {
   const other = { ...snapshot('two'), scope: normalizeScope({ category: 'grinding', view: 'resource', includePieces: true, fseibans: ['S-1'] }) };
   await store.save(snapshot('one'));

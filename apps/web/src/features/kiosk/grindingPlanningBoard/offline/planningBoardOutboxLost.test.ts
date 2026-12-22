@@ -23,15 +23,17 @@ const transaction = () => {
       get: async (key: string) => {
         try { const value = await get(key); finish(); return value; } catch (error) { fail(error); throw error; }
       },
-      getKey: async (key: string) => { finish(); return key; },
-      put
+      getKey: async (key: string) => { setTimeout(finish); return key; },
+      put: async (...args: unknown[]) => {
+        try { await put(...args); } catch (error) { fail(error); throw error; }
+      }
     }
   };
 };
 const read = async () => {
   const result = createPlanningBoardOutbox('d', { send: vi.fn(), changed: vi.fn(), canSend: vi.fn(), current: vi.fn() }).read();
   result.catch(() => undefined);
-  await vi.advanceTimersByTimeAsync(15_000);
+  await vi.advanceTimersByTimeAsync(16_000);
   return result;
 };
 beforeEach(() => {
@@ -60,4 +62,10 @@ it('keeps the record when the database itself is unavailable', async () => {
   get.mockRejectedValue(new DOMException('closing', 'InvalidStateError'));
   await expect(read()).rejects.toMatchObject({ name: 'InvalidStateError' });
   expect(put).not.toHaveBeenCalled();
+});
+it('passes on a failure to start over', async () => {
+  get.mockRejectedValue(lost());
+  put.mockRejectedValue(new DOMException('full', 'QuotaExceededError'));
+  await expect(read()).rejects.toMatchObject({ name: 'QuotaExceededError' });
+  expect(reportKioskException).not.toHaveBeenCalled();
 });
