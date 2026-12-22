@@ -46,10 +46,18 @@ export function timeSincePlaced(updatedAt: string, now: number): string {
   return `${Math.floor(minutes / 1440)}日前`;
 }
 
+// toLocale*String は呼ぶたびに書式を作り直して遅いので、同じ書式を1つ作って使い回す(出力は同じ)。
+const clockFormat = new Intl.DateTimeFormat('ja-JP', { hour: '2-digit', minute: '2-digit', hour12: false });
+const monthDayFormat = new Intl.DateTimeFormat('ja-JP', { month: 'numeric', day: 'numeric' });
+
+// 不正な日時は toLocale*String と同じく 'Invalid Date' にする(format は例外を投げるため)。
+const formatDate = (format: Intl.DateTimeFormat, date: Date) => (Number.isNaN(date.getTime()) ? 'Invalid Date' : format.format(date));
+
 export function formatHaizenClock(value: number | string): string {
-  return new Date(value).toLocaleTimeString('ja-JP', { hour: '2-digit', minute: '2-digit', hour12: false });
+  return formatDate(clockFormat, new Date(value));
 }
 
 export function formatHaizenPlacedAt(value: string): string {
-  return `${new Date(value).toLocaleDateString('ja-JP', { month: 'numeric', day: 'numeric' })} ${formatHaizenClock(value)}`;
+  const date = new Date(value);
+  return `${formatDate(monthDayFormat, date)} ${formatDate(clockFormat, date)}`;
 }
