@@ -182,6 +182,14 @@ it('restores the previous generation and keeps saving after a power cut damaged 
   expect((await createPlanningBoardSnapshotStore().restore())?.board.snapshotId).toBe('three');
   expect(reportKioskException).not.toHaveBeenCalledWith('window_error', new Error('Planning board snapshot save failed'));
 });
+it('removes a damaged snapshot when the next save is for another scope', async () => {
+  const other = { ...snapshot('two'), scope: normalizeScope({ category: 'grinding', view: 'resource', includePieces: true, fseibans: ['S-1'] }) };
+  await store.save(snapshot('one'));
+  await store.save(other);
+  db.lost.add([...db.lastDisplayed.values()][0]!.current);
+  await store.save({ ...snapshot('three'), scope: normalizeScope({ category: 'grinding', view: 'resource', includePieces: true, fseibans: ['S-2'] }) });
+  expect([...db.snapshots.values()].map(v => v.board.snapshotId)).toEqual(['one', 'three']);
+});
 it('drops a damaged scope first when the retained scopes exceed the cap', async () => {
   const scoped = (i: number): BoardSnapshot => ({ ...snapshot(`scope-${i}`), fetchedAt: 1000 + i,
     scope: normalizeScope({ category: 'grinding', view: 'resource', includePieces: true, fseibans: [`S-${i}`] }) });

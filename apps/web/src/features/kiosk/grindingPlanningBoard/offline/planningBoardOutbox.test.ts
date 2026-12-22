@@ -40,12 +40,12 @@ beforeEach(() => {
   current.mockReset().mockReturnValue(true);
   const get = async () => structuredClone(stored);
   vi.mocked(openDB).mockResolvedValue({ get, transaction() {
-    let staged: OutboxData;
+    let staged = stored;
     let aborted = false;
     return { store: { get, put: async (data: OutboxData) => { staged = structuredClone(data); } },
       abort() { aborted = true; },
       get done() {
-        if (quota) return Promise.reject(new DOMException('full', 'QuotaExceededError'));
+        if (quota && staged !== stored) return Promise.reject(new DOMException('full', 'QuotaExceededError'));
         if (!aborted) stored = staged;
         return Promise.resolve();
       } };

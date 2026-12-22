@@ -9,7 +9,7 @@ import { DEFAULT_PLANNING_BOARD_SCOPE, PLANNING_BOARD_ALLOCATIONS, PLANNING_BOAR
 import { isCategory } from '../usePlanningBoardCategory';
 import { isScheduleSource } from '../usePlanningBoardScheduleSource';
 
-import { readUnlessLost } from './planningBoardStoredRead';
+import { readStored } from './planningBoardStoredRead';
 
 import type { KioskGrindingPlanningBoardQuery } from '../../../../api/client';
 import type { PlanningBoardGanttMode } from '../gantt/usePersistedPlanningBoardGanttMode';
@@ -200,7 +200,7 @@ export function createPlanningBoardSnapshotStore() {
       if (!pointer || !matches(pointer, device) || typeof pointer.siteKey !== 'string' || !pointer.siteKey) return;
       const prefix = id + ':' + JSON.stringify([1, pointer.siteKey]) + ':';
       const keys = (await tx.objectStore('snapshots').getAllKeys()).filter(ref => ref.startsWith(prefix));
-      const entries = await Promise.all(keys.map(async ref => [ref, await readUnlessLost(db.get('snapshots', ref))] as const));
+      const entries = await Promise.all(keys.map(async ref => [ref, (await readStored(db.transaction('snapshots'), ref)).value] as const));
       if (key !== getResolvedClientKey()) return;
       scopes.clear();
       scopeRefs.clear();
@@ -258,7 +258,7 @@ export function createPlanningBoardSnapshotStore() {
       const { db, device, id } = connection;
       const identity = { ...device, siteKey: input.board.siteKey };
       const checkedRef = input.complete ? (await db.get('lastDisplayed', id))?.current : undefined;
-      const usable = typeof checkedRef === 'string' && valid(await readUnlessLost(db.get('snapshots', checkedRef)), identity);
+      const usable = typeof checkedRef === 'string' && valid((await readStored(db.transaction('snapshots'), checkedRef)).value, identity);
       if (key !== getResolvedClientKey() || !begin(connection.id, generation)) return;
       if (input.complete) currentRef = undefined;
       const snapshot = { ...input, ...identity };
@@ -285,7 +285,7 @@ export function createPlanningBoardSnapshotStore() {
           await pointers.put({ ...identity, current: ref, previous, display: input.display }, id);
           for (const other of await snapshots.getAllKeys()) {
             if (other === ref || other === previous || !other.startsWith(prefix)) continue;
-            if (!other.startsWith(sitePrefix) || other.startsWith(scope) || (previous && other.startsWith(previous.slice(0, previous.lastIndexOf(':') + 1)) && !other.endsWith(':partial'))) {
+            if (!other.startsWith(sitePrefix) || other.startsWith(scope) || (other === checkedRef && !usable) || (previous && other.startsWith(previous.slice(0, previous.lastIndexOf(':') + 1)) && !other.endsWith(':partial'))) {
               await snapshots.delete(other);
             }
           }
@@ -306,7 +306,7 @@ export function createPlanningBoardSnapshotStore() {
   async function trimScopes(db: IDBPDatabase<SnapshotDB>, id: string) {
     const complete = (await db.getAllKeys('snapshots')).filter(ref => ref.startsWith(id + ':') && !ref.endsWith(':partial'));
     if (complete.length <= MAX_SAVED_PLANNING_BOARD_SCOPES) return;
-    const ranked = await Promise.all(complete.map(async ref => ({ ref, fetchedAt: (await readUnlessLost(db.get('snapshots', ref)))?.fetchedAt ?? -Infinity })));
+    const ranked = await Promise.all(complete.map(async ref => ({ ref, fetchedAt: (await readStored(db.transaction('snapshots'), ref)).value?.fetchedAt ?? -Infinity })));
     ranked.sort((a, b) => a.fetchedAt - b.fetchedAt);
     const tx = db.transaction(['snapshots', 'lastDisplayed'], 'readwrite');
     const pointer = await tx.objectStore('lastDisplayed').get(id);
@@ -342,7 +342,7 @@ export function createPlanningBoardSnapshotStore() {
       const connection = await connect();
       if (!connection) return;
       const { db, device, id } = connection;
-      const target = await readUnlessLost(db.get('snapshots', ref));
+      const { value: target } = await readStored(db.transaction('snapshots'), ref);
       if (key !== getResolvedClientKey() || !begin(connection.id, generation)) return;
       const tx = db.transaction(['snapshots', 'lastDisplayed'], 'readwrite');
       const pointers = tx.objectStore('lastDisplayed');

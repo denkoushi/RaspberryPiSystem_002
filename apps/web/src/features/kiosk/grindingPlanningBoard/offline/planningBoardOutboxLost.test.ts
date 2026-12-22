@@ -12,30 +12,49 @@ vi.mock('../../errorTelemetry', () => ({ reportKioskException: vi.fn() }));
 const get = vi.fn();
 const put = vi.fn();
 const lost = (name = 'UnknownError') => new DOMException('Failed to read large IndexedDB value', name);
+const empty = { sequence: 0, operations: [], bases: {} };
+// Like idb, `done` rejects whenever a read fails. Vitest fails the run when nobody handles it.
+const transaction = () => {
+  let fail!: (error: unknown) => void, finish!: () => void;
+  const done = new Promise<void>((resolve, reject) => { finish = resolve; fail = reject; });
+  return {
+    done,
+    store: {
+      get: async (key: string) => {
+        try { const value = await get(key); finish(); return value; } catch (error) { fail(error); throw error; }
+      },
+      getKey: async (key: string) => { finish(); return key; },
+      put
+    }
+  };
+};
 const read = async () => {
   const result = createPlanningBoardOutbox('d', { send: vi.fn(), changed: vi.fn(), canSend: vi.fn(), current: vi.fn() }).read();
   result.catch(() => undefined);
-  await vi.advanceTimersByTimeAsync(1000);
+  await vi.advanceTimersByTimeAsync(15_000);
   return result;
 };
 beforeEach(() => {
   vi.useFakeTimers();
   vi.resetAllMocks();
-  vi.mocked(openDB).mockResolvedValue({ get, put } as unknown as Awaited<ReturnType<typeof openDB>>);
+  vi.mocked(openDB).mockResolvedValue({ transaction } as unknown as Awaited<ReturnType<typeof openDB>>);
 });
 afterEach(() => { vi.useRealTimers(); });
 
 it.each(['UnknownError', 'NotReadableError'])('starts over when the record stays damaged (%s)', async name => {
   get.mockRejectedValue(lost(name));
-  await expect(read()).resolves.toEqual({ sequence: 0, operations: [], bases: {} });
-  expect(put).toHaveBeenCalledExactlyOnceWith('devices', { sequence: 0, operations: [], bases: {} }, 'd');
+  await expect(read()).resolves.toEqual(empty);
+  expect(get).toHaveBeenCalledTimes(5);
+  expect(put).toHaveBeenCalledExactlyOnceWith(empty, 'd');
   expect(reportKioskException).toHaveBeenCalledExactlyOnceWith('window_error', new Error('Planning board outbox lost'));
 });
-it('keeps the record when the second read succeeds', async () => {
+it.each([1, 4])('keeps the record when it becomes readable after %i failures', async failures => {
   const data = { sequence: 4, operations: [], bases: {} };
-  get.mockRejectedValueOnce(lost()).mockResolvedValue(data);
+  for (let i = 0; i < failures; i += 1) get.mockRejectedValueOnce(lost());
+  get.mockResolvedValue(data);
   await expect(read()).resolves.toEqual(data);
   expect(put).not.toHaveBeenCalled();
+  expect(reportKioskException).not.toHaveBeenCalled();
 });
 it('keeps the record when the database itself is unavailable', async () => {
   get.mockRejectedValue(new DOMException('closing', 'InvalidStateError'));

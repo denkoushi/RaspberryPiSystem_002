@@ -23,6 +23,7 @@ export function mockSnapshotDb() {
     const staged = { snapshots: new Map(snapshots), lastDisplayed: new Map(lastDisplayed) };
     let aborted = false;
     return {
+      get store() { return this.objectStore(_stores); },
       objectStore(name: keyof typeof staged) {
         const map: Map<string, unknown> = staged[name];
         return {
@@ -49,7 +50,6 @@ export function mockSnapshotDb() {
   });
   const outboxDevices = new Map<string, unknown>();
   const outboxDb = {
-    get: async (_store: string, id: string) => structuredClone(outboxDevices.get(id)),
     transaction: (_store: string, mode?: string) => {
       const staged = new Map(outboxDevices);
       let aborted = false;
@@ -75,10 +75,7 @@ export function mockSnapshotDb() {
   const stores: Record<string, Map<string, unknown>> = { snapshots, lastDisplayed };
   const snapshotDb = {
     transaction, close: vi.fn(),
-    get: async (name: string, id: string) => {
-      if (lost.has(id)) throw new DOMException('Failed to read large IndexedDB value', 'UnknownError');
-      return structuredClone(stores[name].get(id));
-    },
+    get: async (name: string, id: string) => structuredClone(stores[name].get(id)),
     getAllKeys: async (name: string) => Array.from(stores[name].keys())
   };
   vi.mocked(openDB).mockImplementation(async (name) =>

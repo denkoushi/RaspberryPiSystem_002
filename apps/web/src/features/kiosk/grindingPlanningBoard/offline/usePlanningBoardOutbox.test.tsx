@@ -87,6 +87,23 @@ it('allows retry after a precondition error and stops accepting writes on quota 
   view.unmount();
 });
 
+it('accepts writes again by itself once the stored record is readable', async () => {
+  const gate = createPlanningBoardWriteGate(() => false, () => 1, vi.fn(), () => true);
+  const enqueue = vi.fn().mockRejectedValueOnce(new DOMException('damaged', 'UnknownError')).mockResolvedValue(undefined);
+  vi.mocked(createPlanningBoardOutbox).mockReturnValue({
+    read: async () => ({ bases: {}, sequence: 0, operations: [] }), close: async () => undefined, enqueue, replay: vi.fn()
+  });
+  const view = renderHook(() => usePlanningBoardOutbox(true, gate, false, 50));
+  act(() => view.result.current.setSite('s'));
+  await waitFor(() => expect(view.result.current.devicePartition).toBe('d'));
+  const input = { siteKey: 's' } as Parameters<typeof view.result.current.enqueue>[0];
+  await act(async () => { await expect(view.result.current.enqueue(input)).rejects.toMatchObject({ name: 'UnknownError' }); });
+  await waitFor(() => expect(view.result.current.failed).toBe(false));
+  await view.result.current.enqueue(input);
+  expect(enqueue).toHaveBeenCalledTimes(2);
+  view.unmount();
+});
+
 it('projects pending changes onto the current board when either query condition changes', () => {
   const scope = { devicePartition: 'd', siteKey: 's', plant: 'sendai', scheduleSource: 'both', category: 'grinding' } as const;
   const key = scopeKey(scope);
