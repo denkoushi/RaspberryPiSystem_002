@@ -206,6 +206,17 @@ def test_old_completed_run_is_reported_as_stale(config, days, status):
     assert f'Status: {status}\nLatest completed run: {at}' in Path(config['summary_path']).read_text()
 
 
+@pytest.mark.parametrize('days,status', [(1, 'ok'), (9, 'stale_completed_run'), (None, 'no_completed_run')])
+def test_run_from_a_clock_that_was_ahead_is_ignored(config, days, status):
+    def scan(at):
+        return f'[{at}] Starting package integrity check...\n[{at}] Package integrity check completed.\n'
+
+    real = (NOW - timedelta(days=days)).strftime('%Y-%m-%dT%H:%M:%S') if days else '-'
+    log = scan('2099-01-01T00:00:00') + (scan(real) if days else '')
+    run(config, result(log=log))
+    assert f'Status: {status}\nLatest completed run: {real}' in Path(config['summary_path']).read_text()
+
+
 @pytest.mark.parametrize('source,cap,error', [("print('x' * 10000)", 100, ValueError),
                                             ('import time; time.sleep(5)', 100, TimeoutError)])
 def test_ssh_runner_bounds_and_reaps_process(monkeypatch, source, cap, error):

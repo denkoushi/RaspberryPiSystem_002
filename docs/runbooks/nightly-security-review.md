@@ -55,7 +55,7 @@ The atomic `/var/log/security-review-kiosk/kiosk-package-integrity.log` summary
 contains each host's latest completed run (up to 60 body lines), or
 `unreachable` / `no_completed_run`. The fetch reads the current scan log and
 the previous rotated one (`.1`); a run older than eight days is reported as
-`stale_completed_run`. The nightly collector reads the summary as
+`stale_completed_run`, and a run dated more than one day ahead is ignored. The nightly collector reads the summary as
 `kiosk-package-integrity`; unreachable hosts are summary content. SSH has a
 60-second deadline and a 4 MiB response cap per host; log tails are capped at
 256 KiB and individual alerts at 32 KiB (oversized alerts are skipped).
