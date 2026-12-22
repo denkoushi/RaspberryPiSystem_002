@@ -15,7 +15,7 @@ import type { KioskGrindingPlanningBoardQuery } from '../../../../api/client';
 import type { PlanningBoardGanttMode } from '../gantt/usePersistedPlanningBoardGanttMode';
 import type { PlanningBoardGanttScale } from '../gantt/usePersistedPlanningBoardGanttScale';
 import type { PlanningBoardAllocation } from '../types';
-import type { GrindingPlanningBoardResponse } from '@raspi-system/shared-types';
+import type { AlternateRows, GrindingPlanningBoardResponse } from '@raspi-system/shared-types';
 import type { DBSchema, IDBPDatabase } from 'idb';
 
 export const MAX_SAVED_PLANNING_BOARD_SCOPES = 8;
@@ -37,7 +37,7 @@ export type BoardPreferences = {
   colorBySeiban: boolean; largeScreen: boolean; singleResourceCd: string | null; focusedFseiban: string | null;
   renderNowMs: number;
 };
-export type BoardProjection = { items: GrindingPlanningBoardResponse['items']; order: string[]; uncheckedFseibans: string[]; alternatePartKeys?: string[] };
+export type BoardProjection = { items: GrindingPlanningBoardResponse['items']; order: string[]; uncheckedFseibans: string[]; alternatePartKeys?: string[]; alternateRows?: AlternateRows };
 export type BoardAuxiliary = Record<string, { data: unknown; fetchedAt: number | null }>;
 type Display = BoardPreferences & { displayedAt: number | null; scroll: Record<string, [number, number]> };
 type BoardData = {
@@ -108,7 +108,8 @@ function valid(snapshot: Stored | undefined, identity: Identity): snapshot is Id
     (board.testBars === undefined || (Array.isArray(board.testBars) && board.testBars.every(record))) &&
     record(auxiliary) && Object.entries(auxiliary).every(([key, value]) => validAuxiliary(key, value)) &&
     (frozenDisplay === undefined || (!!frozenDisplay && items(frozenDisplay.items) && strings(frozenDisplay.order) && strings(frozenDisplay.uncheckedFseibans) &&
-      (frozenDisplay.alternatePartKeys === undefined || strings(frozenDisplay.alternatePartKeys))));
+      (frozenDisplay.alternatePartKeys === undefined || strings(frozenDisplay.alternatePartKeys)) &&
+      (frozenDisplay.alternateRows === undefined || record(frozenDisplay.alternateRows) && Object.values(frozenDisplay.alternateRows).every(strings))));
 }
 
 export async function partition(key: ReturnType<typeof getResolvedClientKey>): Promise<Partition | undefined> {

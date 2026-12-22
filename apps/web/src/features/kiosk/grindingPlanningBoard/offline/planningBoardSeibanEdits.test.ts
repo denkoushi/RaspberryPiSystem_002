@@ -1,4 +1,4 @@
-import { boardTarget } from '@raspi-system/shared-types';
+import { boardTarget, checkAlternateRows, moveAlternateRow } from '@raspi-system/shared-types';
 import { openDB } from 'idb';
 import { beforeEach, expect, it, vi } from 'vitest';
 
@@ -7,7 +7,7 @@ import { api } from '../../../../api/http';
 import { createPlanningBoardOutbox, project } from './planningBoardOutbox';
 
 import type { Confirmed, OutboxData, Result } from './planningBoardOutbox';
-import type { PlanningBoardOperation, PlanningBoardOperationRequest } from '@raspi-system/shared-types';
+import type { AlternateRows, PlanningBoardOperation, PlanningBoardOperationRequest } from '@raspi-system/shared-types';
 
 vi.mock('idb', () => ({ openDB: vi.fn() }));
 vi.mock('../../../../api/domains/clients', () => ({ postClientLogs: vi.fn(async () => undefined) }));
@@ -19,7 +19,7 @@ const base = { devicePartition: 'd', siteKey: 's', plant: 'sendai', category: 'c
     alternatePartKeys: [a, b, c] } } as unknown as Confirmed;
 const same = (left?: string[], right?: string[]) => JSON.stringify(left) === JSON.stringify(right);
 let stored: OutboxData | undefined;
-let server: { order: string[]; unchecked: string[]; keys: string[] };
+let server: { order: string[]; unchecked: string[]; keys: string[]; rows: AlternateRows };
 let version: number;
 const send = vi.fn<(op: PlanningBoardOperation) => Promise<Result>>();
 const open = () => createPlanningBoardOutbox('d', { send, changed: vi.fn(), canSend: async () => true, current: () => true });
@@ -37,13 +37,13 @@ async function edit(...requests: PlanningBoardOperationRequest[]) {
   const shown = project(base, (await open().read()).operations);
   for (let i = 0; i < 6 && stored!.operations.length; i++) await open().replay();
   expect(stored!.operations).toEqual([]);
-  return { order: shown.registeredFseibans, unchecked: shown.uncheckedFseibans, keys: shown.alternatePartKeys };
+  return { order: shown.registeredFseibans, unchecked: shown.uncheckedFseibans, keys: shown.alternatePartKeys, rows: shown.alternateRows ?? {} };
 }
 
 beforeEach(() => {
   stored = undefined;
   version = 1;
-  server = { order: ['A', 'B', 'C'], unchecked: [], keys: [a, b, c] };
+  server = { order: ['A', 'B', 'C'], unchecked: [], keys: [a, b, c], rows: {} };
   const get = async () => structuredClone(stored);
   vi.mocked(openDB).mockResolvedValue({ get, transaction: () => ({
     store: { get, put: async (data: OutboxData) => { stored = structuredClone(data); } }, done: Promise.resolve()
@@ -55,14 +55,21 @@ beforeEach(() => {
     if (op.operationType !== 'seiban-order' && op.operationType !== 'seiban-checks') throw new Error();
     const p = op.payload;
     if (!same(p.expectedSeibanOrder, server.order) || !same(p.expectedUncheckedFseibans, server.unchecked) ||
-        ('alternateOrder' in p && !same(p.alternateOrder?.expectedKeys, server.keys))) {
+        ('alternateOrder' in p && !same(p.alternateOrder?.expectedKeys, server.keys)) ||
+        ('alternateMove' in p && !same(p.expectedAlternatePartKeys, server.keys))) {
       throw { response: { status: 409, data: { errorCode: 'STALE_PLANNING_BOARD' } } };
     }
     if ('fseibans' in p) server.order = p.addByDueDate ? [...server.order, ...p.fseibans] : p.fseibans;
     else if (p.alternateOrder) server.keys = p.alternateOrder.keys;
+    else if (p.alternateMove) server.rows = moveAlternateRow(server.rows, p.alternateMove);
+    else if (p.alternateChange) {
+      const { keys, checked } = p.alternateChange;
+      server.rows = checkAlternateRows(server.rows, server.keys, p.alternateChange);
+      server.keys = checked ? [...server.keys, ...keys] : server.keys.filter(key => !keys.includes(key));
+    }
     else server.unchecked = p.uncheckedFseibans;
     version++;
-    return { sourceRevision: 'v' + version, seibanOrder: server.order, uncheckedFseibans: server.unchecked, alternatePartKeys: server.keys, items: [] };
+    return { sourceRevision: 'v' + version, seibanOrder: server.order, uncheckedFseibans: server.unchecked, alternatePartKeys: server.keys, alternateRows: server.rows, items: [] };
   });
 });
 
@@ -118,4 +125,32 @@ it.each([true, false])('compares against a later change made by this device: %s'
     times: { [key]: Date.now() + 60_000 }, own: mine ? [key] : [] } }));
   await edit(checks(['A']));
   expect(server.unchecked).toEqual(mine ? ['C', 'A'] : ['C']);
+});
+
+const check = (keys: string[], checked: boolean): PlanningBoardOperationRequest => ({ operationType: 'seiban-checks',
+  payload: { sourceRevision: 'v1', process: 'cutting', expectedUncheckedFseibans: [], uncheckedFseibans: [],
+    alternateChange: { keys, checked, rows: { A: [a, b, c] } } } });
+const move = (key: string, host: string, keys: string[]): PlanningBoardOperationRequest => ({ operationType: 'seiban-checks',
+  payload: { sourceRevision: 'v1', process: 'cutting', expectedUncheckedFseibans: [], uncheckedFseibans: [], alternateMove: { key, host, keys } } });
+
+it('draws the same rows before and after saving, and expects the checks left by the earlier edit when moving', async () => {
+  const shown = await edit(check([c], false), move(a, 'B', [a]), move(b, 'B', [a, b]));
+  expect(server.rows).toEqual({ A: [c], B: [a, b] });
+  expect(shown.rows).toEqual(server.rows);
+  expect(shown.keys).toEqual(server.keys);
+  expect(send).toHaveBeenCalledTimes(3);
+});
+
+it.each([[b, { B: [a], C: [b] }], [a, { C: [a] }]])('resolves a move against a later move of %s by another terminal', async (other, rows) => {
+  send.mockImplementationOnce(async () => {
+    server.rows = { C: [other] };
+    throw { response: { status: 409, data: { errorCode: 'STALE_PLANNING_BOARD_ORDER' } } };
+  });
+  vi.mocked(api.post).mockImplementation(async url => ({ data: url.endsWith('target-times')
+    ? { siteKey: 's', serverTime: Date.now(), own: [], times: { [boardTarget('alternate', other, 'cutting')]: Date.now() + 60_000 } }
+    : {} }));
+  const current = await vi.mocked(api.get).getMockImplementation()!('');
+  vi.mocked(api.get).mockImplementation(async () => ({ data: { ...current.data, sourceRevision: 'v1', alternateRows: server.rows } }));
+  await edit(move(a, 'B', [a]));
+  expect(server.rows).toEqual(rows);
 });

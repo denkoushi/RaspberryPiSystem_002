@@ -1,3 +1,4 @@
+import { checkAlternateRows } from '@raspi-system/shared-types';
 import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 
@@ -170,7 +171,7 @@ describe('cutting resource and alternate checks', () => {
     resourceNameMap: { '099': ['旋盤'] }, resourceLocked: false, onResourceChange: vi.fn(),
     items: [part('A', 'a', '021'), part('C', 'c', '022'), part('C', 'b', '099'),
       part('C', 'b', '099', 'b2'), part('C', 'hidden', '021')],
-    alternatePartKeys: [], onAlternateOrder: vi.fn(), onAlternateChange: vi.fn()
+    alternatePartKeys: [], onAlternateMove: vi.fn(), onAlternateChange: vi.fn()
   });
   const board = () => ({ ...props(), registeredFseibans: ['A', 'B', 'C'], cutting: cutting() });
 
@@ -228,15 +229,48 @@ describe('cutting resource and alternate checks', () => {
       .toEqual(['C d 022を交互', 'C c 022を交互', 'C b 099を交互', 'C a 022を交互']);
     const button = (name: string) => screen.getByRole('button', { name });
     expect(button('C d 022を上へ')).toBeDisabled();
-    expect(button('C b 099を下へ')).toBeDisabled();
     expect(screen.queryByRole('button', { name: /C a 022を[上下]へ/ })).toBeNull();
+    // Unchecked rows are rows too, and the row hidden by the filter keeps its place behind d.
+    const a = JSON.stringify(['C', 'a', 'a', '022']), h = JSON.stringify(['C', 'hidden', 'hidden', '021']);
+    fireEvent.click(button('C b 099を下へ'));
+    expect(cutting.onAlternateMove).toHaveBeenLastCalledWith({ key: b, host: 'C', keys: [d, h, c, a, b] });
     fireEvent.click(button('C c 022を上へ'));
-    expect(cutting.onAlternateOrder).toHaveBeenLastCalledWith([c, d, b], [d, c, b], [c]);
+    expect(cutting.onAlternateMove).toHaveBeenLastCalledWith({ key: c, host: 'C', keys: [c, d, h, b, a] });
     fireEvent.click(button('C c 022を下へ'));
-    expect(cutting.onAlternateOrder).toHaveBeenLastCalledWith([d, b, c], [d, c, b], [c]);
+    expect(cutting.onAlternateMove).toHaveBeenLastCalledWith({ key: c, host: 'C', keys: [d, h, b, c, a] });
     view.rerender(<PlanningBoardSeibanDrawer {...values} cutting={cutting} orderBusy />);
     expect(button('C c 022を下へ')).toBeDisabled();
     expect(button('C c 022を上へ')).toBeDisabled();
+  });
+
+  it('moves a part across seiban rows, names the foreign row and returns it when unchecked', () => {
+    const values = board();
+    const a = JSON.stringify(['A', 'a', 'a', '021']);
+    const b = JSON.stringify(['B', 'b', 'b', '022']);
+    const cutting = { ...values.cutting, alternatePartKeys: [a, b], items: [
+      part('A', 'a', '021'), part('A', 'a2', '021'), part('B', 'b', '022'), part('B', 'b2', '022')
+    ] };
+    const view = render(<PlanningBoardSeibanDrawer {...values} cutting={cutting} />);
+    fireEvent.click(screen.getByRole('button', { name: 'B b 022を上へ' }));
+    expect(cutting.onAlternateMove).toHaveBeenLastCalledWith({ key: b, host: 'A',
+      keys: [a, JSON.stringify(['A', 'a2', 'a2', '021']), b] });
+    expect(screen.getByRole('button', { name: 'A a 021を上へ' })).toBeDisabled();
+    const moved = { ...cutting, alternateRows: { A: [b, a] } };
+    view.rerender(<PlanningBoardSeibanDrawer {...values} cutting={moved} />);
+    const row = () => screen.getByRole('checkbox', { name: 'B b 022を交互' }).parentElement!;
+    expect(row().closest('li')).toHaveAttribute('data-group', 'A');
+    expect(row()).toHaveTextContent(/^⇄B部品b/);
+    fireEvent.click(screen.getByRole('checkbox', { name: 'B b 022を交互' }));
+    expect(cutting.onAlternateChange).toHaveBeenLastCalledWith([b], false,
+      { B: [JSON.stringify(['B', 'b2', 'b2', '022'])] });
+    const [keys, value, viewed] = vi.mocked(cutting.onAlternateChange).mock.lastCall!;
+    const unchecked = checkAlternateRows(moved.alternateRows, moved.alternatePartKeys, { keys, checked: value, rows: viewed });
+    view.rerender(<PlanningBoardSeibanDrawer {...values} cutting={{ ...moved, alternatePartKeys: [a], alternateRows: unchecked }} />);
+    expect(row().closest('li')).toHaveAttribute('data-group', 'B');
+    // Under a filter the host stays for the foreign row it holds, and only that row is drawn.
+    view.rerender(<PlanningBoardSeibanDrawer {...values} cutting={{ ...moved, resourceCd: '022' }} />);
+    expect(rows().map(entry => entry.getAttribute('data-group'))).toEqual(['A', 'B']);
+    expect(within(rows()[0]!).getAllByRole('checkbox').map(box => box.getAttribute('aria-label'))).toEqual(['B b 022を交互']);
   });
 
   it('shows only available unit pieces and distinguishes their resources under 全部', () => {
@@ -260,7 +294,7 @@ describe('cutting resource and alternate checks', () => {
     const parent = screen.getByRole('checkbox', { name: '製番Aを交互' });
     expect(parent).toHaveAttribute('aria-checked', 'mixed');
     fireEvent.click(parent);
-    expect(cutting.onAlternateChange).toHaveBeenCalledWith([first, second], true);
+    expect(cutting.onAlternateChange).toHaveBeenCalledWith([first, second], true, expect.any(Object));
     view.rerender(<PlanningBoardSeibanDrawer {...values} cutting={{ ...cutting, allocation: 'original' }} />);
     expect(screen.getByRole('button', { name: '資源' })).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: '交互' })).toBeNull();
@@ -295,21 +329,21 @@ describe('cutting resource and alternate checks', () => {
     expect(rows()[0]).toHaveTextContent('部品cc022×1');
     expect(rows()[0]).not.toHaveTextContent('hidden');
     fireEvent.click(screen.getByRole('checkbox', { name: 'C b 099を交互' }));
-    expect(cutting.onAlternateChange).toHaveBeenCalledWith([b], true);
+    expect(cutting.onAlternateChange).toHaveBeenCalledWith([b], true, expect.any(Object));
     const update = (alternatePartKeys: string[]) => view.rerender(
       <PlanningBoardSeibanDrawer {...values} cutting={{ ...cutting, alternatePartKeys }} />);
     update([b]);
     expect(parent()).toHaveAttribute('aria-checked', 'mixed');
     expect(parent()).toHaveTextContent('−');
     fireEvent.click(parent());
-    expect(cutting.onAlternateChange).toHaveBeenLastCalledWith([b, c], true);
+    expect(cutting.onAlternateChange).toHaveBeenLastCalledWith([b, c], true, expect.any(Object));
     update([b, c]);
     fireEvent.click(mode);
     expect(screen.queryByRole('checkbox', { name: '製番Cを交互' })).toBeNull();
     fireEvent.click(mode);
     expect(parent()).toHaveAttribute('aria-checked', 'true');
     fireEvent.click(parent());
-    expect(cutting.onAlternateChange).toHaveBeenLastCalledWith([b, c], false);
+    expect(cutting.onAlternateChange).toHaveBeenLastCalledWith([b, c], false, expect.any(Object));
     expect(values.onToggle).not.toHaveBeenCalled();
   });
 });

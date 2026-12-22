@@ -28,6 +28,22 @@ it.each([
   expect(mutateAsync).toHaveBeenCalledWith({ process: 'grinding', sourceRevision: 'old', movedIds: [value], fseibans: expected });
 });
 
+it.each([
+  [undefined, ['S3', 'M1', 'M2', 'S1', 'M3', 'S2']],
+  ['S1', ['S1', 'M1', 'M2', 'S3', 'M3', 'S2']]
+] as const)('drops a dragged seiban after %s among the shown ones in one save', (previous, expected) => {
+  const writes: PlanningBoardWrite[] = [];
+  const actions = createPlanningBoardSeibanActions({
+    data: { category: 'grinding' }, scopeReady: true, allocation: 'alternate', writeBlocked: false,
+    registeredFseibans: order, drawerFseibans: drawer, setOrderRegistrationError: vi.fn(),
+    enqueueWrite: (write: PlanningBoardWrite) => { writes.push(write); return true; }
+  } as unknown as Parameters<typeof createPlanningBoardSeibanActions>[0]);
+  actions.placeSeiban('S3', previous);
+  expect(writes).toHaveLength(1);
+  expect(writes[0].localRequest).toMatchObject({ payload: { movedIds: ['S3'] } });
+  expect(writes[0].apply({ order, items: [], uncheckedFseibans: [] }).order).toEqual(expected);
+});
+
 it('removes only the deleted seiban without moving the remaining entries across plants', () => {
   expect(mergeDrawerSeibanOrder(order, new Set(drawer), ['S1', 'S3']))
     .toEqual(['S1', 'M1', 'M2', 'M3', 'S3']);

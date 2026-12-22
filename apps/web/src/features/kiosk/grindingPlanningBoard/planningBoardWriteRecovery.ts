@@ -1,11 +1,11 @@
 import { grindingPlanningBoardLaneKey } from '@raspi-system/shared-types';
 
 import type { PlanningBoardWrite } from './usePlanningBoardWriteQueue';
-import type { GrindingPlanningBoardLaneRevisions, GrindingPlanningBoardResponse } from '@raspi-system/shared-types';
+import type { AlternateRows, GrindingPlanningBoardLaneRevisions, GrindingPlanningBoardResponse } from '@raspi-system/shared-types';
 
 export const PLANNING_BOARD_REFRESH_TIMEOUT_MS = 30_000;
 
-export type RefreshedPlanningBoard = Pick<GrindingPlanningBoardResponse, 'items' | 'sourceRevision'> & { alternatePartKeys?: string[] } &
+export type RefreshedPlanningBoard = Pick<GrindingPlanningBoardResponse, 'items' | 'sourceRevision'> & { alternatePartKeys?: string[]; alternateRows?: AlternateRows } &
   Partial<Pick<GrindingPlanningBoardResponse, 'laneRevisions' | 'testBars' | 'nextTestBarSequence' |
     'registeredFseibans' | 'uncheckedFseibans' | 'excelNonMachineFseibans'>>;
 

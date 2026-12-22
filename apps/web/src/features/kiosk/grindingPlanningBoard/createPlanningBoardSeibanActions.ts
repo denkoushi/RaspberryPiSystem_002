@@ -68,7 +68,7 @@ export function createPlanningBoardSeibanActions({
         save: async (context) => {
           const save = () => updateOrder.mutateAsync({ process, sourceRevision: context.sourceRevision, ...(context.expectedUncheckedFseibans ? { expectedUncheckedFseibans: context.expectedUncheckedFseibans } : {}), ...(additions ? { fseibans: additions, addByDueDate: true } : { movedIds, fseibans: projectOrder(context.order) }) });
           const result = await (gate ? gate.run(save) : save());
-          return { sourceRevision: result.sourceRevision, order: result.seibanOrder, uncheckedFseibans: result.uncheckedFseibans, alternatePartKeys: result.alternatePartKeys };
+          return { sourceRevision: result.sourceRevision, order: result.seibanOrder, uncheckedFseibans: result.uncheckedFseibans, alternatePartKeys: result.alternatePartKeys, alternateRows: result.alternateRows };
         },
         onSaved: () => resolve(true), onDiscarded: () => resolve(false),
         onFailed: (error) => {
@@ -126,5 +126,17 @@ export function createPlanningBoardSeibanActions({
     }, { movedIds: [fseiban] });
   };
 
-  return { refreshAfterOrderConflict, addSeibans, addSeiban, moveSeiban };
+  /** A drag puts this seiban right after `previous` in the shown list, or first without one, in one save. */
+  const placeSeiban = (fseiban: string, previous: string | undefined, shown: readonly string[] = drawerFseibans) => {
+    if (!shown.includes(fseiban)) return;
+    const visible = new Set(shown);
+    void persistOrder((order) => {
+      const next = order.filter((value) => visible.has(value) && value !== fseiban);
+      if (!order.includes(fseiban) || (previous !== undefined && !next.includes(previous))) return order;
+      next.splice(previous === undefined ? 0 : next.indexOf(previous) + 1, 0, fseiban);
+      return mergeDrawerSeibanOrder(order, visible, next);
+    }, { movedIds: [fseiban] });
+  };
+
+  return { refreshAfterOrderConflict, addSeibans, addSeiban, moveSeiban, placeSeiban };
 }
