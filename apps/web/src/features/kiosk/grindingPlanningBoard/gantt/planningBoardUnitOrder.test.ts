@@ -232,14 +232,14 @@ describe('cutting alternate selection', () => {
     expect(ids([key('C'), b, key('A')])).toEqual(['B1', 'A1', 'C1', 'B2', 'A2', 'C2']);
   });
 
-  it('keeps manually ranked unchecked pieces in front and in the middle of the lane', () => {
+  it('moves manually ranked unchecked pieces behind the checked parts', () => {
     const input = options([unit('A', 1), unit('A', 2), unit('B', 1), unit('B', 2), unit('X', 1), unit('Y', 1)]);
     input.items = input.items.map((item, i) => ({ ...item, alternateRank: [2, 3, 5, 6, 1, 4][i]! }));
     input.seibanOrder = ['A', 'B', 'X', 'Y'];
     input.category = 'cutting';
     input.alternatePartKeys = [key('B'), key('A')];
     const current = planningBoardLaneOrder(input)['021']!;
-    expect(current.map(id => id.slice(0, 2))).toEqual(['X1', 'A1', 'B1', 'A2', 'B2', 'Y1']);
+    expect(current.map(id => id.slice(0, 2))).toEqual(['A1', 'B1', 'A2', 'B2', 'X1', 'Y1']);
     expect(buildForwardPlanningBoardGanttLayout(input).groups[0]!.rows[0]!.bars.map(bar => bar.item.itemId)).toEqual(current);
   });
 
@@ -306,10 +306,10 @@ describe('cutting alternate selection', () => {
     const ids = (resource: string) => layout.groups.find(group => group.resource === resource)!.rows[0]!.bars
       .map(bar => bar.item.itemId.slice(0, 2));
     expect(ids('021')).toEqual(['A1', 'B1', 'C1', 'A2', 'C2', 'A3', 'X1', 'Y1', 'D1']);
-    expect(ids('022')).toEqual(['B2', 'A1']);
+    expect(ids('022')).toEqual(['A1', 'B2']);
   });
 
-  it('places the checked parts as one block at the first checked unit and keeps unchecked units in order', () => {
+  it('places the checked parts at the front of the lane and keeps unchecked units in order', () => {
     const items = [unit('A', 1), unit('A', 2), unit('X', 1), unit('B', 1), unit('B', 2), unit('Y', 1)];
     const ranks = new Map([['A', 0], ['X', 1], ['B', 2], ['Y', 3]]);
     const ids = (lane: readonly GrindingPlanningBoardBar[]) => lane.map(item => item.itemId.slice(0, 2));
@@ -317,7 +317,13 @@ describe('cutting alternate selection', () => {
       .toEqual(['A1', 'B1', 'A2', 'B2', 'X1', 'Y1']);
     const dragged = [items[5]!, ...items.slice(0, 5)];
     expect(ids(alternateLane(dragged, '021', ranks, alternatePartRanks([key('A'), key('B')]), () => true)))
-      .toEqual(['Y1', 'A1', 'B1', 'A2', 'B2', 'X1']);
+      .toEqual(['A1', 'B1', 'A2', 'B2', 'Y1', 'X1']);
+  });
+
+  it('continues the checked block past a pinned unchecked unit', () => {
+    const items = [unit('X', 1), unit('Y', 1, '021', { orderPinned: true }), unit('A', 1), unit('A', 2), unit('B', 1), unit('B', 2)];
+    const result = alternateLane(items, '021', new Map([['A', 0], ['B', 1]]), alternatePartRanks([key('A'), key('B')]), () => true);
+    expect(result.map(item => item.itemId.slice(0, 2))).toEqual(['A1', 'Y1', 'B1', 'A2', 'B2', 'X1']);
   });
 
   it('keeps operation ranges together and separates identical part codes by product and seiban', () => {
