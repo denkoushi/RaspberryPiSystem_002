@@ -101,7 +101,7 @@ function FingerPointer({ deviceId, board, onStop }: {
   const emptyNear = useRef<{ x: number; y: number; at: number } | null>(null);
 
   const pending = useRef<{ target: HTMLElement | null; locked: boolean } | null>(null);
-  const shown = useRef<{ target: HTMLElement; rect: DOMRect; armed: boolean; locked: boolean } | null>(null);
+  const shown = useRef<{ target: HTMLElement; rect: DOMRect; pad: number; armed: boolean; locked: boolean } | null>(null);
 
   function disarm() {
     if (!armed.current) return;
@@ -142,13 +142,12 @@ function FingerPointer({ deviceId, board, onStop }: {
     if (box.hidden) box.hidden = false;
     if (last?.target === target && last.armed === highlight && last.locked === locked && last.rect.left === rect.left &&
         last.rect.top === rect.top && last.rect.width === rect.width && last.rect.height === rect.height) return;
-    shown.current = { target, rect, armed: highlight, locked };
     const tight = locked && !highlight;
     const pad = tight ? 2 : 4;
+    shown.current = { target, rect, pad, armed: highlight, locked };
     box.style.transform = `translate(${rect.left - pad}px, ${rect.top - pad}px)`;
-    const oldPad = last?.locked && !last.armed ? 2 : 4;
-    if (!last || last.rect.width + oldPad * 2 !== rect.width + pad * 2) box.style.width = `${rect.width + pad * 2}px`;
-    if (!last || last.rect.height + oldPad * 2 !== rect.height + pad * 2) box.style.height = `${rect.height + pad * 2}px`;
+    if (!last || last.rect.width + last.pad * 2 !== rect.width + pad * 2) box.style.width = `${rect.width + pad * 2}px`;
+    if (!last || last.rect.height + last.pad * 2 !== rect.height + pad * 2) box.style.height = `${rect.height + pad * 2}px`;
     if (!last || last.armed !== highlight || (!highlight && last.locked !== locked)) {
       box.style.borderColor = highlight ? COLOR_DANGER : locked ? COLOR_LOCKED : COLOR_IDLE;
     }
@@ -279,8 +278,9 @@ function FingerPointer({ deviceId, board, onStop }: {
     const root = listener?.root ?? null;
     const hit = gesture(result, now, !!root, (x, y, current, sticky) => {
       // 近くの的の探索は重いので、速く動く間と、直前に何も無かった場所のそばでは省く。
+      // つまみ始め(sticky なし)は押す的を決めるので、必ず探す。
       const miss = emptyNear.current;
-      const nearby = result.capturedAt === undefined || (sticky !== false &&
+      const nearby = result.capturedAt === undefined || sticky === undefined || (sticky &&
         !(miss && now - miss.at < EMPTY_REUSE_MS && Math.hypot(x - miss.x, y - miss.y) < EMPTY_REUSE_RADIUS));
       const target = fingerTarget(x, y, current, root, { sticky, nearby });
       if (target) emptyNear.current = null;

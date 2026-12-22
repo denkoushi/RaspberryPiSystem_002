@@ -406,9 +406,10 @@ export function createSelfInspectionFingerGesture() {
       approach = undefined;
       if (aim) {
         position = { x: aim.x, y: aim.y };
-        // 速く動く間は近くの的を探していないので、戻した位置で探し直す。
-        target = aim.target ?? (agent ? resolveTarget?.(position.x, position.y, null) ?? null : null);
+        target = aim.target;
       }
+      // 速く動く間は近くの的を探していないので、押す位置で探し直す。
+      if (agent && !target) target = resolveTarget?.(position.x, position.y, null) ?? null;
     }
     pinchLow = pinching ? Math.min(pinchLow, ratio) : ratio;
     const opening = agent ? ratio > 0.36 || ratio > pinchLow + 0.12 : ratio > 0.32 || ratio > pinchLow + 0.1;

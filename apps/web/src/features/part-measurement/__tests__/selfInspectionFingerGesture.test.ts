@@ -697,3 +697,23 @@ it.each([0.25, 0.65])('settles within one pixel 250 ms after stopping at %f/s', 
     expect(Math.abs(hits[17].x - hits.at(-1)!.x)).toBeLessThan(1);
   });
 });
+
+it('searches for the target again when a slow agent pinch starts without one', () => {
+  const gesture = createSelfInspectionFingerGesture();
+  const button = document.createElement('button');
+  // 動いている間(sticky あり)は近くの的が見つからなかったことにする。
+  const resolve = (_x: number, _y: number, _current: HTMLElement | null, sticky?: boolean) => sticky === undefined ? button : null;
+  let hit = gesture({ ...palm, capturedAt: 0 }, 0, false, () => null)!;
+  for (let i = 1; i <= 220 && !hit.pinchStart; i++) {
+    const hand = pose([]);
+    const t = Math.min(1, i / 200);
+    for (const joint of [4, 6]) {
+      const from = palm.landmarks[0][joint];
+      const to = pinch.landmarks[0][joint];
+      hand.landmarks[0][joint] = { ...from, x: from.x + (to.x - from.x) * t, y: from.y + (to.y - from.y) * t };
+    }
+    hit = gesture({ ...hand, capturedAt: i * 33 }, i * 33, false, resolve)!;
+  }
+  expect(hit.pinchStart).toBe(true);
+  expect(hit.target).toBe(button);
+});
