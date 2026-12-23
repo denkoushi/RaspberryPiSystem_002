@@ -360,6 +360,7 @@ describe('unchanged row refresh window', () => {
       } }]
     });
     expect(result).toMatchObject({ updates: [], rowsAdded: 0, rowsSkipped: 1, rowsSkippedUnchanged: 1 });
+    expect(result.unchangedRows).toEqual([{ id: 'row-1', occurredAt: now, rowData: data }]);
   });
 
   it.each([{ value: 'changed' }, { value: 1 }, { value: 'same', extra: null }, { value: ['same'] }])('updates changed JSON %j', (data) => {

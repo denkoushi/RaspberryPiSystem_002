@@ -45,9 +45,13 @@ type UpdateRow = {
   sourceIngestRunStartedAt?: Date | null;
 };
 
+/** 中身が同じなので DB に書かなかった行。occurredAt は今回届いた側の値。 */
+type UnchangedRow = Pick<UpdateRow, 'id' | 'occurredAt' | 'rowData'>;
+
 type DiffResult = {
   rowsToCreate: CreateRow[];
   updates: UpdateRow[];
+  unchangedRows: UnchangedRow[];
   rowsAdded: number;
   rowsSkipped: number;
   rowsSkippedUnchanged: number;
@@ -107,7 +111,6 @@ export function computeCsvDashboardDedupDiff(params: {
   >();
   let rowsAdded = 0;
   let rowsSkipped = 0;
-  let rowsSkippedUnchanged = 0;
   const now = params.now ?? new Date();
 
   const hasUnparseableFupdtedt = (row: NormalizedRowData): boolean =>
@@ -202,6 +205,7 @@ export function computeCsvDashboardDedupDiff(params: {
 
   const rowsToCreate: CreateRow[] = [];
   const updates: UpdateRow[] = [];
+  const unchangedRows: UnchangedRow[] = [];
 
   for (const [hash, incoming] of incomingByHash.entries()) {
     const existing = existingByHash.get(hash);
@@ -230,7 +234,7 @@ export function computeCsvDashboardDedupDiff(params: {
         if (incomingProductNo > existingProductNo) {
           if (shouldSkipUnchanged(existing, incoming, hash)) {
             rowsSkipped++;
-            rowsSkippedUnchanged++;
+            unchangedRows.push({ id: existing.id, occurredAt: incoming.occurredAt, rowData: incoming.data as Prisma.InputJsonValue });
             continue;
           }
           updates.push({
@@ -266,7 +270,7 @@ export function computeCsvDashboardDedupDiff(params: {
 
     if (shouldSkipUnchanged(existing, incoming, hash)) {
       rowsSkipped++;
-      rowsSkippedUnchanged++;
+      unchangedRows.push({ id: existing.id, occurredAt: incoming.occurredAt, rowData: incoming.data as Prisma.InputJsonValue });
       continue;
     }
 
@@ -281,5 +285,5 @@ export function computeCsvDashboardDedupDiff(params: {
     rowsAdded++;
   }
 
-  return { rowsToCreate, updates, rowsAdded, rowsSkipped, rowsSkippedUnchanged };
+  return { rowsToCreate, updates, unchangedRows, rowsAdded, rowsSkipped, rowsSkippedUnchanged: unchangedRows.length };
 }

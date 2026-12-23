@@ -45,6 +45,7 @@ import {
 import { SCAW_STFUTEKIGO_DASHBOARD_ID } from '../scaw-stfutekigo/constants.js';
 
 const UNCHANGED_ROW_REFRESH_DASHBOARD_IDS = new Set([
+  PRODUCTION_SCHEDULE_DASHBOARD_ID,
   PRODUCTION_SCHEDULE_ORDER_SUPPLEMENT_DASHBOARD_ID,
   PRODUCTION_SCHEDULE_FKOBAINO_DASHBOARD_ID,
 ]);
@@ -257,6 +258,7 @@ export class CsvDashboardIngestor {
             })
           : [];
 
+        const skipUnchangedRowsWithinRefreshWindow = UNCHANGED_ROW_REFRESH_DASHBOARD_IDS.has(dashboardId);
         const diff = computeCsvDashboardDedupDiff({
           dashboardId,
           incomingRows: ingestRows,
@@ -266,6 +268,7 @@ export class CsvDashboardIngestor {
             ? {
                 maxProductNoWins: true,
                 productNoColumn: PRODUCTION_SCHEDULE_PRODUCT_NO_COLUMN,
+                skipUnchangedRowsWithinRefreshWindow,
               }
             : dashboardId === PRODUCTION_SCHEDULE_FKOJUNST_STATUS_MAIL_DASHBOARD_ID
               ? {
@@ -274,10 +277,10 @@ export class CsvDashboardIngestor {
                   preferLaterUnparseableDuplicate: true
                 }
               : {
-                  skipUnchangedRowsWithinRefreshWindow: UNCHANGED_ROW_REFRESH_DASHBOARD_IDS.has(dashboardId)
+                  skipUnchangedRowsWithinRefreshWindow
                 }
         });
-        const { rowsToCreate, updates } = diff;
+        const { rowsToCreate, updates, unchangedRows } = diff;
         dedupCounts = {
           rowsCreated: rowsToCreate.length,
           rowsUpdated: updates.length,
@@ -355,14 +358,16 @@ export class CsvDashboardIngestor {
               ], PRODUCTION_SCHEDULE_WRITE_TX_OPTIONS);
             }
           }
-          if (isProductionScheduleDashboard) {
-            progressSyncCandidates.push(
-              ...updates.map((u) => ({
-                rowId: u.id,
-                rowData: u.rowData as Prisma.JsonValue,
-                occurredAt: u.occurredAt,
-              }))
-            );
+        }
+
+        if (isProductionScheduleDashboard) {
+          // 書かなかった行も、分割した片と進捗の突き合わせには毎回渡す。
+          for (const row of [...updates, ...unchangedRows].sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))) {
+            progressSyncCandidates.push({
+              rowId: row.id,
+              rowData: row.rowData as Prisma.JsonValue,
+              occurredAt: row.occurredAt,
+            });
           }
         }
 
