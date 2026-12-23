@@ -47,9 +47,10 @@ export async function registerClientCoreRoutes(app: FastifyInstance): Promise<vo
 
   app.post('/clients/heartbeat', async (request) => {
     const clientKey = requireClientKey(request.headers['x-client-key']);
-    clientHeartbeatBodySchema.parse(request.body ?? {});
+    const { inventory } = clientHeartbeatBodySchema.parse(request.body ?? {});
     const client = await touchClientHeartbeat({
       clientKey,
+      inventory,
     });
     return { client };
   });

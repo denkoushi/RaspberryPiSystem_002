@@ -341,6 +341,25 @@ describe('client-telemetry.service', () => {
     );
   });
 
+  it.each([
+    [null, 'device-1'],
+    ['monitor-1', 'monitor-1'],
+  ])('touchClientHeartbeat は statusClientId=%s の端末の台帳を %s に保存する', async (statusClientId, key) => {
+    vi.mocked(prisma.clientDevice.update).mockResolvedValue({ id: 'device-1', statusClientId } as never);
+
+    await touchClientHeartbeat({ clientKey: 'ck-1', inventory: { body: 'Test Tablet' } });
+
+    expect(prisma.clientInventory.upsert).toHaveBeenCalledWith(expect.objectContaining({ where: { clientId: key } }));
+  });
+
+  it('touchClientHeartbeat は台帳の保存の失敗を端末に返す', async () => {
+    vi.mocked(prisma.clientDevice.update).mockResolvedValue({ id: 'device-1', statusClientId: null } as never);
+    vi.mocked(prisma.clientInventory.upsert).mockRejectedValueOnce(new Error('db'));
+
+    await expect(touchClientHeartbeat({ clientKey: 'ck-1', inventory: { body: 'Test Tablet' } }))
+      .rejects.toThrow('db');
+  });
+
   it('clientDevice一覧をname昇順で取得する', async () => {
     vi.mocked(prisma.clientDevice.findMany).mockResolvedValue([
       { id: 'device-a', name: 'A' },

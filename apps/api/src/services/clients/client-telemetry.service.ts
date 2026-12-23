@@ -189,7 +189,7 @@ export async function registerClientDeviceAdmin(params: {
  * 登録済み端末のみ: x-client-key 相当のキーで生存通知（lastSeen）。
  * 未登録キーは 404。
  */
-export async function touchClientHeartbeat(params: { clientKey: string }) {
+export async function touchClientHeartbeat(params: { clientKey: string; inventory?: unknown }) {
   const now = new Date();
   try {
     const device = await prisma.clientDevice.update({
@@ -198,6 +198,11 @@ export async function touchClientHeartbeat(params: { clientKey: string }) {
         lastSeenAt: now,
       },
     });
+    if (params.inventory !== undefined) {
+      // statusClientId の無い端末(閲覧タブレット)は ClientDevice.id を台帳のキーにする。
+      // 保存の失敗はそのまま返し、端末に送り直させる。
+      await saveInventory(device.statusClientId ?? device.id, params.inventory, now);
+    }
     return device;
   } catch (error) {
     if (error instanceof PrismaClientKnownRequestError && error.code === 'P2025') {
