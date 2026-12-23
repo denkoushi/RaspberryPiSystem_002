@@ -302,7 +302,7 @@ export async function runInspectionDrawingCreateSave(ctx: InspectionDrawingCreat
       setMessage('保存結果の取得に失敗しました。一覧を確認してください。');
       return;
     }
-    if (!tracking) placement.flushApprovals(sentPoints);
+    placement.flushApprovals(sentPoints);
     applySavedTemplate(saved, sentPoints);
     setMessage(request.message);
     onTemplateVersionChange(saved.id);

@@ -38,4 +38,14 @@ describe('runInspectionDrawingCreateSave', () => {
     expect(new Set(ids).size).toBe(3);
     expect(send.mock.calls[0][1].sourceTemplateId).toBe('version-1');
   });
+
+  it('hands over approvals from another run after a tracked save succeeds, and never after a failed one', async () => {
+    const save = context('approved');
+    send.mockRejectedValueOnce(new Error('timeout'))
+      .mockResolvedValue({ templates: [{ id: 'version-2', resourceCd: 'A' }] } as never);
+    await runInspectionDrawingCreateSave(save);
+    expect(save.placement.flushApprovals).not.toHaveBeenCalled();
+    await runInspectionDrawingCreateSave(save);
+    expect(save.placement.flushApprovals).toHaveBeenCalledExactlyOnceWith(save.points);
+  });
 });

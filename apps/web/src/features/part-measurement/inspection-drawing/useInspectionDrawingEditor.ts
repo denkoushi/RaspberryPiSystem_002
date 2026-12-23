@@ -483,7 +483,7 @@ export function useInspectionDrawingEditor({
     hasLocalRenderablePreview, template, setBusy, clientKey, templateId, groupSaveMode, placement,
     applySavedTemplate, onTemplateVersionChange, processGroup, fkojun,
     submit: tablet ? async (request, sentPoints) => {
-      submittedApprovals.current = request.body.placementFeedback ? null : () => placement.flushApprovals(sentPoints);
+      submittedApprovals.current = () => placement.flushApprovals(sentPoints);
       await tabletDraft.submit(request, sentPoints);
     } : undefined
   });
