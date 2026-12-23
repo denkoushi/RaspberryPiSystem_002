@@ -194,6 +194,7 @@ REPO_POLICY_ONLY_TOOL_PREFIXES = (
 )
 JS_TS_CODEQL_EXTENSIONS = (".js", ".jsx", ".mjs", ".cjs", ".ts", ".tsx", ".mts", ".cts")
 HERMES_SEARCH_PREFIX = "scripts/hermes-search"
+PART_MEASUREMENT_PREFIX = "scripts/part-measurement"
 # Dockerfile.api copies this guide into the API image, and Hermes reads it at
 # run time, so it is an image input even though it lives under docs/.
 KIOSK_OPERATION_GUIDE_PREFIX = "docs/kiosk-operation-guide"
@@ -469,6 +470,9 @@ def _base_categories_for_path(path: str) -> frozenset[str] | None:
     # own tests on every event.
     if _has_prefix(normalized, HERMES_SEARCH_PREFIX):
         return frozenset({"repo_policy", "api", "docker_security"})
+    # Dockerfile.api copies the drawing workers; the client job runs their tests.
+    if _has_prefix(normalized, PART_MEASUREMENT_PREFIX):
+        return frozenset({"repo_policy", "api", "client", "docker_security"})
 
     if _has_prefix(normalized, "clients") or _has_prefix(normalized, "scripts/client"):
         return frozenset({"repo_policy", "client"})
@@ -631,6 +635,7 @@ def docker_images_for_path(path: str) -> frozenset[str]:
     if (
         normalized == "infrastructure/docker/Dockerfile.api"
         or _has_prefix(normalized, HERMES_SEARCH_PREFIX)
+        or _has_prefix(normalized, PART_MEASUREMENT_PREFIX)
         or _has_prefix(normalized, KIOSK_OPERATION_GUIDE_PREFIX)
     ):
         return frozenset({"api"})

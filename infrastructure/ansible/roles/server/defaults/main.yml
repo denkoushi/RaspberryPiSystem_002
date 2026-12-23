@@ -8,3 +8,14 @@ pi5_ansible_inventory: "{{ pi5_project_dir }}/infrastructure/ansible/inventory.y
 # Both modes provision host and configuration state only. API/Web release,
 # migration, traffic switching, health, and rollback belong to release_pi5.
 server_release_mode: full
+# hang-record.yml: total-size 256 KiB = 128 KiB console log + 8 crash records of 16 KiB.
+pi5_hang_record_state: present
+pi5_hang_record_config_txt_line: dtoverlay=ramoops-pi5,total-size=0x40000,console-size=0x20000
+pi5_hang_record_sysctl_path: /etc/sysctl.d/90-raspi-hang-record.conf
+# systemd pets the 1-minute watchdog every 30 s, so a stall can reset the board 30 s after it starts.
+# 20 s + a check every 5 s reports within about 25 s. -1 keeps the reports from running out (default
+# 10 per boot). "absent" is the kernel default that the revert puts back.
+pi5_hang_record_sysctls:
+  kernel.hung_task_timeout_secs: {present: 20, absent: 120}
+  kernel.hung_task_check_interval_secs: {present: 5, absent: 0}
+  kernel.hung_task_warnings: {present: -1, absent: 10}

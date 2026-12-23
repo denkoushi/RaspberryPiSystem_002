@@ -32,7 +32,11 @@ vi.mock('../resource-master.service.js', async (original) => ({
   readResourcePlantCodes: async () => ({ codes: new Set(await mocks.master()), sendai: new Set<string>() }), getSendaiResourceCds: async () => new Set<string>()
 }));
 vi.mock('../grinding-planning-board/write.js', () => ({
-  resolveCurrentProjectionInTransaction: mocks.current, writeOverrideIfChanged: mocks.save, projectCurrentItems: mocks.project
+  resolveCurrentProjectionInTransaction: mocks.current, projectCurrentItems: mocks.project
+}));
+vi.mock('../grinding-planning-board/override-batch-write.js', async (original) => ({
+  ...await original<typeof import('../grinding-planning-board/override-batch-write.js')>(),
+  writeRankOverrides: async (tx: unknown, saved: unknown, changed: unknown[]) => changed.length ? mocks.save(tx, saved, changed) : saved
 }));
 vi.mock('../grinding-planning-board/shared.js', async (original) => ({
   ...await original<typeof import('../grinding-planning-board/shared.js')>(),
@@ -92,7 +96,7 @@ beforeEach(() => {
     productionScheduleGrindingPlanningBoardOverride: { findMany: mocks.overrideRecords },
     productionScheduleSessakuPieceSet: { findMany: mocks.pieceSets }, productionScheduleSessakuPiece: { findMany: mocks.pieces } }));
   mocks.current.mockImplementation(async () => ({ state: mocks.board, byItemId: new Map(items.map((item) => [item.itemId, { ...item, alternateRank: overrides.get(item.itemId)?.alternateRank ?? item.alternateRank }])), overrides, masterResourceCds: new Set(['761']) }));
-  mocks.save.mockImplementation(async (_tx, _site, _id, _previous, data) => data);
+  mocks.save.mockImplementation(async (_tx, saved, changed) => { for (const row of changed) saved.set(row.itemKey, row); return saved; });
   mocks.project.mockImplementation(() => new Map(items.map((item) => [item.itemId, item])));
 });
 const ids = (lane: GrindingPlanningBoardBar[]) => lane.map((item) => item.itemId);

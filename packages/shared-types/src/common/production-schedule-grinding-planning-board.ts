@@ -3,6 +3,9 @@ import type { AlternateRows } from '../planning-board-alternate-rows.js';
 export const PLANNING_BOARD_MAX_DUE_OFFSET_DAYS = 3650;
 /** Items one resource-order or resource-move request may carry for a single resource (a busy cutting machine can hold several hundred). */
 export const GRINDING_PLANNING_BOARD_RESOURCE_ORDER_ITEM_LIMIT = 2000;
+export const GRINDING_PLANNING_BOARD_RESOURCE_ORDER_ID_LIMIT = 10_000;
+/** Items one overrides request may change, such as bars that an automatic reorder moves to another resource. */
+export const GRINDING_PLANNING_BOARD_OVERRIDE_ITEM_LIMIT = 2000;
 export const GRINDING_PLANNING_BOARD_BLINK_DISMISS_ITEM_LIMIT = 1000;
 
 /** キオスク研削順位ボードのページ専用API契約。既存順位ボードの順位・割当とは別管理。 */

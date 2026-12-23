@@ -26,6 +26,16 @@ it('selects the viewer entry for the exact path with or without a trailing slash
 });
 
 describe('mobile app shell registration', () => {
+  it.each(['/kiosk/viewer/self-inspection', '/kiosk/viewer/self-inspection/'])('resumes the unsent drawings on %s', async (path) => {
+    const retain = vi.fn();
+    vi.stubGlobal('indexedDB', {});
+    vi.doMock('../part-measurement/inspection-drawing/tabletInspectionDrawingOutbox', () => ({ retainTabletDrawingOutbox: retain }));
+    const { registerMobileAppShell } = await import('./registerMobileAppShell');
+    registerMobileAppShell(path);
+    await vi.waitFor(() => expect(retain).toHaveBeenCalledOnce());
+    vi.doUnmock('../part-measurement/inspection-drawing/tabletInspectionDrawingOutbox');
+  });
+
   it('does not register or request persistence in development', async () => {
     vi.stubEnv('DEV', true);
     const { registerMobileAppShell } = await import('./registerMobileAppShell');

@@ -20,7 +20,10 @@ function normalizeGeneration(token: string): string | undefined {
 // so a build during the import would otherwise always be rejected. Board-owned components (state, overrides, mounts,
 // minutes, capacity, etc.) still must match; cache keys and reuse lookups stay strict.
 export function isSamePlanningGenerationIgnoringScheduleImport(a: string, b: string): boolean {
-  if (a === b) return true;
-  const normalizedA = normalizeGeneration(a);
-  return normalizedA !== undefined && normalizedA === normalizeGeneration(b);
+  return a === b || planningGenerationKeyIgnoringScheduleImport(a) === planningGenerationKeyIgnoringScheduleImport(b);
+}
+
+/** An unreadable token only matches itself. */
+export function planningGenerationKeyIgnoringScheduleImport(token: string): string {
+  return normalizeGeneration(token) ?? token;
 }
