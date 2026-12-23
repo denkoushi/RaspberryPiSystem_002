@@ -142,7 +142,7 @@ clamav_server_enabled: true
 clamav_server_scan_paths:
   - /opt/RaspberryPiSystem_002-staging
   - /opt/raspisys-staging-backups
-clamav_server_scan_cron: '0 3 * * *'
+nightly_security_scan_cron: '30 23 * * *'
 clamav_server_log_dir: /var/log/clamav-raspisys-staging
 clamav_server_log_file: clamav-scan.log
 clamav_kiosk_enabled: true
@@ -156,8 +156,6 @@ clamav_kiosk_log_dir: /var/log/clamav-raspisys-staging
 clamav_kiosk_log_file: clamav-kiosk-scan.log
 trivy_enabled: true
 trivy_scan_target: /opt/RaspberryPiSystem_002-staging
-trivy_scan_cron: '30 3 * * *'
-trivy_image_scan_cron: '0 4 * * *'
 trivy_log_dir: /var/log/trivy-raspisys-staging
 trivy_log_file: trivy-scan.log
 trivy_skip_dirs:
@@ -168,7 +166,6 @@ trivy_alert_ignore_patterns:
   - /certs/
   - /raspisys-staging-backups/
 package_integrity_enabled: true
-package_integrity_cron: "0 4 * * *"
 package_integrity_log_dir: "/var/log/package-integrity-raspisys-staging"
 package_integrity_log_file: "package-integrity-scan.log"
 package_integrity_allowed_paths:

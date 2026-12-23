@@ -53,12 +53,6 @@ class Pi5SecurityScansDeliveryTest(unittest.TestCase):
         self.assertEqual(deploy['ansible.builtin.template'], {
             'src': '{{ playbook_dir }}/../templates/package-integrity-scan.sh.j2',
             'dest': '/usr/local/bin/package-integrity-scan.sh', 'owner': 'root', 'group': 'root', 'mode': '0755'})
-        cron = crons['Daily package integrity check']
-        self.assertEqual(cron['when'], 'package_integrity_enabled | default(false)')
-        self.assertEqual(cron['ansible.builtin.cron']['user'], 'root')
-        self.assertEqual(cron['ansible.builtin.cron']['job'], '/usr/local/bin/package-integrity-scan.sh >/dev/null 2>&1')
-        for index, field in enumerate(('minute', 'hour', 'day', 'month', 'weekday')):
-            self.assertEqual(cron['ansible.builtin.cron'][field], '{{ package_integrity_cron.split()[' + str(index) + '] }}')
         self.assertIn('{{ package_integrity_log_dir }}', tasks[0]['loop'])
         self.assertNotIn('{{ rkhunter_log_dir }}', tasks[0]['loop'])
 
@@ -79,6 +73,46 @@ class Pi5SecurityScansDeliveryTest(unittest.TestCase):
         self.assertEqual(weekly['ansible.builtin.file']['state'], 'absent')
         self.assertEqual(weekly['loop'], ['/etc/cron.d/clamav-weekly', '/usr/local/bin/clamav-weekly-scan.sh'])
 
+    def test_nightly_scans_run_in_sequence_from_one_schedule(self):
+        tasks = yaml.safe_load((SERVER_TASKS / 'malware-files.yml').read_text())
+        by_name = {task['name']: task for task in tasks}
+        old = by_name['Remove the separate nightly scan schedules']
+        self.assertEqual(old['ansible.builtin.cron'], {'name': '{{ item }}', 'user': 'root', 'state': 'absent'})
+        self.assertEqual(old['loop'], ['Daily ClamAV scan', 'Daily Trivy scan',
+                                       'Daily Trivy image scan', 'Daily package integrity check'])
+        weekly = by_name['Remove the hand-placed weekly Trivy job']
+        self.assertEqual(weekly['ansible.builtin.file']['state'], 'absent')
+        self.assertEqual(weekly['loop'], ['/etc/cron.d/trivy-weekly', '/usr/local/bin/trivy-weekly-scan.sh'])
+        self.assertNotIn('when', old)
+        self.assertNotIn('when', weekly)
+        task = by_name['Schedule nightly security scans in sequence']
+        cron = task['ansible.builtin.cron']
+        self.assertEqual(cron['name'], 'Nightly security scans')
+        self.assertNotIn(cron['name'], old['loop'])
+        self.assertEqual(cron['user'], 'root')
+        self.assertNotIn('when', task)
+        for index, field in enumerate(('minute', 'hour', 'day', 'month', 'weekday')):
+            self.assertEqual(cron[field], '{{ nightly_security_scan_cron.split()[' + str(index) + '] }}')
+
+        environment = Environment(undefined=StrictUndefined)
+        expression = task['vars']['nightly_security_scan_scripts'].strip()[2:-2]
+        evaluate = environment.compile_expression(expression)
+        names = ('clamav-scan.sh', 'trivy-scan.sh', 'trivy-image-scan.sh', 'package-integrity-scan.sh')
+        every = ['/usr/local/bin/' + name for name in names]
+        flags = {'clamav_server_enabled': True, 'trivy_enabled': True, 'package_integrity_enabled': True}
+        for enabled, expected in ((flags, every), ({**flags, 'trivy_enabled': False}, [every[0], every[3]]),
+                                  ({}, [])):
+            with self.subTest(enabled=enabled):
+                scripts = evaluate(**enabled)
+                self.assertEqual(scripts, expected)
+                render = lambda value: environment.from_string(value).render(nightly_security_scan_scripts=scripts)
+                self.assertEqual(render(cron['state']), 'present' if expected else 'absent')
+                job = render(cron['job'])
+                self.assertEqual(job, "/usr/bin/flock -n -o /run/raspisys-nightly-security-scans.lock "
+                                      f"/bin/sh -c '{'; '.join(expected)}' >/dev/null 2>&1")
+                self.assertNotIn('&&', job)
+                self.assertNotIn('%', job)
+
     def test_package_integrity_variables_and_review_source(self):
         ansible = ROOT / 'infrastructure/ansible'
         production = yaml.safe_load((ansible / 'group_vars/all.yml').read_text())
@@ -86,7 +120,9 @@ class Pi5SecurityScansDeliveryTest(unittest.TestCase):
             with self.subTest(group=group):
                 variables = yaml.safe_load((ansible / f'group_vars/{group}.yml').read_text())
                 self.assertTrue(variables['package_integrity_enabled'])
-                self.assertEqual(variables['package_integrity_cron'], '0 4 * * *')
+                self.assertEqual(variables['nightly_security_scan_cron'], '30 23 * * *')
+                for prefix in ('clamav_server_scan', 'trivy_scan', 'trivy_image_scan', 'package_integrity'):
+                    self.assertNotIn(prefix + '_cron', variables)
                 self.assertEqual(variables['package_integrity_log_file'], 'package-integrity-scan.log')
                 self.assertEqual(len(variables['package_integrity_allowed_paths']), 13)
                 self.assertEqual(variables['package_integrity_allowed_paths'], production['package_integrity_allowed_paths'])

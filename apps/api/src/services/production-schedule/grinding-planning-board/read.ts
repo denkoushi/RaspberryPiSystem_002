@@ -35,6 +35,8 @@ import { planningPlantScope, resolveFirstProcessState, type PlanningBoardPlant, 
 import { attachPlanningBoardCompletionBlinks, readUndismissedMountSeibans } from './mount-write.js';
 import { readOverrides, readPlanningResourceCandidates, readRanks } from './source.js';
 import { readPlanningSource } from './planning-source.js';
+import { planningGenerationKeyIgnoringScheduleImport } from './generation-compare.js';
+import { createBuildLimiter, createPayloadBuildQueue } from './payload-build-queue.js';
 import { MAX_REUSABLE_PLANNING_PAYLOADS, REUSABLE_PLANNING_PAYLOAD_TTL_MS, boardRevision, fallbackPlanningSnapshotStore, getOrCreateState, isPlanningSnapshotPayload, isPlanningStateAlignedWithGeneration, isSamePlanningGenerationIgnoringScheduleImport, readPlanningSnapshotGenerationDetails, readPlanningLoadGenerationToken, readPlanningSnapshotGenerationToken, reusablePlanningPayloads, stateOrder } from './state.js';
 
 
@@ -121,7 +123,8 @@ async function attachCompletedAt(client: DbClient, items: GrindingPlanningBoardI
 
 type PlanningPayloadRequest = { plant?: PlanningBoardPlant; scheduleSource?: GrindingPlanningBoardScheduleSource; includePieces?: boolean; dueSource?: BoardDueSource; siteKey: string; category: GrindingPlanningBoardCategory; view: GrindingPlanningBoardView; fseibans?: string[]; completionFilter?: 'all' | 'complete' | 'incomplete'; includeLoad?: boolean; includeMountedSeibans?: boolean; snapshotStore?: LeaderboardShellSnapshotStore };
 type PlanningPayloadBuild = { orderedIds: readonly string[]; payload: PlanningSnapshotPayload; generationToken: string };
-const inFlightPlanningPayloads = new WeakMap<LeaderboardShellSnapshotStore, Map<string, Promise<PlanningPayloadBuild>>>();
+
+let planningReadSequence = 0;
 
 /** Everything a continuation repeats from its first page. It needs no current board state. */
 type PlanningContinuation = { requestKey: string; state: PlanningState; order: string[]; selected: string[] };
@@ -142,6 +145,7 @@ function planningRequestKey(siteKey: string, request: ReusablePlanningPayload['r
 }
 
 async function preparePlanningPayload(params: PlanningPayloadRequest, perf: ReturnType<typeof createGrindingPlanningBoardPerformance>) {
+  const readOrder = ++planningReadSequence;
   // Capture the state returned by the ensure/read and then compare it with the
   // state fields in the generation token. A final token after the source/load
   // work still rejects state or override updates (not schedule-import drift).
@@ -172,10 +176,17 @@ async function preparePlanningPayload(params: PlanningPayloadRequest, perf: Retu
     reusablePayloads = new Map();
     reusablePlanningPayloads.set(store, reusablePayloads);
   }
-  return { mountScope, params, perf, stateForRead, generationBeforeRead, pieceScope, order, selected, excludedFseibans, completionFilter, includeLoad, includeLaneRevisions, filterFingerprint, store, reusablePayloads, request };
+  return { readOrder, mountScope, params, perf, stateForRead, generationBeforeRead, pieceScope, order, selected, excludedFseibans, completionFilter, includeLoad, includeLaneRevisions, filterFingerprint, store, reusablePayloads, request };
 }
 
 type PlanningPayloadContext = Awaited<ReturnType<typeof preparePlanningPayload>>;
+type PlanningPayloadBuildRequest = { context: PlanningPayloadContext; lastUsedAtMs: number };
+// Shared by every snapshot store, so this is the limit of the whole API process.
+const planningPayloadBuildLimiter = createBuildLimiter(2);
+// Every generation leaves a full board behind its cursor. Readers page back to back with a 15 s request timeout,
+// so a cursor idle this long is abandoned; a slower reader gets the usual 409 and starts over.
+const PLANNING_SNAPSHOT_IDLE_TTL_MS = 60_000;
+const planningPayloadBuildQueues = new WeakMap<LeaderboardShellSnapshotStore, ReturnType<typeof createPayloadBuildQueue<PlanningPayloadBuildRequest, PlanningPayloadBuild>>>();
 
 async function findReusablePlanningPayload(context: PlanningPayloadContext): Promise<ReusablePlanningPayload | undefined> {
   const { params, reusablePayloads, filterFingerprint, generationBeforeRead } = context;
@@ -250,35 +261,38 @@ function retainPlanningPayload(entries: Map<string, ReusablePlanningPayload>, ke
   if (entries.size > MAX_REUSABLE_PLANNING_PAYLOADS) entries.delete(entries.keys().next().value!);
 }
 
-async function getOrBuildPlanningPayload(context: PlanningPayloadContext, lastUsedAtMs = Date.now()): Promise<PlanningPayloadBuild> {
-  const { store, filterFingerprint, generationBeforeRead, reusablePayloads, params, request } = context;
-  const generationToken = generationBeforeRead.generationToken;
-  const key = JSON.stringify([filterFingerprint, generationToken]);
-  let builds = inFlightPlanningPayloads.get(store);
-  if (!builds) {
-    builds = new Map();
-    inFlightPlanningPayloads.set(store, builds);
-  }
-  const pending = builds.get(key);
-  if (pending) {
-    try {
-      return await pending;
-    } catch {
-      // A failed shared build must not prevent this caller from trying once.
-    }
-  }
-  const build = buildPlanningPayload(context).then(({ orderedIds, payload, drifted }) => {
-    // A build that saw schedule-import drift is served once but must not replace a newer reusable entry.
-    if (!drifted) retainPlanningPayload(reusablePayloads, filterFingerprint, {
-      siteKey: params.siteKey, generationToken, orderedRowIds: orderedIds, payload, request,
-      expiresAtMs: Date.now() + REUSABLE_PLANNING_PAYLOAD_TTL_MS, lastUsedAtMs
-    });
-    return { orderedIds, payload, generationToken };
-  }).finally(() => {
-    if (builds.get(key) === build) builds.delete(key);
+async function buildReusablePlanningPayload({ context, lastUsedAtMs }: PlanningPayloadBuildRequest): Promise<PlanningPayloadBuild> {
+  const { filterFingerprint, reusablePayloads, params, request } = context;
+  const generationToken = context.generationBeforeRead.generationToken;
+  const { orderedIds, payload, drifted } = await buildPlanningPayload(context);
+  // A build that saw schedule-import drift is served once but must not replace a newer reusable entry.
+  if (!drifted) retainPlanningPayload(reusablePayloads, filterFingerprint, {
+    siteKey: params.siteKey, generationToken, orderedRowIds: orderedIds, payload, request,
+    expiresAtMs: Date.now() + REUSABLE_PLANNING_PAYLOAD_TTL_MS, lastUsedAtMs
   });
-  builds.set(key, build);
-  return build;
+  return { orderedIds, payload, generationToken };
+}
+
+async function getOrBuildPlanningPayload(context: PlanningPayloadContext, lastUsedAtMs = Date.now()): Promise<PlanningPayloadBuild> {
+  const { store, filterFingerprint, generationBeforeRead: { generationToken } } = context;
+  let enqueue = planningPayloadBuildQueues.get(store);
+  if (!enqueue) {
+    enqueue = createPayloadBuildQueue(planningPayloadBuildLimiter);
+    planningPayloadBuildQueues.set(store, enqueue);
+  }
+  // Board edits get their own key: a caller must not receive a build of another board state.
+  const key = JSON.stringify([filterFingerprint, planningGenerationKeyIgnoringScheduleImport(generationToken)]);
+  const request = { order: context.readOrder, token: generationToken, context: { context, lastUsedAtMs } };
+  const build = enqueue(key, request, buildReusablePlanningPayload);
+  if (!build.shared) return build.promise;
+  try {
+    return await build.promise;
+  } catch (error) {
+    // The board moved on while it was built, so this caller's context is stale as well: let it read again.
+    if (error instanceof ApiError && error.code === 'STALE_PLANNING_BOARD_SNAPSHOT') throw error;
+    // Another failed shared build must not prevent this caller from trying once. The callers share that retry too.
+    return enqueue(key, request, buildReusablePlanningPayload).promise;
+  }
 }
 
 const MAX_PLANNING_REWARM_ENTRIES = 3;
@@ -512,7 +526,7 @@ async function startPlanningSnapshot(params: PlanningPayloadRequest, perf: Retur
   const continuation: PlanningContinuation = { requestKey: planningRequestKey(params.siteKey, request), state: stateForRead, order, selected };
   // Give every first-page request a full cursor lifetime, even when its
   // payload was reused. Keep previous IDs valid for readers already paging.
-  const snapshotId = store.create({ orderedRowIds: orderedIds, partialOrdering: false, filterFingerprint, generationToken, locationKey: params.siteKey, siteKey: params.siteKey, payload, continuation });
+  const snapshotId = store.create({ orderedRowIds: orderedIds, partialOrdering: false, filterFingerprint, generationToken, locationKey: params.siteKey, siteKey: params.siteKey, payload, continuation, idleTtlMs: PLANNING_SNAPSHOT_IDLE_TTL_MS });
   // Refresh recency without extending the completed payload's fixed age.
   const completed = reusablePayloads.get(filterFingerprint);
   if (completed?.generationToken === generationToken) {
