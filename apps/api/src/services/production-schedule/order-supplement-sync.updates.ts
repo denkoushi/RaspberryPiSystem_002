@@ -14,6 +14,7 @@ export async function splitSupplementUpdates(
   client: PrismaClient,
   inputs: ReplacementUpdateInput[],
   existingByKey: ExistingSupplementMap,
+  pieceQuantityByRowId: ReadonlyMap<string, number | null>,
   now: Date
 ) {
   const existingById = new Map([...existingByKey.values()].map((row) => [row.id, row]));
@@ -28,6 +29,9 @@ export async function splitSupplementUpdates(
   for (const { id, data } of inputs) {
     const existing = existingById.get(id);
     if (!existing || duplicates.has(id)) continue;
+    // A piece set created during this sync would take this quantity, so keep differing rows on the locked path.
+    const pieceQuantity = pieceQuantityByRowId.get(existing.csvDashboardRowId);
+    if (pieceQuantity !== undefined && pieceQuantity !== existing.plannedQuantity) continue;
     const unchanged = Object.entries(data).every(([field, value]) => {
       if (field === 'lastSeenAt' || value === undefined) return true;
       const previous = existing[field as keyof typeof existing];

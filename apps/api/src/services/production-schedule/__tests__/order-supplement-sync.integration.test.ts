@@ -168,7 +168,7 @@ describe('order-supplement-sync.service (integration)', () => {
     const now = new Date();
     const inputs = [7, 5].map((plannedQuantity) => ({ id, data: { plannedQuantity, lastSeenAt: now } }));
     const { updateInputs, lastSeenOnly } = await splitSupplementUpdates(
-      prisma, inputs, await loadExistingSupplementsByKey(prisma), now
+      prisma, inputs, await loadExistingSupplementsByKey(prisma), new Map(), now
     );
     expect(updateInputs).toEqual(inputs);
     expect(lastSeenOnly.count).toBe(0);
