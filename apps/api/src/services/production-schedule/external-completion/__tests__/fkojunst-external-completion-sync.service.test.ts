@@ -85,11 +85,13 @@ describe('FkojunstExternalCompletionSyncService', () => {
   });
   it.each([false, true])('refreshes missing-hours candidates after schedule ingest (process now present=%s)', async (present) => {
     const mail = mockRow({ fsezono: '0004091808', fkojun: '710', fkoteicd: '587', statusCode: 'R' });
-    vi.spyOn(pipeline, 'loadFkojunstMailSourceRows').mockResolvedValue({ scanned: 1, normalizedRows: [mail],
+    vi.spyOn(pipeline, 'loadFkojunstMailSyncSnapshot').mockResolvedValue({ scanned: 1, dedupedRows: [mail],
+      normalized: 1, scheduleProducts: new Set([mail.fsezono]), processChangeResidualEvidenceInputs: [],
       skippedInvalidStatus: 0, skippedUnparseableDate: 0, rowsRevision: '42' });
     const donor = { id: 'new-donor', ProductNo: '0004091808', FKOJUN: present ? '710' : '200', FSIGENCD: '587' };
     const tx = { $executeRaw: vi.fn(), $queryRaw: vi.fn().mockResolvedValue([{ revision: 42n }])
-      .mockResolvedValueOnce([{ revision: 42n }]).mockResolvedValueOnce([donor]),
+      .mockResolvedValueOnce([{ revision: 42n }]).mockResolvedValueOnce([{ product: mail.fsezono }])
+      .mockResolvedValueOnce([donor]).mockResolvedValueOnce([{ revision: 42n }]).mockResolvedValueOnce([{ product: mail.fsezono }]),
       productionScheduleMissingStandardHoursProcess: {
         findMany: vi.fn().mockResolvedValue(present ? [{ id: 'old-evidence', ...mail }] : []),
         deleteMany: vi.fn(), createMany: vi.fn()
@@ -107,7 +109,8 @@ describe('FkojunstExternalCompletionSyncService', () => {
   });
 
   it('does not replace candidates when the retained mail source changed before schedule refresh', async () => {
-    vi.spyOn(pipeline, 'loadFkojunstMailSourceRows').mockResolvedValue({ scanned: 1, normalizedRows: [mockRow({ fsezono: '1', fkojun: '710', fkoteicd: '587' })],
+    vi.spyOn(pipeline, 'loadFkojunstMailSyncSnapshot').mockResolvedValue({ scanned: 1, dedupedRows: [mockRow({ fsezono: '1', fkojun: '710', fkoteicd: '587' })],
+      normalized: 1, scheduleProducts: new Set(['1']), processChangeResidualEvidenceInputs: [],
       skippedInvalidStatus: 0, skippedUnparseableDate: 0, rowsRevision: '42' });
     const tx = { $executeRaw: vi.fn(), $queryRaw: vi.fn().mockResolvedValue([{ revision: 43n }]),
       productionScheduleMissingStandardHoursProcess: { findMany: vi.fn() } };
@@ -125,12 +128,13 @@ describe('FkojunstExternalCompletionSyncService', () => {
   });
 
   it.each(['transaction', 'replacement'])('continues external completion after %s failure', async (stage) => {
-    vi.spyOn(pipeline, 'loadFkojunstMailSourceRows').mockResolvedValue({ scanned: 1,
-      normalizedRows: [mockRow({ fsezono: '1', fkojun: '710', fkoteicd: '587' })],
+    vi.spyOn(pipeline, 'loadFkojunstMailSyncSnapshot').mockResolvedValue({ scanned: 1,
+      dedupedRows: [mockRow({ fsezono: '1', fkojun: '710', fkoteicd: '587' })],
+      normalized: 1, scheduleProducts: new Set(['1']), processChangeResidualEvidenceInputs: [],
       skippedInvalidStatus: 0, skippedUnparseableDate: 0, rowsRevision: '42' });
     const error = new Error('candidate refresh failed');
     const tx = { $executeRaw: vi.fn(), $queryRaw: vi.fn().mockResolvedValue([{ revision: 42n }])
-      .mockResolvedValueOnce([{ revision: 42n }]).mockResolvedValueOnce([]),
+      .mockResolvedValueOnce([{ revision: 42n }]).mockResolvedValueOnce([{ product: '1' }]).mockResolvedValueOnce([]),
       productionScheduleMissingStandardHoursProcess: { findMany: vi.fn().mockRejectedValue(error) } };
     const client = { $transaction: vi.fn(async (work: (value: typeof tx) => Promise<unknown>) => work(tx)) };
     if (stage === 'transaction') client.$transaction.mockRejectedValueOnce(error);

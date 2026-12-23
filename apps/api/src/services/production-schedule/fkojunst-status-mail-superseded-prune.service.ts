@@ -19,6 +19,7 @@ import {
   dedupeFkojunstMailRowsByLatest
 } from './fkojunst-status-mail-sync.pipeline.js';
 import {
+  FKOJUNST_MAIL_PRUNE_TRIM_CHARACTERS,
   fetchFkojunstStatusMailSourceRowsOrdered,
   type FkojunstStatusMailSourceRow
 } from './fkojunst-status-mail-source-rows.reader.js';
@@ -32,8 +33,7 @@ const CHUNK_TX_MAX_WAIT_MS = 15_000;
 // 約100万行なら平均約3.2万行/バケット。同じキーへの極端な偏りは別途 dry-run で確認する。
 export const FKOJUNST_MAIL_PRUNE_BUCKET_COUNT = 32;
 
-// ECMAScript String.trim() の WhiteSpace + LineTerminator（PostgreSQL btrim の既定は空白のみ）。
-export const FKOJUNST_MAIL_PRUNE_TRIM_CHARACTERS = '\u0009\u000a\u000b\u000c\u000d\u0020\u00a0\u1680\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007\u2008\u2009\u200a\u2028\u2029\u202f\u205f\u3000\ufeff';
+export { FKOJUNST_MAIL_PRUNE_TRIM_CHARACTERS };
 
 /**
  * FSEZONO は trim のみ。FKOTEICD の JS toUpperCase と DB の Unicode/照合順序差を避け、
