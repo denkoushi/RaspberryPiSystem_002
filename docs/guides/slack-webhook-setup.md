@@ -93,10 +93,10 @@ Webhook URL設定後、デプロイを実行します：
 
 ## ホスト系セキュリティ通知（alert_webhook_url）
 
-アラートディスパッチャの4系統（`ALERTS_SLACK_WEBHOOK_*`）とは別に、Pi5 のホスト側スクリプト `security-monitor.sh`（`infrastructure/ansible/templates/security-monitor.sh.j2`）と Trivy イメージスキャンの cron（`infrastructure/ansible/roles/server/tasks/malware.yml` → `trivy-image-scan.sh`）は、Ansible 変数 `alert_webhook_url` へ直接通知します（タイムアウトは `alert_webhook_timeout_seconds`、既定5秒）。
+アラートディスパッチャの4系統（`ALERTS_SLACK_WEBHOOK_*`）とは別に、Pi5 のホスト側スクリプト `security-monitor.sh`（`infrastructure/ansible/templates/security-monitor.sh.j2`）と夜間検査の cron（`infrastructure/ansible/roles/server/tasks/malware-files.yml`）から呼ばれる `trivy-image-scan.sh` は、Ansible 変数 `alert_webhook_url` へ直接通知します（タイムアウトは `alert_webhook_timeout_seconds`、既定5秒）。
 
 - 既定値は `group_vars/all.yml` と `group_vars/staging.yml` で空文字（通知しない）
-- Pi5 上で git 管理ファイルを直接編集せず、Ansible 変数として設定する。配布は `roles/server/tasks/monitoring.yml` と `malware-files.yml`（Trivy image の cron）で、どちらも Pi5 へは標準デプロイの最後の Pi5 の play で届く（#3585、#3604）
+- Pi5 上で git 管理ファイルを直接編集せず、Ansible 変数として設定する。配布は `roles/server/tasks/monitoring.yml` と `malware-files.yml`（`trivy-image-scan.sh`。値はスクリプトのテンプレートに入る）で、どちらも Pi5 へは標準デプロイの最後の Pi5 の play で届く（#3585、#3604）
 - 値を Vault 管理にするかは運用者の確認が必要
 
 ## トラブルシューティング

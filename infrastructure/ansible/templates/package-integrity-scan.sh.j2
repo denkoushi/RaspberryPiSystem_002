@@ -20,6 +20,8 @@ RUN_START_LINE=$(( $(wc -l 2>/dev/null < "${LOG_FILE}" || echo 0) + 1 ))
 TIMESTAMP="$(date +%Y-%m-%dT%H:%M:%S)"
 echo "[$TIMESTAMP] Starting package integrity check..." >> "${LOG_FILE}"
 
+# Stays on this run's file even if logrotate renames it before the results are read back.
+exec 3< "${LOG_FILE}"
 set +e
 "${LOW_PRIORITY[@]}" /usr/bin/dpkg --verify >> "${LOG_FILE}" 2>&1
 DPKG_EXIT=$?
@@ -55,7 +57,7 @@ filter_differences() {
     if [[ ${count} -ge 50 ]]; then
       break
     fi
-  done < <(tail -n +"${RUN_START_LINE}" "${LOG_FILE}")
+  done < <(tail -n +"${RUN_START_LINE}" /dev/fd/3)
 }
 
 DIFFERENCES="$(filter_differences)"

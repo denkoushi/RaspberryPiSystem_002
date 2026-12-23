@@ -1,0 +1,27 @@
+---
+# The standard release runs the server role in host-config-only mode, so this
+# does not reach Pi5. Apply this playbook when hang-record.yml, its template or
+# its defaults change. Add -e pi5_hang_record_state=absent to take it back.
+# It never reboots; ramoops starts or stops at the next boot.
+- name: Keep the last kernel messages of Pi5 across a reboot
+  hosts: server
+  gather_facts: false
+  become: true
+  serial: 1
+  vars:
+    repo_path: /opt/RaspberryPiSystem_002
+
+  pre_tasks:
+    - name: Require hang record delivery approval
+      ansible.builtin.assert:
+        that:
+          - pi5_hang_record_delivery_approved | default(false) | bool
+        fail_msg: >-
+          Set pi5_hang_record_delivery_approved=true only for the
+          separately approved hang record delivery.
+
+  tasks:
+    - name: Deploy the ramoops overlay and the stuck-task report
+      ansible.builtin.import_role:
+        name: server
+        tasks_from: hang-record.yml
