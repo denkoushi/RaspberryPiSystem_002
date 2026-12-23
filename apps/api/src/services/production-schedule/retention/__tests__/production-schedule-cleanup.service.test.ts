@@ -70,6 +70,11 @@ describe('production-schedule-cleanup.service', () => {
     expect(vi.mocked(prisma.csvDashboardRow.deleteMany).mock.calls[0]?.[0]).toEqual({
       where: { id: { in: ['b'] } },
     });
+    // 期限切れの行だけを、1年前以降に載っていたかで照らす。
+    expect(vi.mocked(prisma.productionScheduleRowSeen.findMany).mock.calls[0]?.[0]?.where).toEqual({
+      dataHash: { in: ['hash-b', 'hash-c'] },
+      lastSeenAt: { gte: new Date('2025-02-19T00:00:00.000Z') },
+    });
     expect(result.deletedCount).toBe(1);
     expect(result.thresholdUtc.toISOString()).toBe('2025-02-19T00:00:00.000Z');
   });
