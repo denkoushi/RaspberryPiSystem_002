@@ -1,7 +1,7 @@
 import { Prisma } from '@prisma/client';
 import { prisma } from '../../lib/prisma.js';
 import { PRODUCTION_SCHEDULE_DASHBOARD_ID } from './constants.js';
-import { readScheduleRowPresence } from './schedule-row-presence.service.js';
+import { buildLastSeenWithinCutoffSql, readScheduleRowPresence } from './schedule-row-presence.service.js';
 
 const BATCH_SIZE = 1000;
 
@@ -32,8 +32,8 @@ export async function recordScheduleRowsSeen(dataHashes: readonly string[], last
         INNER JOIN "CsvDashboardRow" r
           ON r."csvDashboardId" = ${PRODUCTION_SCHEDULE_DASHBOARD_ID} AND r."dataHash" = recorded."dataHash"
         LEFT JOIN "ProductionScheduleRowSeen" prev ON prev."dataHash" = recorded."dataHash"
-        WHERE recorded."lastSeenAt" >= ${cutoff}
-          AND (prev."lastSeenAt" IS NULL OR prev."lastSeenAt" < ${cutoff})
+        WHERE ${buildLastSeenWithinCutoffSql(Prisma.sql`recorded."lastSeenAt"`, cutoff)}
+          AND (${buildLastSeenWithinCutoffSql(Prisma.sql`prev."lastSeenAt"`, cutoff)}) IS NOT TRUE
       )
     `);
   }

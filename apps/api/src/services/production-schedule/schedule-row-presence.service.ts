@@ -36,11 +36,27 @@ export async function readScheduleRowPresence(client: Pick<Prisma.TransactionCli
   return resolveScheduleRowPresence(runs);
 }
 
+/** 最後に載っていた日時が、今の生産日程に載っていると数える範囲にあるか。境界はここだけで決める。 */
+export function buildLastSeenWithinCutoffSql(lastSeenAt: Prisma.Sql, cutoff: Date): Prisma.Sql {
+  return Prisma.sql`${lastSeenAt} >= ${cutoff}`;
+}
+
 export function buildScheduleRowPresenceCondition(cutoff: Date | null): Prisma.Sql {
   return cutoff == null ? Prisma.sql`TRUE` : Prisma.sql`EXISTS (
     SELECT 1 FROM "ProductionScheduleRowSeen" s
-    WHERE s."dataHash" = "CsvDashboardRow"."dataHash" AND s."lastSeenAt" >= ${cutoff}
+    WHERE s."dataHash" = "CsvDashboardRow"."dataHash" AND ${buildLastSeenWithinCutoffSql(Prisma.sql`s."lastSeenAt"`, cutoff)}
   )`;
+}
+
+/**
+ * buildScheduleRowPresenceCondition と同じ判定を、行ごとの値(真偽)で返す。
+ * 新しい順にたどって件数で止める読み取り用。EXISTS だと結合に変わり、全件を並べ替える計画になる。
+ */
+export function buildScheduleRowPresenceValue(dataHash: Prisma.Sql, cutoff: Date | null): Prisma.Sql {
+  return cutoff == null ? Prisma.sql`TRUE` : Prisma.sql`COALESCE(${buildLastSeenWithinCutoffSql(
+    Prisma.sql`(SELECT s."lastSeenAt" FROM "ProductionScheduleRowSeen" s WHERE s."dataHash" = ${dataHash})`,
+    cutoff
+  )}, FALSE)`;
 }
 
 /** 完了した行は残し、未完了の行は生産日程に今もあるものだけにする。利用側で "p" と "ext" を LEFT JOIN する。 */

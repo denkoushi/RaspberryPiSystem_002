@@ -9,7 +9,7 @@ import {
 import { prisma } from '../../../lib/prisma.js';
 import { PRODUCTION_SCHEDULE_DASHBOARD_ID } from '../../production-schedule/constants.js';
 import { buildMaxProductNoWinnerCondition } from '../../production-schedule/row-resolver/index.js';
-import { readScheduleRowPresence } from '../../production-schedule/schedule-row-presence.service.js';
+import { buildScheduleRowPresenceValue, readScheduleRowPresence } from '../../production-schedule/schedule-row-presence.service.js';
 import { escapeForIlike } from './part-search-normalize.js';
 import { wrapJsonTextFieldForPartSearchComparable } from './part-search-field-comparable-sql.js';
 import { resolveFseibansMatchingMachineNameQuery } from './part-search-machine-name-fseibans.service.js';
@@ -198,13 +198,8 @@ export async function suggestPartPlacementSearch(params: {
   const machineRowClause = machineFseibanFilter ? buildFseibanInClauseForRowAlias(machineFseibanFilter) : Prisma.empty;
 
   const { cutoff } = await readScheduleRowPresence();
-  // 行ごとの値として読む。EXISTS にすると、新しい順にたどって件数で止める読み方が使われず全件を並べ替える。
-  const listed = cutoff == null
-    ? Prisma.sql`TRUE`
-    : Prisma.sql`COALESCE((
-        SELECT s."lastSeenAt" FROM "ProductionScheduleRowSeen" s WHERE s."dataHash" = r."dataHash"
-      ) >= ${cutoff}, FALSE)`;
-  const findScheduleRows = (condition: Prisma.Sql, limit: number) => prisma.$queryRaw<ScheduleSqlRow[]>`
+  const listed = buildScheduleRowPresenceValue(Prisma.sql`r."dataHash"`, cutoff);
+  const scheduleRowsSql = (condition: Prisma.Sql, limit: number) => Prisma.sql`
     SELECT
       r."id",
       r."rowData"->>'FHINMEI' AS fhinmei,
@@ -224,15 +219,21 @@ export async function suggestPartPlacementSearch(params: {
   `;
   // 中身が同じ行は取り込みで書き直されず occurredAt が古いままなので、新しい順だけだと生産日程から消えた注文が先に来る。
   // 今も載っている注文を先に出す。件数で切れたときは、その続きから載っている注文だけを足す。
-  const newest = await findScheduleRows(Prisma.sql`TRUE`, SCHEDULE_LIMIT);
+  const newest = await prisma.$queryRaw<ScheduleSqlRow[]>(scheduleRowsSql(Prisma.sql`TRUE`, SCHEDULE_LIMIT));
   const dropped = newest.filter((row) => !row.listed);
   const last = newest.at(-1);
   const older =
     last && newest.length === SCHEDULE_LIMIT && dropped.length > 0
-      ? await findScheduleRows(
-          Prisma.sql`r."occurredAt" <= ${last.occurredAt}${buildExcludedRowIdsClause(newest.map((row) => row.id))} AND ${listed}`,
-          dropped.length
-        )
+      ? await prisma.$transaction(async (tx) => {
+          // 続きの検索は短く、JIT の準備のほうが長くかかる。
+          await tx.$executeRaw`SET LOCAL jit = off`;
+          return tx.$queryRaw<ScheduleSqlRow[]>(
+            scheduleRowsSql(
+              Prisma.sql`r."occurredAt" <= ${last.occurredAt}${buildExcludedRowIdsClause(newest.map((row) => row.id))} AND ${listed}`,
+              dropped.length
+            )
+          );
+        })
       : [];
   const scheduleRows = [...newest.filter((row) => row.listed), ...older, ...dropped].slice(0, SCHEDULE_LIMIT);
 
