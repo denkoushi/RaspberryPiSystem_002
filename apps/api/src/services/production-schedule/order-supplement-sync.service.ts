@@ -1,3 +1,4 @@
+import { splitSupplementUpdates } from './order-supplement-sync.updates.js';
 import { prisma } from '../../lib/prisma.js';
 import { logger } from '../../lib/logger.js';
 import {
@@ -29,18 +30,22 @@ export class ProductionScheduleOrderSupplementSyncService {
       now: new Date(),
     });
     const existingByKey = await loadExistingSupplementsByKey(prisma);
+    const now = new Date();
     const plan = buildReplacementCreateInputs(
       dedupedRows,
       winnerIdByKey,
       existingByKey,
-      new Date(),
+      now,
       fallbackMatches
     );
 
+    const { updateInputs, lastSeenOnly } = await splitSupplementUpdates(prisma, plan.updateInputs, existingByKey, now);
     const result = await runOrderSupplementReplacementTransaction(prisma, {
       scanned,
       normalized: dedupedRows.length,
       ...plan,
+      updateInputs,
+      lastSeenOnly,
     });
 
     let sourceRowsPruned = 0;
@@ -57,7 +62,7 @@ export class ProductionScheduleOrderSupplementSyncService {
     }
 
     logger.info(
-      { ...result, sourceRowsPruned },
+      { ...result, sourceRowsPruned, fullUpdates: updateInputs.length, lastSeenOnly: lastSeenOnly.count },
       '[ProductionScheduleOrderSupplementSyncService] Order supplement sync completed'
     );
     return result;

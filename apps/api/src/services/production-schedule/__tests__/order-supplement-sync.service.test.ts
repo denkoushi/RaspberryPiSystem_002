@@ -94,7 +94,7 @@ describe('order-supplement-sync.service', () => {
     prismaMock.productionScheduleOrderSplit.deleteMany.mockResolvedValue({ count: 0 } as never);
     prismaMock.productionScheduleOrderSplit.update.mockResolvedValue({ id: 'split-updated' } as never);
     prismaMock.productionScheduleOrderSplitAssignment.deleteMany.mockResolvedValue({ count: 0 } as never);
-    prismaMock.$executeRaw.mockResolvedValue(0 as never);
+    prismaMock.$executeRaw.mockResolvedValue(1);
   });
 
   it('生産システム列名の予定日も補助行として正規化する', () => {
@@ -771,12 +771,10 @@ describe('order-supplement-sync.service', () => {
     const service = new ProductionScheduleOrderSupplementSyncService();
     await service.syncFromSupplementDashboard();
 
-    expect(prisma.productionScheduleOrderSupplement.update).toHaveBeenCalledWith({
-      where: { id: 'existing-1' },
-      data: expect.objectContaining({
-        plannedQuantity: 5,
-      }),
-    });
+    expect(prisma.productionScheduleOrderSupplement.update).not.toHaveBeenCalled();
+    expect(prismaMock.$executeRaw).toHaveBeenCalledExactlyOnceWith(
+      expect.anything(), expect.any(String), expect.objectContaining({ values: ['existing-1'] })
+    );
     expect(prisma.productionScheduleOrderSplitAssignment.deleteMany).not.toHaveBeenCalled();
     expect(prisma.productionScheduleOrderSplit.deleteMany).not.toHaveBeenCalled();
     expect(prisma.productionScheduleOrderSplit.update).not.toHaveBeenCalled();
@@ -786,7 +784,7 @@ describe('order-supplement-sync.service', () => {
     const key = { fseiban: 'S', fhincd: 'P', fsigencd: '503', fkojun: '200' };
     vi.mocked(lockSessakuPieceSourceRows).mockResolvedValue([key]);
     const active = kind === 'cutting' || kind === 'empty-later';
-    prismaMock.productionScheduleSessakuPieceSet.findMany.mockResolvedValue(kind === 'none' ? [] : [{ ...key, id: 'cutting-set', fsigencd: '1', fkojun: '1', sourcePieceSetId: kind === 'empty-later' ? 'source-set' : null, pieces: kind === 'cutting' ? [{ id: 'cutting-piece' }] : [] }]);
+    prismaMock.productionScheduleSessakuPieceSet.findMany.mockResolvedValue(!active ? [] : [{ ...key, id: 'cutting-set', fsigencd: '1', fkojun: '1', sourcePieceSetId: kind === 'empty-later' ? 'source-set' : null, pieces: kind === 'cutting' ? [{ id: 'cutting-piece' }] : [] }]);
     vi.mocked(prisma.csvDashboardRow.findMany).mockResolvedValue([{ id: 'winner-1', rowData: { FSEIBAN: 'S', FHINCD: 'P', FSIGENCD: '503', FKOJUN: '200' } }] as never).mockResolvedValueOnce([
       {
         id: 'src-invalid-quantity',
@@ -823,14 +821,23 @@ describe('order-supplement-sync.service', () => {
     const service = new ProductionScheduleOrderSupplementSyncService();
     await service.syncFromSupplementDashboard();
 
-    expect(prisma.productionScheduleOrderSupplement.update).toHaveBeenCalledWith({
-      where: { id: 'existing-1' },
-      data: expect.objectContaining({
-        plannedQuantity: active ? 0 : 5,
-      }),
-    });
-    expect(lockSessakuPieceSourceRows).toHaveBeenCalled();
-    expect(prisma.productionScheduleSessakuPieceSet.findMany).toHaveBeenCalledWith(expect.objectContaining({ where: { csvDashboardId: PRODUCTION_SCHEDULE_DASHBOARD_ID, OR: [{ fseiban: 'S', fhincd: 'P' }] } }));
+    expect(prismaMock.productionScheduleSessakuPieceSet.findMany).toHaveBeenNthCalledWith(1, expect.objectContaining({
+      where: {
+        csvDashboardId: PRODUCTION_SCHEDULE_DASHBOARD_ID,
+        OR: [{ pieces: { some: {} } }, { sourcePieceSetId: { not: null } }],
+      },
+    }));
+    if (active) {
+      expect(prisma.productionScheduleOrderSupplement.update).toHaveBeenCalledWith({
+        where: { id: 'existing-1' },
+        data: expect.objectContaining({ plannedQuantity: 0 }),
+      });
+      expect(lockSessakuPieceSourceRows).toHaveBeenCalled();
+      expect(prisma.productionScheduleSessakuPieceSet.findMany).toHaveBeenCalledWith(expect.objectContaining({ where: { csvDashboardId: PRODUCTION_SCHEDULE_DASHBOARD_ID, OR: [{ fseiban: 'S', fhincd: 'P' }] } }));
+    } else {
+      expect(prisma.productionScheduleOrderSupplement.update).not.toHaveBeenCalled();
+      expect(prismaMock.$executeRaw).toHaveBeenCalledTimes(1);
+    }
     expect(prisma.productionScheduleOrderSplitAssignment.deleteMany).not.toHaveBeenCalled();
     expect(prisma.productionScheduleOrderSplit.deleteMany).not.toHaveBeenCalled();
     expect(prisma.productionScheduleOrderSplit.update).not.toHaveBeenCalled();

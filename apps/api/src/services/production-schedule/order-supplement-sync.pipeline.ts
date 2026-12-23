@@ -89,9 +89,9 @@ type ExistingSupplementRow = {
   plannedStartDateManuallySet: boolean;
 };
 
-type ExistingSupplementMap = Map<string, ExistingSupplementRow>;
+export type ExistingSupplementMap = Map<string, ExistingSupplementRow>;
 
-type ReplacementUpdateInput = {
+export type ReplacementUpdateInput = {
   id: string;
   data: Prisma.ProductionScheduleOrderSupplementUncheckedUpdateInput;
 };
@@ -465,6 +465,7 @@ export async function runOrderSupplementReplacementTransaction(
     unmatched: number;
     createInputs: Prisma.ProductionScheduleOrderSupplementCreateManyInput[];
     updateInputs: ReplacementUpdateInput[];
+    lastSeenOnly?: { count: number; update: () => Promise<void> };
     pieceQuantityByRowId?: ReadonlyMap<string, number | null>;
     fallbackIdsToRetain?: string[];
   }
@@ -561,6 +562,8 @@ export async function runOrderSupplementReplacementTransaction(
       propagationAudits.push(...audits);
     }
 
+    await params.lastSeenOnly?.update();
+
     const pruned = await client.$transaction(
       async (tx) => {
         const pruneResult = await tx.productionScheduleOrderSupplement.deleteMany({
@@ -585,7 +588,7 @@ export async function runOrderSupplementReplacementTransaction(
       normalized: params.normalized,
       matched: params.matched,
       unmatched: params.unmatched,
-      upserted: inserted + params.updateInputs.length,
+      upserted: inserted + params.updateInputs.length + (params.lastSeenOnly?.count ?? 0),
       pruned,
     };
   } finally {
