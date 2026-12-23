@@ -22,6 +22,7 @@ export const registerClientBodySchema = z.object({
 /** 端末 POST /clients/heartbeat 用（x-client-key 必須・本文は任意） */
 export const clientHeartbeatBodySchema = z.object({
   location: z.string().max(100).optional().nullable(),
+  inventory: z.unknown().optional(),
 });
 
 export const metricSchema = z.object({

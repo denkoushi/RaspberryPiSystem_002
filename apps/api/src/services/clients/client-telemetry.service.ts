@@ -7,7 +7,7 @@ import { PrismaClientKnownRequestError } from '@prisma/client/runtime/client';
 import { prisma } from '../../lib/prisma.js';
 import { ApiError } from '../../lib/errors.js';
 import { isForeignKeyViolation } from '../../lib/prisma-errors.js';
-import { loadClientInventories, saveInventory } from './network-device.service.js';
+import { inventoryKey, loadClientInventories, saveInventory } from './network-device.service.js';
 import { logger } from '../../lib/logger.js';
 import { buildExplicitSiteMap, invalidateSiteDirectory } from '../../lib/site-directory.js';
 import { resolveDeviceScopeKey, resolveSiteKeyFromScopeKey } from '../../lib/location-scope-resolver.js';
@@ -189,7 +189,7 @@ export async function registerClientDeviceAdmin(params: {
  * 登録済み端末のみ: x-client-key 相当のキーで生存通知（lastSeen）。
  * 未登録キーは 404。
  */
-export async function touchClientHeartbeat(params: { clientKey: string }) {
+export async function touchClientHeartbeat(params: { clientKey: string; inventory?: unknown }) {
   const now = new Date();
   try {
     const device = await prisma.clientDevice.update({
@@ -198,6 +198,10 @@ export async function touchClientHeartbeat(params: { clientKey: string }) {
         lastSeenAt: now,
       },
     });
+    if (params.inventory !== undefined) {
+      // 保存の失敗はそのまま返し、端末に送り直させる。
+      await saveInventory(inventoryKey(device), params.inventory, now);
+    }
     return device;
   } catch (error) {
     if (error instanceof PrismaClientKnownRequestError && error.code === 'P2025') {

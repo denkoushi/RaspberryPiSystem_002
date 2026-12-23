@@ -215,6 +215,10 @@ class LocalDataPrefetchWorker(context: Context, parameters: WorkerParameters) : 
             if (preferences(context).getString("client-key", null).isNullOrBlank()) return
             val constraints = Constraints.Builder().setRequiredNetworkType(NetworkType.UNMETERED).build()
             val manager = WorkManager.getInstance(context)
+            if (BuildConfig.HAIZEN_VIEWER) {
+                manager.enqueueUniqueWork("device-inventory", ExistingWorkPolicy.KEEP,
+                    OneTimeWorkRequestBuilder<DeviceInventoryWorker>().setConstraints(constraints).build())
+            }
             manager.enqueueUniquePeriodicWork("setup-photos-periodic", ExistingPeriodicWorkPolicy.KEEP,
                 PeriodicWorkRequestBuilder<SetupPhotoSyncWorker>(15L, TimeUnit.MINUTES).setConstraints(constraints).build())
             fetchSetupPhotos(context)

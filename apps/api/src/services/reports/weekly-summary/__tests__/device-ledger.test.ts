@@ -26,12 +26,14 @@ it('機器台帳は報告のある端末を管理名と用途で載せ、掲載�
     { name: 'B', statusClientId: 'terminal', isSignage: false },
     { name: 'C', statusClientId: 'display', isSignage: true },
     { name: 'D', statusClientId: 'tablet', isSignage: false },
+    { id: 'device-e', name: 'E', statusClientId: null, isSignage: false },
+    { id: 'device-f', name: 'F', statusClientId: null, isSignage: false },
   ]);
   const fields = {
     body: 'Raspberry Pi 5 Model B', cpu: 'Cortex-A76 4コア 2.4GHz', memory: '8GB',
     storage: 'CT1000X9SSD9', storageType: 'USB SSD', capacity: '1TB',
   };
-  db.clientInventory.findMany.mockResolvedValue(['test-server', 'terminal', 'display'].map(clientId => ({ ...fields, clientId })));
+  db.clientInventory.findMany.mockResolvedValue(['test-server', 'terminal', 'display', 'device-e'].map(clientId => ({ ...fields, clientId })));
   db.networkDevice.findMany.mockResolvedValue([{
     role: '親機', maker: 'au', model: 'Speed Wi-Fi NEXT W05', spec: null,
     radios: [{ autoMaker: 'HUAWEI', autoModel: 'E5', autoSpec: 'Wi-Fi 4' }, { autoSpec: 'Wi-Fi 5' }],
@@ -47,6 +49,7 @@ it('機器台帳は報告のある端末を管理名と用途で載せ、掲載�
     { group: 'サーバー', name: 'A', ...fields },
     { group: 'キオスク', name: 'B', ...fields },
     { group: 'サイネージ', name: 'C', ...fields },
+    { group: 'キオスク', name: 'E', ...fields },
   ]);
   expect(data.ledger.network).toEqual([{ role: '親機', maker: 'au', model: 'Speed Wi-Fi NEXT W05', spec: 'Wi-Fi 5' }]);
   const ledger = buildWeeklySummaryJson(data).機器台帳;

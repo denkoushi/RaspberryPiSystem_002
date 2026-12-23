@@ -14,6 +14,7 @@ vi.mock('../../../lib/prisma.js', () => ({
     $transaction: vi.fn(),
     networkRadio: { findMany: vi.fn(), update: vi.fn(), updateMany: vi.fn(), deleteMany: vi.fn() },
     networkDevice: { findMany: vi.fn(), create: vi.fn(), updateMany: vi.fn(), deleteMany: vi.fn() },
+    clientInventory: { upsert: vi.fn() },
     authSession: { findUnique: vi.fn(async ({ where }) => ({ userId: where.id, expiresAt: new Date(Date.now() + 86400000), revokedAt: null, id: where.id })) }, user: { findUnique: vi.fn() }, clientDevice: { findMany: vi.fn(), upsert: vi.fn(), update: vi.fn(), findUnique: vi.fn(), findFirst: vi.fn() }, site: { findUnique: vi.fn(async () => null) } }
 }));
 
@@ -216,6 +217,16 @@ describe('client registration routes', () => {
     const updated = await app.inject({ method: 'PUT', url: '/clients/device-1', payload: { location: 'a'.repeat(100) } });
     expect(updated.statusCode).toBe(200);
     expect(prisma.clientDevice.update).toHaveBeenLastCalledWith(expect.objectContaining({ data: expect.objectContaining({ location: 'a'.repeat(100) }) }));
+  });
+
+  it('saves heartbeat inventory only when it is reported', async () => {
+    const send = (payload: object) => app.inject({ method: 'POST', url: '/clients/heartbeat', headers: { 'x-client-key': body.apiKey }, payload });
+    expect((await send({})).statusCode).toBe(200);
+    expect(prisma.clientInventory.upsert).not.toHaveBeenCalled();
+    expect((await send({ inventory: { body: 'Test Tablet' } })).statusCode).toBe(200);
+    expect(prisma.clientInventory.upsert).toHaveBeenCalledWith(expect.objectContaining({
+      where: { clientId: 'device-1' }, update: expect.objectContaining({ body: 'Test Tablet' })
+    }));
   });
 
   it.each(['/clients', '/clients/heartbeat', '/clients/device-1'])('rejects excessive location length at %s', async url => {
