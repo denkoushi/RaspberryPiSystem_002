@@ -1,5 +1,8 @@
 import { describe, expect, it, vi } from 'vitest';
 
+vi.mock('./part-measurement-drawing-baseline-placement.service.js', () => ({
+  getPartMeasurementDrawingBaselinePlacementService: () => ({ backfill: vi.fn() })
+}));
 vi.mock('./part-measurement-drawing-dimension-map.service.js', () => ({ getPartMeasurementDrawingDimensionMapService: vi.fn() }));
 vi.mock('./part-measurement-drawing-placement.service.js', () => ({ getPartMeasurementDrawingPlacementService: vi.fn() }));
 vi.mock('./part-measurement-drawing-placement-jev-reorder.js', () => ({ createPlacementJevReorderProvider: vi.fn(() => null) }));
@@ -43,5 +46,18 @@ describe('dimension map scheduler placement backfill', () => {
     expect(service.runBatch).toHaveBeenCalledTimes(2);
     expect(service.runBatch).toHaveBeenCalledWith({ batchSize: 4, signal: expect.any(AbortSignal) });
     expect(placement.backfill).toHaveBeenCalledWith(30, null);
+  });
+
+  it('runs the baseline compute after placement and contains its failure', async () => {
+    const order: string[] = [];
+    const service = { discoverTargets: vi.fn(), runBatch: vi.fn() };
+    const placement = { backfill: vi.fn(async () => { order.push('placement'); }) };
+    const baseline = { backfill: vi.fn(async () => { order.push('baseline'); throw new Error('worker missing'); }) };
+    const scheduler = new PartMeasurementDrawingDimensionMapScheduler(service as never, '20 0-5 * * *', 4, 100, null, placement as never, 30, baseline as never);
+    await expect(scheduler.runOnce()).resolves.toBeUndefined();
+    expect(order).toEqual(['placement', 'baseline']);
+    expect(baseline.backfill).toHaveBeenCalledWith({ signal: service.runBatch.mock.calls[0]![0].signal });
+    await scheduler.runOnce();
+    expect(service.runBatch).toHaveBeenCalledTimes(2);
   });
 });

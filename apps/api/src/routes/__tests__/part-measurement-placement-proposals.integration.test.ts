@@ -317,7 +317,7 @@ describe('placement proposals API / Postgres', () => {
   });
 
   const baselineInput = () => ({
-    version: 'baseline-v1' as const,
+    version: 'baseline-v2' as const,
     drawings: [{ visualTemplateId: targetId, imageSha256: fingerprint(), proposals: [{
       sortOrder: 1, kind: '外寸', measurementLabel: '外径', reason: 'Φ10', nominalValue: 10, lowerLimit: 9.9, upperLimit: 10.1,
       markerXRatio: 0.4, markerYRatio: 0.3, anchorXRatio: 0.3, anchorYRatio: 0.35, leader: null
@@ -330,10 +330,10 @@ describe('placement proposals API / Postgres', () => {
     const before = (await app.inject({ method: 'GET', url: url(), headers })).json();
     const dry = await importBaselinePlacementProposals(baseline, { apply: false });
     expect(dry.drawings[0].result).toBe('create');
-    expect(await prisma.partMeasurementDrawingPlacementRun.count({ where: { visualTemplateId: targetId, placementVersion: 'baseline-v1' } })).toBe(0);
+    expect(await prisma.partMeasurementDrawingPlacementRun.count({ where: { visualTemplateId: targetId, placementVersion: 'baseline-v2' } })).toBe(0);
     await importBaselinePlacementProposals(baseline, { apply: true });
     await importBaselinePlacementProposals(baseline, { apply: true });
-    expect(await prisma.partMeasurementDrawingPlacementProposal.count({ where: { visualTemplateId: targetId, run: { placementVersion: 'baseline-v1' } } })).toBe(1);
+    expect(await prisma.partMeasurementDrawingPlacementProposal.count({ where: { visualTemplateId: targetId, run: { placementVersion: 'baseline-v2' } } })).toBe(1);
     const original = env.INSPECTION_DRAWING_BASELINE_PLACEMENT_CLIENTS;
     try {
       env.INSPECTION_DRAWING_BASELINE_PLACEMENT_CLIENTS = [];

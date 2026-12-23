@@ -714,6 +714,9 @@ class ClassifyChangesTests(unittest.TestCase):
             "apps/web/src/generated/kiosk-sop/inspection-drawing/manual.html",
             "scripts/deploy/deploy-status-state.py",
             "scripts/part-measurement/drawing-local-rapidocr-worker.py",
+            "scripts/part-measurement/drawing-baseline-placement-worker.py",
+            "scripts/part-measurement/baseline_placement/pipeline.py",
+            "scripts/part-measurement/baseline_placement/lines/segment.onnx",
         ):
             with self.subTest(path=path):
                 self.assertTrue(
