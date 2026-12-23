@@ -1100,6 +1100,7 @@ export async function createKioskInspectionDrawingTemplateGroup(
 export async function reviseKioskInspectionDrawingTemplateGroup(
   siblingGroupId: string,
   body: {
+    sourceTemplateId?: string;
     placementFeedback?: PlacementFeedback;
     name: string;
     visualTemplateId?: string | null;

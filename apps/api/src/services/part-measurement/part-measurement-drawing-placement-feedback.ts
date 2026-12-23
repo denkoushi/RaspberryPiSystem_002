@@ -9,7 +9,7 @@ import { prisma } from '../../lib/prisma.js';
 import { findClientDeviceByApiKey, parseKioskApiClientKeyHeader } from '../clients/client-device-auth.service.js';
 import { BASELINE_PLACEMENT_RANKING_METHOD } from './part-measurement-drawing-baseline-placement-import.js';
 import { fingerprintDrawing } from './part-measurement-drawing-ocr.service.js';
-import { apiProcessGroupToPrisma, type ApiProcessGroup } from './part-measurement-process-group.adapter.js';
+import { apiProcessGroupSchema, apiProcessGroupToPrisma, type ApiProcessGroup } from './part-measurement-process-group.adapter.js';
 
 export const BASELINE_KINDS_BY_PROCESS_GROUP: Partial<Record<PartMeasurementProcessGroup, readonly string[]>> = {
   GRINDING: ['外寸', '幾何公差'],
@@ -37,7 +37,7 @@ const id = z.string().guid();
 const ratio = z.number().min(0).max(1);
 export const feedbackEventsSchema = z.strictObject({
   runId: id,
-  processGroup: z.enum(['cutting', 'grinding']),
+  processGroup: apiProcessGroupSchema,
   events: z.array(z.discriminatedUnion('action', [
     z.strictObject({ eventKey: id, action: z.literal('OPENED') }),
     z.strictObject({ eventKey: id, action: z.enum(['SHOWN', 'REJECTED']), proposalId: id }),
@@ -45,7 +45,7 @@ export const feedbackEventsSchema = z.strictObject({
       eventKey: id, action: z.literal('DISCARDED_BEFORE_SAVE'), proposalId: id,
       pointKey: id, xRatio: ratio, yRatio: ratio
     })
-  ])).min(1).max(201)
+  ])).min(1).max(301)
 });
 
 type Tx = Prisma.TransactionClient;
@@ -138,6 +138,8 @@ export async function recordPlacementSave(tx: Tx, params: {
   processGroup: PartMeasurementProcessGroup;
   resourceCd: string;
   previousTemplateId?: string;
+  /** Versions revised together by this save; a member added without records may take over a sibling's points. */
+  sourceTemplateIds?: string[];
   points: Array<{ itemId: string; pointKey: string; proposalId?: string }>;
   requestHash: string;
 }) {
@@ -157,14 +159,16 @@ export async function recordPlacementSave(tx: Tx, params: {
   await lockPlacement(tx, params.visualTemplateId, base, decided);
   const origins = await tx.partMeasurementDrawingPlacementFeedback.findMany({
     where: { pointKey: { in: keys } },
-    select: { runId: true, processGroup: true, proposalId: true, pointKey: true, action: true, saveId: true }
+    select: { runId: true, processGroup: true, proposalId: true, pointKey: true, action: true, saveId: true, templateId: true }
   });
   for (const point of points) {
     const history = origins.filter(o => o.pointKey === point.pointKey);
     assert(history.every(o => o.runId === runId && o.processGroup === processGroup &&
       o.proposalId === (point.proposalId ?? null) && o.action !== 'DISCARDED_BEFORE_SAVE'), 400, invalid);
     if (history.length) {
-      assert(history.some(o => o.saveId === saveId) || previous.some(o => o.pointKey === point.pointKey), 400, invalid);
+      assert(history.some(o => o.saveId === saveId ||
+        (o.action === 'SAVED' && o.templateId && params.sourceTemplateIds?.includes(o.templateId))) ||
+        previous.some(o => o.pointKey === point.pointKey), 400, invalid);
     }
   }
   await markDecided(tx, decided);

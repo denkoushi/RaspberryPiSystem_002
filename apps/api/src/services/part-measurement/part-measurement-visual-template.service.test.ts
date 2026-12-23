@@ -14,6 +14,7 @@ const { prismaMock, deleteDrawingMock, deleteDrawingSourceMock } = vi.hoisted(()
     partMeasurementTemplate: {
       count: vi.fn()
     },
+    partMeasurementDrawingPlacementFeedback: { deleteMany: vi.fn() },
     $transaction: vi.fn(),
     $queryRaw: vi.fn()
   },

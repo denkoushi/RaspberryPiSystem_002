@@ -1,4 +1,7 @@
+import { isAxiosError } from 'axios';
+
 import { postInspectionDrawingPlacementDecisions } from '../../../api/domains/part-measurement-placement';
+import { isRetryableHttpError } from '../../../lib/retryable-http-error';
 import { createOfflineQueueStore } from '../../mobile-placement/haizen/offline/haizenOfflineQueueStore';
 
 import type { InspectionDrawingPoint } from './types';
@@ -22,8 +25,9 @@ async function send(record: Pending) {
   try {
     await postInspectionDrawingPlacementDecisions(visualTemplateId, { runId, processGroup, events }, clientKey);
     await queue.remove(clientRecordId);
-  } catch {
-    // Keep the original keys for the next connection, independent of template saves.
+  } catch (error) {
+    // Keep the original keys for the next connection; a request the server refuses will never succeed.
+    if (isAxiosError(error) && error.response && !isRetryableHttpError(error)) await queue.remove(clientRecordId);
   } finally {
     sending.delete(clientRecordId);
   }

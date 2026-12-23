@@ -10,6 +10,7 @@ import {
 } from '../../../api/domains/part-measurement-placement';
 
 
+import { retryPlacementEvents } from './inspectionDrawingPlacementEvents';
 import { drawingPointToTemplateItemInput } from './markerNumbering';
 import { useInspectionDrawingPlacementProposals } from './useInspectionDrawingPlacementProposals';
 
@@ -84,6 +85,19 @@ describe('useInspectionDrawingPlacementProposals', () => {
     window.dispatchEvent(new Event('online'));
     await waitFor(() => expect(post).toHaveBeenCalledTimes(2));
     expect(post.mock.calls[1]).toEqual(original);
+  });
+
+  it('drops events the server refuses instead of sending them forever', async () => {
+    vi.mocked(getInspectionDrawingPlacementProposals).mockResolvedValue({
+      ...response, runId: 'run-refused', proposals: [], unplaced: []
+    });
+    const post = vi.mocked(postInspectionDrawingPlacementDecisions);
+    post.mockRejectedValueOnce(Object.assign(new Error('refused'), { isAxiosError: true, response: { status: 400 } }));
+    setup();
+    await waitFor(() => expect(post).toHaveBeenCalledOnce());
+    await act(async () => { await retryPlacementEvents('kiosk-key'); });
+    await act(async () => { await retryPlacementEvents('kiosk-key'); });
+    expect(post).toHaveBeenCalledOnce();
   });
 
   it('keeps identical proposals distinct during batch approval, edits and deletion', async () => {

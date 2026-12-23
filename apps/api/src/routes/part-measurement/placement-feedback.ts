@@ -1,8 +1,10 @@
 import { z } from 'zod';
 
+import { apiProcessGroupSchema } from '../../services/part-measurement/part-measurement-process-group.adapter.js';
+
 export const placementFeedbackSchema = z.object({
   runId: z.string().guid(),
-  processGroup: z.enum(['cutting', 'grinding']),
+  processGroup: apiProcessGroupSchema,
   saveId: z.string().guid()
 });
 

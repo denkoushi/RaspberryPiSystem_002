@@ -39,10 +39,10 @@ import {
   acquireThreeKeyLineageTransactionLock,
   isProductionThreeKeyLineage
 } from './part-measurement-template-lineage-lock.js';
-import { lockActiveVisualTemplateForBindingInTransaction } from './part-measurement-visual-template.service.js';
+import { deleteUnreferencedVisualTemplate, lockActiveVisualTemplateForBindingInTransaction } from './part-measurement-visual-template.service.js';
 import { recordPlacementSave } from './part-measurement-drawing-placement-feedback.js';
 import {
-  drawingTemplateInclude, preparePlacementSave, resolvePreviousTemplateId,
+  assertActiveGroupSource, drawingTemplateInclude, preparePlacementSave, resolvePreviousTemplateId,
   type PlacementFeedback, type PlacementSave, type TemplateItemInput
 } from './part-measurement-template-placement-save.js';
 
@@ -228,6 +228,7 @@ async function insertNextTemplateVersionInTransaction(
     items: TemplateItemInput[];
     save?: PlacementSave;
     sourceTemplateId?: string;
+    sourceTemplateIds?: string[];
     visualTemplateId: string | null;
     selfInspectionMode: SelfInspectionMode;
     selfInspectionFixedCount: number | null;
@@ -344,6 +345,7 @@ async function insertNextTemplateVersionInTransaction(
     processGroup,
     resourceCd,
     previousTemplateId,
+    sourceTemplateIds: content.sourceTemplateIds,
     points
   });
   return tx.partMeasurementTemplate.findUniqueOrThrow({
@@ -796,6 +798,8 @@ export class PartMeasurementTemplateService {
   async reviseInspectionDrawingTemplateSiblingGroup(
     siblingGroupId: string,
     body: {
+      /** 編集の元にした版。別の改版が先に入っていたら止める */
+      sourceTemplateId?: string;
       name: string;
       items: TemplateItemInput[];
       placementFeedback?: PlacementFeedback;
@@ -845,6 +849,7 @@ export class PartMeasurementTemplateService {
       for (const resourceCd of resourceCds) {
         await acquireThreeKeyLineageTransactionLock(tx, group.fhincd, group.processGroup, resourceCd);
       }
+      if (body.sourceTemplateId) await assertActiveGroupSource(tx, siblingGroupId, body.sourceTemplateId);
       const updatedGroup = await tx.partMeasurementTemplateSiblingGroup.update({
         where: { id: siblingGroupId },
         data: { displayName: name }
@@ -866,6 +871,7 @@ export class PartMeasurementTemplateService {
             items: body.items,
             save,
             sourceTemplateId: member.id,
+            sourceTemplateIds: members.map(({ id }) => id),
             visualTemplateId,
             selfInspectionMode: validated.mode,
             selfInspectionFixedCount: validated.fixedCount,
@@ -1140,12 +1146,7 @@ export class PartMeasurementTemplateService {
       await tx.partMeasurementSheet.deleteMany({ where: { templateId } });
       await tx.partMeasurementTemplate.delete({ where: { id: templateId } });
       if (mayDeleteVisual && visualTemplateId) {
-        const otherTemplates = await tx.partMeasurementTemplate.count({
-          where: { visualTemplateId, id: { not: templateId } }
-        });
-        if (otherTemplates === 0) {
-          await tx.partMeasurementVisualTemplate.delete({ where: { id: visualTemplateId } });
-        }
+        await deleteUnreferencedVisualTemplate(tx, visualTemplateId);
       }
     });
 

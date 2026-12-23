@@ -100,6 +100,7 @@ export function registerInspectionDrawingTemplateRoutes(app: FastifyInstance, de
         if (body.placementFeedback) await assertFeedbackClient(request.headers['x-client-key']);
         const selfInspectionPatch = selfInspectionPatchFromReviseBody(body);
         const result = await templateService.reviseInspectionDrawingTemplateSiblingGroup(params.id, {
+          sourceTemplateId: body.sourceTemplateId,
           name: body.name,
           items: body.items,
           placementFeedback: body.placementFeedback,

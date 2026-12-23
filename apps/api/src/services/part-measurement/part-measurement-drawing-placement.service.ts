@@ -389,7 +389,7 @@ export class PartMeasurementDrawingPlacementService {
   }
 
   /** Precomputed baseline proposals. Never creates a run and never triggers inference. */
-  private async listBaseline(visualTemplateId: string, processGroup: PartMeasurementProcessGroup): Promise<PartMeasurementDrawingPlacementEditorResult | null> {
+  private async listBaseline(visualTemplateId: string, processGroup: PartMeasurementProcessGroup): Promise<{ result: PartMeasurementDrawingPlacementEditorResult; touched: boolean } | null> {
     const drawingImageFingerprint = await this.drawingOcrService.getCurrentFingerprint(visualTemplateId);
     const run = await selectBaselineRun(visualTemplateId, drawingImageFingerprint);
     if (!run) return null;
@@ -405,19 +405,25 @@ export class PartMeasurementDrawingPlacementService {
       )
       .map((row) => ({ ...toEditorProposal(row), markerAtRatio: true as const }))
       .filter((row) => !baselineItemAlreadyExists(row, existingItems));
-    // Retain the legacy sibling fallback for already-approved runs.
-    if (!proposals.length && run.proposals.length && run.proposals.every(row => row.status === 'APPROVED') &&
-        !run.placementFeedback?.length) return null;
-    return { runId: run.id, status: 'ready', sourceDrawingName: null, proposals, unplaced: [] };
+    return {
+      result: { runId: run.id, status: 'ready', sourceDrawingName: null, proposals, unplaced: [] },
+      touched: Boolean(run.placementFeedback?.some((row) => row.processGroup === processGroup))
+    };
   }
 
   async listForEditor(visualTemplateId: string, processGroup: PartMeasurementProcessGroup, options: {
     clientIdentifiers?: readonly string[];
   } = {}): Promise<PartMeasurementDrawingPlacementEditorResult> {
-    if (this.baselineAllowed(options.clientIdentifiers)) {
-      const baseline = await this.listBaseline(visualTemplateId, processGroup);
-      if (baseline) return baseline;
-    }
+    const baseline = this.baselineAllowed(options.clientIdentifiers)
+      ? await this.listBaseline(visualTemplateId, processGroup) : null;
+    if (!baseline) return this.listSibling(visualTemplateId, processGroup);
+    if (baseline.result.proposals.length || baseline.touched) return baseline.result;
+    // An empty, untouched baseline must not hide a sibling's proposals; without any, keep the run for manual points.
+    const sibling = await this.listSibling(visualTemplateId, processGroup);
+    return sibling.proposals.length || sibling.unplaced.length ? sibling : baseline.result;
+  }
+
+  private async listSibling(visualTemplateId: string, processGroup: PartMeasurementProcessGroup): Promise<PartMeasurementDrawingPlacementEditorResult> {
     const result = await this.ensureRun(visualTemplateId, { processGroup, allowInference: false });
     if (!result.run) return { status: result.status, sourceDrawingName: null, proposals: [], unplaced: [] };
     const existingItems = await this.existingItems(visualTemplateId, processGroup);

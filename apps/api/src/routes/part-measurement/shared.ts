@@ -7,6 +7,7 @@ import type { SelfInspectionMode } from '@prisma/client';
 import { z } from 'zod';
 import { PART_MEASUREMENT_RESOURCE_CD_MAX_LENGTH } from '@raspi-system/shared-types';
 import { ApiError } from '../../lib/errors.js';
+import { apiProcessGroupSchema } from '../../services/part-measurement/part-measurement-process-group.adapter.js';
 import { PartMeasurementDrawingStorage } from '../../lib/part-measurement-drawing-storage.js';
 import { requireClientDevice } from '../kiosk/shared.js';
 import {
@@ -38,7 +39,7 @@ import type { PartMeasurementDrawingDimensionMapService } from '../../services/p
 import type { PartMeasurementDrawingDimensionMapCandidate } from '../../services/part-measurement/part-measurement-drawing-dimension-map-candidates.js';
 
 export { templateItemSchema };
-export const processGroupSchema = z.enum(['cutting', 'grinding']);
+export const processGroupSchema = apiProcessGroupSchema;
 export const authOnlyErrorCodes = new Set(['AUTH_TOKEN_REQUIRED', 'AUTH_TOKEN_INVALID', 'AUTH_TOKEN_EXPIRED']);
 
 export const resolveTicketBodySchema = z.object({
@@ -234,7 +235,9 @@ export const reviseTemplateBodySchema = z
     selfInspectionMode: selfInspectionModeSchema.optional(),
     selfInspectionFixedCount: z.number().int().min(1).max(2000).optional().nullable(),
     selfInspectionSampleSize: z.number().int().min(1).max(2000).optional().nullable(),
-    detachFromSiblingGroup: z.boolean().optional()
+    detachFromSiblingGroup: z.boolean().optional(),
+    /** 兄弟グループの一括改版で、編集の元にした版 */
+    sourceTemplateId: z.string().guid().optional()
   })
   .superRefine((val, ctx) => {
     if (val.candidateFhinmei !== undefined && val.candidateFhinmei !== null) {

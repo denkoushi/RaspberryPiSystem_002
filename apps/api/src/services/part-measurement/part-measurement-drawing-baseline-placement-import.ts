@@ -11,8 +11,8 @@ export const BASELINE_PLACEMENT_RANKING_METHOD = 'baseline';
 
 export const touchedFeedback = {
   where: { action: { in: ['SAVED', 'VERSION_SAVED', 'REJECTED', 'DISCARDED_BEFORE_SAVE', 'REMOVED'] } },
-  select: { id: true }, take: 1
-};
+  select: { processGroup: true }, distinct: ['processGroup']
+} satisfies Prisma.PartMeasurementDrawingPlacementRun$placementFeedbackArgs;
 
 const ratio = z.number().min(0).max(1);
 const baselineProposalSchema = z.object({

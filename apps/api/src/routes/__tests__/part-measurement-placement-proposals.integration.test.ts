@@ -16,6 +16,8 @@ import {
 } from '../../services/part-measurement/part-measurement-drawing-dimension-map-payload.js';
 import { FINAL_NO_MATCH_METHOD, SIBLING_MATCH_VERSION } from '../../services/part-measurement/part-measurement-drawing-sibling-match.js';
 import { PartMeasurementDrawingBaselinePlacementService } from '../../services/part-measurement/part-measurement-drawing-baseline-placement.service.js';
+import { BASELINE_KINDS_BY_PROCESS_GROUP } from '../../services/part-measurement/part-measurement-drawing-placement-feedback.js';
+import { signVisualCleanupToken } from '../../services/part-measurement/part-measurement-visual-cleanup-token.js';
 import { importBaselinePlacementProposals } from '../../services/part-measurement/part-measurement-drawing-baseline-placement-import.js';
 import { PartMeasurementDrawingPlacementService, getPartMeasurementDrawingPlacementService } from '../../services/part-measurement/part-measurement-drawing-placement.service.js';
 
@@ -423,6 +425,8 @@ describe('placement proposals API / Postgres', () => {
     };
     const totals = async (runId: string) => {
       const sql = await readFile(new URL('../../../../../scripts/part-measurement/placement-feedback.sql', import.meta.url), 'utf8');
+      const sqlKinds = sql.match(/"measurementLabel" IN \(([^)]*)\)/)?.[1]?.split(',').map(kind => kind.trim().replaceAll("'", ''));
+      expect(new Set(sqlKinds)).toEqual(new Set(Object.values(BASELINE_KINDS_BY_PROCESS_GROUP).flat()));
       type Row = { processGroup: string; details: { runId: string }[] } & Record<string, unknown>;
       const rows = await prisma.$queryRawUnsafe<Row[]>(sql);
       const cutting = rows.filter(row => row.processGroup === 'CUTTING' && row.details.some(d => d.runId === runId));
@@ -559,6 +563,48 @@ describe('placement proposals API / Postgres', () => {
       for (const row of saved) expect(row.item?.templateId).toBe(row.templateId);
       await post(revise(updated.templates[0].id), { ...save(runId), items: [d], detachFromSiblingGroup: true });
       expect(await totals(runId)).toMatchObject({ unchanged: 1, removed: 0, added: 1 });
+    });
+
+    it('revises a group after a resource was added, and refuses a retry based on a replaced version', async () => {
+      await importBaselinePlacementProposals(baselineInput(), { apply: true });
+      const { runId, proposals } = await list();
+      await open(runId, proposals);
+      const items = [point(0, proposals[0].id), point(1)];
+      const { group, templates: created } = await post(groups, {
+        ...save(runId), fhincd: targetId, processGroup: 'cutting', resourceCds: ['B', 'C'], items
+      });
+      // 'A' sorts first, so the member without records is revised before the ones that have them.
+      await post(groups + '/' + group.id + '/resources', { resourceCds: ['A'], sourceTemplateId: created[0].id });
+      const path = groups + '/' + group.id + '/revise';
+      const revision = { ...save(runId), items, sourceTemplateId: created[0].id };
+      const revised = await post(path, revision);
+      expect(revised.templates).toHaveLength(3);
+      for (const { id } of revised.templates) {
+        expect(await history.count({ where: { templateId: id, action: 'SAVED' } })).toBe(2);
+      }
+      expect(await totals(runId)).toMatchObject({ unchanged: 1, removed: 0, added: 1 });
+      expect((await post(path, revision)).templates).toHaveLength(3);
+      await post(path, { ...save(runId), items: [items[1]], sourceTemplateId: created[0].id }, 409);
+      expect(await prisma.partMeasurementTemplate.count({ where: { siblingGroupId: group.id, isActive: true, version: 2 } })).toBe(3);
+      // Points of an unrelated template stay refused.
+      await post(templates, { ...create(runId), resourceCd: 'OTHER', items: [items[0]] }, 400);
+    });
+
+    it('accepts the first events of a drawing with 300 proposals and lets the unused drawing be deleted', async () => {
+      const input = baselineInput();
+      const [row] = input.drawings[0].proposals;
+      input.drawings[0].proposals = Array.from({ length: 300 }, (_, sortOrder) => ({ ...row, sortOrder }));
+      await importBaselinePlacementProposals(input, { apply: true });
+      const { runId, proposals } = await list();
+      expect(proposals).toHaveLength(300);
+      await open(runId, proposals);
+      expect(await history.count({ where: { runId } })).toBe(301);
+      const remove = await app.inject({
+        method: 'DELETE', url: '/api/part-measurement/visual-templates/' + targetId,
+        headers: { ...headers(), 'x-visual-cleanup-token': signVisualCleanupToken(targetId) }
+      });
+      expect(remove.statusCode, remove.body).toBeLessThan(300);
+      expect(await prisma.partMeasurementVisualTemplate.count({ where: { id: targetId } })).toBe(0);
     });
 
     it('rejects invalid and unauthorized feedback and rolls back bad links', async () => {

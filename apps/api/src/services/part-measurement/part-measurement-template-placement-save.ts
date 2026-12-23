@@ -6,6 +6,8 @@ import { ApiError } from '../../lib/errors.js';
 import type { recordPlacementSave } from './part-measurement-drawing-placement-feedback.js';
 import { partMeasurementTemplateFullInclude } from './part-measurement-template-include.js';
 
+const SOURCE_REPLACED_MESSAGE = '有効版を選び直してください。';
+
 export type TemplateItemInput = {
   placementOrigin?: { pointKey: string; proposalId?: string };
   sortOrder: number;
@@ -73,6 +75,14 @@ export async function preparePlacementSave(
   return { replay };
 }
 
+/** Call while holding the lineage locks: a retried group save must not overwrite someone else's newer revision. */
+export async function assertActiveGroupSource(tx: Prisma.TransactionClient, siblingGroupId: string, id: string) {
+  const source = await tx.partMeasurementTemplate.findFirst({
+    where: { id, siblingGroupId, isActive: true }, select: { id: true }
+  });
+  if (!source) throw new ApiError(409, SOURCE_REPLACED_MESSAGE);
+}
+
 /** The version being revised, when it still uses the same drawing; its missing points are recorded as removed. */
 export async function resolvePreviousTemplateId(
   tx: Prisma.TransactionClient,
@@ -83,6 +93,6 @@ export async function resolvePreviousTemplateId(
     where: { ...source, isActive: true },
     select: { id: true, visualTemplateId: true }
   });
-  if (!previous) throw new ApiError(409, '有効版を選び直してください。');
+  if (!previous) throw new ApiError(409, SOURCE_REPLACED_MESSAGE);
   return previous.visualTemplateId === visualTemplateId ? previous.id : undefined;
 }

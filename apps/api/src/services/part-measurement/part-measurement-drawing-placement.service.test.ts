@@ -913,14 +913,13 @@ describe('baseline placement', () => {
     expect(result.proposals.map((row) => row.id)).toEqual(['far']);
   });
 
-  it('falls back to the sibling path when every baseline proposal is already approved', async () => {
+  it('keeps the baseline run for manual points when neither path has proposals left', async () => {
     mocks.env.INSPECTION_DRAWING_BASELINE_PLACEMENT_CLIENTS = ['kiosk-a'] as never;
     normal();
     candidates.mockResolvedValue([run({ sourceTemplateId: null, sourceVisualTemplate: null, proposals: [{ ...proposal(), id: 'b1', dimension: { kind: '外寸' }, status: 'APPROVED' }] })]);
     db.partMeasurementTemplateItem.findMany.mockResolvedValue([{ measurementLabel: '長さ', nominalValue: decimal(10) }]);
     const result = await service.listForEditor('target', 'CUTTING', { clientIdentifiers: ['kiosk-a'] });
-    expect(result.sourceDrawingName).toBe(source.name);
-    expect(result.proposals.every((row) => !('markerAtRatio' in row))).toBe(true);
+    expect(result).toMatchObject({ runId: expect.any(String), sourceDrawingName: null, proposals: [], unplaced: [] });
   });
 
   it('falls back to today\'s behaviour for an allowlisted client without a baseline run', async () => {
@@ -950,9 +949,18 @@ describe('baseline placement', () => {
     mocks.env.INSPECTION_DRAWING_BASELINE_PLACEMENT_CLIENTS = ['*'] as never;
     candidates.mockResolvedValue([
       { ...baselineRun(), placementVersion: 'baseline-v2', placementFeedback: [] },
-      { id: 'first', placementVersion: 'baseline-v1', proposals: [], placementFeedback: [{ id: 'saved' }] }
+      { id: 'first', placementVersion: 'baseline-v1', proposals: [], placementFeedback: [{ processGroup: 'CUTTING' }] }
     ]);
     expect(await service.listForEditor('target', 'CUTTING')).toMatchObject({ runId: 'first', proposals: [] });
+  });
+
+  it.each([[[]], [[{ processGroup: 'GRINDING' }]]])('shows the sibling proposals when the baseline is empty and untouched in this process', async (placementFeedback) => {
+    mocks.env.INSPECTION_DRAWING_BASELINE_PLACEMENT_CLIENTS = ['*'] as never;
+    normal();
+    candidates.mockResolvedValue([{ id: 'empty', placementVersion: 'baseline-v2', proposals: [], placementFeedback }]);
+    const result = await service.listForEditor('target', 'CUTTING');
+    expect(result.sourceDrawingName).toBe(source.name);
+    expect(result.proposals).toHaveLength(1);
   });
 
   it('suppresses a known origin only by proposal id', async () => {

@@ -33,6 +33,17 @@ import type { useInspectionDrawingPlacementProposals } from './useInspectionDraw
 import type { InspectionDrawingMeasurementLabelSetting } from '@raspi-system/shared-types';
 import type { Dispatch, SetStateAction } from 'react';
 
+// The last save without a confirmed response. Pressing save again with the same content must replay it, not count as a new save.
+let unconfirmedSave: { content: string; saveId: string } | null = null;
+
+function reuseUnconfirmedSaveId(request: InspectionDrawingSaveRequest) {
+  const feedback = request.body.placementFeedback;
+  if (!feedback) return;
+  const content = JSON.stringify({ ...request, body: { ...request.body, placementFeedback: undefined } });
+  if (unconfirmedSave?.content === content) feedback.saveId = unconfirmedSave.saveId;
+  unconfirmedSave = { content, saveId: feedback.saveId };
+}
+
 export type InspectionDrawingCreateSaveContext = {
   contentReadOnly: boolean;
   setMessage: Dispatch<SetStateAction<string | null>>;
@@ -264,7 +275,7 @@ export async function runInspectionDrawingCreateSave(ctx: InspectionDrawingCreat
         ? '個別改版として保存しました。この資源は兄弟グループから外れました。'
         : '保存しました。履歴から旧版を確認できます。';
       request = groupId && groupSaveMode === 'group'
-        ? { kind: 'reviseGroup', id: groupId, resourceCd: template!.resourceCd, body, message }
+        ? { kind: 'reviseGroup', id: groupId, resourceCd: template!.resourceCd, body: { ...body, sourceTemplateId: templateId }, message }
         : { kind: 'revise', id: templateId, body: { ...body, detachFromSiblingGroup }, message };
     } else {
       const createBody = { ...body, fhincd: f, processGroup, fkojun: fkojun.trim() };
@@ -284,7 +295,9 @@ export async function runInspectionDrawingCreateSave(ctx: InspectionDrawingCreat
       await ctx.submit(request, sentPoints);
       return;
     }
+    reuseUnconfirmedSaveId(request);
     const saved = await sendInspectionDrawingSave(request, clientKey);
+    unconfirmedSave = null;
     if (!saved) {
       setMessage('保存結果の取得に失敗しました。一覧を確認してください。');
       return;

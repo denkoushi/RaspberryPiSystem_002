@@ -13,6 +13,7 @@ const { prismaMock, deleteDrawingMock } = vi.hoisted(() => ({
     partMeasurementSheet: {
       deleteMany: vi.fn()
     },
+    partMeasurementDrawingPlacementFeedback: { deleteMany: vi.fn() },
     partMeasurementVisualTemplate: {
       delete: vi.fn(),
       count: vi.fn()
