@@ -1,5 +1,5 @@
 import { useInfiniteQuery, useQuery } from '@tanstack/react-query';
-import { createContext, memo, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { createContext, memo, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useNavigate } from 'react-router-dom';
 
 import { getSetupPhotos, type SetupPhotoRow, type SetupPhotoTarget } from '../../api/domains/work-instructions';
@@ -20,6 +20,8 @@ import { workInstructionRendererAssets } from './workInstructionRendererAssets';
 import './setupPhotoViewer.css';
 
 type Navigation = { tablet?: boolean; onBack: () => void };
+/** barAction はタブレットの一覧の下のバー、「ほかの画面」の右に置く。 */
+type ListNavigation = Navigation & { barAction?: ReactNode };
 const targets = ['すべて', '研削', '切削'] as const;
 
 const fields: [keyof PhotoWords, string][] = [['part', '品番'], ['name', '部品名'], ['machine', '機械']];
@@ -169,7 +171,7 @@ const Result = memo(function Result({ row, open }: { row: SetupPhotoRow; open: (
   </button>;
 });
 
-function Search({ tablet, onBack, open }: Navigation & { open: (row: SetupPhotoRow) => void }) {
+function Search({ tablet, onBack, barAction, open }: ListNavigation & { open: (row: SetupPhotoRow) => void }) {
   const manifest = useContext(Manifest);
   const [keyboard, setKeyboard] = useState(false);
   const [words, setWords] = useState(emptyPhotoWords);
@@ -221,6 +223,7 @@ function Search({ tablet, onBack, open }: Navigation & { open: (row: SetupPhotoR
     </div>
     {tablet && <div className="sp-bar">
       <button type="button" className="sp-button" onClick={onBack}>‹ ほかの画面</button>
+      {barAction}
       <b className="ml-auto text-[22px] font-black">段取写真</b>
     </div>}
     {scanning && <BarcodeScanModal open tablet={tablet} showInstructions={false} engine="auto-native"
@@ -315,7 +318,7 @@ function Original({ tablet, row, index, onBack, move }: Navigation & {
   </div>;
 }
 
-export default function SetupPhotoViewer({ tablet = false, onBack }: Navigation) {
+export default function SetupPhotoViewer({ tablet = false, onBack, barAction }: ListNavigation) {
   const [row, setRow] = useState<SetupPhotoRow | null>(null);
   const native = typeof window !== 'undefined' && !!(window.HaizenNative || window.GrindingPhotos);
   const manifest = useQuery({
@@ -337,7 +340,7 @@ export default function SetupPhotoViewer({ tablet = false, onBack }: Navigation)
   return <Manifest.Provider value={native ? manifest.data : null}>
     <section style={surface.style} className={surface.className + ' setup-photos'} data-tablet={tablet}>
       <div className="sp-screen" hidden={!!row}>
-        <Search tablet={tablet} onBack={onBack} open={setRow} />
+        <Search tablet={tablet} onBack={onBack} barAction={barAction} open={setRow} />
       </div>
       {row && <Album tablet={tablet} row={row} select={setRow} onBack={() => setRow(null)} />}
     </section>

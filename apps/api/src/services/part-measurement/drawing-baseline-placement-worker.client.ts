@@ -35,6 +35,12 @@ function readPythonBin(): string {
   return process.env.PART_MEASUREMENT_DRAWING_BASELINE_PLACEMENT_PYTHON?.trim() || 'python3';
 }
 
+// The worker reads a drawing and nothing else, so the API's secrets stay out of its environment.
+function workerEnv(folder: string): NodeJS.ProcessEnv {
+  const names = ['PATH', 'HOME', 'LANG', 'LC_ALL', 'XDG_CACHE_HOME', 'PYTHONPATH', 'LD_LIBRARY_PATH'];
+  return { ...Object.fromEntries(names.map(name => [name, process.env[name]])), TMPDIR: folder };
+}
+
 type WorkerCode = 'spawn' | 'timeout' | 'aborted' | 'exit' | 'protocol' | 'worker';
 
 export class BaselineWorkerError extends Error {
@@ -90,7 +96,7 @@ export class DrawingBaselinePlacementWorkerClient {
     let child: ChildProcessWithoutNullStreams;
     try {
       child = spawn(this.python, ['-u', this.script], {
-        detached: true, env: { ...process.env, TMPDIR: folder }
+        detached: true, env: workerEnv(folder)
       });
     } catch {
       throw new BaselineWorkerError('spawn');

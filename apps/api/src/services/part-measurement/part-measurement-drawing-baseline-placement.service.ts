@@ -23,6 +23,9 @@ const hour = 3_600_000;
 const day = 24 * hour;
 const timeInTokyo = (ms: number) => (ms + 9 * hour) % day;
 
+// The model side failed (timeout, HTTP error, empty reply, wrong model name). It says nothing about the drawing.
+class ModelCallError extends Error {}
+
 type Target = {
   visualTemplateId: string;
   drawingImageRelativePath: string;
@@ -43,21 +46,20 @@ const resultSchema = z.object({
     })),
     outlineBoxes: z.array(box),
     holes: z.array(z.array(z.tuple([coordinate, coordinate, z.array(coordinate)]))),
-    invalidReplies: z.array(z.string())
+    invalidReplies: z.array(z.string()),
+    brokenViews: z.array(z.string())
   })
 });
 
+// Drawings that failed before come last, so one that always fails cannot hold back the others.
+// A reverted image reuses its older map, so every completed map is a candidate; computeOne keeps only the current image.
 async function findTargets(now: Date): Promise<Target[]> {
   return prisma.$queryRaw<Target[]>`
     SELECT vt."id" AS "visualTemplateId", vt."drawingImageRelativePath", m."drawingImageFingerprint",
            m."id" AS "mapId", COALESCE(f."attemptCount", 0) AS "attemptCount"
     FROM "PartMeasurementVisualTemplate" vt
-    JOIN LATERAL (
-      SELECT "id", "drawingImageFingerprint", "createdAt", "status"
-      FROM "PartMeasurementDrawingDimensionMap"
-      WHERE "visualTemplateId" = vt."id" AND "analysisVersion" = ${analysisVersion}
-      ORDER BY "createdAt" DESC, "id" ASC LIMIT 1
-    ) m ON m."status" = 'COMPLETED'
+    JOIN "PartMeasurementDrawingDimensionMap" m
+      ON m."visualTemplateId" = vt."id" AND m."analysisVersion" = ${analysisVersion} AND m."status" = 'COMPLETED'
     LEFT JOIN "PartMeasurementDrawingBaselineFailure" f
       ON f."visualTemplateId" = vt."id" AND f."drawingImageFingerprint" = m."drawingImageFingerprint"
       AND f."analysisVersion" = ${analysisVersion} AND f."placementVersion" = ${BASELINE_PLACEMENT_VERSION}
@@ -68,7 +70,7 @@ async function findTargets(now: Date): Promise<Target[]> {
         WHERE r."visualTemplateId" = vt."id" AND r."drawingImageFingerprint" = m."drawingImageFingerprint"
           AND r."rankingMethod" = ${BASELINE_PLACEMENT_RANKING_METHOD}
       )
-    ORDER BY m."createdAt" ASC, vt."id" ASC LIMIT ${env.INSPECTION_DRAWING_BASELINE_PLACEMENT_COMPUTE_LIMIT}
+    ORDER BY (f."visualTemplateId" IS NOT NULL), m."createdAt" ASC, m."id" ASC
   `;
 }
 
@@ -85,11 +87,12 @@ export class PartMeasurementDrawingBaselinePlacementService {
     const deadline = start + env.INSPECTION_DRAWING_BASELINE_PLACEMENT_COMPUTE_MAX_RUN_MS;
     const canStart = (now: number) => {
       const local = timeInTokyo(now);
-      return !signal?.aborted && now < deadline && (local >= 5 * hour || local + timeoutMs <= 3 * hour);
+      return !signal?.aborted && now + timeoutMs <= deadline && (local >= 5 * hour || local + timeoutMs <= 3 * hour);
     };
     const counts = { scanned: 0, created: 0, exists: 0, stale: 0, failed: 0, deferred: 0 };
     const targets = canStart(start) ? await findTargets(new Date(start)) : [];
     for (const target of targets) {
+      if (counts.scanned - counts.stale >= env.INSPECTION_DRAWING_BASELINE_PLACEMENT_COMPUTE_LIMIT) break;
       if (!canStart(this.now())) break;
       counts.scanned++;
       try {
@@ -99,6 +102,13 @@ export class PartMeasurementDrawingBaselinePlacementService {
       } catch (error) {
         if (signal?.aborted || (error instanceof BaselineWorkerError && error.code === 'aborted')) break;
         if (error instanceof InferenceDeferredError || error instanceof InferenceUnavailableError) {
+          counts.deferred++;
+          break;
+        }
+        if (error instanceof ModelCallError || (error instanceof BaselineWorkerError && error.code === 'spawn')) {
+          log.warn({ detail: String(error.message).slice(0, 300) }, 'baseline computation unavailable');
+          // eslint-disable-next-line no-await-in-loop
+          await this.recordFailure(target, 'unavailable');
           counts.deferred++;
           break;
         }
@@ -114,12 +124,13 @@ export class PartMeasurementDrawingBaselinePlacementService {
   }
 
   private async recordFailure(target: Target,
-    reasonCode: 'image-too-large' | 'outline-not-closed' | 'invalid-result' | 'timeout' | 'compute-failed',
+    reasonCode: 'image-too-large' | 'outline-not-closed' | 'invalid-result' | 'timeout' | 'compute-failed' | 'unavailable',
     checks?: Prisma.InputJsonObject
   ) {
     const now = this.now();
     const key = baselineRunKey(target.visualTemplateId, target.drawingImageFingerprint);
-    const attemptCount = target.attemptCount + 1;
+    // Only failures of the drawing itself use up its attempts.
+    const attemptCount = target.attemptCount + (reasonCode === 'unavailable' ? 0 : 1);
     const retry = attemptCount < 3 && reasonCode !== 'image-too-large' && reasonCode !== 'outline-not-closed';
     const failure = {
       reasonCode, checks: checks ?? Prisma.DbNull, attemptCount, lastFailedAt: new Date(now), resolvedAt: null,
@@ -136,7 +147,7 @@ export class PartMeasurementDrawingBaselinePlacementService {
     const started = this.now();
     const drawing = await PartMeasurementDrawingStorage.readDrawing(target.drawingImageRelativePath);
     const fingerprint = createHash('sha256').update(drawing.buffer).digest('hex');
-    if (fingerprint !== target.drawingImageFingerprint) throw new Error('drawing fingerprint mismatch');
+    if (fingerprint !== target.drawingImageFingerprint) return 'stale' as const;
     const map = await getPartMeasurementDrawingDimensionMapService().getCompletedPayload(target.visualTemplateId, fingerprint);
     if (!map) throw new Error('dimension map unreadable');
     signal?.throwIfAborted();
@@ -155,6 +166,9 @@ export class PartMeasurementDrawingBaselinePlacementService {
           background: true, temperature: 0, maxTokens: 8192, systemText: system, userText: text,
           images: images.map((imageBytes) => ({ imageBytes, mimeType: 'image/jpeg' })),
           timeoutMs: 240_000, signal: requestSignal
+        }).catch((error: unknown) => {
+          if (error instanceof InferenceDeferredError || error instanceof InferenceUnavailableError) throw error;
+          throw new ModelCallError(String(error));
         });
         models.add(response.modelName);
         return response.rawText;
@@ -167,7 +181,11 @@ export class PartMeasurementDrawingBaselinePlacementService {
       return this.recordFailure(target, 'invalid-result');
     }
     const { proposals, evidence } = parsed.data;
-    if (!evidence.views.some(view => view.closed)) return this.recordFailure(target, 'outline-not-closed', evidence);
+    if (!evidence.views.some(view => view.closed)) {
+      const reason = evidence.brokenViews.length ? 'compute-failed'
+        : evidence.invalidReplies.length ? 'invalid-result' : 'outline-not-closed';
+      return this.recordFailure(target, reason, evidence);
+    }
     return createBaselinePlacementRunIfMissing(target, proposals, {
       ...evidence, analysisVersion, placementVersion: BASELINE_PLACEMENT_VERSION,
       modelNames: [...models], askCount, durationMs: this.now() - started
