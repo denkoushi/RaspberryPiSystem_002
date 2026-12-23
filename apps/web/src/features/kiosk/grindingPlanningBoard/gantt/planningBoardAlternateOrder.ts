@@ -1,4 +1,4 @@
-import { isUnitPiece } from '@raspi-system/shared-types';
+import { alternateTurnOrder, isUnitPiece } from '@raspi-system/shared-types';
 
 import { isVisibleByArrival } from '../../isVisibleByArrival';
 import {
@@ -6,7 +6,7 @@ import {
 } from '../sortGrindingPlanningBoardItems';
 
 import type { GanttLayoutOptions } from './planningBoardGanttLayout';
-import type { GrindingPlanningBoardBar, GrindingPlanningBoardItem } from '@raspi-system/shared-types';
+import type { AlternateMove, AlternateRows, GrindingPlanningBoardBar, GrindingPlanningBoardItem } from '@raspi-system/shared-types';
 
 export function movableUnitPiece(item: GrindingPlanningBoardBar): item is GrindingPlanningBoardItem {
   return isUnitPiece(item) && !item.orderPinned && !item.entered && !item.specialDue;
@@ -54,19 +54,37 @@ export function alternatePartRanks(keys: readonly string[] = []) {
   return ranks;
 }
 
-export function moveAlternatePart(keys: readonly string[], index: number, step: -1 | 1) {
-  const next = [...keys];
-  next[index] = keys[index + step]!;
-  next[index + step] = keys[index]!;
-  return next;
-}
-
 export function compareAlternateParts(a: AlternatePart, b: AlternatePart, ranks: ReadonlyMap<string, number>) {
   const difference = (ranks.get(a.key) ?? Infinity) - (ranks.get(b.key) ?? Infinity);
   if (difference) return difference;
   return a.item.productNo.localeCompare(b.item.productNo, 'ja') ||
     a.item.fhincd.localeCompare(b.item.fhincd, 'ja') || a.resource.localeCompare(b.resource) ||
     a.key.localeCompare(b.key);
+}
+
+export type AlternateRowGroup = { seiban: string; keys: string[] };
+
+const placeRow = (keys: readonly string[], key: string, host: string, at: number): AlternateMove =>
+  ({ key, host, keys: [...keys.slice(0, at), key, ...keys.slice(at)] });
+
+/** Puts a part row under `host`, right after `previous`, or first without one. */
+export function placeAlternatePart(groups: readonly AlternateRowGroup[], key: string, host: string, previous?: string) {
+  const keys = groups.find(group => group.seiban === host)!.keys.filter(id => id !== key);
+  return placeRow(keys, key, host, previous === undefined ? 0 : keys.indexOf(previous) + 1);
+}
+
+/** One arrow press moves one visible row. A seiban's own row counts, so crossing it lands at the neighbour's near end. */
+export function stepAlternatePart(
+  groups: readonly AlternateRowGroup[], seibans: readonly string[], visible: (key: string) => boolean, key: string, step: -1 | 1
+): AlternateMove | undefined {
+  const group = groups.find(entry => entry.keys.includes(key))!;
+  let at = group.keys.indexOf(key) + step;
+  while (at >= 0 && at < group.keys.length && !visible(group.keys[at]!)) at += step;
+  if (group.keys[at] !== undefined) return placeRow(group.keys.filter(id => id !== key), key, group.seiban, at);
+  const host = seibans[seibans.indexOf(group.seiban) + step];
+  if (host === undefined) return;
+  const keys = groups.find(entry => entry.seiban === host)!.keys;
+  return placeRow(keys, key, host, step < 0 ? keys.length : 0);
 }
 
 /** Undefined for bars alternation leaves in place. `checked` pieces form the alternating block. */
@@ -82,7 +100,8 @@ function alternateSlot(
 /** Fixed slots keep their lane indices while selected units form a single block in the first movable slots. */
 export function alternateLane<T extends GrindingPlanningBoardBar>(
   lane: readonly T[], resource: string, seibanRanks: ReadonlyMap<string, number>,
-  selected: ReadonlyMap<string, number>, visible: (item: GrindingPlanningBoardItem) => boolean
+  selected: ReadonlyMap<string, number>, visible: (item: GrindingPlanningBoardItem) => boolean,
+  turns?: ReadonlyMap<string, number>
 ): readonly T[] {
   const parts = new Map<string, AlternatePart>();
   const slots: number[] = [];
@@ -96,6 +115,8 @@ export function alternateLane<T extends GrindingPlanningBoardBar>(
   });
   if (!parts.size) return lane;
   const checked = [...parts.values()].sort((a, b) =>
+    // Parts of unregistered seibans have no turn (NaN between two of them) and keep the seiban order below.
+    (turns?.get(a.key) ?? Infinity) - (turns?.get(b.key) ?? Infinity) ||
     (seibanRanks.get(a.item.fseiban) ?? Infinity) - (seibanRanks.get(b.item.fseiban) ?? Infinity) ||
     a.item.fseiban.localeCompare(b.item.fseiban, 'ja') || compareAlternateParts(a, b, selected));
 
@@ -113,7 +134,7 @@ export function alternateLane<T extends GrindingPlanningBoardBar>(
   return result;
 }
 
-export type LaneSelection = Pick<GanttLayoutOptions, 'seibanOrder' | 'allocation' | 'category' | 'resourceCategories' | 'processStates' | 'alternatePartKeys' | 'arrivalFilterEnabled'> & {
+export type LaneSelection = Pick<GanttLayoutOptions, 'seibanOrder' | 'allocation' | 'category' | 'resourceCategories' | 'processStates' | 'alternatePartKeys' | 'alternateRows' | 'arrivalFilterEnabled'> & {
   activeFseibans?: ReadonlySet<string>;
 };
 
@@ -122,20 +143,21 @@ export function laneAlternation(options: LaneSelection) {
   if (options.allocation !== 'alternate') return;
   const states = options.category === 'all' ? options.processStates : undefined;
   if (!options.alternatePartKeys?.length && !Object.values(states ?? {}).some(state => state.alternatePartKeys.length)) return;
-  const prepare = (order: readonly string[], keys?: readonly string[]) => ({
-    ranks: new Map(order.map((seiban, index) => [seiban, index])), selected: alternatePartRanks(keys)
+  const prepare = (order: readonly string[], keys: readonly string[] = [], rows: AlternateRows = {}) => ({
+    ranks: new Map(order.map((seiban, index) => [seiban, index])), selected: alternatePartRanks(keys),
+    turns: alternatePartRanks(alternateTurnOrder(order, keys, rows))
   });
   const active = activePlanningBoardItem(options);
-  const fallback = prepare(options.seibanOrder, options.alternatePartKeys);
-  const byState = new Map(Object.values(states ?? {}).map(state => [state, prepare(state.registeredFseibans, state.alternatePartKeys)]));
+  const fallback = prepare(options.seibanOrder, options.alternatePartKeys, options.alternateRows);
+  const byState = new Map(Object.values(states ?? {}).map(state => [state, prepare(state.registeredFseibans, state.alternatePartKeys, state.alternateRows)]));
   const prepared = (resource: string) => {
     const state = planningBoardResourceState(options, resource);
     return state ? byState.get(state)! : fallback;
   };
   const visible = (item: GrindingPlanningBoardItem) => active(item) && isVisibleByArrival(item, Boolean(options.arrivalFilterEnabled));
   const order = <T extends GrindingPlanningBoardBar>(lane: readonly T[], resource: string) => {
-    const { ranks, selected } = prepared(resource);
-    return selected.size ? alternateLane(lane, resource, ranks, selected, visible) : lane;
+    const { ranks, selected, turns } = prepared(resource);
+    return selected.size ? alternateLane(lane, resource, ranks, selected, visible, turns) : lane;
   };
   /** The lane without this piece's pin, when alternation alone keeps the piece at the same index. */
   const unpinned = (lane: readonly GrindingPlanningBoardBar[], index: number, resource: string) => {

@@ -13,7 +13,7 @@ import { planningBoardResourceState, resolveGrindingPlanningBoardResource, sortG
 import { usePlanningBoardPaneOrder } from './usePlanningBoardPaneOrder';
 
 import type { PlanningBoardAllocation } from './types';
-import type {
+import type { AlternateRows,
   GrindingPlanningBoardCategory, GrindingPlanningBoardResponse, GrindingPlanningBoardItem,
   GrindingPlanningBoardResourceOrderPlacement, GrindingPlanningBoardSpecialDueKind
 } from '@raspi-system/shared-types';
@@ -23,7 +23,7 @@ export type PlanningBoardResourceViewProps = {
   focusedSeiban?: string | null;
   scanFocusKey?: number;
   seibanOrder: readonly string[];
-  alternatePartKeys?: readonly string[]; processStates?: GrindingPlanningBoardResponse['processStates'];
+  alternatePartKeys?: readonly string[]; alternateRows?: AlternateRows; processStates?: GrindingPlanningBoardResponse['processStates'];
   resources: readonly string[];
   category?: GrindingPlanningBoardCategory;
   resourceCategories?: GrindingPlanningBoardResponse['resourceCategories'];
@@ -149,7 +149,7 @@ export function PlanningBoardResourceView({
   items,
   focusedSeiban = null,
   scanFocusKey = 0,
-  seibanOrder, alternatePartKeys, processStates,
+  seibanOrder, alternatePartKeys, alternateRows, processStates,
   resources,
   category, resourceCategories, canMoveResource,
   resourceNameMap,
@@ -466,12 +466,12 @@ export function PlanningBoardResourceView({
       group.push(item);
       byResource.set(resource, group);
     }
-    const selection = { seibanOrder, allocation, category, alternatePartKeys, processStates, resourceCategories }, alternate = laneAlternation(selection);
+    const selection = { seibanOrder, allocation, category, alternatePartKeys, alternateRows, processStates, resourceCategories }, alternate = laneAlternation(selection);
     return [...byResource.entries()].map(([resource, resourceItems]) => {
       const sorted = sortGrindingPlanningBoardItems(resourceItems, seibanOrder, 'resource', allocation, selection);
       return [resource, alternate?.(sorted, resource) ?? sorted] as const;
     });
-  }, [allocation, items, resources, seibanOrder, category, alternatePartKeys, processStates, resourceCategories]);
+  }, [allocation, items, resources, seibanOrder, category, alternatePartKeys, alternateRows, processStates, resourceCategories]);
 
   const paneResources = useMemo(() => groups.map(([resource]) => resource), [groups]);
   const paneResourceSet = useMemo(() => new Set(paneResources), [paneResources]);

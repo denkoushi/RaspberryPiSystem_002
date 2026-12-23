@@ -218,6 +218,7 @@ export function PlanningBoardPageView({
             preferenceScope={`${data.siteKey}:${category}`}
             items={visibleItems}
             alternatePartKeys={gantt.alternatePartKeys}
+            alternateRows={gantt.alternateRows}
             processStates={data.processStates}
             focusedSeiban={focusedSeiban}
             scanFocusKey={scanFocusKey}

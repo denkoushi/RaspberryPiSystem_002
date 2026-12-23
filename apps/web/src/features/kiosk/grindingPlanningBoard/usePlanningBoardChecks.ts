@@ -4,7 +4,7 @@ import { usePlanningBoardOffline } from './offline/planningBoardOfflineContext';
 import { planningBoardCheckWrite } from './planningBoardCheckWrite';
 
 import type { PlanningBoardWrite } from './usePlanningBoardWriteQueue';
-import type { GrindingPlanningBoardCategory } from '@raspi-system/shared-types';
+import type { AlternateMove, AlternateRows, GrindingPlanningBoardCategory } from '@raspi-system/shared-types';
 
 type CheckWrite = Parameters<typeof planningBoardCheckWrite>[0];
 
@@ -31,7 +31,7 @@ export function usePlanningBoardChecks(options: Pick<CheckWrite, 'sourceRevision
     else if (!accepted.current.waiting) accepted.current.unchecked = uncheckedFseibans;
   });
 
-  const persist = (nextUncheckedFseibans: string[], change?: Pick<CheckWrite, 'alternateChange' | 'alternateOrder'>) => {
+  const persist = (nextUncheckedFseibans: string[], change?: Pick<CheckWrite, 'alternateChange' | 'alternateMove'>) => {
     if (options.process === 'all') return;
     const current = accepted.current;
     const write = planningBoardCheckWrite({ process: options.process, sourceRevision: options.sourceRevision,
@@ -61,8 +61,8 @@ export function usePlanningBoardChecks(options: Pick<CheckWrite, 'sourceRevision
       const { unchecked } = accepted.current;
       persist(registeredFseibans.filter(value => unchecked.includes(value) || shown.includes(value)));
     },
-    changeAlternate: (keys: string[], checked: boolean) => persist(accepted.current.unchecked, { alternateChange: { keys, checked } }),
-    moveAlternate: (keys: string[], expectedKeys: string[], movedIds: string[]) =>
-      persist(accepted.current.unchecked, { alternateOrder: { keys, expectedKeys, movedIds } })
+    changeAlternate: (keys: string[], checked: boolean, rows: AlternateRows) =>
+      persist(accepted.current.unchecked, { alternateChange: { keys, checked, rows } }),
+    moveAlternate: (move: AlternateMove) => persist(accepted.current.unchecked, { alternateMove: move })
   };
 }

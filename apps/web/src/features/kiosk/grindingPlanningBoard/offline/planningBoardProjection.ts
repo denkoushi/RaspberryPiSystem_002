@@ -1,4 +1,4 @@
-import { reorderAlternatePartKeys } from '@raspi-system/shared-types';
+import { pruneAlternateRows } from '@raspi-system/shared-types';
 
 import { applyOptimisticOverride } from '../planningBoardPageModel';
 import { samePlanningBoardReorderBand } from '../planningBoardReorderBand';
@@ -6,7 +6,7 @@ import { planningBoardLaneBars, resolveGrindingPlanningBoardResource } from '../
 
 import { projectPiece } from './planningBoardOutboxPieces';
 import { projectAdvanced } from './planningBoardOutboxTestBars';
-import { applyAlternateOrder, applyChecks, applySeibanOrder, checkChanges } from './planningBoardSeibanEdits';
+import { applyAlternateEdit, applyChecks, applySeibanOrder, checkChanges } from './planningBoardSeibanEdits';
 
 import type {
   GrindingPlanningBoardBar as BoardBar, GrindingPlanningBoardResponse as Board, PlanningBoardAdvancedRequest,
@@ -31,18 +31,12 @@ export function project(confirmed: Confirmed, operations: readonly Operation[]):
     else if (op.operationType === 'seiban-order') {
       const order = applySeibanOrder(board.registeredFseibans, op.payload);
       board = { ...board, registeredFseibans: order, seibanOrder: order,
-        uncheckedFseibans: (board.uncheckedFseibans ?? op.payload.expectedUncheckedFseibans ?? []).filter(id => order.includes(id)) };
+        uncheckedFseibans: (board.uncheckedFseibans ?? op.payload.expectedUncheckedFseibans ?? []).filter(id => order.includes(id)),
+        ...(board.alternateRows ? { alternateRows: pruneAlternateRows(board.alternateRows, new Set(order)) } : {}) };
     } else if (op.operationType === 'seiban-checks') {
-      const { alternateChange, alternateOrder } = op.payload;
-      if (alternateOrder) {
-        const current = board.alternatePartKeys ?? [];
-        board = { ...board, alternatePartKeys: reorderAlternatePartKeys(current, applyAlternateOrder(current, alternateOrder), board.registeredFseibans) };
-      } else if (alternateChange) {
-        const keys = new Set(board.alternatePartKeys);
-        for (const key of alternateChange.keys) {
-          if (alternateChange.checked) keys.add(key); else keys.delete(key);
-        }
-        board = { ...board, alternatePartKeys: [...keys] };
+      const { alternateChange, alternateOrder, alternateMove } = op.payload;
+      if (alternateChange || alternateOrder || alternateMove) {
+        board = { ...board, ...applyAlternateEdit(board, op.payload, board.registeredFseibans) };
       } else {
         const current = board.uncheckedFseibans ?? op.payload.expectedUncheckedFseibans ?? [];
         board = { ...board, uncheckedFseibans: applyChecks(current, checkChanges(op, current)) };

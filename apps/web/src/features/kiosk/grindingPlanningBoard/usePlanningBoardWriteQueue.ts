@@ -13,10 +13,10 @@ import { sharePlanningBoardItems } from './usePlanningBoardQueryData';
 import type { Confirmed } from './offline/planningBoardOutbox';
 import type { ConfirmedPlanningBoardItem, KeptMountTiming, SavedLaneRevision } from './planningBoardWriteProjection';
 import type { RefreshedPlanningBoard } from './planningBoardWriteRecovery';
-import type { PlanningBoardOperationRequest, GrindingPlanningBoardTestBar, GrindingPlanningBoardItem, GrindingPlanningBoardLaneRevisions, GrindingPlanningBoardCategory, SessakuPiecesMutationResponse } from '@raspi-system/shared-types';
+import type { PlanningBoardOperationRequest, GrindingPlanningBoardTestBar, GrindingPlanningBoardItem, GrindingPlanningBoardLaneRevisions, GrindingPlanningBoardCategory, SessakuPiecesMutationResponse, AlternateRows } from '@raspi-system/shared-types';
 
 export type PlanningBoardDisplayItem = GrindingPlanningBoardItem & { pendingSpecialDue?: 'today' | 'overnight' | null };
-export type PlanningBoardWriteDisplay = { items: PlanningBoardDisplayItem[]; order: string[]; alternatePartKeys?: string[]; uncheckedFseibans: string[] };
+export type PlanningBoardWriteDisplay = { items: PlanningBoardDisplayItem[]; order: string[]; alternatePartKeys?: string[]; alternateRows?: AlternateRows; uncheckedFseibans: string[] };
 type MountTiming = { itemId: string; expectedCountingStartedAt: string; countingStartedAt: string };
 export type PlanningBoardWriteResult = {
   completeLaneItems?: true;
@@ -29,7 +29,7 @@ export type PlanningBoardWriteResult = {
   awaitItemRefresh?: boolean;
   order?: string[];
   uncheckedFseibans?: string[];
-  alternatePartKeys?: string[];
+  alternatePartKeys?: string[]; alternateRows?: AlternateRows;
   sourceRevision?: string;
   laneRevisions?: GrindingPlanningBoardLaneRevisions;
 };
@@ -72,7 +72,7 @@ type Options = {
   items: GrindingPlanningBoardItem[];
   order: string[];
   uncheckedFseibans?: string[];
-  alternatePartKeys?: string[];
+  alternatePartKeys?: string[]; alternateRows?: AlternateRows;
   sourceRevision: string;
   snapshotId?: string;
   laneRevisions?: GrindingPlanningBoardLaneRevisions;
@@ -93,7 +93,7 @@ const createState = (options: Options) => ({ scope: options.scope, writes: [] as
   refreshDependencies: [] as Array<(write: PlanningBoardWrite) => boolean>,
   refreshed: undefined as { board: RefreshedPlanningBoard; viewed: Options } | undefined,
   saving: false, unreadSaves: new Set<string>(),
-  confirmedOrder: null as null | { order: string[]; alternatePartKeys?: string[]; uncheckedFseibans: string[]; sourceRevision: string; stale: Set<string> },
+  confirmedOrder: null as null | { order: string[]; alternatePartKeys?: string[]; alternateRows?: AlternateRows; uncheckedFseibans: string[]; sourceRevision: string; stale: Set<string> },
   sourceRevision: options.sourceRevision, savedRevision: undefined as string | undefined, staleRevisions: new Set<string>(),
   awaitingItems: new Map<string, { items: GrindingPlanningBoardItem[]; sourceRevision: string; stale: Map<string, Set<string>> }>(),
   blockedAt: null as null | { items: GrindingPlanningBoardItem[]; sourceRevision: string }, running: false, blocked: false });
@@ -235,7 +235,7 @@ export function usePlanningBoardWriteQueue(options: Options) {
   const previousDisplay = useRef<{ scope: string; items: PlanningBoardDisplayItem[] } | undefined>(undefined);
   const display = useMemo(() => {
     const current = state.current;
-    if (current.scope !== options.scope) return { items: options.items, order: options.order, alternatePartKeys: options.alternatePartKeys, uncheckedFseibans: options.uncheckedFseibans ?? [] };
+    if (current.scope !== options.scope) return { items: options.items, order: options.order, alternatePartKeys: options.alternatePartKeys, alternateRows: options.alternateRows, uncheckedFseibans: options.uncheckedFseibans ?? [] };
     const sourceItems = read?.items ?? options.items;
     // With nothing saved locally, the source list is already the projection;
     // keeping its identity also lets sharePlanningBoardItems return at once.
@@ -247,7 +247,7 @@ export function usePlanningBoardWriteQueue(options: Options) {
         return applySavedMountTiming(base, current.mountTimings.get(item.itemId));
       }),
       order: current.confirmedOrder?.order ?? read?.registeredFseibans ?? options.order,
-      alternatePartKeys: current.confirmedOrder?.alternatePartKeys ?? (read ? read.alternatePartKeys : options.alternatePartKeys),
+      alternatePartKeys: current.confirmedOrder?.alternatePartKeys ?? (read ? read.alternatePartKeys : options.alternatePartKeys), alternateRows: current.confirmedOrder?.alternateRows ?? (read ? read.alternateRows : options.alternateRows),
       uncheckedFseibans: current.confirmedOrder?.uncheckedFseibans ?? read?.uncheckedFseibans ?? read?.excelNonMachineFseibans ?? options.uncheckedFseibans ?? []
     };
     for (const write of current.writes) result = write.apply(result);
@@ -257,7 +257,7 @@ export function usePlanningBoardWriteQueue(options: Options) {
     }
     return result;
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [options.scope, options.items, options.order, options.uncheckedFseibans, options.alternatePartKeys, read, revision]);
+  }, [options.scope, options.items, options.order, options.uncheckedFseibans, options.alternatePartKeys, options.alternateRows, read, revision]);
   useLayoutEffect(() => { previousDisplay.current = { scope: options.scope, items: display.items }; }, [options.scope, display.items]);
 
   const testBarTiming = useMemo(() => ({
@@ -512,7 +512,7 @@ export function usePlanningBoardWriteQueue(options: Options) {
               if (current.confirmedOrder) stale.add(current.confirmedOrder.sourceRevision);
               current.confirmedOrder = {
                 alternatePartKeys: result.alternatePartKeys ?? current.confirmedOrder?.alternatePartKeys ??
-                  (current.refreshed ? current.refreshed.board.alternatePartKeys : latest.current.alternatePartKeys),
+                  (current.refreshed ? current.refreshed.board.alternatePartKeys : latest.current.alternatePartKeys), alternateRows: result.alternateRows ?? current.confirmedOrder?.alternateRows  ?? (current.refreshed ? current.refreshed.board.alternateRows : latest.current.alternateRows),
                 order: result.order ?? current.confirmedOrder?.order ?? next.viewedOrder,
                 uncheckedFseibans: result.uncheckedFseibans ?? current.confirmedOrder?.uncheckedFseibans ?? latest.current.uncheckedFseibans ?? [],
                 sourceRevision: current.sourceRevision, stale };
@@ -619,7 +619,7 @@ export function usePlanningBoardWriteQueue(options: Options) {
     if (read) return recover(current, undefined, read);
     if (current.blocked || current.recovery) return false;
     const viewed = latest.current;
-    acceptBoard(current, { items: viewed.items, registeredFseibans: viewed.order, alternatePartKeys: viewed.alternatePartKeys, uncheckedFseibans: viewed.uncheckedFseibans,
+    acceptBoard(current, { items: viewed.items, registeredFseibans: viewed.order, alternatePartKeys: viewed.alternatePartKeys, alternateRows: viewed.alternateRows, uncheckedFseibans: viewed.uncheckedFseibans,
       sourceRevision: viewed.sourceRevision, laneRevisions: viewed.laneRevisions });
     return true;
   }, [acceptBoard, recover]);
