@@ -630,3 +630,10 @@ it('端末の記録を確認できないときは既存のエラー欄に表示�
   expect(screen.getByLabelText('測定値選択')).toBeDisabled();
   expect(button('入力を保存')).toBeDisabled();
 });
+
+it('saves the list as the start page of this terminal', async () => {
+  mount();
+  press('この画面を開始ページにする');
+  expect(await screen.findByText('起動時に「自主検査」を開きます')).toBeTruthy();
+  expect(localStorage.getItem('viewer-start-page')).toBe('selfInspection');
+});

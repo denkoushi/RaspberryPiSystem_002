@@ -9,7 +9,9 @@ import { useKioskSessionBootstrap } from '../features/kiosk/useKioskSessionBoots
 import { registerMobileAppShell } from '../features/mobile-app-shell/registerMobileAppShell';
 import { KioskViewerPage } from '../pages/kiosk/KioskViewerPage';
 
-export function ViewerRoot() {
+import type { ViewerScreenPage } from '../features/kiosk/viewer/viewerStartPage';
+
+export function ViewerRoot({ startPage }: { startPage?: ViewerScreenPage }) {
   const pathname = window.location.pathname;
   const deployStatus = useDeployStatus();
   // The config poll also records this terminal's last-seen time for the admin client list.
@@ -26,7 +28,7 @@ export function ViewerRoot() {
       {preNotice}
       <main className="flex min-h-0 flex-1 flex-col gap-4 overflow-auto px-4 py-4">
         <h1 className="sr-only">キオスク</h1>
-        <KioskViewerPage />
+        <KioskViewerPage startPage={startPage} />
       </main>
     </div>
   );
