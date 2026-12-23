@@ -38,6 +38,8 @@ const dangerAction = clsx(invButtonDanger, touch, '!px-2.5');
 const field = clsx(invField, touch);
 const pane = 'min-h-0 min-w-0 flex-1 overflow-y-auto';
 const notice = 'px-3 py-2 text-sm font-semibold text-inv-muted';
+const FIRST_ROWS = 20;
+const firstRows = <T,>(rows: T[]) => rows.length > FIRST_ROWS ? rows.slice(0, FIRST_ROWS) : rows;
 
 export function TabletInspectionDrawingLibraryRoute() {
   return (
@@ -153,8 +155,11 @@ function TabletLibrary({ onBack, navigate }: LibraryProps & { navigate?: Navigat
   // 行の描き直しは入力や切り替えに順番を譲る。
   const deferredTemplates = useDeferredValue(library.visibleTemplateRows);
   const deferredVisuals = useDeferredValue(drawings.visuals);
-  const templates = library.visibleTemplateRows.length && deferredTemplates.length ? deferredTemplates : library.visibleTemplateRows;
-  const visuals = drawings.visuals.length && deferredVisuals.length ? deferredVisuals : drawings.visuals;
+  const deferredResourceNameMap = useDeferredValue(library.resourceNameMap);
+  // 最初の表示は先頭だけ描き、残りは後回しの描画で続ける。
+  const templates = library.visibleTemplateRows.length && deferredTemplates.length
+    ? deferredTemplates : firstRows(library.visibleTemplateRows);
+  const visuals = drawings.visuals.length && deferredVisuals.length ? deferredVisuals : firstRows(drawings.visuals);
   const busy = loading || library.retireBusy;
   // 新しい一覧に無い行の「履歴」を押したときは、空の履歴を出さない。
   const { historyGroupKey, setHistoryGroupKey } = library;
@@ -241,7 +246,7 @@ function TabletLibrary({ onBack, navigate }: LibraryProps & { navigate?: Navigat
           <BusyContext.Provider value={busy || templates !== library.visibleTemplateRows}>
             {templates.map((template) => (
               <TemplateRow key={inspectionDrawingLineageGroupKey(template)} template={template}
-                resourceNameMap={library.resourceNameMap} EditorLink={EditorLink}
+                resourceNameMap={deferredResourceNameMap} EditorLink={EditorLink}
                 onHistory={setHistoryGroupKey} onRetire={library.handleRetireTemplate} />
             ))}
           </BusyContext.Provider>
