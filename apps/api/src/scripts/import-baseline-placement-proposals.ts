@@ -1,5 +1,5 @@
 /**
- * 事前に計算した検査図面の丸数字案(baseline-v1)を取り込む。既定は dry-run で、--apply のときだけ書き込む。
+ * 事前に計算した検査図面の丸数字案(入力の版で保存)を取り込む。既定は dry-run で、--apply のときだけ書き込む。
  *
  * 使い方:
  *   pnpm --filter @raspi-system/api import:baseline-placement-proposals -- proposals.json

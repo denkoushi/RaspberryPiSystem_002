@@ -10,7 +10,7 @@ import { logger } from '../../lib/logger.js';
 import { prisma } from '../../lib/prisma.js';
 import { PART_MEASUREMENT_DRAWING_DIMENSION_MAP_VERSION } from './part-measurement-drawing-dimension-map-payload.js';
 import { getPartMeasurementDrawingDimensionMapService } from './part-measurement-drawing-dimension-map.service.js';
-import { BASELINE_PLACEMENT_VERSION } from './part-measurement-drawing-baseline-placement-import.js';
+import { BASELINE_PLACEMENT_RANKING_METHOD, BASELINE_PLACEMENT_VERSION } from './part-measurement-drawing-baseline-placement-import.js';
 import { getPartMeasurementDrawingOcrService } from './part-measurement-drawing-ocr.service.js';
 import {
   chooseSourceSibling,
@@ -66,7 +66,7 @@ export type PartMeasurementDrawingPlacementEditorResult = {
     anchorXRatio: number | null;
     anchorYRatio: number | null;
     dimensionText: string | null;
-    /** Present only on baseline-v1 rows: the marker is drawn at markerX/YRatio and the anchor is the callout tip. */
+    /** Present only on baseline rows: the marker is drawn at markerX/YRatio and the anchor is the callout tip. */
     markerAtRatio?: true;
   }[];
   unplaced: {
@@ -88,6 +88,18 @@ const runInclude = {
   proposals: { orderBy: [{ sortOrder: 'asc' }, { id: 'asc' }] }
 } satisfies Prisma.PartMeasurementDrawingPlacementRunInclude;
 type PlacementRun = Prisma.PartMeasurementDrawingPlacementRunGetPayload<{ include: typeof runInclude }>;
+
+async function selectBaselineRun(visualTemplateId: string, drawingImageFingerprint: string) {
+  const runs = await prisma.partMeasurementDrawingPlacementRun.findMany({
+    where: { visualTemplateId, drawingImageFingerprint, rankingMethod: BASELINE_PLACEMENT_RANKING_METHOD },
+    orderBy: [{ createdAt: 'desc' }, { id: 'asc' }],
+    include: runInclude
+  });
+  const decided = runs.filter((run) => run.proposals.some((p) => p.decidedAt != null));
+  const candidates = decided.length ? decided : runs;
+  return candidates.find((run) => run.placementVersion === BASELINE_PLACEMENT_VERSION) ?? candidates[0];
+}
+
 type EnsureRunResult = { status: 'map-pending'; run: null } | { status: 'ready' | 'no-sibling'; run: PlacementRun };
 const runResult = (run: PlacementRun): EnsureRunResult => ({
   status: run.sourceTemplateId === null ? 'no-sibling' : 'ready',
@@ -378,13 +390,7 @@ export class PartMeasurementDrawingPlacementService {
   /** Precomputed baseline proposals. Never creates a run and never triggers inference. */
   private async listBaseline(visualTemplateId: string, processGroup: PartMeasurementProcessGroup): Promise<PartMeasurementDrawingPlacementEditorResult | null> {
     const drawingImageFingerprint = await this.drawingOcrService.getCurrentFingerprint(visualTemplateId);
-    const run = await prisma.partMeasurementDrawingPlacementRun.findUnique({
-      where: { visualTemplateId_drawingImageFingerprint_analysisVersion_placementVersion: {
-        visualTemplateId, drawingImageFingerprint, analysisVersion: PART_MEASUREMENT_DRAWING_DIMENSION_MAP_VERSION,
-        placementVersion: BASELINE_PLACEMENT_VERSION
-      } },
-      include: runInclude
-    });
+    const run = await selectBaselineRun(visualTemplateId, drawingImageFingerprint);
     if (!run) return null;
     const kinds = BASELINE_KINDS_BY_PROCESS_GROUP[processGroup];
     if (!kinds) return null;
@@ -473,7 +479,7 @@ export class PartMeasurementDrawingPlacementService {
           WHERE p."visualTemplateId" = ${visualTemplateId}
             AND p."id" IN (${Prisma.join(processRejectedIds)})
             AND p."status" IN ('PROPOSED', 'APPROVED')
-            AND r."placementVersion" = ${BASELINE_PLACEMENT_VERSION}
+            AND r."rankingMethod" = ${BASELINE_PLACEMENT_RANKING_METHOD}
           ORDER BY p."id"
           FOR UPDATE OF p
         `;
@@ -493,7 +499,7 @@ export class PartMeasurementDrawingPlacementService {
       const rejected = await tx.partMeasurementDrawingPlacementProposal.updateMany({
         where: {
           visualTemplateId, id: { in: input.rejectedIds }, status: 'PROPOSED',
-          ...(processGroup && { run: { placementVersion: { not: BASELINE_PLACEMENT_VERSION } } })
+          ...(processGroup && { run: { rankingMethod: { not: BASELINE_PLACEMENT_RANKING_METHOD } } })
         },
         data: { status: 'REJECTED', decidedAt }
       });

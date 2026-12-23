@@ -48,6 +48,8 @@ COPY packages ./packages
 # invalidate or enter the API image.
 COPY scripts/deploy/deploy-status-state.py ./scripts/deploy/deploy-status-state.py
 COPY scripts/part-measurement/drawing-local-rapidocr-worker.py ./scripts/part-measurement/drawing-local-rapidocr-worker.py
+COPY scripts/part-measurement/drawing-baseline-placement-worker.py ./scripts/part-measurement/drawing-baseline-placement-worker.py
+COPY scripts/part-measurement/baseline_placement ./scripts/part-measurement/baseline_placement
 COPY scripts/server/add-cert-backup-target.mjs ./scripts/server/add-cert-backup-target.mjs
 COPY scripts/hermes-search ./scripts/hermes-search
 # Kiosk operation guide: read-only business Hermes source (KIOSK_OPERATION_GUIDE_DIR).

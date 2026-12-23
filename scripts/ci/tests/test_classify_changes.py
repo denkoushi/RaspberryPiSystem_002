@@ -184,6 +184,24 @@ class ClassifyChangesTests(unittest.TestCase):
                 self.assertTrue(result["runtimeRehearsal"])
                 self.assertEqual(result["pi4AgentMatrix"], [])
 
+    def test_part_measurement_is_an_api_image_input_with_client_tests(self) -> None:
+        for path in (
+            "scripts/part-measurement/drawing-local-rapidocr-worker.py",
+            "scripts/part-measurement/baseline_placement/pipeline.py",
+            "scripts/part-measurement/tests/fixtures/drawing-baseline/manifest.json",
+        ):
+            with self.subTest(path=path):
+                result = self.classify(Change("M", path))
+                self.assertEqual(
+                    self.selected(result),
+                    {"repo_policy", "api", "client", "docker_security"},
+                )
+                self.assertFalse(result["fullSuite"])
+                self.assertEqual(result["failClosedReasons"], [])
+                self.assertTrue(result["dockerApi"])
+                self.assertFalse(result["dockerWeb"])
+                self.assertTrue(result["releasePair"])
+
     def test_kiosk_operation_guide_is_an_api_image_input_not_docs_only(self) -> None:
         # Dockerfile.api copies docs/kiosk-operation-guide and Hermes reads it at
         # run time, so a guide-only change must not be treated as image-free.
@@ -721,6 +739,9 @@ class ClassifyChangesTests(unittest.TestCase):
             "apps/web/src/generated/kiosk-sop/inspection-drawing/manual.html",
             "scripts/deploy/deploy-status-state.py",
             "scripts/part-measurement/drawing-local-rapidocr-worker.py",
+            "scripts/part-measurement/drawing-baseline-placement-worker.py",
+            "scripts/part-measurement/baseline_placement/pipeline.py",
+            "scripts/part-measurement/baseline_placement/lines/segment.onnx",
         ):
             with self.subTest(path=path):
                 self.assertTrue(
