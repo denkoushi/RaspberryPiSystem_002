@@ -11,6 +11,8 @@ import {
   type InspectionDrawingMeasurementLabelSetting
 } from '@raspi-system/shared-types';
 
+import { createHaizenClientRecordId } from '../../mobile-placement/haizen/offline/haizenOfflineQueueStore';
+
 import {
   buildInspectionDrawingMeasurementPoint,
   parseInspectionDrawingMeasurementPointSupplement
@@ -73,7 +75,7 @@ export function createInspectionDrawingPoint(
   markerNo: number
 ): InspectionDrawingPoint {
   return {
-    id: crypto.randomUUID(),
+    id: createHaizenClientRecordId(),
     name: '',
     threadNominal: '',
     surfaceSide: '',
@@ -122,6 +124,7 @@ export function templateItemToDrawingPoint(
   });
   return {
     id: item.id,
+    ...(item.placementOrigin && { placementOrigin: item.placementOrigin }),
     name: item.measurementLabel,
     ...supplement,
     depthMode,
@@ -341,6 +344,7 @@ export function drawingPointToTemplateItemInput(
   unit: string | null;
   allowNegative: boolean;
   decimalPlaces: number;
+  placementOrigin?: InspectionDrawingPoint['placementOrigin'];
   markerXRatio: number;
   markerYRatio: number;
   calloutTipXRatio: number | null;
@@ -375,6 +379,7 @@ export function drawingPointToTemplateItemInput(
       decimalPlaces: isGauge
         ? Math.min(6, Math.max(pt.decimalPlaces ?? 0, inferDecimalPlacesFromToleranceRaw(pt)))
         : 0,
+      ...(pt.placementOrigin && { placementOrigin: pt.placementOrigin }),
       markerXRatio: pt.xRatio,
       markerYRatio: pt.yRatio,
       calloutTipXRatio: pt.calloutTipXRatio ?? null,
@@ -416,6 +421,7 @@ export function drawingPointToTemplateItemInput(
       unit: null,
       allowNegative: true,
       decimalPlaces,
+      ...(pt.placementOrigin && { placementOrigin: pt.placementOrigin }),
       markerXRatio: pt.xRatio,
       markerYRatio: pt.yRatio,
       calloutTipXRatio: pt.calloutTipXRatio ?? null,
@@ -438,6 +444,7 @@ export function drawingPointToTemplateItemInput(
       unit: null,
       allowNegative: true,
       decimalPlaces,
+      ...(pt.placementOrigin && { placementOrigin: pt.placementOrigin }),
       markerXRatio: pt.xRatio,
       markerYRatio: pt.yRatio,
       calloutTipXRatio: pt.calloutTipXRatio ?? null,
@@ -459,6 +466,7 @@ export function drawingPointToTemplateItemInput(
     unit: null,
     allowNegative: true,
     decimalPlaces,
+    ...(pt.placementOrigin && { placementOrigin: pt.placementOrigin }),
     markerXRatio: pt.xRatio,
     markerYRatio: pt.yRatio,
     calloutTipXRatio: pt.calloutTipXRatio ?? null,

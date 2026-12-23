@@ -3697,6 +3697,7 @@ enum PartMeasurementDrawingPlacementProposalStatus {
 }
 
 model PartMeasurementDrawingPlacementRun {
+  placementFeedback PartMeasurementDrawingPlacementFeedback[]
   id                      String @id @default(uuid())
   visualTemplateId        String
   drawingImageFingerprint String
@@ -3737,6 +3738,7 @@ model PartMeasurementDrawingBaselineFailure {
 }
 
 model PartMeasurementDrawingPlacementProposal {
+  placementFeedback PartMeasurementDrawingPlacementFeedback[]
   id                String @id @default(uuid())
   runId             String
   visualTemplateId  String
@@ -3784,6 +3786,7 @@ model PartMeasurementTemplateSiblingGroup {
 }
 
 model PartMeasurementTemplate {
+  placementFeedback PartMeasurementDrawingPlacementFeedback[]
   id                         String                               @id @default(uuid())
   /// 登録スコープ。既存データは THREE_KEY。
   templateScope              PartMeasurementTemplateScope         @default(THREE_KEY)
@@ -3822,6 +3825,7 @@ model PartMeasurementTemplate {
 }
 
 model PartMeasurementTemplateItem {
+  placementFeedback PartMeasurementDrawingPlacementFeedback[]
   id                                       String                                    @id @default(uuid())
   templateId                               String
   sortOrder                                Int
@@ -7871,4 +7875,30 @@ model PlanningBoardTargetChange {
 
   @@id([siteKey, targetKey])
   @@index([operatedAt])
+}
+
+/// Immutable placement events. SAVED uniqueness is enforced by partial indexes in SQL.
+model PartMeasurementDrawingPlacementFeedback {
+  id           String @id @default(uuid())
+  eventKey     String @unique
+  runId        String
+  processGroup PartMeasurementProcessGroup
+  action       String
+  createdAt    DateTime @default(now())
+  saveId       String?
+  proposalId   String?
+  templateId   String?
+  itemId       String?
+  pointKey     String?
+  xRatio       Decimal? @db.Decimal(10, 8)
+  yRatio       Decimal? @db.Decimal(10, 8)
+  run          PartMeasurementDrawingPlacementRun @relation(fields: [runId], references: [id], onDelete: Restrict)
+  proposal     PartMeasurementDrawingPlacementProposal? @relation(fields: [proposalId], references: [id], onDelete: Restrict)
+  template     PartMeasurementTemplate? @relation(fields: [templateId], references: [id], onDelete: Restrict)
+  item         PartMeasurementTemplateItem? @relation(fields: [itemId], references: [id], onDelete: Restrict)
+
+  @@index([runId, processGroup, proposalId, createdAt], map: "PMPlacementFeedback_history")
+  @@index([saveId])
+  @@index([pointKey])
+  @@index([templateId])
 }

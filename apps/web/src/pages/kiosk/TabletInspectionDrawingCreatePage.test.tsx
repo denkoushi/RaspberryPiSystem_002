@@ -270,6 +270,32 @@ describe('TabletInspectionDrawingCreatePage', () => {
     );
   });
 
+  it('logs only visible markers and commits deletion after the undo opportunity', async () => {
+    mocks.placement.mockResolvedValue({
+      status: 'ready', runId: 'run-a', proposals: [{ ...proposal, markerAtRatio: true }], unplaced: []
+    });
+    renderPage(tabletEditorPaths.create(visual.id, 'cutting'));
+    fireEvent.click(button('閉じる'));
+    await waitFor(() => expect(mocks.decisions).toHaveBeenCalledOnce());
+    expect(mocks.decisions.mock.calls[0][1].events).toMatchObject([{ action: 'OPENED' }]);
+    fireEvent.click(button('AI案 1'));
+    await waitFor(() => expect(mocks.decisions).toHaveBeenCalledTimes(2));
+    expect(mocks.decisions.mock.calls[1][1].events).toMatchObject([{ action: 'SHOWN', proposalId: proposal.id }]);
+    fireEvent.click(button('却下'));
+    fireEvent.click(button('元に戻す'));
+    fireEvent.click(button('すべて承認'));
+    fireEvent.click(button('一点削除'));
+    fireEvent.click(button('元に戻す'));
+    fireEvent.click(button('その他'));
+    fireEvent.click(button('全削除'));
+    expect(mocks.decisions).toHaveBeenCalledTimes(2);
+    fireEvent.click(button('丸数字'));
+    await waitFor(() => expect(mocks.decisions).toHaveBeenCalledTimes(3));
+    expect(mocks.decisions.mock.calls[2][1].events).toMatchObject([{
+      action: 'DISCARDED_BEFORE_SAVE', pointKey: expect.any(String), proposalId: proposal.id, xRatio: 0.25, yRatio: 0.5
+    }]);
+  });
+
   it('lets a placed AI suggestion be reviewed before it becomes a measurement point', async () => {
     mocks.placement.mockResolvedValue({
       status: 'ready', sourceDrawingName: '図面', proposals: [],
@@ -327,6 +353,29 @@ describe('TabletInspectionDrawingCreatePage', () => {
     setOnline(true);
     expect(await screen.findByText('保存しました。履歴から旧版を確認できます。')).toBeVisible();
     expect(mocks.revise).toHaveBeenCalledOnce();
+  });
+
+  it('replays the exact tracked revision from the offline draft without fetching new proposals', async () => {
+    const placementOrigin = { pointKey: crypto.randomUUID(), proposalId: proposal.id };
+    const tracked = { ...template, runId: 'run-saved', items: [{ ...template.items[0], placementOrigin }] };
+    mocks.getTemplate.mockResolvedValue(tracked);
+    mocks.revise.mockResolvedValue({ ...tracked, version: 4 });
+    await editNominal();
+    setOnline(false);
+    fireEvent.click(button('保存'));
+    await screen.findByText('未送信');
+    const [record] = await tabletDrawingOutbox.list();
+    expect(record.request.body).toMatchObject({
+      placementFeedback: { runId: tracked.runId, processGroup: 'cutting', saveId: expect.any(String) },
+      items: [{ placementOrigin, nominalValue: 42 }]
+    });
+    cleanup();
+    renderPage();
+    await screen.findByText('未送信');
+    setOnline(true);
+    await waitFor(() => expect(mocks.revise).toHaveBeenCalledExactlyOnceWith(template.id, record.request.body, 'tablet-key'));
+    expect(mocks.placement).not.toHaveBeenCalled();
+    expect(mocks.decisions).not.toHaveBeenCalled();
   });
 
   it('retains the submitted record across reopening and retries it upon reconnection', async () => {

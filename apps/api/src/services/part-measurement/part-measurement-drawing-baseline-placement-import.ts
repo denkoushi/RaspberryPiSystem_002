@@ -9,6 +9,11 @@ import { MEASUREMENT_DECIMAL_PLACES } from '@raspi-system/shared-types';
 export const BASELINE_PLACEMENT_VERSION = 'baseline-v2';
 export const BASELINE_PLACEMENT_RANKING_METHOD = 'baseline';
 
+export const touchedFeedback = {
+  where: { action: { in: ['SAVED', 'VERSION_SAVED', 'REJECTED', 'DISCARDED_BEFORE_SAVE', 'REMOVED'] } },
+  select: { id: true }, take: 1
+};
+
 const ratio = z.number().min(0).max(1);
 const baselineProposalSchema = z.object({
   sortOrder: z.number().int(),
@@ -191,10 +196,15 @@ export async function importBaselinePlacementProposals(
       }
       const existing = await tx.partMeasurementDrawingPlacementRun.findMany({
         where: { visualTemplateId: drawing.visualTemplateId, drawingImageFingerprint: fingerprint,
-          rankingMethod: BASELINE_PLACEMENT_RANKING_METHOD, placementVersion: input.version },
-        select: { proposals: { where: { decidedAt: { not: null } }, select: { id: true }, take: 1 } }
+          rankingMethod: BASELINE_PLACEMENT_RANKING_METHOD,
+          OR: [
+            { placementVersion: input.version },
+            { proposals: { some: { decidedAt: { not: null } } } },
+            { placementFeedback: { some: touchedFeedback.where } }
+          ] },
+        select: { placementFeedback: touchedFeedback, proposals: { where: { decidedAt: { not: null } }, select: { id: true }, take: 1 } }
       });
-      if (existing.some((run) => run.proposals.length)) return skip('has-decided-proposals');
+      if (existing.some((run) => run.placementFeedback?.length || run.proposals.length)) return skip('has-decided-proposals');
       if (existing.length) return skip('already-exists');
       if (options.apply) await insertRun(tx, key, drawing.proposals);
       return { ...base, result: 'create' };

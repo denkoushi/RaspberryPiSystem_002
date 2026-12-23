@@ -103,7 +103,7 @@ export type PartMeasurementDrawingOcrBackfillDryRunSummary = {
   referencedByActiveTemplate: number;
 };
 
-function fingerprintDrawing(buffer: Buffer): string {
+export function fingerprintDrawing(buffer: Buffer): string {
   return createHash('sha256').update(buffer).digest('hex');
 }
 

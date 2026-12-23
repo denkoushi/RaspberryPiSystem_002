@@ -7,6 +7,7 @@ import {
   reviseKioskInspectionDrawingTemplateGroup
 } from '../../../api/client';
 import { getApiErrorMessage } from '../../../api/errors';
+import { createHaizenClientRecordId } from '../../mobile-placement/haizen/offline/haizenOfflineQueueStore';
 import { buildSelfInspectionTemplateApiBody } from '../selfInspectionTemplateForm';
 
 import {
@@ -90,8 +91,9 @@ export function mergeSavedInspectionDrawingPoints(
   sentPoints: InspectionDrawingPoint[],
   currentPoints: InspectionDrawingPoint[]
 ): InspectionDrawingPoint[] {
+  const sentByKey = new Map(sentPoints.map((point) => [point.placementOrigin?.pointKey, point]));
   const savedById = new Map(items.flatMap((item) => {
-    const sent = sentPoints[item.sortOrder];
+    const sent = item.placementOrigin ? sentByKey.get(item.placementOrigin.pointKey) : sentPoints[item.sortOrder];
     return sent ? [[sent.id, { sent, item }] as const] : [];
   }));
   return sortInspectionDrawingPointsByMarkerNo(currentPoints.map((point) => {
@@ -99,7 +101,9 @@ export function mergeSavedInspectionDrawingPoints(
     // Keep the editor ID so selection and pending OCR still refer to the same point.
     return saved?.sent === point
       ? { ...templateItemToDrawingPoint(saved.item, point.testValue), id: point.id }
-      : point;
+      : saved?.item.placementOrigin && point.pendingApproval
+        ? { ...point, pendingApproval: undefined }
+        : point;
   }));
 }
 
@@ -236,12 +240,21 @@ export async function runInspectionDrawingCreateSave(ctx: InspectionDrawingCreat
     }
 
     const sentPoints = sortInspectionDrawingPointsByMarkerNo(points);
+    const tracking = placement.tracking?.visualTemplateId === visualTemplateId ? placement.tracking : undefined;
     const body = {
+      ...(tracking && { placementFeedback: { processGroup, runId: tracking.runId, saveId: createHaizenClientRecordId() } }),
       name,
       visualTemplateId,
       selfInspectionMode: selfInspectionPayload.selfInspectionMode,
       selfInspectionFixedCount: selfInspectionPayload.selfInspectionFixedCount,
-      items: sentPoints.map((pt, idx) => drawingPointToTemplateItemInput(pt, idx, { measurementLabelSettings }))
+      items: sentPoints.map((pt, idx) => {
+        const item = drawingPointToTemplateItemInput(pt, idx, { measurementLabelSettings });
+        const context = pt.placedDuring;
+        if (!tracking || (context
+          ? context.runId !== tracking.runId || context.processGroup !== processGroup
+          : template?.runId !== tracking.runId)) delete item.placementOrigin;
+        return item;
+      })
     };
     let request: InspectionDrawingSaveRequest;
     if (isEditing && templateId) {
@@ -276,7 +289,7 @@ export async function runInspectionDrawingCreateSave(ctx: InspectionDrawingCreat
       setMessage('保存結果の取得に失敗しました。一覧を確認してください。');
       return;
     }
-    placement.flushApprovals(points);
+    if (!tracking) placement.flushApprovals(sentPoints);
     applySavedTemplate(saved, sentPoints);
     setMessage(request.message);
     onTemplateVersionChange(saved.id);

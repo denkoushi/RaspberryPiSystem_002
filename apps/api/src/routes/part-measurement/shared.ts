@@ -1,3 +1,5 @@
+import { placementFeedbackSchema, serializePlacementItems, type PlacementFeedbackSource } from './placement-feedback.js';
+import { templateItemSchema } from './template-item-schema.js';
 import { productionSchedulePlantSchema } from '../../services/production-schedule/plant.js';
 import type { FastifyReply, FastifyRequest } from 'fastify';
 import type { MultipartFile } from '@fastify/multipart';
@@ -35,6 +37,7 @@ import type {
 import type { PartMeasurementDrawingDimensionMapService } from '../../services/part-measurement/part-measurement-drawing-dimension-map.service.js';
 import type { PartMeasurementDrawingDimensionMapCandidate } from '../../services/part-measurement/part-measurement-drawing-dimension-map-candidates.js';
 
+export { templateItemSchema };
 export const processGroupSchema = z.enum(['cutting', 'grinding']);
 export const authOnlyErrorCodes = new Set(['AUTH_TOKEN_REQUIRED', 'AUTH_TOKEN_INVALID', 'AUTH_TOKEN_EXPIRED']);
 
@@ -88,36 +91,6 @@ export const patchSheetBodySchema = z.object({
       })
     )
     .optional()
-});
-
-export const calloutDimsSchema = z.array(z.object({
-  dir: z.enum(['x', 'y']),
-  baseXRatio: z.number().min(0).max(1),
-  baseYRatio: z.number().min(0).max(1),
-  offsetRatio: z.number().finite().transform((value) => Math.min(1, Math.max(0, value)))
-})).max(2).refine((dims) => new Set(dims.map((dim) => dim.dir)).size === dims.length, {
-  message: 'Duplicate dimension direction'
-}).optional().nullable();
-
-export const templateItemSchema = z.object({
-  sortOrder: z.number().int().min(0).max(999),
-  datumSurface: z.string().min(1).max(500),
-  measurementPoint: z.string().min(1).max(500),
-  measurementLabel: z.string().min(1).max(500),
-  displayMarker: z.string().max(40).optional().nullable(),
-  unit: z.string().max(50).optional().nullable(),
-  allowNegative: z.boolean().optional(),
-  decimalPlaces: z.number().int().min(0).max(6).optional(),
-  markerXRatio: z.number().min(0).max(1).optional().nullable(),
-  markerYRatio: z.number().min(0).max(1).optional().nullable(),
-  calloutTipXRatio: z.number().min(0).max(1).optional().nullable(),
-  calloutTipYRatio: z.number().min(0).max(1).optional().nullable(),
-  calloutDims: calloutDimsSchema,
-  nominalValue: z.number().optional().nullable(),
-  lowerLimit: z.number().optional().nullable(),
-  upperLimit: z.number().optional().nullable(),
-  depthMode: z.enum(['measured', 'through']).optional().default('measured'),
-  valueKind: z.enum(['numeric', 'judgement']).optional().default('numeric')
 });
 
 export const templateScopeSchema = z.enum(['three_key', 'fhincd_resource', 'fhinmei_only']);
@@ -177,6 +150,7 @@ export const createTemplateBodySchema = z
     resourceCd: z.string().max(PART_MEASUREMENT_RESOURCE_CD_MAX_LENGTH),
     fkojun: z.string().max(120).optional().default(''),
     name: z.string().min(1).max(200),
+    placementFeedback: placementFeedbackSchema.optional(),
     items: z.array(templateItemSchema).min(1).max(200),
     visualTemplateId: z.string().guid().optional().nullable(),
     candidateFhinmei: z.string().max(500).optional().nullable(),
@@ -223,6 +197,7 @@ export const createInspectionDrawingTemplateGroupBodySchema = z
     fkojun: z.string().max(120).optional().default(''),
     name: z.string().min(1).max(200),
     displayName: z.string().max(200).optional().nullable(),
+    placementFeedback: placementFeedbackSchema.optional(),
     items: z.array(templateItemSchema).min(1).max(200),
     visualTemplateId: z.string().guid(),
     selfInspectionMode: selfInspectionModeSchema.optional().default('full'),
@@ -252,6 +227,7 @@ export const createInspectionDrawingEvaluationTemplateBodySchema = z.object({
 export const reviseTemplateBodySchema = z
   .object({
     name: z.string().min(1).max(200),
+    placementFeedback: placementFeedbackSchema.optional(),
     items: z.array(templateItemSchema).min(1).max(200),
     visualTemplateId: z.string().guid().optional().nullable(),
     candidateFhinmei: z.string().max(500).optional().nullable(),
@@ -813,7 +789,7 @@ export function serializeTemplate(
     siblingGroupId?: string | null;
     siblingGroup?: Parameters<typeof serializeTemplateSiblingGroup>[0] | null;
     siblingGroupActiveResourceCds?: string[];
-  }
+  } & PlacementFeedbackSource
 ) {
   const activeResourceCds = t.siblingGroupActiveResourceCds ?? [];
   return {
@@ -842,7 +818,7 @@ export function serializeTemplate(
     }),
     visualTemplateId: t.visualTemplateId ?? null,
     visualTemplate: t.visualTemplate ? serializeVisualTemplate(t.visualTemplate) : null,
-    items: (t.items ?? []).map(serializeTemplateItem),
+    ...serializePlacementItems(t, (t.items ?? []).map(serializeTemplateItem)),
     siblingGroupId: t.siblingGroupId ?? null,
     siblingGroup: t.siblingGroup
       ? serializeTemplateSiblingGroup(t.siblingGroup, activeResourceCds)

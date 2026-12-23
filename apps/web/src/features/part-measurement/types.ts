@@ -25,7 +25,11 @@ export type InspectionDrawingCalloutDim = {
   offsetRatio: number;
 };
 
+export type PlacementOrigin = { pointKey: string; proposalId?: string };
+export type PlacementFeedback = { runId: string; processGroup: PartMeasurementProcessGroup; saveId: string };
+
 export type PartMeasurementTemplateItemDto = {
+  placementOrigin?: PlacementOrigin;
   id: string;
   sortOrder: number;
   datumSurface: string;
@@ -166,6 +170,7 @@ export type KioskInspectionDrawingTemplateSummaryDto = {
 };
 
 export type PartMeasurementTemplateDto = {
+  runId?: string;
   id: string;
   fhincd: string;
   resourceCd: string;

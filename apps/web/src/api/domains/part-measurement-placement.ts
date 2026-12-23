@@ -27,7 +27,13 @@ export type DrawingPlacementProposal = DrawingPlacementRow & {
 
 export type DrawingPlacementUnplaced = DrawingPlacementRow & { reason: 'no-candidate' };
 
+export type PlacementEvent =
+  | { eventKey: string; action: 'OPENED' }
+  | { eventKey: string; action: 'SHOWN' | 'REJECTED'; proposalId: string }
+  | { eventKey: string; action: 'DISCARDED_BEFORE_SAVE'; proposalId: string; pointKey: string; xRatio: number; yRatio: number };
+
 export type DrawingPlacementResponse = {
+  runId?: string;
   status: 'ready' | 'map-pending' | 'no-sibling';
   sourceDrawingName: string | null;
   proposals: DrawingPlacementProposal[];
@@ -44,7 +50,9 @@ export async function getInspectionDrawingPlacementProposals(visualTemplateId: s
 
 export async function postInspectionDrawingPlacementDecisions(
   visualTemplateId: string,
-  body: {
+  body: { runId: string; processGroup: PartMeasurementProcessGroup; events: PlacementEvent[] } | {
+    events?: never;
+    runId?: never;
     approvedIds?: string[];
     rejectedIds?: string[];
     processGroup?: PartMeasurementProcessGroup;

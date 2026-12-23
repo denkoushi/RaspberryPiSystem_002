@@ -68,6 +68,48 @@ describe('useInspectionDrawingPlacementProposals', () => {
     vi.mocked(postInspectionDrawingPlacementDecisions).mockResolvedValue({ updated: 1 });
   });
 
+  it('records a zero-proposal session and retries the failed event with its original key', async () => {
+    vi.mocked(getInspectionDrawingPlacementProposals).mockResolvedValue({
+      ...response, runId: 'run-zero', proposals: [], unplaced: []
+    });
+    const post = vi.mocked(postInspectionDrawingPlacementDecisions);
+    post.mockRejectedValueOnce(new Error('offline'));
+    const { result } = setup();
+    await waitFor(() => expect(post).toHaveBeenCalledOnce());
+    const original = post.mock.calls[0];
+    expect(original[1]).toEqual({
+      runId: 'run-zero', processGroup: 'cutting', events: [{ eventKey: expect.any(String), action: 'OPENED' }]
+    });
+    expect(result.current.placement.tracking?.runId).toBe('run-zero');
+    window.dispatchEvent(new Event('online'));
+    await waitFor(() => expect(post).toHaveBeenCalledTimes(2));
+    expect(post.mock.calls[1]).toEqual(original);
+  });
+
+  it('keeps identical proposals distinct during batch approval, edits and deletion', async () => {
+    vi.mocked(getInspectionDrawingPlacementProposals).mockResolvedValue({
+      ...response, runId: 'run-batch', proposals: [first, { ...first, id: 'twin' }], unplaced: []
+    });
+    const { result, saveApi } = setup();
+    const post = vi.mocked(postInspectionDrawingPlacementDecisions);
+    await waitFor(() => expect(post).toHaveBeenCalledOnce());
+    expect(post.mock.calls[0][1]).toMatchObject({
+      events: [{ action: 'OPENED' }, { action: 'SHOWN', proposalId: first.id }, { action: 'SHOWN', proposalId: 'twin' }]
+    });
+    act(() => result.current.placement.approveAll());
+    const [one, two] = result.current.points;
+    expect(one.placementOrigin?.pointKey).not.toBe(two.placementOrigin?.pointKey);
+    act(() => result.current.setPoints([{ ...two, name: '外径', nominalRaw: '15', xRatio: 0.8 }]));
+    act(() => result.current.placement.discard([{ ...one, xRatio: 0.99 }]));
+    await act(() => result.current.save());
+    expect(saveApi.mock.lastCall?.[0].items[0].placementOrigin).toEqual({ pointKey: two.placementOrigin?.pointKey, proposalId: 'twin' });
+    await waitFor(() => expect(post).toHaveBeenCalledTimes(2));
+    expect(post.mock.calls[1][1]).toMatchObject({ events: [{
+      action: 'DISCARDED_BEFORE_SAVE', proposalId: first.id, pointKey: one.placementOrigin?.pointKey,
+      xRatio: first.markerXRatio, yRatio: first.markerYRatio
+    }] });
+  });
+
   it('never puts unapproved proposals in the save payload and only posts approvals after save success', async () => {
     const { result, saveApi } = setup();
     await waitFor(() => expect(result.current.placement.proposals).toHaveLength(2));
@@ -93,7 +135,7 @@ describe('useInspectionDrawingPlacementProposals', () => {
     expect(postInspectionDrawingPlacementDecisions).not.toHaveBeenCalled();
     await act(async () => { finishSave(); await saving; });
     expect(postInspectionDrawingPlacementDecisions).toHaveBeenCalledWith(
-      'visual-1', { approvedIds: [first.id], approvedPositions: [{ id: first.id, xRatio: 0.3, yRatio: 0.4 }] }, 'kiosk-key'
+      'visual-1', { processGroup: 'cutting', approvedIds: [first.id], approvedPositions: [{ id: first.id, xRatio: 0.3, yRatio: 0.4 }] }, 'kiosk-key'
     );
     await act(() => result.current.save());
     expect(postInspectionDrawingPlacementDecisions).toHaveBeenCalledTimes(1);
@@ -109,7 +151,7 @@ describe('useInspectionDrawingPlacementProposals', () => {
     act(() => result.current.setPoints((points) => points.slice(1)));
     await act(() => result.current.save());
     expect(postInspectionDrawingPlacementDecisions).toHaveBeenCalledWith(
-      'visual-1', { approvedIds: ['proposal-2'], approvedPositions: [{ id: 'proposal-2', xRatio: 0.3, yRatio: 0.4 }] }, 'kiosk-key'
+      'visual-1', { processGroup: 'cutting', approvedIds: ['proposal-2'], approvedPositions: [{ id: 'proposal-2', xRatio: 0.3, yRatio: 0.4 }] }, 'kiosk-key'
     );
   });
 
@@ -163,7 +205,7 @@ describe('useInspectionDrawingPlacementProposals', () => {
     act(() => result.current.placement.approveAll());
     await act(() => result.current.save());
     expect(postInspectionDrawingPlacementDecisions).toHaveBeenCalledWith('visual-1', {
-      approvedIds: [first.id, 'proposal-2'],
+      processGroup: 'cutting', approvedIds: [first.id, 'proposal-2'],
       approvedPositions: [{ id: first.id, xRatio: 0.6, yRatio: 0.7 }, { id: 'proposal-2', xRatio: 0.3, yRatio: 0.4 }]
     }, 'kiosk-key');
   });
@@ -217,7 +259,7 @@ describe('useInspectionDrawingPlacementProposals', () => {
       index === 0 ? { ...point, xRatio: 0.8, yRatio: 0.9 } : point)));
     await act(() => result.current.save());
     expect(postInspectionDrawingPlacementDecisions).toHaveBeenCalledWith('visual-1', {
-      approvedIds: kind === 'single' ? [first.id] : [first.id, 'proposal-2'],
+      processGroup: 'cutting', approvedIds: kind === 'single' ? [first.id] : [first.id, 'proposal-2'],
       approvedPositions: [
         { id: first.id, xRatio: 0.8, yRatio: 0.9 },
         ...(kind === 'all' ? [{ id: 'proposal-2', xRatio: 0.3, yRatio: 0.4 }] : [])

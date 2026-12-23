@@ -81,7 +81,11 @@ describe('importBaselinePlacementProposals', () => {
 
   it('filters and saves the explicitly requested version', async () => {
     await importBaselinePlacementProposals({ ...input(), version: 'baseline-v2' }, { apply: true, getFingerprint });
-    expect(db.partMeasurementDrawingPlacementRun.findMany.mock.calls[0][0].where.placementVersion).toBe('baseline-v2');
+    expect(db.partMeasurementDrawingPlacementRun.findMany.mock.calls[0][0].where.OR).toEqual([
+      { placementVersion: 'baseline-v2' },
+      { proposals: { some: { decidedAt: { not: null } } } },
+      { placementFeedback: { some: { action: { in: ['SAVED', 'VERSION_SAVED', 'REJECTED', 'DISCARDED_BEFORE_SAVE', 'REMOVED'] } } } }
+    ]);
     expect(db.partMeasurementDrawingPlacementRun.create.mock.calls[0][0].data.placementVersion).toBe('baseline-v2');
   });
 

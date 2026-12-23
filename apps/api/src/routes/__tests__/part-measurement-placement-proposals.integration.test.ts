@@ -1,4 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto';
+import { readFile } from 'node:fs/promises';
 import Fastify from 'fastify';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -354,6 +355,207 @@ describe('placement proposals API / Postgres', () => {
     } finally {
       env.INSPECTION_DRAWING_BASELINE_PLACEMENT_CLIENTS = original;
     }
+  });
+
+  describe('process-specific placement feedback', () => {
+    const original = env.INSPECTION_DRAWING_BASELINE_PLACEMENT_CLIENTS;
+    const history = prisma.partMeasurementDrawingPlacementFeedback;
+    const headers = () => ({ 'x-client-key': client.apiKey });
+    const templates = '/api/part-measurement/templates';
+    const drawings = '/api/part-measurement/inspection-drawing';
+    const groups = drawings + '/template-groups';
+    const revise = (id: string) => drawings + '/templates/' + id + '/revise';
+    const post = async (path: string, payload: object, expected = 200) => {
+      const response = await app.inject({ method: 'POST', url: path, headers: headers(), payload });
+      expect(response.statusCode, response.body).toBe(expected);
+      return response.json();
+    };
+    const list = async (processGroup = 'cutting') => {
+      const response = await app.inject({ method: 'GET', url: url() + '?processGroup=' + processGroup, headers: headers() });
+      expect(response.statusCode).toBe(200);
+      return response.json<{ runId: string; proposals: { id: string }[] }>();
+    };
+    const save = (runId: string) => ({
+      visualTemplateId: targetId, name: family,
+      placementFeedback: { runId, processGroup: 'cutting', saveId: randomUUID() }
+    });
+    const create = (runId: string) => ({
+      ...save(runId), fhincd: targetId, processGroup: 'cutting', resourceCd: 'TEST-A', failIfActiveExists: true
+    });
+    const point = (sortOrder: number, proposalId?: string) => ({
+      sortOrder, datumSurface: 'A', measurementPoint: 'B', measurementLabel: '外径', displayMarker: String(sortOrder + 1),
+      nominalValue: 10, lowerLimit: 9.9, upperLimit: 10.1, markerXRatio: 0.4, markerYRatio: 0.3,
+      placementOrigin: { pointKey: randomUUID(), proposalId }
+    });
+    const open = async (runId: string, proposals: { id: string }[]) => {
+      await post(url() + '/decisions', {
+        runId, processGroup: 'cutting', events: [
+          { eventKey: randomUUID(), action: 'OPENED' },
+          ...proposals.map(({ id }) => ({ eventKey: randomUUID(), action: 'SHOWN', proposalId: id }))
+        ]
+      });
+    };
+    const totals = async (runId: string) => {
+      const sql = await readFile(new URL('../../../../../scripts/part-measurement/placement-feedback.sql', import.meta.url), 'utf8');
+      type Row = { processGroup: string; details: { runId: string }[] } & Record<string, unknown>;
+      const rows = await prisma.$queryRawUnsafe<Row[]>(sql);
+      const cutting = rows.filter(row => row.processGroup === 'CUTTING' && row.details.some(d => d.runId === runId));
+      expect(cutting.length).toBeGreaterThan(0);
+      return Object.fromEntries(['shown', 'unchanged', 'moved', 'untouched', 'removed', 'added', 'discarded']
+        .map(key => [key, cutting.reduce((sum, row) => sum + Number(row[key]), 0)]));
+    };
+
+    beforeEach(() => {
+      env.INSPECTION_DRAWING_BASELINE_PLACEMENT_CLIENTS = [client.name];
+    });
+    afterEach(async () => {
+      env.INSPECTION_DRAWING_BASELINE_PLACEMENT_CLIENTS = original;
+      await history.deleteMany({ where: { run: { visualTemplateId: targetId } } });
+      await prisma.partMeasurementTemplate.deleteMany({ where: { visualTemplateId: targetId } });
+      await prisma.partMeasurementTemplateSiblingGroup.deleteMany({ where: { fhincd: targetId.toUpperCase() } });
+    });
+
+    it('deduplicates events, retains discarded proposals across upgrades and separates rejection by process', async () => {
+      const old = { ...baselineInput(), version: 'baseline-v1' as const };
+      await importBaselinePlacementProposals(old, { apply: true });
+      const { runId, proposals } = await list();
+      const proposalId = proposals[0].id;
+      expect(await history.count({ where: { runId } })).toBe(0);
+      await open(runId, proposals);
+      const discard = {
+        eventKey: randomUUID(), action: 'DISCARDED_BEFORE_SAVE', pointKey: randomUUID(), proposalId,
+        xRatio: 0.4, yRatio: 0.3
+      };
+      const payload = { runId, processGroup: 'cutting', events: [discard] };
+      const path = url() + '/decisions';
+      await post(path, payload);
+      await post(path, payload);
+      await post(path, { ...payload, events: [{ ...discard, xRatio: 0.5 }] }, 409);
+      expect(await history.count({ where: { runId, action: 'DISCARDED_BEFORE_SAVE' } })).toBe(1);
+      expect(await totals(runId)).toMatchObject({ discarded: 1, removed: 0, unchanged: 0, untouched: 0 });
+      expect((await importBaselinePlacementProposals(old, { apply: true })).drawings[0].reason).toBe('has-decided-proposals');
+      await importBaselinePlacementProposals(baselineInput(), { apply: true });
+      expect(await list()).toMatchObject({ runId, proposals: [{ id: proposalId }] });
+      await post(path, { runId, processGroup: 'grinding', events: [{ eventKey: randomUUID(), action: 'REJECTED', proposalId }] });
+      expect((await list('grinding')).proposals).toEqual([]);
+      expect((await list()).proposals).toHaveLength(1);
+    });
+
+    it('prefers a new version over a merely opened and shown run', async () => {
+      await importBaselinePlacementProposals({ ...baselineInput(), version: 'baseline-v1' }, { apply: true });
+      const { runId, proposals } = await list();
+      await open(runId, proposals);
+      await importBaselinePlacementProposals(baselineInput(), { apply: true });
+      expect((await list()).runId).not.toBe(runId);
+    });
+
+    it('retains a zero-proposal run with a saved manual point, even across an upgrade', async () => {
+      const old = { ...baselineInput(), version: 'baseline-v1' as const };
+      old.drawings[0].proposals = [];
+      await importBaselinePlacementProposals(old, { apply: true });
+      const { runId, proposals } = await list();
+      expect(runId).toEqual(expect.any(String));
+      expect(proposals).toEqual([]);
+      await open(runId, []);
+      expect(await totals(runId)).toMatchObject({ shown: 0, added: 0 });
+      await post(templates, { ...create(runId), items: [point(0)] });
+      expect(await totals(runId)).toMatchObject({ shown: 0, added: 1 });
+      expect((await importBaselinePlacementProposals(old, { apply: true })).drawings[0].reason).toBe('has-decided-proposals');
+      await importBaselinePlacementProposals(baselineInput(), { apply: true });
+      expect((await list()).runId).toBe(runId);
+    });
+
+    it('links identical labels by item ID, keeps edits, and counts removal only after revision', async () => {
+      const input = baselineInput();
+      const rows = input.drawings[0].proposals;
+      rows.push({ ...rows[0], sortOrder: 2 }, { ...rows[0], sortOrder: 3 });
+      await importBaselinePlacementProposals(input, { apply: true });
+      const { runId, proposals } = await list();
+      await open(runId, proposals);
+      const a = point(0, proposals[0].id);
+      const b = { ...point(1, proposals[1].id), markerXRatio: 0.40000001 };
+      const d = point(2);
+      const payload = { ...create(runId), items: [b, a] };
+      const { template: first } = await post(templates, payload);
+      expect((await post(templates, payload)).template.id).toBe(first.id);
+      await post(templates, { ...payload, name: 'Changed' }, 409);
+      const get = await app.inject({ method: 'GET', url: drawings + '/templates/' + first.id, headers: headers() });
+      const fetched = get.json().template;
+      expect(fetched.runId).toBe(runId);
+      for (const item of fetched.items) {
+        const expected = item.sortOrder === 0 ? a : b;
+        expect(item.placementOrigin).toEqual(expected.placementOrigin);
+        expect(await history.findFirstOrThrow({ where: { itemId: item.id, action: 'SAVED' } }))
+          .toMatchObject({ ...expected.placementOrigin, templateId: first.id });
+      }
+      const changed = { ...b, measurementLabel: 'Edited', nominalValue: 10.05 };
+      await post(revise(first.id), {
+        ...save(runId), items: [{ ...a, placementOrigin: { ...a.placementOrigin, proposalId: proposals[2].id } }]
+      }, 400);
+      const revision = { ...save(runId), items: [a, changed, d] };
+      const { template: second } = await post(revise(first.id), revision);
+      expect((await post(revise(first.id), revision)).template.id).toBe(second.id);
+      await post(url() + '/decisions', {
+        runId, processGroup: 'grinding',
+        events: [{ action: 'REJECTED', eventKey: randomUUID(), proposalId: proposals[0].id }]
+      });
+      expect(await totals(runId)).toMatchObject({ shown: 3, unchanged: 1, moved: 1, untouched: 1, added: 1, removed: 0 });
+      // An older screen can reject a proposal globally after its point was saved; that must not block saving.
+      await post(url() + '/decisions', { approvedIds: [], rejectedIds: [proposals[0].id] });
+      const { template: third } = await post(revise(second.id), { ...save(runId), items: [a, d] });
+      expect(await totals(runId)).toMatchObject({ unchanged: 1, moved: 0, untouched: 1, added: 1, removed: 1 });
+      const where = { runId, ...b.placementOrigin };
+      expect(await history.count({ where: { ...where, action: 'SAVED' } })).toBe(2);
+      expect(await history.count({ where: { ...where, action: 'REMOVED', templateId: third.id } })).toBe(1);
+      expect(await history.count({ where: { runId, action: 'VERSION_SAVED' } })).toBe(3);
+      const { placementOrigin: _origin, ...legacy } = a;
+      const result = await post(revise(third.id), { name: family, items: [legacy], visualTemplateId: targetId });
+      expect(result.template).not.toHaveProperty('runId');
+      expect(result.template.items[0]).not.toHaveProperty('placementOrigin');
+      expect(await history.count({ where: { runId, action: 'REMOVED' } })).toBe(1);
+    });
+
+    it('persists group copies against distinct items, counting the work once through individual revision', async () => {
+      await importBaselinePlacementProposals(baselineInput(), { apply: true });
+      const { runId, proposals } = await list();
+      await open(runId, proposals);
+      const a = point(0, proposals[0].id);
+      const d = point(1);
+      const payload = { ...save(runId), fhincd: targetId, processGroup: 'cutting', resourceCds: ['A', 'B'], items: [a, d] };
+      const result = await post(groups, payload);
+      expect((await post(groups, payload)).group.id).toBe(result.group.id);
+      const path = groups + '/' + result.group.id + '/revise';
+      const revision = { ...save(runId), items: [a, d] };
+      const updated = await post(path, revision);
+      expect((await post(path, revision)).templates).toHaveLength(2);
+      const saved = await history.findMany({ where: { runId, action: 'SAVED' }, include: { item: true } });
+      expect(new Set(saved.map(row => row.itemId)).size).toBe(8);
+      for (const row of saved) expect(row.item?.templateId).toBe(row.templateId);
+      await post(revise(updated.templates[0].id), { ...save(runId), items: [d], detachFromSiblingGroup: true });
+      expect(await totals(runId)).toMatchObject({ unchanged: 1, removed: 0, added: 1 });
+    });
+
+    it('rejects invalid and unauthorized feedback and rolls back bad links', async () => {
+      const input = baselineInput();
+      input.drawings[0].proposals[0].kind = 'ピッチ';
+      await importBaselinePlacementProposals(input, { apply: true });
+      const { runId, proposals } = await list();
+      const proposalId = proposals[0].id;
+      const event = { eventKey: randomUUID(), proposalId, action: 'REJECTED' };
+      const path = url() + '/decisions';
+      await post(path, { runId, processGroup: 'grinding', events: [event] }, 400);
+      await post(path, { runId, processGroup: 'cutting', events: [{
+        ...event, action: 'DISCARDED_BEFORE_SAVE', pointKey: randomUUID(), xRatio: 1.1, yRatio: 0
+      }] }, 400);
+      const item = point(0, proposalId);
+      await post(templates, { ...create(runId), items: [item, point(1, proposalId)] }, 400);
+      await post(templates, { ...create(runId), items: [item], visualTemplateId: sourceId }, 400);
+      await post(templates, { ...create(runId), items: [item], processGroup: 'grinding' }, 400);
+      env.INSPECTION_DRAWING_BASELINE_PLACEMENT_CLIENTS = [];
+      await post(templates, { ...create(runId), items: [item] }, 403);
+      expect(await history.count({ where: { runId } })).toBe(0);
+      expect(await prisma.partMeasurementTemplate.count({ where: { fhincd: targetId.toUpperCase() } })).toBe(0);
+    });
   });
 
   describe('baseline rejection by process', () => {
