@@ -543,12 +543,14 @@ export async function getGrindingPlanningBoard(params: PlanningPayloadRequest & 
     ? planningPairPartners(await perf.measure('pairs', () => readPlanningPairs(params.siteKey)))
     : new Map<string, string>();
   const page = orderedItems.slice(cursor, cursor + pageSize);
-  const pageWithMaterialArrival = await boardPageItems(params.siteKey, page, payload.items, payload.pairPieces, partners,
-    cd => payload.resourceCategories?.[cd] === 'grinding', perf);
-  const minutes = await prisma.productionScheduleDScheduleMinutes.findMany({
-    where: { csvDashboardId: PRODUCTION_SCHEDULE_DASHBOARD_ID, fseiban: { in: order } },
-    select: { fseiban: true, assignees: true, assigneesKnown: true }
-  });
+  const [pageWithMaterialArrival, minutes] = await Promise.all([
+    boardPageItems(params.siteKey, page, payload.items, payload.pairPieces, partners,
+      cd => payload.resourceCategories?.[cd] === 'grinding', perf),
+    prisma.productionScheduleDScheduleMinutes.findMany({
+      where: { csvDashboardId: PRODUCTION_SCHEDULE_DASHBOARD_ID, fseiban: { in: order } },
+      select: { fseiban: true, assignees: true, assigneesKnown: true }
+    })
+  ]);
   const nonMachine = new Set(minutes.filter((row) => row.assigneesKnown && !isMachineSectionAssigned(row.assignees)).map((row) => row.fseiban));
   const excelNonMachineFseibans = order.filter((fseiban) => nonMachine.has(fseiban));
   const processView = ({ seibanOrder, uncheckedFseibans, alternatePartKeys, alternateRows }: PlanningState['processStates']['grinding']) =>

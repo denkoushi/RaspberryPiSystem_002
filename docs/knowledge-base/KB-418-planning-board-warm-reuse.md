@@ -184,6 +184,13 @@ Production Pi5, 2026-10-13, main `86dd89ef` (includes all four PRs), same kiosk:
 - **Measured** on a local copy of production data (Mac): lock wait of a completion, median 5.4 s to 0.2 s, max 5.8 s to 0.6 s. With 24 lots split during 200 s, 12 of 14 full board reads succeeded; the two 409s were first pages and never consecutive.
 - **Rejected**: pausing 30 s between splits. Reads still failed twice in a row, and about 1,600 waiting lots would have taken half a day.
 
+### Larger continuation pages (2026-12-23)
+
+- With about 1,430 registered seibans the board holds 10,000 to 12,000 items. At 640 items per page the client read 17 to 19 continuation pages one after another, and every page repeated the per-board data and queries.
+- The limit is now 3,840 (`GRINDING_PLANNING_BOARD_MAX_PAGE_SIZE` in shared-types), used by the API schema, the API service and both web modes. The first page stays at 160 items. Independent reads inside one page now run at the same time.
+- Local measurement on a production copy (cutting / grinding, three interleaved rounds, busy Mac): continuation pages went from 2.7-3.0 s / 3.9-4.8 s to 1.2-1.7 s / 1.6-3.5 s in total, with 3 / 4 pages instead of 17 / 19. No items are dropped. The production effect is not measured yet.
+- An older web page that still sends 640 keeps working.
+
 ## Open Items
 
 - The first open after CSV imports, process restart, cache expiry or a filter outside the three rewarm candidates still requires a cold build. Board writes now schedule rewarm, but the Pi5 latency benefit has not yet been measured in production. The `/load` generation contract is unchanged.
