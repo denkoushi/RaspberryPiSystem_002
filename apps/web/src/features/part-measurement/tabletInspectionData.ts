@@ -179,6 +179,7 @@ async function sync(scope: TabletScope, target: Target, signal?: AbortSignal, sh
       previous = undefined;
       update = unpack((await request()).data.parts);
     }
+    if (!current()) throw new Error('Inspection request superseded');
     const snapshot = merge(target, update.next, previous);
     // 端末への保存は表示を待たせない。書く直前に current() で古い応答を捨てる。
     void persist(key, snapshot, current).then(async persisted => {
