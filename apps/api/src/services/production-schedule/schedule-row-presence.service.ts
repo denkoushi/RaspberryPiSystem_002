@@ -36,7 +36,11 @@ export async function readScheduleRowPresence(client: Pick<Prisma.TransactionCli
   return resolveScheduleRowPresence(runs);
 }
 
-/** 最後に載っていた日時が、今の生産日程に載っていると数える範囲にあるか。境界はここだけで決める。 */
+/** 最後に載っていた日時が、今の生産日程に載っていると数える範囲にあるか。境界はここと下の SQL 版だけで決め、2つをそろえる。 */
+export function isLastSeenWithinCutoff(lastSeenAt: Date | null, cutoff: Date): boolean {
+  return lastSeenAt !== null && lastSeenAt >= cutoff;
+}
+
 export function buildLastSeenWithinCutoffSql(lastSeenAt: Prisma.Sql, cutoff: Date): Prisma.Sql {
   return Prisma.sql`${lastSeenAt} >= ${cutoff}`;
 }

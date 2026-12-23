@@ -1,6 +1,7 @@
 import { jstDate } from '../../../lib/jst-date.js';
 import { NON_MACHINE_RESOURCE_CDS } from '../../production-schedule/dropped-resource-marker.js';
 import { normalizeMachineNameForCompare } from '../../production-schedule/machine-name-compare.js';
+import { isLastSeenWithinCutoff } from '../../production-schedule/schedule-row-presence.service.js';
 
 export type CoverageStatusEvent = { resourceCd: string; status: string; at: Date | null };
 export type CoverageScheduleRow = {
@@ -139,7 +140,7 @@ export function buildPartCoverage(input: PartCoverageInput): PartCoverage {
       row.supersededAt === null &&
       (isFinished(row) ||
         input.presenceCutoff === null ||
-        (row.lastSeenAt !== null && row.lastSeenAt >= input.presenceCutoff)) &&
+        isLastSeenWithinCutoff(row.lastSeenAt, input.presenceCutoff)) &&
       !NON_MACHINE_RESOURCE_CDS.includes(row.resourceCd) &&
       !row.partCode.startsWith('MH'),
   );

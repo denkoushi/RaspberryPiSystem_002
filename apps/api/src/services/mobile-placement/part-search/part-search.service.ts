@@ -8,6 +8,7 @@ import {
 
 import { prisma } from '../../../lib/prisma.js';
 import { PRODUCTION_SCHEDULE_DASHBOARD_ID } from '../../production-schedule/constants.js';
+import { readWithoutJit } from '../../production-schedule/grinding-planning-board-load-without-jit.js';
 import { buildMaxProductNoWinnerCondition } from '../../production-schedule/row-resolver/index.js';
 import { buildScheduleRowPresenceValue, readScheduleRowPresence } from '../../production-schedule/schedule-row-presence.service.js';
 import { escapeForIlike } from './part-search-normalize.js';
@@ -224,16 +225,15 @@ export async function suggestPartPlacementSearch(params: {
   const last = newest.at(-1);
   const older =
     last && newest.length === SCHEDULE_LIMIT && dropped.length > 0
-      ? await prisma.$transaction(async (tx) => {
-          // 続きの検索は短く、JIT の準備のほうが長くかかる。
-          await tx.$executeRaw`SET LOCAL jit = off`;
-          return tx.$queryRaw<ScheduleSqlRow[]>(
+      ? // 続きの検索は短く、JIT の準備のほうが長くかかる。
+        await readWithoutJit(prisma, (tx) =>
+          tx.$queryRaw<ScheduleSqlRow[]>(
             scheduleRowsSql(
               Prisma.sql`r."occurredAt" <= ${last.occurredAt}${buildExcludedRowIdsClause(newest.map((row) => row.id))} AND ${listed}`,
               dropped.length
             )
-          );
-        })
+          )
+        )
       : [];
   const scheduleRows = [...newest.filter((row) => row.listed), ...older, ...dropped].slice(0, SCHEDULE_LIMIT);
 
