@@ -7,7 +7,7 @@ import { PrismaClientKnownRequestError } from '@prisma/client/runtime/client';
 import { prisma } from '../../lib/prisma.js';
 import { ApiError } from '../../lib/errors.js';
 import { isForeignKeyViolation } from '../../lib/prisma-errors.js';
-import { loadClientInventories, saveInventory } from './network-device.service.js';
+import { inventoryKey, loadClientInventories, saveInventory } from './network-device.service.js';
 import { logger } from '../../lib/logger.js';
 import { buildExplicitSiteMap, invalidateSiteDirectory } from '../../lib/site-directory.js';
 import { resolveDeviceScopeKey, resolveSiteKeyFromScopeKey } from '../../lib/location-scope-resolver.js';
@@ -199,9 +199,8 @@ export async function touchClientHeartbeat(params: { clientKey: string; inventor
       },
     });
     if (params.inventory !== undefined) {
-      // statusClientId の無い端末(閲覧タブレット)は ClientDevice.id を台帳のキーにする。
       // 保存の失敗はそのまま返し、端末に送り直させる。
-      await saveInventory(device.statusClientId ?? device.id, params.inventory, now);
+      await saveInventory(inventoryKey(device), params.inventory, now);
     }
     return device;
   } catch (error) {

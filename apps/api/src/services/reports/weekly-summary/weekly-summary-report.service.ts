@@ -1,5 +1,5 @@
 import { prisma } from '../../../lib/prisma.js';
-import { autoFields, loadClientInventories, networkFields } from '../../clients/network-device.service.js';
+import { autoFields, inventoryKey, loadClientInventories, networkFields } from '../../clients/network-device.service.js';
 import { getResourceNameMapByResourceCds } from '../../production-schedule/resource-master.service.js';
 import { loadDailyInspections } from './daily-inspection.service.js';
 import { loadInventoryUsage } from './inventory-usage.service.js';
@@ -30,7 +30,7 @@ export async function loadDeviceLedger(): Promise<DeviceLedger> {
   ]);
   const clients: DeviceLedger['clients'] = [];
   for (const { id, name, statusClientId, isSignage } of devices) {
-    const fields = byClient.get(statusClientId ?? id);
+    const fields = byClient.get(inventoryKey({ id, statusClientId }));
     if (!fields) continue;
     // Ansible の status_agent_client_id 末尾の用途を参照する。
     const group = isSignage ? 'サイネージ' : statusClientId?.endsWith('-server') ? 'サーバー' : 'キオスク';
