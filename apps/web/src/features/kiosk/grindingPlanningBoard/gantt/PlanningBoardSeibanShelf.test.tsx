@@ -826,6 +826,20 @@ describe('holding a chip', () => {
     expect(chip).toHaveAttribute('aria-pressed', 'true');
   });
 
+  it.each([
+    ['pointer', () => fireEvent.pointerDown(document.body, press)],
+    ['key', () => fireEvent.keyDown(document.body, { key: 'Enter' })]
+  ])('does not swallow the next %s press when the hold ended without a click', (_name, next) => {
+    renderHoldable();
+    const chip = screen.getByTestId('planning-shelf-tile-a');
+    fireEvent.pointerDown(chip, press);
+    act(() => { vi.advanceTimersByTime(500); });
+    fireEvent.pointerUp(chip, press);
+    next();
+    fireEvent.click(screen.getByTestId('planning-shelf-tile-b'));
+    expect(screen.getByTestId('planning-shelf-tile-b')).toHaveAttribute('aria-pressed', 'true');
+  });
+
   it('completes only the held chip of a larger selection and leaves the others selected', () => {
     const { onComplete } = renderHoldable({ entered: { only: true, place: vi.fn(), selectedBars: new Set(), clearBars: vi.fn(), again: vi.fn() } });
     fireEvent.click(screen.getByTestId('planning-shelf-tile-a'));

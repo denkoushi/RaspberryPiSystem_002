@@ -357,8 +357,19 @@ export const PlanningBoardSeibanShelf = memo(forwardRef<HTMLDivElement, Props>(f
   }, [onDragPreview]);
   useEffect(() => {
     const cancel = () => { if (drag.current) suppressClick.current = true; clearDrag(); };
+    // A long press may end without a click, so the next press must not inherit its suppression.
+    const release = (event: Event) => {
+      if (!drag.current && (event as globalThis.PointerEvent).isPrimary !== false) suppressClick.current = false;
+    };
     window.addEventListener('blur', cancel);
-    return () => { cancel(); window.removeEventListener('blur', cancel); };
+    window.addEventListener('pointerdown', release, true);
+    window.addEventListener('keydown', release, true);
+    return () => {
+      cancel();
+      window.removeEventListener('blur', cancel);
+      window.removeEventListener('pointerdown', release, true);
+      window.removeEventListener('keydown', release, true);
+    };
   }, [clearDrag]);
   useEffect(() => { clearDrag(); }, [disabled, frozen, open, clearDrag]);
   // Folding the shelf mid-drag removes the handle before its pointerup arrives.
