@@ -75,12 +75,14 @@ const detail = full({ summary: { id: 's' }, itemCount: 1 }, { id: 't' }, { focus
 beforeEach(() => {
   vi.stubGlobal('crypto', webcrypto);
   mocks.clientKey = 'device';
+  data.__resetTabletInspectionWaitingForTests();
   mocks.post.mockReset();
   mocks.get.mockReset();
   mocks.db.clear();
   mocks.images.clear();
 });
 afterEach(() => {
+  vi.restoreAllMocks();
   __resetPartMeasurementDrawingBlobUrlCacheForTests();
   vi.useRealTimers();
   vi.unstubAllGlobals();
@@ -136,11 +138,84 @@ it('shows the response without waiting for the device write', async () => {
   vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
   mocks.post.mockResolvedValueOnce(full(page, { id: 'a' }));
   const view = list();
-  // 端末の時計を進めないので、保存の2秒の打ち切りでは通らない。
+  // waitFor の待ち(1秒)は保存の打ち切り(2秒)より短いので、保存を待つ作りでは通らない。
   await vi.waitFor(() => expect(view.result.current.data?.sessions).toEqual([{ id: 'a' }]));
   await vi.waitFor(() => expect(write).toHaveBeenCalledTimes(1));
   view.unmount();
-  write.mockRestore();
+});
+
+const twoEntries = (index: number, value: string) => full(
+  { summary: { id: 's' }, itemCount: 1 }, { id: 't' },
+  { focusedEntry: { entryIndex: index, values: [{ templateItemId: 'p', value }] } }, { id: 'p' },
+  { id: 'e0', entryIndex: 0, values: [] }, { id: 'e1', entryIndex: 1, values: [] });
+const entry = (entryIndex: number) => renderHook(() => useSelfInspectionSession('s', { entryIndex }), { wrapper: wrapper(scope) });
+const sessionKey = `${data.tabletPartition(scope)}:session:s:false`;
+const storedFocus = () => (mocks.db.get(sessionKey) as { snapshot: { focus: Record<number, unknown> } } | undefined)?.snapshot.focus;
+
+it('keeps every opened entry when the next one opens before the device write finishes', async () => {
+  let finish!: () => void;
+  const real = mobileLocalDataStore.writeFeatureData;
+  const write = vi.spyOn(mobileLocalDataStore, 'writeFeatureData').mockImplementationOnce(async (key, value) => {
+    await new Promise<void>(resolve => { finish = resolve; });
+    return real(key, value);
+  });
+  mocks.post.mockResolvedValueOnce(twoEntries(0, '1'));
+  const first = entry(0);
+  await waitFor(() => expect(write).toHaveBeenCalledTimes(1));
+  first.unmount();
+  // 書き終わっていない内容を土台に、差分だけを受け取る。
+  mocks.post.mockResolvedValueOnce({ data: { parts: [0, 1, part({ focusedEntry: { entryIndex: 1, values: [] } }, 9), 3, 4, 5] } });
+  const second = entry(1);
+  await waitFor(() => expect(second.result.current.data?.focusedEntry?.entryIndex).toBe(1));
+  finish();
+  await waitFor(() => expect(Object.keys(storedFocus() ?? {})).toEqual(['0', '1']));
+  second.unmount();
+});
+
+it('writes only the newest snapshot when an older one is still waiting', async () => {
+  let start!: () => void;
+  vi.stubGlobal('requestIdleCallback', vi.fn().mockImplementationOnce((run: () => void) => { start = run; })
+    .mockImplementation((run: () => void) => run()));
+  const write = vi.spyOn(mobileLocalDataStore, 'writeFeatureData');
+  mocks.post.mockResolvedValueOnce(full(page, { id: 'old' })).mockResolvedValueOnce({ data: { parts: [0, part({ id: 'new' }, 9)] } });
+  const view = list();
+  await waitFor(() => expect(view.result.current.isSuccess).toBe(true));
+  await act(async () => { await view.result.current.refetch(); });
+  await waitFor(() => expect(write).toHaveBeenCalledTimes(1));
+  await act(async () => { start(); await new Promise(resolve => setTimeout(resolve, 20)); });
+  expect(write).toHaveBeenCalledTimes(1);
+  expect(JSON.stringify([...mocks.db.values()])).toContain('"new"');
+  view.unmount();
+});
+
+it('puts a saved value on top of a waiting snapshot, and never writes a cleared session or another device', async () => {
+  let start!: () => void;
+  vi.stubGlobal('requestIdleCallback', (run: () => void) => { start = run; });
+  const settle = () => act(async () => { start(); await new Promise(resolve => setTimeout(resolve, 20)); });
+  mocks.post.mockResolvedValue(twoEntries(0, '1'));
+  const saved = { id: 'e0', entryIndex: 0, persistenceStatus: 'draft',
+    values: [{ templateItemId: 'p', value: '5' }] } as SelfInspectionLotEntryDto;
+
+  const open = async () => {
+    const view = entry(0);
+    await waitFor(() => expect(view.result.current.isSuccess).toBe(true));
+    view.unmount();
+  };
+  await open();
+  saveTabletEntry(scope, 's', saved, false);
+  await waitFor(() => expect(JSON.stringify(storedFocus())).toContain('"5"'));
+  await settle();
+  expect(JSON.stringify(storedFocus())).toContain('"5"');
+
+  await open();
+  clearTabletSession(scope, new QueryClient(), 's');
+  await settle();
+  expect(mocks.db.has(sessionKey)).toBe(false);
+
+  await open();
+  mocks.clientKey = 'device2';
+  await settle();
+  expect(mocks.db.has(sessionKey)).toBe(false);
 });
 
 it('hydrates before the response, applies ordered changes and deletions, then accepts 204', async () => {
@@ -167,6 +242,7 @@ it('discards corrupt records and recovers from an impossible delta without a cur
   const first = list();
   await waitFor(() => expect(first.result.current.isSuccess).toBe(true));
   first.unmount();
+  await waitFor(() => expect(mocks.db.size).toBe(1));
   const key = [...mocks.db.keys()][0];
   const entry = mocks.db.get(key) as { snapshot: { parts: unknown[] } };
   entry.snapshot.parts.pop();
@@ -187,6 +263,7 @@ it('separates devices and plants, and leaves desktop GETs alone', async () => {
     const view = list(partition);
     await waitFor(() => expect(view.result.current.isSuccess).toBe(true));
     view.unmount();
+    await waitFor(() => expect([...mocks.db.keys()].some(k => k.startsWith(data.tabletPartition(partition)))).toBe(true));
   }
   expect(mocks.db.size).toBe(3);
   expect(mocks.post.mock.calls.every(([, body]) => body.versions === undefined)).toBe(true);
@@ -341,6 +418,7 @@ it('prunes only unlisted sessions older than seven days in this partition and to
   const first = session();
   await waitFor(() => expect(first.result.current.isSuccess).toBe(true));
   first.unmount();
+  await waitFor(() => expect(mocks.db.size).toBe(1));
   vi.setSystemTime(now + 8 * day);
   const restored = session();
   await waitFor(() => expect(restored.result.current.dataUpdatedAt).toBeGreaterThan(0));
