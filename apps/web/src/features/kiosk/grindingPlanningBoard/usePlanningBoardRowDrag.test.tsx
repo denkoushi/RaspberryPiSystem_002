@@ -128,3 +128,27 @@ it('ends an earlier slide before measuring the rows', () => {
   hold();
   expect(finish).toHaveBeenCalledOnce();
 });
+
+it('toggles the seiban when a slow press never moves', () => {
+  const { values } = setup();
+  pointer(name('B'), 'pointerdown', 140);
+  hold();
+  pointer(window, 'pointerup', 140);
+  fireEvent.click(name('B'));
+  expect(values.onToggle).toHaveBeenCalledExactlyOnceWith('B');
+  expect(values.onPlace).not.toHaveBeenCalled();
+});
+
+it('keeps a new drag lit when an earlier drop changed nothing', () => {
+  setup();
+  const drag = () => { pointer(row('B b1 021'), 'pointerdown', 190); hold(); pointer(window, 'pointermove', 60); };
+  drag();
+  pointer(window, 'pointerup', 60);
+  act(() => { vi.advanceTimersByTime(500); });
+  drag();
+  act(() => { vi.advanceTimersByTime(700); });
+  expect(row('B b1 021').style.zIndex).toBe('5');
+  expect(document.querySelector('[data-dragging]')).not.toBeNull();
+  pointer(window, 'pointercancel', 60);
+  expect(document.querySelector('[data-dragging]')).toBeNull();
+});

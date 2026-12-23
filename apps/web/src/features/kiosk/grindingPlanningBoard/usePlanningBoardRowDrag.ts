@@ -23,6 +23,7 @@ export function usePlanningBoardRowDrag(root: RefObject<HTMLElement | null>, opt
   const latest = useRef(options);
   const active = useRef<Drag | null>(null);
   const stop = useRef<(() => void) | null>(null);
+  const undo = useRef<(() => void) | null>(null);
   const swallow = useRef(false);
 
   useLayoutEffect(() => {
@@ -41,12 +42,15 @@ export function usePlanningBoardRowDrag(root: RefObject<HTMLElement | null>, opt
     const seiban = row.dataset.drag === 'seiban';
     const element = seiban ? row.parentElement! : row;
     const pointer = down.pointerId;
-    let x = down.clientX, y = down.clientY;
+    const scrolled = list.scrollTop;
+    let x = down.clientX, y = down.clientY, moved = false;
     const contentY = () => y - list.getBoundingClientRect().top + list.scrollTop;
 
     const begin = () => {
       // The row can leave the list while it is being held.
       if (!list.contains(element)) { end(false); return; }
+      // A drop that changed nothing may still hold its offsets.
+      undo.current?.();
       // Measure where the rows are, not where an earlier slide still draws them.
       planningRows(list).forEach(entry => entry.getAnimations?.().forEach(animation => animation.finish()));
       const groups = [...list.querySelectorAll<HTMLElement>('[data-group]')];
@@ -82,9 +86,12 @@ export function usePlanningBoardRowDrag(root: RefObject<HTMLElement | null>, opt
       Object.assign(element.style, { position: 'relative', zIndex: '5', backgroundColor: '#4c1d95', boxShadow: 'inset 0 0 0 3px #a78bfa' });
       swallow.current = true;
       const reset = () => {
+        if (undo.current !== reset) return;
+        undo.current = null;
         units.forEach(unit => Object.assign(unit.element.style, { transform: '', position: '', zIndex: '', backgroundColor: '', boxShadow: '' }));
         delete list.dataset.dragging;
       };
+      undo.current = reset;
       active.current = { element, list, order: planningRowOrder(list), finish: commit => {
         window.cancelAnimationFrame(frame);
         if (commit) place();
@@ -120,11 +127,18 @@ export function usePlanningBoardRowDrag(root: RefObject<HTMLElement | null>, opt
     const move = (event: PointerEvent) => {
       if (event.pointerId !== pointer) return;
       if (!active.current && Math.hypot(event.clientX - x, event.clientY - y) > SLOP_PX) { end(false); return; }
-      if (active.current) { x = event.clientX; y = event.clientY; }
+      if (active.current) {
+        x = event.clientX; y = event.clientY;
+        moved ||= Math.hypot(x - down.clientX, y - down.clientY) > SLOP_PX;
+      }
     };
     const up = (event: PointerEvent) => {
       if (event.pointerId !== pointer) return;
-      if (active.current) y = event.clientY;
+      if (active.current) {
+        y = event.clientY;
+        // A slow press that never moved is still a click.
+        if (!moved && list.scrollTop === scrolled) swallow.current = false;
+      }
       end(true);
     };
     const cancel = (event: PointerEvent) => {
