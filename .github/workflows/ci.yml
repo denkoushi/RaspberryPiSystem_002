@@ -625,7 +625,7 @@ jobs:
           bash -n scripts/client/setup-nfc-agent.sh
           bash -n scripts/client/setup-signage-lite.sh
           bash -n scripts/client/setup-signage.sh
-          python3 -m pip install --user numpy==2.4.4 opencv-python-headless==4.13.0.92 pillow==13.0.0 onnxruntime==1.20.1 networkx==3.6.1
+          python3 -m pip install --user numpy==2.4.4 opencv-python-headless==4.13.0.92 pillow==13.0.0 onnxruntime==1.24.4 networkx==3.6.1
           python3 -m pytest clients/haizen-agent/tests clients/nfc-agent/tests clients/barcode-agent/tests clients/hand-agent/tests clients/zero-edge-agent/tests scripts/server/tests/test_security_review_collect.py scripts/server/tests/test_security_review_triage.py
           (cd scripts/part-measurement && python3 -m pytest tests)
           python3 -m unittest discover -s clients/status-agent/tests -p 'test_*.py'

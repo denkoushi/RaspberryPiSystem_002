@@ -1,6 +1,6 @@
 """丸数字を、寸法の文字に重ねずすぐ横の空いた所に置く。
 m['x'],m['y'] は寸法の文字の中心(比率)。結果を m['mx'],m['my'] に入れる。"""
-import json, numpy as np
+import numpy as np
 from strike import gray
 import sys
 from pathlib import Path

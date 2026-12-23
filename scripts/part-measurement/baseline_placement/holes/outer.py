@@ -7,6 +7,7 @@ def dims(k,img):
     d=json.load(open(J+k+'.json')); W,H=d['size']; T=d['text']
     V=[(b[0]*W,b[1]*H,b[2]*W,b[3]*H) for b in find_views(img)]
     out=[]
+    if not V: return out,V,(W,H)   # 図の領域が見つからない
     for m in d['dimensions']:
         l=m.get('dimension_line'); v=m.get('value')
         if not l or not v or m['text_id'] is None: continue
@@ -21,6 +22,7 @@ def dims(k,img):
         out.append(dict(view=vi,o=o,value=float(v),text=t,kind=m.get('kind'),dia=bool(re.match(r'^[ΦφØ]',t)),ref=bool(re.match(r'^[（(]',t)),ang='°' in t,x=tx/W,y=ty/H,line=l,tg=[(t['shape'],t['id'],d['curves'][t['id']]['radius'] if t['shape'] in('hole_center','circle') and t['id']<len(d['curves']) else None) for t in (m.get('targets') or []) if t and t.get('id') is not None]))
     return out,V,(W,H)
 def loose(k,img,V):
+    if not V: return []
     d=json.load(open(J+k+'.json')); W,H=d['size']; T=d['text']
     used={m['text_id'] for m in d['dimensions'] if m['text_id'] is not None and m.get('dimension_line')}
     out=[]
