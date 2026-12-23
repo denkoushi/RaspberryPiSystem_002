@@ -62,3 +62,15 @@ export function storeLoadBase(bases: Map<string, LoadBase>, scope: string, base:
   bases.set(scope, bytes <= MAX_BASE_BYTES ? base : { ...base, columns: null });
   if (bases.size > MAX_BASE_ENTRIES) bases.delete(bases.keys().next().value!);
 }
+
+/** Drops expired bases and, for this site and dashboard, bases of another source generation. */
+export function purgeLoadBases(bases: Map<string, LoadBase>, current: {
+  now: number; ttlMs: number; siteKey: string; dashboardId: string; generation: string | undefined;
+}): void {
+  for (const [scope, base] of bases) {
+    if (current.now - base.completedAtMs > current.ttlMs ||
+      (base.siteKey === current.siteKey && base.dashboardId === current.dashboardId && base.generation !== current.generation)) {
+      bases.delete(scope);
+    }
+  }
+}

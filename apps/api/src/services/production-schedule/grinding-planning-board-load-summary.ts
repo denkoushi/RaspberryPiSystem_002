@@ -19,7 +19,8 @@ import type {
 } from '@raspi-system/shared-types';
 
 import { ApiError } from '../../lib/errors.js';
-import { PACK_BASE_SQL, cachedItemsSql, loadBaseGeneration, storeLoadBase, type LoadBase } from './grinding-planning-board-load-base-cache.js';
+import { logger } from '../../lib/logger.js';
+import { PACK_BASE_SQL, cachedItemsSql, loadBaseGeneration, purgeLoadBases, storeLoadBase, type LoadBase } from './grinding-planning-board-load-base-cache.js';
 import { PRODUCTION_SCHEDULE_DASHBOARD_ID } from './constants.js';
 import { PRODUCTION_SCHEDULE_ROW_KEY_COLUMNS } from './row-resolver/constants.js';
 import type { GrindingPlanningBoardPerformance } from './grinding-planning-board-performance.js';
@@ -491,6 +492,7 @@ async function readMaterializedLoadAggregates(
       return await aggregate(base.columns);
     } catch (error) {
       if (error instanceof ApiError && error.statusCode === 409) throw error;
+      logger.warn({ err: error, siteKey: params.siteKey }, 'Cached load base failed; recomputing the full aggregate');
       if (bases.get(scope) === base) bases.delete(scope);
       return aggregate();
     }
@@ -527,12 +529,7 @@ async function readMaterializedLoadAggregates(
   const existing = completed.get(key) ?? inFlight.get(key);
   if (existing) return context.performance.measure('loadSummaryCacheHit', () => existing.promise);
   const generation = loadBaseGeneration(context.generationToken);
-  for (const [baseScope, base] of bases) {
-    if (now - base.completedAtMs > LOAD_SUMMARY_CACHE_TTL_MS ||
-      (base.siteKey === params.siteKey && base.dashboardId === dashboardId && base.generation !== generation)) {
-      bases.delete(baseScope);
-    }
-  }
+  purgeLoadBases(bases, { now, ttlMs: LOAD_SUMMARY_CACHE_TTL_MS, siteKey: params.siteKey, dashboardId, generation });
   const base = bases.get(scope);
   let captured: string[] | undefined;
   const entry: AggregateCacheEntry = {
