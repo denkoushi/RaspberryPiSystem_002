@@ -2,7 +2,7 @@ import { PLANNING_BOARD_MAX_DUE_OFFSET_DAYS, uniqueNonEmpty } from '@raspi-syste
 import { z } from 'zod';
 import type { SessakuPieceSet } from '../sessaku-pieces/piece-key.js';
 import { Prisma, type ProductionScheduleGrindingPlanningBoardOverride } from '@prisma/client';
-import type { GrindingPlanningBoardFirstProcessState, GrindingPlanningBoardProcess, GrindingPlanningBoardScheduleSource, GrindingPlanningBoardResourceMinutesResponse, GrindingPlanningBoardCategory, GrindingPlanningBoardDueRequest, GrindingPlanningBoardItem, GrindingPlanningBoardLoad, GrindingPlanningBoardResponse, GrindingPlanningBoardSpecialDueKind, GrindingPlanningBoardView } from '@raspi-system/shared-types';
+import type { AlternateRows, GrindingPlanningBoardFirstProcessState, GrindingPlanningBoardProcess, GrindingPlanningBoardScheduleSource, GrindingPlanningBoardResourceMinutesResponse, GrindingPlanningBoardCategory, GrindingPlanningBoardDueRequest, GrindingPlanningBoardItem, GrindingPlanningBoardLoad, GrindingPlanningBoardResponse, GrindingPlanningBoardSpecialDueKind, GrindingPlanningBoardView } from '@raspi-system/shared-types';
 import { ApiError } from '../../../lib/errors.js';
 import { BoardRevisionError } from './board-revision-error.js';
 import { prisma } from '../../../lib/prisma.js';
@@ -18,15 +18,20 @@ export const STRING_TRIM_CHARACTERS = '\u0009\u000a\u000b\u000c\u000d\u0020\u00a
 
 const partField = z.string().trim().max(100).refine(value => !value.includes('\0'));
 const alternatePart = z.tuple([partField.min(1), partField.min(1), partField, partField.min(1).max(20)]);
-export const alternateChangeSchema = z.object({
-  keys: z.array(z.string().max(2000).refine(key => {
-    try {
-      const parsed = alternatePart.safeParse(JSON.parse(key));
-      return parsed.success && JSON.stringify(parsed.data) === key;
-    } catch { return false; }
-  })).min(1).max(2000),
-  checked: z.boolean()
+const partKey = z.string().max(2000).refine(key => {
+  try {
+    const parsed = alternatePart.safeParse(JSON.parse(key));
+    return parsed.success && JSON.stringify(parsed.data) === key;
+  } catch { return false; }
 });
+const seibanName = z.string().min(1).max(100);
+export const alternateChangeSchema = z.object({
+  keys: z.array(partKey).min(1).max(2000),
+  checked: z.boolean(),
+  rows: z.record(seibanName, z.array(partKey).max(2000)).optional()
+});
+export const alternateMoveSchema = z.object({ key: partKey, host: seibanName, keys: alternateChangeSchema.shape.keys })
+  .refine(({ key, keys }) => keys.includes(key) && new Set(keys).size === keys.length);
 export const alternateOrderSchema = z.object({ movedIds: alternateChangeSchema.shape.keys.optional(), keys: alternateChangeSchema.shape.keys, expectedKeys: alternateChangeSchema.shape.keys.optional() });
 export type AlternateChange = z.infer<typeof alternateChangeSchema>;
 
@@ -84,6 +89,7 @@ export type PlanningProcessState = {
   seibanOrder: string[];
   uncheckedFseibans: string[];
   alternatePartKeys: string[];
+  alternateRows?: AlternateRows;
 };
 export type PlanningState = PlanningProcessState & {
   siteKey: string;

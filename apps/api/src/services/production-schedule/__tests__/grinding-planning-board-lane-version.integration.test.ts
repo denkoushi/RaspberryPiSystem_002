@@ -205,6 +205,7 @@ describeDatabase('planning board lane versions (PostgreSQL)', () => {
     await expectBump(f, laneKeys(lanes), () => model.update({ where, data: { seibanOrder: ['B', 'A'] } }));
     await expectBump(f, laneKeys(lanes), () => model.update({ where, data: { uncheckedFseibans: ['B'] } }));
     await expectBump(f, laneKeys(lanes), () => model.update({ where, data: { alternatePartKeys: ['["A","PART","1","MAIN"]'] } }));
+    await expectBump(f, laneKeys(lanes), () => model.update({ where, data: { alternateRows: { B: ['["A","PART","1","MAIN"]'] } } }));
     await expectBump(f, [], () => model.update({ where, data: { updatedAt: nextDay } }));
     await expectBump(f, laneKeys(lanes), () => model.delete({ where }));
   }));

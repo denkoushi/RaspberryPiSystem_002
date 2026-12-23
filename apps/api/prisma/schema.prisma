@@ -2316,6 +2316,7 @@ model ProductionScheduleGrindingPlanningBoardProcessState {
   seibanOrder       Json
   uncheckedFseibans Json?
   alternatePartKeys Json?
+  alternateRows     Json?
   createdAt         DateTime @default(now())
   updatedAt         DateTime @updatedAt
 

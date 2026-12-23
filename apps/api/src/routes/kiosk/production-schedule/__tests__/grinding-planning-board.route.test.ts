@@ -878,6 +878,18 @@ describe('planning board seiban checks', () => {
       expect(mocks.updateChecks).toHaveBeenCalledWith({ ...payload, siteKey: 'site-a' });
     } finally { await app.close(); }
   });
+  it('passes the validated alternate move and rejects two alternate edits at once', async () => {
+    const app = await createApp(async () => ({ id: 'device-1' }));
+    const payload = { process: 'cutting', sourceRevision: 'current', uncheckedFseibans: [], alternateMove: { key, host: 'B', keys: [key] } };
+    mocks.updateChecks.mockResolvedValue({ sourceRevision: 'next', uncheckedFseibans: [], alternateRows: { B: [key] } });
+    try {
+      expect((await app.inject({ method: 'PUT', url, payload })).statusCode).toBe(200);
+      expect(mocks.updateChecks).toHaveBeenCalledWith({ ...payload, siteKey: 'site-a' });
+      const both = { ...payload, alternateOrder: { keys: [key] } };
+      expect((await app.inject({ method: 'PUT', url, payload: both })).statusCode).toBe(400);
+      expect(mocks.updateChecks).toHaveBeenCalledTimes(1);
+    } finally { await app.close(); }
+  });
   it.each([
     { keys: [], checked: true }, { keys: [key], checked: 'false' }, { keys: ['invalid'], checked: true },
     { keys: ['["A","P",""]'], checked: false }, { keys: ['["A","P","",""]'], checked: true },

@@ -9,10 +9,10 @@ import { assertBoardRevision, readStateUncheckedFseibans, stateOrder, stateAlter
 
 export async function assertSeibanWriteRevision(client: Prisma.TransactionClient, current: PlanningState,
   params: { process: GrindingPlanningBoardProcess; sourceRevision: string; expectedSeibanOrder?: string[]; expectedUncheckedFseibans?: string[];
-    alternateChange?: unknown; alternateOrder?: unknown; expectedAlternatePartKeys?: string[] }) {
+    alternateChange?: unknown; alternateOrder?: unknown; alternateMove?: unknown; expectedAlternatePartKeys?: string[] }) {
   if (!params.expectedSeibanOrder) assertBoardRevision(params.sourceRevision, current);
   else {
-    const expectsAlternate = Boolean(params.alternateChange || params.alternateOrder);
+    const expectsAlternate = Boolean(params.alternateChange || params.alternateOrder || params.alternateMove);
     if (!params.expectedUncheckedFseibans || (expectsAlternate && !params.expectedAlternatePartKeys)) {
       throw new ApiError(400, '製番チェックの期待値が必要です');
     }

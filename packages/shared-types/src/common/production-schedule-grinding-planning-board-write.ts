@@ -1,3 +1,4 @@
+import type { AlternateCheckChange, AlternateMove, AlternateRows } from '../planning-board-alternate-rows.js';
 import type {
   GrindingPlanningBoardProcess,
   GrindingPlanningBoardScheduleSource,
@@ -239,9 +240,10 @@ export interface GrindingPlanningBoardSeibanChecksRequest {
   sourceRevision: string;
   uncheckedFseibans: string[];
   /** When present only these parts change. Board visibility is preserved. */
-  alternateChange?: { keys: string[]; checked: boolean };
+  alternateChange?: AlternateCheckChange;
   /** expectedKeys: the same parts' order the terminal saw, so a newer order from another terminal is not overwritten. */
   alternateOrder?: { movedIds?: string[]; keys: string[]; expectedKeys?: string[] };
+  alternateMove?: AlternateMove;
 }
 
 /** Whether the saved relative order of the viewed parts is still what the terminal saw. */
@@ -269,6 +271,7 @@ export interface GrindingPlanningBoardSeibanChecksResponse {
   sourceRevision: string;
   uncheckedFseibans: string[];
   alternatePartKeys?: string[];
+  alternateRows?: AlternateRows;
 }
 
 export interface GrindingPlanningBoardResourceCapacityRequest {

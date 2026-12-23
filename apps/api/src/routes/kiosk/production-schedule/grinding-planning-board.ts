@@ -38,7 +38,7 @@ import { prisma } from '../../../lib/prisma.js';
 import { getPlanningTestBarPartCandidates, rankPlanningTestBar } from '../../../services/production-schedule/grinding-planning-board/test-bars.js';
 import { registerTestBarWrites } from './grinding-planning-board-test-bars.js';
 import { createPlanningPair, deletePlanningPair, getPlanningPairCandidates, getPlanningPairStatus, getPlanningPairSuggestions, readPlanningPairs } from '../../../services/production-schedule/grinding-planning-board/pairs.js';
-import { alternateChangeSchema, alternateOrderSchema, grindingPlanningBoardDueSourceSchema, planningBoardPlantSchema } from '../../../services/production-schedule/grinding-planning-board/shared.js';
+import { alternateChangeSchema, alternateMoveSchema, alternateOrderSchema, grindingPlanningBoardDueSourceSchema, planningBoardPlantSchema } from '../../../services/production-schedule/grinding-planning-board/shared.js';
 import { readGrindingPlanningBoardArrivalRevision } from '../../../services/production-schedule/grinding-planning-board/read-arrival-revision.js';
 import { readScheduleSourceExcludedFseibans } from '../../../services/production-schedule/grinding-planning-board/schedule-source.js';
 import { getGrindingPlanningBoardResourceMinutes, updateGrindingPlanningBoardResourceMinutesSource, updateGrindingPlanningBoardResourcePartMinutes, resourceMinutesSourceSchema, resourcePartMinutesSchema } from '../../../services/production-schedule/grinding-planning-board-resource-minutes.service.js';
@@ -416,10 +416,11 @@ export async function registerProductionScheduleGrindingPlanningBoardRoute(
       uncheckedFseibans: z.array(z.string().trim().min(1).max(100)),
       expectedAlternatePartKeys: z.array(z.string().max(2000)).optional(),
       alternateChange: alternateChangeSchema.optional(),
-      alternateOrder: alternateOrderSchema.optional()
-    }).refine(value => !(value.alternateChange && value.alternateOrder)).parse(request.body);
+      alternateOrder: alternateOrderSchema.optional(),
+      alternateMove: alternateMoveSchema.optional()
+    }).refine(value => [value.alternateChange, value.alternateOrder, value.alternateMove].filter(Boolean).length <= 1).parse(request.body);
     return saveOrder(request, reply, scope.siteKey, clientDevice.id, 'seiban-checks', body, async (...args) => {
-      const previousUnchecked = body.process !== 'cutting' || body.alternateChange || body.alternateOrder ? [] :
+      const previousUnchecked = body.process !== 'cutting' || body.alternateChange || body.alternateOrder || body.alternateMove ? [] :
         await readStateUncheckedFseibans(await getOrCreateState(scope.siteKey, prisma, body.process), prisma);
       const result = await updateGrindingPlanningBoardSeibanChecks({ siteKey: scope.siteKey, ...body }, ...args);
       const unchecked = new Set(result.uncheckedFseibans);

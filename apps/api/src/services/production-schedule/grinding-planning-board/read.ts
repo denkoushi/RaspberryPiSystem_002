@@ -530,8 +530,8 @@ export async function getGrindingPlanningBoard(params: PlanningPayloadRequest & 
   });
   const nonMachine = new Set(minutes.filter((row) => row.assigneesKnown && !isMachineSectionAssigned(row.assignees)).map((row) => row.fseiban));
   const excelNonMachineFseibans = order.filter((fseiban) => nonMachine.has(fseiban));
-  const processView = ({ seibanOrder, uncheckedFseibans, alternatePartKeys }: PlanningState['processStates']['grinding']) =>
-    ({ registeredFseibans: seibanOrder, uncheckedFseibans, alternatePartKeys });
+  const processView = ({ seibanOrder, uncheckedFseibans, alternatePartKeys, alternateRows }: PlanningState['processStates']['grinding']) =>
+    ({ registeredFseibans: seibanOrder, uncheckedFseibans, alternatePartKeys, alternateRows });
   perf.flush({ snapshotReused: Boolean(params.snapshotId), itemCount: orderedItems.length, fseibanCount: selected.length });
   return {
     ...(params.includePieces ? { pieceCapabilities: { createEnabled: process.env.SESSAKU_PIECES_CREATE_ENABLED === 'true', includePieces: true } } : {}),
@@ -544,6 +544,7 @@ export async function getGrindingPlanningBoard(params: PlanningPayloadRequest & 
     plantRegisteredFseibans: payload.plantRegisteredFseibans, excelNonMachineFseibans,
     uncheckedFseibans: stateForRead.uncheckedFseibans,
     alternatePartKeys: stateForRead.alternatePartKeys,
+    alternateRows: stateForRead.alternateRows,
     processStates: {
       grinding: processView(stateForRead.processStates.grinding),
       cutting: processView(stateForRead.processStates.cutting)
