@@ -174,6 +174,16 @@ Production Pi5, 2026-10-13, main `86dd89ef` (includes all four PRs), same kiosk:
 - **Result after deploy** (#2909, merge `bb7e63d1`, deploy run `20261117-231128-4328ba`; one manual `ANALYZE "CsvDashboardRow"` with user approval at 2026-11-17 23:32 UTC): the swap lookup dropped from 1.6–4.6 s to 22–53 ms and uses the new index. Board page median: 4K kiosk 1,650 → 485 ms, HD kiosk 1,939 → 612 ms. `/load` 5.2 → 0.48 s (single sample, for reference).
 - **Rule**: an expression index meant to steer the planner must be non-partial. A new expression index has no statistics until the table is next analyzed; on this table autoanalyze needs about 158k changed rows, and the deploy gate (`validate-expand-only-migrations.py`) rejects `ANALYZE` in migrations, so check `pg_stats` for the index after deploy.
 
+### Slow completion with about 1,430 registered orders (2026-12-23)
+
+- **Symptom**: the 08:23 JST import raised the registered orders to about 1,430 (about 10,000 bars). Six completion operations took a median of 8.4 s (max 17.7 s), of which up to 14.6 s was waiting for the board locks.
+- **Cause**: the automatic unit split held the same exclusive locks for about 26 s per call and split nothing. It read the rows of every registered order in one query, exceeded PostgreSQL's 32,767 bind values (`P2029`), and ran out of its budget again on every round.
+- **Change (split)**: candidates are searched before the locks, 200 orders at a time in board order, and only rechecked under the locks. The locked part reads only the orders of the selected lots.
+- **Change (paged reads)**: once the split made progress, every split advanced the board generation and a reader on pages 2 and later got 409 repeatedly (5 of 11 reads, up to 3 in a row). A continuation now serves the list stored with its first page, including state, order and page metadata, and does not read the current generation. Arrival, placement and pair annotations are still read per page. The next first page returns the new generation, and saves still compare `itemRevision` / `laneRevisions`, so an older list cannot overwrite a newer save.
+- **Still 409**: a snapshot that expired (5 minutes) or belongs to another process, a continuation whose request differs from its first page, and a first page whose generation changes while it is built.
+- **Measured** on a local copy of production data (Mac): lock wait of a completion, median 5.4 s to 0.2 s, max 5.8 s to 0.6 s. With 24 lots split during 200 s, 12 of 14 full board reads succeeded; the two 409s were first pages and never consecutive.
+- **Rejected**: pausing 30 s between splits. Reads still failed twice in a row, and about 1,600 waiting lots would have taken half a day.
+
 ## Open Items
 
 - The first open after CSV imports, process restart, cache expiry or a filter outside the three rewarm candidates still requires a cold build. Board writes now schedule rewarm, but the Pi5 latency benefit has not yet been measured in production. The `/load` generation contract is unchanged.

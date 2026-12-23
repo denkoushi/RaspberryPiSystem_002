@@ -123,16 +123,32 @@ type PlanningPayloadRequest = { plant?: PlanningBoardPlant; scheduleSource?: Gri
 type PlanningPayloadBuild = { orderedIds: readonly string[]; payload: PlanningSnapshotPayload; generationToken: string };
 const inFlightPlanningPayloads = new WeakMap<LeaderboardShellSnapshotStore, Map<string, Promise<PlanningPayloadBuild>>>();
 
+/** Everything a continuation repeats from its first page. It needs no current board state. */
+type PlanningContinuation = { requestKey: string; state: PlanningState; order: string[]; selected: string[] };
+
+function planningRequest(params: PlanningPayloadRequest): ReusablePlanningPayload['request'] {
+  const completionFilter = params.completionFilter ?? 'all';
+  return {
+    plant: params.plant ?? 'mishima', scheduleSource: params.scheduleSource ?? 'both', dueSource: params.dueSource ?? 'excel',
+    category: params.category, view: params.view,
+    requestedFseibans: params.fseibans && params.fseibans.length > 0 ? uniqueFseibans(params.fseibans) : undefined,
+    completionFilter, includeLoad: params.includeLoad !== false, includePieces: params.includePieces ?? false,
+    includeMountedSeibans: Boolean(params.includeMountedSeibans) && includesCutting(params.category) && completionFilter === 'complete'
+  };
+}
+
+function planningRequestKey(siteKey: string, request: ReusablePlanningPayload['request']): string {
+  return JSON.stringify({ siteKey, ...request });
+}
+
 async function preparePlanningPayload(params: PlanningPayloadRequest, perf: ReturnType<typeof createGrindingPlanningBoardPerformance>) {
   // Capture the state returned by the ensure/read and then compare it with the
   // state fields in the generation token. A final token after the source/load
   // work still rejects state or override updates (not schedule-import drift).
   const stateForRead = await perf.measure('state', () => getOrCreateState(params.siteKey, prisma, params.category));
   const order = stateOrder(stateForRead);
-  const requestedFseibans = params.fseibans && params.fseibans.length > 0 ? uniqueFseibans(params.fseibans) : undefined;
-  const completionFilter = params.completionFilter ?? 'all';
-  const includeLoad = params.includeLoad !== false;
-  const includeMountedSeibans = params.includeMountedSeibans && includesCutting(params.category) && completionFilter === 'complete';
+  const request = planningRequest(params);
+  const { requestedFseibans, completionFilter, includeLoad, includeMountedSeibans } = request;
   const mountScope = includeMountedSeibans && order.length ? readPlanningResourceCandidates(prisma, params.plant) : undefined;
   // Capture the other source generations while resolving the selected piece parents,
   // so a schedule-source update during selection still invalidates the final token.
@@ -155,7 +171,6 @@ async function preparePlanningPayload(params: PlanningPayloadRequest, perf: Retu
     reusablePayloads = new Map();
     reusablePlanningPayloads.set(store, reusablePayloads);
   }
-  const request: ReusablePlanningPayload['request'] = { plant: params.plant ?? 'mishima', scheduleSource: params.scheduleSource ?? 'both', dueSource: params.dueSource ?? 'excel', category: params.category, view: params.view, requestedFseibans, completionFilter, includeLoad, includePieces: params.includePieces ?? false, includeMountedSeibans };
   return { mountScope, params, perf, stateForRead, generationBeforeRead, pieceScope, order, selected, excludedFseibans, completionFilter, includeLoad, includeLaneRevisions, filterFingerprint, store, reusablePayloads, request };
 }
 
@@ -463,49 +478,49 @@ export async function readMovedLaneItems(client: DbClient, siteKey: string, cate
     cd => resourceProcess(cd, saved.policy) === 'grinding', perf);
 }
 
+type PlanningSnapshotPage = { snapshotId: string; orderedIds: readonly string[]; payload: PlanningSnapshotPayload; continuation: PlanningContinuation };
+
+/**
+ * Serve the list the reader started with, even if the board changed since. A reader that must match the
+ * current generation on every page never finishes while other terminals or the background split keep writing.
+ * Saves still compare revisions, and the next first page reads the new generation.
+ */
+function continuePlanningSnapshot(params: PlanningPayloadRequest, snapshotId: string): PlanningSnapshotPage {
+  const snapshot = (params.snapshotStore ?? fallbackPlanningSnapshotStore).get(snapshotId);
+  const continuation = snapshot?.continuation as PlanningContinuation | undefined;
+  // A missing snapshot has expired or belongs to another process. A different request must not read this one.
+  if (!snapshot || continuation?.requestKey !== planningRequestKey(params.siteKey, planningRequest(params)) ||
+      snapshot.partialOrdering || !isPlanningSnapshotPayload(snapshot.payload)) {
+    throw new ApiError(409, '一覧が更新されています。再読み込みしてください', undefined, 'STALE_PLANNING_BOARD_SNAPSHOT');
+  }
+  return { snapshotId, orderedIds: snapshot.orderedRowIds, payload: snapshot.payload, continuation };
+}
+
+async function startPlanningSnapshot(params: PlanningPayloadRequest, perf: ReturnType<typeof createGrindingPlanningBoardPerformance>): Promise<PlanningSnapshotPage> {
+  const context = await preparePlanningPayload(params, perf);
+  const { stateForRead, generationBeforeRead: { generationToken }, order, selected, filterFingerprint, store, reusablePayloads, request } = context;
+  const reusable = await findReusablePlanningPayload(context);
+  if (!reusable) reusablePayloads.delete(filterFingerprint);
+  const { orderedIds, payload } = reusable ? { orderedIds: reusable.orderedRowIds, payload: reusable.payload } : await getOrBuildPlanningPayload(context);
+  const continuation: PlanningContinuation = { requestKey: planningRequestKey(params.siteKey, request), state: stateForRead, order, selected };
+  // Give every first-page request a full cursor lifetime, even when its
+  // payload was reused. Keep previous IDs valid for readers already paging.
+  const snapshotId = store.create({ orderedRowIds: orderedIds, partialOrdering: false, filterFingerprint, generationToken, locationKey: params.siteKey, siteKey: params.siteKey, payload, continuation });
+  // Refresh recency without extending the completed payload's fixed age.
+  const completed = reusablePayloads.get(filterFingerprint);
+  if (completed?.generationToken === generationToken) {
+    completed.lastUsedAtMs = Date.now();
+    completed.request = request;
+    retainPlanningPayload(reusablePayloads, filterFingerprint, completed);
+  }
+  return { snapshotId, orderedIds, payload, continuation };
+}
+
 export async function getGrindingPlanningBoard(params: PlanningPayloadRequest & { cursor?: number; pageSize?: number; snapshotId?: string }): Promise<GrindingPlanningBoardResponse> {
   if ((params.cursor ?? 0) > 0 && !params.snapshotId) throw new ApiError(400, '続きの cursor には snapshotId が必要です', undefined, 'INVALID_PLANNING_BOARD_CURSOR');
   const perf = createGrindingPlanningBoardPerformance('grinding-planning-board');
-  const context = await preparePlanningPayload(params, perf);
-  const { stateForRead, generationBeforeRead, order, selected, includeLoad, filterFingerprint, store, reusablePayloads } = context;
-  let snapshotId = params.snapshotId ?? '';
-  let reusablePayload: ReusablePlanningPayload | undefined;
-  if (!snapshotId) {
-    reusablePayload = await findReusablePlanningPayload(context);
-    if (!reusablePayload) reusablePayloads.delete(filterFingerprint);
-  }
-  let orderedIds: readonly string[];
-  let payload: PlanningSnapshotPayload;
-  if (snapshotId) {
-    const snapshot = store.get(snapshotId);
-    const sameScope = snapshot != null && snapshot.siteKey === params.siteKey && snapshot.locationKey === params.siteKey && snapshot.filterFingerprint === filterFingerprint;
-    const generation = generationBeforeRead.generationToken;
-    if (!snapshot || !sameScope || !isSamePlanningGenerationIgnoringScheduleImport(snapshot.generationToken, generation) || snapshot.partialOrdering || !isPlanningSnapshotPayload(snapshot.payload)) {
-      // A binding mismatch may refer to another terminal/site/filter. Do not
-      // let one caller delete a valid snapshot owned by that scope.
-      if (sameScope) store.delete(snapshotId);
-      throw new ApiError(409, '一覧が更新されています。再読み込みしてください', undefined, 'STALE_PLANNING_BOARD_SNAPSHOT');
-    }
-    orderedIds = snapshot.orderedRowIds;
-    payload = snapshot.payload;
-  } else if (reusablePayload) {
-    orderedIds = reusablePayload.orderedRowIds;
-    payload = reusablePayload.payload;
-  } else {
-    ({ orderedIds, payload } = await getOrBuildPlanningPayload(context));
-  }
-  if (!params.snapshotId) {
-    // Give every first-page request a full cursor lifetime, even when its
-    // payload was reused. Keep previous IDs valid for readers already paging.
-    snapshotId = store.create({ orderedRowIds: orderedIds, partialOrdering: false, filterFingerprint, generationToken: generationBeforeRead.generationToken, locationKey: params.siteKey, siteKey: params.siteKey, payload });
-    // Refresh recency without extending the completed payload's fixed age.
-    const completed = reusablePayloads.get(filterFingerprint);
-    if (completed?.generationToken === generationBeforeRead.generationToken) {
-      completed.lastUsedAtMs = Date.now();
-      completed.request = context.request;
-      retainPlanningPayload(reusablePayloads, filterFingerprint, completed);
-    }
-  }
+  const { snapshotId, orderedIds, payload, continuation: { state: stateForRead, order, selected } } = params.snapshotId
+    ? continuePlanningSnapshot(params, params.snapshotId) : await startPlanningSnapshot(params, perf);
   if (!payload.resourceCategories) {
     const policy = await getResourceCategoryPolicy({ siteKey: params.siteKey });
     payload.resourceCategories = Object.fromEntries([...new Set([...payload.resources, ...payload.items.flatMap((item) =>
@@ -557,7 +572,7 @@ export async function getGrindingPlanningBoard(params: PlanningPayloadRequest & 
     laneRevisions: payload.laneRevisions, testBars: payload.testBars ?? [],
     nextTestBarSequence: payload.nextTestBarSequence ?? 1,
     ...(params.category === 'cutting' ? { enteredOrderSupported: true as const } : {}),
-    ...(includeLoad ? {} : { loadDeferred: true }),
+    ...(params.includeLoad !== false ? {} : { loadDeferred: true }),
     load: payload.load,
     unknownRequiredMinutesCount: payload.unknownRequiredMinutesCount,
     seibanProgress: payload.seibanProgress,
