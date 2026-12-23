@@ -26,8 +26,9 @@ class Pi5HangRecordTest(unittest.TestCase):
             'kernel.hung_task_timeout_secs': 20,
             'kernel.hung_task_check_interval_secs': 5,
             'kernel.hung_task_warnings': -1,
+            'kernel.printk': '4 4 1 3',
         })
-        self.assertEqual([v['absent'] for v in sysctls.values()], [120, 0, 10])
+        self.assertEqual([v['absent'] for v in sysctls.values()], [120, 0, 10, '3 4 1 3'])
 
     def test_drop_in_has_no_automatic_reboot(self):
         template = (ANSIBLE / 'templates/pi5-hang-record-sysctl.conf.j2').read_text()
@@ -36,9 +37,18 @@ class Pi5HangRecordTest(unittest.TestCase):
             'kernel.hung_task_timeout_secs=20',
             'kernel.hung_task_check_interval_secs=5',
             'kernel.hung_task_warnings=-1',
+            'kernel.printk=4 4 1 3',
         ])
         for text in (self.text, rendered, PLAYBOOK.read_text()):
             self.assertNotRegex(text, r'panic|ansible\.builtin\.reboot|systemctl reboot')
+
+    def test_drop_in_is_read_after_the_os_printk_file(self):
+        path = Path(self.defaults['pi5_hang_record_sysctl_path'])
+        self.assertEqual(path.parent, Path('/etc/sysctl.d'))
+        self.assertGreater(path.name, '98-rpi.conf')
+        old = next(t for t in self.tasks if 'pi5_hang_record_old_sysctl_path' in str(t))
+        self.assertEqual(old['ansible.builtin.file']['state'], 'absent')
+        self.assertNotIn('when', old)
 
     def test_reuses_the_shared_config_txt_task(self):
         task = next(t for t in self.tasks if 'ansible.builtin.include_role' in t)

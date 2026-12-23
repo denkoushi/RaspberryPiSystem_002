@@ -75,6 +75,11 @@
     state: absent
   when: pi5_hang_record_state == 'absent'
 
+- name: Remove the drop-in under its old name, which sorted before 98-rpi.conf
+  ansible.builtin.file:
+    path: "{{ pi5_hang_record_old_sysctl_path }}"
+    state: absent
+
 - name: Read the running stuck-task values
   ansible.builtin.slurp:
     src: "/proc/sys/{{ item.key | replace('.', '/') }}"
@@ -84,11 +89,12 @@
   register: pi5_hang_record_running
 
 # Compare the running value, not the file change, so a failed apply is retried next time.
+# The kernel separates the printk numbers with tabs.
 - name: Apply the values now without reloading every sysctl file
   ansible.builtin.command:
     argv: [sysctl, -w, "{{ item.item.key }}={{ item.item.value[pi5_hang_record_state] }}"]
   loop: "{{ pi5_hang_record_running.results }}"
   loop_control:
     label: "{{ item.item.key }}={{ item.item.value[pi5_hang_record_state] }}"
-  when: (item.content | b64decode | trim) != (item.item.value[pi5_hang_record_state] | string)
+  when: (item.content | b64decode | split | join(' ')) != (item.item.value[pi5_hang_record_state] | string)
   changed_when: true
