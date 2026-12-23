@@ -8,6 +8,8 @@ import sys
 import pytest
 
 from baseline_placement.pipeline import final_label, hole_groups, to_proposals, view_box
+from geometric import symbol
+from tolerance import limits
 
 PACKAGE = Path(__file__).resolve().parents[1]
 WIDTH, HEIGHT = 1600, 1000
@@ -40,6 +42,8 @@ def ask(state, paths):
     assert all(Path(p).is_file() for p in paths)
     if 'boxes' in state:
         return {'views': [{'name': 'view', 'ids': [i]} for i in state['boxes']]}
+    if data['extra'] and state.get('options'):
+        return {'use': [next(iter(state['options'])), 999]}
     return data['reply']
 print(json.dumps(pipeline.run(folder / 'sheet.png', data['payload'], ask, folder, ocr=data['ocr'])))
 """
@@ -50,7 +54,7 @@ def dimension(texts, dimensions, value, line, centre, vertical=False):
     w, h = (10, 20) if vertical else (20, 10)
     texts.append({'text': str(value), 'quad': [[x - w, y - h], [x + w, y - h], [x + w, y + h], [x - w, y + h]],
                   'score': 0.99, 'excluded': None, 'source_text_ids': None})
-    dimensions.append({'text_id': len(texts) - 1, 'kind': 'linear', 'value': float(value), 'count': None,
+    dimensions.append({'text_id': len(texts) - 1, 'kind': 'linear', 'value': value, 'count': None,
                        'dimension_line': line, 'extensions': [], 'leader': None, 'targets': [], 'terminals': [],
                        'view': 1, 'candidates': []})
 
@@ -82,7 +86,7 @@ def test_places_the_overall_sizes_written_on_a_made_up_drawing(tmp_path):
         assert 0 < p['markerXRatio'] < 1 and 0 < p['markerYRatio'] < 1
 
 
-def read_made_up_drawing(tmp_path, reply, max_calls=48, turned=False):
+def read_made_up_drawing(tmp_path, reply, max_calls=48, turned=False, extra=False):
     """The whole calculation from the image; only the OCR and the LLM are stand-ins."""
     cv2 = pytest.importorskip('cv2')
     np = pytest.importorskip('numpy')
@@ -108,7 +112,7 @@ def read_made_up_drawing(tmp_path, reply, max_calls=48, turned=False):
         Image.fromarray(image).save(tmp_path / 'sheet.png', exif=exif)
     else:
         cv2.imwrite(str(tmp_path / 'sheet.png'), image)
-    data = {'folder': str(tmp_path), 'reply': reply, 'max_calls': max_calls, 'ocr': {'size': [WIDTH, HEIGHT], 'seconds': 0, 'text': texts},
+    data = {'folder': str(tmp_path), 'reply': reply, 'extra': extra, 'max_calls': max_calls, 'ocr': {'size': [WIDTH, HEIGHT], 'seconds': 0, 'text': texts},
             'payload': {'image': {'width': WIDTH, 'height': HEIGHT}, 'dimensions': []}}
     done = subprocess.run([sys.executable, '-c', RUN], input=json.dumps(data), capture_output=True, text=True,
                           env={**os.environ, 'PYTHONPATH': str(PACKAGE)}, check=False)
@@ -127,11 +131,27 @@ def test_reads_the_lines_and_the_outline_from_the_pixels(tmp_path, reply, invali
     assert bool(result['evidence']['invalidReplies']) is invalid
 
 
+def test_a_wrong_number_is_recorded_and_the_drawing_is_still_read(tmp_path):
+    result = read_made_up_drawing(tmp_path, {'use': []}, extra=True)
+    assert result['evidence']['invalidReplies']
+    assert [view['closed'] for view in result['evidence']['views']] == [True, True]
+
+
 def test_an_unreadable_view_does_not_cost_the_other_marks(tmp_path):
     result = read_made_up_drawing(tmp_path, {'use': []}, max_calls=1)
     assert [view['closed'] for view in result['evidence']['views']] == [False, False]
     assert all('calls' in view['note'] for view in result['evidence']['views'])
     assert ('全幅', 120) in {(p['measurementLabel'], p['nominalValue']) for p in result['proposals']}
+
+
+def test_a_question_too_many_does_not_undo_a_closed_outline(tmp_path):
+    for calls in range(2, 8):
+        folder = tmp_path / str(calls)
+        folder.mkdir()
+        first = read_made_up_drawing(folder, {'use': []}, max_calls=calls)['evidence']['views'][0]
+        if 'calls' in first['note'] and first['closed']:
+            return
+    pytest.fail('the limit never came after a closed check')
 
 
 def test_labels_follow_the_names_of_the_registration_screen():
@@ -142,6 +162,72 @@ def test_labels_follow_the_names_of_the_registration_screen():
     assert label('ピッチ', 'キリ穴ピッチ(2)') == 'キリ穴ピッチ'
     assert label('幾何公差', '幾何公差', '幾何公差 ⊥0.05') == '直角度'
     assert label('幾何公差', '幾何公差', '幾何公差 0.05') == '幾何公差'
+    assert label('幾何公差', '幾何公差', '幾何公差 /0.05') == '平行度'
+
+
+@pytest.mark.parametrize('text,expected', [
+    ('/0.05', '//'), ('／ 0.05 A', '//'), ('//0.05', '//'), ('∥0.05', '//'), ('▱0.1', '⏥'), ('□0.1', '⏥'), ('⏥0.05/100', '⏥'),
+    ('━0.02', '—'), ('─0.02', '—'), ('-0.02', '—'), ('0.05/100', ''), ('0.05 A-B', ''), ('⌖φ0.2', '⌖'), ('0.05', '')])
+def test_one_reading_of_the_geometric_symbols(text, expected):
+    assert symbol(text) == expected
+
+
+@pytest.mark.parametrize('value,text,expected', [
+    (150, '150±0.05', (149.95, 150.05)), (720, '30±0.1×24=720±0.2', (719.8, 720.2)), (30, '30±0.1×24=720±0.2', (29.9, 30.1)),
+    (32, '32 0/-0.05', (31.95, 32)), (50, 'φ50H7 +0.025/0', (50, 50.025)), (95, 'φ95 +0.071+0.036', (95.036, 95.071)),
+    (40, '40-0.1-0.3', (39.7, 39.9)), (120, '120', (119.7, 120.3)), (20, '120±0.1', (19.8, 20.2)), (540, '540±0', (539.2, 540.8))])
+def test_limits_use_the_tolerance_written_behind_the_value(value, text, expected):
+    assert limits(value, text, .5, .5, []) == expected
+
+
+def test_limits_fall_back_to_the_nearest_same_value_of_the_dimension_map():
+    def mapped(x, upper, lower, nominal=80):
+        return {'nominal': nominal, 'xRatio': x, 'yRatio': .5, 'upperTolerance': upper, 'lowerTolerance': lower}
+    text = 'φ80H7+0.0300'    # the two numbers of the tolerance ran together
+    assert limits(80, text, .5, .5, [mapped(.51, .03, None), mapped(.52, 1, -1), mapped(.5, 2, -2, 81)]) == (80, 80.03)
+    assert limits(80, text, .5, .5, [mapped(.6, .03, 0)]) == (79.7, 80.3)
+    assert limits(80, text, .5, .5, [mapped(.5, 0, 0)]) == (79.7, 80.3)
+    assert limits(80, '80', .5, .5, [mapped(.5, 1, -1)]) == (79.7, 80.3)    # a revision mark, not a tolerance
+    assert limits(80, '80±', .5, .5, [mapped(.5, .1, -.1)]) == (79.9, 80.1)
+    assert limits(80, '80', .5, .5, [mapped(.5, -.5, -1)]) == (79, 79.5)
+
+
+def test_a_sheet_without_a_drawing_area_has_no_overall_sizes(tmp_path):
+    cv2 = pytest.importorskip('cv2')
+    np = pytest.importorskip('numpy')
+    cv2.imwrite(str(tmp_path / 'sheet.png'), np.full((HEIGHT, WIDTH, 3), 255, np.uint8))
+    texts, dimensions = [], []
+    dimension(texts, dimensions, 120, [[200, 220], [800, 220]], (500, 205))
+    stage1 = {'id': 'drawing1', 'size': [WIDTH, HEIGHT], 'text': texts, 'dimensions': dimensions, 'lines': [],
+              'curves': [], 'arrows': [], 'terminal_dots': [], 'exclusion_regions': []}
+    data = {'folder': str(tmp_path), 'payload': {'image': {'width': WIDTH, 'height': HEIGHT}, 'dimensions': []},
+            'stage1': stage1, 'boxes': [], 'holes': []}
+    done = subprocess.run([sys.executable, '-c', PLACE], input=json.dumps(data), capture_output=True, text=True,
+                          env={**os.environ, 'PYTHONPATH': str(PACKAGE)}, check=False)
+    assert done.returncode == 0, done.stderr
+    assert json.loads(done.stdout.splitlines()[-1]) == []
+
+
+def test_holes_on_a_circle_get_the_circle_and_the_counterbore_depth(tmp_path):
+    cv2 = pytest.importorskip('cv2')
+    np = pytest.importorskip('numpy')
+    image = np.full((HEIGHT, WIDTH, 3), 255, np.uint8)
+    cv2.rectangle(image, FRONT[:2], FRONT[2:], (0, 0, 0), 3)
+    cv2.imwrite(str(tmp_path / 'sheet.png'), image)
+    texts = []
+    dimension(texts, [], 'PCD100±0.1', None, (500, 600))
+    stage1 = {'id': 'drawing1', 'size': [WIDTH, HEIGHT], 'text': texts, 'dimensions': [], 'lines': [],
+              'curves': [], 'arrows': [], 'terminal_dots': [], 'exclusion_regions': []}
+    callout = {'text': '4-9キリ通シ, φ14ザグリ深サ5', 'nominal': 14, 'upperTolerance': None, 'lowerTolerance': None,
+               'kind': 'hole', 'depth': 5, 'xRatio': .4, 'yRatio': .5}
+    data = {'folder': str(tmp_path), 'payload': {'image': {'width': WIDTH, 'height': HEIGHT}, 'dimensions': [callout]},
+            'stage1': stage1, 'boxes': [FRONT], 'holes': []}
+    done = subprocess.run([sys.executable, '-c', PLACE], input=json.dumps(data), capture_output=True, text=True,
+                          env={**os.environ, 'PYTHONPATH': str(PACKAGE)}, check=False)
+    assert done.returncode == 0, done.stderr
+    found = {(p['kind'], p['nominalValue'], p['lowerLimit'], p['upperLimit'])
+             for p in json.loads(done.stdout.splitlines()[-1])}
+    assert found == {('ピッチ', 100, 99.9, 100.1), ('深さ', 5, 4.9, 5.1)}
 
 
 def test_proposals_are_numbered_and_keep_missing_limits_empty():

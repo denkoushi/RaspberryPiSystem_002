@@ -1,4 +1,4 @@
-import json,collections,re,os
+import json,re,os
 D=json.load(open(os.environ['DRAWING_HOLES_FIXTURES']+'/holes/data.json'))
 sp=open(os.environ['DRAWING_HOLES_FIXTURES']+'/lines/split.txt').read()
 DEV=sp.split('dev:')[1].split('\n')[0].split(); TEST=sp.split('test:')[1].split('\n')[0].split()

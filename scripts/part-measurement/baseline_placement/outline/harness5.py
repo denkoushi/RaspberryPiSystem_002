@@ -1,17 +1,11 @@
-import argparse
 import json
-import os
-from pathlib import Path
 import re
-import signal
 import subprocess
-import time
-import urllib.request
 
 import cv2
 import numpy as np
 
-from harness import Drawing, dump, message, validate
+from harness import validate
 
 
 RULES = """機械図面から外形と内部形状の実線を全て抽出。指示のJSONオブジェクト1個だけを返す。
@@ -1284,8 +1278,9 @@ def review_missing(drawing,ask,p,crop,roi,paths,spec,width,circles,options):
     state = dict(task='赤は採用済みの主線。青は未採用の実線のまとまりで、各番号の線は一括で追加する。原図と照合し、部品の形として抜けている番号だけを選ぶ。座標は禁止。なければ空配列。{"use":[1]}',groups=ids)
     try:
         chosen = ask(state,[p/'groups.png',*paths]).get('use',[])
-        if not isinstance(chosen,list) or not all(type(i) is int and i in ids for i in chosen):
+        if not isinstance(chosen,list):
             return
+        chosen = [i for i in chosen if type(i) is int and i in ids]
     except (ValueError,TypeError,KeyError):
         return
     def apply(rows):
@@ -1700,7 +1695,9 @@ def process(drawing, ask):
             trace_view(drawing,ask,p,g,roi,paths)
         except (ValueError,TimeoutError,subprocess.TimeoutExpired) as exc:
             # One unreadable view must not cost the drawing the marks that the other views and texts support.
-            row.update(closed=False,note=f'読み取り失敗: {type(exc).__name__}: {exc}'[:300])
+            # The last check still stands when only a further question was one too many.
+            closed = isinstance(exc,TimeoutError) and row['closed']
+            row.update(closed=closed,note=f'読み取り失敗: {type(exc).__name__}: {exc}'[:300])
             if drawing.rows[drawing.index] is row:
                 drawing.index += 1
             drawing.reset()
@@ -1717,86 +1714,3 @@ def decode_reply(reply):
     if not isinstance(answer.get('add',{}),dict):
         raise ValueError('addはオブジェクト')
     return answer
-
-
-def main():
-    parser = argparse.ArgumentParser()
-    parser.add_argument('--image', type=Path, required=True)
-    parser.add_argument('--out', type=Path, required=True)
-    args = parser.parse_args()
-    folder = args.out
-    folder.mkdir(parents=True)
-    (folder/'time_start.txt').write_text(f'{int(time.time())}\n')
-    (folder/'base.jpg').symlink_to(args.image.resolve(strict=True))
-    drawing = Drawing(folder)
-    limit = int(os.getenv('BIZ_CALLS','48'))
-    seconds = int(os.getenv('BIZ_SECONDS','1200'))
-    if seconds<=0 or limit<=0:
-        raise ValueError('上限は正の整数')
-    usage = dict(calls=0,prompt_tokens=0,completion_tokens=0,total_tokens=0,missing_usage=0,stop='limit')
-    url = os.environ['BIZ_BASE_URL'].rstrip('/')+'/v1/chat/completions'
-    model = os.getenv('BIZ_MODEL','system-prod-primary')
-    prompt = dict(role='system',content=RULES)
-    with (folder/'transcript.jsonl').open('w') as log:
-        def record(obj):
-            print(dump(obj),file=log,flush=True)
-
-        def ask(state,paths):
-            if usage['calls']>=limit:
-                raise TimeoutError('calls')
-            record(dict(role='user',content=dict(state,images=[str(p.relative_to(folder)) for p in paths])))
-            # The server default samples at 1.0; the same question must get the same answer.
-            body = dict(model=model,temperature=0,messages=[prompt,message(state,paths)])
-            thinking = os.getenv('BIZ_THINKING')=='1'
-            if thinking:
-                # Long reasoning outlives the gateway's idle limit; stream it.
-                body.update(chat_template_kwargs=dict(thinking=True),stream=True,
-                            stream_options=dict(include_usage=True))
-            req = urllib.request.Request(url,dump(body).encode(),{'Content-Type':'application/json'})
-            usage['calls'] += 1
-            with urllib.request.urlopen(req,timeout=min(seconds,240)) as response:
-                if thinking:
-                    parts,tokens = [],{}
-                    for raw in response:
-                        line = raw.decode().strip()
-                        if not line.startswith('data:') or line=='data: [DONE]':
-                            continue
-                        chunk = json.loads(line[5:])
-                        tokens = chunk.get('usage') or tokens
-                        for choice in chunk.get('choices') or []:
-                            parts.append((choice.get('delta') or {}).get('content') or '')
-                    reply = ''.join(parts)
-                else:
-                    obj = json.load(response)
-                    reply = obj['choices'][0]['message']['content'] or ''
-                    tokens = obj.get('usage') or {}
-            record(dict(role='assistant',content=reply,usage=tokens))
-            usage['missing_usage'] += int(not tokens)
-            for k in ('prompt_tokens','completion_tokens','total_tokens'):
-                usage[k] += tokens.get(k,0)
-            return decode_reply(reply)
-
-        def expired(*_):
-            raise TimeoutError('seconds')
-
-        signal.signal(signal.SIGALRM,expired)
-        signal.alarm(seconds)
-        record(prompt)
-        try:
-            process(drawing,ask)
-            usage['stop'] = 'finish' if all(row['roi'] and row['n_main'] for row in drawing.rows) else 'incomplete'
-        except Exception as exc:
-            usage['stop'] = str(exc) if isinstance(exc,TimeoutError) else type(exc).__name__
-            record(dict(error=str(exc)))
-            raise
-        finally:
-            signal.alarm(0)
-            record(usage)
-            for file,obj in [('summary',drawing.rows),('usage',usage)]:
-                (folder/f'{file}.json').write_text(json.dumps(obj,ensure_ascii=False,indent=2)+'\n')
-            (folder/'time_end.txt').write_text(f'{int(time.time())}\n')
-            print(folder,usage)
-
-
-if __name__=='__main__':
-    main()

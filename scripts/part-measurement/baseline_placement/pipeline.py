@@ -13,12 +13,13 @@ from pathlib import Path
 import sys
 
 HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE / 'holes'))
+import geometric    # noqa: E402
+
 KEY = 'drawing1'
 MAX_CALLS = 48
 
 LABEL_RENAME = {'横幅': '全幅', '縦幅': '全長', '奥行き': '厚み'}
-GEOMETRIC_SYMBOLS = [('//', '平行度'), ('∥', '平行度'), ('⊥', '直角度'), ('⏥', '平面度'), ('□', '平面度'),
-                     ('⌖', '位置度'), ('◎', '同心度'), ('—', '真直度')]
 CHECKS = ('view', 'roi', 'closed', 'note', 'dangling', 'bridges', 'ink_bad', 'components', 'n_main', 'n_circles')
 
 
@@ -35,8 +36,7 @@ def final_label(proposal):
     if label in LABEL_RENAME:
         return LABEL_RENAME[label]
     if proposal['kind'] == '幾何公差':
-        text = proposal['reason'][5:]
-        return next((name for symbol, name in GEOMETRIC_SYMBOLS if symbol in text), '幾何公差')
+        return geometric.name(proposal['reason'][5:])
     if label.startswith('キリ穴ピッチ'):
         return 'キリ穴ピッチ'
     return label
@@ -96,16 +96,17 @@ def read_outline(image_path, ask, folder):
         if calls >= MAX_CALLS:
             raise TimeoutError('calls')
         calls += 1
+        # harness5 asks again or goes on without what it cannot use. Keep a trace, so that it does not pass for "none".
+        where = state.get('view', 'groups' if 'groups' in state else 'views')
         try:
             answer = ask(state, paths)
-            if 'options' in state or 'groups' in state:
-                use, known = answer.get('use', []), set(state.get('options') or state.get('groups') or ())
-                if not isinstance(use, list) or any(type(i) is not int or i not in known for i in use):
-                    raise ValueError('use')
         except ValueError:
-            # harness5 asks again or goes on without the reply. Keep a trace, so that it does not pass for "none".
-            invalid.append(state.get('view', 'groups' if 'groups' in state else 'views'))
+            invalid.append(where)
             raise
+        if 'options' in state or 'groups' in state:
+            use, known = answer.get('use', []), set(state.get('options') or state.get('groups') or ())
+            if not isinstance(use, list) or any(type(i) is not int or i not in known for i in use):
+                invalid.append(where)
         return answer
 
     drawing = Drawing(folder)
@@ -142,7 +143,6 @@ def place_marks(image_path, payload, stage1, boxes, holes, folder):
     write(f'lines/outline/{KEY}.json', boxes)
     write(f'lines/read-holes/{KEY}.json', holes)
     os.environ['DRAWING_HOLES_FIXTURES'] = str(folder)
-    sys.path.insert(0, str(HERE / 'holes'))
     from base5 import baseline
     from place import place
     path = str(image_path)

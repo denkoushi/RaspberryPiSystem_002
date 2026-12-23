@@ -1,6 +1,8 @@
-import sys,re,collections;import numpy as np
+import re;import numpy as np
 from common import *
-from base import jis_m,gd_val
+from base import gd_val
+from geometric import symbol
+from tolerance import jis_m,limits
 from outer import outer,dims
 from gdt_frames import by_rows,rows as gdt_rows
 import cv2
@@ -21,8 +23,6 @@ def callout_radii(k,s):
     return out
 def _num(t):
     import unicodedata; return re.sub(r'(?<=\d)\s+(?=\d)','',unicodedata.normalize('NFKC',t))
-def _sym(t):
-    m=re.search(r'//|[/⊥□◎⌖⏥—∠⌒○◇↗∥△-]',t); return {'/':'//','∥':'//'}.get(m.group(0),m.group(0)) if m else ''
 def _near_ra(x,dj):
     W,H=dj['size']; px,py=x['xRatio']*W,x['yRatio']*H
     return any((t.get('excluded')=='surface_finish' or 'Ra' in t['text']) and np.hypot(*(np.array(t['quad']).mean(0)-[px,py]))<0.02*max(W,H) for t in dj['text'])
@@ -67,8 +67,8 @@ def baseline(k,img):
     _rd=any(x['dia'] for x,_,_ in pick)
     for x,n,why in pick:
         v=x['value']; nm='外径' if x['dia'] and n not in('奥行き','外形') else '厚み' if _rd and not x['dia'] and n in('横幅','縦幅') else n   # 丸い部品の直径でない寸法は厚み
-        tm=re.search(r'±(\d+(?:\.\d+)?)',x['text'].replace(' ','')); tol=float(tm.group(1)) if tm else jis_m(v)
-        M.append(dict(kind='外寸',lab=nm,why=f'{nm} {x["text"].replace(" ","")}: {why}',x=x['x'],y=x['y'],nom=v,lo=v-tol,hi=v+tol)); used.add(id(x))
+        lo,hi=limits(v,x['text'],x['x'],x['y'],D)
+        M.append(dict(kind='外寸',lab=nm,why=f'{nm} {x["text"].replace(" ","")}: {why}',x=x['x'],y=x['y'],nom=v,lo=lo,hi=hi)); used.add(id(x))
     LD,_,_=dims(k,img); outv={x['value'] for x,_,_ in pick}
     grp={}; usedp=set()
     from strike import fixes
@@ -172,7 +172,7 @@ def baseline(k,img):
         pm=re.search(r'PCD[^0-9]*(\d+(?:\.\d+)?)',tt.replace(' ','').replace('\n',''))
         if not pm: continue
         if _j<_n0 and _struck(dj['text'][_j]): continue   # 取り消し線が通った PCD は使わない(同じ値の別の読みも足さない)
-        y=dict(x=tx,y=ty)
+        y=dict(x=tx,y=ty,text=tt)
         c=[(s,x) for s,L in grp.items() for x,t,_ in L if s not in PCD and float(pm.group(1))>2*_dn(s)]   # 穴の径の2倍より小さい PCD は読み切れていない値
         if _j>=_n0: _late.append((float(pm.group(1)),y)); continue   # 別の読みにだけ出た PCD は、間隔が決まった後で付ける
         if not c: continue
@@ -256,7 +256,6 @@ def baseline(k,img):
                 for v in row: g=0 if v else g+1; m=max(m,g)
                 gmax=max(gmax,m/max(sx,sy))
             if gmax>150: best=None   # 補助線が穴まで届いていない(面の段差などの寸法で、穴は先の別の物)
-        if __import__('os').environ.get('PDBG')==k: print('DBG',y['value'],'H' if abs(y['line'][1][0]-y['line'][0][0])>abs(y['line'][1][1]-y['line'][0][1]) else 'V',best,b2,[round(v,1) for v in S1],[round(v,1) for v in S2],{s:[round(r,1) for r in (RR.get(s) or [])] for s in grp},'est',{s:round((float(s[1:]) if s[0]=='φ' else float(s[1:].split('x')[0].split('×')[0]))/2*px/y['value'],1) for s in grp})
         if best: PA.setdefault(best[1],[]).append(y)
     # 寸法線が読めず、ピッチが数字だけ残っているとき: 個数 n の穴に、同じ値の寸法がちょうど n-1 個一列に並んでいれば、それがピッチ
     _dm=[d for d in DM[k][2]['dimensions'] if d.get('kind')=='len' and d.get('nominal')]
@@ -290,9 +289,9 @@ def baseline(k,img):
             g=[y for y in PA.get(s,[]) if y['o']==o]
             if not g: continue
             y=max(g,key=lambda y:y['value'])
-            v=y['value']; M.append(dict(kind='ピッチ',lab=f'{kind}穴ピッチ {s}',why=f'{s} の{on}ピッチ {_num(y["text"])}({y.get("why","両端がこの径の穴の中心")})',x=y['x'],y=y['y'],nom=v,lo=v-jis_m(v),hi=v+jis_m(v)))
+            v=y['value']; lo,hi=limits(v,y['text'],y['x'],y['y'],D); M.append(dict(kind='ピッチ',lab=f'{kind}穴ピッチ {s}',why=f'{s} の{on}ピッチ {_num(y["text"])}({y.get("why","両端がこの径の穴の中心")})',x=y['x'],y=y['y'],nom=v,lo=lo,hi=hi))
         if s in PCD:
-            v,y=PCD[s]; M.append(dict(kind='ピッチ',lab=f'{kind}穴ピッチ {s}',why=f'{s} の円周上の位置 PCD{v:g}',x=y['x'],y=y['y'],nom=v,lo=v-jis_m(v),hi=v+jis_m(v)))
+            v,y=PCD[s]; lo,hi=limits(v,y['text'],y['x'],y['y'],D); M.append(dict(kind='ピッチ',lab=f'{kind}穴ピッチ {s}',why=f'{s} の円周上の位置 PCD{v:g}',x=y['x'],y=y['y'],nom=v,lo=lo,hi=hi))
     gs=[]; GM=[]
     for x in D:
         if x['kind']!='gdt': continue
@@ -301,8 +300,8 @@ def baseline(k,img):
         if re.search(r'[a-z]0\.\d|\d\s*s\s*R',x['text']): continue
         if not any(abs(_c(u)[0]-x['xRatio'])<0.03 and abs(_c(u)[1]-x['yRatio'])<0.03 for u in dj['text']): continue   # 手元の読み取りでその辺りに文字が1つも無い値は読み違い(何も書かれていない所に数字を作った)
         if re.search(r'累積|±',x['text']): continue   # 寸法の許容差(つなぎ寸法の累積誤差など)は幾何公差ではない
-        if not re.search(r'[/⊥□◎⌖⏥—∠⌒○◇↗|φ∥△-]',x['text']) and _near_ra(x,dj): continue   # 記号の無い数字が粗さ記号(Ra)のそばにあるときは粗さの読み違い   # t0.2(板厚などの誤読)、0.1sR(粗さ)は幾何公差ではない
-        dup=[i for i,g in enumerate(gs) if not (abs(x['xRatio']-g['xRatio'])<0.008 and abs(x['yRatio']-g['yRatio'])>0.007) and abs(x['xRatio']-g['xRatio'])<0.03 and abs(x['yRatio']-g['yRatio'])<0.03 and (_sym(g['text'])==_sym(x['text']) or not _sym(g['text']) or not _sym(x['text'])) and (gd_val(g['text'])==v or abs(x['xRatio']-g['xRatio'])<0.012 and abs(x['yRatio']-g['yRatio'])<0.012)]
+        if not symbol(x['text']) and not re.search(r'[/|φ-]',x['text']) and _near_ra(x,dj): continue   # 記号の無い数字が粗さ記号(Ra)のそばにあるときは粗さの読み違い   # t0.2(板厚などの誤読)、0.1sR(粗さ)は幾何公差ではない
+        dup=[i for i,g in enumerate(gs) if not (abs(x['xRatio']-g['xRatio'])<0.008 and abs(x['yRatio']-g['yRatio'])>0.007) and abs(x['xRatio']-g['xRatio'])<0.03 and abs(x['yRatio']-g['yRatio'])<0.03 and (symbol(g['text'])==symbol(x['text']) or not symbol(g['text']) or not symbol(x['text'])) and (gd_val(g['text'])==v or abs(x['xRatio']-g['xRatio'])<0.012 and abs(x['yRatio']-g['yRatio'])<0.012)]
         if dup:
             i=dup[0]; nd=lambda t:len(re.sub(r'\D','',re.search(r'\d[\d.]*',t).group(0)))
             if nd(x['text'])>nd(gs[i]['text']):   # 読み直しのほうが桁が多ければ差し替える
@@ -332,12 +331,12 @@ def baseline(k,img):
         for key,ms in rows.items():
             m=min(ms,key=lambda m:abs(FR[key]['y']-m['y'])) if not isinstance(key,tuple) else ms[0]
             if not isinstance(key,tuple):
-                f=FR[key]; m.update(x=f['x'],y=f['y'],hi=f['v'],why=f'幾何公差 {_sym(m["why"][5:]) or ""}{f["v"]:g}')
+                f=FR[key]; m.update(x=f['x'],y=f['y'],hi=f['v'],why=f'幾何公差 {symbol(m["why"][5:]) or ""}{f["v"]:g}')
             NG.append(m)
         for i,f in enumerate(FR):
             if i in rows: continue
             if any(abs(f['x']-m['x'])<0.03 and abs(f['y']-m['y'])<0.007 for m in NG): continue
             NG.append(dict(kind='幾何公差',lab='幾何公差',why=f'幾何公差 {f["v"]:g}',x=f['x'],y=f['y'],nom=0,lo=0,hi=f['v']))
         GM=NG
-    M+=by_rows(GM,gdt_rows(cv2.imread(img,0),dj,D),dj,_sym)   # 枠の罫線から行を数え、1行に1つにする
+    M+=by_rows(GM,gdt_rows(cv2.imread(img,0),dj,D),dj,symbol)   # 枠の罫線から行を数え、1行に1つにする
     return [],[],M

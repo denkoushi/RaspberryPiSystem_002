@@ -1,4 +1,4 @@
-import cv2,numpy as np,sys
+import cv2,numpy as np
 def find_views(path,show=None):
     g=cv2.imread(path,0); H,W=g.shape; s=1600/max(H,W)
     sm=cv2.resize(g,(int(W*s),int(H*s)),interpolation=cv2.INTER_AREA)
