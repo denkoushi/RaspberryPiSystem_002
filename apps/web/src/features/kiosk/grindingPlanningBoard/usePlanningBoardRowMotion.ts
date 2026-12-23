@@ -18,10 +18,12 @@ function visibleGroups(list: HTMLElement) {
   });
 }
 
+export const LIFTED = { fill: '#4c1d95', edge: '#a78bfa' };
+
 function light(row: HTMLElement, index: number, last: number) {
   const shadow = (color: string) => `inset 3px 0 ${color},inset -3px 0 ${color},inset 0 ${index ? 0 : 3}px ${color},inset 0 ${index === last ? -3 : 0}px ${color}`;
-  const on = { backgroundColor: '#4c1d95', boxShadow: shadow('#a78bfa'), zIndex: 1 };
-  row.animate?.([on, { ...on, offset: 0.6 }, { backgroundColor: 'transparent', boxShadow: shadow('#a78bfa00'), zIndex: 1 }], { duration: COLOR_MS });
+  const on = { backgroundColor: LIFTED.fill, boxShadow: shadow(LIFTED.edge), zIndex: 1 };
+  row.animate?.([on, { ...on, offset: 0.6 }, { backgroundColor: 'transparent', boxShadow: shadow(`${LIFTED.edge}00`), zIndex: 1 }], { duration: COLOR_MS });
 }
 
 /** Keeps the positions at the press and moves the rows on the next render that changes their order. */

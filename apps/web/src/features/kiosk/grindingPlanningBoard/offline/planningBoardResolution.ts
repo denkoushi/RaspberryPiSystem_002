@@ -1,4 +1,4 @@
-import { alternatePartSeiban, boardTarget, testBarFields, grindingPlanningBoardLaneKey, movedBoardIds, planningBoardRankBand } from '@raspi-system/shared-types';
+import { alternatePartSeiban, alternateRowGroups, boardTarget, testBarFields, grindingPlanningBoardLaneKey, movedBoardIds, planningBoardRankBand } from '@raspi-system/shared-types';
 
 import { postClientLogs } from '../../../../api/domains/clients';
 import {
@@ -48,10 +48,11 @@ const rows = (board: Board) => new Map([...board.items, ...board.testBars ?? []]
 /** Where a checked part row sits: its host and the row above it. */
 function rowPosition(board: Pick<Board, 'registeredFseibans' | 'alternatePartKeys' | 'alternateRows'>, key: string) {
   const rows = board.alternateRows ?? {};
-  const host = Object.keys(rows).find(seiban => rows[seiban]!.includes(key)) ?? alternatePartSeiban(key);
-  const saved = Object.values(rows).flat();
-  const list = [...rows[host] ?? [], ...(board.alternatePartKeys ?? []).filter(id => alternatePartSeiban(id) === host && !saved.includes(id))];
-  return [host, list[list.indexOf(key) - 1] ?? null];
+  const parts = [...new Set([...board.alternatePartKeys ?? [], ...Object.values(rows).flat()])];
+  const seibans = [...new Set([...Object.keys(rows), ...parts.map(alternatePartSeiban)])];
+  const own = new Map(seibans.map(seiban => [seiban, parts.filter(id => alternatePartSeiban(id) === seiban)]));
+  const group = alternateRowGroups(seibans, rows, own).find(({ keys }) => keys.includes(key));
+  return [group?.seiban ?? alternatePartSeiban(key), group?.keys[group.keys.indexOf(key) - 1] ?? null];
 }
 const resource = (i: Bar) => resolveGrindingPlanningBoardResource(i, 'alternate') ?? '未設定';
 const ref = (i: Bar): Ref => ({ itemId: i.itemId, itemRevision: i.itemRevision, overrideVersion: i.version });
@@ -170,7 +171,9 @@ export async function resolveBoardOperation(op: Operation, base: Board, query: N
       p.expectedUncheckedFseibans = board.uncheckedFseibans;
       if ('fseibans' in p) {
         const allowed = (id: string) => canMove(id, before, registered, boardTarget('order', id, p.process));
-        const moved = movedBoardIds(before, p.fseibans, p.movedIds).filter(id => allowed(id) && (registered.includes(id) || !before.includes(id)));
+        // Several moved seibans keep a hidden one in its slot, so one whose number did not change was still moved.
+        const moves = p.movedIds && p.movedIds.length > 1 ? p.movedIds : movedBoardIds(before, p.fseibans, p.movedIds);
+        const moved = moves.filter(id => allowed(id) && (registered.includes(id) || !before.includes(id)));
         if (p.movedIds) p.movedIds = moved;
         if (p.addByDueDate) p.fseibans = moved.filter(id => !registered.includes(id));
         else p.fseibans = reinsert(registered.filter(id => !before.includes(id) || p.fseibans.includes(id) || !allowed(id)), p.fseibans, moved, p.movedIds?.length ? before : undefined);

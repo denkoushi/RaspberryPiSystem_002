@@ -92,6 +92,12 @@ it('keeps both seiban moves made in quick succession', async () => {
   expect(shown.order).toEqual(server.order);
 });
 
+it('still reaches the top past a hidden seiban when the move is rebuilt after another terminal added one', async () => {
+  server.order = ['A', 'B', 'C', 'D'];
+  await edit(order(['C', 'B', 'A'], { movedIds: ['C', 'B'] }));
+  expect(server.order).toEqual(['C', 'B', 'A', 'D']);
+});
+
 it('keeps a seiban added just before a move', async () => {
   const shown = await edit(order(['D'], { addByDueDate: true }), order(['C', 'A', 'B'], { movedIds: ['C'] }));
   expect(server.order).toEqual(['C', 'A', 'B', 'D']);

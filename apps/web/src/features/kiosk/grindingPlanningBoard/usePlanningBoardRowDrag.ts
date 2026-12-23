@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent, type RefObject } from 'react';
 
-import { planningRowOrder, planningRows } from './usePlanningBoardRowMotion';
+import { LIFTED, planningRowOrder, planningRows } from './usePlanningBoardRowMotion';
 
 export type PlanningRowDrop =
   | { kind: 'seiban'; id: string; previous: string | undefined }
@@ -83,7 +83,7 @@ export function usePlanningBoardRowDrag(root: RefObject<HTMLElement | null>, opt
         place();
         frame = window.requestAnimationFrame(tick);
       };
-      Object.assign(element.style, { position: 'relative', zIndex: '5', backgroundColor: '#4c1d95', boxShadow: 'inset 0 0 0 3px #a78bfa' });
+      Object.assign(element.style, { position: 'relative', zIndex: '5', backgroundColor: LIFTED.fill, boxShadow: `inset 0 0 0 3px ${LIFTED.edge}` });
       swallow.current = true;
       const reset = () => {
         if (undo.current !== reset) return;
