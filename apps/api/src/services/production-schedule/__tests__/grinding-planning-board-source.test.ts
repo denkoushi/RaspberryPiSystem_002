@@ -95,12 +95,9 @@ describe('planning source bounded winner scope', () => {
         }));
       }
       // Hydration still receives explicit IDs only, all already winner-filtered.
-      const ids = [...new Set(query.values.filter((v): v is string => typeof v === 'string' && candidates.some((r) => r.id === v)))];
+      const ids = query.values.find((v): v is string[] => Array.isArray(v)) ?? [];
       expect(ids).not.toContain('b');
-      return ids.map((id) => {
-        const r = candidates.find((candidate) => candidate.id === id)!;
-        return { ...r, rowData: query.sql.includes('NULL::jsonb') ? null : r.rowData };
-      });
+      return ids.map((id) => candidates.find((candidate) => candidate.id === id)!);
     });
 
     const params = { siteKey: 'site-a', category: 'grinding' as const, fseibans: [' ORDER-A ', 'ORDER-A'], leaderboardGenerationToken: 'generation-a' };
@@ -117,13 +114,13 @@ describe('planning source bounded winner scope', () => {
     })));
     expect(queries.filter((q) => q.sql.includes('ROW_NUMBER()'))).toHaveLength(1);
     expect(queries.filter((q) => q.sql.includes('ORDER BY "CsvDashboardRow"."id" ASC'))).toHaveLength(1);
-    expect(queries.filter((q) => q.sql.includes('ORDER BY array_position'))).toHaveLength(2);
+    expect(queries.filter((q) => q.sql.includes('AS "seibanJoinKey"'))).toHaveLength(1);
     // Other callers (including load summary) still receive the original complete baseWhere.
     expect(source.baseWhere.values).toContainEqual(allWinnerIds);
 
     queries.length = 0;
     expect(await readPlanningSource(params)).toEqual(source);
-    expect(queries).toHaveLength(1); // Scope selection runs again, while both projections hit the cache.
+    expect(queries).toHaveLength(1); // Scope selection runs again, while the hydrated rows hit the cache.
     const scoped = await readPlanningSource({ ...params, plantScope: planningPlantScope(new Set(['100']), 'mishima') });
     expect(scoped.progressRows.map(row => row.rowId)).toEqual(['c', 'd']);
     expect(queries.at(-1)?.values).toContainEqual(['100']);
