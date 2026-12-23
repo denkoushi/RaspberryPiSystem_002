@@ -68,7 +68,8 @@ export async function beforeProjections(tx: Prisma.TransactionClient, sites: str
   // Source rows, details and piece sets are site independent and stable under the operation locks.
   const projectionSites = states.map((state) => state.siteKey);
   const laneScope = batch ? undefined : await timed(audit, 'laneDiscoveryMs', () => readLaneScope(tx, sites, key, removed, later));
-  const source = await readProjectionSource(tx, [...new Set([key.fseiban, ...(batch?.keys.map((key) => key.fseiban) ?? []), ...states.flatMap(stateOrder)])], audit, laneScope);
+  // Replacements only touch bars of the locked parents' seibans, so a batch never reads the other registered seibans.
+  const source = await readProjectionSource(tx, [...new Set([key.fseiban, ...(batch ? batch.keys.map((key) => key.fseiban) : states.flatMap(stateOrder))])], audit, laneScope);
   const itemKeys = [...source.rows.map((row) => buildGrindingPlanningBoardRowItemId(row.rowData)),
     ...[...source.pieceSets.values()].flatMap((set) => set.pieces.flatMap(sessakuPieceItemIds))];
   // The same source scope serves every site. Fetch its placements/ranks once and
@@ -169,10 +170,15 @@ const autoUnitSplitBatch = new AsyncLocalStorage<AutoUnitSplitBatch>();
 /** Only the automatic runner shares this transaction; direct/manual splits keep operate's transaction. */
 export async function runAutoUnitSplitBatch<T>(tx: Prisma.TransactionClient,
   parentIds: () => Promise<string[]>, work: (parentIds: readonly string[]) => Promise<T>, audit?: PieceAuditContext, raw: Prisma.TransactionClient = tx): Promise<T> {
-  await tx.$queryRaw`SELECT set_config('lock_timeout', '250ms', true)`;
-  await acquireFkojunstStatusMailCriticalTransactionLock(tx);
-  // Fix the bounded parent scope before locks, preserving critical -> logical -> board -> row.
+  // Discovery reads the whole board order, so it runs before any lock that operators' saves wait for.
+  // `work` re-checks the selected parents under the locks (READ COMMITTED sees the latest rows).
   const selectedParentIds = await parentIds();
+  if (!selectedParentIds.length) return work(selectedParentIds);
+  await tx.$queryRaw`SELECT set_config('lock_timeout', '250ms', true)`;
+  // Lock order stays critical -> logical -> board -> row.
+  await acquireFkojunstStatusMailCriticalTransactionLock(tx);
+  const splitMetrics = autoUnitSplitMetrics.getStore();
+  if (splitMetrics) splitMetrics.lockStarted = performance.now();
   const keys = selectedParentIds.map(decodeSessakuPieceParentItemId);
   const lockedKeys = await acquireSessakuPieceLogicalLocks(tx, keys);
   await acquireSessakuPieceBoardStateLocks(tx);

@@ -159,7 +159,6 @@ export function autoUnitSplitCandidateSql(siteKey: string, order: string[], poli
       AND NOT EXISTS (SELECT 1 FROM "ProductionScheduleExternalCompletion" x WHERE x."csvDashboardRowId" = r."id" AND x."isExternallyCompleted")
       AND ${buildMaxProductNoWinnerCondition('r')}
       AND NOT EXISTS (SELECT 1 FROM "CsvDashboardRow" e WHERE e."csvDashboardId" = ${PRODUCTION_SCHEDULE_DASHBOARD_ID}
-        AND e."rowData"->>'FSEIBAN' = ANY(${order}::text[])
         AND e."rowData"->>'FSEIBAN' = r."rowData"->>'FSEIBAN'
         AND COALESCE(e."rowData"->>'ProductNo', '') = COALESCE(r."rowData"->>'ProductNo', '')
         AND e."rowData"->>'FHINCD' = r."rowData"->>'FHINCD' AND ${earlierProcess} <> '' AND ${trim(Prisma.sql`e."rowData"->>'FSIGENCD'`)} <> ''
