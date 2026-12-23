@@ -546,7 +546,7 @@ export function usePlanningBoardPageGantt({ localBase,
         notify('対象の工程が変わったため移動を戻せません。表示を確認してください。', 'error'); return;
       }
       const requests = items.map(item => resourceRestoreRequest(restores.get(item.itemId)!, item));
-      const restored = shelf && lanesByRank.size ? shelf.onSaved : () => setResourceOrderHistory((history) => forgetRestoredResources(history, previous.id, lanesByRank));
+      const restored = shelf && (lanesByRank.size || shelf.order.itemIds.length > RESOURCE_ORDER_ITEM_LIMIT) ? shelf.onSaved : () => setResourceOrderHistory((history) => forgetRestoredResources(history, previous.id, lanesByRank));
       if (!enqueueOverrides(items, requests, '資源CDを戻す', undefined, undefined, { onSaved: pin ? () => {} : restored })) return;
       const pinItem = pin && items.find(item => item.itemId === pin.itemId);
       if (pinItem) enqueuePin(pinItem, pin.pinned, restored);
@@ -568,7 +568,7 @@ export function usePlanningBoardPageGantt({ localBase,
       const itemIds = !shelf && arrivalFilterEnabled
         ? mergeVisibleResourceOrder(ordered.map((item) => item.itemId), ids.filter((itemId) => visibleIds.has(itemId))) : ids;
       if (!enqueueResourceOrder({ ...snapshot, itemIds }, '順番を戻す', saved, undefined, undefined, restoredItems)) {
-        notify('対象の工程が変わったため順番を戻せません。表示を確認してください。', 'error'); if (itemIds.length > RESOURCE_ORDER_ITEM_LIMIT) saved(); // Never sendable, so keep it from blocking older undos.
+        notify('対象の工程が変わったため順番を戻せません。表示を確認してください。', 'error'); if (!shelf && itemIds.length > RESOURCE_ORDER_ITEM_LIMIT) saved(); // Never sendable, so keep it from blocking older undos.
       }
     }
     return true;

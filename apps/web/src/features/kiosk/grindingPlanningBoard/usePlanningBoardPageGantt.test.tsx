@@ -387,6 +387,15 @@ describe('planning board order edge cases', () => {
       expect(h.result.current.history).toEqual([]);
       h.unmount();
     });
+    it('keeps the shelf return retryable until the resource is saved when the rank cannot be restored', async () => {
+      const h = largeLane(true, 'grinding');
+      await h.drop();
+      act(() => { h.result.current.page.ganttMoves.onShelfReturn(h.moved); });
+      expect(h.result.current.history).toHaveLength(1);
+      act(() => h.enqueueOverrides.mock.calls[0]![5]!.onSaved());
+      expect(h.result.current.history).toEqual([]);
+      h.unmount();
+    });
   });
   it('returns a shelf item to its original position between its neighbours', () => {
     const fixture = productionFixture(4, 1);
