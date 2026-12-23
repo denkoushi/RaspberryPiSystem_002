@@ -1,5 +1,6 @@
 """Fixture-only checks: no Git repositories, Docker, journal or host logs are opened."""
 from datetime import datetime, timedelta
+import gzip
 import hashlib
 import importlib.util
 import json
@@ -420,6 +421,22 @@ def test_log_lines_skips_rotations_last_written_before_window(tmp_path):
     os.utime(new, (NOW.timestamp(),) * 2)
     lines = list(collector.log_lines([str(tmp_path / 'access-*.log')], NOW - timedelta(days=1)))
     assert lines == ['new\n']
+
+
+def test_scan_split_by_rotation_is_read_oldest_first(tmp_path):
+    with gzip.open(tmp_path / 'scan.log.2.gz', 'wt') as stream:
+        stream.write('[2026-10-24T23:30:00] Starting scan\nprevious run\n[2026-10-25T01:40:00] completed\n')
+    (tmp_path / 'scan.log.1').write_text('[2026-10-25T23:30:00] Starting scan\nsplit run\n')
+    (tmp_path / 'scan.log').write_text('[2026-10-26T01:40:00] completed\n')
+    pattern = [str(tmp_path / 'scan.log*')]
+
+    def latest(**order):
+        return collector.latest_completed_scan(
+            collector.log_lines(pattern, **order), 'Starting scan', 'completed', NOW.tzinfo)
+
+    assert 'previous run' in latest() and 'split run' not in latest()
+    result = latest(oldest_first=True)
+    assert 'split run' in result and '2026-10-26T01:40:00' in result and 'previous run' not in result
 
 
 def file_diff(name, body='+change\n'):
