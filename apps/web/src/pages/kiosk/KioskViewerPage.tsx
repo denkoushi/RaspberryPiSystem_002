@@ -12,7 +12,7 @@ import { invCard } from '../../features/kiosk/inventory/inventoryUi';
 import { normalizeMachineName } from '../../features/kiosk/productionSchedule/machineName';
 import { buildViewerSearchIndex, emptyViewerSearchWords, matchesViewerSearch, normalizeViewerValue, normalizeViewerWords, viewerSearchFields, viewerShelfNames, viewerShelfValue } from '../../features/kiosk/viewer/viewerSearch';
 import { ViewerSearchOverlay } from '../../features/kiosk/viewer/ViewerSearchOverlay';
-import { VIEWER_START_PAGE_LABELS } from '../../features/kiosk/viewer/viewerStartPage';
+import { DEFAULT_VIEWER_START_PAGE, VIEWER_START_PAGE_LABELS } from '../../features/kiosk/viewer/viewerStartPage';
 import { ViewerStartPageButton } from '../../features/kiosk/viewer/ViewerStartPageButton';
 import { viewerWorkTabs } from '../../features/kiosk/viewer/viewerTiles';
 import { useMobileLinkStatus } from '../../features/mobile-placement/connectivity';
@@ -274,7 +274,7 @@ const PAGES_WITHOUT_MOBILE_SCREENS: ViewerScreenPage[] = ['haizen', 'history', '
 const BAR_NOTICE_BOTTOM = 88;
 const SETUP_PHOTO_NOTICE_BOTTOM = 168;
 
-export function KioskViewerPage({ startPage = 'haizen' }: { startPage?: ViewerScreenPage }) {
+export function KioskViewerPage({ startPage = DEFAULT_VIEWER_START_PAGE }: { startPage?: ViewerScreenPage }) {
   const query = useViewerData();
   const online = useMobileLinkStatus();
   const tailscaleOff = useServerUnreachableOnWifi();
@@ -303,7 +303,7 @@ export function KioskViewerPage({ startPage = 'haizen' }: { startPage?: ViewerSc
       return;
     }
     setView(tab);
-    if (tab !== 'inspectionDrawing' && tab !== 'setupPhotos') setMobileStarted(true);
+    if (!PAGES_WITHOUT_MOBILE_SCREENS.includes(tab)) setMobileStarted(true);
   };
   const [shelfCode, setShelfCode] = useState<string | null>(null);
   const queryClient = useQueryClient();
@@ -321,12 +321,6 @@ export function KioskViewerPage({ startPage = 'haizen' }: { startPage?: ViewerSc
   const [targetError, setTargetError] = useState<string>();
   const item = useStocktakeItemToggle(stocktakeData?.targets, setTargetError, !stocktake);
   const stocktakeEnabled = useStocktakeEnabled(stocktakeData, setTargetError);
-  // 棚卸を開始ページにしていて棚卸が OFF だと分かったら、配膳の場所にする(起動のときの1回だけ)。
-  const [checkStartStocktake, setCheckStartStocktake] = useState(startPage === 'stocktake');
-  if (checkStartStocktake && (!stocktake || stocktakeEnabled.enabled !== undefined)) {
-    setCheckStartStocktake(false);
-    if (stocktake && stocktakeEnabled.enabled === false) setView('haizen');
-  }
   useEffect(() => {
     if (!targetError) return;
     const timer = window.setTimeout(() => setTargetError(undefined), 1500);

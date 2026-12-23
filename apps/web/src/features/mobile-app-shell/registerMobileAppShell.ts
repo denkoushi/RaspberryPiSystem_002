@@ -1,5 +1,6 @@
 import { readProductionBuildConfig } from '../../config/productionBuildConfig';
 import { isKioskOfflineShellTerminal } from '../kiosk/offlineShell/registerKioskOfflineShell';
+import { tabletInspectionList } from '../part-measurement/selfInspectionTabletPath';
 
 let registrationRequested = false;
 let persistenceRequested = false;
@@ -43,7 +44,7 @@ export function isOfflineMobileAppShell(pathname: string): boolean {
 export function registerMobileAppShell(pathname: string): void {
   if (readProductionBuildConfig().isDevelopment) return;
   // 自主検査の一覧は開始ページにできるので、/kiosk/viewer を通らない起動がある。
-  if ((isKioskViewerPath(pathname) || /^\/kiosk\/viewer\/self-inspection\/?$/.test(pathname)) && typeof indexedDB !== 'undefined' && !inspectionDrawingResumeRequested) {
+  if ((isKioskViewerPath(pathname) || pathname === tabletInspectionList || pathname === `${tabletInspectionList}/`) && typeof indexedDB !== 'undefined' && !inspectionDrawingResumeRequested) {
     inspectionDrawingResumeRequested = true;
     // Android opens the viewer after restart, before the user visits the editor.
     void import('../part-measurement/inspection-drawing/tabletInspectionDrawingOutbox')

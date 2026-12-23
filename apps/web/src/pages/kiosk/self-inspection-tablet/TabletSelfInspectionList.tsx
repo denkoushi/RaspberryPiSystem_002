@@ -2,9 +2,12 @@
 import { MANUFACTURING_ORDER_DIGIT_LENGTH, normalizeManufacturingOrderScanText } from '@raspi-system/shared-types';
 import { useEffect, useMemo, useState } from 'react';
 
+import { useKioskConfig } from '../../../api/hooks/kiosk';
+import { useDeployStatus } from '../../../api/hooks/system';
 import { BarcodeScanModal, KIOSK_STANDARD_BARCODE_SCAN_SESSION } from '../../../features/barcode-scan';
 import { BARCODE_FORMAT_PRESET_ONE_DIMENSIONAL_CORE } from '../../../features/barcode-scan/formatPresets';
 import { normalizeMachineName } from '../../../features/kiosk/productionSchedule/machineName';
+import { useKioskSeamlessWebUpdate } from '../../../features/kiosk/useKioskSeamlessWebUpdate';
 import { ViewerStartPageButton } from '../../../features/kiosk/viewer/ViewerStartPageButton';
 import { HaizenIcon } from '../../../features/mobile-placement/haizen/HaizenIcon';
 import { useTabletDrawingRotation } from '../../../features/part-measurement/inspection-drawing/tabletInspectionDrawingRoutes';
@@ -67,6 +70,10 @@ export default function TabletSelfInspectionList({ plant, setPlant }: {
   setPlant: ReturnType<typeof useKioskPlant>[1];
 }) {
   useTabletDrawingRotation();
+  // 開始ページにすると ViewerRoot を通らないので、端末の最終接続時刻の記録と新しい版への更新をここでも行う。
+  useKioskConfig({ notifyOnChangeProps: [] });
+  const { data: deployStatus } = useDeployStatus();
+  useKioskSeamlessWebUpdate(window.location.pathname, deployStatus === undefined || deployStatus.isMaintenance, false);
   const list = useSelfInspectionList(plant, tabletInspectionPath);
   const [keys, showKeys] = useState(false);
   const [camera, setCamera] = useState(false);

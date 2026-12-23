@@ -34,9 +34,9 @@ if (root) {
   // React の外で1回だけ判定する(StrictMode の二重実行を受けないように)。
   const startPage = isViewer ? claimViewerLaunch() : undefined;
   const loadApp = () => import('./App').then(({ AppRoot }) => <AppRoot />);
-  const loadRoot = !isViewer ? loadApp()
-    : startPage === 'selfInspection' ? replaceUrlWithSelfInspection().then(loadApp)
-      : import('./viewer/ViewerRoot').then(({ ViewerRoot }) => <ViewerRoot startPage={startPage} />);
+  if (startPage === 'selfInspection') replaceUrlWithSelfInspection();
+  const loadRoot = !isViewer || startPage === 'selfInspection' ? loadApp()
+    : import('./viewer/ViewerRoot').then(({ ViewerRoot }) => <ViewerRoot startPage={startPage} />);
   const reactRoot = ReactDOM.createRoot(root);
   const renderRoot = (node: React.ReactNode) => reactRoot.render(
     <AppErrorBoundary>

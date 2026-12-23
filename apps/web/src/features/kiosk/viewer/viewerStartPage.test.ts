@@ -5,14 +5,18 @@ import { claimViewerLaunch, replaceUrlWithSelfInspection, saveViewerStartPage } 
 beforeEach(() => { localStorage.clear(); sessionStorage.clear(); });
 afterEach(() => { vi.restoreAllMocks(); vi.unstubAllGlobals(); });
 
-it('returns the start page only for the first load of the tab', () => {
+it.each(['pointerdown', 'keydown'])('returns the start page until the first %s of the tab', (input) => {
   saveViewerStartPage('history');
   expect(claimViewerLaunch()).toBe('history');
+  // 触る前の自動の読み直し
+  expect(claimViewerLaunch()).toBe('history');
+  window.dispatchEvent(new Event(input));
   expect(claimViewerLaunch()).toBeUndefined();
 });
 
 it('marks the launch even without a start page', () => {
   expect(claimViewerLaunch()).toBe('haizen');
+  window.dispatchEvent(new Event('pointerdown'));
   saveViewerStartPage('history');
   expect(claimViewerLaunch()).toBeUndefined();
 });
@@ -29,9 +33,9 @@ it.each(['getItem', 'setItem'])('does not move when sessionStorage.%s fails', (m
   expect(claimViewerLaunch()).toBeUndefined();
 });
 
-it('rewrites the URL to the self inspection list, keeping the search and hash', async () => {
+it('rewrites the URL to the self inspection list, keeping the search and hash', () => {
   window.history.replaceState(null, '', '/kiosk/viewer?clientKey=a#b');
-  await replaceUrlWithSelfInspection();
+  replaceUrlWithSelfInspection();
   expect(window.location.pathname + window.location.search + window.location.hash).toBe('/kiosk/viewer/self-inspection?clientKey=a#b');
   window.history.replaceState(null, '', '/');
 });

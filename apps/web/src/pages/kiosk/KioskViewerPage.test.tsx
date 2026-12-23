@@ -1028,11 +1028,11 @@ describe('KioskViewerPage start page', () => {
     expect(screen.getByRole('button', { name: '棚卸' })).toHaveAttribute('aria-pressed', 'true');
   });
 
-  it('falls back to the shelf list when the stocktake is disabled', async () => {
+  it('stays on the stocktake when it is disabled', async () => {
     vi.mocked(api.get).mockResolvedValue({ data: { targets: [], completed: 0, enabled: false, mailDomain: null } });
     open('stocktake');
-    await waitFor(() => expect(screen.getByRole('button', { name: '配膳の場所' })).toHaveAttribute('aria-pressed', 'true'));
-    fireEvent.click(screen.getByRole('button', { name: '棚卸' }));
+    await waitFor(() => expect(screen.getByRole('button', { name: '有効' })).toBeEnabled());
+    expect(screen.getByRole('button', { name: '有効' })).toHaveAttribute('aria-pressed', 'false');
     expect(screen.getByRole('button', { name: '棚卸' })).toHaveAttribute('aria-pressed', 'true');
   });
 
