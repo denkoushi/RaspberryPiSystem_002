@@ -127,6 +127,8 @@ RUN echo "apt refresh ${APT_CACHE_BUST}" \
   && python3 -m pip install --no-cache-dir --break-system-packages "protobuf>=6.33.5,<7" "pillow>=13.0.0,<14" "lxml>=6.1.0,<7" \
   # Keep oauthlib (pulled in by ndlocr-lite's GUI dependency flet) on the CVE-2026-49272 fix; the API uses the CLI only.
   && python3 -m pip install --no-cache-dir --break-system-packages "oauthlib>=4.0.0,<5" \
+  # ndlocr-lite pins pypdf 6.21.4 for its GUI only; the CLI never imports it. Keep it on the CVE-2026-150312 fix.
+  && python3 -m pip install --no-cache-dir --break-system-packages "pypdf>=7.2.0,<8" \
   && python3 -m pip install --no-cache-dir --break-system-packages "rapidocr==3.8.4" "onnxruntime==1.20.1" \
   # Bundled package test suites are never imported at runtime; dropping them keeps the image within its budget.
   && find /usr/local/lib/python3*/dist-packages -depth -type d -name tests -exec rm -rf {} + \
@@ -142,6 +144,7 @@ RUN echo "apt refresh ${APT_CACHE_BUST}" \
   && rm -rf /tmp/ndl-model-cache /tmp/ndl-warmup.png /tmp/ndl-warmup-out \
   && python3 -c "from rapidocr import RapidOCR; print('rapidocr-ok')" \
   && python3 -c "import oauthlib; assert int(oauthlib.__version__.split('.')[0]) >= 4, oauthlib.__version__" \
+  && python3 -c "import pypdf; assert tuple(map(int, pypdf.__version__.split('.')[:2])) >= (7, 2), pypdf.__version__" \
   && apt-get purge -y python3-pip curl gpg \
   && apt-get autoremove -y \
   && rm -rf /var/lib/apt/lists/*
