@@ -39,6 +39,8 @@ import { boardHeaders, type BoardRequestId , ProductionSchedulePlant, GrindingPl
 
 import { api } from '../../http';
 
+import { resourceOrderBody } from './planning-board-resource-order';
+
 
 
 export async function getKioskGrindingPlanningBoardProcessChips(body: GrindingPlanningBoardProcessChipsRequest, scheduleSource?: GrindingPlanningBoardScheduleSource) {
@@ -187,7 +189,7 @@ export async function updateKioskGrindingPlanningBoardResourceOrder(payload: Gri
 
 export async function updateKioskGrindingPlanningBoardResourceMove(payload: GrindingPlanningBoardResourceMoveRequest, operationId?: BoardRequestId) {
   const { data } = await api.put<GrindingPlanningBoardResourceMoveResponse>(
-    '/kiosk/production-schedule/grinding-planning-board/resource-move', payload,
+    '/kiosk/production-schedule/grinding-planning-board/resource-move', resourceOrderBody(payload),
     ...(operationId === undefined ? [] : [boardHeaders(operationId)])
   );
   return data;
@@ -196,7 +198,7 @@ export async function updateKioskGrindingPlanningBoardResourceMove(payload: Grin
 export async function updateKioskGrindingPlanningBoardResourceOrderBulk(payload: GrindingPlanningBoardResourceOrderBulkRequest, operationId?: BoardRequestId) {
   const { data } = await api.put<GrindingPlanningBoardResourceOrderResponse>(
     '/kiosk/production-schedule/grinding-planning-board/resource-order/bulk',
-    payload,
+    resourceOrderBody(payload),
     ...(operationId === undefined ? [] : [boardHeaders(operationId)])
   );
   return data;

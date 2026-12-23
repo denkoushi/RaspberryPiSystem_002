@@ -77,6 +77,9 @@ import {
 import { grindingPlanningBoardCategorySchema, type KioskRouteDeps } from './shared.js';
 import { TERMINAL_ROUTE_RATE_LIMIT } from '../../../lib/terminal-route-rate-limit.js';
 
+// An order of up to 10,000 bars does not fit Fastify's 1 MiB default.
+const RESOURCE_ORDER_BODY_LIMIT = 4 * 1024 * 1024;
+
 async function splitAfterSeibanSave(request: FastifyRequest, siteKey: string, actorClientDeviceId: string | undefined, fseibans: string[]) {
   if (!fseibans.length) return;
   try {
@@ -393,7 +396,7 @@ export async function registerProductionScheduleGrindingPlanningBoardRoute(
       (...args) => updateGrindingPlanningBoardResourceOrder({ siteKey: scope.siteKey, ...body }, ...args));
   });
 
-  app.put('/kiosk/production-schedule/grinding-planning-board/resource-move', { config: { rateLimit: TERMINAL_ROUTE_RATE_LIMIT } }, async (request, reply) => {
+  app.put('/kiosk/production-schedule/grinding-planning-board/resource-move', { bodyLimit: RESOURCE_ORDER_BODY_LIMIT, config: { rateLimit: TERMINAL_ROUTE_RATE_LIMIT } }, async (request, reply) => {
     const { clientDevice } = await deps.requireClientDevice(request.headers['x-client-key']);
     const scope = deps.resolveLocationScopeContext(clientDevice);
     const body = resourceMoveBodySchema.parse(request.body);
@@ -401,7 +404,7 @@ export async function registerProductionScheduleGrindingPlanningBoardRoute(
       (...args) => updateGrindingPlanningBoardResourceMove({ siteKey: scope.siteKey, ...body }, ...args));
   });
 
-  app.put('/kiosk/production-schedule/grinding-planning-board/resource-order/bulk', { config: { rateLimit: TERMINAL_ROUTE_RATE_LIMIT } }, async (request, reply) => {
+  app.put('/kiosk/production-schedule/grinding-planning-board/resource-order/bulk', { bodyLimit: RESOURCE_ORDER_BODY_LIMIT, config: { rateLimit: TERMINAL_ROUTE_RATE_LIMIT } }, async (request, reply) => {
     const { clientDevice } = await deps.requireClientDevice(request.headers['x-client-key']);
     const scope = deps.resolveLocationScopeContext(clientDevice);
     const body = resourceOrderBulkBodySchema.parse(request.body);

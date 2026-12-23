@@ -1,4 +1,4 @@
-import { isEnteredPlanningBoardBar } from '@raspi-system/shared-types';
+import { GRINDING_PLANNING_BOARD_OVERRIDE_ITEM_LIMIT, isEnteredPlanningBoardBar } from '@raspi-system/shared-types';
 
 import { planningBoardLaneOrder } from './gantt/planningBoardAutoOrder';
 import { planEnteredOrder } from './gantt/planningBoardEnteredOrder';
@@ -50,7 +50,7 @@ export function planningBoardEnteredOrderActions({ only, sourceRevision, disable
       return item.standardHoursMissing || hasPendingSeiban(item.fseiban, true) ||
         (resource !== undefined && !canMoveResource(item, resource ?? item.originalResourceCd ?? ''));
     });
-    if (patches.length > 2000 || members.length !== patches.length || invalid) {
+    if (patches.length > GRINDING_PLANNING_BOARD_OVERRIDE_ITEM_LIMIT || members.length !== patches.length || invalid) {
       notify('対象の片を更新できません。表示を確認してください。', 'error');
       return false;
     }
