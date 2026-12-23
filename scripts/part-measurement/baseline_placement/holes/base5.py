@@ -1,4 +1,4 @@
-import sys,re,collections;import numpy as np;sys.path.insert(0,'.')
+import sys,re,collections;import numpy as np
 from common import *
 from base import jis_m,gd_val
 from outer import outer,dims
@@ -105,12 +105,12 @@ def baseline(k,img):
     for key in [q for q in FT if any(q!=r and q[1]==r[1] and r[0].endswith(q[0]) for r in FT)]: del FT[key]   # 「95F7」の一部だけ読んだ「5F7」は除く
     for (dv,fc),L in FT.items():
         u,t=max(L,key=lambda a:len(a[1])); cx,cy=_c(u); d=float(dv)
-        tm=re.search(r'\+0?[.:]?(\d{2,3})',t[len(dv)+len(fc):])
-        hi=d
+        lo=hi=None   # 許容差が読めなければ空のままにして、人が入れる
         for v in [t]+[w['text'].replace(' ','') for w in dj['text'] if w is not u and abs(_c(w)[1]-cy)<0.012 and 0<_c(w)[0]-cx<0.08]:
-            mm=re.search(r'\+0?[.:,](\d{2,3})',v)
-            if mm: hi=d+float('0.'+mm.group(1)); break
-        M.append(dict(kind='はめあい',lab='はめあい径',why=f'はめあい径 φ{dv}{fc}' + (f' +{hi-d:.3f}' if hi>d else ''),x=cx,y=cy,nom=d,lo=d,hi=hi))
+            mm=[float('0.'+q) for q in re.findall(r'\+0?[.:,](\d{2,3})',v)]
+            if mm and fc[0]=='H': lo,hi=d,d+mm[0]; break   # 下の許容差が0なのは H だけ
+            if len(mm)>1: lo,hi=d+min(mm),d+max(mm); break
+        M.append(dict(kind='はめあい',lab='はめあい径',why=f'はめあい径 φ{dv}{fc}' + (f' +{hi-d:.3f}' if hi is not None else ''),x=cx,y=cy,nom=d,lo=lo,hi=hi))
         dep=None
         dm=re.search(r'深[サさ]?(\d+(?:\.\d+)?)',t)
         if dm: dep=(float(dm.group(1)),cx,cy)
@@ -260,6 +260,7 @@ def baseline(k,img):
         if best: PA.setdefault(best[1],[]).append(y)
     # 寸法線が読めず、ピッチが数字だけ残っているとき: 個数 n の穴に、同じ値の寸法がちょうど n-1 個一列に並んでいれば、それがピッチ
     _dm=[d for d in DM[k][2]['dimensions'] if d.get('kind')=='len' and d.get('nominal')]
+    _open=[CNT.get(s) for s in grp if s not in PA and s not in PCD]
     for s0 in grp:
         n=CNT.get(s0)
         if s0 in PA or s0 in PCD or not n or n<3: continue
@@ -269,9 +270,9 @@ def baseline(k,img):
             for o,a,b in (('H','yRatio','xRatio'),('V','xRatio','yRatio')):
                 row=[d for d in same if abs(d[a]-same[0][a])<0.006]
                 if len(row)==len(same)==n-1: hit.append((v,o,row))
-        if len(hit)==1:
+        if len(hit)==1 and _open.count(n)==1:   # 同じ個数の穴がほかにもあれば、どちらの間隔か決められない
             v,o,row=hit[0]; d=row[0]
-            PA[s0]=[dict(o=o,value=float(v),text=str(d.get('text') or v),x=d['xRatio'],y=d['yRatio'])]
+            PA[s0]=[dict(why=f'{n}個の穴に対し、同じ寸法が{n-1}個並ぶ',o=o,value=float(v),text=str(d.get('text') or v),x=d['xRatio'],y=d['yRatio'])]
     _pa0={s for s,L in PA.items() if any(id(y) not in rd for y in L)}   # 読み取った穴だけで決まった間隔は数えない(同じ径でも、円周上の組と縦横に並ぶ組が別にあることがある)
     for v,y in _late:   # まだ間隔も PCD も無い穴のうち、PCD の文字に一番近い注記の穴(「等配」と書いたものを先に)
         c=[(s,x) for s,L in grp.items() for x,t,_ in L if s not in PCD and s not in _pa0 and v>2*_dn(s) and (x['xRatio']-y['x'])**2+(x['yRatio']-y['y'])**2<0.25**2]
@@ -289,7 +290,7 @@ def baseline(k,img):
             g=[y for y in PA.get(s,[]) if y['o']==o]
             if not g: continue
             y=max(g,key=lambda y:y['value'])
-            v=y['value']; M.append(dict(kind='ピッチ',lab=f'{kind}穴ピッチ {s}',why=f'{s} の{on}ピッチ {_num(y["text"])}(両端がこの径の穴の中心)',x=y['x'],y=y['y'],nom=v,lo=v-jis_m(v),hi=v+jis_m(v)))
+            v=y['value']; M.append(dict(kind='ピッチ',lab=f'{kind}穴ピッチ {s}',why=f'{s} の{on}ピッチ {_num(y["text"])}({y.get("why","両端がこの径の穴の中心")})',x=y['x'],y=y['y'],nom=v,lo=v-jis_m(v),hi=v+jis_m(v)))
         if s in PCD:
             v,y=PCD[s]; M.append(dict(kind='ピッチ',lab=f'{kind}穴ピッチ {s}',why=f'{s} の円周上の位置 PCD{v:g}',x=y['x'],y=y['y'],nom=v,lo=v-jis_m(v),hi=v+jis_m(v)))
     gs=[]; GM=[]

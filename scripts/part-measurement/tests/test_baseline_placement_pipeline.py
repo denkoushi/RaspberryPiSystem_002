@@ -23,6 +23,28 @@ print(json.dumps(place_marks(folder / 'sheet.png', folder=folder / 'marks', **da
 """
 
 
+RUN = """
+import json, sys
+from pathlib import Path
+from baseline_placement import pipeline
+sys.path.insert(0, str(pipeline.HERE / 'lines'))
+import ocr
+class NoText:
+    def text_rec(self, patches):
+        return [('', 0.0)] * len(patches), 0
+ocr.local_engine = NoText
+data = json.loads(sys.stdin.read())
+pipeline.MAX_CALLS = data['max_calls']
+folder = Path(data['folder'])
+def ask(state, paths):
+    assert all(Path(p).is_file() for p in paths)
+    if 'boxes' in state:
+        return {'views': [{'name': 'view', 'ids': [i]} for i in state['boxes']]}
+    return data['reply']
+print(json.dumps(pipeline.run(folder / 'sheet.png', data['payload'], ask, folder, ocr=data['ocr'])))
+"""
+
+
 def dimension(texts, dimensions, value, line, centre, vertical=False):
     x, y = centre
     w, h = (10, 20) if vertical else (20, 10)
@@ -58,6 +80,58 @@ def test_places_the_overall_sizes_written_on_a_made_up_drawing(tmp_path):
     for p in proposals:
         assert p['lowerLimit'] < p['nominalValue'] < p['upperLimit']
         assert 0 < p['markerXRatio'] < 1 and 0 < p['markerYRatio'] < 1
+
+
+def read_made_up_drawing(tmp_path, reply, max_calls=48, turned=False):
+    """The whole calculation from the image; only the OCR and the LLM are stand-ins."""
+    cv2 = pytest.importorskip('cv2')
+    np = pytest.importorskip('numpy')
+    image = np.full((HEIGHT, WIDTH, 3), 255, np.uint8)
+    for x0, y0, x1, y1 in (FRONT, SIDE):
+        cv2.rectangle(image, (x0, y0), (x1, y1), (0, 0, 0), 4)
+        cv2.line(image, (x0, 400), (x0 + 100, 400), (0, 0, 0), 2)    # may be an edge: the LLM is asked
+    texts = []
+    for value, x0, x1 in ((120, 200, 800), (30, 1000, 1150)):
+        cv2.line(image, (x0, 220), (x1, 220), (0, 0, 0), 1)
+        for x, d in ((x0, 1), (x1, -1)):
+            cv2.line(image, (x, 210), (x, 290), (0, 0, 0), 1)
+            cv2.fillPoly(image, [np.array([[x, 220], [x + 16 * d, 216], [x + 16 * d, 224]])], (0, 0, 0))
+        centre = (x0 + x1) // 2
+        cv2.putText(image, str(value), (centre - 22, 212), 0, .8, (0, 0, 0), 2, cv2.LINE_AA)
+        quad = [[centre - 24, 192], [centre + 24, 192], [centre + 24, 214], [centre - 24, 214]]
+        texts.append({'text': str(value), 'score': .99, 'quad': quad, 'rotation': 0,
+                      'bounds': [*quad[0], *quad[2]], 'priority': 1.07})
+    if turned:    # the dimension map and the texts are in the coordinates of the stored pixels
+        from PIL import Image
+        exif = Image.Exif()
+        exif[0x0112] = 6
+        Image.fromarray(image).save(tmp_path / 'sheet.png', exif=exif)
+    else:
+        cv2.imwrite(str(tmp_path / 'sheet.png'), image)
+    data = {'folder': str(tmp_path), 'reply': reply, 'max_calls': max_calls, 'ocr': {'size': [WIDTH, HEIGHT], 'seconds': 0, 'text': texts},
+            'payload': {'image': {'width': WIDTH, 'height': HEIGHT}, 'dimensions': []}}
+    done = subprocess.run([sys.executable, '-c', RUN], input=json.dumps(data), capture_output=True, text=True,
+                          env={**os.environ, 'PYTHONPATH': str(PACKAGE)}, check=False)
+    assert done.returncode == 0, done.stderr
+    return json.loads(done.stdout.splitlines()[-1])
+
+
+@pytest.mark.parametrize('reply,invalid,turned', [
+    ({'use': []}, False, False), ({'use': []}, False, True), ({'use': [999]}, True, False)])
+def test_reads_the_lines_and_the_outline_from_the_pixels(tmp_path, reply, invalid, turned):
+    result = read_made_up_drawing(tmp_path, reply, turned=turned)
+    assert ('全幅', 120) in {(p['measurementLabel'], p['nominalValue']) for p in result['proposals']}
+    assert [view['closed'] for view in result['evidence']['views']] == [True, True]
+    for box, drawn in zip(sorted(result['evidence']['outlineBoxes']), (FRONT, SIDE)):
+        assert all(abs(a - b) <= 6 for a, b in zip(box, drawn))
+    assert bool(result['evidence']['invalidReplies']) is invalid
+
+
+def test_an_unreadable_view_does_not_cost_the_other_marks(tmp_path):
+    result = read_made_up_drawing(tmp_path, {'use': []}, max_calls=1)
+    assert [view['closed'] for view in result['evidence']['views']] == [False, False]
+    assert all('calls' in view['note'] for view in result['evidence']['views'])
+    assert ('全幅', 120) in {(p['measurementLabel'], p['nominalValue']) for p in result['proposals']}
 
 
 def test_labels_follow_the_names_of_the_registration_screen():
