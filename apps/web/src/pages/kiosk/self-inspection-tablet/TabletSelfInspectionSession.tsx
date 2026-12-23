@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { useParams } from 'react-router-dom';
 
 import { ConfirmDialog } from '../../../components/ui/ConfirmDialog';
+import { useBackNavigationGuard } from '../../../features/navigation/useBackNavigationGuard';
 import { useTabletDrawingRotation } from '../../../features/part-measurement/inspection-drawing/tabletInspectionDrawingRoutes';
 import { SelfInspectionAutosaveBadge } from '../../../features/part-measurement/SelfInspectionAutosaveBadge';
 import { listSelfInspectionEntrySlots } from '../../../features/part-measurement/selfInspectionEntrySlots';
@@ -14,6 +15,7 @@ import { KIOSK_DRAWING_EDITOR_DISPLAY_WIDTH } from '../../../features/part-measu
 import { useSelfInspectionSessionActions } from '../useSelfInspectionSessionActions';
 import { useSelfInspectionSessionContext } from '../useSelfInspectionSessionContext';
 
+import { TabletLeaveDialog } from './TabletLeaveDialog';
 import { TabletMeasurementInput } from './TabletMeasurementInput';
 import { TabletPointList } from './TabletPointList';
 import { TabletSessionDrawing } from './TabletSessionDrawing';
@@ -35,7 +37,9 @@ function Session() {
   const { selectedPoint: point, selectedItem: item, activeDraft } = actions;
   const actor = ctx.activeMeasurementActorAuthentication;
   const [menu, setMenu] = useState(false);
-  const [leaving, setLeaving] = useState(false);
+  // 確認を開いた時点の状態を持ち、保存中に見出しやボタンが変わらないようにする。target が null なら一覧。
+  const [leaving, setLeaving] = useState<{ target: number | null; saveable: boolean; editingSaved: boolean } | null>(null);
+  const [savingToLeave, setSavingToLeave] = useState(false);
   const [inputRevision, resetInput] = useState(0);
   const slots = useMemo(() => session ? listSelfInspectionEntrySlots(session) : [], [session]);
   const points = useMemo(() => session && activeDraft ? sortPointsByMarkerNoStable(activeDraft.points, session.template.items) : [],
@@ -46,6 +50,10 @@ function Session() {
 
   function selectSlot(next: number) {
     if (next !== index) ctx.flushAutosave();
+    moveToSlot(next);
+  }
+
+  function moveToSlot(next: number) {
     ctx.prepareAutoAdvanceToEntry(next);
     ctx.setSelectedEntryIndex(next);
     ctx.setActionError(null);
@@ -72,11 +80,27 @@ function Session() {
   // 確定済みの個体の修正は自動保存されないので、保存せずに離れる前に確かめる。
   const editingSaved = actions.hasUnsavedDraftChanges && (ctx.draftAutosaveStatus === 'unsynced' ||
     !!session?.entries.some(entry => entry.entryIndex === index && entry.persistenceStatus !== 'draft'));
-  const back = <button className="tsi-btn" onClick={() => {
+  const saveable = actions.saveActionState.enabled;
+  const confirmLeave = (target: number | null) => setLeaving({ target, saveable, editingSaved });
+  function leaveForList() {
     ctx.flushAutosave();
-    if (editingSaved) setLeaving(true);
+    if (saveable || editingSaved) confirmLeave(null);
     else ctx.navigate(tabletInspectionList);
-  }}>一覧へ</button>;
+  }
+  useBackNavigationGuard(saveable || editingSaved || !!leaving, () => {
+    if (!leaving) leaveForList();
+    return false;
+  });
+  // 一覧で端末の「戻る」を押したとき、離れたはずの入力画面へ戻らないよう履歴を置き換える。
+  const leaveConfirmed = () => ctx.navigate(tabletInspectionList, { replace: true });
+  async function saveAndLeave(target: number | null) {
+    setSavingToLeave(true);
+    // 失敗したら確認を閉じるだけで、今の件に留まってエラーを見せる。
+    await actions.persistCurrentEntry(() => target === null ? leaveConfirmed() : moveToSlot(target));
+    setSavingToLeave(false);
+    setLeaving(null);
+  }
+  const back = <button className="tsi-btn" onClick={leaveForList}>一覧へ</button>;
   if (!session || !ctx.isSessionIdentityReady || !activeDraft || !point || !item) {
     return <div className="tsi flex items-center gap-2">{back}{ctx.resolveError ?? ctx.sessionQuery.error?.message}</div>;
   }
@@ -110,7 +134,8 @@ function Session() {
       const filled = !!draft && !resolveCurrentEntryDraftSaveBlockReason(session, draft, ctx.outOfToleranceAcknowledgedByEntryIndex[entryIndex]);
       const done = saved && !(draft && actions.hasUnsavedDraftChanges && entryIndex === index) ? 'saved' : filled ? 'draft' : undefined;
       return <button key={entryIndex} aria-label={`${entryIndex + 1}件目`} data-done={done}
-        aria-pressed={index === entryIndex} onClick={() => selectSlot(entryIndex)}>{entryIndex + 1}</button>;
+        aria-pressed={index === entryIndex}
+        onClick={() => entryIndex !== index && saveable ? confirmLeave(entryIndex) : selectSlot(entryIndex)}>{entryIndex + 1}</button>;
     })}
     {first + 5 < slots.length && <button aria-label="次へ" onClick={() => setFirst(first + 5)}>›</button>}
   </div>;
@@ -165,9 +190,13 @@ function Session() {
         if (session.completedAt && !completedReset) ctx.setResetPhase('completed');
         else void actions.runSessionReset(completedReset);
       }} />
-    <ConfirmDialog isOpen={leaving} title="保存していない入力があります" tone="danger"
-      cancelLabel="戻る" confirmLabel="保存せずに一覧へ"
-      onCancel={() => setLeaving(false)} onConfirm={() => ctx.navigate(tabletInspectionList)} />
+    {leaving && <TabletLeaveDialog destination={leaving.target === null ? '一覧へ' : `${leaving.target + 1}件目へ`}
+      saveable={leaving.saveable} discardsValues={leaving.editingSaved && leaving.target === null} saving={savingToLeave}
+      onCancel={() => setLeaving(null)} onDiscard={() => {
+        setLeaving(null);
+        if (leaving.target === null) leaveConfirmed();
+        else selectSlot(leaving.target);
+      }} onSave={() => void saveAndLeave(leaving.target)} />}
     <ConfirmDialog isOpen={!!pending} title="公差外の測定値です"
       description={pending ? `測定値 ${pending.value} は合格範囲外です。再入力するか、公差外のまま次へ進みます。` : undefined}
       cancelLabel="再入力" confirmLabel="公差外のまま進む" tone="danger"

@@ -2,10 +2,11 @@ import { webcrypto } from 'node:crypto';
 
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import { MemoryRouter, Route, Routes } from 'react-router-dom';
+import { BrowserRouter, MemoryRouter, Route, Routes } from 'react-router-dom';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
 import { useKioskPlant } from '../../../features/kiosk/plant/useKioskPlant';
+import { installPopStateGuards } from '../../../features/navigation/popStateGuards';
 import { kioskSelfInspectionSessionPath } from '../../../features/part-measurement/selfInspectionRoutes';
 import { tabletInspectionList } from '../../../features/part-measurement/selfInspectionTabletRoutes';
 
@@ -15,6 +16,9 @@ import TabletSelfInspectionRoutes from './TabletSelfInspectionRoutes';
 import TabletSelfInspectionSession from './TabletSelfInspectionSession';
 
 import type { PartMeasurementTemplateItemDto } from '../../../features/part-measurement/types';
+
+// 本番(main.tsx)と同じく、BrowserRouter より先に登録する。
+installPopStateGuards();
 
 const scan = vi.hoisted(() => ({ text: 'MO:２４１２２１０００９' }));
 const api = vi.hoisted(() => ({
@@ -300,6 +304,7 @@ it('名前確認で返された作業者を表示して入力を許可し、件�
   expect(button('1件目')).toHaveAttribute('aria-pressed', 'true');
   expect(button('1件目')).toHaveAttribute('data-done', 'draft');
   press('2件目');
+  press('保存せずに2件目へ');
   expect(button('入力を保存')).toBeDisabled();
   expect(button('自主検査を完了')).toBeDisabled();
   expect(api.authenticate).not.toHaveBeenCalled();
@@ -372,6 +377,93 @@ it('「入力を保存」が失敗したらその件に留まり、成功した�
   expect(button('1件目')).toHaveAttribute('aria-pressed', 'true');
   press('入力を保存');
   await waitFor(() => expect(button('2件目')).toHaveAttribute('aria-pressed', 'true'));
+});
+
+async function fillAllPoints() {
+  fireEvent.click(await screen.findByRole('button', { name: '田中' }));
+  await screen.findByText(/ · 田中/);
+  press('候補');
+  press('10.00');
+  await screen.findByText(/^下書き 自動保存済/);
+}
+const listField = () => screen.queryByPlaceholderText('製造order・製番・品番');
+
+it('全点入力して「一覧へ」は確認し、「戻る」で留まり、「保存せずに一覧へ」は保存せずに移る', async () => {
+  mount(`${tabletInspectionList}/sessions/one`);
+  await fillAllPoints();
+  press('一覧へ');
+  expect(screen.getByRole('dialog', { name: '入力を保存していません' })).toBeInTheDocument();
+  press('戻る');
+  expect(screen.queryByRole('dialog')).toBeNull();
+  expect(listField()).toBeNull();
+  press('一覧へ');
+  press('保存せずに一覧へ');
+  expect(listField()).toBeInTheDocument();
+  expect(api.update).not.toHaveBeenCalled();
+});
+
+it('「保存して一覧へ」は失敗したら留まってエラーを出し、成功したら一覧へ移る', async () => {
+  api.update.mockRejectedValueOnce(new Error('offline'));
+  api.update.mockResolvedValue({ ...draft, persistenceStatus: 'confirmed' });
+  mount(`${tabletInspectionList}/sessions/one`);
+  await fillAllPoints();
+  press('一覧へ');
+  press('保存して一覧へ');
+  expect(await screen.findByRole('alert')).toBeInTheDocument();
+  expect(screen.queryByRole('dialog')).toBeNull();
+  expect(button('1件目')).toHaveAttribute('aria-pressed', 'true');
+  press('一覧へ');
+  press('保存して一覧へ');
+  await waitFor(() => expect(listField()).toBeInTheDocument());
+  expect(api.update).toHaveBeenCalledTimes(2);
+});
+
+it('「保存して3件目へ」は次の件ではなく押した件へ移る', async () => {
+  api.update.mockResolvedValue({ ...draft, persistenceStatus: 'confirmed' });
+  mount(`${tabletInspectionList}/sessions/one`);
+  await fillAllPoints();
+  press('3件目');
+  press('保存して3件目へ');
+  await waitFor(() => expect(button('3件目')).toHaveAttribute('aria-pressed', 'true'));
+  expect(screen.queryByRole('dialog')).toBeNull();
+  expect(api.update).toHaveBeenCalledTimes(1);
+});
+
+it('未入力の点が残るときは、件の番号も「一覧へ」も確認せずに移る', async () => {
+  api.detail.mockResolvedValue({ ...session, template: { ...session.template, items: [item, { ...item, id: 'p2', displayMarker: '2', sortOrder: 1 }] } });
+  mount(`${tabletInspectionList}/sessions/one`);
+  await fillAllPoints();
+  press('2件目');
+  expect(screen.queryByRole('dialog')).toBeNull();
+  expect(button('2件目')).toHaveAttribute('aria-pressed', 'true');
+  press('1件目');
+  expect(button('No.1 10.00')).toBeInTheDocument();
+  press('一覧へ');
+  expect(listField()).toBeInTheDocument();
+});
+
+it('全点入力後の端末の「戻る」は確認を出して画面に留まる', async () => {
+  const { state } = window.history;
+  const url = window.location.href;
+  window.history.replaceState({ idx: 0 }, '', tabletInspectionList);
+  const view = render(<QueryClientProvider client={new QueryClient()}><BrowserRouter>
+    <Routes>
+      <Route path={tabletInspectionList} element={<List />} />
+      <Route path={`${tabletInspectionList}/sessions/:sessionId`} element={<TabletSelfInspectionSession />} />
+    </Routes>
+  </BrowserRouter></QueryClientProvider>);
+  try {
+    fireEvent.click(await screen.findByRole('button', { name: /2412210009/ }));
+    await fillAllPoints();
+    window.history.back();
+    expect(await screen.findByRole('dialog', { name: '入力を保存していません' })).toBeInTheDocument();
+    await waitFor(() => expect(window.location.pathname).toBe(`${tabletInspectionList}/sessions/one`));
+    press('保存せずに一覧へ');
+    expect(listField()).toBeInTheDocument();
+  } finally {
+    view.unmount();
+    window.history.replaceState(state, '', url);
+  }
 });
 
 it('名前確認が拒否されたら作業者の選択を残し、入力・保存・完了を許可しない', async () => {
@@ -515,6 +607,7 @@ it('保存済み個体の応答待ちでも画面と作業者、下書き、選�
   press('候補');
   press('10.00');
   press('2件目');
+  press('保存せずに2件目へ');
   expect(button('2件目')).toHaveAttribute('aria-pressed', 'true');
   expect(button('1件目')).toHaveAttribute('data-done', 'draft');
   expect(screen.getByText(/ · 田中/)).toBeInTheDocument();
