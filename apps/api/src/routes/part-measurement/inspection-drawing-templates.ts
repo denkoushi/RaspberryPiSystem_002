@@ -30,6 +30,7 @@ import {
   addInspectionDrawingTemplateGroupResourcesBodySchema,
   createInspectionDrawingEvaluationTemplateBodySchema,
   reviseTemplateBodySchema,
+  reviseTemplateGroupBodySchema,
   changeInspectionDrawingTemplateProcessGroupBodySchema,
   inspectionDrawingFhincdCandidatesQuerySchema,
   kioskInspectionDrawingTemplatesQuerySchema,
@@ -96,7 +97,7 @@ export function registerInspectionDrawingTemplateRoutes(app: FastifyInstance, de
       { preHandler: allowWriteKiosk },
       async (request) => {
         const params = z.object({ id: z.string().guid() }).parse(request.params);
-        const body = reviseTemplateBodySchema.parse(request.body);
+        const body = reviseTemplateGroupBodySchema.parse(request.body);
         if (body.placementFeedback) await assertFeedbackClient(request.headers['x-client-key']);
         const selfInspectionPatch = selfInspectionPatchFromReviseBody(body);
         const result = await templateService.reviseInspectionDrawingTemplateSiblingGroup(params.id, {

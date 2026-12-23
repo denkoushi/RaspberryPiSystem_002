@@ -119,6 +119,8 @@ export function useInspectionDrawingPlacementProposals({
   const runId = savedRunId ?? query.data?.runId ?? restoredRunId;
   const tracking = useMemo(() => runId && visualTemplateId ? { runId, visualTemplateId, processGroup } : undefined,
     [runId, visualTemplateId, processGroup]);
+  // A saved or restored run can differ from the run (or sibling drawing) whose proposals are on screen.
+  const proposalTracking = tracking && data?.runId === tracking.runId ? tracking : undefined;
   const observed = useRef(new Set<string>());
   useEffect(() => {
     const retry = () => { void retryPlacementEvents(clientKey); };
@@ -131,7 +133,7 @@ export function useInspectionDrawingPlacementProposals({
     const key = tracking.runId + ':' + processGroup;
     const first = !observed.current.has(key);
     observed.current.add(key);
-    const shown = markersVisible ? proposals.filter(({ id }) => {
+    const shown = markersVisible && proposalTracking ? proposals.filter(({ id }) => {
       const marker = key + ':' + id;
       if (observed.current.has(marker)) return false;
       observed.current.add(marker);
@@ -141,7 +143,7 @@ export function useInspectionDrawingPlacementProposals({
       ...(first ? [{ eventKey: createHaizenClientRecordId(), action: 'OPENED' as const }] : []),
       ...shown.map(({ id }) => ({ eventKey: createHaizenClientRecordId(), action: 'SHOWN' as const, proposalId: id }))
     ]);
-  }, [tracking, clientKey, data, processGroup, markersVisible, proposals]);
+  }, [tracking, proposalTracking, clientKey, data, processGroup, markersVisible, proposals]);
 
   const discard = (removed: InspectionDrawingPoint[]) => {
     for (const { placementOrigin, pendingApproval, placedDuring } of removed) {
@@ -236,9 +238,9 @@ export function useInspectionDrawingPlacementProposals({
       // Keep the saved point and the human-approved position identical.
       point.xRatio = position?.xRatio ?? row.markerXRatio;
       point.yRatio = position?.yRatio ?? row.markerYRatio;
-      if (tracking) {
+      if (proposalTracking) {
         point.placementOrigin = { pointKey: createHaizenClientRecordId(), proposalId: row.id };
-        point.placedDuring = tracking;
+        point.placedDuring = proposalTracking;
         point.pendingApproval = { xRatio: point.xRatio, yRatio: point.yRatio };
       } else if (!('reason' in row)) pending[row.id] = point.id;
       next.push(point);
@@ -255,8 +257,8 @@ export function useInspectionDrawingPlacementProposals({
     setSession((previous) => ({ ...previous, dismissed: [...previous.dismissed, row.id], selectedId: null }));
     const commit = () => {
       if ('reason' in row) return;
-      if (tracking) {
-        recordPlacementEvents(tracking, clientKey, [{ action: 'REJECTED', eventKey: createHaizenClientRecordId(), proposalId: row.id }]);
+      if (proposalTracking) {
+        recordPlacementEvents(proposalTracking, clientKey, [{ action: 'REJECTED', eventKey: createHaizenClientRecordId(), proposalId: row.id }]);
         return;
       }
       void postInspectionDrawingPlacementDecisions(visualTemplateId, { rejectedIds: [row.id], processGroup }, clientKey)

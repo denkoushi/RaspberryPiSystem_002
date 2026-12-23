@@ -37,7 +37,7 @@ const response: DrawingPlacementResponse = {
   unplaced: [{ ...first, id: 'unplaced-1', nominalValue: 30, reason: 'no-candidate' }]
 };
 
-function setup(enabled = true) {
+function setup(enabled = true, tracked: Pick<Parameters<typeof useInspectionDrawingPlacementProposals>[0], 'savedRunId' | 'restoredSession'> = {}) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   const onPlaceMode = vi.fn();
   const onSelectPoint = vi.fn();
@@ -48,7 +48,7 @@ function setup(enabled = true) {
     const [points, setPoints] = useState<InspectionDrawingPoint[]>([]);
     const placement = useInspectionDrawingPlacementProposals({
       visualTemplateId: id, processGroup, enabled: editable, clientKey: 'kiosk-key',
-      points, selectedPointId: null, onPointsChange: setPoints, onPlaceMode, onSelectPoint
+      points, selectedPointId: null, onPointsChange: setPoints, onPlaceMode, onSelectPoint, ...tracked
     });
     const save = async () => {
       // Same save contract as the page: only points, then notify after success.
@@ -98,6 +98,24 @@ describe('useInspectionDrawingPlacementProposals', () => {
     await act(async () => { await retryPlacementEvents('kiosk-key'); });
     await act(async () => { await retryPlacementEvents('kiosk-key'); });
     expect(post).toHaveBeenCalledOnce();
+  });
+
+  it.each([
+    ['a restored draft with sibling proposals', { restoredSession: { runId: 'run-old', visualTemplateId: 'visual-1', processGroup: 'cutting' as const } }, undefined],
+    ['a saved template with a newer run', { savedRunId: 'run-old' }, 'run-new']
+  ])('never attributes proposals to another run: %s', async (_name, tracked, runId) => {
+    vi.mocked(getInspectionDrawingPlacementProposals).mockResolvedValue({ ...response, runId });
+    const { result } = setup(true, tracked);
+    await waitFor(() => expect(result.current.placement.proposals).toHaveLength(2));
+    expect(result.current.placement.tracking?.runId).toBe('run-old');
+    act(() => result.current.placement.approve(first));
+    expect(result.current.points[0].placementOrigin).toBeUndefined();
+    act(() => result.current.placement.reject(result.current.placement.proposals[0]));
+    await act(() => result.current.save());
+    const bodies = vi.mocked(postInspectionDrawingPlacementDecisions).mock.calls.map(([, body]) => body);
+    expect(bodies).toContainEqual({ processGroup: 'cutting', rejectedIds: ['proposal-2'] });
+    expect(bodies).toContainEqual(expect.objectContaining({ approvedIds: [first.id] }));
+    expect(JSON.stringify(bodies)).not.toMatch(/SHOWN|REJECTED/);
   });
 
   it('keeps identical proposals distinct during batch approval, edits and deletion', async () => {

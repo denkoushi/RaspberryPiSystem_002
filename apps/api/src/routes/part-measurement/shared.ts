@@ -235,9 +235,7 @@ export const reviseTemplateBodySchema = z
     selfInspectionMode: selfInspectionModeSchema.optional(),
     selfInspectionFixedCount: z.number().int().min(1).max(2000).optional().nullable(),
     selfInspectionSampleSize: z.number().int().min(1).max(2000).optional().nullable(),
-    detachFromSiblingGroup: z.boolean().optional(),
-    /** 兄弟グループの一括改版で、編集の元にした版 */
-    sourceTemplateId: z.string().guid().optional()
+    detachFromSiblingGroup: z.boolean().optional()
   })
   .superRefine((val, ctx) => {
     if (val.candidateFhinmei !== undefined && val.candidateFhinmei !== null) {
@@ -254,6 +252,11 @@ export const reviseTemplateBodySchema = z
       refineSelfInspectionConfig(val, ctx);
     }
   });
+
+/** 兄弟グループの一括改版。sourceTemplateId は編集の元にした版 */
+export const reviseTemplateGroupBodySchema = reviseTemplateBodySchema.safeExtend({
+  sourceTemplateId: z.string().guid().optional()
+});
 
 /** 候補テンプレを日程の FIHNCD+工程+資源CD 用テンプレへ複製（既存 active があれば再利用） */
 export const cloneTemplateForScheduleBodySchema = z.object({
