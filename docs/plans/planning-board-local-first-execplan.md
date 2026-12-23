@@ -8,6 +8,18 @@
 
 この文書は `.agent/PLANS.md` に従い、進捗、発見、判断、結果を各段階で更新する。PR は個別にレビューして取り込む変更単位を指す。今回の実施範囲は計画作成と PR 1 のローカル実装・指定検証までである。
 
+## 2方式の共存で守る条件
+
+製番ボードを読む端末には、通常の端末と、端末設定の「圏外表示」（`planningBoardOfflineEnabled`）や「ローカル運用」（`localOperationEnabled`）を有効にした端末がある。同じ API を別々のコードで読むため、片方だけで確かめた変更はもう片方を壊しうる。画面、API、共有型のどれを変えるときも、次を両方式で成り立たせる。
+
+- 読む側は2か所ある。通常の端末は `useKioskGrindingPlanningBoardProgressive`（届いたページから順に出す）、圏外表示とローカル運用の端末は `useOfflineBoard` と `PlanningBoardPageCache`（全ページがそろってから出す）。ページの分け方、読む順番、並行読み込みを変えるときは両方を直す。
+- 1回の一覧の全ページで `snapshotId`、`sourceRevision`、`siteKey`、`category`、`view` が一致し、`itemId` が重複しない。途中で元データが変わっても、違う版のページを混ぜない。サーバーは、読み始めた版を最後まで返すか、409 `STALE_PLANNING_BOARD_SNAPSHOT` を返して端末に最初のページから読み直させる。どちらでも、端末は遅くとも次の定期読み直し（5分）で新しい内容へ追いつく。
+- ローカル運用の端末は、変わっていないページを 304 で受け取る。ETag と `X-Planning-Board-Snapshot-Id` の意味を変えない。
+- 圏外表示とローカル運用の端末の制限時間は1リクエスト15秒で、超えると圏外と判定される。1ページを重くする変更はこの範囲に収める。
+- 送信待ち（Outbox）と操作 ID の経路は `localOperationEnabled === true` の端末だけが使う。通常の端末の書き込み経路は変えない。
+
+`e2e/planning-board-local-first.spec.ts` が、実際の API に両方式の端末を1台ずつつないで確かめる。CI は、画面、生産日程の API、製番ボードの共有型のどれかが変わった PR でこれを流す（`scripts/ci/classify_changes.py`）。条件を増やしたら、この一覧と試験の両方に足す。
+
 ## Progress
 
 - [x] PR 5C の設定版・操作台帳・保存・投影・再送を実装。加工時間は編集開始時の設定版で更新・削除を照合し、版のない旧 Outbox にも対応した。
