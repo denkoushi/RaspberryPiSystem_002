@@ -42,7 +42,21 @@ async function digest(value: unknown) {
   return Array.from(new Uint8Array(hash), byte => byte.toString(16).padStart(2, '0')).join('');
 }
 
-async function load(key: string, touch?: () => boolean) {
+// 端末へ書き終わるまでの最新の内容。読む側はこちらを先に使い、古い保存は書かずに捨てる。
+const waiting = new Map<string, Snapshot>();
+
+export function __resetTabletInspectionWaitingForTests() {
+  waiting.clear();
+}
+
+function drop(key: string) {
+  waiting.delete(key);
+  return store.removeFeatureData(key, () => true);
+}
+
+async function load(key: string, touch?: () => boolean): Promise<Snapshot | undefined> {
+  const held = waiting.get(key);
+  if (held) return { parts: held.parts.slice(), focus: { ...held.focus } };
   const entry = await raceWithTimeout(store.readFeatureData<Stored>(key), timeout, undefined).catch(() => undefined);
   if (!entry) return;
   if (entry.format === 1 && typeof entry.checksum === 'string' && Array.isArray(entry.snapshot?.parts) &&
@@ -54,11 +68,26 @@ async function load(key: string, touch?: () => boolean) {
   void store.removeFeatureData(key, () => true).catch(() => {});
 }
 
-async function persist(key: string, snapshot: Snapshot, current: () => boolean) {
-  const checksum = await digest([key, snapshot]);
-  if (!current()) return false;
-  const record: Stored = { format: 1, snapshot, checksum, lastUsedAt: Date.now() };
-  return raceWithTimeout(store.writeFeatureData(key, record).then(() => true), timeout, false);
+const afterPaint = () => new Promise<void>(resolve => {
+  if (typeof requestIdleCallback === 'function') requestIdleCallback(() => resolve(), { timeout: 1000 });
+  else setTimeout(resolve);
+});
+
+async function persist(key: string, snapshot: Snapshot, current: () => boolean, ready?: Promise<void>) {
+  waiting.set(key, snapshot);
+  const latest = () => waiting.get(key) === snapshot;
+  const release = () => { if (latest()) waiting.delete(key); };
+  const write = async () => {
+    await ready;
+    if (!latest() || !current()) return false;
+    const checksum = await digest([key, snapshot]);
+    if (!latest() || !current()) return false;
+    const record: Stored = { format: 1, snapshot, checksum, lastUsedAt: Date.now() };
+    await store.writeFeatureData(key, record);
+    return true;
+  };
+  // 打ち切った後も、書き終わるまでは保存待ちの内容を読む側に渡す。
+  return raceWithTimeout(write().finally(release), timeout, false);
 }
 
 function readDetail(parts: Part[]): Detail {
@@ -141,7 +170,8 @@ async function sync(scope: TabletScope, target: Target, signal?: AbortSignal, sh
   const key = storageKey(scope, target);
   const start = saving;
   await start;
-  const current = () => !signal?.aborted && getResolvedClientKey() === scope.clientKey && saving === start;
+  const sameDevice = () => getResolvedClientKey() === scope.clientKey;
+  const current = () => !signal?.aborted && sameDevice() && saving === start;
   let previous = await load(key, target.kind === 'session' ? current : undefined);
   let parts: Part[] | undefined;
   if (previous && current()) {
@@ -153,7 +183,7 @@ async function sync(scope: TabletScope, target: Target, signal?: AbortSignal, sh
     } catch {
       previous = undefined;
       parts = undefined;
-      void store.removeFeatureData(key, () => true).catch(() => {});
+      void drop(key).catch(() => {});
     }
   }
   if (!current()) throw new Error('Inspection request superseded');
@@ -179,13 +209,15 @@ async function sync(scope: TabletScope, target: Target, signal?: AbortSignal, sh
       previous = undefined;
       update = unpack((await request()).data.parts);
     }
-    const snapshot = merge(target, update.next, previous);
-    const persisted = await persist(key, snapshot, current).catch(() => false);
     if (!current()) throw new Error('Inspection request superseded');
-    if (persisted && target.kind === 'list') void pruneSessions(scope, current).catch(() => {});
+    const snapshot = merge(target, update.next, previous);
+    // 端末への保存は表示を待たせない。この後の測定値の保存は、保存待ちの内容の上に重ねる。
+    void persist(key, snapshot, sameDevice, afterPaint()).then(async persisted => {
+      if (persisted && current() && target.kind === 'list') await pruneSessions(scope, current);
+    }).catch(() => {});
     return update.result;
   } catch (error) {
-    if (current() && revoked(error)) void store.removeFeatureData(key, () => true).catch(() => {});
+    if (current() && revoked(error)) void drop(key).catch(() => {});
     throw error;
   }
 }
@@ -257,8 +289,9 @@ async function pruneSessions(scope: TabletScope, current: () => boolean) {
 }
 
 async function updateLists(scope: TabletScope, id: string, detail?: Detail) {
-  const keys = await raceWithTimeout(store.listFeatureDataKeys(`${tabletPartition(scope)}:list:`), timeout, []);
-  for (const key of keys) {
+  const prefix = `${tabletPartition(scope)}:list:`;
+  const stored = await raceWithTimeout(store.listFeatureDataKeys(prefix), timeout, []);
+  for (const key of new Set([...stored, ...[...waiting.keys()].filter(k => k.startsWith(prefix))])) {
     const snapshot = await load(key);
     if (!snapshot) continue;
     const index = snapshot.parts.findIndex(p => (p.value as Detail).id === id);
@@ -297,8 +330,7 @@ export function saveTabletEntry(scope: TabletScope, id: string, saved: SelfInspe
 export function clearTabletSession(scope: TabletScope, client: QueryClient, id: string) {
   afterWrite(async () => {
     await Promise.all([false, true].map(inspector =>
-      raceWithTimeout(store.removeFeatureData(storageKey(scope, { kind: 'session', id, inspector, entryIndex: 0 }),
-        () => true), timeout, undefined)));
+      raceWithTimeout(drop(storageKey(scope, { kind: 'session', id, inspector, entryIndex: 0 })), timeout, undefined)));
     await updateLists(scope, id);
   });
   client.removeQueries({ type: 'inactive', predicate: ({ queryKey }) =>
