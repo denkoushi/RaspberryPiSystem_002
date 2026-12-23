@@ -16,6 +16,7 @@
 - ドキュメント: `.cursor/rules/01-core-docs-and-knowledge.mdc` と `.cursor/rules/30-docs-maintenance.mdc`
 - 公開契約、モジュール境界、リファクタ（修正の前に散らばりを寄せる場合を含む）: `.cursor/rules/02-core-architecture.mdc`
 - フロントエンド/UI: `.cursor/rules/33-frontend-ui-quality.mdc`
+- 製番ボード（画面・API・共有型）: 通常の端末とローカル運用の端末の2方式が共存する。変える前に `docs/plans/planning-board-local-first-execplan.md` の「2方式の共存で守る条件」を読み、両方式で成り立つようにする
 - Codex/Cursor agmsg連携: `docs/guides/agmsg-codex-cursor-collaboration.md`
 
 大きな文書を一括で読まず、依頼と変更対象に関係する箇所を検索して読む。編集前に `git status` / `git diff` を確認し、既存の未コミット変更をユーザーの WIP として保護する。
