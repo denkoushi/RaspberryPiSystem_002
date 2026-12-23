@@ -33,7 +33,10 @@ export async function readScheduleRowPresence(client: Pick<Prisma.TransactionCli
     where: { csvDashboardId: PRODUCTION_SCHEDULE_DASHBOARD_ID, status: 'COMPLETED', rowSeenRecordedAt: { not: null }, messageId: { not: null } },
     select: { status: true, messageId: true, rowSeenRecordedAt: true, sourceReceivedAt: true, startedAt: true }
   });
-  return resolveScheduleRowPresence(runs);
+  return {
+    ...resolveScheduleRowPresence(runs),
+    latestRowSeenRecordedAt: runs.reduce((latest, run) => Math.max(latest, run.rowSeenRecordedAt?.getTime() ?? 0), 0)
+  };
 }
 
 export function buildScheduleRowPresenceCondition(cutoff: Date | null): Prisma.Sql {
