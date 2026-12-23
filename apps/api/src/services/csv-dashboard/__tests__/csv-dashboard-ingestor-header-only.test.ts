@@ -25,7 +25,7 @@ vi.mock('../../../lib/prisma.js', () => ({
   prisma: {
     productionScheduleSessakuPieceSet: { findMany: pieceSets },
     csvDashboard: { findUnique },
-    csvDashboardIngestRun: { create: createRun, update: updateRun },
+    csvDashboardIngestRun: { create: createRun, update: updateRun, findMany: vi.fn().mockResolvedValue([]) },
     csvDashboardRow: { createMany, create: createRow, findMany: findRows },
     $transaction: transaction,
     $executeRaw: executeRaw,

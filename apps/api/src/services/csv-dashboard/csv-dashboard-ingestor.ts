@@ -22,6 +22,7 @@ import {
 import { acquireFkojunstStatusMailCriticalTransactionLock } from '../production-schedule/fkojunst-status-mail-critical-lock.js';
 import { prelockPlanningSourceWrites } from '../production-schedule/grinding-planning-board/source-row-lock.js';
 import { refreshDroppedProductionScheduleResources } from '../production-schedule/dropped-resource-marker.js';
+import { recordScheduleRowsSeen } from '../production-schedule/schedule-row-seen.service.js';
 import { ProductionScheduleCleanupService } from '../production-schedule/retention/index.js';
 import { ProgressSyncFromCsvService } from '../production-schedule/progress-sync-from-csv.service.js';
 import { ProgressSyncEligibilityPolicy } from '../production-schedule/progress-sync-eligibility.policy.js';
@@ -158,17 +159,7 @@ export class CsvDashboardIngestor {
 
       if (isProductionScheduleDashboard) {
         const hashes = [...new Set(normalizedRows.map((row) => calculateProductionScheduleDataHash(row.data)))];
-        const lastSeenAt = ingestRun.sourceReceivedAt ?? ingestRun.startedAt;
-        for (let offset = 0; offset < hashes.length; offset += 1000) {
-          const values = hashes.slice(offset, offset + 1000).map((hash) => Prisma.sql`(${hash}, ${lastSeenAt}, NOW())`);
-          await prisma.$executeRaw(Prisma.sql`
-            INSERT INTO "ProductionScheduleRowSeen" ("dataHash", "lastSeenAt", "updatedAt")
-            VALUES ${Prisma.join(values)}
-            ON CONFLICT ("dataHash") DO UPDATE
-            SET "lastSeenAt" = GREATEST("ProductionScheduleRowSeen"."lastSeenAt", EXCLUDED."lastSeenAt"),
-                "updatedAt" = NOW()
-          `);
-        }
+        await recordScheduleRowsSeen(hashes, ingestRun.sourceReceivedAt ?? ingestRun.startedAt);
       }
 
       // production schedule (DEDUP) のみ: 1年超過行は保存しない（取り込み時点で除外）

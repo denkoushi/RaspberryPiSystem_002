@@ -16,7 +16,7 @@ const mocks = vi.hoisted(() => ({
 vi.mock('../../../lib/logger.js', () => ({ logger: { info: mocks.info, error: vi.fn(), warn: vi.fn() } }));
 vi.mock('../../../lib/prisma.js', () => ({ prisma: {
   csvDashboard: { findUnique: mocks.dashboard },
-  csvDashboardIngestRun: { create: mocks.createRun, update: mocks.updateRun },
+  csvDashboardIngestRun: { create: mocks.createRun, update: mocks.updateRun, findMany: vi.fn().mockResolvedValue([]) },
   csvDashboardRow: { findMany: mocks.findRows, createMany: mocks.createMany, update: mocks.updateRow },
   productionScheduleSessakuPieceSet: { findMany: vi.fn().mockResolvedValue([]) },
   $executeRaw: vi.fn(),

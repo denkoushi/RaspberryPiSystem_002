@@ -14,6 +14,7 @@ vi.mock('../../../../lib/prisma.js', () => ({
       findMany: vi.fn(),
       deleteMany: vi.fn(),
     },
+    productionScheduleRowSeen: { findMany: vi.fn().mockResolvedValue([]) },
   },
 }));
 
@@ -46,12 +47,15 @@ describe('production-schedule-cleanup.service', () => {
     // thresholdUtc = 2025-02-19T00:00:00Z
     // candidate1: occurredAtは古いがupdatedAtが新しい -> keep
     // candidate2: occurredAtもupdatedAtも古い -> delete
+    // candidate3: 日付は古いが、最後に生産日程に載った日時が新しい -> keep
     vi.mocked(prisma.csvDashboardRow.findMany)
       .mockResolvedValueOnce([
         { id: 'a', occurredAt: new Date('2024-01-01T00:00:00.000Z'), rowData: { updatedAt: '2026/2/18 12:00' } },
-        { id: 'b', occurredAt: new Date('2024-01-01T00:00:00.000Z'), rowData: { updatedAt: '2025/2/18 08:00' } },
+        { id: 'b', occurredAt: new Date('2024-01-01T00:00:00.000Z'), rowData: { updatedAt: '2025/2/18 08:00' }, dataHash: 'hash-b' },
+        { id: 'c', occurredAt: new Date('2025-01-20T00:00:00.000Z'), rowData: {}, dataHash: 'hash-c' },
       ] as never)
       .mockResolvedValueOnce([] as never);
+    vi.mocked(prisma.productionScheduleRowSeen.findMany).mockResolvedValueOnce([{ dataHash: 'hash-c' }] as never);
 
     vi.mocked(prisma.csvDashboardRow.deleteMany).mockResolvedValue({ count: 1 } as never);
 
@@ -145,7 +149,10 @@ describe('production-schedule-cleanup.service', () => {
 });
 
 describe('part name rebuild after production cleanup', () => {
-  beforeEach(() => vi.resetAllMocks());
+  beforeEach(() => {
+    vi.resetAllMocks();
+    vi.mocked(prisma.productionScheduleRowSeen.findMany).mockResolvedValue([]);
+  });
 
   it.each([0, 1])('expiration rebuilds only after actual deletions: %s', async (count) => {
     vi.mocked(prisma.csvDashboardRow.findMany).mockResolvedValueOnce([
