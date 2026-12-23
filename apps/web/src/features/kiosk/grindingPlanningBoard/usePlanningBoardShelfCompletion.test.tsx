@@ -202,3 +202,26 @@ it('asks only for the shown seibans, after the list is loaded, and keeps the til
   expect(result.current.items).toEqual([]);
   expect(request).toHaveBeenCalledTimes(2);
 });
+
+it('queues a completion of the same parent until the previous one is saved, without delaying other parents', async () => {
+  const finish: Array<() => void> = [];
+  const toggle = vi.fn(() => new Promise<void>(resolve => { finish.push(resolve); }));
+  const none: GrindingPlanningBoardItem[] = [];
+  const pending = new Set<string>();
+  const client = new QueryClient();
+  const wrapper = ({ children }: { children: ReactNode }) => <QueryClientProvider client={client}>{children}</QueryClientProvider>;
+  const shelf = renderHook(() => usePlanningBoardShelfCompletion(params, none, none, toggle, pending, false, true), { wrapper });
+  const piece = (id: string, parentItemId: string) => ({ ...row(id, false), kind: 'piece', parentItemId }) as GrindingPlanningBoardItem;
+  const complete = shelf.result.current.onComplete!;
+  const [a, b, c, other] = [piece('a', 'p'), piece('b', 'p'), piece('c', 'p'), piece('x', 'q')];
+  const all = [complete([a!]), complete([b!]), complete([b!]), complete([c!]), complete([other!])];
+  expect(toggle.mock.calls).toEqual([[a, 'complete'], [other, 'complete']]);
+  finish[0]!();
+  await waitFor(() => expect(toggle).toHaveBeenCalledTimes(3));
+  expect(toggle).toHaveBeenLastCalledWith(b, 'complete');
+  finish[2]!();
+  await waitFor(() => expect(toggle).toHaveBeenCalledTimes(4));
+  expect(toggle).toHaveBeenLastCalledWith(c, 'complete');
+  finish[1]!(); finish[3]!();
+  await Promise.all(all);
+});

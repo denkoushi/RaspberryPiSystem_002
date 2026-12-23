@@ -13,6 +13,8 @@ export type LeaderboardShellSnapshotRecord = {
   readonly siteKey: string | undefined;
   /** Optional response payload retained by consumers that need cheap cursor continuation. */
   readonly payload?: unknown;
+  /** Optional request-side values that every continuation of this snapshot must repeat. */
+  readonly continuation?: unknown;
   readonly createdAtMs: number;
   readonly expiresAtMs: number;
 };
@@ -38,6 +40,7 @@ export interface LeaderboardShellSnapshotStore {
     locationKey: string;
     siteKey: string | undefined;
     payload?: unknown;
+    continuation?: unknown;
   }): string;
 
   /**
@@ -113,6 +116,7 @@ export function createInMemoryLeaderboardShellSnapshotStore(
         locationKey: record.locationKey,
         siteKey: record.siteKey,
         ...(record.payload === undefined ? {} : { payload: record.payload }),
+        ...(record.continuation === undefined ? {} : { continuation: record.continuation }),
         createdAtMs: now,
         expiresAtMs: now + defaultTtlMs
       });

@@ -1,11 +1,11 @@
-import { reorderAlternatePartKeys } from '@raspi-system/shared-types';
+import { applyAlternateEdit } from './offline/planningBoardSeibanEdits';
 
 import type { PlanningBoardWrite, PlanningBoardWriteResult } from './usePlanningBoardWriteQueue';
 import type { GrindingPlanningBoardSeibanChecksRequest } from '@raspi-system/shared-types';
 
 type PlanningBoardAlternateChange = NonNullable<GrindingPlanningBoardSeibanChecksRequest['alternateChange']>;
 
-/** Board visibility, alternate checks or visible part order. */
+/** Board visibility, alternate checks or where a part row sits. */
 export function planningBoardCheckWrite(options: {
   process: GrindingPlanningBoardSeibanChecksRequest['process'];
   sourceRevision?: string;
@@ -13,36 +13,31 @@ export function planningBoardCheckWrite(options: {
   nextUncheckedFseibans: string[];
   alternateChange?: PlanningBoardAlternateChange;
   alternateOrder?: GrindingPlanningBoardSeibanChecksRequest['alternateOrder'];
+  alternateMove?: GrindingPlanningBoardSeibanChecksRequest['alternateMove'];
   saveChecks: (request: GrindingPlanningBoardSeibanChecksRequest) => Promise<PlanningBoardWriteResult>;
   onChecked: (fseibans: string[]) => void;
 }): PlanningBoardWrite {
-  const { nextUncheckedFseibans, alternateChange, alternateOrder } = options;
+  const { nextUncheckedFseibans, alternateChange, alternateOrder, alternateMove } = options;
+  const alternate = alternateChange || alternateOrder || alternateMove;
   const checked = options.uncheckedFseibans.filter((value) => !nextUncheckedFseibans.includes(value));
   return {
     localRequest: { operationType: 'seiban-checks', payload: { process: options.process, sourceRevision: options.sourceRevision ?? '',
       expectedUncheckedFseibans: [...options.uncheckedFseibans], uncheckedFseibans: nextUncheckedFseibans,
-      ...(alternateOrder ? { alternateOrder } : {}), ...(alternateChange ? { alternateChange } : {}) } },
-    affectsLoad: false, label: alternateOrder ? '交互順' : alternateChange ? '交互' : '製番チェック',
+      ...(alternateOrder ? { alternateOrder } : {}), ...(alternateChange ? { alternateChange } : {}),
+      ...(alternateMove ? { alternateMove } : {}) } },
+    affectsLoad: false, label: alternateOrder || alternateMove ? '交互順' : alternateChange ? '交互' : '製番チェック',
     itemIds: [], seibans: checked, order: true, guardOrder: true,
-    apply: (display) => {
-      if (alternateOrder) return {
-        ...display, alternatePartKeys: reorderAlternatePartKeys(display.alternatePartKeys ?? [], alternateOrder.keys, display.order)
-      };
-      if (!alternateChange) return { ...display, uncheckedFseibans: nextUncheckedFseibans };
-      const keys = new Set(display.alternatePartKeys);
-      for (const key of alternateChange.keys) {
-        if (alternateChange.checked) keys.add(key);
-        else keys.delete(key);
-      }
-      return { ...display, alternatePartKeys: [...keys] };
-    },
+    apply: (display) => alternate
+      ? { ...display, ...applyAlternateEdit(display, { alternateChange, alternateOrder, alternateMove }, display.order) }
+      : { ...display, uncheckedFseibans: nextUncheckedFseibans },
     save: (context) => options.saveChecks({
       process: options.process,
       sourceRevision: context.sourceRevision,
       ...(context.expectedUncheckedFseibans ? { expectedUncheckedFseibans: context.expectedUncheckedFseibans } : {}),
       uncheckedFseibans: nextUncheckedFseibans,
       ...(alternateOrder ? { alternateOrder } : {}),
-      ...(alternateChange ? { alternateChange } : {})
+      ...(alternateChange ? { alternateChange } : {}),
+      ...(alternateMove ? { alternateMove } : {})
     }),
     onSaved: options.process === 'cutting' && checked.length ? () => options.onChecked(checked) : undefined
   };

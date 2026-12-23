@@ -117,7 +117,7 @@ function setup(input: ReturnType<typeof fixture> & { testBars?: GrindingPlanning
           : [...previous, { id, scope: 'unit', orders: [snapshot] }];
       }), setPinMode, setOrderPreview: setPreview, sourceRevision: 'source-0',
       updatePinsAsync: async ({ pinned, items }) => ({ sourceRevision: 'unpin',
-        items: queue.items.filter(item => items.some(ref => ref.itemId === item.itemId)).map(item => ({ ...item, orderPinned: pinned })) }), scheduleSource: input.scheduleSource
+        items: currentItemsRef.current.filter(item => items.some(ref => ref.itemId === item.itemId)).map(item => ({ ...item, orderPinned: pinned })) }), scheduleSource: input.scheduleSource
     });
     return { page, queue, preview, history, setPreview, setPinMode };
   });
@@ -316,6 +316,30 @@ describe('unit order preview and writes', () => {
     expect(h.result.current.queue.items.find(item => item.itemId === 'X1')).toMatchObject({
       effectiveResourceCd: '022', orderPinned: true
     });
+    h.unmount();
+  });
+
+  it('restores the pin on undo when the source lane is over the item limit and is restored by rank', async () => {
+    const input = alternatingFixture();
+    const bulk = fixture(2001).items.map((item, index) => ({ ...item, itemId: `C${index}`, fseiban: 'X', effectiveResourceCd: '022', alternateRank: index + 2 }));
+    const moved = input.items[4]!;
+    Object.assign(moved, { effectiveResourceCd: '022', orderPinned: true, alternateRank: 1 });
+    input.items = [...input.items, ...bulk];
+    const h = setup(input);
+    act(() => h.result.current.page.moveResourceInGantt(moved, '021', input.items[3]!, 'after'));
+    expect(h.calls[0]!.items.at(-1)).toMatchObject({ itemId: 'X1', orderPinned: false });
+    await h.acknowledge(0);
+    act(() => h.result.current.page.undoResourceOrder());
+    expect(h.calls[1]!.items).toEqual([expect.objectContaining({ itemId: 'X1', resourceCd: '022', alternateRank: 1 })]);
+    await h.acknowledge(1);
+    await h.acknowledge(2);
+    expect(h.calls.map(call => call.resourceCd)).toEqual([undefined, undefined, '021']);
+    expect(h.localRequests.at(-2)).toMatchObject({ operationType: 'pins', payload: { pinned: true, items: [{ itemId: 'X1' }] } });
+    expect(h.result.current.queue.items.find(item => item.itemId === 'X1')).toMatchObject({
+      effectiveResourceCd: '022', alternateRank: 1, orderPinned: true
+    });
+    expect(h.result.current.history).toEqual([]);
+    expect(h.notify).not.toHaveBeenCalled();
     h.unmount();
   });
 

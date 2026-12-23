@@ -27,7 +27,7 @@ vi.mock('../piece-audit.js', async () => ({ runSessakuPieceOperation: mocks.audi
   pieceTimingStage: new (await import('node:async_hooks')).AsyncLocalStorage() }));
 vi.mock('../piece-grinding-restore.js', () => ({ restoreGrindingLaterPieceSets: vi.fn() }));
 vi.mock('../../grinding-planning-board/mount-auto-completion.js', () => ({ alignPlanningBoardMountTimingForActiveSites: vi.fn() }));
-import { autoSplitSessakuUnits as runProductionAutoSplit, autoUnitSplitCandidates, AUTO_UNIT_SPLIT_MAX_LOTS, AUTO_UNIT_SPLIT_MAX_LOCK_PARENTS,
+import { autoSplitSessakuUnits as runProductionAutoSplit, autoUnitSplitCandidates, AUTO_UNIT_SPLIT_MAX_LOTS, AUTO_UNIT_SPLIT_MAX_LOCK_PARENTS, AUTO_UNIT_SPLIT_SCAN_WINDOW,
   AUTO_UNIT_SPLIT_BUDGET_MS as PRODUCTION_BUDGET_MS, AUTO_UNIT_SPLIT_FIRST_LOT_GRACE_MS, AUTO_UNIT_SPLIT_RUNNER_MARGIN_MS,
   AUTO_UNIT_SPLIT_RUNNER_TIMEOUT_MS as PRODUCTION_RUNNER_TIMEOUT_MS } from '../auto-unit-split.service.js';
 import { createSessakuAutoUnitSplitScheduler, splitSessakuUnitsForSeibans } from '../auto-unit-split.scheduler.js';
@@ -549,6 +549,40 @@ describe('automatic unit split', () => {
         expect(scopes[1][0]).toBe(rows[2].parentId);
       }
     });
+  it('reads a large board order in windows and stops once the lock window is full', async () => {
+    const seibanOrder = Array.from({ length: AUTO_UNIT_SPLIT_SCAN_WINDOW * 3 }, (_, index) => `S${index}`);
+    mocks.state.mockResolvedValue({ seibanOrder });
+    mocks.items = [];
+    const scanned = () => mocks.query.mock.calls.map(([sql]) => sql)
+      .filter((sql) => sql.sql.includes('AS lock_candidates'))
+      .map((sql) => (sql.values.find((value: unknown) => Array.isArray(value) && value.some((entry) => seibanOrder.includes(entry))) as string[]));
+    boundedDiscovery([]);
+    expect(await autoSplitSessakuUnits({ siteKey: 'windows-empty' })).toEqual({ splitCount: 0, skippedCount: 0, hasMore: false });
+    expect(scanned().map((order) => order.length)).toEqual(Array(3).fill(AUTO_UNIT_SPLIT_SCAN_WINDOW));
+    expect(scanned().flat()).toEqual(seibanOrder);
+    mocks.query.mockClear();
+    boundedDiscovery(Array.from({ length: AUTO_UNIT_SPLIT_MAX_LOCK_PARENTS + 1 }, (_, index) => ({
+      id: `r${index}`, fseiban: 'S0', parentId: `row:${index}`, inputVersion: 'v1' })));
+    await autoSplitSessakuUnits({ siteKey: 'windows-full' });
+    expect(scanned()).toHaveLength(1);
+  });
+  it('resumes after the last window when the scan time runs out', async () => {
+    const seibanOrder = Array.from({ length: AUTO_UNIT_SPLIT_SCAN_WINDOW * 2 }, (_, index) => `S${index}`);
+    mocks.state.mockResolvedValue({ seibanOrder });
+    mocks.items = [];
+    boundedDiscovery([]);
+    const siteKey = 'windows-timeout';
+    const lockQueries = () => mocks.query.mock.calls.map(([sql]) => sql).filter((sql) => sql.sql.includes('AS lock_candidates'));
+    // No scan budget: every call reads one window, keeps the cursor and asks to be called again.
+    const limits = { maxLots: 3, budgetMs: 0 };
+    expect(await autoSplitSessakuUnits({ siteKey }, limits)).toMatchObject({ splitCount: 0, hasMore: true });
+    expect(lockQueries()).toHaveLength(1);
+    mocks.query.mockClear();
+    await autoSplitSessakuUnits({ siteKey }, limits);
+    const last = seibanOrder[AUTO_UNIT_SPLIT_SCAN_WINDOW - 1];
+    expect(lockQueries()[0].values).toContain(last);
+    expect(lockQueries()[0].values).toContainEqual(seibanOrder.slice(AUTO_UNIT_SPLIT_SCAN_WINDOW - 1, AUTO_UNIT_SPLIT_SCAN_WINDOW * 2 - 1));
+  });
   it('rolls back the traversal cursor with a failed batch flush', async () => {
     mocks.items = Array.from({ length: AUTO_UNIT_SPLIT_MAX_LOCK_PARENTS + 1 }, (_, i) => item({
       itemId: `row:cursor-${i}`, sourceRowId: `cursor-${i}`, fhincd: `CURSOR-${i}`, plannedQuantity: 1

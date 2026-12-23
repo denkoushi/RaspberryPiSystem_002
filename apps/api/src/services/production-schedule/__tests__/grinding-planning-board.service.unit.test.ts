@@ -1293,7 +1293,8 @@ describe('grinding planning board service orchestration', () => {
     const refreshed = await getGrindingPlanningBoard(params);
     expect(refreshed.items.some((item) => item.standardHoursMissing)).toBe(false);
     expect(missingReads()).toHaveLength(2);
-    await expect(getGrindingPlanningBoard({ ...params, snapshotId: first.snapshotId, cursor: 1 })).rejects.toMatchObject({ statusCode: 409 });
+    // A reader still paging the earlier list keeps that list.
+    expect((await getGrindingPlanningBoard({ ...params, snapshotId: first.snapshotId, cursor: 0 })).items).toEqual(first.items);
   });
 
   it('returns legacy load through the separate endpoint without reading source details', async () => {
@@ -1920,25 +1921,24 @@ describe('grinding planning board service orchestration', () => {
     expect(mocks.readGrindingPlanningBoardSnapshotGenerationToken).toHaveBeenCalledTimes(2);
   });
 
-  it('rejects a cursor read against an older snapshot generation', async () => {
-    const snapshotStore = createStore();
-    const first = await getGrindingPlanningBoard({
-      siteKey: 'site-a',
-      category: 'grinding',
-      view: 'seiban',
-      pageSize: 1,
-      snapshotStore
-    });
+  it('finishes the list a reader started after the board changes and serves the new one from the next first page', async () => {
+    const items = await useTwoItems();
+    const params = { siteKey: 'site-a', category: 'grinding' as const, view: 'seiban' as const, snapshotStore: createStore() };
+    const first = await getGrindingPlanningBoard({ ...params, pageSize: 1 });
     mocks.readGrindingPlanningBoardSnapshotGenerationToken.mockResolvedValue('leaderboard-generation-2');
+    const state = { ...mocks.state, version: 1, updatedAt: new Date('2026-09-09T00:01:00.000Z') };
+    mocks.prisma.productionScheduleGrindingPlanningBoardState.findUnique.mockResolvedValue(state);
+    const projection = mocks.projectGrindingPlanningBoard.getMockImplementation()!();
+    const changed = projection.items.map((item: { itemId: string }) => ({ ...item, itemRevision: 'changed' }));
+    mocks.projectGrindingPlanningBoard.mockReturnValue({ ...projection, allItems: changed, items: changed });
 
-    await expect(getGrindingPlanningBoard({
-      siteKey: 'site-a',
-      category: 'grinding',
-      view: 'seiban',
-      cursor: 1,
-      snapshotId: first.snapshotId,
-      snapshotStore
-    })).rejects.toMatchObject({ code: 'STALE_PLANNING_BOARD_SNAPSHOT' });
+    const second = await getGrindingPlanningBoard({ ...params, cursor: 1, snapshotId: first.snapshotId });
+    expect(second.items).toMatchObject([{ itemId: items[1].itemId, itemRevision: items[1].itemRevision }]);
+    expect({ ...second, items: [], nextCursor: null }).toEqual({ ...first, items: [], nextCursor: null });
+
+    const refreshed = await getGrindingPlanningBoard(params);
+    expect(refreshed.sourceRevision).not.toBe(first.sourceRevision);
+    expect(refreshed.items.map((item) => item.itemRevision)).toEqual(['changed', 'changed']);
   });
 
   describe('CSV import writing during every build', () => {
@@ -1992,7 +1992,7 @@ describe('grinding planning board service orchestration', () => {
     });
   });
 
-  it('keeps the default at 160 and reads generation once per continuation capped at 640', async () => {
+  it('keeps the default at 160 and pages up to 640 without reading the generation again', async () => {
     const projection = mocks.projectGrindingPlanningBoard.getMockImplementation()!();
     const items = Array.from({ length: 1441 }, (_, index) => ({ ...projection.items[0], itemId: `row:${index}` }));
     mocks.projectGrindingPlanningBoard.mockReturnValue({ ...projection, allItems: items, items });
@@ -2007,36 +2007,12 @@ describe('grinding planning board service orchestration', () => {
       const continued = await getGrindingPlanningBoard({ ...params, cursor, pageSize, snapshotId: first.snapshotId });
       expect(continued.items).toEqual(items.slice(cursor, cursor + 640).map((item) => ({ ...item, arrived: true, manualArrivalDate: null, arrivedWithoutManual: true, isFirstProcess: false, firstProcessState: null, waitingForPair: false })));
       expect(continued.nextCursor).toBe(String(cursor + 640));
-      expect(mocks.readGrindingPlanningBoardSnapshotGenerationToken).toHaveBeenCalledTimes(1);
-      expect(mocks.prisma.productionScheduleGrindingPlanningBoardState.findUnique).toHaveBeenCalledTimes(2);
-      expect(mocks.prisma.productionScheduleGrindingPlanningBoardOverride.aggregate).toHaveBeenCalledTimes(1);
-      expect(mocks.prisma.productionScheduleResourceMaster.aggregate).toHaveBeenCalledTimes(1);
-      expect(mocks.prisma.productionScheduleSeibanMachineNameSupplement.aggregate).toHaveBeenCalledTimes(1);
+      expect(mocks.readGrindingPlanningBoardSnapshotGenerationToken).not.toHaveBeenCalled();
+      expect(mocks.prisma.productionScheduleGrindingPlanningBoardState.findUnique).not.toHaveBeenCalled();
+      expect(mocks.prisma.productionScheduleGrindingPlanningBoardOverride.aggregate).not.toHaveBeenCalled();
+      expect(mocks.prisma.productionScheduleResourceMaster.aggregate).not.toHaveBeenCalled();
+      expect(mocks.prisma.productionScheduleSeibanMachineNameSupplement.aggregate).not.toHaveBeenCalled();
     }
-  });
-
-  it('rejects a cursor when the before-read generation differs from the stored snapshot', async () => {
-    const snapshotStore = createStore();
-    const first = await getGrindingPlanningBoard({
-      siteKey: 'site-a',
-      category: 'grinding',
-      view: 'seiban',
-      pageSize: 1,
-      snapshotStore
-    });
-    mocks.readGrindingPlanningBoardSnapshotGenerationToken.mockClear();
-    mocks.readGrindingPlanningBoardSnapshotGenerationToken
-      .mockResolvedValueOnce('leaderboard-generation-2');
-
-    await expect(getGrindingPlanningBoard({
-      siteKey: 'site-a',
-      category: 'grinding',
-      view: 'seiban',
-      cursor: 0,
-      snapshotId: first.snapshotId,
-      snapshotStore
-    })).rejects.toMatchObject({ code: 'STALE_PLANNING_BOARD_SNAPSHOT' });
-    expect(mocks.readGrindingPlanningBoardSnapshotGenerationToken).toHaveBeenCalledTimes(1);
   });
 
   it('keeps the registered display source bounded when the database has many rows', async () => {

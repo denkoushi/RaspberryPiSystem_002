@@ -2150,7 +2150,8 @@ describe('ProductionScheduleGrindingPlanningBoardPage', () => {
     const check = drawer.getByRole('checkbox', { name: '製番26-1041を交互' });
     fireEvent.click(check);
     await waitFor(() => expect(mocks.checks).toHaveBeenCalledWith({
-      process: 'cutting', sourceRevision: 'board-1', uncheckedFseibans: ['26-1042'], alternateChange: { keys: [key], checked: true }
+      process: 'cutting', sourceRevision: 'board-1', uncheckedFseibans: ['26-1042'], alternateChange: { keys: [key], checked: true,
+        rows: { '26-1041': [key, JSON.stringify(['26-1041', 'PART-b', 'PRODUCT-b', '021'])] } }
     }));
     expect(check).toHaveAttribute('aria-checked', 'true');
     fireEvent.click(drawer.getByRole('button', { name: '資源' }));
@@ -2625,6 +2626,21 @@ describe('ProductionScheduleGrindingPlanningBoardPage', () => {
     await waitFor(() => expect(screen.getByRole('button', { name: '↶ 戻す' })).toBeDisabled());
     expect(laneIds(previousResource)).toEqual(['b', 'a']);
     expect(laneIds('584')).toEqual(['c', 'd']);
+  });
+
+  it.each([
+    { name: 'marks an override that carries a rank as an order write', rank: { alternateRank: 6 }, mark: { entryOrder: true, movedIds: ['a'] } },
+    { name: 'sends a resource override without the order mark', rank: {}, mark: {} }
+  ])('$name', async ({ rank, mark }) => {
+    const gantt = vi.spyOn(pageGanttHook, 'usePlanningBoardPageGantt');
+    const data = fixture();
+    mocks.snapshot.mockReturnValue({ data, isLoading: false, isError: false, refetch: mocks.refetch });
+    render(<ProductionScheduleGrindingPlanningBoardPage />);
+    const request = { itemId: 'a', itemRevision: 'revision-a', overrideVersion: 2, resourceCd: '584', ...rank };
+    act(() => { gantt.mock.lastCall![0].enqueueOverrides([data.items[0]!], [request], '資源CDを戻す'); });
+    await waitFor(() => expect(mocks.overrides).toHaveBeenCalledOnce());
+    const { entryOrder, movedIds, items } = mocks.overrides.mock.calls[0]![0];
+    expect({ entryOrder, movedIds, items }).toEqual({ ...mark, items: [expect.objectContaining(request)] });
   });
 
   it.each(['special band', 'empty lane', 'move failure', 'order failure', 'unlisted resource', 'different category'])('handles gantt resource movement with %s', async (scenario) => {

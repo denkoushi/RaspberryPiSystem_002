@@ -182,9 +182,22 @@ export function usePlanningBoardShelfCompletion(params: KioskGrindingPlanningBoa
     })();
   }, [client, enabled, gate, offlineEnabled, params, refreshRead, visibleBlinks]);
   const onToggle = useCallback((item: GrindingPlanningBoardItem) => { void toggleCompletion(item, 'incomplete'); }, [toggleCompletion]);
+  const latestToggle = useRef(toggleCompletion);
+  useEffect(() => { latestToggle.current = toggleCompletion; });
+  const completing = useRef(new Map<string, { ids: Set<string>; done: Promise<void> }>());
   const onComplete = useCallback(async (targets: readonly GrindingPlanningBoardItem[]) => {
-    for (const item of targets) await toggleCompletion(item, 'complete');
-  }, [toggleCompletion]);
+    for (const item of targets) {
+      // Pieces of one parent save one at a time; a second request waits instead of being dropped.
+      const key = item.parentItemId ?? item.itemId;
+      const previous = completing.current.get(key);
+      if (previous?.ids.has(item.itemId)) { await previous.done; continue; }
+      const run = () => latestToggle.current(item, 'complete');
+      const entry = { ids: new Set([...(previous?.ids ?? []), item.itemId]), done: previous ? previous.done.then(run, run) : run() };
+      completing.current.set(key, entry);
+      try { await entry.done; }
+      finally { if (completing.current.get(key) === entry) completing.current.delete(key); }
+    }
+  }, []);
   const { refetch } = query;
   useEffect(() => {
     if (!canRead) return;

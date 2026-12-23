@@ -1,10 +1,12 @@
-import { movedBoardIds } from '@raspi-system/shared-types';
+import { checkAlternateRows, moveAlternateRow, movedBoardIds, pruneAlternateRows, reorderAlternatePartKeys, reorderAlternateRows, alternatePartSeiban } from '@raspi-system/shared-types';
 
-import type { PlanningBoardOperation as Operation } from '@raspi-system/shared-types';
+import type { AlternateRows, PlanningBoardOperation as Operation } from '@raspi-system/shared-types';
 
 type Order = Extract<Operation, { operationType: 'seiban-order' }>['payload'];
 type Checks = Extract<Operation, { operationType: 'seiban-checks' }>;
 type AlternateOrder = NonNullable<Checks['payload']['alternateOrder']>;
+
+export const NO_ALTERNATE_ROWS: AlternateRows = {};
 
 export function neighbour(ids: string[], wanted: string[], id: string, preferAfter = false) {
   const at = wanted.indexOf(id);
@@ -49,4 +51,27 @@ export function applySeibanOrder(current: string[], { fseibans, movedIds, addByD
 export function applyAlternateOrder(current: string[], { keys, movedIds }: AlternateOrder) {
   if (!movedIds?.length) return keys;
   return reinsert(current.filter(key => keys.includes(key)), keys, movedIds.filter(key => current.includes(key)));
+}
+
+/** One alternate edit on the checks and part rows, the way the server applies it. */
+export function applyAlternateEdit(
+  current: { alternatePartKeys?: string[]; alternateRows?: AlternateRows },
+  { alternateChange, alternateOrder, alternateMove }: Pick<Checks['payload'], 'alternateChange' | 'alternateOrder' | 'alternateMove'>,
+  registeredFseibans: readonly string[]
+): { alternatePartKeys: string[]; alternateRows: AlternateRows } {
+  const checked = current.alternatePartKeys ?? [], rows = current.alternateRows ?? NO_ALTERNATE_ROWS;
+  const registered = new Set(registeredFseibans);
+  if (alternateMove) return { alternatePartKeys: checked, alternateRows: moveAlternateRow(rows,
+    { ...alternateMove, keys: alternateMove.keys.filter(key => registered.has(alternatePartSeiban(key))) }) };
+  if (alternateOrder) return {
+    alternatePartKeys: reorderAlternatePartKeys(checked, applyAlternateOrder(checked, alternateOrder), registeredFseibans),
+    alternateRows: reorderAlternateRows(rows, alternateOrder.keys, alternateOrder.expectedKeys)
+  };
+  if (!alternateChange) return { alternatePartKeys: checked, alternateRows: rows };
+  const keys = new Set(checked);
+  for (const key of alternateChange.keys) {
+    if (alternateChange.checked) keys.add(key); else keys.delete(key);
+  }
+  return { alternatePartKeys: [...keys], alternateRows: checkAlternateRows(rows, checked,
+    { ...alternateChange, rows: pruneAlternateRows(alternateChange.rows ?? NO_ALTERNATE_ROWS, registered) }) };
 }

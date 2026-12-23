@@ -1,6 +1,6 @@
 import { act, fireEvent, render, renderHook, screen, within } from '@testing-library/react';
 import { Profiler, createRef, useState } from 'react';
-import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { PlanningBoardShelfCompletionContext } from '../usePlanningBoardShelfCompletion';
 
@@ -779,4 +779,112 @@ it('caps the default shelf height with the drag ceiling, so dragging up from it 
   fireEvent.pointerMove(handle, { pointerId: 1, clientY: 450 });
   expect(viewport.style.height).toBe('322px');
   vi.unstubAllGlobals();
+});
+
+function renderHoldable(overrides: Partial<ComponentProps<typeof PlanningBoardSeibanShelf>> = {}, completion: Record<string, unknown> = {}, members: GrindingPlanningBoardItem[] = items) {
+  const onComplete = vi.fn().mockResolvedValue(undefined);
+  const onDragPreview = vi.fn();
+  const value = { items: [], onToggle: vi.fn(), onComplete, pendingIds: new Set<string>(), disabled: false, refresh: vi.fn(), ...completion };
+  render(<PlanningBoardShelfCompletionContext.Provider value={value}><PlanningBoardSeibanShelf {...props}
+    columns={buildPlanningBoardSeibanShelf(members, [], ['021', '503'], colors)}
+    resources={['021', '503']} actions={{ canMove: () => true, move: vi.fn(), reorder: vi.fn() }}
+    getDrop={() => null} onDragPreview={onDragPreview} {...overrides} /></PlanningBoardShelfCompletionContext.Provider>);
+  return { onComplete, onDragPreview };
+}
+const press = { button: 0, pointerId: 1, isPrimary: true, clientX: 10, clientY: 10 };
+
+describe('holding a chip', () => {
+  // jsdom has no PointerEvent, so button, position and isPrimary would be dropped.
+  class TestPointerEvent extends MouseEvent {
+    readonly pointerId: number;
+    readonly isPrimary: boolean;
+    constructor(type: string, init: PointerEventInit = {}) {
+      super(type, init);
+      this.pointerId = init.pointerId ?? 1;
+      this.isPrimary = init.isPrimary ?? true;
+    }
+  }
+  beforeEach(() => { vi.useFakeTimers(); vi.stubGlobal('PointerEvent', TestPointerEvent); });
+  afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals(); });
+
+  it('completes that chip once at 500ms, and the release does not select it', () => {
+    const { onComplete } = renderHoldable();
+    const chip = screen.getByTestId('planning-shelf-tile-a');
+    fireEvent.pointerDown(chip, press);
+    act(() => { vi.advanceTimersByTime(499); });
+    expect(onComplete).not.toHaveBeenCalled();
+    act(() => { vi.advanceTimersByTime(1); });
+    expect(onComplete).toHaveBeenCalledExactlyOnceWith([expect.objectContaining({ itemId: 'a' })]);
+    fireEvent.pointerUp(chip, press);
+    fireEvent.click(chip);
+    expect(chip).toHaveAttribute('aria-pressed', 'false');
+    act(() => { vi.advanceTimersByTime(1000); });
+    expect(onComplete).toHaveBeenCalledOnce();
+    fireEvent.pointerDown(chip, press);
+    fireEvent.pointerUp(chip, press);
+    fireEvent.click(chip);
+    expect(chip).toHaveAttribute('aria-pressed', 'true');
+  });
+
+  it.each([
+    ['pointer', () => fireEvent.pointerDown(document.body, press)],
+    ['key', () => fireEvent.keyDown(document.body, { key: 'Enter' })]
+  ])('does not swallow the next %s press when the hold ended without a click', (_name, next) => {
+    renderHoldable();
+    const chip = screen.getByTestId('planning-shelf-tile-a');
+    fireEvent.pointerDown(chip, press);
+    act(() => { vi.advanceTimersByTime(500); });
+    fireEvent.pointerUp(chip, press);
+    next();
+    fireEvent.click(screen.getByTestId('planning-shelf-tile-b'));
+    expect(screen.getByTestId('planning-shelf-tile-b')).toHaveAttribute('aria-pressed', 'true');
+  });
+
+  it('completes only the held chip of a larger selection and leaves the others selected', () => {
+    const { onComplete } = renderHoldable({ entered: { only: true, place: vi.fn(), selectedBars: new Set(), clearBars: vi.fn(), again: vi.fn() } });
+    fireEvent.click(screen.getByTestId('planning-shelf-tile-a'));
+    fireEvent.click(screen.getByTestId('planning-shelf-tile-b'));
+    fireEvent.pointerDown(screen.getByTestId('planning-shelf-tile-a'), press);
+    act(() => { vi.advanceTimersByTime(500); });
+    expect(onComplete).toHaveBeenCalledExactlyOnceWith([expect.objectContaining({ itemId: 'a' })]);
+    expect(screen.getByTestId('planning-shelf-tile-a')).toHaveAttribute('aria-pressed', 'false');
+    expect(screen.getByTestId('planning-shelf-tile-b')).toHaveAttribute('aria-pressed', 'true');
+  });
+
+  it.each([
+    ['released early', (chip: HTMLElement) => fireEvent.pointerUp(chip, press)],
+    ['dragged 8px', (chip: HTMLElement) => fireEvent.pointerMove(chip, { ...press, clientX: 18 })],
+    ['cancelled', (chip: HTMLElement) => fireEvent.pointerCancel(chip, press)],
+    ['window blurred', () => fireEvent.blur(window)]
+  ])('does not complete when %s', (_name, interrupt) => {
+    const { onComplete } = renderHoldable();
+    const chip = screen.getByTestId('planning-shelf-tile-a');
+    fireEvent.pointerDown(chip, press);
+    act(() => { vi.advanceTimersByTime(300); });
+    interrupt(chip);
+    act(() => { vi.advanceTimersByTime(1000); });
+    expect(onComplete).not.toHaveBeenCalled();
+  });
+
+  it('does not complete from a second finger or from the part heading', () => {
+    const { onComplete } = renderHoldable({ entered: { only: true, place: vi.fn(), selectedBars: new Set(), clearBars: vi.fn(), again: vi.fn() } });
+    fireEvent.pointerDown(screen.getByTestId('planning-shelf-tile-a'), { ...press, isPrimary: false });
+    act(() => { vi.advanceTimersByTime(1000); });
+    fireEvent.pointerDown(screen.getByRole('button', { name: /フランジ.*P1/ }), press);
+    act(() => { vi.advanceTimersByTime(1000); });
+    expect(onComplete).not.toHaveBeenCalled();
+  });
+
+  it.each<[string, Parameters<typeof renderHoldable>]>([
+    ['the shelf is disabled', [{ disabled: true }]],
+    ['completion is disabled', [{}, { disabled: true }]],
+    ['the chip is being saved', [{}, { pendingIds: new Set(['a']) }]],
+    ['the chip is already completed', [{}, {}, items.map(item => ({ ...item, isCompleted: true }))]],
+    ['the standard hours are missing', [{}, {}, items.map(item => ({ ...item, standardHoursMissing: true }))]]
+  ])('does not complete when %s', (_name, args) => {
+    const { onComplete } = renderHoldable(...args);
+    fireEvent.pointerDown(screen.getByTestId('planning-shelf-tile-a'), press);
+    act(() => { vi.advanceTimersByTime(1000); });
+    expect(onComplete).not.toHaveBeenCalled();
+  });
 });

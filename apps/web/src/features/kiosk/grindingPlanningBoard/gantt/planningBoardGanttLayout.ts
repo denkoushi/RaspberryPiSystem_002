@@ -21,7 +21,7 @@ import { buildUnitSegments } from './planningBoardUnitSegments';
 
 import type { OpSegment } from './planningBoardUnitSegments';
 import type { PlanningBoardAllocation } from '../types';
-import type { GrindingPlanningBoardCategory, GrindingPlanningBoardResponse, GrindingPlanningBoardTestBar, GrindingPlanningBoardBar, GrindingPlanningBoardItem, GrindingPlanningBoardResourceDailyHours, GrindingPlanningBoardResourceMinutesResponse, GrindingPlanningBoardView } from '@raspi-system/shared-types';
+import type { AlternateRows, GrindingPlanningBoardCategory, GrindingPlanningBoardResponse, GrindingPlanningBoardTestBar, GrindingPlanningBoardBar, GrindingPlanningBoardItem, GrindingPlanningBoardResourceDailyHours, GrindingPlanningBoardResourceMinutesResponse, GrindingPlanningBoardView } from '@raspi-system/shared-types';
 
 export { DAY_MS };
 export const NO_PREDECESSORS: readonly string[] = [];
@@ -151,6 +151,7 @@ export type GanttLayoutOptions = {
   now?: Date;
   laneOrder?: Record<string, string[]>;
   alternatePartKeys?: readonly string[];
+  alternateRows?: AlternateRows;
   arrivalFilterEnabled?: boolean;
 };
 

@@ -11,7 +11,7 @@ import { MAX_REBUILDS, stamp, operationTime, readTimes, reportDecision, type Dec
 import { applyAlternateOrder, applyChecks, applySeibanOrder, checkChanges } from './planningBoardSeibanEdits';
 import { readOrStartOver } from './planningBoardStoredRead';
 
-import type {
+import type { AlternateRows,
   PlanningPairRecord, GrindingPlanningBoardTestBar, GrindingPlanningBoardBar as BoardBar, GrindingPlanningBoardResponse as Board, GrindingPlanningBoardOverridesResponse, PlanningBoardExpectedVersions,
   PlanningBoardOperation as Operation, PlanningBoardOperationScope as Scope, PlanningBoardOperationRequest as Request,
   GrindingPlanningBoardResourceCapacityResponse as Capacity, ProductionScheduleSameModelResourceGroupsResponse as Groups, PlanningBoardConflictDetails
@@ -26,7 +26,7 @@ export type Result = GrindingPlanningBoardOverridesResponse & PieceResult & {
   capacityResult?: Capacity; groupsResult?: Groups;
   scopeRevision?: string; sourceGenerationToken?: string; pair?: PlanningPairRecord;
   testBar?: GrindingPlanningBoardTestBar; nextTestBarSequence?: number;
-  seibanOrder?: string[]; uncheckedFseibans?: string[]; alternatePartKeys?: string[]; countingStartedAt?: string;
+  seibanOrder?: string[]; uncheckedFseibans?: string[]; alternatePartKeys?: string[]; alternateRows?: AlternateRows; countingStartedAt?: string;
 };
 export class PlanningBoardOutboxPreconditionError extends Error {}
 export class PlanningBoardOutboxInvalidResponseError extends Error {}
@@ -42,7 +42,7 @@ function versions({ payload: p }: Request): PlanningBoardExpectedVersions {
   if ('expectedCountingStartedAt' in p) return { items: [], expectedCountingStartedAt: p.expectedCountingStartedAt };
   if ('fseibans' in p || 'uncheckedFseibans' in p) return { sourceRevision: p.sourceRevision, items: [],
     expectedSeibanOrder: p.expectedSeibanOrder, expectedUncheckedFseibans: p.expectedUncheckedFseibans,
-    expectedAlternatePartKeys: 'alternateChange' in p ? p.expectedAlternatePartKeys : undefined };
+    expectedAlternatePartKeys: 'alternateChange' in p || 'alternateMove' in p ? p.expectedAlternatePartKeys : undefined };
   const items = 'items' in p ? p.items : [
     { itemId: p.itemId, itemRevision: p.itemRevision, overrideVersion: p.overrideVersion },
     ...('targetItemId' in p ? [{ itemId: p.targetItemId, itemRevision: p.targetItemRevision, overrideVersion: p.targetOverrideVersion }] : [])
@@ -97,13 +97,13 @@ function advance(next: Operation, prior: Operation, result: Result, base: Board,
       }
       if (result.uncheckedFseibans && before.expectedUncheckedFseibans &&
           JSON.stringify(payload.expectedUncheckedFseibans) === JSON.stringify(before.expectedUncheckedFseibans)) {
-        if (next.operationType === 'seiban-checks' && !next.payload.alternateChange && !next.payload.alternateOrder) {
+        if (next.operationType === 'seiban-checks' && !next.payload.alternateChange && !next.payload.alternateOrder && !next.payload.alternateMove) {
           next.checkChanges = checkChanges(next);
           next.payload.uncheckedFseibans = applyChecks(result.uncheckedFseibans, next.checkChanges);
         }
         payload.expectedUncheckedFseibans = result.uncheckedFseibans;
       }
-      if (('alternateChange' in payload || 'alternateOrder' in payload) && result.alternatePartKeys && before.expectedAlternatePartKeys &&
+      if (('alternateChange' in payload || 'alternateOrder' in payload || 'alternateMove' in payload) && result.alternatePartKeys && before.expectedAlternatePartKeys &&
           JSON.stringify(payload.expectedAlternatePartKeys) === JSON.stringify(before.expectedAlternatePartKeys)) {
         payload.expectedAlternatePartKeys = result.alternatePartKeys;
         if ('alternateOrder' in payload && payload.alternateOrder?.expectedKeys) {
@@ -265,7 +265,7 @@ export function createPlanningBoardOutbox(devicePartition: string, options: {
     const now = Date.now(), mark = stamp();
     if (request.operationType === 'seiban-order' || request.operationType === 'seiban-checks') {
       request.payload.expectedSeibanOrder ??= board.registeredFseibans;
-      if (request.operationType === 'seiban-checks' && (request.payload.alternateChange || request.payload.alternateOrder)) {
+      if (request.operationType === 'seiban-checks' && (request.payload.alternateChange || request.payload.alternateOrder || request.payload.alternateMove)) {
         request.payload.expectedAlternatePartKeys ??= board.alternatePartKeys ?? [];
       }
     }
@@ -507,6 +507,7 @@ export function createPlanningBoardOutbox(devicePartition: string, options: {
               ...(full && result.seibanOrder ? { registeredFseibans: result.seibanOrder, seibanOrder: result.seibanOrder } : {}),
               ...(full && result.uncheckedFseibans ? { uncheckedFseibans: result.uncheckedFseibans } : {}),
               ...(full && result.alternatePartKeys ? { alternatePartKeys: result.alternatePartKeys } : {}),
+              ...(full && result.alternateRows ? { alternateRows: result.alternateRows } : {}),
               nextTestBarSequence: full ? result.nextTestBarSequence ?? target.nextTestBarSequence : target.nextTestBarSequence,
               sourceRevision: full && (result.testBar || (result.seibanOrder && result.uncheckedFseibans)) ? result.sourceRevision : target.sourceRevision,
               items: target.items.map(i => {
