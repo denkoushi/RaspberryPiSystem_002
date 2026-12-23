@@ -1565,6 +1565,18 @@ describe('grinding planning board service orchestration', () => {
       expect(mocks.resolveSeibanMachineDisplayNamesBatched).toHaveBeenCalledTimes(2);
     });
 
+    it('does not rebuild a shared build that a board edit made stale', async () => {
+      const params = { ...request, snapshotStore: createStore(), includeLoad: false };
+      const pause = pauseMachineNames();
+      const reads = Promise.allSettled([getGrindingPlanningBoard(params), getGrindingPlanningBoard(params)]);
+      await pause.entered;
+      await new Promise<void>((resolve) => setImmediate(resolve));
+      changeGeneration();
+      pause.release();
+      for (const read of await reads) expect(read).toMatchObject({ status: 'rejected', reason: { statusCode: 409, code: 'STALE_PLANNING_BOARD_SNAPSHOT' } });
+      expect(mocks.resolveSeibanMachineDisplayNamesBatched).toHaveBeenCalledTimes(1);
+    });
+
     it('debounces two writes and skips a still-valid cached payload', async () => {
       vi.useFakeTimers();
       try {

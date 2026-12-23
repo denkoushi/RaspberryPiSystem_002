@@ -1,18 +1,20 @@
 import { describe, expect, it } from 'vitest';
 
-import { createPayloadBuildQueue } from './payload-build-queue.js';
+import { createBuildLimiter, createPayloadBuildQueue } from './payload-build-queue.js';
 
 const flush = () => new Promise((resolve) => setImmediate(resolve));
 
-function harness(limit: number) {
-  const enqueue = createPayloadBuildQueue<string, string>(limit);
+function harness(limit: number, limiter = createBuildLimiter(limit)) {
+  const enqueue = createPayloadBuildQueue<string, string>(limiter);
+  let arrivals = 0;
   const started: string[] = [];
   const settle = new Map<string, { resolve: (value: string) => void; reject: (error: Error) => void }>();
   const build = (context: string) => {
     started.push(context);
     return new Promise<string>((resolve, reject) => settle.set(context, { resolve, reject }));
   };
-  return { started, settle, request: (key: string, token: string) => enqueue(key, token, `${key}:${token}`, build) };
+  const request = (key: string, token: string, order = ++arrivals) => enqueue(key, { order, token, context: `${key}:${token}` }, build);
+  return { started, settle, request };
 }
 
 describe('createPayloadBuildQueue', () => {
@@ -67,5 +69,29 @@ describe('createPayloadBuildQueue', () => {
     await flush();
     settle.get('board:g2')!.resolve('new');
     await expect(second).resolves.toBe('new');
+  });
+
+  it('keeps the context of the last arrival when an earlier request enqueues late', async () => {
+    const { started, settle, request } = harness(1);
+    void request('board', 'g1', 1);
+    await flush();
+    const latest = request('board', 'g3', 3);
+    const late = request('board', 'g2', 2);
+    expect(late.promise).toBe(latest.promise);
+    settle.get('board:g1')!.resolve('old');
+    await flush();
+    expect(started).toEqual(['board:g1', 'board:g3']);
+  });
+
+  it('shares one limit between queues', async () => {
+    const limiter = createBuildLimiter(1);
+    const [kiosk, answers] = [harness(1, limiter), harness(1, limiter)];
+    void kiosk.request('board', 'g1');
+    void answers.request('board', 'g1');
+    await flush();
+    expect([kiosk.started, answers.started]).toEqual([['board:g1'], []]);
+    kiosk.settle.get('board:g1')!.resolve('done');
+    await flush();
+    expect(answers.started).toEqual(['board:g1']);
   });
 });

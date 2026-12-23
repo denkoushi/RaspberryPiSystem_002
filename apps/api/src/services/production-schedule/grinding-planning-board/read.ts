@@ -36,7 +36,7 @@ import { attachPlanningBoardCompletionBlinks, readUndismissedMountSeibans } from
 import { readOverrides, readPlanningResourceCandidates, readRanks } from './source.js';
 import { readPlanningSource } from './planning-source.js';
 import { planningGenerationKeyIgnoringScheduleImport } from './generation-compare.js';
-import { createPayloadBuildQueue } from './payload-build-queue.js';
+import { createBuildLimiter, createPayloadBuildQueue } from './payload-build-queue.js';
 import { MAX_REUSABLE_PLANNING_PAYLOADS, REUSABLE_PLANNING_PAYLOAD_TTL_MS, boardRevision, fallbackPlanningSnapshotStore, getOrCreateState, isPlanningSnapshotPayload, isPlanningStateAlignedWithGeneration, isSamePlanningGenerationIgnoringScheduleImport, readPlanningSnapshotGenerationDetails, readPlanningLoadGenerationToken, readPlanningSnapshotGenerationToken, reusablePlanningPayloads, stateOrder } from './state.js';
 
 
@@ -124,7 +124,10 @@ async function attachCompletedAt(client: DbClient, items: GrindingPlanningBoardI
 type PlanningPayloadRequest = { plant?: PlanningBoardPlant; scheduleSource?: GrindingPlanningBoardScheduleSource; includePieces?: boolean; dueSource?: BoardDueSource; siteKey: string; category: GrindingPlanningBoardCategory; view: GrindingPlanningBoardView; fseibans?: string[]; completionFilter?: 'all' | 'complete' | 'incomplete'; includeLoad?: boolean; includeMountedSeibans?: boolean; snapshotStore?: LeaderboardShellSnapshotStore };
 type PlanningPayloadBuild = { orderedIds: readonly string[]; payload: PlanningSnapshotPayload; generationToken: string };
 
+let planningReadSequence = 0;
+
 async function preparePlanningPayload(params: PlanningPayloadRequest, perf: ReturnType<typeof createGrindingPlanningBoardPerformance>) {
+  const readOrder = ++planningReadSequence;
   // Capture the state returned by the ensure/read and then compare it with the
   // state fields in the generation token. A final token after the source/load
   // work still rejects state or override updates (not schedule-import drift).
@@ -157,12 +160,13 @@ async function preparePlanningPayload(params: PlanningPayloadRequest, perf: Retu
     reusablePlanningPayloads.set(store, reusablePayloads);
   }
   const request: ReusablePlanningPayload['request'] = { plant: params.plant ?? 'mishima', scheduleSource: params.scheduleSource ?? 'both', dueSource: params.dueSource ?? 'excel', category: params.category, view: params.view, requestedFseibans, completionFilter, includeLoad, includePieces: params.includePieces ?? false, includeMountedSeibans };
-  return { mountScope, params, perf, stateForRead, generationBeforeRead, pieceScope, order, selected, excludedFseibans, completionFilter, includeLoad, includeLaneRevisions, filterFingerprint, store, reusablePayloads, request };
+  return { readOrder, mountScope, params, perf, stateForRead, generationBeforeRead, pieceScope, order, selected, excludedFseibans, completionFilter, includeLoad, includeLaneRevisions, filterFingerprint, store, reusablePayloads, request };
 }
 
 type PlanningPayloadContext = Awaited<ReturnType<typeof preparePlanningPayload>>;
 type PlanningPayloadBuildRequest = { context: PlanningPayloadContext; lastUsedAtMs: number };
-const MAX_CONCURRENT_PLANNING_PAYLOAD_BUILDS = 2;
+// Shared by every snapshot store, so this is the limit of the whole API process.
+const planningPayloadBuildLimiter = createBuildLimiter(2);
 // Every generation leaves a full board behind its cursor. Readers page back to back with a 15 s request timeout,
 // so a cursor idle this long is abandoned; a slower reader gets the usual 409 and starts over.
 const PLANNING_SNAPSHOT_IDLE_TTL_MS = 60_000;
@@ -257,18 +261,21 @@ async function getOrBuildPlanningPayload(context: PlanningPayloadContext, lastUs
   const { store, filterFingerprint, generationBeforeRead: { generationToken } } = context;
   let enqueue = planningPayloadBuildQueues.get(store);
   if (!enqueue) {
-    enqueue = createPayloadBuildQueue(MAX_CONCURRENT_PLANNING_PAYLOAD_BUILDS);
+    enqueue = createPayloadBuildQueue(planningPayloadBuildLimiter);
     planningPayloadBuildQueues.set(store, enqueue);
   }
   // Board edits get their own key: a caller must not receive a build of another board state.
   const key = JSON.stringify([filterFingerprint, planningGenerationKeyIgnoringScheduleImport(generationToken)]);
-  const build = enqueue(key, generationToken, { context, lastUsedAtMs }, buildReusablePlanningPayload);
+  const request = { order: context.readOrder, token: generationToken, context: { context, lastUsedAtMs } };
+  const build = enqueue(key, request, buildReusablePlanningPayload);
   if (!build.shared) return build.promise;
   try {
     return await build.promise;
-  } catch {
-    // A failed shared build must not prevent this caller from trying once. The callers share that retry too.
-    return enqueue(key, generationToken, { context, lastUsedAtMs }, buildReusablePlanningPayload).promise;
+  } catch (error) {
+    // The board moved on while it was built, so this caller's context is stale as well: let it read again.
+    if (error instanceof ApiError && error.code === 'STALE_PLANNING_BOARD_SNAPSHOT') throw error;
+    // Another failed shared build must not prevent this caller from trying once. The callers share that retry too.
+    return enqueue(key, request, buildReusablePlanningPayload).promise;
   }
 }
 
