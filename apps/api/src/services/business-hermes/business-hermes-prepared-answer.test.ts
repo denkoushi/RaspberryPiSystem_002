@@ -44,6 +44,15 @@ describe('BusinessHermesPreparedAnswer', () => {
     const result = await service.answer('資料', '質問', new AbortController().signal);
     expect(JSON.parse(result.output_text as string)).toMatchObject({ needsClarification: true, openQuestions: ['下穴加工ですか、ピン打ち込みですか？'] });
   });
+  it('passes low-effort thinking with its token budget only when configured', async () => {
+    const completion = { complete: vi.fn().mockResolvedValue({ rawText: JSON.stringify({ answer: '1mm以上残す。', source_ids: ['r1'] }) }) };
+    for (const thinking of ['low', 'off'] as const) await new BusinessHermesPreparedAnswer({ source: vi.fn().mockResolvedValue(source) }, completion, null, thinking)
+      .answer('資料', '質問', new AbortController().signal);
+    expect(completion.complete.mock.calls[0]![0]).toMatchObject({ maxTokens: 2700, temperature: 0.2, enableThinking: true, reasoningEffort: 'low', thinkingTokenBudget: 2000 });
+    expect(completion.complete.mock.calls[1]![0]).toMatchObject({ maxTokens: 700, enableThinking: false });
+    expect(completion.complete.mock.calls[1]![0]).not.toHaveProperty('reasoningEffort');
+    expect(completion.complete.mock.calls[1]![0]).not.toHaveProperty('thinkingTokenBudget');
+  });
   it('passes published effective step text, including an intentionally empty step', () => {
     expect(preparedSource({ kind: 'work_instruction', id: 'w1', rows: [{ steps: [{ step: 1, effectiveText: '' }, { step: 2, effectiveText: '前工程に戻す' }] }] }).steps)
       .toEqual([{ step: 1, text: '' }, { step: 2, text: '前工程に戻す' }]);
