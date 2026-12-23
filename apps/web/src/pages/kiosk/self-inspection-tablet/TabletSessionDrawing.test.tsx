@@ -78,6 +78,8 @@ it('stays between the whole drawing and five times', () => {
   contact(viewport, 'down', 2, 800, 300);
   contact(viewport, 'move', 2, 10, 300);
   expect(layer.style.transform).toContain('scale(1)');
+  contact(viewport, 'up', 2, 10, 300);
+  expect(layer.style.transform).toBe('translate(0px, 100px) scale(1)');
 });
 
 it('takes over fingers that start on a point instead of selecting it', () => {

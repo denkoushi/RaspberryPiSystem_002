@@ -91,7 +91,8 @@ export const TabletSessionDrawing = memo(function TabletSessionDrawing({ imageUr
     gesture.current = null;
     if (!current) return;
     paintView(live.current);
-    if (current.pinch && live.current !== current.startView) setMode({ ...live.current, id });
+    // 途中で枠に合わせると、端の点を中央に出した図面が飛ぶので、離したときに合わせる。
+    if (current.pinch && bounds && live.current !== current.startView) setMode({ ...constrainDrawingView(live.current, bounds), id });
   };
 
   return <div ref={viewport} className="absolute inset-0 touch-none select-none overflow-hidden bg-white"
