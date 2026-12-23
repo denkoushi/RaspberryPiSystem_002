@@ -97,7 +97,8 @@ describe('planning source bounded winner scope', () => {
       // Hydration still receives explicit IDs only, all already winner-filtered.
       const ids = query.values.find((v): v is string[] => Array.isArray(v)) ?? [];
       expect(ids).not.toContain('b');
-      return ids.map((id) => candidates.find((candidate) => candidate.id === id)!);
+      // SQL returns rows in no fixed order; the caller restores the requested order.
+      return [...ids].reverse().map((id) => candidates.find((candidate) => candidate.id === id)!);
     });
 
     const params = { siteKey: 'site-a', category: 'grinding' as const, fseibans: [' ORDER-A ', 'ORDER-A'], leaderboardGenerationToken: 'generation-a' };

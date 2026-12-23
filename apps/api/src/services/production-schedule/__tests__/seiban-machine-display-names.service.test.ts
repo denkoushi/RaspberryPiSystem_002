@@ -1,4 +1,3 @@
-import { Prisma } from '@prisma/client';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { SEIBAN_MACHINE_NAME_UNREGISTERED_LABEL } from '../constants.js';
