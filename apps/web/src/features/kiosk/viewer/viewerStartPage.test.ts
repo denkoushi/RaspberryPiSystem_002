@@ -1,8 +1,16 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
-import { claimViewerLaunch, replaceUrlWithSelfInspection, saveViewerStartPage } from './viewerStartPage';
+import { claimViewerLaunch, replaceUrlWithSelfInspection, resumeViewerLaunch, saveViewerStartPage } from './viewerStartPage';
 
-beforeEach(() => { localStorage.clear(); sessionStorage.clear(); });
+// 読み直しでは、前のページのリスナーは残らない。
+const reload = () => {
+  const state = sessionStorage.getItem('viewer-launched');
+  window.dispatchEvent(new Event('pointerdown'));
+  if (state === null) sessionStorage.removeItem('viewer-launched');
+  else sessionStorage.setItem('viewer-launched', state);
+};
+
+beforeEach(() => { reload(); localStorage.clear(); sessionStorage.clear(); });
 afterEach(() => { vi.restoreAllMocks(); vi.unstubAllGlobals(); });
 
 it.each(['pointerdown', 'keydown'])('returns the start page until the first %s of the tab', (input) => {
@@ -11,6 +19,15 @@ it.each(['pointerdown', 'keydown'])('returns the start page until the first %s o
   // 触る前の自動の読み直し
   expect(claimViewerLaunch()).toBe('history');
   window.dispatchEvent(new Event(input));
+  expect(claimViewerLaunch()).toBeUndefined();
+});
+
+it('ends the launch at the first input after the self inspection list reloads', () => {
+  saveViewerStartPage('selfInspection');
+  expect(claimViewerLaunch()).toBe('selfInspection');
+  reload();
+  resumeViewerLaunch();
+  window.dispatchEvent(new Event('pointerdown'));
   expect(claimViewerLaunch()).toBeUndefined();
 });
 

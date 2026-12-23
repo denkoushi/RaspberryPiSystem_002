@@ -9,7 +9,7 @@ import { AppErrorBoundary } from './components/AppErrorBoundary';
 import { initializeKioskErrorTelemetry } from './features/kiosk/errorTelemetry';
 import { isKioskPath } from './features/kiosk/kioskSeamlessUpdate';
 import { syncKioskOfflineShell } from './features/kiosk/offlineShell/registerKioskOfflineShell';
-import { claimViewerLaunch, replaceUrlWithSelfInspection } from './features/kiosk/viewer/viewerStartPage';
+import { claimViewerLaunch, resumeViewerLaunch, replaceUrlWithSelfInspection } from './features/kiosk/viewer/viewerStartPage';
 import { isKioskViewerPath } from './features/mobile-app-shell/registerMobileAppShell';
 import { installPopStateGuards } from './features/navigation/popStateGuards';
 import './index.css';
@@ -33,6 +33,7 @@ if (root) {
   const isViewer = isKioskViewerPath(window.location.pathname);
   // React の外で1回だけ判定する(StrictMode の二重実行を受けないように)。
   const startPage = isViewer ? claimViewerLaunch() : undefined;
+  if (!isViewer) resumeViewerLaunch();
   const loadApp = () => import('./App').then(({ AppRoot }) => <AppRoot />);
   if (startPage === 'selfInspection') replaceUrlWithSelfInspection();
   const loadRoot = !isViewer || startPage === 'selfInspection' ? loadApp()

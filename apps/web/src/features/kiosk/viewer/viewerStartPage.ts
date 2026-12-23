@@ -47,6 +47,10 @@ export function saveViewerStartPage(page: ViewerStartPage | null) {
   listeners.forEach(listener => listener());
 }
 
+function finishLaunchOnFirstInput() {
+  for (const event of FIRST_INPUTS) window.addEventListener(event, finishLaunch, true);
+}
+
 function finishLaunch() {
   for (const event of FIRST_INPUTS) window.removeEventListener(event, finishLaunch, true);
   try { sessionStorage.setItem(LAUNCHED_KEY, 'done'); } catch { /* 起動のときに書けることを確かめてある。 */ }
@@ -63,8 +67,15 @@ export function claimViewerLaunch(): ViewerStartPage | undefined {
   } catch {
     return undefined;
   }
-  for (const event of FIRST_INPUTS) window.addEventListener(event, finishLaunch, true);
+  finishLaunchOnFirstInput();
   return savedStartPage() ?? DEFAULT_VIEWER_START_PAGE;
+}
+
+/** 自主検査の一覧で起動したあと、触る前に読み直しが入ったとき、最初に触るのを待ち直す(待たないと「戻る」も起動とみなす)。 */
+export function resumeViewerLaunch() {
+  try {
+    if (sessionStorage.getItem(LAUNCHED_KEY) === 'untouched') finishLaunchOnFirstInput();
+  } catch { /* 印を残せない端末では開始ページへ移らない。 */ }
 }
 
 /** AppRoot を読み込む前に URL だけを自主検査の一覧へ替える(ページを読み直さない)。 */
