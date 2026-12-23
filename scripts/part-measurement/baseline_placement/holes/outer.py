@@ -1,4 +1,4 @@
-import sys,json,re;sys.path.insert(0,'.')
+import sys,json,re
 import numpy as np
 from views import find_views
 import os
@@ -180,7 +180,7 @@ def outer(k,img):
     _aw='正面の図の横の寸法は直列の一部なので、別の図の横で一番大きい寸法'
     if w: pick.append((w,'横幅',_aw if w.get('_alt') else '正面の図とその上下に並ぶ図の横で一番大きい寸法'))
     if h: pick.append((h,'縦幅',_aw.replace('横','縦') if h.get('_alt') else '正面の図とその左右に並ぶ図の縦で一番大きい寸法'))
-    dc=[x for x in P if not x['dia'] and not any(z and x['line'] is z['line'] for z in (w,h)) and ((x['view'] in R+R2 and x['o']=='H') or (x['view'] in C+C2 and x['o']=='V'))]
+    dc=[x for x in P if not x['dia'] and not any(z and x['line'] is z.get('line') for z in (w,h)) and ((x['view'] in R+R2 and x['o']=='H') or (x['view'] in C+C2 and x['o']=='V'))]
     Lo=Lo or loose(k,img,V); Wd,Hd=_[0],_[1]
     def inb(x,i,m=0.03): b=V[i]; return b[0]/Wd-m<=x['x']<=b[2]/Wd+m and b[1]/Hd-m<=x['y']<=b[3]/Hd+m
     Ld=[x for x in Lo if any(inb(x,i) for i in R+R2) and x['o']=='H' or any(inb(x,i) for i in C+C2) and x['o']=='V']
@@ -192,7 +192,7 @@ def outer(k,img):
         def span(x,o): (a,c),(e,f)=x['line']; return (min(c,f),max(c,f)) if o=='V' else (min(a,e),max(a,e))
         def apart(x,ref,o):
             p,q=span(x,o); r0,r1=span(ref,o); return q<r0+0.05*(r1-r0) or p>r1-0.05*(r1-r0)
-        cand=[x for x in P if not x['dia'] and not any(z and x['line'] is z['line'] for z in (w,h)) and x.get('line') and ((h and x['o']=='V' and apart(x,h,'V')) or (w and x['o']=='H' and apart(x,w,'H')))]
+        cand=[x for x in P if not x['dia'] and not any(z and x['line'] is z.get('line') for z in (w,h)) and x.get('line') and ((h and h.get('line') and x['o']=='V' and apart(x,h,'V')) or (w and w.get('line') and x['o']=='H' and apart(x,w,'H')))]
         dp=best(cand)
     rnd=(w and w['dia']) or (h and h['dia'])
     if dp and rnd: pick.append((dp,'外形','丸い部品の、もう一方の図で一番大きい寸法(厚みは寸法が無く置かない)'))

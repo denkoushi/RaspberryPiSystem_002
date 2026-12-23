@@ -57,7 +57,7 @@ def main():
                 content = [{'type': 'text', 'text': content}]
             send({'type': 'ask', 'system': RULES, 'text': content[0]['text'],
                   'images': [part['image_url']['url'].partition(',')[2] for part in content[1:]]})
-            return decode_reply(receive()['content'])
+            return decode_reply(receive()['content'] or '')
 
         with tempfile.TemporaryDirectory(prefix='baseline-placement-') as folder:
             image = Path(folder) / 'drawing'

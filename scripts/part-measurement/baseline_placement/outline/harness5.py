@@ -4,6 +4,7 @@ import os
 from pathlib import Path
 import re
 import signal
+import subprocess
 import time
 import urllib.request
 
@@ -1694,8 +1695,15 @@ def process(drawing, ask):
         roi = max(40,x-30),max(40,y-30),min(base.width-10,r+31),min(base.height-10,b+31)
         paths,origins = tiles(p,base,roi)
         drawing.seen = True
-        drawing.step(dict(action='runs',roi=roi))
-        trace_view(drawing,ask,p,g,roi,paths)
+        try:
+            drawing.step(dict(action='runs',roi=roi))
+            trace_view(drawing,ask,p,g,roi,paths)
+        except (ValueError,TimeoutError,subprocess.TimeoutExpired) as exc:
+            # One unreadable view must not cost the drawing the marks that the other views and texts support.
+            row.update(closed=False,note=f'読み取り失敗: {type(exc).__name__}: {exc}'[:300])
+            if drawing.rows[drawing.index] is row:
+                drawing.index += 1
+            drawing.reset()
         print(row,flush=True)
 
 

@@ -81,25 +81,37 @@ def hole_groups(truth):
 
 
 def read_outline(image_path, ask, folder):
-    """Trace the main lines of every view. Returns (rows, outline boxes of the closed views, hole groups)."""
+    """Trace the main lines of every view. Returns (rows, outline boxes of the closed views, hole groups,
+    where the LLM gave an invalid reply)."""
     sys.path.insert(0, str(HERE / 'outline'))
     import harness5
     from harness import Drawing
     folder.mkdir()
     (folder / 'base.jpg').symlink_to(Path(image_path).resolve(strict=True))
     calls = 0
+    invalid = []
 
     def limited(state, paths):
         nonlocal calls
         if calls >= MAX_CALLS:
             raise TimeoutError('calls')
         calls += 1
-        return ask(state, paths)
+        try:
+            answer = ask(state, paths)
+            if 'options' in state or 'groups' in state:
+                use, known = answer.get('use', []), set(state.get('options') or state.get('groups') or ())
+                if not isinstance(use, list) or any(type(i) is not int or i not in known for i in use):
+                    raise ValueError('use')
+        except ValueError:
+            # harness5 asks again or goes on without the reply. Keep a trace, so that it does not pass for "none".
+            invalid.append(state.get('view', 'groups' if 'groups' in state else 'views'))
+            raise
+        return answer
 
     drawing = Drawing(folder)
     with drawing.base:
         harness5.process(drawing, limited)
-        return drawing.rows, *convert(folder, drawing.rows)
+        return drawing.rows, *convert(folder, drawing.rows), invalid
 
 
 def convert(folder, rows):
@@ -139,10 +151,25 @@ def place_marks(image_path, payload, stage1, boxes, holes, folder):
     return to_proposals(marks)
 
 
+def stored_pixels(image_path, folder):
+    """The dimension map is in the coordinates of the stored pixels. OpenCV turns a photo by its EXIF orientation when
+    it reads the file, the OCR and PIL do not: drop the orientation, so that every step sees the same pixels."""
+    from PIL import Image
+    with Image.open(image_path) as image:
+        if image.getexif().get(0x0112, 1) == 1:
+            return image_path
+        path = folder / 'pixels.png'
+        plain = Image.new('RGB', image.size)
+        plain.paste(image.convert('RGB'))
+        plain.save(path)
+    return path
+
+
 def run(image_path, payload, ask, folder, ocr=None, stage1=None):
     """`payload` is the completed dimension map ('dimensions' and 'image'). `ask(state, paths)` returns the decoded
     reply of the LLM. `ocr` and `stage1` replace the text and line reading (comparisons with stored inputs)."""
     folder = Path(folder)
+    image_path = stored_pixels(image_path, folder)
     sys.path.insert(0, str(HERE / 'lines'))
     if stage1 is None:
         from parse import parse_sheet
@@ -151,7 +178,8 @@ def run(image_path, payload, ask, folder, ocr=None, stage1=None):
             ocr = recognize(local_engine(), image_path)
         # The stored inputs went through JSON; keep the same number and key types.
         stage1 = json.loads(json.dumps(parse_sheet(KEY, image_path, ocr), default=float))
-    rows, boxes, holes = read_outline(image_path, ask, folder / 'outline')
+    rows, boxes, holes, invalid = read_outline(image_path, ask, folder / 'outline')
     proposals = place_marks(image_path, payload, stage1, boxes, holes, folder / 'marks')
     return {'proposals': proposals, 'evidence': {
-        'views': [{name: row[name] for name in CHECKS} for row in rows], 'outlineBoxes': boxes, 'holes': holes}}
+        'views': [{name: row[name] for name in CHECKS} for row in rows], 'outlineBoxes': boxes, 'holes': holes,
+        'invalidReplies': invalid}}

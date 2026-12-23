@@ -1,5 +1,4 @@
 import sys,re,json,collections
-sys.path.insert(0,'.')
 from common import *
 from views import find_views
 def inside(x,y,b,m=0.0): return b[0]-m<=x<=b[2]+m and b[1]-m<=y<=b[3]+m
