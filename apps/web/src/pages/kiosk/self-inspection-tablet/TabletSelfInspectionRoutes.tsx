@@ -8,6 +8,8 @@ import { kioskSelfInspectionInspectorSessionPath } from '../../../features/part-
 import { tabletInspectionList, tabletInspectionPath } from '../../../features/part-measurement/selfInspectionTabletRoutes';
 import { TabletInspectionContext } from '../../../features/part-measurement/tabletInspectionContext';
 
+import { TabletSelfInspectionList, TabletSelfInspectionSession, loadTabletInspectionData } from './tabletSelfInspectionScreens';
+
 import type { TabletScope } from '../../../features/part-measurement/tabletInspectionData';
 
 const Approval = lazy(async () => ({ default: (await import('../KioskSelfInspectionRecordApprovalPage')).KioskSelfInspectionRecordApprovalPage }));
@@ -15,9 +17,6 @@ const Reduction = lazy(async () => ({ default: (await import('../KioskSelfInspec
 const Inspector = lazy(async () => ({ default: (await import('../KioskSelfInspectionSessionPage')).KioskSelfInspectionSessionPage }));
 const Print = lazy(async () => ({ default: (await import('../KioskInspectionDrawingPrintPage')).KioskInspectionDrawingPrintPage }));
 const inspectorPath = (id: string) => tabletInspectionPath(kioskSelfInspectionInspectorSessionPath(id));
-
-const TabletSelfInspectionList = lazy(() => import('./TabletSelfInspectionList'));
-const TabletSelfInspectionSession = lazy(() => import('./TabletSelfInspectionSession'));
 
 const identities = new Map<string, ReturnType<typeof imageIdentity>>();
 
@@ -29,13 +28,17 @@ export default function TabletSelfInspectionRoutes() {
   }) | null>();
   const [loadFailure, setLoadFailure] = useState<{ error: unknown }>();
   useEffect(() => {
+    // 端末の確認を待つ間に一覧と検査の画面を読んでおく。失敗は lazy 側で扱う。
+    void Promise.allSettled([TabletSelfInspectionList.preload(), TabletSelfInspectionSession.preload()]);
+  }, []);
+  useEffect(() => {
     let active = true;
     let identityRequest = identities.get(clientKey);
     if (!identityRequest) {
       identityRequest = imageIdentity(clientKey, 'self-inspection');
       identities.set(clientKey, identityRequest);
     }
-    void Promise.all([identityRequest, import('../../../features/part-measurement/tabletInspectionData')]).then(([id, data]) => {
+    void Promise.all([identityRequest, loadTabletInspectionData()]).then(([id, data]) => {
       if (active) setIdentity(id && { data, clientKey, devicePartition: id.devicePartition });
     }).catch((error: unknown) => {
       if (active) setLoadFailure({ error });

@@ -22,7 +22,7 @@ import { PlacementDeleteSyncJob } from './features/mobile-placement/part-search/
 import { MobileSyncProvider } from './features/mobile-placement/sync/MobileSyncProvider';
 import { TailscaleOffBand } from './features/mobile-placement/sync/TailscaleOffBand';
 import { INSPECTION_DRAWING_PRINT_PRODUCTION_ENABLED } from './features/part-measurement/inspection-drawing/inspectionDrawingPrintConstants';
-import { TABLET_INSPECTION_DRAWING_EDITOR_ROUTE, TABLET_INSPECTION_DRAWING_LIBRARY_PATH, TABLET_SELF_INSPECTION_ROUTE } from './features/part-measurement/inspection-drawing/tabletInspectionDrawingRoutes';
+import { TABLET_INSPECTION_DRAWING_EDITOR_ROUTE, TABLET_SELF_INSPECTION_ROUTE } from './features/part-measurement/inspection-drawing/tabletInspectionDrawingRoutes';
 import { CallAutoSwitchLayout } from './features/webrtc/components/CallAutoSwitchLayout';
 import { AdminLayout } from './layouts/AdminLayout';
 import { KioskLayout } from './layouts/KioskLayout';
@@ -79,6 +79,7 @@ import { ProductionScheduleManualOrderPage } from './pages/kiosk/ProductionSched
 import { ProductionSchedulePage } from './pages/kiosk/ProductionSchedulePage';
 import { ProductionScheduleProgressOverviewPage } from './pages/kiosk/ProductionScheduleProgressOverviewPage';
 import { PurchaseOrderLookupPage } from './pages/kiosk/PurchaseOrderLookupPage';
+import { tabletInspectionRouteElements } from './pages/kiosk/tabletInspectionRouteElements';
 import { LoginPage } from './pages/LoginPage';
 import { SignageDisplayPage } from './pages/signage/SignageDisplayPage';
 import { SignageLiteDisplayPage } from './pages/signage/SignageLiteDisplayPage';
@@ -281,9 +282,6 @@ const KioskWorkInstructionEditorPage = kioskLazy(() =>
 const MobileScanBenchPage = lazy(() => import('./pages/kiosk/MobileScanBenchPage').then((module) => ({ default: module.MobileScanBenchPage })));
 
 const lazyRouteElement = (element: ReactNode) => <Suspense fallback={<RouteLoadingScreen />}>{element}</Suspense>;
-const TabletSelfInspectionRoutes = lazy(() => import('./pages/kiosk/self-inspection-tablet/TabletSelfInspectionRoutes'));
-const TabletInspectionDrawingCreatePage = lazy(() => import('./pages/kiosk/TabletInspectionDrawingCreatePage'));
-const TabletInspectionDrawingLibraryRoute = lazy(() => import('./features/part-measurement/inspection-drawing/TabletInspectionDrawingLibrary').then((module) => ({ default: module.TabletInspectionDrawingLibraryRoute })));
 
 export function AppRoot() {
   return <AuthProvider><BrowserRouter useTransitions={false}><App /></BrowserRouter></AuthProvider>;
@@ -298,9 +296,7 @@ function App() {
     <HermesPageContextProvider>
       <Routes>
       <Route path="/kiosk/mobile-placement/scan-bench" element={lazyRouteElement(<MobileScanBenchPage />)} />
-      <Route path={TABLET_SELF_INSPECTION_ROUTE} element={lazyRouteElement(<TabletSelfInspectionRoutes />)} />
-      <Route path={TABLET_INSPECTION_DRAWING_LIBRARY_PATH} element={lazyRouteElement(<TabletInspectionDrawingLibraryRoute />)} />
-      <Route path={TABLET_INSPECTION_DRAWING_EDITOR_ROUTE} element={lazyRouteElement(<TabletInspectionDrawingCreatePage />)} />
+      {tabletInspectionRouteElements}
       <Route path="/" element={<KioskRedirect />} />
       <Route path="/login" element={<LoginPage />} />
       <Route element={<CallAutoSwitchLayout />}>
