@@ -5,6 +5,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { BarcodeScanModal, KIOSK_STANDARD_BARCODE_SCAN_SESSION } from '../../../features/barcode-scan';
 import { BARCODE_FORMAT_PRESET_ONE_DIMENSIONAL_CORE } from '../../../features/barcode-scan/formatPresets';
 import { normalizeMachineName } from '../../../features/kiosk/productionSchedule/machineName';
+import { ViewerStartPageButton } from '../../../features/kiosk/viewer/ViewerStartPageButton';
 import { HaizenIcon } from '../../../features/mobile-placement/haizen/HaizenIcon';
 import { useTabletDrawingRotation } from '../../../features/part-measurement/inspection-drawing/tabletInspectionDrawingRoutes';
 import { formatSelfInspectionResourceName } from '../../../features/part-measurement/selfInspectionListFormatters';
@@ -125,7 +126,8 @@ export default function TabletSelfInspectionList({ plant, setPlant }: {
         {uniquePart && <WorkInstructionTargetChips targets={list.instructionTargets} counts={list.instructionTargetCounts}
           similarMatch={list.instructionSimilarMatch} onSelect={list.openInstructionTarget} />}
       </div>
-      <button className="tsi-btn ml-auto" onClick={() => list.navigate(tabletInspectionPath(KIOSK_SELF_INSPECTION_RECORD_APPROVALS_PATH))}>
+      <ViewerStartPageButton page="selfInspection" className="ml-auto h-11 w-11" noticeBottom={16} />
+      <button className="tsi-btn" onClick={() => list.navigate(tabletInspectionPath(KIOSK_SELF_INSPECTION_RECORD_APPROVALS_PATH))}>
         記録確認・承認
       </button>
     </header>

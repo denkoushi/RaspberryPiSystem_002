@@ -42,7 +42,8 @@ export function isOfflineMobileAppShell(pathname: string): boolean {
 
 export function registerMobileAppShell(pathname: string): void {
   if (readProductionBuildConfig().isDevelopment) return;
-  if (isKioskViewerPath(pathname) && typeof indexedDB !== 'undefined' && !inspectionDrawingResumeRequested) {
+  // 自主検査の一覧は開始ページにできるので、/kiosk/viewer を通らない起動がある。
+  if ((isKioskViewerPath(pathname) || /^\/kiosk\/viewer\/self-inspection\/?$/.test(pathname)) && typeof indexedDB !== 'undefined' && !inspectionDrawingResumeRequested) {
     inspectionDrawingResumeRequested = true;
     // Android opens the viewer after restart, before the user visits the editor.
     void import('../part-measurement/inspection-drawing/tabletInspectionDrawingOutbox')

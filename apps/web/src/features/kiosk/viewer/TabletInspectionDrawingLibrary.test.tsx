@@ -53,6 +53,14 @@ function setLandscape(landscape: boolean) {
 }
 
 describe('TabletInspectionDrawingLibrary', () => {
+  it('saves the library as the start page of this terminal', async () => {
+    renderScreen();
+    fireEvent.click(screen.getByRole('button', { name: 'この画面を開始ページにする' }));
+    expect(await screen.findByText('起動時に「検査図面」を開きます')).toBeInTheDocument();
+    expect(localStorage.getItem('viewer-start-page')).toBe('inspectionDrawing');
+    localStorage.removeItem('viewer-start-page');
+  });
+
   beforeEach(() => {
     setLandscape(false);
     vi.spyOn(api, 'get').mockImplementation(async (url, config) => {

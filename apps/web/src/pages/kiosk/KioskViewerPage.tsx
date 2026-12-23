@@ -12,6 +12,9 @@ import { invCard } from '../../features/kiosk/inventory/inventoryUi';
 import { normalizeMachineName } from '../../features/kiosk/productionSchedule/machineName';
 import { buildViewerSearchIndex, emptyViewerSearchWords, matchesViewerSearch, normalizeViewerValue, normalizeViewerWords, viewerSearchFields, viewerShelfNames, viewerShelfValue } from '../../features/kiosk/viewer/viewerSearch';
 import { ViewerSearchOverlay } from '../../features/kiosk/viewer/ViewerSearchOverlay';
+import { VIEWER_START_PAGE_LABELS } from '../../features/kiosk/viewer/viewerStartPage';
+import { ViewerStartPageButton } from '../../features/kiosk/viewer/ViewerStartPageButton';
+import { viewerWorkTabs } from '../../features/kiosk/viewer/viewerTiles';
 import { useMobileLinkStatus } from '../../features/mobile-placement/connectivity';
 import { isHaizenNativeAvailable } from '../../features/mobile-placement/haizenNative';
 import { pushClientKeyToNative } from '../../features/mobile-placement/nativeLocalData';
@@ -31,6 +34,7 @@ import type { HaizenOverviewRow } from '../../api/domains/mobile-placement';
 import type { HaizenVerifyRecord } from '../../features/kiosk/haizen/haizenRecordTypes';
 import type { ViewerMenuTab, ViewerMoreTab } from '../../features/kiosk/viewer/ViewerMoreMenu';
 import type { ViewerSearchWords } from '../../features/kiosk/viewer/viewerSearch';
+import type { ViewerScreenPage } from '../../features/kiosk/viewer/viewerStartPage';
 import type { ViewerWorkTab } from '../../features/kiosk/viewer/ViewerWorkScreens';
 import type { RegisteredShelfEntryDto } from '../../features/mobile-placement/registeredShelves/types';
 import type { StocktakeSearchWords } from '../../features/stocktake/stocktakeSearch';
@@ -48,7 +52,6 @@ const loadStocktakePanel = () => import('./viewer/StocktakePanel').then(({ Stock
   return { default: StocktakePanel };
 });
 const LazyStocktakePanel = lazy(loadStocktakePanel);
-const workTabs = [['verify', '照合'], ['place', '配膳']] as const;
 /** Wait until the shelf list is up and the screen is left untouched before prewarming screens. */
 const WORK_PREWARM_DELAY_MS = 3000;
 
@@ -82,7 +85,7 @@ function ShelfImage({ shelf, fill = false }: { shelf: RegisteredShelfEntryDto; f
   </div>;
 }
 
-const tabClass = (on: boolean) => `h-12 shrink-0 whitespace-nowrap px-3.5 text-lg font-extrabold ${on ? 'bg-inv-cyan text-inv-cyan-ink' : 'bg-inv-s2 text-inv-muted'}`;
+const tabClass = (on: boolean) => `h-12 shrink-0 whitespace-nowrap px-3.5 text-lg font-extrabold max-[900px]:px-2 ${on ? 'bg-inv-cyan text-inv-cyan-ink' : 'bg-inv-s2 text-inv-muted'}`;
 const chipClass = (on: boolean, width = 'px-3.5') => `h-11 ${width} text-base font-bold ${on ? 'bg-inv-cyan text-inv-cyan-ink' : 'bg-inv-s2 text-inv-muted'}`;
 const navButton = 'inline-flex h-12 shrink-0 items-center justify-center rounded-xl border border-inv-line2 bg-inv-s2 text-lg font-bold text-inv-text';
 
@@ -265,18 +268,24 @@ const VerifyHistory = memo(function VerifyHistory({
   </div>;
 });
 
-export function KioskViewerPage() {
+/** ボタンから開いたときに ViewerMobileScreens を読み込まない画面。 */
+const PAGES_WITHOUT_MOBILE_SCREENS: ViewerScreenPage[] = ['haizen', 'history', 'stocktake', 'inspectionDrawing', 'setupPhotos'];
+/** 下のバー(高さ 72px)に重ならない知らせの位置。段取写真はバーの上に検索欄もある。 */
+const BAR_NOTICE_BOTTOM = 88;
+const SETUP_PHOTO_NOTICE_BOTTOM = 168;
+
+export function KioskViewerPage({ startPage = 'haizen' }: { startPage?: ViewerScreenPage }) {
   const query = useViewerData();
   const online = useMobileLinkStatus();
   const tailscaleOff = useServerUnreachableOnWifi();
-  const [view, setView] = useState<'haizen' | 'history' | 'stocktake' | ViewerWorkTab | ViewerMoreTab | 'inspectionDrawing' | 'setupPhotos'>('haizen');
-  const [historyStarted, setHistoryStarted] = useState(false);
+  const [view, setView] = useState<'haizen' | 'history' | 'stocktake' | ViewerWorkTab | ViewerMoreTab | 'inspectionDrawing' | 'setupPhotos'>(startPage);
+  const [historyStarted, setHistoryStarted] = useState(startPage === 'history');
   const workTab = view === 'verify' || view === 'place' ? view : null;
   const stocktake = view === 'stocktake';
   const moreTab = view === 'haizen' || view === 'history' || stocktake || view === 'verify' || view === 'place' ? null : view;
   const inspectionDrawing = moreTab === 'inspectionDrawing';
   const ownNavigation = inspectionDrawing || moreTab === 'setupPhotos';
-  const [mobileStarted, setMobileStarted] = useState(false);
+  const [mobileStarted, setMobileStarted] = useState(!PAGES_WITHOUT_MOBILE_SCREENS.includes(startPage));
   const [workPrewarmed, setWorkPrewarmed] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
   const [signageOpen, setSignageOpen] = useState(false);
@@ -312,6 +321,12 @@ export function KioskViewerPage() {
   const [targetError, setTargetError] = useState<string>();
   const item = useStocktakeItemToggle(stocktakeData?.targets, setTargetError, !stocktake);
   const stocktakeEnabled = useStocktakeEnabled(stocktakeData, setTargetError);
+  // 棚卸を開始ページにしていて棚卸が OFF だと分かったら、配膳の場所にする(起動のときの1回だけ)。
+  const [checkStartStocktake, setCheckStartStocktake] = useState(startPage === 'stocktake');
+  if (checkStartStocktake && (!stocktake || stocktakeEnabled.enabled !== undefined)) {
+    setCheckStartStocktake(false);
+    if (stocktake && stocktakeEnabled.enabled === false) setView('haizen');
+  }
   useEffect(() => {
     if (!targetError) return;
     const timer = window.setTimeout(() => setTargetError(undefined), 1500);
@@ -422,18 +437,19 @@ export function KioskViewerPage() {
         <button type="button" aria-label="前の棚" disabled={currentIndex <= 0} className={`${navButton} w-14 disabled:opacity-40`} onClick={() => goShelf(-1)}>‹</button>
         <button type="button" aria-label="次の棚" disabled={currentIndex < 0 || currentIndex >= visibleShelves.length - 1} className={`${navButton} w-14 disabled:opacity-40`} onClick={() => goShelf(1)}>›</button>
       </> : <div role="group" aria-label="画面" className="inline-flex shrink-0 overflow-hidden rounded-xl border border-inv-line2">
-        <button type="button" aria-pressed={pressed('haizen')} className={tabClass(pressed('haizen'))} onClick={() => { setView('haizen'); setShelfCode(null); setMenuOpen(false); }}>配膳の場所</button>
-        <button type="button" aria-pressed={pressed('history')} className={tabClass(pressed('history'))} onClick={() => { setView('history'); setHistoryStarted(true); setShelfCode(null); setMenuOpen(false); }}>照合の記録</button>
-        <button type="button" aria-pressed={pressed('stocktake')} className={tabClass(pressed('stocktake'))} onClick={() => { preopenHeldCameraStream(stocktakeCameraConstraints); setView('stocktake'); setSearchOpen(false); setMenuOpen(false); }}>棚卸</button>
+        <button type="button" aria-pressed={pressed('haizen')} className={tabClass(pressed('haizen'))} onClick={() => { setView('haizen'); setShelfCode(null); setMenuOpen(false); }}>{VIEWER_START_PAGE_LABELS.haizen}</button>
+        <button type="button" aria-pressed={pressed('history')} className={tabClass(pressed('history'))} onClick={() => { setView('history'); setHistoryStarted(true); setShelfCode(null); setMenuOpen(false); }}>{VIEWER_START_PAGE_LABELS.history}</button>
+        <button type="button" aria-pressed={pressed('stocktake')} className={tabClass(pressed('stocktake'))} onClick={() => { preopenHeldCameraStream(stocktakeCameraConstraints); setView('stocktake'); setSearchOpen(false); setMenuOpen(false); }}>{VIEWER_START_PAGE_LABELS.stocktake}</button>
       </div>}
       {!inShelf && <div role="group" aria-label="作業" className="inline-flex shrink-0 overflow-hidden rounded-xl border border-inv-line2">
-        {workTabs.map(([tab, label]) => <button key={tab} type="button" aria-pressed={pressed(tab)} className={tabClass(pressed(tab))} onClick={() => selectMobile(tab)}>{label}</button>)}
+        {viewerWorkTabs.map(([tab, label]) => <button key={tab} type="button" aria-pressed={pressed(tab)} className={tabClass(pressed(tab))} onClick={() => selectMobile(tab)}>{label}</button>)}
       </div>}
       <button type="button" aria-label="ほかの画面" aria-haspopup="dialog" aria-expanded={menuOpen} aria-pressed={moreSelected}
         className={`h-12 w-12 shrink-0 rounded-xl border border-inv-line2 text-xl font-black ${moreSelected ? 'bg-inv-cyan text-inv-cyan-ink' : 'bg-inv-s2 text-inv-muted'}`}
         onClick={() => { setSearchOpen(false); setMenuOpen(!menuOpen); }}>⋮</button>
+      {!inShelf && !ownNavigation && <ViewerStartPageButton page={view} noticeBottom={BAR_NOTICE_BOTTOM} />}
       <span className="flex-1" />
-      <button type="button" onClick={() => { setMenuOpen(false); setSearchOpen(true); }} className="h-12 min-w-0 max-w-[200px] truncate rounded-xl border border-inv-line2 bg-inv-s2 px-4 text-lg font-extrabold text-inv-text">{searchTerm || '検索'}</button>
+      <button type="button" onClick={() => { setMenuOpen(false); setSearchOpen(true); }} className="h-12 min-w-0 max-w-[200px] truncate rounded-xl border border-inv-line2 bg-inv-s2 px-4 text-lg font-extrabold text-inv-text max-[900px]:px-2">{searchTerm || '検索'}</button>
       {searchTerm && <button type="button" aria-label="検索を消す" className={`${navButton} w-12 text-[22px]`} onClick={() => stocktake ? setStocktakeWords(emptyStocktakeSearchWords) : setWords(emptyViewerSearchWords)}>×</button>}
       {online || tailscaleOff
         ? <span className="w-16 shrink-0 text-right text-[13px] tabular-nums text-inv-faint">{!stocktake && updatedAt == null ? <ViewerReadClock /> : <ReadClock updatedAt={updatedAt} />}</span>
@@ -443,7 +459,8 @@ export function KioskViewerPage() {
       <ViewerMobileScreens workTab={workTab} moreTab={ownNavigation ? null : moreTab} prewarmWork={workPrewarmed} />
     </Suspense>}
     {moreTab === 'setupPhotos' && <Suspense fallback={null}>
-      <SetupPhotoViewer tablet onBack={() => { setView('haizen'); setMenuOpen(true); }} />
+      <SetupPhotoViewer tablet onBack={() => { setView('haizen'); setMenuOpen(true); }}
+        barAction={<ViewerStartPageButton page="setupPhotos" noticeBottom={SETUP_PHOTO_NOTICE_BOTTOM} />} />
     </Suspense>}
     {inspectionDrawing && <Suspense fallback={<p className="flex-1 p-3 text-inv-muted">読込中…</p>}>
       <TabletInspectionDrawingLibrary onBack={() => setView('haizen')} />

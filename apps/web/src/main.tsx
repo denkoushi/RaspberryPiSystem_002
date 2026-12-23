@@ -9,6 +9,7 @@ import { AppErrorBoundary } from './components/AppErrorBoundary';
 import { initializeKioskErrorTelemetry } from './features/kiosk/errorTelemetry';
 import { isKioskPath } from './features/kiosk/kioskSeamlessUpdate';
 import { syncKioskOfflineShell } from './features/kiosk/offlineShell/registerKioskOfflineShell';
+import { claimViewerLaunch, replaceUrlWithSelfInspection } from './features/kiosk/viewer/viewerStartPage';
 import { isKioskViewerPath } from './features/mobile-app-shell/registerMobileAppShell';
 import { installPopStateGuards } from './features/navigation/popStateGuards';
 import './index.css';
@@ -29,15 +30,19 @@ const queryClient = new QueryClient({
 const root = document.getElementById('root');
 
 if (root) {
-  const loadRoot = isKioskViewerPath(window.location.pathname)
-    ? import('./viewer/ViewerRoot').then(({ ViewerRoot }) => ViewerRoot)
-    : import('./App').then(({ AppRoot }) => AppRoot);
+  const isViewer = isKioskViewerPath(window.location.pathname);
+  // React の外で1回だけ判定する(StrictMode の二重実行を受けないように)。
+  const startPage = isViewer ? claimViewerLaunch() : undefined;
+  const loadApp = () => import('./App').then(({ AppRoot }) => <AppRoot />);
+  const loadRoot = !isViewer ? loadApp()
+    : startPage === 'selfInspection' ? replaceUrlWithSelfInspection().then(loadApp)
+      : import('./viewer/ViewerRoot').then(({ ViewerRoot }) => <ViewerRoot startPage={startPage} />);
   const reactRoot = ReactDOM.createRoot(root);
-  const renderRoot = (Root: React.ComponentType) => reactRoot.render(
+  const renderRoot = (node: React.ReactNode) => reactRoot.render(
     <AppErrorBoundary>
       <React.StrictMode>
         <QueryClientProvider client={queryClient}>
-          <Root />
+          {node}
         </QueryClientProvider>
       </React.StrictMode>
     </AppErrorBoundary>
@@ -46,6 +51,6 @@ if (root) {
     function FailedRoot(): never {
       throw error;
     }
-    renderRoot(FailedRoot);
+    renderRoot(<FailedRoot />);
   });
 }
