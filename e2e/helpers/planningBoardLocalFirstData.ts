@@ -15,6 +15,17 @@ export async function seedPlanningBoardSite() {
   const siteKey = 'e2e-pb-' + id;
   const seibans = ['A', 'B', 'C'].map(letter => 'E' + id.slice(0, 5) + letter);
   const parts: SeededPart[] = [];
+  /** Appends `count` parts to a seiban; pass a large count to make the board span several pages. */
+  async function addParts(fseiban: string, resourceCd: string, count: number) {
+    const first = parts.filter(part => part.fseiban === fseiban).length + 1;
+    const added = Array.from({ length: count }, (_, n) => ({ fhincd: `${fseiban}-P${first + n}`, fhinmei: `${fseiban.slice(-1)}部品${first + n}`,
+      fseiban, resourceCd, rowId: randomUUID(), itemId: '', productNo: String(parts.length + n + 1) }));
+    parts.push(...added);
+    await prisma.csvDashboardRow.createMany({ data: added.map(({ rowId, fhincd, fhinmei, productNo }) => ({ id: rowId, csvDashboardId: dashboardId, occurredAt: new Date(), dataHash: rowId,
+      rowData: { FSEIBAN: fseiban, FHINCD: fhincd, FKOJUN: '1', FSIGENCD: resourceCd, ProductNo: productNo, FHINMEI: fhinmei, FSIGENSHOYORYO: '30' } })) });
+    await prisma.productionScheduleOrderSupplement.createMany({ data: added.map(({ rowId, productNo }) => ({ csvDashboardId: dashboardId, csvDashboardRowId: rowId, sourceCsvDashboardId: siteKey,
+      productNo, resourceCd, processOrder: '1', plannedQuantity: 5, plannedEndDate: new Date(Date.now() + 5 * 86_400_000) })) });
+  }
   const terminals = {
     sendai: { name: 'e2e-sendai-' + id, clientKey: 'client-key-pb-e2e-sendai-' + id },
     mishima: { name: 'e2e-mishima-' + id, clientKey: 'client-key-pb-e2e-mishima-' + id }
@@ -51,20 +62,7 @@ export async function seedPlanningBoardSite() {
     // The board only offers registered machines as places to move a piece to.
     await prisma.productionScheduleResourceMaster.createMany({ data: ['305', '581'].map(resourceCd =>
       ({ resourceCd, resourceName: siteKey, resourceClassCd: '1', resourceGroupCd: resourceCd })) });
-    let productNo = 0;
-    for (const [fseiban, resourceCd, count] of plan) {
-      for (let n = 1; n <= count; n++) {
-        productNo++;
-        const rowId = randomUUID();
-        const fhincd = `${fseiban}-P${n}`;
-        const fhinmei = `${fseiban.slice(-1)}部品${n}`;
-        const rowData = { FSEIBAN: fseiban, FHINCD: fhincd, FKOJUN: '1', FSIGENCD: resourceCd, ProductNo: String(productNo), FHINMEI: fhinmei, FSIGENSHOYORYO: '30' };
-        await prisma.csvDashboardRow.create({ data: { id: rowId, csvDashboardId: dashboardId, occurredAt: new Date(), rowData, dataHash: rowId } });
-        await prisma.productionScheduleOrderSupplement.create({ data: { csvDashboardId: dashboardId, csvDashboardRowId: rowId, sourceCsvDashboardId: siteKey,
-          productNo: String(productNo), resourceCd, processOrder: '1', plannedQuantity: 5, plannedEndDate: new Date(Date.now() + 5 * 86_400_000) } });
-        parts.push({ fhincd, fhinmei, fseiban, resourceCd, rowId, itemId: '' });
-      }
-    }
+    for (const [fseiban, resourceCd, count] of plan) await addParts(fseiban, resourceCd, count);
     await prisma.productionScheduleGrindingPlanningBoardState.create({ data: { csvDashboardId: dashboardId, siteKey, seibanOrder: seibans, uncheckedFseibans: [] } });
     for (const process of ['grinding', 'cutting'] as const) {
       const data = { seibanOrder: process === 'grinding' ? seibans : [], uncheckedFseibans: [], alternatePartKeys: [] };
@@ -107,5 +105,5 @@ export async function seedPlanningBoardSite() {
     };
   }
 
-  return { prisma, siteKey, seibans, parts, terminals, readTruth, cleanup };
+  return { prisma, siteKey, seibans, parts, terminals, addParts, readTruth, cleanup };
 }
