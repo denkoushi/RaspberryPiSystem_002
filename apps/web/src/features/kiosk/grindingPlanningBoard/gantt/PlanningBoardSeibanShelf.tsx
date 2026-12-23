@@ -12,6 +12,7 @@ import { PlanningBoardShelfCompletionContext } from '../usePlanningBoardShelfCom
 
 import { invalidateForwardDropCache, resolveForwardDrop } from './planningBoardForwardDrop';
 import { canReorderForwardBars } from './planningBoardForwardQueue';
+import { LONG_PRESS_MS } from './PlanningBoardNonconformityLongPress';
 import { PlanningBoardSeibanDrawerButton, PlanningBoardSeibanDrawerContext } from './planningBoardSeibanDrawer';
 import { PlanningBoardSeibanLegend } from './PlanningBoardSeibanLegend';
 import { PlanningBoardSeibanShelfColumn } from './PlanningBoardSeibanShelfColumn';
@@ -345,11 +346,12 @@ export const PlanningBoardSeibanShelf = memo(forwardRef<HTMLDivElement, Props>(f
       ((category === 'grinding' && bar.item.arrived === false) || !atDestination(bar, { ids: [], resource: selectionDrop!.resource,
         targetId: selectionDrop!.bar?.item.itemId ?? null, placement: selectionDrop!.placement }));
   }));
-  const drag = useRef<{ pointerId: number; x: number; y: number; ids: string[]; source: GanttBar; allowed: ReadonlySet<string>; moving: ReadonlySet<string>; active: boolean; element: HTMLButtonElement } | null>(null);
+  const drag = useRef<{ pointerId: number; x: number; y: number; ids: string[]; source: GanttBar; allowed: ReadonlySet<string>; moving: ReadonlySet<string>; active: boolean; element: HTMLButtonElement; longPress?: ReturnType<typeof setTimeout> } | null>(null);
   const suppressClick = useRef(false);
   const clearDrag = useCallback(() => {
     const previous = drag.current;
     drag.current = null;
+    clearTimeout(previous?.longPress);
     if (previous?.active) onDragPreview?.(null);
     if (previous?.element.hasPointerCapture?.(previous.pointerId)) previous.element.releasePointerCapture(previous.pointerId);
   }, [onDragPreview]);
@@ -371,13 +373,26 @@ export const PlanningBoardSeibanShelf = memo(forwardRef<HTMLDivElement, Props>(f
   useEffect(() => gate.subscribeReadOnly(clearDrag), [gate, clearDrag]);
   const startDrag = (event: PointerEvent<HTMLButtonElement>, id: string, single = false) => {
     suppressClick.current = false;
+    clearTimeout(drag.current?.longPress);
     if (event.button !== 0 || disabled || frozen || pending.current || !getDrop || !onDragPreview) return;
     const source = bars.get(id);
     if (!source || source.item.isCompleted) return;
     const ids = !single && activeSelected.has(id) ? [...bars.keys()].filter(id => activeSelected.has(id)) : [id];
     drag.current = { pointerId: event.pointerId, x: event.clientX, y: event.clientY, source, ids,
-      allowed: allowedFor(ids), moving: new Set(ids), active: false, element: event.currentTarget };
+      allowed: allowedFor(ids), moving: new Set(ids), active: false, element: event.currentTarget,
+      longPress: single || event.isPrimary === false ? undefined : setTimeout(() => latestHandlers.current.completePressed(), LONG_PRESS_MS) };
     event.currentTarget.setPointerCapture?.(event.pointerId);
+  };
+  const completable = (item: GanttBar['item']): item is GrindingPlanningBoardItem => item.kind !== 'test' && !item.standardHoursMissing && !completion.pendingIds.has(item.itemId);
+  /** Holding a chip completes that chip alone, even when it is part of a larger selection. */
+  const completePressed = () => {
+    const current = drag.current;
+    const item = current && bars.get(current.source.item.itemId)?.item;
+    if (!current || current.active || !item || item.isCompleted || !completable(item) || completion.disabled || !completion.onComplete) return;
+    suppressClick.current = true;
+    clearDrag();
+    setSelected(selection => new Set([...selection].filter(id => id !== item.itemId)));
+    void completion.onComplete([item]);
   };
   const moveDrag = (event: PointerEvent<HTMLButtonElement>) => {
     const current = drag.current;
@@ -416,7 +431,7 @@ export const PlanningBoardSeibanShelf = memo(forwardRef<HTMLDivElement, Props>(f
   };
   const selectOnly = (id: string) => setSelected(current => current.size === 1 && current.has(id) ? new Set() : new Set([id]));
   // Column event props keep their identity while reading the current placement/drag state.
-  const handlers = { startDrag, moveDrag, endDrag, clearDrag, toggle,
+  const handlers = { startDrag, completePressed, moveDrag, endDrag, clearDrag, toggle,
     placeSelected: () => { if (selectionDrop) place([...activeSelected], selectionDrop); },
     cancelDrag: () => { suppressClick.current = true; clearDrag(); },
     clickTile: (id: string) => {
@@ -461,7 +476,7 @@ export const PlanningBoardSeibanShelf = memo(forwardRef<HTMLDivElement, Props>(f
   const selectionCount = barCount || activeSelected.size;
   const unavailable = disabled || frozen;
   const completableSelected = [...activeSelected].map(id => bars.get(id)!.item)
-    .filter((item): item is GrindingPlanningBoardItem => item.kind !== 'test' && !item.standardHoursMissing && !completion.pendingIds.has(item.itemId));
+    .filter(completable);
   const defaultShelfHeight = `min(calc(min(420px, 39dvh) + var(--shelf-extra-chip-height)), ${DEFAULT_MAX_WINDOW_RATIO * 100}dvh, ${maxShelfHeightPx}px)`;
   const startResize = (event: PointerEvent<HTMLDivElement>) => {
     const element = shelfViewport.current;

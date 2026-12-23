@@ -6,7 +6,7 @@ import { SelfInspectionNonconformityWindow } from '../../../work-instructions/Se
 import { pageZoom } from '../pageZoom';
 import { PlanningBoardNonconformitiesContext, planningBoardNonconformities } from '../planningBoardNonconformities';
 
-const LONG_PRESS_MS = 500;
+export const LONG_PRESS_MS = 500;
 const MOVE_SLOP = 8;
 // The 16px mark is small for a finger. On its own bar the reach stays short so the bar keeps its own long press.
 const REACH_ON_BAR = 8;
