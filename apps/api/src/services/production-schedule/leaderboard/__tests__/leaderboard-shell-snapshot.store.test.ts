@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { createInMemoryLeaderboardShellSnapshotStore } from '../leaderboard-shell-snapshot.store.js';
 
@@ -38,6 +38,38 @@ describe('leaderboard-shell-snapshot.store', () => {
     expect(store.get(snapshotId)).toMatchObject({
       orderedRowIds: ['a', 'b'],
       partialOrdering: false
+    });
+  });
+
+  describe('idleTtlMs', () => {
+    const record = {
+      orderedRowIds: ['a'], partialOrdering: false, filterFingerprint: 'fp',
+      generationToken: 'gen', locationKey: 'loc', siteKey: 'site'
+    };
+    beforeEach(() => { vi.useFakeTimers(); });
+    afterEach(() => { vi.useRealTimers(); });
+
+    it('drops an unread snapshot after the idle time and leaves the others at the default lifetime', () => {
+      const store = createInMemoryLeaderboardShellSnapshotStore({ defaultTtlMs: 300_000 });
+      const idle = store.create({ ...record, idleTtlMs: 60_000 });
+      const regular = store.create(record);
+      vi.advanceTimersByTime(60_001);
+      expect(store.get(idle)).toBeUndefined();
+      vi.advanceTimersByTime(239_999);
+      expect(store.get(regular)).toBeDefined();
+      vi.advanceTimersByTime(1);
+      expect(store.get(regular)).toBeUndefined();
+    });
+
+    it('extends the idle time on every read but never past the default lifetime', () => {
+      const store = createInMemoryLeaderboardShellSnapshotStore({ defaultTtlMs: 300_000 });
+      const snapshotId = store.create({ ...record, idleTtlMs: 60_000 });
+      for (let elapsed = 50_000; elapsed <= 300_000; elapsed += 50_000) {
+        vi.advanceTimersByTime(50_000);
+        expect(store.get(snapshotId)).toBeDefined();
+      }
+      vi.advanceTimersByTime(1);
+      expect(store.get(snapshotId)).toBeUndefined();
     });
   });
 });
