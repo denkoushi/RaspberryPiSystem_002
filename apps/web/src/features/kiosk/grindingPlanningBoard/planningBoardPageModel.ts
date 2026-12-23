@@ -1,4 +1,4 @@
-import { GRINDING_PLANNING_BOARD_RESOURCE_ORDER_ID_LIMIT, GRINDING_PLANNING_BOARD_RESOURCE_ORDER_ITEM_LIMIT, savedPlanningBoardAlternateRank } from '@raspi-system/shared-types';
+import { GRINDING_PLANNING_BOARD_RESOURCE_ORDER_ID_LIMIT, GRINDING_PLANNING_BOARD_RESOURCE_ORDER_ITEM_LIMIT, grindingPlanningBoardLaneKey, savedPlanningBoardAlternateRank } from '@raspi-system/shared-types';
 
 import { planningBoardItemResource } from './planningBoardItemResource';
 import { resolveGrindingPlanningBoardDueDate } from './sortGrindingPlanningBoardItems';
@@ -68,13 +68,13 @@ export type ResourceOrderHistory = { testBarUndo?: { item: import('@raspi-system
 
 type ResourceRestore = { itemId: string; resourceCd: string | null; alternateRank?: number | null };
 
-export function resourceOrderLimit(revisions: GrindingPlanningBoardResponse['laneRevisions'], ...resources: string[]) {
-  return resources.every(cd => revisions?.[cd]) ? GRINDING_PLANNING_BOARD_RESOURCE_ORDER_ID_LIMIT : GRINDING_PLANNING_BOARD_RESOURCE_ORDER_ITEM_LIMIT;
+export function resourceOrderLimit(revisions: GrindingPlanningBoardResponse['laneRevisions'], ...resources: (string | null)[]) {
+  return resources.every(cd => revisions?.[grindingPlanningBoardLaneKey(cd)]) ? GRINDING_PLANNING_BOARD_RESOURCE_ORDER_ID_LIMIT : GRINDING_PLANNING_BOARD_RESOURCE_ORDER_ITEM_LIMIT;
 }
 
 /** Records the rank only when the source lane is too long to resend and the API accepts a rank for the item (cutting only). */
 export function resourceRestore(item: GrindingPlanningBoardItem, resourceCd: string | null, laneSize: number, category: GrindingPlanningBoardCategory | undefined, revisions?: GrindingPlanningBoardResponse['laneRevisions']): ResourceRestore {
-  const byRank = laneSize > resourceOrderLimit(revisions, resourceCd ?? '未設定') && (category === 'cutting' || item.alternateRank == null);
+  const byRank = laneSize > resourceOrderLimit(revisions, resourceCd) && (category === 'cutting' || item.alternateRank == null);
   return { itemId: item.itemId, resourceCd, ...(byRank ? { alternateRank: item.alternateRank ?? null } : {}) };
 }
 

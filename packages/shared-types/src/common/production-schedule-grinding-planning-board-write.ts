@@ -209,8 +209,9 @@ export interface GrindingPlanningBoardResourceMoveRequest {
 }
 
 // Wire format only. Local operations always keep the full item references.
-/** The start of an item revision, enough to notice that an item changed after it was displayed. */
-export const grindingPlanningBoardItemRevisionTag = (itemRevision: string) => itemRevision.slice(0, 12);
+export const GRINDING_PLANNING_BOARD_ITEM_REVISION_TAG_LENGTH = 12;
+/** The end of an item revision, enough to notice a change after display. Test bar revisions end with their version. */
+export const grindingPlanningBoardItemRevisionTag = (itemRevision: string) => itemRevision.slice(-GRINDING_PLANNING_BOARD_ITEM_REVISION_TAG_LENGTH);
 
 export type GrindingPlanningBoardCompactOrder = {
   itemIds: string[];

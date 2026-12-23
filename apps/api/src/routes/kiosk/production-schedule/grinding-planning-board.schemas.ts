@@ -1,7 +1,7 @@
 import { ApiError } from '../../../lib/errors.js';
 import { grindingPlanningBoardDueSourceSchema, planningBoardPlantSchema } from '../../../services/production-schedule/grinding-planning-board/shared.js';
 import { z } from 'zod';
-import { GRINDING_PLANNING_BOARD_PROCESSES, GRINDING_PLANNING_BOARD_RESOURCE_ORDER_ID_LIMIT as idLimit, GRINDING_PLANNING_BOARD_RESOURCE_ORDER_ITEM_LIMIT as itemLimit, GRINDING_PLANNING_BOARD_SCHEDULE_SOURCES, uniqueNonEmpty } from '@raspi-system/shared-types';
+import { GRINDING_PLANNING_BOARD_ITEM_REVISION_TAG_LENGTH as tagLength, GRINDING_PLANNING_BOARD_OVERRIDE_ITEM_LIMIT as overrideLimit, GRINDING_PLANNING_BOARD_PROCESSES, GRINDING_PLANNING_BOARD_RESOURCE_ORDER_ID_LIMIT as idLimit, GRINDING_PLANNING_BOARD_RESOURCE_ORDER_ITEM_LIMIT as itemLimit, GRINDING_PLANNING_BOARD_SCHEDULE_SOURCES, uniqueNonEmpty } from '@raspi-system/shared-types';
 import type { GrindingPlanningBoardProcessChipsRequest } from '@raspi-system/shared-types';
 import { grindingPlanningBoardCategorySchema } from './shared.js';
 import { offsetDateTimeSchema } from '../../../lib/offset-datetime-schema.js';
@@ -68,7 +68,7 @@ const dueSchema = z.discriminatedUnion('kind', [
 const specialDueSchema = z.enum(['today', 'overnight']);
 
 export const overridesBodySchema = z.object({
-  movedIds: z.array(z.string().min(1).max(2_000)).max(2_000).optional(),
+  movedIds: z.array(z.string().min(1).max(2_000)).max(overrideLimit).optional(),
   entryOrder: z.literal(true).optional(),
   dueSource: grindingPlanningBoardDueSourceSchema,
   sourceRevision: sourceRevisionSchema,
@@ -85,7 +85,7 @@ export const overridesBodySchema = z.object({
     specialDue: specialDueSchema.nullable().optional(),
     entered: z.boolean().optional(),
     alternateRank: z.number().int().min(1).max(2_147_483_647).nullable().optional()
-  })).min(1).max(2_000)
+  })).min(1).max(overrideLimit)
 });
 
 export const arrivalBodySchema = z.object({
@@ -152,7 +152,7 @@ const compactOrder = {
   laneCategory: laneCategorySchema.unwrap(),
   laneRevisions: laneRevisionsSchema.unwrap().refine(revisions => Object.keys(revisions).length > 0),
   itemIds: z.array(orderId).min(1).max(idLimit),
-  itemRevisionTags: z.array(z.string().min(1).max(12)).min(1).max(idLimit),
+  itemRevisionTags: z.array(z.string().min(1).max(tagLength)).min(1).max(idLimit),
   itemChecks: z.array(rankedItem).max(idLimit)
 };
 function validChecks(value: { itemIds: string[]; itemRevisionTags: string[]; itemChecks: { itemId: string }[] }, moved: string[] = []) {

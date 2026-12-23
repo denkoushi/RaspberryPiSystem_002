@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 
-import { boardHeaders, type GrindingPlanningBoardResourceOrderResponse } from '@raspi-system/shared-types';
+import { boardHeaders, grindingPlanningBoardItemRevisionTag, type GrindingPlanningBoardResourceOrderResponse } from '@raspi-system/shared-types';
 import Fastify from 'fastify';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
@@ -20,7 +20,7 @@ const rows = Array.from({ length: 3103 }, (_, i) => ({
 }));
 const app = Fastify();
 const bulk = 'resource-order/bulk';
-const tags = (refs: { itemRevision: string }[]) => refs.map(i => i.itemRevision.slice(0, 12));
+const tags = (refs: { itemRevision: string }[]) => refs.map(i => grindingPlanningBoardItemRevisionTag(i.itemRevision));
 function put(path: string, payload: object, id?: string, device = 'A') {
   return app.inject({ method: 'PUT', url: '/kiosk/production-schedule/grinding-planning-board/' + path,
     headers: { 'x-client-key': device, ...(id ? boardHeaders(id).headers : {}) }, payload });
@@ -208,6 +208,17 @@ describe.skipIf(!url || (!ciWorkerDatabaseUrl() && !/test/i.test(new URL(url).pa
       itemChecks: [{ itemId: test.itemId, itemRevision: test.itemRevision, overrideVersion: test.version }] }, randomUUID());
     expect(response.statusCode).toBe(200);
     expect(response.json().testBars[0].alternateRank).toBe(body.itemIds.length);
+  }, 60000);
+
+  it('rejects a lane whose unmoved test bar changed after display', async () => {
+    const { body, lane, testBars } = await snapshot();
+    const test = testBars[0]!;
+    await db.productionScheduleGrindingPlanningBoardTestBar.update({ where: { id: test.itemId.slice('test:'.length) },
+      data: { minutes: 45, version: { increment: 1 } } });
+    const refs = [test, ...lane.filter(i => i.itemId !== test.itemId)];
+    const response = await put(bulk, { ...body, itemIds: refs.map(i => i.itemId), itemRevisionTags: tags(refs), movedIds: 'all' }, randomUUID());
+    expect(response.statusCode).toBe(409);
+    expect(response.json().errorCode).toBe('STALE_PLANNING_BOARD_ITEM');
   }, 60000);
 
   it('reorders the whole lane around a test bar', async () => {

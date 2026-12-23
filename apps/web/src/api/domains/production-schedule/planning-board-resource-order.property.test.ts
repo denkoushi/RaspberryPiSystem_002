@@ -28,7 +28,7 @@ it('preserves every slot, pin flag and manual revision deterministically', () =>
     const input = { ...request, items: refs, movedIds: [refs[moved].itemId] };
     const body = resourceOrderBody(input);
     expect(body).not.toHaveProperty('items');
-    expect(body).toEqual(expect.objectContaining({ itemIds: items.map(i => i.itemId), itemRevisionTags: items.map(i => i.itemRevision.slice(0, 12)),
+    expect(body).toEqual(expect.objectContaining({ itemIds: items.map(i => i.itemId), itemRevisionTags: items.map(i => i.itemRevision.slice(-12)),
       itemChecks: refs.filter((_, i) => i === moved || i === pin), movedIds: input.movedIds }));
     expect(JSON.stringify(resourceOrderBody(input))).toBe(JSON.stringify(body));
     expect(input.items).toBe(refs);

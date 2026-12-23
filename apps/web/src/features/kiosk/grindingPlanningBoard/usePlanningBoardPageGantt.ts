@@ -1,4 +1,4 @@
-import { isUnitPiece } from '@raspi-system/shared-types';
+import { GRINDING_PLANNING_BOARD_OVERRIDE_ITEM_LIMIT as overrideLimit, isUnitPiece } from '@raspi-system/shared-types';
 import { useMemo, useRef } from 'react';
 
 import { isVisibleByArrival } from '../isVisibleByArrival';
@@ -279,7 +279,7 @@ export function usePlanningBoardPageGantt({ localBase,
     if (targetItem && (!target || target.isCompleted || !before[1]!.itemIds.includes(target.itemId))) return;
     const affected = currentItemsRef.current.filter((candidate) => before.some((snapshot) => snapshot.itemIds.includes(candidate.itemId)));
     if (affected.some((candidate) => hasPendingSeiban(candidate.fseiban, true))) return;
-    const moveLimit = resourceOrderLimit(writeQueue.viewedLaneRevisions(), previousResource ?? '未設定', targetResource);
+    const moveLimit = resourceOrderLimit(writeQueue.viewedLaneRevisions(), previousResource, targetResource);
     if (before[1]!.itemIds.length >= moveLimit) {
       notify(`移動する対象は資源ごとに${moveLimit}件までです。表示を確認してください。`, 'error'); return;
     }
@@ -398,8 +398,8 @@ export function usePlanningBoardPageGantt({ localBase,
         visibleItemIds: new Set(orderItems.map(item => item.itemId)), canMoveResource,
         hasPendingSeiban: (fseiban) => hasPendingSeiban(fseiban, true)
       });
-      if (resources.some(resource => Math.max(rawProposal[resource]!.length, current[resource]?.length ?? 0) > limit(resource, previous?.laneRevisions)) || resourceChanges.length > 2000) {
-        notify(`並べ替える対象は資源ごとに${resourceChanges.length > 2000 ? 2000 : resourceOrderLimit(previous?.laneRevisions ?? writeQueue.viewedLaneRevisions(), ...resources)}件までです。表示を確認してください。`, 'error'); return;
+      if (resources.some(resource => Math.max(rawProposal[resource]!.length, current[resource]?.length ?? 0) > limit(resource, previous?.laneRevisions)) || resourceChanges.length > overrideLimit) {
+        notify(`並べ替える対象は資源ごとに${resourceChanges.length > overrideLimit ? overrideLimit : resourceOrderLimit(previous?.laneRevisions ?? writeQueue.viewedLaneRevisions(), ...resources)}件までです。表示を確認してください。`, 'error'); return;
       }
       const changes = new Map(resourceChanges.map(change => [change.itemId, change]));
       const previewOptions = { ...base, items: base.items.map(item => {
@@ -451,8 +451,8 @@ export function usePlanningBoardPageGantt({ localBase,
       // Unchecked seibans are absent from the proposal; keep them in their full-lane slots.
       const fullProposal = Object.fromEntries(before.map(snapshot => [snapshot.resourceCd,
         mergeUnitOrderLane(snapshot.itemIds, preview.current[snapshot.resourceCd] ?? [], preview.proposal[snapshot.resourceCd] ?? [])]));
-      if (resources.some(resource => fullProposal[resource]!.length > limit(resource, preview.laneRevisions)) || changes.length > 2000) {
-        notify(`並べ替える対象は資源ごとに${changes.length > 2000 ? 2000 : resourceOrderLimit(preview.laneRevisions, ...resources)}件までです。表示を確認してください。`, 'error'); return;
+      if (resources.some(resource => fullProposal[resource]!.length > limit(resource, preview.laneRevisions)) || changes.length > overrideLimit) {
+        notify(`並べ替える対象は資源ごとに${changes.length > overrideLimit ? overrideLimit : resourceOrderLimit(preview.laneRevisions, ...resources)}件までです。表示を確認してください。`, 'error'); return;
       }
       const members = originals as GrindingPlanningBoardItem[];
       const requests = members.map((item, index) => ({ itemId: item.itemId, itemRevision: item.itemRevision,
