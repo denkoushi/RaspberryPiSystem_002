@@ -17,7 +17,7 @@ export function useDueSortHarness(fixture: ReturnType<typeof productionFixture>,
   refresh: () => Promise<unknown>, observeWrite: (write: PlanningBoardWrite) => PlanningBoardWrite = (write) => write,
   pageOptions: Partial<PageOptions> = {}) {
   const queue = usePlanningBoardWriteQueue({ scope: 'perf:grinding', items: fixture.items, order: fixture.seibans,
-    sourceRevision: pageOptions.sourceRevision ?? 'source-0', refresh, onStart: noop, onSuccess: noop, onError: noop });
+    laneRevisions: pageOptions.data?.laneRevisions, sourceRevision: pageOptions.sourceRevision ?? 'source-0', refresh, onStart: noop, onSuccess: noop, onError: noop });
   const currentItemsRef = useRef(queue.items);
   currentItemsRef.current = queue.items;
   const [history, setHistory] = useState<ResourceOrderHistory[]>([]);

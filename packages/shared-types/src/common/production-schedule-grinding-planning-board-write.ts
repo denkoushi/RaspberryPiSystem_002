@@ -208,6 +208,21 @@ export interface GrindingPlanningBoardResourceMoveRequest {
   items: { itemId: string; itemRevision: string; overrideVersion?: number; orderPinned?: boolean }[];
 }
 
+// Wire format only. Local operations always keep the full item references.
+export type GrindingPlanningBoardCompactOrder = {
+  itemIds: string[];
+  itemChecks: GrindingPlanningBoardResourceOrderBulkRequest['items'];
+  laneCategory: GrindingPlanningBoardCategory;
+  laneRevisions: GrindingPlanningBoardLaneRevisions;
+};
+
+export type GrindingPlanningBoardResourceOrderBulkBody = GrindingPlanningBoardResourceOrderBulkRequest |
+  (Omit<GrindingPlanningBoardResourceOrderBulkRequest, 'items' | 'movedIds'> & GrindingPlanningBoardCompactOrder & {
+    movedIds?: string[] | 'all';
+  });
+export type GrindingPlanningBoardResourceMoveBody = GrindingPlanningBoardResourceMoveRequest |
+  (Omit<GrindingPlanningBoardResourceMoveRequest, 'items'> & GrindingPlanningBoardCompactOrder);
+
 export interface GrindingPlanningBoardResourceMoveResponse {
   /** Both guarded lanes were projected with the same display fields as the board read. */
   completeLaneItems?: true;
