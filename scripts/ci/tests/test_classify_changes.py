@@ -115,6 +115,31 @@ class ClassifyChangesTests(unittest.TestCase):
         )
         self.assertIn("deploy_contract", self.selected(migration))
 
+    def test_planning_board_server_source_selects_e2e_but_its_unit_tests_do_not(self) -> None:
+        api_only = {"repo_policy", "workspace_quality", "api"}
+        shared_only = api_only | {"web", "kiosk_sop"}
+        # Both terminal modes read these, and board PRs without web changes, such as #3890 and #3931, used to skip E2E.
+        for path, expected in (
+            ("apps/api/src/services/production-schedule/grinding-planning-board/read.ts", api_only),
+            ("apps/api/src/services/production-schedule/sessaku-pieces/sessaku-pieces.service.ts", api_only),
+            ("apps/api/src/services/production-schedule/leaderboard/leaderboard-shell-snapshot.store.ts", api_only),
+            ("apps/api/src/routes/kiosk/production-schedule/grinding-planning-board.ts", api_only),
+            ("packages/shared-types/src/common/production-schedule-grinding-planning-board.ts", shared_only),
+            ("packages/shared-types/src/planning-board-conflict.ts", shared_only),
+        ):
+            with self.subTest(path=path):
+                result = self.classify(Change("M", path))
+                self.assertEqual(self.selected(result), expected | {"e2e"})
+                self.assertFalse(result["fullSuite"])
+
+        for path, expected in (
+            ("apps/api/src/services/production-schedule/grinding-planning-board/pairs.test.ts", api_only),
+            ("apps/api/src/services/production-schedule/__tests__/legacy/planning-board-gantt-minutes.ts", api_only),
+            ("packages/shared-types/src/planning-board-alternate-rows.test.ts", shared_only),
+        ):
+            with self.subTest(path=path):
+                self.assertEqual(self.selected(self.classify(Change("M", path))), expected)
+
     def test_web_source_selects_e2e_but_unit_tests_and_generated_sop_do_not(self) -> None:
         web_only = {"repo_policy", "workspace_quality", "web", "kiosk_sop"}
         # The two changes that broke E2E on main without running it (#1632, #1620).
