@@ -14,16 +14,19 @@ export function splitVisualNameIntoPartNumberAndName(name: string): { partNumber
   return match ? { partNumber: match[1], partName: match[2] } : { partNumber: trimmed, partName: '' };
 }
 
+// 行ごとに作ると遅い端末で効くので、1つを使い回す。
+const timestampFormat = new Intl.DateTimeFormat('ja-JP', {
+  month: 'numeric',
+  day: 'numeric',
+  hour: '2-digit',
+  minute: '2-digit'
+});
+
 export function formatVisualLibraryTimestamp(iso: string | null | undefined): string {
   if (!iso) return '—';
   const date = new Date(iso);
   if (Number.isNaN(date.getTime())) return '—';
-  return date.toLocaleString('ja-JP', {
-    month: 'numeric',
-    day: 'numeric',
-    hour: '2-digit',
-    minute: '2-digit'
-  });
+  return timestampFormat.format(date);
 }
 
 export async function resolveVisualTemplateById(
