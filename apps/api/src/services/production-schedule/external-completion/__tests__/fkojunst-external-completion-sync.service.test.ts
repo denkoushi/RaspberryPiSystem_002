@@ -91,7 +91,7 @@ describe('FkojunstExternalCompletionSyncService', () => {
     const donor = { id: 'new-donor', ProductNo: '0004091808', FKOJUN: present ? '710' : '200', FSIGENCD: '587' };
     const tx = { $executeRaw: vi.fn(), $queryRaw: vi.fn().mockResolvedValue([{ revision: 42n }])
       .mockResolvedValueOnce([{ revision: 42n }]).mockResolvedValueOnce([{ product: mail.fsezono }])
-      .mockResolvedValueOnce([donor]).mockResolvedValueOnce([{ revision: 42n }]).mockResolvedValueOnce([{ product: mail.fsezono }]),
+      .mockResolvedValueOnce([donor]).mockResolvedValueOnce([{ product: mail.fsezono }]).mockResolvedValueOnce([{ revision: 42n }]).mockResolvedValueOnce([{ product: mail.fsezono }]),
       productionScheduleMissingStandardHoursProcess: {
         findMany: vi.fn().mockResolvedValue(present ? [{ id: 'old-evidence', ...mail }] : []),
         deleteMany: vi.fn(), createMany: vi.fn()

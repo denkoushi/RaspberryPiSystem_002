@@ -4,9 +4,9 @@ import { fetchFkojunstStatusMailGenerationSignals } from '../fkojunst-status-mai
 import { logger } from '../../../lib/logger.js';
 import { prisma } from '../../../lib/prisma.js';
 import {
-  includeNewScheduleProducts,
   loadFkojunstMailSyncSnapshot,
   replaceFkojunstMailProjections,
+  writeWithScheduleProducts,
 } from '../fkojunst-status-mail-sync.pipeline.js';
 import type { FkojunstMailNormalizedRow } from '../fkojunst-mail-row.types.js';
 import { replaceAllWinnerExternalCompletionStatesFromMailSync } from './fkojunst-external-completion-sync.repository.js';
@@ -59,8 +59,8 @@ export class FkojunstExternalCompletionSyncService {
           );
           return;
         }
-        const rows = await includeNewScheduleProducts(tx, dedupedRows, scheduleProducts);
-        await replaceMissingStandardHoursProcesses(tx, rows);
+        await writeWithScheduleProducts(tx, dedupedRows, scheduleProducts, (rows) =>
+          replaceMissingStandardHoursProcesses(tx, rows));
       }, { maxWait: EXTERNAL_COMPLETION_TX_MAX_WAIT_MS, timeout: EXTERNAL_COMPLETION_TX_TIMEOUT_MS });
     } catch (err) {
       logger.error({ err }, '[MissingStandardHours] replacement failed; continuing external completion sync');
@@ -89,10 +89,11 @@ export class FkojunstExternalCompletionSyncService {
           const signals = await fetchFkojunstStatusMailGenerationSignals(tx);
           if (signals.rowsRevision === scheduleIngestRowsRevision) {
             // A previously matched resource can become unmatched when the schedule changes.
-            const rows = snapshot
-              ? await includeNewScheduleProducts(tx, dedupedRows, snapshot.scheduleProducts)
-              : dedupedRows;
-            await replaceFkojunstMailProjections(tx, rows, true);
+            const write = async (rows: readonly FkojunstMailNormalizedRow[]) => {
+              await replaceFkojunstMailProjections(tx, rows, true);
+            };
+            if (snapshot) await writeWithScheduleProducts(tx, dedupedRows, snapshot.scheduleProducts, write);
+            else await write(dedupedRows);
           }
         }
         return replaceAllWinnerExternalCompletionStatesFromMailSync(tx, true);

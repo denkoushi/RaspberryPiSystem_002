@@ -6,6 +6,7 @@ import { buildFkojunstWinnerProcessKey } from '../fkojunst-mail-winner-by-triple
 import {
   collectFkojunstMailNormalizedRowsFromSourceRows,
   loadFkojunstMailSyncSnapshot,
+  writeWithScheduleProducts,
   buildFkojunstMailReplacementCreateInputs,
   buildFkojunstMailStatusKey,
   dedupeFkojunstMailRowsByLatest,
@@ -515,7 +516,8 @@ describe('状態メールの分割読み', () => {
     tx.$queryRaw.mockResolvedValueOnce([{ revision: 42n }]);
     tx.$queryRaw.mockResolvedValueOnce(schedule)
       .mockResolvedValueOnce([{ id: 'a', ProductNo: 'A', FKOJUN: '10', FSIGENCD: '01' }])
-      .mockResolvedValueOnce([{ id: 'a', fsezono: 'A', fkojun: '10', fkoteicd: '01' }]);
+      .mockResolvedValueOnce([{ id: 'a', fsezono: 'A', fkojun: '10', fkoteicd: '01' }])
+      .mockResolvedValueOnce(schedule);
     const result = await runFkojunstMailReplacementTransaction(client, { ...snapshot, sourceRowsRevision: snapshot.rowsRevision });
     expect(result).toMatchObject({ scanned: original.length, normalized: expected.length, matched: 1,
       unmatched: expected.length - 1, skippedInvalidStatus: 1, skippedUnparseableDate: 1 });
@@ -537,7 +539,8 @@ describe('状態メールの分割読み', () => {
     tx.$queryRaw.mockResolvedValueOnce([{ revision: 7n }]).mockResolvedValueOnce([{ product: '\tA' }])
       .mockResolvedValueOnce([added]).mockResolvedValueOnce([])
       .mockResolvedValueOnce([{ id: 'new', ProductNo: 'A', FKOJUN: '10', FSIGENCD: '01' }])
-      .mockResolvedValueOnce([{ id: 'new', fsezono: 'A', fkojun: '10', fkoteicd: '01' }]);
+      .mockResolvedValueOnce([{ id: 'new', fsezono: 'A', fkojun: '10', fkoteicd: '01' }])
+      .mockResolvedValueOnce([{ product: '\tA' }]);
     const result = await runFkojunstMailReplacementTransaction(client, { ...snapshot, sourceRowsRevision: snapshot.rowsRevision });
     expect(tx.$executeRaw.mock.calls[2][0].join('')).toContain('pg_advisory_xact_lock');
     expect(tx.$executeRaw.mock.calls[3][1].values).toContainEqual(['A']);
@@ -545,5 +548,17 @@ describe('状態メールの分割読み', () => {
       data: [expect.objectContaining({ csvDashboardRowId: 'new', statusCode: 'C' })]
     });
     expect(result).toMatchObject({ scanned: 2, normalized: 2, matched: 1, unmatched: 1 });
+  });
+
+  it('照合の途中で増えた製造番号は、読み足して照合をやり直す', async () => {
+    const { tx } = database();
+    tx.$queryRaw.mockResolvedValueOnce([{ product: 'A' }])
+      .mockResolvedValueOnce([{ product: 'A' }, { product: 'B' }])
+      .mockResolvedValueOnce([mail('added', 'B', '01', 'C')]).mockResolvedValueOnce([])
+      .mockResolvedValueOnce([{ product: 'A' }, { product: 'B' }]);
+    const write = vi.fn(async (_rows: readonly FkojunstMailNormalizedRow[], _retry: boolean) => undefined);
+    await writeWithScheduleProducts(tx as never, [], new Set(['A']), async (rows, retry) => write([...rows], retry));
+    expect(write.mock.calls).toEqual([[[], false], [[expect.objectContaining({ sourceRowId: 'added', fsezono: 'B' })], true]]);
+    expect(tx.$executeRaw.mock.calls[0][1].values).toContainEqual(['B']);
   });
 });

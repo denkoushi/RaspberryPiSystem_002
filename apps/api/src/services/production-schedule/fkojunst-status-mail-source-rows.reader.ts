@@ -145,7 +145,8 @@ const mailProductGroup = PrismaNamespace.sql`reverse(split_part(reverse(
 ), chr(9), 1))`;
 
 export async function* readFkojunstMailBatches(tx: Prisma.TransactionClient, products?: string[]) {
-  const where = products ? PrismaNamespace.sql`${mailProductGroup} = ANY(${products}::text[])` : undefined;
+  // 共通ロック中に読むので、既存の索引(csvDashboardId, BTRIM(FSEZONO))で足りない分だけを引く。
+  const where = products ? PrismaNamespace.sql`BTRIM(r."rowData"->>'FSEZONO') = ANY(${products}::text[])` : undefined;
   await tx.$executeRaw`DECLARE mail_rows NO SCROLL CURSOR FOR ${mailSourceQuery({ where, groupByProduct: true })}`;
   for (;;) {
     const batch = await tx.$queryRaw<FkojunstStatusMailProjectedRow[]>`FETCH FORWARD 4000 FROM mail_rows`;

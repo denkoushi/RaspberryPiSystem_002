@@ -19,10 +19,7 @@ import { parseFkojunstStatusMailFupdteDt } from '../csv-dashboard/csv-dashboard-
 import { buildFkojunstWinnerProcessKey, findFkojunstMailWinnerIdsByMailTriples } from './fkojunst-mail-winner-by-triple.reader.js';
 import { buildFkojunstMailStatusKey } from './fkojunst-mail-status-key.js';
 import { normalizeProductionScheduleResourceCd } from './policies/resource-category-policy.service.js';
-import {
-  fetchFkojunstStatusMailGenerationSignals,
-  fetchFkojunstStatusMailSourceRowsWithGenerationSignals
-} from './fkojunst-status-mail-generation-signals.js';
+import { fetchFkojunstStatusMailGenerationSignals } from './fkojunst-status-mail-generation-signals.js';
 import { PROCESS_CHANGE_RESIDUAL_EVIDENCE_ALGORITHM_VERSION } from './leaderboard/leaderboard-process-change-residual.version.js';
 import type { FkojunstMailNormalizedRow } from './fkojunst-mail-row.types.js';
 
@@ -230,26 +227,6 @@ export function collectFkojunstMailNormalizedRowsFromCsvRecords(
   );
 }
 
-export async function loadFkojunstMailSourceRows(client: PrismaClient): Promise<{
-  scanned: number;
-  normalizedRows: FkojunstMailNormalizedRow[];
-  skippedInvalidStatus: number;
-  skippedUnparseableDate: number;
-  rowsRevision: string;
-}> {
-  const { sourceRows, signals } = await fetchFkojunstStatusMailSourceRowsWithGenerationSignals(client);
-
-  const collected = collectFkojunstMailNormalizedRowsFromSourceRows(sourceRows);
-
-  return {
-    scanned: sourceRows.length,
-    normalizedRows: collected.normalizedRows,
-    skippedInvalidStatus: collected.skippedInvalidStatus,
-    skippedUnparseableDate: collected.skippedUnparseableDate,
-    rowsRevision: signals.rowsRevision
-  };
-}
-
 type EvidenceInput = Prisma.ProductionScheduleProcessChangeResidualEvidenceCreateManyInput;
 type BuildEvidence = (rows: FkojunstMailNormalizedRow[]) => EvidenceInput[];
 
@@ -312,17 +289,29 @@ export async function loadFkojunstMailSyncSnapshot(client: PrismaClient, buildEv
   }, { timeout: MAIL_READ_TX_TIMEOUT_MS, maxWait: REPLACEMENT_TX_MAX_WAIT_MS });
 }
 
-/** 共通ロックとメール版確認の後に呼ぶ。日程取込側は2回の別々の書き込みでそれぞれ確認する。 */
-export async function includeNewScheduleProducts(
-  tx: Prisma.TransactionClient, rows: readonly FkojunstMailNormalizedRow[], known: ReadonlySet<string>
+/**
+ * 共通ロックとメール版確認の後に呼ぶ。行の追加は共通ロックを取らないので、照合(write)の間に
+ * 製造番号が増えていたら、その分を読み足して照合をやり直す(全行を持っていたときと同じ範囲を拾う)。
+ */
+export async function writeWithScheduleProducts(
+  tx: Prisma.TransactionClient,
+  rows: readonly FkojunstMailNormalizedRow[],
+  known: ReadonlySet<string>,
+  write: (rows: readonly FkojunstMailNormalizedRow[], retry: boolean) => Promise<void>
 ) {
-  const missing = [...await scheduleProductGroups(tx)].filter((product) => !known.has(product));
-  if (!missing.length) return rows;
-  const result = [...rows];
-  for await (const group of dedupedMailGroups(tx, undefined, missing)) {
-    for (const row of group) result.push(row);
+  const seen = new Set(known);
+  const current = [...rows];
+  for (let written = false; ; written = true) {
+    const missing = [...await scheduleProductGroups(tx)].filter((product) => !seen.has(product));
+    if (written && !missing.length) return;
+    if (missing.length) {
+      for (const product of missing) seen.add(product);
+      for await (const group of dedupedMailGroups(tx, undefined, missing)) {
+        for (const row of group) current.push(row);
+      }
+    }
+    await write(current, written);
   }
-  return result;
 }
 
 /**
@@ -584,11 +573,18 @@ export async function runFkojunstMailReplacementTransaction(
       }
 
       const normalized = params.normalized ?? params.dedupedRows.length;
-      const rows = params.scheduleProducts
-        ? await includeNewScheduleProducts(tx, params.dedupedRows, params.scheduleProducts)
-        : params.dedupedRows;
-      await replaceMissingStandardHoursProcesses(tx, rows);
-      const { matched, upserted, pruned } = await replaceFkojunstMailProjections(tx, rows);
+      let matched = 0;
+      let upserted = 0;
+      let pruned = 0;
+      const write = async (rows: readonly FkojunstMailNormalizedRow[], retry: boolean) => {
+        await replaceMissingStandardHoursProcesses(tx, rows);
+        const result = await replaceFkojunstMailProjections(tx, rows, retry);
+        matched = result.matched;
+        upserted += result.upserted;
+        pruned += result.pruned;
+      };
+      if (params.scheduleProducts) await writeWithScheduleProducts(tx, params.dedupedRows, params.scheduleProducts, write);
+      else await write(params.dedupedRows, false);
 
       const hasPieces = normalized > 0 && await tx.productionScheduleSessakuPieceSet.findFirst({
         where: { csvDashboardId: PRODUCTION_SCHEDULE_DASHBOARD_ID, pieces: { some: {} } }, select: { id: true }
