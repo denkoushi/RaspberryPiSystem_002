@@ -208,6 +208,27 @@ export interface GrindingPlanningBoardResourceMoveRequest {
   items: { itemId: string; itemRevision: string; overrideVersion?: number; orderPinned?: boolean }[];
 }
 
+// Wire format only. Local operations always keep the full item references.
+export const GRINDING_PLANNING_BOARD_ITEM_REVISION_TAG_LENGTH = 12;
+/** The end of an item revision, enough to notice a change after display. Test bar revisions end with their version. */
+export const grindingPlanningBoardItemRevisionTag = (itemRevision: string) => itemRevision.slice(-GRINDING_PLANNING_BOARD_ITEM_REVISION_TAG_LENGTH);
+
+export type GrindingPlanningBoardCompactOrder = {
+  itemIds: string[];
+  /** One tag per item in `itemIds`, in the same order. */
+  itemRevisionTags: string[];
+  itemChecks: GrindingPlanningBoardResourceOrderBulkRequest['items'];
+  laneCategory: GrindingPlanningBoardCategory;
+  laneRevisions: GrindingPlanningBoardLaneRevisions;
+};
+
+export type GrindingPlanningBoardResourceOrderBulkBody = GrindingPlanningBoardResourceOrderBulkRequest |
+  (Omit<GrindingPlanningBoardResourceOrderBulkRequest, 'items' | 'movedIds'> & GrindingPlanningBoardCompactOrder & {
+    movedIds?: string[] | 'all';
+  });
+export type GrindingPlanningBoardResourceMoveBody = GrindingPlanningBoardResourceMoveRequest |
+  (Omit<GrindingPlanningBoardResourceMoveRequest, 'items'> & GrindingPlanningBoardCompactOrder);
+
 export interface GrindingPlanningBoardResourceMoveResponse {
   /** Both guarded lanes were projected with the same display fields as the board read. */
   completeLaneItems?: true;

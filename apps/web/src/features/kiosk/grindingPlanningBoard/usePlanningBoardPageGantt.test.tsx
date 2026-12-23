@@ -126,7 +126,7 @@ describe('planning board due order', () => {
     h.unmount();
   });
 
-  it.each([2000, 2001])('preserves the per-resource 2000-item limit (%i items)', (count) => {
+  it.each([2000, 2001])('preserves the unguarded per-resource 2000-item limit (%i items)', (count) => {
     const h = setup(productionFixture(count, 1));
     act(() => h.result.current.page.sortResourceOrdersByDue());
     expect(h.save).toHaveBeenCalledTimes(count === 2000 ? 1 : 0);
@@ -317,7 +317,7 @@ describe('planning board order edge cases', () => {
     expect(ids.map((id) => h.result.current.queue.items.find((item) => item.itemId === id)!.alternateRank)).toEqual(ids.map((_, index) => index + 1));
     h.unmount();
   });
-  it('refuses a gantt move into a lane that already holds the item limit', () => {
+  it('refuses a gantt move into an unguarded lane that already holds the item limit', () => {
     const limit = GRINDING_PLANNING_BOARD_RESOURCE_ORDER_ITEM_LIMIT;
     const fixture = productionFixture(limit + 1, 2);
     fixture.items = fixture.items.map((item, index) => ({ ...item, specialDue: null, originalResourceCd: index === 0 ? '300' : '301', effectiveResourceCd: null }));
@@ -329,7 +329,7 @@ describe('planning board order edge cases', () => {
     expect(move).not.toHaveBeenCalled(); expect(enqueueOverrides).not.toHaveBeenCalled(); expect(h.save).not.toHaveBeenCalled();
     h.unmount();
   });
-  describe('moving out of a lane that holds more than the item limit', () => {
+  describe('moving out of an unguarded lane that holds more than the item limit', () => {
     const limit = GRINDING_PLANNING_BOARD_RESOURCE_ORDER_ITEM_LIMIT;
     // The first `limit + 1` items fill lane 300; the last two sit in lane 301.
     function largeLane(fromShelf?: true, category: 'cutting' | 'grinding' = 'cutting') {

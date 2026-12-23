@@ -1,7 +1,7 @@
 import { ApiError } from '../../../lib/errors.js';
 import { grindingPlanningBoardDueSourceSchema, planningBoardPlantSchema } from '../../../services/production-schedule/grinding-planning-board/shared.js';
 import { z } from 'zod';
-import { GRINDING_PLANNING_BOARD_MAX_PAGE_SIZE, GRINDING_PLANNING_BOARD_PROCESSES, GRINDING_PLANNING_BOARD_RESOURCE_ORDER_ITEM_LIMIT, GRINDING_PLANNING_BOARD_SCHEDULE_SOURCES, uniqueNonEmpty } from '@raspi-system/shared-types';
+import { GRINDING_PLANNING_BOARD_MAX_PAGE_SIZE, GRINDING_PLANNING_BOARD_ITEM_REVISION_TAG_LENGTH as tagLength, GRINDING_PLANNING_BOARD_OVERRIDE_ITEM_LIMIT as overrideLimit, GRINDING_PLANNING_BOARD_PROCESSES, GRINDING_PLANNING_BOARD_RESOURCE_ORDER_ID_LIMIT as idLimit, GRINDING_PLANNING_BOARD_RESOURCE_ORDER_ITEM_LIMIT as itemLimit, GRINDING_PLANNING_BOARD_SCHEDULE_SOURCES, uniqueNonEmpty } from '@raspi-system/shared-types';
 import type { GrindingPlanningBoardProcessChipsRequest } from '@raspi-system/shared-types';
 import { grindingPlanningBoardCategorySchema } from './shared.js';
 import { offsetDateTimeSchema } from '../../../lib/offset-datetime-schema.js';
@@ -68,7 +68,7 @@ const dueSchema = z.discriminatedUnion('kind', [
 const specialDueSchema = z.enum(['today', 'overnight']);
 
 export const overridesBodySchema = z.object({
-  movedIds: z.array(z.string().min(1).max(2_000)).max(2_000).optional(),
+  movedIds: z.array(z.string().min(1).max(2_000)).max(overrideLimit).optional(),
   entryOrder: z.literal(true).optional(),
   dueSource: grindingPlanningBoardDueSourceSchema,
   sourceRevision: sourceRevisionSchema,
@@ -85,7 +85,7 @@ export const overridesBodySchema = z.object({
     specialDue: specialDueSchema.nullable().optional(),
     entered: z.boolean().optional(),
     alternateRank: z.number().int().min(1).max(2_147_483_647).nullable().optional()
-  })).min(1).max(2_000)
+  })).min(1).max(overrideLimit)
 });
 
 export const arrivalBodySchema = z.object({
@@ -130,37 +130,53 @@ export const resourceOrderBodySchema = z.object({
   placement: z.enum(['before', 'after'])
 });
 
-const rankedItemsSchema = z.array(z.object({
-  itemId: z.string().min(1).max(2_000),
+const orderId = z.string().min(1).max(2_000);
+const rankedItem = z.object({
+  itemId: orderId,
   itemRevision: z.string().min(1).max(200),
   overrideVersion: z.number().int().min(0).optional(),
   orderPinned: z.boolean().optional()
-})).min(1).max(GRINDING_PLANNING_BOARD_RESOURCE_ORDER_ITEM_LIMIT);
-export const resourceOrderBulkBodySchema = z.object({
-  movedIds: z.array(z.string().min(1).max(2_000)).max(GRINDING_PLANNING_BOARD_RESOURCE_ORDER_ITEM_LIMIT).optional(),
+});
+const orderBase = {
   dueSource: grindingPlanningBoardDueSourceSchema,
   scheduleSource: scheduleSourceSchema,
-  sourceRevision: sourceRevisionSchema,
-  ...laneGuardShape,
-  resourceCd: z.string().trim().min(1).max(20),
-  items: rankedItemsSchema
-}).refine((value) => new Set(value.items.map((item) => item.itemId)).size === value.items.length, { message: 'アイテムIDが重複しています' });
+  sourceRevision: sourceRevisionSchema
+};
+const originalOrder = {
+  ...orderBase, ...laneGuardShape,
+  items: z.array(rankedItem).min(1).max(itemLimit).refine(items => new Set(items.map(i => i.itemId)).size === items.length),
+  itemIds: z.never().optional(), itemChecks: z.never().optional(), itemRevisionTags: z.never().optional()
+};
+const compactOrder = {
+  ...orderBase, items: z.never().optional(),
+  laneCategory: laneCategorySchema.unwrap(),
+  laneRevisions: laneRevisionsSchema.unwrap().refine(revisions => Object.keys(revisions).length > 0),
+  itemIds: z.array(orderId).min(1).max(idLimit),
+  itemRevisionTags: z.array(z.string().min(1).max(tagLength)).min(1).max(idLimit),
+  itemChecks: z.array(rankedItem).max(idLimit)
+};
+function validChecks(value: { itemIds: string[]; itemRevisionTags: string[]; itemChecks: { itemId: string }[] }, moved: string[] = []) {
+  const ids = new Set(value.itemIds);
+  const checks = new Set(value.itemChecks.map(i => i.itemId));
+  return ids.size === value.itemIds.length && value.itemRevisionTags.length === value.itemIds.length && checks.size === value.itemChecks.length &&
+    value.itemChecks.every(i => ids.has(i.itemId)) && moved.every(id => checks.has(id));
+}
 
-export const resourceMoveBodySchema = z.object({
-  dueSource: grindingPlanningBoardDueSourceSchema,
-  scheduleSource: scheduleSourceSchema,
-  sourceRevision: sourceRevisionSchema,
-  ...laneGuardShape,
-  move: z.object({
-    itemId: z.string().min(1).max(2_000),
-    itemRevision: z.string().min(1).max(200),
-    overrideVersion: z.number().int().min(0).optional(),
-    resourceCd: z.string().trim().min(1).max(20),
-    expectedMountedResourceCd: z.string().trim().min(1).max(20).nullable().optional()
-  }),
-  items: rankedItemsSchema
-}).refine((value) => new Set(value.items.map((item) => item.itemId)).size === value.items.length &&
-  value.items.some((item) => item.itemId === value.move.itemId && item.itemRevision === value.move.itemRevision && item.overrideVersion === value.move.overrideVersion),
+const resourceCd = z.string().trim().min(1).max(20);
+export const resourceOrderBulkBodySchema = z.union([
+  z.object({ ...originalOrder, resourceCd, movedIds: z.array(orderId).max(itemLimit).optional() }),
+  z.object({ ...compactOrder, resourceCd, movedIds: z.union([z.array(orderId).max(idLimit), z.literal('all')]).optional() })
+    .refine(value => validChecks(value, value.movedIds === 'all' ? [] : value.movedIds))
+]);
+
+const move = rankedItem.omit({ orderPinned: true }).extend({
+  resourceCd, expectedMountedResourceCd: resourceCd.nullable().optional()
+});
+export const resourceMoveBodySchema = z.union([
+  z.object({ ...originalOrder, move }),
+  z.object({ ...compactOrder, move }).refine(value => validChecks(value, [value.move.itemId]))
+]).refine(value => (value.items ?? value.itemChecks).some(item => item.itemId === value.move.itemId &&
+  item.itemRevision === value.move.itemRevision && item.overrideVersion === value.move.overrideVersion),
 { message: '移動するアイテムを含む重複しない並び順を指定してください' });
 
 export const processSchema = z.preprocess(value => {

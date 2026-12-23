@@ -1,0 +1,237 @@
+import { randomUUID } from 'node:crypto';
+
+import { boardHeaders, grindingPlanningBoardItemRevisionTag, type GrindingPlanningBoardResourceOrderResponse } from '@raspi-system/shared-types';
+import Fastify from 'fastify';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+
+import { resolveLocationScopeContext } from '../../../../lib/location-scope-resolver.js';
+import { PRODUCTION_SCHEDULE_DASHBOARD_ID as csvDashboardId } from '../../../../services/production-schedule/constants.js';
+import { ciWorkerDatabaseUrl } from '../../../../test/ci-worker-database.js';
+
+const url = process.env.TEST_DATABASE_URL?.trim() || ciWorkerDatabaseUrl();
+const original = process.env.DATABASE_URL;
+const siteKey = 'large-' + randomUUID();
+const seiban = 'L' + randomUUID().slice(0, 8);
+const resources = ['021', '022'];
+const rows = Array.from({ length: 3103 }, (_, i) => ({
+  id: randomUUID(), csvDashboardId, occurredAt: new Date('2026-11-10'), dataHash: siteKey + i,
+  rowData: { FSEIBAN: seiban, FHINCD: 'PART' + String(i).padStart(6, '0'), FSIGENCD: resources[Number(i >= 3100)]!,
+    FKOJUN: '10', ProductNo: String(10000000 + i), FSIGENSHOYORYO: '30' }
+}));
+const app = Fastify();
+const bulk = 'resource-order/bulk';
+const tags = (refs: { itemRevision: string }[]) => refs.map(i => grindingPlanningBoardItemRevisionTag(i.itemRevision));
+function put(path: string, payload: object, id?: string, device = 'A') {
+  return app.inject({ method: 'PUT', url: '/kiosk/production-schedule/grinding-planning-board/' + path,
+    headers: { 'x-client-key': device, ...(id ? boardHeaders(id).headers : {}) }, payload });
+}
+let db: import('@prisma/client').PrismaClient;
+let drain: () => Promise<void>;
+
+async function snapshot() {
+  const { getResourceCategoryPolicy } = await import('../../../../services/production-schedule/policies/resource-category-policy.service.js');
+  const { lockState } = await import('../../../../services/production-schedule/grinding-planning-board/state.js');
+  const { readPlanningLanes, readPlanningTestBars } = await import('../../../../services/production-schedule/grinding-planning-board/test-bars.js');
+  const { savedPlanningLaneRevisions, planningBarResource } = await import('../../../../services/production-schedule/grinding-planning-board/lane-revisions.js');
+  const policy = await getResourceCategoryPolicy({ siteKey });
+  return db.$transaction(async tx => {
+    const state = await lockState(tx, siteKey);
+    const current = await readPlanningLanes(tx, siteKey, state, policy, 'excel', resources, [], { category: 'cutting' });
+    const { testBars } = await readPlanningTestBars(tx, siteKey);
+    const items = [...current.byItemId.values()];
+    const refs = (resource: string) => items.filter(i => planningBarResource(i) === resource)
+      .sort((a, b) => (a.alternateRank ?? 0) - (b.alternateRank ?? 0))
+      .map(i => ({ itemId: i.itemId, itemRevision: i.itemRevision, overrideVersion: i.version }));
+    const laneRevisions = savedPlanningLaneRevisions(current, items, testBars, resources, 'cutting');
+    const lane = refs('021');
+    expect(lane.length).toBeGreaterThanOrEqual(3100);
+    const body = { laneRevisions, laneCategory: 'cutting', sourceRevision: 'board', resourceCd: '021',
+      itemIds: lane.map(i => i.itemId), itemRevisionTags: tags(lane), itemChecks: [] };
+    return { body, lane, others: refs('022'), testBars };
+  });
+}
+
+describe.skipIf(!url || (!ciWorkerDatabaseUrl() && !/test/i.test(new URL(url).pathname)))('large planning lanes (dedicated PostgreSQL)', () => {
+  beforeAll(async () => {
+    process.env.DATABASE_URL = url;
+    ({ prisma: db } = await import('../../../../lib/prisma.js'));
+    const { registerProductionScheduleGrindingPlanningBoardRoute } = await import('../grinding-planning-board.js');
+    const { registerErrorHandler } = await import('../../../../plugins/error-handler.js');
+    const { createInMemoryLeaderboardShellSnapshotStore } = await import('../../../../services/production-schedule/leaderboard/leaderboard-shell-snapshot.store.js');
+    const { scheduleGrindingPlanningBoardRewarm } = await import('../../../../services/production-schedule/grinding-planning-board.service.js');
+    const store = createInMemoryLeaderboardShellSnapshotStore({ defaultTtlMs: 60000 });
+    drain = () => scheduleGrindingPlanningBoardRewarm({ siteKey, snapshotStore: store, delayMs: 0 });
+    registerErrorHandler(app);
+    await registerProductionScheduleGrindingPlanningBoardRoute(app, {
+      requireClientDevice: async raw => ({ clientKey: String(raw), clientDevice: {
+        id: 'large-' + raw, apiKey: 'A', name: 'terminal-A', location: siteKey + ' - terminal-A', siteKey, statusClientId: null
+      } }),
+      resolveLocationScopeContext, resolveTargetLocation: ({ actorLocation }) => actorLocation,
+      leaderboardShellSnapshotStore: store
+    });
+    await db.csvDashboard.upsert({ where: { id: csvDashboardId },
+      create: { id: csvDashboardId, name: 'large-lane', columnDefinitions: [], templateConfig: {} }, update: {} });
+    await db.productionScheduleResourceMaster.createMany({ data: resources.map(resourceCd => ({
+      resourceCd, resourceName: siteKey, resourceClassCd: 'M02', resourceGroupCd: 'IT'
+    })) });
+    await db.csvDashboardRow.createMany({ data: rows });
+    const { buildGrindingPlanningBoardRowItemId } = await import('../../../../services/production-schedule/grinding-planning-board-projection.js');
+    await db.productionScheduleGrindingPlanningBoardOverride.createMany({ data: rows.slice(0, 3100).map((row, i) => ({
+      csvDashboardId, siteKey, itemKey: buildGrindingPlanningBoardRowItemId(row.rowData), alternateRank: i + 1
+    })) });
+    await db.productionScheduleGrindingPlanningBoardState.create({ data: { csvDashboardId, siteKey, seibanOrder: [] } });
+    await db.productionScheduleGrindingPlanningBoardProcessState.update({
+      where: { csvDashboardId_siteKey_process: { csvDashboardId, siteKey, process: 'cutting' } }, data: { seibanOrder: [seiban] }
+    });
+  }, 60000);
+
+  afterAll(async () => {
+    await app.close();
+    await drain?.();
+    if (db) {
+      const where = { siteKey };
+      await db.planningBoardTargetChange.deleteMany({ where });
+      await db.productionScheduleGrindingPlanningBoardOperationLedger.deleteMany({ where });
+      await db.productionScheduleGrindingPlanningBoardTestBar.deleteMany({ where });
+      await db.productionScheduleGrindingPlanningBoardOverride.deleteMany({ where });
+      await db.productionScheduleGrindingPlanningBoardState.deleteMany({ where });
+      await db.csvDashboardRow.deleteMany({ where: { id: { in: rows.map(row => row.id) } } });
+      await db.productionScheduleResourceMaster.deleteMany({ where: { resourceName: siteKey } });
+      await db.$disconnect();
+    }
+    if (original === undefined) delete process.env.DATABASE_URL;
+    else process.env.DATABASE_URL = original;
+  });
+
+  it('rejects ambiguous or unguarded bodies and stale lanes, checks and members', async () => {
+    const { body, lane, others } = await snapshot();
+    const ref = lane[0]!;
+    for (const patch of [{ laneRevisions: undefined }, { laneCategory: undefined }, { items: [ref] },
+      { itemIds: [ref.itemId, ref.itemId] }, { movedIds: [ref.itemId] }, { itemChecks: [others[0]] },
+      { itemRevisionTags: undefined }, { itemRevisionTags: body.itemRevisionTags.slice(1) }]) {
+      expect((await put(bulk, { ...body, ...patch })).statusCode).toBe(400);
+    }
+    for (const patch of [{ laneRevisions: { '021': '0'.repeat(64) } }, { itemIds: [others[0]!.itemId], itemRevisionTags: tags([others[0]!]) },
+      { itemIds: ['unknown'], itemRevisionTags: ['a'] }, { itemChecks: [{ ...ref, orderPinned: true, overrideVersion: ref.overrideVersion + 1 }] },
+      { itemChecks: [{ ...ref, itemRevision: 'old' }] }]) {
+      expect((await put(bulk, { ...body, ...patch }, randomUUID())).statusCode).toBe(409);
+    }
+    for (const [count, status] of [[10_000, 409], [10_001, 400]] as const) {
+      const itemIds = Array.from({ length: count }, (_, i) => 'row:' + String(i).padStart(120, '0'));
+      const large = { ...body, itemIds, itemRevisionTags: itemIds.map(() => '0'.repeat(12)) };
+      expect(Buffer.byteLength(JSON.stringify(large))).toBeGreaterThan(1024 ** 2);
+      expect((await put(bulk, large, randomUUID())).statusCode).toBe(status);
+    }
+    const legacy = { resourceCd: '021', laneRevisions: body.laneRevisions, laneCategory: 'cutting', sourceRevision: 'board' };
+    expect((await put(bulk, { ...legacy, items: lane.slice(0, 2001) })).statusCode).toBe(400);
+    expect((await put(bulk, { ...legacy, items: lane.slice(0, 2) })).statusCode).toBe(200);
+  }, 60000);
+
+  it.each([[bulk, false], ['resource-move', false], [bulk, true], ['resource-move', true]] as const)(
+    'saves %s (operation ID %s) and records changed item revisions', async (path, withId) => {
+      const { body, lane, others } = await snapshot();
+      const mover = others[0]!;
+      const moving = path !== bulk;
+      const refs = moving ? [mover, ...lane] : lane.reverse();
+      const itemIds = refs.map(i => i.itemId);
+      const itemRevisionTags = tags(refs);
+      const payload = moving ? { ...body, resourceCd: undefined, itemIds, itemRevisionTags, itemChecks: [mover],
+        move: { ...mover, resourceCd: '021', expectedMountedResourceCd: null } }
+        : { ...body, itemIds, itemRevisionTags, itemChecks: [{ ...refs[0], orderPinned: true }] };
+      const bytes = Buffer.byteLength(JSON.stringify(payload));
+      expect(bytes).toBeLessThan(1024 ** 2);
+      const id = withId ? randomUUID() : undefined;
+      const start = performance.now();
+      const response = await put(path, payload, id);
+      expect(response.statusCode, response.statusCode === 200 ? '' : response.body).toBe(200);
+      console.info({ path, withId, count: refs.length, bytes, ms: Math.round(performance.now() - start) });
+      const saved = response.json<GrindingPlanningBoardResourceOrderResponse>();
+      const after = new Map(saved.items.map(i => [i.itemId, i]));
+      expect(itemIds.every((key, i) => after.get(key)?.alternateRank === i + 1)).toBe(true);
+      if (moving) expect(after.get(mover.itemId)?.effectiveResourceCd).toBe('021');
+      else expect(after.get(itemIds[0]!)?.orderPinned).toBe(true);
+      const persisted = await db.productionScheduleGrindingPlanningBoardOverride.findMany({ where: { siteKey }, orderBy: { alternateRank: 'asc' } });
+      expect(persisted.map(i => i.itemKey)).toEqual(itemIds);
+      if (id) {
+        const { revisionMap } = await import('../../../../services/production-schedule/grinding-planning-board/board-transaction.js');
+        const before = revisionMap({ items: refs, laneRevisions: body.laneRevisions }, true);
+        const result = revisionMap(saved);
+        const ledger = await db.productionScheduleGrindingPlanningBoardOperationLedger.findFirstOrThrow({ where: { siteKey, operationId: id } });
+        expect(ledger.targetKeys).toEqual(Object.keys(before).filter(key => result[key] && result[key] !== before[key]));
+        expect((await put(path, payload, id)).json()).toEqual(saved);
+        if (!moving) {
+          const stale = await put(bulk, { ...payload, laneRevisions: saved.laneRevisions, itemChecks: [refs[1]] }, randomUUID(), 'B');
+          expect(stale.statusCode).toBe(409);
+          expect(stale.json().details.conflict.origin).toBe('other_terminal');
+        }
+      }
+    }, 60000);
+
+  it.each([bulk, 'resource-move'])('rejects %s when another terminal pinned an unmoved bar', async path => {
+    const { body, lane, others } = await snapshot();
+    const moving = path !== bulk;
+    const pinned = lane.at(-1)!;
+    const mover = moving ? others[0]! : lane[0]!;
+    const where = { csvDashboardId_siteKey_itemKey: { csvDashboardId, siteKey, itemKey: pinned.itemId } };
+    const saved = await db.productionScheduleGrindingPlanningBoardOverride.findUniqueOrThrow({ where });
+    await db.productionScheduleGrindingPlanningBoardOverride.update({ where, data: { orderPinned: !saved.orderPinned, version: { increment: 1 } } });
+    // The lane revision alone does not notice the pin.
+    expect((await snapshot()).body.laneRevisions).toEqual(body.laneRevisions);
+    const refs = moving ? [mover, ...lane] : [...lane.slice(1), mover];
+    const response = await put(path, { ...body, itemIds: refs.map(i => i.itemId), itemRevisionTags: tags(refs), itemChecks: [mover],
+      ...(moving ? { resourceCd: undefined, move: { ...mover, resourceCd: '021', expectedMountedResourceCd: null } } : { movedIds: [mover.itemId] }) }, randomUUID());
+    expect(response.statusCode).toBe(409);
+    expect(response.json().errorCode).toBe('STALE_PLANNING_BOARD_ITEM');
+  }, 60000);
+
+  it('does not expand unchecked seibans outside the all revision', async () => {
+    const { body } = await snapshot();
+    const where = { csvDashboardId_siteKey_process: { csvDashboardId, siteKey, process: 'cutting' } };
+    const state = db.productionScheduleGrindingPlanningBoardProcessState;
+    await state.update({ where, data: { uncheckedFseibans: [seiban] } });
+    try {
+      const { emptyPlanningLaneRevision } = await import('../../../../services/production-schedule/grinding-planning-board/lane-revisions.js');
+      expect((await put(bulk, { ...body, laneCategory: 'all', laneRevisions: { '021': emptyPlanningLaneRevision } })).statusCode).toBe(409);
+    } finally {
+      await state.update({ where, data: { uncheckedFseibans: [] } });
+    }
+  });
+
+  it('reorders a test bar while retaining the other slots', async () => {
+    await db.productionScheduleGrindingPlanningBoardTestBar.create({ data: {
+      csvDashboardId, siteKey, sequence: 1, resourceCd: '021', minutes: 30, alternateRank: 3103
+    } });
+    const { body, testBars } = await snapshot();
+    const test = testBars[0]!;
+    const response = await put(bulk, { ...body, itemIds: [test.itemId, body.itemIds.at(-1)],
+      itemRevisionTags: [...tags([test]), body.itemRevisionTags.at(-1)], movedIds: [test.itemId],
+      itemChecks: [{ itemId: test.itemId, itemRevision: test.itemRevision, overrideVersion: test.version }] }, randomUUID());
+    expect(response.statusCode).toBe(200);
+    expect(response.json().testBars[0].alternateRank).toBe(body.itemIds.length);
+  }, 60000);
+
+  it('rejects a lane whose unmoved test bar changed after display', async () => {
+    const { body, lane, testBars } = await snapshot();
+    const test = testBars[0]!;
+    await db.productionScheduleGrindingPlanningBoardTestBar.update({ where: { id: test.itemId.slice('test:'.length) },
+      data: { minutes: 45, version: { increment: 1 } } });
+    const refs = [test, ...lane.filter(i => i.itemId !== test.itemId)];
+    const response = await put(bulk, { ...body, itemIds: refs.map(i => i.itemId), itemRevisionTags: tags(refs), movedIds: 'all' }, randomUUID());
+    expect(response.statusCode).toBe(409);
+    expect(response.json().errorCode).toBe('STALE_PLANNING_BOARD_ITEM');
+  }, 60000);
+
+  it('reorders the whole lane around a test bar', async () => {
+    const { body, lane, testBars } = await snapshot();
+    const all = [...lane, ...testBars.map(i => ({ itemId: i.itemId, itemRevision: i.itemRevision, overrideVersion: i.version }))].reverse();
+    const refs = [...new Map(all.map(i => [i.itemId, i])).values()];
+    const itemIds = refs.map(i => i.itemId);
+    const start = performance.now();
+    const response = await put(bulk, { ...body, itemIds, itemRevisionTags: tags(refs), movedIds: 'all' }, randomUUID());
+    expect(response.statusCode, response.statusCode === 200 ? '' : response.body).toBe(200);
+    console.info({ path: bulk, testBars: testBars.length, count: refs.length, ms: Math.round(performance.now() - start) });
+    const saved = response.json<GrindingPlanningBoardResourceOrderResponse>();
+    const ranks = new Map([...saved.items, ...(saved.testBars ?? [])].map(i => [i.itemId, i.alternateRank]));
+    expect(itemIds.every((key, i) => ranks.get(key) === i + 1)).toBe(true);
+  }, 60000);
+});
