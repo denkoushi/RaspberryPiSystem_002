@@ -72,16 +72,16 @@ describe('importBaselinePlacementProposals', () => {
   });
 
   it.each([true, false])('leaves undecided runs intact (apply=%s)', async (apply) => {
-    db.partMeasurementDrawingPlacementRun.findMany.mockResolvedValue([{ proposals: [] }]);
+    db.partMeasurementDrawingPlacementRun.findMany.mockResolvedValue([{ placementVersion: 'baseline-v1', proposals: [] }]);
     const summary = await importBaselinePlacementProposals(input(), { apply, getFingerprint });
     expect(summary.drawings[0]).toMatchObject({ result: 'skipped', reason: 'already-exists' });
     expect(db.partMeasurementDrawingPlacementRun.create).not.toHaveBeenCalled();
     expect(db.partMeasurementDrawingPlacementProposal.deleteMany).not.toHaveBeenCalled();
   });
 
-  it('filters and saves the explicitly requested version', async () => {
+  it('adds the requested version beside an undecided run of another version', async () => {
+    db.partMeasurementDrawingPlacementRun.findMany.mockResolvedValue([{ placementVersion: 'baseline-v1', proposals: [] }]);
     await importBaselinePlacementProposals({ ...input(), version: 'baseline-v2' }, { apply: true, getFingerprint });
-    expect(db.partMeasurementDrawingPlacementRun.findMany.mock.calls[0][0].where.placementVersion).toBe('baseline-v2');
     expect(db.partMeasurementDrawingPlacementRun.create.mock.calls[0][0].data.placementVersion).toBe('baseline-v2');
   });
 
@@ -98,7 +98,7 @@ describe('importBaselinePlacementProposals', () => {
   });
 
   it('does not overwrite a run that has decided proposals (apply and dry-run)', async () => {
-    db.partMeasurementDrawingPlacementRun.findMany.mockResolvedValue([{ proposals: [{ id: 'p' }] }]);
+    db.partMeasurementDrawingPlacementRun.findMany.mockResolvedValue([{ placementVersion: 'baseline-v0', proposals: [{ id: 'p' }] }]);
     db.partMeasurementDrawingPlacementProposal.count.mockResolvedValue(1);
     const dry = await importBaselinePlacementProposals(input(), { apply: false, getFingerprint });
     expect(dry.drawings[0]).toMatchObject({ result: 'skipped', reason: 'has-decided-proposals' });

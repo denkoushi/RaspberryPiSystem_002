@@ -239,6 +239,9 @@ COPY --from=build /app/docs/kiosk-operation-guide ./docs/kiosk-operation-guide
 
 WORKDIR /app/apps/api
 RUN nice -n 10 pnpm prisma generate
+# Fail the build, not the nightly job, when the drawing worker's libraries do not load in this image.
+RUN cd /app/scripts/part-measurement \
+  && python3 -B -c "import sys; sys.path[:0] = ['baseline_placement', 'baseline_placement/outline']; import pipeline, harness5, harness"
 
 # Release provenance is image metadata only. Keep it after every filesystem
 # mutation so a new release SHA/config hash can reuse unchanged runtime layers.

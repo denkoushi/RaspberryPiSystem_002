@@ -144,13 +144,10 @@ export async function createBaselinePlacementRunIfMissing(
     if (existing) return 'exists' as const;
     const key = baselineRunKey(visualTemplateId, drawingImageFingerprint);
     const map = await tx.partMeasurementDrawingDimensionMap.findFirst({
-      where: { visualTemplateId, analysisVersion: key.analysisVersion },
-      orderBy: [{ createdAt: 'desc' }, { id: 'asc' }],
-      select: { id: true, drawingImageFingerprint: true, status: true }
+      where: { visualTemplateId, drawingImageFingerprint, analysisVersion: key.analysisVersion, id: target.mapId, status: 'COMPLETED' },
+      select: { id: true }
     });
-    if (map?.id !== target.mapId || map.status !== 'COMPLETED' || map.drawingImageFingerprint !== drawingImageFingerprint) {
-      return 'stale' as const;
-    }
+    if (!map) return 'stale' as const;
     signal?.throwIfAborted();
     await insertRun(tx, key, proposals, outlineEvidence);
     return 'created' as const;
@@ -191,11 +188,11 @@ export async function importBaselinePlacementProposals(
       }
       const existing = await tx.partMeasurementDrawingPlacementRun.findMany({
         where: { visualTemplateId: drawing.visualTemplateId, drawingImageFingerprint: fingerprint,
-          rankingMethod: BASELINE_PLACEMENT_RANKING_METHOD, placementVersion: input.version },
-        select: { proposals: { where: { decidedAt: { not: null } }, select: { id: true }, take: 1 } }
+          rankingMethod: BASELINE_PLACEMENT_RANKING_METHOD },
+        select: { placementVersion: true, proposals: { where: { decidedAt: { not: null } }, select: { id: true }, take: 1 } }
       });
       if (existing.some((run) => run.proposals.length)) return skip('has-decided-proposals');
-      if (existing.length) return skip('already-exists');
+      if (existing.some((run) => run.placementVersion === input.version)) return skip('already-exists');
       if (options.apply) await insertRun(tx, key, drawing.proposals);
       return { ...base, result: 'create' };
     };

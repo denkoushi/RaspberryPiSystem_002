@@ -49,6 +49,7 @@ beforeEach(() => {
   vi.resetAllMocks();
   now = at('01:00');
   mocks.env.INSPECTION_DRAWING_BASELINE_PLACEMENT_COMPUTE_ENABLED = true;
+  mocks.env.INSPECTION_DRAWING_BASELINE_PLACEMENT_COMPUTE_LIMIT = 10;
   db.$queryRaw.mockResolvedValueOnce([target]).mockResolvedValue([target]);
   db.$transaction.mockImplementation(fn => fn(db));
   mocks.readDrawing.mockResolvedValue({ buffer });
@@ -64,11 +65,10 @@ it('does not read when disabled', async () => {
   expect(db.$queryRaw).not.toHaveBeenCalled();
 });
 
-it('selects latest completed maps of active drawings, excludes all baseline versions and respects durable retry dates', async () => {
+it('considers every completed map of active drawings, excludes all baseline versions and respects durable retry dates', async () => {
   await service.backfill();
-  const [parts, analysis, failureAnalysis, version, date, method, limit] = db.$queryRaw.mock.calls[0];
+  const [parts, analysis, failureAnalysis, version, date, method] = db.$queryRaw.mock.calls[0];
   const sql = parts.join('?');
-  expect(sql).toContain('ORDER BY "createdAt" DESC, "id" ASC LIMIT 1');
   expect(sql).toContain('m."status" = \'COMPLETED\'');
   expect(sql).toContain('vt."isActive"');
   expect(sql).toContain('f."resolvedAt" IS NULL');
@@ -76,8 +76,9 @@ it('selects latest completed maps of active drawings, excludes all baseline vers
   expect(sql).toContain('r."drawingImageFingerprint" = m."drawingImageFingerprint"');
   expect(sql).toContain('r."rankingMethod" = ?');
   expect(sql).not.toMatch(/r\."(analysisVersion|placementVersion|proposalCount)"/);
-  expect(sql).toContain('ORDER BY m."createdAt" ASC');
-  expect([failureAnalysis, version, date, method, limit]).toEqual([analysis, 'baseline-v2', new Date(now), 'baseline', 10]);
+  expect(sql).toContain('ORDER BY (f."visualTemplateId" IS NOT NULL), m."createdAt" ASC');
+  expect(sql).not.toContain('LIMIT');
+  expect([failureAnalysis, version, date, method]).toEqual([analysis, 'baseline-v2', new Date(now), 'baseline']);
 });
 
 it('relays unlabeled images and saves checks for mixed views even without proposals', async () => {
@@ -112,6 +113,15 @@ it.each(['inactive', 'path', 'map', 'exists'])('rechecks %s under lock', async m
   expect(failures.upsert).not.toHaveBeenCalled();
 });
 
+it('passes over maps of replaced images without charging the limit or an attempt', async () => {
+  mocks.env.INSPECTION_DRAWING_BASELINE_PLACEMENT_COMPUTE_LIMIT = 1;
+  db.$queryRaw.mockReset().mockResolvedValueOnce([{ ...target, drawingImageFingerprint: 'replaced' }, target, target])
+    .mockResolvedValue([target]);
+  expect(await service.backfill()).toMatchObject({ scanned: 2, stale: 1, created: 1, failed: 0 });
+  expect(compute).toHaveBeenCalledTimes(1);
+  expect(failures.upsert).not.toHaveBeenCalled();
+});
+
 it.each(['02:40:01', '03:00', '04:59:59'])('does not start at %s JST', async time => {
   now = at(time);
   expect(await service.backfill()).toMatchObject({ scanned: 0 });
@@ -121,7 +131,7 @@ it.each(['02:40:01', '03:00', '04:59:59'])('does not start at %s JST', async tim
 it.each(['02:40', '05:00'])('allows %s JST and stops before next drawing at the run deadline', async time => {
   now = at(time);
   db.$queryRaw.mockReset().mockResolvedValueOnce([target, target]).mockResolvedValue([target]);
-  compute.mockImplementation(async () => { now += 2400000; return result; });
+  compute.mockImplementation(async () => { now += 1200001; return result; });
   expect(await service.backfill()).toMatchObject({ scanned: 1, created: 1 });
 });
 
@@ -133,6 +143,18 @@ it.each([new InferenceDeferredError(), new InferenceUnavailableError(), new Base
     expect(failures.upsert).not.toHaveBeenCalled();
   }
 );
+
+it.each(['model', 'spawn'])('waits for the next night without using up an attempt when the %s side fails', async side => {
+  db.$queryRaw.mockReset().mockResolvedValue([{ ...target, attemptCount: 2 }, target]);
+  if (side === 'model') {
+    mocks.completeMany.mockRejectedValue(new DOMException('timed out', 'AbortError'));
+    compute.mockImplementation(async ({ ask }) => { await ask({ system: 's', text: 't', images: [] }); return result; });
+  } else compute.mockRejectedValue(new BaselineWorkerError('spawn'));
+  expect(await service.backfill()).toMatchObject({ scanned: 1, failed: 0, deferred: 1 });
+  expect(failures.upsert.mock.calls[0][0].update).toMatchObject({
+    reasonCode: 'unavailable', attemptCount: 2, nextAttemptAt: new Date(at('24:00'))
+  });
+});
 
 it('ignores cancellation during computation', async () => {
   const controller = new AbortController();
@@ -154,13 +176,19 @@ it.each(['timeout', 'exit', 'worker'] as const)('retries %s the next night and s
 
 it.each(['image-too-large', 'outline-not-closed', 'invalid-result', 'compute-failed'])('records %s without a run', async reasonCode => {
   if (reasonCode === 'image-too-large') mocks.getCompletedPayload.mockResolvedValue({ image: { width: 11, height: 10 } });
-  if (reasonCode === 'outline-not-closed') compute.mockResolvedValue({ proposals: [], evidence: { ...evidence, views: [evidence.views[0]] } });
+  if (reasonCode === 'outline-not-closed') compute.mockResolvedValue({ proposals: [], evidence: { ...evidence, views: [evidence.views[0]], invalidReplies: [] } });
   if (reasonCode === 'invalid-result') compute.mockResolvedValue({ proposals: [{}], evidence: { views: 'bad' } });
-  if (reasonCode === 'compute-failed') mocks.readDrawing.mockResolvedValue({ buffer: Buffer.from('changed') });
+  if (reasonCode === 'compute-failed') mocks.getCompletedPayload.mockResolvedValue(null);
   expect(await service.backfill()).toMatchObject({ failed: 1 });
   if (reasonCode === 'image-too-large' || reasonCode === 'compute-failed') expect(compute).not.toHaveBeenCalled();
   expect(failures.upsert.mock.calls[0][0].create).toMatchObject({
     reasonCode, nextAttemptAt: ['image-too-large', 'outline-not-closed'].includes(reasonCode) ? null : expect.any(Date)
   });
   expect(runs.create).not.toHaveBeenCalled();
+});
+
+it('retries an unclosed outline when the model replied invalidly', async () => {
+  compute.mockResolvedValue({ proposals: [], evidence: { ...evidence, views: [evidence.views[0]] } });
+  expect(await service.backfill()).toMatchObject({ failed: 1 });
+  expect(failures.upsert.mock.calls[0][0].create).toMatchObject({ reasonCode: 'invalid-result', nextAttemptAt: expect.any(Date) });
 });
