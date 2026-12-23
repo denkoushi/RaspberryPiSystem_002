@@ -32,7 +32,7 @@ export function usePalletShelfColumns(category: ShelfCategory) {
   const { mode } = usePersistedPlanningBoardGanttMode();
   const { arrivalFilterEnabled } = usePersistedArrivalFilter('kiosk-planning-board-arrival-filter');
   const nowMs = usePlanningBoardNow();
-  const selection: Pick<LaneSelection, 'alternatePartKeys' | 'category'> | undefined = data;
+  const selection: Pick<LaneSelection, 'alternatePartKeys' | 'alternateRows' | 'category'> | undefined = data;
   const order = data?.registeredFseibans ?? EMPTY_ORDER;
   const items = useMemo(() => {
     const unchecked = new Set(data?.uncheckedFseibans ?? data?.excelNonMachineFseibans);
@@ -42,7 +42,7 @@ export function usePalletShelfColumns(category: ShelfCategory) {
 
   // ガントを描画せず、製番ボードの配置・遅れと並び順だけを棚に渡す。
   const layout = useMemo(() => buildPlanningBoardGanttLayout({
-    items, alternatePartKeys: selection?.alternatePartKeys, testBars: data?.testBars, allocation: 'alternate', view: 'resource', seibanOrder: order,
+    items, alternatePartKeys: selection?.alternatePartKeys, alternateRows: selection?.alternateRows, testBars: data?.testBars, allocation: 'alternate', view: 'resource', seibanOrder: order,
     resources: data?.resources ?? EMPTY_ORDER, resourceCategories: data?.resourceCategories, category,
     resourceMinutes: minutes.data, dailyHoursByResource: capacity.data?.dailyHoursByResource ?? {},
     runsThroughBreaks: new Set(capacity.data?.runsThroughBreaksResources),

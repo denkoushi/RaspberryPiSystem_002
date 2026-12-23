@@ -1,4 +1,4 @@
-import { boardTarget, testBarFields, grindingPlanningBoardLaneKey, movedBoardIds, planningBoardRankBand } from '@raspi-system/shared-types';
+import { alternatePartSeiban, alternateRowGroups, boardTarget, testBarFields, grindingPlanningBoardLaneKey, movedBoardIds, planningBoardRankBand } from '@raspi-system/shared-types';
 
 import { postClientLogs } from '../../../../api/domains/clients';
 import {
@@ -45,6 +45,15 @@ export function reportDecision(context: Decision) {
 
 const equal = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
 const rows = (board: Board) => new Map([...board.items, ...board.testBars ?? []].map(row => [row.itemId, row]));
+/** Where a checked part row sits: its host and the row above it. */
+function rowPosition(board: Pick<Board, 'registeredFseibans' | 'alternatePartKeys' | 'alternateRows'>, key: string) {
+  const rows = board.alternateRows ?? {};
+  const parts = [...new Set([...board.alternatePartKeys ?? [], ...Object.values(rows).flat()])];
+  const seibans = [...new Set([...Object.keys(rows), ...parts.map(alternatePartSeiban)])];
+  const own = new Map(seibans.map(seiban => [seiban, parts.filter(id => alternatePartSeiban(id) === seiban)]));
+  const group = alternateRowGroups(seibans, rows, own).find(({ keys }) => keys.includes(key));
+  return [group?.seiban ?? alternatePartSeiban(key), group?.keys[group.keys.indexOf(key) - 1] ?? null];
+}
 const resource = (i: Bar) => resolveGrindingPlanningBoardResource(i, 'alternate') ?? '未設定';
 const ref = (i: Bar): Ref => ({ itemId: i.itemId, itemRevision: i.itemRevision, overrideVersion: i.version });
 const lane = (board: Board, cd: string) =>
@@ -62,7 +71,7 @@ function targets(op: Operation, latest: LatestSettings) {
     ...'expectedOpIds' in p ? [boardTarget('minutes', p.fhincd, p.resourceCd)] : []];
   if ('fseibans' in p) return [...new Set([...p.fseibans, ...p.expectedSeibanOrder ?? []])].map(id => boardTarget('order', id, p.process));
   if ('uncheckedFseibans' in p) return [...new Set([...p.uncheckedFseibans, ...p.expectedUncheckedFseibans ?? [], ...Object.values((op.operationType === 'seiban-checks' && op.checkChanges) || {}).flat()])].map(id => boardTarget('checks', id, p.process))
-    .concat((p.alternateChange?.keys ?? p.alternateOrder?.keys ?? []).map(id => boardTarget('alternate', id, p.process)));
+    .concat((p.alternateChange?.keys ?? p.alternateOrder?.keys ?? (p.alternateMove ? [p.alternateMove.key] : [])).map(id => boardTarget('alternate', id, p.process)));
   const fields: BoardField[] = op.operationType === 'overrides' ? ['resourceCd','mountedResourceCd','entered','due','specialDue','order']
     : ['pin','order','resourceCd','arrival','first-process-arrival','completion','mount-timing'];
   return ('itemId' in p ? [p] : op.expected.items).flatMap(row => fields.map(field => boardTarget(field, row.itemId)));
@@ -162,7 +171,9 @@ export async function resolveBoardOperation(op: Operation, base: Board, query: N
       p.expectedUncheckedFseibans = board.uncheckedFseibans;
       if ('fseibans' in p) {
         const allowed = (id: string) => canMove(id, before, registered, boardTarget('order', id, p.process));
-        const moved = movedBoardIds(before, p.fseibans, p.movedIds).filter(id => allowed(id) && (registered.includes(id) || !before.includes(id)));
+        // Several moved seibans keep a hidden one in its slot, so one whose number did not change was still moved.
+        const moves = p.movedIds && p.movedIds.length > 1 ? p.movedIds : movedBoardIds(before, p.fseibans, p.movedIds);
+        const moved = moves.filter(id => allowed(id) && (registered.includes(id) || !before.includes(id)));
         if (p.movedIds) p.movedIds = moved;
         if (p.addByDueDate) p.fseibans = moved.filter(id => !registered.includes(id));
         else p.fseibans = reinsert(registered.filter(id => !before.includes(id) || p.fseibans.includes(id) || !allowed(id)), p.fseibans, moved, p.movedIds?.length ? before : undefined);
@@ -175,6 +186,15 @@ export async function resolveBoardOperation(op: Operation, base: Board, query: N
         const moved = movedBoardIds(prior, wanted, p.alternateOrder.movedIds).filter(k => canMove(k, prior, alternate, boardTarget('alternate', k, p.process)));
         p.alternateOrder = { keys: reinsert(alternate, wanted, moved, p.alternateOrder.movedIds?.length ? prior : undefined), expectedKeys: alternate, movedIds: moved.length ? moved : undefined };
         return !equal(p.alternateOrder.keys, alternate);
+      }
+      if (p.alternateMove) {
+        const { key, host, keys } = p.alternateMove;
+        if (!alternate.includes(key) || !registered.includes(host) || !registered.includes(alternatePartSeiban(key))) return false;
+        const current = rowPosition(board, key);
+        // Unchecked rows above an unsaved part are not known here, so its place is always sent.
+        const saved = Object.values(board.alternateRows ?? {}).some(list => list.includes(key));
+        return compare(boardTarget('alternate', key, p.process), equal(rowPosition(base, key), current),
+          !saved || !equal(current, [host, keys[keys.indexOf(key) - 1] ?? null]));
       }
       if (p.alternateChange) {
         const change = p.alternateChange;

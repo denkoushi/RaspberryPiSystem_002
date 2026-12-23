@@ -23,7 +23,7 @@ import type { FeedbackKind, GrabbedMount, OrderPreview, ResourceOrderHistory, Re
 import type { PlanningBoardAllocation } from './types';
 import type { PlanningBoardWriteResult, usePlanningBoardWriteQueue } from './usePlanningBoardWriteQueue';
 import type { useUpdateKioskGrindingPlanningBoardOverrides, useUpdateKioskGrindingPlanningBoardPins, useUpdateKioskGrindingPlanningBoardResourceMove, useUpdateKioskGrindingPlanningBoardResourceOrderBulk } from '../../../api/hooks';
-import type { GrindingPlanningBoardBar, GrindingPlanningBoardCategory, GrindingPlanningBoardItem, GrindingPlanningBoardOverrideItemRequest, GrindingPlanningBoardResourceOrderPlacement, GrindingPlanningBoardResponse, GrindingPlanningBoardScheduleSource, GrindingPlanningBoardTestBar, GrindingPlanningBoardView, ProductionSchedulePlant } from '@raspi-system/shared-types';
+import type { AlternateRows, GrindingPlanningBoardBar, GrindingPlanningBoardCategory, GrindingPlanningBoardItem, GrindingPlanningBoardOverrideItemRequest, GrindingPlanningBoardResourceOrderPlacement, GrindingPlanningBoardResponse, GrindingPlanningBoardScheduleSource, GrindingPlanningBoardTestBar, GrindingPlanningBoardView, ProductionSchedulePlant } from '@raspi-system/shared-types';
 import type { Dispatch, MutableRefObject, SetStateAction } from 'react';
 
 function movedLaneRevision(resource: string, saved?: PlanningBoardWriteResult, sentLanes?: ReadonlyMap<string, string>) {
@@ -46,6 +46,7 @@ type Options = {
   data: Omit<GrindingPlanningBoardResponse, 'snapshotId' | 'nextCursor'> | undefined;
   registeredFseibans: string[];
   alternatePartKeys?: readonly string[];
+  alternateRows?: AlternateRows;
   activeFseibans?: ReadonlySet<string>;
   scheduleSource?: GrindingPlanningBoardScheduleSource;
   bulkReady: boolean;
@@ -90,7 +91,7 @@ type Options = {
 
 export function usePlanningBoardPageGantt({ localBase,
   focusedFseiban, sortedItemsBySeiban, view, visibleItems, ganttItems, arrivalFilterEnabled, nowMs, ganttEnabled, allocation, category,
-  data, registeredFseibans, alternatePartKeys, activeFseibans, scheduleSource, bulkReady, rankMutationReady, writeBlocked, writeQueue, orderPreview,
+  data, registeredFseibans, alternatePartKeys, alternateRows, activeFseibans, scheduleSource, bulkReady, rankMutationReady, writeBlocked, writeQueue, orderPreview,
   plant = 'mishima', resourceOrderHistory, historyScope, currentItemsRef, hasPendingSeiban, enqueueWrite, updateResourceOrderBulkAsync, updateResourceMoveAsync, updateOverridesAsync,
   setColorBySeiban, setFocusedFseiban, setOpenFseibans, setFocusedSeiban, setScanFocusKey, setScanNotice,
   scopeReady, pinMode, canMoveResource, snapshotResourceOrder: normalSnapshotResourceOrder, notify, resourceOrderHistoryId, enqueueOverrides,
@@ -104,9 +105,9 @@ export function usePlanningBoardPageGantt({ localBase,
   );
   const orderItems = useMemo(() => ganttItems.filter((item) => !item.standardHoursMissing && isVisibleByArrival(item, arrivalFilterEnabled)), [ganttItems, arrivalFilterEnabled]);
   const ganttNow = useMemo(() => new Date(nowMs), [nowMs]);
-  const selection = useMemo(() => ({ seibanOrder: registeredFseibans, allocation, category, alternatePartKeys, activeFseibans, arrivalFilterEnabled,
+  const selection = useMemo(() => ({ seibanOrder: registeredFseibans, allocation, category, alternatePartKeys, alternateRows, activeFseibans, arrivalFilterEnabled,
     resourceCategories: data?.resourceCategories, processStates: data?.processStates }),
-    [registeredFseibans, allocation, category, alternatePartKeys, activeFseibans, arrivalFilterEnabled, data?.resourceCategories, data?.processStates]);
+    [registeredFseibans, allocation, category, alternatePartKeys, alternateRows, activeFseibans, arrivalFilterEnabled, data?.resourceCategories, data?.processStates]);
   const alternate = useMemo(() => laneAlternation(selection), [selection]);
   const tests = usePlanningBoardTestBars({ data, alternate, scope: plant, items: writeQueue.items, enqueue: enqueueWrite, testBarTiming: writeQueue.testBarTiming,
     disabled: !scopeReady || !rankMutationReady || writeBlocked || Boolean(orderPreview) || pinMode || allocation !== 'alternate',
@@ -530,10 +531,7 @@ export function usePlanningBoardPageGantt({ localBase,
     if (!gate.attemptLocal() || gantt.mode !== 'forward' || allocation !== 'alternate' || orderActionsDisabled || !previous) return false;
     if (previous.testBarUndo && !localOperationEnabled && !gate.attempt()) return false;
     const forget = () => setResourceOrderHistory(history => history.filter(entry => entry.id !== previous.id));
-    if (previous.enteredUndo) {
-      enteredOrder.undo(previous.enteredUndo, forget);
-      return;
-    }
+    if (previous.enteredUndo) { enteredOrder.undo(previous.enteredUndo, forget); return; }
     if (previous.testBarUndo) { tests.undo(previous, forget); return; }
     let restoredItems = currentItemsRef.current;
     const lanesByRank = new Set(previous.restoreResources?.flatMap(restore => restore.alternateRank === undefined ? [] : [restore.resourceCd ?? '未設定']));

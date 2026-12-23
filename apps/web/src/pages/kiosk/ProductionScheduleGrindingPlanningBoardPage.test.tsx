@@ -2150,7 +2150,8 @@ describe('ProductionScheduleGrindingPlanningBoardPage', () => {
     const check = drawer.getByRole('checkbox', { name: '製番26-1041を交互' });
     fireEvent.click(check);
     await waitFor(() => expect(mocks.checks).toHaveBeenCalledWith({
-      process: 'cutting', sourceRevision: 'board-1', uncheckedFseibans: ['26-1042'], alternateChange: { keys: [key], checked: true }
+      process: 'cutting', sourceRevision: 'board-1', uncheckedFseibans: ['26-1042'], alternateChange: { keys: [key], checked: true,
+        rows: { '26-1041': [key, JSON.stringify(['26-1041', 'PART-b', 'PRODUCT-b', '021'])] } }
     }));
     expect(check).toHaveAttribute('aria-checked', 'true');
     fireEvent.click(drawer.getByRole('button', { name: '資源' }));
