@@ -29,6 +29,14 @@ const isContinuation = (req: IncomingMessage) => {
 type Reached = { method: string; path: string; operationId?: string; status?: number; dropped?: boolean };
 type Control = ShellState & { maintenance: boolean; maintenanceServed: number; dropSuccess: number; betweenPages?: () => Promise<void> };
 
+/** Asks for smaller continuation pages, so that a board of several pages needs hundreds of parts instead of thousands. */
+const withSmallPages = (req: IncomingMessage) => {
+  if (!isContinuation(req)) return req.url!;
+  const url = new URL(req.url!, 'http://localhost');
+  url.searchParams.set('pageSize', '640');
+  return url.pathname + url.search;
+};
+
 /** Relays /api to the real API. `dropSuccess` makes the API commit a write but lose the success response; `betweenPages` runs once, before the next continuation page is read. */
 function forward(control: Control, reached: Reached[]) {
   return (req: IncomingMessage, res: ServerResponse, pathname: string) => {
@@ -49,7 +57,7 @@ function forward(control: Control, reached: Reached[]) {
         control.betweenPages = undefined;
         await betweenPages().catch(() => req.socket.destroy());
       }
-      const upstream = httpRequest({ host: '127.0.0.1', port: 8080, method: req.method, path: req.url, headers: { ...req.headers, host: '127.0.0.1:8080' } }, answer => {
+      const upstream = httpRequest({ host: '127.0.0.1', port: 8080, method: req.method, path: withSmallPages(req), headers: { ...req.headers, host: '127.0.0.1:8080' } }, answer => {
         entry.status = answer.statusCode;
         if (entry.operationId && answer.statusCode! < 300 && control.dropSuccess > 0) {
           control.dropSuccess--;
@@ -482,7 +490,7 @@ test('H: an edit whose time is unknown leaves the other terminal\'s value and st
 });
 
 test('I: a board of several pages is shown whole on both terminals, also when the other terminal edits between two pages', async () => {
-  await site.addParts(site.seibans[2], '305', 900); // The first page holds 160 items and the next ones 640.
+  await site.addParts(site.seibans[2], '305', 900); // The first page holds 160 items and the next ones 640 (withSmallPages).
   const [a1, b1] = ['A-P1', 'B-P1'].map(part);
   const pagesRead = (terminal: Terminal) => terminal.reached.filter(entry => entry.path === boardApi && entry.status === 200).length;
   const whole = async (page: Page) => {

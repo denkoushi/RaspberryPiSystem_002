@@ -20,6 +20,7 @@ import { isPlanningBoardUnitSplitEnabled } from '@raspi-system/shared-types';
 
 export const AUTO_UNIT_SPLIT_MAX_LOTS = 3;
 export const AUTO_UNIT_SPLIT_MAX_LOCK_PARENTS = 8;
+export const AUTO_UNIT_SPLIT_SCAN_WINDOW = 200;
 export const AUTO_UNIT_SPLIT_BUDGET_MS = 20000;
 export const AUTO_UNIT_SPLIT_FIRST_LOT_GRACE_MS = 1000;
 export const AUTO_UNIT_SPLIT_RUNNER_MARGIN_MS = 1000;
@@ -88,7 +89,6 @@ export async function autoSplitSessakuUnits(params: AutoUnitSplitParams,
       const [lock] = await raw.$queryRaw<Array<{ acquired: boolean }>>`
         SELECT pg_try_advisory_xact_lock(hashtextextended('sessaku-auto-unit-split', 0)) AS acquired`;
       if (!lock.acquired) { metrics.yieldReason = 'runner_busy'; return result; }
-      metrics.lockStarted = performance.now();
       // KB-452: JIT compilation ignores statement_timeout. Production row counts can push plan costs
       // past jit_above_cost, so keep this transaction (and only this one) out of JIT.
       await raw.$executeRaw`SET LOCAL jit = off`;
@@ -200,6 +200,7 @@ async function autoSplitLocked(runner: Prisma.TransactionClient, params: AutoUni
   let lockedCandidates: AutoUnitSplitCursor[] = [];
   let firstRetryIndex: number | undefined;
   let lastLockedCandidate: AutoUnitSplitCursor | undefined;
+  let lockedFseibans: ReadonlySet<string> | undefined;
   const finishWindow = () => {
     if (!targets) {
       if (firstRetryIndex !== undefined) {
@@ -214,18 +215,38 @@ async function autoSplitLocked(runner: Prisma.TransactionClient, params: AutoUni
   return runSessakuPieceOperation({ ...params.audit, action: 'auto_unit_split', siteKey: params.siteKey }, (batchAudit) =>
     runAutoUnitSplitBatch(runner, async () => {
       await setPreprocessingStatementTimeout(runner, runnerDeadline);
-      const rows = await runner.$queryRaw<AutoUnitSplitCursor[]>(Prisma.sql`SELECT "id", "fseiban", "parentId" FROM (${autoUnitSplitCandidateSql(params.siteKey, order, policy, [...excludedParentIds], cachedRejections, { includeInputVersion: false, after })}) AS lock_candidates LIMIT ${AUTO_UNIT_SPLIT_MAX_LOCK_PARENTS + 1}`);
+      // Read the order in windows: the cost follows the candidates found, not the number of registered seibans.
+      const scanOrder = [...new Set(order)];
+      const scanDeadline = performance.now() + limits.budgetMs / 2;
+      const rows: AutoUnitSplitCursor[] = [];
+      let scanned = after ? scanOrder.indexOf(after.fseiban) : 0;
+      let windowAfter = after;
+      while (scanned < scanOrder.length && rows.length <= AUTO_UNIT_SPLIT_MAX_LOCK_PARENTS) {
+        const scanWindow = scanOrder.slice(scanned, scanned + AUTO_UNIT_SPLIT_SCAN_WINDOW);
+        rows.push(...await runner.$queryRaw<AutoUnitSplitCursor[]>(Prisma.sql`SELECT "id", "fseiban", "parentId" FROM (${autoUnitSplitCandidateSql(params.siteKey, scanWindow, policy, [...excludedParentIds], cachedRejections, { includeInputVersion: false, after: windowAfter })}) AS lock_candidates LIMIT ${AUTO_UNIT_SPLIT_MAX_LOCK_PARENTS + 1 - rows.length}`));
+        scanned += scanWindow.length;
+        windowAfter = undefined;
+        // Targeted runs keep no cursor, so only the background traversal may stop part-way.
+        if (!targets && performance.now() >= scanDeadline) break;
+        if (scanned < scanOrder.length) await setPreprocessingStatementTimeout(runner, runnerDeadline);
+      }
       hasUnlockedCandidates = rows.length > AUTO_UNIT_SPLIT_MAX_LOCK_PARENTS;
       const selected = rows.slice(0, AUTO_UNIT_SPLIT_MAX_LOCK_PARENTS);
       lockedCandidates = selected;
       lastLockedCandidate = selected.at(-1);
+      lockedFseibans = new Set(selected.map((row) => row.fseiban));
+      if (!hasUnlockedCandidates && scanned < scanOrder.length) {
+        // Out of scan time: the next call resumes after the last window read. '~' sorts after every 'row:' ID.
+        hasUnlockedCandidates = true;
+        lastLockedCandidate = { fseiban: scanOrder[scanned - 1], parentId: '~', id: '' };
+      }
       return selected.map((row) => row.parentId);
     }, async (parentIds) => {
       // Nothing was selected, so the page query could only come back empty (parentId = ANY('{}')).
       if (!parentIds.length) return finishWindow();
       // Orders may be unregistered before the board lock; they must not be split or cached as rejected.
       const lockedOrder = await readBoardOrder(runner, params.siteKey, runnerDeadline);
-      const lockedCandidateOrder = candidateOrder(lockedOrder);
+      const lockedCandidateOrder = candidateOrder(lockedOrder).filter((fseiban) => !lockedFseibans || lockedFseibans.has(fseiban));
       if (!lockedCandidateOrder.length) return finishWindow();
       while (true) {
         const pageDeadline = excludedParentIds.size ? Math.min(deadline, runnerDeadline) : runnerDeadline;

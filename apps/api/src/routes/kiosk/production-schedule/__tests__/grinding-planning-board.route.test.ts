@@ -496,7 +496,7 @@ describe('grinding planning board route scope', () => {
     } finally { await app.close(); }
   });
 
-  it.each([[640, 200], [641, 400]])('validates pageSize=%s at the 640 cap', async (pageSize, status) => {
+  it.each([[640, 200], [3840, 200], [3841, 400]])('validates pageSize=%s at the 3840 cap', async (pageSize, status) => {
     const app = await createApp(async () => ({ id: 'device-1' }));
     mocks.get.mockResolvedValue({ items: [] });
     try {
