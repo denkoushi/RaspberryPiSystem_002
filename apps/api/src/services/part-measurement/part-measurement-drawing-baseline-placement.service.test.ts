@@ -38,7 +38,7 @@ const buffer = Buffer.from('synthetic');
 const drawingImageFingerprint = createHash('sha256').update(buffer).digest('hex');
 const target = { visualTemplateId: 'a', drawingImageRelativePath: 'sample', drawingImageFingerprint, mapId: 'm', attemptCount: 0 };
 const view = { view: 'a', roi: null, closed: true, note: '', dangling: 0, bridges: 0, ink_bad: 0, components: 1, n_main: 1, n_circles: 0 };
-const evidence = { views: [{ ...view, closed: false }, view], holes: [], outlineBoxes: [], invalidReplies: ['bad reply'] };
+const evidence = { views: [{ ...view, closed: false }, view], holes: [], outlineBoxes: [], invalidReplies: ['bad reply'], brokenViews: [] as string[] };
 const result = { proposals: [], evidence };
 const compute = vi.fn();
 const at = (time: string) => Date.parse('2026-01-01T' + time + '+09:00');
@@ -187,8 +187,11 @@ it.each(['image-too-large', 'outline-not-closed', 'invalid-result', 'compute-fai
   expect(runs.create).not.toHaveBeenCalled();
 });
 
-it('retries an unclosed outline when the model replied invalidly', async () => {
-  compute.mockResolvedValue({ proposals: [], evidence: { ...evidence, views: [evidence.views[0]] } });
+it.each([
+  ['the model replied invalidly', 'invalid-result', []],
+  ['a calculation broke', 'compute-failed', ['v1_front']]
+])('retries an unclosed outline when %s', async (_, reasonCode, brokenViews) => {
+  compute.mockResolvedValue({ proposals: [], evidence: { ...evidence, views: [evidence.views[0]], brokenViews } });
   expect(await service.backfill()).toMatchObject({ failed: 1 });
-  expect(failures.upsert.mock.calls[0][0].create).toMatchObject({ reasonCode: 'invalid-result', nextAttemptAt: expect.any(Date) });
+  expect(failures.upsert.mock.calls[0][0].create).toMatchObject({ reasonCode, nextAttemptAt: expect.any(Date) });
 });

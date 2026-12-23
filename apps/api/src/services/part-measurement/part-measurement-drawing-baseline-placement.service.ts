@@ -46,7 +46,8 @@ const resultSchema = z.object({
     })),
     outlineBoxes: z.array(box),
     holes: z.array(z.array(z.tuple([coordinate, coordinate, z.array(coordinate)]))),
-    invalidReplies: z.array(z.string())
+    invalidReplies: z.array(z.string()),
+    brokenViews: z.array(z.string())
   })
 });
 
@@ -181,7 +182,9 @@ export class PartMeasurementDrawingBaselinePlacementService {
     }
     const { proposals, evidence } = parsed.data;
     if (!evidence.views.some(view => view.closed)) {
-      return this.recordFailure(target, evidence.invalidReplies.length ? 'invalid-result' : 'outline-not-closed', evidence);
+      const reason = evidence.brokenViews.length ? 'compute-failed'
+        : evidence.invalidReplies.length ? 'invalid-result' : 'outline-not-closed';
+      return this.recordFailure(target, reason, evidence);
     }
     return createBaselinePlacementRunIfMissing(target, proposals, {
       ...evidence, analysisVersion, placementVersion: BASELINE_PLACEMENT_VERSION,

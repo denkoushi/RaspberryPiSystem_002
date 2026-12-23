@@ -331,7 +331,7 @@ describe('placement proposals API / Postgres', () => {
     await completedMap(targetId, 'replaced-image');
     const others = await prisma.partMeasurementVisualTemplate.findMany({ where: { isActive: true, id: { not: targetId } }, select: { id: true } });
     const view = { view: 'a', roi: null, closed: true, note: '', dangling: 0, bridges: 0, ink_bad: 0, components: 1, n_main: 1, n_circles: 0 };
-    const compute = vi.fn().mockResolvedValue({ proposals: [], evidence: { views: [view], outlineBoxes: [], holes: [], invalidReplies: [] } });
+    const compute = vi.fn().mockResolvedValue({ proposals: [], evidence: { views: [view], outlineBoxes: [], holes: [], invalidReplies: [], brokenViews: [] } });
     const enabled = env.INSPECTION_DRAWING_BASELINE_PLACEMENT_COMPUTE_ENABLED;
     env.INSPECTION_DRAWING_BASELINE_PLACEMENT_COMPUTE_ENABLED = true;
     try {

@@ -63,12 +63,21 @@ class Drawing:
         self.base = Image.open(folder/'base.jpg')
         self.rows = []
         self.index = 0
+        self.broken = []
         self.reset()
 
     def reset(self):
         self.spec = {}
         self.count = 0
         self.checked = self.outlined = self.seen = False
+
+    def run(self, p, script, *args):
+        try:
+            run(p, script, *args)
+        except (ValueError, OSError, subprocess.TimeoutExpired):
+            # The calculation broke, which says nothing about the lines of the drawing.
+            self.broken.append(p.name)
+            raise
 
     def box(self, coords):
         x,y,r,b = coords
@@ -96,7 +105,7 @@ class Drawing:
         if op == 'runs':
             roi = self.box(a['roi'])
             require(self.seen, '先にtile')
-            run(p, 'runs.py', *map(str, roi))
+            self.run(p, 'runs.py', *map(str, roi))
             row['roi'] = roi
             return
         if op == 'next':
@@ -116,7 +125,7 @@ class Drawing:
         if op == 'check':
             require(self.spec and not self.checked and self.count < 7, '未検査のspecが必要、最大7回')
             self.count += 1
-            run(p, 'check.py')
+            self.run(p, 'check.py')
             c = json.loads((p/'check.json').read_text())
             errors = {k:len(c[k]) for k in ('dangling','bridges','ink_bad')}
             row.update(**errors, closed=not any(errors.values()),
@@ -125,7 +134,7 @@ class Drawing:
             return dict(check=c), []
         require(self.checked, '先にcheck')
         if op == 'outline':
-            run(p, 'outline.py')
+            self.run(p, 'outline.py')
             self.outlined = True
             return row, [p/'overlay_full.png', p/'outline.png']
         raise ValueError('操作不明')
