@@ -327,10 +327,10 @@ PR がこの種類の変更を含むときは、デプロイ影響の表の `Req
   - 同じファイルに `kernel.printk=4 4 1 3`。待ったままの処理の行(ERR)をコンソールの記録に残す。OS 標準の `/etc/sysctl.d/98-rpi.conf` が先頭を 3 にするので、それより後に読まれる `99-` の名前にする。
 - 適用: Pi5 で `prepare-pi5-hang-record.yml` を `-e pi5_hang_record_delivery_approved=true --limit raspberrypi5` で、まず `--check --diff`、次に本適用する。Ansible は再起動しない。config.txt の控えは `/var/backups/config.txt.<epoch>`。
 - 導入前の実機(2026-12-23): カーネル 6.18.60、`overlays/README` に上の項目があり、`dtmerge` の試しで値が正しく入った。config.txt は `[all]` で終わり ramoops の行は無し。3つの値は既定(120、0、10)。`systemd-pstore` は有効化済みなので設定は足していない。
+- 1回目の再起動(2026-12-23): 記録の置き場所と3つの値は有効。printk は 3 で不合格。このときの設定に printk が無く、`98-rpi.conf` の値になったため。値を足して名前を `90-` から `99-` に変え、2回目の再起動は見送った。
 - 再起動後の確認
   - `cat /sys/module/pstore/parameters/backend` が `ramoops`。
   - `sysctl kernel.hung_task_timeout_secs kernel.hung_task_check_interval_secs kernel.hung_task_warnings` が 20、5、-1。
-  - 2026-12-23 の1回目の再起動: 記録の置き場所と3つの値は有効。printk は 3 で不合格だった(当時のファイル名が `90-` で、`98-rpi.conf` に負けた)。2回目は行わず、名前と値を直した。
   - `cat /proc/sys/kernel/printk` の先頭が 4。3 だと、待ったままの処理の行がコンソールの記録に残らない。
   - 正常な再起動をまたいで残るか: 置き場所は1回目の再起動でできるので、2回目の再起動で確かめる。直前に `echo '<3>hang-record marker' | sudo tee /dev/kmsg` で目印を1行書き、起動後に `sudo grep marker /var/lib/systemd/pstore/console-ramoops-0` で見る。
 - 記録の読み方: 標準の `systemd-pstore` が、起動時に `/var/lib/systemd/pstore/` へ移す(`console-ramoops-0` は毎回上書き)。過去の分は `sudo journalctl -u systemd-pstore -o verbose` で読む。
