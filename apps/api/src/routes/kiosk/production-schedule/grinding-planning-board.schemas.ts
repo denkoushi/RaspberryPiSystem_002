@@ -145,19 +145,20 @@ const orderBase = {
 const originalOrder = {
   ...orderBase, ...laneGuardShape,
   items: z.array(rankedItem).min(1).max(itemLimit).refine(items => new Set(items.map(i => i.itemId)).size === items.length),
-  itemIds: z.never().optional(), itemChecks: z.never().optional()
+  itemIds: z.never().optional(), itemChecks: z.never().optional(), itemRevisionTags: z.never().optional()
 };
 const compactOrder = {
   ...orderBase, items: z.never().optional(),
   laneCategory: laneCategorySchema.unwrap(),
   laneRevisions: laneRevisionsSchema.unwrap().refine(revisions => Object.keys(revisions).length > 0),
   itemIds: z.array(orderId).min(1).max(idLimit),
+  itemRevisionTags: z.array(z.string().min(1).max(12)).min(1).max(idLimit),
   itemChecks: z.array(rankedItem).max(idLimit)
 };
-function validChecks(value: { itemIds: string[]; itemChecks: { itemId: string }[] }, moved: string[] = []) {
+function validChecks(value: { itemIds: string[]; itemRevisionTags: string[]; itemChecks: { itemId: string }[] }, moved: string[] = []) {
   const ids = new Set(value.itemIds);
   const checks = new Set(value.itemChecks.map(i => i.itemId));
-  return ids.size === value.itemIds.length && checks.size === value.itemChecks.length &&
+  return ids.size === value.itemIds.length && value.itemRevisionTags.length === value.itemIds.length && checks.size === value.itemChecks.length &&
     value.itemChecks.every(i => ids.has(i.itemId)) && moved.every(id => checks.has(id));
 }
 

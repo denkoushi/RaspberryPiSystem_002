@@ -21,8 +21,8 @@ import { readLaneCandidateKeys, readMasterResourceCds, readOverrides, readWinner
 import { assertLaneRevisions, planningBarResource, resourceSeibanOrder, savedPlanningLaneRevisions } from './lane-revisions.js';
 import { assertBoardRevision, boardRevision, getOrCreateState, lockState, stateOrder } from './state.js';
 import { resolvePieceOverrideBase } from './piece-override-base.js';
-import { rankOverride } from './override-batch-write.js';
-import { projectCurrentItems, resolveCurrentProjectionInTransaction, writeOverrideIfChanged } from './write.js';
+import { changedRankOverride, writeRankOverrides, type OverrideBatchRow } from './override-batch-write.js';
+import { projectCurrentItems, resolveCurrentProjectionInTransaction } from './write.js';
 
 async function recordPlanningTestBarPartName(tx: Prisma.TransactionClient, siteKey: string, partName: string) {
   const usedAt = new Date();
@@ -200,6 +200,7 @@ async function saveLane(tx: Prisma.TransactionClient, siteKey: string, current: 
   nameUsedAt: ReadonlyMap<string, Date>, pins?: ReadonlyMap<string, boolean | undefined>) {
   const ranks = new Map<string | null, number>();
   const enteredFirst = laneHasEnteredPiece(lane);
+  const changed: OverrideBatchRow[] = [];
   for (const item of lane) {
     const band = planningBoardRankBand(item, enteredFirst);
     const rank = (ranks.get(band) ?? 0) + 1;
@@ -210,11 +211,11 @@ async function saveLane(tx: Prisma.TransactionClient, siteKey: string, current: 
         where: { id }, data: { alternateRank: rank, version: { increment: 1 }, updatedAt: nameUsedAt.get(id) }
       });
     } else {
-      const previous = current.overrides.get(item.itemId);
-      const saved = await writeOverrideIfChanged(tx, siteKey, item.itemId, previous, rankOverride(current.overrides, item.itemId, item.parentItemId, rank, pins?.get(item.itemId)));
-      if (saved) current.overrides.set(item.itemId, saved);
+      const row = changedRankOverride(siteKey, current.overrides, item.itemId, item.parentItemId, rank, pins?.get(item.itemId));
+      if (row) changed.push(row);
     }
   }
+  current.overrides = await writeRankOverrides(tx, current.overrides, changed);
 }
 function projectLaneItems(current: CurrentProjection, resourceCd: string | null) {
   return [...projectCurrentItems(current, current.overrides).values()].filter((item) => {

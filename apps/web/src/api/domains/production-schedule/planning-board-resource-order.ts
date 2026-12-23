@@ -1,4 +1,4 @@
-import { GRINDING_PLANNING_BOARD_RESOURCE_ORDER_ITEM_LIMIT } from '@raspi-system/shared-types';
+import { GRINDING_PLANNING_BOARD_RESOURCE_ORDER_ITEM_LIMIT, grindingPlanningBoardItemRevisionTag } from '@raspi-system/shared-types';
 
 import type {
   GrindingPlanningBoardResourceMoveBody, GrindingPlanningBoardResourceMoveRequest,
@@ -15,6 +15,7 @@ export function resourceOrderBody(request: GrindingPlanningBoardResourceOrderBul
   // A full hint selects every changed index. Omitting it would select a longest-subsequence diff instead.
   const all = 'resourceCd' in rest && moved.size === itemIds.length && itemIds.every(id => moved.has(id));
   const itemChecks = items.filter(item => item.orderPinned !== undefined || (!all && moved.has(item.itemId)));
-  const compact = { itemIds, itemChecks, laneCategory, laneRevisions };
+  const itemRevisionTags = items.map(item => grindingPlanningBoardItemRevisionTag(item.itemRevision));
+  const compact = { itemIds, itemRevisionTags, itemChecks, laneCategory, laneRevisions };
   return all ? { ...rest, ...compact, movedIds: 'all' as const } : { ...rest, ...compact };
 }

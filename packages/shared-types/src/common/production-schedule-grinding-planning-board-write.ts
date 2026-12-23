@@ -209,8 +209,13 @@ export interface GrindingPlanningBoardResourceMoveRequest {
 }
 
 // Wire format only. Local operations always keep the full item references.
+/** The start of an item revision, enough to notice that an item changed after it was displayed. */
+export const grindingPlanningBoardItemRevisionTag = (itemRevision: string) => itemRevision.slice(0, 12);
+
 export type GrindingPlanningBoardCompactOrder = {
   itemIds: string[];
+  /** One tag per item in `itemIds`, in the same order. */
+  itemRevisionTags: string[];
   itemChecks: GrindingPlanningBoardResourceOrderBulkRequest['items'];
   laneCategory: GrindingPlanningBoardCategory;
   laneRevisions: GrindingPlanningBoardLaneRevisions;

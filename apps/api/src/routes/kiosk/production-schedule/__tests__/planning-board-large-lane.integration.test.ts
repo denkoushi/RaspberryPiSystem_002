@@ -13,13 +13,14 @@ const original = process.env.DATABASE_URL;
 const siteKey = 'large-' + randomUUID();
 const seiban = 'L' + randomUUID().slice(0, 8);
 const resources = ['021', '022'];
-const rows = Array.from({ length: 3102 }, (_, i) => ({
+const rows = Array.from({ length: 3103 }, (_, i) => ({
   id: randomUUID(), csvDashboardId, occurredAt: new Date('2026-11-10'), dataHash: siteKey + i,
   rowData: { FSEIBAN: seiban, FHINCD: 'PART' + String(i).padStart(6, '0'), FSIGENCD: resources[Number(i >= 3100)]!,
     FKOJUN: '10', ProductNo: String(10000000 + i), FSIGENSHOYORYO: '30' }
 }));
 const app = Fastify();
 const bulk = 'resource-order/bulk';
+const tags = (refs: { itemRevision: string }[]) => refs.map(i => i.itemRevision.slice(0, 12));
 function put(path: string, payload: object, id?: string, device = 'A') {
   return app.inject({ method: 'PUT', url: '/kiosk/production-schedule/grinding-planning-board/' + path,
     headers: { 'x-client-key': device, ...(id ? boardHeaders(id).headers : {}) }, payload });
@@ -45,7 +46,7 @@ async function snapshot() {
     const lane = refs('021');
     expect(lane.length).toBeGreaterThanOrEqual(3100);
     const body = { laneRevisions, laneCategory: 'cutting', sourceRevision: 'board', resourceCd: '021',
-      itemIds: lane.map(i => i.itemId), itemChecks: [] };
+      itemIds: lane.map(i => i.itemId), itemRevisionTags: tags(lane), itemChecks: [] };
     return { body, lane, others: refs('022'), testBars };
   });
 }
@@ -106,13 +107,20 @@ describe.skipIf(!url || (!ciWorkerDatabaseUrl() && !/test/i.test(new URL(url).pa
     const { body, lane, others } = await snapshot();
     const ref = lane[0]!;
     for (const patch of [{ laneRevisions: undefined }, { laneCategory: undefined }, { items: [ref] },
-      { itemIds: [ref.itemId, ref.itemId] }, { movedIds: [ref.itemId] }, { itemChecks: [others[0]] }]) {
+      { itemIds: [ref.itemId, ref.itemId] }, { movedIds: [ref.itemId] }, { itemChecks: [others[0]] },
+      { itemRevisionTags: undefined }, { itemRevisionTags: body.itemRevisionTags.slice(1) }]) {
       expect((await put(bulk, { ...body, ...patch })).statusCode).toBe(400);
     }
-    for (const patch of [{ laneRevisions: { '021': '0'.repeat(64) } }, { itemIds: [others[0]!.itemId] },
-      { itemIds: ['unknown'] }, { itemChecks: [{ ...ref, orderPinned: true, overrideVersion: ref.overrideVersion + 1 }] },
+    for (const patch of [{ laneRevisions: { '021': '0'.repeat(64) } }, { itemIds: [others[0]!.itemId], itemRevisionTags: tags([others[0]!]) },
+      { itemIds: ['unknown'], itemRevisionTags: ['a'] }, { itemChecks: [{ ...ref, orderPinned: true, overrideVersion: ref.overrideVersion + 1 }] },
       { itemChecks: [{ ...ref, itemRevision: 'old' }] }]) {
       expect((await put(bulk, { ...body, ...patch }, randomUUID())).statusCode).toBe(409);
+    }
+    for (const [count, status] of [[10_000, 409], [10_001, 400]] as const) {
+      const itemIds = Array.from({ length: count }, (_, i) => 'row:' + String(i).padStart(120, '0'));
+      const large = { ...body, itemIds, itemRevisionTags: itemIds.map(() => '0'.repeat(12)) };
+      expect(Buffer.byteLength(JSON.stringify(large))).toBeGreaterThan(1024 ** 2);
+      expect((await put(bulk, large, randomUUID())).statusCode).toBe(status);
     }
     const legacy = { resourceCd: '021', laneRevisions: body.laneRevisions, laneCategory: 'cutting', sourceRevision: 'board' };
     expect((await put(bulk, { ...legacy, items: lane.slice(0, 2001) })).statusCode).toBe(400);
@@ -126,9 +134,10 @@ describe.skipIf(!url || (!ciWorkerDatabaseUrl() && !/test/i.test(new URL(url).pa
       const moving = path !== bulk;
       const refs = moving ? [mover, ...lane] : lane.reverse();
       const itemIds = refs.map(i => i.itemId);
-      const payload = moving ? { ...body, resourceCd: undefined, itemIds, itemChecks: [mover],
+      const itemRevisionTags = tags(refs);
+      const payload = moving ? { ...body, resourceCd: undefined, itemIds, itemRevisionTags, itemChecks: [mover],
         move: { ...mover, resourceCd: '021', expectedMountedResourceCd: null } }
-        : { ...body, itemIds, itemChecks: [{ ...refs[0], orderPinned: true }] };
+        : { ...body, itemIds, itemRevisionTags, itemChecks: [{ ...refs[0], orderPinned: true }] };
       const bytes = Buffer.byteLength(JSON.stringify(payload));
       expect(bytes).toBeLessThan(1024 ** 2);
       const id = withId ? randomUUID() : undefined;
@@ -158,6 +167,23 @@ describe.skipIf(!url || (!ciWorkerDatabaseUrl() && !/test/i.test(new URL(url).pa
       }
     }, 60000);
 
+  it.each([bulk, 'resource-move'])('rejects %s when another terminal pinned an unmoved bar', async path => {
+    const { body, lane, others } = await snapshot();
+    const moving = path !== bulk;
+    const pinned = lane.at(-1)!;
+    const mover = moving ? others[0]! : lane[0]!;
+    const where = { csvDashboardId_siteKey_itemKey: { csvDashboardId, siteKey, itemKey: pinned.itemId } };
+    const saved = await db.productionScheduleGrindingPlanningBoardOverride.findUniqueOrThrow({ where });
+    await db.productionScheduleGrindingPlanningBoardOverride.update({ where, data: { orderPinned: !saved.orderPinned, version: { increment: 1 } } });
+    // The lane revision alone does not notice the pin.
+    expect((await snapshot()).body.laneRevisions).toEqual(body.laneRevisions);
+    const refs = moving ? [mover, ...lane] : [...lane.slice(1), mover];
+    const response = await put(path, { ...body, itemIds: refs.map(i => i.itemId), itemRevisionTags: tags(refs), itemChecks: [mover],
+      ...(moving ? { resourceCd: undefined, move: { ...mover, resourceCd: '021', expectedMountedResourceCd: null } } : { movedIds: [mover.itemId] }) }, randomUUID());
+    expect(response.statusCode).toBe(409);
+    expect(response.json().errorCode).toBe('STALE_PLANNING_BOARD_ITEM');
+  }, 60000);
+
   it('does not expand unchecked seibans outside the all revision', async () => {
     const { body } = await snapshot();
     const where = { csvDashboardId_siteKey_process: { csvDashboardId, siteKey, process: 'cutting' } };
@@ -177,9 +203,24 @@ describe.skipIf(!url || (!ciWorkerDatabaseUrl() && !/test/i.test(new URL(url).pa
     } });
     const { body, testBars } = await snapshot();
     const test = testBars[0]!;
-    const response = await put(bulk, { ...body, itemIds: [test.itemId, body.itemIds.at(-1)], movedIds: [test.itemId],
+    const response = await put(bulk, { ...body, itemIds: [test.itemId, body.itemIds.at(-1)],
+      itemRevisionTags: [...tags([test]), body.itemRevisionTags.at(-1)], movedIds: [test.itemId],
       itemChecks: [{ itemId: test.itemId, itemRevision: test.itemRevision, overrideVersion: test.version }] }, randomUUID());
     expect(response.statusCode).toBe(200);
     expect(response.json().testBars[0].alternateRank).toBe(body.itemIds.length);
+  }, 60000);
+
+  it('reorders the whole lane around a test bar', async () => {
+    const { body, lane, testBars } = await snapshot();
+    const all = [...lane, ...testBars.map(i => ({ itemId: i.itemId, itemRevision: i.itemRevision, overrideVersion: i.version }))].reverse();
+    const refs = [...new Map(all.map(i => [i.itemId, i])).values()];
+    const itemIds = refs.map(i => i.itemId);
+    const start = performance.now();
+    const response = await put(bulk, { ...body, itemIds, itemRevisionTags: tags(refs), movedIds: 'all' }, randomUUID());
+    expect(response.statusCode, response.statusCode === 200 ? '' : response.body).toBe(200);
+    console.info({ path: bulk, testBars: testBars.length, count: refs.length, ms: Math.round(performance.now() - start) });
+    const saved = response.json<GrindingPlanningBoardResourceOrderResponse>();
+    const ranks = new Map([...saved.items, ...(saved.testBars ?? [])].map(i => [i.itemId, i.alternateRank]));
+    expect(itemIds.every((key, i) => ranks.get(key) === i + 1)).toBe(true);
   }, 60000);
 });
