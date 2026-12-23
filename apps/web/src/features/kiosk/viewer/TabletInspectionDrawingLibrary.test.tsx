@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { api } from '../../../api/http';
 // eslint-disable-next-line import/no-restricted-paths -- Test the tile through its actual viewer host.
 import { KioskViewerPage } from '../../../pages/kiosk/KioskViewerPage';
+import { mobileLocalDataStore } from '../../mobile-placement/local-data/mobileLocalDataStore';
 import TabletInspectionDrawingLibrary from '../../part-measurement/inspection-drawing/TabletInspectionDrawingLibrary';
 
 import type { KioskInspectionDrawingTemplateSummaryDto } from '../../part-measurement/types';
@@ -96,6 +97,14 @@ describe('TabletInspectionDrawingLibrary', () => {
     const drawings = screen.getByRole('region', { name: '図面ライブラリ' });
     expect(await within(drawings).findByText('ブラケット')).toBeVisible();
     expect(screen.queryByRole('region', { name: 'テンプレート' })).not.toBeInTheDocument();
+  });
+
+  it('端末への保存が終わらなくても、届いた一覧と履歴を表示する', async () => {
+    vi.spyOn(mobileLocalDataStore, 'writeFeatureData').mockReturnValue(new Promise(() => {}));
+    renderScreen();
+    expect(await screen.findByText('HMD100')).toBeVisible();
+    fireEvent.click(screen.getByRole('button', { name: '履歴' }));
+    expect(await screen.findByRole('dialog')).toBeVisible();
   });
 
   it('横向きでは一覧が並び、既存の作成画面へリンクする', async () => {

@@ -42,7 +42,8 @@ export async function readTabletInspectionDrawingData<T>(key: string, fetch: () 
   }
   try {
     const value = await mobileRequest(fetch);
-    await mobileLocalDataStore.writeFeatureData(storageKey, value).catch(() => undefined);
+    // 端末への保存は表示を待たせない。後の読み取りは、先に始めた書き込みの後に行われる。
+    void mobileLocalDataStore.writeFeatureData(storageKey, value).catch(() => undefined);
     return value;
   } catch (error) {
     const value = await cached();

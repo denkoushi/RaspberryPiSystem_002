@@ -1,5 +1,5 @@
 import clsx from 'clsx';
-import { createContext, memo, useCallback, useContext, useDeferredValue, useEffect, useRef, useState } from 'react';
+import { createContext, memo, useContext, useDeferredValue, useEffect, useState } from 'react';
 import { Link, useInRouterContext, useNavigate } from 'react-router-dom';
 
 import { getResolvedClientKey } from '../../../api/client';
@@ -104,7 +104,7 @@ const TemplateRow = memo(function TemplateRow({ template, resourceNameMap, Edito
   resourceNameMap: Record<string, string[]>;
   EditorLink: EditorLinkType;
   onHistory: (groupKey: string) => void;
-  onRetire: (template: KioskInspectionDrawingTemplateSummaryDto) => void;
+  onRetire: (template: KioskInspectionDrawingTemplateSummaryDto) => Promise<void>;
 }) {
   const name = template.visualTemplate?.name ?? '未設定';
   const process = processOptions.find(([value]) => value === template.processGroup)?.[1] ?? '—';
@@ -134,7 +134,7 @@ const TemplateRow = memo(function TemplateRow({ template, resourceNameMap, Edito
         {template.isActive && <EditorLink to={tabletEditorPaths.draft(template.id)} className={action}>雛形</EditorLink>}
         <button type="button" className={action}
           onClick={() => onHistory(inspectionDrawingLineageGroupKey(template))}>履歴</button>
-        <RetireButton active={template.isActive} onClick={() => onRetire(template)} />
+        <RetireButton active={template.isActive} onClick={() => { void onRetire(template); }} />
       </div>
     </div>
   );
@@ -150,16 +150,18 @@ function TabletLibrary({ onBack, navigate }: LibraryProps & { navigate?: Navigat
   const library = useInspectionDrawingLibrary({ tablet: true });
   const drawings = useInspectionDrawingVisualLibrary({ clientKey, tablet: true });
   const { filters, loading, error, setVisualName, setFhincd, setResourceCd, setProcessFilter } = library.templateLibrary;
-  const busy = loading || library.retireBusy;
   // 行の描き直しは入力や切り替えに順番を譲る。
   const deferredTemplates = useDeferredValue(library.visibleTemplateRows);
   const deferredVisuals = useDeferredValue(drawings.visuals);
-  const templates = library.visibleTemplateRows.length ? deferredTemplates : library.visibleTemplateRows;
-  const visuals = drawings.visuals.length ? deferredVisuals : drawings.visuals;
-  // 行を描き直さないよう、無効化の関数は同じものを渡し続ける。
-  const retireRef = useRef(library.handleRetireTemplate);
-  useEffect(() => { retireRef.current = library.handleRetireTemplate; }, [library.handleRetireTemplate]);
-  const retire = useCallback((template: KioskInspectionDrawingTemplateSummaryDto) => { void retireRef.current(template); }, []);
+  const templates = library.visibleTemplateRows.length && deferredTemplates.length ? deferredTemplates : library.visibleTemplateRows;
+  const visuals = drawings.visuals.length && deferredVisuals.length ? deferredVisuals : drawings.visuals;
+  const busy = loading || library.retireBusy;
+  // 新しい一覧に無い行の「履歴」を押したときは、空の履歴を出さない。
+  const { historyGroupKey, setHistoryGroupKey } = library;
+  const hasHistory = library.activeHistoryTemplates.length > 0;
+  useEffect(() => {
+    if (historyGroupKey && !hasHistory) setHistoryGroupKey(null);
+  }, [hasHistory, historyGroupKey, setHistoryGroupKey]);
   const reload = () => {
     library.reloadTemplatesAndVisualAvailability();
     void drawings.reload();
@@ -236,23 +238,23 @@ function TabletLibrary({ onBack, navigate }: LibraryProps & { navigate?: Navigat
           {library.visibleTemplateRows.length === 0 && !error && (
             <p className={notice}>{loading ? '読込中…' : '条件に合う検査図面はありません。'}</p>
           )}
-          <BusyContext.Provider value={busy}>
+          <BusyContext.Provider value={busy || templates !== library.visibleTemplateRows}>
             {templates.map((template) => (
               <TemplateRow key={inspectionDrawingLineageGroupKey(template)} template={template}
                 resourceNameMap={library.resourceNameMap} EditorLink={EditorLink}
-                onHistory={library.setHistoryGroupKey} onRetire={retire} />
+                onHistory={setHistoryGroupKey} onRetire={library.handleRetireTemplate} />
             ))}
           </BusyContext.Provider>
         </section>
       </div>
 
       <InspectionDrawingTemplateHistoryDialog
-        isOpen={Boolean(library.historyGroupKey)}
+        isOpen={hasHistory}
         templateName={library.activeHistoryTitle}
         templates={library.activeHistoryTemplates}
-        onClose={() => library.setHistoryGroupKey(null)}
+        onClose={() => setHistoryGroupKey(null)}
         onOpen={(template) => {
-          library.setHistoryGroupKey(null);
+          setHistoryGroupKey(null);
           const path = tabletEditorPaths.edit(template.id);
           if (navigate) void navigate(path);
           else window.location.assign(path);
