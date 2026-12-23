@@ -46,6 +46,7 @@ export function retainTabletDrawingOutbox() {
   if (owners++ === 0) {
     const unregister = registerSyncJob({
       name: 'inspection-drawing-outbox',
+      lane: 'drawing',
       run: () => flushTabletDrawingOutbox(getResolvedClientKey()),
       hasPendingWork: async () => (await tabletDrawingOutbox.list()).some((entry) => entry.status === 'pending')
     });

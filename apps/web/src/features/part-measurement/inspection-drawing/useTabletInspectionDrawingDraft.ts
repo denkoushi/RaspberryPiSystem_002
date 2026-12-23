@@ -186,7 +186,7 @@ export function useTabletInspectionDrawingDraft({
       if (!keepDraft || key !== nextKey) await mobileLocalDataStore.removeFeatureData(key, () => true);
       await tabletDrawingOutbox.remove(key);
       if (mounted.current) recovery.onRecovered(latest.id);
-    }).catch((err: unknown) => {
+    }, 'drawing').catch((err: unknown) => {
       setError(getApiErrorMessage(err, '最新版を読み込めませんでした。', { responseMessageOnly: true }));
     }).finally(() => setRecovering(false));
   });

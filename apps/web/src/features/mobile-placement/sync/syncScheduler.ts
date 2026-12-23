@@ -1,22 +1,27 @@
 import { canSyncNow, subscribeCanSync } from './networkGate';
 
-type SyncJob = { name: string; run: () => Promise<unknown>; hasPendingWork?: () => boolean | Promise<boolean> };
+// Each lane runs its jobs one at a time. The drawing lane keeps an inspection drawing save from waiting
+// for the bulk local-data download; the two never write the same records.
+type SyncLane = 'main' | 'drawing';
+type SyncJob = { name: string; run: () => Promise<unknown>; hasPendingWork?: () => boolean | Promise<boolean>; lane?: SyncLane };
 const jobs = new Map<string, SyncJob>();
 const listeners = new Set<() => void>();
 let started = false;
 let explicitlyStarted = false;
 let retained = 0;
-let running: Promise<void> | undefined;
-let requested = false;
 let timer: ReturnType<typeof setTimeout> | undefined;
 let unsubscribe: (() => void) | undefined;
 let timerVersion = 0;
-let serial = Promise.resolve();
+const lanes: Record<SyncLane, { serial: Promise<void>; running?: Promise<void>; requested: boolean }> = {
+  main: { serial: Promise.resolve(), requested: false },
+  drawing: { serial: Promise.resolve(), requested: false }
+};
+const laneNames = Object.keys(lanes) as SyncLane[];
 
-// Jobs run one at a time in this lane.
-export function runSyncOperation<T>(operation: () => Promise<T>): Promise<T> {
-  const result = serial.then(operation);
-  serial = result.then(() => undefined, () => undefined);
+export function runSyncOperation<T>(operation: () => Promise<T>, name: SyncLane = 'main'): Promise<T> {
+  const lane = lanes[name];
+  const result = lane.serial.then(operation);
+  lane.serial = result.then(() => undefined, () => undefined);
   return result;
 }
 
@@ -45,29 +50,38 @@ export function registerSyncJob(job: SyncJob) {
   return () => { if (jobs.get(job.name) === job) jobs.delete(job.name); };
 }
 
-export function requestSync(_reason: string) {
+export function requestSync(reason: string) {
   if (!started) return;
   if (!canSyncNow()) { void scheduleNext(); return; }
-  requested = true;
-  if (running) return;
+  for (const name of laneNames) {
+    // The timer set by one lane must not make the other, still busy lane repeat its pass.
+    if (reason === 'timer' && lanes[name].running) continue;
+    requestLane(name);
+  }
+}
+
+function requestLane(name: SyncLane) {
+  const lane = lanes[name];
+  lane.requested = true;
+  if (lane.running) return;
   clearTimeout(timer);
   ++timerVersion;
-  running = Promise.resolve().then(async () => {
-    while (started && requested && canSyncNow()) {
-      requested = false;
+  lane.running = Promise.resolve().then(async () => {
+    while (started && lane.requested && canSyncNow()) {
+      lane.requested = false;
       for (const job of [...jobs.values()]) {
         if (!started || !canSyncNow()) break;
-        if (jobs.get(job.name) !== job) continue;
+        if ((job.lane ?? 'main') !== name || jobs.get(job.name) !== job) continue;
         try {
-          await runSyncOperation(() => started && canSyncNow() && jobs.get(job.name) === job ? job.run() : Promise.resolve());
+          await runSyncOperation(() => started && canSyncNow() && jobs.get(job.name) === job ? job.run() : Promise.resolve(), name);
         } catch { /* A job owns its retry/backoff policy. */ }
         notifySyncListeners();
       }
     }
   }).finally(() => {
-    running = undefined;
+    lane.running = undefined;
     // A request that arrived after the loop's last check must run now, not wait for the timer.
-    if (started && requested && canSyncNow()) requestSync('again');
+    if (started && lane.requested && canSyncNow()) requestLane(name);
     else void scheduleNext();
   });
 }
@@ -88,7 +102,7 @@ function startScheduler() {
 
 function stopScheduler() {
   started = false;
-  requested = false;
+  laneNames.forEach((name) => { lanes[name].requested = false; });
   ++timerVersion;
   clearTimeout(timer);
   unsubscribe?.();
