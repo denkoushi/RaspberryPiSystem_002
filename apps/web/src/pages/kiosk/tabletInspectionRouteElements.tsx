@@ -18,8 +18,9 @@ const TabletInspectionDrawingLibraryRoute = preloadableLazy<object>(() => import
 export function preloadTabletInspectionScreen(pathname: string): Promise<unknown> {
   if (matchPath(TABLET_INSPECTION_DRAWING_LIBRARY_PATH, pathname)) return Promise.allSettled([TabletInspectionDrawingLibraryRoute.preload()]);
   if (matchPath(TABLET_INSPECTION_DRAWING_EDITOR_ROUTE, pathname)) return Promise.allSettled([TabletInspectionDrawingCreatePage.preload()]);
-  const screen = matchPath(tabletInspectionList, pathname) ? TabletSelfInspectionList : TabletSelfInspectionSession;
-  return Promise.allSettled([TabletSelfInspectionRoutes.preload(), screen.preload(), loadTabletInspectionData()]);
+  const screen = matchPath(tabletInspectionList, pathname) ? TabletSelfInspectionList
+    : ['start', 'sessions/:id'].some(route => matchPath(`${tabletInspectionList}/${route}`, pathname)) ? TabletSelfInspectionSession : undefined;
+  return Promise.allSettled([TabletSelfInspectionRoutes.preload(), screen?.preload(), loadTabletInspectionData()]);
 }
 
 /** App と TabletInspectionRoot の両方の <Routes> に置く。 */

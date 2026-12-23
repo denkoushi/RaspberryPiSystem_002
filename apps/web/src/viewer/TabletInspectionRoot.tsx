@@ -11,11 +11,15 @@ import {
 import { uiTelemetry } from '../lib/ui-telemetry';
 import { tabletInspectionRouteElements } from '../pages/kiosk/tabletInspectionRouteElements';
 
+import type { ComponentType } from 'react';
+
 export { preloadTabletInspectionScreen } from '../pages/kiosk/tabletInspectionRouteElements';
 
 const App = lazy(() => import('../App'));
-const HermesFloatingChat = lazy(() => import('../components/hermes/HermesFloatingChat').then((module) => ({ default: module.HermesFloatingChat })));
-const KioskScreenWatchHost = lazy(() => import('../features/kiosk/screen-watch/KioskScreenWatchHost').then((module) => ({ default: module.KioskScreenWatchHost })));
+// 画面の後から読む。読めなくても、入力中の検査画面は残す。
+const missing = (): { default: ComponentType } => ({ default: () => null });
+const HermesFloatingChat = lazy(() => import('../components/hermes/HermesFloatingChat').then((module) => ({ default: module.HermesFloatingChat }), missing));
+const KioskScreenWatchHost = lazy(() => import('../features/kiosk/screen-watch/KioskScreenWatchHost').then((module) => ({ default: module.KioskScreenWatchHost }), missing));
 
 const ROUTES = [TABLET_SELF_INSPECTION_ROUTE, TABLET_INSPECTION_DRAWING_LIBRARY_PATH, TABLET_INSPECTION_DRAWING_EDITOR_ROUTE];
 
@@ -39,8 +43,8 @@ function Screens({ pathname }: { pathname: string }) {
       <Routes>{tabletInspectionRouteElements}</Routes>
       <Suspense fallback={null}>
         {matchPath(TABLET_INSPECTION_DRAWING_LIBRARY_PATH, pathname) && <HermesFloatingChat />}
-        <KioskScreenWatchHost />
       </Suspense>
+      <Suspense fallback={null}><KioskScreenWatchHost /></Suspense>
     </HermesPageContextProvider>
   );
 }

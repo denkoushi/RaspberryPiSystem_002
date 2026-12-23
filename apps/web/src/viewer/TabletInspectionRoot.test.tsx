@@ -47,3 +47,15 @@ it('ほかの画面へ移ったら App に渡し、戻ると検査の画面を�
   act(() => { void navigate(-1); });
   await waitFor(() => expect(screen.getByText('inspection')).toBeInTheDocument());
 });
+
+it('後から読む部品が読めなくても、検査の画面は残る', async () => {
+  vi.resetModules();
+  vi.doMock('../features/kiosk/screen-watch/KioskScreenWatchHost', () => { throw new Error('offline'); });
+  const { TabletInspectionScreens: Screens } = await import('./TabletInspectionRoot');
+  const { MemoryRouter: Router } = await import('react-router-dom');
+  render(<Router initialEntries={['/kiosk/viewer/self-inspection']}><Screens /></Router>);
+  expect(await screen.findByText('inspection')).toBeInTheDocument();
+  await act(async () => { await new Promise(resolve => setTimeout(resolve, 50)); });
+  expect(screen.getByText('inspection')).toBeInTheDocument();
+  expect(screen.queryByText('watch')).not.toBeInTheDocument();
+});
