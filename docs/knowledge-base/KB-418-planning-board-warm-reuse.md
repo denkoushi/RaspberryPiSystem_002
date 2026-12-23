@@ -187,9 +187,9 @@ Production Pi5, 2026-10-13, main `86dd89ef` (includes all four PRs), same kiosk:
 ### Larger continuation pages (2026-12-23)
 
 - With about 1,430 registered seibans the board holds 10,000 to 12,000 items. At 640 items per page the client read 17 to 19 continuation pages one after another, and every page repeated the per-board data and queries.
-- The limit is now 3,840 (`GRINDING_PLANNING_BOARD_MAX_PAGE_SIZE` in shared-types), used by the API schema, the API service and both web modes. The first page stays at 160 items. Independent reads inside one page now run at the same time.
+- The limit is now 3,840 (`GRINDING_PLANNING_BOARD_MAX_PAGE_SIZE` in shared-types), used by the API schema, the API service and both web modes. The first page stays at 160 items. Inside one page the heaviest read (process arrival) runs beside the others, so one request uses at most two DB connections.
 - Local measurement on a production copy (cutting / grinding, three interleaved rounds, busy Mac): continuation pages went from 2.7-3.0 s / 3.9-4.8 s to 1.2-1.7 s / 1.6-3.5 s in total, with 3 / 4 pages instead of 17 / 19. No items are dropped. The production effect is not measured yet.
-- An older web page that still sends 640 keeps working.
+- An older web page that still sends 640 keeps working. The older API rejects 3,840 with 400, so roll the API and the web back together.
 
 ## Open Items
 

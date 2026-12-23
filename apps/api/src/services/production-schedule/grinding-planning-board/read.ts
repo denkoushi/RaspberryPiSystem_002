@@ -359,10 +359,8 @@ export async function readPlanningItemsWithArrival(page: readonly GrindingPlanni
   const arrivalKeys = [...new Set(page.flatMap((item) => item.parentItemId ? [item.itemId, item.parentItemId] : [item.itemId]))];
   const arrivalWhere = { csvDashboardId: PRODUCTION_SCHEDULE_DASHBOARD_ID, siteKey, itemKey: { in: arrivalKeys } };
   // 材料の入荷状況は購買CSVの取込で変わるため、スナップショットや itemRevision に含めず応答のたびに付ける。
-  // 互いに独立な読み取りは同時に行う。
-  const [materialArrivalByPart, outsourcedByItemId, { placementByProductNo, arrivalRows, verifyMatchByProductNo }, manualArrivals, firstProcessArrivals, { lslhSurface, destinations }] = await Promise.all([
-    perf.measure('materialArrival', () => findMaterialArrivalStatusByPart(page)),
-    perf.measure('outsourcedRouting', () => findOutsourcedRoutingArrivalByItemId(page)),
+  // 一番重い工程の入荷と、残りの読み取りの2列だけを同時に進める。DB 接続を使い切って完了操作などを待たせないため、列は増やさない。
+  const [{ placementByProductNo, arrivalRows, verifyMatchByProductNo }, { materialArrivalByPart, outsourcedByItemId, manualArrivals, firstProcessArrivals, lslhSurface, destinations }] = await Promise.all([
     (async () => {
       // 配膳先も随時変わるため、保存済みの projection を変更せず応答にだけ付ける。
       const placementByProductNo = await perf.measure('placement', () => findPlacementByProductNo(page));
@@ -374,17 +372,19 @@ export async function readPlanningItemsWithArrival(page: readonly GrindingPlanni
         [...new Set(arrivalRows.filter((row) => row.isFirstProcess).map((row) => String(row.rowData.ProductNo ?? '').trim()).filter(Boolean))]));
       return { placementByProductNo, arrivalRows, verifyMatchByProductNo };
     })(),
-    perf.measure('manualArrival', () => prisma.productionScheduleGrindingPlanningBoardArrival.findMany({
-      where: arrivalWhere, select: { itemKey: true, arrivalDate: true }
-    })),
-    perf.measure('firstProcessArrival', () => prisma.productionScheduleGrindingPlanningBoardFirstProcessArrival.findMany({
-      where: arrivalWhere, select: { itemKey: true, state: true, recordedAt: true }
-    })),
     (async () => {
+      const materialArrivalByPart = await perf.measure('materialArrival', () => findMaterialArrivalStatusByPart(page));
+      const outsourcedByItemId = await perf.measure('outsourcedRouting', () => findOutsourcedRoutingArrivalByItemId(page));
+      const manualArrivals = await perf.measure('manualArrival', () => prisma.productionScheduleGrindingPlanningBoardArrival.findMany({
+        where: arrivalWhere, select: { itemKey: true, arrivalDate: true }
+      }));
+      const firstProcessArrivals = await perf.measure('firstProcessArrival', () => prisma.productionScheduleGrindingPlanningBoardFirstProcessArrival.findMany({
+        where: arrivalWhere, select: { itemKey: true, state: true, recordedAt: true }
+      }));
       const lslhSurface = await perf.measure('lslhSurface', () => findLslhSurface(page));
       const destinationCodes = [...new Set([...lslhSurface.stepsByProductNo.values()].flat().flatMap((step) => step.code ? [step.code] : []))];
       const destinations = destinationCodes.length ? await findDepartmentMasterEntries(destinationCodes, new Date()) : new Map<string, { name: string }>();
-      return { lslhSurface, destinations };
+      return { materialArrivalByPart, outsourcedByItemId, manualArrivals, firstProcessArrivals, lslhSurface, destinations };
     })()
   ]);
   const firstProcessByKey = new Map(firstProcessArrivals.map((arrival) => [arrival.itemKey, arrival]));
@@ -544,14 +544,12 @@ export async function getGrindingPlanningBoard(params: PlanningPayloadRequest & 
     ? planningPairPartners(await perf.measure('pairs', () => readPlanningPairs(params.siteKey)))
     : new Map<string, string>();
   const page = orderedItems.slice(cursor, cursor + pageSize);
-  const [pageWithMaterialArrival, minutes] = await Promise.all([
-    boardPageItems(params.siteKey, page, payload.items, payload.pairPieces, partners,
-      cd => payload.resourceCategories?.[cd] === 'grinding', perf),
-    prisma.productionScheduleDScheduleMinutes.findMany({
-      where: { csvDashboardId: PRODUCTION_SCHEDULE_DASHBOARD_ID, fseiban: { in: order } },
-      select: { fseiban: true, assignees: true, assigneesKnown: true }
-    })
-  ]);
+  const pageWithMaterialArrival = await boardPageItems(params.siteKey, page, payload.items, payload.pairPieces, partners,
+    cd => payload.resourceCategories?.[cd] === 'grinding', perf);
+  const minutes = await prisma.productionScheduleDScheduleMinutes.findMany({
+    where: { csvDashboardId: PRODUCTION_SCHEDULE_DASHBOARD_ID, fseiban: { in: order } },
+    select: { fseiban: true, assignees: true, assigneesKnown: true }
+  });
   const nonMachine = new Set(minutes.filter((row) => row.assigneesKnown && !isMachineSectionAssigned(row.assignees)).map((row) => row.fseiban));
   const excelNonMachineFseibans = order.filter((fseiban) => nonMachine.has(fseiban));
   const processView = ({ seibanOrder, uncheckedFseibans, alternatePartKeys, alternateRows }: PlanningState['processStates']['grinding']) =>
