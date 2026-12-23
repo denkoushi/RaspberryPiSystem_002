@@ -48,7 +48,7 @@
   (e) `updatedAt` の比較は、行の削除と SQL の直接の書き込みを拾えない。
   Rationale: 記録する表は、データベースで広く使われる「変更の記録」の型で、取引の前後は PostgreSQL の標準関数に任せられる。
   Date/Author: 2026-12-23 / Claude
-- Decision: 既存の列の版(`ProductionSchedulePlanningBoardLaneVersion`)のトリガは流用しない。
+- Decision: 既存の列の版(`ProductionScheduleGrindingPlanningBoardLaneVersion`)のトリガは流用しない。
   Rationale: 列の版は保存時の照合用で、資源CD単位である。変更キーが21件以上だと全列扱いにし、`updatedAt` だけの変化を捨てる。棒の版(`itemRevision`)は行の `updatedAt` を含むので、読み直しにはこの変化も要る。保留中の `planning-board-lane-version-execplan.md` の B1 以降は、この計画で再開しない。
   Date/Author: 2026-12-23 / Claude
 - Decision: 取り込み側は、既にある「中身が同じ行を書かない」仕組み(#2806)を生産日程にも使う。
