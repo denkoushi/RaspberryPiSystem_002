@@ -44,6 +44,40 @@ describe('syncScheduler', () => {
     finish(); await submission; await settle();
     expect(run).toHaveBeenCalledOnce();
   });
+  it('sends from the drawing lane while the main lane is busy', async () => {
+    let finish!: () => void;
+    const main = vi.fn().mockImplementationOnce(() => new Promise<void>((resolve) => { finish = resolve; })).mockResolvedValue(undefined);
+    const drawing = vi.fn().mockResolvedValue(undefined);
+    registerSyncJob({ name: 'main', run: main });
+    registerSyncJob({ name: 'drawing', run: drawing, lane: 'drawing', hasPendingWork: () => true });
+    start(); await settle();
+    expect(drawing).toHaveBeenCalledTimes(1);
+    requestSync('submit'); await settle();
+    expect(drawing).toHaveBeenCalledTimes(2); expect(main).toHaveBeenCalledTimes(1);
+    finish(); await settle();
+    expect(main).toHaveBeenCalledTimes(2);
+  });
+  it('retries the drawing lane by timer without repeating the busy main lane', async () => {
+    let finish!: () => void;
+    const main = vi.fn().mockImplementationOnce(() => new Promise<void>((resolve) => { finish = resolve; })).mockResolvedValue(undefined);
+    const drawing = vi.fn().mockResolvedValue(undefined);
+    registerSyncJob({ name: 'main', run: main });
+    registerSyncJob({ name: 'drawing', run: drawing, lane: 'drawing', hasPendingWork: () => true });
+    start(); await settle();
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(drawing).toHaveBeenCalledTimes(2);
+    finish(); await settle();
+    expect(main).toHaveBeenCalledTimes(1);
+  });
+  it('serializes drawing operations with the drawing job', async () => {
+    let finish!: () => void;
+    const drawing = vi.fn().mockResolvedValue(undefined);
+    const recovery = runSyncOperation(() => new Promise<void>((resolve) => { finish = resolve; }), 'drawing');
+    registerSyncJob({ name: 'drawing', run: drawing, lane: 'drawing' }); start(); await settle();
+    expect(drawing).not.toHaveBeenCalled();
+    finish(); await recovery; await settle();
+    expect(drawing).toHaveBeenCalledOnce();
+  });
   it('continues after a job fails', async () => {
     const run = vi.fn().mockResolvedValue(undefined);
     registerSyncJob({ name: 'fail', run: async () => { throw new Error('failed'); } });
