@@ -78,19 +78,25 @@ export function measureDrawingPinch(first: DrawingPosition, second: DrawingPosit
   };
 }
 
-export function pinchDrawingView(
-  view: DrawingView, start: ReturnType<typeof measureDrawingPinch>, end: ReturnType<typeof measureDrawingPinch>,
-  bounds: DrawingBounds
+export function scaleDrawingView(
+  view: DrawingView, start: ReturnType<typeof measureDrawingPinch>, end: ReturnType<typeof measureDrawingPinch>
 ): DrawingView {
   const factor = start.distance > 0 ? end.distance / start.distance : 1;
   const scale = clampInspectionDrawingZoom(view.scale * factor * INSPECTION_DRAWING_ZOOM_MIN) / INSPECTION_DRAWING_ZOOM_MIN;
   const ratio = scale / view.scale;
-  return constrainDrawingView({
+  return {
     scale,
     manuallyScaled: view.manuallyScaled || scale !== view.scale,
     x: end.center.x - (start.center.x - view.x) * ratio,
     y: end.center.y - (start.center.y - view.y) * ratio
-  }, bounds);
+  };
+}
+
+export function pinchDrawingView(
+  view: DrawingView, start: ReturnType<typeof measureDrawingPinch>, end: ReturnType<typeof measureDrawingPinch>,
+  bounds: DrawingBounds
+): DrawingView {
+  return constrainDrawingView(scaleDrawingView(view, start, end), bounds);
 }
 
 export function drawingRatiosAt(
