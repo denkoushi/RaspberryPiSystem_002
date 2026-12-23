@@ -41,7 +41,10 @@ const normalizeSeibanMachineDisplayNameInputs = (
 export async function resolveSeibanMachineDisplayNames(rawFseibans: string[]): Promise<{
   machineNames: Record<string, string | null>;
 }> {
-  const fseibans = normalizeSeibanMachineDisplayNameInputs(rawFseibans);
+  return resolveMachineNames(normalizeSeibanMachineDisplayNameInputs(rawFseibans));
+}
+
+async function resolveMachineNames(fseibans: string[]): Promise<{ machineNames: Record<string, string | null> }> {
   if (fseibans.length === 0) {
     return { machineNames: {} };
   }
@@ -52,10 +55,7 @@ export async function resolveSeibanMachineDisplayNames(rawFseibans: string[]): P
       MIN(("CsvDashboardRow"."rowData"->>'FHINMEI')) AS "machineName"
     FROM "CsvDashboardRow"
     WHERE "CsvDashboardRow"."csvDashboardId" = ${PRODUCTION_SCHEDULE_DASHBOARD_ID}
-      AND COALESCE("CsvDashboardRow"."rowData"->>'FSEIBAN', '') IN (${Prisma.join(
-        fseibans.map((value) => Prisma.sql`${value}`),
-        ','
-      )})
+      AND COALESCE("CsvDashboardRow"."rowData"->>'FSEIBAN', '') = ANY(${fseibans}::text[])
       AND (
         UPPER(COALESCE("CsvDashboardRow"."rowData"->>'FHINCD', '')) LIKE 'MH%'
         OR UPPER(COALESCE("CsvDashboardRow"."rowData"->>'FHINCD', '')) LIKE 'SH%'
@@ -86,27 +86,13 @@ export async function resolveSeibanMachineDisplayNames(rawFseibans: string[]): P
 }
 
 /**
- * 大量製番向け: 既存の 100 件解決関数をバッチ実行し、同じ解決順序で全件を返す。
+ * 大量製番向け: 件数の上限なしで、{@link resolveSeibanMachineDisplayNames} と同じ解決を 1 回のクエリで行う。
  * （MH/SH -> 補完テーブル -> 機種名未登録）
  */
 export async function resolveSeibanMachineDisplayNamesBatched(rawFseibans: string[]): Promise<{
   machineNames: Record<string, string | null>;
 }> {
-  const fseibans = normalizeSeibanMachineDisplayNameInputs(rawFseibans, null);
-  if (fseibans.length === 0) {
-    return { machineNames: {} };
-  }
-  if (fseibans.length <= SEIBAN_MACHINE_DISPLAY_NAMES_MAX) {
-    return resolveSeibanMachineDisplayNames(fseibans);
-  }
-
-  const machineNames: Record<string, string | null> = {};
-  for (let offset = 0; offset < fseibans.length; offset += SEIBAN_MACHINE_DISPLAY_NAMES_MAX) {
-    const chunk = fseibans.slice(offset, offset + SEIBAN_MACHINE_DISPLAY_NAMES_MAX);
-    const resolved = await resolveSeibanMachineDisplayNames(chunk);
-    Object.assign(machineNames, resolved.machineNames);
-  }
-  return { machineNames };
+  return resolveMachineNames(normalizeSeibanMachineDisplayNameInputs(rawFseibans, null));
 }
 
 /**
