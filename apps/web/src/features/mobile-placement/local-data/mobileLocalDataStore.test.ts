@@ -1,5 +1,5 @@
 import { packBasePurchase, packPlacement, packPurchase, packSchedule } from '@raspi-system/slip-match-core';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const mocks = vi.hoisted(() => ({ openDB: vi.fn() }));
 vi.mock('idb', () => ({ openDB: mocks.openDB }));
@@ -13,6 +13,11 @@ const scheduleRow = { rowId: 'r1', fseiban: 'FS1', productNo: 'T1', fhincd: 'MD1
 const versions = { purchase: { version: 'p1', dataUpdatedAt: null }, schedule: { version: 's1', dataUpdatedAt: null } };
 const input = { transferOrderBarcodeRaw: 'T1', actualOrderBarcodeRaw: purchaseRow.purchaseOrderNo, actualFseibanRaw: '' };
 
+beforeEach(() => {
+  vi.stubGlobal('navigator', { locks: { request: (_name: string, run: () => Promise<unknown>) => run() } });
+  vi.stubGlobal('IDBKeyRange', { lowerBound: (from: number) => ({ from, to: Infinity }),
+    bound: (from: number, to: number) => ({ from, to }) });
+});
 afterEach(() => { vi.unstubAllGlobals(); vi.clearAllMocks(); });
 
 describe('IndexedDB replacement failure', () => {
@@ -41,7 +46,7 @@ describe('IndexedDB replacement failure', () => {
         })
       };
       const metadata = { get: async (kind: keyof typeof versions) => versions[kind] };
-      const bufferStore = { clear: vi.fn().mockResolvedValue(undefined), put: vi.fn().mockResolvedValue(undefined),
+      const bufferStore = { getAllKeys: vi.fn().mockResolvedValue([]), put: vi.fn().mockResolvedValue(undefined),
         delete: vi.fn().mockResolvedValue(undefined) };
       const database = {
         transaction: (stores: unknown, mode?: string) => mode === 'readwrite'
@@ -61,7 +66,7 @@ describe('IndexedDB replacement failure', () => {
       await expect(store.replace({ purchase: { version: 'p2', dataUpdatedAt: null, rows: [packPurchase(purchaseRow)] },
         schedule: { version: 's2', dataUpdatedAt: null, rows: [packSchedule(scheduleRow)], knownFseibans: ['FS2'] }
       })).rejects.toThrow('quota');
-      expect(bufferStore.clear).toHaveBeenCalled();
+      expect(bufferStore.put).toHaveBeenCalled();
       expect(tx.abort).toHaveBeenCalledOnce();
       expect(await store.versions()).toEqual(versions);
       if (mode === 'abort succeeds' || mode === 'already aborted') {
@@ -132,6 +137,7 @@ describe('IndexedDB independent purchase reads', () => {
       put: async (value: { ordinal?: number }, key?: unknown) => { table(name).set(key ?? value.ordinal, value); },
       delete: async (key: unknown) => { table(name).delete(key); },
       clear: async () => { table(name).clear(); },
+      getAllKeys: async () => [],
       index: () => ({ getAll: async () => [...table(name).values()] })
     });
     const transaction = vi.fn((names: string | string[]) => ({ objectStore, store: objectStore(String(names)),
@@ -156,6 +162,8 @@ describe('IndexedDB independent purchase reads', () => {
 describe('IndexedDB staged snapshots', () => {
   function setup() {
     vi.stubGlobal('indexedDB', {});
+    type Range = { from: number; to: number };
+    const inRange = (key: unknown, range: Range) => Number(key) >= range.from && Number(key) <= range.to;
     let beforePut: ((name: string, value: { ordinal?: number; id?: string }) => Promise<void>) | undefined;
     const tables = new Map<string, Map<unknown, unknown>>();
     const table = (name: string) => {
@@ -168,7 +176,13 @@ describe('IndexedDB staged snapshots', () => {
         await beforePut?.(name, value);
         table(name).set(key ?? value.id ?? value.ordinal, value);
       },
-      delete: async (key: unknown) => { table(name).delete(key); },
+      getAllKeys: async (range: Range, count: number) => [...table(name).keys()].filter((key) => inRange(key, range))
+        .sort((a, b) => Number(a) - Number(b)).slice(0, count),
+      delete: async (key: unknown) => {
+        if (key && typeof key === 'object') {
+          for (const item of [...table(name).keys()]) if (inRange(item, key as Range)) table(name).delete(item);
+        } else table(name).delete(key);
+      },
       clear: async () => { table(name).clear(); },
       index: (key: string) => ({ getAll: async (value: string) => [...table(name).values()].filter((row) =>
         (row as Record<string, unknown>)[key] === value) })
@@ -229,8 +243,8 @@ describe('IndexedDB staged snapshots', () => {
       schedule: { version: 's2', dataUpdatedAt: null, rows: [packSchedule({ ...scheduleRow, fhinmei: 'new' })], knownFseibans: ['FS2'] } });
     try {
       await started.promise;
-      // One clear plus three bounded row transactions, all excluding metadata and live stores.
-      expect(transaction.mock.calls.filter(([scope, mode]) => scope === 'purchase' && mode === 'readwrite')).toHaveLength(4);
+      // Nine bounded row transactions plus one trim, all excluding metadata and live stores.
+      expect(transaction.mock.calls.filter(([scope, mode]) => scope === 'purchase' && mode === 'readwrite')).toHaveLength(10);
       expect((await store.lookupPurchase(purchaseRow.purchaseOrderNo))?.rows[0].purchasePartName).toBe('Part');
       expect(await store.listScheduleByProductNo('T1')).toEqual([scheduleRow]);
       expect(await store.versions()).toEqual(versions);
@@ -350,7 +364,8 @@ describe('IndexedDB staged snapshots', () => {
     expect((await reloaded.lookupPurchase(purchaseRow.purchaseOrderNo))?.rows[0].purchasePartName).toBe('v2');
     expect(transaction).toHaveBeenLastCalledWith(['metadata', 'purchase', 'purchaseEnrichment']);
     await reloaded.discardStaging('purchase');
-    expect(table('stagingPurchase').size).toBe(0);
+    // The abandoned row stays until the next version overwrites it; without a state it is never promoted.
+    expect(table('stagingPurchase').size).toBe(1);
     expect(table('purchase').size).toBe(1);
     expect(await reloaded.stagingState('purchase')).toBeUndefined();
     expect((await reloaded.lookupPurchase(purchaseRow.purchaseOrderNo))?.rows[0].purchasePartName).toBe('v2');
@@ -365,6 +380,104 @@ describe('IndexedDB staged snapshots', () => {
     expect(transaction).toHaveBeenLastCalledWith('metadata', 'readwrite');
     expect(table('purchase').size).toBe(0);
     expect((await reloaded.lookupPurchase(purchaseRow.purchaseOrderNo))?.rows[0].purchasePartName).toBe('v3');
+  });
+
+  it('overwrites a longer old version in small transactions and leaves none of its rows', async () => {
+    const { store, table, transaction, setBeforePut } = setup();
+    for (let ordinal = 0; ordinal < 1200; ordinal += 1) table('stagingPurchase').set(ordinal, { ...purchaseRow, ordinal, purchasePartName: 'old' });
+    const writes = new Map<number, number>();
+    setBeforePut(async (name) => {
+      if (name === 'stagingPurchase') writes.set(transaction.mock.calls.length, (writes.get(transaction.mock.calls.length) ?? 0) + 1);
+    });
+    const next = { version: 'p2', dataUpdatedAt: null, format: 2 as const };
+    const rows = (count: number) => Array.from({ length: count }, () => packBasePurchase({ ...purchaseRow, purchasePartName: 'new' }));
+    await store.writeStagingPage('purchase', next, 1, 2, rows(400), 400);
+    expect(table('stagingPurchase').size).toBe(1200);
+    await store.writeStagingPage('purchase', next, 2, 2, rows(101), 400);
+    expect([...writes.values()]).toEqual([250, 150, 101]);
+    expect([...table('stagingPurchase').values()].map((row) => (row as typeof purchaseRow).purchasePartName))
+      .toEqual(Array.from({ length: 501 }, () => 'new'));
+    expect((await store.stagingState('purchase'))?.nextPage).toBe(3);
+  });
+
+  it('forgets the old progress before overwriting, so an interrupted page 1 starts over', async () => {
+    const { store, setBeforePut } = setup();
+    const old = { version: 'p2', dataUpdatedAt: null, format: 2 as const };
+    await store.writeStagingPage('purchase', old, 1, 2, [packBasePurchase(purchaseRow)], 1);
+    setBeforePut(async () => { throw new DOMException('quota', 'QuotaExceededError'); });
+    const writing = store.writeStagingPage('purchase', { ...old, version: 'p3' }, 1, 2, [packBasePurchase(purchaseRow)], 1);
+    await expect(writing).rejects.toThrow('quota');
+    expect(await store.stagingState('purchase')).toBeUndefined();
+  });
+
+  it('starts over after an interruption between two chunks, and promotes only new rows', async () => {
+    const { store, table, setBeforePut } = setup();
+    for (let ordinal = 0; ordinal < 400; ordinal += 1) table('stagingPurchase').set(ordinal, { ...purchaseRow, ordinal, purchasePartName: 'old' });
+    const next = { version: 'p2', dataUpdatedAt: null, format: 2 as const };
+    const rows = Array.from({ length: 300 }, () => packBasePurchase({ ...purchaseRow, purchasePartName: 'new' }));
+    setBeforePut(async (name, value) => {
+      if (name === 'stagingPurchase' && value.ordinal === 250) throw new DOMException('quota', 'QuotaExceededError');
+    });
+    await expect(store.writeStagingPage('purchase', next, 1, 1, rows, 300)).rejects.toThrow('quota');
+    expect(await store.stagingState('purchase')).toBeUndefined();
+    await expect(store.promoteStaging('purchase')).rejects.toThrow('incomplete');
+    setBeforePut(async () => {});
+    await store.writeStagingPage('purchase', next, 1, 1, rows, 300);
+    await store.promoteStaging('purchase');
+    expect([...table('stagingPurchase').values()].map((row) => (row as typeof purchaseRow).purchasePartName))
+      .toEqual(Array.from({ length: 300 }, () => 'new'));
+  });
+
+  it('finishes the trim on a retry from another store instance after it was interrupted', async () => {
+    const { store, table } = setup();
+    for (let ordinal = 0; ordinal < 10; ordinal += 1) table('stagingSchedule').set(ordinal, { ...scheduleRow, ordinal, rowId: `old-${ordinal}` });
+    const next = { version: 's2', dataUpdatedAt: null };
+    const page = [packSchedule({ ...scheduleRow, rowId: 'new' })];
+    vi.stubGlobal('IDBKeyRange', { lowerBound: () => { throw new DOMException('gone', 'AbortError'); } });
+    await expect(store.writeStagingPage('schedule', next, 1, 1, page, 1, ['FS1'])).rejects.toThrow('gone');
+    expect(await store.stagingState('schedule')).toBeUndefined();
+    vi.stubGlobal('IDBKeyRange', { lowerBound: (from: number) => ({ from, to: Infinity }), bound: (from: number, to: number) => ({ from, to }) });
+    const reopened = createMobileLocalDataStore();
+    await reopened.writeStagingPage('schedule', next, 1, 1, page, 1, ['FS1']);
+    expect([...table('stagingSchedule').values()].map((row) => (row as typeof scheduleRow).rowId)).toEqual(['new']);
+  });
+
+  it('keeps a page in one transaction when Web Locks are unavailable', async () => {
+    vi.stubGlobal('navigator', {});
+    const { store, transaction, setBeforePut } = setup();
+    const writes = new Set<number>();
+    setBeforePut(async (name) => { if (name === 'stagingPurchase') writes.add(transaction.mock.calls.length); });
+    await store.writeStagingPage('purchase', { version: 'p2', dataUpdatedAt: null, format: 2 }, 1, 1,
+      Array.from({ length: 600 }, () => packBasePurchase(purchaseRow)), 600);
+    expect(writes.size).toBe(1);
+  });
+
+  it('replaces a longer old version without leaving its rows behind', async () => {
+    const { store, table } = setup();
+    for (let ordinal = 0; ordinal < 600; ordinal += 1) table('stagingPurchase').set(ordinal, { ...purchaseRow, ordinal, purchasePartName: 'old' });
+    await store.replace({ purchase: { ...versions.purchase, rows: [packPurchase(purchaseRow)] } });
+    expect([...table('stagingPurchase').values()]).toEqual([{ ...purchaseRow, ordinal: 0 }]);
+  });
+
+  it('keeps other tabs from writing or promoting while one page is being written', async () => {
+    let tail = Promise.resolve<unknown>(undefined);
+    const request = vi.fn((_name: string, run: () => Promise<unknown>) => (tail = tail.then(run, run)));
+    vi.stubGlobal('navigator', { locks: { request } });
+    const { store, table, setBeforePut } = setup();
+    const page = (name: string) => Array.from({ length: 300 }, () => packBasePurchase({ ...purchaseRow, purchasePartName: name }));
+    const started = deferred(), release = deferred();
+    setBeforePut(async (name, value) => {
+      if (name === 'stagingPurchase' && value.ordinal === 250) { started.resolve(); await release.promise; }
+    });
+    const first = store.writeStagingPage('purchase', { version: 'p2', dataUpdatedAt: null, format: 2 }, 1, 1, page('two'), 300);
+    await started.promise;
+    const otherTab = createMobileLocalDataStore();
+    const second = otherTab.writeStagingPage('purchase', { version: 'p3', dataUpdatedAt: null, format: 2 }, 1, 1, page('three'), 300);
+    release.resolve();
+    await Promise.all([first, second]);
+    expect(new Set([...table('stagingPurchase').values()].map((row) => (row as typeof purchaseRow).purchasePartName))).toEqual(new Set(['three']));
+    expect((await store.stagingState('purchase'))?.version).toBe('p3');
+    expect(request.mock.calls.every(([name]) => name.endsWith(':write'))).toBe(true);
   });
 
   it('uses promoted schedule indexes for verify and known seibans, and replaces the live buffer', async () => {

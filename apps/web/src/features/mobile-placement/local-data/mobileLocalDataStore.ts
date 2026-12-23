@@ -3,7 +3,7 @@ import { openDB } from 'idb';
 
 import type { DatasetVersion, LocalPlacementRow, LocalPurchaseRow, MobileDataVersions, ProductionScheduleLookupRow,
   BasePurchaseTuple, PlacementTuple, ScheduleTuple, PlacementsSnapshot, MobilePurchaseSnapshot, PurchaseEnrichmentSnapshot, ScheduleSnapshot, SlipPairMatchInput } from '@raspi-system/slip-match-core';
-import type { DBSchema, IDBPDatabase } from 'idb';
+import type { DBSchema, IDBPDatabase, IDBPObjectStore } from 'idb';
 
 type PurchaseRecord = LocalPurchaseRow & { ordinal: number };
 type ScheduleRecord = ProductionScheduleLookupRow & { ordinal: number };
@@ -30,6 +30,10 @@ interface LocalDb extends DBSchema {
   purchase: { key: number; value: PurchaseRecord; indexes: { purchaseOrderNo: string } };
   schedule: { key: number; value: ScheduleRecord; indexes: { productNo: string; fseiban: string } };
 }
+// Every IndexedDB open in this storage bucket, other databases included, waits for a running write.
+// On a kiosk tablet clearing 640k rows took 68 s; 250-row writes keep that wait around 0.2 s.
+// Without Web Locks another tab could slip in between, so a page stays one transaction there.
+const writeRowsLimit = () => (globalThis.navigator?.locks ? 250 : 0xffffffff);
 const ordered = <T extends { ordinal: number }>(rows: T[]) => rows.sort((a, b) => a.ordinal - b.ordinal);
 
 export function createMobileLocalDataStore(name = 'mobile-local-data-v1') {
@@ -62,6 +66,44 @@ export function createMobileLocalDataStore(name = 'mobile-local-data-v1') {
       // Absent pointers are existing installs, whose original stores remain live.
       setLiveStore(kind, pointers[i]?.liveStore === stagingStores[kind] ? stagingStores[kind] : kind);
     });
+  }
+  // A page or a replacement now spans many transactions; other tabs must not write or promote in between.
+  async function exclusively<T>(run: () => Promise<T>): Promise<T> {
+    const locks = globalThis.navigator?.locks;
+    return locks ? await locks.request(`${name}:write`, run) : run();
+  }
+  async function writeInactive(database: IDBPDatabase<LocalDb>, target: PhysicalStore,
+    write: (store: IDBPObjectStore<LocalDb, [PhysicalStore], PhysicalStore, 'readwrite'>) => Promise<unknown>) {
+    const tx = database.transaction(target, 'readwrite');
+    const completed = tx.done.catch(() => {});
+    try {
+      await write(tx.objectStore(target));
+      await tx.done;
+    } catch (error) {
+      try { tx.abort(); } catch { /* Already aborted or committed; only the inactive buffer changed. */ }
+      await completed;
+      throw error;
+    }
+  }
+  async function writeRows<Row>(database: IDBPDatabase<LocalDb>, target: PhysicalStore, rows: Row[],
+    toRecord: (row: Row, index: number) => PurchaseRecord | ScheduleRecord | LocalPlacementRow) {
+    const limit = writeRowsLimit();
+    for (let start = 0; start < rows.length; start += limit) {
+      await writeInactive(database, target, (store) =>
+        Promise.all(rows.slice(start, start + limit).map((row, i) => store.put(toRecord(row, start + i)))));
+    }
+  }
+  // Ordinal-keyed rows are overwritten in place; rows past the new end belong to the version before.
+  async function trimRows(database: IDBPDatabase<LocalDb>, target: PhysicalStore, length: number) {
+    const limit = writeRowsLimit();
+    let more = true;
+    while (more) {
+      await writeInactive(database, target, async (store) => {
+        const keys = await store.getAllKeys(IDBKeyRange.lowerBound(length), limit);
+        if (keys.length) await store.delete(IDBKeyRange.bound(keys[0], keys[keys.length - 1]));
+        more = keys.length === limit;
+      });
+    }
   }
   function openLocalDb() {
     dbPromise ??= typeof indexedDB === 'undefined' ? Promise.resolve(null) : openDB<LocalDb>(name, 5, {
@@ -120,7 +162,7 @@ export function createMobileLocalDataStore(name = 'mobile-local-data-v1') {
     rows.forEach((row) => { const k = key(row); const group = map.get(k); if (group) group.push(row); else map.set(k, [row]); });
     return map;
   }
-  return {
+  const store = {
     async readFeatureData<T>(key: string): Promise<T | undefined> {
       const entry = await (await openLocalDb())?.get('metadata', `feature:${key}`);
       return entry && 'featureData' in entry ? entry.featureData as T : undefined;
@@ -193,8 +235,8 @@ export function createMobileLocalDataStore(name = 'mobile-local-data-v1') {
       const target = inactiveStore(kind);
       const stateTx = database.transaction('metadata', 'readwrite');
       await Promise.all([stateTx.store.delete(`staging:${kind}`), stateTx.done]);
-      const tx = database.transaction(target, 'readwrite');
-      await Promise.all([tx.store.clear(), tx.done]);
+      // Ordinal-keyed rows are overwritten by the next version, so only the state has to go.
+      if (kind === 'placements') await writeInactive(database, target, (store) => store.clear());
       await refreshPointers(database);
     },
     async writeStagingPage(kind: PagedDataset, version: PurchaseVersion, page: number, pageCount: number,
@@ -226,25 +268,16 @@ export function createMobileLocalDataStore(name = 'mobile-local-data-v1') {
       const target = inactiveStore(kind);
       const previous = await database.get('metadata', `staging:${kind}`) as StagingState | undefined;
       const state = nextState(previous);
-      const tx = database.transaction(target, 'readwrite');
-      const completed = tx.done.catch(() => {});
-      try {
-        if (!previous || previous.version !== version.version || previous.pageSize !== pageSize ||
-            previous.pageCount !== pageCount || previous.format !== version.format) await tx.objectStore(target).clear();
-        for (let start = 0; start < rows.length; start += 1000) {
-          await Promise.all(rows.slice(start, start + 1000).map((row, i) => {
-            const ordinal = offset + start + i;
-            const value = kind === 'purchase' ? { ...unpackBasePurchase(row as BasePurchaseTuple), ordinal }
-              : kind === 'schedule' ? { ...unpackSchedule(row as ScheduleTuple), ordinal } : unpackPlacement(row as PlacementTuple);
-            return tx.objectStore(target).put(value);
-          }));
-        }
-        await tx.done;
-      } catch (error) {
-        try { tx.abort(); } catch { /* Already aborted or committed. */ }
-        await completed;
-        throw error;
+      if (!previous || previous.version !== version.version || previous.pageSize !== pageSize ||
+          previous.pageCount !== pageCount || previous.format !== version.format) {
+        // Page 1 overwrites the old version's rows, so its progress must not survive an interruption.
+        if (previous) await database.delete('metadata', `staging:${kind}`);
+        if (kind === 'placements') await writeInactive(database, target, (store) => store.clear());
       }
+      await writeRows(database, target, rows, (row, i) =>
+        kind === 'purchase' ? { ...unpackBasePurchase(row as BasePurchaseTuple), ordinal: offset + i }
+          : kind === 'schedule' ? { ...unpackSchedule(row as ScheduleTuple), ordinal: offset + i } : unpackPlacement(row as PlacementTuple));
+      if (page === pageCount && kind !== 'placements') await trimRows(database, target, offset + rows.length);
       const stateTx = database.transaction('metadata', 'readwrite');
       await Promise.all([stateTx.store.put(state, `staging:${kind}`), stateTx.done]);
     },
@@ -312,31 +345,17 @@ export function createMobileLocalDataStore(name = 'mobile-local-data-v1') {
           // A full replacement supersedes paged staging. Keep the large clear off metadata.
           const stagingTx = database.transaction('metadata', 'readwrite');
           await Promise.all([stagingTx.store.delete(`staging:${kind}`), stagingTx.done]);
-          const clearTx = database.transaction(target, 'readwrite');
-          await Promise.all([clearTx.store.clear(), clearTx.done]);
-          for (let offset = 0; offset < snapshot.rows.length; offset += 1000) {
-            const rowTx = database.transaction(target, 'readwrite');
-            const completed = rowTx.done.catch(() => {});
-            try {
-              if (kind === 'purchase' && next.purchase) {
-                const rows = 'format' in next.purchase
-                  ? next.purchase.rows.slice(offset, offset + 1000).map(unpackBasePurchase)
-                  : next.purchase.rows.slice(offset, offset + 1000).map(unpackPurchase);
-                await Promise.all(rows.map((row, i) => rowTx.objectStore(target).put({ ...row, ordinal: offset + i })));
-              } else if (kind === 'placements' && next.placements) {
-                await Promise.all(next.placements.rows.slice(offset, offset + 1000).map((row) =>
-                  rowTx.objectStore(target).put(unpackPlacement(row))));
-              } else if (kind === 'schedule' && next.schedule) {
-                await Promise.all(next.schedule.rows.slice(offset, offset + 1000).map((row, i) =>
-                  rowTx.objectStore(target).put({ ...unpackSchedule(row), ordinal: offset + i })));
-              }
-              await rowTx.done;
-            } catch (error) {
-              try { rowTx.abort(); } catch { /* Already aborted or committed; only the inactive buffer changed. */ }
-              await completed;
-              throw error;
-            }
+          if (kind === 'purchase' && next.purchase) {
+            if ('format' in next.purchase) {
+              await writeRows(database, target, next.purchase.rows, (row, ordinal) => ({ ...unpackBasePurchase(row), ordinal }));
+            } else await writeRows(database, target, next.purchase.rows, (row, ordinal) => ({ ...unpackPurchase(row), ordinal }));
+          } else if (kind === 'schedule' && next.schedule) {
+            await writeRows(database, target, next.schedule.rows, (row, ordinal) => ({ ...unpackSchedule(row), ordinal }));
+          } else if (kind === 'placements' && next.placements) {
+            await writeInactive(database, target, (store) => store.clear());
+            await writeRows(database, target, next.placements.rows, unpackPlacement);
           }
+          if (kind !== 'placements') await trimRows(database, target, snapshot.rows.length);
         }
         const previousUpdate = pointerUpdate;
         let releasePointer!: () => void;
@@ -468,6 +487,13 @@ export function createMobileLocalDataStore(name = 'mobile-local-data-v1') {
         });
       } catch { return null; }
     }
+  };
+  return {
+    ...store,
+    discardStaging: (...args: Parameters<typeof store.discardStaging>) => exclusively(() => store.discardStaging(...args)),
+    writeStagingPage: (...args: Parameters<typeof store.writeStagingPage>) => exclusively(() => store.writeStagingPage(...args)),
+    promoteStaging: (...args: Parameters<typeof store.promoteStaging>) => exclusively(() => store.promoteStaging(...args)),
+    replace: (...args: Parameters<typeof store.replace>) => exclusively(() => store.replace(...args)),
   };
 }
 export type MobileLocalDataStore = ReturnType<typeof createMobileLocalDataStore>;
