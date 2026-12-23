@@ -60,12 +60,18 @@ export function planningLaneRevisions(items: Iterable<GrindingPlanningBoardItem>
   }));
 }
 
-export function savedPlanningLaneRevisions(current: CurrentProjection, items: Iterable<GrindingPlanningBoardItem>,
-  tests: readonly GrindingPlanningBoardTestBar[], resources: readonly (string | null)[], category: GrindingPlanningBoardCategory = 'all') {
+export function laneRevisionVisibility(current: CurrentProjection, category: GrindingPlanningBoardCategory) {
   const visible = category === 'all' ? activePlanningItem(current.state, current.policy)
     : (item: GrindingPlanningBoardItem) => isCategoryResource(item.originalResourceCd, category, current.policy);
-  return planningLaneRevisions([...items].filter(visible),
-    category === 'all' ? tests : tests.filter((test) => isCategoryResource(test.resourceCd, category, current.policy)), resourceSeibanOrder(current.state, current.policy, category), resources);
+  return (bar: GrindingPlanningBoardBar) => bar.kind === 'test'
+    ? !bar.deletedAt && (category === 'all' || isCategoryResource(bar.resourceCd, category, current.policy))
+    : !bar.standardHoursMissing && visible(bar);
+}
+
+export function savedPlanningLaneRevisions(current: CurrentProjection, items: Iterable<GrindingPlanningBoardItem>,
+  tests: readonly GrindingPlanningBoardTestBar[], resources: readonly (string | null)[], category: GrindingPlanningBoardCategory = 'all') {
+  const visible = laneRevisionVisibility(current, category);
+  return planningLaneRevisions([...items].filter(visible), tests.filter(visible), resourceSeibanOrder(current.state, current.policy, category), resources);
 }
 
 export function assertLaneRevisions(expected: GrindingPlanningBoardLaneRevisions | undefined, current: CurrentProjection,

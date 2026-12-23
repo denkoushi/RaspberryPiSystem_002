@@ -1,11 +1,11 @@
-import type { GrindingPlanningBoardResourceMoveRequest, GrindingPlanningBoardResourceMoveResponse } from '@raspi-system/shared-types';
+import type { GrindingPlanningBoardResourceMoveBody, GrindingPlanningBoardResourceMoveResponse } from '@raspi-system/shared-types';
 import { logger } from '../../../lib/logger.js';
 import { prisma } from '../../../lib/prisma.js';
 import type { BoardOperation } from './board-transaction.js';
 import { readMovedLaneItems } from './read.js';
 import { saveGrindingPlanningBoardResourceMove } from './write.js';
 
-export async function updateGrindingPlanningBoardResourceMove(params: { siteKey: string } & GrindingPlanningBoardResourceMoveRequest, op?: BoardOperation): Promise<GrindingPlanningBoardResourceMoveResponse> {
+export async function updateGrindingPlanningBoardResourceMove(params: { siteKey: string } & GrindingPlanningBoardResourceMoveBody, op?: BoardOperation): Promise<GrindingPlanningBoardResourceMoveResponse> {
   const { result, prepareLane } = await saveGrindingPlanningBoardResourceMove(params, op);
   // An operation ID must always get the ledger's response, so only direct saves carry display rows.
   if (!prepareLane || op) return result;

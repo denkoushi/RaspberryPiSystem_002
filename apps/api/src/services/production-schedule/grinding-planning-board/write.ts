@@ -4,7 +4,8 @@ import { changedOverrideValues, changedRankOverride, writeRankOverrides, type Ne
 import { activePlanningItem, resourceSeibanOrder, assertLaneRevisions, planningBarResource, savedPlanningLaneRevisions } from './lane-revisions.js';
 import { savedItemsWithLaterBars } from './saved-items.js';
 import { readOverrideLanes, type CheckedLanes } from './override-lanes.js';
-import { boardTarget, GRINDING_PLANNING_BOARD_RESOURCE_ORDER_ITEM_LIMIT, planningBoardRankBand, savedPlanningBoardAlternateRank } from '@raspi-system/shared-types';
+import { boardTarget, planningBoardRankBand, savedPlanningBoardAlternateRank } from '@raspi-system/shared-types';
+import { assertOrderIds, expandResourceOrder } from './resource-order-items.js';
 import { discoverSourceRows } from './write-source.js';
 import { assertWritablePlanningItemIds } from '../missing-standard-hours-process.js';
 import { clearedTestBarMount, hasPlanningTestBars, readPlanningLaneResource, readPlanningLanes, readPlanningTestBars, reorderPlanningTestBarLane } from './test-bars.js';
@@ -13,7 +14,7 @@ import { mergeScheduleSourceOrder, readScheduleSourceExcludedFseibans } from './
 import { getGrindingPlanningBoardResourceMinutes } from '../grinding-planning-board-resource-minutes.service.js';
 import { acquireSessakuPieceLogicalLocks, encodeSessakuPieceKey, sessakuPieceKeyFromRow, sessakuPieceIdFromItemId, sessakuPieceItemIds, readSessakuPieceSets, type SessakuPieceLogicalKey } from '../sessaku-pieces/piece-key.js';
 import { Prisma, type ProductionScheduleGrindingPlanningBoardOverride } from '@prisma/client';
-import type { GrindingPlanningBoardCategory, GrindingPlanningBoardItem, GrindingPlanningBoardOverridesResponse, GrindingPlanningBoardRankRequest, GrindingPlanningBoardRankResponse, GrindingPlanningBoardOverridesRequest, GrindingPlanningBoardLaneRevisions, GrindingPlanningBoardResourceOrderRequest, GrindingPlanningBoardResourceMoveRequest, GrindingPlanningBoardResourceOrderBulkRequest, GrindingPlanningBoardResourceOrderResponse, GrindingPlanningBoardResourceCapacityResponse } from '@raspi-system/shared-types';
+import type { GrindingPlanningBoardCategory, GrindingPlanningBoardItem, GrindingPlanningBoardOverridesResponse, GrindingPlanningBoardRankRequest, GrindingPlanningBoardRankResponse, GrindingPlanningBoardOverridesRequest, GrindingPlanningBoardLaneRevisions, GrindingPlanningBoardResourceOrderRequest, GrindingPlanningBoardResourceMoveBody, GrindingPlanningBoardResourceOrderBulkBody, GrindingPlanningBoardResourceOrderResponse, GrindingPlanningBoardResourceCapacityResponse } from '@raspi-system/shared-types';
 import { ApiError } from '../../../lib/errors.js';
 import { boardTransaction, type BoardOperation } from './board-transaction.js';
 import { rethrowWriteConflict } from '../../../lib/serialization-failure.js';
@@ -445,7 +446,7 @@ export async function updateGrindingPlanningBoardResourceOrder(params: {
 
 export async function updateGrindingPlanningBoardResourceOrderBulk(params: {
   siteKey: string;
-} & GrindingPlanningBoardResourceOrderBulkRequest, op?: BoardOperation): Promise<GrindingPlanningBoardResourceOrderResponse> {
+} & GrindingPlanningBoardResourceOrderBulkBody, op?: BoardOperation): Promise<GrindingPlanningBoardResourceOrderResponse> {
   return (await saveGrindingPlanningBoardResourceOrderBulk(params, undefined, op)).result;
 }
 
@@ -454,26 +455,30 @@ type ResourceOrderSave = {
   prepareLane?: () => { saved: CurrentProjection; resource: string; rows: GrindingPlanningBoardItem[] };
 };
 
-export async function saveGrindingPlanningBoardResourceMove(params: { siteKey: string } & GrindingPlanningBoardResourceMoveRequest, op?: BoardOperation): Promise<ResourceOrderSave> {
-  const member = params.items.find((item) => item.itemId === params.move.itemId);
-  if (!member || member.itemRevision !== params.move.itemRevision || member.overrideVersion !== params.move.overrideVersion) {
+export async function saveGrindingPlanningBoardResourceMove(params: { siteKey: string } & GrindingPlanningBoardResourceMoveBody, op?: BoardOperation): Promise<ResourceOrderSave> {
+  const member = ('items' in params ? params.items : params.itemChecks).find((item) => item.itemId === params.move.itemId);
+  if (!member || ('itemIds' in params && !params.itemIds.includes(params.move.itemId)) || member.itemRevision !== params.move.itemRevision || member.overrideVersion !== params.move.overrideVersion) {
     throw new ApiError(400, '移動するアイテムを同じリビジョンで並び順に含めてください', undefined, 'INVALID_RESOURCE_ORDER_ITEMS');
   }
   return saveGrindingPlanningBoardResourceOrderBulk({ ...params, resourceCd: params.move.resourceCd }, params.move, op);
 }
 
-async function saveGrindingPlanningBoardResourceOrderBulk(params: { siteKey: string } & GrindingPlanningBoardResourceOrderBulkRequest,
-  move?: GrindingPlanningBoardResourceMoveRequest['move'], op?: BoardOperation): Promise<ResourceOrderSave> {
-  assertWritablePlanningItemIds(params.items.map((item) => item.itemId));
+async function saveGrindingPlanningBoardResourceOrderBulk(params: { siteKey: string } & GrindingPlanningBoardResourceOrderBulkBody,
+  move?: GrindingPlanningBoardResourceMoveBody['move'], op?: BoardOperation): Promise<ResourceOrderSave> {
+  const itemIds = 'items' in params ? params.items.map(item => item.itemId) : params.itemIds;
+  assertWritablePlanningItemIds(itemIds);
   const resource = resourceOrderLaneCd(params.resourceCd);
-  if (!move && (params.items.some((item) => item.itemId.startsWith('test:')) || await hasPlanningTestBars(params.siteKey, resource))) {
+  const includesTests = itemIds.some(id => id.startsWith('test:'));
+  if (!move && (includesTests || await hasPlanningTestBars(params.siteKey, resource))) {
     return { result: await (op ? reorderPlanningTestBarLane(params, op) : reorderPlanningTestBarLane(params)) };
   }
-  const itemIds = params.items.map((item) => item.itemId);
-  if (itemIds.length < 1 || itemIds.length > GRINDING_PLANNING_BOARD_RESOURCE_ORDER_ITEM_LIMIT || new Set(itemIds).size !== itemIds.length) {
-    throw new ApiError(400, `1〜${GRINDING_PLANNING_BOARD_RESOURCE_ORDER_ITEM_LIMIT}件の重複しないアイテムを指定してください`, undefined, 'INVALID_RESOURCE_ORDER_ITEMS');
-  }
-  const sourceRows = await discoverSourceRows(itemIds);
+  assertOrderIds(itemIds, 'itemIds' in params);
+  const sourceRows = await discoverSourceRows(itemIds).catch(error => {
+    if ('itemIds' in params && error instanceof ApiError && error.code === 'INVALID_ITEM_ID') {
+      throw new ApiError(409, '対象アイテムが更新されています。再読み込みしてください', undefined, 'STALE_PLANNING_BOARD_ITEM');
+    }
+    throw error;
+  });
   await ensurePlanningBoardState(params.siteKey);
   const policy = await getResourceCategoryPolicy({ siteKey: params.siteKey });
   const movePieceKeys = move && params.scheduleSource && params.scheduleSource !== 'both'
@@ -490,7 +495,7 @@ async function saveGrindingPlanningBoardResourceOrderBulk(params: { siteKey: str
       if (!params.laneRevisions) assertBoardRevision(params.sourceRevision, state);
       const hasTests = await hasPlanningTestBars(params.siteKey, resource, client);
       if (!move && hasTests) return null;
-      if (move && (hasTests || params.items.some((item) => item.itemId.startsWith('test:')))) {
+      if (move && (hasTests || includesTests)) {
         throw new ApiError(409, 'テスト加工のある資源CDへの移動は個別に保存してください', undefined, 'RESOURCE_MOVE_TEST_BARS_UNSUPPORTED');
       }
       let rankedItemIds = itemIds;
@@ -506,11 +511,13 @@ async function saveGrindingPlanningBoardResourceOrderBulk(params: { siteKey: str
         if (!moved || planningBarResource(moved) !== origin) throw new ApiError(409, '対象アイテムが更新されています。再読み込みしてください', undefined, 'STALE_PLANNING_BOARD_ITEM');
       }
       if (fullPane) assertLaneRevisions(params.laneRevisions, fullPane, testBars, resources, params.laneCategory);
+      const { items, covered } = 'items' in params ? { items: params.items, covered: undefined }
+        : expandResourceOrder(params, fullPane!, fullPane!.byItemId, op);
       if (fullPane && hasSourceFilter) {
         const first = fullPane.byItemId.get(itemIds[0]!);
         if (!first) throw new ApiError(409, '対象アイテムが更新されています。再読み込みしてください', undefined, 'STALE_PLANNING_BOARD_ITEM');
         const category = isCategoryResource(first.originalResourceCd, 'grinding', policy) ? 'grinding' : 'cutting';
-        const paneItems = [...fullPane.byItemId.values()].map((item) => move?.itemId === item.itemId ? { ...item, effectiveResourceCd: resource,
+        const paneItems = [...fullPane.byItemId.values()].filter(item => !covered || covered(item)).map((item) => move?.itemId === item.itemId ? { ...item, effectiveResourceCd: resource,
           alternateRank: item.effectiveResourceCd === resource ? item.alternateRank : null } : item);
         const pane = sortGrindingPlanningBoardProjectionItems(paneItems.filter((item) =>
           isCategoryResource(item.originalResourceCd, category, policy) && planningBarResource(item) === resource), resourceSeibanOrder(state, policy)(resource), 'resource', 'alternate');
@@ -532,7 +539,7 @@ async function saveGrindingPlanningBoardResourceOrderBulk(params: { siteKey: str
         current = { ...current, overrides: applied.overrides, byItemId: projectCurrentItems(current, applied.overrides) };
       }
       const registered = new Set(stateOrder(state));
-      for (const request of params.items) {
+      for (const request of items) {
         const item = current.byItemId.get(request.itemId);
         if (!item || !registered.has(item.fseiban) || excluded.has(item.fseiban) || item.sourceRowId !== sourceRows.get(item.itemId)) {
           throw new ApiError(409, '対象アイテムが更新されています。再読み込みしてください', undefined, 'STALE_PLANNING_BOARD_ITEM');
@@ -546,8 +553,8 @@ async function saveGrindingPlanningBoardResourceOrderBulk(params: { siteKey: str
       }
       const before = sortGrindingPlanningBoardProjectionItems(itemIds.map(id => priorItems.get(id)!).filter(i => planningBarResource(i) === resource),
         resourceSeibanOrder(state, policy)(resource), 'resource', 'alternate');
-      const pins = new Map(params.items.map(({ itemId, orderPinned }: { itemId: string; orderPinned?: boolean }) => [itemId, orderPinned]));
-      await recordChanges(client, params.siteKey, 'resource-order/bulk', orderChanges(before, itemIds, move ? [move.itemId] : params.movedIds, pins));
+      const pins = new Map(items.map(({ itemId, orderPinned }: { itemId: string; orderPinned?: boolean }) => [itemId, orderPinned]));
+      await recordChanges(client, params.siteKey, 'resource-order/bulk', orderChanges(before, itemIds, move ? [move.itemId] : params.movedIds === 'all' ? itemIds : params.movedIds, pins));
       const changed = rankedItemIds.flatMap((itemId, index) =>
         changedRankOverride(params.siteKey, current.overrides, itemId, current.byItemId.get(itemId)?.parentItemId, index + 1, pins.get(itemId)) ?? []);
       const overrides = await writeRankOverrides(client, current.overrides, changed);
