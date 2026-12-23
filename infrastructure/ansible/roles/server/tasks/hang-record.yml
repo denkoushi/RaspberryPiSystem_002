@@ -1,0 +1,94 @@
+---
+# Keeps the last kernel messages of the business Pi5 across a reboot (ramoops, saved by the stock
+# systemd-pstore) and reports a stuck task before the 1-minute systemd watchdog resets the board.
+# Only prepare-pi5-hang-record.yml calls this. pi5_hang_record_state=absent takes it all back.
+# Ansible never reboots: ramoops starts or stops at the next boot; the sysctls apply at once.
+- name: Check that the wanted state is present or absent
+  ansible.builtin.assert:
+    that:
+      - pi5_hang_record_state in ['present', 'absent']
+
+- name: Look for the ramoops-pi5 overlay shipped with the firmware
+  ansible.builtin.stat:
+    path: /boot/firmware/overlays/ramoops-pi5.dtbo
+  register: pi5_hang_record_overlay
+
+- name: Stop before changing anything when the overlay is missing
+  ansible.builtin.assert:
+    that:
+      - pi5_hang_record_overlay.stat.exists
+    fail_msg: /boot/firmware/overlays/ramoops-pi5.dtbo is missing; nothing was changed.
+  when: pi5_hang_record_state == 'present'
+
+- name: Add the ramoops overlay to config.txt
+  ansible.builtin.include_role:
+    name: release_kiosk
+    tasks_from: host-config-txt-line.yml
+  vars:
+    release_kiosk_config_txt_line: "{{ pi5_hang_record_config_txt_line }}"
+    release_kiosk_config_txt_key_regex: '^dtoverlay=ramoops'
+  when: pi5_hang_record_state == 'present'
+
+- name: Take the ramoops overlay out of config.txt
+  when: pi5_hang_record_state == 'absent'
+  block:
+    - name: Read the firmware config
+      ansible.builtin.slurp:
+        src: /boot/firmware/config.txt
+      register: pi5_hang_record_config_txt
+
+    - name: Keep every line except the managed one
+      ansible.builtin.set_fact:
+        pi5_hang_record_lines: "{{ (pi5_hang_record_config_txt.content | b64decode).splitlines() }}"
+        pi5_hang_record_kept_lines: >-
+          {{ (pi5_hang_record_config_txt.content | b64decode).splitlines()
+             | reject('equalto', pi5_hang_record_config_txt_line) | list }}
+
+    - name: Copy a backup outside the FAT boot partition
+      ansible.builtin.copy:
+        src: /boot/firmware/config.txt
+        dest: "/var/backups/config.txt.{{ now(utc=true).timestamp() | int }}"
+        remote_src: true
+        owner: root
+        group: root
+        mode: '0644'
+      when: pi5_hang_record_kept_lines | length < pi5_hang_record_lines | length
+
+    - name: Remove the line as the only change
+      ansible.builtin.copy:
+        dest: /boot/firmware/config.txt
+        content: "{{ pi5_hang_record_kept_lines | join('\n') }}\n"
+      when: pi5_hang_record_kept_lines | length < pi5_hang_record_lines | length
+
+- name: Install the stuck-task sysctl drop-in
+  ansible.builtin.template:
+    src: "{{ playbook_dir }}/../templates/pi5-hang-record-sysctl.conf.j2"
+    dest: "{{ pi5_hang_record_sysctl_path }}"
+    owner: root
+    group: root
+    mode: '0644'
+  when: pi5_hang_record_state == 'present'
+
+- name: Remove the stuck-task sysctl drop-in
+  ansible.builtin.file:
+    path: "{{ pi5_hang_record_sysctl_path }}"
+    state: absent
+  when: pi5_hang_record_state == 'absent'
+
+- name: Read the running stuck-task values
+  ansible.builtin.slurp:
+    src: "/proc/sys/{{ item.key | replace('.', '/') }}"
+  loop: "{{ pi5_hang_record_sysctls | dict2items }}"
+  loop_control:
+    label: "{{ item.key }}"
+  register: pi5_hang_record_running
+
+# Compare the running value, not the file change, so a failed apply is retried next time.
+- name: Apply the values now without reloading every sysctl file
+  ansible.builtin.command:
+    argv: [sysctl, -w, "{{ item.item.key }}={{ item.item.value[pi5_hang_record_state] }}"]
+  loop: "{{ pi5_hang_record_running.results }}"
+  loop_control:
+    label: "{{ item.item.key }}={{ item.item.value[pi5_hang_record_state] }}"
+  when: (item.content | b64decode | trim) != (item.item.value[pi5_hang_record_state] | string)
+  changed_when: true

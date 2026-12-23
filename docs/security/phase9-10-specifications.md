@@ -151,7 +151,7 @@ CI/CDパイプラインとPi5上での定期実行で、Dockerイメージ単位
 - `skip-dirs`で`certs/alerts`を除外
 
 **定期実行スクリプト** (`infrastructure/ansible/templates/trivy-image-scan.sh.j2`):
-- Pi5上でcronで毎日4時に実行
+- Pi5上で毎晩23:30からの夜間検査の3番目に実行
 - スキャン結果を`/var/log/trivy/trivy-image-{timestamp}.log`に記録
 - 検知時は`generate-alert.sh`でアラート生成（Webhook通知対応）
 

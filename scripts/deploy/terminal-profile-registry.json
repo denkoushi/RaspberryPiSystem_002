@@ -32,6 +32,7 @@
     {"match": "prefix", "path": "apps/api/prisma/migrations/", "component": "migration"},
     {"match": "prefix", "path": "apps/api/", "component": "server-app"},
     {"match": "prefix", "path": "apps/web/", "component": "server-app"},
+    {"match": "prefix", "path": "scripts/part-measurement/", "component": "server-app"},
     {"match": "prefix", "path": "packages/", "component": "server-app"},
     {"match": "prefix", "path": "infrastructure/docker/", "component": "server-app"},
     {"match": "exact", "path": "package.json", "component": "server-app"},

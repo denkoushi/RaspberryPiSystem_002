@@ -33,8 +33,12 @@ export function planningBoardWriter(afterBoardWrite: (siteKey: string, result: u
         if (operationType === 'overrides' || operationType === 'resource-move') {
           const version = z.object({ overrideVersion: z.number() });
           const mounted = version.extend({ expectedMountedResourceCd: z.string().nullable() });
-          z.object({ laneRevisions: z.record(z.string(), z.string()), items: z.array(operationType === 'overrides' ? mounted : version),
-            ...(operationType === 'resource-move' ? { move: mounted } : {}) }).parse(body);
+          const laneRevisions = z.record(z.string(), z.string());
+          if (operationType === 'overrides') z.object({ laneRevisions, items: z.array(mounted) }).parse(body);
+          else z.union([
+            z.object({ laneRevisions, move: mounted, items: z.array(version) }),
+            z.object({ laneRevisions, move: mounted, itemChecks: z.array(version) })
+          ]).parse(body);
         }
         return withBoardActor(request, device, operationType, () => write(op));
       });
