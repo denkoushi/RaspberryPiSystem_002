@@ -71,6 +71,11 @@ afterEach(() => {
 });
 
 describe('段取写真', () => {
+  it('has no home button outside the viewer app', () => {
+    mount(true);
+    expect(screen.queryByRole('button', { name: /開始ページ/ })).not.toBeInTheDocument();
+  });
+
   it('says 0件 only after an empty search has loaded', async () => {
     vi.mocked(api.get).mockResolvedValueOnce({ data: { rows: [], limit: 20, offset: 0, hasMore: false } });
     mount();
