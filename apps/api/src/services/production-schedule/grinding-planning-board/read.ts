@@ -137,8 +137,8 @@ function planningRequest(params: PlanningPayloadRequest): ReusablePlanningPayloa
   };
 }
 
-function planningRequestKey(siteKey: string, request: ReusablePlanningPayload['request']): string {
-  return JSON.stringify({ siteKey, ...request });
+function planningRequestKey(siteKey: string, request: ReusablePlanningPayload['request'], resolved: Record<string, unknown> = {}): string {
+  return JSON.stringify({ siteKey, ...request, ...resolved });
 }
 
 async function preparePlanningPayload(params: PlanningPayloadRequest, perf: ReturnType<typeof createGrindingPlanningBoardPerformance>) {
@@ -164,7 +164,8 @@ async function preparePlanningPayload(params: PlanningPayloadRequest, perf: Retu
     throw new ApiError(409, '一覧の元データが更新されています。再読み込みしてください', undefined, 'STALE_PLANNING_BOARD_SNAPSHOT');
   }
   const includeLaneRevisions = !requestedFseibans && !includeMountedSeibans && params.includePieces === true && (params.scheduleSource == null || params.scheduleSource === 'both');
-  const filterFingerprint = JSON.stringify({ plant: params.plant ?? 'mishima', scheduleSource: params.scheduleSource ?? 'both', excludedFseibans, dueSource: params.dueSource ?? 'excel', siteKey: params.siteKey, category: params.category, view: params.view, fseibans: selected, completionFilter, includeLoad, includePieces: params.includePieces ?? false, includeLaneRevisions, includeMountedSeibans: includeMountedSeibans === true });
+  // The resolved selection replaces the requested one: different requests with the same rows share a payload.
+  const filterFingerprint = planningRequestKey(params.siteKey, { ...request, requestedFseibans: undefined }, { fseibans: selected, excludedFseibans, includeLaneRevisions });
   const store = params.snapshotStore ?? fallbackPlanningSnapshotStore;
   let reusablePayloads = reusablePlanningPayloads.get(store);
   if (!reusablePayloads) {
