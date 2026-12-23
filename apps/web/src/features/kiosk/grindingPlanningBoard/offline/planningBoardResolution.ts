@@ -1,4 +1,4 @@
-import { alternatePartSeiban, alternateTurnOrder, boardTarget, testBarFields, grindingPlanningBoardLaneKey, movedBoardIds, planningBoardRankBand } from '@raspi-system/shared-types';
+import { alternatePartSeiban, boardTarget, testBarFields, grindingPlanningBoardLaneKey, movedBoardIds, planningBoardRankBand } from '@raspi-system/shared-types';
 
 import { postClientLogs } from '../../../../api/domains/clients';
 import {
@@ -49,8 +49,8 @@ const rows = (board: Board) => new Map([...board.items, ...board.testBars ?? []]
 function rowPosition(board: Pick<Board, 'registeredFseibans' | 'alternatePartKeys' | 'alternateRows'>, key: string) {
   const rows = board.alternateRows ?? {};
   const host = Object.keys(rows).find(seiban => rows[seiban]!.includes(key)) ?? alternatePartSeiban(key);
-  const list = rows[host]?.includes(key) ? rows[host]!
-    : alternateTurnOrder(board.registeredFseibans, board.alternatePartKeys ?? [], rows).filter(id => alternatePartSeiban(id) === host);
+  const saved = Object.values(rows).flat();
+  const list = [...rows[host] ?? [], ...(board.alternatePartKeys ?? []).filter(id => alternatePartSeiban(id) === host && !saved.includes(id))];
   return [host, list[list.indexOf(key) - 1] ?? null];
 }
 const resource = (i: Bar) => resolveGrindingPlanningBoardResource(i, 'alternate') ?? '未設定';
@@ -187,7 +187,11 @@ export async function resolveBoardOperation(op: Operation, base: Board, query: N
       if (p.alternateMove) {
         const { key, host, keys } = p.alternateMove;
         if (!alternate.includes(key) || !registered.includes(host) || !registered.includes(alternatePartSeiban(key))) return false;
-        return keep(boardTarget('alternate', key, p.process), rowPosition(base, key), rowPosition(board, key), [host, keys[keys.indexOf(key) - 1] ?? null]);
+        const current = rowPosition(board, key);
+        // Unchecked rows above an unsaved part are not known here, so its place is always sent.
+        const saved = Object.values(board.alternateRows ?? {}).some(list => list.includes(key));
+        return compare(boardTarget('alternate', key, p.process), equal(rowPosition(base, key), current),
+          !saved || !equal(current, [host, keys[keys.indexOf(key) - 1] ?? null]));
       }
       if (p.alternateChange) {
         const change = p.alternateChange;

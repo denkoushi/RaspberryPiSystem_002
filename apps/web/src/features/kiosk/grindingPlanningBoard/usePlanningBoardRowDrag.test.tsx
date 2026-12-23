@@ -108,3 +108,23 @@ it('keeps every seiban unclipped for the whole drag, whatever an earlier slide e
   pointer(window, 'pointercancel', 60);
   expect(document.querySelector('[data-dragging]')).toBeNull();
 });
+
+it('ignores a hold whose row left the list', () => {
+  const { values, view } = setup();
+  pointer(row('B b1 021'), 'pointerdown', 190);
+  view.rerender(<PlanningBoardSeibanDrawer {...values} registeredFseibans={['A']} />);
+  hold();
+  pointer(window, 'pointerup', 60);
+  expect(values.cutting!.onAlternateMove).not.toHaveBeenCalled();
+  expect(document.querySelector('[data-dragging]')).toBeNull();
+});
+
+it('ends an earlier slide before measuring the rows', () => {
+  setup();
+  const finish = vi.fn();
+  Object.assign(row('A a1 021'), { getAnimations: () => [{ finish }] });
+  pointer(row('B b1 021'), 'pointerdown', 190);
+  expect(finish).not.toHaveBeenCalled();
+  hold();
+  expect(finish).toHaveBeenCalledOnce();
+});

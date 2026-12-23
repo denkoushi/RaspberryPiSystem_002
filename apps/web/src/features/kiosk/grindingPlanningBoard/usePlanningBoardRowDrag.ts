@@ -45,6 +45,10 @@ export function usePlanningBoardRowDrag(root: RefObject<HTMLElement | null>, opt
     const contentY = () => y - list.getBoundingClientRect().top + list.scrollTop;
 
     const begin = () => {
+      // The row can leave the list while it is being held.
+      if (!list.contains(element)) { end(false); return; }
+      // Measure where the rows are, not where an earlier slide still draws them.
+      planningRows(list).forEach(entry => entry.getAnimations?.().forEach(animation => animation.finish()));
       const groups = [...list.querySelectorAll<HTMLElement>('[data-group]')];
       // The list's own mark, so the end of an earlier slide cannot clip this drag.
       list.dataset.dragging = '';

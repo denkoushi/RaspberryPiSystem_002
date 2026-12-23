@@ -154,3 +154,16 @@ it.each([[b, { B: [a], C: [b] }], [a, { C: [a] }]])('resolves a move against a l
   await edit(move(a, 'B', [a]));
   expect(server.rows).toEqual(rows);
 });
+
+it('sends a move above a borrowed row again after another terminal changed the board', async () => {
+  const other = JSON.stringify(['B', '1']);
+  server.keys = [a, b, c, other];
+  server.rows = { A: [other] };
+  const current = await vi.mocked(api.get).getMockImplementation()!('');
+  vi.mocked(api.get).mockImplementation(async () => ({ data: { ...current.data, sourceRevision: 'v1', alternatePartKeys: server.keys, alternateRows: server.rows } }));
+  send.mockRejectedValueOnce({ response: { status: 409, data: { errorCode: 'STALE_PLANNING_BOARD_ORDER' } } });
+  const from = { ...base, board: { ...base.board, alternatePartKeys: server.keys, alternateRows: server.rows } } as Confirmed;
+  await open().enqueue({ ...from, ...move(a, 'A', [a, other, b, c]), targetIds: [] });
+  for (let i = 0; i < 6 && stored!.operations.length; i++) await open().replay();
+  expect(server.rows).toEqual({ A: [a, other, b, c] });
+});
