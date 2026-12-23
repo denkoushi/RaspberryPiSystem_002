@@ -8,6 +8,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { useKioskEmployees } from '../../../api/hooks/kiosk';
 import { useSelfInspectionInspectorMeasurementSession, useSelfInspectionSession, useSelfInspectionSessions } from '../../../api/hooks/part-measurement';
 import { useKioskProductionSchedule, useKioskProductionScheduleResources } from '../../../api/hooks/production-schedule/schedule';
+import { mobileLocalDataStore } from '../../../features/mobile-placement/local-data/mobileLocalDataStore';
 import { TabletInspectionContext } from '../../../features/part-measurement/tabletInspectionContext';
 import * as data from '../../../features/part-measurement/tabletInspectionData';
 import {
@@ -128,6 +129,18 @@ it('locks restored data across failures, retries every 10 seconds and stops afte
   await vi.waitFor(() => expect(view.result.current.isFetching).toBe(true));
   expect(isVerifyingTabletSession(view.result.current)).toBe(false);
   view.unmount();
+});
+
+it('shows the response without waiting for the device write', async () => {
+  const write = vi.spyOn(mobileLocalDataStore, 'writeFeatureData').mockReturnValueOnce(new Promise(() => {}));
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+  mocks.post.mockResolvedValueOnce(full(page, { id: 'a' }));
+  const view = list();
+  // 端末の時計を進めないので、保存の2秒の打ち切りでは通らない。
+  await vi.waitFor(() => expect(view.result.current.data?.sessions).toEqual([{ id: 'a' }]));
+  await vi.waitFor(() => expect(write).toHaveBeenCalledTimes(1));
+  view.unmount();
+  write.mockRestore();
 });
 
 it('hydrates before the response, applies ordered changes and deletions, then accepts 204', async () => {

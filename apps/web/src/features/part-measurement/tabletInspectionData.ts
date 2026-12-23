@@ -180,9 +180,10 @@ async function sync(scope: TabletScope, target: Target, signal?: AbortSignal, sh
       update = unpack((await request()).data.parts);
     }
     const snapshot = merge(target, update.next, previous);
-    const persisted = await persist(key, snapshot, current).catch(() => false);
-    if (!current()) throw new Error('Inspection request superseded');
-    if (persisted && target.kind === 'list') void pruneSessions(scope, current).catch(() => {});
+    // 端末への保存は表示を待たせない。書く直前に current() で古い応答を捨てる。
+    void persist(key, snapshot, current).then(async persisted => {
+      if (persisted && current() && target.kind === 'list') await pruneSessions(scope, current);
+    }).catch(() => {});
     return update.result;
   } catch (error) {
     if (current() && revoked(error)) void store.removeFeatureData(key, () => true).catch(() => {});
