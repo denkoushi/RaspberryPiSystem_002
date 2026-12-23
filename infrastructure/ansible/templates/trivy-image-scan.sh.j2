@@ -62,13 +62,15 @@ scan_image() {
     "${image_name}"
   )
   
+  # Stays on this run's file even if logrotate renames it before the results are read back.
+  exec 3< "${LOG_FILE}"
   set +e
   "${LOW_PRIORITY[@]}" "${TRIVY_CMD[@]}" >> "${LOG_FILE}" 2>&1
   TRIVY_EXIT=$?
   set -e
   
   if [[ ${TRIVY_EXIT} -eq 5 && -x "{{ alert_script_path }}" ]]; then
-    RAW_DETAILS="$(grep -E '^(CRITICAL|HIGH):' -A5 "${LOG_FILE}" | tail -n 50)"
+    RAW_DETAILS="$(grep -E '^(CRITICAL|HIGH):' -A5 /dev/fd/3 | tail -n 50)"
 {% if trivy_alert_ignore_patterns %}
     FILTERED_DETAILS="${RAW_DETAILS}"
 {% for ignore in trivy_alert_ignore_patterns %}

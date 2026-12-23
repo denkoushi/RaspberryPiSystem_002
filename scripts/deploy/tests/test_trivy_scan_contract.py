@@ -1,6 +1,8 @@
 from pathlib import Path
 import re
+import shlex
 import subprocess
+import tempfile
 import unittest
 
 from jinja2 import Environment, StrictUndefined
@@ -17,6 +19,7 @@ def render_script(name: str, staging: bool = False) -> str:
     if staging:
         variables.update(yaml.safe_load((ANSIBLE / "group_vars/staging.yml").read_text()))
     environment = Environment(undefined=StrictUndefined)
+    environment.filters["quote"] = shlex.quote
     # Resolve the nested group-var references used by these templates.
     for key in ("security_review_data_dir", "trivy_skip_dirs", "trivy_alert_ignore_patterns"):
         value = variables[key]
@@ -72,6 +75,30 @@ class TrivyScanContractTests(unittest.TestCase):
         self.assertIn('SEEN_IMAGES["${image}"]=1', script)
         self.assertIn('No Docker images found. Skipping image scan.', script)
         self.assertIn('scan_image "${IMAGES[${index}]}" "${IMAGE_TYPES[${index}]}"', script)
+
+    def test_findings_still_alert_when_the_log_rotates_during_the_scan(self) -> None:
+        scans = (
+            ("trivy-scan.sh.j2", "/usr/bin/trivy", "/var/log/trivy", "trivy-scan.log", "HIGH: found", 5),
+            ("package-integrity-scan.sh.j2", "/usr/bin/dpkg", "/var/log/package-integrity",
+             "package-integrity-scan.log", "??5??????   /usr/bin/changed", 1),
+        )
+        for name, command, log_dir, log_name, finding, code in scans:
+            with self.subTest(template=name), tempfile.TemporaryDirectory() as temporary:
+                directory = Path(temporary)
+                log = directory / log_name
+                log.write_text("earlier run\n" * 5)
+                scanner = directory / "scanner"
+                scanner.write_text(f'#!/bin/sh\nmv "{log}" "{log}.1"\necho "{finding}"\nexit {code}\n')
+                alert = directory / "alert"
+                alert.write_text(f'#!/bin/sh\nprintf "%s\\n" "$@" > "{directory}/alerted"\n')
+                scanner.chmod(0o755)
+                alert.chmod(0o755)
+                variables = yaml.safe_load((ANSIBLE / "group_vars/all.yml").read_text())
+                script = render_script(name).replace(command, str(scanner)).replace(log_dir, temporary)
+                script = script.replace(variables["alert_script_path"], str(alert))
+                script = script.replace("command -v systemd-run", "false")
+                subprocess.run(["bash", "-c", script], check=True, timeout=10)
+                self.assertIn(finding, (directory / "alerted").read_text())
 
 
 if __name__ == "__main__":
