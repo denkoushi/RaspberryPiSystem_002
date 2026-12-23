@@ -6,6 +6,7 @@ import { getResolvedClientKey } from '../../../api/client';
 import { useMediaQuery } from '../../../hooks/useMediaQuery';
 import { invButton, invButtonDanger, invButtonPrimary, invField, invSeg, invTag } from '../../kiosk/inventory/inventoryUi';
 import { formatResourceCdWithJapaneseNames } from '../../kiosk/leaderOrderBoard/formatResourceCdWithJapaneseNames';
+import { ViewerStartPageButton } from '../../kiosk/viewer/ViewerStartPageButton';
 import { selfInspectionModeDisplayLabel } from '../selfInspectionModeDisplayLabel';
 
 import { inspectionDrawingLineageGroupKey } from './inspectionDrawingLineageGroupKey';
@@ -124,6 +125,7 @@ function TabletLibrary({ onBack, navigate }: LibraryProps & { navigate?: Navigat
           {library.showInactiveTemplates ? '無効ON' : '無効OFF'}
         </button>
         <button type="button" className={action} disabled={busy || drawings.loading} onClick={reload}>再読込</button>
+        <ViewerStartPageButton page="inspectionDrawing" noticeBottom={16} />
       </div>
 
       <TabletInspectionDrawingLocalRows clientKey={clientKey} EditorLink={EditorLink} />

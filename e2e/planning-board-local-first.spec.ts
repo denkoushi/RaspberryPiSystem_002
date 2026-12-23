@@ -20,10 +20,16 @@ test.beforeAll(() => {
   for (const file of prepareBoardShell(root, 'dist/e2e-planning-board-local-first', 'client-key-planning-board-local-first-default')) files.add(file);
 });
 
-type Reached = { method: string; path: string; operationId?: string; status?: number; dropped?: boolean };
-type Control = ShellState & { maintenance: boolean; maintenanceServed: number; dropSuccess: number };
+const boardApi = '/api/kiosk/production-schedule/grinding-planning-board';
+const isContinuation = (req: IncomingMessage) => {
+  const url = new URL(req.url!, 'http://localhost');
+  return url.pathname === boardApi && Number(url.searchParams.get('cursor')) > 0;
+};
 
-/** Relays /api to the real API. `dropSuccess` makes the API commit a write but lose the success response. */
+type Reached = { method: string; path: string; operationId?: string; status?: number; dropped?: boolean };
+type Control = ShellState & { maintenance: boolean; maintenanceServed: number; dropSuccess: number; betweenPages?: () => Promise<void> };
+
+/** Relays /api to the real API. `dropSuccess` makes the API commit a write but lose the success response; `betweenPages` runs once, before the next continuation page is read. */
 function forward(control: Control, reached: Reached[]) {
   return (req: IncomingMessage, res: ServerResponse, pathname: string) => {
     if (control.maintenance && pathname === '/api/system/deploy-status') {
@@ -37,7 +43,12 @@ function forward(control: Control, reached: Reached[]) {
     req.on('error', () => undefined);
     res.on('error', () => undefined);
     req.on('data', chunk => chunks.push(chunk));
-    req.on('end', () => {
+    req.on('end', async () => {
+      const betweenPages = isContinuation(req) ? control.betweenPages : undefined;
+      if (betweenPages) {
+        control.betweenPages = undefined;
+        await betweenPages().catch(() => req.socket.destroy());
+      }
       const upstream = httpRequest({ host: '127.0.0.1', port: 8080, method: req.method, path: req.url, headers: { ...req.headers, host: '127.0.0.1:8080' } }, answer => {
         entry.status = answer.statusCode;
         if (entry.operationId && answer.statusCode! < 300 && control.dropSuccess > 0) {
@@ -157,9 +168,9 @@ async function showTable(page: Page, part: SeededPart) {
 }
 
 /** Opens a local-operation terminal online and waits until it can restart without the network. */
-async function openPrepared(terminal: Terminal, firstPart: SeededPart) {
+async function openPrepared(terminal: Terminal, firstPart: SeededPart, options?: { clock?: boolean }) {
   const key = terminal.clientKey;
-  const page = await terminal.open(board + '?clientKey=' + key);
+  const page = await terminal.open(board + '?clientKey=' + key, options);
   const suffix = workerSuffix(key);
   await page.waitForFunction(({ key, suffix }) => localStorage.getItem('kiosk.local-operation.enabled:' + key) === 'true' &&
     Boolean(navigator.serviceWorker.controller?.scriptURL.endsWith(suffix)), { key, suffix }, { timeout: 60_000 });
@@ -170,6 +181,14 @@ async function openPrepared(terminal: Terminal, firstPart: SeededPart) {
   await expect.poll(() => snapshotSaved(page), { timeout: 30_000 }).toBe(true);
   await showTable(page, firstPart);
   return page;
+}
+
+/** Items the page holds, with every row drawn as for printing (the table normally draws only the visible ones). */
+async function shownItems(page: Page) {
+  await page.evaluate(() => window.dispatchEvent(new Event('beforeprint')));
+  const ids = await page.locator('tr[data-planning-board-item-id]').evaluateAll(rows => rows.map(row => row.getAttribute('data-planning-board-item-id')));
+  await page.evaluate(() => window.dispatchEvent(new Event('afterprint')));
+  return ids.sort();
 }
 
 async function setRank(page: Page, part: SeededPart, rank: number) {
@@ -460,4 +479,49 @@ test('H: an edit whose time is unknown leaves the other terminal\'s value and st
   await expect(rankOf(s, a4)).toHaveText('5');
   await expect(rankOf(s, b1)).toHaveText('3');
   expect(sendai.errors).toEqual([]);
+});
+
+test('I: a board of several pages is shown whole on both terminals, also when the other terminal edits between two pages', async () => {
+  await site.addParts(site.seibans[2], '305', 900); // The first page holds 160 items and the next ones 640.
+  const [a1, b1] = ['A-P1', 'B-P1'].map(part);
+  const pagesRead = (terminal: Terminal) => terminal.reached.filter(entry => entry.path === boardApi && entry.status === 200).length;
+  const whole = async (page: Page) => {
+    await expect.poll(async () => (await shownItems(page)).length, { timeout: 60_000 }).toBe(site.parts.length);
+    expect(new Set(await shownItems(page)).size).toBe(site.parts.length);
+  };
+
+  const m = await mishima.open(board + '?clientKey=' + mishima.clientKey, { clock: true });
+  await showTable(m, a1);
+  await whole(m);
+  expect(pagesRead(mishima)).toBeGreaterThanOrEqual(3);
+
+  let edited = 0;
+  sendai.control.betweenPages = async () => {
+    await setRank(m, a1, 5);
+    await expect.poll(async () => (await site.readTruth()).ranks[a1.fhincd]).toBe(5);
+    edited++;
+  };
+  const s = await openPrepared(sendai, a1, { clock: true });
+  await whole(s);
+  expect(edited).toBe(1);
+  // The server may restart the read or finish the version it began; the edit is there at the next periodic refresh at the latest.
+  await s.clock.fastForward('05:01');
+  await expect(rankOf(s, a1)).toHaveText('5', { timeout: 60_000 });
+  await expect(band(s)).toHaveCount(0, { timeout: 30_000 });
+
+  mishima.control.betweenPages = async () => {
+    await setRank(s, b1, 3);
+    await expect.poll(async () => (await site.readTruth()).ranks[b1.fhincd]).toBe(3);
+    edited++;
+  };
+  await m.reload();
+  await showTable(m, a1);
+  await whole(m);
+  expect(edited).toBe(2);
+  await m.clock.fastForward('05:01');
+  await expect(rankOf(m, b1)).toHaveText('3', { timeout: 60_000 });
+  await whole(m);
+  await whole(s);
+  expect(sendai.errors).toEqual([]);
+  expect(mishima.errors).toEqual([]);
 });
