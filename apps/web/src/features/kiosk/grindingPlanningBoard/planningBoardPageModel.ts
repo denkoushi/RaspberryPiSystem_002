@@ -115,7 +115,7 @@ export function forgetRestoredResources(history: ResourceOrderHistory[], id: num
   return history.flatMap((entry) => {
     if (entry.id !== id) return [entry];
     const orders = entry.orders.filter((order) => !lanesByRank.has(order.resourceCd));
-    return orders.length || !lanesByRank.size ? [{ ...entry, orders, restoreResources: undefined }] : [];
+    return orders.length ? [{ ...entry, orders, restoreResources: undefined }] : [];
   });
 }
 

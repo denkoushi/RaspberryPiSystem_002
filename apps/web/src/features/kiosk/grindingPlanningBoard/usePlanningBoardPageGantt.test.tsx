@@ -332,7 +332,7 @@ describe('planning board order edge cases', () => {
   describe('moving out of a lane that holds more than the item limit', () => {
     const limit = GRINDING_PLANNING_BOARD_RESOURCE_ORDER_ITEM_LIMIT;
     // The first `limit + 1` items fill lane 300; the last two sit in lane 301.
-    function largeLane(fromShelf?: true) {
+    function largeLane(fromShelf?: true, category: 'cutting' | 'grinding' = 'cutting') {
       const fixture = productionFixture(limit + 3, 2);
       fixture.items = fixture.items.map((item, index) => ({ ...item, specialDue: null, alternateRank: index + 1,
         originalResourceCd: index > limit ? '301' : '300', effectiveResourceCd: null }));
@@ -342,7 +342,7 @@ describe('planning board order edge cases', () => {
           effectiveResourceCd: '301', alternateRank: index + 1, version: 3, itemRevision: `saved-${ref.itemId}` })) }));
       const enqueueOverrides = vi.fn<NonNullable<PageOptions['enqueueOverrides']>>().mockReturnValue(true);
       const notify = vi.fn();
-      const h = setup(fixture, { data: { ...boardData(fixture), resourceCategories: { 300: 'cutting', 301: 'cutting' } }, notify, updateResourceMoveAsync: move, enqueueOverrides });
+      const h = setup(fixture, { data: { ...boardData(fixture), resourceCategories: { 300: category, 301: category } }, notify, updateResourceMoveAsync: move, enqueueOverrides });
       const drop = () => act(async () => h.result.current.page.moveResourceInGantt(moved, '301', stay[0]!, 'after', fromShelf));
       return { ...h, moved, stay, move, enqueueOverrides, notify, drop };
     }
@@ -361,6 +361,17 @@ describe('planning board order edge cases', () => {
       expect(h.enqueueOverrides.mock.calls[0]![1]).toEqual([expect.objectContaining({ itemId: h.moved.itemId, resourceCd: '300', alternateRank: 6 })]);
       expect(h.requests.map(({ request }) => [request.resourceCd, request.items.map((item) => item.itemId)]))
         .toEqual([['301', h.stay.map((item) => item.itemId)]]);
+      act(() => h.enqueueOverrides.mock.calls[0]![5]!.onSaved());
+      await h.acknowledge(0);
+      expect(h.result.current.history).toEqual([]);
+      h.unmount();
+    });
+    it('does not keep an undo that can never be sent when the rank cannot be restored', async () => {
+      const h = largeLane(undefined, 'grinding');
+      await h.drop();
+      act(() => h.result.current.page.undoResourceOrder());
+      expect(h.enqueueOverrides.mock.calls[0]![1]).toEqual([expect.not.objectContaining({ alternateRank: expect.anything() })]);
+      expect(h.notify).toHaveBeenCalledExactlyOnceWith('対象の工程が変わったため順番を戻せません。表示を確認してください。', 'error');
       act(() => h.enqueueOverrides.mock.calls[0]![5]!.onSaved());
       await h.acknowledge(0);
       expect(h.result.current.history).toEqual([]);

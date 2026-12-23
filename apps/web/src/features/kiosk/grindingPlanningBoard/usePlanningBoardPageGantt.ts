@@ -567,8 +567,9 @@ export function usePlanningBoardPageGantt({ localBase,
       const ids = snapshot.itemIds.map(id => id.startsWith('test:') ? outbox?.testBarIds?.[id.slice(5)]?.serverItemId ?? id : id);
       const itemIds = !shelf && arrivalFilterEnabled
         ? mergeVisibleResourceOrder(ordered.map((item) => item.itemId), ids.filter((itemId) => visibleIds.has(itemId))) : ids;
-      if (!enqueueResourceOrder({ ...snapshot, itemIds }, '順番を戻す', saved, undefined, undefined, restoredItems))
-        notify('対象の工程が変わったため順番を戻せません。表示を確認してください。', 'error');
+      if (!enqueueResourceOrder({ ...snapshot, itemIds }, '順番を戻す', saved, undefined, undefined, restoredItems)) {
+        notify('対象の工程が変わったため順番を戻せません。表示を確認してください。', 'error'); if (itemIds.length > RESOURCE_ORDER_ITEM_LIMIT) saved(); // Never sendable, so keep it from blocking older undos.
+      }
     }
     return true;
   };
