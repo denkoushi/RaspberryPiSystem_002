@@ -1124,3 +1124,25 @@ The time per model call and the prompt size per call were the same; the median g
 「チップの登録手順は」 kept searching with different arguments until max_turns on both versions (16 to 21 searches). The upgrade does not fix this; the voice route moves such guide questions off Hermes (#3700).
 
 v1.0.3 warns that the MCP `connect_timeout` key is deprecated; it still applies and is kept.
+
+## 2026-12-23: low-effort thinking for the answer from a selected record (kept)
+
+Question: when a user picks a record and asks about it (`business-hermes-prepared-answer.ts`), does a little thinking stop the business LLM from citing a record that does not answer the question?
+
+Setup: DeepSeek V4.1 Flash 1214 through the production gateway, with the production prompt, JSON output and temperature 0.2. 32 questions with a matching record and 30 with a record graded 0 for the question, two runs per setting, 248 calls. "Off" is the old request (no thinking, 700 tokens). "Low" is `reasoning_effort: low` with `thinking_token_budget: 2000` and 2,700 tokens in total.
+
+| | Off | Low |
+| --- | --- | --- |
+| Non-matching record: declined with no source (runs 1, 2) | 21, 16 of 30 | 30, 30 of 30 |
+| Matching record: answered with the source (runs 1, 2) | 32, 32 of 32 | 29, 32 of 32 |
+| Answers failed by the nightly checker prompt | 0 (2 not judged) | 0 (1 not judged) |
+| Mean output tokens | 121 | 286 |
+| Seconds, median / maximum | 4.7 / 7.4 | 8.9 / 21.4 |
+
+The 23 misses of "off" were sorted by the same model, not read by a person: 16 declined in the text but still cited the record, 6 declined and also described the record, 1 answered from the wrong record. A cited source makes the turn count as answered, so the question and answer also become a candidate for answer reuse.
+
+Change: `BUSINESS_HERMES_PREPARED_ANSWER_THINKING=low` in production; the code default stays `off`, and other LLM calls are unchanged. The cost is about 4 more seconds at the median and three needless questions back in 64.
+
+Not compared: `high` and `max` were not run on this path, so "low" is shown to be better than "off", not best of all levels. Low made no error on the non-matching records, which leaves only its 3 needless questions in 64 for a deeper level to improve; that is too few to tell from the run-to-run spread (29 and 32), and a deeper level costs more tokens.
+
+Limits: the 2,000 budget is a guard against runaway thinking, not a tuned value. The longest low answer used 736 tokens in total, so the budget was never reached and its effect is not shown. If thinking ever fills the whole limit, the reply is not valid JSON and the turn fails; it does not become a wrong answer. Only this model was measured. The Qwen and GLM runtime image accepts the budget when a reasoning parser is set (read in its source, not run), and the gateway turns the request into its own effort setting for GLM. Measure again after a model switch, or set the value to `off`.

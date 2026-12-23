@@ -35,6 +35,12 @@ describe('business Hermes environment shape', () => {
     })).toMatchObject({ BUSINESS_HERMES_TIMEOUT_MS: 30_000, BUSINESS_HERMES_CHAT_TIMEOUT_MS: 300_000 });
   });
 
+  it('defaults prepared answer thinking to off and accepts only off or low', () => {
+    expect(schema.parse({}).BUSINESS_HERMES_PREPARED_ANSWER_THINKING).toBe('off');
+    expect(schema.parse({ BUSINESS_HERMES_PREPARED_ANSWER_THINKING: 'low' }).BUSINESS_HERMES_PREPARED_ANSWER_THINKING).toBe('low');
+    expect(() => schema.parse({ BUSINESS_HERMES_PREPARED_ANSWER_THINKING: 'high' })).toThrow();
+  });
+
   it('rejects timeout values above each contract bound', () => {
     expect(() => schema.parse({ BUSINESS_HERMES_TIMEOUT_MS: '30001' })).toThrow();
     expect(() => schema.parse({ BUSINESS_HERMES_CHAT_TIMEOUT_MS: '300001' })).toThrow();

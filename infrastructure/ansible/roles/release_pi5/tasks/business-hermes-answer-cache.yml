@@ -109,6 +109,7 @@
     - {key: BUSINESS_HERMES_ANSWER_CACHE_IMAGE, value: "{{ release_pi5_answer_cache_image }}"}
     - {key: BUSINESS_HERMES_NIGHTLY_ENABLED, value: "{{ business_hermes_nightly_enabled | default(false) | bool | ternary('true', 'false') }}"}
     - {key: BUSINESS_HERMES_BACKGROUND_ENABLED, value: "{{ business_hermes_background_enabled | default(false) | bool | ternary('true', 'false') }}"}
+    - {key: BUSINESS_HERMES_PREPARED_ANSWER_THINKING, value: "{{ business_hermes_prepared_answer_thinking | default('off') }}"}
     - {key: BUSINESS_HERMES_NIGHTLY_DATA_DIR, value: /app/storage/hermes-search/answer-cache}
     - {key: ANSWER_CACHE_EMBEDDING_ORIGIN, value: "{{ business_hermes_chat_dgx_base_url | default('http://100.118.82.72:38081') }}"}
     - {key: ANSWER_CACHE_EMBEDDING_TOKEN, value: "{{ business_hermes_chat_dgx_token }}"}

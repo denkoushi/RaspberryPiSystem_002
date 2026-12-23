@@ -37,6 +37,8 @@ export const businessHermesEnvShape = {
   BUSINESS_HERMES_ANSWER_CACHE_TOKEN: optionalTrimmed,
   BUSINESS_HERMES_NIGHTLY_ENABLED: z.enum(['true', 'false']).default('false'),
   BUSINESS_HERMES_BACKGROUND_ENABLED: z.enum(['true', 'false']).default('false'),
+  /** Thinking for answers grounded in a user-selected source; 'off' disables model reasoning. */
+  BUSINESS_HERMES_PREPARED_ANSWER_THINKING: z.enum(['off', 'low']).default('off'),
   BUSINESS_HERMES_NIGHTLY_DATA_DIR: optionalTrimmed,
   /** Directory of docs/kiosk-operation-guide inside the image; unset hides the system_operation_guide source. */
   KIOSK_OPERATION_GUIDE_DIR: optionalTrimmed,

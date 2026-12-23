@@ -115,6 +115,24 @@ describe('OpenAiCompatibleTextAdapter', () => {
     })).rejects.toThrow('missing assistant text');
   });
 
+  it.each([
+    ['omits thinking controls when unspecified', { maxTokens: 700, enableThinking: false }, { enable_thinking: false }, {}],
+    ['sends low-effort thinking with its budget', { maxTokens: 2700, enableThinking: true, reasoningEffort: 'low' as const, thinkingTokenBudget: 2000 },
+      { enable_thinking: true, reasoning_effort: 'low' }, { thinking_token_budget: 2000 }],
+  ])('%s', async (_name, options, chatTemplate, extra) => {
+    const fetchImpl = vi.fn().mockResolvedValue({ ok: true, json: async () => ({ choices: [{ message: { content: 'ok' } }] }) });
+    const router = new InferenceRouter({ providers: [provider], routes: {
+      photo_label: { providerId: 'default' }, business_hermes: { providerId: 'default' },
+      security_review: { providerId: 'default' }, document_summary: { providerId: 'default' },
+      admin_console_chat: { providerId: 'default' },
+    } });
+    const messages = [{ role: 'user' as const, content: 'x' }];
+    await new OpenAiCompatibleTextAdapter({ router, fetchImpl }).complete({
+      useCase: 'business_hermes', messages, temperature: 0.2, jsonOutput: true, ...options });
+    expect(JSON.parse(fetchImpl.mock.calls[0]![1].body)).toEqual({ model: 'test-model', response_format: { type: 'json_object' },
+      messages, max_tokens: options.maxTokens, temperature: 0.2, chat_template_kwargs: chatTemplate, ...extra });
+  });
+
   it('uses a request timeout override and preserves the provider timeout for other requests', async () => {
     vi.useFakeTimers();
     try {
