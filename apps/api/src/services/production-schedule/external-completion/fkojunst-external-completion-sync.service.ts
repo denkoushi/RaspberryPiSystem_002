@@ -4,9 +4,9 @@ import { fetchFkojunstStatusMailGenerationSignals } from '../fkojunst-status-mai
 import { logger } from '../../../lib/logger.js';
 import { prisma } from '../../../lib/prisma.js';
 import {
-  dedupeFkojunstMailRowsByLatest,
-  loadFkojunstMailSourceRows,
+  loadFkojunstMailSyncSnapshot,
   replaceFkojunstMailProjections,
+  writeWithScheduleProducts,
 } from '../fkojunst-status-mail-sync.pipeline.js';
 import type { FkojunstMailNormalizedRow } from '../fkojunst-mail-row.types.js';
 import { replaceAllWinnerExternalCompletionStatesFromMailSync } from './fkojunst-external-completion-sync.repository.js';
@@ -45,8 +45,8 @@ export class FkojunstExternalCompletionSyncService {
   }
 
   async syncFromCurrentStatusMailDashboard(): Promise<FkojunstExternalCompletionSyncResult> {
-    const { normalizedRows, rowsRevision } = await loadFkojunstMailSourceRows(this.deps.prismaClient);
-    const deduped = dedupeFkojunstMailRowsByLatest(normalizedRows);
+    const snapshot = await loadFkojunstMailSyncSnapshot(this.deps.prismaClient);
+    const { dedupedRows, rowsRevision, scheduleProducts } = snapshot;
     // Schedule ingest replaces donor IDs and may add the previously missing process.
     try {
       await this.deps.prismaClient.$transaction(async (tx) => {
@@ -59,19 +59,21 @@ export class FkojunstExternalCompletionSyncService {
           );
           return;
         }
-        await replaceMissingStandardHoursProcesses(tx, deduped);
+        await writeWithScheduleProducts(tx, dedupedRows, scheduleProducts, (rows) =>
+          replaceMissingStandardHoursProcesses(tx, rows));
       }, { maxWait: EXTERNAL_COMPLETION_TX_MAX_WAIT_MS, timeout: EXTERNAL_COMPLETION_TX_TIMEOUT_MS });
     } catch (err) {
       logger.error({ err }, '[MissingStandardHours] replacement failed; continuing external completion sync');
     }
-    return this.syncFromDedupedStatusMailRows(deduped, rowsRevision);
+    return this.syncFromDedupedStatusMailRows(dedupedRows, rowsRevision, snapshot);
   }
 
   async syncFromDedupedStatusMailRows(
     dedupedRows: readonly FkojunstMailNormalizedRow[],
-    scheduleIngestRowsRevision?: string
+    scheduleIngestRowsRevision?: string,
+    snapshot?: { normalized: number; scheduleProducts: ReadonlySet<string> }
   ): Promise<FkojunstExternalCompletionSyncResult> {
-    if (dedupedRows.length === 0) {
+    if ((snapshot?.normalized ?? dedupedRows.length) === 0) {
       logger.warn(
         {},
         '[FkojunstExternalCompletionSyncService] skip external completion sync (no deduped FKOJUNST_Status rows)'
@@ -87,7 +89,11 @@ export class FkojunstExternalCompletionSyncService {
           const signals = await fetchFkojunstStatusMailGenerationSignals(tx);
           if (signals.rowsRevision === scheduleIngestRowsRevision) {
             // A previously matched resource can become unmatched when the schedule changes.
-            await replaceFkojunstMailProjections(tx, dedupedRows, true);
+            const write = async (rows: readonly FkojunstMailNormalizedRow[]) => {
+              await replaceFkojunstMailProjections(tx, rows, true);
+            };
+            if (snapshot) await writeWithScheduleProducts(tx, dedupedRows, snapshot.scheduleProducts, write);
+            else await write(dedupedRows);
           }
         }
         return replaceAllWinnerExternalCompletionStatesFromMailSync(tx, true);

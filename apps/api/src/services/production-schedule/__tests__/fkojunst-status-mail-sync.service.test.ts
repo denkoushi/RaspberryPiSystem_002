@@ -1,7 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 const pipeline = vi.hoisted(() => ({
-  loadFkojunstMailSourceRows: vi.fn().mockResolvedValue({ scanned: 1, normalizedRows: [{}], skippedInvalidStatus: 0, skippedUnparseableDate: 0, rowsRevision: '1' }),
-  dedupeFkojunstMailRowsByLatest: vi.fn().mockReturnValue([{}]),
+  loadFkojunstMailSyncSnapshot: vi.fn().mockResolvedValue({ scanned: 1, normalized: 1, dedupedRows: [{}], skippedInvalidStatus: 0, skippedUnparseableDate: 0, rowsRevision: '1' }),
   runFkojunstMailReplacementTransaction: vi.fn(), runFkojunstMailClearTransaction: vi.fn()
 }));
 vi.mock('../fkojunst-status-mail-sync.pipeline.js', () => pipeline);
@@ -27,8 +26,8 @@ describe('mail sync external completion publication', () => {
   });
 
   it.each([0, 1])('clears the mail projection when there are no normalized rows (scanned=%s)', async (scanned) => {
-    pipeline.loadFkojunstMailSourceRows.mockResolvedValueOnce({
-      scanned, normalizedRows: [], skippedInvalidStatus: scanned, skippedUnparseableDate: 0, rowsRevision: '2',
+    pipeline.loadFkojunstMailSyncSnapshot.mockResolvedValueOnce({
+      scanned, normalized: 0, dedupedRows: [], skippedInvalidStatus: scanned, skippedUnparseableDate: 0, rowsRevision: '2',
     });
     const assignments = { reconcileStaleAssignments: vi.fn() };
     const refresh = vi.fn().mockResolvedValue(undefined);
