@@ -32,7 +32,8 @@ interface LocalDb extends DBSchema {
 }
 // Every IndexedDB open in this storage bucket, other databases included, waits for a running write.
 // On a kiosk tablet clearing 640k rows took 68 s; 250-row writes keep that wait around 0.2 s.
-const WRITE_ROWS = 250;
+// Without Web Locks another tab could slip in between, so a page stays one transaction there.
+const writeRowsLimit = () => (globalThis.navigator?.locks ? 250 : 0xffffffff);
 const ordered = <T extends { ordinal: number }>(rows: T[]) => rows.sort((a, b) => a.ordinal - b.ordinal);
 
 export function createMobileLocalDataStore(name = 'mobile-local-data-v1') {
@@ -86,19 +87,21 @@ export function createMobileLocalDataStore(name = 'mobile-local-data-v1') {
   }
   async function writeRows<Row>(database: IDBPDatabase<LocalDb>, target: PhysicalStore, rows: Row[],
     toRecord: (row: Row, index: number) => PurchaseRecord | ScheduleRecord | LocalPlacementRow) {
-    for (let start = 0; start < rows.length; start += WRITE_ROWS) {
+    const limit = writeRowsLimit();
+    for (let start = 0; start < rows.length; start += limit) {
       await writeInactive(database, target, (store) =>
-        Promise.all(rows.slice(start, start + WRITE_ROWS).map((row, i) => store.put(toRecord(row, start + i)))));
+        Promise.all(rows.slice(start, start + limit).map((row, i) => store.put(toRecord(row, start + i)))));
     }
   }
   // Ordinal-keyed rows are overwritten in place; rows past the new end belong to the version before.
   async function trimRows(database: IDBPDatabase<LocalDb>, target: PhysicalStore, length: number) {
+    const limit = writeRowsLimit();
     let more = true;
     while (more) {
       await writeInactive(database, target, async (store) => {
-        const keys = await store.getAllKeys(IDBKeyRange.lowerBound(length), WRITE_ROWS);
+        const keys = await store.getAllKeys(IDBKeyRange.lowerBound(length), limit);
         if (keys.length) await store.delete(IDBKeyRange.bound(keys[0], keys[keys.length - 1]));
-        more = keys.length === WRITE_ROWS;
+        more = keys.length === limit;
       });
     }
   }
