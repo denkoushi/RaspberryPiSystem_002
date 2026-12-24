@@ -1,3 +1,6 @@
+import { synchronizeSessakuPieceSources } from '../../sessaku-pieces/piece-sync.js';
+import { encodeSessakuPieceKey, type SessakuPieceSet } from '../../sessaku-pieces/piece-key.js';
+import { filterPieceSyncKeys } from '../../sessaku-pieces/piece-sync-filter.js';
 import * as pipeline from '../../fkojunst-status-mail-sync.pipeline.js';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -7,6 +10,7 @@ import * as repo from '../fkojunst-external-completion-sync.repository.js';
 import { FkojunstExternalCompletionSyncService } from '../fkojunst-external-completion-sync.service.js';
 
 vi.mock('../fkojunst-external-completion-sync.repository.js', () => ({
+  EXTERNAL_COMPLETION_TX_TIMEOUT_MS: 600_000,
   replaceAllWinnerExternalCompletionStatesFromMailSync: vi.fn(),
 }));
 
@@ -147,4 +151,88 @@ describe('FkojunstExternalCompletionSyncService', () => {
     expect(reconcile.reconcileStaleAssignments).toHaveBeenCalledTimes(1);
   });
 
+});
+
+describe('mail piece synchronization filter', () => {
+  function makeSet(id: string, fseiban = 'S', sourcePieceSetId: string | null = null): SessakuPieceSet {
+    const now = new Date();
+    return {
+      id, fseiban, fhincd: 'P', fsigencd: '021', fkojun: id, productNo: '1', csvDashboardId: 'dashboard',
+      version: 1, nextPosition: 2, autoUnitSplitHeldAt: null, plannedQuantity: 3, quantityWarning: null,
+      createdAt: now, updatedAt: now, sourcePieceSetId,
+      pieces: [{ id: id + '-piece', pieceSetId: id, position: 1, quantity: 3, isCompleted: false,
+        completedAt: null, createdAt: now, updatedAt: now, sourcePieceId: sourcePieceSetId && sourcePieceSetId + '-piece',
+        opCompletions: [], opSplits: [] }]
+    };
+  }
+  const state = { external: false, plannedQuantity: 3 };
+  function select(sets: SessakuPieceSet[], changed = new Set<string>()) {
+    return filterPieceSyncKeys(sets, sets, new Map(sets.map(set => [encodeSessakuPieceKey(set), state])), changed);
+  }
+
+  it('reuses winner, external and supplement but reads progress for both reconciliations', async () => {
+    const set = makeSet('1');
+    const winners = new Map([[encodeSessakuPieceKey(set), { ...state, id: 'row', previousCompleted: true }]]);
+    const progress = vi.fn().mockResolvedValue(null);
+    const reread = vi.fn();
+    const tx = {
+      $queryRaw: reread, productionScheduleExternalCompletion: { findUnique: reread },
+      productionScheduleOrderSupplement: { findUnique: reread, findFirst: reread },
+      productionScheduleProgress: { findUnique: progress },
+      productionScheduleSessakuPieceSet: { findUnique: async () => set, findMany: async () => [] },
+      productionScheduleSessakuPieceOpCompletion: { findMany: async () => [] }
+    };
+    await synchronizeSessakuPieceSources(tx as never, [set], new Set(), winners);
+    expect(reread).not.toHaveBeenCalled();
+    expect(progress).toHaveBeenCalledTimes(2);
+    expect(progress).toHaveBeenCalledWith({ where: { csvDashboardRowId: 'row' } });
+  });
+
+  it('skips balanced cutting and linked later pieces with no progress record', () => {
+    const cutting = makeSet('1');
+    const later = makeSet('2', 'S', cutting.id);
+    expect(select([cutting])).toEqual([]);
+    expect(select([later, cutting])).toEqual([]);
+  });
+
+  it('skips matching completed progress', () => {
+    const set = makeSet('1');
+    set.pieces[0].isCompleted = true;
+    const winners = new Map([[encodeSessakuPieceKey(set), { ...state, previousCompleted: true }]]);
+    expect(filterPieceSyncKeys([set], [set], winners, new Set())).toEqual([]);
+  });
+
+  it('keeps the whole part in input order for quantity drift alone', () => {
+    const cutting = makeSet('1');
+    const later = makeSet('2', 'S', cutting.id);
+    later.pieces[0].quantity = 2;
+    expect(select([later, makeSet('3', 'other'), cutting])).toEqual([later, cutting]);
+  });
+
+  it('keeps progress drift alone', () => {
+    const set = makeSet('1');
+    set.pieces[0].isCompleted = true;
+    expect(select([set])).toEqual([set]);
+  });
+
+  it('keeps an external change even when quantities and progress match', () => {
+    const set = makeSet('1');
+    expect(select([set], new Set([encodeSessakuPieceKey(set)]))).toEqual([set]);
+  });
+
+  it('keeps missing winners and missing sources', () => {
+    const set = makeSet('1');
+    expect(filterPieceSyncKeys([set], [set], new Map(), new Set())).toEqual([set]);
+    const later = makeSet('2', 'S', set.id);
+    expect(select([later])).toEqual([later]);
+  });
+
+  it('keeps warnings and zero pieces even with balanced totals', () => {
+    const set = makeSet('1');
+    set.quantityWarning = 'INVALID_PLANNED_QUANTITY';
+    expect(select([set])).toEqual([set]);
+    set.quantityWarning = null;
+    set.pieces.push({ ...set.pieces[0], id: 'zero', position: 2, quantity: 0 });
+    expect(select([set])).toEqual([set]);
+  });
 });
