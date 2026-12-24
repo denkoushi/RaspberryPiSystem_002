@@ -41,7 +41,8 @@ afterAll(() => {
   rmdirSync(dir);
 });
 
-const client = new DrawingBaselinePlacementWorkerClient('python3', script);
+// Fixed to null so that the real memory of a Linux runner does not affect the tests.
+const client = new DrawingBaselinePlacementWorkerClient('python3', script, () => null);
 const request = (mode: string) => ({
   image: Buffer.from('synthetic'),
   dimensionMap: { image: { width: 1, height: 1 }, dimensions: [mode] },
@@ -68,6 +69,23 @@ describe('drawing baseline worker', () => {
     await expect(client.compute(request(mode))).rejects.toMatchObject({ code });
   });
 
+  it('does not start a drawing that needs more memory than is available, while a small one runs', async () => {
+    const large = { ...request('ok'), dimensionMap: { image: { width: 10000, height: 10000 }, dimensions: ['ok'] } };
+    // A missing interpreter would fail with 'spawn' if the child were started.
+    const missing = new DrawingBaselinePlacementWorkerClient(path.join(dir, 'missing'), script, () => 2000);
+    await expect(missing.compute(large)).rejects.toMatchObject({ code: 'memory' });
+    const full = new DrawingBaselinePlacementWorkerClient(path.join(dir, 'missing'), script, () => 1349);
+    await expect(full.compute(request('ok'))).rejects.toMatchObject({ code: 'memory-none' });
+    const guarded = new DrawingBaselinePlacementWorkerClient('python3', script, () => 2000);
+    await expect(guarded.compute(request('ok'))).resolves.toMatchObject({ proposals: ['start!!'] });
+  });
+
+  it('stops a running worker when available memory drops', async () => {
+    const readAvailableMb = vi.fn(() => 449).mockReturnValueOnce(2000);
+    const guarded = new DrawingBaselinePlacementWorkerClient('python3', script, readAvailableMb);
+    await expect(guarded.compute(request('hang'))).rejects.toMatchObject({ code: 'memory-running' });
+  });
+
   it('preserves ask exceptions', async () => {
     const input = request('ok');
     const error = new Error('paused');
@@ -76,7 +94,7 @@ describe('drawing baseline worker', () => {
   });
 
   it('rejects startup failure', async () => {
-    const missing = new DrawingBaselinePlacementWorkerClient(path.join(dir, 'missing'), script);
+    const missing = new DrawingBaselinePlacementWorkerClient(path.join(dir, 'missing'), script, () => null);
     await expect(missing.compute(request('ok'))).rejects.toMatchObject({ code: 'spawn' });
   });
 
