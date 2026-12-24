@@ -52,6 +52,34 @@ export async function readTabletInspectionDrawingData<T>(key: string, fetch: () 
   }
 }
 
+/** 同じキーの保存を先に onStored へ渡してから通信する。sharedKey は失敗時の控え。 */
+export async function readTabletStoredFirst<T>(
+  key: string, load: () => Promise<T>, onStored?: (value: T) => void, sharedKey?: string
+) {
+  const read = (name: string) => mobileLocalDataStore.readFeatureData<T>(tabletDrawingStorageKey(name));
+  const sharedStorageKey = sharedKey ? tabletDrawingStorageKey(sharedKey) : undefined;
+  let settled = false;
+  void read(key).then((value) => {
+    if (!settled && value !== undefined) onStored?.(value);
+  }).catch(() => undefined);
+  try {
+    let reply: T | undefined;
+    const value = await readTabletInspectionDrawingData(key, async () => {
+      reply = await load().finally(() => { settled = true; });
+      return reply;
+    });
+    // 時間切れの後に届いた返事は、新しい控えを上書きするので書かない。
+    if (reply && sharedStorageKey) void mobileLocalDataStore.writeFeatureData(sharedStorageKey, reply).catch(() => undefined);
+    return value;
+  } catch (error) {
+    const last = sharedKey ? await read(sharedKey).catch(() => undefined) : undefined;
+    if (last !== undefined) return last;
+    throw error;
+  } finally {
+    settled = true;
+  }
+}
+
 function readTabletVisualLibrary() {
   return mobileLocalDataStore.readFeatureData<PartMeasurementVisualTemplateDto[]>(tabletDrawingStorageKey(
     `visual-list:${INSPECTION_DRAWING_VISUAL_LIBRARY_FETCH_LIMIT}`
@@ -59,11 +87,17 @@ function readTabletVisualLibrary() {
 }
 
 export async function loadTabletDrawingVisuals(
-  params: NonNullable<Parameters<typeof listPartMeasurementVisualTemplates>[0]>, clientKey?: string
+  params: NonNullable<Parameters<typeof listPartMeasurementVisualTemplates>[0]>, clientKey?: string,
+  onStored?: (list: PartMeasurementVisualTemplateDto[]) => void
 ) {
+  const key = `visual-list:${params.limit}`;
+  const fetchList = () => listPartMeasurementVisualTemplates(params, clientKey);
   try {
-    return await readTabletInspectionDrawingData(`visual-list:${params.limit}`, () =>
-      listPartMeasurementVisualTemplates(params, clientKey));
+    // 今のキーには検索結果も入るので、先に出すのは全体の一覧専用の保存にする。
+    if (onStored && !params.q && !params.digitQuery) {
+      return await readTabletStoredFirst(`${key}:all`, fetchList, onStored, key);
+    }
+    return await readTabletInspectionDrawingData(key, fetchList);
   } catch (error) {
     if (params.limit !== INSPECTION_DRAWING_VISUAL_PICKER_LIMIT) throw error;
     const list = await readTabletVisualLibrary();
@@ -82,27 +116,8 @@ export async function loadTabletDrawingTemplates(
     return readTabletInspectionDrawingData('template-list', fetchList);
   }
   const key = `template-list:${JSON.stringify([!!params?.includeInactive, params?.processGroup ?? null, params?.resourceCd ?? null])}`;
-  const lastKey = tabletDrawingStorageKey('template-list');
-  let settled = false;
-  void mobileLocalDataStore.readFeatureData<TabletTemplateList>(tabletDrawingStorageKey(key)).then((list) => {
-    if (!settled && list) onStored?.(list);
-  }).catch(() => undefined);
-  try {
-    let reply: TabletTemplateList | undefined;
-    const list = await readTabletInspectionDrawingData(key, async () => {
-      reply = await fetchList().finally(() => { settled = true; });
-      return reply;
-    });
-    // 絞り込み中や、同じ組の保存が無いときの控え。時間切れの後に届いた返事は、新しい控えを上書きするので書かない。
-    if (reply) void mobileLocalDataStore.writeFeatureData(lastKey, reply).catch(() => undefined);
-    return list;
-  } catch (error) {
-    const last = await mobileLocalDataStore.readFeatureData<TabletTemplateList>(lastKey).catch(() => undefined);
-    if (last !== undefined) return last;
-    throw error;
-  } finally {
-    settled = true;
-  }
+  // 共通の控えは、絞り込み中や、同じ組の保存が無いときに使う。
+  return readTabletStoredFirst(key, fetchList, onStored, 'template-list');
 }
 
 export async function loadTabletDrawingVisual(id: string, clientKey?: string) {
