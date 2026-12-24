@@ -1,5 +1,5 @@
-import { loadAggregates, loadItemsSql, PIECE_TOTAL_QUANTITY_SQL, readLoadSource } from './grinding-planning-board/load-source.js';
-import type { LoadRead } from './grinding-planning-board/load-source-cache.js';
+import { loadAggregates, loadItemsSql, loadSeibanSql, PIECE_TOTAL_QUANTITY_SQL, readLoadSource } from './grinding-planning-board/load-source.js';
+import type { LoadKey, LoadRead } from './grinding-planning-board/load-source-cache.js';
 import type { PlanningBoardPlant } from './grinding-planning-board/shared.js';
 import { buildScheduleRowPresenceCondition } from './schedule-row-presence.service.js';
 import { addMinutes, addMissingStandardHoursLoad, buildGrindingPlanningBoardLoadSummary } from './grinding-planning-board-load-items.js';
@@ -61,7 +61,7 @@ export type ReadGrindingPlanningBoardLoadSummaryParams = {
   category: GrindingPlanningBoardCategory;
   isResourceInCategory: (resourceCd: string, category: GrindingPlanningBoardCategory) => boolean;
   isResourceInPlant?: (resourceCd: string) => boolean;
-  source?: { access: LoadRead; key: string; summaryKey: string; where: Prisma.Sql; inPlant: (cd: string) => boolean };
+  source?: { access: LoadRead; key: LoadKey; summaryKey: string; where: Prisma.Sql; inPlant: (cd: string) => boolean };
   cache?: {
     plant?: PlanningBoardPlant;
     scheduleSource?: GrindingPlanningBoardScheduleSource;
@@ -457,7 +457,12 @@ async function readBaseGrindingPlanningBoardLoadSummary(
   const source = params.source;
   if (source) {
     const summary = await source.access.get(source.key, source.summaryKey, cacheOnly,
-      () => readLoadSource(params.client, loadItemsSql({ dashboardId, rowPresenceCutoff: params.rowPresenceCutoff, leaderboardMaterializedBaseWhere: source.where })),
+      replacement => readLoadSource(params.client, loadItemsSql({
+        dashboardId, rowPresenceCutoff: params.rowPresenceCutoff,
+        leaderboardMaterializedBaseWhere: replacement
+          ? Prisma.sql`(${source.where}) AND ${loadSeibanSql(Prisma.sql`"CsvDashboardRow"."rowData"->>'FSEIBAN'`)} = ANY(${[...replacement.seibans]}::text[])`
+          : source.where
+      }), replacement),
       async data => {
         const rows = await loadAggregates(data, params.client, dashboardId, params.siteKey, new Set(params.excludedFseibans), source.inPlant);
         const resolved = resolveOpBarLoadAggregates(rows, resourceMinutes);

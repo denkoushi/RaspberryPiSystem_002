@@ -3,13 +3,16 @@ import type { GrindingPlanningBoardCategory, GrindingPlanningBoardLoadResponse }
 import { readAsOf } from './read-as-of.js';
 import type { readPlanningSnapshotGenerationDetails } from './state.js';
 import type { LeaderboardGenerationParts } from '../leaderboard/leaderboard-shell-snapshot-generation.js';
-import type { LoadSource } from './load-source.js';
+import { PRODUCTION_SCHEDULE_DASHBOARD_ID } from '../constants.js';
+import { SESSAKU_PIECE_GENERATION_COLUMNS, SESSAKU_PIECE_GENERATION_SELECT } from '../sessaku-pieces/piece-key.js';
+import { trimLoadSeiban, type LoadReplacement, type LoadSource } from './load-source.js';
 
 // One process-local source for readAsOf's singleton client and production dashboard.
 // Never publish a transaction's source or compact results until COMMIT succeeds.
 type Summaries = Record<GrindingPlanningBoardCategory, GrindingPlanningBoardLoadResponse>;
 type Entry = {
-  key: string;
+  key: LoadKey;
+  sets: PieceSets;
   created: number;
   source: LoadSource;
   summaries: Map<string, Summaries>;
@@ -18,7 +21,7 @@ const SOURCE_TTL_MS = 12 * 60 * 60 * 1000;
 let current: Entry | undefined;
 let order = 0;
 let published = 0;
-const pending = new Map<string, Promise<Entry | undefined>>();
+const pending = new Map<LoadKey, Promise<Entry | undefined>>();
 
 /** Counts and MAX("updatedAt") miss a commit older than the current maximum; every commit adds its own log rows. */
 export async function readLoadSourceChanges(client: Prisma.TransactionClient): Promise<string> {
@@ -39,11 +42,39 @@ export function loadSourceKey(generation: Awaited<ReturnType<typeof readPlanning
     if (g.rowsRevision != null) rows = [g.rowsRevision, g.progressCount, g.progressUpdatedAt,
       g.externalCompletionCount, g.externalCompletionUpdatedAt, g.orderSupplementCount, g.orderSupplementUpdatedAt];
   }
-  return JSON.stringify([rows, progress, rowPresenceKey, pieceSetFingerprint, changes]);
+  return { base: JSON.stringify([rows, progress, rowPresenceKey, changes]), pieceSetFingerprint };
+}
+
+export type LoadKey = ReturnType<typeof loadSourceKey>;
+type PieceSets = Awaited<ReturnType<typeof readPieceSets>>;
+
+async function readPieceSets(client: Prisma.TransactionClient) {
+  const rows = await client.productionScheduleSessakuPieceSet.findMany({
+    where: { csvDashboardId: PRODUCTION_SCHEDULE_DASHBOARD_ID },
+    select: SESSAKU_PIECE_GENERATION_SELECT
+  });
+  return new Map(rows.map(row => [row.id, row]));
+}
+
+// sourcePieceSetId と sourcePieceId の参照は同じ製番内で閉じるため、製番単位で差し替える。
+function changedSeibans(before: PieceSets, after: PieceSets) {
+  const changed = new Set<string>();
+  for (const [id, row] of before) {
+    const next = after.get(id);
+    if (!next || SESSAKU_PIECE_GENERATION_COLUMNS.some(column => row[column] !== next[column])) {
+      changed.add(trimLoadSeiban(row.fseiban));
+      if (next) changed.add(trimLoadSeiban(next.fseiban));
+    }
+  }
+  for (const [id, row] of after) {
+    if (!before.has(id)) changed.add(trimLoadSeiban(row.fseiban));
+  }
+  // The fingerprints differ, so finding no change means this comparison misses a column: read everything.
+  if (changed.size && !changed.has('') && changed.size <= 400) return changed;
 }
 
 export type LoadRead = {
-  get(key: string, summaryKey: string, cacheOnly: boolean, build: () => Promise<LoadSource>,
+  get(key: LoadKey, summaryKey: string, cacheOnly: boolean, build: (replacement?: LoadReplacement) => Promise<LoadSource>,
     summarize: (source: LoadSource) => Promise<Summaries>): Promise<Summaries | undefined>;
 };
 
@@ -55,25 +86,39 @@ export async function readWithLoadSource<T>(read: (client: Prisma.TransactionCli
   try {
     const result = await readAsOf(client => read(client, {
       async get(key, summaryKey, cacheOnly, build, summarize) {
-        if (current?.key === key && Date.now() - current.created < SOURCE_TTL_MS) {
-          entry = current;
-        }
-        if (!entry && !cacheOnly) {
-          const running = pending.get(key);
-          if (running) entry = await running;
+        const matches = (other: LoadKey) => other.base === key.base && other.pieceSetFingerprint === key.pieceSetFingerprint;
+        const fresh = (candidate: Entry) => Date.now() - candidate.created < SOURCE_TTL_MS;
+        let base = current?.key.base === key.base && fresh(current) ? current : undefined;
+        if (base && matches(base.key)) entry = base;
+        if (cacheOnly) return entry?.summaries.get(summaryKey);
+
+        // Only wait before registering. Another waiter may have claimed this key while we waited.
+        let waited = false;
+        while (!entry) {
+          const keys = [...pending.keys()];
+          const exact = keys.find(matches);
+          const running = exact ?? (!base && !waited && keys.find(other => other.base === key.base));
+          if (!running) break;
+          const result = await pending.get(running)!;
+          waited = true;
+          if (exact) entry = result;
+          base = result ?? base;
         }
         const hit = entry?.summaries.get(summaryKey);
-        if (hit || cacheOnly) return hit;
+        if (hit) return hit;
         if (!entry) {
-          if (!pending.has(key)) {
-            pending.set(key, new Promise<Entry | undefined>(resolve => {
-              finish = value => {
-                pending.delete(key);
-                resolve(value);
-              };
-            }));
-          }
-          entry = { key, created: Date.now(), source: await build(), summaries: new Map() };
+          pending.set(key, new Promise<Entry | undefined>(resolve => {
+            finish = value => {
+              pending.delete(key);
+              resolve(value);
+            };
+          }));
+          const now = Date.now();
+          const sets = await readPieceSets(client);
+          const seibans = base && fresh(base) && changedSeibans(base.sets, sets);
+          const replacement = base && seibans ? { source: base.source, seibans } : undefined;
+          const source = await build(replacement);
+          entry = { key, sets, created: replacement ? base!.created : now, source, summaries: new Map() };
         }
         const value = await summarize(entry.source);
         const summaries = entry.summaries;
