@@ -136,7 +136,7 @@ it('keeps the larger site after a smaller site adds a seiban', async () => {
   expect(next.source.rows.map(row => row.id)).toEqual(['A', 'B']);
 });
 
-it('expires five minutes from the original full read despite reuse and additions', async () => {
+it('expires one hour from the original full read despite reuse and additions', async () => {
   const clock = vi.spyOn(Date, 'now').mockReturnValue(0);
   try {
     (await prepare(1)).retain();
@@ -145,10 +145,10 @@ it('expires five minutes from the original full read despite reuse and additions
     const order = ['A', 'B', 'C'];
     clock.mockReturnValue(240_000);
     (await prepare(3, { order, selected: order })).retain();
-    clock.mockReturnValue(299_999);
+    clock.mockReturnValue(3_599_999);
     (await prepare(4)).retain();
     expect(readPlanningSource).toHaveBeenCalledTimes(2);
-    clock.mockReturnValue(300_000);
+    clock.mockReturnValue(3_600_000);
     await prepare(5, { order, selected: order });
     expect(readPlanningSource).toHaveBeenLastCalledWith(expect.objectContaining({ fseibans: order }));
   } finally {
