@@ -10,6 +10,7 @@ import * as repo from '../fkojunst-external-completion-sync.repository.js';
 import { FkojunstExternalCompletionSyncService } from '../fkojunst-external-completion-sync.service.js';
 
 vi.mock('../fkojunst-external-completion-sync.repository.js', () => ({
+  EXTERNAL_COMPLETION_TX_TIMEOUT_MS: 600_000,
   replaceAllWinnerExternalCompletionStatesFromMailSync: vi.fn(),
 }));
 

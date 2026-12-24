@@ -117,6 +117,10 @@ function winnerCompletionCtes(excludedResourceCds: string[]): Prisma.Sql {
 
 const PIECE_READ_SEIBANS = 100;
 
+// 状態メールの同期と、生産日程の取り込み後の作り直しで使う。どちらも状態の置き換えと外部完了の作り直しを同じ transaction で行う。
+// Pi5で約8万行の世代確認と全件置換に、分割した組の外部完了の作り直しが続く。途中で切ると全部を取り消してやり直し、鍵を持つ時間がかえって延びる(KB-458)。
+export const EXTERNAL_COMPLETION_TX_TIMEOUT_MS = 600_000;
+
 /**
  * FKOJUNST_Status の厳密一致 C/X と、付け替え先の C を外部完了に反映する。
  * 未完了の付け替え先も負荷集計用に保存する。手動完了は集計時に除外する。
