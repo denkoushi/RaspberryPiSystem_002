@@ -7454,6 +7454,22 @@ model ProductionScheduleMissingStandardHoursProcess {
   @@index([csvDashboardId, updatedAt], map: "PSMissingStandardHours_idx_generation")
 }
 
+model ProductionSchedulePlanningSourceChange {
+  xid            Unsupported("xid8") @default(dbgenerated("pg_current_xact_id()"))
+  source         String
+  fseiban        String
+  previousSeenAt DateTime?
+  recordedAt     DateTime            @default(dbgenerated("statement_timestamp()")) @db.Timestamptz(3)
+
+  @@id([xid, source, fseiban])
+  @@ignore
+}
+
+model ProductionSchedulePlanningSourceCleanup {
+  singleton      Boolean             @id @default(true)
+  deletedThrough Unsupported("xid8")
+}
+
 /// DB トリガー: この表に書くと、製番ボードの列の版(ProductionScheduleGrindingPlanningBoardLaneVersion)が進む。定義は migrations の 20261207120000_planning_board_lane_version から 20261208120000_planning_board_lane_version_a3 まで(関数 bump_planning_board_lane_versions、queue_planning_board_*)。
 model ProductionScheduleRowSeen {
   dataHash   String   @id
