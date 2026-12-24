@@ -82,8 +82,9 @@ export async function restoreLanes(client: Prisma.TransactionClient, siteKey: st
     const lane = orderedLane(current, tests.testBars, cd);
     const present = new Set(lane.flatMap(bar => positions.has(bar.itemId) ? [] : [bar.itemId]));
     const found = (id: string | null) => id === null || present.has(id);
-    // Without either neighbour the bar keeps its unanchored place: a conflict would repeat on every retry.
-    const anchored = new Map([...positions].filter(([, pos]) => found(pos.before) || found(pos.after)));
+    // Without any neighbour to stand next to, the bar keeps its unanchored place: a conflict would repeat on every retry.
+    const anchored = new Map([...positions].filter(([, pos]) => pos.before === null && pos.after === null
+      ? !present.size : found(pos.before) || found(pos.after)));
     const staying = lane.filter(bar => !anchored.has(bar.itemId));
     const indices = new Map(staying.map((bar, index) => [bar.itemId, index]));
     const slots = new Map<number, typeof lane>();
