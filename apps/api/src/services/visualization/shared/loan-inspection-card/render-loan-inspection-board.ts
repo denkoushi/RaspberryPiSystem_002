@@ -1,4 +1,4 @@
-import sharp from 'sharp';
+import { drawRaster } from '../../../signage/raster/raster.js';
 
 import type { RenderConfig, RenderOutput, TableVisualizationData, VisualizationData } from '../../visualization.types.js';
 import { createMd3Tokens } from '../../renderers/_design-system/index.js';
@@ -76,10 +76,9 @@ export async function renderLoanInspectionBoard(params: LoanInspectionBoardRende
   const split = darkSplitPane in config;
   const numColumns = split && splitNumColumns ? splitNumColumns : fullNumColumns;
   const rasterize = async (svg: string): Promise<RenderOutput> => {
-    const image = sharp(Buffer.from(svg));
     return split
-      ? { buffer: await image.png().toBuffer(), contentType: 'image/png' }
-      : { buffer: await image.jpeg({ quality: 90 }).toBuffer(), contentType: 'image/jpeg' };
+      ? { buffer: await drawRaster({ svg, format: 'png' }), contentType: 'image/png' }
+      : { buffer: await drawRaster({ svg, format: 'jpeg', quality: 90 }), contentType: 'image/jpeg' };
   };
 
   if (data.kind !== 'table') {

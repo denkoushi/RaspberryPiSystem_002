@@ -1,4 +1,4 @@
-import sharp from 'sharp';
+import { drawRaster } from './raster/raster.js';
 import { dark, darkBackground, darkDefs, darkFont, darkText } from '../visualization/shared/signage-dark.js';
 
 /** 暗い外枠で描く2分割の組み合わせ(左右どちらでもよい)。 */
@@ -28,5 +28,5 @@ export async function composeDarkSplit(panes: readonly Buffer[], width: number, 
     ${darkDefs()}${darkBackground()}${content}
     <line x1="${width / 2}" y1="${40 * scale}" x2="${width / 2}" y2="${height - 40 * scale}" stroke="#ffffff" stroke-opacity="0.08"/>
   </svg>`;
-  return sharp(Buffer.from(svg)).jpeg({ quality: 90 }).toBuffer();
+  return drawRaster({ svg, format: 'jpeg', quality: 90 });
 }
