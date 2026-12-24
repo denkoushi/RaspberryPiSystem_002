@@ -94,7 +94,18 @@ it.skipIf(!url || ['/', '/postgres', '/borrow_return', '/template1'].includes(ne
       await query();
       await db.productionScheduleExternalCompletion.update({ where: { csvDashboardRowId: target.csvDashboardRowId },
         data: { isExternallyCompleted: false, loadResourceCdFromFkojunstResourceSwap: '762' } });
-      await query();
+      let last = await query();
+      // A late commit of an older transaction changes neither the count nor MAX("updatedAt").
+      const { csvDashboardRowId } = target;
+      for (const late of [
+        () => db.$executeRaw`UPDATE "ProductionScheduleExternalCompletion" SET "loadResourceCdFromFkojunstResourceSwap" = '766' WHERE "csvDashboardRowId" = ${csvDashboardRowId}`,
+        () => db.$executeRaw`UPDATE "ProductionScheduleOrderSupplement" SET "plannedQuantity" = 24 WHERE "csvDashboardRowId" = ${csvDashboardRowId}`
+      ]) {
+        await late();
+        const next = await query();
+        expect(next).not.toEqual(last);
+        last = next;
+      }
       reads.mockClear();
       await override(rowKey, '763');
       const inherited = await query();

@@ -1435,7 +1435,8 @@ describe('grinding planning board service orchestration', () => {
           // The fixture rows are on a Mishima machine, so Sendai only proves the cache hit.
           if (plant === 'sendai') continue;
           const queries = mocks.prisma.$queryRaw.mock.calls.filter(([sql]) => !JSON.stringify(sql).includes('string_agg('));
-          expect(queries).toHaveLength(3);
+          // One of them reads the change log for the load source key.
+          expect(queries).toHaveLength(4);
           expect(queries.filter((query) => JSON.stringify(query).includes('ProductionScheduleMissingStandardHoursProcess'))).toHaveLength(1);
           expect(JSON.stringify(queries[0])).toContain('FSEZONO');
         }

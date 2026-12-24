@@ -1,4 +1,4 @@
-import type { Prisma } from '@prisma/client';
+import { Prisma } from '@prisma/client';
 import type { GrindingPlanningBoardCategory, GrindingPlanningBoardLoadResponse } from '@raspi-system/shared-types';
 import { readAsOf } from './read-as-of.js';
 import type { readPlanningSnapshotGenerationDetails } from './state.js';
@@ -14,12 +14,22 @@ type Entry = {
   source: LoadSource;
   summaries: Map<string, Summaries>;
 };
+const SOURCE_TTL_MS = 12 * 60 * 60 * 1000;
 let current: Entry | undefined;
 let order = 0;
 let published = 0;
 const pending = new Map<string, Promise<Entry | undefined>>();
 
-export function loadSourceKey(generation: Awaited<ReturnType<typeof readPlanningSnapshotGenerationDetails>>) {
+/** Counts and MAX("updatedAt") miss a commit older than the current maximum; every commit adds its own log rows. */
+export async function readLoadSourceChanges(client: Prisma.TransactionClient): Promise<string> {
+  const [row] = await client.$queryRaw<{ stamp: string }[]>(Prisma.sql`
+    SELECT COUNT(*)::text || ':' || COALESCE(SUM(hashtextextended("xid"::text || ':' || "source" || ':' || "fseiban", 0)), 0)::text AS stamp
+    FROM "ProductionSchedulePlanningSourceChange"
+    WHERE "source" IN ('ProductionScheduleExternalCompletion', 'ProductionScheduleOrderSupplement')`);
+  return row?.stamp ?? '';
+}
+
+export function loadSourceKey(generation: Awaited<ReturnType<typeof readPlanningSnapshotGenerationDetails>>, changes: string) {
   const { leaderboardGeneration, rowEditFingerprint, rowPresenceKey, pieceSetFingerprint } = generation.components;
   // Keep the first JSON number as text: the sum of hashes can exceed Number.MAX_SAFE_INTEGER.
   const progress = rowEditFingerprint.split(',', 1)[0];
@@ -29,7 +39,7 @@ export function loadSourceKey(generation: Awaited<ReturnType<typeof readPlanning
     if (g.rowsRevision != null) rows = [g.rowsRevision, g.progressCount, g.progressUpdatedAt,
       g.externalCompletionCount, g.externalCompletionUpdatedAt, g.orderSupplementCount, g.orderSupplementUpdatedAt];
   }
-  return JSON.stringify([rows, progress, rowPresenceKey, pieceSetFingerprint]);
+  return JSON.stringify([rows, progress, rowPresenceKey, pieceSetFingerprint, changes]);
 }
 
 export type LoadRead = {
@@ -45,7 +55,7 @@ export async function readWithLoadSource<T>(read: (client: Prisma.TransactionCli
   try {
     const result = await readAsOf(client => read(client, {
       async get(key, summaryKey, cacheOnly, build, summarize) {
-        if (current?.key === key && Date.now() - current.created < 43_200_000) {
+        if (current?.key === key && Date.now() - current.created < SOURCE_TTL_MS) {
           entry = current;
         }
         if (!entry && !cacheOnly) {

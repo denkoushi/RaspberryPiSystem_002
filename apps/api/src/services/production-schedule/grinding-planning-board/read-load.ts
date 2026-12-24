@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { env } from '../../../config/env.js';
-import { loadSourceKey, readWithLoadSource, type LoadRead } from './load-source-cache.js';
+import { loadSourceKey, readLoadSourceChanges, readWithLoadSource, type LoadRead } from './load-source-cache.js';
 import { readScheduleRowPresence } from '../schedule-row-presence.service.js';
 import { readScheduleSourceExcludedFseibans, withScheduleSourceWhere } from './schedule-source.js';
 import { getGrindingPlanningBoardResourceMinutes } from '../grinding-planning-board-resource-minutes.service.js';
@@ -68,10 +68,10 @@ async function readPlanningLoad(client: Prisma.TransactionClient, params: Parame
   const plantScope = planningPlantScope(sendai, params.plant);
   const plant = plantScope.where();
   const source = access && {
-    access, where, key: loadSourceKey(generationBeforeRead),
+    access, where, key: loadSourceKey(generationBeforeRead, await readLoadSourceChanges(client)),
     summaryKey: createHash('sha256').update(JSON.stringify([params.siteKey, generationBefore,
       plant.values, policy, excludedFseibans, resourceMinutes])).digest('hex'),
-    inPlant: (code: string) => sendai.has(code) === (params.plant === 'sendai')
+    inPlant: plantScope.includes
   };
   const summary = await perf.measure('loadSummary', () => readGrindingPlanningBoardLoadSummary({
     source, resourceMinutes, rowPresenceCutoff: loadPresence.cutoff,
