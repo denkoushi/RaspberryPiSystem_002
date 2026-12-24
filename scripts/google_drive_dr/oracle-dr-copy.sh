@@ -58,10 +58,12 @@ export RCLONE_CONFIG_ORACLE_CONFIG_PROFILE=DEFAULT
 work=$(mktemp -d) || fail "could not create a work directory"
 trap 'rm -rf "$work"' EXIT
 
+EXCLUDE=(--exclude "locks/**")
+
 # Prints "<bytes> <path>" for each current file.
 list_files() {
   "$RCLONE" --config "$CONF" lsf --recursive --files-only --format sp --separator " " \
-    --exclude "locks/**" --fast-list --oos-no-check-bucket "$1"
+    "${EXCLUDE[@]}" --fast-list --oos-no-check-bucket "$1"
 }
 
 # Decide what to delete before copying, so that new files cannot hide how much has disappeared.
@@ -88,22 +90,18 @@ PY
 read -r source_count source_bytes bucket_count bucket_bytes gone_count gone_bytes <<<"$totals"
 
 [[ "$source_bytes" -le "$MAX_BYTES" ]] || fail "source uses $source_bytes bytes (limit $MAX_BYTES); nothing was copied"
-refused=""
+# Copy nothing either: new files would lower the share, so the next night would delete without a check.
 if [[ $((gone_count * 100)) -gt $((bucket_count * MAX_DELETE_PERCENT)) ||
   $((gone_bytes * 100)) -gt $((bucket_bytes * MAX_DELETE_PERCENT)) ]]; then
-  refused="$gone_count of $bucket_count files ($gone_bytes of $bucket_bytes bytes) are gone from the source, over $MAX_DELETE_PERCENT%"
-  # Without the cleanup, a bucket that is too large would keep growing every night.
-  [[ "$bucket_bytes" -le "$MAX_BYTES" ]] ||
-    fail "$refused, and the Oracle bucket uses $bucket_bytes bytes (limit $MAX_BYTES); nothing was copied or deleted"
+  fail "$gone_count of $bucket_count files ($gone_bytes of $bucket_bytes bytes) are gone from the source, over $MAX_DELETE_PERCENT%; nothing was copied or deleted"
 fi
 
-"$RCLONE" --config "$CONF" copy "$SRC" "$DEST" --exclude "locks/**" --immutable --size-only \
+"$RCLONE" --config "$CONF" copy "$SRC" "$DEST" "${EXCLUDE[@]}" --immutable --size-only \
   --fast-list --oos-no-check-bucket --transfers 4 --checkers 4 --retries 3 --stats-one-line -v \
   || fail "Oracle copy failed"
-"$RCLONE" --config "$CONF" check "$SRC" "$DEST" --one-way --size-only --exclude "locks/**" \
+"$RCLONE" --config "$CONF" check "$SRC" "$DEST" --one-way --size-only "${EXCLUDE[@]}" \
   --fast-list --oos-no-check-bucket || fail "Oracle copy verification failed"
 
-[[ -z "$refused" ]] || fail "$refused; nothing was deleted"
 if [[ "$gone_count" -gt 0 ]]; then
   "$RCLONE" --config "$CONF" delete "$DEST" --files-from-raw "$work/gone" --max-delete "$gone_count" \
     --oos-no-check-bucket --checkers 4 --retries 3 --stats-one-line -v || fail "Oracle cleanup failed"

@@ -45,7 +45,11 @@ if command == "lsf" and "--recursive" in args:
     side = "SOURCE" if args[-1].startswith("google-drive:") else "BUCKET"
     if os.environ.get("FAIL_LIST") == side:
         sys.exit(1)
-    print(os.environ.get(f"{side}_FILES", "60 data/a b\n40 data/c"))
+    state = os.environ.get("BUCKET_STATE")
+    if side == "BUCKET" and state:
+        print(Path(state).read_text(), end="")
+    else:
+        print(os.environ.get(f"{side}_FILES", "60 data/a b\n40 data/c"))
 elif command == "lsf":
     if not os.environ.get("NO_SOURCE_CONFIG"):
         print("config")
@@ -53,6 +57,10 @@ elif command == "lsf":
 elif command == "check":
     sys.exit(1 if os.environ.get("FAIL_CHECK") else 0)
 elif command == "copy":
+    if state := os.environ.get("BUCKET_STATE"):
+        old = Path(state).read_text().splitlines()
+        new = [line for line in os.environ["SOURCE_FILES"].splitlines() if line not in old]
+        Path(state).write_text("".join(f"{line}\n" for line in old + new))
     sys.exit(1 if os.environ.get("FAIL_COPY") else 0)
 elif command == "delete":
     listed = args[args.index("--files-from-raw") + 1]
@@ -179,13 +187,18 @@ class OracleDrCopyTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertEqual(records[-1][0], "delete")
 
-    def test_new_files_do_not_hide_a_large_deletion(self) -> None:
-        result, records = self.run_copy(
-            SOURCE_FILES="40 a\n60 new-1\n60 new-2", BUCKET_FILES="40 a\n60 old",
-        )
-        self.assertNotEqual(result.returncode, 0)
-        self.assertIn("over 40%; nothing was deleted", result.stdout)
-        self.assertEqual(records[-1][0], "check")
+    def test_a_large_deletion_stays_blocked_on_the_next_night(self) -> None:
+        state = self.calls.with_name("bucket-state")
+        state.write_text("40 a\n60 old\n", encoding="utf-8")
+        nights = [
+            self.run_copy(SOURCE_FILES="40 a\n60 new-1\n60 new-2", BUCKET_STATE=str(state))
+            for _ in range(2)
+        ]
+        self.assertNotIn(0, [result.returncode for result, _ in nights], nights[1][0].stdout)
+        self.assertEqual([records[-1][0] for _, records in nights], ["lsf", "lsf"])
+        self.assertEqual(state.read_text(encoding="utf-8"), "40 a\n60 old\n")
+        for result, _ in nights:
+            self.assertIn("over 40%; nothing was copied or deleted", result.stdout)
 
     def test_a_checked_large_deletion_can_be_allowed_for_one_run(self) -> None:
         files = {"SOURCE_FILES": "40 a", "BUCKET_FILES": "40 a\n60 old"}
@@ -231,8 +244,8 @@ class OracleDrCopyTests(unittest.TestCase):
             ({"BUCKET_FILES": "broken"}, "could not compare the source", listed),
             ({"FAIL_COPY": "1"}, "Oracle copy failed", [*listed, "copy"]),
             ({"FAIL_CHECK": "1"}, "Oracle copy verification failed", copied),
-            ({"SOURCE_FILES": "90 a", "BUCKET_FILES": "90 a\n5 b\n5 c"}, "over 40%; nothing was deleted", copied),
-            ({"SOURCE_FILES": "59 a\n0 b", "BUCKET_FILES": "59 a\n0 b\n41 c"}, "over 40%; nothing was deleted", copied),
+            ({"SOURCE_FILES": "90 a", "BUCKET_FILES": "90 a\n5 b\n5 c"}, "over 40%; nothing was copied or deleted", listed),
+            ({"SOURCE_FILES": "59 a\n0 b", "BUCKET_FILES": "59 a\n0 b\n41 c"}, "over 40%; nothing was copied or deleted", listed),
             ({"SOURCE_FILES": "90 a", "BUCKET_FILES": "90 a\n0 b\n5 c", "ORACLE_DR_MAX_DELETE_PERCENT": "70",
               "FAIL_DELETE": "1"}, "Oracle cleanup failed", [*copied, "delete"]),
             ({"BACKUP_STATE": "active"}, "Google Drive DR backup is running", []),
@@ -240,7 +253,6 @@ class OracleDrCopyTests(unittest.TestCase):
             ({"BACKUP_STATE": "deactivating"}, "Google Drive DR backup is running", []),
             ({"FAIL_SYSTEMCTL": "1"}, "could not read Google Drive DR backup state", []),
             ({"SOURCE_FILES": f"{too_large} a"}, "nothing was copied", listed),
-            ({"SOURCE_FILES": "1 a", "BUCKET_FILES": f"1 a\n{too_large} b"}, "nothing was copied or deleted", listed),
         ]
         for overrides, message, commands in cases:
             with self.subTest(overrides=overrides):

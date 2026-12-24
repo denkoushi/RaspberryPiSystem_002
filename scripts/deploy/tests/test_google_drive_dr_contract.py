@@ -395,7 +395,7 @@ class GoogleDriveDisasterRecoveryContractTests(unittest.TestCase):
         commands = re.findall(r'"\$RCLONE"\s+--config\s+"\$CONF"\s+(\w+)', script)
         self.assertEqual(commands, ["lsf", "lsf", "copy", "check", "delete"])
         self.assertNotRegex(script, r"\b(?:sync|purge|move|deletefile)\b")
-        self.assertLess(script.index("nothing was deleted"), script.index('delete "$DEST"'))
+        self.assertLess(script.index("nothing was copied or deleted"), script.index('copy "$SRC"'))
         self.assertIn('delete "$DEST" --files-from-raw "$work/gone" --max-delete "$gone_count"', script)
         for flag in ('--immutable', '--exclude "locks/**"', '--oos-no-check-bucket', '--fast-list'):
             self.assertIn(flag, script)
