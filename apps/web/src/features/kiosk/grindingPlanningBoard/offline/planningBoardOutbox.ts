@@ -8,6 +8,7 @@ import { acceptSettings, isMinutesWrite, isSettings, overlaps, projectGroups, sa
 import { acceptAdvanced, pruneTestBars, projectAdvanced, resolveAliases, sameItemExceptRank, type AdvancedData } from './planningBoardOutboxTestBars';
 import { jstArrivalDate, project, sameScope, scopeKey, type BaseQuery, type Confirmed } from './planningBoardProjection';
 import { MAX_REBUILDS, stamp, operationTime, readTimes, reportDecision, type Decision, resolveBoardOperation } from './planningBoardResolution';
+import { rememberMovedRanks, rewriteRestoreRanks, type MovedRanks } from './planningBoardRestoreRanks';
 import { applyAlternateOrder, applyChecks, applySeibanOrder, checkChanges } from './planningBoardSeibanEdits';
 import { readOrStartOver } from './planningBoardStoredRead';
 
@@ -192,7 +193,7 @@ function advance(next: Operation, prior: Operation, result: Result, base: Board,
   next.updatedAt = Date.now();
 }
 
-export type OutboxData = PieceData & AdvancedData & { resourceCapacity?: Record<string, Capacity & { siteKey?: string }>; sameModelResourceGroups?: Record<string, Groups>; originals?: Record<number, Board>; decisions?: Decision[]; sequence: number; operations: Operation[]; bases: Record<string, Board>; baseQueries?: Record<string, BaseQuery> };
+export type OutboxData = PieceData & AdvancedData & { movedRanks?: Record<string, MovedRanks>; resourceCapacity?: Record<string, Capacity & { siteKey?: string }>; sameModelResourceGroups?: Record<string, Groups>; originals?: Record<number, Board>; decisions?: Decision[]; sequence: number; operations: Operation[]; bases: Record<string, Board>; baseQueries?: Record<string, BaseQuery> };
 type PairParts = Array<{ partName: string; partCode: string }>;
 interface OutboxDB extends DBSchema {
   devices: { key: string; value: OutboxData | PairParts };
@@ -346,6 +347,7 @@ export function createPlanningBoardOutbox(devicePartition: string, options: {
         } else delete data.baseQueries?.[key];
       }
       data.operations.push(op);
+      rewriteRestoreRanks(data);
     });
   }
   async function replay(): Promise<void> {
@@ -420,6 +422,7 @@ export function createPlanningBoardOutbox(devicePartition: string, options: {
               d.operations = d.operations.filter(o => o !== current);
               remember(d, log);
             }
+            rewriteRestoreRanks(d);
           });
           if (!retry) { reportDecision(log); continue; }
           op = data.operations.find(o => o.sequence === sequence)!;
@@ -482,6 +485,7 @@ export function createPlanningBoardOutbox(devicePartition: string, options: {
           if (log) remember(d, log);
           delete d.originals?.[sequence];
           const base = d.bases[key];
+          rememberMovedRanks(d, op, base);
           if (op.operationType === 'resource-minutes/value') {
             const stale = (d.staleBoardParts ??= {})[op.siteKey] ??= {};
             stale[op.payload.fhincd.trim()] = ++d.sequence;
@@ -544,6 +548,7 @@ export function createPlanningBoardOutbox(devicePartition: string, options: {
           const timing = op.operationType === 'mount-timing' && result.countingStartedAt
             ? { from: op.payload.countingStartedAt, to: result.countingStartedAt } : undefined;
           for (const next of d.operations) if (next.sequence > op.sequence) advance(next, op, result, base, timing);
+          rewriteRestoreRanks(d);
         });
         if (log) reportDecision(log);
       }

@@ -4,6 +4,7 @@ import { describe, expect, it, vi } from 'vitest';
 
 import { productionFixture } from './__perf__/fixture';
 import { useDueSortHarness } from './__perf__/harness';
+import * as offline from './offline/planningBoardOfflineContext';
 import { resolveGrindingPlanningBoardResource, sortGrindingPlanningBoardItems } from './sortGrindingPlanningBoardItems';
 
 import type { OrderPreview } from './planningBoardPageModel';
@@ -191,6 +192,23 @@ describe('gantt atomic resource move', () => {
       });
     } };
   }
+  it('links the local undo to the move saved in history', () => {
+    const useOffline = offline.usePlanningBoardOffline;
+    const spy = vi.spyOn(offline, 'usePlanningBoardOffline').mockImplementation(() => ({
+      ...useOffline(), localOperationEnabled: true
+    }));
+    try {
+      const enqueueWrite = vi.fn((write: PlanningBoardWrite) => { write.onSaved?.({}, new Map()); return true; });
+      const h = moveSetup({ enqueueWrite });
+      act(() => h.result.current.page.moveResourceInGantt(h.fixture.items[0]!, '301', h.fixture.items[1]!, 'before'));
+      const request = enqueueWrite.mock.calls[0]![0].localRequest;
+      if (request?.operationType !== 'resource-move') throw new Error();
+      expect(request.moveKey).toEqual(expect.any(String));
+      act(() => h.result.current.page.undoResourceOrder());
+      expect(h.enqueueOverrides.mock.calls[0]![5]?.restoresMove).toBe(request.moveKey);
+      h.unmount();
+    } finally { spy.mockRestore(); }
+  });
   it('sends one move, optimistically ranks the destination, and records undo history on success', async () => {
     const h = moveSetup();
     const item = h.fixture.items[0]!, target = h.fixture.items[1]!;

@@ -78,7 +78,7 @@ type Options = {
   enqueueOverrides: (
     originals: readonly GrindingPlanningBoardItem[], requests: GrindingPlanningBoardOverrideItemRequest[],
     label: string, onFailed?: (error: unknown) => void, snapshot?: Pick<GrindingPlanningBoardResponse, 'sourceRevision' | 'laneRevisions'>,
-    orderAction?: { onSaved: (result?: PlanningBoardWriteResult, sentLanes?: ReadonlyMap<string, string>) => void | false },
+    orderAction?: { moveKey?: string; restoresMove?: string; onSaved: (result?: PlanningBoardWriteResult, sentLanes?: ReadonlyMap<string, string>) => void | false },
     onSaved?: () => void, onDiscarded?: () => void
   ) => boolean;
   setResourceOrderHistory: Dispatch<SetStateAction<ResourceOrderHistory[]>>;
@@ -291,7 +291,8 @@ export function usePlanningBoardPageGantt({ localBase,
     const movedItem = applyOptimisticOverride(item, request);
     lane.splice(target ? before[1]!.itemIds.indexOf(target.itemId) + Number(placement === 'after') : lane.length, 0, movedItem);
     const order = sameBand ? droppedOrder(targetResource, lane, movedItem, before[0]!) : null;
-    const rememberMove = () => setResourceOrderHistory((history) => appendResourceOrderHistory(history, { id, scope: historyScope, orders: before,
+    const moveKey = localOperationEnabled ? crypto.randomUUID() : undefined;
+    const rememberMove = () => setResourceOrderHistory((history) => appendResourceOrderHistory(history, { id, moveKey, scope: historyScope, orders: before,
       shelfItemId: fromShelf ? item.itemId : undefined, restoreResources: [resourceRestore(item, previousResource, before[0]!.itemIds.length > limit(before[0]!.resourceCd))] }));
     if (order && !tests.bars.some((bar) => bar.resourceCd === targetResource && !bar.isCompleted && !bar.deletedAt)) {
       const byId = new Map(currentItemsRef.current.map((candidate) => [candidate.itemId, candidate]));
@@ -302,7 +303,7 @@ export function usePlanningBoardPageGantt({ localBase,
       const ranks = new Map(proposed.map((itemId, index) => [itemId, index + 1]));
       enqueueWrite({ skipBoardRefresh: bulkReady && !localOperationEnabled &&
         !tests.bars.some(bar => !bar.deletedAt && (bar.resourceCd === previousResource || bar.resourceCd === targetResource)),
-        localRequest: { operationType: 'resource-move', payload: { scheduleSource, sourceRevision,
+        localRequest: { operationType: 'resource-move', moveKey, payload: { scheduleSource, sourceRevision,
         move: { ...request, expectedMountedResourceCd: seen.mountedResourceCd ?? null },
         items: members.map(member => ({ itemId: member!.itemId, itemRevision: member!.itemRevision, overrideVersion: member!.version, ...pinChange(order, member!.itemId) }))
       } }, label: '資源CD', laneResources: [resolveGrindingPlanningBoardResource(item, 'alternate'), targetResource], successLabel: '資源CDと順番', itemIds: proposed,
@@ -330,7 +331,7 @@ export function usePlanningBoardPageGantt({ localBase,
       reported = true;
       notify('資源CDは変更済み、順番は未保存', 'error');
     };
-    enqueueOverrides([item], [request], '資源CD', undefined, undefined, { onSaved: (saved, sentLanes) => {
+    enqueueOverrides([item], [request], '資源CD', undefined, undefined, { moveKey, onSaved: (saved, sentLanes) => {
       if (!order || fromShelf) rememberMove();
       if (!order) return;
       order.arrivedIds = [item.itemId];
@@ -455,7 +456,7 @@ export function usePlanningBoardPageGantt({ localBase,
       if (resources.some(resource => fullProposal[resource]!.length > limit(resource, preview.laneRevisions)) || changes.length > overrideLimit) {
         notify(`並べ替える対象は資源ごとに${changes.length > overrideLimit ? overrideLimit : resourceOrderLimit(preview.laneRevisions, ...resources)}件までです。表示を確認してください。`, 'error'); return;
       }
-      const members = originals as GrindingPlanningBoardItem[];
+      const members = originals as GrindingPlanningBoardItem[], moveKey = localOperationEnabled ? crypto.randomUUID() : undefined;
       const requests = members.map((item, index) => ({ itemId: item.itemId, itemRevision: item.itemRevision,
         overrideVersion: item.version, resourceCd: changes[index]!.resourceCd }));
       let reported = false;
@@ -465,8 +466,8 @@ export function usePlanningBoardPageGantt({ localBase,
         reported = true;
         notify('資源CDは変更済み、順番は未保存', 'error');
       };
-      if (!enqueueOverrides(members, requests, '資源CDと並べ替え', () => setOrderPreview(null), preview, { onSaved: (saved, sentLanes) => {
-        setResourceOrderHistory(history => appendResourceOrderHistory(history, { id, scope: historyScope, orders: before,
+      if (!enqueueOverrides(members, requests, '資源CDと並べ替え', () => setOrderPreview(null), preview, { moveKey, onSaved: (saved, sentLanes) => {
+        setResourceOrderHistory(history => appendResourceOrderHistory(history, { id, moveKey, scope: historyScope, orders: before,
           restoreResources: changes.map((change, i) => resourceRestore(members[i]!, change.previousResourceCd)) }));
         const orderResources = resources.filter(resource => fullProposal[resource]!.length);
         const savedRevisions = resources.map(resource => [resource, localOperationEnabled ? preview.laneRevisions?.[resource] : movedLaneRevision(resource, saved, sentLanes)] as const);
@@ -546,7 +547,7 @@ export function usePlanningBoardPageGantt({ localBase,
       }
       const requests = items.map(item => resourceRestoreRequest(restores.get(item.itemId)!, item));
       const restored = shelf && (lanesByRank.size || shelf.order.itemIds.length > limit(shelf.order.resourceCd)) ? shelf.onSaved : () => setResourceOrderHistory((history) => forgetRestoredResources(history, previous.id, lanesByRank));
-      if (!enqueueOverrides(items, requests, '資源CDを戻す', undefined, undefined, { onSaved: pin ? () => {} : restored })) return;
+      if (!enqueueOverrides(items, requests, '資源CDを戻す', undefined, undefined, { restoresMove: previous.moveKey, onSaved: pin ? () => {} : restored })) return;
       const pinItem = pin && items.find(item => item.itemId === pin.itemId);
       if (pinItem) enqueuePin(pinItem, pin.pinned, restored);
       const byId = new Map(requests.map(request => [request.itemId, request]));

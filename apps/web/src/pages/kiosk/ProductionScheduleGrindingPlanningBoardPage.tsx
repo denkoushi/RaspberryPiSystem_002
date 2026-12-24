@@ -353,7 +353,7 @@ export function PlanningBoardPage() {
 
   const enqueueOverrides = useCallback((
     originals: readonly GrindingPlanningBoardItem[], requests: GrindingPlanningBoardOverrideItemRequest[],
-    label: string, onFailed?: (error: unknown) => void, snapshot?: Pick<GrindingPlanningBoardResponse, 'sourceRevision' | 'laneRevisions'>, orderAction?: { onSaved: () => void }, onSaved?: () => void, onDiscarded?: () => void
+    label: string, onFailed?: (error: unknown) => void, snapshot?: Pick<GrindingPlanningBoardResponse, 'sourceRevision' | 'laneRevisions'>, orderAction?: { moveKey?: string; restoresMove?: string; onSaved: () => void }, onSaved?: () => void, onDiscarded?: () => void
   ) => {
     if (!gate.attemptLocal()) return false; if (writeBlocked || originals.some((item) => item.standardHoursMissing || hasPendingSeiban(item.fseiban, true))) return false;
     if (requests.some((request) => {
@@ -365,7 +365,8 @@ export function PlanningBoardPage() {
     const patches = new Map(requests.map((request) => [request.itemId, request]));
     const moveResources = planningBoardOverrideResources(originals, patches);
     return enqueueWrite({
-      localRequest: { operationType: 'overrides', payload: { sourceRevision: snapshot?.sourceRevision ?? sourceRevision, items: seenRequests } },
+      localRequest: { operationType: 'overrides', moveKey: orderAction?.moveKey, restoresMove: orderAction?.restoresMove,
+        payload: { sourceRevision: snapshot?.sourceRevision ?? sourceRevision, items: seenRequests } },
       label, itemIds: originals.map((item) => item.itemId), seibans: [...new Set(originals.map((item) => item.fseiban))],
       laneResources: moveResources, laneBaseline: snapshot?.laneRevisions, order: Boolean(orderAction), onDiscarded, onSaved: onSaved ?? orderAction?.onSaved,
       apply: (display) => ({ ...display, items: display.items.map((item) => {

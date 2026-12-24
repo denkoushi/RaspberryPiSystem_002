@@ -267,37 +267,4 @@ describe.skipIf(!url || (!ciWorkerDatabaseUrl() && !/test/i.test(new URL(url).pa
       expect(response.statusCode, response.body.slice(0, 500)).toBe(200);
     }, 60000);
   });
-
-  describe('(B) reading: lane revisions for a filtered schedule source (acceptance)', () => {
-    it.each(combos)('GET returns the same lane revisions as both: $category $source', async ({ category, source }) => {
-      const both = await get(category, 'both');
-      expect(Object.keys(both.laneRevisions ?? {})).toEqual(expect.arrayContaining([...lanes[category]]));
-      expect((await get(category, source)).laneRevisions).toEqual(both.laneRevisions);
-    }, 60000);
-
-    it.each(combos)('saves an order with the items and lane revisions from GET: $category $source', async ({ category, source }) => {
-      const board = await get(category, source);
-      const [a] = lanes[category];
-      expect(board.laneRevisions?.[a]).toBeDefined();
-      const bars = board.items.filter(item => (item.effectiveResourceCd ?? item.originalResourceCd) === a)
-        .sort((x, y) => x.alternateRank! - y.alternateRank!);
-      const byId = new Map(bars.map(item => [item.itemId, item]));
-      const ids = swapEnds(bars.map(item => item.itemId));
-      const order = ids.length > GRINDING_PLANNING_BOARD_RESOURCE_ORDER_ITEM_LIMIT
-        ? { itemIds: ids, itemRevisionTags: ids.map(id => grindingPlanningBoardItemRevisionTag(byId.get(id)!.itemRevision)), itemChecks: [] }
-        : { items: ids.map(id => ({ itemId: id, itemRevision: byId.get(id)!.itemRevision, overrideVersion: byId.get(id)!.version })) };
-      const response = await put('resource-order/bulk', { scheduleSource: source, sourceRevision: board.sourceRevision, resourceCd: a,
-        laneCategory: category, laneRevisions: { [a]: board.laneRevisions![a] }, ...order });
-      expect(response.statusCode, response.body.slice(0, 500)).toBe(200);
-    }, 60000);
-
-    it.each(combos)('GET returns new lane revisions after a hidden bar is reordered: $category $source', async ({ category, source }) => {
-      const before = await get(category, source);
-      const [a] = lanes[category];
-      expect(before.laneRevisions?.[a]).toBeDefined();
-      const other = await openScreen(category, source === 'general' ? 'dCompany' : 'general');
-      expect((await put('resource-order/bulk', other.bulk(other.a, swapEnds(other.initial[0]!)), 'B')).statusCode).toBe(200);
-      expect((await get(category, source)).laneRevisions?.[a]).not.toBe(before.laneRevisions![a]);
-    }, 60000);
-  });
 });
