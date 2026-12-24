@@ -224,6 +224,15 @@ export async function carryOverSupersededOrderData(
         FROM ${idPairs(o, t)}
         WHERE EXISTS (SELECT 1 FROM "ProductionScheduleProgress" p WHERE p."csvDashboardRowId" = m."old_id")
           AND NOT EXISTS (SELECT 1 FROM "ProductionScheduleProgress" x WHERE x."csvDashboardRowId" = m."target_id")
+          -- A split target derives its completion from its pieces and may have no progress row while incomplete.
+          AND NOT EXISTS (
+            SELECT 1 FROM "CsvDashboardRow" t
+            JOIN "ProductionScheduleSessakuPieceSet" x ON x."csvDashboardId" = t."csvDashboardId"
+              AND x."fseiban" = COALESCE(t."rowData"->>'FSEIBAN', '') AND x."fhincd" = COALESCE(t."rowData"->>'FHINCD', '')
+              AND x."fsigencd" = COALESCE(t."rowData"->>'FSIGENCD', '') AND x."fkojun" = COALESCE(t."rowData"->>'FKOJUN', '')
+              AND x."productNo" = COALESCE(t."rowData"->>'ProductNo', '')
+            WHERE t."id" = m."target_id" AND (x."sourcePieceSetId" IS NULL
+              OR EXISTS (SELECT 1 FROM "ProductionScheduleSessakuPiece" p WHERE p."pieceSetId" = x."id")))
         ORDER BY m."target_id", m."ord"
       )
       UPDATE "ProductionScheduleProgress" p SET "csvDashboardRowId" = c."target_id", "updatedAt" = NOW()

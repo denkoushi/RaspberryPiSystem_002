@@ -34,7 +34,7 @@ import { resolveSeibanMachineDisplayNamesBatched } from '../seiban-machine-displ
 import { planningPlantScope, resolveFirstProcessState, type PlanningBoardPlant, DEFAULT_PAGE_SIZE, MAX_PAGE_SIZE, asRowData, isCategoryResource, progressMapToRecord, type CurrentProjection, type DbClient, type PlanningSnapshotPayload, type PlanningSource, type PlanningState, type ReusablePlanningPayload, type RowDetail, type WinnerRow, uniqueFseibans, valueAsString } from './shared.js';
 import { attachPlanningBoardCompletionBlinks, readUndismissedMountSeibans } from './mount-write.js';
 import { readOverrides, readPlanningResourceCandidates, readRanks } from './source.js';
-import { preparePlanningSource, readMovedSource } from './planning-source-cache.js';
+import { preparePlanningSource, readMovedSource, canReuseRowsAcross } from './planning-source-cache.js';
 import { planningGenerationKeyIgnoringScheduleImport } from './generation-compare.js';
 import { createBuildLimiter, createPayloadBuildQueue } from './payload-build-queue.js';
 import { MAX_REUSABLE_PLANNING_PAYLOADS, REUSABLE_PLANNING_PAYLOAD_TTL_MS, boardRevision, fallbackPlanningSnapshotStore, getOrCreateState, isPlanningSnapshotPayload, isPlanningStateAlignedWithGeneration, isSamePlanningGenerationIgnoringScheduleImport, readPlanningSnapshotGenerationDetails, readPlanningLoadGenerationToken, readPlanningSnapshotGenerationToken, reusablePlanningPayloads, stateOrder } from './state.js';
@@ -236,6 +236,8 @@ async function buildPlanningPayload(context: PlanningPayloadContext): Promise<{ 
   })) : { load: [], unknownRequiredMinutesCount: 0 }]);
   const resources = plantScope.resources(params.category, projection.policy);
   const generation = await perf.measure('generationAfter', () => readPlanningSnapshotGenerationToken(params.siteKey, pieceScope));
+  // Keep the rows even when this build is rejected: a split or move that landed meanwhile did not touch them.
+  if (canReuseRowsAcross(generationBeforeRead.generationToken, generation)) prepared.retain();
   if (!isSamePlanningGenerationIgnoringScheduleImport(generationBeforeRead.generationToken, generation)) throw new ApiError(409, '一覧の元データが更新されています。再読み込みしてください', undefined, 'STALE_PLANNING_BOARD_SNAPSHOT');
   const drifted = generation !== generationBeforeRead.generationToken;
   const orderedIds = filtered.map((item) => item.itemId);
@@ -256,7 +258,6 @@ async function buildPlanningPayload(context: PlanningPayloadContext): Promise<{ 
       return process ? [[cd, process]] : [];
     }))
   };
-  if (!drifted) prepared.retain();
   return { orderedIds, payload, drifted };
 }
 

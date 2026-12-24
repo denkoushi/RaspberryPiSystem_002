@@ -1551,10 +1551,13 @@ describe('grinding planning board service orchestration', () => {
       await new Promise<void>((resolve) => setImmediate(resolve));
       pause.release();
       expect(JSON.stringify(await before)).toContain('Machine A');
-      expect(JSON.stringify(await after)).toContain('Machine B');
-      expect(mocks.resolveSeibanMachineDisplayNamesBatched).toHaveBeenCalledTimes(2);
-      expect(JSON.stringify(await getGrindingPlanningBoard(params))).toContain('Machine B');
-      expect(mocks.resolveSeibanMachineDisplayNamesBatched).toHaveBeenCalledTimes(2);
+      // A completion leaves the rows and names of the running build usable, so only its pieces are read again.
+      const [name, sourceReads] = change === 'completion' ? ['Machine A', 1] : ['Machine B', 2];
+      expect(JSON.stringify(await after)).toContain(name);
+      expect(mocks.projectGrindingPlanningBoard).toHaveBeenCalledTimes(2);
+      expect(JSON.stringify(await getGrindingPlanningBoard(params))).toContain(name);
+      expect(mocks.projectGrindingPlanningBoard).toHaveBeenCalledTimes(2);
+      expect(mocks.resolveSeibanMachineDisplayNamesBatched).toHaveBeenCalledTimes(sourceReads);
     });
 
     it('retries a rejected shared build once and removes the failed in-flight entry', async () => {
@@ -1577,6 +1580,19 @@ describe('grinding planning board service orchestration', () => {
       changeGeneration();
       pause.release();
       for (const read of await reads) expect(read).toMatchObject({ status: 'rejected', reason: { statusCode: 409, code: 'STALE_PLANNING_BOARD_SNAPSHOT' } });
+      expect(mocks.resolveSeibanMachineDisplayNamesBatched).toHaveBeenCalledTimes(1);
+    });
+
+    it('keeps the rows of a build rejected by a change that did not touch them', async () => {
+      mocks.readGrindingPlanningBoardSnapshotGenerationToken.mockResolvedValue(JSON.stringify({ rowsRevision: '1' }));
+      const params = { ...request, snapshotStore: createStore(), includeLoad: false };
+      const pause = pauseMachineNames();
+      const read = getGrindingPlanningBoard(params);
+      await pause.entered;
+      changeGeneration();
+      pause.release();
+      await expect(read).rejects.toMatchObject({ statusCode: 409 });
+      await getGrindingPlanningBoard(params);
       expect(mocks.resolveSeibanMachineDisplayNamesBatched).toHaveBeenCalledTimes(1);
     });
 

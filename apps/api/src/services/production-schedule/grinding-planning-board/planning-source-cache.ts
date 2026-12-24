@@ -62,6 +62,15 @@ export function canReuseRows(previous: Generation, current: Generation): boolean
   }
 }
 
+export function canReuseRowsAcross(before: string, after: string): boolean {
+  if (before === after) return true;
+  try {
+    return canReuseRows(JSON.parse(before), JSON.parse(after));
+  } catch {
+    return false;
+  }
+}
+
 type Entry = {
   started: number;
   generation: Generation;
