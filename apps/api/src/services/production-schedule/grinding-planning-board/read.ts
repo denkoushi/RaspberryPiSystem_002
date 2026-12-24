@@ -27,7 +27,7 @@ import { findMaterialArrivalStatusByPart, materialArrivalLookupKey } from '../..
 import { getResourceCategoryPolicy } from '../policies/resource-category-policy.service.js';
 import { buildGrindingPlanningBoardLogicalKey, projectGrindingPlanningBoard } from '../grinding-planning-board-projection.js';
 import type { GrindingPlanningBoardProjectionInput } from '../grinding-planning-board-projection-input.types.js';
-import { resolveLeaderboardMaterializedWinnersWithGenerationCache } from '../leaderboard/leaderboard-materialized-winner-cache.js';
+import { getCachedPlanningWinners, resolveLeaderboardMaterializedWinnersWithGenerationCache } from '../leaderboard/leaderboard-materialized-winner-cache.js';
 import { buildProductionScheduleDashboardBaseWhereWithMaterializedMaxProductNoWinners } from '../row-resolver/max-product-no-winner-materialization.js';
 import { readGrindingPlanningBoardLoadSummary } from '../grinding-planning-board-load-summary.js';
 import { resolveSeibanMachineDisplayNamesBatched } from '../seiban-machine-display-names.service.js';
@@ -249,7 +249,11 @@ async function buildPlanningPayload(client: Prisma.TransactionClient, context: P
   return { orderedIds, payload };
 }
 
-function retainPlanningPayload(entries: Map<string, ReusablePlanningPayload>, key: string, entry: ReusablePlanningPayload): void {
+type OrderedPayload = ReusablePlanningPayload & { readOrder?: number };
+
+function retainPlanningPayload(entries: Map<string, OrderedPayload>, key: string, entry: OrderedPayload): void {
+  const current = entries.get(key);
+  if (current && current !== entry && (current.readOrder ?? -1) >= (entry.readOrder ?? -1)) return;
   entries.delete(key);
   entries.set(key, entry);
   if (entries.size > MAX_REUSABLE_PLANNING_PAYLOADS) entries.delete(entries.keys().next().value!);
@@ -267,7 +271,7 @@ async function buildReusablePlanningPayload(client: Prisma.TransactionClient, { 
   const generationToken = context.generationBeforeRead.generationToken;
   const { orderedIds, payload } = await buildPlanningPayload(client, context);
   retainPlanningPayload(reusablePayloads, filterFingerprint, {
-    siteKey: params.siteKey, generationToken, orderedRowIds: orderedIds, payload, request,
+    readOrder: context.readOrder, siteKey: params.siteKey, generationToken, orderedRowIds: orderedIds, payload, request,
     expiresAtMs: Date.now() + REUSABLE_PLANNING_PAYLOAD_TTL_MS, lastUsedAtMs
   });
   return { orderedIds, payload, context };
@@ -614,20 +618,24 @@ export async function getGrindingPlanningBoardLoad(params: {
   siteKey: string;
   category: GrindingPlanningBoardCategory;
 }): Promise<GrindingPlanningBoardLoadResponse> {
+  const cached = await readAsOf(client => readPlanningLoad(client, params, true));
+  if (cached) return cached;
   await planningPayloadBuildLimiter.acquire();
   try {
-    return await readAsOf(client => readPlanningLoad(client, params));
+    return (await readAsOf(client => readPlanningLoad(client, params, false)))!;
   } finally {
     planningPayloadBuildLimiter.release();
   }
 }
 
-async function readPlanningLoad(client: Prisma.TransactionClient, params: Parameters<typeof getGrindingPlanningBoardLoad>[0]) {
+async function readPlanningLoad(client: Prisma.TransactionClient, params: Parameters<typeof getGrindingPlanningBoardLoad>[0], cacheOnly: boolean) {
   const perf = createGrindingPlanningBoardPerformance('grinding-planning-board/load');
   const generationBeforeRead = await perf.measure('generationBefore', () => readPlanningSnapshotGenerationDetails(params.siteKey, undefined, client));
   const generationBefore = generationBeforeRead.loadGenerationToken;
+  const cached = getCachedPlanningWinners(generationBeforeRead.leaderboardGenerationToken);
+  if (cacheOnly && !cached) return;
   const [winners, policy, plantScope] = await perf.measure('baseWhereAndPolicy', () => Promise.all([
-    resolveLeaderboardMaterializedWinnersWithGenerationCache(client, { planningSnapshot: true, generationToken: generationBeforeRead.leaderboardGenerationToken }),
+    cached ?? resolveLeaderboardMaterializedWinnersWithGenerationCache(client, { planningSnapshot: true, generationToken: generationBeforeRead.leaderboardGenerationToken }),
     getResourceCategoryPolicy({ siteKey: params.siteKey }, client), readPlanningResourceCandidates(client, params.plant)
   ]));
   const excludedFseibans = await readScheduleSourceExcludedFseibans(params.scheduleSource, undefined, client);
@@ -649,7 +657,7 @@ async function readPlanningLoad(client: Prisma.TransactionClient, params: Parame
       owner: prisma,
       performance: perf
     }
-  }));
+  }, cacheOnly));
   perf.flush();
   return summary;
 }

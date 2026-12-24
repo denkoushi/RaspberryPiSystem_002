@@ -372,7 +372,25 @@ describe('materialized load aggregate cache', () => {
     expect(results).toEqual([{ status: 'rejected', reason: failure }, { status: 'rejected', reason: failure }]);
     fail = false;
     await readGrindingPlanningBoardLoadSummary(params);
-    expect(aggregateCalls()).toBe(2);
+    expect(aggregateCalls()).toBe(3);
+  });
+
+  it('recomputes once with the joining client after the aggregate owner fails', async () => {
+    const owner = setup();
+    const joiner = setup();
+    const failure = new Error('owner failed');
+    owner.queryRaw.mockImplementation(async sql => {
+      if (sql.sql.includes('effectiveItems')) throw failure;
+      return [];
+    });
+    const cache = { ...owner.params.cache, owner: owner.params.client };
+    const first = readGrindingPlanningBoardLoadSummary({ ...owner.params, cache });
+    const second = readGrindingPlanningBoardLoadSummary({ ...joiner.params, cache });
+    await expect(first).rejects.toBe(failure);
+    await expect(second).resolves.toMatchObject({ unknownRequiredMinutesCount: 1 });
+    expect(owner.aggregateCalls()).toBe(1);
+    expect(joiner.aggregateCalls()).toBe(1);
+    expect(owner.measure).toHaveBeenCalledWith('loadSummaryCacheHit');
   });
 
   it('reuses a snapshot only under the same raw row revision', async () => {
