@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 
-import { boardHeaders, grindingPlanningBoardItemRevisionTag, type GrindingPlanningBoardResourceOrderResponse } from '@raspi-system/shared-types';
+import { GRINDING_PLANNING_BOARD_MAX_PAGE_SIZE, GRINDING_PLANNING_BOARD_RESOURCE_ORDER_ITEM_LIMIT,
+  type GrindingPlanningBoardItem, type GrindingPlanningBoardResponse, boardHeaders, grindingPlanningBoardItemRevisionTag, type GrindingPlanningBoardResourceOrderResponse } from '@raspi-system/shared-types';
 import Fastify from 'fastify';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
@@ -234,4 +235,136 @@ describe.skipIf(!url || (!ciWorkerDatabaseUrl() && !/test/i.test(new URL(url).pa
     const ranks = new Map([...saved.items, ...(saved.testBars ?? [])].map(i => [i.itemId, i.alternateRank]));
     expect(itemIds.every((key, i) => ranks.get(key) === i + 1)).toBe(true);
   }, 60000);
+
+  describe('schedule source lane revisions', () => {
+    const runId = randomUUID();
+    const sources = ['general', 'dCompany'] as const;
+    type Source = typeof sources[number];
+    const codes = { general: 'G' + seiban, dCompany: 'D' + seiban };
+    const lanes = { cutting: '022', grinding: '305' };
+    type Category = keyof typeof lanes;
+    const extra = Array.from({ length: 2011 }, (_, i) => ({
+      id: randomUUID(), csvDashboardId, occurredAt: new Date('2026-11-10'), dataHash: runId + i,
+      rowData: { FSEIBAN: i < 3 || (i >= 2005 && i < 2008) ? codes.dCompany : codes.general,
+        FSIGENCD: i >= 2005 ? '305' : i === 2004 ? '021' : '022', FKOJUN: '10',
+        FHINCD: 'FILTER' + i, ProductNo: String(30000000 + i), FSIGENSHOYORYO: '30' }
+    }));
+
+    beforeAll(async () => {
+      await db.productionScheduleResourceMaster.create({ data: {
+        resourceCd: '305', resourceName: siteKey, resourceClassCd: 'M02', resourceGroupCd: 'IT'
+      } });
+      await db.csvDashboardRow.createMany({ data: extra });
+      const meetingDate = new Date('2026-11-10');
+      await db.productionScheduleDScheduleMinutesImportRun.create({ data: { id: runId, gmailMessageId: runId,
+        subject: siteKey, filename: siteKey, meetingDate, receivedAt: meetingDate, status: 'COMPLETED', warnings: [], autoRegisteredSeibans: [] } });
+      await db.productionScheduleDScheduleMinutesKindMembership.createMany({ data: sources.map(source => ({
+        csvDashboardId, fseiban: codes[source], kind: source === 'general' ? 'INTERNAL' : 'D_COMPANY',
+        lastSourceRunId: runId, lastMeetingDate: meetingDate
+      })) });
+      for (const process of ['cutting', 'grinding'] as const) {
+        await db.productionScheduleGrindingPlanningBoardProcessState.update({
+          where: { csvDashboardId_siteKey_process: { csvDashboardId, siteKey, process } },
+          data: { seibanOrder: Object.values(codes) }
+        });
+      }
+    });
+
+    afterAll(async () => {
+      if (!db) return;
+      await db.productionScheduleSessakuPieceSet.deleteMany({ where: { csvDashboardId, fseiban: codes.dCompany } });
+      await db.productionScheduleDScheduleMinutesKindMembership.deleteMany({ where: { lastSourceRunId: runId } });
+      await db.productionScheduleDScheduleMinutesImportRun.deleteMany({ where: { id: runId } });
+      await db.csvDashboardRow.deleteMany({ where: { id: { in: extra.map(row => row.id) } } });
+    });
+
+    async function get(category: Category, scheduleSource: Source | 'both', options: Record<string, string> = {}) {
+      const query = { category, scheduleSource, view: 'resource', includePieces: 'true',
+        pageSize: String(GRINDING_PLANNING_BOARD_MAX_PAGE_SIZE), ...options };
+      const items: GrindingPlanningBoardItem[] = [];
+      let next: Record<string, string> = {};
+      for (;;) {
+        const res = await app.inject({ url: '/kiosk/production-schedule/grinding-planning-board',
+          headers: { 'x-client-key': 'A' }, query: { ...query, ...next } });
+        expect(res.statusCode, res.body.slice(0, 500)).toBe(200);
+        const { snapshotId, ...page } = res.json<GrindingPlanningBoardResponse>();
+        items.push(...page.items);
+        if (!page.nextCursor) return { ...page, items };
+        next = { cursor: page.nextCursor, snapshotId: snapshotId! };
+      }
+    }
+
+    it.each(['cutting', 'grinding'] as const)('filters only the display and accepts both orders for %s', async category => {
+      const resourceCd = lanes[category];
+      for (const scheduleSource of sources) {
+        const { laneRevisions, ...board } = await get(category, scheduleSource);
+        expect(laneRevisions?.[resourceCd]).toBeDefined();
+        expect(laneRevisions).toEqual((await get(category, 'both')).laneRevisions);
+        expect(board.items.every(item => item.fseiban === codes[scheduleSource])).toBe(true);
+        expect(await get(category, scheduleSource, { fseibans: codes[scheduleSource] })).toEqual(board);
+        const refs = board.items.filter(item => item.effectiveResourceCd === resourceCd).reverse()
+          .map(item => ({ itemId: item.itemId, itemRevision: item.itemRevision, overrideVersion: item.version }));
+        expect(refs).toHaveLength(category === 'cutting' && scheduleSource === 'general' ? 2001 : 3);
+        const order = refs.length > GRINDING_PLANNING_BOARD_RESOURCE_ORDER_ITEM_LIMIT
+          ? { itemIds: refs.map(i => i.itemId), itemRevisionTags: tags(refs), itemChecks: [] } : { items: refs };
+        const res = await put(bulk, { scheduleSource, sourceRevision: board.sourceRevision, resourceCd,
+          laneCategory: category, laneRevisions: { [resourceCd]: laneRevisions![resourceCd] }, ...order });
+        expect(res.statusCode, res.body.slice(0, 500)).toBe(200);
+        const other = scheduleSource === 'general' ? 'dCompany' : 'general';
+        const after = await get(category, other);
+        expect(after.laneRevisions?.[resourceCd]).not.toBe(laneRevisions![resourceCd]);
+        expect(after.laneRevisions).toEqual((await get(category, 'both')).laneRevisions);
+      }
+    }, 60000);
+
+    it('moves into a filtered lane with over 2000 bars', async () => {
+      const board = await get('cutting', 'general');
+      const mover = board.items.find(item => item.effectiveResourceCd === '021')!;
+      const refs = [mover, ...board.items.filter(item => item.effectiveResourceCd === '022')];
+      expect(refs).toHaveLength(2002);
+      const ref = { itemId: mover.itemId, itemRevision: mover.itemRevision, overrideVersion: mover.version };
+      const res = await put('resource-move', { scheduleSource: 'general', sourceRevision: board.sourceRevision,
+        laneCategory: 'cutting', laneRevisions: { '021': board.laneRevisions!['021'], '022': board.laneRevisions!['022'] },
+        itemIds: refs.map(i => i.itemId), itemRevisionTags: tags(refs), itemChecks: [ref],
+        move: { ...ref, resourceCd: '022', expectedMountedResourceCd: null } });
+      expect(res.statusCode, res.body.slice(0, 500)).toBe(200);
+    }, 60000);
+
+    it('tracks hidden pieces and test bars across warm reads without load', async () => {
+      async function check() {
+        const filtered = await get('cutting', 'general', { includeLoad: 'false' });
+        const both = await get('cutting', 'both');
+        expect(filtered.laneRevisions).toEqual(both.laneRevisions);
+        return both.laneRevisions!['022'];
+      }
+      const before = await check();
+      const { id: sourceRowId, rowData: row } = extra[0]!;
+      const set = await db.productionScheduleSessakuPieceSet.create({ data: { csvDashboardId, fseiban: row.FSEIBAN,
+        fhincd: row.FHINCD, fsigencd: row.FSIGENCD, fkojun: row.FKOJUN, productNo: row.ProductNo,
+        plannedQuantity: 2, nextPosition: 3, pieces: { create: [1, 2].map(position => ({ position, quantity: 1 })) }
+      }, include: { pieces: true } });
+      const split = await check();
+      expect(split).not.toBe(before);
+      const pieceId = set.pieces[0]!.id;
+      const itemKey = 'piece:' + pieceId;
+      await db.productionScheduleGrindingPlanningBoardMount.create({ data: { sourceRowId, pieceId, itemKey, siteKey, resourceCd: '022' } });
+      await check();
+      await db.productionScheduleGrindingPlanningBoardMount.delete({ where: { sourceRowId_itemKey: { sourceRowId, itemKey } } });
+      await db.productionScheduleSessakuPieceSet.update({ where: { id: set.id }, data: { version: { increment: 1 },
+        pieces: { update: { where: { id: pieceId }, data: { isCompleted: true, completedAt: new Date() } } }
+      } });
+      const done = await check();
+      expect(done).not.toBe(split);
+      const override = await db.productionScheduleGrindingPlanningBoardOverride.create({ data: {
+        csvDashboardId, siteKey, itemKey: 'piece:' + set.pieces[1]!.id, overrideDueDate: new Date('2026-12-01')
+      } });
+      await check();
+      await db.productionScheduleGrindingPlanningBoardOverride.update({ where: { id: override.id }, data: { overrideResourceCd: '021' } });
+      const moved = await check();
+      expect(moved).not.toBe(done);
+      await db.productionScheduleGrindingPlanningBoardTestBar.create({ data: { csvDashboardId, siteKey, sequence: 2, resourceCd: '022', alternateRank: 5000, minutes: 30 } });
+      await db.productionScheduleGrindingPlanningBoardState.updateMany({ where: { siteKey }, data: { version: { increment: 1 } } });
+      expect(await check()).not.toBe(moved);
+    }, 60000);
+  });
 });

@@ -315,6 +315,22 @@ describe.skipIf(!url || (!ciWorkerDatabaseUrl() && !/test/i.test(new URL(url).pa
         else expect(actual.filter(id => id !== inbound)).toEqual(initial[0]!.map(item => item.itemId));
       }, 60000);
 
+    it('leaves the only bar of a lane unranked when another bar arrived before the undo', async () => {
+      await seedRanks();
+      const s = await openScreen('cutting', 'dCompany', false);
+      const [x, inbound] = s.initial[1]!;
+      const change = (ids: string[], resourceCd: string, extra = {}) => s.send('overrides', { sourceRevision: s.revision(),
+        reorderSource: 'both', ...s.guard(s.a, s.b), items: ids.map(id => ({ ...s.ref(id), resourceCd, ...extra })) });
+      await change(s.first.bars[1]!.map(item => item.itemId).filter(id => id !== x), s.a);
+      const positions = await change([x!], s.a);
+      expect(positions![x!]).toEqual({ before: null, after: null, sequence: 0 });
+      await change([inbound!], s.b);
+      await change([x!], s.b, { restorePosition: positions![x!] });
+      const lane = (await saved('cutting')).bars[1]!;
+      expect(lane.map(item => item.itemId).sort()).toEqual([x, inbound].sort());
+      expect(lane.map(item => item.alternateRank)).toEqual([null, null]);
+    }, 60000);
+
     it.each(['completedAt', 'deletedAt'] as const)('uses the preceding bar after the next test bar disappears: %s', async field => {
       await seedRanks();
       const category = 'cutting', source = 'general';
