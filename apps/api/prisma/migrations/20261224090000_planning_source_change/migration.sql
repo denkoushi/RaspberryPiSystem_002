@@ -1,6 +1,6 @@
 BEGIN;
-SET LOCAL lock_timeout='2s';
-SET LOCAL statement_timeout='5s';
+SET LOCAL lock_timeout='1s';
+SET LOCAL statement_timeout='10min';
 
 -- Empty fseiban means all. NULL previousSeenAt requires an unconditional reread.
 CREATE TABLE "ProductionSchedulePlanningSourceChange" (
@@ -17,7 +17,8 @@ CREATE TABLE "ProductionSchedulePlanningSourceCleanup" (
     "deletedThrough" xid8 NOT NULL
 );
 
-CREATE FUNCTION record_planning_source_change() RETURNS trigger LANGUAGE plpgsql AS $$
+CREATE FUNCTION record_planning_source_change() RETURNS trigger LANGUAGE plpgsql
+SET search_path = pg_catalog, public AS $$
 DECLARE
     dashboard text := '3f2f6b0e-6a1e-4c0b-9d0b-1a4f3f0d2a01';
     projection text;
@@ -63,8 +64,8 @@ BEGIN
         IF TG_OP = 'UPDATE' THEN
             -- A supplement refresh touches lastSeenAt even when no board field changes.
             IF TG_TABLE_NAME = 'ProductionScheduleOrderSupplement' THEN
-                comparison := '(o."csvDashboardId", o."csvDashboardRowId", o."plannedQuantity", o."plannedEndDate", o."updatedAt")
-                    IS DISTINCT FROM (n."csvDashboardId", n."csvDashboardRowId", n."plannedQuantity", n."plannedEndDate", n."updatedAt")';
+                comparison := '(o."csvDashboardId", o."csvDashboardRowId", o."productNo", o."plannedQuantity", o."plannedEndDate", o."updatedAt")
+                    IS DISTINCT FROM (n."csvDashboardId", n."csvDashboardRowId", n."productNo", n."plannedQuantity", n."plannedEndDate", n."updatedAt")';
             END IF;
             changed := format('SELECT v.key FROM old_rows o FULL JOIN new_rows n USING (%I)
                 CROSS JOIN LATERAL (VALUES (%s), (%s)) v(dashboard, key)
@@ -109,7 +110,24 @@ DO $$
 DECLARE
     src record;
     event record;
+    attempts int := 0;
 BEGIN
+    -- A failed migration blocks every later release, and an automatic split or import can hold these
+    -- tables for seconds. Take all locks together, or release them all and let the writers through.
+    LOOP
+        BEGIN
+            LOCK TABLE "CsvDashboardRow", "ProductionScheduleSeibanDueDate", "ProductionScheduleSeibanProcessingDueDate",
+                "ProductionScheduleDScheduleMinutes", "ProductionScheduleSeibanMachineNameSupplement",
+                "ProductionScheduleProgress", "ProductionScheduleExternalCompletion", "ProductionScheduleRowNote",
+                "ProductionScheduleOrderSupplement", "ProductionScheduleFkojunstMailStatus", "ProductionScheduleRowSeen",
+                "ProductionSchedulePartProcessingType" IN SHARE ROW EXCLUSIVE MODE;
+            EXIT;
+        EXCEPTION WHEN lock_not_available OR deadlock_detected THEN
+            attempts := attempts + 1;
+            IF attempts >= 150 THEN RAISE; END IF;
+            PERFORM pg_sleep(1);
+        END;
+    END LOOP;
     FOR src IN SELECT * FROM (VALUES
         ('CsvDashboardRow', 'csv', 'id'),
         ('ProductionScheduleSeibanDueDate', 'direct', 'id'),
