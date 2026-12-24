@@ -167,6 +167,16 @@ describe('refreshSupersededProductionScheduleRows carry-over (real PostgreSQL)',
     expect((await prisma.productionScheduleSessakuPieceSet.findMany({ orderBy: { productNo: 'asc' } })).map((s) => s.productNo)).toEqual(['0004000000', '0004000002']);
   });
 
+  it('次に大きい古い番号が分割済みで進捗の行が無ければ、さらに古い番号の完了を移さない', async () => {
+    await prisma.productionScheduleProgress.create({ data: { csvDashboardRowId: 'newer-old', csvDashboardId: D, isCompleted: true } });
+    await prisma.productionScheduleSessakuPieceSet.create({ data: { ...pieceKey('0004000001'), pieces: { create: [{ position: 1, quantity: 1 }, { position: 2, quantity: 1 }] } } });
+
+    const result = await refreshSupersededProductionScheduleRows(prisma, { statusByKey: xStatus('0004000001', '0004000000') });
+    expect(result.carriedOver).toMatchObject({ progress: 0, sessakuPieceSets: 1 });
+    expect((await prisma.productionScheduleProgress.findMany()).map((r) => r.csvDashboardRowId)).toEqual(['newer-old']);
+    expect((await prisma.productionScheduleSessakuPieceSet.findMany()).map((s) => s.productNo)).toEqual(['0004000002']);
+  });
+
   it('印が外れても(古い番号の復活)移したものは戻さない', async () => {
     await seedOldRowData('old', '0004000001', 'a');
     await refreshSupersededProductionScheduleRows(prisma, { statusByKey: xStatus('0004000001') });
