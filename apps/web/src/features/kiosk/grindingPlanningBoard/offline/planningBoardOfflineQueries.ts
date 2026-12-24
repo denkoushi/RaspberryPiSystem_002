@@ -11,6 +11,7 @@ import { isPlanningBoardFinalPath, PLANNING_BOARD_NO_CACHE_HEADERS } from './pla
 import { useFrozenValue, usePlanningBoardOffline } from './planningBoardOfflineContext';
 import { projectDueDetail } from './planningBoardOutboxTestBars';
 import { BoardPageMismatch, PlanningBoardPageCache, StaleBoardRead } from './planningBoardPageCache';
+import { planningBoardRefreshSlot, schedulePlanningBoardRefresh } from './planningBoardRefreshPhase';
 import { normalizeScope, type BoardAuxiliary } from './planningBoardSnapshotStore';
 
 import type { KioskGrindingPlanningBoardQuery } from '../../../../api/client';
@@ -28,7 +29,7 @@ const base = '/kiosk/production-schedule/grinding-planning-board';
 type Resources = { resources: string[]; resourceItems: { resourceCd: string; excluded: boolean }[]; resourceNameMap: Record<string, string[]> };
 type Result<T> = { data: T | undefined; isError: boolean; error: unknown; scopeKey?: string; plant?: PlanningBoardPlant };
 
-export function dragDeferredInterval(run: () => void, intervalMs: number, immediate = false) {
+export function dragDeferredInterval(run: () => void, intervalMs: number, immediate = false, options?: { phaseSlot?: number }) {
   let deferred = false;
   let catchUp: ReturnType<typeof setTimeout> | undefined;
   const tick = () => {
@@ -46,6 +47,10 @@ export function dragDeferredInterval(run: () => void, intervalMs: number, immedi
     }
   });
   if (immediate) tick();
+  if (options?.phaseSlot !== undefined) {
+    const stop = schedulePlanningBoardRefresh(tick, intervalMs, options.phaseSlot);
+    return () => { clearTimeout(catchUp); stop(); unsubscribe(); };
+  }
   const timer = setInterval(tick, intervalMs);
   return () => { clearTimeout(catchUp); clearInterval(timer); unsubscribe(); };
 }
@@ -146,9 +151,9 @@ function useOfflineRead<T>(key: string, scope: unknown, fetcher: (signal: AbortS
     previousScope.current = scopeKey;
   }, [scopeKey, enabled, offline.frozen, refetch, needsInitialRead]);
   useEffect(() => {
-    if (!enabled || offline.frozen || refetchIntervalMs === false) return;
-    return dragDeferredInterval(() => { void refetch({ cancelRefetch: key !== 'board' }); }, refetchIntervalMs);
-  }, [key, enabled, offline.frozen, refetch, refetchIntervalMs]);
+    if (!enabled || offline.snapshot?.phase !== 'online' || refetchIntervalMs === false) return;
+    return dragDeferredInterval(() => { void refetch({ cancelRefetch: false }); }, refetchIntervalMs, false, { phaseSlot: planningBoardRefreshSlot(key) });
+  }, [key, enabled, offline.snapshot?.phase, refetch, refetchIntervalMs]);
   const saved = restored && (key === 'board'
     ? JSON.stringify(normalizeScope(scope as KioskGrindingPlanningBoardQuery)) === JSON.stringify(restored.scope) ? restored.board : undefined
     : savedAuxiliary(restored.auxiliary, key, scopeKey));

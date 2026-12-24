@@ -63,6 +63,7 @@ export async function mutateSessakuPieceOperationConfiguration(input: Request, d
     // Only this set's own bars are replaced; later-process lanes are never written here,
     // so leave them out of the projection scope (they were most of the rows read).
     const before = await beforeProjections(tx, c.sites, c.key, removed, [], params.audit, params.dueSource);
+    const obsoleteSets = new Map<string, number>();
     let opNos: number[] = [];
     let definition: Parameters<typeof saveGrindingPlanningBoardResourcePartMinutes>[1] | undefined;
     if ('minutes' in params) {
@@ -88,8 +89,14 @@ export async function mutateSessakuPieceOperationConfiguration(input: Request, d
           fromOpNo: { in: removedOpNos }, sourceResourceCd: { in: resourceCds },
           piece: { isCompleted: true, pieceSet: { csvDashboardId: PRODUCTION_SCHEDULE_DASHBOARD_ID,
             fhincd: { in: [...new Set([c.key.fhincd, ...(c.definitionKeys ?? []).map((key) => key.fhincd)])] } } }
-        }, select: { pieceId: true, fromOpNo: true } });
+        }, select: { pieceId: true, fromOpNo: true, piece: { select: { pieceSet: { select: { id: true, version: true } } } } } });
         if (obsoleteCompletedSplits.length) {
+          const own = new Set(c.set.pieces.map(piece => piece.id));
+          for (const split of obsoleteCompletedSplits) {
+            if (own.has(split.pieceId)) continue;
+            const { id, version } = split.piece.pieceSet;
+            obsoleteSets.set(id, version);
+          }
           await tx.productionScheduleSessakuPieceOpSplit.deleteMany({ where: {
             OR: obsoleteCompletedSplits.map(({ pieceId, fromOpNo }) => ({ pieceId, fromOpNo }))
           } });
@@ -161,6 +168,13 @@ export async function mutateSessakuPieceOperationConfiguration(input: Request, d
       csvDashboardId: PRODUCTION_SCHEDULE_DASHBOARD_ID, itemKey: { in: obsolete }
     });
     await tx.productionScheduleSessakuPieceSet.update({ where: { id: c.set.id }, data: { version: { increment: 1 } } });
+    // Definition reconciliation may already have advanced some of these sets.
+    const unchanged = [...obsoleteSets].map(([id, version]) => ({ id, version }));
+    for (let i = 0; i < unchanged.length; i += 300) {
+      await tx.productionScheduleSessakuPieceSet.updateMany({
+        where: { OR: unchanged.slice(i, i + 300) }, data: { version: { increment: 1 } }
+      });
+    }
     await rememberPieceHistory(tx, c.key);
     await flushSiteItems(tx, before, params.audit);
     await saveSiteVersions(tx, before);

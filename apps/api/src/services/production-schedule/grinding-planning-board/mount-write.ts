@@ -30,8 +30,8 @@ export async function attachPlanningBoardCompletionBlinks(client: Prisma.Transac
 }
 
 /** Seibans whose completion blink is still active. */
-export async function readUndismissedMountSeibans(scope: ReturnType<typeof planningPlantScope>): Promise<Array<{ fseiban: string }>> {
-  return prisma.$queryRaw<Array<{ fseiban: string }>>`
+export async function readUndismissedMountSeibans(scope: ReturnType<typeof planningPlantScope>, client: Prisma.TransactionClient = prisma): Promise<Array<{ fseiban: string }>> {
+  return client.$queryRaw<Array<{ fseiban: string }>>`
     SELECT DISTINCT BTRIM(r."rowData"->>'FSEIBAN', ${STRING_TRIM_CHARACTERS}) AS "fseiban"
     FROM "ProductionScheduleGrindingPlanningBoardCompletionBlink" b
     JOIN "CsvDashboardRow" r ON r."id" = b."sourceRowId"
