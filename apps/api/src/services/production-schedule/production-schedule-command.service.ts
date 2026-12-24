@@ -179,7 +179,7 @@ export async function driveProductionScheduleRowCompletion(params: {
       }
       await acquireProductionScheduleParentRowLockInTransaction(tx, row.id);
       const [lockedRow] = await tx.$queryRaw<Array<{ supersededAt: Date | null }>>`
-        SELECT "id", "supersededAt" FROM "CsvDashboardRow" WHERE "id" = ${row.id} FOR UPDATE
+        SELECT "id", "supersededAt" FROM "CsvDashboardRow" WHERE "id" = ${row.id} FOR NO KEY UPDATE
       `;
       if (lockedRow?.supersededAt) throw new ApiError(409, '元行が更新されています', undefined, 'SOURCE_ITEM_MISSING');
       await params.verifyMount?.(tx, row.id);

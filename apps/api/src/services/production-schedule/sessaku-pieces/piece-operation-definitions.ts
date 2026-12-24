@@ -37,7 +37,7 @@ export async function lockOperationDefinitionPieces(tx: Prisma.TransactionClient
     .map((row) => row.id).sort((a, b) => a.localeCompare(b));
   if (rowIds.length) {
     await acquireProductionScheduleParentRowLocksInTransaction(tx, rowIds);
-    await tx.$queryRaw`SELECT "id" FROM "CsvDashboardRow" WHERE "id" = ANY(${rowIds}::text[]) ORDER BY "id" FOR UPDATE`;
+    await tx.$queryRaw`SELECT "id" FROM "CsvDashboardRow" WHERE "id" = ANY(${rowIds}::text[]) ORDER BY "id" FOR NO KEY UPDATE`;
     await prelockOrderAssignmentReleaseSlots(tx, rowIds);
   }
   return keys;
