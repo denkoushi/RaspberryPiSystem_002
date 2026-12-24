@@ -146,7 +146,7 @@ describe('grinding planning board requests', () => {
       params: { category: 'grinding', view: 'seiban', completionFilter: 'incomplete', cursor: 0, pageSize: 160, includeLoad: false }
     });
     expect(get).toHaveBeenNthCalledWith(2, '/kiosk/production-schedule/grinding-planning-board', {
-      params: { category: 'grinding', view: 'seiban', completionFilter: 'incomplete', cursor: 1, pageSize: 640, snapshotId: 's1', includeLoad: false }
+      params: { category: 'grinding', view: 'seiban', completionFilter: 'incomplete', cursor: 1, pageSize: 3840, snapshotId: 's1', includeLoad: false }
     });
   });
 

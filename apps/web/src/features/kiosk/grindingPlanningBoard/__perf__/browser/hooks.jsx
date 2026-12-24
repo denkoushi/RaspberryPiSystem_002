@@ -1,3 +1,4 @@
+import { GRINDING_PLANNING_BOARD_MAX_PAGE_SIZE } from '@raspi-system/shared-types';
 import { useMemo, useSyncExternalStore } from 'react';
 import { buildLeaderBoardPartResourceProcessKey } from '../../../leaderOrderBoard/buildLeaderBoardPartResourceProcessKey';
 import { productionFixture, productionPiecesFixture } from '../fixture';
@@ -32,12 +33,12 @@ const refresh = keys => {
     stores[key].listeners.forEach(listener => listener());
   }
 };
-// Simulates a category switch: another item set arriving as the first page (160) and then 640-item pages.
+// Simulates a category switch: another item set arriving as the first page (160) and then maximum-size pages.
 const swapPaged = async (generation, delayMs = 300) => {
   const next = items.map((item, i) => ({ ...item, itemId: `g${generation}-${item.itemId}`, itemRevision: `g${generation}-${i}`,
     originalResourceCd: fixture.resources[(i + generation * 3) % fixture.resources.length] }));
   const sizes = [160];
-  while (sizes.reduce((a, b) => a + b, 0) < next.length) sizes.push(640);
+  while (sizes.reduce((a, b) => a + b, 0) < next.length) sizes.push(GRINDING_PLANNING_BOARD_MAX_PAGE_SIZE);
   let end = 0;
   for (const size of sizes) {
     end = Math.min(next.length, end + size);

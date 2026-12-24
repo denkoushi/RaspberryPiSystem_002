@@ -2026,9 +2026,9 @@ describe('grinding planning board service orchestration', () => {
     });
   });
 
-  it('keeps the default at 160 and pages up to 640 without reading the generation again', async () => {
+  it('keeps the default at 160 and pages up to 3840 without reading the generation again', async () => {
     const projection = mocks.projectGrindingPlanningBoard.getMockImplementation()!();
-    const items = Array.from({ length: 1441 }, (_, index) => ({ ...projection.items[0], itemId: `row:${index}` }));
+    const items = Array.from({ length: 7841 }, (_, index) => ({ ...projection.items[0], itemId: `row:${index}` }));
     mocks.projectGrindingPlanningBoard.mockReturnValue({ ...projection, allItems: items, items });
     const snapshotStore = createStore();
     const params = { siteKey: 'site-a', category: 'grinding' as const, view: 'seiban' as const, includeLoad: false, snapshotStore };
@@ -2036,11 +2036,11 @@ describe('grinding planning board service orchestration', () => {
     expect(first.items).toHaveLength(160);
     expect(first.nextCursor).toBe('160');
 
-    for (const [cursor, pageSize] of [[160, 640], [800, 641]]) {
+    for (const [cursor, pageSize] of [[160, 3840], [4000, 3841]]) {
       vi.clearAllMocks();
       const continued = await getGrindingPlanningBoard({ ...params, cursor, pageSize, snapshotId: first.snapshotId });
-      expect(continued.items).toEqual(items.slice(cursor, cursor + 640).map((item) => ({ ...item, arrived: true, manualArrivalDate: null, arrivedWithoutManual: true, isFirstProcess: false, firstProcessState: null, waitingForPair: false })));
-      expect(continued.nextCursor).toBe(String(cursor + 640));
+      expect(continued.items).toEqual(items.slice(cursor, cursor + 3840).map((item) => ({ ...item, arrived: true, manualArrivalDate: null, arrivedWithoutManual: true, isFirstProcess: false, firstProcessState: null, waitingForPair: false })));
+      expect(continued.nextCursor).toBe(String(cursor + 3840));
       expect(mocks.readGrindingPlanningBoardSnapshotGenerationToken).not.toHaveBeenCalled();
       expect(mocks.prisma.productionScheduleGrindingPlanningBoardState.findUnique).not.toHaveBeenCalled();
       expect(mocks.prisma.productionScheduleGrindingPlanningBoardOverride.aggregate).not.toHaveBeenCalled();

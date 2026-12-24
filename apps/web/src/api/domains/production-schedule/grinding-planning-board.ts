@@ -1,4 +1,4 @@
-import { boardHeaders, type BoardRequestId , ProductionSchedulePlant, GrindingPlanningBoardTestBarAction, GrindingPlanningBoardTestBarPartCandidatesResponse, GrindingPlanningBoardTestBarCreateRequest, GrindingPlanningBoardTestBarMutationRequest, GrindingPlanningBoardTestBarMutationResponse ,
+import { GRINDING_PLANNING_BOARD_MAX_PAGE_SIZE, boardHeaders, type BoardRequestId , ProductionSchedulePlant, GrindingPlanningBoardTestBarAction, GrindingPlanningBoardTestBarPartCandidatesResponse, GrindingPlanningBoardTestBarCreateRequest, GrindingPlanningBoardTestBarMutationRequest, GrindingPlanningBoardTestBarMutationResponse ,
   SessakuPieceOpsConfigureRequest, SessakuPieceOpsClearRequest, SessakuPieceOpSplitRequest, SessakuPieceOpMergeRequest, SessakuPiecesAutoUnitSplitResponse, SessakuPieceOpCompletionRequest, SessakuPiecesSplitRequest, SessakuPiecesMergeRequest, SessakuPieceCompletionRequest, SessakuPiecesMutationResponse,
   GrindingPlanningBoardFirstProcessArrivalRequest,
   GrindingPlanningBoardFirstProcessArrivalResponse,
@@ -113,7 +113,7 @@ export async function getKioskGrindingPlanningBoardSnapshot(params: KioskGrindin
     if (!Number.isInteger(cursor) || cursor <= previousCursor) {
       throw new Error('生産日程のページ情報が不正です。再読み込みしてください。');
     }
-    const page = await getKioskGrindingPlanningBoard({ ...params, cursor, pageSize: 640, snapshotId: first.snapshotId });
+    const page = await getKioskGrindingPlanningBoard({ ...params, cursor, pageSize: GRINDING_PLANNING_BOARD_MAX_PAGE_SIZE, snapshotId: first.snapshotId });
     if (page.sourceRevision !== first.sourceRevision || page.snapshotId !== first.snapshotId) {
       throw new Error('表示中の生産日程が更新されました。再読み込みしてください。');
     }

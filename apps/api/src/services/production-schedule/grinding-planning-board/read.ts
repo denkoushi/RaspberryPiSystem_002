@@ -370,28 +370,37 @@ export function scheduleGrindingPlanningBoardRewarm(params: { siteKey: string; s
 
 export async function readPlanningItemsWithArrival(page: readonly GrindingPlanningBoardItem[], siteKey: string, perf: ReturnType<typeof createGrindingPlanningBoardPerformance>) {
   if (!page.length) return [];
-  // 材料の入荷状況は購買CSVの取込で変わるため、スナップショットや itemRevision に含めず応答のたびに付ける。
-  const materialArrivalByPart = await perf.measure('materialArrival', () => findMaterialArrivalStatusByPart(page));
-  const outsourcedByItemId = await perf.measure('outsourcedRouting', () => findOutsourcedRoutingArrivalByItemId(page));
-  // 配膳先も随時変わるため、保存済みの projection を変更せず応答にだけ付ける。
-  const placementByProductNo = await perf.measure('placement', () => findPlacementByProductNo(page));
-  const arrivalRows = await perf.measure('processArrival', () => enrichRowsWithProcessArrival(page.map((item) => ({
-    id: item.itemId, sourceRowId: item.sourceRowId,
-    rowData: { FSEIBAN: item.fseiban, FHINCD: item.fhincd, ProductNo: item.productNo, FKOJUN: item.processOrder }
-  })), { siteKey: siteKey, locationKey: siteKey, includeFirstProcess: true, placedProductNos: new Set(placementByProductNo.keys()) }));
   const arrivalKeys = [...new Set(page.flatMap((item) => item.parentItemId ? [item.itemId, item.parentItemId] : [item.itemId]))];
-  const manualArrivals = page.length ? await perf.measure('manualArrival', () => prisma.productionScheduleGrindingPlanningBoardArrival.findMany({
-    where: { csvDashboardId: PRODUCTION_SCHEDULE_DASHBOARD_ID, siteKey: siteKey,
-      itemKey: { in: arrivalKeys } },
-    select: { itemKey: true, arrivalDate: true }
-  })) : [];
-  const firstProcessArrivals = page.length ? await perf.measure('firstProcessArrival', () => prisma.productionScheduleGrindingPlanningBoardFirstProcessArrival.findMany({
-    where: { csvDashboardId: PRODUCTION_SCHEDULE_DASHBOARD_ID, siteKey: siteKey,
-      itemKey: { in: arrivalKeys } },
-    select: { itemKey: true, state: true, recordedAt: true }
-  })) : [];
-  const verifyMatchByProductNo = page.length ? await perf.measure('verifyMatch', () => findLatestVerifyMatchByProductNo(
-    [...new Set(arrivalRows.filter((row) => row.isFirstProcess).map((row) => String(row.rowData.ProductNo ?? '').trim()).filter(Boolean))])) : new Map<string, Date>();
+  const arrivalWhere = { csvDashboardId: PRODUCTION_SCHEDULE_DASHBOARD_ID, siteKey, itemKey: { in: arrivalKeys } };
+  // 材料の入荷状況は購買CSVの取込で変わるため、スナップショットや itemRevision に含めず応答のたびに付ける。
+  // 一番重い工程の入荷と、残りの読み取りの2列だけを同時に進める。DB 接続を使い切って完了操作などを待たせないため、列は増やさない。
+  const [{ placementByProductNo, arrivalRows, verifyMatchByProductNo }, { materialArrivalByPart, outsourcedByItemId, manualArrivals, firstProcessArrivals, lslhSurface, destinations }] = await Promise.all([
+    (async () => {
+      // 配膳先も随時変わるため、保存済みの projection を変更せず応答にだけ付ける。
+      const placementByProductNo = await perf.measure('placement', () => findPlacementByProductNo(page));
+      const arrivalRows = await perf.measure('processArrival', () => enrichRowsWithProcessArrival(page.map((item) => ({
+        id: item.itemId, sourceRowId: item.sourceRowId,
+        rowData: { FSEIBAN: item.fseiban, FHINCD: item.fhincd, ProductNo: item.productNo, FKOJUN: item.processOrder }
+      })), { siteKey: siteKey, locationKey: siteKey, includeFirstProcess: true, placedProductNos: new Set(placementByProductNo.keys()) }));
+      const verifyMatchByProductNo = await perf.measure('verifyMatch', () => findLatestVerifyMatchByProductNo(
+        [...new Set(arrivalRows.filter((row) => row.isFirstProcess).map((row) => String(row.rowData.ProductNo ?? '').trim()).filter(Boolean))]));
+      return { placementByProductNo, arrivalRows, verifyMatchByProductNo };
+    })(),
+    (async () => {
+      const materialArrivalByPart = await perf.measure('materialArrival', () => findMaterialArrivalStatusByPart(page));
+      const outsourcedByItemId = await perf.measure('outsourcedRouting', () => findOutsourcedRoutingArrivalByItemId(page));
+      const manualArrivals = await perf.measure('manualArrival', () => prisma.productionScheduleGrindingPlanningBoardArrival.findMany({
+        where: arrivalWhere, select: { itemKey: true, arrivalDate: true }
+      }));
+      const firstProcessArrivals = await perf.measure('firstProcessArrival', () => prisma.productionScheduleGrindingPlanningBoardFirstProcessArrival.findMany({
+        where: arrivalWhere, select: { itemKey: true, state: true, recordedAt: true }
+      }));
+      const lslhSurface = await perf.measure('lslhSurface', () => findLslhSurface(page));
+      const destinationCodes = [...new Set([...lslhSurface.stepsByProductNo.values()].flat().flatMap((step) => step.code ? [step.code] : []))];
+      const destinations = destinationCodes.length ? await findDepartmentMasterEntries(destinationCodes, new Date()) : new Map<string, { name: string }>();
+      return { materialArrivalByPart, outsourcedByItemId, manualArrivals, firstProcessArrivals, lslhSurface, destinations };
+    })()
+  ]);
   const firstProcessByKey = new Map(firstProcessArrivals.map((arrival) => [arrival.itemKey, arrival]));
   const manualArrivalDates = new Map<string, string>();
   for (const arrival of manualArrivals) {
@@ -399,9 +408,6 @@ export async function readPlanningItemsWithArrival(page: readonly GrindingPlanni
     if (date > (manualArrivalDates.get(arrival.itemKey) ?? '')) manualArrivalDates.set(arrival.itemKey, date);
   }
   const arrivalById = new Map(arrivalRows.map((row) => [row.id, row]));
-  const lslhSurface = await perf.measure('lslhSurface', () => findLslhSurface(page));
-  const destinationCodes = [...new Set([...lslhSurface.stepsByProductNo.values()].flat().flatMap((step) => step.code ? [step.code] : []))];
-  const destinations = destinationCodes.length ? await findDepartmentMasterEntries(destinationCodes, new Date()) : new Map<string, { name: string }>();
   return page.map((item) => {
     const arrival = materialArrivalByPart.get(materialArrivalLookupKey(item.fseiban, item.fhincd));
     const placement = placementByProductNo.get(item.productNo.trim());
