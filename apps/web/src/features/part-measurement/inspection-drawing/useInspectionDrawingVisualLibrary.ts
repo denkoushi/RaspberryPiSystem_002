@@ -46,19 +46,23 @@ export function useInspectionDrawingVisualLibrary(options: UseInspectionDrawingV
     const requestSeq = ++searchRequestSeqRef.current;
     setLoading(true);
     setError(null);
-    try {
-      const list = await (tablet ? loadTabletDrawingVisuals : listPartMeasurementVisualTemplates)(
-        {
-          q: debouncedQuery || undefined,
-          digitQuery: digitQuery || undefined,
-          limit: INSPECTION_DRAWING_VISUAL_LIBRARY_FETCH_LIMIT,
-          sort: INSPECTION_DRAWING_VISUAL_LIBRARY_SORT
-        },
-        clientKey
-      );
+    const params = {
+      q: debouncedQuery || undefined,
+      digitQuery: digitQuery || undefined,
+      limit: INSPECTION_DRAWING_VISUAL_LIBRARY_FETCH_LIMIT,
+      sort: INSPECTION_DRAWING_VISUAL_LIBRARY_SORT
+    };
+    const apply = (list: PartMeasurementVisualTemplateDto[]) => {
       if (searchRequestSeqRef.current !== requestSeq) return;
-      setVisuals(list.slice(0, INSPECTION_DRAWING_VISUAL_LIBRARY_LIMIT));
+      const next = list.slice(0, INSPECTION_DRAWING_VISUAL_LIBRARY_LIMIT);
+      // タブレットは保存分と返事が同じなら、行を描き直さない。
+      setVisuals((current) => tablet && JSON.stringify(current) === JSON.stringify(next) ? current : next);
       setHasMore(list.length > INSPECTION_DRAWING_VISUAL_LIBRARY_LIMIT);
+    };
+    try {
+      apply(await (tablet
+        ? loadTabletDrawingVisuals(params, clientKey, apply)
+        : listPartMeasurementVisualTemplates(params, clientKey)));
     } catch (e: unknown) {
       if (searchRequestSeqRef.current !== requestSeq) return;
       setError(getApiErrorMessage(e, '図面ライブラリの取得に失敗しました。', { responseMessageOnly: true }));

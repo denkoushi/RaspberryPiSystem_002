@@ -1,5 +1,7 @@
 #!/bin/bash
-# Copy and verify the encrypted Google Drive DR repository in Oracle Object Storage.
+# Mirror the encrypted Google Drive DR repository to Oracle Object Storage.
+# Files that restic pruned from Google Drive are deleted from the bucket too. The bucket must keep
+# deleted files as previous versions (versioning plus a 7-day lifecycle rule); see KB-416.
 set -euo pipefail
 export LC_ALL=C
 
@@ -11,7 +13,11 @@ ORACLE_ENV=${ORACLE_DR_ENV_FILE:-/etc/raspi-google-drive-dr/oci/oracle.env}
 OCI_CONFIG=${ORACLE_DR_OCI_CONFIG:-/etc/raspi-google-drive-dr/oci/config}
 RCLONE=${ORACLE_DR_RCLONE:-/opt/raspi-google-drive-dr/bin/rclone-v1.76.0/rclone}
 SYSTEMCTL=${ORACLE_DR_SYSTEMCTL:-systemctl}
-MAX_BYTES=${ORACLE_DR_MAX_BYTES:-$((17 * 1024 * 1024 * 1024))}
+# Current files only. The rest of the 20 GB free tier is for the previous versions kept for 7 days.
+MAX_BYTES=${ORACLE_DR_MAX_BYTES:-$((14 * 1024 * 1024 * 1024))}
+# Weekly pruning removes about a quarter of the bucket. A larger share means the source looks wrong.
+# The override is for one manual run after a person has checked the reason; see KB-416.
+MAX_DELETE_PERCENT=${ORACLE_DR_MAX_DELETE_PERCENT:-40}
 SRC=google-drive:RaspberryPiSystem_002/business-pi5
 DEST=oracle:raspi-dr-business-pi5
 
@@ -20,6 +26,7 @@ for file in "$CONF" "$PASS" "$ORACLE_ENV" "$OCI_CONFIG"; do
 done
 [[ -f "$RCLONE" && -x "$RCLONE" ]] || fail "rclone missing or not executable: $RCLONE"
 [[ "$MAX_BYTES" =~ ^(0|[1-9][0-9]*)$ ]] || fail "ORACLE_DR_MAX_BYTES must be a non-negative integer"
+[[ "$MAX_DELETE_PERCENT" =~ ^([1-9]?[0-9]|100)$ ]] || fail "ORACLE_DR_MAX_DELETE_PERCENT must be 0 to 100"
 
 # A oneshot backup reports "activating" while it runs, which is-active treats as not active.
 backup_state=$("$SYSTEMCTL" show -p ActiveState --value raspi-google-drive-dr.service) \
@@ -48,17 +55,58 @@ export RCLONE_CONFIG_ORACLE_REGION="$ORACLE_DR_REGION"
 export RCLONE_CONFIG_ORACLE_CONFIG_FILE="$OCI_CONFIG"
 export RCLONE_CONFIG_ORACLE_CONFIG_PROFILE=DEFAULT
 
-"$RCLONE" --config "$CONF" copy "$SRC" "$DEST" --exclude "locks/**" --immutable --size-only \
+work=$(mktemp -d) || fail "could not create a work directory"
+trap 'rm -rf "$work"' EXIT
+
+EXCLUDE=(--exclude "locks/**")
+
+# Prints "<bytes> <path>" for each current file.
+list_files() {
+  "$RCLONE" --config "$CONF" lsf --recursive --files-only --format sp --separator " " \
+    "${EXCLUDE[@]}" --fast-list --oos-no-check-bucket "$1"
+}
+
+# Decide what to delete before copying, so that new files cannot hide how much has disappeared.
+list_files "$SRC" >"$work/source" || fail "could not list the source files"
+list_files "$DEST" >"$work/bucket" || fail "could not list the Oracle bucket"
+totals=$(python3 - "$work" <<'PY'
+import sys
+from pathlib import Path
+
+work = Path(sys.argv[1])
+
+
+def read(name):
+    lines = (work / name).read_text(encoding="utf-8").splitlines()
+    return {path: int(size) for size, path in (line.split(" ", 1) for line in lines)}
+
+
+source, bucket = read("source"), read("bucket")
+gone = {path: size for path, size in bucket.items() if path not in source}
+(work / "gone").write_text("".join(f"{path}\n" for path in sorted(gone)), encoding="utf-8")
+print(*(number for files in (source, bucket, gone) for number in (len(files), sum(files.values()))))
+PY
+) || fail "could not compare the source with the Oracle bucket"
+read -r source_count source_bytes bucket_count bucket_bytes gone_count gone_bytes <<<"$totals"
+
+[[ "$source_bytes" -le "$MAX_BYTES" ]] || fail "source uses $source_bytes bytes (limit $MAX_BYTES); nothing was copied"
+# Copy nothing either: new files would lower the share, so the next night would delete without a check.
+if [[ $((gone_count * 100)) -gt $((bucket_count * MAX_DELETE_PERCENT)) ||
+  $((gone_bytes * 100)) -gt $((bucket_bytes * MAX_DELETE_PERCENT)) ]]; then
+  fail "$gone_count of $bucket_count files ($gone_bytes of $bucket_bytes bytes) are gone from the source, over $MAX_DELETE_PERCENT%; nothing was copied or deleted"
+fi
+
+"$RCLONE" --config "$CONF" copy "$SRC" "$DEST" "${EXCLUDE[@]}" --immutable --size-only \
   --fast-list --oos-no-check-bucket --transfers 4 --checkers 4 --retries 3 --stats-one-line -v \
   || fail "Oracle copy failed"
-"$RCLONE" --config "$CONF" check "$SRC" "$DEST" --one-way --size-only --exclude "locks/**" \
+"$RCLONE" --config "$CONF" check "$SRC" "$DEST" --one-way --size-only "${EXCLUDE[@]}" \
   --fast-list --oos-no-check-bucket || fail "Oracle copy verification failed"
 
-bytes=$("$RCLONE" --config "$CONF" size --json --fast-list --oos-no-check-bucket "$DEST" |
-  python3 -c 'import json, sys; print(json.load(sys.stdin)["bytes"])') || fail "could not measure Oracle bucket size"
-[[ "$bytes" =~ ^(0|[1-9][0-9]*)$ ]] || fail "invalid Oracle bucket size"
-[[ "$bytes" -le "$MAX_BYTES" ]] ||
-  fail "Oracle bucket uses $bytes bytes (limit $MAX_BYTES); check whether the monthly bucket cleanup was missed"
+if [[ "$gone_count" -gt 0 ]]; then
+  "$RCLONE" --config "$CONF" delete "$DEST" --files-from-raw "$work/gone" --max-delete "$gone_count" \
+    --oos-no-check-bucket --checkers 4 --retries 3 --stats-one-line -v || fail "Oracle cleanup failed"
+fi
+echo "Copied from $source_count files, $source_bytes bytes; deleted $gone_count pruned files, $gone_bytes bytes"
 
 record_success() {
   local dir="${ORACLE_DR_STATUS_DIR:-/opt/RaspberryPiSystem_002/alerts}"

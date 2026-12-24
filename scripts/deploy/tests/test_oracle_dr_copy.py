@@ -41,16 +41,31 @@ if tool == "test-systemctl":
     sys.exit(1 if os.environ.get("FAIL_SYSTEMCTL") else 0)
 if tool == "restic":
     sys.exit(1 if os.environ.get("FAIL_RESTIC") else 0)
-if command == "lsf":
+if command == "lsf" and "--recursive" in args:
+    side = "SOURCE" if args[-1].startswith("google-drive:") else "BUCKET"
+    if os.environ.get("FAIL_LIST") == side:
+        sys.exit(1)
+    state = os.environ.get("BUCKET_STATE")
+    if side == "BUCKET" and state:
+        print(Path(state).read_text(), end="")
+    else:
+        print(os.environ.get(f"{side}_FILES", "60 data/a b\n40 data/c"))
+elif command == "lsf":
     if not os.environ.get("NO_SOURCE_CONFIG"):
         print("config")
     print("snapshots/")
 elif command == "check":
     sys.exit(1 if os.environ.get("FAIL_CHECK") else 0)
 elif command == "copy":
+    if state := os.environ.get("BUCKET_STATE"):
+        old = Path(state).read_text().splitlines()
+        new = [line for line in os.environ["SOURCE_FILES"].splitlines() if line not in old]
+        Path(state).write_text("".join(f"{line}\n" for line in old + new))
     sys.exit(1 if os.environ.get("FAIL_COPY") else 0)
-elif command == "size":
-    print(json.dumps({"bytes": int(os.environ.get("BUCKET_BYTES", "100"))}))
+elif command == "delete":
+    listed = args[args.index("--files-from-raw") + 1]
+    print("DELETED", json.dumps(Path(listed).read_text().splitlines()))
+    sys.exit(1 if os.environ.get("FAIL_DELETE") else 0)
 else:
     sys.exit("unexpected fake rclone command")
 '''
@@ -109,7 +124,7 @@ class OracleDrCopyTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertEqual(result.stdout.splitlines()[-1], "RESULT=OK")
         self.assertEqual([record[0] for record in records], [
-            "test-systemctl", "lsf", "timeout", "restic", "copy", "check", "size",
+            "test-systemctl", "lsf", "timeout", "restic", "lsf", "lsf", "copy", "check",
         ])
 
         conf = env["ORACLE_DR_RCLONE_CONFIG"]
@@ -121,17 +136,19 @@ class OracleDrCopyTests(unittest.TestCase):
         self.assertEqual(records[1][1], ["--config", conf, "lsf", SRC])
         self.assertEqual(records[2][1], ["300", "restic", *restic_args])
         self.assertEqual(records[3][1:], [restic_args, {"RCLONE_CONFIG": conf}])
-        self.assertEqual(records[4][1], [
+        for index, target in ((4, SRC), (5, DEST)):
+            self.assertEqual(records[index][1], [
+                "--config", conf, "lsf", "--recursive", "--files-only", "--format", "sp", "--separator", " ",
+                "--exclude", "locks/**", "--fast-list", "--oos-no-check-bucket", target,
+            ])
+        self.assertEqual(records[6][1], [
             "--config", conf, "copy", SRC, DEST, "--exclude", "locks/**", "--immutable", "--size-only",
             "--fast-list", "--oos-no-check-bucket", "--transfers", "4", "--checkers", "4",
             "--retries", "3", "--stats-one-line", "-v",
         ])
-        self.assertEqual(records[5][1], [
+        self.assertEqual(records[7][1], [
             "--config", conf, "check", SRC, DEST, "--one-way", "--size-only", "--exclude", "locks/**",
             "--fast-list", "--oos-no-check-bucket",
-        ])
-        self.assertEqual(records[6][1], [
-            "--config", conf, "size", "--json", "--fast-list", "--oos-no-check-bucket", DEST,
         ])
         for _, _, environment in records[4:]:
             self.assertEqual(environment, {
@@ -143,6 +160,56 @@ class OracleDrCopyTests(unittest.TestCase):
                 "RCLONE_CONFIG_ORACLE_CONFIG_FILE": env["ORACLE_DR_OCI_CONFIG"],
                 "RCLONE_CONFIG_ORACLE_CONFIG_PROFILE": "DEFAULT",
             })
+
+    def test_deletes_exactly_the_files_that_are_gone_from_the_source(self) -> None:
+        # 2 of 5 files and 40 of 100 bytes are exactly at the 40% limit.
+        bucket = "20 data/a\n20 data/b\n20 data/c\n20 data/old one\n20 index/old"
+        result, records = self.run_copy(
+            SOURCE_FILES="20 data/a\n20 data/b\n20 data/c\n5 data/new", BUCKET_FILES=bucket,
+        )
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual([record[0] for record in records][-3:], ["copy", "check", "delete"])
+        args = records[-1][1]
+        listed = args[args.index("--files-from-raw") + 1]
+        self.assertEqual(args, [
+            "--config", self.env["ORACLE_DR_RCLONE_CONFIG"], "delete", DEST, "--files-from-raw", listed,
+            "--max-delete", "2", "--oos-no-check-bucket", "--checkers", "4", "--retries", "3",
+            "--stats-one-line", "-v",
+        ])
+        self.assertIn('DELETED ["data/old one", "index/old"]', result.stdout)
+        self.assertIn("deleted 2 pruned files, 40 bytes", result.stdout)
+        self.assertFalse(Path(listed).exists())
+
+    def test_cleans_up_a_bucket_over_the_limit(self) -> None:
+        result, records = self.run_copy(
+            ORACLE_DR_MAX_BYTES="80", SOURCE_FILES="60 a\n10 b", BUCKET_FILES="60 a\n10 b\n30 old",
+        )
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(records[-1][0], "delete")
+
+    def test_a_large_deletion_stays_blocked_on_the_next_night(self) -> None:
+        state = self.calls.with_name("bucket-state")
+        state.write_text("40 a\n60 old\n", encoding="utf-8")
+        nights = [
+            self.run_copy(SOURCE_FILES="40 a\n60 new-1\n60 new-2", BUCKET_STATE=str(state))
+            for _ in range(2)
+        ]
+        self.assertNotIn(0, [result.returncode for result, _ in nights], nights[1][0].stdout)
+        self.assertEqual([records[-1][0] for _, records in nights], ["lsf", "lsf"])
+        self.assertEqual(state.read_text(encoding="utf-8"), "40 a\n60 old\n")
+        for result, _ in nights:
+            self.assertIn("over 40%; nothing was copied or deleted", result.stdout)
+
+    def test_a_checked_large_deletion_can_be_allowed_for_one_run(self) -> None:
+        files = {"SOURCE_FILES": "40 a", "BUCKET_FILES": "40 a\n60 old"}
+        result, records = self.run_copy(ORACLE_DR_MAX_DELETE_PERCENT="60", **files)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(records[-1][0], "delete")
+        for value in ("101", "-1", "4x"):
+            with self.subTest(value=value):
+                result, records = self.run_copy(ORACLE_DR_MAX_DELETE_PERCENT=value, **files)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertEqual(records, [])
 
     def test_records_the_success_time(self) -> None:
         result, _ = self.run_copy()
@@ -165,26 +232,27 @@ class OracleDrCopyTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
     def test_stops_at_the_failed_step(self) -> None:
+        opened = ["lsf", "timeout", "restic"]
+        listed = [*opened, "lsf", "lsf"]
+        copied = [*listed, "copy", "check"]
+        too_large = 14 * 1024**3 + 1
         cases = [
             ({"FAIL_RESTIC": "1"}, "password does not open the source", ["lsf", "timeout", "restic"]),
             ({"NO_SOURCE_CONFIG": "1"}, "source has no restic config file", ["lsf"]),
-            ({"FAIL_COPY": "1"}, "Oracle copy failed", ["lsf", "timeout", "restic", "copy"]),
-            ({"FAIL_CHECK": "1"}, "Oracle copy verification failed",
-             ["lsf", "timeout", "restic", "copy", "check"]),
+            ({"FAIL_LIST": "SOURCE"}, "could not list the source files", [*opened, "lsf"]),
+            ({"FAIL_LIST": "BUCKET"}, "could not list the Oracle bucket", listed),
+            ({"BUCKET_FILES": "broken"}, "could not compare the source", listed),
+            ({"FAIL_COPY": "1"}, "Oracle copy failed", [*listed, "copy"]),
+            ({"FAIL_CHECK": "1"}, "Oracle copy verification failed", copied),
+            ({"SOURCE_FILES": "90 a", "BUCKET_FILES": "90 a\n5 b\n5 c"}, "over 40%; nothing was copied or deleted", listed),
+            ({"SOURCE_FILES": "59 a\n0 b", "BUCKET_FILES": "59 a\n0 b\n41 c"}, "over 40%; nothing was copied or deleted", listed),
+            ({"SOURCE_FILES": "90 a", "BUCKET_FILES": "90 a\n0 b\n5 c", "ORACLE_DR_MAX_DELETE_PERCENT": "70",
+              "FAIL_DELETE": "1"}, "Oracle cleanup failed", [*copied, "delete"]),
             ({"BACKUP_STATE": "active"}, "Google Drive DR backup is running", []),
             ({"BACKUP_STATE": "activating"}, "Google Drive DR backup is running", []),
             ({"BACKUP_STATE": "deactivating"}, "Google Drive DR backup is running", []),
             ({"FAIL_SYSTEMCTL": "1"}, "could not read Google Drive DR backup state", []),
-            (
-                {"BUCKET_BYTES": "101", "ORACLE_DR_MAX_BYTES": "100"},
-                "check whether the monthly bucket cleanup was missed",
-                ["lsf", "timeout", "restic", "copy", "check", "size"],
-            ),
-            (
-                {"BUCKET_BYTES": str(17 * 1024**3 + 1)},
-                "check whether the monthly bucket cleanup was missed",
-                ["lsf", "timeout", "restic", "copy", "check", "size"],
-            ),
+            ({"SOURCE_FILES": f"{too_large} a"}, "nothing was copied", listed),
         ]
         for overrides, message, commands in cases:
             with self.subTest(overrides=overrides):
