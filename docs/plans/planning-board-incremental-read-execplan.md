@@ -118,25 +118,28 @@
 
 控えの鍵は「工場(`plant`)× 区分 × 区分設定の中身(研削資源と切削除外資源をそれぞれ並べ替えたもの)」とし、鍵ごとに最後に読んだ行(`PlanningSource`)と機種名を1組だけ持つ。
 
-- 行は、登録製番の全部の分を持つ。日程の出どころ、1製番の完了一覧、取付中の棒などで対象の製番(`selected`)が変わっても、控えは分けず、取り出すときに絞る。控えに無い製番だけを足して読む。
-- 他拠点の登録分も次の全件読み直しまで残し、返すときにその拠点の登録順と選択で絞る。控えの製番数が要求の登録数の2倍を超えたら、その登録分だけに詰め直す。
+- 控えの期限は最初に登録製番を全部読み始めてから5分。件数と最新更新時刻では検出できない完了操作の重なりに備える。再利用や不足分の追加で期限を延ばさない。ほかの拠点の登録分も残し、返すときにその拠点の登録順と選択で絞る。上限は6組、行と進捗を合わせて32万行。
+- 同じ鍵・行の世代の全件読み取りが進行中なら、その結果に足りない製番だけを追加する。先の読み取りが失敗したら自分で読む。最後の世代照合は要求ごとに行う。
+- 控えも共有できる読み取りもなく、選択製番が登録の半数未満なら、行は選択分だけ読み、控えに残さない。工場別の登録判定と機種名は登録全体で求める。
+- 棒の移動応答は対象製番がすべて控えにあるとき、通常の直接読みでも使う世代と表示条件を先に確認し、残りの行関連の世代だけをまとめて照合する。一致すれば製番で絞り、片は読み直す。使えなければ対象製番を直接読む。最後に各棒の `itemRevision` を照合する。
 - 片は拠点、負荷の有無、選択製番、片の版が前回と一致するときだけ使い回し、それ以外は返す行の分を読み直す。
 - 前回の行は、この控えから直接渡す。ほかの画面と共用の行キャッシュ(`leaderboard-canonical-row-cache.ts`)からは取らず、読み直した行も DB の結果をそのまま使う。古い本文や進捗が戻るのを防ぐ。
-- 計算済みの応答の控え(`findReusablePlanningPayload`)も、同じ判定を通ったときだけ返す。
+- 計算済みの応答の控え(`findReusablePlanningPayload`)の期限と判定は従来どおり。
 
 世代の部品を分ける表をコードに1つ置く。行に関わらない部品だけが動いたら前回の行を使う。
 
 | 分類 | 世代の部品 |
 | --- | --- |
 | 全部読み直す | `rowPresenceKey`、`resourceCategory*`、`resourceCodeMapping*`、`resourceCount`・`resourceUpdatedAt`、`fkstUpdatedAt`、品番の処理区分(足す)、`payloadVersion`・`payloadFormat` |
-| 行に関わる | `rowsRevision`、`excelDue*`、`rowNote*`、`progress*`、`externalCompletion*`、`fkojunstStatusMailRowsRevision`、`fkmail*`、`orderSupplement*`、`seibanDueDate*`、`seibanProcessingDueDate*`、`machineName*` |
+| 行に関わる | `rowsRevision`、`excelDue*`、`rowNote*`、`progress*`・`completedProgressCount`、`externalCompletion*`、`fkojunstStatusMailRowsRevision`、`fkmail*`、`orderSupplement*`、`seibanDueDate*`、`seibanProcessingDueDate*`、`machineName*` |
 | 行に関わらない | `orderAssignment*`、`globalRowRank*`、`override*`、`mountFingerprint`、`completionBlinkFingerprint`、`missingStandardHoursGeneration`、`sameModelGroup*`、`minuteSource*`、`partMinutes*`、`capacity*` |
 | 個別に見る | `boardVersion`・`boardUpdatedAt`(登録製番の増減だけ行に関わる)、`pieceSetFingerprint`(片だけ読む) |
 
-段階2では「行に関わる」部品が1つでも動いたら全部読み直す。製番だけの読み直しは段階4から。
+段階2では「行に関わる」部品が1つでも動いたら控えを使わない。変更された製番を特定して控えを更新するのは段階4から。
 `fkstUpdatedAt` の表は結合だけで値は使わないが、書かれることが少ないので安全な側に置く。
 品番の処理区分は納期の選び方に使うのに今の世代に無いので、件数と最新の更新時刻を足す。
 最新の更新時刻しか見ていない `fkmailUpdatedAt`、`seibanDueDateUpdatedAt`、`seibanProcessingDueDateUpdatedAt` は行の削除に気づけないので、件数も足す。
+2台の完了操作が重なり、更新時刻の早い方が後で確定すると、件数も最新の更新時刻も動かない。計算済みの応答は最長12時間使い回すので、完了済みの件数(`completedProgressCount`)を足して必ず気づくようにする。
 分類の無い部品が動いたら全部読み直す。部品を足した人が分類を忘れると型検査で落ちるようにする。
 製番ボード用の行の控え(版ごとに約40MB増える)は、この1組に置き換える。ほかの画面と共用の控えは残す。
 

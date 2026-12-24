@@ -25,12 +25,12 @@ beforeEach(() => {
   clearPlanningSourcesForTests();
   vi.clearAllMocks();
   vi.mocked(getResourceCategoryPolicy).mockResolvedValue({ grindingResourceCds: ['2', '1'], cuttingExcludedResourceCds: ['A', 'B'] });
-  vi.mocked(readPlanningSource).mockImplementation(async ({ fseibans }) => ({
+  vi.mocked(readPlanningSource).mockImplementation(async ({ fseibans, registeredFseibans }) => ({
     generationToken: generation.leaderboardGeneration, baseWhere: {} as never,
     rows: [...fseibans].sort().map(id => ({ id, rowData: { FSEIBAN: id }, updatedAt: null })),
     details: new Map(), pieceSets: new Map(),
     progressRows: [...fseibans].sort().map(id => ({ rowId: id, fseiban: id, productNo: id, fhincd: id, isCompleted: false })),
-    plantRegisteredFseibans: [...fseibans]
+    plantRegisteredFseibans: [...registeredFseibans ?? fseibans]
   }));
 });
 
@@ -123,7 +123,7 @@ it('shares reordered policies across sites but separates both policy fields, cat
   expect(vi.mocked(readPlanningSource).mock.calls.at(-1)?.[0].policy).toBe(other);
 });
 
-it('compacts only above twice the requested order, including newly added seibans', async () => {
+it('keeps the larger site after a smaller site adds a seiban', async () => {
   (await prepare(1)).retain();
   (await prepare(2, { order: ['A'], selected: ['A'] })).retain();
   await prepare(3);
@@ -131,10 +131,61 @@ it('compacts only above twice the requested order, including newly added seibans
   const small = await prepare(4, { siteKey: 'B', order: ['C'], selected: ['C'] });
   small.retain();
   expect(small.names).toEqual({ C: 'machine-C' });
+  const next = await prepare(5);
+  expect(readPlanningSource).toHaveBeenCalledTimes(2);
+  expect(next.source.rows.map(row => row.id)).toEqual(['A', 'B']);
+});
+
+it('expires five minutes from the original full read despite reuse and additions', async () => {
+  const clock = vi.spyOn(Date, 'now').mockReturnValue(0);
+  try {
+    (await prepare(1)).retain();
+    clock.mockReturnValue(120_000);
+    (await prepare(2)).retain();
+    const order = ['A', 'B', 'C'];
+    clock.mockReturnValue(240_000);
+    (await prepare(3, { order, selected: order })).retain();
+    clock.mockReturnValue(299_999);
+    (await prepare(4)).retain();
+    expect(readPlanningSource).toHaveBeenCalledTimes(2);
+    clock.mockReturnValue(300_000);
+    await prepare(5, { order, selected: order });
+    expect(readPlanningSource).toHaveBeenLastCalledWith(expect.objectContaining({ fseibans: order }));
+  } finally {
+    clock.mockRestore();
+  }
+});
+
+it('reads a narrow selection without retaining it and still resolves all registrations', async () => {
+  const order = ['C', 'B', 'A'];
+  const result = await prepare(1, { order, selected: ['A'] });
+  result.retain();
+  expect(readPlanningSource).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ fseibans: ['A'], registeredFseibans: order }));
+  expect(result.source.plantRegisteredFseibans).toEqual(order);
+  expect(result.names).toEqual({ C: 'machine-C', B: 'machine-B', A: 'machine-A' });
+  await prepare(2, { order, selected: order });
+  expect(readPlanningSource).toHaveBeenLastCalledWith(expect.objectContaining({ fseibans: order }));
+});
+
+it('shares an unadopted full read and adds only missing seibans', async () => {
   const order = ['B', 'C'];
-  const next = await prepare(5, { order, selected: order });
-  expect(readPlanningSource).toHaveBeenLastCalledWith(expect.objectContaining({ fseibans: ['B'] }));
-  expect(next.source.rows.map(row => row.id)).toEqual(order);
+  const [, second] = await Promise.all([prepare(1), prepare(2, { siteKey: 'B', order, selected: order })]);
+  expect(vi.mocked(readPlanningSource).mock.calls.map(([p]) => p.fseibans)).toEqual([['B', 'A'], ['C']]);
+  expect(second.source.rows.map(row => row.id)).toEqual(order);
+});
+
+it('performs one full read for two concurrent requests', async () => {
+  const [first, second] = await Promise.all([prepare(1), prepare(2)]);
+  expect(readPlanningSource).toHaveBeenCalledOnce();
+  expect(second.source).toEqual(first.source);
+});
+
+it('reads independently when the concurrent full read fails', async () => {
+  vi.mocked(readPlanningSource).mockRejectedValueOnce(new Error('failed'));
+  const [first, second] = await Promise.allSettled([prepare(1), prepare(2)]);
+  expect(first.status).toBe('rejected');
+  expect(second.status).toBe('fulfilled');
+  expect(readPlanningSource).toHaveBeenCalledTimes(2);
 });
 
 it('keeps the newer concurrent addition and recovers the other on demand', async () => {

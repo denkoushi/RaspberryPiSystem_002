@@ -160,7 +160,7 @@ describe('leaderboard hydrate canonical cache flow', () => {
     expect(mocks.queryRaw).toHaveBeenCalledTimes(2);
   });
 
-  it('shares planning supplement results back to the old hydrate reader without losing identity or rank', async () => {
+  it('keeps planning details separate from the identity cache', async () => {
     const seeded = row('row-1', {
       rowData: {
         ProductNo: 'PRODUCT-1',
@@ -211,7 +211,7 @@ describe('leaderboard hydrate canonical cache flow', () => {
     expect(planning[0]?.planningDetail?.plannedQuantity).toBe(5);
 
     const oldReader = await fetchRows({ rowIds: ['row-1'], includeRank: false });
-    expect(oldReader[0]?.planningDetail?.plannedQuantity).toBe(5);
+    expect(oldReader[0]?.planningDetail).toBeUndefined();
     expect(oldReader[0]?.rowData).toEqual(seeded.rowData);
     expect(oldReader[0]?.processingOrder).toBe(7);
     expect(oldReader[0]?.globalRank).toBe(3);

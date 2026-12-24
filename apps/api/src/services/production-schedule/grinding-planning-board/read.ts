@@ -34,8 +34,7 @@ import { resolveSeibanMachineDisplayNamesBatched } from '../seiban-machine-displ
 import { planningPlantScope, resolveFirstProcessState, type PlanningBoardPlant, DEFAULT_PAGE_SIZE, MAX_PAGE_SIZE, asRowData, isCategoryResource, progressMapToRecord, type CurrentProjection, type DbClient, type PlanningSnapshotPayload, type PlanningSource, type PlanningState, type ReusablePlanningPayload, type RowDetail, type WinnerRow, uniqueFseibans, valueAsString } from './shared.js';
 import { attachPlanningBoardCompletionBlinks, readUndismissedMountSeibans } from './mount-write.js';
 import { readOverrides, readPlanningResourceCandidates, readRanks } from './source.js';
-import { preparePlanningSource } from './planning-source-cache.js';
-import { readPlanningSource } from './planning-source.js';
+import { preparePlanningSource, readMovedSource } from './planning-source-cache.js';
 import { planningGenerationKeyIgnoringScheduleImport } from './generation-compare.js';
 import { createBuildLimiter, createPayloadBuildQueue } from './payload-build-queue.js';
 import { MAX_REUSABLE_PLANNING_PAYLOADS, REUSABLE_PLANNING_PAYLOAD_TTL_MS, boardRevision, fallbackPlanningSnapshotStore, getOrCreateState, isPlanningSnapshotPayload, isPlanningStateAlignedWithGeneration, isSamePlanningGenerationIgnoringScheduleImport, readPlanningSnapshotGenerationDetails, readPlanningLoadGenerationToken, readPlanningSnapshotGenerationToken, reusablePlanningPayloads, stateOrder } from './state.js';
@@ -483,7 +482,7 @@ export async function readMovedLaneItems(client: DbClient, siteKey: string, cate
   const plantScope = planningPlantScope(saved.sendaiResourceCds, saved.sendaiResourceCds.has(resource) ? 'sendai' : 'mishima');
   const fseibans = [...new Set(rows.map(item => item.fseiban))];
   const [source, names, pairs] = await Promise.all([
-    readPlanningSource({ siteKey, category, fseibans, plantScope }),
+    readMovedSource(siteKey, category, fseibans, plantScope, saved.policy),
     resolveSeibanMachineDisplayNamesBatched(fseibans),
     category === 'cutting' ? [] : readPlanningPairs(siteKey)
   ]);

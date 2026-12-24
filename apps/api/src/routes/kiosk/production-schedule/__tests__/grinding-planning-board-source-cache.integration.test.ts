@@ -15,7 +15,7 @@ it.skipIf(!dedicated)('matches every conditional HTTP page against a fresh selec
   const { createInMemoryLeaderboardShellSnapshotStore: store } = await import('../../../../services/production-schedule/leaderboard/leaderboard-shell-snapshot.store.js');
   const { clearLeaderboardMaterializedWinnerCacheForTests } = await import('../../../../services/production-schedule/leaderboard/leaderboard-materialized-winner-cache.js');
   const { resolveSeibanMachineDisplayNamesBatched } = await import('../../../../services/production-schedule/seiban-machine-display-names.service.js');
-  const { reusablePlanningPayloads, upsertProcessState } = await import('../../../../services/production-schedule/grinding-planning-board/state.js');
+  const { getOrCreateState, reusablePlanningPayloads, upsertProcessState } = await import('../../../../services/production-schedule/grinding-planning-board/state.js');
   const { updateGrindingPlanningBoardOverrides, updateGrindingPlanningBoardResourceOrderBulk } = await import('../../../../services/production-schedule/grinding-planning-board/write.js');
   const cache = await import('../../../../services/production-schedule/grinding-planning-board/planning-source-cache.js');
   const reader = await import('../../../../services/production-schedule/grinding-planning-board/planning-source.js');
@@ -171,8 +171,25 @@ it.skipIf(!dedicated)('matches every conditional HTTP page against a fresh selec
     await changeState([a, b], [JSON.stringify([a, fhincd, '1', '305'])]);
     expect((await compare('none')).alternatePartKeys).toHaveLength(1);
     await changeState([a, b]);
-    await compare('none');
+    const beforeCompletion = await compare('none');
+    const { readMovedLaneItems } = await import('../../../../services/production-schedule/grinding-planning-board/read.js');
+    const { readPlanningLanes } = await import('../../../../services/production-schedule/grinding-planning-board/test-bars.js');
+    const saved = await readPlanningLanes(db, siteKey, await getOrCreateState(siteKey, db, 'grinding'),
+      await getResourceCategoryPolicy({ siteKey }), undefined, ['305'], [], { category: 'grinding', lockRows: false });
+    const lane = () => readMovedLaneItems(db, siteKey, 'grinding', saved, '305', beforeCompletion.items);
+    source.mockClear();
+    const cached = await lane();
+    expect(cached).toHaveLength(2);
+    expect(source).not.toHaveBeenCalled();
+    cache.clearPlanningSourcesForTests();
+    expect(JSON.stringify(await lane())).toBe(JSON.stringify(cached));
+    expect(source).toHaveBeenCalledOnce();
+    reusablePlanningPayloads.get(deps.leaderboardShellSnapshotStore)?.clear();
+    await compare('all');
+    source.mockClear();
     await db.productionScheduleProgress.create({ data: { csvDashboardId, csvDashboardRowId: rowId, isCompleted: true } });
+    expect(await lane()).toBeUndefined();
+    expect(source).toHaveBeenCalledOnce();
     await compare('all');
     await otherSite('added');
     await compare('none', { fseibans: a, completionFilter: 'complete', includeLoad: 'false' });
@@ -180,6 +197,19 @@ it.skipIf(!dedicated)('matches every conditional HTTP page against a fresh selec
     reusablePlanningPayloads.get(deps.leaderboardShellSnapshotStore)?.clear();
     await compare('none');
     await db.productionScheduleProgress.deleteMany({ where: { csvDashboardRowId: rowId } });
+    await compare('all');
+    // Two terminals complete at once: the older timestamp commits after the board read the newer one.
+    const newer = new Date();
+    const older = new Date(newer.getTime() - 1000);
+    await db.productionScheduleProgress.createMany({ data: [
+      { csvDashboardId, csvDashboardRowId: rowId, isCompleted: false, updatedAt: older },
+      { csvDashboardId, csvDashboardRowId: ids[1], isCompleted: true, updatedAt: newer }
+    ] });
+    const isDone = (page: Awaited<ReturnType<typeof compare>>) => page.items.find(i => i.sourceRowId === rowId)?.isCompleted;
+    expect(isDone(await compare('all'))).toBe(false);
+    await db.productionScheduleProgress.update({ where: { csvDashboardRowId: rowId }, data: { isCompleted: true, updatedAt: older } });
+    expect(isDone(await compare('all'))).toBe(true);
+    await db.productionScheduleProgress.deleteMany({ where: { csvDashboardRowId: { in: [rowId, ids[1]] } } });
     await compare('all');
 
     await otherSite('added');

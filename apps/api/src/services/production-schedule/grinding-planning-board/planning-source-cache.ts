@@ -4,7 +4,9 @@ import type { LeaderboardGenerationParts } from '../leaderboard/leaderboard-shel
 import { getResourceCategoryPolicy } from '../policies/resource-category-policy.service.js';
 import { resolveSeibanMachineDisplayNamesBatched } from '../seiban-machine-display-names.service.js';
 import { readSessakuPieceSets } from '../sessaku-pieces/piece-key.js';
-import { readPlanningSource } from './planning-source.js';
+import { readGrindingPlanningBoardSnapshotGenerationToken } from '../leaderboard/leaderboard-shell-snapshot-generation.js';
+import { readScheduleRowPresence } from '../schedule-row-presence.service.js';
+import { readLaneRowGeneration, readPlanningSource } from './planning-source.js';
 import { asRowData, valueAsString, type PlanningBoardPlant, type PlanningSource } from './shared.js';
 import type { readPlanningSnapshotGenerationDetails } from './state.js';
 
@@ -19,7 +21,7 @@ export const effects = {
   partProcessingTypeCount: 'full', partProcessingTypeUpdatedAt: 'full',
   rowsRevision: 'rows', excelDueUpdatedAt: 'rows', excelDueCount: 'rows',
   rowNoteCount: 'rows', rowNoteUpdatedAt: 'rows',
-  progressCount: 'rows', progressUpdatedAt: 'rows',
+  progressCount: 'rows', progressUpdatedAt: 'rows', completedProgressCount: 'rows',
   externalCompletionCount: 'rows', externalCompletionUpdatedAt: 'rows',
   // findLslhSurface reads the raw mail dashboard directly.
   fkojunstStatusMailRowsRevision: 'rows', fkmailCount: 'rows', fkmailUpdatedAt: 'rows',
@@ -61,6 +63,7 @@ export function canReuseRows(previous: Generation, current: Generation): boolean
 }
 
 type Entry = {
+  started: number;
   generation: Generation;
   readOrder: number;
   registered: Set<string>;
@@ -70,12 +73,15 @@ type Entry = {
 };
 
 const entries = new Map<string, Entry>();
+const pending = new Map<string, { generation: Generation; result: Promise<Entry> }>();
+const fresh = (entry: Entry) => Date.now() - entry.started < 5 * 60_000;
 const MAX_KEYS = 6; // plant x category x policy contents (currently two plants x three categories x one policy)
 // Stay within the old eight 40,000-entry progress maps, including detail rows.
 const MAX_ROWS = 8 * 40_000;
 
 export function clearPlanningSourcesForTests() {
   entries.clear();
+  pending.clear();
 }
 
 type Request = Pick<Parameters<typeof readPlanningSource>[0], 'siteKey' | 'category' | 'plantScope'> & {
@@ -100,29 +106,74 @@ function filterRows(source: PlanningSource, selected: Set<string>) {
   return { ...source, rows, details, progressRows: source.progressRows.filter(row => selected.has(row.fseiban)) };
 }
 
+function sourceKey(plant: PlanningBoardPlant, category: Request['category'], policy: Awaited<ReturnType<typeof getResourceCategoryPolicy>>) {
+  return JSON.stringify([plant, category,
+    [...new Set(policy.grindingResourceCds)].sort(), [...new Set(policy.cuttingExcludedResourceCds)].sort()]);
+}
+
+export async function readMovedSource(siteKey: string, category: Request['category'], fseibans: string[],
+  plantScope: NonNullable<Awaited<Request['plantScope']>>, policy: Awaited<ReturnType<typeof getResourceCategoryPolicy>>) {
+  const entry = entries.get(sourceKey(plantScope.plant, category, policy));
+  const params = { siteKey, category, fseibans, plantScope };
+  if (!entry || !fresh(entry) || !fseibans.every(f => entry.registered.has(f))) return readPlanningSource(params);
+  const [leaderboardGeneration, presence] = await Promise.all([
+    readGrindingPlanningBoardSnapshotGenerationToken(), readScheduleRowPresence()
+  ]);
+  const current = { ...entry.generation, leaderboardGeneration, rowPresenceKey: presence.key };
+  if (canReuseRows(entry.generation, current) &&
+      canReuseRows(entry.generation, { ...current, ...await readLaneRowGeneration() }) && fresh(entry)) {
+    const source = filterRows(entry.source, new Set(fseibans));
+    return { ...source, generationToken: leaderboardGeneration, pieceSets: await readSessakuPieceSets(prisma, source.rows) };
+  }
+  return readPlanningSource({ ...params, leaderboardGenerationToken: leaderboardGeneration, presence });
+}
+
 export async function preparePlanningSource(params: Request) {
   const { siteKey, category, plantScope, generation, readOrder, order, selected } = params;
   const policy = await getResourceCategoryPolicy({ siteKey });
-  const key = JSON.stringify([params.plant ?? 'mishima', category,
-    [...new Set(policy.grindingResourceCds)].sort(), [...new Set(policy.cuttingExcludedResourceCds)].sort()]);
+  const key = sourceKey(params.plant ?? 'mishima', category, policy);
   const pieceScope = JSON.stringify([siteKey, params.includeLoad, selected]);
   const last = entries.get(key);
-  const previous = last && canReuseRows(last.generation, generation) ? last : undefined;
+  let previous = last && fresh(last) && canReuseRows(last.generation, generation) ? last : undefined;
+  const running = pending.get(key);
+  if (!previous && running && canReuseRows(running.generation, generation)) {
+    // Adoption is independent: these rows match our generation and we recheck it after projection.
+    const shared = await running.result.catch(() => undefined);
+    if (shared && fresh(shared)) previous = shared;
+  }
 
-  const missing = previous ? order.filter(f => !previous.registered.has(f)) : order;
   const generationToken = generation.leaderboardGeneration;
-  const deferPieces = !!previous || selected.length !== order.length;
-  const [added, resolved] = !previous || missing.length ? await Promise.all([
-    readPlanningSource({ siteKey, category, plantScope, policy, deferPieces, registeredFseibans: missing,
-      fseibans: missing, leaderboardGenerationToken: generationToken }),
-    resolveSeibanMachineDisplayNamesBatched(missing)
-  ]) : [undefined, undefined];
+  const narrow = !previous && selected.length * 2 < order.length;
+  const missing = previous ? order.filter(f => !previous.registered.has(f)) : order;
+  async function load(): Promise<Entry> {
+    const started = Date.now();
+    const deferPieces = !!previous || (!narrow && selected.length !== order.length);
+    const [source, resolved] = await Promise.all([
+      readPlanningSource({ siteKey, category, plantScope, policy, deferPieces, registeredFseibans: missing,
+        fseibans: narrow ? selected : missing, leaderboardGenerationToken: generationToken }),
+      resolveSeibanMachineDisplayNamesBatched(missing)
+    ]);
+    return { started, generation, readOrder, registered: new Set(missing), pieceScope: deferPieces ? '' : pieceScope,
+      source, names: resolved.machineNames };
+  }
 
-  let registered = new Set([...(previous?.registered ?? []), ...missing]);
-  let source = previous?.source ?? added!;
-  let names = previous?.names ?? resolved!.machineNames;
-  if (previous && added) {
-    names = { ...names, ...resolved!.machineNames };
+  let base: Entry;
+  if (previous) base = previous;
+  else if (narrow) base = await load();
+  else {
+    const result = load();
+    pending.set(key, { generation, result });
+    try {
+      base = await result;
+    } finally {
+      if (pending.get(key)?.result === result) pending.delete(key);
+    }
+  }
+  const registered = new Set([...base.registered, ...missing]);
+  let { source, names } = base;
+  if (previous && missing.length) {
+    const { source: added, names: extra } = await load();
+    names = { ...names, ...extra };
     source = {
       ...source,
       rows: source.rows.concat(added.rows).sort((a, b) => compare(a.id, b.id)),
@@ -134,23 +185,18 @@ export async function preparePlanningSource(params: Request) {
   const plant = new Set(source.plantRegisteredFseibans);
   const siteNames = Object.fromEntries(order.map(f => [f, names[f] ?? null]));
   const plantRegisteredFseibans = order.filter(f => plant.has(f));
-  if (registered.size > 2 * order.length) {
-    registered = new Set(order);
-    source = { ...filterRows(source, registered), plantRegisteredFseibans };
-    names = siteNames;
-  }
   const visible = selected.length === registered.size ? source : filterRows(source, new Set(selected));
   // Keep pieces only for the last returned rows. Equal digests can cover different parents.
-  const pieceSets = !deferPieces ? source.pieceSets : previous?.pieceScope === pieceScope &&
-    previous.generation.pieceSetFingerprint === generation.pieceSetFingerprint
-    ? previous.source.pieceSets : await readSessakuPieceSets(prisma, visible.rows);
-  const entry = { generation, readOrder, registered, pieceScope, source: { ...source, pieceSets }, names };
+  const pieceSets = base.pieceScope === pieceScope &&
+    base.generation.pieceSetFingerprint === generation.pieceSetFingerprint
+    ? base.source.pieceSets : await readSessakuPieceSets(prisma, visible.rows);
+  const entry = { started: base.started, generation, readOrder, registered, pieceScope, source: { ...source, pieceSets }, names };
   return {
     policy,
     names: siteNames,
     source: { ...visible, generationToken, plantRegisteredFseibans, pieceSets },
     retain() {
-      if ((entries.get(key)?.readOrder ?? -1) >= readOrder) return;
+      if (narrow || !fresh(entry) || (entries.get(key)?.readOrder ?? -1) >= readOrder) return;
       entries.delete(key);
       entries.set(key, entry);
       let count = 0;

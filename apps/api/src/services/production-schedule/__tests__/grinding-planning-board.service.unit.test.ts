@@ -982,7 +982,9 @@ describe('grinding planning board service orchestration', () => {
       expect(withVisible.seibanOrder).toEqual(['VISIBLE', 'MOUNTED']);
       const mountedOnly = await getGrindingPlanningBoard(params);
       expect(mountedOnly.seibanOrder).toEqual(['MOUNTED']);
-      expect(source).toHaveBeenLastCalledWith(expect.objectContaining({ fseibans: ['VISIBLE', 'MOUNTED', 'UNRELATED'] }));
+      expect(source).toHaveBeenLastCalledWith(expect.objectContaining({
+        fseibans: ['MOUNTED'], registeredFseibans: ['VISIBLE', 'MOUNTED', 'UNRELATED']
+      }));
       expect(readBlinkSeibans).toHaveBeenLastCalledWith(expect.stringMatching(/FROM "ProductionScheduleGrindingPlanningBoardCompletionBlink"[\s\S]+b\."dismissedAt" IS NULL/));
     } finally { source.mockRestore(); }
   });

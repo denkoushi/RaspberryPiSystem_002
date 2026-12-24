@@ -216,12 +216,14 @@ export async function readPlanningSnapshotGenerationDetails(siteKey: string, pie
     }),
     prisma.$queryRaw<Array<{ fingerprint: string; missingStandardHoursGeneration: string; mountFingerprint: string; completionBlinkFingerprint: string;
       partProcessingTypeUpdatedAt: Date | null; partProcessingTypeCount: number;
-      fkmailCount: number; seibanDueDateCount: number; seibanProcessingDueDateCount: number }>>(Prisma.sql`
+      completedProgressCount: number; fkmailCount: number; seibanDueDateCount: number; seibanProcessingDueDateCount: number }>>(Prisma.sql`
       -- Order-independent: sorting ~20k rows for string_agg cost ~45ms per check in production (2026-12).
       SELECT COUNT(*)::text || ':' || COALESCE(SUM(hashtextextended(
         jsonb_build_array("itemKey", "overrideResourceCd")::text, 0
       )), 0)::text AS "fingerprint",
       (SELECT COUNT(*)::int FROM "ProductionSchedulePartProcessingType" WHERE "csvDashboardId" = ${PRODUCTION_SCHEDULE_DASHBOARD_ID}) AS "partProcessingTypeCount",
+      -- A completion committed after a newer one moves neither the row count nor MAX(updatedAt).
+      (SELECT COUNT(*)::int FROM "ProductionScheduleProgress" WHERE "csvDashboardId" = ${PRODUCTION_SCHEDULE_DASHBOARD_ID} AND "isCompleted") AS "completedProgressCount",
       (SELECT COUNT(*)::int FROM "ProductionScheduleFkojunstMailStatus" WHERE "csvDashboardId" = ${PRODUCTION_SCHEDULE_DASHBOARD_ID}) AS "fkmailCount",
       (SELECT COUNT(*)::int FROM "ProductionScheduleSeibanDueDate" WHERE "csvDashboardId" = ${PRODUCTION_SCHEDULE_DASHBOARD_ID}) AS "seibanDueDateCount",
       (SELECT COUNT(*)::int FROM "ProductionScheduleSeibanProcessingDueDate" WHERE "csvDashboardId" = ${PRODUCTION_SCHEDULE_DASHBOARD_ID}) AS "seibanProcessingDueDateCount",
@@ -278,6 +280,7 @@ export async function readPlanningSnapshotGenerationDetails(siteKey: string, pie
   const rowTables = {
     partProcessingTypeUpdatedAt: loadOverrides[0]?.partProcessingTypeUpdatedAt?.toISOString() ?? '',
     partProcessingTypeCount: loadOverrides[0]?.partProcessingTypeCount ?? 0,
+    completedProgressCount: loadOverrides[0]?.completedProgressCount ?? 0,
     fkmailCount: loadOverrides[0]?.fkmailCount ?? 0,
     seibanDueDateCount: loadOverrides[0]?.seibanDueDateCount ?? 0,
     seibanProcessingDueDateCount: loadOverrides[0]?.seibanProcessingDueDateCount ?? 0

@@ -9,7 +9,7 @@ import { readGrindingPlanningBoardSnapshotGenerationToken } from '../leaderboard
 import { buildResourceCategoryCondition } from '../production-schedule-query/filters.js';
 import { fetchLeaderboardPlanningScopedParentRows } from '../leaderboard/leaderboard-row-selection.service.js';
 import { getResourceCategoryPolicy, normalizeProductionScheduleResourceCd } from '../policies/resource-category-policy.service.js';
-import { PRODUCTION_SCHEDULE_DASHBOARD_ID } from '../constants.js';
+import { PRODUCTION_SCHEDULE_DASHBOARD_ID, PRODUCTION_SCHEDULE_SEIBAN_MACHINE_NAME_SUPPLEMENT_DASHBOARD_ID } from '../constants.js';
 import type { GrindingPlanningBoardProgressRow } from '../grinding-planning-board-projection-input.types.js';
 import { resolveLeaderboardMaterializedWinnersWithGenerationCache } from '../leaderboard/leaderboard-materialized-winner-cache.js';
 import { dateValue, isCategoryResource, type planningPlantScope, type PlanningSource, type RowDetail, uniqueFseibans } from './shared.js';
@@ -55,8 +55,34 @@ export function registeredSeibansForPlant(
   return order.filter((value) => onPlant.has(value) || (scope.plant === 'mishima' && !withMachine.has(value)));
 }
 
+// The lane already reads the leaderboard token and presence. Check only the remaining row inputs.
+export async function readLaneRowGeneration() {
+  const id = PRODUCTION_SCHEDULE_DASHBOARD_ID;
+  const [row] = await prisma.$queryRaw<Array<{
+    partProcessingTypeCount: number; partUpdated: Date | null; completedProgressCount: number; fkmailCount: number;
+    seibanDueDateCount: number; seibanProcessingDueDateCount: number;
+    resourceCount: number; resourceUpdated: Date | null; machineNameCount: number; machineUpdated: Date | null;
+  }>>`
+    SELECT COUNT(*)::int AS "partProcessingTypeCount", MAX("updatedAt") AS "partUpdated",
+      (SELECT COUNT(*)::int FROM "ProductionScheduleProgress" WHERE "csvDashboardId" = ${id} AND "isCompleted") AS "completedProgressCount",
+      (SELECT COUNT(*)::int FROM "ProductionScheduleFkojunstMailStatus" WHERE "csvDashboardId" = ${id}) AS "fkmailCount",
+      (SELECT COUNT(*)::int FROM "ProductionScheduleSeibanDueDate" WHERE "csvDashboardId" = ${id}) AS "seibanDueDateCount",
+      (SELECT COUNT(*)::int FROM "ProductionScheduleSeibanProcessingDueDate" WHERE "csvDashboardId" = ${id}) AS "seibanProcessingDueDateCount",
+      (SELECT COUNT(*)::int FROM "ProductionScheduleResourceMaster") AS "resourceCount",
+      (SELECT MAX("updatedAt") FROM "ProductionScheduleResourceMaster") AS "resourceUpdated",
+      (SELECT COUNT(*)::int FROM "ProductionScheduleSeibanMachineNameSupplement"
+        WHERE "sourceCsvDashboardId" = ${PRODUCTION_SCHEDULE_SEIBAN_MACHINE_NAME_SUPPLEMENT_DASHBOARD_ID}) AS "machineNameCount",
+      (SELECT MAX("updatedAt") FROM "ProductionScheduleSeibanMachineNameSupplement"
+        WHERE "sourceCsvDashboardId" = ${PRODUCTION_SCHEDULE_SEIBAN_MACHINE_NAME_SUPPLEMENT_DASHBOARD_ID}) AS "machineUpdated"
+    FROM "ProductionSchedulePartProcessingType" WHERE "csvDashboardId" = ${id}`;
+  const { partUpdated, resourceUpdated, machineUpdated, ...counts } = row;
+  return { ...counts, partProcessingTypeUpdatedAt: partUpdated?.toISOString() ?? '',
+    resourceUpdatedAt: resourceUpdated?.toISOString() ?? '', machineNameUpdatedAt: machineUpdated?.toISOString() ?? '' };
+}
+
 export async function readPlanningSource(params: {
   policy?: Awaited<ReturnType<typeof getResourceCategoryPolicy>>;
+  presence?: Awaited<ReturnType<typeof readScheduleRowPresence>>;
   deferPieces?: boolean;
   registeredFseibans?: readonly string[];
   siteKey: string;
@@ -71,7 +97,7 @@ export async function readPlanningSource(params: {
   const [{ baseWhere, winnerRowIds }, { presence, policy }, plantScope] = await Promise.all([
     resolveLeaderboardMaterializedWinnersWithGenerationCache(prisma, { generationToken }),
     (async () => ({
-      presence: await readScheduleRowPresence(),
+      presence: params.presence ?? await readScheduleRowPresence(),
       policy: order.length || registered.length ? params.policy ?? await getResourceCategoryPolicy({ siteKey: params.siteKey }) : undefined
     }))(), params.plantScope
   ]);

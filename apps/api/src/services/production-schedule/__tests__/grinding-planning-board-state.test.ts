@@ -144,7 +144,7 @@ describe('load generation token', () => {
     for (const table of ['PartProcessingType', 'FkojunstMailStatus', 'SeibanDueDate', 'SeibanProcessingDueDate']) {
       expect(query.sql).toContain(`COUNT(*)::int FROM "ProductionSchedule${table}"`);
     }
-    expect(query.values).toEqual([...Array(6).fill(PRODUCTION_SCHEDULE_DASHBOARD_ID), 'site-a', PRODUCTION_SCHEDULE_ORDER_SUPPLEMENT_DASHBOARD_ID,
+    expect(query.values).toEqual([...Array(7).fill(PRODUCTION_SCHEDULE_DASHBOARD_ID), 'site-a', PRODUCTION_SCHEDULE_ORDER_SUPPLEMENT_DASHBOARD_ID,
       PRODUCTION_SCHEDULE_DASHBOARD_ID, PRODUCTION_SCHEDULE_DASHBOARD_ID, 'site-a']);
     expect(query.sql.split('FROM "ProductionScheduleGrindingPlanningBoardOverride"')[1]).not.toMatch(/IS NOT NULL|alternateRank|pinned|overrideDueDate/);
     mocks.prisma.$queryRaw.mockResolvedValue([{ fingerprint: 'override-resources-2' }]);

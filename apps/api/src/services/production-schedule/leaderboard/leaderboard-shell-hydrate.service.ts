@@ -200,11 +200,12 @@ export async function fetchLeaderboardScheduleHydratedRowsOrderedByIds(params: {
   );
 
   const canonicalSiteKey = params.canonicalSourceSiteKey ?? locationKey;
-  const requiredCoverage = includePlanningDetails ? 'planning' as const : includeRank === false ? 'identity' as const : 'rank' as const;
-  const cached = params.canonicalSourceGenerationToken
+  const canonicalToken = includePlanningDetails ? undefined : params.canonicalSourceGenerationToken;
+  const requiredCoverage = includeRank === false ? 'identity' as const : 'rank' as const;
+  const cached = canonicalToken
     ? getLatestLeaderboardCanonicalRows({
         siteKey: canonicalSiteKey,
-        generationToken: params.canonicalSourceGenerationToken,
+        generationToken: canonicalToken,
         rankContext: requiredCoverage === 'rank' ? `${locationKey}|${siteScopedGlobalRankLocation}` : 'none',
         rowIds: uniqueOrdered,
         coverage: requiredCoverage
@@ -214,10 +215,10 @@ export async function fetchLeaderboardScheduleHydratedRowsOrderedByIds(params: {
     const byId = new Map(cached.rows.map((row) => [row.id, row]));
     return uniqueOrdered.map((id) => byId.get(id)).filter((row): row is LeaderboardScheduleRowSql => row !== undefined);
   }
-  const identityCached = params.canonicalSourceGenerationToken && requiredCoverage === 'rank'
+  const identityCached = canonicalToken && requiredCoverage === 'rank'
     ? getLatestLeaderboardCanonicalRows({
         siteKey: canonicalSiteKey,
-        generationToken: params.canonicalSourceGenerationToken,
+        generationToken: canonicalToken,
         rankContext: `${locationKey}|${siteScopedGlobalRankLocation}`,
         rowIds: uniqueOrdered,
         coverage: 'identity'
@@ -260,11 +261,11 @@ export async function fetchLeaderboardScheduleHydratedRowsOrderedByIds(params: {
     }
   }
 
-  if (params.canonicalSourceGenerationToken) {
+  if (canonicalToken) {
     putLeaderboardCanonicalRows({
       key: {
         siteKey: canonicalSiteKey,
-        generationToken: params.canonicalSourceGenerationToken,
+        generationToken: canonicalToken,
         rankContext: requiredCoverage === 'rank' ? `${locationKey}|${siteScopedGlobalRankLocation}` : 'none'
       },
       rows: [...byId.values()],
