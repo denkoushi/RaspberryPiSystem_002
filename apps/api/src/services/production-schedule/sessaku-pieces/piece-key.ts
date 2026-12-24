@@ -117,10 +117,17 @@ export async function readSessakuPieceSetsByKeys(client: SessakuPieceClient, sch
   const sets = new Map<string, SessakuPieceSet>();
   for (const filter of filters) for (const set of await client.productionScheduleSessakuPieceSet.findMany({
     where: { csvDashboardId: PRODUCTION_SCHEDULE_DASHBOARD_ID, ...filter },
-    include: { pieces: { orderBy: { position: 'asc' }, include: { opCompletions: { select: { opNo: true } }, opSplits: { orderBy: { fromOpNo: 'asc' } }, sourcePiece: { select: { opSplits: { select: { fromOpNo: true }, orderBy: { fromOpNo: 'desc' }, take: 1 } } } } } }
+    // Prisma cannot split an ordered relation read over PostgreSQL's 32,767 bind values (P2029). Order after reading.
+    include: { pieces: { include: { opCompletions: { select: { opNo: true } }, opSplits: true, sourcePiece: { select: { opSplits: { select: { fromOpNo: true } } } } } } }
   })) {
     const encoded = encodeSessakuPieceKey(set);
-    if (keys.has(encoded)) sets.set(encoded, set);
+    if (!keys.has(encoded)) continue;
+    set.pieces.sort((a, b) => a.position - b.position);
+    for (const piece of set.pieces) {
+      piece.opSplits.sort((a, b) => a.fromOpNo - b.fromOpNo);
+      piece.sourcePiece?.opSplits.sort((a, b) => b.fromOpNo - a.fromOpNo).splice(1);
+    }
+    sets.set(encoded, set);
   }
   return sets;
 }

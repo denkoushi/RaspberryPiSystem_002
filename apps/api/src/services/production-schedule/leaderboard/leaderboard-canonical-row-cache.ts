@@ -1,6 +1,6 @@
-import type { LeaderboardPlanningProgressRowSql, LeaderboardScheduleRowSql } from './leaderboard-schedule-row.types.js';
+import type { LeaderboardScheduleRowSql } from './leaderboard-schedule-row.types.js';
 
-export type LeaderboardCanonicalRowCoverage = 'identity' | 'planning' | 'rank';
+export type LeaderboardCanonicalRowCoverage = 'identity' | 'rank';
 
 export type LeaderboardCanonicalRowCacheKey = {
   siteKey: string;
@@ -18,7 +18,6 @@ type CacheBucket = {
   expiresAtMs: number;
   touchedAtMs: number;
   rows: Map<string, CacheEntry>;
-  progressRows?: Map<string, LeaderboardPlanningProgressRowSql>;
 };
 
 const DEFAULT_TTL_MS = 5 * 60 * 1000;
@@ -26,7 +25,6 @@ const MAX_BUCKETS = 8;
 const MAX_ROWS_PER_BUCKET = 40_000;
 
 const buckets = new Map<string, CacheBucket>();
-const inflight = new Map<string, Promise<readonly LeaderboardScheduleRowSql[]>>();
 
 function cacheKey(key: LeaderboardCanonicalRowCacheKey): string {
   return JSON.stringify([key.siteKey, key.generationToken, key.rankContext ?? 'none']);
@@ -84,25 +82,6 @@ function mergeCanonicalRow(
 ): LeaderboardScheduleRowSql {
   if (!previous) return row;
 
-  // The planning supplement deliberately selects only a subset of the
-  // canonical row. Preserve the identity/rank fields that it leaves null,
-  // while allowing its nullable planning values (for example an unset due
-  // date) to replace the previous value.
-  if (coverage === 'planning') {
-    return {
-      ...row,
-      rowData: previous.rowData,
-      ...(row.seibanJoinKey == null ? { seibanJoinKey: previous.seibanJoinKey } : {}),
-      ...(row.occurredAt == null ? { occurredAt: previous.occurredAt } : {}),
-      ...(row.updatedAt == null ? { updatedAt: previous.updatedAt } : {}),
-      ...(row.processingOrder == null ? { processingOrder: previous.processingOrder } : {}),
-      ...(row.globalRank == null ? { globalRank: previous.globalRank } : {}),
-      ...(row.note == null ? { note: previous.note } : {}),
-      ...(row.processingType == null ? { processingType: previous.processingType } : {}),
-      ...(row.planningDetail == null ? { planningDetail: previous.planningDetail } : {})
-    };
-  }
-
   return {
     ...row,
     ...(row.rowData == null ? { rowData: previous.rowData } : {}),
@@ -116,10 +95,6 @@ function mergeCanonicalRow(
       : {}),
     ...(coverage === 'identity' && row.globalRank == null
       ? { globalRank: previous.globalRank }
-      : {}),
-    // Rank and identity reads do not select the planning supplement.
-    ...(row.planningDetail == null && previous.planningDetail != null
-      ? { planningDetail: previous.planningDetail }
       : {})
   };
 }
@@ -151,7 +126,7 @@ export function putLeaderboardCanonicalRows(params: {
     const previous = bucket.rows.get(row.id);
     const coverage = new Set(previous?.coverage ?? []);
     coverage.add(params.coverage);
-    if (params.coverage === 'rank' || params.coverage === 'planning') coverage.add('identity');
+    if (params.coverage === 'rank') coverage.add('identity');
     bucket.rows.set(row.id, {
       row: mergeCanonicalRow(previous?.row, row, params.coverage),
       coverage
@@ -168,77 +143,8 @@ export function putLeaderboardCanonicalRows(params: {
   }
 }
 
-/** Share the canonical generation/TTL, with only the fields used by planning progress. */
-export async function loadLeaderboardCanonicalProgressRows(params: {
-  key: LeaderboardCanonicalRowCacheKey;
-  rowIds: readonly string[];
-  load: (missingIds: readonly string[]) => Promise<readonly LeaderboardPlanningProgressRowSql[]>;
-}): Promise<LeaderboardPlanningProgressRowSql[]> {
-  const rowIds = normalizeRowIds(params.rowIds);
-  const cached = bucketFor(params.key, false)?.progressRows;
-  const missingIds = rowIds.filter((id) => !cached?.has(id));
-  const loaded = missingIds.length ? await params.load(missingIds) : [];
-  const byId = new Map(loaded.map((row) => [row.id, row]));
-  const rows = rowIds.map((id) => byId.get(id) ?? cached?.get(id))
-    .filter((row): row is LeaderboardPlanningProgressRowSql => row !== undefined);
-  if (loaded.length) {
-    const bucket = bucketFor(params.key, true)!;
-    const cache = bucket.progressRows ??= new Map();
-    for (const row of loaded) cache.set(row.id, row);
-    let excess = cache.size - MAX_ROWS_PER_BUCKET;
-    for (const id of cache.keys()) {
-      if (excess-- <= 0) break;
-      cache.delete(id);
-    }
-  }
-  return rows;
-}
-
-/** Exact missing-scope dedupe for concurrent consumers of the same canonical rows. */
-export async function loadLeaderboardCanonicalRows(params: {
-  key: LeaderboardCanonicalRowCacheKey;
-  rowIds: readonly string[];
-  coverage: LeaderboardCanonicalRowCoverage;
-  load: (missingIds: readonly string[]) => Promise<readonly LeaderboardScheduleRowSql[]>;
-}): Promise<LeaderboardScheduleRowSql[]> {
-  const requestedIds = normalizeRowIds(params.rowIds);
-  const scopedParams = { ...params, rowIds: requestedIds };
-  const initial = getLeaderboardCanonicalRows(scopedParams);
-  if (initial.missingIds.length === 0) {
-    const byId = new Map(initial.rows.map((row) => [row.id, row]));
-    return requestedIds.map((id) => byId.get(id)).filter((row): row is LeaderboardScheduleRowSql => row != null);
-  }
-  const requestKey = `${cacheKey(params.key)}|${params.coverage}|${JSON.stringify([...requestedIds].sort())}`;
-  let pending = inflight.get(requestKey);
-  if (!pending) {
-    pending = (async () => {
-      const current = getLeaderboardCanonicalRows(scopedParams);
-      let loadedRows: readonly LeaderboardScheduleRowSql[] = [];
-      if (current.missingIds.length > 0) {
-        loadedRows = await params.load(current.missingIds);
-        putLeaderboardCanonicalRows({ key: params.key, rows: loadedRows, coverage: params.coverage });
-      }
-      const identityRows = getLeaderboardCanonicalRows({ key: params.key, rowIds: requestedIds, coverage: 'identity' }).rows;
-      const byId = new Map<string, LeaderboardScheduleRowSql>();
-      for (const row of identityRows) byId.set(row.id, row);
-      for (const row of current.rows) byId.set(row.id, mergeCanonicalRow(byId.get(row.id), row, params.coverage));
-      for (const row of loadedRows) byId.set(row.id, mergeCanonicalRow(byId.get(row.id), row, params.coverage));
-      return requestedIds.map((id) => byId.get(id)).filter((row): row is LeaderboardScheduleRowSql => row != null);
-    })();
-    inflight.set(requestKey, pending);
-  }
-  try {
-    const resolved = await pending;
-    const byId = new Map(resolved.map((row) => [row.id, row]));
-    return requestedIds.map((id) => byId.get(id)).filter((row): row is LeaderboardScheduleRowSql => row != null);
-  } finally {
-    if (inflight.get(requestKey) === pending) inflight.delete(requestKey);
-  }
-}
-
 export function clearLeaderboardCanonicalRowCacheForTests(): void {
   buckets.clear();
-  inflight.clear();
 }
 
 export function getLatestLeaderboardCanonicalRows(params: {

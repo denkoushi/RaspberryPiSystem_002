@@ -34,7 +34,7 @@ import { resolveSeibanMachineDisplayNamesBatched } from '../seiban-machine-displ
 import { planningPlantScope, resolveFirstProcessState, type PlanningBoardPlant, DEFAULT_PAGE_SIZE, MAX_PAGE_SIZE, asRowData, isCategoryResource, progressMapToRecord, type CurrentProjection, type DbClient, type PlanningSnapshotPayload, type PlanningSource, type PlanningState, type ReusablePlanningPayload, type RowDetail, type WinnerRow, uniqueFseibans, valueAsString } from './shared.js';
 import { attachPlanningBoardCompletionBlinks, readUndismissedMountSeibans } from './mount-write.js';
 import { readOverrides, readPlanningResourceCandidates, readRanks } from './source.js';
-import { readPlanningSource } from './planning-source.js';
+import { preparePlanningSource, readMovedSource, canReuseRowsAcross } from './planning-source-cache.js';
 import { planningGenerationKeyIgnoringScheduleImport } from './generation-compare.js';
 import { createBuildLimiter, createPayloadBuildQueue } from './payload-build-queue.js';
 import { MAX_REUSABLE_PLANNING_PAYLOADS, REUSABLE_PLANNING_PAYLOAD_TTL_MS, boardRevision, fallbackPlanningSnapshotStore, getOrCreateState, isPlanningSnapshotPayload, isPlanningStateAlignedWithGeneration, isSamePlanningGenerationIgnoringScheduleImport, readPlanningSnapshotGenerationDetails, readPlanningLoadGenerationToken, readPlanningSnapshotGenerationToken, reusablePlanningPayloads, stateOrder } from './state.js';
@@ -46,11 +46,11 @@ function includesCutting(category: GrindingPlanningBoardCategory): boolean {
 
 type SavedLaneProjection = Pick<CurrentProjection, 'state' | 'policy' | 'overrides' | 'ranks' | 'sendaiResourceCds' | 'resourceMinutes' | 'dueSource'>;
 
-async function projectCurrentBoard(params: { saved?: SavedLaneProjection; missingStandardHoursRows?: readonly MissingStandardHoursBoardRow[]; resourceMinutes: GrindingPlanningBoardResourceMinutesResponse; includePieces?: boolean; dueSource?: BoardDueSource; client: DbClient; siteKey: string; category: GrindingPlanningBoardCategory; view: GrindingPlanningBoardView; state: PlanningState; selectedFseibans?: ReadonlySet<string>; machineNames?: ReadonlyMap<string, string | null>; source: PlanningSource; plantScope: ReturnType<typeof planningPlantScope> }): Promise<{ allItems: GrindingPlanningBoardItem[]; items: GrindingPlanningBoardItem[]; pairPieces?: GrindingPlanningBoardItem[]; load: GrindingPlanningBoardLoad[]; unknownRequiredMinutesCount: number; progress: ReturnType<typeof projectGrindingPlanningBoard>['progress']; policy: Awaited<ReturnType<typeof getResourceCategoryPolicy>>; overrides: Map<string, ProductionScheduleGrindingPlanningBoardOverride>; sourceRows: WinnerRow[]; details: Map<string, RowDetail> }> {
+async function projectCurrentBoard(params: { policy?: SavedLaneProjection['policy']; saved?: SavedLaneProjection; missingStandardHoursRows?: readonly MissingStandardHoursBoardRow[]; resourceMinutes: GrindingPlanningBoardResourceMinutesResponse; includePieces?: boolean; dueSource?: BoardDueSource; client: DbClient; siteKey: string; category: GrindingPlanningBoardCategory; view: GrindingPlanningBoardView; state: PlanningState; selectedFseibans?: ReadonlySet<string>; machineNames?: ReadonlyMap<string, string | null>; source: PlanningSource; plantScope: ReturnType<typeof planningPlantScope> }): Promise<{ allItems: GrindingPlanningBoardItem[]; items: GrindingPlanningBoardItem[]; pairPieces?: GrindingPlanningBoardItem[]; load: GrindingPlanningBoardLoad[]; unknownRequiredMinutesCount: number; progress: ReturnType<typeof projectGrindingPlanningBoard>['progress']; policy: Awaited<ReturnType<typeof getResourceCategoryPolicy>>; overrides: Map<string, ProductionScheduleGrindingPlanningBoardOverride>; sourceRows: WinnerRow[]; details: Map<string, RowDetail> }> {
   const { source, plantScope } = params;
   const rows = source.rows;
   const [policy, overrides, mounts] = await Promise.all([
-    params.saved?.policy ?? getResourceCategoryPolicy({ siteKey: params.siteKey }), params.saved?.overrides ?? readOverrides(params.client, params.siteKey),
+    params.policy ?? params.saved?.policy ?? getResourceCategoryPolicy({ siteKey: params.siteKey }), params.saved?.overrides ?? readOverrides(params.client, params.siteKey),
     includesCutting(params.category) && rows.length ? params.client.productionScheduleGrindingPlanningBoardMount.findMany({
       select: { itemKey: true, sourceRowId: true, resourceCd: true, palletNo: true, siteKey: true, countingStartedAt: true }
     }) : []
@@ -200,13 +200,17 @@ async function findReusablePlanningPayload(context: PlanningPayloadContext): Pro
 async function buildPlanningPayload(context: PlanningPayloadContext): Promise<{ orderedIds: readonly string[]; payload: PlanningSnapshotPayload; drifted: boolean }> {
   const { params, perf, stateForRead, generationBeforeRead, order, selected, excludedFseibans, completionFilter, includeLoad, includeLaneRevisions, pieceScope } = context;
   const scope = context.mountScope ?? perf.measure('resources', () => readPlanningResourceCandidates(prisma, params.plant));
-  const [plantScope, source, { names, missingStandardHoursRows }] = await Promise.all([scope,
-    perf.measure('source', () => readPlanningSource({ registeredFseibans: order, plantScope: scope, siteKey: params.siteKey, category: params.category, fseibans: selected, leaderboardGenerationToken: generationBeforeRead.leaderboardGenerationToken })),
-    (async () => ({ names: await perf.measure('machineNames', () => resolveSeibanMachineDisplayNamesBatched(order)), missingStandardHoursRows: await perf.measure('missingStandardHours', () => readMissingStandardHoursBoardRows(prisma)) }))()
+  const [plantScope, prepared, missingStandardHoursRows] = await Promise.all([scope,
+    perf.measure('source', () => preparePlanningSource({
+      siteKey: params.siteKey, category: params.category, plant: params.plant, plantScope: scope,
+      generation: generationBeforeRead.components, readOrder: context.readOrder, order, selected, includeLoad
+    })),
+    perf.measure('missingStandardHours', () => readMissingStandardHoursBoardRows(prisma))
   ]);
+  const { source, names } = prepared;
   // The resource-minutes reader already fans out to three reads internally.
   const resourceMinutes = await getGrindingPlanningBoardResourceMinutes({ siteKey: params.siteKey });
-  const projection = await perf.measure('projection', () => projectCurrentBoard({ plantScope, missingStandardHoursRows, resourceMinutes, includePieces: params.includePieces, dueSource: params.dueSource, client: prisma, siteKey: params.siteKey, category: params.category, view: params.view, state: stateForRead, selectedFseibans: new Set(selected), machineNames: new Map(Object.entries(names.machineNames)), source }));
+  const projection = await perf.measure('projection', () => projectCurrentBoard({ policy: prepared.policy, plantScope, missingStandardHoursRows, resourceMinutes, includePieces: params.includePieces, dueSource: params.dueSource, client: prisma, siteKey: params.siteKey, category: params.category, view: params.view, state: stateForRead, selectedFseibans: new Set(selected), machineNames: new Map(Object.entries(names)), source }));
   const filtered = completionFilter === 'complete' ? projection.items.filter((item) => item.isCompleted || item.quantityWarning) : completionFilter === 'incomplete' ? projection.items.filter((item) => !item.isCompleted || item.quantityWarning) : projection.items;
   if (includesCutting(params.category)) await attachPlanningBoardCompletionBlinks(prisma, filtered);
   // includeLoad always aggregates pieces, regardless of the board projection includePieces flag.
@@ -232,6 +236,8 @@ async function buildPlanningPayload(context: PlanningPayloadContext): Promise<{ 
   })) : { load: [], unknownRequiredMinutesCount: 0 }]);
   const resources = plantScope.resources(params.category, projection.policy);
   const generation = await perf.measure('generationAfter', () => readPlanningSnapshotGenerationToken(params.siteKey, pieceScope));
+  // Keep the rows even when this build is rejected: a split or move that landed meanwhile did not touch them.
+  if (canReuseRowsAcross(generationBeforeRead.generationToken, generation)) prepared.retain();
   if (!isSamePlanningGenerationIgnoringScheduleImport(generationBeforeRead.generationToken, generation)) throw new ApiError(409, '一覧の元データが更新されています。再読み込みしてください', undefined, 'STALE_PLANNING_BOARD_SNAPSHOT');
   const drifted = generation !== generationBeforeRead.generationToken;
   const orderedIds = filtered.map((item) => item.itemId);
@@ -244,7 +250,7 @@ async function buildPlanningPayload(context: PlanningPayloadContext): Promise<{ 
     load: loadSummary.load,
     unknownRequiredMinutesCount: loadSummary.unknownRequiredMinutesCount,
     seibanProgress: progressMapToRecord(projection.progress.bySeiban),
-    machineNames: names.machineNames,
+    machineNames: names,
     resources,
     resourceCategories: Object.fromEntries([...new Set([...resources, ...filtered.flatMap((item) =>
       [item.originalResourceCd, item.effectiveResourceCd].filter((cd): cd is string => Boolean(cd)))])].flatMap((cd) => {
@@ -477,7 +483,7 @@ export async function readMovedLaneItems(client: DbClient, siteKey: string, cate
   const plantScope = planningPlantScope(saved.sendaiResourceCds, saved.sendaiResourceCds.has(resource) ? 'sendai' : 'mishima');
   const fseibans = [...new Set(rows.map(item => item.fseiban))];
   const [source, names, pairs] = await Promise.all([
-    readPlanningSource({ siteKey, category, fseibans, plantScope }),
+    readMovedSource(siteKey, category, fseibans, plantScope, saved.policy),
     resolveSeibanMachineDisplayNamesBatched(fseibans),
     category === 'cutting' ? [] : readPlanningPairs(siteKey)
   ]);
