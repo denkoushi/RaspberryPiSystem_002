@@ -5,7 +5,7 @@ import type { readPlanningSnapshotGenerationDetails } from './state.js';
 import type { LeaderboardGenerationParts } from '../leaderboard/leaderboard-shell-snapshot-generation.js';
 import { PRODUCTION_SCHEDULE_DASHBOARD_ID } from '../constants.js';
 import { SESSAKU_PIECE_GENERATION_COLUMNS, SESSAKU_PIECE_GENERATION_SELECT } from '../sessaku-pieces/piece-key.js';
-import { MAX_CHANGED_SEIBANS } from './planning-source-delta.js';
+import { MAX_CHANGED_SEIBANS, readSourceDelta, readSourceSnapshot, recorded } from './planning-source-delta.js';
 import { trimLoadSeiban, type LoadReplacement, type LoadSource } from './load-source.js';
 
 // One process-local source for readAsOf's singleton client and production dashboard.
@@ -13,6 +13,7 @@ import { trimLoadSeiban, type LoadReplacement, type LoadSource } from './load-so
 type Summaries = Record<GrindingPlanningBoardCategory, GrindingPlanningBoardLoadResponse>;
 type Entry = {
   key: LoadKey;
+  snapshot: string;
   sets: PieceSets;
   created: number;
   source: LoadSource;
@@ -24,12 +25,15 @@ let order = 0;
 let published = 0;
 const pending = new Map<LoadKey, Promise<Entry | undefined>>();
 
+const loadTables = ['CsvDashboardRow', 'ProductionScheduleRowSeen', 'ProductionScheduleProgress',
+  'ProductionScheduleExternalCompletion', 'ProductionScheduleOrderSupplement'];
+
 /** Counts and MAX("updatedAt") miss a commit older than the current maximum; every commit adds its own log rows. */
 export async function readLoadSourceChanges(client: Prisma.TransactionClient): Promise<string> {
   const [row] = await client.$queryRaw<{ stamp: string }[]>(Prisma.sql`
     SELECT COUNT(*)::text || ':' || COALESCE(SUM(hashtextextended("xid"::text || ':' || "source" || ':' || "fseiban", 0)), 0)::text AS stamp
     FROM "ProductionSchedulePlanningSourceChange"
-    WHERE "source" IN ('ProductionScheduleExternalCompletion', 'ProductionScheduleOrderSupplement')`);
+    WHERE "source" = ANY(${loadTables}::text[])`);
   return row?.stamp ?? '';
 }
 
@@ -37,13 +41,17 @@ export function loadSourceKey(generation: Awaited<ReturnType<typeof readPlanning
   const { leaderboardGeneration, rowEditFingerprint, rowPresenceKey, pieceSetFingerprint } = generation.components;
   // Keep the first JSON number as text: the sum of hashes can exceed Number.MAX_SAFE_INTEGER.
   const progress = rowEditFingerprint.split(',', 1)[0];
-  let rows: unknown = leaderboardGeneration;
+  let rows: Record<string, unknown> = { leaderboardGeneration };
   if (leaderboardGeneration.startsWith('{')) {
     const g: LeaderboardGenerationParts = JSON.parse(leaderboardGeneration);
-    if (g.rowsRevision != null) rows = [g.rowsRevision, g.progressCount, g.progressUpdatedAt,
-      g.externalCompletionCount, g.externalCompletionUpdatedAt, g.orderSupplementCount, g.orderSupplementUpdatedAt];
+    if (g.rowsRevision != null) rows = {
+      rowsRevision: g.rowsRevision, progressCount: g.progressCount, progressUpdatedAt: g.progressUpdatedAt,
+      externalCompletionCount: g.externalCompletionCount, externalCompletionUpdatedAt: g.externalCompletionUpdatedAt,
+      orderSupplementCount: g.orderSupplementCount, orderSupplementUpdatedAt: g.orderSupplementUpdatedAt
+    };
   }
-  return { base: JSON.stringify([rows, progress, rowPresenceKey, changes]), pieceSetFingerprint };
+  rows.progress = progress;
+  return { rows, rowPresenceKey, changes, pieceSetFingerprint };
 }
 
 export type LoadKey = ReturnType<typeof loadSourceKey>;
@@ -74,6 +82,33 @@ function changedSeibans(before: PieceSets, after: PieceSets) {
   if (changed.size && !changed.has('') && changed.size <= MAX_CHANGED_SEIBANS) return changed;
 }
 
+async function replacementKeys(client: Prisma.TransactionClient, base: Entry, key: LoadKey, sets: PieceSets) {
+  const before = base.key;
+  const changed = before.pieceSetFingerprint === key.pieceSetFingerprint
+    ? new Set<string>() : changedSeibans(base.sets, sets);
+  if (!changed || sameRows(before, key)) return changed;
+
+  const delta = await readSourceDelta(client, base.snapshot, key.rowPresenceKey, { tables: loadTables, preserveWhitespace: true });
+  if (!delta) return;
+  for (const name of new Set([...Object.keys(before.rows), ...Object.keys(key.rows)])) {
+    const a = before.rows[name];
+    const b = key.rows[name];
+    if (a === b) continue;
+    if (name === 'rowsRevision' && !delta.tables.has('CsvDashboardRow')) return;
+    if (!recorded(name, a, b, delta.tables)) return;
+  }
+  for (const seiban of delta.changed) changed.add(seiban);
+  if (changed.size > MAX_CHANGED_SEIBANS) return;
+  // Blank and NULL seibans share a bucket and have no change records.
+  if (changed.size) changed.add('');
+  return changed;
+}
+
+function sameRows(a: LoadKey, b: LoadKey) {
+  return a.rowPresenceKey === b.rowPresenceKey && a.changes === b.changes &&
+    JSON.stringify(a.rows) === JSON.stringify(b.rows);
+}
+
 export type LoadRead = {
   get(key: LoadKey, summaryKey: string, cacheOnly: boolean, build: (replacement?: LoadReplacement) => Promise<LoadSource>,
     summarize: (source: LoadSource) => Promise<Summaries>): Promise<Summaries | undefined>;
@@ -85,11 +120,11 @@ export async function readWithLoadSource<T>(read: (client: Prisma.TransactionCli
   let publishSummary: (() => void) | undefined;
   const sequence = ++order;
   try {
-    const result = await readAsOf(client => read(client, {
+    const result = await readAsOf(client => readSourceSnapshot(client).then(snapshot => read(client, {
       async get(key, summaryKey, cacheOnly, build, summarize) {
-        const matches = (other: LoadKey) => other.base === key.base && other.pieceSetFingerprint === key.pieceSetFingerprint;
+        const matches = (other: LoadKey) => sameRows(other, key) && other.pieceSetFingerprint === key.pieceSetFingerprint;
         const fresh = (candidate: Entry) => Date.now() - candidate.created < SOURCE_TTL_MS;
-        let base = current?.key.base === key.base && fresh(current) ? current : undefined;
+        let base = current?.key.rowPresenceKey === key.rowPresenceKey && fresh(current) ? current : undefined;
         if (base && matches(base.key)) entry = base;
         if (cacheOnly) return entry?.summaries.get(summaryKey);
 
@@ -98,7 +133,7 @@ export async function readWithLoadSource<T>(read: (client: Prisma.TransactionCli
         while (!entry) {
           const keys = [...pending.keys()];
           const exact = keys.find(matches);
-          const running = exact ?? (!base && !waited && keys.find(other => other.base === key.base));
+          const running = exact ?? (!base && !waited && keys.find(other => other.rowPresenceKey === key.rowPresenceKey));
           if (!running) break;
           const result = await pending.get(running)!;
           waited = true;
@@ -116,10 +151,10 @@ export async function readWithLoadSource<T>(read: (client: Prisma.TransactionCli
           }));
           const now = Date.now();
           const sets = await readPieceSets(client);
-          const seibans = base && fresh(base) && changedSeibans(base.sets, sets);
+          const seibans = base && fresh(base) ? await replacementKeys(client, base, key, sets) : undefined;
           const replacement = base && seibans ? { source: base.source, seibans } : undefined;
-          const source = await build(replacement);
-          entry = { key, sets, created: replacement ? base!.created : now, source, summaries: new Map() };
+          const source = replacement?.seibans.size === 0 ? replacement.source : await build(replacement);
+          entry = { key, snapshot, sets, created: replacement ? base!.created : now, source, summaries: new Map() };
         }
         const value = await summarize(entry.source);
         const summaries = entry.summaries;
@@ -129,7 +164,7 @@ export async function readWithLoadSource<T>(read: (client: Prisma.TransactionCli
         };
         return value;
       }
-    }));
+    })));
     if (entry && sequence >= published) {
       published = sequence;
       current = entry;

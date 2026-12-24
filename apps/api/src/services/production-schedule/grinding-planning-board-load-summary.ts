@@ -1,5 +1,5 @@
 import { isSourceUnchanged } from './grinding-planning-board/planning-source-delta.js';
-import { loadAggregates, loadItemsSql, loadSeibanSql, PIECE_TOTAL_QUANTITY_SQL, readLoadSource } from './grinding-planning-board/load-source.js';
+import { loadAggregates, loadItemsSql, PIECE_TOTAL_QUANTITY_SQL, readLoadSource } from './grinding-planning-board/load-source.js';
 import type { LoadKey, LoadRead } from './grinding-planning-board/load-source-cache.js';
 import type { PlanningBoardPlant } from './grinding-planning-board/shared.js';
 import { buildScheduleRowPresenceCondition } from './schedule-row-presence.service.js';
@@ -62,7 +62,7 @@ export type ReadGrindingPlanningBoardLoadSummaryParams = {
   category: GrindingPlanningBoardCategory;
   isResourceInCategory: (resourceCd: string, category: GrindingPlanningBoardCategory) => boolean;
   isResourceInPlant?: (resourceCd: string) => boolean;
-  source?: { access: LoadRead; key: LoadKey; summaryKey: string; where: Prisma.Sql; inPlant: (cd: string) => boolean };
+  source?: { access: LoadRead; key: LoadKey; summaryKey: string; where: (seibans?: Set<string>) => Promise<Prisma.Sql>; inPlant: (cd: string) => boolean };
   cache?: {
     plant?: PlanningBoardPlant;
     scheduleSource?: GrindingPlanningBoardScheduleSource;
@@ -454,9 +454,9 @@ async function readMaterializedLoadAggregates(
 async function readBaseGrindingPlanningBoardLoadSummary(
   params: ReadGrindingPlanningBoardLoadSummaryParams, cacheOnly: boolean
 ): Promise<GrindingPlanningBoardLoadSummary | undefined> {
-  if (cacheOnly && !params.leaderboardMaterializedBaseWhere) return;
+  if (!params.source && cacheOnly && !params.leaderboardMaterializedBaseWhere) return;
   const winnerRowIds = uniqueNonEmpty(params.winnerRowIds ?? []).sort();
-  if (params.leaderboardMaterializedBaseWhere === undefined && winnerRowIds.length === 0) {
+  if (!params.source && params.leaderboardMaterializedBaseWhere === undefined && winnerRowIds.length === 0) {
     return addPlanningTestBarLoad({ load: [], unknownRequiredMinutesCount: 0 }, params);
   }
   const dashboardId = params.dashboardId ?? PRODUCTION_SCHEDULE_DASHBOARD_ID;
@@ -464,11 +464,9 @@ async function readBaseGrindingPlanningBoardLoadSummary(
   const source = params.source;
   if (source) {
     const summary = await source.access.get(source.key, source.summaryKey, cacheOnly,
-      replacement => readLoadSource(params.client, loadItemsSql({
+      async replacement => readLoadSource(params.client, loadItemsSql({
         dashboardId, rowPresenceCutoff: params.rowPresenceCutoff,
-        leaderboardMaterializedBaseWhere: replacement
-          ? Prisma.sql`(${source.where}) AND ${loadSeibanSql(Prisma.sql`"CsvDashboardRow"."rowData"->>'FSEIBAN'`)} = ANY(${[...replacement.seibans]}::text[])`
-          : source.where
+        leaderboardMaterializedBaseWhere: await source.where(replacement?.seibans)
       }), replacement),
       async data => {
         const rows = await loadAggregates(data, params.client, dashboardId, params.siteKey, new Set(params.excludedFseibans), source.inPlant);

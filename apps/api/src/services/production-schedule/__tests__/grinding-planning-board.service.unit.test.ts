@@ -455,7 +455,7 @@ describe('grinding planning board service orchestration', () => {
       const params = summary.mock.lastCall![0];
       expect(params.rowPresenceCutoff).toEqual(new Date('2026-11-13T15:00:00Z'));
       expect(params.cache?.scheduleSource).toBe(scheduleSource);
-      const predicate = params.leaderboardMaterializedBaseWhere!;
+      const predicate = list ? params.leaderboardMaterializedBaseWhere! : await params.source!.where();
       expect(predicate.sql).toContain('"CsvDashboardRow"."id" COLLATE "C" = ANY(');
       expect(predicate.sql).not.toContain('"id"::text');
       expect(predicate.values).toContainEqual([mocks.sourceRow.id]);
@@ -464,6 +464,10 @@ describe('grinding planning board service orchestration', () => {
       if (scheduleSource === 'both') {
         expect(mocks.listKinds).not.toHaveBeenCalled();
         expect(predicate.sql).not.toContain('NOT IN');
+      } else if (!list) {
+        // The shared source holds every seiban; each request leaves its own out afterwards.
+        expect(params.excludedFseibans).toContain(scheduleSource === 'general' ? 'D' : 'GENERAL');
+        expect(params.excludedFseibans).not.toContain('DUAL');
       } else {
         expect(predicate.sql).toContain('NOT IN');
         expect(predicate.values).toContain(scheduleSource === 'general' ? 'D' : 'GENERAL');
@@ -1311,7 +1315,7 @@ describe('grinding planning board service orchestration', () => {
     const queries = mocks.prisma.$queryRaw.mock.calls.filter(([sql]) => !JSON.stringify(sql).includes('string_agg('));
     // includeLoad retains the full SQL path, so the first standalone read builds its own source.
     expect(queries.filter(query => JSON.stringify(query).includes('AS children'))).toHaveLength(1);
-    expect(queries.some(query => JSON.stringify(query).includes('pg_current_snapshot'))).toBe(false);
+    expect(queries.some(query => JSON.stringify(query).includes('pg_current_snapshot'))).toBe(true);
     expect(queries.some(query => JSON.stringify(query).includes('ProductionSchedulePlanningSourceChange'))).toBe(true);
     expect(queries.filter((query) => JSON.stringify(query).includes('ProductionScheduleMissingStandardHoursProcess'))).toHaveLength(1);
     expect(queries.some((query) => JSON.stringify(query).includes('ProductionScheduleGrindingPlanningBoardTestBar'))).toBe(true);
