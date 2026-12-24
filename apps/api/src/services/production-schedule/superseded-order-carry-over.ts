@@ -150,6 +150,16 @@ const idPairs = (oldIds: readonly string[], targetIds: readonly string[]) =>
 const keyPairs = (oldKeys: readonly string[], newKeys: readonly string[]) =>
   Prisma.sql`unnest(${[...oldKeys]}::text[], ${[...newKeys]}::text[]) WITH ORDINALITY AS m("old_key", "new_key", "ord")`;
 
+/** 切削の分割済みの行か(rowId は行 id の SQL 式)。 */
+const isSplitRowSql = (rowId: Prisma.Sql) => Prisma.sql`EXISTS (
+  SELECT 1 FROM "CsvDashboardRow" t
+  JOIN "ProductionScheduleSessakuPieceSet" x ON x."csvDashboardId" = t."csvDashboardId"
+    AND x."fseiban" = COALESCE(t."rowData"->>'FSEIBAN', '') AND x."fhincd" = COALESCE(t."rowData"->>'FHINCD', '')
+    AND x."fsigencd" = COALESCE(t."rowData"->>'FSIGENCD', '') AND x."fkojun" = COALESCE(t."rowData"->>'FKOJUN', '')
+    AND x."productNo" = COALESCE(t."rowData"->>'ProductNo', '')
+  WHERE t."id" = ${rowId} AND (x."sourcePieceSetId" IS NULL
+    OR EXISTS (SELECT 1 FROM "ProductionScheduleSessakuPiece" p WHERE p."pieceSetId" = x."id")))`;
+
 /**
  * ロック済みの組について、印を新しく付けた行から引き継ぎ先へ移す。
  * 同じ組を2回渡しても、2回目は引き継ぎ先に既にあるので何も移らない。
@@ -222,8 +232,12 @@ export async function carryOverSupersededOrderData(
       WITH cand AS (
         SELECT DISTINCT ON (m."target_id") m."old_id", m."target_id"
         FROM ${idPairs(o, t)}
-        WHERE EXISTS (SELECT 1 FROM "ProductionScheduleProgress" p WHERE p."csvDashboardRowId" = m."old_id")
+        -- A split old row may have no progress row: still select it so that an older completion is not moved instead.
+        WHERE (EXISTS (SELECT 1 FROM "ProductionScheduleProgress" p WHERE p."csvDashboardRowId" = m."old_id")
+            OR ${isSplitRowSql(Prisma.sql`m."old_id"`)})
           AND NOT EXISTS (SELECT 1 FROM "ProductionScheduleProgress" x WHERE x."csvDashboardRowId" = m."target_id")
+          -- The pieces decide whether a split target is complete, so it may have no progress row while incomplete.
+          AND NOT ${isSplitRowSql(Prisma.sql`m."target_id"`)}
         ORDER BY m."target_id", m."ord"
       )
       UPDATE "ProductionScheduleProgress" p SET "csvDashboardRowId" = c."target_id", "updatedAt" = NOW()

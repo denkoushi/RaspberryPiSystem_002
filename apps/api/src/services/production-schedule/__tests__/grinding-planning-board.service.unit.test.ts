@@ -1579,13 +1579,13 @@ describe('grinding planning board service orchestration', () => {
       await new Promise<void>((resolve) => setImmediate(resolve));
       pause.release();
       expect(JSON.stringify(await before)).toContain('Machine A');
-      // A piece-only change keeps the same row and machine generation, but needs a new projection.
-      const expectedName = change === 'completion' ? 'Machine A' : 'Machine B';
-      expect(JSON.stringify(await after)).toContain(expectedName);
+      // A completion leaves the rows and names of the running build usable, so only its pieces are read again.
+      const [name, sourceReads] = change === 'completion' ? ['Machine A', 1] : ['Machine B', 2];
+      expect(JSON.stringify(await after)).toContain(name);
       expect(mocks.projectGrindingPlanningBoard).toHaveBeenCalledTimes(2);
-      expect(JSON.stringify(await getGrindingPlanningBoard(params))).toContain(expectedName);
+      expect(JSON.stringify(await getGrindingPlanningBoard(params))).toContain(name);
       expect(mocks.projectGrindingPlanningBoard).toHaveBeenCalledTimes(2);
-      expect(mocks.resolveSeibanMachineDisplayNamesBatched).toHaveBeenCalledTimes(change === 'completion' ? 1 : 2);
+      expect(mocks.resolveSeibanMachineDisplayNamesBatched).toHaveBeenCalledTimes(sourceReads);
     });
 
     it('retries a rejected shared build once and removes the failed in-flight entry', async () => {
