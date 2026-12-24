@@ -197,3 +197,35 @@ if (process.env.MEASURE_PLANNING_CHANGES === '1') {
     }
   });
 }
+
+it('falls back for restored future xids and resumes after clearing both restored tables', () => isolated(async tx => {
+  const { readSourceDelta, readSourceSnapshot } = await import('../grinding-planning-board/planning-source-delta.js');
+  await tx.$executeRaw`DELETE FROM "ProductionSchedulePlanningSourceChange"`;
+  await tx.$executeRaw`DELETE FROM "ProductionSchedulePlanningSourceCleanup"`;
+  const snapshot = await readSourceSnapshot(tx);
+  await tx.$executeRaw`INSERT INTO "ProductionSchedulePlanningSourceChange" (xid, source, fseiban)
+    VALUES ('9000000000000', 'CsvDashboardRow', 'A')`;
+  expect(await readSourceDelta(tx, snapshot, 'none')).toBeUndefined();
+  await tx.$executeRaw`INSERT INTO "ProductionSchedulePlanningSourceCleanup" ("deletedThrough") VALUES ('9000000000001')`;
+  await tx.$executeRaw`DELETE FROM "ProductionSchedulePlanningSourceChange"`;
+  expect(await readSourceDelta(tx, snapshot, 'none')).toBeUndefined();
+  await tx.$executeRaw`DELETE FROM "ProductionSchedulePlanningSourceCleanup"`;
+  const restarted = await readSourceSnapshot(tx);
+  expect((await readSourceDelta(tx, restarted, 'none'))?.changed.size).toBe(0);
+}));
+
+it('rejects a snapshot spanning cleanup even when the highest deleted xid was visible', async () => {
+  const { readSourceDelta, readSourceSnapshot } = await import('../grinding-planning-board/planning-source-delta.js');
+  await prisma.$transaction(async long => {
+    await long.$queryRaw`SELECT pg_current_xact_id()::text`;
+    const [later] = await prisma.$queryRaw<{ xid: string }[]>`SELECT pg_current_xact_id()::text AS xid`;
+    const snapshot = await readSourceSnapshot(prisma);
+    await isolated(async tx => {
+      await tx.$executeRaw`INSERT INTO "ProductionSchedulePlanningSourceChange" (xid, source, fseiban, "recordedAt")
+        VALUES (${later!.xid}::xid8, 'test', 'B', now() - interval '2 days')`;
+      expect((await readSourceDelta(tx, snapshot, 'none'))?.changed.size).toBe(0);
+      await new ProductionScheduleCleanupService().deleteExpiredPlanningChanges(new Date(), tx);
+      expect(await readSourceDelta(tx, snapshot, 'none')).toBeUndefined();
+    });
+  });
+});

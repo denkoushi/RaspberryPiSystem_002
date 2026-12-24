@@ -1,3 +1,5 @@
+import { logger } from '../../../lib/logger.js';
+import { mergeRows, readSourceDelta, recorded, sourceHash } from './planning-source-delta.js';
 import { prisma } from '../../../lib/prisma.js';
 import { isRecord } from '../../../lib/type-guards.js';
 import type { LeaderboardGenerationParts } from '../leaderboard/leaderboard-shell-snapshot-generation.js';
@@ -40,23 +42,24 @@ export const effects = {
   boardVersion: 'individual', boardUpdatedAt: 'individual', pieceSetFingerprint: 'individual'
 } satisfies Record<Component, Effect>;
 
-function reusableChanges(a: Record<string, unknown>, b: Record<string, unknown>) {
+function reusableChanges(a: Record<string, unknown>, b: Record<string, unknown>, tables: Set<string>) {
   for (const key of new Set([...Object.keys(a), ...Object.keys(b)])) {
     if (a[key] === b[key]) continue;
     const effect = effects[key as Component];
+    if (effect === 'rows' && recorded(key, a[key], b[key], tables)) continue;
     if (effect !== 'projection' && effect !== 'individual') return false;
   }
   return true;
 }
 
-export function canReuseRows(previous: Generation, current: Generation): boolean {
+export function canReuseRows(previous: Generation, current: Generation, tables = new Set<string>()): boolean {
   const { leaderboardGeneration: before, ...a } = previous;
   const { leaderboardGeneration: after, ...b } = current;
-  if (!reusableChanges(a, b)) return false;
+  if (!reusableChanges(a, b, tables)) return false;
   try {
     const left: unknown = JSON.parse(before);
     const right: unknown = JSON.parse(after);
-    return isRecord(left) && isRecord(right) && reusableChanges(left, right);
+    return isRecord(left) && isRecord(right) && reusableChanges(left, right, tables);
   } catch {
     return false;
   }
@@ -65,6 +68,7 @@ export function canReuseRows(previous: Generation, current: Generation): boolean
 type Entry = {
   started: number;
   generation: Generation;
+  snapshot: string;
   readOrder: number;
   registered: Set<string>;
   pieceScope: string;
@@ -75,14 +79,19 @@ type Entry = {
 const entries = new Map<string, Entry>();
 const pending = new Map<string, { generation: Generation; result: Promise<Entry> }>();
 // Terminals poll every five minutes, so a lifetime near that makes one of them read every row in each cycle.
-const fresh = (entry: Entry) => Date.now() - entry.started < 60 * 60_000;
+const fresh = (entry: Entry) => Date.now() - entry.started < 12 * 60 * 60_000;
 const MAX_KEYS = 6; // plant x category x policy contents (currently two plants x three categories x one policy)
 // Stay within the old eight 40,000-entry progress maps, including detail rows.
 const MAX_ROWS = 8 * 40_000;
 
 export function clearPlanningSourcesForTests() {
+  const saved = new Map(entries);
   entries.clear();
   pending.clear();
+  return () => {
+    entries.clear();
+    for (const [key, entry] of saved) entries.set(key, entry);
+  };
 }
 
 type Request = Pick<Parameters<typeof readPlanningSource>[0], 'siteKey' | 'category' | 'plantScope' | 'client'> & {
@@ -91,11 +100,11 @@ type Request = Pick<Parameters<typeof readPlanningSource>[0], 'siteKey' | 'categ
   selected: string[];
   includeLoad?: boolean;
   generation: Generation;
+  snapshot: string;
   readOrder: number;
 };
 
 const seiban = (row: PlanningSource['rows'][number]) => valueAsString(asRowData(row.rowData), 'FSEIBAN');
-const compare = (a: string, b: string) => a < b ? -1 : a > b ? 1 : 0;
 
 function filterRows(source: PlanningSource, selected: Set<string>) {
   const rows = source.rows.filter(row => selected.has(seiban(row)));
@@ -122,7 +131,8 @@ export async function readMovedSource(siteKey: string, category: Request['catego
   ]);
   const current = { ...entry.generation, leaderboardGeneration, rowPresenceKey: presence.key };
   if (canReuseRows(entry.generation, current) &&
-      canReuseRows(entry.generation, { ...current, ...await readRowInputGeneration() }) && fresh(entry)) {
+      canReuseRows(entry.generation, { ...current, ...await readRowInputGeneration() }) && fresh(entry) &&
+      (await readSourceDelta(prisma, entry.snapshot, presence.key))?.changed.size === 0) {
     const source = filterRows(entry.source, new Set(fseibans));
     return { ...source, generationToken: leaderboardGeneration, pieceSets: await readSessakuPieceSets(prisma, source.rows) };
   }
@@ -135,26 +145,26 @@ export async function preparePlanningSource(params: Request) {
   const key = sourceKey(params.plant ?? 'mishima', category, policy);
   const pieceScope = JSON.stringify([siteKey, params.includeLoad, selected]);
   const last = entries.get(key);
-  let previous = last && fresh(last) && canReuseRows(last.generation, generation) ? last : undefined;
   const running = pending.get(key);
-  if (!previous && running && canReuseRows(running.generation, generation)) {
-    // Adoption is independent: only row-equivalent generations may share this immutable source.
-    const shared = await running.result.catch(() => undefined);
-    if (shared && fresh(shared)) previous = shared;
-  }
-
+  const candidate = last ?? (running && canReuseRows(running.generation, generation)
+    ? await running.result.catch(() => undefined) : undefined);
+  const delta = candidate && await readSourceDelta(client, candidate.snapshot, generation.rowPresenceKey);
+  const targets = candidate && delta ? [...new Set([...candidate.registered, ...order])]
+    .filter(f => !candidate.registered.has(f) || delta.changed.has(f.trim())) : [];
+  const previous = candidate && delta && targets.length <= 400 &&
+    canReuseRows(candidate.generation, generation, delta.tables) ? candidate : undefined;
+  const audit = previous && !fresh(previous);
   const generationToken = generation.leaderboardGeneration;
   const narrow = !previous && selected.length * 2 < order.length;
-  const missing = previous ? order.filter(f => !previous.registered.has(f)) : order;
-  async function load(): Promise<Entry> {
+  async function load(missing = order, partial = false): Promise<Entry> {
     const started = Date.now();
-    const deferPieces = !!previous || (!narrow && selected.length !== order.length);
+    const deferPieces = partial || (!narrow && selected.length !== order.length);
     const [source, resolved] = await Promise.all([
       readPlanningSource({ client, siteKey, category, plantScope, policy, deferPieces, registeredFseibans: missing,
-        fseibans: narrow ? selected : missing, leaderboardGenerationToken: generationToken }),
+        scopedWinners: partial || !!audit, fseibans: narrow ? selected : missing, leaderboardGenerationToken: generationToken }),
       resolveSeibanMachineDisplayNamesBatched(missing, client)
     ]);
-    return { started, generation, readOrder, registered: new Set(missing), pieceScope: deferPieces ? '' : pieceScope,
+    return { started, generation, snapshot: params.snapshot, readOrder, registered: new Set(missing), pieceScope: deferPieces ? '' : pieceScope,
       source, names: resolved.machineNames };
   }
 
@@ -170,19 +180,21 @@ export async function preparePlanningSource(params: Request) {
       if (pending.get(key)?.result === result) pending.delete(key);
     }
   }
-  const registered = new Set([...base.registered, ...missing]);
-  let { source, names } = base;
-  if (previous && missing.length) {
-    const { source: added, names: extra } = await load();
-    names = { ...names, ...extra };
-    source = {
-      ...source,
-      rows: source.rows.concat(added.rows).sort((a, b) => compare(a.id, b.id)),
-      progressRows: source.progressRows.concat(added.progressRows).sort((a, b) => compare(a.rowId, b.rowId)),
-      details: new Map([...source.details, ...added.details].sort(([a], [b]) => compare(a, b))),
-      plantRegisteredFseibans: [...source.plantRegisteredFseibans ?? [], ...added.plantRegisteredFseibans ?? []]
-    };
+  if (previous && targets.length) {
+    const replaced = new Set(targets);
+    const keep = new Set([...previous.registered].filter(f => !replaced.has(f)));
+    const kept = { ...previous, source: filterRows(previous.source, keep) };
+    base = { ...previous, ...mergeRows(kept, await load(targets, true), replaced),
+      registered: new Set([...keep, ...targets]), pieceScope: '' };
   }
+  if (audit) {
+    const full = await load([...new Set([...order, ...base.registered])]);
+    if (sourceHash(base) !== sourceHash(full)) {
+      logger.warn({ tables: [...delta!.tables], seibanCount: base.registered.size }, 'Planning source mismatch');
+    }
+    base = full;
+  }
+  const { registered, source, names } = base;
   const plant = new Set(source.plantRegisteredFseibans);
   const siteNames = Object.fromEntries(order.map(f => [f, names[f] ?? null]));
   const plantRegisteredFseibans = order.filter(f => plant.has(f));
@@ -191,8 +203,9 @@ export async function preparePlanningSource(params: Request) {
   const pieceSets = base.pieceScope === pieceScope &&
     base.generation.pieceSetFingerprint === generation.pieceSetFingerprint
     ? base.source.pieceSets : await readSessakuPieceSets(client, visible.rows);
-  const entry = { started: base.started, generation, readOrder, registered, pieceScope, source: { ...source, pieceSets }, names };
+  const entry = { snapshot: params.snapshot, started: base.started, generation, readOrder, registered, pieceScope, source: { ...source, pieceSets }, names };
   return {
+    started: base.started,
     policy,
     names: siteNames,
     source: { ...visible, generationToken, plantRegisteredFseibans, pieceSets },

@@ -1,3 +1,4 @@
+import { buildMaxProductNoRankedRowsSql, buildProductionScheduleDashboardBaseWhereWithMaterializedMaxProductNoWinners } from '../row-resolver/max-product-no-winner-materialization.js';
 import { readScheduleRowPresence, buildScheduleRowPresenceCondition } from '../schedule-row-presence.service.js';
 import { readSessakuPieceSets } from '../sessaku-pieces/piece-key.js';
 import { Prisma } from '@prisma/client';
@@ -55,11 +56,23 @@ export function registeredSeibansForPlant(
   return order.filter((value) => onPlant.has(value) || (scope.plant === 'mishima' && !withMachine.has(value)));
 }
 
+async function scopedWinners(client: Prisma.TransactionClient, registered: readonly string[]) {
+  const ranked = buildMaxProductNoRankedRowsSql({
+    csvDashboardId: PRODUCTION_SCHEDULE_DASHBOARD_ID,
+    filter: Prisma.sql`BTRIM("r"."rowData"->>'FSEIBAN') = ANY(${[...registered]}::text[])`
+  });
+  const rows = await client.$queryRaw<{ id: string }[]>(Prisma.sql`WITH ranked AS (${ranked}) SELECT "id" FROM ranked WHERE "rn" = 1`);
+  const ids = rows.map(row => row.id);
+  return { winnerRowIds: new Set(ids),
+    baseWhere: buildProductionScheduleDashboardBaseWhereWithMaterializedMaxProductNoWinners(PRODUCTION_SCHEDULE_DASHBOARD_ID, ids) };
+}
+
 export async function readPlanningSource(params: {
   client?: Prisma.TransactionClient;
   policy?: Awaited<ReturnType<typeof getResourceCategoryPolicy>>;
   presence?: Awaited<ReturnType<typeof readScheduleRowPresence>>;
   deferPieces?: boolean;
+  scopedWinners?: boolean;
   registeredFseibans?: readonly string[];
   siteKey: string;
   category: GrindingPlanningBoardCategory;
@@ -72,7 +85,7 @@ export async function readPlanningSource(params: {
   const order = uniqueFseibans(params.fseibans);
   const registered = params.registeredFseibans ?? [];
   const [{ baseWhere, winnerRowIds }, { presence, policy }, plantScope] = await Promise.all([
-    resolveLeaderboardMaterializedWinnersWithGenerationCache(client, { generationToken, planningSnapshot: !!params.client }),
+    params.scopedWinners ? scopedWinners(client, registered) : resolveLeaderboardMaterializedWinnersWithGenerationCache(client, { generationToken, planningSnapshot: !!params.client }),
     (async () => ({
       presence: params.presence ?? await readScheduleRowPresence(client),
       policy: order.length || registered.length ? params.policy ?? await getResourceCategoryPolicy({ siteKey: params.siteKey }, client) : undefined
@@ -95,7 +108,8 @@ export async function readPlanningSource(params: {
       client,
       leaderboardMaterializedBaseWhere: dashboardWhere,
       winnerRowIds,
-      queryWhere: Prisma.sql`AND ("CsvDashboardRow"."rowData"->>'FSEIBAN') IN (${Prisma.join(order)})
+      queryWhere: Prisma.sql`${params.scopedWinners ? Prisma.sql`AND BTRIM("CsvDashboardRow"."rowData"->>'FSEIBAN') IN (${Prisma.join(order)})` : Prisma.empty}
+        AND ("CsvDashboardRow"."rowData"->>'FSEIBAN') IN (${Prisma.join(order)})
         ${plantScope?.where() ?? Prisma.empty}`,
       categoryCondition: buildResourceCategoryCondition(params.category === 'all' ? undefined : params.category, policy),
       completionFilter: 'all'

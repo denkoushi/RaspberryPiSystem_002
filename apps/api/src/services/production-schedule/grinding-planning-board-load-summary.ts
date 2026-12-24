@@ -1,3 +1,4 @@
+import { readSourceDelta } from './grinding-planning-board/planning-source-delta.js';
 import type { PlanningBoardPlant } from './grinding-planning-board/shared.js';
 import { buildScheduleRowPresenceCondition } from './schedule-row-presence.service.js';
 import { addMinutes, addMissingStandardHoursLoad, buildGrindingPlanningBoardLoadSummary } from './grinding-planning-board-load-items.js';
@@ -70,6 +71,8 @@ export type ReadGrindingPlanningBoardLoadSummaryParams = {
     plant?: PlanningBoardPlant;
     scheduleSource?: GrindingPlanningBoardScheduleSource;
     generationToken: string;
+    snapshot?: string;
+    presenceKey?: string;
     owner?: GrindingPlanningBoardLoadSummaryDbClient;
     performance: GrindingPlanningBoardPerformance;
   };
@@ -116,6 +119,7 @@ const MAX_LOAD_SUMMARY_CACHE_ENTRIES = 128;
 // The fixed age is only a backstop against a writer that breaks that rule.
 const LOAD_SUMMARY_CACHE_TTL_MS = 12 * 60 * 60 * 1000;
 type AggregateCacheEntry = {
+  snapshot?: string;
   siteKey: string;
   dashboardId: string;
   generationToken: string;
@@ -489,8 +493,12 @@ async function readMaterializedLoadAggregates(
     }
   });
   const existing = completed.get(key) ?? inFlight.get(key);
-  if (existing) return context.performance.measure('loadSummaryCacheHit', () => existing.promise);
+  if (existing && (!context.snapshot || (existing.snapshot &&
+      (await readSourceDelta(params.client, existing.snapshot, context.presenceKey ?? ''))?.changed.size === 0))) {
+    return context.performance.measure('loadSummaryCacheHit', () => existing.promise);
+  }
   const entry: AggregateCacheEntry = {
+    snapshot: context.snapshot,
     siteKey: params.siteKey, dashboardId, generationToken: context.generationToken,
     promise: context.performance.measure('loadSummaryCompute', compute)
   };
