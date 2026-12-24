@@ -60,7 +60,8 @@ def validate(data, size):
 class Drawing:
     def __init__(self, folder):
         self.folder = folder
-        self.base = Image.open(folder/'base.jpg')
+        with Image.open(folder/'base.jpg') as im:
+            self.size = im.size
         self.rows = []
         self.index = 0
         self.broken = []
@@ -81,8 +82,8 @@ class Drawing:
 
     def box(self, coords):
         x,y,r,b = coords
-        require(all(type(i) is int for i in coords) and 0 <= x < r <= self.base.width and
-                0 <= y < b <= self.base.height, '画像範囲内の整数を指定')
+        require(all(type(i) is int for i in coords) and 0 <= x < r <= self.size[0] and
+                0 <= y < b <= self.size[1], '画像範囲内の整数を指定')
         return x,y,r,b
 
     def step(self, a):
@@ -117,7 +118,7 @@ class Drawing:
         if op == 'spec':
             require(row['roi'] and self.count < 7, 'runs未実施または修正上限')
             data = {'MAIN_H':[], 'MAIN_V':[], 'ARCS':[], **self.spec, **a['data']}
-            validate(data, self.base.size)
+            validate(data, self.size)
             require(any(data.get(k) for k in ('MAIN_H','MAIN_V','LINES','ARCS')), '主線が空')
             self.spec = data
             self.save(p, row)
