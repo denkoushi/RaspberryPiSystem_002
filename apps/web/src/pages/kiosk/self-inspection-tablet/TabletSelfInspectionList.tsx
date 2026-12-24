@@ -18,6 +18,7 @@ import { tabletInspectionPath } from '../../../features/part-measurement/selfIns
 import { SelfInspectionWorkflowModal } from '../../../features/part-measurement/SelfInspectionWorkflowModal';
 import { WorkInstructionTargetChips } from '../../../features/work-instructions/WorkInstructionTargetChips';
 import { WorkInstructionViewerDialog } from '../../../features/work-instructions/WorkInstructionViewerDialog';
+import { formatTokyoDateTime } from '../../../lib/tokyo-date-time';
 import { useSelfInspectionList } from '../useSelfInspectionList';
 
 import type { useKioskPlant } from '../../../features/kiosk/plant/useKioskPlant';
@@ -161,10 +162,10 @@ export default function TabletSelfInspectionList({ plant, setPlant }: {
           <span className="tsi-row-part"><strong>{row.fhinmei}</strong>
             <small>{row.fhincd}</small><small>{normalizeMachineName(row.machineName)}</small></span>
           <span className="tsi-row-order"><span>{row.fseiban}</span><small>{row.productNo}</small></span>
+          {session && <time dateTime={session.updatedAt}>{formatTokyoDateTime(new Date(session.updatedAt)).slice(5).replace('-', '/')}</time>}
           <span className="tsi-row-stage"><em data-stage={stage}>{stage}</em>
             <span>{participantLabel(session?.participantEmployeeNames)}</span></span>
-          <b data-long={session && session.requiredEntryCount > 99 ? true : undefined}>
-            {session && `${session.completedEntryCount}/${session.requiredEntryCount}`}</b>
+          <b>{session && `${session.completedEntryCount}/${session.requiredEntryCount}`}</b>
         </button>;
       })}
       {paged && <div className="mt-2 flex justify-center gap-2">
