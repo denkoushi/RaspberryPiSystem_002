@@ -1,4 +1,4 @@
-import type { InspectionDrawingCalloutDim } from '../types';
+import type { InspectionDrawingCalloutDim, PlacementOrigin, PartMeasurementProcessGroup } from '../types';
 export type { InspectionDrawingCalloutDim } from '../types';
 
 export type InspectionPointStatus = 'empty' | 'ok' | 'ng';
@@ -7,6 +7,9 @@ export type InspectionDrawingDepthMode = 'measured' | 'through';
 export type InspectionDrawingValueKind = 'numeric' | 'judgement';
 
 export type InspectionDrawingPoint = {
+  placementOrigin?: PlacementOrigin;
+  placedDuring?: { visualTemplateId: string; runId: string; processGroup: PartMeasurementProcessGroup };
+  pendingApproval?: { xRatio: number; yRatio: number };
   id: string;
   name: string;
   /** measurementPoint に名称とは分けて保存する表示補足 */

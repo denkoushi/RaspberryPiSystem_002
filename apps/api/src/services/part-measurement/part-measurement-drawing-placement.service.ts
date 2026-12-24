@@ -10,7 +10,7 @@ import { logger } from '../../lib/logger.js';
 import { prisma } from '../../lib/prisma.js';
 import { PART_MEASUREMENT_DRAWING_DIMENSION_MAP_VERSION } from './part-measurement-drawing-dimension-map-payload.js';
 import { getPartMeasurementDrawingDimensionMapService } from './part-measurement-drawing-dimension-map.service.js';
-import { BASELINE_PLACEMENT_RANKING_METHOD, BASELINE_PLACEMENT_VERSION } from './part-measurement-drawing-baseline-placement-import.js';
+import { BASELINE_PLACEMENT_RANKING_METHOD, BASELINE_PLACEMENT_VERSION, touchedFeedback } from './part-measurement-drawing-baseline-placement-import.js';
 import { getPartMeasurementDrawingOcrService } from './part-measurement-drawing-ocr.service.js';
 import {
   chooseSourceSibling,
@@ -30,10 +30,7 @@ import { transferItemsSemantically, unplacedSemanticItems } from './part-measure
 import { FINAL_NO_MATCH_METHOD, siblingMatchesSchema, SIBLING_MATCH_VERSION } from './part-measurement-drawing-sibling-match.js';
 import { PartMeasurementDrawingSiblingMatchService } from './part-measurement-drawing-sibling-match.service.js';
 
-const BASELINE_KINDS_BY_PROCESS_GROUP: Partial<Record<PartMeasurementProcessGroup, readonly string[]>> = {
-  GRINDING: ['外寸', '幾何公差'],
-  CUTTING: ['外寸', 'ピッチ', '深さ', 'はめあい']
-};
+import { BASELINE_KINDS_BY_PROCESS_GROUP, rejectForProcess } from './part-measurement-drawing-placement-feedback.js';
 
 export const currentPlacementVersion = (processGroup: PartMeasurementProcessGroup) =>
   processGroup === 'CUTTING' && env.INSPECTION_DRAWING_LAYOUT_PLACEMENT_ENABLED ? 'layout-v2' :
@@ -48,6 +45,7 @@ export type PlacementReorderProvider = (
 
 // Like the existing OCR response, this API contract lives in the API package.
 export type PartMeasurementDrawingPlacementEditorResult = {
+  runId?: string;
   status: 'ready' | 'map-pending' | 'no-sibling';
   sourceDrawingName: string | null;
   proposals: {
@@ -93,9 +91,9 @@ async function selectBaselineRun(visualTemplateId: string, drawingImageFingerpri
   const runs = await prisma.partMeasurementDrawingPlacementRun.findMany({
     where: { visualTemplateId, drawingImageFingerprint, rankingMethod: BASELINE_PLACEMENT_RANKING_METHOD },
     orderBy: [{ createdAt: 'desc' }, { id: 'asc' }],
-    include: runInclude
+    include: { ...runInclude, placementFeedback: touchedFeedback }
   });
-  const decided = runs.filter((run) => run.proposals.some((p) => p.decidedAt != null));
+  const decided = runs.filter((run) => run.placementFeedback?.length || run.proposals.some((p) => p.decidedAt != null));
   const candidates = decided.length ? decided : runs;
   return candidates.find((run) => run.placementVersion === BASELINE_PLACEMENT_VERSION) ?? candidates[0];
 }
@@ -152,14 +150,15 @@ function toEditorProposal(row: PlacementProposalRow): EditorProposal {
 /** Twin baseline proposals (same label and nominal in different views) stay separate when their markers are farther apart than this (ratio units). */
 export const BASELINE_TWIN_NEAR_DISTANCE = 0.06;
 
-export type BaselineExistingItem = PlacementExistingItem & { markerXRatio: number | null; markerYRatio: number | null };
+export type BaselineExistingItem = PlacementExistingItem & { origin?: { proposalId: string | null }; markerXRatio: number | null; markerYRatio: number | null };
 
 /** True when an existing item with the same label and nominal sits near the proposal's marker or anchor; items without a marker count as near. */
 export function baselineItemAlreadyExists(
-  proposal: { measurementLabel: string; nominalValue: number; markerXRatio: number | null; markerYRatio: number | null; anchorXRatio: number | null; anchorYRatio: number | null },
+  proposal: { id?: string; measurementLabel: string; nominalValue: number; markerXRatio: number | null; markerYRatio: number | null; anchorXRatio: number | null; anchorYRatio: number | null },
   existing: readonly BaselineExistingItem[]
 ): boolean {
   return existing.some((item) => {
+    if (item.origin) return item.origin.proposalId === proposal.id;
     if (item.measurementLabel !== proposal.measurementLabel || item.nominalValue !== proposal.nominalValue) return false;
     if (item.markerXRatio === null || item.markerYRatio === null) return true;
     const near = (x: number | null, y: number | null) =>
@@ -374,9 +373,11 @@ export class PartMeasurementDrawingPlacementService {
   private async baselineExistingItems(visualTemplateId: string, processGroup: PartMeasurementProcessGroup): Promise<BaselineExistingItem[]> {
     const items = await prisma.partMeasurementTemplateItem.findMany({
       where: { template: { visualTemplateId, isActive: true, processGroup } },
-      select: { measurementLabel: true, nominalValue: true, markerXRatio: true, markerYRatio: true }
+      select: { measurementLabel: true, nominalValue: true, markerXRatio: true, markerYRatio: true,
+        placementFeedback: { where: { action: 'SAVED' }, select: { proposalId: true } } }
     });
     return items.map((item) => ({
+      origin: item.placementFeedback?.[0],
       measurementLabel: item.measurementLabel, nominalValue: numeric(item.nominalValue),
       markerXRatio: item.markerXRatio == null ? null : item.markerXRatio.toNumber(),
       markerYRatio: item.markerYRatio == null ? null : item.markerYRatio.toNumber()
@@ -388,7 +389,7 @@ export class PartMeasurementDrawingPlacementService {
   }
 
   /** Precomputed baseline proposals. Never creates a run and never triggers inference. */
-  private async listBaseline(visualTemplateId: string, processGroup: PartMeasurementProcessGroup): Promise<PartMeasurementDrawingPlacementEditorResult | null> {
+  private async listBaseline(visualTemplateId: string, processGroup: PartMeasurementProcessGroup): Promise<{ result: PartMeasurementDrawingPlacementEditorResult; touched: boolean } | null> {
     const drawingImageFingerprint = await this.drawingOcrService.getCurrentFingerprint(visualTemplateId);
     const run = await selectBaselineRun(visualTemplateId, drawingImageFingerprint);
     if (!run) return null;
@@ -404,17 +405,25 @@ export class PartMeasurementDrawingPlacementService {
       )
       .map((row) => ({ ...toEditorProposal(row), markerAtRatio: true as const }))
       .filter((row) => !baselineItemAlreadyExists(row, existingItems));
-    if (proposals.length === 0) return null;
-    return { status: 'ready', sourceDrawingName: null, proposals, unplaced: [] };
+    return {
+      result: { runId: run.id, status: 'ready', sourceDrawingName: null, proposals, unplaced: [] },
+      touched: Boolean(run.placementFeedback?.some((row) => row.processGroup === processGroup))
+    };
   }
 
   async listForEditor(visualTemplateId: string, processGroup: PartMeasurementProcessGroup, options: {
     clientIdentifiers?: readonly string[];
   } = {}): Promise<PartMeasurementDrawingPlacementEditorResult> {
-    if (this.baselineAllowed(options.clientIdentifiers)) {
-      const baseline = await this.listBaseline(visualTemplateId, processGroup);
-      if (baseline) return baseline;
-    }
+    const baseline = this.baselineAllowed(options.clientIdentifiers)
+      ? await this.listBaseline(visualTemplateId, processGroup) : null;
+    if (!baseline) return this.listSibling(visualTemplateId, processGroup);
+    if (baseline.result.proposals.length || baseline.touched) return baseline.result;
+    // An empty, untouched baseline must not hide a sibling's proposals; without any, keep the run for manual points.
+    const sibling = await this.listSibling(visualTemplateId, processGroup);
+    return sibling.proposals.length || sibling.unplaced.length ? sibling : baseline.result;
+  }
+
+  private async listSibling(visualTemplateId: string, processGroup: PartMeasurementProcessGroup): Promise<PartMeasurementDrawingPlacementEditorResult> {
     const result = await this.ensureRun(visualTemplateId, { processGroup, allowInference: false });
     if (!result.run) return { status: result.status, sourceDrawingName: null, proposals: [], unplaced: [] };
     const existingItems = await this.existingItems(visualTemplateId, processGroup);
@@ -484,15 +493,8 @@ export class PartMeasurementDrawingPlacementService {
           FOR UPDATE OF p
         `;
         for (const row of rows) {
-          const dimension = row.dimension !== null && typeof row.dimension === 'object' && !Array.isArray(row.dimension)
-            ? row.dimension : {};
-          const groups = Array.isArray(dimension.rejectedProcessGroups)
-            ? dimension.rejectedProcessGroups.filter((group) => typeof group === 'string') : [];
           // eslint-disable-next-line no-await-in-loop
-          await tx.partMeasurementDrawingPlacementProposal.update({
-            where: { id: row.id },
-            data: { dimension: { ...dimension, rejectedProcessGroups: [...new Set([...groups, processGroup])] }, decidedAt }
-          });
+          await rejectForProcess(tx, row, processGroup, decidedAt);
         }
         processRejectedCount = rows.length;
       }

@@ -843,7 +843,7 @@ describe('baseline placement', () => {
     db.partMeasurementTemplateItem.findMany.mockResolvedValue([{ measurementLabel: '幅', nominalValue: decimal(10) }]);
     const result = await service.listForEditor('target', 'CUTTING', { clientIdentifiers: ['x', 'kiosk-a'] });
     expect(result).toEqual({
-      status: 'ready', sourceDrawingName: null, unplaced: [],
+      runId: 'run', status: 'ready', sourceDrawingName: null, unplaced: [],
       proposals: [{
         id: 'baseline-1', sortOrder: 1, measurementPoint: '穴A', decimalPlaces: 3, measurementLabel: '長さ', nominalValue: 10,
         lowerLimit: 9.123456, upperLimit: 10.987654, depthMode: 'measured', valueKind: 'numeric',
@@ -913,14 +913,13 @@ describe('baseline placement', () => {
     expect(result.proposals.map((row) => row.id)).toEqual(['far']);
   });
 
-  it('falls back to the sibling path when every baseline proposal is already approved', async () => {
+  it('keeps the baseline run for manual points when neither path has proposals left', async () => {
     mocks.env.INSPECTION_DRAWING_BASELINE_PLACEMENT_CLIENTS = ['kiosk-a'] as never;
     normal();
     candidates.mockResolvedValue([run({ sourceTemplateId: null, sourceVisualTemplate: null, proposals: [{ ...proposal(), id: 'b1', dimension: { kind: '外寸' }, status: 'APPROVED' }] })]);
     db.partMeasurementTemplateItem.findMany.mockResolvedValue([{ measurementLabel: '長さ', nominalValue: decimal(10) }]);
     const result = await service.listForEditor('target', 'CUTTING', { clientIdentifiers: ['kiosk-a'] });
-    expect(result.sourceDrawingName).toBe(source.name);
-    expect(result.proposals.every((row) => !('markerAtRatio' in row))).toBe(true);
+    expect(result).toMatchObject({ runId: expect.any(String), sourceDrawingName: null, proposals: [], unplaced: [] });
   });
 
   it('falls back to today\'s behaviour for an allowlisted client without a baseline run', async () => {
@@ -944,6 +943,33 @@ describe('baseline placement', () => {
       where: { visualTemplateId: 'target', id: { in: ['baseline-2'] }, status: 'PROPOSED' },
       data: expect.objectContaining({ status: 'REJECTED' })
     });
+  });
+
+  it('prefers a touched zero-proposal run over a later calculation', async () => {
+    mocks.env.INSPECTION_DRAWING_BASELINE_PLACEMENT_CLIENTS = ['*'] as never;
+    candidates.mockResolvedValue([
+      { ...baselineRun(), placementVersion: 'baseline-v2', placementFeedback: [] },
+      { id: 'first', placementVersion: 'baseline-v1', proposals: [], placementFeedback: [{ processGroup: 'CUTTING' }] }
+    ]);
+    expect(await service.listForEditor('target', 'CUTTING')).toMatchObject({ runId: 'first', proposals: [] });
+  });
+
+  it.each([[[]], [[{ processGroup: 'GRINDING' }]]])('shows the sibling proposals when the baseline is empty and untouched in this process', async (placementFeedback) => {
+    mocks.env.INSPECTION_DRAWING_BASELINE_PLACEMENT_CLIENTS = ['*'] as never;
+    normal();
+    candidates.mockResolvedValue([{ id: 'empty', placementVersion: 'baseline-v2', proposals: [], placementFeedback }]);
+    const result = await service.listForEditor('target', 'CUTTING');
+    expect(result.sourceDrawingName).toBe(source.name);
+    expect(result.proposals).toHaveLength(1);
+  });
+
+  it('suppresses a known origin only by proposal id', async () => {
+    mocks.env.INSPECTION_DRAWING_BASELINE_PLACEMENT_CLIENTS = ['*'] as never;
+    candidates.mockResolvedValue([baselineRun()]);
+    db.partMeasurementTemplateItem.findMany.mockResolvedValue([{
+      measurementLabel: '長さ', nominalValue: decimal(10), placementFeedback: [{ proposalId: 'baseline-saved' }]
+    }]);
+    expect((await service.listForEditor('target', 'CUTTING')).proposals.map(p => p.id)).toEqual(['baseline-1']);
   });
 
   it('keeps a decided v1 run across analysis versions and rejects only for the selected process', async () => {

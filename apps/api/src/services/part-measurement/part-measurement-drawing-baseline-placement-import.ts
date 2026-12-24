@@ -9,6 +9,11 @@ import { MEASUREMENT_DECIMAL_PLACES } from '@raspi-system/shared-types';
 export const BASELINE_PLACEMENT_VERSION = 'baseline-v2';
 export const BASELINE_PLACEMENT_RANKING_METHOD = 'baseline';
 
+export const touchedFeedback = {
+  where: { action: { in: ['SAVED', 'VERSION_SAVED', 'REJECTED', 'DISCARDED_BEFORE_SAVE', 'REMOVED'] } },
+  select: { processGroup: true }, distinct: ['processGroup']
+} satisfies Prisma.PartMeasurementDrawingPlacementRun$placementFeedbackArgs;
+
 const ratio = z.number().min(0).max(1);
 const baselineProposalSchema = z.object({
   sortOrder: z.number().int(),
@@ -189,9 +194,9 @@ export async function importBaselinePlacementProposals(
       const existing = await tx.partMeasurementDrawingPlacementRun.findMany({
         where: { visualTemplateId: drawing.visualTemplateId, drawingImageFingerprint: fingerprint,
           rankingMethod: BASELINE_PLACEMENT_RANKING_METHOD },
-        select: { placementVersion: true, proposals: { where: { decidedAt: { not: null } }, select: { id: true }, take: 1 } }
+        select: { placementVersion: true, placementFeedback: touchedFeedback, proposals: { where: { decidedAt: { not: null } }, select: { id: true }, take: 1 } }
       });
-      if (existing.some((run) => run.proposals.length)) return skip('has-decided-proposals');
+      if (existing.some((run) => run.placementFeedback?.length || run.proposals.length)) return skip('has-decided-proposals');
       if (existing.some((run) => run.placementVersion === input.version)) return skip('already-exists');
       if (options.apply) await insertRun(tx, key, drawing.proposals);
       return { ...base, result: 'create' };

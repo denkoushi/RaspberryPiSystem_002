@@ -1,11 +1,13 @@
 import type { PartMeasurementProcessGroup } from '@prisma/client';
 import type { ProductionScheduleResourceCategory } from '@raspi-system/shared-types';
 import { filterProductionScheduleResourceCdsByCategory } from '@raspi-system/shared-types';
+import { z } from 'zod';
 
 import { ApiError } from '../../lib/errors.js';
 import type { ResourceCategoryPolicy } from '../production-schedule/policies/resource-category-policy.service.js';
 
-export type ApiProcessGroup = 'cutting' | 'grinding';
+export const apiProcessGroupSchema = z.enum(['cutting', 'grinding']);
+export type ApiProcessGroup = z.infer<typeof apiProcessGroupSchema>;
 
 export function parseApiProcessGroup(value: string): ApiProcessGroup {
   const v = value.trim().toLowerCase();

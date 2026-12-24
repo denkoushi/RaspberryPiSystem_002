@@ -10,6 +10,7 @@ import {
 } from '../../../api/domains/part-measurement-placement';
 
 
+import { retryPlacementEvents } from './inspectionDrawingPlacementEvents';
 import { drawingPointToTemplateItemInput } from './markerNumbering';
 import { useInspectionDrawingPlacementProposals } from './useInspectionDrawingPlacementProposals';
 
@@ -36,7 +37,7 @@ const response: DrawingPlacementResponse = {
   unplaced: [{ ...first, id: 'unplaced-1', nominalValue: 30, reason: 'no-candidate' }]
 };
 
-function setup(enabled = true) {
+function setup(enabled = true, tracked: Pick<Parameters<typeof useInspectionDrawingPlacementProposals>[0], 'savedRunId' | 'restoredSession'> = {}) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   const onPlaceMode = vi.fn();
   const onSelectPoint = vi.fn();
@@ -47,7 +48,7 @@ function setup(enabled = true) {
     const [points, setPoints] = useState<InspectionDrawingPoint[]>([]);
     const placement = useInspectionDrawingPlacementProposals({
       visualTemplateId: id, processGroup, enabled: editable, clientKey: 'kiosk-key',
-      points, selectedPointId: null, onPointsChange: setPoints, onPlaceMode, onSelectPoint
+      points, selectedPointId: null, onPointsChange: setPoints, onPlaceMode, onSelectPoint, ...tracked
     });
     const save = async () => {
       // Same save contract as the page: only points, then notify after success.
@@ -66,6 +67,79 @@ describe('useInspectionDrawingPlacementProposals', () => {
     vi.mocked(listPartMeasurementDrawingOcrCandidates).mockResolvedValue({ status: 'completed', candidates: [] });
     vi.mocked(getInspectionDrawingPlacementProposals).mockResolvedValue(response);
     vi.mocked(postInspectionDrawingPlacementDecisions).mockResolvedValue({ updated: 1 });
+  });
+
+  it('records a zero-proposal session and retries the failed event with its original key', async () => {
+    vi.mocked(getInspectionDrawingPlacementProposals).mockResolvedValue({
+      ...response, runId: 'run-zero', proposals: [], unplaced: []
+    });
+    const post = vi.mocked(postInspectionDrawingPlacementDecisions);
+    post.mockRejectedValueOnce(new Error('offline'));
+    const { result } = setup();
+    await waitFor(() => expect(post).toHaveBeenCalledOnce());
+    const original = post.mock.calls[0];
+    expect(original[1]).toEqual({
+      runId: 'run-zero', processGroup: 'cutting', events: [{ eventKey: expect.any(String), action: 'OPENED' }]
+    });
+    expect(result.current.placement.tracking?.runId).toBe('run-zero');
+    window.dispatchEvent(new Event('online'));
+    await waitFor(() => expect(post).toHaveBeenCalledTimes(2));
+    expect(post.mock.calls[1]).toEqual(original);
+  });
+
+  it('drops events the server refuses instead of sending them forever', async () => {
+    vi.mocked(getInspectionDrawingPlacementProposals).mockResolvedValue({
+      ...response, runId: 'run-refused', proposals: [], unplaced: []
+    });
+    const post = vi.mocked(postInspectionDrawingPlacementDecisions);
+    post.mockRejectedValueOnce(Object.assign(new Error('refused'), { isAxiosError: true, response: { status: 400 } }));
+    setup();
+    await waitFor(() => expect(post).toHaveBeenCalledOnce());
+    await act(async () => { await retryPlacementEvents('kiosk-key'); });
+    await act(async () => { await retryPlacementEvents('kiosk-key'); });
+    expect(post).toHaveBeenCalledOnce();
+  });
+
+  it.each([
+    ['a restored draft with sibling proposals', { restoredSession: { runId: 'run-old', visualTemplateId: 'visual-1', processGroup: 'cutting' as const } }, undefined],
+    ['a saved template with a newer run', { savedRunId: 'run-old' }, 'run-new']
+  ])('never attributes proposals to another run: %s', async (_name, tracked, runId) => {
+    vi.mocked(getInspectionDrawingPlacementProposals).mockResolvedValue({ ...response, runId });
+    const { result } = setup(true, tracked);
+    await waitFor(() => expect(result.current.placement.proposals).toHaveLength(2));
+    expect(result.current.placement.tracking?.runId).toBe('run-old');
+    act(() => result.current.placement.approve(first));
+    expect(result.current.points[0].placementOrigin).toBeUndefined();
+    act(() => result.current.placement.reject(result.current.placement.proposals[0]));
+    await act(() => result.current.save());
+    const bodies = vi.mocked(postInspectionDrawingPlacementDecisions).mock.calls.map(([, body]) => body);
+    expect(bodies).toContainEqual({ processGroup: 'cutting', rejectedIds: ['proposal-2'] });
+    expect(bodies).toContainEqual(expect.objectContaining({ approvedIds: [first.id] }));
+    expect(JSON.stringify(bodies)).not.toMatch(/SHOWN|REJECTED/);
+  });
+
+  it('keeps identical proposals distinct during batch approval, edits and deletion', async () => {
+    vi.mocked(getInspectionDrawingPlacementProposals).mockResolvedValue({
+      ...response, runId: 'run-batch', proposals: [first, { ...first, id: 'twin' }], unplaced: []
+    });
+    const { result, saveApi } = setup();
+    const post = vi.mocked(postInspectionDrawingPlacementDecisions);
+    await waitFor(() => expect(post).toHaveBeenCalledOnce());
+    expect(post.mock.calls[0][1]).toMatchObject({
+      events: [{ action: 'OPENED' }, { action: 'SHOWN', proposalId: first.id }, { action: 'SHOWN', proposalId: 'twin' }]
+    });
+    act(() => result.current.placement.approveAll());
+    const [one, two] = result.current.points;
+    expect(one.placementOrigin?.pointKey).not.toBe(two.placementOrigin?.pointKey);
+    act(() => result.current.setPoints([{ ...two, name: '外径', nominalRaw: '15', xRatio: 0.8 }]));
+    act(() => result.current.placement.discard([{ ...one, xRatio: 0.99 }]));
+    await act(() => result.current.save());
+    expect(saveApi.mock.lastCall?.[0].items[0].placementOrigin).toEqual({ pointKey: two.placementOrigin?.pointKey, proposalId: 'twin' });
+    await waitFor(() => expect(post).toHaveBeenCalledTimes(2));
+    expect(post.mock.calls[1][1]).toMatchObject({ events: [{
+      action: 'DISCARDED_BEFORE_SAVE', proposalId: first.id, pointKey: one.placementOrigin?.pointKey,
+      xRatio: first.markerXRatio, yRatio: first.markerYRatio
+    }] });
   });
 
   it('never puts unapproved proposals in the save payload and only posts approvals after save success', async () => {
@@ -93,7 +167,7 @@ describe('useInspectionDrawingPlacementProposals', () => {
     expect(postInspectionDrawingPlacementDecisions).not.toHaveBeenCalled();
     await act(async () => { finishSave(); await saving; });
     expect(postInspectionDrawingPlacementDecisions).toHaveBeenCalledWith(
-      'visual-1', { approvedIds: [first.id], approvedPositions: [{ id: first.id, xRatio: 0.3, yRatio: 0.4 }] }, 'kiosk-key'
+      'visual-1', { processGroup: 'cutting', approvedIds: [first.id], approvedPositions: [{ id: first.id, xRatio: 0.3, yRatio: 0.4 }] }, 'kiosk-key'
     );
     await act(() => result.current.save());
     expect(postInspectionDrawingPlacementDecisions).toHaveBeenCalledTimes(1);
@@ -109,7 +183,7 @@ describe('useInspectionDrawingPlacementProposals', () => {
     act(() => result.current.setPoints((points) => points.slice(1)));
     await act(() => result.current.save());
     expect(postInspectionDrawingPlacementDecisions).toHaveBeenCalledWith(
-      'visual-1', { approvedIds: ['proposal-2'], approvedPositions: [{ id: 'proposal-2', xRatio: 0.3, yRatio: 0.4 }] }, 'kiosk-key'
+      'visual-1', { processGroup: 'cutting', approvedIds: ['proposal-2'], approvedPositions: [{ id: 'proposal-2', xRatio: 0.3, yRatio: 0.4 }] }, 'kiosk-key'
     );
   });
 
@@ -163,7 +237,7 @@ describe('useInspectionDrawingPlacementProposals', () => {
     act(() => result.current.placement.approveAll());
     await act(() => result.current.save());
     expect(postInspectionDrawingPlacementDecisions).toHaveBeenCalledWith('visual-1', {
-      approvedIds: [first.id, 'proposal-2'],
+      processGroup: 'cutting', approvedIds: [first.id, 'proposal-2'],
       approvedPositions: [{ id: first.id, xRatio: 0.6, yRatio: 0.7 }, { id: 'proposal-2', xRatio: 0.3, yRatio: 0.4 }]
     }, 'kiosk-key');
   });
@@ -217,7 +291,7 @@ describe('useInspectionDrawingPlacementProposals', () => {
       index === 0 ? { ...point, xRatio: 0.8, yRatio: 0.9 } : point)));
     await act(() => result.current.save());
     expect(postInspectionDrawingPlacementDecisions).toHaveBeenCalledWith('visual-1', {
-      approvedIds: kind === 'single' ? [first.id] : [first.id, 'proposal-2'],
+      processGroup: 'cutting', approvedIds: kind === 'single' ? [first.id] : [first.id, 'proposal-2'],
       approvedPositions: [
         { id: first.id, xRatio: 0.8, yRatio: 0.9 },
         ...(kind === 'all' ? [{ id: 'proposal-2', xRatio: 0.3, yRatio: 0.4 }] : [])

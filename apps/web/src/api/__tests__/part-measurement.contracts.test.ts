@@ -57,6 +57,7 @@ type ApiInputs = {
   resolveSelfInspectionRecordApprovalApproverBodySchema: z.input<typeof Api.resolveSelfInspectionRecordApprovalApproverBodySchema>;
   resolveTicketBodySchema: z.input<typeof Api.resolveTicketBodySchema>;
   reviseTemplateBodySchema: z.input<typeof Api.reviseTemplateBodySchema>;
+  reviseTemplateGroupBodySchema: z.input<typeof Api.reviseTemplateGroupBodySchema>;
   selfInspectionCreateEntryBodySchema: z.input<typeof Api.selfInspectionCreateEntryBodySchema>;
   selfInspectionCreateInspectorEntryBodySchema: z.input<typeof Api.selfInspectionCreateInspectorEntryBodySchema>;
   selfInspectionInspectorJudgementsBodySchema: z.input<typeof Api.selfInspectionInspectorJudgementsBodySchema>;
@@ -116,7 +117,7 @@ expectTypeOf<NonNullable<Parameters<typeof Client.changeKioskInspectionDrawingTe
 expectTypeOf<Parameters<typeof Client.reviseKioskInspectionDrawingTemplate>[1]>().toEqualTypeOf<Omit<ApiInputs['reviseTemplateBodySchema'], 'candidateFhinmei'>>();
 expectTypeOf<NonNullable<Parameters<typeof Client.createKioskInspectionDrawingTemplateGroup>[0]>>().toEqualTypeOf<ApiInputs['createInspectionDrawingTemplateGroupBodySchema']>();
 // 未決: 共通 schema の candidateFhinmei / detachFromSiblingGroup をグループ改版ルートは service に渡さず、対応判断が必要。
-expectTypeOf<Parameters<typeof Client.reviseKioskInspectionDrawingTemplateGroup>[1]>().toEqualTypeOf<Omit<ApiInputs['reviseTemplateBodySchema'], 'candidateFhinmei' | 'detachFromSiblingGroup'>>();
+expectTypeOf<Parameters<typeof Client.reviseKioskInspectionDrawingTemplateGroup>[1]>().toEqualTypeOf<Omit<ApiInputs['reviseTemplateGroupBodySchema'], 'candidateFhinmei' | 'detachFromSiblingGroup'>>();
 expectTypeOf<Parameters<typeof Client.addKioskInspectionDrawingTemplateResources>[1]>().toEqualTypeOf<ApiInputs['addInspectionDrawingTemplateGroupResourcesBodySchema']['resourceCds']>();
 expectTypeOf<NonNullable<Parameters<typeof Client.listPartMeasurementTemplateCandidates>[0]>>().toEqualTypeOf<ApiInputs['listTemplateCandidatesQuerySchema']>();
 expectTypeOf<NonNullable<Parameters<typeof Client.clonePartMeasurementTemplateForScheduleKey>[0]>>().toEqualTypeOf<ApiInputs['cloneTemplateForScheduleBodySchema']>();

@@ -1,5 +1,7 @@
 import { useEffect } from 'react';
 
+import { createHaizenClientRecordId } from '../../mobile-placement/haizen/offline/haizenOfflineQueueStore';
+
 import { confirmInspectionDrawingChange } from './confirmInspectionDrawingChange';
 import { shouldRequestDrawingOcrCandidates } from './drawingOcrCandidateState';
 import {
@@ -127,8 +129,11 @@ export function useInspectionDrawingPointEditor({
     setMarkerSwapUndo(null);
   };
 
-  const rememberDeletion = (message: string) => {
-    onUndoableAction?.({
+  const rememberDeletion = (message: string, removed: InspectionDrawingPoint[]) => {
+    const commit = () => placement.discard(removed);
+    if (!onUndoableAction) return commit();
+    onUndoableAction({
+      commit,
       message,
       undo: () => {
         setPoints(points);
@@ -148,7 +153,7 @@ export function useInspectionDrawingPointEditor({
     });
     setSelectedPointId(onUndoableAction ? sortInspectionDrawingPointsByMarkerNo(remaining)[0]?.id ?? null : null);
     guidedTrial.resetTrialState();
-    rememberDeletion(`${selectedPoint.markerNo} を削除しました`);
+    rememberDeletion(`${selectedPoint.markerNo} を削除しました`, [selectedPoint]);
   };
 
   const removeAllPoints = () => {
@@ -158,7 +163,7 @@ export function useInspectionDrawingPointEditor({
     setSelectedPointId(null);
     setOcrCandidatesByPointId({});
     guidedTrial.resetTrialState();
-    rememberDeletion('全削除しました');
+    rememberDeletion('全削除しました', points);
   };
 
   const handleSelectPointFromList = (id: string) => {
@@ -174,6 +179,10 @@ export function useInspectionDrawingPointEditor({
     if (placement.placeArmed(x, y)) return;
     const markerNo = nextAvailableMarkerNo(points);
     const pt = createInspectionDrawingPoint(x, y, markerNo);
+    if (placement.tracking) {
+      pt.placementOrigin = { pointKey: createHaizenClientRecordId() };
+      pt.placedDuring = placement.tracking;
+    }
     setPoints((prev) => [...prev, pt]);
     setSelectedPointId(pt.id);
     requestOcrCandidatesForPoint(pt);

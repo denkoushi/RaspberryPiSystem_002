@@ -27,7 +27,8 @@ const mocks = vi.hoisted(() => ({
   getVisual: vi.fn(),
   getImage: vi.fn(),
   placement: vi.fn(),
-  decisions: vi.fn()
+  decisions: vi.fn(),
+  create: vi.fn()
 }));
 
 const tables = vi.hoisted(() => new Map<string, Map<string, unknown>>());
@@ -66,6 +67,7 @@ vi.mock('../../api/client', async (importOriginal) => ({
   listKioskInspectionDrawingTemplates: mocks.listTemplates,
   listInspectionDrawingFhincdCandidates: vi.fn().mockResolvedValue([]),
   listActivePartMeasurementTemplateResourceCds: vi.fn().mockResolvedValue(['R001']),
+  createPartMeasurementTemplate: mocks.create,
   reviseKioskInspectionDrawingTemplate: mocks.revise,
   reviseKioskInspectionDrawingTemplateGroup: mocks.reviseGroup,
   addKioskInspectionDrawingTemplateResources: mocks.addResources,
@@ -270,6 +272,32 @@ describe('TabletInspectionDrawingCreatePage', () => {
     );
   });
 
+  it('logs only visible markers and commits deletion after the undo opportunity', async () => {
+    mocks.placement.mockResolvedValue({
+      status: 'ready', runId: 'run-a', proposals: [{ ...proposal, markerAtRatio: true }], unplaced: []
+    });
+    renderPage(tabletEditorPaths.create(visual.id, 'cutting'));
+    fireEvent.click(button('閉じる'));
+    await waitFor(() => expect(mocks.decisions).toHaveBeenCalledOnce());
+    expect(mocks.decisions.mock.calls[0][1].events).toMatchObject([{ action: 'OPENED' }]);
+    fireEvent.click(button('AI案 1'));
+    await waitFor(() => expect(mocks.decisions).toHaveBeenCalledTimes(2));
+    expect(mocks.decisions.mock.calls[1][1].events).toMatchObject([{ action: 'SHOWN', proposalId: proposal.id }]);
+    fireEvent.click(button('却下'));
+    fireEvent.click(button('元に戻す'));
+    fireEvent.click(button('すべて承認'));
+    fireEvent.click(button('一点削除'));
+    fireEvent.click(button('元に戻す'));
+    fireEvent.click(button('その他'));
+    fireEvent.click(button('全削除'));
+    expect(mocks.decisions).toHaveBeenCalledTimes(2);
+    fireEvent.click(button('丸数字'));
+    await waitFor(() => expect(mocks.decisions).toHaveBeenCalledTimes(3));
+    expect(mocks.decisions.mock.calls[2][1].events).toMatchObject([{
+      action: 'DISCARDED_BEFORE_SAVE', pointKey: expect.any(String), proposalId: proposal.id, xRatio: 0.25, yRatio: 0.5
+    }]);
+  });
+
   it('lets a placed AI suggestion be reviewed before it becomes a measurement point', async () => {
     mocks.placement.mockResolvedValue({
       status: 'ready', sourceDrawingName: '図面', proposals: [],
@@ -327,6 +355,60 @@ describe('TabletInspectionDrawingCreatePage', () => {
     setOnline(true);
     expect(await screen.findByText('保存しました。履歴から旧版を確認できます。')).toBeVisible();
     expect(mocks.revise).toHaveBeenCalledOnce();
+  });
+
+  it('replays the exact tracked revision from the offline draft without fetching new proposals', async () => {
+    const placementOrigin = { pointKey: crypto.randomUUID(), proposalId: proposal.id };
+    const tracked = { ...template, runId: 'run-saved', items: [{ ...template.items[0], placementOrigin }] };
+    mocks.getTemplate.mockResolvedValue(tracked);
+    mocks.revise.mockResolvedValue({ ...tracked, version: 4 });
+    await editNominal();
+    setOnline(false);
+    fireEvent.click(button('保存'));
+    await screen.findByText('未送信');
+    const [record] = await tabletDrawingOutbox.list();
+    expect(record.request.body).toMatchObject({
+      placementFeedback: { runId: tracked.runId, processGroup: 'cutting', saveId: expect.any(String) },
+      items: [{ placementOrigin, nominalValue: 42 }]
+    });
+    cleanup();
+    renderPage();
+    await screen.findByText('未送信');
+    setOnline(true);
+    await waitFor(() => expect(mocks.revise).toHaveBeenCalledExactlyOnceWith(template.id, record.request.body, 'tablet-key'));
+    expect(mocks.placement).not.toHaveBeenCalled();
+    expect(mocks.decisions).not.toHaveBeenCalled();
+  });
+
+  it('records the approval of a sibling drawing\'s proposal when a restored tracked draft is saved', async () => {
+    await editNominal();
+    await waitFor(() => expect(storedDraftCount()).toBe(1));
+    cleanup();
+    const stored = (await mobileLocalDataStore.readFeatureData<TabletDrawingDraft>(
+      tabletDrawingStorageKey(`draft:template:${template.id}`)
+    ))!;
+    await mobileLocalDataStore.writeFeatureData(tabletDrawingStorageKey('draft:new:draft-run'), {
+      ...stored, base: null, form: {
+        ...stored.form, visualSource: 'pickExisting', selectedVisualTemplateId: visual.id, resourceCds: ['R001'], points: [],
+        selectedPointId: null, tracking: { runId: 'run-a', visualTemplateId: visual.id, processGroup: 'cutting' }
+      }
+    });
+    // Proposals borrowed from a sibling drawing arrive without a run of this drawing.
+    mocks.placement.mockResolvedValue({ status: 'ready', sourceDrawingName: '図面', proposals: [proposal], unplaced: [] });
+    mocks.create.mockResolvedValue({ ...template, id: 'template-2', version: 1 });
+    renderPage(tabletEditorPaths.resume('draft-run'));
+    fireEvent.click(button('閉じる'));
+    fireEvent.click(await screen.findByRole('button', { name: 'AI案 1' }));
+    fireEvent.click(pointStrip().getByRole('button', { name: '承認', exact: true }));
+    await waitFor(() => expect(button('保存')).toBeEnabled());
+    fireEvent.click(button('保存'));
+    await waitFor(() => expect(mocks.create).toHaveBeenCalledOnce());
+    const [body] = mocks.create.mock.calls[0];
+    expect(body.placementFeedback).toMatchObject({ runId: 'run-a' });
+    expect(body.items[0].placementOrigin?.proposalId).toBeUndefined();
+    await waitFor(() => expect(mocks.decisions).toHaveBeenCalledWith(
+      visual.id, expect.objectContaining({ approvedIds: [proposal.id], processGroup: 'cutting' }), 'tablet-key'
+    ));
   });
 
   it('retains the submitted record across reopening and retries it upon reconnection', async () => {

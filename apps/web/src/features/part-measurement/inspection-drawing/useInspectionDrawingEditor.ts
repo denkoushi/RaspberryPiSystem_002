@@ -35,7 +35,7 @@ import {
   inspectionDrawingHasImageSource
 } from './inspectionDrawingTemplateImageDisplay';
 import { INSPECTION_DRAWING_VISUAL_PICKER_LIMIT } from './inspectionDrawingVisualLibraryConstants';
-import { sortInspectionDrawingPointsByMarkerNo, templateItemToDrawingPoint } from './markerNumbering';
+import { templateItemToDrawingPoint } from './markerNumbering';
 import { loadTabletDrawingVisuals, readTabletInspectionDrawingData, useTabletDrawingImage } from './tabletInspectionDrawingData';
 import { useInspectionDrawingDimensionModeReset } from './useInspectionDrawingDimensionModeReset';
 import { useInspectionDrawingEditorOcr } from './useInspectionDrawingEditorOcr';
@@ -61,13 +61,14 @@ export function useInspectionDrawingEditor({
   templateId,
   search,
   drawingDisplayWidth,
-  tabletDraftKey,
+  aiOpen, tabletDraftKey,
   onTemplateVersionChange,
   onUndoableAction
 }: {
   templateId: string | undefined;
   search: string;
   drawingDisplayWidth: number;
+  aiOpen?: boolean;
   tabletDraftKey?: string;
   onTemplateVersionChange: (id: string, message?: string) => void;
   onUndoableAction?: (action: InspectionDrawingUndoAction) => void;
@@ -209,7 +210,11 @@ export function useInspectionDrawingEditor({
   const showsConfirmedDrawing = isConfirmedInspectionDrawing({
     isEditing, template, sourceDraft: sourceTemplateDraft, visualTemplateId: visualTemplateIdForOcr, processGroup
   });
+  const [restoredSession, setRestoredSession] = useState<InspectionDrawingPoint['placedDuring']>();
   const placement = useInspectionDrawingPlacementProposals({
+    markersVisible: !tablet || Boolean(aiOpen && mode !== 'test'),
+    savedRunId: showsConfirmedDrawing && isEditing ? template?.runId : undefined,
+    restoredSession,
     visualTemplateId: visualTemplateIdForOcr, processGroup, clientKey, points, selectedPointId: selectedPoint?.id ?? null, onPointsChange: setPoints,
     enabled: Boolean(canvasImageUrl) && !contentReadOnly && mode !== 'guidedTrial' && !showsConfirmedDrawing,
     onSelectPoint: setSelectedPointId, onPlaceMode: () => setMode('place'), onUndoableAction
@@ -459,13 +464,13 @@ export function useInspectionDrawingEditor({
     form: {
       fhincd, fkojun, processGroup, resourceCd, resourceCds, templateName, templateNameAutoMode, selfInspectionMode,
       selfInspectionFixedCount, groupSaveMode, visualSource, selectedVisualTemplateId, selectedVisualLabel,
-      serverDrawingPath, sourceTemplateDraft, points, selectedPointId
+      serverDrawingPath, sourceTemplateDraft, points, selectedPointId, tracking: placement.tracking
     },
-    restore: restoreTabletForm,
-    onSaved: ({ saved, request }, newer) => {
+    restore: (form) => { setRestoredSession(form.tracking); restoreTabletForm(form); },
+    onSaved: ({ saved, request, sentPoints }, newer) => {
       submittedApprovals.current?.();
       submittedApprovals.current = null;
-      applySavedTemplate(saved, sortInspectionDrawingPointsByMarkerNo(points));
+      applySavedTemplate(saved, sentPoints ?? []);
       if (newer) restoreTabletForm(newer);
       onTemplateVersionChange(saved.id, request.message);
     }
@@ -478,8 +483,8 @@ export function useInspectionDrawingEditor({
     hasLocalRenderablePreview, template, setBusy, clientKey, templateId, groupSaveMode, placement,
     applySavedTemplate, onTemplateVersionChange, processGroup, fkojun,
     submit: tablet ? async (request, sentPoints) => {
-      await tabletDraft.submit(request);
       submittedApprovals.current = () => placement.flushApprovals(sentPoints);
+      await tabletDraft.submit(request, sentPoints);
     } : undefined
   });
 

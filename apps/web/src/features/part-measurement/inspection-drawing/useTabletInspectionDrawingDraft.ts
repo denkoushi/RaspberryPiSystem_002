@@ -35,6 +35,7 @@ export type TabletDrawingForm = {
   serverDrawingPath: string | null;
   sourceTemplateDraft: InspectionDrawingSourceTemplateDraft | null;
   points: InspectionDrawingPoint[];
+  tracking?: InspectionDrawingPoint['placedDuring'];
   selectedPointId: string | null;
 };
 
@@ -218,7 +219,13 @@ export function useTabletInspectionDrawingDraft({
       const newer = draft.current?.id !== record.draftId ? draft.current : undefined;
       if (newer) {
         newer.base = { id: record.saved.id, revision: tabletDrawingRevision(record.saved) };
-        newer.form = { ...newer.form, resourceCd: record.saved.resourceCd, resourceCds: [record.saved.resourceCd] };
+        const savedKeys = new Set(record.saved.items.map((item) => item.placementOrigin?.pointKey));
+        newer.form = {
+          ...newer.form, resourceCd: record.saved.resourceCd, resourceCds: [record.saved.resourceCd],
+          points: newer.form.points.map((point) => point.placementOrigin && savedKeys.has(point.placementOrigin.pointKey)
+            ? { ...point, pendingApproval: undefined }
+            : point)
+        };
         const nextKey = tabletDrawingStorageKey(`draft:template:${record.saved.id}`, clientKey);
         await mobileLocalDataStore.writeFeatureData(nextKey, newer);
         if (key !== nextKey) await removeTabletDrawingDraft(key, newer.id);
@@ -236,14 +243,14 @@ export function useTabletInspectionDrawingDraft({
     })().catch((err: unknown) => setError(storageFailure(err)));
   }, [clientKey, key, ready, record]);
 
-  const submit = async (request: InspectionDrawingSaveRequest) => {
+  const submit = async (request: InspectionDrawingSaveRequest, sentPoints: InspectionDrawingPoint[]) => {
     if (!key || !ready || submitting.current || record?.status === 'pending' || conflict || recovering) return;
     clearTimeout(timer.current);
     timer.current = undefined;
     const submitted = draft.current ?? { id: createHaizenClientRecordId(), form, base };
     draft.current = submitted;
     const pending = {
-      clientRecordId: key, clientKey, draftId: submitted.id, base: submitted.base, request,
+      clientRecordId: key, clientKey, draftId: submitted.id, base: submitted.base, request, sentPoints,
       scannedAt: new Date().toISOString(), status: 'pending' as const
     };
     submitting.current = true;

@@ -1,3 +1,4 @@
+import { assertFeedbackClient, isFeedbackClient } from '../../services/part-measurement/part-measurement-drawing-placement-feedback.js';
 import type { FastifyInstance } from 'fastify';
 import { apiProcessGroupToPrisma } from '../../services/part-measurement/part-measurement-process-group.adapter.js';
 import type { MultipartFile } from '@fastify/multipart';
@@ -29,6 +30,7 @@ import {
   addInspectionDrawingTemplateGroupResourcesBodySchema,
   createInspectionDrawingEvaluationTemplateBodySchema,
   reviseTemplateBodySchema,
+  reviseTemplateGroupBodySchema,
   changeInspectionDrawingTemplateProcessGroupBodySchema,
   inspectionDrawingFhincdCandidatesQuerySchema,
   kioskInspectionDrawingTemplatesQuerySchema,
@@ -59,6 +61,7 @@ export function registerInspectionDrawingTemplateRoutes(app: FastifyInstance, de
       { preHandler: allowWriteKiosk },
       async (request) => {
         const body = createInspectionDrawingTemplateGroupBodySchema.parse(request.body);
+        if (body.placementFeedback) await assertFeedbackClient(request.headers['x-client-key']);
         const processGroup = apiProcessGroupToPrisma(body.processGroup);
         const selfInspection = selfInspectionFieldsFromBody(body);
         const result = await templateService.createInspectionDrawingTemplateSiblingGroup({
@@ -69,6 +72,7 @@ export function registerInspectionDrawingTemplateRoutes(app: FastifyInstance, de
           name: body.name,
           displayName: body.displayName,
           items: body.items,
+          placementFeedback: body.placementFeedback,
           visualTemplateId: body.visualTemplateId,
           selfInspectionMode: selfInspection.selfInspectionMode,
           selfInspectionFixedCount: selfInspection.selfInspectionFixedCount
@@ -93,11 +97,14 @@ export function registerInspectionDrawingTemplateRoutes(app: FastifyInstance, de
       { preHandler: allowWriteKiosk },
       async (request) => {
         const params = z.object({ id: z.string().guid() }).parse(request.params);
-        const body = reviseTemplateBodySchema.parse(request.body);
+        const body = reviseTemplateGroupBodySchema.parse(request.body);
+        if (body.placementFeedback) await assertFeedbackClient(request.headers['x-client-key']);
         const selfInspectionPatch = selfInspectionPatchFromReviseBody(body);
         const result = await templateService.reviseInspectionDrawingTemplateSiblingGroup(params.id, {
+          sourceTemplateId: body.sourceTemplateId,
           name: body.name,
           items: body.items,
+          placementFeedback: body.placementFeedback,
           visualTemplateId: body.visualTemplateId,
           ...selfInspectionPatch
         });
@@ -189,6 +196,9 @@ export function registerInspectionDrawingTemplateRoutes(app: FastifyInstance, de
     app.get('/part-measurement/inspection-drawing/templates/:id', { preHandler: allowView }, async (request) => {
       const params = z.object({ id: z.string().guid() }).parse(request.params);
       const template = await templateService.getKioskInspectionDrawingTemplateById(params.id);
+      if (template.placementFeedback?.length && !await isFeedbackClient(request.headers['x-client-key'])) {
+        template.placementFeedback = [];
+      }
       return {
         template: serializeTemplate({
           ...template,
@@ -205,10 +215,12 @@ export function registerInspectionDrawingTemplateRoutes(app: FastifyInstance, de
       async (request) => {
         const params = z.object({ id: z.string().guid() }).parse(request.params);
         const body = reviseTemplateBodySchema.parse(request.body);
+        if (body.placementFeedback) await assertFeedbackClient(request.headers['x-client-key']);
         const selfInspectionPatch = selfInspectionPatchFromReviseBody(body);
         const template = await templateService.reviseKioskInspectionDrawingTemplate(params.id, {
           name: body.name,
           items: body.items,
+          placementFeedback: body.placementFeedback,
           visualTemplateId: body.visualTemplateId,
           detachFromSiblingGroup: body.detachFromSiblingGroup === true,
           ...selfInspectionPatch
