@@ -11,7 +11,7 @@ import { isPlanningBoardFinalPath, PLANNING_BOARD_NO_CACHE_HEADERS } from './pla
 import { useFrozenValue, usePlanningBoardOffline } from './planningBoardOfflineContext';
 import { projectDueDetail } from './planningBoardOutboxTestBars';
 import { BoardPageMismatch, PlanningBoardPageCache, StaleBoardRead } from './planningBoardPageCache';
-import { planningBoardRefreshSlot, rerollPlanningBoardRefreshPhase, schedulePlanningBoardRefresh } from './planningBoardRefreshPhase';
+import { planningBoardRefreshSlot, schedulePlanningBoardRefresh } from './planningBoardRefreshPhase';
 import { normalizeScope, type BoardAuxiliary } from './planningBoardSnapshotStore';
 
 import type { KioskGrindingPlanningBoardQuery } from '../../../../api/client';
@@ -152,16 +152,7 @@ function useOfflineRead<T>(key: string, scope: unknown, fetcher: (signal: AbortS
   }, [scopeKey, enabled, offline.frozen, refetch, needsInitialRead]);
   useEffect(() => {
     if (!enabled || offline.snapshot?.phase !== 'online' || refetchIntervalMs === false) return;
-    return dragDeferredInterval(() => {
-      const pending = refetch({ cancelRefetch: false });
-      const signal = inFlight.current?.signal;
-      void pending.then(({ isError, error }) => {
-        if (!isError || signal?.aborted || error instanceof StaleBoardRead) return;
-        if (error && typeof error === 'object' && 'name' in error && error.name === 'AbortError') return;
-        if (error instanceof Error && ['Read in progress', 'Read only', 'Stale read'].includes(error.message)) return;
-        rerollPlanningBoardRefreshPhase();
-      });
-    }, refetchIntervalMs, false, { phaseSlot: planningBoardRefreshSlot(key) });
+    return dragDeferredInterval(() => { void refetch({ cancelRefetch: false }); }, refetchIntervalMs, false, { phaseSlot: planningBoardRefreshSlot(key) });
   }, [key, enabled, offline.snapshot?.phase, refetch, refetchIntervalMs]);
   const saved = restored && (key === 'board'
     ? JSON.stringify(normalizeScope(scope as KioskGrindingPlanningBoardQuery)) === JSON.stringify(restored.scope) ? restored.board : undefined

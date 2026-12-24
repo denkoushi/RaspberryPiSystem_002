@@ -1,13 +1,9 @@
-let pagePhase = Math.random();
+// One random phase per page load; it is never redrawn, so restarts and failures keep every slot where it was.
+const pagePhase = Math.random();
 let testPhaseMs: number | undefined;
 
 export function setPlanningBoardRefreshPhaseForTest(phaseMs?: number) {
   testPhaseMs = phaseMs;
-}
-
-export function rerollPlanningBoardRefreshPhase() {
-  testPhaseMs = undefined;
-  pagePhase = Math.random();
 }
 
 export function planningBoardRefreshSlot(key: string) {

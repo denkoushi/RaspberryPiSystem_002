@@ -6,7 +6,6 @@ import { beginForwardDropCache, endForwardDropCache } from '../gantt/planningBoa
 import { DEFAULT_PLANNING_BOARD_OFFLINE_CONFIG } from './planningBoardOfflineConfig';
 import { PlanningBoardOfflineProvider } from './PlanningBoardOfflineProvider';
 import { dragDeferredInterval, useOfflineBoard, useOfflineLoad } from './planningBoardOfflineQueries';
-import * as refreshPhase from './planningBoardRefreshPhase';
 import { planningBoardRefreshSlot, schedulePlanningBoardRefresh, setPlanningBoardRefreshPhaseForTest } from './planningBoardRefreshPhase';
 
 const { get } = vi.hoisted(() => ({ get: vi.fn() }));
@@ -43,21 +42,6 @@ it('staggers three boards opened together across successive periods', () => {
     [100_000, 400_000, 700_000],
     [200_000, 500_000, 800_000]
   ]);
-});
-
-it('applies a reroll on the next scheduling of both slots, half a period apart', () => {
-  const board: number[] = [];
-  const load: number[] = [];
-  const stopBoard = record('board', board);
-  const stopLoad = record('load', load);
-  setPlanningBoardRefreshPhaseForTest();
-  vi.spyOn(Math, 'random').mockReturnValue(0.25);
-  refreshPhase.rerollPlanningBoardRefreshPhase();
-  vi.advanceTimersByTime(2 * interval);
-  stopBoard();
-  stopLoad();
-  expect(board).toEqual([10_000, 75_000, 375_000]);
-  expect(load).toEqual([160_000, 225_000, 525_000]);
 });
 
 it('keeps ticks exactly 300000 ms apart', () => {
@@ -148,23 +132,8 @@ function renderReads(localOperationEnabled = false) {
   });
 }
 
-it('rerolls once when a periodic load fails', async () => {
-  setPlanningBoardRefreshPhaseForTest(151_000);
-  get.mockResolvedValue(response);
-  const view = renderReads();
-  await advance(0);
-  expect(loads()).toHaveLength(1);
-  const random = vi.spyOn(Math, 'random').mockReturnValue(0.25);
-  get.mockRejectedValue(new Error('Network error'));
-  await advance(1000);
-  expect(loads()).toHaveLength(2);
-  expect(random).toHaveBeenCalledTimes(1);
-  view.unmount();
-});
-
 it('skips a load tick without aborting the initial request', async () => {
   setPlanningBoardRefreshPhaseForTest(151_000);
-  const reroll = vi.spyOn(refreshPhase, 'rerollPlanningBoardRefreshPhase');
   get.mockImplementation(path => path.endsWith('/load') ? new Promise(() => {}) : Promise.resolve(response));
   const view = renderReads();
   await advance(0);
@@ -172,7 +141,6 @@ it('skips a load tick without aborting the initial request', async () => {
   const signal = loads()[0][1].signal;
   await advance(1000);
   expect(loads()).toHaveLength(1);
-  expect(reroll).not.toHaveBeenCalled();
   expect(signal.aborted).toBe(false);
   view.unmount();
 });
