@@ -9,7 +9,6 @@ import { resolveRequiredMinutes } from './grinding-planning-board-required-minut
 import { SESSAKU_PIECE_INCLUDE_SETUP_SQL, SESSAKU_PIECE_LOAD_JOINS_SQL } from './sessaku-pieces/piece-load.sql.js';
 import { Prisma } from '@prisma/client';
 import { uniqueNonEmpty } from '@raspi-system/shared-types';
-import { isSamePlanningGenerationIgnoringScheduleImport } from './grinding-planning-board/generation-compare.js';
 import type {
   GrindingPlanningBoardResourceMinutesResponse,
   GrindingPlanningBoardCategory,
@@ -18,7 +17,6 @@ import type {
   GrindingPlanningBoardScheduleSource
 } from '@raspi-system/shared-types';
 
-import { ApiError } from '../../lib/errors.js';
 import { PRODUCTION_SCHEDULE_DASHBOARD_ID } from './constants.js';
 import { PRODUCTION_SCHEDULE_ROW_KEY_COLUMNS } from './row-resolver/constants.js';
 import type { GrindingPlanningBoardPerformance } from './grinding-planning-board-performance.js';
@@ -72,7 +70,7 @@ export type ReadGrindingPlanningBoardLoadSummaryParams = {
     plant?: PlanningBoardPlant;
     scheduleSource?: GrindingPlanningBoardScheduleSource;
     generationToken: string;
-    readGenerationToken: () => Promise<string>;
+    owner?: GrindingPlanningBoardLoadSummaryDbClient;
     performance: GrindingPlanningBoardPerformance;
   };
 };
@@ -123,8 +121,6 @@ type AggregateCacheEntry = {
   generationToken: string;
   promise: Promise<LoadSummaryAggregateRow[]>;
   completedAtMs?: number;
-  /** Computed while the schedule import moved the generation: served once, never kept. */
-  drifted?: boolean;
 };
 const aggregateCaches = new WeakMap<GrindingPlanningBoardLoadSummaryDbClient, {
   completed: Map<string, AggregateCacheEntry>;
@@ -458,7 +454,6 @@ async function readMaterializedLoadAggregates(
       WHERE "csvDashboardId" = ${dashboardId}
         AND "siteKey" = ${params.siteKey}
     `);
-    // The cache stays keyed by the root client; only the aggregate runs in the JIT-off transaction.
     return readWithoutJit(params.client, (client) => readAggregatedLoadSummary({
       rowPresenceCutoff: params.rowPresenceCutoff,
       client, dashboardId, siteKey: params.siteKey, overrideRows, resourceMinutes: params.resourceMinutes!,
@@ -467,10 +462,10 @@ async function readMaterializedLoadAggregates(
   };
   const context = params.cache;
   if (!context) return compute();
-  let caches = aggregateCaches.get(params.client);
+  let caches = aggregateCaches.get(context.owner ?? params.client);
   if (!caches) {
     caches = { completed: new Map(), inFlight: new Map() };
-    aggregateCaches.set(params.client, caches);
+    aggregateCaches.set(context.owner ?? params.client, caches);
   }
   const { completed, inFlight } = caches;
   // Only completed entries are purged here: a late request of an older
@@ -497,20 +492,12 @@ async function readMaterializedLoadAggregates(
   if (existing) return context.performance.measure('loadSummaryCacheHit', () => existing.promise);
   const entry: AggregateCacheEntry = {
     siteKey: params.siteKey, dashboardId, generationToken: context.generationToken,
-    promise: context.performance.measure('loadSummaryCompute', async () => {
-      const rows = await compute();
-      const generationAfter = await context.readGenerationToken();
-      if (!isSamePlanningGenerationIgnoringScheduleImport(context.generationToken, generationAfter)) {
-        throw new ApiError(409, '一覧の元データが更新されています。再読み込みしてください', undefined, 'STALE_PLANNING_BOARD_SNAPSHOT');
-      }
-      entry.drifted = generationAfter !== context.generationToken;
-      return rows;
-    })
+    promise: context.performance.measure('loadSummaryCompute', compute)
   };
   inFlight.set(key, entry);
   try {
     const rows = await entry.promise;
-    if (inFlight.get(key) === entry && !entry.drifted) {
+    if (inFlight.get(key) === entry) {
       entry.completedAtMs = Date.now();
       completed.set(key, entry);
       if (completed.size > MAX_LOAD_SUMMARY_CACHE_ENTRIES) completed.delete(completed.keys().next().value!);

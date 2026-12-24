@@ -33,9 +33,11 @@ export async function resolveLeaderboardMaterializedBaseWhereWithGenerationCache
 /** Planning can intersect bounded SQL candidates without transmitting the full winner array. */
 export async function resolveLeaderboardMaterializedWinnersWithGenerationCache(
   prisma: PrismaClientLike,
-  options?: { generationToken?: string }
+  options?: { generationToken?: string; planningSnapshot?: boolean }
 ): Promise<LeaderboardMaterializedWinners> {
-  const generationToken = options?.generationToken || await readLeaderboardShellSnapshotGenerationToken();
+  // A non-transactional shell read can see winners newer than its token.
+  const token = options?.generationToken || await readLeaderboardShellSnapshotGenerationToken();
+  const generationToken = options?.planningSnapshot ? 'planning:' + token : token;
 
   if (cachedEntry?.generationToken === generationToken) {
     return cachedEntry;

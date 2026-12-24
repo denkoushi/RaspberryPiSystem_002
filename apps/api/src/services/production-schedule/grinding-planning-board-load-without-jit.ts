@@ -1,8 +1,8 @@
 import type { Prisma, PrismaClient } from '@prisma/client';
 
 // Pi5 aggregates can approach Prisma's default 5s interactive-transaction timeout even without JIT.
-const TRANSACTION_TIMEOUT_MS = 120_000;
-const TRANSACTION_MAX_WAIT_MS = 15_000;
+export const TRANSACTION_TIMEOUT_MS = 120_000;
+export const TRANSACTION_MAX_WAIT_MS = 15_000;
 
 export type JitControlledClient = Pick<PrismaClient, '$queryRaw' | '$executeRaw'> & Partial<Pick<PrismaClient, '$transaction'>>;
 export type JitControlledQueryClient = Pick<Prisma.TransactionClient, '$queryRaw' | '$executeRaw'>;

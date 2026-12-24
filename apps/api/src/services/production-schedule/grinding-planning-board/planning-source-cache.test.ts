@@ -72,11 +72,12 @@ it('shares selected subsets and reads only additions, hiding removed rows withou
   expect(subset.source.progressRows.map(r => r.rowId)).toEqual(['A']);
   expect(subset.names).toEqual({ B: 'machine-B', A: 'machine-A' });
   const order = ['C', 'B'];
-  const changed = await prepare(3, { order, selected: order });
+  const client = {} as NonNullable<Request['client']>;
+  const changed = await prepare(3, { order, selected: order, client });
   changed.retain();
   expect(readPlanningSource).toHaveBeenCalledTimes(2);
   expect(readPlanningSource).toHaveBeenLastCalledWith(expect.objectContaining({ fseibans: ['C'] }));
-  expect(resolveSeibanMachineDisplayNamesBatched).toHaveBeenLastCalledWith(['C']);
+  expect(resolveSeibanMachineDisplayNamesBatched).toHaveBeenLastCalledWith(['C'], client);
   expect(changed.source.rows.map(r => r.id)).toEqual(['B', 'C']);
   expect(changed.source.plantRegisteredFseibans).toEqual(order);
   expect(original.source.rows.map(r => r.id)).toEqual(['A', 'B']);
