@@ -9,10 +9,12 @@ type Job = SharpJob | HtmlJob;
 type Scope = { run?: (job: Job) => Promise<Buffer> };
 const scope = new AsyncLocalStorage<Scope>();
 
-async function execute(job: Job): Promise<Buffer> {
+async function execute(job: Job, onIncomplete?: () => void): Promise<Buffer> {
   if ('html' in job) {
     const { renderHtml } = await import('../loan-grid/playwright/render-html.js');
-    return renderHtml(job);
+    const { png, complete } = await renderHtml(job);
+    if (!complete) onIncomplete?.();
+    return png;
   }
   return executeSharp(job);
 }
@@ -54,6 +56,7 @@ export class ScheduledRaster {
 
   async measure(render: () => Promise<unknown>) {
     const current = new Map<string, Promise<Buffer>>();
+    const incomplete = new Set<string>();
     const metrics = { rasterCount: 0, rasterReuseCount: 0, rasterDurationMs: 0 };
     const delay = monitorEventLoopDelay({ resolution: 10 });
     const cpu = readThreadCpu();
@@ -66,7 +69,7 @@ export class ScheduledRaster {
         } else {
           metrics.rasterCount++;
           const start = performance.now();
-          result = execute(job).catch((error) => {
+          result = execute(job, () => incomplete.add(key)).catch((error) => {
             current.delete(key);
             throw error;
           }).finally(() => {
@@ -84,6 +87,7 @@ export class ScheduledRaster {
       const kept = await Promise.allSettled(current.values());
       return {
         ...metrics,
+        rasterIncompleteCount: incomplete.size,
         rasterKeptBytes: kept.reduce((sum, item) => sum + (item.status === 'fulfilled' ? item.value.length : 0), 0),
         ...(usage && { threadCpuMs: (usage.user + usage.system) / 1000 }),
         eventLoopDelayMaxMs: delay.max / 1e6,
@@ -92,6 +96,8 @@ export class ScheduledRaster {
       delay.disable();
       // Long-lived async resources (e.g. Chromium) may inherit this store.
       delete context.run;
+      // Redraw images with missing photos on the next update instead of keeping them.
+      for (const key of incomplete) current.delete(key);
       this.previous = current;
     }
   }

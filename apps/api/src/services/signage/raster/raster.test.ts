@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import sharp from 'sharp';
 import { afterEach, expect, it, vi } from 'vitest';
 import { drawRaster, ScheduledRaster } from './raster.js';
+import * as chromium from '../loan-grid/playwright/render-html.js';
 import * as executor from './sharp-executor.js';
 
 const svg = '<svg xmlns="http://www.w3.org/2000/svg" width="24" height="12"><circle cx="6" cy="6" r="5" fill="red"/></svg>';
@@ -54,6 +55,20 @@ it('retries a failed job on the next update', async () => {
   const spy = vi.spyOn(executor, 'executeSharp').mockRejectedValueOnce(new Error('failed'));
   await expect(cycles.measure(() => drawRaster(job))).rejects.toThrow('failed');
   await cycles.measure(() => drawRaster(job));
+  expect(spy).toHaveBeenCalledTimes(2);
+});
+
+it('shares an incomplete HTML image within one update but redraws it on the next', async () => {
+  const cycles = new ScheduledRaster();
+  const png = Buffer.from('png');
+  const spy = vi.spyOn(chromium, 'renderHtml')
+    .mockResolvedValueOnce({ png, complete: false })
+    .mockResolvedValue({ png, complete: true });
+  const draw = () => drawRaster({ html: '<img>', width: 1, height: 1, deviceScaleFactor: 1 });
+  expect(await cycles.measure(() => Promise.all([draw(), draw()])))
+    .toMatchObject({ rasterCount: 1, rasterReuseCount: 1, rasterIncompleteCount: 1 });
+  expect(await cycles.measure(draw)).toMatchObject({ rasterCount: 1, rasterIncompleteCount: 0 });
+  expect(await cycles.measure(draw)).toMatchObject({ rasterCount: 0, rasterReuseCount: 1 });
   expect(spy).toHaveBeenCalledTimes(2);
 });
 

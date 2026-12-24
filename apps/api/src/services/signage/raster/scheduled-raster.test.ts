@@ -21,7 +21,7 @@ it('saves every device on cache hits and redraws only the outer SVG for CPU chan
   };
   internals.loanGridRasterizer = new PlaywrightLoanGridRasterizer();
   const cpu = vi.spyOn(internals, 'getClientSystemMetricsText').mockResolvedValue('CPU 5% Temp 42°C');
-  const html = vi.spyOn(chromium, 'renderHtml').mockResolvedValue(Buffer.from('png'));
+  const html = vi.spyOn(chromium, 'renderHtml').mockResolvedValue({ png: Buffer.from('png'), complete: true });
   const sharp = vi.spyOn(executor, 'executeSharp').mockResolvedValue(Buffer.from('jpeg'));
   const save = vi.spyOn(SignageRenderStorage, 'saveRenderedImageForClient')
     .mockResolvedValue({ filename: 'current.jpg', filePath: 'current.jpg' });
