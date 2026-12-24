@@ -182,6 +182,7 @@ describe('atomic resource move with real item projection', () => {
     });
     return keys.length;
   });
+  const rowPieceKey = { fseiban: 'S', productNo: '', fhincd: 'P', fsigencd: '305', fkojun: '1' };
   const mockLockedRows = (...ids: string[]) => mocks.tx.$queryRaw.mockResolvedValue(ids.map((id) => ({ id })));
   beforeEach(() => {
     vi.clearAllMocks();
@@ -481,12 +482,14 @@ describe('atomic resource move with real item projection', () => {
       const move = (expectedMountedResourceCd?: string | null) => updateGrindingPlanningBoardResourceMove({ siteKey: 'site', sourceRevision: 'board', scheduleSource: 'general',
         move: { ...ref(moved), resourceCd: '581', ...(expectedMountedResourceCd === undefined ? {} : { expectedMountedResourceCd }) }, items: [ref(moved), ref(neighbour)] });
       mounts.findUnique.mockResolvedValue({ resourceCd: '305' });
+      mocks.source.readLaneCandidateKeys.mockResolvedValue([rowPieceKey]);
       await expect(move(null)).rejects.toMatchObject({ statusCode: 409, code: 'STALE_PLANNING_BOARD_ITEM' });
       expect(mounts.deleteMany).not.toHaveBeenCalled();
       await expect(move('305')).resolves.toBeDefined();
       expect(mounts.deleteMany).toHaveBeenCalledOnce();
     } finally {
       mocks.cutting.mockReturnValue(false);
+      mocks.source.readLaneCandidateKeys.mockResolvedValue([]);
       mounts.findUnique.mockResolvedValue(null);
     }
   });
@@ -508,6 +511,7 @@ describe('atomic resource move with real item projection', () => {
     const hiddenRank = overrides.get(hiddenKey)?.alternateRank;
     const unchanged = before.get(otherKey);
     overrides = before;
+    mocks.source.readLaneCandidateKeys.mockResolvedValueOnce([rowPieceKey]);
     const atomic = await updateGrindingPlanningBoardResourceMove({ siteKey: 'site', sourceRevision: 'board', scheduleSource: 'general',
       move: { ...ref(moved), resourceCd: '581' }, items: [ref(moved), ref(neighbour)] });
     expect(atomic.items).toEqual(legacy.items);

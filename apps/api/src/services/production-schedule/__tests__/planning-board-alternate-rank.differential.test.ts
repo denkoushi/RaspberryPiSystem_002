@@ -79,3 +79,9 @@ it.each([' 021', '021 ', 'ls1'])('currently differs for the unnormalized resourc
   expect(api).toEqual({ resourceChanged: false, dueChanged: false, rank: 3 });
   expect(web).toEqual({ resourceChanged: true, dueChanged: false, rank: null });
 });
+
+it('clears the rank when changing resources', () => {
+  const common = { requested: undefined, current: 3, entered: false, dueChanged: false };
+  expect(savedPlanningBoardAlternateRank({ ...common, resourceChanged: true })).toBeNull();
+  expect(savedPlanningBoardAlternateRank({ ...common, resourceChanged: false })).toBe(3);
+});

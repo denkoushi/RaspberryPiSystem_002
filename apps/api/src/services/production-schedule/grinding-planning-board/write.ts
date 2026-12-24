@@ -3,7 +3,7 @@ import { advanceVersion } from './seiban-write.js';
 import { changedOverrideValues, changedRankOverride, writeRankOverrides, type NextOverride } from './override-batch-write.js';
 import { activePlanningItem, resourceSeibanOrder, assertLaneRevisions, planningBarResource, savedPlanningLaneRevisions } from './lane-revisions.js';
 import { savedItemsWithLaterBars } from './saved-items.js';
-import { readOverrideLanes, type CheckedLanes } from './override-lanes.js';
+import { departurePositions, restoreLanes, readOverrideLanes, type CheckedLanes } from './override-lanes.js';
 import { boardTarget, planningBoardRankBand, savedPlanningBoardAlternateRank } from '@raspi-system/shared-types';
 import { assertOrderIds, expandResourceOrder } from './resource-order-items.js';
 import { discoverSourceRows } from './write-source.js';
@@ -120,7 +120,7 @@ function assertSamePlant(current: Pick<CurrentProjection, 'sendaiResourceCds'>, 
   }
 }
 
-async function applyOverridesInTransaction(params: { strictLanes?: boolean; entryOrder?: true; lockedCurrent?: CurrentProjection; dueSource?: 'excel' | 'scaw'; pieceKeys: readonly SessakuPieceLogicalKey[]; client: Prisma.TransactionClient; siteKey: string; sourceRevision: string; laneCategory?: GrindingPlanningBoardCategory; laneRevisions?: GrindingPlanningBoardLaneRevisions; testRanks?: readonly OverrideRequest[]; requests: readonly OverrideRequest[]; sourceRowIds: ReadonlyMap<string, string>; policy: Awaited<ReturnType<typeof getResourceCategoryPolicy>>; workCalendarModeByResource: ReadonlyMap<string, WorkCalendarMode> }): Promise<AppliedOverrides & { lanes?: CheckedLanes }> {
+async function applyOverridesInTransaction(params: { strictLanes?: boolean; anchors?: boolean; entryOrder?: true; lockedCurrent?: CurrentProjection; dueSource?: 'excel' | 'scaw'; pieceKeys: readonly SessakuPieceLogicalKey[]; client: Prisma.TransactionClient; siteKey: string; sourceRevision: string; laneCategory?: GrindingPlanningBoardCategory; laneRevisions?: GrindingPlanningBoardLaneRevisions; testRanks?: readonly OverrideRequest[]; requests: readonly OverrideRequest[]; sourceRowIds: ReadonlyMap<string, string>; policy: Awaited<ReturnType<typeof getResourceCategoryPolicy>>; workCalendarModeByResource: ReadonlyMap<string, WorkCalendarMode> }): Promise<AppliedOverrides & { lanes?: CheckedLanes }> {
   const rowsToLock = Array.from(new Set(params.sourceRowIds.values())).sort();
   const itemIds = params.requests.map((request) => request.itemId);
   let lanes: CheckedLanes | undefined;
@@ -128,12 +128,12 @@ async function applyOverridesInTransaction(params: { strictLanes?: boolean; entr
     await acquireSessakuPieceLogicalLocks(params.client, params.pieceKeys);
     // Serialize every override read/write with lane rewrites, including piece-free rows.
     const state = await lockState(params.client, params.siteKey);
-    if (params.laneRevisions) lanes = await readOverrideLanes(params, state, rowsToLock);
+    if (params.laneRevisions || params.anchors) lanes = await readOverrideLanes(params, state, rowsToLock);
     if (!lanes) await lockPlanningSourceRows(params.client, rowsToLock);
   }
   const current = params.lockedCurrent ?? await resolveCurrentProjectionInTransaction({ dueSource: params.dueSource, client: params.client, siteKey: params.siteKey, sourceRowIds: rowsToLock, itemIds, policy: params.policy });
   // Position edits also check the neighbours, whose item revisions may be unchanged.
-  const legacyOrderCheck = params.entryOrder || params.requests.some((request) => request.entered !== undefined || request.alternateRank !== undefined);
+  const legacyOrderCheck = params.entryOrder || params.requests.some((request) => ('restorePosition' in request && request.restorePosition !== undefined) || request.entered !== undefined || request.alternateRank !== undefined);
   const desired: Array<{ request: OverrideRequest; currentOverride: ProductionScheduleGrindingPlanningBoardOverride | undefined; inherited?: ProductionScheduleGrindingPlanningBoardOverride; next: { overrideResourceCd: string | null; overrideDueDate: Date | null; dueDateCleared: boolean | null; alternateRank: number | null; orderPinned?: boolean; entered?: boolean; overrideDueDateSetAt?: Date | null } & PersistedSpecialDue }> = [];
   const clearedMounts: Array<{ sourceRowId: string; itemKey: string; resourceCd: string }> = [];
   for (const request of params.requests) {
@@ -279,7 +279,7 @@ export async function updateGrindingPlanningBoardOverrides(params: GrindingPlann
     // into a false serialization conflict. RepeatableRead would also freeze the
     // snapshot before lockState waits, so a lane check could pass on stale overrides.
     const result = await boardTransaction(op, async (client) => {
-      const applied = await applyOverridesInTransaction({ strictLanes: op?.operationType === 'overrides', dueSource: params.dueSource, pieceKeys, client, siteKey: params.siteKey, sourceRevision: params.sourceRevision, laneRevisions: params.laneRevisions, laneCategory: params.laneCategory, testRanks, entryOrder: params.entryOrder, requests, sourceRowIds, policy, workCalendarModeByResource });
+      const applied = await applyOverridesInTransaction({ strictLanes: op?.operationType === 'overrides', anchors: params.reorderSource !== undefined || requests.some(r => r.restorePosition), dueSource: params.dueSource, pieceKeys, client, siteKey: params.siteKey, sourceRevision: params.sourceRevision, laneRevisions: params.laneRevisions, laneCategory: params.laneCategory, testRanks, entryOrder: params.entryOrder, requests, sourceRowIds, policy, workCalendarModeByResource });
       let previousTests = applied.lanes?.testBars;
       if (testRanks.length) {
         const { testBars, nameUsedAt } = await readPlanningTestBars(client, params.siteKey), tests = new Map(testBars.map((item) => [item.itemId, item]));
@@ -311,17 +311,44 @@ export async function updateGrindingPlanningBoardOverrides(params: GrindingPlann
           await recordChanges(client, params.siteKey, 'entryOrder', orderChanges(old, lane.sort((x,y) => x.alternateRank! - y.alternateRank!).map(i => i.itemId), params.movedIds));
         }
       }
-      const projectedItems = projectCurrentItems(applied.current, applied.overrides);
+      let projectedItems = projectCurrentItems(applied.current, applied.overrides);
+      const moved = requests.filter(r => r.resourceCd !== undefined &&
+        planningBarResource(applied.current.byItemId.get(r.itemId)!) !== planningBarResource(projectedItems.get(r.itemId)!));
+      const departures = new Set(moved.filter(r => !r.restorePosition).map(r => r.itemId));
+      const restoring = new Map(moved.flatMap(r => r.restorePosition ? [[r.itemId, r.restorePosition] as const] : []));
+      const lanes = applied.lanes;
+      const hidden = params.reorderSource && params.reorderSource !== 'both'
+        ? new Set(await readScheduleSourceExcludedFseibans(params.reorderSource, undefined, client)) : undefined;
+      const restorePositions = lanes && departures.size ? departurePositions(lanes.current, lanes.testBars, departures, hidden) : undefined;
+      let restoredTests;
+      const previousItemRevisions: Record<string, string> = {};
+      let savedIds = requests.map(r => r.itemId);
+      if (lanes && restoring.size) {
+        const full = { ...lanes.current, overrides: new Map([...lanes.current.overrides, ...applied.overrides]) };
+        full.byItemId = projectCurrentItems(full, full.overrides);
+        restoredTests = await restoreLanes(client, params.siteKey, full, restoring);
+        applied.overrides = full.overrides;
+        projectedItems = projectCurrentItems(full, full.overrides);
+        const ids = new Set(savedIds);
+        for (const item of projectedItems.values()) {
+          const prior = lanes.current.byItemId.get(item.itemId);
+          if (prior && prior.itemRevision !== item.itemRevision && !ids.has(item.itemId)) {
+            ids.add(item.itemId);
+            previousItemRevisions[item.itemId] = prior.itemRevision;
+          }
+        }
+        savedIds = [...ids];
+      }
       const mountRequests = new Map(requests.filter((request) => request.mountedResourceCd !== undefined)
         .map((request) => [request.itemId, request]));
-      const items = savedItemsWithLaterBars(projectedItems, requests.map((request) => request.itemId)).map((item) =>
+      const items = savedItemsWithLaterBars(projectedItems, savedIds).map((item) =>
         mountRequests.has(item.itemId) ? { ...item, mountedResourceCd: mountRequests.get(item.itemId)!.mountedResourceCd, mountedPalletNo: mountRequests.get(item.itemId)!.mountedPalletNo ?? null } : item);
       const state = params.entryOrder ? await advanceVersion(client, applied.state) : applied.state;
-      const testBars = testRanks.length ? (await readPlanningTestBars(client, params.siteKey)).testBars : undefined;
-      const laneRevisions = savedLaneRevisions(applied.lanes, applied.overrides, testBars);
-      const previousLaneRevisions = applied.lanes && !params.entryOrder ? savedPlanningLaneRevisions(applied.lanes.current,
+      const testBars = testRanks.length ? (await readPlanningTestBars(client, params.siteKey)).testBars : restoredTests;
+      const laneRevisions = params.laneRevisions && savedLaneRevisions(applied.lanes, applied.overrides, testBars);
+      const previousLaneRevisions = params.laneRevisions && applied.lanes && !params.entryOrder ? savedPlanningLaneRevisions(applied.lanes.current,
         applied.lanes.current.byItemId.values(), applied.lanes.testBars, applied.lanes.resources, params.laneCategory) : undefined;
-      return { sourceRevision: boardRevision(state), items, laneRevisions, previousLaneRevisions, ...(testBars ? { testBars } : {}) };
+      return { sourceRevision: boardRevision(state), items, restorePositions, ...(restoring.size ? { previousItemRevisions } : {}), laneRevisions, previousLaneRevisions, ...(testBars ? { testBars } : {}) };
     });
     return result;
   } catch (error) {
@@ -500,13 +527,15 @@ async function saveGrindingPlanningBoardResourceOrderBulk(params: { siteKey: str
       }
       let rankedItemIds = itemIds;
       const hasSourceFilter = params.scheduleSource && params.scheduleSource !== 'both';
-      const origin = move && params.laneRevisions ? await readPlanningLaneResource(client, params.siteKey, move.itemId) : null;
-      const resources = [...new Set([resource, ...(move && params.laneRevisions ? [origin] : [])])];
+      // Older screens send neither a guard nor a filter, and have no use for an anchor.
+      const readsOrigin = move && (params.laneRevisions || hasSourceFilter);
+      const origin = readsOrigin ? await readPlanningLaneResource(client, params.siteKey, move.itemId) : null;
+      const resources = [...new Set([resource, ...(readsOrigin ? [origin] : [])])];
       const fullPane = params.laneRevisions || hasSourceFilter
         ? await readPlanningLanes(client, params.siteKey, state, policy, params.dueSource, resources.filter((cd): cd is string => cd != null), itemIds, { extraRowIds: [...sourceRows.values()], category: params.laneCategory })
         : undefined;
-      const { testBars } = params.laneRevisions ? await readPlanningTestBars(client, params.siteKey, resources.filter((cd): cd is string => cd != null)) : { testBars: [] };
-      if (move && params.laneRevisions) {
+      const { testBars } = readsOrigin || params.laneRevisions ? await readPlanningTestBars(client, params.siteKey, resources.filter((cd): cd is string => cd != null)) : { testBars: [] };
+      if (readsOrigin) {
         const moved = fullPane?.byItemId.get(move.itemId);
         if (!moved || planningBarResource(moved) !== origin) throw new ApiError(409, '対象アイテムが更新されています。再読み込みしてください', undefined, 'STALE_PLANNING_BOARD_ITEM');
       }
@@ -521,8 +550,11 @@ async function saveGrindingPlanningBoardResourceOrderBulk(params: { siteKey: str
           alternateRank: item.effectiveResourceCd === resource ? item.alternateRank : null } : item);
         const pane = sortGrindingPlanningBoardProjectionItems(paneItems.filter((item) =>
           isCategoryResource(item.originalResourceCd, category, policy) && planningBarResource(item) === resource), resourceSeibanOrder(state, policy)(resource), 'resource', 'alternate');
-        const requested = new Set(itemIds); rankedItemIds = mergeScheduleSourceOrder(pane.map((item) => item.itemId), itemIds);
+        const requested = new Set(itemIds);
         if (pane.filter((item) => requested.has(item.itemId)).length !== itemIds.length) throw new ApiError(409, '同じ資源CDの中でのみ並べ替えできます', undefined, 'RESOURCE_ORDER_PANE_MISMATCH');
+        const arrived = move ? (planningBarResource(fullPane.byItemId.get(move.itemId)!) === resource ? [] : [move.itemId]) : params.arrivedIds;
+        rankedItemIds = mergeScheduleSourceOrder(pane.map(item => item.itemId), itemIds, arrived,
+          id => planningBoardRankBand(fullPane.byItemId.get(id)!, true));
       }
       const pane = fullPane;
       const rowsToLock = [...new Set(pane ? rankedItemIds.map((id) => {
@@ -532,6 +564,7 @@ async function saveGrindingPlanningBoardResourceOrderBulk(params: { siteKey: str
       }) : sourceRows.values())].sort();
       if (!fullPane) await lockPlanningSourceRows(client, rowsToLock);
       let current = fullPane ?? await resolveCurrentProjectionInTransaction({ dueSource: params.dueSource, client, siteKey: params.siteKey, sourceRowIds: rowsToLock, itemIds, policy });
+      const restorePositions = readsOrigin && origin !== resource ? departurePositions(current, testBars, new Set([move.itemId])) : undefined;
       const priorItems = current.byItemId;
       if (move) {
         const applied = await applyOverridesInTransaction({ lockedCurrent: current, dueSource: params.dueSource, pieceKeys, client,
@@ -559,7 +592,7 @@ async function saveGrindingPlanningBoardResourceOrderBulk(params: { siteKey: str
         changedRankOverride(params.siteKey, current.overrides, itemId, current.byItemId.get(itemId)?.parentItemId, index + 1, pins.get(itemId)) ?? []);
       const overrides = await writeRankOverrides(client, current.overrides, changed);
       const projected = projectCurrentItems(current, overrides);
-      const result = { sourceRevision: boardRevision(state),
+      const result = { restorePositions, sourceRevision: boardRevision(state),
         laneRevisions: params.laneRevisions && savedPlanningLaneRevisions(current, projected.values(), testBars, resources, params.laneCategory),
         items: savedItemsWithLaterBars(projected, itemIds) };
       if (!move || !params.laneRevisions || resource == null || testBars.length) return result;

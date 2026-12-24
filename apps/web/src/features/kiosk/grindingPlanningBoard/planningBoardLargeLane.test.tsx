@@ -23,7 +23,8 @@ afterEach(() => vi.restoreAllMocks());
 
 type Options = Partial<Parameters<typeof usePlanningBoardPageGantt>[0]>;
 const revisions = { '021': 'a'.repeat(64), '022': 'b'.repeat(64) };
-function setup(local: boolean, mode: string, category: 'cutting' | 'grinding' = 'cutting') {
+type Source = NonNullable<Options['scheduleSource']>;
+function setup(local: boolean, scheduleSource: Source, mode: string, category: 'cutting' | 'grinding' = 'cutting') {
   const fixture = productionFixture(2003, 1);
   fixture.resources = ['021', '022'];
   const [first, second] = fixture.items;
@@ -43,11 +44,11 @@ function setup(local: boolean, mode: string, category: 'cutting' | 'grinding' = 
   const enqueueOverrides = vi.fn().mockReturnValue(true);
   const preview = vi.fn();
   const stored: PlanningBoardOperationRequest[] = [];
-  const options: Options = { category, data: board, updateResourceMoveAsync: move, enqueueOverrides, setOrderPreview: preview,
+  const options: Options = { category, scheduleSource, data: board, updateResourceMoveAsync: move, enqueueOverrides, setOrderPreview: preview,
     alternatePartKeys: mode === 'alternate' ? [selected] : [] };
   if (local) options.enqueueWrite = write => enqueueLocalPlanningBoardWrite({
     local: write.localRequest!, laneResources: write.laneResources, itemIds: write.itemIds, laneKey: cd => cd!, laneBaseline: revisions,
-    base: { board, devicePartition: 'test', siteKey: 'site', plant: 'mishima', scheduleSource: 'both', category },
+    base: { board, devicePartition: 'test', siteKey: 'site', plant: 'mishima', scheduleSource, category },
     dueSource: 'excel', isCurrent: () => true, staleError: () => new Error(), onError: err => { throw err; },
     onSaved: () => write.onSaved?.({}, new Map()),
     outbox: { enqueue: async (op: PlanningBoardOperationRequest) => { stored.push(op); } } as Parameters<typeof enqueueLocalPlanningBoardWrite>[0]['outbox']
@@ -67,14 +68,16 @@ function setup(local: boolean, mode: string, category: 'cutting' | 'grinding' = 
     const request = put.mock.calls.at(-1);
     expect(request).toBeDefined();
     expect(Boolean(request![2])).toBe(local);
+    expect(request![1]).toMatchObject({ scheduleSource });
     return request![1] as { itemIds: string[]; itemChecks: { itemId: string; orderPinned?: boolean }[]; move?: { resourceCd: string } };
   }
   return { ...hook, first, second, fixture, sent, enqueueOverrides, preview, put };
 }
 
-describe.each([false, true])('guarded large lane (queued: %s)', local => {
+const variants = (['both', 'general', 'dCompany'] as const).flatMap(source => [false, true].map(local => ({ source, local })));
+describe.each(variants)('guarded large lane (source: $source, queued: $local)', ({ source, local }) => {
   it.each(['manual', 'due', 'auto', 'alternate'])('saves and undoes %s order', async mode => {
-    const h = setup(local, mode);
+    const h = setup(local, source, mode);
     const page = () => h.result.current.page;
     if (mode === 'auto') {
       act(() => page().proposeResourceOrder());
@@ -100,7 +103,7 @@ describe.each([false, true])('guarded large lane (queued: %s)', local => {
   });
 
   it.each([['in', 'cutting'], ['out', 'cutting'], ['out', 'grinding']] as const)('moves %s and restores the full %s order', async (mode, category) => {
-    const h = setup(local, mode, category);
+    const h = setup(local, source, mode, category);
     const incoming = mode === 'in';
     const displayed = sortGrindingPlanningBoardItems(h.fixture.items.filter(i => i.originalResourceCd === '021'),
       h.fixture.seibans, 'resource', 'alternate').map(i => i.itemId);

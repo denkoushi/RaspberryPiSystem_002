@@ -291,7 +291,11 @@ export async function resolveBoardOperation(op: Operation, base: Board, query: N
         const move = 'move' in p ? p.move : undefined;
         const cd = 'resourceCd' in p ? p.resourceCd : p.move.resourceCd;
         const before = lane(base, cd), current = lane(board, cd), wanted = p.items.map(i => i.itemId);
-        const moved = (move ? [move.itemId] : movedBoardIds(before, wanted, 'resourceCd' in p ? p.movedIds : undefined)).filter(id =>
+        const arrivals = 'resourceCd' in p ? p.arrivedIds : undefined;
+        // An override already placed arrivals in this lane. Count them as insertions, even at the visible end.
+        const arriving = new Set(arrivals);
+        const existing = arriving.size ? before.filter(id => !arriving.has(id)) : before;
+        const moved = (move ? [move.itemId] : movedBoardIds(existing, wanted, 'resourceCd' in p ? p.movedIds : undefined)).filter(id =>
           canMove(id, before, current) && (move || current.includes(id)));
         if (move) {
           const a = old.get(move.itemId), b = now.get(move.itemId);
@@ -302,8 +306,9 @@ export async function resolveBoardOperation(op: Operation, base: Board, query: N
         const pins = new Map(p.items.filter(i => pin(i.itemId, i.orderPinned)).map(i => [i.itemId, i.orderPinned]));
         const order = reinsert(current, wanted, moved, 'resourceCd' in p && p.movedIds?.length ? before : undefined);
         if ('resourceCd' in p && p.movedIds) p.movedIds = moved;
+        if ('resourceCd' in p && arrivals) p.arrivedIds = moved.filter(id => arriving.has(id));
         p.items = order.map(id => ({ ...ref(now.get(id)!), orderPinned: pins.get(id) }));
-        return order.length > 0 && (pins.size > 0 || !equal(order, current));
+        return order.length > 0 && (pins.size > 0 || ('resourceCd' in p && !!p.arrivedIds?.length) || !equal(order, current));
       }
       // Settle the machines first. A rank means nothing once the item stays on another machine.
       const settled = new Map<string, { destination: string; stays: boolean }>();
@@ -312,6 +317,7 @@ export async function resolveBoardOperation(op: Operation, base: Board, query: N
         if (!a || !b || b.isCompleted) continue;
         const destination = a.kind === 'test' ? patch.resourceCd ?? resource(a) : resource(applyOptimisticOverride(a, patch));
         if (patch.resourceCd !== undefined && !keep(boardTarget('resourceCd', id), resource(a), resource(b), destination)) delete patch.resourceCd;
+        if (patch.resourceCd === undefined) delete patch.restorePosition;
         settled.set(id, { destination, stays: patch.resourceCd === undefined && resource(b) !== destination });
       }
       const ranks = new Map<string, number>();
