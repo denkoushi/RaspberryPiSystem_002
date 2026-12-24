@@ -196,7 +196,7 @@ function assertReference(reference: GrindingPlanningBoardItemReference, item: Gr
   if (item.isCompleted) throw new ApiError(409, '完了済みの棒は並べ替えできません', undefined, 'COMPLETED_ITEM');
   return item;
 }
-async function saveLane(tx: Prisma.TransactionClient, siteKey: string, current: CurrentProjection, lane: readonly GrindingPlanningBoardBar[],
+export async function saveLane(tx: Prisma.TransactionClient, siteKey: string, current: CurrentProjection, lane: readonly GrindingPlanningBoardBar[],
   nameUsedAt: ReadonlyMap<string, Date>, pins?: ReadonlyMap<string, boolean | undefined>) {
   const ranks = new Map<string | null, number>();
   const enteredFirst = laneHasEnteredPiece(lane);
@@ -373,7 +373,8 @@ export async function reorderPlanningTestBarLane(params: (GrindingPlanningBoardR
     const enteredFirst = laneHasEnteredPiece(lane);
     const band = (item: GrindingPlanningBoardBar) => planningBoardRankBand(item, enteredFirst);
     let order: string[];
-    if ('resourceCd' in params) order = mergeScheduleSourceOrder(lane.map((item) => item.itemId), ids);
+    if ('resourceCd' in params) order = mergeScheduleSourceOrder(lane.map((item) => item.itemId), ids,
+      params.scheduleSource && params.scheduleSource !== 'both' ? params.arrivedIds : undefined, id => band(byId.get(id)!));
     else {
       const [source, target] = members;
       if (band(source!) !== band(target!)) throw new ApiError(409, '特別納期の優先帯をまたいで並べ替えできません', undefined, 'SPECIAL_DUE_ORDER_BAND_MISMATCH');
