@@ -314,7 +314,8 @@ describeIntegration('grinding planning board lightweight load summary integratio
   });
 
   it('rebuilds after a same-day lastSeenAt update followed by a move', async () => {
-    const { readPlanningLoadGenerationToken } = await import('../grinding-planning-board/state.js');
+    const { readPlanningSnapshotGenerationDetails } = await import('../grinding-planning-board/state.js');
+    const readPlanningLoadGenerationToken = async (key: string) => (await readPlanningSnapshotGenerationDetails(key)).loadGenerationToken;
     const { createGrindingPlanningBoardPerformance } = await import('../grinding-planning-board-performance.js');
     const { siteKey, rows } = await createFixture();
     const csvDashboardId = PRODUCTION_SCHEDULE_DASHBOARD_ID;
@@ -354,7 +355,8 @@ describeIntegration('grinding planning board lightweight load summary integratio
   });
 
   it('reuses deduplicated rows across moves and matches the direct SQL for both categories', async () => {
-    const { readPlanningLoadGenerationToken } = await import('../grinding-planning-board/state.js');
+    const { readPlanningSnapshotGenerationDetails } = await import('../grinding-planning-board/state.js');
+    const readPlanningLoadGenerationToken = async (key: string) => (await readPlanningSnapshotGenerationDetails(key)).loadGenerationToken;
     const { createGrindingPlanningBoardPerformance } = await import('../grinding-planning-board-performance.js');
     const { siteKey, rows, rowIds } = await createFixture();
     const scope = { csvDashboardId: PRODUCTION_SCHEDULE_DASHBOARD_ID, siteKey };
