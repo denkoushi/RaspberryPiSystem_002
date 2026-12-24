@@ -20,7 +20,7 @@
 
 - name: Capture each previous egress program before switching its mount
   ansible.builtin.include_tasks: business-hermes-egress-capture.yml
-  loop: [business-hermes-egress, business-hermes-chat-egress]
+  loop: "{{ (['business-hermes-egress'] if release_pi5_business_hermes_enabled | default(true) | bool else []) + ['business-hermes-chat-egress'] }}"
   loop_control:
     loop_var: egress_service
 

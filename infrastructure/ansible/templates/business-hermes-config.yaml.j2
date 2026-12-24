@@ -46,10 +46,13 @@ agent:
 
 terminal:
   backend: local
-  cwd: /opt/data/home
+  cwd: /opt/data/{{ 'profiles/guide/' if guide_profile | default(false) else '' }}home
   home_mode: profile
   env_passthrough: []
 
+{% if guide_profile | default(false) %}
+{% include 'business-hermes-disabled-plugins.yaml.j2' %}
+{% else %}
 gateway:
   api_server:
     enabled: true
@@ -57,3 +60,4 @@ gateway:
     port: 8642
     model_name: business-hermes
     max_concurrent_runs: 2
+{% endif %}

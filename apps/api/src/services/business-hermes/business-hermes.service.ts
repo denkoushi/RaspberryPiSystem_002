@@ -127,6 +127,10 @@ function isConfigured(config: BusinessHermesConfig): config is Required<Business
   return Boolean(config.baseUrl && config.apiKey && config.model);
 }
 
+function chatCompletionsUrl(baseUrl: string): URL {
+  return new URL('v1/chat/completions', baseUrl.replace(/\/?$/, '/'));
+}
+
 function normalizeBody(raw: string | null | undefined): string {
   return (raw ?? '').replace(/\s+/g, ' ').trim().slice(0, MAX_PROCEDURE_BODY_CHARS);
 }
@@ -507,7 +511,7 @@ export class BusinessHermesService {
       // Hermes response timeout only after readiness so a cold start does not consume it.
       requestController = new AbortController();
       timeout = setTimeout(() => requestController?.abort(), config.timeoutMs);
-      const response = await fetchImpl(new URL('/v1/chat/completions', config.baseUrl), {
+      const response = await fetchImpl(chatCompletionsUrl(config.baseUrl), {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
@@ -587,7 +591,7 @@ export class BusinessHermesService {
       }
       requestController = new AbortController();
       timeout = setTimeout(() => requestController?.abort(), config.timeoutMs);
-      const response = await fetchImpl(new URL('/v1/chat/completions', config.baseUrl), {
+      const response = await fetchImpl(chatCompletionsUrl(config.baseUrl), {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
@@ -657,7 +661,7 @@ export class BusinessHermesService {
       }
       requestController = new AbortController();
       timeout = setTimeout(() => requestController?.abort(), config.timeoutMs);
-      const response = await fetchImpl(new URL('/v1/chat/completions', config.baseUrl), {
+      const response = await fetchImpl(chatCompletionsUrl(config.baseUrl), {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',

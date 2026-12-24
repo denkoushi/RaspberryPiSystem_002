@@ -66,6 +66,15 @@
         - name: Remove only safely retired Pi5 containers and run files
           ansible.builtin.import_tasks: cleanup.yml
 
+    - name: Retire the separate guide and proxy after successful fresh commit without volumes
+      ansible.builtin.command:
+        argv: "{{ release_pi5_compose_argv + ['--profile', 'business-hermes', 'rm', '--stop', '--force', 'business-hermes', 'business-hermes-egress'] }}"
+      environment: "{{ release_pi5_compose_environment }}"
+      when:
+        - release_pi5_route == 'fresh'
+        - release_pi5_healthy | default(false) | bool
+        - business_hermes_guide_in_chat_effective | default(false) | bool
+
     # Commit and cleanup must finish before replacing the ID used by rollback.
     - name: Recreate the stable Pi5 gateway only when explicitly requested
       ansible.builtin.import_tasks: gateway-recreate.yml

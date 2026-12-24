@@ -19,7 +19,15 @@ describe('business Hermes environment shape', () => {
       .toBe('/app/docs/kiosk-operation-guide');
   });
 
-  it('requires an origin URL without a path', () => {
+  it('allows a profile only for the guide endpoint', () => {
+    const profile = 'https://hermes.example/p/guide_1-a';
+    expect(schema.parse({ BUSINESS_HERMES_BASE_URL: profile }).BUSINESS_HERMES_BASE_URL).toBe(profile);
+    expect(schema.safeParse({ BUSINESS_HERMES_BASE_URL: profile + '/' }).success).toBe(true);
+    expect(schema.safeParse({ BUSINESS_HERMES_CHAT_BASE_URL: profile }).success).toBe(false);
+    expect(schema.safeParse({ BUSINESS_HERMES_ANSWER_CACHE_URL: profile }).success).toBe(false);
+    for (const path of ['/p/', '/p/Guide', '/p/a/b', '/p/a?x', '/p/a#x']) {
+      expect(schema.safeParse({ BUSINESS_HERMES_BASE_URL: 'https://hermes.example' + path }).success).toBe(false);
+    }
     expect(() => schema.parse({ BUSINESS_HERMES_BASE_URL: 'https://hermes.example/api' })).toThrow();
     expect(schema.parse({ BUSINESS_HERMES_BASE_URL: 'https://hermes.example' }).BUSINESS_HERMES_BASE_URL).toBe('https://hermes.example');
   });

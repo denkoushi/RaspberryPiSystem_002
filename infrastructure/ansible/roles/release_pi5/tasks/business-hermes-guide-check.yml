@@ -1,0 +1,23 @@
+---
+- name: Verify the live guide from the candidate API without inference
+  ansible.builtin.command:
+    argv:
+      - docker
+      - exec
+      - "{{ release_pi5_api_id }}"
+      - node
+      - -e
+      - |
+        (async () => {
+          const key = process.env.BUSINESS_HERMES_API_KEY;
+          if (!key) process.exit(1);
+          for (const status of [200, 401]) {
+            const res = await fetch('http://business-hermes-chat:8642/p/guide/v1/models', {
+              headers: status === 200 ? { Authorization: 'Bearer ' + key } : {},
+              redirect: 'error', signal: AbortSignal.timeout(5000)
+            });
+            if (res.status !== status) process.exit(1);
+          }
+        })().catch(() => process.exit(1));
+  changed_when: false
+  no_log: true

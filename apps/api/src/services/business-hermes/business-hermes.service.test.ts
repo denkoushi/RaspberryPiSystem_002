@@ -85,7 +85,7 @@ describe('BusinessHermesService', () => {
     imageOcrLayoutMock.runLayoutOcrOnImage.mockReset();
   });
 
-  it('sends current status and procedure body to the dedicated endpoint', async () => {
+  it.each(['', '/p/guide', '/p/guide/'])('sends current status and procedure body to the endpoint %s', async (path) => {
     const session = createSession();
     const getDetail = vi.fn().mockResolvedValue(session);
     let requestBody: Record<string, unknown> | null = null;
@@ -98,7 +98,7 @@ describe('BusinessHermesService', () => {
     const service = new BusinessHermesService({
       sessionService: { getDetail } as unknown as AssemblyWorkSessionService,
       fetchImpl,
-      config: { provider: 'dgx', baseUrl: 'https://business-hermes.test', apiKey: 'secret-test-key', model: 'business-model', timeoutMs: 1000 }
+      config: { provider: 'dgx', baseUrl: 'https://business-hermes.test' + path, apiKey: 'secret-test-key', model: 'business-model', timeoutMs: 1000 }
     });
 
     const result = await service.guide({ sessionId: 'session-1', clientDeviceId: 'device-a', uiRevision: 'r1', eventCode: 'USER_REQUEST' });
@@ -111,7 +111,7 @@ describe('BusinessHermesService', () => {
     expect(requestBody?.model_options).toEqual({ reasoning: { enabled: true, effort: 'high' } });
     expect(JSON.stringify(requestBody)).toContain('currentStatusの正式値を使い');
     expect(fetchImpl).toHaveBeenCalledWith(
-      new URL('https://business-hermes.test/v1/chat/completions'),
+      new URL(`https://business-hermes.test${path ? '/p/guide' : ''}/v1/chat/completions`),
       expect.objectContaining({ headers: expect.objectContaining({ Authorization: 'Bearer secret-test-key' }) })
     );
   });
