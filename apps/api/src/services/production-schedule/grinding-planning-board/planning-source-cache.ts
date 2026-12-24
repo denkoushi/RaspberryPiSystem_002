@@ -91,6 +91,7 @@ type Request = Pick<Parameters<typeof readPlanningSource>[0], 'siteKey' | 'categ
   order: string[];
   selected: string[];
   includeLoad?: boolean;
+  includeLaneRevisions?: boolean;
   pieceIndex?: Parameters<typeof preparePlanningPieces>[2];
   generation: Generation;
   readOrder: number;
@@ -145,7 +146,7 @@ export async function preparePlanningSource(params: Request) {
   }
 
   const generationToken = generation.leaderboardGeneration;
-  const narrow = !previous && selected.length * 2 < order.length;
+  const narrow = !params.includeLaneRevisions && !previous && selected.length * 2 < order.length;
   const missing = previous ? order.filter(f => !previous.registered.has(f)) : order;
   async function load(): Promise<Entry> {
     const started = Date.now();
@@ -185,13 +186,18 @@ export async function preparePlanningSource(params: Request) {
   const plant = new Set(source.plantRegisteredFseibans);
   const siteNames = Object.fromEntries(order.map(f => [f, names[f] ?? null]));
   const plantRegisteredFseibans = order.filter(f => plant.has(f));
-  const visible = selected.length === registered.size ? source : filterRows(source, new Set(selected));
-  const pieces = await preparePlanningPieces(client, visible.rows, params.pieceIndex);
+  // Project the same rows as "both" for lane guards. Progress stays scoped to the display.
+  const scope = params.includeLaneRevisions ? order : selected;
+  const projected = scope.length === registered.size ? source : filterRows(source, new Set(scope));
+  const visible = new Set(selected);
+  const progressRows = selected.length === scope.length ? projected.progressRows
+    : projected.progressRows.filter(row => visible.has(row.fseiban));
+  const pieces = await preparePlanningPieces(client, projected.rows, params.pieceIndex);
   const entry = { started: base.started, generation, readOrder, registered, source, names };
   return {
     policy,
     names: siteNames,
-    source: { ...visible, generationToken, plantRegisteredFseibans, pieceSets: pieces.pieceSets },
+    source: { ...projected, progressRows, generationToken, plantRegisteredFseibans, pieceSets: pieces.pieceSets },
     retain() {
       pieces.retain();
       if (narrow || !fresh(entry) || (entries.get(key)?.readOrder ?? -1) >= readOrder) return;
