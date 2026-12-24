@@ -1,4 +1,6 @@
-import { acquireSessakuPieceBoardStateLocks, encodeSessakuPieceKey, findSessakuPieceWinner } from '../sessaku-pieces/piece-key.js';
+import { buildMaxProductNoRankedRowsSql } from '../row-resolver/max-product-no-winner-materialization.js';
+import { filterPieceSyncKeys, type PieceWinnerState } from '../sessaku-pieces/piece-sync-filter.js';
+import { acquireSessakuPieceBoardStateLocks, encodeSessakuPieceKey, type SessakuPieceLogicalKey } from '../sessaku-pieces/piece-key.js';
 import { lockAllSessakuPieceSets, synchronizeSessakuPieceSources } from '../sessaku-pieces/piece-sync.js';
 import { prelockPlanningSourceWrites } from '../grinding-planning-board/source-row-lock.js';
 import { prelockOrderAssignmentReleaseSlots } from '../order-assignment/order-assignment-release.repository.js';
@@ -129,13 +131,25 @@ export async function replaceAllWinnerExternalCompletionStatesFromMailSync(
   const sets = await lockAllSessakuPieceSets(executor, mailCriticalLocked);
   if (sets.length) await acquireSessakuPieceBoardStateLocks(executor);
   // この transaction は CsvDashboardRow を書き換えないので、片の winner は前後で変わらない。
-  const winnerIdBySetKey = new Map<string, string | null>();
+  const winnerIdBySetKey = new Map<string, string | null>(sets.map(set => [encodeSessakuPieceKey(set), null]));
   const previous = new Map<string, boolean>();
-  for (const set of sets) {
-    const winner = await findSessakuPieceWinner(executor, set);
-    const external = winner && await executor.productionScheduleExternalCompletion.findUnique({ where: { csvDashboardRowId: winner.id } });
-    winnerIdBySetKey.set(encodeSessakuPieceKey(set), winner?.id ?? null);
-    previous.set(encodeSessakuPieceKey(set), external?.isExternallyCompleted === true);
+  if (sets.length) {
+    const rows = await executor.$queryRaw<Array<SessakuPieceLogicalKey & { id: string; external: boolean | null }>>`
+      WITH ranked AS (${buildMaxProductNoRankedRowsSql({ csvDashboardId: PRODUCTION_SCHEDULE_DASHBOARD_ID, withRowData: true })})
+      SELECT r."id", COALESCE(r."rowData"->>'FSEIBAN', '') AS fseiban,
+        COALESCE(r."rowData"->>'FHINCD', '') AS fhincd,
+        COALESCE(r."rowData"->>'FSIGENCD', '') AS fsigencd,
+        COALESCE(r."rowData"->>'FKOJUN', '') AS fkojun,
+        COALESCE(r."rowData"->>'ProductNo', '') AS "productNo",
+        e."isExternallyCompleted" AS external
+      FROM ranked r LEFT JOIN "ProductionScheduleExternalCompletion" e ON e."csvDashboardRowId" = r."id"
+      WHERE r."rn" = 1 ORDER BY r."id"`;
+    for (const row of rows) {
+      const key = encodeSessakuPieceKey(row);
+      if (winnerIdBySetKey.get(key) !== null) continue;
+      winnerIdBySetKey.set(key, row.id);
+      previous.set(key, row.external === true);
+    }
   }
   const winnerIds = [...new Set([...winnerIdBySetKey.values()].filter((id): id is string => id !== null))];
   if (winnerIds.length) {
@@ -204,23 +218,36 @@ export async function replaceAllWinnerExternalCompletionStatesFromMailSync(
       OR "ProductionScheduleExternalCompletion"."externallyCompletedFromFkojunstDisappeared" IS DISTINCT FROM EXCLUDED."externallyCompletedFromFkojunstDisappeared"
       OR "ProductionScheduleExternalCompletion"."externallyCompletedFromScheduleCsvDisappeared" IS DISTINCT FROM FALSE
   `;
-  const currentByWinnerId = new Map(
-    (winnerIds.length
-      ? await executor.productionScheduleExternalCompletion.findMany({
-          where: { csvDashboardRowId: { in: winnerIds } },
-          select: { csvDashboardRowId: true, isExternallyCompleted: true },
-        })
-      : []
-    ).map((row) => [row.csvDashboardRowId, row.isExternallyCompleted === true])
-  );
+  if (!sets.length) return written;
+  const live = await executor.productionScheduleSessakuPieceSet.findMany({
+    where: { csvDashboardId: PRODUCTION_SCHEDULE_DASHBOARD_ID, OR: [{ pieces: { some: {} } }, { sourcePieceSetId: { not: null } }] },
+    include: { pieces: { include: { opCompletions: { select: { opNo: true } }, opSplits: { select: { fromOpNo: true, sourceResourceCd: true } } } } }
+  });
+  for (const set of live) set.pieces.sort((a, b) => a.position - b.position);
+  const where = { csvDashboardRowId: { in: winnerIds } };
+  const external = await executor.productionScheduleExternalCompletion.findMany({
+    where, select: { csvDashboardRowId: true, isExternallyCompleted: true }
+  });
+  const supplements = await executor.productionScheduleOrderSupplement.findMany({
+    where, select: { csvDashboardRowId: true, csvDashboardId: true, plannedQuantity: true }
+  });
+  const progress = await executor.productionScheduleProgress.findMany({
+    where, select: { csvDashboardRowId: true, isCompleted: true }
+  });
+  const current = new Map(external.map(row => [row.csvDashboardRowId, row.isExternallyCompleted]));
+  const planned = new Map(supplements.map(row => [row.csvDashboardRowId, row]));
+  const completed = new Map(progress.map(row => [row.csvDashboardRowId, row.isCompleted]));
   const changed = new Set<string>();
-  for (const set of sets) {
-    const key = encodeSessakuPieceKey(set);
-    const winnerId = winnerIdBySetKey.get(key) ?? null;
-    const current = winnerId ? currentByWinnerId.get(winnerId) === true : false;
-    if (previous.get(key) !== current) changed.add(key);
+  const winners = new Map<string, PieceWinnerState & { id: string }>();
+  for (const [key, id] of winnerIdBySetKey) {
+    if (id === null) continue;
+    const externalCompleted = current.get(id) === true;
+    if (previous.get(key) !== externalCompleted) changed.add(key);
+    const supplement = planned.get(id);
+    if (supplement && supplement.csvDashboardId !== PRODUCTION_SCHEDULE_DASHBOARD_ID) continue;
+    winners.set(key, { id, external: externalCompleted, plannedQuantity: supplement?.plannedQuantity ?? null, previousCompleted: completed.get(id) });
   }
-  await synchronizeSessakuPieceSources(executor, sets, changed);
+  await synchronizeSessakuPieceSources(executor, filterPieceSyncKeys(sets, live, winners, changed), changed, winners);
   return written;
 }
 

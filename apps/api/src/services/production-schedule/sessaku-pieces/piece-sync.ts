@@ -1,3 +1,4 @@
+import type { PieceSyncWinner } from './piece-sync-filter.js';
 import { acquireFkojunstStatusMailCriticalTransactionLock } from '../fkojunst-status-mail-critical-lock.js';
 import { ApiError } from '../../../lib/errors.js';
 import { Prisma } from '@prisma/client';
@@ -26,16 +27,18 @@ export async function lockSessakuPieceSourceRows(tx: Prisma.TransactionClient, r
   }
   return keys;
 }
-export async function synchronizeSessakuPieceSources(tx: Prisma.TransactionClient, keys: readonly SessakuPieceLogicalKey[], externalChangedKeys: ReadonlySet<string> = new Set()) {
+export async function synchronizeSessakuPieceSources(tx: Prisma.TransactionClient, keys: readonly SessakuPieceLogicalKey[], externalChangedKeys: ReadonlySet<string> = new Set(),
+  winners?: ReadonlyMap<string, PieceSyncWinner>) {
   for (const key of keys) {
     if (isGrindingPieceKey(key)) continue;
     const set = await readSessakuPieceSet(tx, key);
     if (!set || !set.pieces.length && !set.sourcePieceSetId) continue;
-    const winner = await findSessakuPieceWinner(tx, key);
+    const cached = winners?.get(encodeSessakuPieceKey(key));
+    const winner = cached ?? await findSessakuPieceWinner(tx, key);
     if (!winner) continue;
-    const supplement = await tx.productionScheduleOrderSupplement.findFirst({ where: { csvDashboardRowId: winner.id, csvDashboardId: PRODUCTION_SCHEDULE_DASHBOARD_ID }, select: { plannedQuantity: true } });
-    const changed = await reconcileSessakuPieceQuantities(tx, key, supplement?.plannedQuantity ?? null);
-    if (set.pieces.length || set.sourcePieceSetId) await reconcileSessakuPieceProgress(tx, key, { emptyIsIncomplete: true });
+    const supplement = cached ?? await tx.productionScheduleOrderSupplement.findFirst({ where: { csvDashboardRowId: winner.id, csvDashboardId: PRODUCTION_SCHEDULE_DASHBOARD_ID }, select: { plannedQuantity: true } });
+    const changed = await reconcileSessakuPieceQuantities(tx, key, supplement?.plannedQuantity ?? null, false, undefined, winners);
+    if (set.pieces.length || set.sourcePieceSetId) await reconcileSessakuPieceProgress(tx, key, { emptyIsIncomplete: true, winner: cached });
     if (externalChangedKeys.has(encodeSessakuPieceKey(key)) && !changed) await tx.productionScheduleSessakuPieceSet.update({ where: { id: set.id }, data: { version: { increment: 1 } } });
   }
 }

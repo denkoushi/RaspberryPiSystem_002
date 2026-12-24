@@ -38,7 +38,7 @@ import { getGrindingPlanningBoard, updateGrindingPlanningBoardOverrides, updateG
 import { createInMemoryLeaderboardShellSnapshotStore } from '../../leaderboard/leaderboard-shell-snapshot.store.js';
 import { restoreGrindingLaterPieceSets } from '../piece-grinding-restore.js';
 import { splitSessakuPieces, mergeSessakuPieces, setSessakuPieceCompletion, setSessakuPieceOpCompletion } from '../sessaku-pieces.service.js';
-import { encodeSessakuPieceKey, acquireSessakuPieceLogicalLocks, sessakuPieceKeyFromRow, sessakuPieceParentItemId, readSessakuPieceSet, readSessakuPieceSets, findSessakuPieceWinner } from '../piece-key.js';
+import { sessakuPieceLockName, encodeSessakuPieceKey, acquireSessakuPieceLogicalLocks, sessakuPieceKeyFromRow, sessakuPieceParentItemId, readSessakuPieceSet, readSessakuPieceSets, findSessakuPieceWinner } from '../piece-key.js';
 import { publishSessakuPieceSourceCreates } from '../piece-source-publication.js';
 import { mutateSessakuPieceOperationConfiguration } from '../piece-op-configuration.js';
 import { readLaterProcesses } from '../piece-later-processes.js';
@@ -3263,10 +3263,10 @@ describeDatabase('sessaku pieces persistence and concurrency', () => {
         const execute = tx.$executeRaw.bind(tx), query = tx.$queryRaw.bind(tx);
         const executeWithBarrier = async (...args: Parameters<typeof execute>) => {
           const sql = String(args[0]);
-          if (index >= 2 && String(args[1]).startsWith('sessaku-pieces:')) csvReady();
+          if (index >= 2 && String(args[0]).includes('logical_locks')) csvReady();
           const result = await execute(...args);
           if (sql.includes('pg_advisory_xact_lock')) {
-            stages.push(sql.includes('sessaku-piece-board-states') ? 'board' : String(args[1]).startsWith('sessaku-pieces:') ? 'logical' : typeof args[1] === 'bigint' ? 'row' : 'critical');
+            stages.push(sql.includes('sessaku-piece-board-states') ? 'board' : String(args[0]).includes('logical_locks') ? 'logical' : typeof args[1] === 'bigint' ? 'row' : 'critical');
           }
           if (index === 0 && stages.at(-1) === 'logical') { firstReady(); await firstUnlock; }
           return result;
@@ -3293,10 +3293,10 @@ describeDatabase('sessaku pieces persistence and concurrency', () => {
         expect(stages.slice(0, 3)).toEqual(['critical', 'logical', 'board']);
         expect(stages.slice(3).every((stage) => stage === 'row')).toBe(true);
       }
-      const logicalLock = `sessaku-pieces:${dashboardId}:${encodeSessakuPieceKey(laterKey)}`;
+      const logicalLock = sessakuPieceLockName(laterKey);
       const parentLock = createHash('sha256').update(row.id).digest().readBigInt64BE(0);
       await reader.$transaction(async (tx) => {
-        expect(await tx.$queryRaw`SELECT pg_try_advisory_xact_lock(hashtextextended(${logicalLock}, 0)) AS locked`).toEqual([{ locked: false }]);
+        expect(await tx.$queryRaw`SELECT pg_try_advisory_xact_lock(hashtext('sessaku-pieces'), (hashtextextended(${logicalLock}, 0) & 2047)::int) AS locked`).toEqual([{ locked: false }]);
         expect(await tx.$queryRaw`SELECT pg_try_advisory_xact_lock(${parentLock}) AS locked`).toEqual([{ locked: false }]);
       });
       await expect(reader.$transaction((tx) => tx.$queryRaw`SELECT "id" FROM "CsvDashboardRow" WHERE "id" = ${row.id} FOR UPDATE NOWAIT`)).rejects.toMatchObject({ code: 'P2010', meta: { driverAdapterError: { cause: { originalCode: '55P03' } } } });
@@ -3326,7 +3326,7 @@ describeDatabase('sessaku pieces persistence and concurrency', () => {
         const execute = tx.$executeRaw.bind(tx);
         const executeWithNewKey = async (...args: Parameters<typeof execute>) => {
           const result = await execute(...args);
-          if (String(args[1]).startsWith('sessaku-pieces:')) {
+          if (String(args[0]).includes('logical_locks')) {
             await reader.csvDashboardRow.create({ data: { csvDashboardId: dashboardId, rowData: { ...rowData, FSIGENCD: '3', FKOJUN: String(index + 2) }, dataHash: `${site}-new-key-${index}`, occurredAt: new Date() } });
           }
           return result;
@@ -3397,6 +3397,42 @@ describeDatabase('sessaku pieces persistence and concurrency', () => {
     expect((await readSessakuPieceSet(prisma, key()))?.quantityWarning).toBeNull();
     expect((await prisma.productionScheduleProgress.findUnique({ where: { csvDashboardRowId: rowId } }))?.isCompleted ?? false).toBe(false);
   });
+  it('bounds 3000 part locks to 2048 transaction slots', async () => {
+    await reader.$transaction(async tx => {
+      const keys = Array.from({ length: 3000 }, (_, i) => ({ ...key(), fseiban: String(i), fhincd: 'lock-test' }));
+      await acquireSessakuPieceLogicalLocks(tx, keys);
+      const [row] = await tx.$queryRaw<Array<{ count: number }>>`
+        SELECT count(*)::int AS count FROM pg_locks
+        WHERE pid = pg_backend_pid() AND locktype = 'advisory' AND granted`;
+      expect(row.count).toBeGreaterThan(1);
+      expect(row.count).toBeLessThanOrEqual(2048);
+    }, { timeout: 30000 });
+  });
+
+  it('blocks a different process of the same part even before it exists', async () => {
+    await reader.$transaction(async tx => {
+      await acquireSessakuPieceLogicalLocks(tx, [key()]);
+      const name = sessakuPieceLockName({ ...key(), fkojun: '999', productNo: 'different' });
+      expect(await prisma.$queryRaw`SELECT pg_try_advisory_xact_lock(hashtext('sessaku-pieces'),
+        (hashtextextended(${name}, 0) & 2047)::int) AS locked`).toEqual([{ locked: false }]);
+    });
+  });
+
+  it.each(['quantity', 'progress'])('repairs stale %s in one rebuild with unchanged external completion', async drift => {
+    await split();
+    if (drift === 'quantity') {
+      await prisma.productionScheduleOrderSupplement.update({ where: { csvDashboardRowId: rowId }, data: { plannedQuantity: 7 } });
+    } else {
+      await prisma.productionScheduleProgress.upsert({ where: { csvDashboardRowId: rowId },
+        create: { csvDashboardRowId: rowId, csvDashboardId: dashboardId, isCompleted: true }, update: { isCompleted: true } });
+    }
+    await reader.$transaction(tx => replaceAllWinnerExternalCompletionStatesFromMailSync(tx));
+    const set = await readSessakuPieceSet(prisma, key());
+    expect(set?.pieces.reduce((sum, p) => sum + p.quantity, 0)).toBe(drift === 'quantity' ? 7 : 5);
+    const progress = await prisma.productionScheduleProgress.findUnique({ where: { csvDashboardRowId: rowId } });
+    expect(progress?.isCompleted ?? false).toBe(false);
+  });
+
   it('external C publication and its correction preserve manual values and are idempotent', async () => {
     let r = await split(); r = await complete(r.pieces[0]);
     const mail = await prisma.productionScheduleFkojunstMailStatus.create({ data: { csvDashboardId: dashboardId, csvDashboardRowId: rowId, sourceCsvDashboardId: site, fkojun: '1', fkoteicd: '1', fsezono: '123', statusCode: 'C', sourceUpdatedAt: new Date() } });
@@ -4743,7 +4779,7 @@ describeDatabase('sessaku pieces persistence and concurrency', () => {
             const sql = String(args[0]);
             if (index === 1 && sql.includes('pg_advisory_xact_lock')) competing();
             const result = await execute(...args);
-            if (index === 0 && String(args[1]).startsWith('sessaku-pieces:')) { ready(); await unlock; }
+            if (index === 0 && String(args[0]).includes('logical_locks')) { ready(); await unlock; }
             return result;
           };
           const wrapped = new Proxy(tx, { get: (target, property) => property === '$executeRaw' ? executeWithBarrier : Reflect.get(target, property) });
@@ -4781,7 +4817,7 @@ describeDatabase('sessaku pieces persistence and concurrency', () => {
           const executeWithBarrier = async (...args: Parameters<typeof execute>) => {
             if (index === 1 && String(args[0]).includes('pg_advisory_xact_lock')) competing();
             const result = await execute(...args);
-            if (index === 0 && !paused && String(args[1]).startsWith('sessaku-pieces:')) { paused = true; ready(); await unlock; }
+            if (index === 0 && !paused && String(args[0]).includes('logical_locks')) { paused = true; ready(); await unlock; }
             return result;
           };
           return callback(new Proxy(tx, { get: (target, property) => property === '$executeRaw' ? executeWithBarrier : Reflect.get(target, property) }));
