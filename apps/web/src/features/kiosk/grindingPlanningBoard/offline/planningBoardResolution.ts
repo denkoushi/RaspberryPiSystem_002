@@ -317,7 +317,7 @@ export async function resolveBoardOperation(op: Operation, base: Board, query: N
         if (!a || !b || b.isCompleted) continue;
         const destination = a.kind === 'test' ? patch.resourceCd ?? resource(a) : resource(applyOptimisticOverride(a, patch));
         if (patch.resourceCd !== undefined && !keep(boardTarget('resourceCd', id), resource(a), resource(b), destination)) delete patch.resourceCd;
-        if (patch.resourceCd === undefined) delete patch.restoreRank;
+        if (patch.resourceCd === undefined) delete patch.restorePosition;
         settled.set(id, { destination, stays: patch.resourceCd === undefined && resource(b) !== destination });
       }
       const ranks = new Map<string, number>();

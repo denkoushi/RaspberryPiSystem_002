@@ -6,7 +6,7 @@ import {
   boardHeaders,
   grindingPlanningBoardItemRevisionTag,
   type GrindingPlanningBoardItem,
-  type GrindingPlanningBoardResourceOrderResponse,
+  type GrindingPlanningBoardOverridesResponse,
   type GrindingPlanningBoardResponse
 } from '@raspi-system/shared-types';
 import Fastify from 'fastify';
@@ -82,10 +82,11 @@ async function openScreen(category: Category, source: Source, queued = true) {
   async function send(path: string, payload: object) {
     const response = await put(path, payload, 'A', queued);
     expect(response.statusCode, `${path} ${response.body.slice(0, 500)}`).toBe(200);
-    const body = response.json<GrindingPlanningBoardResourceOrderResponse>();
+    const body = response.json<GrindingPlanningBoardOverridesResponse>();
     for (const item of body.items) refs.set(item.itemId, { itemId: item.itemId, itemRevision: item.itemRevision, overrideVersion: item.version! });
     Object.assign(laneRevisions, body.laneRevisions);
     sourceRevision = body.sourceRevision;
+    return body.restorePositions;
   }
   // 画面と同じく、2000件を超える並びだけIDの形にする。
   const order = (ids: string[], checks: string[] = []) => ids.length > GRINDING_PLANNING_BOARD_RESOURCE_ORDER_ITEM_LIMIT
@@ -201,7 +202,7 @@ describe.skipIf(!url || (!ciWorkerDatabaseUrl() && !/test/i.test(new URL(url).pa
         const cds = [screen.a, screen.b], member = screen.initial[from]!.at(-2)!;
         const target = [...screen.initial[to]!];
         target.splice(-1, 0, member);
-        await screen.send('resource-move', { scheduleSource: source, sourceRevision: screen.revision(), ...screen.guard(screen.a, screen.b),
+        const positions = await screen.send('resource-move', { scheduleSource: source, sourceRevision: screen.revision(), ...screen.guard(screen.a, screen.b),
           move: { ...screen.ref(member), resourceCd: cds[to], expectedMountedResourceCd: null }, ...screen.order(target, [member]) });
         const moved = await saved(category);
         expect(screen.visible(moved.bars[to]!)).toEqual(target);
@@ -211,7 +212,7 @@ describe.skipIf(!url || (!ciWorkerDatabaseUrl() && !/test/i.test(new URL(url).pa
         expect.soft(misplaced(others(screen.first.bars), others(moved.bars)), 'after the move').toEqual([0, 0]);
         // 画面の「戻す」: 資源CDを overrides で戻してから、移動前の2段の並びを送る。
         await screen.send('overrides', { sourceRevision: screen.revision(), ...screen.guard(screen.a, screen.b),
-          items: [{ ...screen.ref(member), resourceCd: cds[from], restoreRank: screen.first.bars[from]!.find(item => item.itemId === member)!.alternateRank!, expectedMountedResourceCd: null }] });
+          items: [{ ...screen.ref(member), resourceCd: cds[from], restorePosition: positions![member], expectedMountedResourceCd: null }] });
         expectHiddenKept(screen.first.bars, (await saved(category)).bars, source);
         for (const lane of [from, to]) await screen.reorder(cds[lane]!, screen.initial[lane]!);
         const undone = await saved(category);
@@ -241,6 +242,109 @@ describe.skipIf(!url || (!ciWorkerDatabaseUrl() && !/test/i.test(new URL(url).pa
       const undone = await saved('cutting');
       expect(undone.bars.map(screen.visible)).toEqual(screen.initial);
       expectHiddenKept(screen.first.bars, undone.bars, 'general');
+    }, 60000);
+
+    it.each(combos.flatMap(combo => [true, false].map(ranked => ({ ...combo, ranked }))))(
+      'undoes separated automatic moves after saving the source order: $category $source ranked=$ranked', async ({ category, source, ranked }) => {
+        await seedRanks();
+        if (!ranked) {
+          const last = (await openScreen(category, source)).initial[0]!.at(-1)!;
+          await db.productionScheduleGrindingPlanningBoardOverride.updateMany({ where: { siteKey, itemKey: last }, data: { alternateRank: null } });
+        }
+        const s = await openScreen(category, source);
+        const ids = s.initial[0]!, moving = [ids.at(-1)!, ids[0]!];
+        const positions = await s.send('overrides', { sourceRevision: s.revision(), reorderSource: source, ...s.guard(s.a, s.b),
+          items: moving.map(id => ({ ...s.ref(id), resourceCd: s.b, expectedMountedResourceCd: null })) });
+        expect(Object.keys(positions!).sort()).toEqual([...moving].sort());
+        const remaining = ids.slice(1, -1);
+        await s.reorder(s.a, remaining.length > 1 ? swapEnds(remaining) : remaining);
+        await s.send('overrides', { sourceRevision: s.revision(), ...s.guard(s.a, s.b),
+          items: moving.map(id => ({ ...s.ref(id), resourceCd: s.a, restorePosition: positions![id], expectedMountedResourceCd: null })) });
+        await s.reorder(s.a, ids);
+        expect(misplaced(s.first.bars, (await saved(category)).bars)).toEqual([0, 0]);
+      }, 60000);
+
+    it.each(['undo sort', 'inbound', 'refresh', 'missing neighbour', 'stale unranked'])(
+      'restores against the current full lane: %s', async scenario => {
+        await seedRanks();
+        const category = 'cutting', source = 'general';
+        if (scenario === 'stale unranked') {
+          const id = (await openScreen(category, source)).initial[0]!.at(-1)!;
+          await db.productionScheduleGrindingPlanningBoardOverride.updateMany({ where: { siteKey, itemKey: id }, data: { alternateRank: null } });
+        }
+        let s = await openScreen(category, source, false);
+        const initial = s.first.bars, ids = s.initial[0]!, x = scenario === 'stale unranked' ? ids.at(-1)! : ids[1]!;
+        const positions = await s.send('resource-move', { scheduleSource: source, sourceRevision: s.revision(), ...s.guard(s.a,s.b),
+          move: { ...s.ref(x), resourceCd: s.b }, ...s.order([...s.initial[1]!, x], [x]) });
+        const position = positions![x]!;
+        expect(position).toBeDefined();
+        const remaining = ids.filter(id => id !== x);
+        const inbound = s.initial[1]![0]!;
+        if (scenario === 'undo sort') {
+          await s.reorder(s.a, [...remaining].reverse());
+          await s.reorder(s.a, remaining);
+        } else if (scenario === 'inbound') {
+          await s.send('resource-move', { scheduleSource: source, sourceRevision: s.revision(), ...s.guard(s.a,s.b),
+            move: { ...s.ref(inbound), resourceCd: s.a }, ...s.order([inbound, ...remaining], [inbound]) });
+        } else {
+          const other = await openScreen(category, 'dCompany', false);
+          const hidden = other.initial[0]!;
+          const changed = [...hidden].reverse();
+          const response = scenario === 'missing neighbour'
+            ? await put('overrides', { sourceRevision: other.revision(), ...other.guard(s.a,s.b),
+              items: [{ ...other.ref(position.before!), resourceCd: s.b }] }, 'B', false)
+            : await put('resource-order/bulk', other.bulk(s.a, changed), 'B', false);
+          expect(response.statusCode).toBe(200);
+          if (scenario !== 'stale unranked') s = await openScreen(category, source, false);
+        }
+        const undo = { sourceRevision: s.revision(), ...s.guard(s.a,s.b),
+          items: [{ ...s.ref(x), resourceCd: s.a, restorePosition: position }] };
+        if (scenario === 'stale unranked') {
+          const before = await saved(category);
+          expect((await put('overrides', undo, 'A', false)).statusCode).toBe(409);
+          expect(await saved(category)).toEqual(before);
+          return;
+        }
+        await s.send('overrides', undo);
+        const actual = (await saved(category)).bars[0]!.map(item => item.itemId);
+        if (scenario === 'missing neighbour') expect(actual[actual.indexOf(x) - 1]).toBe(position.after);
+        else if (scenario === 'refresh') expect(actual[actual.indexOf(x) + 1]).toBe(position.before);
+        else expect(actual.filter(id => id !== inbound)).toEqual(initial[0]!.map(item => item.itemId));
+      }, 60000);
+
+    it.each(['completedAt', 'deletedAt'] as const)('uses the preceding bar after the next test bar disappears: %s', async field => {
+      await seedRanks();
+      const category = 'cutting', source = 'general';
+      const [resourceCd] = lanes[category];
+      const test = await db.productionScheduleGrindingPlanningBoardTestBar.create({
+        data: { csvDashboardId, siteKey, sequence: 1, resourceCd, minutes: 30, alternateRank: 2 }
+      });
+      try {
+        const s = await openScreen(category, source, false);
+        const id = s.initial[0]![0]!;
+        const positions = await s.send('resource-move', { scheduleSource: source, sourceRevision: s.revision(), ...s.guard(s.a, s.b),
+          move: { ...s.ref(id), resourceCd: s.b }, ...s.order([...s.initial[1]!, id]) });
+        expect(positions![id]!.before).toBe('test:' + test.id);
+        await db.productionScheduleGrindingPlanningBoardTestBar.update({ where: { id: test.id }, data: { [field]: new Date() } });
+        const fresh = await openScreen(category, source, false);
+        await fresh.send('overrides', { sourceRevision: fresh.revision(), ...fresh.guard(s.a, s.b),
+          items: [{ ...fresh.ref(id), resourceCd: s.a, restorePosition: positions![id] }] });
+        expect(misplaced(s.first.bars, (await saved(category)).bars)).toEqual([0,0]);
+      } finally {
+        await db.productionScheduleGrindingPlanningBoardTestBar.delete({ where: { id: test.id } });
+      }
+    }, 60000);
+
+    it.each(['resource-move', 'overrides'])('returns an anchor without lane revisions through %s', async path => {
+      await seedRanks();
+      const s = await openScreen('cutting', 'general', false);
+      const id = s.initial[0]![0]!, move = { ...s.ref(id), resourceCd: s.b };
+      const sourceRevision = (await get('cutting', 'general')).sourceRevision;
+      const positions = await s.send(path, path === 'overrides' ? { sourceRevision, reorderSource: 'general', items: [move] }
+        : { sourceRevision, scheduleSource: 'general', move, ...s.order([...s.initial[1]!, id]) });
+      expect(positions![id]!.before).toBe(s.first.bars[0]![2]!.itemId);
+      await s.send('overrides', { sourceRevision: s.revision(), items: [{ ...s.ref(id), resourceCd: s.a, restorePosition: positions![id] }] });
+      expect(misplaced(s.first.bars, (await saved('cutting')).bars)).toEqual([0,0]);
     }, 60000);
 
     it.each(combos)('rejects revisions from before a hidden bar was reordered: $category $source', async ({ category, source }) => {

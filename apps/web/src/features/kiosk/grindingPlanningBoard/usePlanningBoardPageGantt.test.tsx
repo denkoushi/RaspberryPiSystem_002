@@ -220,7 +220,7 @@ describe('gantt atomic resource move', () => {
     expect(h.result.current.history).toHaveLength(0);
     await h.finish();
     expect(h.result.current.history).toHaveLength(1);
-    expect(h.result.current.history[0].restoreResources).toEqual([{ itemId: item.itemId, resourceCd: '300', restoreRank: item.alternateRank }]);
+    expect(h.result.current.history[0].restoreResources).toEqual([{ itemId: item.itemId, resourceCd: '300' }]);
     expect(h.refresh).toHaveBeenCalledExactlyOnceWith(true, 'source-0');
     h.unmount();
   });
@@ -356,7 +356,7 @@ describe('planning board order edge cases', () => {
         originalResourceCd: index > limit ? '301' : '300', effectiveResourceCd: null }));
       const moved = fixture.items[5]!, stay = fixture.items.slice(limit + 1);
       const move = vi.fn(async (payload: GrindingPlanningBoardResourceMoveRequest) => ({ sourceRevision: 'source-0',
-        items: payload.items.map((ref, index) => ({ ...fixture.items.find((item) => item.itemId === ref.itemId)!,
+        restorePositions: { [moved.itemId]: { before: 'hidden', after: null, sequence: 0 } }, items: payload.items.map((ref, index) => ({ ...fixture.items.find((item) => item.itemId === ref.itemId)!,
           effectiveResourceCd: '301', alternateRank: index + 1, version: 3, itemRevision: `saved-${ref.itemId}` })) }));
       const enqueueOverrides = vi.fn<NonNullable<PageOptions['enqueueOverrides']>>().mockReturnValue(true);
       const notify = vi.fn();
@@ -371,12 +371,12 @@ describe('planning board order edge cases', () => {
       expect(h.move.mock.calls[0]![0].items.map((item) => item.itemId)).toEqual([h.stay[0]!.itemId, h.moved.itemId, h.stay[1]!.itemId]);
       h.unmount();
     });
-    it('undoes the move by restoring the original rank, without resending the source lane', async () => {
+    it('undoes the move by using the original neighbour, without resending the source lane', async () => {
       const h = largeLane();
       await h.drop();
       act(() => h.result.current.page.undoResourceOrder());
       expect(h.notify).not.toHaveBeenCalled();
-      expect(h.enqueueOverrides.mock.calls[0]![1]).toEqual([expect.objectContaining({ itemId: h.moved.itemId, resourceCd: '300', restoreRank: 6 })]);
+      expect(h.enqueueOverrides.mock.calls[0]![1]).toEqual([expect.objectContaining({ itemId: h.moved.itemId, resourceCd: '300', restorePosition: { before: 'hidden', after: null, sequence: 0 } })]);
       expect(h.requests.map(({ request }) => [request.resourceCd, request.items.map((item) => item.itemId)]))
         .toEqual([['301', h.stay.map((item) => item.itemId)]]);
       act(() => h.enqueueOverrides.mock.calls[0]![5]!.onSaved());
@@ -384,11 +384,11 @@ describe('planning board order edge cases', () => {
       expect(h.result.current.history).toEqual([]);
       h.unmount();
     });
-    it('also restores grinding by rank and clears the undo', async () => {
+    it('also restores grinding by neighbour and clears the undo', async () => {
       const h = largeLane(undefined, 'grinding');
       await h.drop();
       act(() => h.result.current.page.undoResourceOrder());
-      expect(h.enqueueOverrides.mock.calls[0]![1]).toEqual([expect.objectContaining({ restoreRank: 6 })]);
+      expect(h.enqueueOverrides.mock.calls[0]![1]).toEqual([expect.objectContaining({ restorePosition: { before: 'hidden', after: null, sequence: 0 } })]);
       expect(h.notify).not.toHaveBeenCalled();
       act(() => h.enqueueOverrides.mock.calls[0]![5]!.onSaved());
       await h.acknowledge(0);
@@ -400,7 +400,7 @@ describe('planning board order edge cases', () => {
       await h.drop();
       act(() => { expect(h.result.current.page.ganttMoves.onShelfReturn(h.moved)).toBe(true); });
       expect(h.notify).not.toHaveBeenCalled(); expect(h.requests).toEqual([]);
-      expect(h.enqueueOverrides.mock.calls[0]![1]).toEqual([expect.objectContaining({ resourceCd: '300', restoreRank: 6 })]);
+      expect(h.enqueueOverrides.mock.calls[0]![1]).toEqual([expect.objectContaining({ resourceCd: '300', restorePosition: { before: 'hidden', after: null, sequence: 0 } })]);
       act(() => h.enqueueOverrides.mock.calls[0]![5]!.onSaved());
       expect(h.result.current.history).toEqual([]);
       h.unmount();

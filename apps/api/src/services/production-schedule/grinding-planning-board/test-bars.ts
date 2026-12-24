@@ -196,7 +196,7 @@ function assertReference(reference: GrindingPlanningBoardItemReference, item: Gr
   if (item.isCompleted) throw new ApiError(409, '完了済みの棒は並べ替えできません', undefined, 'COMPLETED_ITEM');
   return item;
 }
-async function saveLane(tx: Prisma.TransactionClient, siteKey: string, current: CurrentProjection, lane: readonly GrindingPlanningBoardBar[],
+export async function saveLane(tx: Prisma.TransactionClient, siteKey: string, current: CurrentProjection, lane: readonly GrindingPlanningBoardBar[],
   nameUsedAt: ReadonlyMap<string, Date>, pins?: ReadonlyMap<string, boolean | undefined>) {
   const ranks = new Map<string | null, number>();
   const enteredFirst = laneHasEnteredPiece(lane);

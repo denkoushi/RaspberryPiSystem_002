@@ -68,6 +68,7 @@ const dueSchema = z.discriminatedUnion('kind', [
 const specialDueSchema = z.enum(['today', 'overnight']);
 
 export const overridesBodySchema = z.object({
+  reorderSource: scheduleSourceSchema.removeDefault().optional(),
   movedIds: z.array(z.string().min(1).max(2_000)).max(overrideLimit).optional(),
   entryOrder: z.literal(true).optional(),
   dueSource: grindingPlanningBoardDueSourceSchema,
@@ -84,7 +85,8 @@ export const overridesBodySchema = z.object({
     due: dueSchema.optional(),
     specialDue: specialDueSchema.nullable().optional(),
     entered: z.boolean().optional(),
-    restoreRank: z.number().int().min(1).max(2_147_483_647).optional(),
+    restorePosition: z.object({ before: z.string().min(1).max(2000).nullable(), after: z.string().min(1).max(2000).nullable(),
+      sequence: z.number().int().nonnegative() }).optional(),
     alternateRank: z.number().int().min(1).max(2_147_483_647).nullable().optional()
   })).min(1).max(overrideLimit)
 });

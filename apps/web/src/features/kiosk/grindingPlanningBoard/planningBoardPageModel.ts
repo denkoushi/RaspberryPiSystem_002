@@ -65,20 +65,20 @@ export type ResourceOrderHistory = { moveKey?: string; testBarUndo?: { item: imp
   enteredUndo?: EnteredOrderPatch[]; shelfItemId?: string; shelfOnly?: true;
   restoreResources?: ResourceRestore[] };
 
-type ResourceRestore = { itemId: string; resourceCd: string | null; restoreRank?: number; skipBulk?: boolean };
+type ResourceRestore = { itemId: string; resourceCd: string | null; restorePosition?: GrindingPlanningBoardOverrideItemRequest['restorePosition']; skipBulk?: boolean };
 
 export function resourceOrderLimit(revisions: GrindingPlanningBoardResponse['laneRevisions'], ...resources: (string | null)[]) {
   return resources.every(cd => revisions?.[grindingPlanningBoardLaneKey(cd)]) ? GRINDING_PLANNING_BOARD_RESOURCE_ORDER_ID_LIMIT : GRINDING_PLANNING_BOARD_RESOURCE_ORDER_ITEM_LIMIT;
 }
 
-export function resourceRestore(item: GrindingPlanningBoardItem, resourceCd: string | null, skipBulk = false): ResourceRestore {
-  return { itemId: item.itemId, resourceCd, ...(item.alternateRank == null ? {} : { restoreRank: item.alternateRank }),
+export function resourceRestore(item: GrindingPlanningBoardItem, resourceCd: string | null, skipBulk = false, restorePosition?: ResourceRestore['restorePosition']): ResourceRestore {
+  return { itemId: item.itemId, resourceCd, restorePosition,
     ...(skipBulk ? { skipBulk } : {}) };
 }
 
 export function resourceRestoreRequest(restore: ResourceRestore, item: GrindingPlanningBoardItem): GrindingPlanningBoardOverrideItemRequest {
   return { itemId: item.itemId, itemRevision: item.itemRevision, overrideVersion: item.version, resourceCd: restore.resourceCd,
-    ...(restore.restoreRank == null ? {} : { restoreRank: restore.restoreRank }) };
+    restorePosition: restore.restorePosition };
 }
 
 /** Puts the item back between its original neighbours in its origin lane, and takes it out of any other lane. */
@@ -222,7 +222,7 @@ export function applyOptimisticOverride(
     ...(resourceChanged || request.entered === false ? { mountedResourceCd: null } : {}),
     effectiveDueDate: nextDue,
     ...(request.entered === undefined ? {} : { entered: request.entered }),
-    alternateRank: savedPlanningBoardAlternateRank({ requested: request.alternateRank, restoreRank: request.restoreRank, resourceChanged, dueChanged, entered: item.entered, current: item.alternateRank }),
+    alternateRank: savedPlanningBoardAlternateRank({ requested: request.alternateRank, resourceChanged, dueChanged, entered: item.entered, current: item.alternateRank }),
     specialDue: request.specialDue === null ? null : item.specialDue,
     ...(request.specialDue !== undefined ? { pendingSpecialDue: request.specialDue } : {})
   };

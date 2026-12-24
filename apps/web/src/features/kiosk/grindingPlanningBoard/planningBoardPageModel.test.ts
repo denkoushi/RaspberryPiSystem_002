@@ -28,15 +28,15 @@ describe('withExpectedMount', () => {
 
 describe('restoring a move', () => {
   const item = { itemId: 'a', itemRevision: 'r', version: 3, alternateRank: 6 } as GrindingPlanningBoardItem;
-  it('keeps the rank independently of whether the lane can be resent', () => {
+  it('keeps the anchor independently of whether the lane can be resent', () => {
     for (const skip of [true, false]) {
-      const restore = resourceRestore(item, '021', skip);
+      const restore = resourceRestore(item, '021', skip, { before: 'hidden', after: null, sequence: 0 });
       expect(!!restore.skipBulk).toBe(skip);
-      expect(resourceRestoreRequest(restore, item)).toEqual({ itemId: 'a', itemRevision: 'r', overrideVersion: 3, resourceCd: '021', restoreRank: 6 });
+      expect(resourceRestoreRequest(restore, item)).toEqual({ itemId: 'a', itemRevision: 'r', overrideVersion: 3, resourceCd: '021', restorePosition: { before: 'hidden', after: null, sequence: 0 } });
     }
   });
-  it('omits an absent rank', () => {
+  it('does not infer a position without a response', () => {
     const restore = resourceRestore({ ...item, alternateRank: null }, '305');
-    expect(resourceRestoreRequest(restore, item)).not.toHaveProperty('restoreRank');
+    expect(resourceRestoreRequest(restore, item)).toHaveProperty('restorePosition', undefined);
   });
 });

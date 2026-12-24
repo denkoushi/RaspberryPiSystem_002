@@ -359,12 +359,12 @@ it.each([['09:20','10:05',false], ['10:05','09:20',true], ['09:20','09:20',false
     expect(stored!.decisions![0].action).toBe(apply ? 'reapply' : 'cancel');
   });
 
-it('projects and sends a queued rank restoration with the resource change', async () => {
+it('sends a queued position without guessing a rank with the resource change', async () => {
   const box = create();
-  const patch = { itemId: 'a', itemRevision: 'r1', resourceCd: 'y', restoreRank: 7 };
+  const patch = { itemId: 'a', itemRevision: 'r1', resourceCd: 'y', restorePosition: { before: 'hidden', after: null, sequence: 0 } };
   await box.enqueue({ ...base, targetIds: ['a'], operationType: 'overrides',
     payload: { sourceRevision: 'v1', laneRevisions: { x: 'old', y: 'old' }, items: [patch] } });
-  expect(project(base, (await box.read()).operations).items[0]).toMatchObject({ effectiveResourceCd: 'y', alternateRank: 7 });
+  expect(project(base, (await box.read()).operations).items[0]).toMatchObject({ effectiveResourceCd: 'y', alternateRank: null });
   await box.replay();
   expect(send.mock.calls[0][0].payload.items).toMatchObject([patch]);
 });

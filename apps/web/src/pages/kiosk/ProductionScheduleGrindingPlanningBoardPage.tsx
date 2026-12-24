@@ -364,16 +364,17 @@ export function PlanningBoardPage() {
     const seenRequests = requests.map((request) => { const seen = originals.find((candidate) => candidate.itemId === request.itemId); return seen ? withExpectedMount(request, seen, offline.localOperationEnabled) : request; });
     const patches = new Map(requests.map((request) => [request.itemId, request]));
     const moveResources = planningBoardOverrideResources(originals, patches);
+    const reorderSource = orderAction && (snapshot && scheduleSource || 'both');
     return enqueueWrite({
       localRequest: { operationType: 'overrides', moveKey: orderAction?.moveKey, restoresMove: orderAction?.restoresMove,
-        payload: { sourceRevision: snapshot?.sourceRevision ?? sourceRevision, items: seenRequests } },
+        payload: { reorderSource, sourceRevision: snapshot?.sourceRevision ?? sourceRevision, items: seenRequests } },
       label, itemIds: originals.map((item) => item.itemId), seibans: [...new Set(originals.map((item) => item.fseiban))],
       laneResources: moveResources, laneBaseline: snapshot?.laneRevisions, order: Boolean(orderAction), onDiscarded, onSaved: onSaved ?? orderAction?.onSaved,
       apply: (display) => ({ ...display, items: display.items.map((item) => {
         const request = patches.get(item.itemId);
         return request ? applyOptimisticOverride(item, request) : item;
       }) }),
-      save: async (context) => updateOverridesAsync({ sourceRevision: snapshot?.sourceRevision ?? context.sourceRevision,
+      save: async (context) => updateOverridesAsync({ reorderSource, sourceRevision: snapshot?.sourceRevision ?? context.sourceRevision,
         ...context.laneGuard(category, moveResources),
         items: seenRequests.map((request) => {
           const original = originals.find((candidate) => candidate.itemId === request.itemId);
@@ -383,7 +384,7 @@ export function PlanningBoardPage() {
         }) }),
       onFailed
     });
-  }, [offline.localOperationEnabled, sourceRevision, enqueueWrite, updateOverridesAsync, writeBlocked, hasPendingSeiban, canMoveResource, gate, category]);
+  }, [offline.localOperationEnabled, sourceRevision, enqueueWrite, updateOverridesAsync, writeBlocked, hasPendingSeiban, canMoveResource, gate, category, scheduleSource]);
 
   const updateSpecialDue = useCallback((original: GrindingPlanningBoardItem) => {
     if (!gate.attemptLocal()) return; const item = currentItemsRef.current.find((candidate) => candidate.itemId === original.itemId) ?? original;

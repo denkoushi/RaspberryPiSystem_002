@@ -97,7 +97,11 @@ export interface GrindingPlanningBoardTestBarMutationResponse {
   nextTestBarSequence: number;
 }
 
+export type PlanningBoardRestorePosition = { before: string | null; after: string | null; sequence: number };
+
 export interface GrindingPlanningBoardOverridesResponse {
+  previousItemRevisions?: Record<string, string>;
+  restorePositions?: Record<string, PlanningBoardRestorePosition>;
   previousLaneRevisions?: GrindingPlanningBoardLaneRevisions;
   sourceRevision: string;
   laneRevisions?: GrindingPlanningBoardLaneRevisions;
@@ -127,12 +131,14 @@ export interface GrindingPlanningBoardOverrideItemRequest {
   resourceCd?: string | null;
   due?: GrindingPlanningBoardDueRequest;
   entered?: boolean;
-  restoreRank?: number;
+  restorePosition?: PlanningBoardRestorePosition;
   alternateRank?: number | null;
   specialDue?: GrindingPlanningBoardSpecialDueKind | null;
 }
 
 export interface GrindingPlanningBoardOverridesRequest {
+  /** Asks for restore anchors. A filtered source means its visible slots are reordered next, so only hidden bars anchor. */
+  reorderSource?: GrindingPlanningBoardScheduleSource;
   entryOrder?: true;
   movedIds?: string[];
   dueSource?: 'excel' | 'scaw';
@@ -232,6 +238,7 @@ export type GrindingPlanningBoardResourceMoveBody = GrindingPlanningBoardResourc
   (Omit<GrindingPlanningBoardResourceMoveRequest, 'items'> & GrindingPlanningBoardCompactOrder);
 
 export interface GrindingPlanningBoardResourceMoveResponse {
+  restorePositions?: GrindingPlanningBoardOverridesResponse['restorePositions'];
   /** Both guarded lanes were projected with the same display fields as the board read. */
   completeLaneItems?: true;
   sourceRevision: string;
@@ -427,11 +434,11 @@ export interface SessakuPiecesAutoUnitSplitResponse {
 }
 export type SessakuPieceOpCompletionRequest = SessakuPieceCompletionRequest;
 
-/** The alternate rank saved with an override: an explicit rank wins. A resource change restores the supplied rank or clears it. */
+/** The alternate rank saved with an override: an explicit rank wins. A resource change clears it. */
 export function savedPlanningBoardAlternateRank(params: {
-  restoreRank?: number; requested: number | null | undefined; resourceChanged: boolean; dueChanged: boolean; entered: boolean | undefined; current: number | null;
+  requested: number | null | undefined; resourceChanged: boolean; dueChanged: boolean; entered: boolean | undefined; current: number | null;
 }): number | null {
   if (params.requested !== undefined) return params.requested;
-  if (params.resourceChanged) return params.restoreRank ?? null;
+  if (params.resourceChanged) return null;
   return params.dueChanged && !params.entered ? null : params.current;
 }
