@@ -1,12 +1,12 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { Prisma } from '@prisma/client';
 import { readWithLoadSource } from '../grinding-planning-board/load-source-cache.js';
-import type { LoadSource } from '../grinding-planning-board/load-source.js';
+import { buildLoadSource, type LoadReplacement, type LoadSource } from '../grinding-planning-board/load-source.js';
 
-const tx = vi.hoisted(() => ({ commit: vi.fn() }));
+const tx = vi.hoisted(() => ({ commit: vi.fn(), findMany: vi.fn(async () => [] as { id: string; fseiban: string; version: number }[]) }));
 vi.mock('../grinding-planning-board/read-as-of.js', () => ({
   readAsOf: async (read: (client: unknown) => Promise<unknown>) => {
-    const result = await read({});
+    const result = await read({ productionScheduleSessakuPieceSet: { findMany: tx.findMany } });
     tx.commit();
     return result;
   }
@@ -18,14 +18,14 @@ function gate() {
   return { wait, release };
 }
 function source(n: number): LoadSource {
-  return { totals: new Map(), byChild: new Map(), byParent: new Map(), bySeiban: new Map([[String(n), new Map()]]) };
+  return { groups: new Map(), totals: new Map(), byChild: new Map(), byParent: new Map(), bySeiban: new Map([[String(n), new Map()]]) };
 }
 const summarize = async (data: LoadSource) => {
   const summary = { load: [], unknownRequiredMinutesCount: Number([...data.bySeiban.keys()][0]) };
   return { all: summary, grinding: summary, cutting: summary };
 };
 const run = (key: string, build: (client: Prisma.TransactionClient) => Promise<LoadSource>, summary = key) =>
-  readWithLoadSource((client, access) => access.get(key, summary, false, () => build(client), summarize));
+  readWithLoadSource((client, access) => access.get({ base: key, pieceSetFingerprint: key }, summary, false, () => build(client), summarize));
 
 describe('load source sharing', () => {
   it('does not publish a delayed older build over a newer one', async () => {
@@ -54,7 +54,7 @@ describe('load source sharing', () => {
     const earlier = readWithLoadSource(async (_, access) => {
       started.release();
       await ready.wait;
-      return access.get('same', 'same', false, build, summarize);
+      return access.get({ base: 'same', pieceSetFingerprint: 'same' }, 'same', false, build, summarize);
     });
     await started.wait;
     const later = run('same', build);
@@ -92,4 +92,97 @@ describe('load source sharing', () => {
     expect((await waiter)?.all.unknownRequiredMinutesCount).toBe(6);
     expect(build).toHaveBeenCalledTimes(1);
   });
+});
+
+const piece = (fseiban: string, version = 1) => ({ id: 'set', fseiban, version });
+const read = (base: string, pieceSetFingerprint: string, build: (change?: LoadReplacement) => Promise<LoadSource>, probe = false) =>
+  readWithLoadSource((_, access) => access.get({ base, pieceSetFingerprint }, 'site', probe, build, summarize));
+
+it.each([false, true])('waits for a different fingerprint before building (commit fails: %s)', async fail => {
+  const entered = gate();
+  const blocked = gate();
+  const base = 'wait-' + fail;
+  tx.findMany.mockResolvedValueOnce([piece(' A ')]).mockResolvedValueOnce([piece('　B ')]);
+  const first = read(base, '1', async () => {
+    entered.release();
+    await blocked.wait;
+    if (fail) tx.commit.mockImplementationOnce(() => { throw new Error('commit'); });
+    return source(1);
+  });
+  await entered.wait;
+  const build = vi.fn(async () => source(2));
+  const second = read(base, '2', build);
+  await new Promise(resolve => setImmediate(resolve));
+  expect(build).not.toHaveBeenCalled();
+  blocked.release();
+  if (fail) await expect(first).rejects.toThrow('commit');
+  else await first;
+  expect((await second)?.all.unknownRequiredMinutesCount).toBe(2);
+  expect(build).toHaveBeenCalledWith(fail ? undefined : { source: source(1), seibans: new Set(['A', '　B']) });
+});
+
+it('patches an older snapshot from the newer entry without replacing it', async () => {
+  const blocked = gate();
+  const build = vi.fn(async () => source(1));
+  const older = readWithLoadSource(async (_, access) => {
+    await blocked.wait;
+    return access.get({ base: 'reverse', pieceSetFingerprint: 'old' }, 'site', false, build, summarize);
+  });
+  tx.findMany.mockResolvedValueOnce([piece('X')]);
+  const newer = await read('reverse', 'new', async () => source(2));
+  blocked.release();
+  expect((await older)?.all.unknownRequiredMinutesCount).toBe(1);
+  expect(build).toHaveBeenCalledWith({ source: source(2), seibans: new Set(['X']) });
+  expect(await read('reverse', 'new', build, true)).toBe(newer);
+});
+
+it('discards a patch on commit failure and keeps cache-only probes read-only', async () => {
+  const old = await read('rollback', '1', async () => source(1));
+  tx.commit.mockImplementationOnce(() => { throw new Error('commit'); });
+  await expect(read('rollback', '2', async () => source(2))).rejects.toThrow('commit');
+  const unexpected = vi.fn();
+  expect(await read('rollback', '2', unexpected, true)).toBeUndefined();
+  expect(await read('rollback', '1', unexpected, true)).toBe(old);
+  expect(unexpected).not.toHaveBeenCalled();
+});
+
+it('keeps the full read deadline across patches and rebuilds for 401 seibans or blank keys', async () => {
+  const clock = vi.spyOn(Date, 'now').mockReturnValue(0);
+  const build = vi.fn(async () => source(1));
+  try {
+    await read('limits', '1', build);
+    clock.mockReturnValue(11 * 3600000);
+    tx.findMany.mockResolvedValueOnce([piece('A')]);
+    await read('limits', '2', build);
+    expect(build).toHaveBeenLastCalledWith({ source: source(1), seibans: new Set(['A']) });
+    clock.mockReturnValue(13 * 3600000);
+    await read('limits', '3', build);
+    expect(build).toHaveBeenLastCalledWith(undefined);
+    tx.findMany.mockResolvedValueOnce(Array.from({ length: 401 }, (_, i) => ({ ...piece(String(i)), id: String(i) })));
+    await read('limits', '4', build);
+    expect(build).toHaveBeenLastCalledWith(undefined);
+    await read('blank', '1', build);
+    tx.findMany.mockResolvedValueOnce([piece('   ')]);
+    await read('blank', '2', build);
+    expect(build).toHaveBeenLastCalledWith(undefined);
+  } finally {
+    clock.mockRestore();
+  }
+});
+
+it('preserves the original source and shares untouched items even under a mixed parent', () => {
+  const parent = { fseiban: 'A', productNo: '', fhincd: '', processOrder: '', originalResourceCd: '',
+    resourceSwapCd: null, plantCode: '', normalized: '', children: [] };
+  const original = buildLoadSource(['A', 'B'].map(seiban => ({
+    ...parent, seiban, children: [[seiban, 1, 2, true, null, null, null, null]]
+  })));
+  const saved = structuredClone(original);
+  const next = buildLoadSource([], { source: original, seibans: new Set(['A']) });
+  expect(original).toEqual(saved);
+  expect(next.bySeiban.get('B')).toBe(original.bySeiban.get('B'));
+  const kept = original.byChild.get('piece:B');
+  expect([...next.byParent.values()]).toEqual([[kept]]);
+  expect(next.byChild.get('piece:B')).toBe(kept);
+  expect(next.byChild.has('piece:A')).toBe(false);
+  expect(next.totals.get(kept!.group)).toBe(1);
 });

@@ -20,6 +20,7 @@ type Group = {
 type Counts = Map<Group, number>;
 type Item = { seiban: string; group: Group; childKey: Text };
 export type LoadSource = {
+  groups: Map<string, Group>;
   totals: Counts;
   bySeiban: Map<string, Counts>;
   byParent: Map<string, Item[]>;
@@ -118,7 +119,9 @@ export function loadItemsSql(params: { dashboardId: string; rowPresenceCutoff?: 
   `;
 }
 
-export async function readLoadSource(client: JitControlledClient, items: Prisma.Sql): Promise<LoadSource> {
+export type LoadReplacement = { source: LoadSource; seibans: Set<string> };
+
+export async function readLoadSource(client: JitControlledClient, items: Prisma.Sql, replacement?: LoadReplacement): Promise<LoadSource> {
   // Only the short variable fields cross the wire per child. Keep float8's round-trip representation.
   const parents = await readWithoutJit(client, tx => tx.$queryRaw<Parent[]>(Prisma.sql`
     ${items}
@@ -130,15 +133,37 @@ export async function readLoadSource(client: JitControlledClient, items: Prisma.
     FROM "deduplicatedItems"
     GROUP BY "fseiban", "productNo", "fhincd", "processOrder", "originalResourceCd", "resourceSwapCd"
   `));
-  const totals: Counts = new Map();
-  const bySeiban = new Map<string, Counts>();
-  const byParent = new Map<string, Item[]>();
-  const byChild = new Map<string, Item>();
-  const groups = new Map<string, Group>();
+  return buildLoadSource(parents, replacement);
+}
+
+export function buildLoadSource(parents: Parent[], replacement?: LoadReplacement): LoadSource {
+  const previous = replacement?.source;
+  const totals = new Map(previous?.totals);
+  const bySeiban = new Map(previous?.bySeiban);
+  const byParent = new Map(previous?.byParent);
+  const byChild = new Map(previous?.byChild);
+  const groups = new Map(previous?.groups);
+  if (replacement) {
+    const { seibans } = replacement;
+    for (const seiban of seibans) {
+      for (const [group, count] of bySeiban.get(seiban) ?? []) add(totals, group, -count);
+      bySeiban.delete(seiban);
+    }
+    for (const [key, items] of byParent) {
+      if (!items.some(item => seibans.has(item.seiban))) continue;
+      const kept = items.filter(item => !seibans.has(item.seiban));
+      if (kept.length) byParent.set(key, kept);
+      else byParent.delete(key);
+    }
+    for (const [key, item] of byChild) {
+      if (seibans.has(item.seiban)) byChild.delete(key);
+    }
+  }
   for (const p of parents) {
     const parent = buildGrindingPlanningBoardRowItemId({ FSEIBAN: p.fseiban ?? '', ProductNo: p.productNo ?? '',
       FHINCD: p.fhincd ?? '', FKOJUN: p.processOrder ?? '', FSIGENCD: p.originalResourceCd ?? '' });
-    const children = byParent.get(parent) ?? [];
+    let children = byParent.get(parent) ?? [];
+    if (children === previous?.byParent.get(parent)) children = children.slice();
     byParent.set(parent, children);
     const counts = bySeiban.get(p.seiban) ?? new Map<Group, number>();
     bySeiban.set(p.seiban, counts);
@@ -159,7 +184,15 @@ export async function readLoadSource(client: JitControlledClient, items: Prisma.
       add(totals, group, 1);
     }
   }
-  return { totals, bySeiban, byParent, byChild };
+  if (replacement) {
+    for (const [key, group] of groups) {
+      if (totals.get(group) === 0) {
+        totals.delete(group);
+        groups.delete(key);
+      }
+    }
+  }
+  return { groups, totals, bySeiban, byParent, byChild };
 }
 
 // Same order as the full GROUP BY result. Unicode scalar order is UTF-8 byte order.

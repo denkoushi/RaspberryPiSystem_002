@@ -23,7 +23,8 @@ it.skipIf(!url || ['/', '/postgres', '/borrow_return', '/template1'].includes(ne
     const data = { FSEIBAN: siteKey, FHINCD: siteKey, FSIGENCD: '761', FKOJUN: '1', ProductNo: siteKey, FSIGENSHOYORYO: '1' };
     const request = { siteKey, category: 'all' as const };
     const rowKey = buildGrindingPlanningBoardRowItemId(data);
-    const rows = [data, { ...data, FSEIBAN: '', FSIGENCD: '305' }, { ...data, FSIGENCD: siteKey.toUpperCase() }];
+    const rows = [data, { ...data, FSEIBAN: '', FSIGENCD: '305' }, { ...data, FSIGENCD: siteKey.toUpperCase() },
+      { ...data, FSIGENCD: '762', FKOJUN: '2' }, { ...data, FSEIBAN: ` ${siteKey} ` }, { ...data, FSEIBAN: siteKey + '-b' }];
     const ids = rows.map(() => randomUUID());
     const hashes = rows.map(() => randomUUID());
     const target = { csvDashboardId, csvDashboardRowId: ids[0]! };
@@ -81,11 +82,37 @@ it.skipIf(!url || ['/', '/postgres', '/borrow_return', '/template1'].includes(ne
           position: position + 1, quantity: 1
         })) } }, include: { pieces: { orderBy: { position: 'asc' } } } });
       const pieceId = set.pieces[1]!.id;
+      const pieces = db.productionScheduleSessakuPiece;
+      const pieceQuery = async () => {
+        reads.mockClear();
+        const result = await query();
+        expect(reads).toHaveBeenCalledTimes(1);
+        const [, sql, replacement] = reads.mock.calls[0]!;
+        expect(replacement?.seibans).toEqual(new Set([siteKey]));
+        expect(sql.text).toContain(`BTRIM("CsvDashboardRow"."rowData"->>'FSEIBAN') = ANY(`);
+        return result;
+      };
       const bump = async (quantityWarning: string | null = null) => {
         await sets.update({ where: { id: set.id }, data: { version: { increment: 1 }, quantityWarning } });
-        return query();
+        return pieceQuery();
       };
+      await pieceQuery();
+      // Two seibans in one change; the padded one belongs to the same trimmed seiban as the first set.
+      const others = [` ${siteKey} `, siteKey + '-b'].map(fseiban => ({ csvDashboardId, fseiban, fhincd: siteKey,
+        fsigencd: '761', fkojun: '1', productNo: siteKey }));
+      reads.mockClear();
+      await db.$transaction(others.map(key => sets.create({ data: { ...key, pieces: { create: [1, 2].map(position => ({ position, quantity: 1 })) } } })));
       await query();
+      expect(reads).toHaveBeenCalledTimes(1);
+      expect(reads.mock.calls[0]![2]?.seibans).toEqual(new Set([siteKey, siteKey + '-b']));
+      for (const productNo of [siteKey + '-other', siteKey]) {
+        await sets.update({ where: { id: set.id }, data: { productNo } });
+        await pieceQuery();
+      }
+      for (const isCompleted of [true, false]) {
+        await pieces.updateMany({ where: { pieceSetId: set.id }, data: { isCompleted, completedAt: isCompleted ? today : null } });
+        await bump();
+      }
       await db.productionScheduleSessakuPiece.update({ where: { id: set.pieces[0]!.id }, data: { isCompleted: true, completedAt: today } });
       await bump();
       await db.productionScheduleSessakuPieceOpSplit.create({ data: { pieceId, fromOpNo: 2, sourceResourceCd: '761' } });
@@ -136,6 +163,36 @@ it.skipIf(!url || ['/', '/postgres', '/borrow_return', '/template1'].includes(ne
       expect(reads).not.toHaveBeenCalled();
       await db.productionScheduleSessakuPieceOpCompletion.create({ data: { pieceId, opNo: 1 } });
       await bump();
+      await pieces.delete({ where: { id: set.pieces[0]!.id } });
+      await bump();
+
+      const key = { csvDashboardId, fseiban: siteKey, fhincd: siteKey, productNo: siteKey };
+      const alternate = await sets.create({ data: { ...key, fsigencd: '760', fkojun: '0',
+        pieces: { create: { position: 1, quantity: 1 } } }, include: { pieces: true } });
+      const later = await sets.create({ data: { ...key, fsigencd: '762', fkojun: '2', plannedQuantity: 12,
+        sourcePieceSetId: set.id, pieces: { create: { position: 1, quantity: 1, sourcePieceId: pieceId } }
+      }, include: { pieces: true } });
+      await pieceQuery();
+      for (const [sourcePieceSetId, sourcePieceId] of [
+        [alternate.id, alternate.pieces[0]!.id], [null, pieceId], [null, null]
+      ] as const) {
+        await sets.update({ where: { id: later.id }, data: { sourcePieceSetId, version: { increment: 1 },
+          pieces: { update: { where: { id: later.pieces[0]!.id }, data: { sourcePieceId } } } } });
+        await pieceQuery();
+      }
+      await db.$transaction([
+        pieces.update({ where: { id: pieceId }, data: { isCompleted: true, completedAt: today } }),
+        sets.update({ where: { id: set.id }, data: { version: { increment: 1 } } }),
+        db.productionScheduleProgress.create({ data: { ...target, isCompleted: true } })
+      ]);
+      reads.mockClear();
+      await query();
+      expect(reads).toHaveBeenCalledTimes(1);
+      expect(reads.mock.calls[0]![2]).toBeUndefined();
+      await db.productionScheduleProgress.delete({ where: { csvDashboardRowId: target.csvDashboardRowId } });
+      await query();
+      await sets.delete({ where: { id: set.id } });
+      await pieceQuery();
       await db.productionScheduleGrindingPlanningBoardTestBar.create({ data: {
         ...scope, resourceCd: '761', sequence: 1, partName: siteKey, alternateRank: 1, minutes: 22
       } });
@@ -144,7 +201,7 @@ it.skipIf(!url || ['/', '/postgres', '/borrow_return', '/template1'].includes(ne
         ...target, fsezono: siteKey, fkojun: '2', fkoteicd: '761', statusCode: 'S', sourceUpdatedAt: today
       } });
       await query();
-      await db.csvDashboardIngestRun.createMany({ data: ids.concat(siteKey).map(messageId => ({
+      await db.csvDashboardIngestRun.createMany({ data: ids.slice(0, 4).map(messageId => ({
         csvDashboardId, messageId, status: 'COMPLETED' as const, sourceReceivedAt: today, rowSeenRecordedAt: today
       })) });
       const absent = await query();
@@ -160,13 +217,13 @@ it.skipIf(!url || ['/', '/postgres', '/borrow_return', '/template1'].includes(ne
       reads.mockRestore();
       checked.mockRestore();
       await db.productionScheduleRowSeen.deleteMany({ where: { dataHash: { in: hashes } } });
-      await db.csvDashboardIngestRun.deleteMany({ where: { csvDashboardId, messageId: { in: ids.concat(siteKey) } } });
+      await db.csvDashboardIngestRun.deleteMany({ where: { csvDashboardId, messageId: { in: ids } } });
       await db.productionScheduleMissingStandardHoursProcess.deleteMany({ where: target });
       await db.productionScheduleGrindingPlanningBoardTestBar.deleteMany({ where: scope });
       await db.productionScheduleGrindingPlanningBoardResourcePartMinutes.deleteMany({ where: scope });
       await db.productionScheduleGrindingPlanningBoardResourceMinutesSource.deleteMany({ where: scope });
       await overrides.deleteMany({ where: scope });
-      await sets.deleteMany({ where: { csvDashboardId, fseiban: siteKey } });
+      await sets.deleteMany({ where: { csvDashboardId, fseiban: { contains: siteKey } } });
       await db.productionScheduleDScheduleMinutesKindMembership.deleteMany({ where: { lastSourceRunId: siteKey } });
       await db.productionScheduleDScheduleMinutesImportRun.deleteMany({ where: { id: siteKey } });
       await db.productionScheduleResourceMaster.deleteMany({ where: { resourceName: siteKey } });
