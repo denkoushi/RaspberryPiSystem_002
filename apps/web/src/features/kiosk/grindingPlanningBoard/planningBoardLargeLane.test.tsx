@@ -44,12 +44,13 @@ function setup(local: boolean, scheduleSource: Source, mode: string, category: '
   const enqueueOverrides = vi.fn().mockReturnValue(true);
   const preview = vi.fn();
   const stored: PlanningBoardOperationRequest[] = [];
+  const stale = new Error('stale'), refused = vi.fn();
   const options: Options = { scheduleSource, category, data: board, updateResourceMoveAsync: move, enqueueOverrides, setOrderPreview: preview,
     alternatePartKeys: mode === 'alternate' ? [selected] : [] };
   if (local) options.enqueueWrite = write => enqueueLocalPlanningBoardWrite({
     local: write.localRequest!, laneResources: write.laneResources, itemIds: write.itemIds, laneKey: cd => cd!, laneBaseline: board.laneRevisions,
     base: { board, devicePartition: 'test', siteKey: 'site', plant: 'mishima', scheduleSource, category },
-    dueSource: 'excel', isCurrent: () => true, staleError: () => new Error(), onError: err => { if (withRevisions) throw err; },
+    dueSource: 'excel', isCurrent: () => true, staleError: () => stale, onError: err => { if (withRevisions || err !== stale) throw err; refused(); },
     onSaved: () => write.onSaved?.({}, new Map()),
     outbox: { enqueue: async (op: PlanningBoardOperationRequest) => { stored.push(op); } } as Parameters<typeof enqueueLocalPlanningBoardWrite>[0]['outbox']
   });
@@ -71,7 +72,7 @@ function setup(local: boolean, scheduleSource: Source, mode: string, category: '
     expect(request![1]).toMatchObject({ scheduleSource });
     return request![1] as { itemIds: string[]; itemChecks: { itemId: string; orderPinned?: boolean }[]; move?: { resourceCd: string } };
   }
-  return { ...hook, first, second, fixture, sent, stored, enqueueOverrides, preview, put };
+  return { ...hook, first, second, fixture, sent, stored, refused, enqueueOverrides, preview, put };
 }
 
 const variants = (['both', 'general', 'dCompany'] as const).flatMap(source => [false, true].map(local => ({ source, local })));
@@ -134,6 +135,7 @@ describe.each(['general', 'dCompany'] as const)('filtered local lane (%s)', sour
         else await page.moveResourceInGantt(h.first, '022', null, 'after');
       });
       expect(h.stored).toHaveLength(guarded ? 1 : 0);
+      expect(h.refused).toHaveBeenCalledTimes(guarded ? 0 : 1);
       if (guarded) expect(h.stored[0]).toMatchObject({
         operationType: mode === 'manual' ? 'resource-order/bulk' : 'resource-move',
         payload: { scheduleSource: source, laneRevisions: { '021': revisions['021'] } }

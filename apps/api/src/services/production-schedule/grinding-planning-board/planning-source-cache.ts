@@ -100,6 +100,8 @@ type Request = Pick<Parameters<typeof readPlanningSource>[0], 'siteKey' | 'categ
 const seiban = (row: PlanningSource['rows'][number]) => valueAsString(asRowData(row.rowData), 'FSEIBAN');
 const compare = (a: string, b: string) => a < b ? -1 : a > b ? 1 : 0;
 
+const filterProgress = (rows: PlanningSource['progressRows'], selected: Set<string>) => rows.filter(row => selected.has(row.fseiban));
+
 function filterRows(source: PlanningSource, selected: Set<string>) {
   const rows = source.rows.filter(row => selected.has(seiban(row)));
   const details: PlanningSource['details'] = new Map();
@@ -107,7 +109,7 @@ function filterRows(source: PlanningSource, selected: Set<string>) {
     const detail = source.details.get(row.id);
     if (detail) details.set(row.id, detail);
   }
-  return { ...source, rows, details, progressRows: source.progressRows.filter(row => selected.has(row.fseiban)) };
+  return { ...source, rows, details, progressRows: filterProgress(source.progressRows, selected) };
 }
 
 function sourceKey(plant: PlanningBoardPlant, category: Request['category'], policy: Awaited<ReturnType<typeof getResourceCategoryPolicy>>) {
@@ -189,9 +191,7 @@ export async function preparePlanningSource(params: Request) {
   // Project the same rows as "both" for lane guards. Progress stays scoped to the display.
   const scope = params.includeLaneRevisions ? order : selected;
   const projected = scope.length === registered.size ? source : filterRows(source, new Set(scope));
-  const visible = new Set(selected);
-  const progressRows = selected.length === scope.length ? projected.progressRows
-    : projected.progressRows.filter(row => visible.has(row.fseiban));
+  const progressRows = selected.length === scope.length ? projected.progressRows : filterProgress(projected.progressRows, new Set(selected));
   const pieces = await preparePlanningPieces(client, projected.rows, params.pieceIndex);
   const entry = { started: base.started, generation, readOrder, registered, source, names };
   return {
