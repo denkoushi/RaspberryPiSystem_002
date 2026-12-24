@@ -1,3 +1,4 @@
+import { ScheduledRaster } from './raster/raster.js';
 import cron from 'node-cron';
 import { fork, type ChildProcess } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
@@ -22,6 +23,7 @@ const WORKER_MALLOC_ENV = {
  * サイネージレンダリングの定期実行を管理するクラス
  */
 export class SignageRenderScheduler {
+  private readonly raster = new ScheduledRaster();
   private renderer: SignageRenderer;
   private cronJob: cron.ScheduledTask | null = null;
   private worker: ChildProcess | null = null;
@@ -351,12 +353,12 @@ export class SignageRenderScheduler {
           logger.warn({ err: error, trigger }, 'Signage pre-render task failed; continuing with render');
         }
       }
-      await this.renderer.renderCurrentContent();
+      const metrics = await this.raster.measure(() => this.renderer.renderCurrentContent());
       const durationMs = Date.now() - startedAt;
       this.lastRenderDurationMs = durationMs;
       this.lastRenderTrigger = trigger;
       this.lastRenderCompletedAtMs = Date.now();
-      logger.info({ trigger, durationMs, skipCount: this.skipCount }, 'Scheduled signage render completed');
+      logger.info({ trigger, durationMs, skipCount: this.skipCount, ...metrics }, 'Scheduled signage render completed');
     } catch (error) {
       const durationMs = Date.now() - startedAt;
       this.lastRenderDurationMs = durationMs;
