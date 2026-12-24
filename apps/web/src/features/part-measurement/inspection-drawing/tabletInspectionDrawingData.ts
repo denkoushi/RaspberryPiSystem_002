@@ -88,12 +88,14 @@ export async function loadTabletDrawingTemplates(
     if (!settled && list) onStored?.(list);
   }).catch(() => undefined);
   try {
-    return await readTabletInspectionDrawingData(key, async () => {
-      const list = await fetchList().finally(() => { settled = true; });
-      // 絞り込み中や、同じ組の保存が無いときの控え。
-      void mobileLocalDataStore.writeFeatureData(lastKey, list).catch(() => undefined);
-      return list;
+    let reply: TabletTemplateList | undefined;
+    const list = await readTabletInspectionDrawingData(key, async () => {
+      reply = await fetchList().finally(() => { settled = true; });
+      return reply;
     });
+    // 絞り込み中や、同じ組の保存が無いときの控え。時間切れの後に届いた返事は、新しい控えを上書きするので書かない。
+    if (reply) void mobileLocalDataStore.writeFeatureData(lastKey, reply).catch(() => undefined);
+    return list;
   } catch (error) {
     const last = await mobileLocalDataStore.readFeatureData<TabletTemplateList>(lastKey).catch(() => undefined);
     if (last !== undefined) return last;

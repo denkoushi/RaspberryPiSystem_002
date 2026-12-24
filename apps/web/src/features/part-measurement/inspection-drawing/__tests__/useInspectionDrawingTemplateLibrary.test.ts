@@ -2,6 +2,7 @@ import { act, renderHook, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { listKioskInspectionDrawingTemplates } from '../../../../api/client';
+import { resetMobileConnectivityForTests } from '../../../mobile-placement/connectivity';
 import { mobileLocalDataStore } from '../../../mobile-placement/local-data/mobileLocalDataStore';
 import { useInspectionDrawingTemplateLibrary } from '../useInspectionDrawingTemplateLibrary';
 
@@ -201,6 +202,7 @@ describe('useInspectionDrawingTemplateLibrary (tablet)', () => {
   const store = new Map<string, unknown>();
 
   beforeEach(() => {
+    resetMobileConnectivityForTests();
     store.clear();
     vi.spyOn(mobileLocalDataStore, 'readFeatureData').mockImplementation(async <T,>(key: string) => store.get(key) as T);
     vi.spyOn(mobileLocalDataStore, 'writeFeatureData').mockImplementation(async (key, value) => {
@@ -280,4 +282,16 @@ describe('useInspectionDrawingTemplateLibrary (tablet)', () => {
     expect(result.current.templates).toEqual([templateA]);
     expect(result.current.error).toBeNull();
   });
+
+  it('does not store a response that arrives after the timeout', async () => {
+    await seed([templateB]);
+    const respond = holdResponse();
+    const { result } = render();
+    await waitFor(() => expect(result.current.loading).toBe(false), { timeout: 5000 });
+    const before = new Map(store);
+
+    await respond([templateA]);
+    expect(store).toEqual(before);
+    expect(result.current.templates).toEqual([templateB]);
+  }, 10_000);
 });
