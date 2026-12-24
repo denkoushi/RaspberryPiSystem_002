@@ -10,6 +10,7 @@ import * as dialog from '../../components/ui/Dialog';
 import * as errorTelemetry from '../../features/kiosk/errorTelemetry';
 import * as chipStrips from '../../features/kiosk/grindingPlanningBoard/gantt/planningBoardChipStrips';
 import * as ganttLayout from '../../features/kiosk/grindingPlanningBoard/gantt/planningBoardGanttLayout';
+import { setPlanningBoardRefreshPhaseForTest } from '../../features/kiosk/grindingPlanningBoard/offline/planningBoardRefreshPhase';
 import * as piecePopover from '../../features/kiosk/grindingPlanningBoard/PlanningBoardPiecePopover';
 import * as chipData from '../../features/kiosk/grindingPlanningBoard/planningBoardProcessChipData';
 import * as planningBoardSorting from '../../features/kiosk/grindingPlanningBoard/sortGrindingPlanningBoardItems';
@@ -1498,6 +1499,7 @@ describe('ProductionScheduleGrindingPlanningBoardPage', () => {
     expect(mocks.snapshot).toHaveBeenLastCalledWith(expect.objectContaining({ dueSource: 'excel' }), expect.anything());
   });
   beforeEach(() => {
+    setPlanningBoardRefreshPhaseForTest(0);
     vi.stubGlobal('PointerEvent', TestPointerEvent);
     localStorage.removeItem('kiosk-planning-board-scaw-mode');
     localStorage.removeItem('kiosk-planning-board-arrival-filter');
@@ -1563,6 +1565,7 @@ describe('ProductionScheduleGrindingPlanningBoardPage', () => {
   });
 
   afterEach(() => {
+    setPlanningBoardRefreshPhaseForTest();
     vi.useRealTimers();
     vi.restoreAllMocks();
     vi.unstubAllGlobals();
