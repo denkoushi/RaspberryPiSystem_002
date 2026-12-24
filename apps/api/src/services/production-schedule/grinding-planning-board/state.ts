@@ -298,7 +298,6 @@ export async function readPlanningSnapshotGenerationDetails(siteKey: string, pie
     loadGenerationToken: JSON.stringify({
       leaderboardGeneration,
       rowPresenceKey: presence.key,
-      rowSeenRecordedAt: presence.latestRowSeenRecordedAt,
       missingStandardHoursGeneration: loadOverrides[0]?.missingStandardHoursGeneration ?? '',
       overrideResourceFingerprint: loadOverrides[0]?.fingerprint ?? '',
       pieceSetFingerprint: pieces,
