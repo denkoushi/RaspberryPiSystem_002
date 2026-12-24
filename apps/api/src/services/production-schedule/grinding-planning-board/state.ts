@@ -319,7 +319,6 @@ export async function readPlanningSnapshotGenerationDetails(siteKey: string, pie
       ...rowTables,
       leaderboardGeneration,
       rowPresenceKey: presence.key,
-      rowSeenRecordedAt: presence.latestRowSeenRecordedAt,
       missingStandardHoursGeneration: loadOverrides[0]?.missingStandardHoursGeneration ?? '',
       overrideResourceFingerprint: loadOverrides[0]?.fingerprint ?? '',
       pieceSetFingerprint: pieces,
