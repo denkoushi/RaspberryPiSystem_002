@@ -102,17 +102,17 @@ async function readMainAndAuxGenerationRow(client: Prisma.TransactionClient = pr
   `);
 }
 
-function buildLeaderboardShellSnapshotGenerationToken(params: {
+function leaderboardGenerationParts(params: {
   row: SnapshotMainAndAuxGenerationRow | undefined;
   fkojunstStatusMailRowsRevision: string;
-}): string {
+}) {
   const { row, fkojunstStatusMailRowsRevision } = params;
   if (row?.rowsRevision == null) {
     throw new Error(
       `[ProductionScheduleGenerationRevision] raw revision row is missing for dashboard ${PRODUCTION_SCHEDULE_DASHBOARD_ID}`
     );
   }
-  return JSON.stringify({
+  return {
     payloadVersion: 2,
     rowsRevision: String(row.rowsRevision),
     ...(row.excelDueUpdatedAt || row.excelDueCount ? {
@@ -136,8 +136,10 @@ function buildLeaderboardShellSnapshotGenerationToken(params: {
     seibanProcessingDueDateUpdatedAt: normalizeDate(row?.seibanProcessingDueDateUpdatedAt),
     resourceCategoryUpdatedAt: normalizeDate(row?.resourceCategoryUpdatedAt),
     resourceCodeMappingUpdatedAt: normalizeDate(row?.resourceCodeMappingUpdatedAt)
-  });
+  };
 }
+
+export type LeaderboardGenerationParts = ReturnType<typeof leaderboardGenerationParts>;
 
 /**
  * shell/continue 用世代トークン。集約 board 等では同一 HTTP リクエスト内 1 回読んで渡す。
@@ -175,10 +177,10 @@ export async function readLeaderboardShellSnapshotGenerationTokenDetails(
   const row = mainRows[0];
 
   return {
-    generationToken: buildLeaderboardShellSnapshotGenerationToken({
+    generationToken: JSON.stringify(leaderboardGenerationParts({
       row,
       fkojunstStatusMailRowsRevision
-    }),
+    })),
     fkojunstStatusMailRowsRevision
   };
 }
@@ -193,10 +195,10 @@ export async function readGrindingPlanningBoardSnapshotGenerationTokenDetails():
   ]);
   const row = mainRows[0];
   return {
-    generationToken: buildLeaderboardShellSnapshotGenerationToken({
+    generationToken: JSON.stringify(leaderboardGenerationParts({
       row,
       fkojunstStatusMailRowsRevision: fkojunstStatusMailGenerationRevision
-    }),
+    })),
     fkojunstStatusMailRowsRevision: fkojunstStatusMailGenerationRevision
   };
 }

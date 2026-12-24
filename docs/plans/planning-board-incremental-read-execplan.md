@@ -16,7 +16,7 @@
 - [x] (2026-12-23 JST) 案と運用が変わる点をユーザーに確認し、段階1から順に進める了承を得た。
 - [ ] 段階1: 取り込みで、中身が同じ行を書き直さない。実装と手元の測定は済み(同じ2万行の取り込みで、書き直しは 20,000 行→0 行、版の進みは 20,000→0)。反映と本番の測定が残る。
 - [x] (2026-12-23 JST) 計画書を Fable と Codex Astra 6.3 が1回ずつ確認した。指摘をこの版に反映した。
-- [ ] 段階2: 行が変わっていない読み取り(棒の移動など)で、前回の行を使う。
+- [ ] 段階2: 行が変わっていない読み取り(棒の移動など)で、前回の行を使う。実装と手元の測定は済み(2026-12-24 JST)。反映と本番の測定が残る。
 - [ ] 段階3: 変わった製番を DB に記録する(まだ使わない)。
 - [ ] 段階4: 記録された製番だけを読み直す。
 - [ ] 本番で反映の前後を比べる。
@@ -36,9 +36,14 @@
 - 中身が同じ行を書かなくすると、消えていた注文が戻ったときに変わるのは受信日時だけになり、今の世代では気づけない。段階1のレビューで見つかり、同じ PR で直す。
 - 控えた時点より後に確定した記録 10万件(1,000取引)から 2,000製番を引く時間は 8ms だった。
 - 100行の書き直しに記録のトリガを足した遅れは、測定のばらつき(無し 30〜137ms、有り 55〜228ms)に埋もれて、値を出せなかった。段階3で測る。
+- 段階2の測定(2026-12-24、Mac、本番の写し、4拠点の研削・切削の8画面を順に1回ずつ、3回)。棒の移動の後は1回 約1.4〜1.7秒 → 約0.8〜1.1秒。完了の後は8画面の合計で 14.3〜14.7秒 → 8.7〜11.3秒(全部の読み直しが8回から2回になるため)。残ったメモリは 742MB → 564MB。全ページの棒、件数、並び、列の版、負荷は、2拠点・2工場・3区分・完了の有無の24通りで前の版と一致した(仙台側はこの写しに棒が無い)。
+- 状態メールの古い行を毎晩消すとき(`fkojunstStatusMailRowsRevision` だけが動く)の読み直しは残る。表面処理の着手の判定が、状態メールの元の行を直接読むためである。
 
 ## Decision Log
 
+- Decision: 段階2の行の控えの鍵から拠点を外す。
+  Rationale: 本番の写しで4拠点の研削・切削の8画面を順に読むと控えが入れ替わり続けた。拠点別の順位は読まないため、工場と区分と区分設定の中身が同じなら行を共有できる。
+  Date/Author: 2026-12-24 / Codex・Claude
 - Decision: 変わった製番を DB の表に記録し、その製番だけを今と同じ問い合わせで読み直す。並び・負荷・機種名の割り当て・交互モードの計算は、全部の行で毎回やり直す。
   Rationale: 並びや交互モードの影響は離れた棒に及ぶ。行の読み取りは製番の中で閉じるので、差分にする所と全部計算する所の境目がはっきりし、波及の漏れが起きない。残す計算は約0.28秒である。
   Date/Author: 2026-12-23 / Claude
@@ -102,7 +107,7 @@
 - 生産日程から消えた未完了の注文が、同じ中身でまた載ったとき: 変わるのは受信日時だけで、区切り日も動かない。前の控えのままだとボードに出ないので、受信日時を記録する同じ文で行の版を1つ進める(`PS/schedule-row-seen.service.ts`)。毎日載っている行では進めない。
 - 部品検索(`mobile-placement/part-search`)の生産日程の候補: `occurredAt` の新しい順だけだと、今も載っている注文が消えた注文の後ろに回る。今も載っている注文を先に出す。件数は変えない。
 - 棚卸の対象(`stocktake-targets.ts`)も `occurredAt` の順で1行を選ぶが、変わりうるのは品名だけなので直さない。
-- 管理画面の CSV プレビューは表示期間で絞るので、その日に書いた行だけが出る。
+- データボードの見本の画像(getPageData を使う縮小画像、最初の1ページ分)は表示期間で絞るので、その日に書いた行だけが出る。
 - 1年保持の削除は、`occurredAt` だけで見ると行が最大37日早く消える。最後に載っていた日時(`ProductionScheduleRowSeen.lastSeenAt`)も見て、消える時期を今までと同じにする。前々年分をまとめて消す共通の定期削除(`csv-dashboard-retention-sweep.ts`)も `occurredAt` だけで見るので、生産日程はその対象から外し、毎日 02:10 JST の1年保持の削除だけに任せる。
 - サイネージ(`signage.service.ts`)と可視化(`csv-dashboard-table-data-source.ts`)も期間で絞るが、本番で生産日程を使う設定は0件(2026-12-23 確認)なので直さない。
 - 片の版(`sessaku-pieces/piece-sync.ts`)、棒の版(`itemRevision`)、納期の照合は、行の書き直しだけでは進まなくなる。中身は同じなので、保存時の不要なぶつかりが減る。
@@ -111,10 +116,11 @@
 
 ### 段階2: 行が変わっていないときは前回の行を使う
 
-控えの鍵は「拠点(`siteKey`)× 工場(`plant`)× 区分」とし、鍵ごとに最後に読んだ行(`PlanningSource`)と機種名を1組だけ持つ。
+控えの鍵は「工場(`plant`)× 区分 × 区分設定の中身(研削資源と切削除外資源をそれぞれ並べ替えたもの)」とし、鍵ごとに最後に読んだ行(`PlanningSource`)と機種名を1組だけ持つ。
 
 - 行は、登録製番の全部の分を持つ。日程の出どころ、1製番の完了一覧、取付中の棒などで対象の製番(`selected`)が変わっても、控えは分けず、取り出すときに絞る。控えに無い製番だけを足して読む。
-- 取下げや除外で登録から外れた製番の行は、次の控えを作るときに捨てる。
+- 他拠点の登録分も次の全件読み直しまで残し、返すときにその拠点の登録順と選択で絞る。控えの製番数が要求の登録数の2倍を超えたら、その登録分だけに詰め直す。
+- 片は拠点、負荷の有無、選択製番、片の版が前回と一致するときだけ使い回し、それ以外は返す行の分を読み直す。
 - 前回の行は、この控えから直接渡す。ほかの画面と共用の行キャッシュ(`leaderboard-canonical-row-cache.ts`)からは取らず、読み直した行も DB の結果をそのまま使う。古い本文や進捗が戻るのを防ぐ。
 - 計算済みの応答の控え(`findReusablePlanningPayload`)も、同じ判定を通ったときだけ返す。
 
@@ -123,7 +129,7 @@
 | 分類 | 世代の部品 |
 | --- | --- |
 | 全部読み直す | `rowPresenceKey`、`resourceCategory*`、`resourceCodeMapping*`、`resourceCount`・`resourceUpdatedAt`、`fkstUpdatedAt`、品番の処理区分(足す)、`payloadVersion`・`payloadFormat` |
-| 行に関わる | `rowsRevision`、`excelDue*`、`rowNote*`、`progress*`、`externalCompletion*`、`fkmailUpdatedAt`、`orderSupplement*`、`seibanDueDate*`、`seibanProcessingDueDate*`、`machineName*` |
+| 行に関わる | `rowsRevision`、`excelDue*`、`rowNote*`、`progress*`、`externalCompletion*`、`fkojunstStatusMailRowsRevision`、`fkmail*`、`orderSupplement*`、`seibanDueDate*`、`seibanProcessingDueDate*`、`machineName*` |
 | 行に関わらない | `orderAssignment*`、`globalRowRank*`、`override*`、`mountFingerprint`、`completionBlinkFingerprint`、`missingStandardHoursGeneration`、`sameModelGroup*`、`minuteSource*`、`partMinutes*`、`capacity*` |
 | 個別に見る | `boardVersion`・`boardUpdatedAt`(登録製番の増減だけ行に関わる)、`pieceSetFingerprint`(片だけ読む) |
 

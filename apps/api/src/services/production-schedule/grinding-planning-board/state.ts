@@ -202,7 +202,7 @@ export function isPlanningSnapshotPayload(value: unknown): value is PlanningSnap
     Array.isArray(payload.resources);
 }
 
-export async function readPlanningSnapshotGenerationDetails(siteKey: string, pieceScope?: SessakuPieceGenerationScope | Promise<SessakuPieceGenerationScope | undefined>): Promise<PlanningSnapshotGenerationDetails & { loadGenerationToken: string }> {
+export async function readPlanningSnapshotGenerationDetails(siteKey: string, pieceScope?: SessakuPieceGenerationScope | Promise<SessakuPieceGenerationScope | undefined>) {
   const [leaderboardGeneration, state, overrides, loadOverrides, resources, machineNames, pieces, minuteSources, partMinutes, capacity, presence, sameModelGroups] = await Promise.all([
     readGrindingPlanningBoardSnapshotGenerationToken(),
     prisma.productionScheduleGrindingPlanningBoardState.findUnique({
@@ -214,11 +214,18 @@ export async function readPlanningSnapshotGenerationDetails(siteKey: string, pie
       _count: { _all: true },
       _max: { updatedAt: true }
     }),
-    prisma.$queryRaw<Array<{ fingerprint: string; missingStandardHoursGeneration: string; mountFingerprint: string; completionBlinkFingerprint: string }>>(Prisma.sql`
+    prisma.$queryRaw<Array<{ fingerprint: string; missingStandardHoursGeneration: string; mountFingerprint: string; completionBlinkFingerprint: string;
+      partProcessingTypeUpdatedAt: Date | null; partProcessingTypeCount: number;
+      fkmailCount: number; seibanDueDateCount: number; seibanProcessingDueDateCount: number }>>(Prisma.sql`
       -- Order-independent: sorting ~20k rows for string_agg cost ~45ms per check in production (2026-12).
       SELECT COUNT(*)::text || ':' || COALESCE(SUM(hashtextextended(
         jsonb_build_array("itemKey", "overrideResourceCd")::text, 0
       )), 0)::text AS "fingerprint",
+      (SELECT COUNT(*)::int FROM "ProductionSchedulePartProcessingType" WHERE "csvDashboardId" = ${PRODUCTION_SCHEDULE_DASHBOARD_ID}) AS "partProcessingTypeCount",
+      (SELECT COUNT(*)::int FROM "ProductionScheduleFkojunstMailStatus" WHERE "csvDashboardId" = ${PRODUCTION_SCHEDULE_DASHBOARD_ID}) AS "fkmailCount",
+      (SELECT COUNT(*)::int FROM "ProductionScheduleSeibanDueDate" WHERE "csvDashboardId" = ${PRODUCTION_SCHEDULE_DASHBOARD_ID}) AS "seibanDueDateCount",
+      (SELECT COUNT(*)::int FROM "ProductionScheduleSeibanProcessingDueDate" WHERE "csvDashboardId" = ${PRODUCTION_SCHEDULE_DASHBOARD_ID}) AS "seibanProcessingDueDateCount",
+      (SELECT MAX("updatedAt") FROM "ProductionSchedulePartProcessingType" WHERE "csvDashboardId" = ${PRODUCTION_SCHEDULE_DASHBOARD_ID}) AS "partProcessingTypeUpdatedAt",
       (SELECT md5(COALESCE(string_agg(
           jsonb_build_array("itemKey", "sourceRowId", "resourceCd", "palletNo", "siteKey", "countingStartedAt")::text, ',' ORDER BY "sourceRowId", "itemKey" COLLATE "C"
         ), '')) FROM "ProductionScheduleGrindingPlanningBoardMount") || ':' ||
@@ -268,34 +275,45 @@ export async function readPlanningSnapshotGenerationDetails(siteKey: string, pie
   ]);
   const boardVersion = state?.version ?? 0;
   const boardUpdatedAt = state?.updatedAt?.toISOString() ?? '';
+  const rowTables = {
+    partProcessingTypeUpdatedAt: loadOverrides[0]?.partProcessingTypeUpdatedAt?.toISOString() ?? '',
+    partProcessingTypeCount: loadOverrides[0]?.partProcessingTypeCount ?? 0,
+    fkmailCount: loadOverrides[0]?.fkmailCount ?? 0,
+    seibanDueDateCount: loadOverrides[0]?.seibanDueDateCount ?? 0,
+    seibanProcessingDueDateCount: loadOverrides[0]?.seibanProcessingDueDateCount ?? 0
+  };
+  const components = {
+    leaderboardGeneration,
+    ...rowTables,
+    rowPresenceKey: presence.key,
+    missingStandardHoursGeneration: loadOverrides[0]?.missingStandardHoursGeneration ?? '',
+    boardVersion,
+    boardUpdatedAt,
+    overrideCount: overrides._count._all,
+    overrideUpdatedAt: overrides._max.updatedAt?.toISOString() ?? '',
+    mountFingerprint: loadOverrides[0]?.mountFingerprint ?? '',
+    completionBlinkFingerprint: loadOverrides[0]?.completionBlinkFingerprint ?? '',
+    resourceCount: resources._count._all,
+    resourceUpdatedAt: resources._max.updatedAt?.toISOString() ?? '',
+    machineNameCount: machineNames._count._all,
+    machineNameUpdatedAt: machineNames._max.updatedAt?.toISOString() ?? '',
+    pieceSetFingerprint: pieces,
+    sameModelGroupCount: sameModelGroups._count._all,
+    sameModelGroupUpdatedAt: sameModelGroups._max.updatedAt?.toISOString() ?? '',
+    minuteSourceCount: minuteSources._count._all,
+    minuteSourceUpdatedAt: minuteSources._max.updatedAt?.toISOString() ?? '',
+    partMinutesCount: partMinutes._count._all,
+    partMinutesUpdatedAt: partMinutes._max.updatedAt?.toISOString() ?? '',
+    capacityCount: capacity._count._all,
+    capacityUpdatedAt: capacity._max.updatedAt?.toISOString() ?? '',
+    payloadFormat: 9
+  };
   return {
-    generationToken: JSON.stringify({
-      leaderboardGeneration,
-      rowPresenceKey: presence.key,
-      missingStandardHoursGeneration: loadOverrides[0]?.missingStandardHoursGeneration ?? '',
-      boardVersion,
-      boardUpdatedAt,
-      overrideCount: overrides._count._all,
-      overrideUpdatedAt: overrides._max.updatedAt?.toISOString() ?? '',
-      mountFingerprint: loadOverrides[0]?.mountFingerprint ?? '',
-      completionBlinkFingerprint: loadOverrides[0]?.completionBlinkFingerprint ?? '',
-      resourceCount: resources._count._all,
-      resourceUpdatedAt: resources._max.updatedAt?.toISOString() ?? '',
-      machineNameCount: machineNames._count._all,
-      machineNameUpdatedAt: machineNames._max.updatedAt?.toISOString() ?? '',
-      pieceSetFingerprint: pieces,
-      sameModelGroupCount: sameModelGroups._count._all,
-      sameModelGroupUpdatedAt: sameModelGroups._max.updatedAt?.toISOString() ?? '',
-      minuteSourceCount: minuteSources._count._all,
-      minuteSourceUpdatedAt: minuteSources._max.updatedAt?.toISOString() ?? '',
-      partMinutesCount: partMinutes._count._all,
-      partMinutesUpdatedAt: partMinutes._max.updatedAt?.toISOString() ?? '',
-      capacityCount: capacity._count._all,
-      capacityUpdatedAt: capacity._max.updatedAt?.toISOString() ?? '',
-      payloadFormat: 9
-    }),
+    components,
+    generationToken: JSON.stringify(components),
     // Only inputs to the persisted load aggregate, before category filtering.
     loadGenerationToken: JSON.stringify({
+      ...rowTables,
       leaderboardGeneration,
       rowPresenceKey: presence.key,
       rowSeenRecordedAt: presence.latestRowSeenRecordedAt,

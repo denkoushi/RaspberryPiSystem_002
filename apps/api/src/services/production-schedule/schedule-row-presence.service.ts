@@ -48,15 +48,6 @@ export function buildLastSeenWithinCutoffSql(lastSeenAt: Prisma.Sql, cutoff: Dat
   return Prisma.sql`${lastSeenAt} >= ${cutoff}`;
 }
 
-/** 最後に載っていた日時が、今の生産日程に載っていると数える範囲にあるか。境界はここと下の SQL 版だけで決め、2つをそろえる。 */
-export function isLastSeenWithinCutoff(lastSeenAt: Date | null, cutoff: Date): boolean {
-  return lastSeenAt !== null && lastSeenAt >= cutoff;
-}
-
-export function buildLastSeenWithinCutoffSql(lastSeenAt: Prisma.Sql, cutoff: Date): Prisma.Sql {
-  return Prisma.sql`${lastSeenAt} >= ${cutoff}`;
-}
-
 export function buildScheduleRowPresenceCondition(cutoff: Date | null): Prisma.Sql {
   return cutoff == null ? Prisma.sql`TRUE` : Prisma.sql`EXISTS (
     SELECT 1 FROM "ProductionScheduleRowSeen" s
