@@ -7,10 +7,10 @@ import { listDScheduleMinutesKinds } from '../d-schedule-minutes/kind-membership
 /** Unknown/manual registrations remain visible; dual memberships match either source. */
 export async function readScheduleSourceExcludedFseibans(
   scheduleSource: GrindingPlanningBoardScheduleSource = 'both',
-  fseibans?: string[]
+  fseibans?: string[], client?: Prisma.TransactionClient
 ): Promise<string[]> {
   if (scheduleSource === 'both') return [];
-  const memberships = await listDScheduleMinutesKinds({ csvDashboardId: PRODUCTION_SCHEDULE_DASHBOARD_ID, fseibans });
+  const memberships = await listDScheduleMinutesKinds({ csvDashboardId: PRODUCTION_SCHEDULE_DASHBOARD_ID, fseibans }, client);
   const kind = scheduleSource === 'general' ? 'INTERNAL' : 'D_COMPANY';
   return [...memberships].filter(([, kinds]) => kinds.length > 0 && !kinds.includes(kind)).map(([fseiban]) => fseiban).sort();
 }

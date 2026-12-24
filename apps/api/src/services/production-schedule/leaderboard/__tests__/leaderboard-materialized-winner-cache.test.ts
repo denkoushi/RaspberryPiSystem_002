@@ -21,6 +21,32 @@ describe('leaderboard-materialized-winner-cache', () => {
     clearLeaderboardMaterializedWinnerCacheForTests();
   });
 
+  it('keeps one build per path across alternating calls during and after materialization', async () => {
+    const build = vi.spyOn(materialization, 'buildProductionScheduleLeaderboardMaterializedWinners')
+      .mockResolvedValueOnce(winnersA).mockResolvedValueOnce(winnersB);
+    const read = (planningSnapshot: boolean) => resolveLeaderboardMaterializedWinnersWithGenerationCache(
+      prisma, { generationToken: 'same', planningSnapshot });
+    for (let round = 0; round < 2; round++) {
+      const results = await Promise.all([read(false), read(true), read(false), read(true)]);
+      expect(results.map(result => result.baseWhere)).toEqual([baseWhereA, baseWhereB, baseWhereA, baseWhereB]);
+    }
+    expect(build).toHaveBeenCalledTimes(2);
+  });
+
+  it('rebuilds once on the joining connection when the winner owner fails', async () => {
+    const failure = new Error('owner failed');
+    const joiner = { $queryRaw: vi.fn() } as never;
+    const build = vi.spyOn(materialization, 'buildProductionScheduleLeaderboardMaterializedWinners')
+      .mockRejectedValueOnce(failure).mockResolvedValueOnce(winnersB);
+    const options = { generationToken: 'same', planningSnapshot: true };
+    const owner = resolveLeaderboardMaterializedWinnersWithGenerationCache(prisma, options);
+    const joined = resolveLeaderboardMaterializedWinnersWithGenerationCache(joiner, options);
+    await expect(owner).rejects.toBe(failure);
+    await expect(joined).resolves.toEqual(winnersB);
+    expect(build).toHaveBeenCalledTimes(2);
+    expect(build.mock.calls[1]![0]).toBe(joiner);
+  });
+
   it('reuses materialization when generation token is unchanged', async () => {
     vi.spyOn(generation, 'readLeaderboardShellSnapshotGenerationToken').mockResolvedValue('token-a');
     const buildSpy = vi

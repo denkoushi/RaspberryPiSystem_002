@@ -1,10 +1,28 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 type InterceptedRoute = { request: () => { url: () => string }; abort: () => unknown; continue: () => unknown };
-const mocks = vi.hoisted(() => ({ route: vi.fn<(pattern: string, handler: (route: InterceptedRoute) => Promise<void>) => Promise<void>>(), setContent: vi.fn(), close: vi.fn(async () => undefined), screenshot: vi.fn(async () => Buffer.from('png')) }));
+const mocks = vi.hoisted(() => ({ route: vi.fn<(pattern: string, handler: (route: InterceptedRoute) => Promise<void>) => Promise<void>>(), setContent: vi.fn(), evaluate: vi.fn(async (): Promise<boolean> => true), close: vi.fn(async () => undefined), screenshot: vi.fn(async () => Buffer.from('png')) }));
 vi.mock('../playwright-browser-pool.js', () => ({ getSharedChromium: async () => ({ newContext: async () => ({ newPage: async () => mocks, close: mocks.close }) }) }));
 vi.mock('../../html/loan-grid-document.js', () => ({ buildLoanGridHtmlDocument: () => '<html></html>' }));
 import { PlaywrightLoanGridRasterizer } from '../playwright-loan-grid-rasterizer.js';
+import { renderHtml } from '../render-html.js';
 import type { LoanGridRenderRequest } from '../../loan-grid-rasterizer.port.js';
+
+describe('loan grid image loading', () => {
+  const job = { html: '<img>', width: 1, height: 1, deviceScaleFactor: 1 };
+  const png = Buffer.from('png');
+  it('takes the screenshot after images are ready', async () => {
+    await expect(renderHtml(job)).resolves.toEqual({ png, complete: true });
+    expect(mocks.evaluate.mock.invocationCallOrder[0]).toBeLessThan(mocks.screenshot.mock.invocationCallOrder[0]!);
+  });
+  it.each([
+    ['broken', async () => false],
+    ['unavailable', async () => { throw new Error('page crashed'); }],
+    ['never ready', () => new Promise<boolean>(() => undefined)],
+  ])('still takes the screenshot when images are %s', async (_name, evaluate) => {
+    mocks.evaluate.mockImplementationOnce(evaluate);
+    await expect(renderHtml(job)).resolves.toEqual({ png, complete: false });
+  }, 15_000);
+});
 
 describe('loan grid browser network isolation', () => {
   beforeEach(() => vi.clearAllMocks());

@@ -51,7 +51,7 @@ export class SvgLegacyLoanGridRasterizer implements LoanGridRasterizerPort {
         const strokeWidth = isExceeded
           ? Math.max(4, Math.round(4 * scale))
           : Math.max(2, Math.round(2 * scale));
-        const clipId = this.deps.generateId(`thumb-${index}`);
+        const clipId = `thumb-${config.x}-${config.y}-${index}`;
         let thumbnailElement = '';
         const thumbBase64 = tool.thumbnailDataUrl;
         const thumbPlanForCompact = resolveCompactThumbPlan(tool);

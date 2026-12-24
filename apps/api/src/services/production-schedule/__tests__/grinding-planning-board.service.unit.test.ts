@@ -330,7 +330,7 @@ describe('grinding planning board service orchestration', () => {
     }
   });
 
-  it.each(['ORDER-A', 'ORDER-B'])('serves a %s piece update during list construction once without keeping it', async (fseiban) => {
+  it.each(['ORDER-A', 'ORDER-B'])('keys a list built during a %s piece update by its starting generation', async (fseiban) => {
     await usePieceGenerations();
     mocks.readGrindingPlanningBoardSnapshotGenerationToken.mockResolvedValue(JSON.stringify({ rowsRevision: '1' }));
     mocks.pieceSets = [pieceSet('ORDER-A'), pieceSet('ORDER-B')];
@@ -341,8 +341,9 @@ describe('grinding planning board service orchestration', () => {
     });
     const snapshotStore = createStore();
     await expect(getGrindingPlanningBoard({ ...request, includeLoad: false, snapshotStore })).resolves.toBeDefined();
-    // Only ORDER-A is in the selected piece scope, so only its update is drift; that build is not kept for reuse.
-    expect(reusablePlanningPayloads.get(snapshotStore)?.size ?? 0).toBe(fseiban === 'ORDER-A' ? 0 : 1);
+    expect(reusablePlanningPayloads.get(snapshotStore)?.size).toBe(1);
+    await getGrindingPlanningBoard({ ...request, includeLoad: false, snapshotStore });
+    expect(mocks.projectGrindingPlanningBoard).toHaveBeenCalledTimes(fseiban === 'ORDER-A' ? 2 : 1);
   });
 
   it.each([true, false])('keeps serving across B piece updates of the global load population (list: %s)', async (list) => {
@@ -889,9 +890,10 @@ describe('grinding planning board service orchestration', () => {
     const key = sessakuPieceKeyFromRow(row.rowData);
     const [detail] = await mocks.prisma.csvDashboardRow.findMany();
     const pieceSets = new Map([[encodeSessakuPieceKey(key), { ...key, version: 1, quantityWarning: null,
-      pieces: [{ id: 'p', position: 1, quantity: 1, isCompleted: false }] }]]) as Awaited<ReturnType<typeof planningSource.readPlanningSource>>['pieceSets'];
+      pieces: [{ id: 'p', position: 1, quantity: 1, isCompleted: false, opSplits: [] }] }]]) as Awaited<ReturnType<typeof planningSource.readPlanningSource>>['pieceSets'];
     const source = vi.spyOn(planningSource, 'readPlanningSource').mockResolvedValue({ baseWhere: {} as never,
       generationToken: 'test', rows: [row], details: new Map([[row.id, detail]]), pieceSets, progressRows: [] });
+    mocks.prisma.productionScheduleSessakuPieceSet.findMany.mockResolvedValue([...pieceSets!.values()]);
     const override = { itemKey: 'piece:p', overrideResourceCd: '581', version: 3, alternateRank: 1 };
     mocks.prisma.productionScheduleGrindingPlanningBoardOverride.findMany.mockResolvedValue([override]);
     mocks.prisma.productionScheduleGrindingPlanningBoardResourceCapacity.findMany.mockResolvedValue([{ resourceCd: '581', unitSplitEnabled: true }]);
@@ -1020,11 +1022,12 @@ describe('grinding planning board service orchestration', () => {
     const second = makeRange(3, 3, [3]);
     const [detail] = await mocks.prisma.csvDashboardRow.findMany();
     const time = (day: number) => new Date(Date.UTC(2026, 11, day));
-    const pieceSets = new Map([['parent', { pieces: [
-      { id: 'single', completedAt: time(1) }, { id: 'split', completedAt: null }
-    ] }]]) as Awaited<ReturnType<typeof planningSource.readPlanningSource>>['pieceSets'];
+    const { sessakuPieceKeyFromRow } = await import('../sessaku-pieces/piece-key.js');
+    mocks.prisma.productionScheduleSessakuPieceSet.findMany.mockResolvedValue([{ ...sessakuPieceKeyFromRow(mocks.sourceRow.rowData), pieces: [
+      { id: 'single', completedAt: time(1), opSplits: [] }, { id: 'split', completedAt: null, opSplits: [] }
+    ] }]);
     vi.spyOn(planningSource, 'readPlanningSource').mockResolvedValueOnce({ baseWhere: { strings: ['TRUE'], values: [] } as never,
-      generationToken: 'generation', rows: [mocks.sourceRow], details: new Map([[mocks.sourceRow.id, detail]]), progressRows: [], pieceSets });
+      generationToken: 'generation', rows: [mocks.sourceRow], details: new Map([[mocks.sourceRow.id, detail]]), progressRows: [] });
     mocks.projectGrindingPlanningBoard.mockReturnValue({ ...projected, items: [piece, first, second] });
     mocks.prisma.productionScheduleSessakuPieceOpCompletion.findMany.mockResolvedValueOnce([
       { pieceId: 'split', opNo: 2, completedAt: time(2) },
@@ -1323,12 +1326,12 @@ describe('grinding planning board service orchestration', () => {
     await getGrindingPlanningBoardLoad(params);
     await getGrindingPlanningBoardLoad(params);
     expect(winnerQueries()).toHaveLength(1);
-    expect(mocks.readGrindingPlanningBoardSnapshotGenerationToken).toHaveBeenCalledTimes(5);
+    expect(mocks.readGrindingPlanningBoardSnapshotGenerationToken).toHaveBeenCalledTimes(3);
 
     mocks.readGrindingPlanningBoardSnapshotGenerationToken.mockResolvedValue('leaderboard-generation-2');
     await getGrindingPlanningBoardLoad(params);
     expect(winnerQueries()).toHaveLength(2);
-    expect(mocks.readGrindingPlanningBoardSnapshotGenerationToken).toHaveBeenCalledTimes(8);
+    expect(mocks.readGrindingPlanningBoardSnapshotGenerationToken).toHaveBeenCalledTimes(5);
   });
 
   it('shares load SQL across category, view, completion and seiban filters and refreshes after override changes', async () => {
@@ -1519,6 +1522,137 @@ describe('grinding planning board service orchestration', () => {
       expect(first.items).toEqual(second.items);
     });
 
+    const pauseLoadBuild = async (params: Parameters<typeof getGrindingPlanningBoardLoad>[0]) => {
+      let release!: () => void;
+      let started!: () => void;
+      const gate = new Promise<void>(resolve => { release = resolve; });
+      const entered = new Promise<void>(resolve => { started = resolve; });
+      const { $transaction, ...client } = mocks.prisma;
+      $transaction
+        .mockImplementation(async callback => callback(client))
+        .mockImplementationOnce(async callback => callback(client)) // cache probe
+        .mockImplementationOnce(async callback => {
+          started();
+          await gate;
+          return callback(client);
+        });
+      const result = getGrindingPlanningBoardLoad(params);
+      await entered;
+      return { result, release };
+    };
+
+    it('keeps both board permits and cache hits available while one load runs and another waits', async () => {
+      const warm = await getGrindingPlanningBoardLoad(request);
+      const running = await pauseLoadBuild({ ...request, plant: 'sendai' });
+      const { $transaction, ...client } = mocks.prisma;
+      let active = 0;
+      $transaction.mockImplementation(async callback => {
+        active++;
+        try { return await callback(client); } finally { active--; }
+      });
+      const reads = $transaction.mock.calls.length;
+      const miss = getGrindingPlanningBoardLoad({ ...request, category: 'cutting' });
+      const hit = getGrindingPlanningBoardLoad(request);
+      const a = pauseMachineNames();
+      const b = pauseMachineNames();
+      const tick = () => new Promise<void>(resolve => setImmediate(resolve));
+      await tick();
+      const probes = $transaction.mock.calls.length - reads;
+      const first = getGrindingPlanningBoard({ ...request, snapshotStore: createStore(), includeLoad: false });
+      const second = getGrindingPlanningBoard({ ...request, category: 'cutting', snapshotStore: createStore(), includeLoad: false });
+      try {
+        expect(probes).toBe(2);
+        expect(await Promise.race([hit, tick()])).toEqual(warm);
+        expect(await Promise.race([Promise.all([a.entered, b.entered]), tick()])).toHaveLength(2);
+        expect(active).toBe(2);
+      } finally {
+        a.release();
+        b.release();
+        running.release();
+        await Promise.all([first, second, hit, miss, running.result]);
+      }
+      expect(active).toBe(0);
+    });
+
+    it('combines only waiting loads with matching site, plant, source and category', async () => {
+      const running = await pauseLoadBuild(request);
+      const waiting = [
+        getGrindingPlanningBoardLoad(request),
+        getGrindingPlanningBoardLoad({ ...request, plant: 'mishima' }),
+        getGrindingPlanningBoardLoad({ ...request, scheduleSource: 'both' }),
+        getGrindingPlanningBoardLoad({ ...request, siteKey: 'site-b' }),
+        getGrindingPlanningBoardLoad({ ...request, plant: 'sendai' }),
+        getGrindingPlanningBoardLoad({ ...request, scheduleSource: 'general' }),
+        getGrindingPlanningBoardLoad({ ...request, category: 'cutting' })
+      ];
+      await new Promise<void>(resolve => setImmediate(resolve));
+      running.release();
+      const [first, next, plant, source, ...others] = await Promise.all([running.result, ...waiting]);
+      expect(next).not.toBe(first);
+      expect(plant).toBe(next);
+      expect(source).toBe(next);
+      expect(new Set([next, ...others]).size).toBe(5);
+      expect(mocks.prisma.$transaction).toHaveBeenCalledTimes(8 + 6); // probes + builds
+    });
+
+    it('requeues only the joined load once after the waiting build fails', async () => {
+      const running = await pauseLoadBuild(request);
+      const owner = getGrindingPlanningBoardLoad(request);
+      const joined = getGrindingPlanningBoardLoad(request);
+      const results = Promise.allSettled([owner, joined]);
+      await new Promise<void>(resolve => setImmediate(resolve));
+      const failure = new Error('load failed');
+      mocks.prisma.$transaction.mockRejectedValueOnce(failure);
+      running.release();
+      await running.result;
+      expect(await results).toMatchObject([
+        { status: 'rejected', reason: failure },
+        { status: 'fulfilled', value: { load: expect.any(Array) } }
+      ]);
+      expect(mocks.prisma.$transaction).toHaveBeenCalledTimes(3 + 3);
+    });
+
+    it('keeps the newer payload when an earlier read finishes last', async () => {
+      const params = { ...request, snapshotStore: createStore(), includeLoad: false };
+      const pause = pauseMachineNames();
+      const earlier = getGrindingPlanningBoard(params);
+      await pause.entered;
+      changeGeneration(2);
+      const newer = await getGrindingPlanningBoard(params);
+      pause.release();
+      expect((await earlier).boardVersion).not.toBe(newer.boardVersion);
+      mocks.projectGrindingPlanningBoard.mockClear();
+      expect((await getGrindingPlanningBoard(params)).boardVersion).toBe(2);
+      expect(mocks.projectGrindingPlanningBoard).not.toHaveBeenCalled();
+    });
+
+    it('releases a queued reader connection and takes its state again after acquiring a permit', async () => {
+      let active = 0;
+      mocks.prisma.$transaction.mockImplementation(async callback => {
+        active++;
+        try { return await callback(mocks.prisma); } finally { active--; }
+      });
+      const a = pauseMachineNames();
+      const b = pauseMachineNames();
+      const first = getGrindingPlanningBoard({ ...request, snapshotStore: createStore(), includeLoad: false });
+      await a.entered;
+      const second = getGrindingPlanningBoard({ ...request, category: 'cutting', snapshotStore: createStore(), includeLoad: false });
+      await b.entered;
+      const params = { ...request, snapshotStore: createStore(), includeLoad: false };
+      const queued = getGrindingPlanningBoard(params);
+      await new Promise<void>(resolve => setImmediate(resolve));
+      const held = active;
+      changeGeneration(2, ['ORDER-B']);
+      a.release();
+      b.release();
+      const [, , result] = await Promise.all([first, second, queued]);
+      expect(held).toBe(2);
+      expect(active).toBe(0);
+      expect(result).toMatchObject({ boardVersion: 2, seibanOrder: ['ORDER-B'] });
+      expect(params.snapshotStore.get(result.snapshotId!)!.generationToken)
+        .toBe(await readPlanningSnapshotGenerationToken(params.siteKey, { fseibans: ['ORDER-B'] }));
+    });
+
     it('lets a real read join a running rewarm', async () => {
       const snapshotStore = createStore();
       const params = { ...request, snapshotStore };
@@ -1571,7 +1705,7 @@ describe('grinding planning board service orchestration', () => {
       expect(mocks.resolveSeibanMachineDisplayNamesBatched).toHaveBeenCalledTimes(2);
     });
 
-    it('does not rebuild a shared build that a board edit made stale', async () => {
+    it('returns the shared starting state and refreshes on the next request', async () => {
       const params = { ...request, snapshotStore: createStore(), includeLoad: false };
       const pause = pauseMachineNames();
       const reads = Promise.allSettled([getGrindingPlanningBoard(params), getGrindingPlanningBoard(params)]);
@@ -1579,21 +1713,9 @@ describe('grinding planning board service orchestration', () => {
       await new Promise<void>((resolve) => setImmediate(resolve));
       changeGeneration();
       pause.release();
-      for (const read of await reads) expect(read).toMatchObject({ status: 'rejected', reason: { statusCode: 409, code: 'STALE_PLANNING_BOARD_SNAPSHOT' } });
+      for (const read of await reads) expect(read).toMatchObject({ status: 'fulfilled', value: { boardVersion: mocks.state.version } });
       expect(mocks.resolveSeibanMachineDisplayNamesBatched).toHaveBeenCalledTimes(1);
-    });
-
-    it('keeps the rows of a build rejected by a change that did not touch them', async () => {
-      mocks.readGrindingPlanningBoardSnapshotGenerationToken.mockResolvedValue(JSON.stringify({ rowsRevision: '1' }));
-      const params = { ...request, snapshotStore: createStore(), includeLoad: false };
-      const pause = pauseMachineNames();
-      const read = getGrindingPlanningBoard(params);
-      await pause.entered;
-      changeGeneration();
-      pause.release();
-      await expect(read).rejects.toMatchObject({ statusCode: 409 });
-      await getGrindingPlanningBoard(params);
-      expect(mocks.resolveSeibanMachineDisplayNamesBatched).toHaveBeenCalledTimes(1);
+      expect((await getGrindingPlanningBoard(params)).boardVersion).toBe(1);
     });
 
     it('debounces two writes and skips a still-valid cached payload', async () => {
@@ -1779,7 +1901,7 @@ describe('grinding planning board service orchestration', () => {
 
     await getGrindingPlanningBoard(params);
     expect(mocks.projectGrindingPlanningBoard).toHaveBeenCalledTimes(2);
-    expect(mocks.readGrindingPlanningBoardSnapshotGenerationToken).toHaveBeenCalledTimes(3);
+    expect(mocks.readGrindingPlanningBoardSnapshotGenerationToken).toHaveBeenCalledTimes(1);
   });
 
   it('retains payloads after store deletion and keeps them isolated between stores', async () => {
@@ -1933,7 +2055,7 @@ describe('grinding planning board service orchestration', () => {
     expect(response.seibanProgress).toEqual({ 'ORDER-A': { completed: 0, total: 1 } });
     expect(response.snapshotId).toEqual(expect.any(String));
     expect(response.nextCursor).toBeNull();
-    expect(mocks.readGrindingPlanningBoardSnapshotGenerationToken).toHaveBeenCalledTimes(3);
+    expect(mocks.readGrindingPlanningBoardSnapshotGenerationToken).toHaveBeenCalledTimes(1);
 
     await expect(getGrindingPlanningBoard({
       siteKey: 'other-site',
@@ -1945,32 +2067,25 @@ describe('grinding planning board service orchestration', () => {
     })).rejects.toMatchObject({ code: 'STALE_PLANNING_BOARD_SNAPSHOT' });
   });
 
-  it('rejects a state update between the ensured state and the generation token', async () => {
+  it('reads the state again in a read-only snapshot after ensuring the header', async () => {
     mocks.prisma.productionScheduleGrindingPlanningBoardState.findUnique
       .mockResolvedValueOnce(mocks.state)
-      .mockResolvedValueOnce({ ...mocks.state, version: 1, updatedAt: new Date('2026-09-09T00:01:00.000Z') });
-
-    await expect(getGrindingPlanningBoard({
-      siteKey: 'site-a',
-      category: 'grinding',
-      view: 'seiban',
-      snapshotStore: createStore()
-    })).rejects.toMatchObject({ code: 'STALE_PLANNING_BOARD_SNAPSHOT' });
-    expect(mocks.prisma.$queryRaw.mock.calls.filter(([sql]) => !JSON.stringify(sql).includes('string_agg('))).toHaveLength(0);
+      .mockResolvedValue({ ...mocks.state, version: 1, updatedAt: new Date('2026-09-09T00:01:00.000Z') });
+    expect((await getGrindingPlanningBoard({ ...request, snapshotStore: createStore() })).boardVersion).toBe(1);
+    expect(mocks.prisma.$transaction).toHaveBeenCalledWith(expect.any(Function),
+      { isolationLevel: 'RepeatableRead', timeout: 120000, maxWait: 15000 });
+    expect(mocks.prisma.$executeRaw.mock.calls[0]?.[0][0]).toBe('SET TRANSACTION READ ONLY');
   });
 
-  it('rejects a CSV generation change after the source and load read', async () => {
+  it('rebuilds for a CSV generation change on the next request', async () => {
     mocks.readGrindingPlanningBoardSnapshotGenerationToken
       .mockResolvedValueOnce('leaderboard-generation-before')
-      .mockResolvedValueOnce('leaderboard-generation-after');
-
-    await expect(getGrindingPlanningBoard({
-      siteKey: 'site-a',
-      category: 'grinding',
-      view: 'seiban',
-      snapshotStore: createStore()
-    })).rejects.toMatchObject({ code: 'STALE_PLANNING_BOARD_SNAPSHOT' });
+      .mockResolvedValue('leaderboard-generation-after');
+    const params = { ...request, snapshotStore: createStore() };
+    await getGrindingPlanningBoard(params);
+    await getGrindingPlanningBoard(params);
     expect(mocks.readGrindingPlanningBoardSnapshotGenerationToken).toHaveBeenCalledTimes(2);
+    expect(mocks.projectGrindingPlanningBoard).toHaveBeenCalledTimes(2);
   });
 
   it('finishes the list a reader started after the board changes and serves the new one from the next first page', async () => {
@@ -2014,8 +2129,7 @@ describe('grinding planning board service orchestration', () => {
       const first = await getGrindingPlanningBoard({ ...params, pageSize: 1 });
       expect(first.items.map((item) => item.itemId)).toEqual([items[0].itemId]);
       expect(first.nextCursor).toBe('1');
-      // A build that saw the drift is not kept for reuse, so it cannot replace a newer entry.
-      expect(reusablePlanningPayloads.get(snapshotStore)?.size ?? 0).toBe(0);
+      expect(reusablePlanningPayloads.get(snapshotStore)?.size).toBe(1);
       const second = await getGrindingPlanningBoard({ ...params, cursor: 1, snapshotId: first.snapshotId });
       expect(second.items.map((item) => item.itemId)).toEqual(['row:item-b']);
       expect(second.nextCursor).toBeNull();
@@ -2026,9 +2140,14 @@ describe('grinding planning board service orchestration', () => {
       await expect(getGrindingPlanningBoardLoad({ siteKey: 'site-a', category: 'grinding' })).resolves.toHaveProperty('load');
     });
 
-    it('still rejects when another generation component changes', async () => {
+    it('returns each progress generation under its own key', async () => {
       await importToken('progressCount');
-      await expect(getGrindingPlanningBoard({ ...request, snapshotStore: createStore() })).rejects.toMatchObject({ code: 'STALE_PLANNING_BOARD_SNAPSHOT' });
+      const params = { ...request, snapshotStore: createStore() };
+      await getGrindingPlanningBoard(params);
+      const token = () => [...reusablePlanningPayloads.get(params.snapshotStore)!.values()][0]!.generationToken;
+      const first = token();
+      await getGrindingPlanningBoard(params);
+      expect(token()).not.toBe(first);
     });
   });
 

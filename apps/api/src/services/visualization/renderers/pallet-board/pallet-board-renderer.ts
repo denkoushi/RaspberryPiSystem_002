@@ -1,4 +1,4 @@
-import sharp from 'sharp';
+import { drawRaster } from '../../../signage/raster/raster.js';
 import type { Renderer } from '../renderer.interface.js';
 import type { PalletBoardVisualizationData, RenderConfig, RenderOutput, VisualizationData } from '../../visualization.types.js';
 import { createMd3Tokens, escapeSvgText } from '../_design-system/index.js';
@@ -37,7 +37,7 @@ export class PalletBoardRenderer implements Renderer {
   async render(data: VisualizationData, config: RenderConfig): Promise<RenderOutput> {
     if (data.kind !== 'pallet_board') {
       const svg = buildMessageSvg('データ形式が不正です', config.width, config.height);
-      const buffer = await sharp(Buffer.from(svg)).jpeg({ quality: 88 }).toBuffer();
+      const buffer = await drawRaster({ svg, format: 'jpeg', quality: 88 });
       return { buffer, contentType: 'image/jpeg' };
     }
 
@@ -86,7 +86,7 @@ export class PalletBoardRenderer implements Renderer {
       });
     }
 
-    const buffer = await sharp(Buffer.from(svg)).jpeg({ quality: 88 }).toBuffer();
+    const buffer = await drawRaster({ svg, format: 'jpeg', quality: 88 });
     return { buffer, contentType: 'image/jpeg' };
   }
 }

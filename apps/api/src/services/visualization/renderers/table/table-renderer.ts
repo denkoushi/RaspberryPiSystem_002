@@ -1,4 +1,4 @@
-import sharp from 'sharp';
+import { drawRaster } from '../../../signage/raster/raster.js';
 import type { Renderer } from '../renderer.interface.js';
 import type { RenderConfig, RenderOutput, TableVisualizationData, VisualizationData } from '../../visualization.types.js';
 import { createMd3Tokens } from '../_design-system/index.js';
@@ -32,7 +32,7 @@ export class TableRenderer implements Renderer {
   async render(data: VisualizationData, config: RenderConfig): Promise<RenderOutput> {
     if (data.kind !== 'table') {
       const svg = buildMessageSvg('可視化データが不正です', config.width, config.height);
-      const buffer = await sharp(Buffer.from(svg)).jpeg({ quality: 90 }).toBuffer();
+      const buffer = await drawRaster({ svg, format: 'jpeg', quality: 90 });
       return { buffer, contentType: 'image/jpeg' };
     }
 
@@ -53,7 +53,7 @@ export class TableRenderer implements Renderer {
 
     if (columns.length === 0) {
       const svg = buildMessageSvg('表示列がありません', width, height);
-      const buffer = await sharp(Buffer.from(svg)).jpeg({ quality: 90 }).toBuffer();
+      const buffer = await drawRaster({ svg, format: 'jpeg', quality: 90 });
       return { buffer, contentType: 'image/jpeg' };
     }
 
@@ -137,7 +137,7 @@ export class TableRenderer implements Renderer {
       </svg>
     `;
 
-    const buffer = await sharp(Buffer.from(svg)).jpeg({ quality: 90 }).toBuffer();
+    const buffer = await drawRaster({ svg, format: 'jpeg', quality: 90 });
     return { buffer, contentType: 'image/jpeg' };
   }
 }

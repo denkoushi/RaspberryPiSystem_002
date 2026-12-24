@@ -30,9 +30,10 @@ const progressJoins = Prisma.sql`
 /** Read completion for winner-filtered IDs without the board due/detail joins. */
 export function fetchLeaderboardPlanningProgressRows(
   rowIds: readonly string[],
-  rowScopeWhere: Prisma.Sql
+  rowScopeWhere: Prisma.Sql,
+  client: Prisma.TransactionClient = prisma
 ): Promise<LeaderboardPlanningProgressRowSql[]> {
-  return prisma.$queryRaw<LeaderboardPlanningProgressRowSql[]>(Prisma.sql`
+  return client.$queryRaw<LeaderboardPlanningProgressRowSql[]>(Prisma.sql`
     SELECT "CsvDashboardRow"."id",
       "CsvDashboardRow"."rowData"->>'FSEIBAN' AS "fseiban",
       "CsvDashboardRow"."rowData"->>'ProductNo' AS "productNo",
@@ -50,6 +51,7 @@ export function fetchLeaderboardPlanningProgressRows(
  * @internal 直接利用より `fetchLeaderboardScheduleHydratedRowsOrderedByIds` を使うこと。
  */
 async function fetchLeaderboardScheduleHydratedRowsSingleBatch(params: {
+  client?: Prisma.TransactionClient;
   orderedRowIdsChunk: readonly string[];
   locationKey: string;
   siteScopedGlobalRankLocation: string;
@@ -131,7 +133,7 @@ async function fetchLeaderboardScheduleHydratedRowsSingleBatch(params: {
       ON "fkmail"."csvDashboardRowId" = "CsvDashboardRow"."id"
       AND "fkmail"."csvDashboardId" = ${PRODUCTION_SCHEDULE_DASHBOARD_ID}`;
 
-  return prisma.$queryRaw<LeaderboardScheduleRowSql[]>`
+  return (params.client ?? prisma).$queryRaw<LeaderboardScheduleRowSql[]>`
     SELECT
       "CsvDashboardRow"."id",
       NULLIF(BTRIM("CsvDashboardRow"."rowData"->>'FSEIBAN'), '') AS "seibanJoinKey",
@@ -173,6 +175,7 @@ async function fetchLeaderboardScheduleHydratedRowsSingleBatch(params: {
  * ID が LEADERBOARD_HYDRATE_SQL_BATCH_MAX を超える場合は複数クエリに分割し、**表示順を維持して結合**する。
  */
 export async function fetchLeaderboardScheduleHydratedRowsOrderedByIds(params: {
+  client?: Prisma.TransactionClient;
   orderedRowIds: readonly string[];
   locationKey: string;
   siteScopedGlobalRankLocation: string;
@@ -195,7 +198,7 @@ export async function fetchLeaderboardScheduleHydratedRowsOrderedByIds(params: {
   }
 
   const leaderboardMaterializedBaseWhere = await resolveLeaderboardMaterializedBaseWhere(
-    prisma,
+    params.client ?? prisma,
     params.leaderboardMaterializedBaseWhere
   );
 
@@ -232,6 +235,7 @@ export async function fetchLeaderboardScheduleHydratedRowsOrderedByIds(params: {
 
   for (const chunk of missingChunks) {
     const batch = await fetchLeaderboardScheduleHydratedRowsSingleBatch({
+      client: params.client,
       orderedRowIdsChunk: chunk,
       locationKey,
       siteScopedGlobalRankLocation,

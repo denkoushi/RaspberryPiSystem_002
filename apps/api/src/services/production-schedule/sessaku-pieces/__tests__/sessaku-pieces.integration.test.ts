@@ -559,7 +559,10 @@ describeDatabase('sessaku pieces persistence and concurrency', () => {
       const headOverrides = await prisma.productionScheduleGrindingPlanningBoardOverride.findMany({
         where: { itemKey: sibling.ids[0] }, orderBy: { siteKey: 'asc' }
       });
+      const siblingSet = () => prisma.productionScheduleSessakuPieceSet.findFirstOrThrow({ where: { pieces: { some: { id: sibling.pieceId } } } });
+      const siblingVersion = (await siblingSet()).version;
       await configure(result.pieces[0].itemId, [12, 18]);
+      expect((await siblingSet()).version).toBe(siblingVersion + 1);
       expect(await prisma.productionScheduleSessakuPiece.findUniqueOrThrow({ where: { id: sibling.pieceId } }))
         .toMatchObject({ isCompleted: true, completedAt });
       expect(await prisma.productionScheduleSessakuPieceOpSplit.findMany({ where: { pieceId: sibling.pieceId } })).toEqual([retainedSplit]);
@@ -4137,6 +4140,19 @@ describeDatabase('sessaku pieces persistence and concurrency', () => {
       expect(completed.pieces.reduce((sum, piece) => sum + piece.quantity, 0)).toBe(5);
       expect(await prisma.productionScheduleGrindingPlanningBoardOverride.findMany({ where: { siteKey: site, itemKey } })).toEqual(overrides);
     });
+    it.each(['cutting', 'later'])('advances the later version only when its missing source link is restored (%s sync)', async (direction) => {
+      await splitThree();
+      const sync = () => direction === 'cutting' ? quantity(5) : laterQuantity(5);
+      await sync();
+      const linked = (await readSessakuPieceSet(prisma, laterKey()))!;
+      await sync();
+      expect((await readSessakuPieceSet(prisma, laterKey()))!.version).toBe(linked.version);
+      await prisma.productionScheduleSessakuPieceSet.update({ where: { id: linked.id }, data: { sourcePieceSetId: null } });
+      await sync();
+      expect(await readSessakuPieceSet(prisma, laterKey())).toMatchObject({ sourcePieceSetId: linked.sourcePieceSetId, version: linked.version + 1 });
+      await sync();
+      expect((await readSessakuPieceSet(prisma, laterKey()))!.version).toBe(linked.version + 1);
+    });
     it.each(['cutting', 'later'])('retains detached completed quantities when the later winner returns (%s sync)', async (direction) => {
       await splitThree();
       await complete((await laterItems())[2]);
@@ -4756,6 +4772,8 @@ describeDatabase('sessaku pieces persistence and concurrency', () => {
       const transaction = prisma.$transaction.bind(prisma);
       let count = 0;
       const spy = vi.spyOn(prisma, '$transaction').mockImplementation((async (callback: (tx: Prisma.TransactionClient) => Promise<unknown>, options: object) => {
+        // Board reads run in their own read-only transaction and are not one of the two competing writes.
+        if ((options as { isolationLevel?: string } | undefined)?.isolationLevel === 'RepeatableRead') return transaction(callback, options);
         const index = count++;
         return transaction(async (tx) => {
           const execute = tx.$executeRaw.bind(tx);

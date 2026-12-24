@@ -27,11 +27,11 @@ export type RowInputColumns = {
 };
 
 /** Completes the columns above, read by the caller's own query, with the two master tables. */
-export async function completeRowInputGeneration(columns: Promise<RowInputColumns[]>) {
+export async function completeRowInputGeneration(columns: Promise<RowInputColumns[]>, client: Prisma.TransactionClient = prisma) {
   const [[row], resources, machineNames] = await Promise.all([
     columns,
-    prisma.productionScheduleResourceMaster.aggregate({ _count: { _all: true }, _max: { updatedAt: true } }),
-    prisma.productionScheduleSeibanMachineNameSupplement.aggregate({
+    client.productionScheduleResourceMaster.aggregate({ _count: { _all: true }, _max: { updatedAt: true } }),
+    client.productionScheduleSeibanMachineNameSupplement.aggregate({
       where: { sourceCsvDashboardId: PRODUCTION_SCHEDULE_SEIBAN_MACHINE_NAME_SUPPLEMENT_DASHBOARD_ID },
       _count: { _all: true }, _max: { updatedAt: true }
     })

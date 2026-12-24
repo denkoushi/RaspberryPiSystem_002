@@ -56,6 +56,7 @@ export function registeredSeibansForPlant(
 }
 
 export async function readPlanningSource(params: {
+  client?: Prisma.TransactionClient;
   policy?: Awaited<ReturnType<typeof getResourceCategoryPolicy>>;
   presence?: Awaited<ReturnType<typeof readScheduleRowPresence>>;
   deferPieces?: boolean;
@@ -66,14 +67,15 @@ export async function readPlanningSource(params: {
   plantScope?: ReturnType<typeof planningPlantScope> | Promise<ReturnType<typeof planningPlantScope>>;
   leaderboardGenerationToken?: string;
 }): Promise<PlanningSource> {
-  const generationToken = params.leaderboardGenerationToken ?? await readGrindingPlanningBoardSnapshotGenerationToken();
+  const client = params.client ?? prisma;
+  const generationToken = params.leaderboardGenerationToken ?? await readGrindingPlanningBoardSnapshotGenerationToken(client);
   const order = uniqueFseibans(params.fseibans);
   const registered = params.registeredFseibans ?? [];
   const [{ baseWhere, winnerRowIds }, { presence, policy }, plantScope] = await Promise.all([
-    resolveLeaderboardMaterializedWinnersWithGenerationCache(prisma, { generationToken }),
+    resolveLeaderboardMaterializedWinnersWithGenerationCache(client, { generationToken, planningSnapshot: !!params.client }),
     (async () => ({
-      presence: params.presence ?? await readScheduleRowPresence(),
-      policy: order.length || registered.length ? params.policy ?? await getResourceCategoryPolicy({ siteKey: params.siteKey }) : undefined
+      presence: params.presence ?? await readScheduleRowPresence(client),
+      policy: order.length || registered.length ? params.policy ?? await getResourceCategoryPolicy({ siteKey: params.siteKey }, client) : undefined
     }))(), params.plantScope
   ]);
   if (!policy) {
@@ -84,12 +86,13 @@ export async function readPlanningSource(params: {
   // The scoped rows alone cannot distinguish a seiban on the other plant from one without machine rows.
   // Match the seiban candidates (trimmed, not limited to the current schedule) and filter winners in JS like the scoped read.
   const [seibanResources, scopedRows] = await Promise.all([
-    registered.length ? prisma.$queryRaw<SeibanResource[]>(Prisma.sql`
+    registered.length ? client.$queryRaw<SeibanResource[]>(Prisma.sql`
       SELECT "id", BTRIM("rowData"->>'FSEIBAN') AS "fseiban", "rowData"->>'FSIGENCD' AS "resourceCd"
       FROM "CsvDashboardRow"
       WHERE "csvDashboardId" = ${PRODUCTION_SCHEDULE_DASHBOARD_ID} AND BTRIM("rowData"->>'FSEIBAN') IN (${Prisma.join(registered)})
     `).then((rows) => rows.filter((row) => winnerRowIds.has(row.id))) : [],
     order.length ? fetchLeaderboardPlanningScopedParentRows({
+      client,
       leaderboardMaterializedBaseWhere: dashboardWhere,
       winnerRowIds,
       queryWhere: Prisma.sql`AND ("CsvDashboardRow"."rowData"->>'FSEIBAN') IN (${Prisma.join(order)})
@@ -102,6 +105,7 @@ export async function readPlanningSource(params: {
   // Keep the selector order for both populations. Progress SQL has no ORDER BY.
   const [plannedRows, progressRows] = await Promise.all([
     orderedRowIds.length ? fetchLeaderboardScheduleHydratedRowsOrderedByIds({
+      client,
       orderedRowIds,
       locationKey: params.siteKey,
       siteScopedGlobalRankLocation: params.siteKey,
@@ -111,11 +115,11 @@ export async function readPlanningSource(params: {
       includeRank: false,
       maxRows: orderedRowIds.length
     }) : [],
-    scopedRows.length ? fetchLeaderboardPlanningProgressRows(scopedRows.map(row => row.id), dashboardWhere) : []
+    scopedRows.length ? fetchLeaderboardPlanningProgressRows(scopedRows.map(row => row.id), dashboardWhere, client) : []
   ]);
   const byId = new Map(progressRows.map(row => [row.id, row]));
   const orderedProgress = scopedRows.flatMap(row => byId.get(row.id) ?? []);
-  const pieceSets = params.deferPieces ? undefined : await readSessakuPieceSets(prisma, plannedRows);
+  const pieceSets = params.deferPieces ? undefined : await readSessakuPieceSets(client, plannedRows);
   const details = new Map(plannedRows.map((row) => [row.id, planningDetailToRowDetail(row)]));
   return {
     baseWhere,
